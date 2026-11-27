@@ -344,20 +344,6 @@ struct MarkdownImageLayout {
             width: (intrinsic.width * scale).rounded(.down),
             height: (intrinsic.height * scale).rounded(.down))
     }
-
-    nonisolated static func frameLimit(intrinsic: CGSize,
-                                       maxHeight: CGFloat = maxPreviewHeight) -> CGSize {
-        guard intrinsic.width.isFinite,
-              intrinsic.height.isFinite,
-              intrinsic.width > 0,
-              intrinsic.height > 0
-        else {
-            return .zero
-        }
-
-        return CGSize(width: intrinsic.width,
-                      height: min(intrinsic.height, maxHeight))
-    }
 }
 
 private struct MDLoadedImageView: View {
@@ -366,33 +352,33 @@ private struct MDLoadedImageView: View {
     var maxWidthInRow: CGFloat? = nil
 
     var body: some View {
-        let frameLimit = MarkdownImageLayout.frameLimit(intrinsic: image.size)
-
-        Image(nsImage: image)
-            .resizable()
-            .interpolation(.high)
-            .scaledToFit()
-            .modifier(MDImageSizing(intrinsic: image.size, frameLimit: frameLimit, maxWidthInRow: maxWidthInRow))
-            .background(style.bgRaised)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5))
-            .frame(maxWidth: .infinity, alignment: .leading)
+        MDFittedImageLayout(intrinsic: image.size, maxWidth: maxWidthInRow) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+        }
+        .background(style.bgRaised)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// 单独一张：不放大，宽高不超过 `frameLimit`，宽度由外面给。排在一行里：外面不给宽度，按比例算出确切的宽高，
-/// 否则缩窄后的图还占着原来的高度、上下留白。
-private struct MDImageSizing: ViewModifier {
+/// 图框就是缩小后的图：不放大，宽不超过给的宽度（排在一行里时再不超过 `maxWidth`），高不超过
+/// `MarkdownImageLayout.maxPreviewHeight`，按比例算出确切的宽高。不能用 `frame(maxWidth:maxHeight:)`：
+/// 按高度缩小的图，框仍占着整个可用宽度，底色和描边露在图的右边。
+private struct MDFittedImageLayout: Layout {
     let intrinsic: CGSize
-    let frameLimit: CGSize
-    let maxWidthInRow: CGFloat?
+    let maxWidth: CGFloat?
 
-    func body(content: Content) -> some View {
-        if let cap = maxWidthInRow {
-            let size = MarkdownImageLayout.displaySize(intrinsic: intrinsic, availableWidth: cap)
-            content.frame(width: size.width, height: size.height)
-        } else {
-            content.frame(maxWidth: frameLimit.width, maxHeight: frameLimit.height, alignment: .leading)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let available = min(proposal.width ?? .infinity, maxWidth ?? .infinity)
+        return MarkdownImageLayout.displaySize(intrinsic: intrinsic, availableWidth: available)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
         }
     }
 }
