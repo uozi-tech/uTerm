@@ -24,10 +24,11 @@ struct MarkdownBlocks: View {
         let all = Array(document.blockChildren)
         let shown = maxBlocks > 0 && maxBlocks < all.count ? maxBlocks : all.count
         VStack(alignment: .leading, spacing: style.blockSpacing) {
-            ForEach(Array(all.prefix(shown).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(all.prefix(shown).enumerated()), id: \.offset) { index, block in
                 MDBlockView(block: block, style: style,
                             imageLoader: imageLoader,
                             isStreaming: isStreaming)
+                    .id(MarkdownBlockAnchor(index: index))
             }
             if shown < all.count, let moreBlocks {
                 moreBlocks(all.count - shown)

@@ -5,6 +5,12 @@ import UDesignKit
 typealias MarkdownImageLoader = @MainActor (String) async throws -> Data
 typealias MarkdownBufferImageLoader = @MainActor (String, FileBuffer) async throws -> Data
 
+/// 一次「滚到第几个顶层块」的请求。每次点都是新的一个（`id`），点同一个标题两次也会再滚一次。
+struct MarkdownJump: Equatable {
+    let blockIndex: Int
+    let id = UUID()
+}
+
 /// 把 Markdown 源码渲染为 SwiftUI 视图（文件预览侧；跟随系统外观）。
 /// 渲染逻辑在 `MarkdownBlocks`，此处仅包 ScrollView + .preview 皮肤 + 分段。
 ///
@@ -17,24 +23,46 @@ struct MarkdownRenderer: View {
     var imageLoader: MarkdownImageLoader?
     /// 首屏挂多少块。探针把它调成 `Int.max` 就是改前的「一次全挂」臂。
     var initialBlockLimit: Int = MarkdownBlockWindow.defaultLimit
+    /// 大纲里点了哪个标题：滚到那个顶层块（`MarkdownOutline`）。
+    var jump: MarkdownJump?
 
     @State private var blockLimit: Int?
 
     private var effectiveLimit: Int { blockLimit ?? initialBlockLimit }
 
     var body: some View {
-        ScrollView {
-            StreamingMarkdownView(
-                text: source,
-                isStreaming: true,
-                style: .preview,
-                imageLoader: imageLoader,
-                maxBlocks: effectiveLimit,
-                moreBlocks: { remaining in AnyView(moreButton(remaining: remaining)) })
-                .padding(.vertical, 4)
+        ScrollViewReader { proxy in
+            ScrollView {
+                StreamingMarkdownView(
+                    text: source,
+                    isStreaming: true,
+                    style: .preview,
+                    imageLoader: imageLoader,
+                    maxBlocks: effectiveLimit,
+                    moreBlocks: { remaining in AnyView(moreButton(remaining: remaining)) })
+                    .padding(.vertical, 4)
+            }
+            .onChange(of: jump) { _, jump in
+                guard let jump else { return }
+                scroll(to: jump.blockIndex, proxy: proxy)
+            }
         }
         // 换文件就把分段收回第一段，否则上一份文档点开的进度会带进下一份。
         .onChange(of: source) { _, _ in blockLimit = nil }
+    }
+
+    /// 目标还没挂出来（在「继续渲染」后面）就先放开到它之后一段，等这一轮布局完了再滚。
+    private func scroll(to index: Int, proxy: ScrollViewProxy) {
+        let anchor = MarkdownBlockAnchor(index: index)
+        guard index >= effectiveLimit else {
+            proxy.scrollTo(anchor, anchor: .top)
+            return
+        }
+        blockLimit = index + MarkdownBlockWindow.step
+        Task { @MainActor in
+            await Task.yield()
+            proxy.scrollTo(anchor, anchor: .top)
+        }
     }
 
     private func moreButton(remaining: Int) -> some View {
