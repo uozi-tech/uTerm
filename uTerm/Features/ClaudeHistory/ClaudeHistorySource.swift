@@ -265,7 +265,8 @@ actor ClaudeHistorySource: AgentHistorySource {
             resumeDirectory: ClaudeProjectPath.resumeDirectory(projectName: file.project.id, candidates: candidates)
                 ?? file.project.directory,
             gitBranch: scan.gitBranch,
-            lastActivity: scan.lastTimestamp,
+            // 最后一条消息的时间；读到的那几块里一条消息都没有才退回最后一个带时间的行。
+            lastActivity: scan.lastMessageTimestamp ?? scan.lastTimestamp,
             continuedIn: scan.continuedIn)
     }
 

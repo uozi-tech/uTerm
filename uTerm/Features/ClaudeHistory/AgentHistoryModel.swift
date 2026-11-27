@@ -834,19 +834,27 @@ final class AgentHistoryModel {
     }
 
     /// 列表里这个会话那一行该用的更新的时间：正开着的取对话已加载内容里最新那条的（实时跟随时跟着变），看过又切走的
-    /// 取切走时记下的。不比列表里记的修改时间新就是 nil（那一行照旧用修改时间）。
+    /// 取切走时记下的。不比列表里记的（`recordedActivity`）新就是 nil。
     func liveActivity(of file: AgentHistorySessionFile) -> Date? {
         var latest = seenActivity[file.path]
         if selectedFile?.path == file.path, let open = transcript?.lastActivity, latest.map({ open > $0 }) ?? true {
             latest = open
         }
-        guard let latest, latest > file.modifiedAt else { return nil }
+        guard let latest, latest > recordedActivity(of: file) else { return nil }
         return latest
     }
 
-    /// 侧栏排序用的最后活跃时间（`AgentHistoryListing.orderedByActivity`）：记录的修改时间与 `liveActivity` 取新的。
+    /// 列表里记的最后活跃：读到的最后一条消息的时间；还没读到（信息没读过）才用文件修改时间。不直接用修改时间：
+    /// Claude Code 会往结束了的会话末尾补写簿记行，修改时间一刷新，几天前的会话就跳到最上面，和行上写的时间对不上
+    /// （行上写的一直是最后一条消息的时间，实机「排序很乱」）。
+    func recordedActivity(of file: AgentHistorySessionFile) -> Date {
+        metadata[file.path]?.lastActivity ?? file.modifiedAt
+    }
+
+    /// 侧栏排序、按日期分组、行上写的时间都用它（`AgentHistoryListing.orderedByActivity`）：
+    /// 最后一条消息的时间（`recordedActivity`）与 `liveActivity` 取新的。
     func lastActivity(of file: AgentHistorySessionFile) -> Date {
-        liveActivity(of: file) ?? file.modifiedAt
+        liveActivity(of: file) ?? recordedActivity(of: file)
     }
 
     /// 要换掉正开着的对话了：记下在它里面读到的最新时间。

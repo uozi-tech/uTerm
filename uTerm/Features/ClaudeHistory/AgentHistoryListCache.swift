@@ -32,7 +32,7 @@ final class AgentHistoryListCache {
     /// 最多记几份（几台主机）。超了丢最久没用的（盘上的也是）。
     nonisolated static let capacity = 8
     /// 盘上格式的版本：改了 `Entry` 里任何类型的字段就加一，旧文件读不出来时当没有。
-    nonisolated static let formatVersion = 1
+    nonisolated static let formatVersion = 2
     /// 写盘前等多久（列完、列表多出行时会连着存好几次，合成一次写）。
     nonisolated static let writeDelay: Duration = .seconds(1)
 

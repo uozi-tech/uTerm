@@ -23,6 +23,8 @@ actor AgentHistoryFakeSource: AgentHistorySource {
         var hits: [AgentHistorySearchHit] = []
         /// 后来接着在哪一份里往下聊（会话 ID，见 `AgentHistorySessionMetadata.continuedIn`）。
         var continuedIn: String?
+        /// 最后一条消息的时间（信息里的 `lastActivity`）；nil = 同修改时间。
+        var lastMessageAt: Date?
     }
 
     nonisolated let tool: AgentHistoryTool
@@ -162,7 +164,7 @@ actor AgentHistoryFakeSource: AgentHistorySource {
         guard let session = session(at: file.path) else { throw AgentHistoryFakeError.missing }
         return AgentHistorySessionMetadata(title: session.title, isListed: session.isListed,
                                            lastDirectory: session.resumeDirectory, resumeDirectory: session.resumeDirectory,
-                                           gitBranch: session.branch, lastActivity: session.modifiedAt,
+                                           gitBranch: session.branch, lastActivity: session.lastMessageAt ?? session.modifiedAt,
                                            continuedIn: session.continuedIn)
     }
 

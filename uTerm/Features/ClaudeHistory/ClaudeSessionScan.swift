@@ -42,6 +42,10 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
     var gitBranch: String?
     var version: String?
     var lastTimestamp: Date?
+    /// 最后一条 `user` / `assistant` 消息行的时间：真正的最后活跃。Claude Code 会往结束了的会话末尾补写簿记行
+    /// （`cost-state`、`last-prompt`、`queue-operation`……），文件修改时间、甚至带时间的簿记行都比最后一条消息晚得多
+    /// （实测本机：最近改过的 58 份里 33 份修改时间比最后一条消息晚 10 分钟以上，最多 258 小时；`queue-operation` 的时间晚 890 小时）。
+    var lastMessageTimestamp: Date?
     /// `continued-in` 那一行记的新记录的会话 ID（上下文满了接着来，见 `AgentHistorySessionMetadata.continuedIn`）。
     /// 之后又有消息行（旧的会话后来又被继续了）就不算。
     var continuedIn: String?
@@ -65,6 +69,10 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
             if isMessage {
                 scan.hasMessageLine = true
                 scan.continuedIn = nil
+                // 行里最后一个 `timestamp` 是顶层那个（Claude Code 把它写在 `message` 后面，内容里嵌着的在它前面）。
+                if let stamp = ClaudeJSONLScan.lastStringValue(forKey: "timestamp", in: line).flatMap(ClaudeTimestamp.parse) {
+                    scan.lastMessageTimestamp = stamp
+                }
             }
             guard line.count <= maxTitleLineBytes else { continue }
             if isMessage {
@@ -143,6 +151,7 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
         result.gitBranch = gitBranch ?? other.gitBranch
         result.version = version ?? other.version
         result.lastTimestamp = lastTimestamp ?? other.lastTimestamp
+        result.lastMessageTimestamp = lastMessageTimestamp ?? other.lastMessageTimestamp
         // 较新的一块里有消息行：那之后又聊过，较早那块里的 `continued-in` 不算。
         result.continuedIn = continuedIn ?? (hasMessageLine ? nil : other.continuedIn)
         return result
