@@ -4,6 +4,79 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension UTType {
+    /// 欢迎窗口里拖主机（载荷是那台主机的 ID）。专属类型、只本进程可见：别的 App 拖进来的文字不会被当成拖主机。
+    /// 需在 `Info.plist` 的 `UTExportedTypeDeclarations` 里登记。
+    nonisolated static let utermWelcomeHost = UTType(exportedAs: "com.uozi.uterm.welcome-host")
+    /// 欢迎窗口侧栏里拖分组排序（载荷为空）。同上。
+    nonisolated static let utermWelcomeGroup = UTType(exportedAs: "com.uozi.uterm.welcome-group")
+}
+
+/// 欢迎窗口里拖主机 / 拖分组的载荷与落点判定。
+///
+/// `.onDrag` 没有「拖拽结束」回调：拖到别处或按 Esc 取消的那次会把 `draggingProfileID` / `draggingGroupID` 留着。
+/// 落点以前认 `.text`、只看这个 ID，之后从别的 App 拖一段文字进来就被当成拖主机（重排一下、或把那台主机移进分组）。
+/// 现在拖的一方交专属类型，落点只认专属类型、而且要类型和留着的 ID 对得上（`kind`）；移进分组前再核对载荷里的主机 ID
+/// 就是此刻在拖的那台（`confirmHost`）。
+nonisolated enum WelcomeDragPayload {
+    enum Kind: Equatable { case host, group }
+
+    static func hostProvider(_ id: UUID) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.utermWelcomeHost.identifier,
+                                            visibility: .ownProcess) { completion in
+            completion(Data(id.uuidString.utf8), nil)
+            return nil
+        }
+        return provider
+    }
+
+    static func groupProvider() -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.utermWelcomeGroup.identifier,
+                                            visibility: .ownProcess) { completion in
+            completion(Data(), nil)
+            return nil
+        }
+        return provider
+    }
+
+    /// 落点上这次拖动按哪一种处理；nil = 不接。`conforms` 是 `DropInfo.hasItemsConforming(to:)`（同步、只看类型）。
+    /// 类型是主机但没有在拖的主机（或反过来）也不接：留着的 ID 不是这一次的。
+    static func kind(conforms: ([UTType]) -> Bool, draggingHost: Bool, draggingGroup: Bool) -> Kind? {
+        if conforms([.utermWelcomeHost]) { return draggingHost ? .host : nil }
+        if conforms([.utermWelcomeGroup]) { return draggingGroup ? .group : nil }
+        return nil
+    }
+
+    /// 取出载荷里的主机 ID；不是主机载荷、解不出来时回调 nil。
+    static func loadHostID(from provider: NSItemProvider, completion: @escaping @Sendable (UUID?) -> Void) {
+        guard provider.hasItemConformingToTypeIdentifier(UTType.utermWelcomeHost.identifier) else {
+            completion(nil)
+            return
+        }
+        _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.utermWelcomeHost.identifier) { data, _ in
+            completion(data.flatMap { String(data: $0, encoding: .utf8) }.flatMap(UUID.init(uuidString:)))
+        }
+    }
+
+    static func hostID(from provider: NSItemProvider) async -> UUID? {
+        await withCheckedContinuation { continuation in
+            loadHostID(from: provider) { continuation.resume(returning: $0) }
+        }
+    }
+
+    /// 载荷里的主机就是 `expected` 时（在主线程上）调 `perform`；对不上、没有载荷就什么都不做。
+    @MainActor
+    static func confirmHost(_ expected: UUID, in providers: [NSItemProvider], perform: @escaping () -> Void) {
+        guard let provider = providers.first else { return }
+        Task { @MainActor in
+            guard await hostID(from: provider) == expected else { return }
+            perform()
+        }
+    }
+}
+
 enum ServerListLayout {
     /// Welcome 主列表行贴齐列表列边界；行自身负责内容内距。
     nonisolated static let contentPadding: CGFloat = 0
@@ -265,7 +338,7 @@ private struct ServerRowDragModifier: ViewModifier {
             content
         } else if reorderEnabled {
             draggable(content)
-                .onDrop(of: [.text], delegate: ServerRowReorderDropDelegate(
+                .onDrop(of: [.utermWelcomeHost], delegate: ServerRowReorderDropDelegate(
                     targetID: profileID,
                     draggingProfileID: $draggingProfileID,
                     onMove: onMove
@@ -278,7 +351,7 @@ private struct ServerRowDragModifier: ViewModifier {
     private func draggable(_ content: Content) -> some View {
         content.onDrag {
             draggingProfileID = profileID
-            return NSItemProvider(object: "profile" as NSString)
+            return WelcomeDragPayload.hostProvider(profileID)
         }
     }
 }
@@ -288,14 +361,19 @@ private struct ServerRowReorderDropDelegate: DropDelegate {
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
-    /// 只接本列表正在进行的拖拽：没有在拖的主机时（别的 App 拖进来的文字等）不接。
+    /// 只接本列表正在进行的拖主机：载荷是主机类型、而且有在拖的那台（见 `WelcomeDragPayload.kind`）。
     func validateDrop(info: DropInfo) -> Bool {
-        draggingProfileID != nil
+        isHostDrag(info)
     }
 
     func dropEntered(info: DropInfo) {
-        guard let sourceID = draggingProfileID, sourceID != targetID else { return }
+        guard isHostDrag(info), let sourceID = draggingProfileID, sourceID != targetID else { return }
         onMove(sourceID, targetID)
+    }
+
+    private func isHostDrag(_ info: DropInfo) -> Bool {
+        WelcomeDragPayload.kind(conforms: info.hasItemsConforming(to:),
+                                draggingHost: draggingProfileID != nil, draggingGroup: false) == .host
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {

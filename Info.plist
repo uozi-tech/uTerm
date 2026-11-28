@@ -77,6 +77,26 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>com.uozi.uterm.welcome-host</string>
+			<key>UTTypeDescription</key>
+			<string>uTerm host drag identifier</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.uozi.uterm.welcome-group</string>
+			<key>UTTypeDescription</key>
+			<string>uTerm host group drag marker</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>com.uozi.uterm.remote-file</string>
 			<key>UTTypeDescription</key>
 			<string>uTerm remote file drag identifier</string>

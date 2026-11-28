@@ -45,10 +45,13 @@ private struct SidebarProfileDropModifier: ViewModifier {
     func body(content: Content) -> some View {
         if let target {
             content
-                .onDrop(of: [.text], isTargeted: $isTargeted) { _ in
+                .onDrop(of: [.utermWelcomeHost], isTargeted: $isTargeted) { providers in
                     guard let profileID = draggingProfileID else { return false }
-                    onDropProfileToGroup(profileID, target.groupName)
                     draggingProfileID = nil
+                    // 载荷里的主机是此刻在拖的那台才移（上一次取消的拖动留下的 ID 不算）。
+                    WelcomeDragPayload.confirmHost(profileID, in: providers) {
+                        onDropProfileToGroup(profileID, target.groupName)
+                    }
                     return true
                 }
                 .overlay {
@@ -79,7 +82,7 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let dropTarget = content
-            .onDrop(of: [.text], delegate: WelcomeSidebarGroupDropDelegate(
+            .onDrop(of: [.utermWelcomeHost, .utermWelcomeGroup], delegate: WelcomeSidebarGroupDropDelegate(
                 targetID: groupID,
                 profileDropTarget: profileDropTarget,
                 draggingGroupID: $draggingGroupID,
@@ -103,7 +106,7 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
                 draggingGroupID = groupID
                 // 上一次拖主机若被取消，它的 ID 还留着（见 `WelcomeSidebar` 里的说明）。
                 draggingProfileID = nil
-                return NSItemProvider(object: "group" as NSString)
+                return WelcomeDragPayload.groupProvider()
             }
         } else {
             dropTarget
@@ -120,17 +123,30 @@ private struct WelcomeSidebarGroupDropDelegate: DropDelegate {
     let onMoveGroup: (PersistentIdentifier, PersistentIdentifier) -> Void
     let onDropProfileToGroup: (_ profileID: UUID, _ groupName: String?) -> Void
 
+    /// 按载荷类型分拖主机 / 拖分组，类型和留着的 ID 对不上不接（见 `WelcomeDragPayload.kind`）。
+    private func kind(_ info: DropInfo) -> WelcomeDragPayload.Kind? {
+        WelcomeDragPayload.kind(conforms: info.hasItemsConforming(to:),
+                                draggingHost: draggingProfileID != nil, draggingGroup: draggingGroupID != nil)
+    }
+
     func validateDrop(info: DropInfo) -> Bool {
-        draggingGroupID != nil || draggingProfileID != nil
+        switch kind(info) {
+        case .host: profileDropTarget != nil
+        case .group: true
+        case nil: false
+        }
     }
 
     func dropEntered(info: DropInfo) {
-        if draggingProfileID != nil, profileDropTarget != nil {
-            isProfileTargeted = true
-            return
+        switch kind(info) {
+        case .host:
+            if profileDropTarget != nil { isProfileTargeted = true }
+        case .group:
+            guard let from = draggingGroupID, from != targetID else { return }
+            onMoveGroup(from, targetID)
+        case nil:
+            break
         }
-        guard let from = draggingGroupID, from != targetID else { return }
-        onMoveGroup(from, targetID)
     }
 
     func dropExited(info: DropInfo) {
@@ -142,16 +158,24 @@ private struct WelcomeSidebarGroupDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        defer {
-            draggingGroupID = nil
-            draggingProfileID = nil
-            isProfileTargeted = false
-        }
-        if let profileID = draggingProfileID, let profileDropTarget {
-            onDropProfileToGroup(profileID, profileDropTarget.groupName)
+        let kind = kind(info)
+        let profileID = draggingProfileID
+        draggingGroupID = nil
+        draggingProfileID = nil
+        isProfileTargeted = false
+        switch kind {
+        case .host:
+            guard let profileID, let profileDropTarget else { return false }
+            // 载荷里的主机是此刻在拖的那台才移。
+            WelcomeDragPayload.confirmHost(profileID, in: info.itemProviders(for: [.utermWelcomeHost])) {
+                onDropProfileToGroup(profileID, profileDropTarget.groupName)
+            }
             return true
+        case .group:
+            return true
+        case nil:
+            return false
         }
-        return draggingGroupID != nil
     }
 }
 
