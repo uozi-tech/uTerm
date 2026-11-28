@@ -17,6 +17,7 @@ struct MobileConsoleView: View {
 
     @Environment(\.codeExpandList) private var expandList
     @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var composerFocused: Bool
 
     private var info: RemoteConsoleInfo? { tab.selectedConsole }
     private var state: RemoteConsoleState { info.flatMap { RemoteConsoleState(rawValue: $0.state) } ?? .stopped }
@@ -25,11 +26,16 @@ struct MobileConsoleView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
             if let info {
                 banner(info)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                 MobileConsoleTranscript(chat: chat)
+                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        MobileConsoleComposer(chat: chat)
+                        MobileConsoleComposer(chat: chat, focused: $composerFocused)
                             .padding(.horizontal, 10)
                             .padding(.bottom, 8)
                     }
@@ -40,6 +46,9 @@ struct MobileConsoleView: View {
             }
         }
         .background(M.bg)
+        .onChange(of: isActive) { _, active in
+            if !active { composerFocused = false }
+        }
         // Mac 推来的版本号变了就去取变了的（只在露着时取；回来时补一次）。
         .onChange(of: isActive && scenePhase == .active ? info?.revision : nil, initial: true) { _, revision in
             guard let revision else { return }
@@ -238,7 +247,9 @@ struct MobileConsoleTranscript: View {
                 break
             }
         }
-        .scrollDismissesKeyboard(.interactively)
+        // 输入框挂在 safeAreaInset 里（不是键盘的 inputAccessoryView），用 `.interactively` 必须拖过整块输入区再滑进键盘
+        // 才收得掉，正常翻看记录收不掉；改为一拖动聊天记录就立即收起键盘。
+        .scrollDismissesKeyboard(.immediately)
         .mKeepsScrollContentInSafeArea()
         .onChange(of: chat.items.last?.id) { _, _ in
             // 自己刚发的一条：不管翻到哪里都回到底部。
@@ -775,8 +786,9 @@ private struct MobileConsolePermission: View {
 
 /// 输入框、附件（照片、文件）、发送。附件每个最多 `RemoteConsoleLimits.attachmentBytes`；照片转成 JPEG 再发
 ///（HEIC 之类 Claude 不一定读得了），长边超过 2048 先缩。
-private struct MobileConsoleComposer: View {
+struct MobileConsoleComposer: View {
     let chat: ConsoleRemoteChat
+    var focused: FocusState<Bool>.Binding
     @State private var text = ""
     @State private var files: [MobileConsolePendingFile] = []
     @State private var photos: [PhotosPickerItem] = []
@@ -784,7 +796,6 @@ private struct MobileConsoleComposer: View {
     @State private var importing = false
     @State private var problem: String?
     @State private var sending = false
-    @FocusState private var focused: Bool
     @Environment(\.mAccent) private var accent
 
     private var canSend: Bool {
@@ -817,16 +828,32 @@ private struct MobileConsoleComposer: View {
                 TextField(String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"), text: $text, axis: .vertical)
                     .font(M.sans(16)).foregroundStyle(M.text)
                     .lineLimit(1...6)
-                    .focused($focused)
+                    .focused(focused)
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                     .onKeyPress(.return, phases: .down) { press in
                         guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
                         send()
                         return .handled
                     }
+                    .onKeyPress(.escape) {
+                        dismissKeyboard()
+                        return .handled
+                    }
                 HStack(spacing: 2) {
                     attachMenu
                     Spacer(minLength: 4)
+                    if focused.wrappedValue {
+                        Button(action: dismissKeyboard) {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(M.text2)
+                                .frame(width: M.minTarget, height: M.minTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(MPressStyle())
+                        .accessibilityLabel(Text("收起键盘"))
+                        .transition(.opacity)
+                    }
                     Button(action: send) {
                         // 画出来 34pt 的圆，能点的是 44pt（frame 要在 label 里面才算进点击区）。
                         Image(systemName: "arrow.up")
@@ -841,11 +868,14 @@ private struct MobileConsoleComposer: View {
                     .disabled(!canSend)
                     .accessibilityLabel(Text("发送"))
                 }
+                .animation(.snappy(duration: 0.2), value: focused.wrappedValue)
                 .padding(.leading, 2).padding(.trailing, 3).padding(.bottom, 3)
             }
             .mComposerSurface(shape)
             .contentShape(shape)
-            .onTapGesture { focused = true }
+            .onTapGesture {
+                if !focused.wrappedValue { focused.wrappedValue = true }
+            }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
         .onChange(of: photos) { _, picked in
@@ -875,6 +905,10 @@ private struct MobileConsoleComposer: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
+    }
+
+    private func dismissKeyboard() {
+        focused.wrappedValue = false
     }
 
     private func send() {
