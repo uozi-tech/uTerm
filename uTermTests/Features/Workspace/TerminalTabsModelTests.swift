@@ -208,6 +208,91 @@ final class TerminalTabsModelTests: XCTestCase {
         XCTAssertEqual(seen?.2, .leading)
     }
 
+    // MARK: 共用一条标签条（终端窗口里 SSH 与本机混排）
+
+    func testTwoModelsSharingAStripInterleaveTabsAndNewTabsGoAfterTheCurrentOne() {
+        let strip = TerminalTabStrip()
+        let (ssh, _) = model()
+        let (local, _) = model()
+        ssh.share(strip)
+        local.share(strip)
+
+        let a = ssh.openPane(pane("ssh-a"))
+        let b = local.openPane(pane("local-b"))
+        ssh.activateTab(a)
+        let c = ssh.openPane(pane("ssh-c"))
+
+        XCTAssertEqual(strip.order, [a, c, b], "新标签排在当前标签后面，不管当前的是哪种")
+        XCTAssertEqual(ssh.tabs.map(\.id), [a, c])
+        XCTAssertEqual(local.tabs.map(\.id), [b])
+        XCTAssertEqual(strip.activeID, c)
+        XCTAssertNil(local.activeTab, "当前的是 SSH 标签：本机模型没有当前标签")
+        XCTAssertNil(local.activePane)
+
+        local.activateTab(b)
+        XCTAssertNil(ssh.activeTab)
+        XCTAssertEqual(local.activePane?.payload, "local-b")
+    }
+
+    func testClosingTheCurrentTabActivatesItsRightNeighbourOfEitherKind() {
+        let strip = TerminalTabStrip()
+        let (ssh, _) = model()
+        let (local, _) = model()
+        ssh.share(strip)
+        local.share(strip)
+        let a = ssh.openPane(pane("ssh-a"))
+        let b = ssh.openPane(pane("ssh-b"))
+        let c = local.openPane(pane("local-c"))
+        ssh.activateTab(b)
+
+        ssh.closeTab(b)
+
+        XCTAssertEqual(strip.order, [a, c])
+        XCTAssertEqual(strip.activeID, c, "右边那个是本机标签也切过去")
+    }
+
+    func testShortcutsCountTheWholeStrip() {
+        let strip = TerminalTabStrip()
+        let (ssh, _) = model()
+        let (local, _) = model()
+        ssh.share(strip)
+        local.share(strip)
+        let a = ssh.openPane(pane("ssh-a"))
+        let b = local.openPane(pane("local-b"))
+
+        ssh.activateTab(at: 1)
+        XCTAssertEqual(strip.activeID, b)
+        local.activateAdjacentTab(offset: 1)
+        XCTAssertEqual(strip.activeID, a)
+    }
+
+    func testRestoringOneKindDoesNotTakeTheCurrentTabFromTheOther() {
+        let strip = TerminalTabStrip()
+        let (ssh, _) = model()
+        let (local, _) = model()
+        ssh.share(strip)
+        local.share(strip)
+        let a = ssh.openPane(pane("ssh-a"))
+        let snap = TerminalTabsSnapshot(tabs: [
+            UPaneGroupsSnapshot(root: .leaf(groupIndex: 0), groups: [.init(tabs: ["x"], activeIndex: 0)],
+                                activeGroupIndex: 0),
+        ], activeTab: nil)
+
+        local.restore(snap) { UPaneTab(payload: $0) }
+
+        XCTAssertEqual(strip.order.count, 2)
+        XCTAssertEqual(strip.order.first, a)
+        XCTAssertEqual(strip.activeID, a)
+    }
+
+    func testStripArrangeKeepsUnrankedTabsInTheirRelativeOrder() {
+        let strip = TerminalTabStrip()
+        let ids = (0..<4).map { _ in UUID() }
+        ids.forEach(strip.append)
+        strip.arrange { id in id == ids[3] ? 0 : id == ids[1] ? 1 : nil }
+        XCTAssertEqual(strip.order, [ids[3], ids[1], ids[0], ids[2]])
+    }
+
     // MARK: 快照
 
     func testSnapshotRoundTripKeepsTabsSplitsAndTheActiveTab() throws {

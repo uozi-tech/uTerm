@@ -458,12 +458,12 @@ extension TerminalTabsModel {
         var slots = sortedRanked.makeIterator()
         let arranged = keyed.map { $0.1 == nil ? $0.0 : slots.next()! }
         guard arranged != tabs.map(\.id) else { return false }
-        let active = activeTabID
+        let active = strip.activeID
         for (index, tabID) in arranged.enumerated().reversed() {
             let next = index + 1 < arranged.count ? UPaneReorderSlot.before(arranged[index + 1]) : .end
             moveTab(tabID, to: next)
         }
-        activeTabID = active
+        strip.activeID = active
         return true
     }
 
@@ -492,7 +492,7 @@ extension TerminalTabsModel {
             remainingExtras.removeAll { placed.contains($0) }
             applied = true
         }
-        let active = activeTabID
+        let active = strip.activeID
         for id in remaining { append(id) }
         let order = layout?.tabs.paneOrder ?? []
         for extra in remainingExtras {
@@ -507,7 +507,7 @@ extension TerminalTabsModel {
             openPane(tab, after: before.flatMap { tabID(ofPane: $0) } ?? tabs.last?.id)
         }
         // 补进来的标签不抢前台：布局里（或原来）的当前标签还回去。
-        if let active, !remaining.isEmpty || !remainingExtras.isEmpty { activateTab(active) }
+        if let active, !remaining.isEmpty || !remainingExtras.isEmpty { strip.activeID = active }
         return applied
     }
 }
