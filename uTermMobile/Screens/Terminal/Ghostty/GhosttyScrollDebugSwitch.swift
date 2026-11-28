@@ -110,6 +110,8 @@ nonisolated enum GhosttyMainThreadSampler {
 
     /// 在主线程上调。
     static func start() {
+        // 读主线程寄存器用的是 ARM 的线程状态：x86_64 的模拟器切片（generic 目标会编）没有这些类型，直接不采样。
+        #if arch(arm64)
         guard !started else { return }
         started = true
         let main = mach_thread_self()
@@ -169,6 +171,7 @@ nonisolated enum GhosttyMainThreadSampler {
         thread.name = "uterm.main-sampler"
         thread.qualityOfService = .userInteractive
         thread.start()
+        #endif
     }
 }
 
