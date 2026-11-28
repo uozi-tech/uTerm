@@ -250,7 +250,7 @@ private struct AgentUsageDetail: View {
     }
 }
 
-/// 额度的一个时间窗：名字、用了几成（一根条）、几时重置。
+/// 额度的一个时间窗：名字、用了几成（一根条）、还有多久重置、几时重置。
 struct AgentRateLimitRow: View {
     let window: AgentRateLimits.Window
 
@@ -275,9 +275,12 @@ struct AgentRateLimitRow: View {
                     .font(style.font(10.5))
                     .foregroundStyle(UD.text3)
             } else if let resets = window.resetsAt {
-                Text(AgentHistoryText.rateLimitResets(resets))
-                    .font(style.font(10.5))
-                    .foregroundStyle(UD.text3)
+                // 写的是还有多久：开着时每分钟跟着走。
+                TimelineView(.everyMinute) { context in
+                    Text(AgentHistoryText.rateLimitResets(resets, now: context.date))
+                        .font(style.font(10.5))
+                        .foregroundStyle(UD.text3)
+                }
             }
         }
     }

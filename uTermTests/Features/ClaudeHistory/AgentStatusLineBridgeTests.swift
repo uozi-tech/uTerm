@@ -152,6 +152,21 @@ final class AgentStatusLineBridgeTests: XCTestCase {
         XCTAssertEqual(AgentAccountLimits.headline(of: rows, preferring: .codex)?.row.tool, .antigravity)
     }
 
+    /// 明细里重置时间写还有多久（最大的两级，往下取整；不足一分钟算一分钟），再写几时；过了的写「已重置」。
+    func testRateLimitResetsSaysHowLongUntilReset() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func remaining(_ seconds: Int64) -> String {
+            Duration.seconds(seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated,
+                                                       maximumUnitCount: 2, fractionalPart: .hide(rounded: .down)))
+        }
+        let weekly = now.addingTimeInterval(4 * 86_400 + 22 * 3600 + 59 * 60)
+        let text = AgentHistoryText.rateLimitResets(weekly, now: now)
+        XCTAssertTrue(text.hasPrefix(remaining(4 * 86_400 + 22 * 3600) + "后重置 · "), text)
+        XCTAssertTrue(text.hasSuffix(weekly.formatted(.dateTime.month().day().hour().minute())), text)
+        XCTAssertTrue(AgentHistoryText.rateLimitResets(now.addingTimeInterval(20), now: now).hasPrefix(remaining(60)), "不足一分钟算一分钟")
+        XCTAssertEqual(AgentHistoryText.rateLimitResets(now.addingTimeInterval(-5), now: now), AgentHistoryText.rateLimitDidReset)
+    }
+
     /// 每个模型最近一次报的窗口：文件名同脚本（去掉 `[1m]`、小写、别的字符换成 `_`），内容是窗口大小。
     func testModelWindows() async throws {
         XCTAssertEqual(B.modelKey("claude-opus-5-5"), "claude-opus-5-5")
