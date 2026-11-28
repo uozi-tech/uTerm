@@ -1,0 +1,317 @@
+import SwiftUI
+import UIKit
+import XCTest
+@testable import uTermMobile
+
+/// 点开一个控制台要停在最后一条（用户在 Duo 上报的：点开没有滚到底）。两种打开：第一次打开，记录在挂上之后才从 Mac 取回来；
+/// 再次打开，记录已经在手上。记录是长 Markdown、计划卡片混排（懒栈按估的行高排，一步跳过去会落不准）。
+/// 底下垫一块和输入框一样高的区域（`safeAreaInset`），最后一条要露在它上面。
+@MainActor
+final class MobileConsoleScrollTests: XCTestCase {
+    private func items(_ count: Int) -> [ConsoleChatItem] {
+        (0 ..< count).map { index in
+            let date = Date(timeIntervalSince1970: 1_795_000_000 + Double(index) * 60)
+            if index % 9 == 4 {
+                let plan = ConsolePlanCard(planID: "P\(index)", title: "nginx-ui：\(index % 3 + 2) 项待批准", items: (0 ..< 3).map {
+                    ConsolePlanItem(key: "pr#\(2100 + index + $0)", summary: "squash 合并 #\(2100 + index + $0) 并评论",
+                                    detail: "CI 全绿，改动只在 `internal/nginx`。", draft: "Thanks! Merged.")
+                })
+                return ConsoleChatItem(id: "i\(index)", date: date, role: .claude, kind: .plan, text: plan.title, plan: plan)
+            }
+            if index % 2 == 0 {
+                return ConsoleChatItem(id: "i\(index)", date: date, role: .user, kind: .message, text: "第 \(index) 条：看一下 #\(2100 + index)")
+            }
+            var text = "## 第 \(index) 轮\n\n" + String(repeating: "检查了 CI、评论和最近的提交，没有新的风险。", count: index % 4 + 2)
+            text += "\n\n- https://github.com/0xJacky/nginx-ui/pull/\(2100 + index)\n- `internal/nginx/config.go`"
+            if index % 3 == 0 { text += "\n\n```bash\ngit log --oneline -5\ngo test ./...\n```" }
+            return ConsoleChatItem(id: "i\(index)", date: date, role: .claude, kind: .message, text: text)
+        }
+    }
+
+    private func chat(_ all: [ConsoleChatItem], delay: Duration, imageDelay: Duration = .zero) -> ConsoleRemoteChat {
+        ConsoleRemoteChat(consoleID: UUID()) { request in
+            if request.knownAction == .attachment {
+                try? await Task.sleep(for: imageDelay)
+                let size = CGSize(width: 600, height: 400)
+                let png = UIGraphicsImageRenderer(size: size).image { context in
+                    UIColor.systemOrange.setFill()
+                    context.fill(CGRect(origin: .zero, size: size))
+                }.pngData()
+                return RemoteConsoleReply(requestID: request.requestID, data: png)
+            }
+            try? await Task.sleep(for: delay)
+            return RemoteConsoleReply(requestID: request.requestID, revision: 1, items: all, reset: true)
+        }
+    }
+
+    /// 最后一条带一张截图（Claude 发来的），图要过一会儿才从 Mac 取到。
+    private func itemsEndingWithScreenshot(_ count: Int) -> [ConsoleChatItem] {
+        var all = items(count)
+        let info = ConsoleAttachmentInfo(id: "shot", name: "shot.png", mime: "image/png", size: 4000, kind: "image")
+        all.append(ConsoleChatItem(id: "last", date: Date(timeIntervalSince1970: 1_795_100_000), role: .claude,
+                                   kind: .message, text: "截图在这里：",
+                                   attachments: [ConsoleStoredAttachment(info: info, fileName: "shot.png")]))
+        return all
+    }
+
+    private func mount(_ chat: ConsoleRemoteChat) -> (UIWindow, UIHostingController<AnyView>) {
+        MobileProbeWindow.make(size: CGSize(width: 390, height: 760), rootView: AnyView(
+            MobileConsoleTranscript(chat: chat)
+                .safeAreaInset(edge: .bottom, spacing: 0) { Color.gray.frame(height: 96) }))
+    }
+
+    private func scrollView(in window: UIWindow) throws -> UIScrollView {
+        var found: [UIScrollView] = []
+        func walk(_ view: UIView) {
+            if let scroll = view as? UIScrollView { found.append(scroll) }
+            view.subviews.forEach(walk)
+        }
+        walk(window)
+        return try XCTUnwrap(found.max { $0.contentSize.height < $1.contentSize.height })
+    }
+
+    /// 视口底边离内容底边还差多少（扣掉输入框那一截）。
+    private func gap(_ scroll: UIScrollView) -> CGFloat {
+        scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.contentOffset.y - scroll.bounds.height
+    }
+
+    private func settledGap(_ window: UIWindow) async throws -> CGFloat {
+        try? await Task.sleep(for: .milliseconds(1500))
+        window.layoutIfNeeded()
+        let scroll = try scrollView(in: window)
+        XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height * 3, "记录够长")
+        return gap(scroll)
+    }
+
+    func testFirstOpenLandsOnTheLastMessageAfterHistoryArrives() async throws {
+        let chat = chat(items(80), delay: .milliseconds(300))
+        let (window, _) = mount(chat)
+        defer { window.isHidden = true }
+        await chat.sync()
+        let gap = try await settledGap(window)
+        print("[console-scroll-ios] first open gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "记录取回来之后停在最后一条")
+    }
+
+    func testReopenStartsOnTheLastMessage() async throws {
+        let chat = chat(items(80), delay: .zero)
+        await chat.sync()
+        let (window, _) = mount(chat)
+        defer { window.isHidden = true }
+        let gap = try await settledGap(window)
+        print("[console-scroll-ios] reopen gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "再次打开：一开始就在最后一条")
+    }
+
+    /// 停在底部之后内容又变高（截图取回来了）：跟着补滚，最后一条还是整个露着。
+    func testStaysAtTheBottomWhenTheLastImageArrivesLate() async throws {
+        let chat = chat(itemsEndingWithScreenshot(80), delay: .milliseconds(100), imageDelay: .milliseconds(700))
+        let (window, _) = mount(chat)
+        defer { window.isHidden = true }
+        await chat.sync()
+        let gap = try await settledGap(window)
+        print("[console-scroll-ios] late image gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "截图到了把底边挤出去：要补滚")
+    }
+
+    // MARK: 挂在 Code 标签页里（同 App：列表 + 详情、顶栏、输入区）
+
+    /// 先露出列表，再点控制台那一行（同用户的操作），等记录取回来，看对话停在哪里。
+    private func openFromCodeTab(width: CGFloat, count: Int = 80,
+                                 then: ((UIWindow, UIViewController) async throws -> Void)? = nil) async throws -> CGFloat {
+        let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        client.adoptFeaturesForTesting([RemoteFeature.consoles])
+        let console = UUID()
+        client.receiveConsoles(.init(consoles: [RemoteConsoleInfo(
+            id: console, name: "nginx-ui", directory: "/srv/nginx-ui", state: "running", connected: true,
+            revision: 1, waiting: 0, lastActivity: nil, attention: nil)]))
+        let tree = MobileFakeClaudeTree(home: MobileClaudeFixture.home, files: [])
+        let tab = ClaudeHistoryTab(host: client.filesTabHost, connection: AgentHistoryConnection(
+            preferredDirectory: nil, tools: AgentHistoryTool.allCases, followsCurrentProject: false) { _ in tree },
+                                   remoteMac: client)
+        await tab.connection.open()
+        await MobileFakeClaudeHistory.settle(tab)
+        tab.consoleChats[console] = chat(items(count), delay: .milliseconds(300))
+
+        let (window, host) = MobileProbeWindow.make(size: CGSize(width: width, height: 760), rootView: AnyView(
+            ClaudeHistorySessionBody(tab: tab, onRun: { _, _ in })
+                // 探针窗口所在的场景不算前台；App 里露着的标签页是前台。
+                .environment(\.scenePhase, .active)))
+        defer { window.isHidden = true }
+        try? await Task.sleep(for: .milliseconds(300))
+        tab.selectConsole(console)
+        try? await Task.sleep(for: .milliseconds(1800))
+        host.view.layoutIfNeeded()
+        try await then?(window, host)
+        var visible: [UIScrollView] = []
+        func walk(_ view: UIView) {
+            if let scroll = view as? UIScrollView, window.bounds.intersects(scroll.convert(scroll.bounds, to: window)) {
+                visible.append(scroll)
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(window)
+        print("[console-scroll-ios] selected \(String(describing: tab.selectedConsole?.name)) items \(tab.consoleChats[console]?.items.count ?? -1) loading \(tab.consoleChats[console]?.isLoading ?? false) phase \(String(describing: tab.connection.history?.phase))")
+        for s in visible { print("[console-scroll-ios] scroll \(s.frame) content \(s.contentSize)") }
+        let scroll = try XCTUnwrap(visible.max { $0.contentSize.height < $1.contentSize.height })
+        XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height * 3, "量的是对话")
+        return gap(scroll)
+    }
+
+    func testOpeningFromTheCodeTabOnAPhoneLandsOnTheLastMessage() async throws {
+        let gap = try await openFromCodeTab(width: 390, count: 300)
+        print("[console-scroll-ios] code tab narrow gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2)
+    }
+
+    func testOpeningFromTheCodeTabSideBySideLandsOnTheLastMessage() async throws {
+        let gap = try await openFromCodeTab(width: 900)
+        print("[console-scroll-ios] code tab wide gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2)
+    }
+
+    // MARK: 转屏、弹键盘、发消息（用户报的：转一下屏、发一条就跑到中间去了）
+
+    /// 假的 Mac：记录在这里，发消息就加一条，过一会儿 Claude 回一条。
+    @MainActor
+    private final class FakeMac {
+        var items: [ConsoleChatItem]
+        var revision: Int64 = 1
+        init(_ items: [ConsoleChatItem]) { self.items = items }
+
+        func perform(_ request: RemoteConsoleRequest) -> RemoteConsoleReply {
+            if request.knownAction == .send {
+                revision += 1
+                items.append(ConsoleChatItem(id: "sent\(revision)", role: .user, kind: .message, text: request.text ?? ""))
+                return .done(request)
+            }
+            return RemoteConsoleReply(requestID: request.requestID, revision: revision, items: items, reset: true)
+        }
+
+        func claudeReplies(_ text: String) {
+            revision += 1
+            items.append(ConsoleChatItem(id: "reply\(revision)", role: .claude, kind: .message, text: text))
+        }
+    }
+
+    /// 输入区的高度（弹键盘时输入区连同键盘一起顶上来，滚动区变矮）。
+    @MainActor @Observable
+    final class Composer { var height: CGFloat = 96 }
+
+    struct Harness: View {
+        let chat: ConsoleRemoteChat
+        let composer: Composer
+        var body: some View {
+            MobileConsoleTranscript(chat: chat)
+                .safeAreaInset(edge: .bottom, spacing: 0) { Color.gray.frame(height: composer.height) }
+        }
+    }
+
+    private func resize(_ window: UIWindow, _ host: UIViewController, to size: CGSize) {
+        window.frame = CGRect(origin: window.frame.origin, size: size)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        window.layoutIfNeeded()
+    }
+
+    func testRotatingKeepsTheLastMessageInView() async throws {
+        let chat = chat(items(120), delay: .zero)
+        await chat.sync()
+        let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), rootView: AnyView(
+            Harness(chat: chat, composer: Composer())))
+        defer { window.isHidden = true }
+        var gap = try await settledGap(window)
+        XCTAssertLessThanOrEqual(abs(gap), 2, "打开时在底部")
+
+        resize(window, host, to: CGSize(width: 760, height: 390))
+        gap = try await settledGap(window)
+        print("[console-scroll-ios] landscape gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "转成横屏：还在最后一条")
+
+        resize(window, host, to: CGSize(width: 390, height: 760))
+        gap = try await settledGap(window)
+        print("[console-scroll-ios] portrait again gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "转回竖屏：还在最后一条")
+    }
+
+    func testSendingWithTheKeyboardUpKeepsTheConversationAtTheBottom() async throws {
+        let mac = FakeMac(items(120))
+        let chat = ConsoleRemoteChat(consoleID: UUID()) { request in
+            try? await Task.sleep(for: .milliseconds(80))
+            return mac.perform(request)
+        }
+        await chat.sync()
+        let composer = Composer()
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), rootView: AnyView(
+            Harness(chat: chat, composer: composer)))
+        defer { window.isHidden = true }
+        _ = try await settledGap(window)
+
+        composer.height = 96 + 336
+        var gap = try await settledGap(window)
+        print("[console-scroll-ios] keyboard up gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "弹出键盘：最后一条留在键盘上面")
+
+        await chat.send(text: "批准 2155，顺便看一下 #2160 的 CI")
+        gap = try await settledGap(window)
+        print("[console-scroll-ios] after send gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "发出去：自己那条露在最下面")
+
+        mac.claudeReplies(String(repeating: "好的，已经合并 #2155，#2160 的 CI 还在跑。", count: 12))
+        await chat.sync()
+        composer.height = 96
+        gap = try await settledGap(window)
+        print("[console-scroll-ios] reply + keyboard down gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "Claude 回了、键盘收起：还在最后一条")
+    }
+
+    /// 往上翻着看旧的：转屏、新消息都不把人拽回底部。
+    func testDoesNotPullBackWhenScrolledUp() async throws {
+        let mac = FakeMac(items(120))
+        let chat = ConsoleRemoteChat(consoleID: UUID()) { mac.perform($0) }
+        await chat.sync()
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), rootView: AnyView(
+            Harness(chat: chat, composer: Composer())))
+        defer { window.isHidden = true }
+        _ = try await settledGap(window)
+        let scroll = try scrollView(in: window)
+        // 用户拖动往上翻（走真的拖动相位：程序设 contentOffset 不算用户在滚）。
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y - 3000), animated: false)
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        try? await Task.sleep(for: .milliseconds(300))
+        let before = scroll.contentOffset.y
+        mac.claudeReplies("新的一条")
+        await chat.sync()
+        try? await Task.sleep(for: .milliseconds(800))
+        print("[console-scroll-ios] scrolled up: before \(before) after \(scroll.contentOffset.y) gap \(gap(scroll))")
+        XCTAssertGreaterThan(gap(scroll), 1000, "往上翻着：新消息来了不拽回底部")
+    }
+
+    /// 在 Code 标签页里转屏：竖屏只有对话（窄），横屏列表与对话并排（宽过 700），对话的宽度跟着变。
+    func testRotatingInTheCodeTabKeepsTheLastMessageInView() async throws {
+        var portraitGap: CGFloat = .nan
+        let gap = try await openFromCodeTab(width: 390, count: 120) { window, host in
+            self.resize(window, host, to: CGSize(width: 844, height: 390))
+            try? await Task.sleep(for: .milliseconds(1500))
+            if let scroll = try? self.visibleConsoleScroll(in: window) { portraitGap = self.gap(scroll) }
+            self.resize(window, host, to: CGSize(width: 390, height: 844))
+            try? await Task.sleep(for: .milliseconds(1500))
+        }
+        print("[console-scroll-ios] code tab landscape gap \(portraitGap), back to portrait gap \(gap)")
+        XCTAssertLessThanOrEqual(abs(portraitGap), 2, "转成横屏（列表与对话并排）：还在最后一条")
+        XCTAssertLessThanOrEqual(abs(gap), 2, "转回竖屏：还在最后一条")
+    }
+
+    private func visibleConsoleScroll(in window: UIWindow) throws -> UIScrollView {
+        var visible: [UIScrollView] = []
+        func walk(_ view: UIView) {
+            if let scroll = view as? UIScrollView, window.bounds.intersects(scroll.convert(scroll.bounds, to: window)) {
+                visible.append(scroll)
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(window)
+        return try XCTUnwrap(visible.max { $0.contentSize.height < $1.contentSize.height })
+    }
+}

@@ -211,6 +211,11 @@ final class RemoteMacClient: Identifiable {
         Self.consolesChanged?(self)
     }
 
+    #if DEBUG
+    /// 测试：不握手，当作 Mac 声明了这些能力（挂界面的用例用，真链路走 `RemoteConsoleTests`）。
+    func adoptFeaturesForTesting(_ features: [String]) { macFeatures = features }
+    #endif
+
     /// 任何一台 Mac 推来的控制台列表变了（iOS 据此发本地通知，`MobileConsoleNotifier`）。没人接为 nil。
     static var consolesChanged: (@MainActor (RemoteMacClient) -> Void)?
 

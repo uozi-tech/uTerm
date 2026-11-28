@@ -169,12 +169,22 @@ private struct MobileConsoleBanner: View {
 
 // MARK: - 聊天
 
-/// 聊天记录：打开就在底部；在底部附近时来了新的跟着滚到底，往上翻着时不动。
-private struct MobileConsoleTranscript: View {
+/// 聊天记录：打开就在底部，之后一直跟着底部（同 Mac 的控制台）——来了新的、自己发了一条、弹出 / 收起键盘、转屏、
+/// 图片取到把内容撑高，都停在最后一条；自己往上翻了就不跟，翻回底部再跟。
+///
+/// 只在新消息来时跟一下不够（用户报的）：弹键盘、转屏不来新消息，却把视口挤矮或把行重新折过，底边就被挤出视口，
+/// 停在中间。所以盯的是「内容高、视口大小、底部垫的高度」，跟着的时候其中任何一个变了就补滚。
+struct MobileConsoleTranscript: View {
     let chat: ConsoleRemoteChat
     @State private var position = ScrollPosition(edge: .bottom)
-    /// 内容底边离可见区底边还有多远（0 = 在底部）。
+    /// 跟着底部。用户拖动时放下，停下来时在底部附近就再跟上。
+    @State private var followsTail = true
+    /// 内容底边离可见区底边还有多远（0 = 在底部，扣掉了输入区与键盘垫的那一截）。
     @State private var bottomGap: CGFloat = 0
+    @State private var pinning: Task<Void, Never>?
+
+    /// 停下来时离底部这么近算「在底部」，接着跟。
+    nonisolated static let followTolerance: CGFloat = 40
 
     var body: some View {
         ScrollView {
@@ -206,26 +216,57 @@ private struct MobileConsoleTranscript: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y
-                - geometry.containerSize.height
+            Self.gap(geometry)
         } action: { _, gap in
             bottomGap = gap
+        }
+        // 内容高、视口大小、底部垫的高度变了（新内容、图片、转屏、键盘）：跟着的时候补滚。不看偏移，滚动本身不触发。
+        .onScrollGeometryChange(for: Layout.self) { geometry in
+            Layout(contentHeight: geometry.contentSize.height, container: geometry.containerSize,
+                   bottomInset: geometry.contentInsets.bottom)
+        } action: { _, _ in
+            if followsTail { pinToBottom() }
+        }
+        .onScrollPhaseChange { _, phase, context in
+            switch phase {
+            case .tracking, .interacting:
+                followsTail = false
+                pinning?.cancel()
+            case .idle:
+                followsTail = Self.gap(context.geometry) <= Self.followTolerance
+            default:
+                break
+            }
         }
         .scrollDismissesKeyboard(.interactively)
         .mKeepsScrollContentInSafeArea()
         .onChange(of: chat.items.last?.id) { _, _ in
-            // 在底部附近（或者刚读出来）：跟到底。懒栈按估计的高度排，一次常常差一截，再量两次。
-            guard bottomGap < 120 else { return }
-            pinToBottom()
+            // 自己刚发的一条：不管翻到哪里都回到底部。
+            if chat.items.last?.role == .user { followsTail = true }
+            if followsTail { pinToBottom() }
         }
+        .onDisappear { pinning?.cancel() }
     }
 
+    private struct Layout: Equatable {
+        var contentHeight: CGFloat
+        var container: CGSize
+        var bottomInset: CGFloat
+    }
+
+    private static func gap(_ geometry: ScrollGeometry) -> CGFloat {
+        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y - geometry.containerSize.height
+    }
+
+    /// 滚到底。懒栈按估计的行高排，从远处一步跳过去常常差一截，排好之后再量：不在底部就再滚，直到落准或者用户接手。
     private func pinToBottom() {
-        Task { @MainActor in
-            for _ in 0..<3 {
+        pinning?.cancel()
+        pinning = Task { @MainActor in
+            for _ in 0 ..< 8 {
+                guard followsTail, !Task.isCancelled else { return }
                 position.scrollTo(edge: .bottom)
-                try? await Task.sleep(for: .milliseconds(60))
-                if bottomGap <= 1 { return }
+                try? await Task.sleep(for: .milliseconds(50))
+                if abs(bottomGap) <= 1 { return }
             }
         }
     }
