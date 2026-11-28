@@ -522,7 +522,8 @@ struct WorkspaceScreen: View {
         guard !visible else { return syncKeyboard(focusAfter: WorkspaceLayer.slideSettleSeconds) }
         // 收起：先滑、滑完再收键盘。当场收的话，终端交出键盘、键盘一走终端跟着变高重排重画，都压在滑出的
         // 头一帧上（vphone 120 Hz 实测：12 次里 11 次开头掉一帧 23–41 ms）。滑出期间键盘还在，停稳后再落下。
-        DispatchQueue.main.asyncAfter(deadline: .now() + WorkspaceLayer.slideSettleSeconds) {
+        Task {
+            try? await Task.sleep(for: .seconds(WorkspaceLayer.slideSettleSeconds))
             guard !store.showWorkspace else { return }
             workspace.collapseKeyboardsOnLeave()
             syncKeyboard()
@@ -538,7 +539,8 @@ struct WorkspaceScreen: View {
         #else
         workspace.handKeyboard(to: keyboardOwner)
         #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + (focusAfter ?? 0.05)) {
+        Task {
+            try? await Task.sleep(for: .seconds(focusAfter ?? 0.05))
             // 连接中页 / 收起态不做全局收起：上面可能叠着要输入的弹层；终端已按归属各自收了。
             guard store.connecting == nil, store.showWorkspace else { return }
             if let owner = keyboardOwner {

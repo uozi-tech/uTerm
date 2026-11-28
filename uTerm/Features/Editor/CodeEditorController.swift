@@ -139,7 +139,7 @@ final class CodeEditorController: NSObject {
     nonisolated(unsafe) private var clipFrameObserver: NSObjectProtocol?
 
     // MARK: PR-final — sameword emphasis debounce
-    private var sameWordDebounce: DispatchWorkItem?
+    private var sameWordDebounce: Task<Void, Never>?
 
     // MARK: 高亮（Track C 实现）
     func applyHighlights(_ pairs: [(NSRange, NSColor)]) {
@@ -687,23 +687,21 @@ extension CodeEditorController {
             clearEmphases(group: "sameword")
             return
         }
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, let text = self.textView?.string else { return }
-                guard let word = SameWordEmphasis.targetWord(in: text, selection: selection) else {
-                    self.clearEmphases(group: "sameword")
-                    return
-                }
-                let matches = SameWordEmphasis.matches(of: word, in: text)
-                // Don't outline the selection itself.
-                let filtered = matches.filter { $0 != selection }
-                self.applyEmphases(filtered, group: "sameword",
-                                   style: .outline(color: EditorTheme.sameWordOutline, fill: false),
-                                   active: nil)
+        sameWordDebounce = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            guard let self, let text = self.textView?.string else { return }
+            guard let word = SameWordEmphasis.targetWord(in: text, selection: selection) else {
+                self.clearEmphases(group: "sameword")
+                return
             }
+            let matches = SameWordEmphasis.matches(of: word, in: text)
+            // Don't outline the selection itself.
+            let filtered = matches.filter { $0 != selection }
+            self.applyEmphases(filtered, group: "sameword",
+                               style: .outline(color: EditorTheme.sameWordOutline, fill: false),
+                               active: nil)
         }
-        sameWordDebounce = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250), execute: work)
     }
 }
 

@@ -108,6 +108,27 @@ final class AgentStreamingPolicyTests: XCTestCase {
         XCTAssertEqual(log, ["second"])
     }
 
+    /// 到点了、但主线程正忙还没轮到它时被 `restart` / `cancel`：那一次也不能再执行（DispatchWorkItem.cancel 的语义，
+    /// 换成 Task 之后靠睡醒后再查一次 `isCancelled`）。
+    func testTailScrollCoalescerCancelAfterDeadlineButBeforeRunDrops() async throws {
+        let coalescer = TailScrollCoalescer(delay: 0.01)
+        var log: [String] = []
+        coalescer.restart { log.append("first") }
+        for _ in 0..<3 { await Task.yield() }        // 让它先开始计时
+        usleep(60_000)                               // 再占着主线程过了截止时间
+        coalescer.restart { log.append("second") }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(log, ["second"])
+
+        coalescer.schedule { log.append("dropped") }
+        for _ in 0..<3 { await Task.yield() }
+        usleep(60_000)
+        coalescer.cancel()
+        XCTAssertFalse(coalescer.isPending)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(log, ["second"])
+    }
+
     func testNearBottomPolicyAllowsShortContentAndToleranceBand() {
         XCTAssertTrue(AgentScrollPolicy.isNearBottom(
             visibleMaxY: 400, contentHeight: 300))

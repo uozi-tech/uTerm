@@ -89,7 +89,7 @@ final class RemoteDesktopCanvasView: UIView {
     /// 画面的像素比屏幕上要显示的少时（窗口模式：Mac 每点 2 像素，手机 3 像素）先放大到位再显示。
     private let upscaler = RemoteDesktopUpscaler()
     /// 向 Mac 报「此刻看得见哪一块」：停稳一小会儿才报，拖着不放时隔一段也报一次。
-    private var regionReport: DispatchWorkItem?
+    private var regionReport: Task<Void, Never>?
     private var lastRegionReport = Date.distantPast
     static let regionSettle: TimeInterval = 0.12
     static let regionMaxWait: TimeInterval = 0.3
@@ -320,9 +320,11 @@ final class RemoteDesktopCanvasView: UIView {
             reportVisibleRegion()
             return
         }
-        let work = DispatchWorkItem { [weak self] in self?.reportVisibleRegion() }
-        regionReport = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.regionSettle, execute: work)
+        regionReport = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.regionSettle))
+            guard !Task.isCancelled else { return }
+            self?.reportVisibleRegion()
+        }
     }
 
     private func reportVisibleRegion() {

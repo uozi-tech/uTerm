@@ -51,7 +51,7 @@ nonisolated enum AgentScrollPolicy {
 @MainActor
 final class TailScrollCoalescer {
     private let delay: Double
-    private var pending: DispatchWorkItem?
+    private var pending: Task<Void, Never>?
 
     init(delay: Double = AgentScrollPolicy.coalescingDelay) {
         self.delay = delay
@@ -78,13 +78,13 @@ final class TailScrollCoalescer {
     var isPending: Bool { pending != nil }
 
     private func arm(_ action: @escaping @MainActor () -> Void) {
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                self?.pending = nil
-                action()
-            }
+        let delay = delay
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            // `try?` 把取消吞掉了：被取消的（包括睡醒后、还没轮到主线程时）靠这一行不执行，同 DispatchWorkItem.cancel。
+            guard !Task.isCancelled else { return }
+            self?.pending = nil
+            action()
         }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 }

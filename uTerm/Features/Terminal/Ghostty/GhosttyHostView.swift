@@ -62,7 +62,7 @@ final class GhosttyContainerView: NSView {
     /// 「停稳再提交」的判定与顺延计时（与 iOS 的容器共用）。
     private let settler = TerminalResizeSettler()
     private var lastScrollbar: TerminalScrollbar?
-    private var hideIndicatorWork: DispatchWorkItem?
+    private var hideIndicatorWork: Task<Void, Never>?
 
     var isActive = false {
         didSet { if isActive, !oldValue { requestFocus() } }
@@ -233,9 +233,11 @@ final class GhosttyContainerView: NSView {
         guard let bar = lastScrollbar, bar.total > bar.len else { return }
         hideIndicatorWork?.cancel()
         scrollIndicator.setShown(true)
-        let work = DispatchWorkItem { [weak self] in self?.scrollIndicator.setShown(false) }
-        hideIndicatorWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+        hideIndicatorWork = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.scrollIndicator.setShown(false)
+        }
     }
 
     override func viewDidMoveToWindow() {

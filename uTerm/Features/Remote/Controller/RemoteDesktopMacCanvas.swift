@@ -67,7 +67,7 @@ final class RemoteDesktopCanvasNSView: NSView {
     private var contentFraction = CGSize(width: 1, height: 1)
     /// 放大后那台 Mac 只送来看得见的那一块（按原生像素）：画在这层里面，盖住下面那张整块的（同手机画布）。
     private let regionSpace = CALayer()
-    private var regionReport: DispatchWorkItem?
+    private var regionReport: Task<Void, Never>?
     private var lastRegionReport = Date.distantPast
     /// 放大倍数（1 = 整块适配进窗口）与指针最近的位置：放大时画面绕着指针走（`RemoteDesktopEventMapper.lensFrame`）。
     private var zoom: CGFloat = 1
@@ -301,9 +301,11 @@ final class RemoteDesktopCanvasNSView: NSView {
             reportVisibleRegion()
             return
         }
-        let work = DispatchWorkItem { [weak self] in self?.reportVisibleRegion() }
-        regionReport = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        regionReport = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            self?.reportVisibleRegion()
+        }
     }
 
     private func reportVisibleRegion() {
