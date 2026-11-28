@@ -33,7 +33,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let id = UUID()
         model.attach(TerminalSessionRegistrar(registry: registry, windowID: id, windowKind: TerminalWindowKind.terminal))
         registry.setTabOrder(forWindow: id) { [weak model] in
-            model?.groups.snapshot(LocalShellWindowModel.heldSessionID).tabOrder ?? []
+            model?.tabs.paneOrder(id: LocalShellWindowModel.heldSessionID) ?? []
         }
         registry.setCodeTabs(forWindow: id) { [weak model] in model?.remoteCodeTabs() ?? [] }
         registry.setCloser(forWindow: id) { [weak model] paneID in model?.close(paneID) ?? false }
@@ -61,7 +61,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
     private func codeTab(in model: LocalShellWindowModel, _ source: AgentHistoryFakeSource) async throws
         -> (id: UUID, code: CodeTabModel) {
         let id = model.openCodeTab(directory: Self.shop)
-        let code = try XCTUnwrap(model.groups.tab(id)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(id)?.payload.codeTab)
         code.install(await connection(source))
         return (id, code)
     }
@@ -247,7 +247,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let result8 = await model.performCodeTabAction(action)
         XCTAssertEqual(try success(result8, action), run.id, "同一个会话")
         XCTAssertTrue(code.runs.isEmpty)
-        XCTAssertNotNil(model.groups.locateTab(run.id), "成了普通标签")
+        XCTAssertNotNil(model.tabs.locate(run.id), "成了普通标签")
         XCTAssertEqual(registry.codeTabs().first?.runs, [])
 
         let result9 = await model.performCodeTabAction(action)
@@ -284,7 +284,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
 
         let opened = await waitUntil { model.hasCodeTab }
         XCTAssertTrue(opened)
-        let tab = try XCTUnwrap(model.groups.allTabs.first { $0.payload.codeTab != nil })
+        let tab = try XCTUnwrap(model.tabs.panes.first { $0.payload.codeTab != nil })
         let code = try XCTUnwrap(tab.payload.codeTab)
         XCTAssertEqual(code.newSessionDirectory, Self.shop)
         try await Task.sleep(for: .milliseconds(150))
@@ -294,7 +294,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let id = try success(await task.value, action)
         XCTAssertEqual(code.runs.map(\.id), [id])
         XCTAssertEqual(model.active?.id, tab.id)
-        XCTAssertNotNil(model.groups.locateTab(shell), "原来的标签不动")
+        XCTAssertNotNil(model.tabs.locate(shell), "原来的标签不动")
     }
 
     func test_code_tab_that_never_gets_its_list_fails_in_time() async throws {
@@ -327,7 +327,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let moved = await LocalShellCodeTabActions.perform(move, windows: [recent, owner],
                                                            openWindow: { _ in .failure(.init(message: "")) })
         XCTAssertEqual(try success(moved, move), id)
-        XCTAssertNotNil(owner.groups.locateTab(id))
+        XCTAssertNotNil(owner.tabs.locate(id))
 
         let missing = RemoteCodeTabAction(action: .restart, session: UUID())
         let result = await LocalShellCodeTabActions.perform(missing, windows: [recent, owner],
@@ -354,13 +354,13 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let hasTab = await waitUntil { opened.model?.hasCodeTab == true }
         XCTAssertTrue(hasTab)
         let model = try XCTUnwrap(opened.model)
-        let code = try XCTUnwrap(model.groups.allTabs.first { $0.payload.codeTab != nil }?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.panes.first { $0.payload.codeTab != nil }?.payload.codeTab)
         code.install(await connection(fake))
 
         let id = try success(await task.value, action)
         XCTAssertEqual(opened.directories, [Self.shop])
-        XCTAssertEqual(model.groups.allTabs.count, 1, "只留 Code 标签页")
-        XCTAssertNotNil(model.groups.allTabs.first?.payload.codeTab)
+        XCTAssertEqual(model.tabs.panes.count, 1, "只留 Code 标签页")
+        XCTAssertNotNil(model.tabs.panes.first?.payload.codeTab)
         XCTAssertEqual(code.runs.map(\.id), [id])
         XCTAssertEqual(code.runs.first?.path, fake.sessionPath(session("a")))
 

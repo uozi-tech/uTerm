@@ -472,6 +472,7 @@
 				Features/Workspace/Views/SplitContainerView.swift,
 				Features/Workspace/Views/StatusBarView.swift,
 				Features/Workspace/Views/TerminalArea.swift,
+				Features/Workspace/Views/TerminalWindowTabs.swift,
 				Features/Workspace/Views/WorkspaceCenter.swift,
 				Features/Workspace/Views/WorkspaceChrome.swift,
 				Features/Workspace/Views/WorkspaceCloseShortcut.swift,

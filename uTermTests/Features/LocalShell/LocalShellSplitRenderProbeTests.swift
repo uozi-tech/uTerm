@@ -17,7 +17,11 @@ final class LocalShellSplitRenderProbeTests: XCTestCase {
         let windowID = UUID()
         LocalShellWindowRouter.shared.register(windowID: windowID, window: nil, model: model)
         let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 960, height: 560))
-        let host = NSHostingView(rootView: LocalShellTerminalArea(model: model))
+        // 「＋」在标题栏的标签条后面（`LocalShellNewTabButton`），终端区在下面。
+        let host = NSHostingView(rootView: VStack(spacing: 0) {
+            LocalShellNewTabButton(model: model)
+            LocalShellTerminalArea(model: model)
+        })
         host.frame = NSRect(origin: .zero, size: NSSize(width: 960, height: 560))
         window.contentView = host
         defer {
@@ -28,7 +32,7 @@ final class LocalShellSplitRenderProbeTests: XCTestCase {
         }
 
         let tab = model.addTab(directory: "/usr/bin")
-        let pane = try XCTUnwrap(model.groups.tab(tab)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(tab)?.payload)
         await waitUntil("shell 起来") { pane.session.connectionState == .connected }
         pane.session.writeRemoteInput(Data("cd /usr/lib\n".utf8))
         await waitUntil("问到新目录") { pane.workingDirectory == "/usr/lib" }
@@ -41,7 +45,7 @@ final class LocalShellSplitRenderProbeTests: XCTestCase {
         XCTAssertEqual(listed.first, "/usr/lib")
 
         let second = model.addTab(directory: try XCTUnwrap(listed.first))
-        let secondPane = try XCTUnwrap(model.groups.tab(second)?.payload)
+        let secondPane = try XCTUnwrap(model.tabs.pane(second)?.payload)
         await waitUntil("新标签的 shell 起来") { secondPane.session.connectionState == .connected }
         let backend = try XCTUnwrap(secondPane.session.backend as? LocalShellBackend)
         let started = await backend.workingDirectory()
@@ -67,14 +71,15 @@ final class LocalShellSplitRenderProbeTests: XCTestCase {
 
         let first = model.addTab()
         let second = model.addTab()
-        let panes = try [first, second].map { try XCTUnwrap(model.groups.tab($0)?.payload) }
+        let panes = try [first, second].map { try XCTUnwrap(model.tabs.pane($0)?.payload) }
         await waitUntil("两个 shell 都起来") {
             panes.allSatisfy { $0.session.connectionState == .connected }
         }
 
-        let group = try XCTUnwrap(model.groups.activeGroupID)
-        model.groups.moveTab(second, toGroup: group, zone: .trailing)
-        XCTAssertEqual(model.groups.groupCount, 2)
+        // 第二个标签拖到第一个标签的终端右边：并成一个标签里的两格。
+        let target = try XCTUnwrap(model.tabs.locate(first))
+        target.tab.groups.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: second)), toGroup: target.groupID, zone: .trailing)
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 2)
 
         func frame(_ pane: LocalShellPane) -> NSRect {
             let view = pane.session.ghostty.view

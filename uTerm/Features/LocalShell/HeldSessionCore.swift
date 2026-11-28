@@ -272,7 +272,11 @@ nonisolated private final class HolderSessionReceiver: @unchecked Sendable {
 nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     /// 写下这份布局的时刻（Unix 秒）。
     var revision: Double
+    /// 旧格式：一棵 VSCode 编辑组树。新版照写一份（每个标签的窗格依次排进一个组，`TerminalTabsSnapshot.legacyTree`），
+    /// 给更早的版本读：它们按它接回会话，分屏丢掉、顺序不丢。新版读 `windowTabs`，没有才从它迁移。
     var tree: UPaneGroupsSnapshot<UUID>
+    /// 新格式：窗口的标签条，每个标签一棵分屏树（`TerminalTabsModel`）。旧版写的没有。
+    var windowTabs: TerminalTabsSnapshot<UUID>?
     /// 窗口的位置与大小。旧版写的、还没挂上窗口时写的没有。
     var window: HeldWindowFrame? = nil
     /// 窗口里的 Code 标签页（树里记着它们的 id）。旧版写的没有。
@@ -282,16 +286,30 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
          codeTabs: [CodeTabRecord]? = nil) {
         self.revision = revision
         self.tree = tree
+        self.windowTabs = nil
         self.window = window
         self.codeTabs = codeTabs
     }
 
+    init(revision: Double, tabs: TerminalTabsSnapshot<UUID>, window: HeldWindowFrame? = nil,
+         codeTabs: [CodeTabRecord]? = nil) {
+        self.revision = revision
+        self.tree = tabs.legacyTree
+        self.windowTabs = tabs
+        self.window = window
+        self.codeTabs = codeTabs
+    }
+
+    /// 窗口的标签：新版写的照原样，旧版写的从旧树迁移（每个窗格一个标签）。
+    var tabs: TerminalTabsSnapshot<UUID> { windowTabs ?? TerminalTabsSnapshot(legacy: tree) }
+
     /// Code 标签页那一段是别的版本写的、解不开时当没有：不连累整份布局（标签顺序和分屏照样还原，
-    /// 里面的会话退回普通终端标签页）。
+    /// 里面的会话退回普通终端标签页）。标签条那一段同理，解不开就退回旧树。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         revision = try container.decode(Double.self, forKey: .revision)
         tree = try container.decode(UPaneGroupsSnapshot<UUID>.self, forKey: .tree)
+        windowTabs = try? container.decodeIfPresent(TerminalTabsSnapshot<UUID>.self, forKey: .windowTabs)
         window = try container.decodeIfPresent(HeldWindowFrame.self, forKey: .window)
         codeTabs = try? container.decodeIfPresent([CodeTabRecord].self, forKey: .codeTabs)
     }
@@ -424,6 +442,76 @@ extension UPaneGroupsModel {
     }
 }
 
+extension TerminalTabsModel {
+    /// 远控给接入的设备排的标签顺序（会话 id）。`id` 为 nil 的窗格（Code 标签页、文件）不算。
+    func paneOrder(id: (UPaneTab<Payload>) -> UUID?) -> [UUID] { panes.compactMap(id) }
+
+    /// 照远控那边的顺序排标签：每个标签按它里面最靠前的那个会话在 `order` 里的位置排；不在 `order` 里的标签
+    /// 留在原来的相对位置（排在它前面那个标签之后）。标签里的分屏不动，当前标签不变。返回动没动。
+    @discardableResult
+    func arrangeTabs(by order: [UUID], id: (UPaneTab<Payload>) -> UUID?) -> Bool {
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let keyed = tabs.map { tab in (tab.id, tab.groups.allTabs.compactMap(id).compactMap { rank[$0] }.min()) }
+        let ranked = keyed.filter { $0.1 != nil }
+        let sortedRanked = ranked.sorted { $0.1! < $1.1! }.map(\.0)
+        // 只在有名次的标签原来占的位置之间换，没有名次的原地不动。
+        var slots = sortedRanked.makeIterator()
+        let arranged = keyed.map { $0.1 == nil ? $0.0 : slots.next()! }
+        guard arranged != tabs.map(\.id) else { return false }
+        let active = activeTabID
+        for (index, tabID) in arranged.enumerated().reversed() {
+            let next = index + 1 < arranged.count ? UPaneReorderSlot.before(arranged[index + 1]) : .end
+            moveTab(tabID, to: next)
+        }
+        activeTabID = active
+        return true
+    }
+
+    /// 接回上次留下的会话（同 `UPaneGroupsModel.adoptHeldSessions` 的约定）：模型空着时照布局放回标签与分屏，
+    /// 布局里没有的会话交给 `append`（各开一个标签），Code 标签页（`extras`）由 `makeExtra` 开回来。
+    /// 模型里已经有标签时，补进来的 Code 标签页开在布局里排在它前面、现在在场的那个会话所在的标签后面，不抢当前标签。
+    /// 返回是否套用了布局（模型原本空着）。
+    @discardableResult
+    func adoptHeldSessions(_ ids: [UUID], layout: HeldSessionLayout?, id: (UPaneTab<Payload>) -> UUID?,
+                           make: (UUID) -> UPaneTab<Payload>, append: (UUID) -> Void,
+                           extras: [UUID] = [], makeExtra: (UUID) -> UPaneTab<Payload>? = { _ in nil }) -> Bool {
+        let existing = Set(panes.compactMap(id))
+        var remaining = ids.filter { !existing.contains($0) }
+        let wantedExtras = Set(extras).subtracting(existing).subtracting(remaining)
+        var remainingExtras = extras.filter { wantedExtras.contains($0) }
+        var applied = false
+        if isEmpty, let layout {
+            let wanted = Set(remaining)
+            var placed: Set<UUID> = []
+            restore(layout.tabs) { id -> UPaneTab<Payload>? in
+                if wanted.contains(id), placed.insert(id).inserted { return make(id) }
+                if wantedExtras.contains(id), placed.insert(id).inserted { return makeExtra(id) }
+                return nil
+            }
+            remaining.removeAll { placed.contains($0) }
+            remainingExtras.removeAll { placed.contains($0) }
+            applied = true
+        }
+        let active = activeTabID
+        for id in remaining { append(id) }
+        let order = layout?.tabs.paneOrder ?? []
+        for extra in remainingExtras {
+            guard let tab = makeExtra(extra) else { continue }
+            var present: [UUID: UUID] = [:]
+            for pane in panes {
+                if let key = id(pane), present[key] == nil { present[key] = pane.id }
+            }
+            let position = order.firstIndex(of: extra) ?? 0
+            let before = order[..<min(position, order.count)].reversed().first { present[$0] != nil }
+                .flatMap { present[$0] }
+            openPane(tab, after: before.flatMap { tabID(ofPane: $0) } ?? tabs.last?.id)
+        }
+        // 补进来的标签不抢前台：布局里（或原来）的当前标签还回去。
+        if let active, !remaining.isEmpty || !remainingExtras.isEmpty { activateTab(active) }
+        return applied
+    }
+}
+
 /// 退出 App 时把各窗口还攒着没写的布局写出去（`TerminalQuitPolicy.applicationWillTerminate`）。
 /// 写布局的地方是泛型的，这里只记一个「立刻写」的入口。
 @MainActor
@@ -447,10 +535,10 @@ enum HeldLayoutWriters {
 /// 布局一变（重排、拆分、跨组拖动、关标签、拖分隔条、切前台标签、窗口挪动或改大小）就把新布局交给 `write`。
 /// 拖分隔条每帧都在变，攒一小会儿再写；退出 App 时攒着的那份立刻写（`HeldLayoutWriters.flushPending`）。
 @MainActor
-final class HeldLayoutWriter<Payload> {
-    private weak var groups: UPaneGroupsModel<Payload>?
+final class HeldLayoutWriter {
     private let delay: Duration
-    private let id: (UPaneTab<Payload>) -> UUID?
+    /// 此刻的标签与分屏（标签记成会话 id）。返回 nil = 模型已经没了，不再写。观察时读它。
+    private let tabs: @MainActor () -> TerminalTabsSnapshot<UUID>?
     private let write: @MainActor (HeldSessionLayout) -> Void
     /// 窗口里的 Code 标签页此刻的样子（跑着哪些会话、看着哪一个）。它们变了也要重写：观察时一并读。
     private let codeTabs: @MainActor () -> [CodeTabRecord]
@@ -461,13 +549,28 @@ final class HeldLayoutWriter<Payload> {
     /// 窗口最近的位置（`HeldWindowTracker` 报来）。
     private var window: HeldWindowFrame?
 
-    init(groups: UPaneGroupsModel<Payload>, delay: Duration = .milliseconds(300),
-         id: @escaping (UPaneTab<Payload>) -> UUID?,
-         codeTabs: @escaping @MainActor () -> [CodeTabRecord] = { [] },
-         write: @escaping @MainActor (HeldSessionLayout) -> Void) {
-        self.groups = groups
+    /// `id` 返回 nil 的窗格（文件预览）不进布局。
+    convenience init<Payload>(tabs model: TerminalTabsModel<Payload>, delay: Duration = .milliseconds(300),
+                              id: @escaping (UPaneTab<Payload>) -> UUID?,
+                              codeTabs: @escaping @MainActor () -> [CodeTabRecord] = { [] },
+                              write: @escaping @MainActor (HeldSessionLayout) -> Void) {
+        self.init(delay: delay, tabs: { [weak model] in model?.snapshot(id) }, codeTabs: codeTabs, write: write)
+    }
+
+    /// 旧的编辑组树（还没换成标签条的窗口）：写成每个窗格一个标签。
+    convenience init<Payload>(groups: UPaneGroupsModel<Payload>, delay: Duration = .milliseconds(300),
+                              id: @escaping (UPaneTab<Payload>) -> UUID?,
+                              codeTabs: @escaping @MainActor () -> [CodeTabRecord] = { [] },
+                              write: @escaping @MainActor (HeldSessionLayout) -> Void) {
+        self.init(delay: delay, tabs: { [weak groups] in
+            groups.map { TerminalTabsSnapshot(legacy: $0.snapshot(id)) }
+        }, codeTabs: codeTabs, write: write)
+    }
+
+    init(delay: Duration, tabs: @escaping @MainActor () -> TerminalTabsSnapshot<UUID>?,
+         codeTabs: @escaping @MainActor () -> [CodeTabRecord], write: @escaping @MainActor (HeldSessionLayout) -> Void) {
         self.delay = delay
-        self.id = id
+        self.tabs = tabs
         self.codeTabs = codeTabs
         self.write = write
         observe()
@@ -506,16 +609,16 @@ final class HeldLayoutWriter<Payload> {
         pending?.cancel()
         pending = nil
         isDirty = false
-        guard !isStopped, let groups else { return }
+        guard !isStopped, let tabs = tabs() else { return }
         let codeTabs = codeTabs()
-        write(HeldSessionLayout(revision: Date().timeIntervalSince1970, tree: groups.snapshot(id), window: window,
+        write(HeldSessionLayout(revision: Date().timeIntervalSince1970, tabs: tabs, window: window,
                                 codeTabs: codeTabs.isEmpty ? nil : codeTabs))
     }
 
     private func observe() {
-        guard !isStopped, let groups else { return }
+        guard !isStopped else { return }
         withObservationTracking {
-            _ = groups.snapshot(id)
+            _ = tabs()
             _ = codeTabs()
         } onChange: { [weak self] in
             // 布局模型只在主线程上改，回调同步跑在改它的那一刻。

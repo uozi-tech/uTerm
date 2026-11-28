@@ -61,7 +61,7 @@ final class CodeTabNewSessionShellTests: XCTestCase {
         // 标签页是在别的目录里打开的；起始页上换成选的那个。
         let opened = ClaudeProjectPath.normalized(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         let codeID = model.openCodeTab(directory: opened)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         code.install(await connection(command: "pwd; head -n 1", directory: opened))
         XCTAssertEqual(code.detail, .empty, "右边是起始页", file: file, line: line)
 
@@ -83,7 +83,7 @@ final class CodeTabNewSessionShellTests: XCTestCase {
         run.session.writeRemoteInput(Data("bye\n".utf8))
         // 新会话没有对话记录：终端留着、标成已结束（见 `CodeTabRunExitTests`）。
         await wait("会话收尾") { code.runs.first { $0.id == run.id }?.isEnded ?? true }
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [codeID], file: file, line: line)
+        XCTAssertEqual(model.tabs.panes.map(\.id), [codeID], file: file, line: line)
         XCTAssertEqual(code.newSessionDirectory, directory, "选的目录留着，下次新开还在这里", file: file, line: line)
     }
 

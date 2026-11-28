@@ -55,7 +55,7 @@ final class CodeTabHolderRestoreTests: XCTestCase {
         let directory = NSTemporaryDirectory()
         let before = model(windowID: windowID)
         let codeID = before.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(before.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(before.tabs.pane(codeID)?.payload.codeTab)
         // 一个一直在跑，一个在 App 不在时跑完。
         let long = try XCTUnwrap(code.startNewSession(tool: .claude, command: "sleep 600", directory: directory))
         let short = try XCTUnwrap(code.startNewSession(tool: .codex, command: "sleep 4", directory: directory))
@@ -90,8 +90,8 @@ final class CodeTabHolderRestoreTests: XCTestCase {
         let after = model(windowID: windowID)
         restorer.adoptPending(windowID: windowID, into: after)
 
-        XCTAssertEqual(after.groups.allTabs.map(\.id), [codeID], "Code 标签页回来了，里面的会话没变成普通标签页")
-        let back = try XCTUnwrap(after.groups.tab(codeID)?.payload.codeTab)
+        XCTAssertEqual(after.tabs.panes.map(\.id), [codeID], "Code 标签页回来了，里面的会话没变成普通标签页")
+        let back = try XCTUnwrap(after.tabs.pane(codeID)?.payload.codeTab)
         XCTAssertEqual(back.runs.map(\.id), [long.id, short.id], "会话回到这个标签页里")
         XCTAssertEqual(back.runs.map(\.tool), [.claude, .codex])
 
@@ -123,7 +123,7 @@ final class CodeTabHolderRestoreTests: XCTestCase {
         let directory = NSTemporaryDirectory()
         let before = model(windowID: windowID)
         let codeID = before.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(before.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(before.tabs.pane(codeID)?.payload.codeTab)
         let working = try XCTUnwrap(code.startNewSession(tool: .claude, command: Self.reporting("working"),
                                                          directory: directory))
         let idle = try XCTUnwrap(code.startNewSession(tool: .claude, command: Self.reporting("idle"),
@@ -161,7 +161,7 @@ final class CodeTabHolderRestoreTests: XCTestCase {
         await restorer.restore()
         let after = model(windowID: windowID)
         restorer.adoptPending(windowID: windowID, into: after)
-        let back = try XCTUnwrap(after.groups.tab(codeID)?.payload.codeTab)
+        let back = try XCTUnwrap(after.tabs.pane(codeID)?.payload.codeTab)
         XCTAssertEqual(back.runs.map(\.id), [working.id, idle.id])
 
         let restored = await wait { states(back) == expected }

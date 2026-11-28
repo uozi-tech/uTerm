@@ -28,7 +28,7 @@ final class CodeTabSingleTests: XCTestCase {
     }
 
     private func codeTabs(_ model: LocalShellWindowModel) -> [UUID] {
-        model.groups.allTabs.filter { $0.payload.codeTab != nil }.map(\.id)
+        model.tabs.panes.filter { $0.payload.codeTab != nil }.map(\.id)
     }
 
     private func codeTabs(_ workspace: WorkspaceModel, host: UUID? = nil) -> [UUID] {
@@ -42,15 +42,15 @@ final class CodeTabSingleTests: XCTestCase {
     func testLocalSecondOpenFocusesTheExistingCodeTabAndTakesTheDirectory() throws {
         let model = localModel()
         model.addTab(directory: Self.shop)
-        let codeID = model.openCodeTab(in: model.groups.activeGroupID)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let codeID = model.openCodeTabFromActivePane()
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
         XCTAssertEqual(code.detail, .terminal(run.id))
 
         // 从另一个 shell（在别的目录）再按一次 Code。
         model.addTab(directory: Self.blog)
         XCTAssertNotEqual(model.active?.id, codeID)
-        XCTAssertEqual(model.openCodeTab(in: model.groups.activeGroupID), codeID, "已经有了：切过去，不再开")
+        XCTAssertEqual(model.openCodeTabFromActivePane(), codeID, "已经有了：切过去，不再开")
         XCTAssertEqual(codeTabs(model), [codeID])
         XCTAssertEqual(model.active?.id, codeID)
         XCTAssertEqual(code.newSessionDirectory, Self.blog, "要的目录同新开时一样记成「新会话」的目录")
@@ -67,48 +67,46 @@ final class CodeTabSingleTests: XCTestCase {
         XCTAssertEqual(code.reveal, reveal)
 
         // 前台就是这个 Code 标签页时再按：只是停在这里，不拿它自己记着的目录再定位一次列表。
-        XCTAssertEqual(model.openCodeTab(in: model.groups.activeGroupID), codeID)
+        XCTAssertEqual(model.openCodeTabFromActivePane(), codeID)
         XCTAssertEqual(code.reveal, reveal)
         XCTAssertEqual(codeTabs(model), [codeID])
         model.disposeAll()
     }
 
-    func testLocalOpenFromAnotherGroupFocusesTheCodeTabWhereItIs() throws {
+    func testLocalOpenFromAnotherPaneFocusesTheCodeTabWhereItIs() throws {
         let model = localModel()
         let left = model.addTab(directory: Self.shop)
         let codeID = model.openCodeTab(directory: Self.shop)
-        let codeGroup = try XCTUnwrap(model.groups.locateTab(codeID)?.groupID)
-        model.splitActiveGroup(direction: .horizontal)
-        let otherGroup = try XCTUnwrap(model.groups.activeGroupID)
-        XCTAssertNotEqual(otherGroup, codeGroup)
+        let codeTab = try XCTUnwrap(model.tabs.tabID(ofPane: codeID))
+        // Code 标签页旁边分出一格 shell，焦点在那一格。
+        model.splitActivePane(direction: .horizontal)
+        XCTAssertNotEqual(model.active?.id, codeID)
 
-        XCTAssertEqual(model.openCodeTab(in: otherGroup), codeID, "标签条上的 Code 按钮在哪个组按都切到那一个")
+        XCTAssertEqual(model.openCodeTabFromActivePane(), codeID, "「＋」菜单在哪一格按都切到那一个")
         XCTAssertEqual(codeTabs(model), [codeID])
-        XCTAssertEqual(model.groups.activeGroupID, codeGroup)
+        XCTAssertEqual(model.tabs.activeTabID, codeTab)
         XCTAssertEqual(model.active?.id, codeID)
 
         // 右键「历史会话…」同一条规则。
-        let shell = try XCTUnwrap(model.groups.tab(left)?.payload)
-        model.groups.activateTab(groupID: codeGroup, index: 0)
+        let shell = try XCTUnwrap(model.tabs.pane(left)?.payload)
+        model.tabs.activatePane(left)
         model.showCodeTab(for: shell)
         XCTAssertEqual(codeTabs(model), [codeID])
         XCTAssertEqual(model.active?.id, codeID)
         model.disposeAll()
     }
 
-    func testLocalCodeTabIsNotClonedWhenDraggedToItsOwnGroupEdge() throws {
+    /// 在 Code 标签页上分屏：旁边开的是一个 shell，不会再出一个 Code 标签页（这台 Mac 只开一个）。
+    func testLocalSplittingTheCodeTabOpensAShellNotASecondCodeTab() throws {
         let model = localModel()
         model.addTab()
         let codeID = model.openCodeTab(directory: Self.shop)
-        let group = try XCTUnwrap(model.groups.locateTab(codeID)?.groupID)
-        model.groups.moveTab(codeID, toGroup: group, zone: .trailing)
-        let codeGroup = try XCTUnwrap(model.groups.locateTab(codeID)?.groupID)
-        XCTAssertEqual(model.groups.groups[codeGroup]?.tabs.count, 1, "先挪成单独一组")
 
-        // 组里唯一的标签拖到本组边缘本来要克隆一份：Code 标签页不克隆。
-        model.groups.moveTab(codeID, toGroup: codeGroup, zone: .trailing)
+        model.splitActivePane(direction: .horizontal)
+
         XCTAssertEqual(codeTabs(model), [codeID])
-        XCTAssertEqual(model.groups.groups.count, 2)
+        XCTAssertEqual(model.tabs.tab(try XCTUnwrap(model.tabs.tabID(ofPane: codeID)))?.groups.groupCount, 2)
+        XCTAssertEqual(model.active?.isTerminal, true)
         model.disposeAll()
     }
 
@@ -117,12 +115,12 @@ final class CodeTabSingleTests: XCTestCase {
         let first = localModel(windowID: firstWindow)
         first.addTab(directory: Self.shop)
         let codeID = first.openCodeTab(directory: Self.shop)
-        let code = try XCTUnwrap(first.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(first.tabs.pane(codeID)?.payload.codeTab)
         first.addTab()
 
         let second = localModel()
         second.addTab(directory: Self.blog)
-        XCTAssertEqual(second.openCodeTab(in: second.groups.activeGroupID), codeID, "本机算一台：切到另一个窗口里的那个")
+        XCTAssertEqual(second.openCodeTabFromActivePane(), codeID, "本机算一台：切到另一个窗口里的那个")
         XCTAssertTrue(codeTabs(second).isEmpty, "这个窗口不另开")
         XCTAssertEqual(first.active?.id, codeID, "那个窗口里切过去")
         XCTAssertEqual(code.newSessionDirectory, Self.blog)
@@ -137,7 +135,7 @@ final class CodeTabSingleTests: XCTestCase {
         // 那个窗口关了：这里自己开。
         first.disposeAll()
         registry.forgetWindow(firstWindow)
-        let reopened = second.openCodeTab(in: second.groups.activeGroupID)
+        let reopened = second.openCodeTabFromActivePane()
         XCTAssertEqual(codeTabs(second), [reopened])
         XCTAssertNotEqual(reopened, codeID)
         second.disposeAll()
@@ -228,12 +226,12 @@ final class CodeTabSingleTests: XCTestCase {
         let model = localModel()
         model.adopt([(shell, 1), (runA, 2), (runB, 3)], layout: layout)
         XCTAssertEqual(codeTabs(model), [codeA, codeB], "两个都接回，不合并、不关")
-        let a = try XCTUnwrap(model.groups.tab(codeA)?.payload.codeTab)
-        let b = try XCTUnwrap(model.groups.tab(codeB)?.payload.codeTab)
+        let a = try XCTUnwrap(model.tabs.pane(codeA)?.payload.codeTab)
+        let b = try XCTUnwrap(model.tabs.pane(codeB)?.payload.codeTab)
         XCTAssertEqual(a.runs.map(\.id), [runA])
         XCTAssertEqual(b.runs.map(\.id), [runB])
 
-        XCTAssertEqual(model.openCodeTab(in: model.groups.activeGroupID), codeA, "再开：切到第一个")
+        XCTAssertEqual(model.openCodeTabFromActivePane(), codeA, "再开：切到第一个")
         XCTAssertEqual(model.openCodeTab(directory: Self.blog), codeA)
         XCTAssertEqual(codeTabs(model), [codeA, codeB])
         XCTAssertEqual(b.runs.map(\.id), [runB], "第二个里的会话照旧跑着")
@@ -242,7 +240,7 @@ final class CodeTabSingleTests: XCTestCase {
 
         let other = localModel()
         other.addTab()
-        XCTAssertEqual(other.openCodeTab(in: other.groups.activeGroupID), codeA, "别的本机终端窗口也切到第一个")
+        XCTAssertEqual(other.openCodeTabFromActivePane(), codeA, "别的本机终端窗口也切到第一个")
         XCTAssertTrue(codeTabs(other).isEmpty)
         other.disposeAll()
         model.disposeAll()

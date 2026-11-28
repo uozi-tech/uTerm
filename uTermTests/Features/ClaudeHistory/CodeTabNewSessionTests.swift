@@ -222,7 +222,7 @@ final class CodeTabNewSessionTests: XCTestCase {
 
     func testLocalShellWindowCodeTabPicksFoldersLocallyAndSSHTypesPaths() throws {
         let model = LocalShellWindowModel(startShell: { _ in })
-        let local = try XCTUnwrap(model.groups.tab(model.openCodeTab(directory: "/Users/demo"))?.payload.codeTab)
+        let local = try XCTUnwrap(model.tabs.pane(model.openCodeTab(directory: "/Users/demo"))?.payload.codeTab)
         XCTAssertEqual(local.directoryChooser, .localFolder)
         let workspace = WorkspaceModel()
         let codeID = workspace.openCodeTab(serverID: UUID(), hostName: "h", directory: nil)

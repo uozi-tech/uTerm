@@ -85,7 +85,7 @@ enum LocalShellCodeTabActions {
             }
             return await model.performCodeTabAction(action, historyWait: historyWait)
         case .resume, .start:
-            let owner = action.tab.flatMap { tab in windows.first { $0.groups.tab(tab)?.payload.codeTab != nil } }
+            let owner = action.tab.flatMap { tab in windows.first { $0.tabs.pane(tab)?.payload.codeTab != nil } }
                 ?? windows.first { $0.hasCodeTab }
                 ?? windows.first
             if let owner { return await owner.performCodeTabAction(action, historyWait: historyWait) }
@@ -95,7 +95,7 @@ enum LocalShellCodeTabActions {
             case .success(let opened):
                 let result = await opened.model.performCodeTabAction(action, historyWait: historyWait)
                 // 窗口是替这次请求开的：Code 标签页开出来了就关掉它起的那个 shell，窗口里只留 Code 标签页。
-                if opened.model.hasCodeTab, opened.model.groups.locateTab(opened.firstPane) != nil {
+                if opened.model.hasCodeTab, opened.model.tabs.pane(opened.firstPane) != nil {
                     opened.model.close(opened.firstPane)
                 }
                 return result
@@ -180,23 +180,22 @@ extension CodeTabActionHost {
 
 extension LocalShellWindowModel: CodeTabActionHost {
     /// 这个窗口里有 Code 标签页。
-    var hasCodeTab: Bool { groups.allTabs.contains { $0.payload.codeTab != nil } }
+    var hasCodeTab: Bool { tabs.panes.contains { $0.payload.codeTab != nil } }
 
     func codeTabHolding(_ session: UUID) -> (tabID: UUID, code: CodeTabModel)? {
         codeTab(running: session).map { ($0.tab.id, $0.code) }
     }
 
-    func hasTerminalTab(_ session: UUID) -> Bool { groups.locateTab(session) != nil }
+    func hasTerminalTab(_ session: UUID) -> Bool { tabs.pane(session) != nil }
 
     /// 这台 Mac 的 Code 标签页在别的窗口里时为 nil（`LocalShellCodeTabActions.perform` 不会这样交过来）。
     func codeTabForRemote(_ action: RemoteCodeTabAction) -> CodeTabModel? {
         let id = hasCodeTab ? focusCodeTab(directory: nil) : Optional(openCodeTab(directory: action.directory))
-        return id.flatMap { groups.tab($0)?.payload.codeTab }
+        return id.flatMap { tabs.pane($0)?.payload.codeTab }
     }
 
     func activateCodeTab(_ id: UUID) {
-        guard let at = groups.locateTab(id) else { return }
-        groups.activateTab(groupID: at.groupID, index: at.index)
+        tabs.activatePane(id)
     }
 }
 

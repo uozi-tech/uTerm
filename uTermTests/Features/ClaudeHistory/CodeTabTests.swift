@@ -354,8 +354,8 @@ final class CodeTabTests: XCTestCase {
     /// 回到起始页之后再按才照旧（唯一的标签页时关窗口，否则关标签页）。
     func testLocalShellCloseShortcutEndsTheDisplayedSessionFirst() async throws {
         let model = LocalShellWindowModel(startShell: { _ in })
-        let codeID = model.openCodeTab(in: model.groups.activeGroupID)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let codeID = model.openCodeTabFromActivePane()
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
         let pane = try XCTUnwrap(run.terminal as? LocalShellPane)
         defer { model.disposeAll() }
@@ -366,18 +366,18 @@ final class CodeTabTests: XCTestCase {
         XCTAssertTrue(pane.isDisposed, "结束右边那个会话（没连上：没有前台程序，不问）")
         XCTAssertTrue(code.runs.isEmpty)
         XCTAssertEqual(code.detail, .empty)
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [codeID], "Code 标签页还在")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [codeID], "Code 标签页还在")
         XCTAssertEqual(windowCloses, 0)
 
         model.handleCloseShortcut { windowCloses += 1 }
         XCTAssertEqual(windowCloses, 1, "起始页：照旧，唯一的标签页时关窗口")
 
         let shell = model.addTab(directory: Self.shop)
-        model.groups.activateTab(groupID: try XCTUnwrap(model.groups.activeGroupID), index: 0)
+        model.tabs.activateTab(at: 0)
         XCTAssertEqual(model.active?.id, codeID)
         model.handleCloseShortcut { windowCloses += 1 }
-        for _ in 0..<200 where model.groups.tab(codeID) != nil { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [shell], "起始页：关 Code 标签页")
+        for _ in 0..<200 where model.tabs.pane(codeID) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.tabs.panes.map(\.id), [shell], "起始页：关 Code 标签页")
         XCTAssertEqual(windowCloses, 1)
     }
 
@@ -664,8 +664,8 @@ final class CodeTabTests: XCTestCase {
         var started: [UUID] = []
         let model = LocalShellWindowModel(startShell: { started.append($0.id) })
         let shell = model.addTab(directory: "/Users/me/shop")
-        let codeID = model.openCodeTab(in: model.groups.activeGroupID)
-        let tab = try XCTUnwrap(model.groups.tab(codeID))
+        let codeID = model.openCodeTabFromActivePane()
+        let tab = try XCTUnwrap(model.tabs.pane(codeID))
         let code = try XCTUnwrap(tab.payload.codeTab)
         XCTAssertEqual(started, [shell], "Code 标签页本身不起 shell")
         XCTAssertEqual(code.newSessionDirectory, "/Users/me/shop", "「＋」新会话的目录取前台标签页的")
@@ -680,40 +680,40 @@ final class CodeTabTests: XCTestCase {
         XCTAssertEqual(started, [shell, pane.id], "继续 / 新开在 Code 标签页里起一个真的本机 shell")
         XCTAssertEqual(pane.workingDirectory, "/Users/me/shop")
         XCTAssertEqual(pane.session.trackedRun?.command, "claude", "命令交给这个 shell 的会话")
-        XCTAssertEqual(model.groups.allTabs.count, 2, "不另开标签页")
+        XCTAssertEqual(model.tabs.panes.count, 2, "不另开标签页")
         XCTAssertEqual(Set(model.panes.map(\.id)), [shell, pane.id], "关窗口的确认、退出流程看得到它")
         XCTAssertEqual(model.focusedSessionID, pane.id)
         XCTAssertEqual(model.pane(pane.id)?.defaultTitle, pane.defaultTitle)
 
-        model.groups.activateTab(groupID: try XCTUnwrap(model.groups.activeGroupID), index: 0)
+        model.tabs.activateTab(at: 0)
         XCTAssertTrue(model.reveal(pane.id), "点系统通知回到它")
         XCTAssertEqual(model.active?.id, codeID)
 
         XCTAssertTrue(model.close(pane.id), "手机远控关它：只结束这个 shell")
         XCTAssertTrue(pane.isDisposed)
-        XCTAssertEqual(model.groups.allTabs.count, 2)
+        XCTAssertEqual(model.tabs.panes.count, 2)
         model.disposeAll()
     }
 
     func testLocalShellRightClickHistoryReusesAndMovesRunToTab() throws {
         let model = LocalShellWindowModel(startShell: { _ in })
         let shellID = model.addTab(directory: "/Users/me/blog")
-        let shell = try XCTUnwrap(model.groups.tab(shellID)?.payload)
+        let shell = try XCTUnwrap(model.tabs.pane(shellID)?.payload)
         model.showCodeTab(for: shell)
         let codeTab = try XCTUnwrap(model.active)
         let code = try XCTUnwrap(codeTab.codeTab)
         XCTAssertEqual(code.reveal?.directory, "/Users/me/blog", "定位到那个 shell 所在目录的那一组")
 
-        model.groups.activateTab(groupID: try XCTUnwrap(model.groups.activeGroupID), index: 0)
+        model.tabs.activateTab(at: 0)
         model.showCodeTab(for: shell)
-        XCTAssertEqual(model.groups.allTabs.count, 2, "组里已经有了：切过去")
+        XCTAssertEqual(model.tabs.panes.count, 2, "组里已经有了：切过去")
         XCTAssertEqual(model.active?.id, codeTab.id)
 
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: "/Users/me/blog"))
         model.moveCodeRunToTab(run.id, fromCodeTab: codeTab.id)
         XCTAssertTrue(code.runs.isEmpty)
-        XCTAssertEqual(model.groups.allTabs.count, 3, "挪成普通标签页")
-        XCTAssertNotNil(LocalShellWindowModel.heldSessionID(try XCTUnwrap(model.groups.tab(run.id))))
+        XCTAssertEqual(model.tabs.panes.count, 3, "挪成普通标签页")
+        XCTAssertNotNil(LocalShellWindowModel.heldSessionID(try XCTUnwrap(model.tabs.pane(run.id))))
 
         // ⌘W 按标签页数：三个标签页时只关前台那个（Code 标签页里跑着的不算标签页）。
         var closedWindow = false
@@ -735,8 +735,8 @@ final class CodeTabTests: XCTestCase {
         workspace.dispose()
 
         let model = LocalShellWindowModel(startShell: { _ in })
-        let localID = model.openCodeTab(in: model.groups.activeGroupID)
-        let pane = try XCTUnwrap(model.groups.tab(localID)?.payload)
+        let localID = model.openCodeTabFromActivePane()
+        let pane = try XCTUnwrap(model.tabs.pane(localID)?.payload)
         XCTAssertEqual(LocalShellTerminalArea.descriptor(for: pane).icon, .none)
         XCTAssertEqual(LocalShellTerminalArea.descriptor(for: pane).title, "Code")
         model.disposeAll()

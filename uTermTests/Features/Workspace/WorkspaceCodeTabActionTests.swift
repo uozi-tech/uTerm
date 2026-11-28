@@ -74,7 +74,7 @@ final class WorkspaceCodeTabActionTests: XCTestCase {
     func test_start_and_resume_go_to_the_code_tab_of_that_host_only() async throws {
         let registry = TerminalSessionRegistry()
         let local = localWindow(registry)
-        let localCode = try XCTUnwrap(local.groups.tab(local.openCodeTab(directory: Self.shop))?.payload.codeTab)
+        let localCode = try XCTUnwrap(local.tabs.pane(local.openCodeTab(directory: Self.shop))?.payload.codeTab)
         let other = sshWindow(registry, name: "db")
         let made1 = await other.openCodeTab(directory: Self.shop)
         let (_, otherCode) = try XCTUnwrap(made1)
@@ -153,12 +153,12 @@ final class WorkspaceCodeTabActionTests: XCTestCase {
         let registry = TerminalSessionRegistry()
         let local = localWindow(registry)
         let localCodeID = local.openCodeTab(directory: Self.shop)
-        let localCode = try XCTUnwrap(local.groups.tab(localCodeID)?.payload.codeTab)
+        let localCode = try XCTUnwrap(local.tabs.pane(localCodeID)?.payload.codeTab)
         localCode.install(await SSHCodeTabWindowRig.connection(directory: Self.shop, sessions: []))
         let other = sshWindow(registry, name: "db")
         let made7 = await other.openTerminal()
         XCTAssertNotNil(made7)
-        let tabsBefore = local.groups.allTabs.map(\.id)
+        let tabsBefore = local.tabs.panes.map(\.id)
 
         let host = UUID()
         for action in [RemoteCodeTabAction(action: .start, tab: localCodeID, tool: AgentHistoryTool.claude.rawValue,
@@ -171,7 +171,7 @@ final class WorkspaceCodeTabActionTests: XCTestCase {
             XCTAssertEqual(result.error, WorkspaceCodeTabText.noHostWindow)
         }
         XCTAssertTrue(localCode.runs.isEmpty, "本机的 Code 标签页里没起会话")
-        XCTAssertEqual(local.groups.allTabs.map(\.id), tabsBefore)
+        XCTAssertEqual(local.tabs.panes.map(\.id), tabsBefore)
         XCTAssertNil(other.workspace.codeTabID(of: other.host), "别的主机的窗口不开 Code 标签页")
         XCTAssertNil(other.workspace.codeTabID(of: host))
     }
@@ -233,7 +233,7 @@ final class WorkspaceCodeTabActionTests: XCTestCase {
         let registry = TerminalSessionRegistry()
         let local = localWindow(registry)
         let localCodeID = local.openCodeTab(directory: Self.shop)
-        let localCode = try XCTUnwrap(local.groups.tab(localCodeID)?.payload.codeTab)
+        let localCode = try XCTUnwrap(local.tabs.pane(localCodeID)?.payload.codeTab)
         localCode.install(await SSHCodeTabWindowRig.connection(directory: Self.shop, sessions: []))
         let ssh = sshWindow(registry)
         let made9 = await ssh.openCodeTab(directory: Self.shop)

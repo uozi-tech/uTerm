@@ -320,20 +320,20 @@ final class LocalShellHolderIntegrationTests: XCTestCase {
             return try? JSONDecoder().decode(LocalShellSessionAttributes.self, from: Data(reply.attributes))
         }
         // 先等攒批写一次，holder 里是 [a, b]。
-        let first = await wait(timeout: 5) { model.panes.allSatisfy { $0.attributes?.layout?.tree.groups.first?.tabs == [a, b] } }
+        let first = await wait(timeout: 5) { model.panes.allSatisfy { $0.attributes?.layout?.tabs.paneOrder == [a, b] } }
         XCTAssertTrue(first)
         try await Task.sleep(for: .milliseconds(200))
         let before = try await stored(a)
-        XCTAssertEqual(before?.layout?.tree.groups.first?.tabs, [a, b])
+        XCTAssertEqual(before?.layout?.tabs.paneOrder, [a, b])
 
-        model.groups.reorderTab(b, before: a)
+        model.tabs.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: b)), to: .before(try XCTUnwrap(model.tabs.tabID(ofPane: a))))
         let quit = TerminalQuitPolicy.shared
         defer { quit.quitCancelled() }
         quit.applicationWillTerminate()   // 不等攒批：这之后 App 就没了。
         // 退出流程断开连接、shell 留着；下次启动从 holder 读到的是新布局。
         for id in [a, b] {
             let after = try await stored(id)
-            XCTAssertEqual(after?.layout?.tree.groups.first?.tabs, [b, a], "\(id == a ? "a" : "b") 的 holder 里还是旧布局")
+            XCTAssertEqual(after?.layout?.tabs.paneOrder, [b, a], "\(id == a ? "a" : "b") 的 holder 里还是旧布局")
         }
         let restored = LocalShellWindowModel(startShell: { _ in })
         var sessions: [(id: UUID, attributes: LocalShellSessionAttributes)] = []

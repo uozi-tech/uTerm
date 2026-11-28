@@ -490,7 +490,7 @@ final class GhosttyMeasureTests: XCTestCase {
             host.frame = NSRect(origin: .zero, size: rect.size)
             window.contentView = host
             let tab = m.addTab()
-            session = try XCTUnwrap(m.groups.tab(tab)?.payload).session
+            session = try XCTUnwrap(m.tabs.pane(tab)?.payload).session
         } else {
             session = TerminalSession()
             let container = GhosttyContainerView(surface: session.ghostty.view)

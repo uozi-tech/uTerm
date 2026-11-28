@@ -16,7 +16,7 @@ final class LocalShellWindowModelTests: XCTestCase {
         let id = UUID()
         model.addTab(id: id)
         XCTAssertEqual(model.active?.id, id)
-        XCTAssertEqual(model.groups.tab(id)?.payload.id, id)
+        XCTAssertEqual(model.tabs.pane(id)?.payload.id, id)
         XCTAssertEqual(started, [id])
     }
 
@@ -24,8 +24,8 @@ final class LocalShellWindowModelTests: XCTestCase {
         let model = makeModel()
         let home = model.addTab()
         let project = model.addTab(directory: "/opt/app")
-        XCTAssertNil(model.groups.tab(home)?.payload.workingDirectory)
-        XCTAssertEqual(model.groups.tab(project)?.payload.workingDirectory, "/opt/app")
+        XCTAssertNil(model.tabs.pane(home)?.payload.workingDirectory)
+        XCTAssertEqual(model.tabs.pane(project)?.payload.workingDirectory, "/opt/app")
     }
 
     func test_open_directories_put_the_active_tab_of_the_latest_window_first() {
@@ -48,59 +48,84 @@ final class LocalShellWindowModelTests: XCTestCase {
         XCTAssertEqual(router.openDirectories, ["/latest/first", "/latest/second", "/earlier"])
     }
 
-    func test_dragging_a_tab_to_another_groups_edge_splits_and_keeps_the_same_shell() throws {
+    /// 标签条上的标签拖到另一个标签的终端边上：并成那个标签里的一格（同浏览器的分屏），shell 不换。
+    func test_dropping_a_tab_on_another_tabs_pane_edge_splits_and_keeps_the_same_shell() throws {
         let model = makeModel()
         let first = model.addTab()
         let second = model.addTab()
-        let secondPane = try XCTUnwrap(model.groups.tab(second)?.payload)
-        let group = try XCTUnwrap(model.groups.activeGroupID)
+        let secondPane = try XCTUnwrap(model.tabs.pane(second)?.payload)
+        let target = try XCTUnwrap(model.tabs.locate(first))
+        let dragged = try XCTUnwrap(model.tabs.tabID(ofPane: second))
 
-        model.groups.moveTab(second, toGroup: group, zone: .trailing)
+        target.tab.groups.moveTab(dragged, toGroup: target.groupID, zone: .trailing)
 
-        XCTAssertEqual(model.groups.groupCount, 2)
-        XCTAssertTrue(model.groups.tab(second)?.payload === secondPane, "拖动不能换掉正在跑的 shell")
-        XCTAssertEqual(model.active?.id, second)
+        XCTAssertEqual(model.tabs.tabs.count, 1, "拖过去的标签并进来，标签条上少一个")
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 2)
+        XCTAssertTrue(model.tabs.pane(second)?.payload === secondPane, "拖动不能换掉正在跑的 shell")
+        XCTAssertEqual(model.tabs.activeTab?.groups.allTabs.map(\.id), [first, second])
         XCTAssertEqual(started, [first, second], "拖动不该多起 shell")
     }
 
-    func test_dragging_the_only_tab_to_its_own_edge_opens_a_new_shell() throws {
+    func test_dropping_a_tab_on_its_own_pane_does_nothing() throws {
         let model = makeModel()
         let only = model.addTab()
-        let group = try XCTUnwrap(model.groups.activeGroupID)
+        let at = try XCTUnwrap(model.tabs.locate(only))
 
-        model.groups.moveTab(only, toGroup: group, zone: .bottom)
+        at.tab.groups.moveTab(at.tab.id, toGroup: at.groupID, zone: .bottom)
 
-        XCTAssertEqual(model.groups.groupCount, 2)
-        XCTAssertNotNil(model.groups.tab(only), "原来的 shell 还在")
-        XCTAssertEqual(model.panes.count, 2)
-        XCTAssertEqual(started.count, 2)
-        XCTAssertEqual(Set(model.panes.map(\.id)).count, 2)
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 1)
+        XCTAssertEqual(model.panes.map(\.id), [only])
+        XCTAssertEqual(started.count, 1)
     }
 
-    func test_split_opens_a_new_shell_in_a_new_group() {
+    func test_split_opens_a_new_shell_next_to_the_active_one_in_the_same_tab() {
         let model = makeModel()
         model.addTab()
 
-        model.splitActiveGroup(direction: .horizontal)
+        model.splitActivePane(direction: .horizontal)
 
-        XCTAssertEqual(model.groups.groupCount, 2)
+        XCTAssertEqual(model.tabs.tabs.count, 1, "分屏不开新标签")
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 2)
         XCTAssertEqual(started.count, 2)
         XCTAssertEqual(model.active?.id, started.last)
     }
 
-    func test_closing_a_group_last_tab_collapses_it_and_closing_everything_empties_the_area() {
+    func test_split_opens_the_new_shell_in_the_directory_of_the_shell_it_was_split_from() {
+        let model = makeModel()
+        model.addTab(directory: "/opt/app")
+
+        model.splitActivePane(direction: .vertical)
+
+        XCTAssertEqual(model.active?.workingDirectory, "/opt/app")
+    }
+
+    func test_closing_a_split_pane_collapses_it_and_closing_everything_empties_the_window() {
         let model = makeModel()
         let first = model.addTab()
-        model.splitActiveGroup(direction: .horizontal)
+        model.splitActivePane(direction: .horizontal)
         let second = started[1]
 
         XCTAssertTrue(model.close(second))
-        XCTAssertEqual(model.groups.groupCount, 1)
-        XCTAssertFalse(model.groups.isEmpty)
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 1)
+        XCTAssertFalse(model.tabs.isEmpty)
         XCTAssertFalse(model.close(second), "已经关了")
 
         XCTAssertTrue(model.close(first))
-        XCTAssertTrue(model.groups.isEmpty, "窗口靠这个判断要不要关")
+        XCTAssertTrue(model.tabs.isEmpty, "窗口靠这个判断要不要关")
+    }
+
+    func test_closing_a_split_tab_from_the_tab_strip_closes_every_pane_in_it() async throws {
+        let model = makeModel()
+        model.addTab()
+        model.splitActivePane(direction: .horizontal)
+        let other = model.addTab()
+        let splitTab = model.tabs.tabs[0].id
+
+        model.requestCloseTab(splitTab, window: nil)
+        // 关之前探测前台程序是异步的（没有程序在跑，不弹框）。
+        for _ in 0..<300 where model.panes.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
+
+        XCTAssertEqual(model.panes.map(\.id), [other])
     }
 
     func test_tab_names_stay_put_when_tabs_move_and_freed_numbers_get_reused() throws {
@@ -108,15 +133,14 @@ final class LocalShellWindowModelTests: XCTestCase {
         let first = model.addTab()
         let second = model.addTab()
         let third = model.addTab()
-        let name = try XCTUnwrap(model.groups.tab(first)?.payload.shellName)
-        func title(_ id: UUID) -> String? { model.groups.tab(id)?.payload.defaultTitle }
+        let name = try XCTUnwrap(model.tabs.pane(first)?.payload.shellName)
+        func title(_ id: UUID) -> String? { model.tabs.pane(id)?.payload.defaultTitle }
 
         XCTAssertEqual(title(first), name)
         XCTAssertEqual(title(second), "\(name) 2")
         XCTAssertEqual(title(third), "\(name) 3")
 
-        let group = try XCTUnwrap(model.groups.activeGroupID)
-        model.groups.moveTab(first, toGroup: group, zone: .trailing)
+        model.tabs.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: first)), to: .end)
         XCTAssertEqual(title(first), name, "标签顺序变了名字也不变")
         XCTAssertEqual(title(second), "\(name) 2")
 

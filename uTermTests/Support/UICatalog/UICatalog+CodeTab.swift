@@ -237,7 +237,7 @@ extension UICatalog {
         let consoles = try setup.consoles ?? ConsoleCatalogFixture(empty: true)
         CodeTabConsoles.catalog = consoles.consoles
         let codeID = model.openCodeTab(directory: UICatalogCodeMode.localShop)
-        guard let code = model.groups.tab(codeID)?.payload.codeTab else { throw CancellationError() }
+        guard let code = model.tabs.pane(codeID)?.payload.codeTab else { throw CancellationError() }
         var fixtures = setup.fixtures
         fixtures.root = UICatalogCodeMode.localRoot
         fixtures.pinDefaults = s.defaults

@@ -5,11 +5,11 @@ extension LocalShellWindowModel {
     /// 这个窗口里的 Code 标签页，按窗口里的标签先后（远控 63 号消息，见 `TerminalSessionRegistry.codeTabs()`）。
     /// 在观察里读会跟踪到标签树、每个 Code 标签页里的会话、它们的标题与状态。
     func remoteCodeTabs() -> [TerminalSessionRegistry.CodeTabPublication] {
-        let codeTabIDs = Set(groups.allTabs.filter { $0.payload.codeTab != nil }.map(\.id))
+        let codeTabIDs = Set(tabs.panes.filter { $0.payload.codeTab != nil }.map(\.id))
         guard !codeTabIDs.isEmpty else { return [] }
-        let order = groups.snapshot(Self.layoutTabID).tabOrder
+        let order = tabs.paneOrder(id: Self.layoutTabID)
         return order.compactMap { id in
-            guard codeTabIDs.contains(id), let code = groups.tab(id)?.payload.codeTab else { return nil }
+            guard codeTabIDs.contains(id), let code = tabs.pane(id)?.payload.codeTab else { return nil }
             // 排在它前面的 shell 标签（Code 标签页不是会话，不占位置）。
             let preceding = order.prefix { $0 != id }.filter { !codeTabIDs.contains($0) }
             return .init(info: code.remoteInfo(id: id), precedingSessions: preceding)

@@ -23,7 +23,7 @@ final class LocalShellFileTabTests: XCTestCase {
     }
 
     private func fileTabs(_ model: LocalShellWindowModel) -> [UPaneTab<LocalShellPane>] {
-        model.groups.allTabs.filter { $0.payload.fileBuffer != nil }
+        model.tabs.panes.filter { $0.payload.fileBuffer != nil }
     }
 
     private func waitUntil(_ what: String, timeout: TimeInterval = 3, _ condition: () async throws -> Bool) async throws {
@@ -40,16 +40,17 @@ final class LocalShellFileTabTests: XCTestCase {
 
         await model.openFile("/Users/me/repo/plan.md", besidePane: shell)
 
-        XCTAssertEqual(model.groups.groupCount, 2, "只有一组时往右分出一组")
+        XCTAssertEqual(model.tabs.tabs.count, 1, "不开新标签")
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 2, "在终端所在的标签里往右分出一格")
         let file = try XCTUnwrap(fileTabs(model).first)
         XCTAssertTrue(file.isTransient, "临时标签，下一个会顶替它")
         XCTAssertEqual(file.payload.fileBuffer?.text, "# Plan")
-        XCTAssertNotEqual(model.groups.locateTab(file.id)?.groupID, model.groups.locateTab(shell)?.groupID)
+        XCTAssertNotEqual(model.tabs.locate(file.id)?.groupID, model.tabs.locate(shell)?.groupID)
         XCTAssertEqual(model.active?.id, shell, "焦点留在发起的终端上")
         XCTAssertEqual(model.focusedSessionID, shell)
 
         await model.openFile("/Users/me/repo/next.md", besidePane: shell)
-        XCTAssertEqual(model.groups.groupCount, 2, "已经有别的组就放进去，不再分")
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 2, "那一格是临时的：顶替它，不再分")
         XCTAssertEqual(fileTabs(model).map { $0.payload.fileBuffer?.remotePath }, ["/Users/me/repo/next.md"], "顶替上一个")
     }
 
@@ -64,8 +65,7 @@ final class LocalShellFileTabTests: XCTestCase {
         XCTAssertNil(LocalShellWindowModel.layoutTabID(file), "不写进保持进程的布局")
         XCTAssertNil(LocalShellWindowModel.heldSessionID(file), "手机远控的标签顺序里没有它")
         XCTAssertEqual(file.payload.defaultTitle, "plan.md")
-        let at = try XCTUnwrap(model.groups.locateTab(file.id))
-        model.groups.activateTab(groupID: at.groupID, index: at.index)
+        model.tabs.activatePane(file.id)
         XCTAssertNil(model.focusedSessionID, "前台是文件标签时没有聚焦的会话")
     }
 
@@ -75,7 +75,7 @@ final class LocalShellFileTabTests: XCTestCase {
         await model.openFile("/Users/me/repo/missing.md", besidePane: shell)
         await model.openFile("/Users/me/repo", besidePane: shell)
         XCTAssertTrue(fileTabs(model).isEmpty)
-        XCTAssertEqual(model.groups.groupCount, 1)
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 1)
     }
 
     func testOpeningAnOpenFileAgainReloadsIt() async throws {
@@ -113,17 +113,17 @@ final class LocalShellFileTabTests: XCTestCase {
         buffer.applyEdit("# Plan v3")
         model.requestClose(file.id)
 
-        try await waitUntil("存完并关掉") { model.groups.tab(file.id) == nil }
+        try await waitUntil("存完并关掉") { model.tabs.pane(file.id) == nil }
         let written = String(decoding: try await mock.read("/Users/me/repo/plan.md"), as: UTF8.self)
         XCTAssertEqual(written, "# Plan v3")
         XCTAssertFalse(model.filePreviewModel.owns(buffer.id), "关掉后文档也释放了")
-        XCTAssertNotNil(model.groups.tab(shell), "终端不受影响")
+        XCTAssertNotNil(model.tabs.pane(shell), "终端不受影响")
     }
 
     func testShellTabsRouteFilePreviewRequestsBesideThemselves() async throws {
         let model = makeModel()
         let shell = model.addTab()
-        let session = try XCTUnwrap(model.groups.tab(shell)?.payload.session)
+        let session = try XCTUnwrap(model.tabs.pane(shell)?.payload.session)
         let handler = try XCTUnwrap(session.onFilePreviewRequest, "shell 标签接好了打开文件的入口")
 
         handler("/Users/me/repo/plan.md")
@@ -137,7 +137,7 @@ final class LocalShellFileTabTests: XCTestCase {
     func testShellsRunningInsideTheCodeTabOpenFilesBesideIt() async throws {
         let model = makeModel()
         let codeID = model.openCodeTab(directory: "/Users/me/repo")
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: "/Users/me/repo"))
         let pane = try XCTUnwrap(model.pane(run.id))
         let handler = try XCTUnwrap(pane.session.onFilePreviewRequest, "Code 标签页里的 shell 接好了打开文件的入口")
@@ -146,7 +146,7 @@ final class LocalShellFileTabTests: XCTestCase {
 
         try await waitUntil("开在旁边") { !self.fileTabs(model).isEmpty }
         let file = try XCTUnwrap(fileTabs(model).first)
-        XCTAssertNotEqual(model.groups.locateTab(file.id)?.groupID, model.groups.locateTab(codeID)?.groupID,
+        XCTAssertNotEqual(model.tabs.locate(file.id)?.groupID, model.tabs.locate(codeID)?.groupID,
                           "不和 Code 标签页挤在同一组")
         XCTAssertEqual(model.active?.id, codeID, "焦点留在 Code 标签页")
     }

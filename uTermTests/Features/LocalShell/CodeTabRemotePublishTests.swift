@@ -22,7 +22,7 @@ final class CodeTabRemotePublishTests: XCTestCase {
         })
         model.attach(TerminalSessionRegistrar(registry: registry, windowID: id, windowKind: TerminalWindowKind.terminal))
         registry.setTabOrder(forWindow: id) { [weak model] in
-            model?.groups.snapshot(LocalShellWindowModel.heldSessionID).tabOrder ?? []
+            model?.tabs.paneOrder(id: LocalShellWindowModel.heldSessionID) ?? []
         }
         registry.setCodeTabs(forWindow: id) { [weak model] in model?.remoteCodeTabs() ?? [] }
         registry.setCloser(forWindow: id) { [weak model] paneID in model?.close(paneID) ?? false }
@@ -44,7 +44,7 @@ final class CodeTabRemotePublishTests: XCTestCase {
         let model = window(registry)
         let shell = model.addTab()
         let codeID = model.openCodeTab(directory: "/tmp")
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: "/tmp"))
         let registered = await waitUntil { Set(registry.entries.map(\.id)) == [shell, run.id] }
         XCTAssertTrue(registered)
@@ -63,7 +63,7 @@ final class CodeTabRemotePublishTests: XCTestCase {
         XCTAssertEqual(registry.orderedEntries().map(\.id), [shell, run.id], "跑着的会话不在标签顺序里，排在最后")
 
         // Code 标签页拖到 shell 前面：位置跟着变。
-        model.groups.arrangeTabs(by: [codeID, shell]) { $0.id }
+        model.tabs.arrangeTabs(by: [codeID, shell]) { $0.id }
         XCTAssertEqual(registry.codeTabs().first?.slot, 0)
     }
 
@@ -74,7 +74,7 @@ final class CodeTabRemotePublishTests: XCTestCase {
         let model = window(registry)
         let shell = model.addTab()
         let codeID = model.openCodeTab(directory: "/tmp")
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let moved = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: "/tmp"))
         let ended = try XCTUnwrap(code.startNewSession(tool: .codex, command: "codex", directory: "/tmp"))
         let registered = await waitUntil { registry.entries.count == 3 }

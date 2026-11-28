@@ -130,12 +130,12 @@ final class CodeTabRunExitTests: XCTestCase {
         let directory = ClaudeProjectPath.normalized(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         let shellID = setup.withShellTab ? model.addTab(directory: directory) : nil
         let codeID = model.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let command = setup.shellExits ? Self.fakeTool + "; exit" : Self.fakeTool
         // 视图第一次显示前装好假数据：`CodeTabView` 的 `open` 就不再去建真的文件通道。
         code.install(await fakeConnection(directory: directory, command: command))
         let history = try XCTUnwrap(code.history)
-        if let shellID, let shell = model.groups.tab(shellID)?.payload {
+        if let shellID, let shell = model.tabs.pane(shellID)?.payload {
             await wait("普通标签页的 shell 起来") { shell.session.connectionState == .connected }
         }
         var other: LocalShellPane?
@@ -168,9 +168,9 @@ final class CodeTabRunExitTests: XCTestCase {
         try await Task.sleep(for: .seconds(2))
 
         let expectedTabs = [shellID, codeID].compactMap { $0 }
-        XCTAssertEqual(model.groups.allTabs.map(\.id), expectedTabs, "标签页都还在", file: file, line: line)
+        XCTAssertEqual(model.tabs.panes.map(\.id), expectedTabs, "标签页都还在", file: file, line: line)
         XCTAssertEqual(model.active?.id, codeID, "Code 标签页还是前台", file: file, line: line)
-        XCTAssertTrue(model.groups.tab(codeID)?.payload.codeTab === code, file: file, line: line)
+        XCTAssertTrue(model.tabs.pane(codeID)?.payload.codeTab === code, file: file, line: line)
         if setup.resumes {
             XCTAssertEqual(code.detail, .transcript, "有对话记录：回到记录", file: file, line: line)
             XCTAssertTrue(run.isDisposed, "会话的 shell 结束了", file: file, line: line)
@@ -188,7 +188,7 @@ final class CodeTabRunExitTests: XCTestCase {
             XCTAssertEqual(other.session.connectionState, .connected, file: file, line: line)
         }
         if let shellID {
-            XCTAssertEqual(model.groups.tab(shellID)?.payload.session.connectionState, .connected,
+            XCTAssertEqual(model.tabs.pane(shellID)?.payload.session.connectionState, .connected,
                            "旁边的普通标签页没动", file: file, line: line)
         }
     }
@@ -250,7 +250,7 @@ final class CodeTabRunExitTests: XCTestCase {
                                  source: AgentHistoryFakeSource? = nil) async throws
         -> (code: CodeTabModel, run: LocalShellPane, list: (connection: AgentHistoryConnection, source: AgentHistoryFakeSource)) {
         let codeID = model.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let list = await fakeList(directory: directory, command: Self.fakeTool)
         code.install(list.connection)
         let started = try XCTUnwrap(code.startNewSession(tool: .claude, command: "cd -- '\(directory)' && " + Self.fakeTool,
@@ -329,7 +329,7 @@ final class CodeTabRunExitTests: XCTestCase {
         }
         let directory = ClaudeProjectPath.normalized(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         let codeID = model.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         code.install(await fakeConnection(directory: directory, command: Self.fakeTool))
         let started = try XCTUnwrap(code.startNewSession(tool: .claude, command: "cd -- '\(directory)' && sleep 600",
                                                          directory: directory))
@@ -355,7 +355,7 @@ final class CodeTabRunExitTests: XCTestCase {
         XCTAssertTrue(run.isDisposed, "确认：结束这个终端")
         XCTAssertTrue(code.runs.isEmpty)
         XCTAssertEqual(code.detail, .empty, "没有记录的新会话：回到起始页")
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [codeID], "Code 标签页还在")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [codeID], "Code 标签页还在")
     }
 
     /// 已结束、留着画面的会话（程序已经退出）：「结束会话」不问，同「关闭」。
@@ -388,7 +388,7 @@ final class CodeTabRunExitTests: XCTestCase {
         }
         let directory = ClaudeProjectPath.normalized(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         let codeID = model.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let list = await fakeList(directory: directory, command: Self.fakeTool)
         code.install(list.connection)
         let started = try XCTUnwrap(code.startNewSession(tool: .claude, command: "cd -- '\(directory)' && " + Self.fakeTool,
@@ -415,7 +415,7 @@ final class CodeTabRunExitTests: XCTestCase {
         }
         let directory = ClaudeProjectPath.normalized(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         let codeID = model.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let list = await fakeList(directory: directory, command: Self.fakeTool)
         code.install(list.connection)
         let history = try XCTUnwrap(code.history)
@@ -443,7 +443,7 @@ final class CodeTabRunExitTests: XCTestCase {
         let directory = ClaudeProjectPath.normalized(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         let shellID = model.addTab(directory: directory)
         let codeID = model.openCodeTab(directory: directory)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         code.install(await fakeConnection(directory: directory, command: Self.fakeTool))
         let started = try XCTUnwrap(code.startNewSession(tool: .claude, command: command, directory: directory))
         let run = try XCTUnwrap(model.pane(started.id))
@@ -476,13 +476,13 @@ final class CodeTabRunExitTests: XCTestCase {
         await wait("会话结束") { run.isDisposed }
         XCTAssertTrue(code.runs.isEmpty)
         XCTAssertEqual(code.detail, .empty, "没有记录的新会话：回到起始页")
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [shellID, codeID], "Code 标签页还在")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [shellID, codeID], "Code 标签页还在")
         XCTAssertEqual(model.active?.id, codeID)
 
         // 起始页上再按：照旧关 Code 标签页，露出旁边的普通标签页。
         try commandW(window)
-        await wait("Code 标签页关掉") { model.groups.tab(codeID) == nil }
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [shellID])
+        await wait("Code 标签页关掉") { model.tabs.pane(codeID) == nil }
+        XCTAssertEqual(model.tabs.panes.map(\.id), [shellID])
         XCTAssertEqual(model.active?.id, shellID)
     }
 
@@ -497,18 +497,18 @@ final class CodeTabRunExitTests: XCTestCase {
         try await focus(run.session, in: window)
         run.session.writeRemoteInput(Data("bye\n".utf8))
         await wait("会话收尾") { code.runs.allSatisfy(\.isEnded) }
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [shellID, codeID], "会话退出本身不关标签页")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [shellID, codeID], "会话退出本身不关标签页")
         XCTAssertEqual(code.detail, .terminal(run.id))
 
         try commandW(window)
         await wait("已结束的会话关掉") { run.isDisposed }
         XCTAssertNil(window.attachedSheet, "不问")
         XCTAssertEqual(code.detail, .empty, "回到起始页")
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [shellID, codeID], "Code 标签页还在")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [shellID, codeID], "Code 标签页还在")
 
         try commandW(window)
-        await wait("Code 标签页关掉") { model.groups.tab(codeID) == nil }
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [shellID])
+        await wait("Code 标签页关掉") { model.tabs.pane(codeID) == nil }
+        XCTAssertEqual(model.tabs.panes.map(\.id), [shellID])
         XCTAssertEqual(model.active?.id, shellID, "露出旁边的普通标签页")
     }
 

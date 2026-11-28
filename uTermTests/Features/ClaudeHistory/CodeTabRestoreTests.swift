@@ -42,17 +42,17 @@ final class CodeTabRestoreTests: XCTestCase {
         return model
     }
 
-    private func localTree(_ model: LocalShellWindowModel) -> UPaneGroupsSnapshot<UUID> {
-        model.groups.snapshot(LocalShellWindowModel.layoutTabID)
+    private func localTabs(_ model: LocalShellWindowModel) -> TerminalTabsSnapshot<UUID> {
+        model.tabs.snapshot(LocalShellWindowModel.layoutTabID)
     }
 
     /// 等布局（含 Code 标签页）写进每个 shell，返回各自存进保持进程的归属，已经过一遍 JSON。
     private func storedLocal(_ model: LocalShellWindowModel, file: StaticString = #filePath, line: UInt = #line)
         async throws -> [(id: UUID, attributes: LocalShellSessionAttributes)] {
-        let tree = localTree(model)
+        let tabs = localTabs(model)
         let codeTabs = model.codeTabRecords()
         let written = await wait {
-            model.panes.allSatisfy { $0.attributes?.layout?.tree == tree && ($0.attributes?.layout?.codeTabs ?? []) == codeTabs }
+            model.panes.allSatisfy { $0.attributes?.layout?.windowTabs == tabs && ($0.attributes?.layout?.codeTabs ?? []) == codeTabs }
         }
         XCTAssertTrue(written, "布局没写进每个会话", file: file, line: line)
         return try model.panes.map { pane in
@@ -82,10 +82,10 @@ final class CodeTabRestoreTests: XCTestCase {
         let left = model.addTab(directory: Self.shop)
         let codeID = model.openCodeTab(directory: Self.shop)
         let right = model.addTab()
-        // 分屏：Code 标签页和左边那个 shell 一组，右边一个 shell 一组。
-        let group = try XCTUnwrap(model.groups.locateTab(right)?.groupID)
-        model.groups.moveTab(right, toGroup: group, zone: .trailing)
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        // 分屏：右边那个 shell 拖到 Code 标签页的右边，并成同一个标签里的两格。
+        let codeAt = try XCTUnwrap(model.tabs.locate(codeID))
+        codeAt.tab.groups.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: right)), toGroup: codeAt.groupID, zone: .trailing)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let before = await history(source)
         code.install(AgentHistoryConnection(history: before))
         let resumed = try XCTUnwrap(code.resume(try file(before, "a1")))
@@ -93,8 +93,8 @@ final class CodeTabRestoreTests: XCTestCase {
         code.selectRun(resumed.id)
         XCTAssertTrue(model.reveal(resumed.id), "Code 标签页在前台，右边是继续的那个会话")
         let marker = try XCTUnwrap(model.pane(resumed.id)?.session.trackedRun?.id)
-        let expected = localTree(model)
-        XCTAssertEqual(expected.groups.map(\.tabs), [[left, codeID], [right]])
+        let expected = localTabs(model)
+        XCTAssertEqual(expected.tabs.map(\.tabOrder), [[left], [codeID, right]])
 
         let stored = try await storedLocal(model)
         XCTAssertEqual(Set(stored.map(\.id)), [left, right, resumed.id, fresh.id], "Code 标签页里跑着的 shell 也各存一份")
@@ -112,10 +112,10 @@ final class CodeTabRestoreTests: XCTestCase {
 
         let restored = localModel(windowID: windowID)
         LocalShellRestorer.adopt(stored.shuffled(), windowID: windowID, into: restored)
-        XCTAssertEqual(localTree(restored), expected, "Code 标签页回到原位（顺序、分组）")
+        XCTAssertEqual(localTabs(restored), expected, "Code 标签页回到原位（顺序、分屏）")
         XCTAssertEqual(restored.active?.id, codeID, "它原来在前台")
-        XCTAssertEqual(restored.groups.allTabs.count, 3, "里面的会话不再各开一个标签页")
-        let back = try XCTUnwrap(restored.groups.tab(codeID)?.payload.codeTab)
+        XCTAssertEqual(restored.tabs.panes.count, 3, "里面的会话不再各开一个标签页")
+        let back = try XCTUnwrap(restored.tabs.pane(codeID)?.payload.codeTab)
         XCTAssertEqual(back.runs.map(\.id), [resumed.id, fresh.id], "会话回到这个标签页里")
         XCTAssertEqual(Set(restored.panes.map(\.id)), [left, right, resumed.id, fresh.id], "照普通终端那样登记、关窗确认看得到")
         XCTAssertEqual(back.detail, .terminal(resumed.id), "列表还没读出来就先看它的终端")
@@ -229,18 +229,18 @@ final class CodeTabRestoreTests: XCTestCase {
         let model = localModel(windowID: windowID)
         let codeID = model.openCodeTab(directory: Self.shop)
         let shell = model.addTab()
-        model.groups.reorderTab(codeID, before: shell)
-        let expected = localTree(model)
-        XCTAssertEqual(expected.groups.map(\.tabs), [[codeID, shell]])
+        model.tabs.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: codeID)), to: .before(try XCTUnwrap(model.tabs.tabID(ofPane: shell))))
+        let expected = localTabs(model)
+        XCTAssertEqual(expected.tabs.map(\.tabOrder), [[codeID], [shell]])
         let stored = try await storedLocal(model)
         XCTAssertEqual(stored.map(\.id), [shell])
         model.disposeAll()
 
         let restored = localModel(windowID: windowID)
         LocalShellRestorer.adopt(stored, windowID: windowID, into: restored)
-        XCTAssertEqual(localTree(restored), expected)
-        XCTAssertEqual(restored.groups.tab(codeID)?.payload.codeTab?.runs.count, 0)
-        XCTAssertEqual(restored.groups.tab(codeID)?.payload.codeTab?.newSessionDirectory, Self.shop)
+        XCTAssertEqual(localTabs(restored), expected)
+        XCTAssertEqual(restored.tabs.pane(codeID)?.payload.codeTab?.runs.count, 0)
+        XCTAssertEqual(restored.tabs.pane(codeID)?.payload.codeTab?.newSessionDirectory, Self.shop)
         restored.disposeAll()
     }
 
@@ -257,10 +257,10 @@ final class CodeTabRestoreTests: XCTestCase {
         let restored = localModel(windowID: windowID)
         LocalShellRestorer.adopt([(alive, LocalShellSessionAttributes(windowID: windowID, ordinal: 2, layout: layout))],
                                  windowID: windowID, into: restored)
-        let code = try XCTUnwrap(restored.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(restored.tabs.pane(codeID)?.payload.codeTab)
         XCTAssertEqual(code.runs.map(\.id), [alive])
         XCTAssertEqual(code.detail, .terminal(alive), "看着的那个没了：退到第一个跑着的")
-        XCTAssertEqual(restored.groups.allTabs.count, 1)
+        XCTAssertEqual(restored.tabs.panes.count, 1)
         restored.disposeAll()
     }
 
@@ -275,8 +275,8 @@ final class CodeTabRestoreTests: XCTestCase {
         let restored = localModel(windowID: windowID)
         LocalShellRestorer.adopt([(run, LocalShellSessionAttributes(windowID: windowID, ordinal: 1, layout: layout))],
                                  windowID: windowID, into: restored)
-        XCTAssertEqual(restored.groups.tab(codeID)?.payload.codeTab?.runs.count, 0)
-        XCTAssertTrue(restored.groups.tab(run)?.payload.isTerminal == true, "照普通标签页接回")
+        XCTAssertEqual(restored.tabs.pane(codeID)?.payload.codeTab?.runs.count, 0)
+        XCTAssertTrue(restored.tabs.pane(run)?.payload.isTerminal == true, "照普通标签页接回")
         restored.disposeAll()
     }
 
@@ -408,7 +408,7 @@ final class CodeTabRestoreTests: XCTestCase {
         let left = model.addTab()
         let codeID = model.openCodeTab(directory: Self.shop)
         let right = model.addTab()
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
         let stored = try await storedLocal(model)
         model.disposeAll()
@@ -425,9 +425,9 @@ final class CodeTabRestoreTests: XCTestCase {
         restored.adopt(old.map { (id: $0.0, ordinal: $0.1.ordinal) },
                        layout: HeldSessionLayout(revision: oldLayout.revision, tree: oldLayout.tree, window: oldLayout.window))
         XCTAssertEqual(Set(restored.panes.map(\.id)), [left, right, run.id], "一个会话都不丢")
-        XCTAssertEqual(restored.groups.allTabs.map(\.id), [left, right, run.id],
+        XCTAssertEqual(restored.tabs.panes.map(\.id), [left, right, run.id],
                        "Code 标签页那一格丢掉，里面的会话接在后面成普通终端标签页")
-        XCTAssertTrue(restored.groups.allTabs.allSatisfy { $0.payload.isTerminal })
+        XCTAssertTrue(restored.tabs.panes.allSatisfy { $0.payload.isTerminal })
         restored.disposeAll()
 
         // SSH 那边的归属同理。

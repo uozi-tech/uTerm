@@ -120,12 +120,12 @@ final class RemoteCodeTabActionTests: XCTestCase {
         let windowID = UUID()
         model.attach(TerminalSessionRegistrar(registry: registry, windowID: windowID, windowKind: TerminalWindowKind.terminal))
         registry.setTabOrder(forWindow: windowID) { [weak model] in
-            model?.groups.snapshot(LocalShellWindowModel.heldSessionID).tabOrder ?? []
+            model?.tabs.paneOrder(id: LocalShellWindowModel.heldSessionID) ?? []
         }
         registry.setCodeTabs(forWindow: windowID) { [weak model] in model?.remoteCodeTabs() ?? [] }
         defer { model.disposeAll() }
         let codeID = model.openCodeTab(directory: "/srv/shop")
-        let code = try XCTUnwrap(model.groups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: []),
                                         preferredDirectory: "/srv/shop", followsCurrentProject: false)
         await history.start()

@@ -26,7 +26,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         windowID = UUID()
         model.attach(TerminalSessionRegistrar(
             registry: registry, windowID: windowID, windowKind: TerminalWindowKind.terminal,
-            customTitle: { [weak model] paneID in model?.groups.tab(paneID)?.payload.defaultTitle }))
+            customTitle: { [weak model] paneID in model?.tabs.pane(paneID)?.payload.defaultTitle }))
         registry.setCloser(forWindow: windowID) { [weak model] in model?.close($0) ?? false }
         return model
     }
@@ -51,7 +51,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         await connected()
 
         XCTAssertEqual(registeredIDs(), [first, second], "手机按这个 id 找会话")
-        let pane = try XCTUnwrap(model.groups.tab(first)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(first)?.payload)
         let snapshot = try XCTUnwrap(registry.snapshots().first { UUID(uuidString: $0.id) == first })
         XCTAssertEqual(snapshot.title, pane.defaultTitle)
         XCTAssertEqual(snapshot.serverName, LocalShellIdentity.serverName)
@@ -61,7 +61,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         let model = makeModel()
         let id = model.addTab()
         await connected()
-        let pane = try XCTUnwrap(model.groups.tab(id)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(id)?.payload)
 
         pane.session.feedOutput(text: "\u{1b}]0;vim main.swift\u{07}")
 
@@ -69,20 +69,22 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         XCTAssertEqual(registry.snapshots().first?.title, pane.defaultTitle)
     }
 
-    /// 分屏只是换了摆放位置：会话 id、后端、注册记录都不动，手机上那个标签不会断。
-    func testMovingATabToAnotherGroupKeepsItsSession() async throws {
+    /// 把一个标签拖到另一个标签的终端边上并成分屏，只是换了摆放位置：会话 id、后端、注册记录都不动，手机上那个标签不会断。
+    func testDroppingATabOntoAnotherTabKeepsItsSession() async throws {
         let model = makeModel()
         let first = model.addTab()
         let second = model.addTab()
         await connected()
-        let group = try XCTUnwrap(model.groups.activeGroupID)
+        let target = try XCTUnwrap(model.tabs.locate(first))
 
-        model.groups.moveTab(second, toGroup: group, zone: .trailing)
+        target.tab.groups.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: second)), toGroup: target.groupID,
+                                  zone: .trailing)
         try await Task.sleep(for: .milliseconds(30))
 
-        XCTAssertEqual(model.groups.groupCount, 2)
+        XCTAssertEqual(model.tabs.tabs.count, 1)
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 2)
         XCTAssertEqual(registeredIDs(), [first, second])
-        let pane = try XCTUnwrap(model.groups.tab(second)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(second)?.payload)
         XCTAssertEqual(pane.session.connectionState, .connected)
         XCTAssertNotNil(pane.session.backend)
     }
@@ -90,16 +92,16 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
     func testPhoneCanCloseAPaneAfterItWasSplitOff() async throws {
         let model = makeModel()
         model.addTab()
-        model.splitActiveGroup(direction: .horizontal)
+        model.splitActivePane(direction: .horizontal)
         await connected()
         let splitOff = try XCTUnwrap(model.active?.id)
-        let pane = try XCTUnwrap(model.groups.tab(splitOff)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(splitOff)?.payload)
         XCTAssertTrue(registeredIDs().contains(splitOff))
 
         XCTAssertTrue(registry.requestClose(sessionID: splitOff))
 
-        XCTAssertNil(model.groups.tab(splitOff))
-        XCTAssertEqual(model.groups.groupCount, 1, "空下来的那一格要收掉")
+        XCTAssertNil(model.tabs.pane(splitOff))
+        XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 1, "空下来的那一格要收掉")
         XCTAssertNil(pane.session.backend, "shell 的收尾见 testClosingTabEndsTheRealShell")
         XCTAssertFalse(registeredIDs().contains(splitOff))
     }
@@ -109,13 +111,13 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         let first = model.addTab()
         let second = model.addTab()
         await connected()
-        let panes = try [first, second].map { try XCTUnwrap(model.groups.tab($0)?.payload) }
+        let panes = try [first, second].map { try XCTUnwrap(model.tabs.pane($0)?.payload) }
 
         XCTAssertTrue(model.close(first))
-        XCTAssertFalse(model.groups.isEmpty)
+        XCTAssertFalse(model.tabs.isEmpty)
         XCTAssertTrue(model.close(second))
 
-        XCTAssertTrue(model.groups.isEmpty, "窗口靠这个判断要不要关")
+        XCTAssertTrue(model.tabs.isEmpty, "窗口靠这个判断要不要关")
         XCTAssertTrue(panes.allSatisfy { $0.session.backend == nil })
         XCTAssertTrue(registry.snapshots().isEmpty)
     }
@@ -123,14 +125,14 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
     func testDisposeAllEndsShellsInEveryGroup() async throws {
         let model = makeModel()
         let first = model.addTab()
-        model.splitActiveGroup(direction: .vertical)
+        model.splitActivePane(direction: .vertical)
         let second = try XCTUnwrap(model.active?.id)
         await connected()
-        let panes = try [first, second].map { try XCTUnwrap(model.groups.tab($0)?.payload) }
+        let panes = try [first, second].map { try XCTUnwrap(model.tabs.pane($0)?.payload) }
 
         model.disposeAll()
 
-        XCTAssertTrue(model.groups.isEmpty)
+        XCTAssertTrue(model.tabs.isEmpty)
         XCTAssertTrue(model.panes.isEmpty)
         XCTAssertTrue(panes.allSatisfy { $0.session.backend == nil })
         XCTAssertTrue(registry.snapshots().isEmpty)
@@ -164,11 +166,11 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         await backends[first]?.setForegroundActivity(.idle)
 
         model.requestClose(first)
-        for _ in 0..<200 where model.groups.tab(first) != nil {
+        for _ in 0..<200 where model.tabs.pane(first) != nil {
             try await Task.sleep(for: .milliseconds(10))
         }
 
-        XCTAssertNil(model.groups.tab(first))
+        XCTAssertNil(model.tabs.pane(first))
         XCTAssertEqual(model.panes.count, 1)
     }
 
@@ -203,7 +205,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         model.handleCloseShortcut { windowCloses += 1 }
 
         XCTAssertEqual(windowCloses, 1)
-        XCTAssertNotNil(model.groups.tab(only), "标签由关窗流程收，这里不动")
+        XCTAssertNotNil(model.tabs.pane(only), "标签由关窗流程收，这里不动")
     }
 
     func testCloseShortcutWithSeveralTabsClosesOnlyTheActiveOne() async throws {
@@ -215,31 +217,36 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         var windowCloses = 0
 
         model.handleCloseShortcut { windowCloses += 1 }
-        for _ in 0..<200 where model.groups.tab(second) != nil {
+        for _ in 0..<200 where model.tabs.pane(second) != nil {
             try await Task.sleep(for: .milliseconds(10))
         }
 
         XCTAssertEqual(windowCloses, 0)
-        XCTAssertNil(model.groups.tab(second))
-        XCTAssertNotNil(model.groups.tab(first))
+        XCTAssertNil(model.tabs.pane(second))
+        XCTAssertNotNil(model.tabs.pane(first))
     }
 
-    func testCloseShortcutOnEmptyGroupCollapsesItAndKeepsTheShells() throws {
+    /// 分了屏的标签里按 ⌘W：只关当前这一格，标签和别的标签都还在（同 iTerm2 / Ghostty）。
+    func testCloseShortcutInASplitClosesOnlyTheActivePane() async throws {
         let model = makeModel()
-        model.addTab()
-        model.addTab()
-        model.groups.makeTabForNewGroup = nil
-        let group = try XCTUnwrap(model.groups.activeGroupID)
-        model.groups.splitGroup(group, direction: .horizontal)
-        XCTAssertEqual(model.groups.groupCount, 2)
-        XCTAssertNil(model.active, "活动组是新分出来的空组")
+        let other = model.addTab()
+        let first = model.addTab()
+        model.splitActivePane(direction: .horizontal)
+        let split = try XCTUnwrap(model.active?.id)
+        await connected()
+        await backends[split]?.setForegroundActivity(.idle)
         var windowCloses = 0
 
         model.handleCloseShortcut { windowCloses += 1 }
+        for _ in 0..<200 where model.tabs.pane(split) != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
 
         XCTAssertEqual(windowCloses, 0)
-        XCTAssertEqual(model.groups.groupCount, 1)
-        XCTAssertEqual(model.panes.count, 2)
+        XCTAssertNil(model.tabs.pane(split))
+        XCTAssertEqual(model.tabs.tabs.count, 2)
+        XCTAssertEqual(model.active?.id, first)
+        XCTAssertNotNil(model.tabs.pane(other))
     }
 
     // MARK: - 标签条
@@ -247,7 +254,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
     func testTabShowsDefaultNameUntilShellSetsTitle() throws {
         let model = makeModel()
         let id = model.addTab()
-        let pane = try XCTUnwrap(model.groups.tab(id)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(id)?.payload)
 
         var descriptor = LocalShellTerminalArea.descriptor(for: pane)
         XCTAssertEqual(descriptor.title, pane.defaultTitle)
@@ -266,7 +273,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
     func testLongShellTitleIsClippedInTabButNotInHelp() throws {
         let model = makeModel()
         let id = model.addTab()
-        let pane = try XCTUnwrap(model.groups.tab(id)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(id)?.payload)
         let long = String(repeating: "很长的标题", count: 30)
 
         pane.session.feedOutput(text: "\u{1b}]0;\(long)\u{07}")
@@ -280,7 +287,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
     func testTabUnderRemoteControlSaysSoEvenWithAShellTitle() throws {
         let model = makeModel()
         let id = model.addTab()
-        let pane = try XCTUnwrap(model.groups.tab(id)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(id)?.payload)
         pane.session.feedOutput(text: "\u{1b}]0;vim\u{07}")
 
         pane.session.remoteController = "iPhone"
@@ -332,7 +339,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
         let model = LocalShellWindowModel()
         defer { model.disposeAll() }
         let id = model.addTab()
-        let pane = try XCTUnwrap(model.groups.tab(id)?.payload)
+        let pane = try XCTUnwrap(model.tabs.pane(id)?.payload)
         for _ in 0..<500 where pane.session.connectionState != .connected {
             try await Task.sleep(for: .milliseconds(20))
         }

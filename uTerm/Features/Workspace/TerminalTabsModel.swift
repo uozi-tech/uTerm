@@ -34,7 +34,8 @@ final class TerminalTabsModel<Payload> {
     @ObservationIgnored var onPaneRemoved: ((_ removed: UPaneTab<Payload>, _ remaining: [UPaneTab<Payload>]) -> Void)?
     /// 分屏时新窗格里放什么。nil = 不分（例如 Code 标签页旁边不开）。参数是分屏起点那个窗格。
     @ObservationIgnored var makePaneForSplit: ((_ origin: UPaneTab<Payload>?) -> UPaneTab<Payload>?)?
-    /// 别的标签（同窗口或别的窗口）拖到某个窗格的边上：标签 id、目标窗格所在组、投放区。返回 true = 接住了。
+    /// **别的窗口**的标签拖到本窗口某个窗格的边上：标签 id、目标窗格所在组、投放区。返回 true = 接住了。
+    /// 本窗口自己的标签拖过来由模型自己并进去（`mergeTab`），不走它。
     @ObservationIgnored var onTabDroppedOnPane: ((_ tabID: UUID, _ groupID: UUID, _ zone: UPaneGroups.PaneDropZone) -> Bool)?
     /// 当前标签换了（切标签、关掉当前标签、开新标签）。
     @ObservationIgnored var onActiveTabChanged: (() -> Void)?
@@ -168,6 +169,28 @@ final class TerminalTabsModel<Payload> {
         activeTabID = tabID
     }
 
+    /// 把标签 `tabID` 的窗格并进 `groupID` 所在的标签、贴在那一格的 `zone` 一侧（`center` 按右侧）：同浏览器把标签拖到
+    /// 另一个标签的内容上合成分屏。窗格原样搬过去（会话不断），源标签空了就没了。拖到自己身上不动。
+    /// 源标签分过屏的，各格依次排在落点那一侧（原来的分屏比例不保留）。返回动没动。
+    @discardableResult
+    func mergeTab(_ tabID: UUID, intoGroup groupID: UUID, zone: UPaneGroups.PaneDropZone) -> Bool {
+        guard let source = tab(tabID), let target = tab(containingGroup: groupID), source.id != target.id else {
+            return false
+        }
+        let moving = source.groups.allTabs
+        guard !moving.isEmpty, let index = tabs.firstIndex(where: { $0.id == tabID }) else { return false }
+        tabs.remove(at: index)
+        var anchor = groupID
+        let side = zone == .center ? UPaneGroups.PaneDropZone.trailing : zone
+        for (offset, pane) in moving.enumerated() {
+            _ = source.groups.detachTab(pane.id)
+            target.groups.insertTab(pane, toGroup: anchor, zone: offset == 0 ? side : .trailing)
+            if let at = target.groups.locateTab(pane.id) { anchor = at.groupID }
+        }
+        activeTabID = target.id
+        return true
+    }
+
     /// 全部丢掉，**不**调 `onPaneRemoved`（调用方自己先处理窗格）。
     func reset() {
         tabs = []
@@ -228,7 +251,9 @@ final class TerminalTabsModel<Payload> {
             self?.makePaneForSplit?(groups?.activeTab)
         }
         groups.onExternalTabDrop = { [weak self] id, groupID, zone in
-            self?.onTabDroppedOnPane?(id, groupID, zone) ?? false
+            guard let self else { return false }
+            if self.tab(id) != nil { return self.mergeTab(id, intoGroup: groupID, zone: zone) }
+            return self.onTabDroppedOnPane?(id, groupID, zone) ?? false
         }
     }
 

@@ -20,16 +20,16 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
         return model
     }
 
-    private func localTree(_ model: LocalShellWindowModel) -> UPaneGroupsSnapshot<UUID> {
-        model.groups.snapshot { $0.id }
+    private func localTabs(_ model: LocalShellWindowModel) -> TerminalTabsSnapshot<UUID> {
+        model.tabs.snapshot { $0.id }
     }
 
     /// 等布局写进每个窗格（写入有一小段攒批），返回各窗格存进 holder 的归属，已经过一遍 JSON。
     private func storedLocalAttributes(_ model: LocalShellWindowModel,
                                        file: StaticString = #filePath, line: UInt = #line) async throws
         -> [(id: UUID, attributes: LocalShellSessionAttributes)] {
-        let expected = localTree(model)
-        let written = await wait { model.panes.allSatisfy { $0.attributes?.layout?.tree == expected } }
+        let expected = localTabs(model)
+        let written = await wait { model.panes.allSatisfy { $0.attributes?.layout?.windowTabs == expected } }
         XCTAssertTrue(written, "布局没写进每个会话", file: file, line: line)
         return try model.panes.map { pane in
             let data = try JSONEncoder().encode(try XCTUnwrap(pane.attributes))
@@ -41,38 +41,50 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
         let windowID = UUID()
         let model = localModel(windowID: windowID)
         let a = model.addTab(), b = model.addTab(), c = model.addTab(), d = model.addTab()
-        model.groups.reorderTab(c, before: a)
-        let group = try XCTUnwrap(model.groups.locateTab(b)?.groupID)
-        model.groups.moveTab(b, toGroup: group, zone: .trailing)
-        let right = try XCTUnwrap(model.groups.locateTab(b)?.groupID)
-        model.groups.moveTabToEnd(d, ofGroup: right)
-        guard case .split(let split) = model.groups.root else { return XCTFail("没分出屏") }
-        model.groups.setFraction(0.3, splitID: split.id)
+        func tab(_ pane: UUID) throws -> UUID { try XCTUnwrap(model.tabs.tabID(ofPane: pane)) }
+        model.tabs.moveTab(try tab(c), to: .before(try tab(a)))
+        // d 拖到 b 的右边并成分屏，再拖分隔条。
+        let target = try XCTUnwrap(model.tabs.locate(b))
+        target.tab.groups.moveTab(try tab(d), toGroup: target.groupID, zone: .trailing)
+        guard case .split(let split) = target.tab.groups.root else { return XCTFail("没分出屏") }
+        target.tab.groups.setFraction(0.3, splitID: split.id)
         model.reveal(c)
         let titles = Dictionary(uniqueKeysWithValues: model.panes.map { ($0.id, $0.defaultTitle) })
-        let expected = localTree(model)
-        XCTAssertEqual(expected.groups.map(\.tabs), [[c, a], [b, d]])
+        let expected = localTabs(model)
+        XCTAssertEqual(expected.tabs.map(\.tabOrder), [[c], [a], [b, d]])
 
         let stored = try await storedLocalAttributes(model)
         model.disposeAll()
 
         let restored = localModel(windowID: windowID)
         LocalShellRestorer.adopt(stored.shuffled(), windowID: windowID, into: restored)
-        XCTAssertEqual(localTree(restored), expected)
+        XCTAssertEqual(localTabs(restored), expected)
         XCTAssertEqual(restored.active?.id, c)
         // 序号只管默认标题，不跟着位置变。
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: restored.panes.map { ($0.id, $0.defaultTitle) }), titles)
         restored.disposeAll()
     }
 
+    /// 新版照写一份旧格式（每个窗格依次排进一个组）给更早的版本读：顺序不丢。
+    func test_local_shell_layout_also_writes_the_old_tree_for_older_versions() async throws {
+        let model = localModel(windowID: UUID())
+        let a = model.addTab(), b = model.addTab()
+        model.splitActivePane(direction: .horizontal)
+        let split = try XCTUnwrap(model.active?.id)
+        let stored = try await storedLocalAttributes(model)
+        let tree = try XCTUnwrap(stored.first?.attributes.layout?.tree)
+        XCTAssertEqual(tree.groups.map(\.tabs), [[a, b, split]])
+        model.disposeAll()
+    }
+
     func test_local_shell_closed_tab_leaves_the_stored_layout() async throws {
         let windowID = UUID()
         let model = localModel(windowID: windowID)
         let a = model.addTab(), b = model.addTab(), c = model.addTab()
-        model.groups.reorderTab(c, before: a)
+        model.tabs.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: c)), to: .before(try XCTUnwrap(model.tabs.tabID(ofPane: a))))
         model.close(a)
         let stored = try await storedLocalAttributes(model)
-        XCTAssertEqual(stored.first?.attributes.layout?.tree.groups.map(\.tabs), [[c, b]])
+        XCTAssertEqual(stored.first?.attributes.layout?.tabs.paneOrder, [c, b])
         model.disposeAll()
 
         let restored = localModel(windowID: windowID)
@@ -100,11 +112,8 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
             (c, LocalShellSessionAttributes(windowID: windowID, ordinal: 3, layout: nil)),
             (UUID(), LocalShellSessionAttributes(windowID: UUID(), ordinal: 4, layout: newest)),
         ], windowID: windowID, into: restored)
-        let tree = localTree(restored)
-        XCTAssertEqual(tree.groups.count, 2)
-        XCTAssertEqual(Set(tree.groups.flatMap(\.tabs)), [a, b, c])
-        XCTAssertEqual(tree.groups.first?.tabs.first, b)
-        XCTAssertTrue(tree.groups.contains { $0.tabs.prefix(1) == [a] })
+        // 旧格式的布局：每个窗格一个标签（旧的分屏丢掉），按旧的先后；最新那份里没有的 c 接在后面。
+        XCTAssertEqual(localTabs(restored).tabs.map(\.tabOrder), [[b], [a], [c]])
         // 补在后面的 c 不抢前台：前台仍是布局里活动组的前台标签。
         XCTAssertEqual(restored.active?.id, b)
         restored.disposeAll()
@@ -136,7 +145,7 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
         }
         let restored = localModel(windowID: windowID)
         LocalShellRestorer.adopt([(c, try old(3)), (a, try old(1)), (b, try old(2))], windowID: windowID, into: restored)
-        XCTAssertEqual(restored.groups.groupCount, 1)
+        XCTAssertEqual(restored.tabs.tabs.count, 3, "每个会话一个标签")
         XCTAssertEqual(restored.panes.map(\.id), [a, b, c])
         restored.disposeAll()
 
@@ -205,11 +214,11 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
         XCTAssertTrue(settled)
 
         workspace.terminalGroups.reorderTab(second, before: first)
-        local.groups.reorderTab(y, before: x)
+        local.tabs.moveTab(try XCTUnwrap(local.tabs.tabID(ofPane: y)), to: .before(try XCTUnwrap(local.tabs.tabID(ofPane: x))))
         HeldLayoutWriters.flushPending()   // 同步：不让出主线程。
         let sshTree = sshTree(workspace)
         XCTAssertTrue(panes.allSatisfy { $0.heldAttributes()?.layout?.tree == sshTree }, "SSH 窗格还是旧布局")
-        XCTAssertTrue(local.panes.allSatisfy { $0.attributes?.layout?.tree.groups.first?.tabs == [y, x] }, "本机终端还是旧布局")
+        XCTAssertTrue(local.panes.allSatisfy { $0.attributes?.layout?.tabs.paneOrder == [y, x] }, "本机终端还是旧布局")
         workspace.dispose()
         local.disposeAll()
     }
@@ -221,8 +230,8 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
         groups.openTab({ UPaneTab(id: a, payload: 1) }, in: nil)
         groups.openTab({ UPaneTab(id: b, payload: 2) }, in: nil)
         var written: [[UUID]] = []
-        func makeWriter() -> HeldLayoutWriter<Int> {
-            HeldLayoutWriter(groups: groups, delay: .seconds(10), id: \.id) { written.append($0.tree.groups[0].tabs) }
+        func makeWriter() -> HeldLayoutWriter {
+            HeldLayoutWriter(groups: groups, delay: .seconds(10), id: \.id) { written.append($0.tabs.paneOrder) }
         }
 
         let closing = makeWriter()

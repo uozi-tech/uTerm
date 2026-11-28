@@ -83,7 +83,7 @@ final class WorkspaceModel {
     /// 叶子写进一个随机 `serverProfileID`，于是下次打开工作区恢复出一个永远
     /// 「服务器配置已被删除」的终端。dispose 前冻结一份，之后一律返回它。
     @ObservationIgnored private var frozenSnapshot: WorkspaceSnapshot?
-    @ObservationIgnored private var layoutWriter: HeldLayoutWriter<PaneModel>?
+    @ObservationIgnored private var layoutWriter: HeldLayoutWriter?
     /// 终端窗口的位置跟布局一起存；接回时照它还原（工作区窗口由系统恢复，不挂它）。
     @ObservationIgnored let windowTracker = HeldWindowTracker()
     /// 终端标签的会话 id（`PaneModel.id`，不是标签 id）；文件标签、Code 标签页不是会话，为 nil。

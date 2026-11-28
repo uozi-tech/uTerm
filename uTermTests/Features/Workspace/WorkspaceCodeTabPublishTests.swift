@@ -34,7 +34,7 @@ final class WorkspaceCodeTabPublishTests: XCTestCase {
         let id = UUID()
         model.attach(TerminalSessionRegistrar(registry: registry, windowID: id, windowKind: TerminalWindowKind.terminal))
         registry.setTabOrder(forWindow: id) { [weak model] in
-            model?.groups.snapshot(LocalShellWindowModel.heldSessionID).tabOrder ?? []
+            model?.tabs.paneOrder(id: LocalShellWindowModel.heldSessionID) ?? []
         }
         registry.setCodeTabs(forWindow: id) { [weak model] in model?.remoteCodeTabs() ?? [] }
         locals.append(model)
