@@ -75,6 +75,7 @@ struct TerminalFindBar: View {
         }
         .keyboardShortcut(shortcut)
         .help(help)
+        .accessibilityLabel(Text(help))
     }
 
     private func focusField() {

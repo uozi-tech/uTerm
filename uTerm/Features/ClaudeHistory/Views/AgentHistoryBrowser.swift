@@ -392,47 +392,18 @@ struct AgentHistorySessionList: View {
         // 选中的新会话放在哪一组（它那一组收着就打开）。
         let selectedLeadingGroup = placement.groupID(ofLeading: \.isSelected)
         let pins = history.pins
+        // 拍平成一个数组：懒栈里一个 `ForEach`、每个元素一个视图（见 `AgentHistoryListRow`）。
+        let rows = AgentHistoryListing.rows(groups: groups, placement: placement, tool: \.tool,
+                                            collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool,
+                                            pinDropAnchor: pins != nil && pinned.isEmpty)
         return GeometryReader { viewport in
             let previewWidth = max(0, viewport.size.width - 12)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(placement.top) { row in
-                            unlistedRunRow(row, showsTool: history.isMultiTool, pins: pins)
-                        }
-                        if pins != nil, pinned.isEmpty {
-                            // 落点的锚：零高度，一直在（拖动开始时不插进新的一行）。落点画在它下面、盖住接下来的那一截。
-                            // 拖动中、还没有置顶的会话：分组最上面盖一条落点。盖在上面、不占位置：出现消失都不推动列表，
-                            // 拖着的落点不跟着跳。拖动的状态只在这条里读（见 `AgentHistoryPinDropStripSlot`）。
-                            Color.clear.frame(height: 0)
-                                .overlay(alignment: .top) { AgentHistoryPinDropStripSlot(drag: pinDrag) }
-                                .zIndex(1)
-                        }
-                        ForEach(groups) { group in
-                            let collapsed = history.collapsedGroups.contains(group.id)
-                            if AgentHistoryListing.showsHeader(group, in: groups) {
-                                AgentHistoryGroupHeader(group: group, collapsed: collapsed, runs: {
-                                    guard collapsed else { return [] }
-                                    return placement.statuses(in: group, status: { $0.status.read() }, host: { host[$0] })
-                                }) {
-                                    toggle(group.id)
-                                }
-                                .id(group.id)
-                                .modifier(AgentHistoryPinFrameProbe(drag: pinDrag,
-                                                                    slot: group.kind == .pinned ? .pinnedHeader : nil))
-                            }
-                            if !collapsed {
-                                let showsTool = group.mixesTools
-                                ForEach(placement.leading(in: group)) { row in
-                                    unlistedRunRow(row, showsTool: showsTool || group.files.contains { $0.tool != row.tool },
-                                                   pins: pins)
-                                }
-                                ForEach(group.files) { file in
-                                    row(file, in: group, showsTool: showsTool, pins: pins, pinned: pinned,
-                                        run: placement.inList[file.path], host: host[file.path],
-                                        previewWidth: previewWidth)
-                                }
-                            }
+                        ForEach(rows) { item in
+                            listRow(item, placement: placement, host: host, pins: pins, pinned: pinned,
+                                    previewWidth: previewWidth)
                         }
                         AgentHistoryListFooter(history: history, listedCount: snapshot.visibleFiles.count)
                     }
@@ -468,12 +439,44 @@ struct AgentHistorySessionList: View {
         }
     }
 
+    /// 拍平后的一行。外面包一层 `VStack`：懒栈里每个元素是一个视图，不是裸 `switch`（裸的走慢路径）。
+    private func listRow(_ item: AgentHistoryListRow<AgentHistoryRunRow>,
+                         placement: AgentHistoryRunPlacement<AgentHistoryRunRow>, host: [String: CodeRunStatus],
+                         pins: AgentHistoryPins?, pinned: [AgentHistorySessionFile],
+                         previewWidth: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch item {
+            case .run(let run, let showsTool):
+                unlistedRunRow(run, showsTool: showsTool, pins: pins)
+            case .pinDropAnchor:
+                // 落点的锚：零高度，一直在（拖动开始时不插进新的一行）。落点画在它下面、盖住接下来的那一截。
+                // 拖动中、还没有置顶的会话：分组最上面盖一条落点。盖在上面、不占位置：出现消失都不推动列表，
+                // 拖着的落点不跟着跳。拖动的状态只在这条里读（见 `AgentHistoryPinDropStripSlot`）。
+                Color.clear.frame(height: 0)
+                    .overlay(alignment: .top) { AgentHistoryPinDropStripSlot(drag: pinDrag) }
+            case .header(let group, let collapsed):
+                AgentHistoryGroupHeader(group: group, collapsed: collapsed, runs: {
+                    guard collapsed else { return [] }
+                    return placement.statuses(in: group, status: { $0.status.read() }, host: { host[$0] })
+                }) {
+                    toggle(group.id)
+                }
+                .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: group.kind == .pinned ? .pinnedHeader : nil))
+            case .file(let file, let inPinned, let showsTool):
+                row(file, inPinned: inPinned, showsTool: showsTool, pins: pins, pinned: pinned,
+                    run: placement.inList[file.path], host: host[file.path], previewWidth: previewWidth)
+            }
+        }
+        // 落点那一条盖在下面的行上。
+        .zIndex(item.isPinDropAnchor ? 1 : 0)
+    }
+
     /// 一行会话：点一下选中；Mac 上能拖进 / 拖出「置顶」，右键「置顶」/「取消置顶」（同一件事，菜单好找）。
     /// `run`：这份记录正在 Code 标签页里跑着——行上写它此刻的状态，点一下回到它的终端，右键是跑着的会话那几样操作
     ///（含置顶），悬停出 ×。照样能拖进 / 拖出「置顶」。
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
     @ViewBuilder
-    private func row(_ file: AgentHistorySessionFile, in group: AgentHistoryGroup, showsTool: Bool,
+    private func row(_ file: AgentHistorySessionFile, inPinned: Bool, showsTool: Bool,
                      pins: AgentHistoryPins?, pinned: [AgentHistorySessionFile], run: AgentHistoryRunRow?,
                      host: CodeRunStatus?, previewWidth: CGFloat) -> some View {
         let key = AgentHistoryPinKey(file)
@@ -486,7 +489,7 @@ struct AgentHistorySessionList: View {
                 if let run, let running { running.onSelect(run.id) } else { history.select(file) }
             }
         if let pins {
-            let isPinned = group.kind == .pinned
+            let isPinned = inPinned
             base
                 .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, pinned: isPinned ? pinned : nil))
                 .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: isPinned ? .pinnedRow(key) : nil))

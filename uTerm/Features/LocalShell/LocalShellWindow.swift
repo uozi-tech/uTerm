@@ -994,9 +994,12 @@ struct LocalShellTerminalArea: View {
 private struct LocalShellNewTabButton: View {
     let model: LocalShellWindowModel
     let groupID: UUID
+    /// 菜单里列的目录。查目录在不在要碰文件系统，放在主线程外、只在候选变了时重查，不在 body 里查。
+    @State private var directories: [String] = []
 
     var body: some View {
-        let directories = LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
+        let open = LocalShellWindowRouter.shared.openDirectories
+        let recent = LocalShellWorkspaces.shared.recent
         Menu {
             Button("主目录") { model.addTab(in: groupID) }
             Button { model.openCodeTab(in: groupID) } label: {
@@ -1021,6 +1024,12 @@ private struct LocalShellNewTabButton: View {
         .iconButtonHover(cornerRadius: 6)
         .help("新建本机终端")
         .accessibilityLabel(Text("新建本机终端"))
+        .task(id: open + recent) {
+            let listed = await LocalShellWorkspaces.shared.listOffMain(open: open)
+            // 查的途中候选又变了：这份已过时，交给新的那一轮。
+            guard !Task.isCancelled else { return }
+            directories = listed
+        }
     }
 }
 

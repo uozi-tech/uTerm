@@ -48,14 +48,9 @@ struct SplitterHandle: View {
                 height: orientation == .horizontal ? hitThickness : nil
             )
             .contentShape(Rectangle())
-            .onHover { inside in
-                hovering = inside
-                if inside {
-                    (orientation == .vertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).set()
-                } else {
-                    NSCursor.arrow.set()
-                }
-            }
+            // 光标交给 SwiftUI 按命中区管：`NSCursor.set()` 快速拖出细条时会变回箭头，离开时还会改掉别的视图的光标。
+            .pointerStyle(orientation == .vertical ? PointerStyle.columnResize : PointerStyle.rowResize)
+            .onHover { inside in hovering = inside }
             .gesture(
                 // Global coordinate space, not `.local`: this handle repositions
                 // itself as `fraction` changes, and a `.local` drag measures

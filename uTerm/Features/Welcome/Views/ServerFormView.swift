@@ -49,6 +49,8 @@ struct ServerFormView: View {
     @State private var testGeneration = 0
     /// host-key TOFU 征询桥接：首连未知主机时弹信任窗（与正式连接一致的体验）。
     @State private var hostKeyRelay = HostKeyChallengeRelay()
+    /// 保存出错（数据库写不进 / 钥匙串锁着存不了密码）。弹出说明；主机已存下的那种，确认后关表单。
+    @State private var saveError: HostDraftSaveError?
 
     private let keychain = KeychainStore()
 
@@ -79,6 +81,17 @@ struct ServerFormView: View {
         .onDisappear {
             testTask?.cancel()
             hostKeyRelay.abandon()
+        }
+        .alert("保存失败",
+               isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } }),
+               presenting: saveError) { error in
+            Button("好") {
+                saveError = nil
+                // 主机已存下（只是密码没存上）：留着表单再点保存会被当成新建，存出第二台。
+                if error.profileWasSaved { dismiss() }
+            }
+        } message: { error in
+            Text(error.localizedDescription)
         }
     }
 
@@ -362,7 +375,13 @@ struct ServerFormView: View {
                 hostKeyVerifier: verifier, hostKeyApprover: approver,
                 // 测试连接不和标签合并连接方式那一问：取消测试不能替正在弹框的标签答掉。
                 approvesInteractively: false)
-            _ = try? await connected.exec("true")
+            // exec 失败（认证过了但开不了通道，如服务端限制了会话）也算没测通，不能报「连接成功」。
+            do {
+                _ = try await connected.exec("true")
+            } catch {
+                await connected.close()
+                throw error
+            }
             await connected.close()
             guard !Task.isCancelled else { return }
             publish(true, String(localized: "连接成功"))
@@ -411,7 +430,11 @@ struct ServerFormView: View {
     }
 
     private func save() {
-        draft.save(original: original, to: editing, context: modelContext, keychain: keychain)
-        dismiss()
+        do {
+            try draft.save(original: original, to: editing, context: modelContext, keychain: keychain)
+            dismiss()
+        } catch {
+            saveError = error
+        }
     }
 }

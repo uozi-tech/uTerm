@@ -236,6 +236,8 @@ struct QuickCommandForm: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.udPlain)
+            // 勾选只画在复选框上，读屏要另报「已选」。
+            .accessibilityAddTraits(state.all ? [.isSelected] : [])
 
             ForEach(hosts) { host in
                 hostRow(host)
@@ -272,6 +274,7 @@ struct QuickCommandForm: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     // MARK: AI 指令（自然语言）

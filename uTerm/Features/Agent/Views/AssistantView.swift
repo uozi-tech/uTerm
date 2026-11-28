@@ -269,7 +269,11 @@ struct AssistantView: View {
     private func delete(_ s: ChatSession) {
         if s.id == model.currentSession?.id { model.startNewSession() }
         modelContext.delete(s)
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            AppLogger.error("删除 Agent 会话没存进去：\(error.localizedDescription)", category: "agent")
+        }
     }
 
     // MARK: - 空状态
@@ -650,6 +654,8 @@ private struct AgentToolCallCard: View {
 
     @State private var isResultExpanded = false
     @State private var isCommandCopied = false
+    /// 每拷贝一次加一：「已拷贝」的复位挂在它上面（`.task(id:)`），连点两下时第一次的计时器不会提前复位。
+    @State private var commandCopiedToken = 0
     /// 命令行整行一个 `onHover`，只用来门控 tooltip（见 `HoverGatedHelp`）。
     @State private var isHoveringCommandRow = false
 
@@ -910,6 +916,12 @@ private struct AgentToolCallCard: View {
         .padding(.trailing, 8)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: commandCopiedToken) {
+            guard commandCopiedToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            isCommandCopied = false
+        }
         .hoverGated { isHoveringCommandRow = $0 }
         .background(UD.termBg)
         .overlay(alignment: .top) { Rectangle().fill(UD.border).frame(height: 1) }
@@ -1035,10 +1047,7 @@ private struct AgentToolCallCard: View {
         pasteboard.clearContents()
         pasteboard.setString(call.command, forType: .string)
         isCommandCopied = true
-        Task {
-            try? await Task.sleep(for: .seconds(1.2))
-            isCommandCopied = false
-        }
+        commandCopiedToken += 1
     }
 }
 

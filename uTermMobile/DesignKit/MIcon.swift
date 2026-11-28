@@ -70,6 +70,10 @@ enum MGlyph {
 }
 
 /// 设计稿矢量图标的原生等价：SF Symbol + 统一线宽观感。
+///
+/// 读屏默认跳过：它几乎都是装饰（行首图块、箭头、空状态、文字旁的小标），念出来只是符号名。
+/// 只有图标、没有文字的按钮 / 菜单，要在按钮上自己给 `.accessibilityLabel`；
+/// 只靠勾号表示选中的，在那一行上加 `.isSelected`。
 struct MIcon: View {
     let name: String
     var size: CGFloat = 18
@@ -80,5 +84,6 @@ struct MIcon: View {
         Image(systemName: MGlyph.symbol(name))
             .font(.system(size: size, weight: weight))
             .foregroundStyle(color)
+            .accessibilityHidden(true)
     }
 }

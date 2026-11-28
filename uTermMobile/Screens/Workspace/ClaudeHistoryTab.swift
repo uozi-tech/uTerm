@@ -364,6 +364,8 @@ struct ClaudeHistoryBrowser: View {
     let onResume: (AgentHistorySessionFile) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    /// 「展开会话列表」交给详情的那一个对象：一直是同一个，环境按身份比较，父视图每次重算时读它的不跟着更新。
+    @State private var expandAction = CodeExpandListAction()
 
     /// 宽过这么多才左右并排：列表 300pt，详情至少还要 400pt 才读得下去。
     nonisolated static let sideBySideMinWidth: CGFloat = 700
@@ -401,8 +403,9 @@ struct ClaudeHistoryBrowser: View {
         let detailX: CGFloat = wide ? Self.listWidth + 1 : 0
         var collapse: (() -> Void)?
         if wide && detailActive { collapse = { setListCollapsed(true) } }
-        var expand: (@MainActor () -> Void)?
-        if collapsed { expand = { setListCollapsed(false) } }
+        // 动作换成这一次的（不是可观察的属性，换了不引起重画）；交出去的对象不变。
+        expandAction.run = { setListCollapsed(false) }
+        let expand: CodeExpandListAction? = collapsed ? expandAction : nil
         return ZStack(alignment: .topLeading) {
             ClaudeHistoryList(history: history, newSession: newSession, reveal: reveal, code: code,
                               onResume: canResume ? onResume : nil, onCollapse: collapse)
@@ -723,48 +726,23 @@ private struct ClaudeHistoryList: View {
                                                  tool: \.tool, groups: listed)
         // 主机上在跑的会话（在别处开的也算）行右端标状态，两路合起来（同 Mac）。
         let host = snapshot.hostRunStatuses
+        // 只看结束了没有（`liftingNewRuns` 只分结束与否）：不在这里读 `programReport`，Claude 每报一次状态不重排整个列表。
         let groups = AgentHistoryListing.liftingNewRuns(listed, placement: placement, status: {
-            CodeRunStatus.of(isEnded: !$0.isRunning, report: $0.terminal.programReport)
+            $0.isRunning ? .unreported : .ended
         })
         let focusedRunPath = code?.board.focused?.sessionPath
         // 看着的新会话放在哪一组（它那一组收着就打开）。
         let focusedID = code?.board.focusedID
         let focusedLeadingGroup = placement.groupID(ofLeading: { $0.id == focusedID })
+        // 拍平成一个数组：懒栈里一个 `ForEach`、每个元素一个视图（见 `AgentHistoryListRow`）。
+        let rows = AgentHistoryListing.rows(groups: groups, placement: placement, tool: \.tool,
+                                            collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool)
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    if let code {
-                        CodeConsoleListSection(tab: code.tab)
-                        ForEach(placement.top) { run in
-                            unlistedRunRow(run, code: code, showsTool: history.isMultiTool)
-                        }
-                    }
-                    ForEach(groups) { group in
-                        let collapsed = history.collapsedGroups.contains(group.id)
-                        if AgentHistoryListing.showsHeader(group, in: groups) {
-                            AgentHistoryGroupHeader(group: group, collapsed: collapsed, runs: {
-                                guard collapsed else { return [] }
-                                return placement.statuses(in: group, status: {
-                                    CodeRunStatus.of(isEnded: !$0.isRunning, report: $0.terminal.programReport)
-                                }, host: { host[$0] })
-                            }) {
-                                toggle(group.id)
-                            }
-                            .id(group.id)
-                        }
-                        if !collapsed {
-                            let showsTool = group.mixesTools
-                            if let code {
-                                ForEach(placement.leading(in: group)) { run in
-                                    unlistedRunRow(run, code: code,
-                                                   showsTool: showsTool || group.files.contains { $0.tool != run.tool })
-                                }
-                            }
-                            ForEach(group.files) { file in
-                                row(file, in: group, showsTool: showsTool, run: placement.inList[file.path],
-                                    host: host[file.path])
-                            }
-                        }
+                    if let code { CodeConsoleListSection(tab: code.tab) }
+                    ForEach(rows) { item in
+                        listRow(item, placement: placement, host: host)
                     }
                     AgentHistoryListFooter(history: history, listedCount: snapshot.visibleFiles.count)
                 }
@@ -793,6 +771,32 @@ private struct ClaudeHistoryList: View {
         }
     }
 
+    /// 拍平后的一行。外面包一层 `VStack`：懒栈里每个元素是一个视图，不是裸 `switch`（裸的走慢路径）。
+    /// 组标题上的状态点只在收起时、在组标题自己的闭包里读 `programReport`。
+    private func listRow(_ item: AgentHistoryListRow<CodeRunBoard<TermTab>.Run>,
+                         placement: AgentHistoryRunPlacement<CodeRunBoard<TermTab>.Run>,
+                         host: [String: CodeRunStatus]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch item {
+            case .run(let run, let showsTool):
+                if let code { unlistedRunRow(run, code: code, showsTool: showsTool) }
+            case .pinDropAnchor:
+                EmptyView()
+            case .header(let group, let collapsed):
+                AgentHistoryGroupHeader(group: group, collapsed: collapsed, runs: {
+                    guard collapsed else { return [] }
+                    return placement.statuses(in: group, status: {
+                        CodeRunStatus.of(isEnded: !$0.isRunning, report: $0.terminal.programReport)
+                    }, host: { host[$0] })
+                }) {
+                    toggle(group.id)
+                }
+            case .file(let file, _, let showsTool):
+                row(file, showsTool: showsTool, run: placement.inList[file.path], host: host[file.path])
+            }
+        }
+    }
+
     /// 跑着、列表里没有它记录行的会话那一行（列表最顶上，或者它那一组的最上面）。
     private func unlistedRunRow(_ run: CodeRunBoard<TermTab>.Run, code: CodeTabRuns, showsTool: Bool) -> some View {
         Button { code.tab.focusRun(run.id) } label: {
@@ -808,7 +812,7 @@ private struct ClaudeHistoryList: View {
     /// 一行会话：点一下看它；长按菜单「置顶」/「取消置顶」（iOS 不做拖动排序：会和滚动、标签拖动抢手势），在跑的还有「结束会话」。
     /// `run`：这份记录正在 Code 标签页里跑着——行上写它此刻的状态，点一下回到它的终端（同最顶上那几行）。
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
-    private func row(_ file: AgentHistorySessionFile, in group: AgentHistoryGroup, showsTool: Bool,
+    private func row(_ file: AgentHistorySessionFile, showsTool: Bool,
                      run: CodeRunBoard<TermTab>.Run?, host: CodeRunStatus?) -> some View {
         let showsItsTerminal = run.map { code?.board.focusedID == $0.id && $0.showsTerminal } ?? false
         let label = AgentHistorySessionRow(
@@ -1247,10 +1251,10 @@ nonisolated enum CodeRestoredSelection: Equatable, Sendable {
 
 /// 收起了列表时详情顶上「展开会话列表」（记录与跑着的会话的终端都用它）。
 struct CodeExpandListButton: View {
-    let action: () -> Void
+    let action: CodeExpandListAction
 
     var body: some View {
-        Button(action: action) {
+        Button { action() } label: {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 16, weight: .medium)).foregroundStyle(M.text2)
                 .frame(width: M.minTarget, height: M.minTarget)
@@ -1261,14 +1265,15 @@ struct CodeExpandListButton: View {
     }
 }
 
-private struct CodeExpandListKey: EnvironmentKey {
-    static let defaultValue: (@MainActor () -> Void)? = nil
+/// 「展开会话列表」。放进环境的是类（按身份比较）：原来放闭包，每次写都是新的、比不出相等，读它的视图跟着全部更新。
+@MainActor
+final class CodeExpandListAction {
+    var run: () -> Void = {}
+
+    func callAsFunction() { run() }
 }
 
 extension EnvironmentValues {
     /// Code 标签页并排时列表收起来了：详情顶上的按钮用它重新展开。没收起为 nil。
-    var codeExpandList: (@MainActor () -> Void)? {
-        get { self[CodeExpandListKey.self] }
-        set { self[CodeExpandListKey.self] = newValue }
-    }
+    @Entry var codeExpandList: CodeExpandListAction? = nil
 }

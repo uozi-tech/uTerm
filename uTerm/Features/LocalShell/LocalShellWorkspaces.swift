@@ -40,15 +40,34 @@ final class LocalShellWorkspaces {
 
     /// 新开标签时列出的目录：开着的标签所在的目录在前，然后是最近待过的。
     func list(open: [String]) -> [String] {
-        Self.entries(open: open, recent: recent, home: Self.home) { path in
-            var isDirectory: ObjCBool = false
-            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
-        }
+        Self.entries(open: open, recent: recent, home: Self.home, exists: Self.isDirectory)
     }
 
+    /// 同 `list(open:)`，但查目录在不在放到并发线程池里：路径落在睡着的网络卷上时
+    /// `fileExists` 会卡几秒，界面（标签条的「＋」）不能等它。
+    func listOffMain(open: [String]) async -> [String] {
+        await Self.existingEntries(open: open, recent: recent, home: Self.home)
+    }
+
+    @concurrent nonisolated private static func existingEntries(open: [String], recent: [String],
+                                                                home: String) async -> [String] {
+        entries(open: open, recent: recent, home: home, exists: isDirectory)
+    }
+
+    nonisolated private static func isDirectory(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    /// 凑够 `listLimit` 个就停，后面的目录不再查（每查一个都是一次文件系统调用）。
     nonisolated static func entries(open: [String], recent: [String], home: String,
                                     exists: (String) -> Bool) -> [String] {
         var seen: Set<String> = [home]
-        return Array((open + recent).filter { seen.insert($0).inserted && exists($0) }.prefix(listLimit))
+        var result: [String] = []
+        for path in open + recent {
+            guard result.count < listLimit else { break }
+            if seen.insert(path).inserted && exists(path) { result.append(path) }
+        }
+        return result
     }
 }

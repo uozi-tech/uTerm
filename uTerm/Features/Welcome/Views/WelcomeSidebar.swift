@@ -76,9 +76,8 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
 
     @State private var isProfileTargeted = false
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        let dropTarget = content
+        content
             .onDrop(of: [.text], delegate: WelcomeSidebarGroupDropDelegate(
                 targetID: groupID,
                 profileDropTarget: profileDropTarget,
@@ -96,17 +95,15 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-
-        if enabled {
-            dropTarget.onDrag {
-                draggingGroupID = groupID
+            // 拖拽一直挂着、不能拖时交一份空数据（落点只认 `draggingGroupID`，不会动）：按 `enabled`
+            // 用 if/else 挂的话，搜索框输入第一个字就改了每一行的结构身份，整列重建。
+            .onDrag {
                 // 上一次拖主机若被取消，它的 ID 还留着（见 `WelcomeSidebar` 里的说明）。
                 draggingProfileID = nil
+                guard enabled else { return NSItemProvider() }
+                draggingGroupID = groupID
                 return NSItemProvider(object: "group" as NSString)
             }
-        } else {
-            dropTarget
-        }
     }
 }
 

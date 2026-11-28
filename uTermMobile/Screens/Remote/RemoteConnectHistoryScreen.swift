@@ -7,6 +7,8 @@ struct RemoteConnectHistoryScreen: View {
 
     @State private var records: [RemoteConnectTraceRecord] = []
     @State private var copied = false
+    /// 每拷贝一次加一：「已拷贝」按它重新计时（连点几次不会被前一次的计时提前改回去）。
+    @State private var copyToken = 0
     @State private var confirmsClear = false
 
     var body: some View {
@@ -46,6 +48,7 @@ struct RemoteConnectHistoryScreen: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .accessibilityLabel(Text("更多操作"))
                 // 挂在触发它的按钮上：宽屏下是 popover，挂在整页上会弹在屏幕正中。
                 .confirmationDialog("清空全部连接记录？", isPresented: $confirmsClear, titleVisibility: .visible) {
                     Button("清空", role: .destructive) {
@@ -56,6 +59,12 @@ struct RemoteConnectHistoryScreen: View {
             }
         }
         .onAppear { records = log.load() }
+        .task(id: copyToken) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
     }
 
     private func header(_ record: RemoteConnectTraceRecord) -> String {
@@ -96,9 +105,6 @@ struct RemoteConnectHistoryScreen: View {
     private func copyAll() {
         UIPasteboard.general.string = RemoteConnectTraceLog.exportText(records)
         copied = true
-        Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            copied = false
-        }
+        copyToken += 1
     }
 }

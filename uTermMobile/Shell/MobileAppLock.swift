@@ -131,8 +131,10 @@ final class MobileLockWindow {
 struct MobileLockCover: View {
     let model: AppLockModel
 
-    /// 生物识别类型在进程内不会变；每次重算 body 都 `canEvaluatePolicy` 一次是同步 IPC。
-    private let biometry = MobileBiometry.describe()
+    /// 生物识别类型在进程内不会变；`canEvaluatePolicy` 是同步 IPC，整个进程只问一次。
+    /// 不能是实例属性：视图结构体每次被重建都会再算一次初值。
+    private static let cachedBiometry = MobileBiometry.describe()
+    private var biometry: (title: String, icon: String) { Self.cachedBiometry }
 
     var body: some View {
         ZStack {

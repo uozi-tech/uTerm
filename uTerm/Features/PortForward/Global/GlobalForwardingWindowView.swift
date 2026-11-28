@@ -535,7 +535,11 @@ struct StartupAutomationBanner: View {
                 .buttonStyle(.udPlain)
             }
 
+            // `UDToggle` 自己没有读屏标签和开关状态：标题、状态与开关特征在这里补上。
             UDToggle($model.autoStartEnabled)
+                .accessibilityLabel(Text("uTerm 启动时自动建立隧道"))
+                .accessibilityValue(Text(model.autoStartEnabled ? "已开启" : "已关闭"))
+                .accessibilityAddTraits(.isToggle)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)

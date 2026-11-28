@@ -117,6 +117,14 @@ struct TunnelRow: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: onEdit)
+            // 编辑 / 删除只在悬停时才建：读屏和全键盘用户靠这里的动作和右键菜单。
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: Text("编辑"), onEdit)
+            .accessibilityAction(named: Text("删除"), onDelete)
+            .contextMenu {
+                Button("编辑", systemImage: "pencil", action: onEdit)
+                Button("删除", systemImage: "trash", role: .destructive, action: onDelete)
+            }
 
             // hover 编辑/删除。**悬停才建**：改前是常驻两个 `Button` 再 `opacity(0)` 藏起来，
             // 上百行时那就是上百对真控件。不悬停时换成等宽的占位色块，几何一模一样

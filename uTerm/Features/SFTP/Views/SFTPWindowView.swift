@@ -18,7 +18,8 @@ struct SFTPWindowView: View {
     /// 该窗口的所有 SFTP 标签 —— 每个标签 = 一个独立 `FileBrowserModel`（独立路径历史 /
     /// 选中 / 排序 / 检视器宽度）。全部挂载、按激活态显隐以保留各自状态（对齐设计稿
     /// `pages/sftp.jsx`）。同一窗口的标签共用一台服务器（由 `SFTPWindowID` 指定）。
-    @State private var tabs: [SFTPBrowserTab] = [SFTPBrowserTab()]
+    /// 初值只在 `init` 里给一次：声明处再写一个初值时以声明处为准，画廊注入的标签会被丢掉。
+    @State private var tabs: [SFTPBrowserTab]
     @State private var activeTabID: UUID?
     /// 界面画廊注入的现成标签（假 SFTP 已接好）：不去连主机，关窗时也不释放。
     private let isCatalog: Bool
@@ -26,7 +27,7 @@ struct SFTPWindowView: View {
     init(windowID: SFTPWindowID?, catalogTabs: [SFTPBrowserTab]? = nil) {
         self.windowID = windowID
         self.isCatalog = catalogTabs != nil
-        if let catalogTabs { _tabs = State(initialValue: catalogTabs) }
+        _tabs = State(initialValue: catalogTabs ?? [SFTPBrowserTab()])
     }
 
     private var server: ServerProfile? {
@@ -251,7 +252,7 @@ struct SFTPTabBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 2) {
                     ForEach(tabs) { tab in
                         WSCanvasTab(
@@ -280,6 +281,7 @@ struct SFTPTabBar: View {
                 .padding(.horizontal, 8)
                 .accessibilityElement(children: .contain)
             }
+            .scrollIndicators(.hidden)
         }
         // 36 高、底部多留 4pt（设计稿 padding 0 8 4）：胶囊与下方内容卡之间有呼吸。
         .padding(.bottom, 4)

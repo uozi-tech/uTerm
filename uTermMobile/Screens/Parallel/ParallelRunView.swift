@@ -405,6 +405,14 @@ struct ParallelRunView: View {
         .animation(.snappy, value: current)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("第 \(current + 1) 页，共 \(pages.count) 页"))
+        // 页码点只有点按手势：读屏用上下轻扫翻页。
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: if current + 1 < pages.count { withAnimation(.snappy) { shellPage = current + 1 } }
+            case .decrement: if current > 0 { withAnimation(.snappy) { shellPage = current - 1 } }
+            @unknown default: break
+            }
+        }
     }
 
     // MARK: AI

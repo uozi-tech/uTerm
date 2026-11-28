@@ -100,7 +100,8 @@ nonisolated struct AgentCommandStalled: LocalizedError, Equatable {
 /// 生产走 `.live`，逐字等价于改前 `MobileAgentChat` 里那两行
 /// （`try?` 包住 → 失败则不注入执行器，Agent 自然不暴露工具）。
 /// 测试用 `.stub(_:)` 换成假执行器；**默认值就是 `.live`，视图不传即生产路径**。
-nonisolated struct AgentCommandExecutorFactory: Sendable {
+/// 是类（按身份比较）：放进环境的值是同一个实例时读它的视图不跟着更新；原来是带闭包的结构体，每次写都比不出相等。
+nonisolated final class AgentCommandExecutorFactory: Sendable {
     /// `(主机, 容器) -> 执行器?`。返回 nil 表示认证材料解析失败 —— 与改前
     /// `try?` 吞掉错误的行为一致。
     let make: @MainActor @Sendable (ServerProfile, ModelContainer) -> (any AgentCommandExecuting)?
@@ -123,15 +124,8 @@ nonisolated struct AgentCommandExecutorFactory: Sendable {
     static let none = AgentCommandExecutorFactory { _, _ in nil }
 }
 
-private struct AgentCommandExecutorFactoryKey: EnvironmentKey {
-    static let defaultValue = AgentCommandExecutorFactory.live
-}
-
 extension EnvironmentValues {
     /// Agent 工具执行器的工厂。默认 `.live`（生产路径不变）；
     /// 探针用 `.environment(\.agentCommandExecutorFactory, .stub(fake))` 换掉。
-    var agentCommandExecutorFactory: AgentCommandExecutorFactory {
-        get { self[AgentCommandExecutorFactoryKey.self] }
-        set { self[AgentCommandExecutorFactoryKey.self] = newValue }
-    }
+    @Entry var agentCommandExecutorFactory: AgentCommandExecutorFactory = .live
 }

@@ -42,7 +42,8 @@ struct PreviewBufferBody: View {
             CodeBody(buffer: buffer, language: LanguageDetector.grammarId(for: lang),
                      focusRequest: focusRequest)
         case .markdown:
-            MarkdownBody(buffer: buffer, imageLoader: markdownImageLoader)
+            PreviewMarkdownBody(buffer: buffer, loadImage: onLoadMarkdownImage)
+                .equatable()
         case .image:
             ImageBody(buffer: buffer)
         case .plainText:
@@ -50,10 +51,22 @@ struct PreviewBufferBody: View {
         }
     }
 
-    private var markdownImageLoader: MarkdownImageLoader? {
-        return { source in
-            try await onLoadMarkdownImage(source, buffer)
-        }
+}
+
+/// Markdown 正文，按 buffer 判等（同 `ServerRow`，闭包不比）：读图的闭包每次 body 都是新的、永远不相等，挂在比较里
+/// 的话切标签、聚焦、开关标签都会把所有打开着的 Markdown 标签的每一块重建一遍（标签都常驻挂着）。读图只跟着 buffer 走。
+private struct PreviewMarkdownBody: View, Equatable {
+    static func == (lhs: PreviewMarkdownBody, rhs: PreviewMarkdownBody) -> Bool {
+        lhs.buffer === rhs.buffer
+    }
+
+    let buffer: FileBuffer
+    let loadImage: MarkdownBufferImageLoader
+
+    var body: some View {
+        let buffer = buffer
+        let loadImage = loadImage
+        MarkdownBody(buffer: buffer, imageLoader: { source in try await loadImage(source, buffer) })
     }
 }
 

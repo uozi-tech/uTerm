@@ -106,10 +106,10 @@ struct ColumnResizer: View {
                     .fill(Color.white.opacity(0.001))   // α>0 才接收鼠标
                     .frame(width: appearance == .line ? UD.Layout.dividerHitWidth : UD.Layout.wellGap)
                     .contentShape(Rectangle())
-                    .onHover { inside in
-                        hovering = inside
-                        (inside ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
-                    }
+                    // 光标交给 SwiftUI 按命中区管：`NSCursor.set()` 快速拖出 7pt 的条时会变回箭头，
+                    // 离开时还会改掉别的视图的光标。
+                    .pointerStyle(.columnResize)
+                    .onHover { inside in hovering = inside }
                     .gesture(
                         // 全局坐标：分隔条自身随列宽移动，用 .local 会让 origin 在
                         // 光标下漂移、列宽抖动（同 SplitterHandle 的处理）。

@@ -181,9 +181,11 @@ struct RemoteMyDevicesScreen: View {
             }
         } label: {
             MIcon(name: "ellipsis", size: 16, color: M.text3)
-                .frame(width: 32, height: 32)
+                .frame(width: M.minTarget, height: M.minTarget)
                 .contentShape(Rectangle())
         }
+        // 纯图标：给读屏一个名字（否则只念符号名）。
+        .accessibilityLabel(Text("更多操作"))
         // 确认框挂在触发它的「…」上：宽屏下它是 popover，箭头指着所挂的视图，挂在整页上会弹在屏幕正中。
         .modifier(LeaveGroupDialog(isPresented: row.isLocal ? $confirmingLeave : .constant(false)) {
             Task { await service.leave() }

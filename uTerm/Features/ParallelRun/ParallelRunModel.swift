@@ -46,6 +46,9 @@ final class ParallelRunModel {
     private var running = false
     private var generation = 0
     private var recordOnFinalize = true
+    /// 这次运行已经写进执行日志。跨主机总结还在等模型时点「信任并重试」，首轮那次收尾会被
+    /// `generation` 作废、没写成；只有真写过了，补跑才不再记。
+    private var didRecord = false
     /// 每台一条在跑的任务 —— 只为 `cancel()`（探针拆窗、将来的「中途返回就停」）留把手。
     private var laneTasks: [Task<Void, Never>] = []
 
@@ -91,6 +94,7 @@ final class ParallelRunModel {
         running = true
         generation += 1
         recordOnFinalize = true
+        didRecord = false
         startedAt = Date()
         finishedAt = nil
         synthesis = ""
@@ -130,9 +134,9 @@ final class ParallelRunModel {
         // 连接方式之后主机密钥也变了，都会再出一张卡片，不会被这一下顺手放过去。连接方式那一问的同意也不在这里记：
         // 连上之后按 USSHKit 报的结果记（`LegacyAlgorithmGate.connectionSucceeded`），连不上什么也不留。
         let pin = HostKeyApprovalPin(challenge)
-        // 首轮已经收尾、落过日志，补跑这一台才不再记第二条；首轮还在跑（别的台还没完）时
-        // 点的，照常在最终收尾时记一次——改前一律置 false，整次运行就从日志里消失了。
-        if finishedAt != nil { recordOnFinalize = false }
+        // 首轮已经落过日志，补跑这一台才不再记第二条；首轮还在跑（别的台还没完）、或已收尾但跨主机
+        // 总结还没回来（那次收尾会因 generation 变了而作废）时点的，照常在最终收尾时记一次。
+        if didRecord { recordOnFinalize = false }
         resetLane(index)
         finishedAt = nil
         generation += 1
@@ -430,6 +434,7 @@ final class ParallelRunModel {
     }
 
     private func recordRun() {
+        didRecord = true
         let results = states.map { s in
             QuickCommandServerResult(serverID: s.id, serverName: s.name, endpoint: s.endpoint,
                                      exitCode: s.exitCode, durationMs: s.durationMs ?? 0, ok: s.tone == .ok)

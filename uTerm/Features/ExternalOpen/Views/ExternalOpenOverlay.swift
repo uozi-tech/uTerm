@@ -62,6 +62,7 @@ private struct ExternalOpenToastView: View {
                 }
                 .buttonStyle(.udPlain)
                 .help("关闭")
+                .accessibilityLabel("关闭")
             }
         }
         .padding(.horizontal, 12)

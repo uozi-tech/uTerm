@@ -29,6 +29,9 @@ final class RemoteMacFilesWindowModel {
     private(set) var browser: FileBrowserModel?
     @ObservationIgnored private let provider: RemoteMacFileProvider
     @ObservationIgnored private var isOpening = false
+    /// 窗口关了（`dispose()` 跑过）。`open()` 等主目录时关窗，回来就不能再建浏览器：
+    /// 那个浏览器没人再 `dispose`，会一直拖着 provider 和客户端。
+    @ObservationIgnored private(set) var isDisposed = false
 
     init(client: RemoteMacClient) {
         self.client = client
@@ -37,7 +40,7 @@ final class RemoteMacFilesWindowModel {
 
     /// 连上之后调：问到主目录就开始浏览。已经在浏览（断线重连上）什么也不做，目录留在原地。
     func open() async {
-        guard browser == nil, !isOpening, client.state == .connected else { return }
+        guard !isDisposed, browser == nil, !isOpening, client.state == .connected else { return }
         guard client.supportsFiles else {
             phase = .unsupported
             return
@@ -48,16 +51,19 @@ final class RemoteMacFilesWindowModel {
         do {
             // 那台 Mac 关着「允许打开本机终端」时这一步就被拒，原因原样显示。
             let home = try await provider.realPath("~")
+            guard !isDisposed else { return }
             let browser = FileBrowserModel(provider: provider, startPath: home)
             self.browser = browser
             phase = .browsing
             await browser.load(home)
         } catch {
+            guard !isDisposed else { return }
             phase = .failed(error.localizedDescription)
         }
     }
 
     func dispose() {
+        isDisposed = true
         browser?.dispose()
         browser = nil
     }

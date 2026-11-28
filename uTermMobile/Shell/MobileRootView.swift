@@ -116,7 +116,8 @@ struct MobileRootView: View {
             if let challenge = hostKeyRelay.pendingChallenge {
                 ZStack {
                     M.backdrop.ignoresSafeArea()
-                    MCenterModalContainer(width: 400) {
+                    MCenterModalContainer(width: 400,
+                                          onEscape: { hostKeyRelay.resolve(false, for: challenge.id, byUser: true) }) {
                         HostKeyTrustModal(challenge: challenge,
                                           onCancel: { hostKeyRelay.resolve(false, for: challenge.id, byUser: true) },
                                           onTrust: { hostKeyRelay.resolve(true, for: challenge.id, byUser: true) })
@@ -144,6 +145,8 @@ struct MobileTabShell: View {
             ForEach(MTab.allCases) { tab in
                 Tab(tab.label, systemImage: MGlyph.symbol(tab.icon), value: tab) {
                     tabContent(tab)
+                        // iOS 26.1 以前的「正在运行」条：贴在每个标签自己的底部安全区里，不再写死让开标签栏的高度。
+                        .modifier(ParallelRunAccessoryTabInset())
                 }
             }
         }

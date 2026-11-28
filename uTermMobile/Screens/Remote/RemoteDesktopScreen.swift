@@ -207,7 +207,7 @@ struct RemoteDesktopScreen: View {
             case .streaming, .reconnecting, .unsupported: break
             }
         }
-        .statusBarHidden(true)
+        .modifier(RemoteDesktopHidesStatusBar())
         .persistentSystemOverlays(.hidden)
         // 画布从屏幕边缘起手的操作优先：系统手势要再滑一次才触发。
         .defersSystemGestures(on: .all)
@@ -416,6 +416,8 @@ struct RemoteDesktopScreen: View {
                     session?.stop()
                     onClose()
                 }
+                // 全屏远程桌面唯一的出口：读屏要念得出来。
+                .accessibilityLabel(Text("关闭"))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(client.macName)
                         .font(M.sans(13, weight: .semibold))
@@ -430,6 +432,8 @@ struct RemoteDesktopScreen: View {
                 .onTapGesture { showStats.toggle() }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
+                // 点按手势读屏按不到：补上默认动作。
+                .accessibilityAction { showStats.toggle() }
                 if inline, let statsSession {
                     statsStrip(statsSession).padding(.leading, 16)
                 }
@@ -476,6 +480,11 @@ struct RemoteDesktopScreen: View {
         RemoteDesktopLiveStats(session: session)
             .contentShape(Rectangle())
             .onTapGesture { showStats.toggle() }
+            // 点一下收起读数：读屏、全键盘操作也要按得到。
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(Text("隐藏延迟与帧率"))
+            .accessibilityAction { showStats.toggle() }
     }
 
     /// 键盘条上的粘贴键（粘贴要能控制，键盘条也只在能控制时出现）。
@@ -617,6 +626,8 @@ struct RemoteDesktopScreen: View {
             .frame(width: 36, height: 32)
             .background(active ? AnyShapeStyle(accent) : AnyShapeStyle(Color.white.opacity(0.14)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            // 看着 36×32，点的范围撑到 44×44，顶栏不变高、按钮间距不变（按钮之间隔 8pt，左右各撑 4pt 正好接上）。
+            .mHitOutset(horizontal: (M.minTarget - 36) / 2, vertical: (M.minTarget - 32) / 2)
     }
 
     // MARK: - 粘贴到 Mac
@@ -1159,6 +1170,17 @@ private struct ScreenCornerInsetsReader: UIViewRepresentable {
             reported = (value, screen)
             // 布局回调里不直接改 SwiftUI 状态。
             DispatchQueue.main.async { [weak self] in self?.onChange?(value, screen) }
+        }
+    }
+}
+
+/// 全屏远程桌面藏状态栏。iOS 27 起 `statusBarHidden` 换成了工具栏可见性的 `.statusBar` 位置，更早的系统照旧。
+private struct RemoteDesktopHidesStatusBar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content.toolbarVisibility(.hidden, for: .statusBar)
+        } else {
+            content.statusBarHidden(true)
         }
     }
 }

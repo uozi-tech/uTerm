@@ -9,6 +9,8 @@ struct RemotePairedDevicesGroup: View {
     /// 正在改名的设备与输入框里的字。
     @State private var renaming: RemotePeer?
     @State private var renameText = ""
+    /// 改名没存上（钥匙串写入失败等）时的原因。
+    @State private var renameError: String?
     /// 等确认的撤销：撤销会拉黑设备，要回到这台 Mac 上重新配对，菜单点一下不能直接生效。
     @State private var revoking: PendingRevoke?
     /// 单独的开关：对话框收起时 `revoking` 留着，标题不会在退场动画里变成空的。
@@ -68,11 +70,22 @@ struct RemotePairedDevicesGroup: View {
             TextField(renaming?.name ?? "", text: $renameText)
             Button("取消", role: .cancel) { renaming = nil }
             Button("保存") {
-                if let peer = renaming { try? server.rename(peer.id, to: renameText) }
+                if let peer = renaming {
+                    do {
+                        try server.rename(peer.id, to: renameText)
+                    } catch {
+                        renameError = error.localizedDescription
+                    }
+                }
                 renaming = nil
             }
         } message: {
             Text("只改这台 Mac 上显示的名称；留空则恢复为设备上报的名称。")
+        }
+        .alert("无法重命名设备", isPresented: Binding(get: { renameError != nil }, set: { if !$0 { renameError = nil } })) {
+            Button("好", role: .cancel) { renameError = nil }
+        } message: {
+            Text(renameError ?? "")
         }
         .confirmationDialog(revokeTitle, isPresented: $confirmingRevoke, presenting: revoking) { pending in
             Button(String(localized: "撤销配对", comment: "确认撤销已配对设备的按钮"), role: .destructive) {

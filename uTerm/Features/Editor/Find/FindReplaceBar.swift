@@ -17,6 +17,8 @@ struct FindReplaceBar: View {
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)
+                .help(controller.isReplaceShown ? "隐藏替换" : "显示替换")
+                .accessibilityLabel(controller.isReplaceShown ? "隐藏替换" : "显示替换")
 
                 queryField
                 toggleStrip
@@ -25,6 +27,8 @@ struct FindReplaceBar: View {
                     Image(systemName: "xmark").frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)
+                .help("关闭（esc）")
+                .accessibilityLabel("关闭")
                 .keyboardShortcut(.escape, modifiers: [])
             }
             if controller.isReplaceShown {
@@ -37,7 +41,7 @@ struct FindReplaceBar: View {
     }
 
     private var queryField: some View {
-        TextField("Search", text: $controller.query)
+        TextField("查找", text: $controller.query)
             .textFieldStyle(.plain)
             .font(.system(size: 12, design: .monospaced))
             .padding(6)
@@ -55,24 +59,26 @@ struct FindReplaceBar: View {
 
     private var toggleStrip: some View {
         HStack(spacing: 2) {
-            toggleButton(label: "Aa", isOn: controller.options.caseSensitive) {
+            toggleButton(label: "Aa", name: "区分大小写", isOn: controller.options.caseSensitive) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: !o.caseSensitive, regex: o.regex, wholeWord: o.wholeWord)
             }
-            toggleButton(label: ".*", isOn: controller.options.regex) {
+            toggleButton(label: ".*", name: "正则表达式", isOn: controller.options.regex) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: o.caseSensitive, regex: !o.regex, wholeWord: o.wholeWord)
             }
-            toggleButton(label: "W", isOn: controller.options.wholeWord) {
+            toggleButton(label: "W", name: "全词匹配", isOn: controller.options.wholeWord) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: o.caseSensitive, regex: o.regex, wholeWord: !o.wholeWord)
             }
         }
     }
 
-    private func toggleButton(label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    /// `label` 是按钮上的符号（不翻译），`name` 是读屏与悬停提示用的名字；开关状态经 `.isToggle` 报出去。
+    private func toggleButton(label: String, name: LocalizedStringKey, isOn: Bool,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 11, weight: .medium))
+            Text(verbatim: label).font(.system(size: 11, weight: .medium))
                 .frame(width: 22, height: 18)
                 .foregroundStyle(isOn ? UD.text : UD.text3)
                 .background(
@@ -81,6 +87,9 @@ struct FindReplaceBar: View {
                 )
         }
         .buttonStyle(.udPlain)
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
     }
 
     private var matchCounter: some View {
@@ -91,14 +100,14 @@ struct FindReplaceBar: View {
     }
 
     private var matchCounterText: String {
-        if controller.matches.isEmpty { return "No results" }
+        if controller.matches.isEmpty { return String(localized: "无结果") }
         return "\(controller.activeIndex + 1) / \(controller.matches.count)"
     }
 
     private var replaceRow: some View {
         HStack(spacing: 6) {
             Spacer().frame(width: 22)  // align with chevron column
-            TextField("Replace", text: $controller.replacement)
+            TextField("替换", text: $controller.replacement)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12, design: .monospaced))
                 .padding(6)
@@ -107,12 +116,12 @@ struct FindReplaceBar: View {
                 controller.replaceCurrent()
             } label: {
                 Image(systemName: "arrow.turn.up.left").frame(width: 22, height: 18)
-            }.buttonStyle(.udPlain).help("Replace")
+            }.buttonStyle(.udPlain).help("替换").accessibilityLabel("替换")
             Button {
                 controller.replaceAll()
             } label: {
                 Image(systemName: "text.badge.checkmark").frame(width: 22, height: 18)
-            }.buttonStyle(.udPlain).help("Replace All (⌘Enter)")
+            }.buttonStyle(.udPlain).help("全部替换（⌘↩）").accessibilityLabel("全部替换")
         }
     }
 }

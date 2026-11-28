@@ -65,17 +65,17 @@ nonisolated struct CommandPaletteSection: Identifiable {
     let items: [CommandPaletteItem]
 }
 
-/// 子串过滤：query 为空（或纯空白）→ 不显示建议；否则 title/detail/kind 任一含 query（小写）即保留。
-/// 复刻设计稿 filterCommands。
+/// 子串过滤：query 为空（或纯空白）→ 不显示建议；否则 title/detail/kind 任一含 query 即保留。
+/// 用 localizedStandardContains（忽略大小写与变音，同 HighlightedText 的高亮规则）。复刻设计稿 filterCommands。
 nonisolated func filterCommandPalette(_ items: [CommandPaletteItem],
                                       query: String) -> [CommandPaletteItem] {
-    let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return [] }
     // kind.rawValue（英文：host/command/file/setting）也参与匹配：power-user 可直接键入类型名筛选。
     return items.filter {
-        $0.title.lowercased().contains(q) ||
-        $0.detail.lowercased().contains(q) ||
-        $0.kind.rawValue.lowercased().contains(q)
+        $0.title.localizedStandardContains(q) ||
+        $0.detail.localizedStandardContains(q) ||
+        $0.kind.rawValue.localizedStandardContains(q)
     }
 }
 

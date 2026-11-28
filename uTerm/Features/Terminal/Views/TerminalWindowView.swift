@@ -75,6 +75,34 @@ struct TerminalWindowView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 480)
+        // 一次性的开标签与关窗释放挂在外层 Group 上，不挂在有主机的分支上：`@Query` 打开 store /
+        // CloudKit 导入的瞬间主机可能短暂查不到，挂在分支上会 dispose 掉全部会话，分支回来时
+        // didOpen 已是 true，用的是一个已释放的模型。等查得到主机再开第一个标签。
+        .task(id: windowID != nil && currentServer != nil) {
+            guard let windowID, currentServer != nil else { return }
+            await openInitialTabs(windowID: windowID)
+        }
+        .onDisappear {
+            guard !isCatalog else { return }
+            workspace.dispose()
+        }
+    }
+
+    /// 仅首次：上次留下的会话放回来；没有就把开窗口时带来的那台主机作为第一个标签。
+    /// 窗格连接由 PaneView 自身的 .task 走共享 modelContainer 自动建立（与工作区窗口同路径）。
+    private func openInitialTabs(windowID: TerminalWindowID) async {
+        guard !didOpen else { return }
+        didOpen = true
+        // 终端里 ⌘ 点的路径 / 程序请求预览的文件开在终端区，按那个终端的主机读。
+        workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
+        workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
+        let heldSessions = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
+        if heldSessions.isEmpty {
+            openTab(serverID: windowID.serverID)
+        } else {
+            workspace.adoptHeldSessions(heldSessions, knownServerIDs: Set(profiles.map(\.id)))
+            workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
+        }
     }
 
     @ViewBuilder
@@ -140,32 +168,12 @@ struct TerminalWindowView: View {
         .onChange(of: workspace.focusedTerminalServerID) { _, id in
             if let id { lastServerID = id }
         }
-        .task {
-            // 仅首次：上次留下的会话放回来；没有就把开窗口时带来的那台主机作为第一个标签。
-            // 窗格连接由 PaneView 自身的 .task 走共享 modelContainer 自动建立（与工作区窗口同路径）。
-            guard !didOpen else { return }
-            didOpen = true
-            // 终端里 ⌘ 点的路径 / 程序请求预览的文件开在终端区，按那个终端的主机读。
-            workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
-            workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
-            let heldSessions = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
-            if heldSessions.isEmpty {
-                openTab(serverID: windowID.serverID)
-            } else {
-                workspace.adoptHeldSessions(heldSessions, knownServerIDs: Set(profiles.map(\.id)))
-                workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
-            }
-        }
         // Agent run_command 真实执行器：每台服务器解析一次认证材料并注入。
         // 失败（缺密码 / 私钥等）→ try? 吞掉、executor 留 nil → Agent 退化为纯文本对话。
         .task(id: server.id) {
             guard !isCatalog else { return }
             workspace.assistantModel.executor = (try? WorkspaceCommandExecutorFactory.make(
                 server: server, container: modelContext.container))?.executor
-        }
-        .onDisappear {
-            guard !isCatalog else { return }
-            workspace.dispose()
         }
         // 全局 CommandGroup 通知广播到所有窗口；controlActiveState == .key 守卫，只让
         // 前台窗口响应。分屏命令仅终端模式生效。

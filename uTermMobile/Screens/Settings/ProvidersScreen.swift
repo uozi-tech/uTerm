@@ -211,6 +211,8 @@ struct NewProviderSheet: View {
     /// 草稿阶段的 Key 与测试连接；`provider` 是不进库的临时对象，测试前换成最新草稿。
     @State private var draft = ProviderDraftModel(
         provider: AIProvider(name: "", kind: .anthropic, baseURL: ProviderPreset.anthropicBaseURL, model: ""))
+    /// 保存时 Key 写不进钥匙串：报在 API Key 那一栏，面板不关（关了就是一条没有 Key 的服务、用户还以为存好了）。
+    @State private var keySaveError: String?
 
     private var valid: Bool {
         ProviderManagement.nameError(name) == nil
@@ -228,7 +230,12 @@ struct NewProviderSheet: View {
                 } header: {
                     Text("API Key")
                 } footer: {
-                    Text("保存在钥匙串（经 iCloud 钥匙串端到端加密同步），请求时仅发送给该服务。")
+                    if let keySaveError {
+                        Label(keySaveError, systemImage: "xmark.octagon.fill")
+                            .foregroundStyle(M.danger)
+                    } else {
+                        Text("保存在钥匙串（经 iCloud 钥匙串端到端加密同步），请求时仅发送给该服务。")
+                    }
                 }
                 .listRowBackground(M.card)
                 ProviderDiagnosticsSection(
@@ -238,6 +245,7 @@ struct NewProviderSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(M.canvas)
+            .onChange(of: draft.keyDraft) { keySaveError = nil }
             .navigationTitle("添加模型服务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -266,7 +274,15 @@ struct NewProviderSheet: View {
                                               kind: kind,
                                               baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
                                               in: context)
-        try? ProviderManagement.saveKey(draft.keyDraft, for: provider)
+        do {
+            try ProviderManagement.saveKey(draft.keyDraft, for: provider)
+        } catch {
+            // 撤掉刚建的那条：不然留下一条没有 Key 的服务，再点保存又多建一条。
+            ProviderManagement.delete(provider, in: context)
+            keySaveError = String(localized: "保存到钥匙串失败：\(error.localizedDescription)")
+            return
+        }
+        keySaveError = nil
         onCreated(provider)
         dismiss()
     }

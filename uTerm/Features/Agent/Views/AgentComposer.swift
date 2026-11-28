@@ -27,7 +27,10 @@ struct AgentComposer: View {
     let onOpenSettings: () -> Void
 
     var body: some View {
-        UDAgentComposer(
+        // 模型目录在这里映射一次：`ViewThatFits` 的三档各建一遍选择器，放在里面的话每按一个键都要把所有服务商的
+        // 模型目录映射三遍。
+        let groups = AgentComposerModelMenu.groups(providers: model.providers, catalog: catalog)
+        return UDAgentComposer(
             text: $model.input,
             placeholder: model.composerPlaceholder(placeholder),
             minLines: minLines,
@@ -49,16 +52,16 @@ struct AgentComposer: View {
 
                 // 逐级收缩：完整 → 审批档位只留图标 → 模型名也收窄。
                 ViewThatFits(in: .horizontal) {
-                    selectors(compactModel: false, compactSafety: false)
-                    selectors(compactModel: false, compactSafety: true)
-                    selectors(compactModel: true, compactSafety: true)
+                    selectors(groups, compactModel: false, compactSafety: false)
+                    selectors(groups, compactModel: false, compactSafety: true)
+                    selectors(groups, compactModel: true, compactSafety: true)
                 }
             })
     }
 
-    private func selectors(compactModel: Bool, compactSafety: Bool) -> some View {
+    private func selectors(_ groups: [UDModelPickerGroup], compactModel: Bool, compactSafety: Bool) -> some View {
         HStack(spacing: 2) {
-            modelSelector(compact: compactModel)
+            modelSelector(groups, compact: compactModel)
             effortSelector(compact: compactSafety)
             safetySelector(compact: compactSafety)
         }
@@ -68,13 +71,13 @@ struct AgentComposer: View {
 
     /// 全部 provider 的全部模型按 provider 分组列在一个可搜索的下拉里，在这里直接切换；
     /// 列表来自各 provider 的 `/v1/models`（`AgentModelDirectory`），打开下拉时刷新过期的。
-    private func modelSelector(compact: Bool) -> some View {
+    private func modelSelector(_ groups: [UDModelPickerGroup], compact: Bool) -> some View {
         UDComposerModelMenu(
             label: modelLabel,
             help: modelHelp,
             maxLabelWidth: compact ? AgentComposerLayout.modelLabelCompactWidth
                                    : AgentComposerLayout.modelLabelMaxWidth,
-            groups: AgentComposerModelMenu.groups(providers: model.providers, catalog: catalog),
+            groups: groups,
             selection: AgentComposerModelMenu.itemID(model.activeProvider),
             isRefreshing: catalog.isRefreshing,
             onOpen: { AgentModelDirectory.refresh(model.providers) },

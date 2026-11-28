@@ -98,10 +98,10 @@ nonisolated struct ProviderModelChoices: Equatable {
         }
     }
 
-    /// 搜索框用：不区分大小写的子串过滤。
+    /// 搜索框用：子串过滤，不分大小写、变音与全半角（`localizedStandardContains`）。
     func filtered(by query: String) -> [String] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return models }
-        return models.filter { $0.localizedCaseInsensitiveContains(needle) }
+        return models.filter { $0.localizedStandardContains(needle) }
     }
 }

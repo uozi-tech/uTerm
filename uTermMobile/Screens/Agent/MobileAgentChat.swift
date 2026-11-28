@@ -529,15 +529,23 @@ private extension View {
 /// disappear，但会话仍存活）。
 @MainActor
 final class MAgentTaskBag {
-    private var tasks: [Task<Void, Never>] = []
+    private var tasks: [UUID: Task<Void, Never>] = [:]
 
+    /// 还在途的任务数。
+    var count: Int { tasks.count }
+
+    /// 跑完（含取消后收尾）就从袋子里拿掉：原来只在下一次 `add` 时清已取消的，跑完的一直留着。
     func add(_ task: Task<Void, Never>) {
-        tasks.removeAll { $0.isCancelled }
-        tasks.append(task)
+        let id = UUID()
+        tasks[id] = task
+        Task { [weak self] in
+            await task.value
+            self?.tasks.removeValue(forKey: id)
+        }
     }
 
     func cancelAll() {
-        for task in tasks { task.cancel() }
+        for task in tasks.values { task.cancel() }
         tasks.removeAll()
     }
 }

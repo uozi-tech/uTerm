@@ -143,7 +143,7 @@ struct WorkspaceTabStrip: View {
             }
 
             ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     HStack(spacing: 4) {
                         ForEach(tabs) { tab in
                             WorkspaceTabChip(tab: tab, activity: activity(tab), canMove: canMoveTabs,
@@ -168,6 +168,7 @@ struct WorkspaceTabStrip: View {
                     }
                     .padding(.leading, showsBack ? 0 : 8)
                 }
+                .scrollIndicators(.hidden)
                 .mKeepsScrollContentInSafeArea()
                 .onChange(of: activeID) { _, id in
                     guard let id else { return }
@@ -325,6 +326,8 @@ struct WorkspaceTabChip: View {
     /// 可选：探针里单独挂标签时没有注入。远控 SSH 主机的终端要看手机上有没有那台主机（`MobileWorkspace.offersCode`）。
     @Environment(MobileWorkspace.self) private var workspace: MobileWorkspace?
     @State private var hovering = false
+    /// 长按菜单里点了「离开后继续运行」，系统没让（见 `TerminalKeepAliveMenu.onRefused`）。
+    @State private var keepAliveRefused = false
 
     private var isFront: Bool { activity != .inactive }
     private var pillHeight: CGFloat { inStatusRow ? 36 : 30 }
@@ -367,9 +370,11 @@ struct WorkspaceTabChip: View {
             if isFront || hovering {
                 Button(action: onClose) {
                     MIcon(name: "x", size: 10, color: M.text3, weight: .semibold)
-                        .frame(width: 26, height: pillHeight)   // 关闭命中区占满胶囊高度
-                        .contentShape(Rectangle())
+                        .frame(width: 32, height: pillHeight)
                         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: MRadius.sm, style: .continuous))
+                        // 命中区上下撑到 44pt（和整枚标签的命中区一样高），胶囊不变高：
+                        // 点在 × 的上下方是关闭，不是落到标签上变成选中。
+                        .mHitOutset(vertical: (44 - pillHeight) / 2)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("关闭标签页"))
@@ -382,6 +387,11 @@ struct WorkspaceTabChip: View {
                 .fill(isPlaceholder ? M.pressed : isFront ? M.panelHi : (hovering ? M.pressed : Color.clear)))
         // 挂在胶囊上而不是下面撑到 44pt 的命中区上：popover 的箭头要贴着看得见的标签。
         .modifier(TabCloseDialog(tabID: tab.id, prompt: closePrompt, onConfirm: onConfirmClose))
+        .alert("无法在后台继续运行", isPresented: $keepAliveRefused) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("系统此刻没有允许。离开 App 约 30 秒后终端会暂停，可以稍后再试一次。")
+        }
         .padding(.vertical, (44 - pillHeight) / 2)   // 命中区 44pt
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
@@ -420,7 +430,7 @@ struct WorkspaceTabChip: View {
             // Code 标签页里有会话在跑时同样可以「离开后继续运行」。
             if tab.terminal != nil || !(tab.history?.runTerminals.isEmpty ?? true),
                let keepAlive = activityCenter?.keepAlive, keepAlive.isSupported {
-                TerminalKeepAliveMenu(keepAlive: keepAlive)
+                TerminalKeepAliveMenu(keepAlive: keepAlive, onRefused: { keepAliveRefused = true })
             }
             Button(role: .destructive, action: onClose) { Label("关闭", systemImage: "xmark") }
         }

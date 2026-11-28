@@ -362,7 +362,8 @@ struct MModelPickerSheet: View {
     private func filtered(_ items: [AgentModelItem]) -> [AgentModelItem] {
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return items }
-        return items.filter { $0.model.localizedCaseInsensitiveContains(needle) }
+        // 不分大小写、变音与全半角。
+        return items.filter { $0.model.localizedStandardContains(needle) }
     }
 
     private func select(_ item: AgentModelItem) {

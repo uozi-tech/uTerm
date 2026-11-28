@@ -9,8 +9,13 @@ struct RemoteMacSection: View {
     @Environment(MobileStore.self) private var store: MobileStore?
     @State private var selected: RemoteMacDirectory.Mac?
     @State private var scanning = false
-    /// 在扫码页的「附近的其他 Mac」里挑的那台：扫码页收起之后打开它的配对页。
-    @State private var pendingNearby: RemoteMacDirectory.Mac?
+    /// 扫码页收完之后要做的事：打开在「附近的其他 Mac」里挑的那台的配对页，或提示配对 / 导入中继失败。
+    /// 两个 sheet 不能同时换，在扫码页的 `onDismiss` 里执行。
+    @State private var afterScanner = MAfterDismiss()
+    /// Mac 面板收完之后要盖的全屏页（远程桌面、文件、接管终端）：在面板的 `onDismiss` 里执行，不按固定延时。
+    @State private var afterMacSheet = MAfterDismiss()
+    /// 扫码配对 / 导入中继失败（和打开链接时同一个提示）。
+    @State private var scanFailure: ScanFailure?
     @State private var diagnosing: RemoteMacDirectory.Mac?
     /// 工作区盖上过：它滑走之后晚一点再接着问中继（见 `group` 里的 `.task(id:)`）。
     @State private var returningFromWorkspace = false
@@ -80,8 +85,14 @@ struct RemoteMacSection: View {
             }
             #endif
         }
-        .sheet(item: $selected, onDismiss: { directory.refreshPaired() }) { mac in
-            RemoteMacSheet(client: directory.client(for: mac)) { directory.forget(mac) }
+        .sheet(item: $selected, onDismiss: {
+            directory.refreshPaired()
+            let action = afterMacSheet.take()
+            action?()
+        }) { mac in
+            RemoteMacSheet(client: directory.client(for: mac),
+                           afterDismiss: { afterMacSheet.schedule($0) },
+                           onForget: { directory.forget(mac) })
         }
         .sheet(item: $diagnosing) { mac in
             NavigationStack {
@@ -94,23 +105,35 @@ struct RemoteMacSection: View {
             }
         }
         .sheet(isPresented: $scanning, onDismiss: {
-            guard let mac = pendingNearby else { return }
-            pendingNearby = nil
-            selected = mac
+            let action = afterScanner.take()
+            action?()
         }) {
             RemotePairingScanner(onScanned: { invitation in
                 scanning = false
-                guard let mac = try? directory.pair(with: invitation) else { return }
+                // 同打开链接（`RemotePairingLinkHandler`）：保存失败要说，不能扫完什么都不发生。
+                guard let mac = try? directory.pair(with: invitation) else {
+                    afterScanner.schedule { scanFailure = .pairing }
+                    return
+                }
                 directory.pendingOpenMacID = mac.id
                 openPendingIfOnline(directory)
             }, onRelayConfig: { config in
                 scanning = false
-                directory.importRelayConfig(config)
+                if !directory.importRelayConfig(config) {
+                    afterScanner.schedule { scanFailure = .relay }
+                }
             }, nearby: directory, onNearby: { mac in
-                // 先收起扫码页，等它的收起动画走完再弹配对页（两个 sheet 不能同时换）。
+                // 先收起扫码页，等它收完再弹配对页（两个 sheet 不能同时换）。
+                afterScanner.schedule { selected = mac }
                 scanning = false
-                pendingNearby = mac
             })
+        }
+        .alert(scanFailure?.title ?? Text(verbatim: ""),
+               isPresented: Binding(get: { scanFailure != nil }, set: { if !$0 { scanFailure = nil } }),
+               presenting: scanFailure) { _ in
+            Button("好", role: .cancel) {}
+        } message: { _ in
+            Text("保存到钥匙串失败。")
         }
         .onChange(of: directory.macs) { _, _ in openPendingIfOnline(directory) }
         .onChange(of: directory.pendingOpenMacID) { _, _ in openPendingIfOnline(directory) }
@@ -122,6 +145,17 @@ struct RemoteMacSection: View {
               let mac = directory.macs.first(where: { $0.id == id }), mac.isOnline else { return }
         directory.pendingOpenMacID = nil
         selected = mac
+    }
+
+    private enum ScanFailure {
+        case pairing, relay
+
+        var title: Text {
+            switch self {
+            case .pairing: Text("无法配对")
+            case .relay: Text("无法导入中继")
+            }
+        }
     }
 
     /// 不自动出现的 Mac（不在同一局域网，或不在本机的 iCloud 账户里）：扫它「设置 › 远程控制」里的二维码配对；
@@ -155,6 +189,9 @@ struct RemoteMacSection: View {
 /// 一台 Mac：首次连接走配对（这里显示 6 位码，在 Mac 上输入），之后列出 Mac 上的终端。
 struct RemoteMacSheet: View {
     let client: RemoteMacClient
+    /// 记下面板收完之后要做的事（盖远程桌面 / 文件 / 接管的全屏页）。由呈现它的一方在 sheet 的 `onDismiss` 里执行：
+    /// 按固定延时的话主线程一忙，全屏页会在面板还没收完时弹出、被系统丢掉。
+    let afterDismiss: (@escaping () -> Void) -> Void
     /// 「忘记这台 Mac」：由目录做（拉黑、丢掉客户端）。没给时只让客户端自己撤销信任。
     var onForget: (() -> Void)? = nil
     @Environment(MobileStore.self) private var store
@@ -177,7 +214,7 @@ struct RemoteMacSheet: View {
             .navigationTitle(client.macName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
@@ -429,12 +466,13 @@ struct RemoteMacSheet: View {
     private func openDesktop(window: UInt32? = nil) {
         let tapped = ContinuousClock.now
         let session = window == nil ? Self.startDesktopEarly(client: client, tappedAt: tapped) : nil
-        dismiss()
         let client = self.client
+        let store = self.store
         // 同终端：等面板收起再盖全屏，避免两个转场叠在一起。知道要多大时流已经在开了（`startDesktopEarly`）。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+        afterDismiss {
             store.openRemoteDesktop(MRemoteDesktopRequest(client: client, tappedAt: tapped, session: session, windowID: window))
         }
+        dismiss()
     }
 
     /// 这块屏幕开过屏、记得要多大：点按钮就开流，不等面板收起、全屏页排版（见 `RemoteDesktopRequestSizeMemory`）。
@@ -452,11 +490,10 @@ struct RemoteMacSheet: View {
     }
 
     private func openFiles() {
-        dismiss()
         let client = self.client
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            store.openRemoteFiles(client)
-        }
+        let store = self.store
+        afterDismiss { store.openRemoteFiles(client) }
+        dismiss()
     }
 
     private func endTakeover() {
@@ -464,12 +501,11 @@ struct RemoteMacSheet: View {
     }
 
     private func takeOver(focus: UUID) {
-        dismiss()
         let client = self.client
+        let store = self.store
         // 等面板收起再开，避免连接中页与收起动画叠在一起。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            store.takeOver(client, focus: focus)
-        }
+        afterDismiss { store.takeOver(client, focus: focus) }
+        dismiss()
     }
 
     /// Mac 有最近的工作区就先问开在哪，没有就直接开。
@@ -530,11 +566,6 @@ struct MacWindowListPage: View {
     let client: RemoteMacClient
     let onOpen: (UInt32) -> Void
 
-    @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = true
-    @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var textScale = RemoteDesktopWindowFit.defaultTextScale
-    @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var touchMode = false
-    @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsFront = false
-    @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentInput = true
     @State private var windows: [RemoteDesktopWindowSummary] = []
     @State private var note: String?
     @State private var loading = true
@@ -562,37 +593,8 @@ struct MacWindowListPage: View {
             }
             .listRowInsets(EdgeInsets())
             .listRowBackground(M.card)
-            Section {
-                Toggle("把窗口调成这里的大小", isOn: $fitsWindow)
-                if fitsWindow {
-                    RemoteWindowTextScalePicker(selection: $textScale)
-                }
-            } footer: {
-                Text("Mac 上的窗口会改成适合这里的大小，里面的内容重新排版。「最清晰」时 Mac 的像素和这里的像素一一对应，画面最利、字最小；「标准」时字和在 Mac 上一样大；字越大，窗口里排得下的内容越少。看完后窗口恢复原来的大小。")
-            }
-            .listRowBackground(M.card)
-            if client.supportsDesktopWindowFront {
-                Section {
-                    Toggle("看着时保持在最前", isOn: $keepsFront)
-                } footer: {
-                    Text("被别的窗口盖住、或者它的 App 退到后面时，Mac 不再让这个窗口重绘，动画会停在最后一帧。打开后，看着的这段时间 Mac 会一直把它提到最前；坐在 Mac 前用别的 App 的人会被打断。")
-                }
-                .listRowBackground(M.card)
-            }
-            if client.supportsDesktopWindowInput {
-                Section {
-                    Toggle("独立键鼠", isOn: $independentInput)
-                } footer: {
-                    Text("鼠标和键盘直接发给这个窗口：Mac 上的指针不动，窗口被别的窗口盖住也能操作，坐在 Mac 前的人可以同时用自己的键鼠。个别 App 不响应这样发来的操作，遇到时关掉。")
-                }
-                .listRowBackground(M.card)
-            }
-            Section {
-                Toggle("触摸屏模式", isOn: $touchMode)
-            } footer: {
-                Text("点哪里就是哪里，不显示鼠标指针：单指拖动滚动内容，按住再拖是拖拽，双指轻点是右键。关着时像触控板一样移动指针。")
-            }
-            .listRowBackground(M.card)
+            RemoteWindowOptionSections(supportsFront: client.supportsDesktopWindowFront,
+                                       supportsInput: client.supportsDesktopWindowInput)
         }
         .scrollContentBackground(.hidden)
         .background(M.canvas)
@@ -624,22 +626,32 @@ struct MacTerminalRows: View {
     @State private var shellError: String?
     @State private var choosingMac: String?
     @State private var workspaceChoices: RemoteLocalWorkspaces?
+    /// 外层 `MCardList` 的宽度，行间距照它算（这里多包了一层，行间距不再由它给）。
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        ForEach(directory.pairedMacs) { mac in
-            row(mac)
-        }
-        .onAppear {
-            if directory.isActivated { directory.startBrowsing() }
-        }
-        // 每一行可见期间让在线状态保持新鲜（Mac 下线了能及时从抽屉里消失）。一行都没有时，
-        // 抽屉打开那一刻读 `pairedMacs` 会补问一次中继。
-        .task { await directory.keepLiveStatusFresh() }
-        .alert("无法新建终端", isPresented: Binding(get: { shellError != nil },
+        let macs = directory.pairedMacs
+        // 提示、任务挂在一个容器上：直接挂在 `ForEach` 上是每行一份，两台以上 Mac 时几个 alert 共用一个绑定
+        //（重复弹或弹不出）。一行都没有时不出容器（外层列表不多一道间距），同改前：抽屉打开那一刻读
+        // `pairedMacs` 会补问一次中继。
+        if !macs.isEmpty {
+            VStack(spacing: mCardSpacing(for: width)) {
+                ForEach(macs) { mac in
+                    row(mac)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onAppear {
+                if directory.isActivated { directory.startBrowsing() }
+            }
+            // 可见期间让在线状态保持新鲜（Mac 下线了能及时从抽屉里消失）。
+            .task { await directory.keepLiveStatusFresh() }
+            .alert("无法新建终端", isPresented: Binding(get: { shellError != nil },
                                                    set: { if !$0 { shellError = nil } })) {
-            Button("好", role: .cancel) { shellError = nil }
-        } message: {
-            Text(shellError ?? "")
+                Button("好", role: .cancel) { shellError = nil }
+            } message: {
+                Text(shellError ?? "")
+            }
         }
     }
 

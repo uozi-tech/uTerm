@@ -85,6 +85,7 @@ struct ParallelRunTitleBar: View {
         }
         .buttonStyle(.udPlain)
         .help("关闭")
+        .accessibilityLabel("关闭")
     }
 }
 
@@ -118,6 +119,8 @@ private struct ParModeToggle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
+        // 选中只靠填充色，读屏要另报「已选」。
+        .accessibilityAddTraits(active ? [.isSelected] : [])
     }
 }
 

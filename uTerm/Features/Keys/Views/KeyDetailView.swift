@@ -189,6 +189,8 @@ private struct CopyButton: View {
     var label: String = String(localized: "拷贝")
     var bordered: Bool = false
     @State private var copied = false
+    /// 每拷贝一次加一：复位计时挂在 `.task(id:)` 上，连点时上一次的计时被取消，不会提前把「已拷贝」复位。
+    @State private var copyToken = 0
 
     var body: some View {
         UDButton(title: copied ? String(localized: "已拷贝") : label, style: bordered ? .secondary : .ghost) {
@@ -197,10 +199,16 @@ private struct CopyButton: View {
             NSPasteboard.general.setString(text, forType: .string)
             copied = true
             AccessibilityNotification.Announcement(String(localized: "已拷贝")).post()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+            copyToken += 1
         }
         .accessibilityLabel(label)
         .help(label)
+        .task(id: copyToken) {
+            guard copyToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
     }
 }
 
@@ -208,7 +216,8 @@ private struct WrapChips: View {
     let names: [String]
     var body: some View {
         FlowLayout(spacing: 6) {
-            ForEach(names, id: \.self) { name in
+            // 按位置当 ID：两台主机同名时 `id: \.self` 会撞 ID、少画一个标签。
+            ForEach(Array(names.enumerated()), id: \.offset) { _, name in
                 HStack(spacing: 5) {
                     Circle().fill(UD.accent).frame(width: 6, height: 6)
                     Text(name).font(UD.mono(11.5)).foregroundStyle(UD.text2)

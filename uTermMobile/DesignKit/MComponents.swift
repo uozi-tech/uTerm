@@ -66,8 +66,11 @@ struct MBtn: View {
 }
 
 /// 圆形头部按钮 `HBtn` / `RoundBtn`。
+/// 只画图标，`title` 不显示，给读屏和长按放大（工具栏里）用——必填，纯图标按钮不能没有名字。
 struct MRoundBtn: View {
     var icon: String
+    /// 已本地化的按钮名（调用处 `String(localized:)`）。
+    var title: String
     var filled: Bool = false
     var action: () -> Void
     @Environment(\.mAccent) private var accent
@@ -86,7 +89,8 @@ struct MRoundBtn: View {
     /// 主操作（`filled`）用醒目样式。
     @ViewBuilder private var toolbarButton: some View {
         let button = Button(action: action) {
-            Image(systemName: MGlyph.symbol(icon))
+            Label(title, systemImage: MGlyph.symbol(icon))
+                .labelStyle(.iconOnly)
         }
         if filled {
             if #available(iOS 26.0, *) {
@@ -112,6 +116,7 @@ struct MRoundBtn: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(MPressStyle())
+        .accessibilityLabel(Text(verbatim: title))
     }
 }
 
@@ -516,6 +521,8 @@ struct MCopyField: View {
     var value: String
     var mono: Bool = true
     @State private var done = false
+    /// 每拷贝一次换一个：「已拷贝」从最后一次点起算 1.3 秒再复原，连点时前一次的计时不会提前把它收回。
+    @State private var copyToken = 0
     var body: some View {
         HStack(spacing: 10) {
             Text(value).font(mono ? M.mono(12.5) : M.sans(12.5))
@@ -525,7 +532,7 @@ struct MCopyField: View {
             Button {
                 UIPasteboard.general.string = value
                 done = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { done = false }
+                copyToken += 1
             } label: {
                 Text(done ? "已拷贝" : "拷贝")
                     .font(M.sans(11.5))
@@ -541,6 +548,12 @@ struct MCopyField: View {
         .background(M.fillFaint)
         // 与「复制」钮同心（钮距上下边 10pt）
         .clipShape(RoundedRectangle(cornerRadius: MRadius.concentric(MRadius.xs, inset: 10)))
+        .task(id: copyToken) {
+            guard copyToken > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(1300))
+            guard !Task.isCancelled else { return }
+            done = false
+        }
     }
 }
 
@@ -555,15 +568,20 @@ struct MSegmented<T: Hashable>: View {
         HStack(spacing: 2) {
             ForEach(items, id: \.value) { item in
                 let active = item.value == selection
-                Text(item.label)
-                    .font(M.sans(13, weight: active ? .semibold : .medium))
-                    .foregroundStyle(active ? accent : M.text2)
-                    .frame(maxWidth: .infinity).frame(height: 30)
-                    .background(active ? accent.opacity(0.14) : .clear)
-                    .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
-                    .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { selection = item.value } }
-                    .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+                Button { withAnimation(.easeOut(duration: 0.15)) { selection = item.value } } label: {
+                    Text(item.label)
+                        .font(M.sans(13, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? accent : M.text2)
+                        .frame(maxWidth: .infinity).frame(height: 30)
+                        .background(active ? accent.opacity(0.14) : .clear)
+                        .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
+                        // 画出来 30pt 高，能点的补到 44pt（上下各伸进外框 7pt，不改排版）。
+                        .padding(.vertical, 7)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, -7)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? [.isSelected] : [])
             }
         }
         .padding(2)
@@ -587,7 +605,14 @@ struct MSearchField: View {
                 .font(M.sans(15)).foregroundStyle(M.text)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
             if !text.isEmpty {
-                Button { text = "" } label: { MIcon(name: "x", size: 13, color: M.text3) }
+                Button { text = "" } label: {
+                    // 画出来 13pt，能点的是 44pt；上下各收回 3pt、右边伸进内边距，不撑高也不挤输入区。
+                    MIcon(name: "x", size: 13, color: M.text3)
+                        .frame(width: M.minTarget, height: M.minTarget)
+                        .contentShape(Rectangle())
+                }
+                .padding(.vertical, -3).padding(.trailing, -12)
+                .accessibilityLabel(Text("清除"))
             }
         }
         .padding(.horizontal, 12).frame(height: 38)
@@ -599,14 +624,8 @@ struct MSearchField: View {
 
 // MARK: - Accent 环境注入
 
-private struct MAccentKey: EnvironmentKey {
-    static let defaultValue: Color = .blue
-}
 extension EnvironmentValues {
-    var mAccent: Color {
-        get { self[MAccentKey.self] }
-        set { self[MAccentKey.self] = newValue }
-    }
+    @Entry var mAccent: Color = .blue
 }
 
 // MARK: - 卡片列表（弹性间距）
@@ -714,16 +733,9 @@ private struct MEagerCardColumns: Layout {
     }
 }
 
-private struct MCardGridColumnsKey: EnvironmentKey {
-    static let defaultValue = 1
-}
-
 extension EnvironmentValues {
     /// 卡片所在 `MCardGrid` 当前的列数（不在网格里为 1）。
-    var mCardGridColumns: Int {
-        get { self[MCardGridColumnsKey.self] }
-        set { self[MCardGridColumnsKey.self] = newValue }
-    }
+    @Entry var mCardGridColumns: Int = 1
 }
 
 /// 自量宽度、按 `mCardSpacing` 设置间距的竖向卡片列表容器。

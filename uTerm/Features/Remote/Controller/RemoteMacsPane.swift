@@ -263,6 +263,8 @@ private struct RemoteMacDetailPanel: View {
     /// 开着这台 Mac 窗口时的那条连接（目录里的 `clients` 不在观察跟踪里，见 `existingClient`）。
     @State private var client: RemoteMacClient?
     @State private var pairedAt: Date?
+    /// 默认中继的名字。要读钥匙串，在 `track()` 里取一次，不在 body 里读。
+    @State private var relayServerName: String?
 
     private var isNearby: Bool { mac.source == .nearby }
     private var connectedClient: RemoteMacClient? { client?.state == .connected ? client : nil }
@@ -300,6 +302,7 @@ private struct RemoteMacDetailPanel: View {
     /// 连接是开窗口时才建的、目录不通知：看着详情时每秒取一次。拿到之后它自己是 `@Observable`。
     private func track() async {
         if let deviceID = mac.deviceID { pairedAt = directory.identity.peer(id: deviceID)?.pairedAt }
+        if mac.relay == nil { relayServerName = directory.relayServerName() }
         while !Task.isCancelled {
             let current = directory.existingClient(macID: mac.id)
             if current !== client { client = current }
@@ -357,7 +360,7 @@ private struct RemoteMacDetailPanel: View {
     }
 
     private var relayText: String {
-        mac.relay?.name ?? directory.relayServerName() ?? String(localized: "未设置")
+        mac.relay?.name ?? relayServerName ?? String(localized: "未设置")
     }
 
     @ViewBuilder
@@ -469,13 +472,24 @@ struct RemotePairingOtherMacSheet: View {
         .frame(width: 440)
         .background(UD.bg)
         .onAppear {
-            if !initialText.isEmpty {
-                text = initialText
-            } else if let pasted = NSPasteboard.general.string(forType: .string),
-                      RemotePairingInvitation(scanned: pasted) != nil {
-                text = pasted
-            }
+            if !initialText.isEmpty { text = initialText }
         }
+        .task {
+            guard initialText.isEmpty, let pasted = await Self.pastedInvitation(), text.isEmpty else { return }
+            text = pasted
+        }
+    }
+
+    /// 剪贴板里是邀请链接就预先填上。这一下不是用户操作：开着剪贴板隐私时直接读会弹权限框，
+    /// 所以先用 `detectedPatterns` 看里面有没有链接（只看类型、不弹框），有才去读。
+    private static func pastedInvitation() async -> String? {
+        if NSPasteboard.general.accessBehavior != .alwaysAllow {
+            guard let found = try? await NSPasteboard.general.detectedPatterns(for: [\.links, \.probableWebURL]),
+                  !found.isEmpty else { return nil }
+        }
+        guard let pasted = NSPasteboard.general.string(forType: .string),
+              RemotePairingInvitation(scanned: pasted) != nil else { return nil }
+        return pasted
     }
 
     private var nearbySection: some View {

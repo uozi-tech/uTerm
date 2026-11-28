@@ -9,6 +9,8 @@ import SwiftUI
 
 struct MCenterModalContainer<Content: View>: View {
     var width: CGFloat = 360
+    /// 读屏的「返回」手势（双指 Z 形）、全键盘的 Esc：和点背板 / 「取消」同一个动作。nil = 不能这样关。
+    var onEscape: (() -> Void)? = nil
     @ViewBuilder var content: Content
 
     /// 放得下就居中摆着；放不下（键盘弹着、横屏、分屏的矮格子）就整张卡片可滚动。
@@ -19,6 +21,9 @@ struct MCenterModalContainer<Content: View>: View {
             ScrollView { card }
                 .scrollBounceBehavior(.basedOnSize)
         }
+        // 模态：弹着时读屏只在卡片里走，进不到后面的整个 App。
+        .accessibilityAddTraits(.isModal)
+        .modifier(MEscapeAction(action: onEscape))
     }
 
     private var card: some View {
@@ -44,7 +49,8 @@ extension View {
                     .contentShape(Rectangle())
                     .onTapGesture { if dismissable { isPresented.wrappedValue = false } }
                     .transition(.opacity)
-                MCenterModalContainer(width: width, content: content)
+                MCenterModalContainer(width: width, onEscape: dismissable ? { isPresented.wrappedValue = false } : nil,
+                                      content: content)
                     .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
         }
@@ -63,11 +69,26 @@ extension View {
                     .contentShape(Rectangle())
                     .onTapGesture { if dismissable { item.wrappedValue = nil } }
                     .transition(.opacity)
-                MCenterModalContainer(width: width) { content(value) }
-                    .transition(.scale(scale: 0.94).combined(with: .opacity))
+                MCenterModalContainer(width: width, onEscape: dismissable ? { item.wrappedValue = nil } : nil) {
+                    content(value)
+                }
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: item.wrappedValue == nil)
+    }
+}
+
+/// 有动作才挂 escape：挂一个什么都不做的，读屏的「返回」手势就被吞掉了。
+private struct MEscapeAction: ViewModifier {
+    let action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            content.accessibilityAction(.escape, action)
+        } else {
+            content
+        }
     }
 }
 

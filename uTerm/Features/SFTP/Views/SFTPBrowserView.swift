@@ -104,14 +104,9 @@ struct SFTPBrowserView: View {
             // 状态栏只在已连接浏览时显示 —— 连接中 / 失败时不该亮绿点报「已连接」。
             // 分区方案 v3：状态栏在内容卡底部、与卡同色，不再画上分隔线。
             if case .browsing = model.state {
-                SFTPStatusBar(path: model.currentPath,
-                              entries: model.sortedEntries,
+                // 状态栏自己读 model 的传输队列：传输每推进一块只重算状态栏，不重算整个浏览器。
+                SFTPStatusBar(model: model,
                               selectedCount: selected == nil ? 0 : 1,
-                              transfers: model.transfers,
-                              onCancel: { model.cancelTransfer($0) },
-                              onCancelAll: { model.cancelAllActiveTransfers() },
-                              onClearFinished: { model.clearFinishedTransfers() },
-                              onRetry: { model.retryTransfer($0) },
                               externalOpen: externalOpen)
             }
         }
@@ -124,7 +119,8 @@ struct SFTPBrowserView: View {
             selectedID = nil
             query = ""   // 进入新目录清掉过滤词，避免旧 query 把新目录过滤成空。
         }
-        .onChange(of: model.state) { _, s in
+        // initial: 远程 Mac 的文件窗口一打开就是 .browsing，不补这一次历史就是空的，「返回」回不到起始目录。
+        .onChange(of: model.state, initial: true) { _, s in
             if case .browsing = s, history.isEmpty { history = [model.currentPath]; hIdx = 0 }
         }
         .alert("重命名", isPresented: Binding(
@@ -332,8 +328,7 @@ struct SFTPBrowserView: View {
     }
 
     private func setSort(_ key: FileBrowserModel.SortKey) {
-        if model.sortKey == key { model.sortAscending.toggle() }
-        else { model.sortKey = key; model.sortAscending = true }
+        model.setSort(key)
     }
 
     /// 双击 / 回车：目录进入，文件「打开」（与 Finder 一致；要另存一份走「下载…」）。

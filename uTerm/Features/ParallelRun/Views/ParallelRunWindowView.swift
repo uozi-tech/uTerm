@@ -48,6 +48,8 @@ struct ParallelRunWindowView: View {
             .background(UD.bg)
             .background(WorkspaceWindowChrome(serverName: chromeTitle))
             .task(id: windowID?.commandID) { buildModelIfNeeded() }
+            // 新 Mac 第一次启动时 CloudKit 还在导入，命令 / 主机晚到：到了再建，不然一直停在「没有可执行的目标主机」。
+            .onChange(of: targets.map(\.id)) { buildModelIfNeeded() }
     }
 
     private var chromeTitle: String {

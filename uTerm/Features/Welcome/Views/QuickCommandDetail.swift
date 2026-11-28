@@ -16,6 +16,8 @@ struct QuickCommandDetail: View {
 
     @Query private var runs: [QuickCommandRun]
     @State private var copied = false
+    /// 「已拷贝」复位的计时。连点拷贝时先取消上一次，免得前一次的计时提前把新的「已拷贝」复位。
+    @State private var copyResetTask: Task<Void, Never>?
     /// AI 指令块里「查看等效命令」折叠态（默认收起，只呈现说人话的意图）。
     @State private var showEquivalent = false
 
@@ -347,7 +349,12 @@ struct QuickCommandDetail: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command.command, forType: .string)
         copied = true
-        Task { try? await Task.sleep(for: .milliseconds(1400)); copied = false }
+        copyResetTask?.cancel()
+        copyResetTask = Task {
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
     }
 }
 
@@ -384,6 +391,8 @@ private struct SquareActionButton: View {
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }
         .help(help)
+        // 只有图标：给读屏一个名字（`help` 已是本地化好的文字）。
+        .accessibilityLabel(Text(help))
     }
 
     private var foreground: Color {

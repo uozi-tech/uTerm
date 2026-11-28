@@ -255,6 +255,9 @@ struct WSCanvasTab<Leading: View>: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(name))
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        // 选中走的是点按手势、关闭按钮被 `.combine` 并进了这一个元素：两样都要给读屏一个动作。
+        .accessibilityAction { onSelect() }
+        .accessibilityAction(named: Text(closeHelp), onClose)
     }
 }
 
@@ -384,8 +387,14 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         var serverName = ""
         var background: NSColor = WS.bgNSColor
 
-        /// 当前窗口上的通知观察者（换窗口时摘掉重挂）。
-        private var windowObservers: [NSObjectProtocol] = []
+        /// 当前窗口上的通知观察者（换窗口时摘掉重挂，视图释放时摘掉）。
+        /// 关窗时视图常常不经 `viewDidMoveToWindow(nil)` 就随窗口释放，不在 deinit 里摘，
+        /// 每关一个窗口就在通知中心里留下 8 个观察者。`nonisolated(unsafe)`：只在主线程读写，deinit 里要摘。
+        nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
+
+        deinit {
+            windowObservers.forEach(NotificationCenter.default.removeObserver)
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

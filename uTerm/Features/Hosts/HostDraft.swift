@@ -107,13 +107,17 @@ struct HostDraft {
     /// - 分组非空时 `GroupStore.ensure` 补建 `ServerGroup` 行；
     /// - 密码认证：密码非空且改过才写钥匙串（钥匙串 save 是 delete + add，并会经 iCloud 钥匙串广播）；
     /// - 切到私钥认证：删掉这台主机按 `profile.id` 存的旧密码。
+    ///
+    /// - Throws: `HostDraftSaveError`。`.store`：主机没写进数据库（新建的那条已撤回，可以原样重试）；
+    ///   `.password`：主机已存下，密码没写进钥匙串（典型是钥匙串锁着，-25308）。不能吞掉：
+    ///   否则之后每次连这台主机都认证失败，用户却不知道是密码没存上。
     @discardableResult
     func save(
         original: HostDraft?,
         to target: ServerProfile?,
         context: ModelContext,
         keychain: KeychainStore = KeychainStore()
-    ) -> ServerProfile? {
+    ) throws(HostDraftSaveError) -> ServerProfile? {
         if let target, target.isDeleted || target.modelContext == nil { return nil }
         let profile = target ?? ServerProfile()
         let old = target == nil ? nil : original
@@ -137,15 +141,25 @@ struct HostDraft {
             profile.sortOrder = ServerProfileStore(context: context).nextSortOrder()
             context.insert(profile)
         }
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            // 新建的那条撤回，免得之后某次自动保存把一台半截的主机写进去、重试时又多出一台。
+            if target == nil { context.delete(profile) }
+            throw HostDraftSaveError.store(error.localizedDescription)
+        }
 
         switch auth {
         case .password:
             if !password.isEmpty, password != old?.password {
-                try? keychain.save(password, profileID: profile.id, kind: .password)
+                do {
+                    try keychain.save(password, profileID: profile.id, kind: .password)
+                } catch {
+                    throw HostDraftSaveError.password(error.localizedDescription)
+                }
             }
         case .privateKey:
-            // 私钥正文由密钥库承载；切过来时清掉这台主机可能存在的旧密码。
+            // 私钥正文由密钥库承载；切过来时清掉这台主机可能存在的旧密码。删不掉不影响用私钥连接，不报。
             if old?.auth != .privateKey {
                 try? keychain.delete(profileID: profile.id, kind: .password)
             }
@@ -157,5 +171,28 @@ struct HostDraft {
         guard let id, id != selfID else { return nil }
         let descriptor = FetchDescriptor<ServerProfile>(predicate: #Predicate { $0.id == id })
         return try? context.fetch(descriptor).first
+    }
+}
+
+/// 保存主机表单时出的错（`HostDraft.save`）。
+nonisolated enum HostDraftSaveError: LocalizedError, Equatable {
+    /// 主机没能写进数据库，什么都没存下。
+    case store(String)
+    /// 主机已存下，密码没能写进钥匙串。
+    case password(String)
+
+    /// 主机本身是不是已经存下了（存下了表单就该关掉，再点保存会改成新建出第二台）。
+    var profileWasSaved: Bool {
+        if case .password = self { return true }
+        return false
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .store(let detail):
+            return String(localized: "主机没能保存：\(detail)")
+        case .password(let detail):
+            return String(localized: "主机已保存，但密码没能存进钥匙串：\(detail)。请解锁钥匙串后重新编辑这台主机，再填一次密码。")
+        }
     }
 }

@@ -52,7 +52,8 @@ struct MTerminalAttentionBanner: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(M.accent)
                     .padding(.vertical, 6)
-                    .contentShape(Rectangle())
+                    // 字只有 28pt 高：点的范围撑到 44pt，提示条不变高。
+                    .mHitOutset(horizontal: 8, vertical: 8)
             }
             .buttonStyle(.plain)
         }
@@ -78,7 +79,8 @@ struct MTerminalDisconnectedBanner: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(M.accent)
                     .padding(.vertical, 6)
-                    .contentShape(Rectangle())
+                    // 字只有 28pt 高：点的范围撑到 44pt，提示条不变高。
+                    .mHitOutset(horizontal: 8, vertical: 8)
             }
             .buttonStyle(.plain)
         }

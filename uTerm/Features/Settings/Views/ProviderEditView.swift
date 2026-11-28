@@ -11,12 +11,7 @@ import SwiftUI
 ///   （iOS 编辑页同一份），「保存 Key」写钥匙串。
 struct ProviderEditView: View {
     @Bindable var provider: AIProvider
-    @State private var draft: ProviderDraftModel
-
-    init(provider: AIProvider) {
-        self.provider = provider
-        _draft = State(initialValue: ProviderDraftModel(provider: provider))
-    }
+    @State private var draft: ProviderDraftModel?
 
     /// 显式 String 而非字面量 —— `help(_:)` 有 LocalizedStringKey / StringProtocol
     /// 两个 overload，字面量 prefer LocalizedStringKey，会把 `https://...` 当
@@ -67,60 +62,15 @@ struct ProviderEditView: View {
                 }
             }
 
-            SettingsGroup(title: "API Key", footer: keyFootnote) {
-                SettingsRow(label: "API Key") {
-                    HStack(spacing: 8) {
-                        UDTextField(
-                            placeholder: String(localized: "粘贴新 Key"),
-                            text: $draft.keyDraft,
-                            isSecure: true,
-                            revealable: true
-                        )
-                        .frame(minWidth: 140, maxWidth: 280)
-                        .accessibilityLabel("API Key")
-                        .accessibilityValue(draft.canSaveKey ? String(localized: "已输入新 Key") : String(localized: "未输入", comment: "API Key 输入框：还没输入新 Key"))
-                        UDButton(title: String(localized: "保存", comment: "保存按钮"), style: .primary) { draft.saveKey() }
-                            .disabled(!draft.canSaveKey)
-                    }
-                }
-                if draft.keySaved {
-                    SettingsInlineNote(tone: .success, text: String(localized: "已保存到钥匙串"))
-                }
-                if let err = draft.keySaveError {
-                    SettingsInlineNote(tone: .danger, text: err)
-                }
-            }
-
-            SettingsGroup(title: String(localized: "诊断", comment: "设置分区"),
-                          footer: String(localized: "在 Agent 输入区的模型菜单里切换模型 —— 那里列出所有服务的全部可用模型（取自各自的 /v1/models）。")) {
-                SettingsRow(label: String(localized: "测试连接"), hint: String(localized: "用上面的 Base URL 与 API Key 请求一次模型列表")) {
-                    HStack(spacing: 10) {
-                        if draft.testInFlight {
-                            UDIndeterminateBar()
-                                .frame(width: 72)
-                        } else if let r = draft.testResult {
-                            SettingsStatusLabel(symbol: r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill",
-                                                tone: r.ok ? .success : .danger, text: r.message)
-                                .frame(maxWidth: 220, alignment: .trailing)
-                        }
-                        UDButton(title: String(localized: "测试连接"), style: .secondary) {
-                            Task { await draft.testConnection() }
-                        }
-                        .disabled(draft.testInFlight || baseURLError != nil)
-                    }
-                }
+            // 草稿（读钥匙串）在 `.task(id:)` 里建，不在 init：父视图每输入一个字就会重建本视图一次。
+            if let draft {
+                ProviderKeySections(draft: draft, baseURLError: baseURLError)
             }
         }
         .id(provider.id)              // 切换选中行时重建本视图，清空 keyDraft 等本地状态。
-        .onChange(of: provider.id) { _, _ in
-            draft.reset(to: provider)
+        .task(id: provider.id) {
+            if let draft { draft.reset(to: provider) } else { draft = ProviderDraftModel(provider: provider) }
         }
-    }
-
-    private var keyFootnote: String {
-        draft.hasKey
-            ? String(localized: "钥匙串里已有 API Key。粘贴新 Key 并保存会替换它。")
-            : String(localized: "尚未设置 API Key。粘贴后点「保存」写入钥匙串。")
     }
 
     /// kind 改时若 baseURL 是另一 kind 的预置，自动同步过来；用户已自定义的 baseURL 不动。
@@ -128,5 +78,63 @@ struct ProviderEditView: View {
         Binding(
             get: { provider.kind },
             set: { ProviderManagement.setKind($0, on: provider) })
+    }
+}
+
+/// API Key 与诊断两组：草稿建好之后才出现（见 `ProviderEditView.draft`）。
+private struct ProviderKeySections: View {
+    @Bindable var draft: ProviderDraftModel
+    let baseURLError: String?
+
+    var body: some View {
+        SettingsGroup(title: "API Key", footer: keyFootnote) {
+            SettingsRow(label: "API Key") {
+                HStack(spacing: 8) {
+                    UDTextField(
+                        placeholder: String(localized: "粘贴新 Key"),
+                        text: $draft.keyDraft,
+                        isSecure: true,
+                        revealable: true
+                    )
+                    .frame(minWidth: 140, maxWidth: 280)
+                    .accessibilityLabel("API Key")
+                    .accessibilityValue(draft.canSaveKey ? String(localized: "已输入新 Key") : String(localized: "未输入", comment: "API Key 输入框：还没输入新 Key"))
+                    UDButton(title: String(localized: "保存", comment: "保存按钮"), style: .primary) { draft.saveKey() }
+                        .disabled(!draft.canSaveKey)
+                }
+            }
+            if draft.keySaved {
+                SettingsInlineNote(tone: .success, text: String(localized: "已保存到钥匙串"))
+            }
+            if let err = draft.keySaveError {
+                SettingsInlineNote(tone: .danger, text: err)
+            }
+        }
+
+        SettingsGroup(title: String(localized: "诊断", comment: "设置分区"),
+                      footer: String(localized: "在 Agent 输入区的模型菜单里切换模型 —— 那里列出所有服务的全部可用模型（取自各自的 /v1/models）。")) {
+            SettingsRow(label: String(localized: "测试连接"), hint: String(localized: "用上面的 Base URL 与 API Key 请求一次模型列表")) {
+                HStack(spacing: 10) {
+                    if draft.testInFlight {
+                        UDIndeterminateBar()
+                            .frame(width: 72)
+                    } else if let r = draft.testResult {
+                        SettingsStatusLabel(symbol: r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill",
+                                            tone: r.ok ? .success : .danger, text: r.message)
+                            .frame(maxWidth: 220, alignment: .trailing)
+                    }
+                    UDButton(title: String(localized: "测试连接"), style: .secondary) {
+                        Task { await draft.testConnection() }
+                    }
+                    .disabled(draft.testInFlight || baseURLError != nil)
+                }
+            }
+        }
+    }
+
+    private var keyFootnote: String {
+        draft.hasKey
+            ? String(localized: "钥匙串里已有 API Key。粘贴新 Key 并保存会替换它。")
+            : String(localized: "尚未设置 API Key。粘贴后点「保存」写入钥匙串。")
     }
 }

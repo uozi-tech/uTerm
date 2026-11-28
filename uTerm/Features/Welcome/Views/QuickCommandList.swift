@@ -7,6 +7,8 @@ import SwiftData
 struct QuickCommandList: View {
     /// 已有服务器（多选 + 目标解析用）。由 WelcomeView 传入。
     let hosts: [ServerProfile]
+    /// 运行态由 WelcomeView 持有：本视图随窗格切换销毁，自己持有会丢掉在跑的命令。
+    let runner: QuickCommandRunner
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openWindow) private var openWindow
@@ -15,7 +17,8 @@ struct QuickCommandList: View {
 
     @State private var selectedID: UUID?
     @State private var mode: Mode = .view
-    @State private var runner = QuickCommandRunner()
+    /// 待确认删除的命令。删命令会连带删掉它的全部执行日志（经 iCloud 同步到别的设备），先问一句。
+    @State private var pendingDelete: QuickCommand?
 
     enum Mode: Equatable { case view, create, edit }
 
@@ -53,6 +56,20 @@ struct QuickCommandList: View {
         .background(UD.panel)
         .onAppear { selectFirstIfNeeded() }
         .onChange(of: commands.map(\.id)) { _, _ in selectFirstIfNeeded() }
+        .confirmationDialog("删除命令「\(pendingDelete?.name ?? "")」？",
+                            isPresented: Binding(get: { pendingDelete != nil },
+                                                 set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible,
+                            presenting: pendingDelete) { cmd in
+            Button("删除", role: .destructive) {
+                // 先清掉待删项再删：对话框退场时不再读已删除的模型。
+                pendingDelete = nil
+                delete(cmd)
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: { _ in
+            Text("这条命令和它的全部执行日志都会删除，此操作无法撤销。")
+        }
     }
 
     // MARK: 左列表
@@ -123,7 +140,7 @@ struct QuickCommandList: View {
                                    onEdit: { mode = .edit },
                                    onToggleAI: { store.setAIAssisted(selected, $0) },
                                    onRun: { run(selected) },
-                                   onDelete: { delete(selected) })
+                                   onDelete: { pendingDelete = selected })
                 .id(selected.id)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }

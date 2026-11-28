@@ -108,6 +108,7 @@ struct HostDetailPanel: View {
         }
         .buttonStyle(.udPlain)
         .help("拷贝 \(fullEndpoint)")
+        .accessibilityLabel("拷贝 \(fullEndpoint)")
     }
 
     /// 写剪贴板 + 触发瞬时「已复制」反馈（与 SFTP / 密钥详情的复制实现一致）。

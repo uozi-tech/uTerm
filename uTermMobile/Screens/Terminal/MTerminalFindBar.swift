@@ -62,7 +62,8 @@ struct MTerminalFindBar: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(M.text2)
                 .frame(width: 36, height: 40)
-                .contentShape(Rectangle())
+                // 点的范围撑到 40×44（左右各 2pt 正好填满按钮之间的空隙），查找栏不变高。
+                .mHitOutset(horizontal: 2, vertical: (M.minTarget - 40) / 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(label))

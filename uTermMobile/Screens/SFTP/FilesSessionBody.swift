@@ -30,6 +30,8 @@ struct FilesSessionBody: View {
     @State private var renameText = ""
     @State private var shareItem: ShareFileItem?
     @State private var showImporter = false
+    /// 操作单收完之后要弹的（改名框、删除确认）：在它的 `onDismiss` 里执行，不按固定延时。
+    @State private var afterActionSheet = MAfterDismiss()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,7 +72,10 @@ struct FilesSessionBody: View {
             }
         }
         // 长按文件 → 操作单（设计稿 FileActionSheet）。
-        .sheet(item: $actionEntry) { target in
+        .sheet(item: $actionEntry, onDismiss: {
+            let action = afterActionSheet.take()
+            action?()
+        }) { target in
             FileActionSheet(
                 entry: target.entry, fullPath: target.fullPath,
                 onEnter: {
@@ -79,10 +84,8 @@ struct FilesSessionBody: View {
                 },
                 onCopyPath: { UIPasteboard.general.string = target.fullPath; actionEntry = nil },
                 onRename: {
+                    afterActionSheet.schedule { renameText = target.entry.name; renameEntry = target }
                     actionEntry = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        renameText = target.entry.name; renameEntry = target
-                    }
                 },
                 onDownload: {
                     actionEntry = nil
@@ -96,8 +99,8 @@ struct FilesSessionBody: View {
                     controller.chmod(target.entry, mode: mode, in: target.directory); actionEntry = nil
                 },
                 onDelete: {
+                    afterActionSheet.schedule { pendingDelete = target }
                     actionEntry = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { pendingDelete = target }
                 })
             .mSheetContentMargins()
         }
@@ -148,7 +151,7 @@ struct FilesSessionBody: View {
     }
 
     private var breadcrumbs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 4) {
                 let segs = RemotePath.breadcrumbs(controller.path)
                 ForEach(Array(segs.enumerated()), id: \.offset) { i, seg in
@@ -166,6 +169,7 @@ struct FilesSessionBody: View {
             }
             .padding(.horizontal, 14)
         }
+        .scrollIndicators(.hidden)
         .mKeepsScrollContentInSafeArea()
     }
 

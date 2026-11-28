@@ -3,7 +3,7 @@ import Foundation
 /// 「排好序的目录列表 + 筛选词 → 可见列表」的记忆化。
 ///
 /// **为什么要它**：`SFTPBrowserView` 的 `visible` 原本是 computed property，
-/// 一次 body 求值要跑三遍全表 `localizedCaseInsensitiveContains`
+/// 一次 body 求值要跑三遍全表 `localizedStandardContains`
 /// —— 文件表读一次（`entries:`），检视器经 `selected` 读一次，状态栏的
 /// `selectedCount` 再经 `selected` 读一次。20000 条目下一次筛选击键端到端
 /// 实测 112~130ms（`SFTPFileTableScrollCostTests.testFileTableInteractionCost`）。
@@ -35,7 +35,7 @@ final class RemoteEntryFilter {
         recomputeCount += 1
         let result = query.isEmpty
             ? source
-            : source.filter { $0.name.localizedCaseInsensitiveContains(query) }
+            : source.filter { $0.name.localizedStandardContains(query) }  // 忽略大小写与变音，同 HighlightedText
         cachedSource = source
         cachedQuery = query
         cachedResult = result

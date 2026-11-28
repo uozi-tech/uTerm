@@ -208,6 +208,8 @@ private struct CommandPaletteRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        // 点按靠 onTapGesture，读屏的「按下」要另给一个默认动作。
+        .accessibilityAction { onTap() }
     }
 
     private var accessibilityText: String {
@@ -249,7 +251,8 @@ private func commandPaletteHighlighted(_ text: String, query: String, base: Colo
 
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     if !q.isEmpty,
-       let range = text.range(of: q, options: .caseInsensitive) {
+       // 与筛选用的 localizedStandardContains 同一套规则（忽略大小写与变音），否则筛进来了却不高亮。
+       let range = text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive], locale: .current) {
         let lower = text.distance(from: text.startIndex, to: range.lowerBound)
         let length = text.distance(from: range.lowerBound, to: range.upperBound)
         let lo = attr.index(attr.startIndex, offsetByCharacters: lower)
@@ -270,7 +273,7 @@ private struct CommandPaletteEmpty: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text("没有匹配「\(Text(verbatim: query).foregroundColor(UD.text2))」的结果")
+            Text("没有匹配「\(Text(verbatim: query).foregroundStyle(UD.text2))」的结果")
                 .font(.system(size: 13))
                 .foregroundStyle(UD.text3)
             Text("试试 host、md、导入")

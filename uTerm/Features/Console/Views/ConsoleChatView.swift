@@ -16,6 +16,8 @@ struct ConsoleChatView: View {
     @State private var draft = ""
     @State private var pendingFiles: [URL] = []
     @State private var sendError: String?
+    /// 附件正在主线程外读、存（`ConsoleChatHub.send(text:fileURLs:)`）：这期间不再发。
+    @State private var isSending = false
     @State private var isDropTargeted = false
     /// 停在底部：新来的跟到底。用户往上翻了就是 false。
     @State private var followsTail = true
@@ -170,18 +172,19 @@ struct ConsoleChatView: View {
                 placeholder: String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"),
                 minLines: 2,
                 fontSize: ConsoleMarkdown.fontSize,
-                canSend: canSend,
+                canSend: canSend && !isSending,
                 focus: $composerFocused,
                 onSend: send,
                 accessory: {
                     if !pendingFiles.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        ScrollView(.horizontal) {
                             HStack(spacing: 6) {
                                 ForEach(pendingFiles, id: \.self) { url in
                                     ConsolePendingFileChip(url: url) { pendingFiles.removeAll { $0 == url } }
                                 }
                             }
                         }
+                        .scrollIndicators(.hidden)
                     }
                 },
                 toolbar: {
@@ -190,6 +193,7 @@ struct ConsoleChatView: View {
                     }
                     .buttonStyle(UDComposerGhostIconStyle())
                     .help(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
+                    .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
                 })
             // 输入框里 ⌘V：剪贴板上是文件或图片时变成附件（输入框本身只会粘文字）。
             .modifier(ConsolePasteAttachments(isActive: composerFocused) { add($0) })
@@ -205,25 +209,31 @@ struct ConsoleChatView: View {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingFiles.isEmpty
     }
 
+    /// 附件先看大小、再读、再存，都在主线程外（`ConsoleAttachmentImport`）；有一个不行整条不发，已经存下的删掉。
     private func send() {
-        guard canSend else { return }
-        var files: [(name: String, data: Data)] = []
-        for url in pendingFiles.prefix(ConsoleWire.maxFilesPerPost) {
-            guard let data = try? Data(contentsOf: url) else {
-                sendError = String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败")
-                return
+        guard canSend, !isSending else { return }
+        let text = draft
+        let files = Array(pendingFiles.prefix(ConsoleWire.maxFilesPerPost))
+        isSending = true
+        Task {
+            defer { isSending = false }
+            do {
+                try await hub.send(text: text, fileURLs: files)
+                // 读附件的这一会儿又打了字、加了附件：只清掉发出去的。
+                if draft == text { draft = "" }
+                pendingFiles.removeAll { files.contains($0) }
+                sendError = nil
+            } catch let failure as ConsoleAttachmentImport.Failure {
+                switch failure.reason {
+                case .tooLarge:
+                    sendError = String(localized: "「\(failure.name)」太大（上限 \(Int(ConsoleWire.maxAttachmentBytes / 1024 / 1024)) MB）",
+                                       comment: "控制台聊天：附件超过上限")
+                default:
+                    sendError = String(localized: "读不出「\(failure.name)」", comment: "控制台聊天：附件读取失败")
+                }
+            } catch {
+                sendError = error.localizedDescription
             }
-            files.append((url.lastPathComponent, data))
-        }
-        do {
-            try hub.send(text: draft, files: files)
-            draft = ""
-            pendingFiles = []
-            sendError = nil
-        } catch ConsoleAttachmentError.tooLarge {
-            sendError = String(localized: "附件太大（上限 \(Int(ConsoleWire.maxAttachmentBytes / 1024 / 1024)) MB）")
-        } catch {
-            sendError = error.localizedDescription
         }
     }
 
@@ -394,6 +404,7 @@ private struct ConsolePendingFileChip: View {
             Button(action: onRemove) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                 .buttonStyle(.plain)
                 .help(String(localized: "移除附件"))
+                .accessibilityLabel(Text("移除「\(url.lastPathComponent)」", comment: "控制台聊天：移除待发的附件"))
         }
         .foregroundStyle(UD.text2)
         .padding(.horizontal, 8)
@@ -409,7 +420,14 @@ struct ConsoleChatRow: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
 
+    /// 外面包一层 `VStack`：懒栈里每行是一个视图，不是裸 `switch`（裸的走慢路径）。
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         switch item.kind {
         case .status:
             HStack(spacing: 6) {
@@ -502,27 +520,10 @@ struct ConsoleAttachmentsView: View {
                 ForEach(attachments) { attachment in
                     let url = hub.url(for: attachment)
                     Group {
-                        if attachment.info.isImage, let image = NSImage(contentsOf: url) {
-                            // 不放大小图：上限 280 × 220，小于它就按原尺寸。
-                            Image(nsImage: image)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(maxWidth: min(280, image.size.width), maxHeight: min(220, image.size.height))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))
+                        if attachment.info.isImage {
+                            ConsoleAttachmentImage(url: url) { fileCard(attachment) }
                         } else {
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc").font(.system(size: 16)).foregroundStyle(UD.text3)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(attachment.info.name).font(UD.body).lineLimit(1).truncationMode(.middle)
-                                    Text(ByteCountFormatter.string(fromByteCount: attachment.info.size, countStyle: .file))
-                                        .font(UD.caption).foregroundStyle(UD.text3)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .frame(maxWidth: 280, alignment: .leading)
-                            .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 8))
+                            fileCard(attachment)
                         }
                     }
                     .contentShape(Rectangle())
@@ -535,5 +536,84 @@ struct ConsoleAttachmentsView: View {
                 }
             }
         }
+    }
+
+    private func fileCard(_ attachment: ConsoleStoredAttachment) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc").font(.system(size: 16)).foregroundStyle(UD.text3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(attachment.info.name).font(UD.body).lineLimit(1).truncationMode(.middle)
+                Text(ByteCountFormatter.string(fromByteCount: attachment.info.size, countStyle: .file))
+                    .font(UD.caption).foregroundStyle(UD.text3)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// 图片附件的缩略图：在主线程外读文件、解码（`RemoteImageGuard`：声明的像素太多的不解），解好之前与解不开时
+/// 画 `placeholder`（文件卡片）。解过的按路径缓存，懒栈里的行回收再建时不再读盘。
+private struct ConsoleAttachmentImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var decoded: ConsoleDecodedImage?
+
+    init(url: URL, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url
+        self.placeholder = placeholder
+        _decoded = State(initialValue: ConsoleDecodedImage.cache.object(forKey: url as NSURL))
+    }
+
+    var body: some View {
+        Group {
+            if let decoded {
+                // 不放大小图：上限 280 × 220，小于它就按原尺寸。
+                Image(decorative: decoded.image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: min(280, decoded.size.width), maxHeight: min(220, decoded.size.height))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            guard decoded == nil else { return }
+            guard let image = await ConsoleDecodedImage.load(url) else { return }
+            ConsoleDecodedImage.cache.setObject(image, forKey: url as NSURL)
+            decoded = image
+        }
+    }
+}
+
+/// 解好的缩略图与原图的尺寸（按点算，同原来 `NSImage` 的 72 dpi 尺寸）。`CGImage` 不可变，跨线程交出来没问题。
+nonisolated private final class ConsoleDecodedImage: @unchecked Sendable {
+    let image: CGImage
+    let size: CGSize
+
+    init(image: CGImage, size: CGSize) {
+        self.image = image
+        self.size = size
+    }
+
+    /// 只在主线程上读写。
+    @MainActor static let cache: NSCache<NSURL, ConsoleDecodedImage> = {
+        let cache = NSCache<NSURL, ConsoleDecodedImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    /// 缩到长边 560 像素：最大 280 点宽，Retina 上也清楚。
+    @concurrent
+    nonisolated static func load(_ url: URL) async -> ConsoleDecodedImage? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let size = RemoteImageGuard.pixelSize(of: data),
+              let image = RemoteImageGuard.decode(data, maxPixelSize: 560) else { return nil }
+        return ConsoleDecodedImage(image: image, size: size)
     }
 }

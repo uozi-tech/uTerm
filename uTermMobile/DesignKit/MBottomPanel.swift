@@ -10,11 +10,14 @@ import SwiftUI
 /// 外观照 iOS 26 的悬浮抽屉：离屏幕左右与底边各 8pt，圆角与屏幕圆角同心（`ConcentricRectangle`），
 /// 内容左右 24pt、底部再让出 Home 条，不贴着大圆角；宽屏（Duo 展开 / iPad）最宽 560pt 居中。
 /// 点背板或向下拖动关闭。承载用透明的 `fullScreenCover`，因而盖得住标签栏与 Duo 侧列。
+///
+/// `onDismiss`：承载层真正撤下之后才调（卡片滑出、`fullScreenCover` 收完）。面板里点了一项要再弹别的
+///（重命名框、删除确认、编辑页）就在这里弹，别按固定延时（见 `MAfterDismiss`）。
 extension View {
     func mBottomPanel<Item: Identifiable, Panel: View>(
-        item: Binding<Item?>, @ViewBuilder panel: @escaping (Item) -> Panel
+        item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder panel: @escaping (Item) -> Panel
     ) -> some View {
-        modifier(MBottomPanelPresenter(item: item, panel: panel))
+        modifier(MBottomPanelPresenter(item: item, onDismiss: onDismiss, panel: panel))
     }
 }
 
@@ -31,6 +34,7 @@ nonisolated enum MBottomPanelMetrics {
 
 private struct MBottomPanelPresenter<Item: Identifiable, Panel: View>: ViewModifier {
     @Binding var item: Item?
+    var onDismiss: (() -> Void)?
     var panel: (Item) -> Panel
     /// 驱动 fullScreenCover 的那份（呈现 / 撤下都不带系统动画，进出动画由卡片自己做）。
     @State private var presented: Item?
@@ -41,7 +45,7 @@ private struct MBottomPanelPresenter<Item: Identifiable, Panel: View>: ViewModif
             .onChange(of: item?.id) { _, _ in
                 if let item { present(item) } else { close() }
             }
-            .fullScreenCover(item: $presented) { value in
+            .fullScreenCover(item: $presented, onDismiss: onDismiss) { value in
                 MBottomPanelChrome(shown: $shown, onDismiss: { item = nil }) { panel(value) }
                     .presentationBackground(.clear)
             }

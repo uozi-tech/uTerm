@@ -77,18 +77,24 @@ final class FileBrowserModel {
 
     // 每项只写自己那个键：几个窗口各缓存一份时，改「显示隐藏文件」不能把自己那份过时的排序方式也写回去，
     // 盖掉别的窗口刚改的。别的窗口写了，经 `sortPreferenceObserver` 同步过来。
+    // 值没变不重排；一次改几项（`applySortOptions` / `setSort`）时先攒着，最后只排一次。
     var sortKey: SortKey = .name {
-        didSet { persistSortPreference(sortKey.rawValue, oldValue != sortKey, PrefKey.sortKey); recomputeSortedEntries() }
+        didSet { sortPreferenceDidChange(sortKey.rawValue, oldValue != sortKey, PrefKey.sortKey) }
     }
     var sortAscending = true {
-        didSet { persistSortPreference(sortAscending, oldValue != sortAscending, PrefKey.sortAscending); recomputeSortedEntries() }
+        didSet { sortPreferenceDidChange(sortAscending, oldValue != sortAscending, PrefKey.sortAscending) }
     }
     var foldersFirst = true {
-        didSet { persistSortPreference(foldersFirst, oldValue != foldersFirst, PrefKey.foldersFirst); recomputeSortedEntries() }
+        didSet { sortPreferenceDidChange(foldersFirst, oldValue != foldersFirst, PrefKey.foldersFirst) }
     }
     var showHidden = false {
-        didSet { persistSortPreference(showHidden, oldValue != showHidden, PrefKey.showHidden); recomputeSortedEntries() }
+        didSet { sortPreferenceDidChange(showHidden, oldValue != showHidden, PrefKey.showHidden) }
     }
+
+    /// 为 true 时排序属性的 didSet 只记账不重排，由批量改的入口最后排一次。
+    @ObservationIgnored private var isBatchingSortChanges = false
+    /// 完整重排了几次（测试核「改一次排序只排一遍」用）。
+    @ObservationIgnored private(set) var sortPassCount = 0
 
     /// 读写偏好时监听别处（另一个窗口 / 标签）改了排序，跟着变。
     @ObservationIgnored nonisolated(unsafe) private var sortPreferenceObserver: (any NSObjectProtocol)?
@@ -108,9 +114,29 @@ final class FileBrowserModel {
             showHidden: defaults.object(forKey: PrefKey.showHidden) as? Bool ?? false)
     }
 
-    private func persistSortPreference(_ value: Any, _ changed: Bool, _ key: String) {
-        guard persistsSortPreferences, changed, !isSyncingSortPreferences else { return }
-        UserDefaults.standard.set(value, forKey: key)
+    private func sortPreferenceDidChange(_ value: Any, _ changed: Bool, _ key: String) {
+        guard changed else { return }
+        if persistsSortPreferences, !isSyncingSortPreferences {
+            UserDefaults.standard.set(value, forKey: key)
+        }
+        if !isBatchingSortChanges { recomputeSortedEntries() }
+    }
+
+    /// 点列头：同一列翻转升降序，换列从升序开始。两项一起改、只排一次。
+    func setSort(_ key: SortKey) {
+        let ascending = sortKey == key ? !sortAscending : true
+        batchSortChanges {
+            sortKey = key
+            sortAscending = ascending
+        }
+    }
+
+    private func batchSortChanges(_ changes: () -> Void) {
+        let before = sortOptions
+        isBatchingSortChanges = true
+        changes()
+        isBatchingSortChanges = false
+        if sortOptions != before { recomputeSortedEntries() }
     }
 
     private func observeSortPreferences() {
@@ -134,14 +160,17 @@ final class FileBrowserModel {
     }
 
     private func applySortOptions(_ options: RemoteEntrySortOptions) {
-        sortKey = options.key
-        sortAscending = options.ascending
-        foldersFirst = options.foldersFirst
-        showHidden = options.showHidden
+        batchSortChanges {
+            sortKey = options.key
+            sortAscending = options.ascending
+            foldersFirst = options.foldersFirst
+            showHidden = options.showHidden
+        }
     }
 
     /// 排序偏好变了：同步重排（用户操作触发，条目已在手里）。规则在共享的 `RemoteEntrySort`。
     private func recomputeSortedEntries() {
+        sortPassCount += 1
         sortedEntries = RemoteEntrySort.sorted(entries, options: sortOptions)
     }
 

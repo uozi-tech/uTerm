@@ -224,7 +224,7 @@ struct ConnectingCoverView: View {
         // 连接耗时过长后露出「返回」；keyed by attempt → 重试时复位重新计时。
         .task(id: request.attempt) {
             canCancel = false
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             canCancel = true
         }
@@ -288,11 +288,18 @@ struct ConnectingCoverView: View {
                 .font(M.sans(13))
                 .lineLimit(1)
         } else {
-            (Text("\(host.username)@\(host.host)").foregroundColor(M.text3)
-                + Text(":\(String(host.port))").foregroundColor(M.text4))
+            // 一段 `AttributedString`（不用 Text + Text）：端口那一截淡一档。是主机数据，不进文案目录。
+            Text(endpointText)
+                .foregroundStyle(M.text3)
                 .font(M.mono(13))
                 .lineLimit(1)
         }
+    }
+
+    private var endpointText: AttributedString {
+        var port = AttributedString(":\(String(host.port))")
+        port.foregroundColor = M.text4
+        return AttributedString("\(host.username)@\(host.host)") + port
     }
 
     @ViewBuilder private var statusLine: some View {

@@ -257,19 +257,21 @@ private struct ServerRowDragModifier: ViewModifier {
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
+    /// 落点一直挂着、由 delegate 按 `reorderEnabled` 决定接不接：按它用 if/else 挂修饰符的话，
+    /// 搜索框输入第一个字（不能排序了）就改了每一行的结构身份，整列重建。
+    /// `dragEnabled` 是探针用的固定配置，不会在运行中变，照旧分支。
     @ViewBuilder
     func body(content: Content) -> some View {
         if !dragEnabled {
             content
-        } else if reorderEnabled {
+        } else {
             draggable(content)
                 .onDrop(of: [.text], delegate: ServerRowReorderDropDelegate(
                     targetID: profileID,
+                    enabled: reorderEnabled,
                     draggingProfileID: $draggingProfileID,
                     onMove: onMove
                 ))
-        } else {
-            draggable(content)
         }
     }
 
@@ -283,25 +285,27 @@ private struct ServerRowDragModifier: ViewModifier {
 
 private struct ServerRowReorderDropDelegate: DropDelegate {
     let targetID: UUID
+    /// 此刻能不能排序（搜索 / 筛选时不能）。不能时整个落点不接。
+    let enabled: Bool
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
     /// 只接本列表正在进行的拖拽：没有在拖的主机时（别的 App 拖进来的文字等）不接。
     func validateDrop(info: DropInfo) -> Bool {
-        draggingProfileID != nil
+        enabled && draggingProfileID != nil
     }
 
     func dropEntered(info: DropInfo) {
-        guard let sourceID = draggingProfileID, sourceID != targetID else { return }
+        guard enabled, let sourceID = draggingProfileID, sourceID != targetID else { return }
         onMove(sourceID, targetID)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+        DropProposal(operation: enabled ? .move : .forbidden)
     }
 
     func performDrop(info: DropInfo) -> Bool {
         draggingProfileID = nil
-        return true
+        return enabled
     }
 }

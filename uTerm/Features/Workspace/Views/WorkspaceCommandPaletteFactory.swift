@@ -12,6 +12,21 @@ enum WorkspaceCommandPaletteFactory {
         var openCodeTab: (@MainActor () -> Void)? = nil
     }
 
+    /// stat 取真实 size / mtime 后走既有 `.openRemoteFile` 大文件门。还没连上（侧栏自己显示连接状态）就不开；
+    /// stat 失败（文件已删 / 没权限）要说一声，不然点了命令面板里的文件什么都不发生。
+    @MainActor
+    private static func openRemoteFile(_ path: String, browser: FileBrowserModel) async {
+        guard let sftp = browser.sftpProvider else { return }
+        do {
+            let stat = try await sftp.stat(path)
+            NotificationCenter.default.post(
+                name: .openRemoteFile, object: nil,
+                userInfo: ["path": path, "size": stat.size, "mtime": stat.mtime])
+        } catch {
+            browser.reportTransientError(String(localized: "打开失败：\(FriendlyError.describe(error))"))
+        }
+    }
+
     /// 工作区窗口的命令项：主机（连接=当前工作区开新 tab）/ 最近文件 / 命令 / 设置深链。
     @MainActor
     static func items(profiles: [ServerProfile],
@@ -41,13 +56,7 @@ enum WorkspaceCommandPaletteFactory {
                 hint: String(localized: "打开", comment: "命令面板提示：打开这个文件"),
                 group: String(localized: "最近", comment: "命令面板二级分组：最近打开的文件")) {
                     let browser = workspace.fileBrowserModel
-                    Task { @MainActor in
-                        guard let sftp = browser.sftpProvider,
-                              let stat = try? await sftp.stat(path) else { return }
-                        NotificationCenter.default.post(
-                            name: .openRemoteFile, object: nil,
-                            userInfo: ["path": path, "size": stat.size, "mtime": stat.mtime])
-                    }
+                    Task { @MainActor in await openRemoteFile(path, browser: browser) }
                 })
         }
 
@@ -118,13 +127,7 @@ enum WorkspaceCommandPaletteFactory {
                 hint: String(localized: "打开", comment: "命令面板提示：打开这个文件"),
                 group: String(localized: "文件", comment: "命令面板二级分组")) {
                     let browser = workspace.fileBrowserModel
-                    Task { @MainActor in
-                        guard let sftp = browser.sftpProvider,
-                              let stat = try? await sftp.stat(path) else { return }
-                        NotificationCenter.default.post(
-                            name: .openRemoteFile, object: nil,
-                            userInfo: ["path": path, "size": stat.size, "mtime": stat.mtime])
-                    }
+                    Task { @MainActor in await openRemoteFile(path, browser: browser) }
                 }
         }
     }

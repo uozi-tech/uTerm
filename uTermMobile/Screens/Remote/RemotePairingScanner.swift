@@ -21,6 +21,8 @@ struct RemotePairingScanner: View {
     @State private var access: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var note: String?
     @State private var showsNearby = false
+    /// 有没有可用的相机：进页时在 `.task` 里查一次（`AVCaptureDevice.default` 要问系统，别放在 body 里每次重算）。nil = 还没查。
+    @State private var hasCamera: Bool?
 
     var body: some View {
         NavigationStack {
@@ -34,7 +36,7 @@ struct RemotePairingScanner: View {
             .navigationTitle(showsNearby ? Text("附近的其他 Mac") : Text("扫码配对 Mac"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
             }
@@ -43,6 +45,7 @@ struct RemotePairingScanner: View {
             }
         }
         .task {
+            hasCamera = AVCaptureDevice.default(for: .video) != nil
             if access == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .video)
                 access = AVCaptureDevice.authorizationStatus(for: .video)
@@ -53,7 +56,9 @@ struct RemotePairingScanner: View {
     @ViewBuilder private var content: some View {
         switch access {
         case .authorized:
-            if AVCaptureDevice.default(for: .video) == nil {
+            if hasCamera == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if hasCamera == false {
                 message(String(localized: "这台设备没有可用的相机"))
             } else {
                 ZStack(alignment: .bottom) {
