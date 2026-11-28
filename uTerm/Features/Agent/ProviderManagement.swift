@@ -143,3 +143,12 @@ enum ProviderManagement {
         }
     }
 }
+
+extension AIProvider {
+    /// 类型选择器绑定用（`$provider.kindSelection`）：写 = `ProviderManagement.setKind`，Base URL 跟着换。
+    /// 只有界面写它；iCloud 同步来的改动直接落 `kindRaw`，不会顺带改 Base URL。
+    @MainActor var kindSelection: ProviderKind {
+        get { kind }
+        set { ProviderManagement.setKind(newValue, on: self) }
+    }
+}

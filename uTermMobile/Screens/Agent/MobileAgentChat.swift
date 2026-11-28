@@ -51,13 +51,9 @@ struct MobileAgentChat: View {
     /// 活动 provider 的持久化选择（与 macOS 共用 key，可经 iCloud KVS 同步）。
     @AppStorage(DefaultsKey.activeProviderID) private var activeProviderIDString = ""
     /// 「自然语言 → 执行」信任档位（与 macOS 共用 key，可经 iCloud KVS 同步）。
-    @AppStorage(DefaultsKey.agentSafety) private var safetyRaw = AgentSafety.readAuto.rawValue
+    @AppStorage(DefaultsKey.agentSafety) private var safety: AgentSafety = .readAuto
 
     private var ctx: String { serverContext ?? "" }
-    private var safety: AgentSafety { AgentSafety(rawValue: safetyRaw) ?? .readAuto }
-    private var safetyBinding: Binding<AgentSafety> {
-        Binding(get: { safety }, set: { safetyRaw = $0.rawValue })
-    }
 
     var body: some View {
         Group {
@@ -374,7 +370,7 @@ struct MobileAgentChat: View {
             MAgentQueueStrip(model: model)
             MAgentComposer(
                 model: model,
-                safety: safetyBinding,
+                safety: $safety,
                 activeProviderIDString: $activeProviderIDString,
                 placeholder: String(localized: "描述你想做的事…"),
                 onSend: send,

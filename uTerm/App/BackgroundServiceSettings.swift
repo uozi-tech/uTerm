@@ -57,6 +57,12 @@ final class BackgroundServiceSettings {
         refreshLoginItemStatus()
     }
 
+    /// 给开关绑定用：读系统登录项的状态，写 = `setLaunchAtLogin(_:)`——注册失败时读回来的仍是旧值。
+    var launchAtLoginSwitch: Bool {
+        get { launchAtLogin }
+        set { setLaunchAtLogin(newValue) }
+    }
+
     func setLaunchAtLogin(_ requested: Bool) {
         guard requested != launchAtLogin else {
             refreshLoginItemStatus()

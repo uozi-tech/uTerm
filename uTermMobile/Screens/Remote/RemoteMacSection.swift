@@ -128,9 +128,7 @@ struct RemoteMacSection: View {
                 scanning = false
             })
         }
-        .alert(scanFailure?.title ?? Text(verbatim: ""),
-               isPresented: Binding(get: { scanFailure != nil }, set: { if !$0 { scanFailure = nil } }),
-               presenting: scanFailure) { _ in
+        .alert(scanFailure?.title ?? "", item: $scanFailure) { _ in
             Button("好", role: .cancel) {}
         } message: { _ in
             Text("保存到钥匙串失败。")
@@ -150,10 +148,11 @@ struct RemoteMacSection: View {
     private enum ScanFailure {
         case pairing, relay
 
-        var title: Text {
+        /// `String` 而不是 `Text`：SDK 没有「`Text` 标题 + `item:` + 说明」的 `alert` 重载。
+        var title: String {
             switch self {
-            case .pairing: Text("无法配对")
-            case .relay: Text("无法导入中继")
+            case .pairing: String(localized: "无法配对")
+            case .relay: String(localized: "无法导入中继")
             }
         }
     }
@@ -223,15 +222,12 @@ struct RemoteMacSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(M.canvas)
         .task { await client.connectInteractively() }
-        .alert("无法新建终端", isPresented: Binding(get: { shellError != nil },
-                                                   set: { if !$0 { shellError = nil } })) {
+        .alert("无法新建终端", item: $shellError) { _ in
             Button("好", role: .cancel) { shellError = nil }
-        } message: {
-            Text(shellError ?? "")
+        } message: { error in
+            Text(error)
         }
-        .alert("关闭「\(pendingClose?.displayTitle ?? "")」？",
-               isPresented: Binding(get: { pendingClose != nil }, set: { if !$0 { pendingClose = nil } }),
-               presenting: pendingClose) { session in
+        .alert("关闭「\(pendingClose?.displayTitle ?? "")」？", item: $pendingClose) { session in
             Button("关闭", role: .destructive) { client.closeSessionOnMac(session.id) }
             Button("取消", role: .cancel) {}
         } message: { _ in
@@ -646,11 +642,10 @@ struct MacTerminalRows: View {
             }
             // 可见期间让在线状态保持新鲜（Mac 下线了能及时从抽屉里消失）。
             .task { await directory.keepLiveStatusFresh() }
-            .alert("无法新建终端", isPresented: Binding(get: { shellError != nil },
-                                                   set: { if !$0 { shellError = nil } })) {
+            .alert("无法新建终端", item: $shellError) { _ in
                 Button("好", role: .cancel) { shellError = nil }
-            } message: {
-                Text(shellError ?? "")
+            } message: { error in
+                Text(error)
             }
         }
     }
@@ -680,8 +675,7 @@ struct MacTerminalRows: View {
         }
         .buttonStyle(MPressStyle())
         .disabled(openingMac != nil)
-        .macWorkspaceDialog(Binding(get: { choosingMac == mac.id ? workspaceChoices : nil },
-                                    set: { workspaceChoices = $0 })) { directory in
+        .macWorkspaceDialog($workspaceChoices.only { _ in choosingMac == mac.id }) { directory in
             open(mac, directory: directory)
         }
     }

@@ -207,6 +207,12 @@ nonisolated struct RemoteGroupRemovalPlan: Equatable, Identifiable {
 
     func includes(_ id: UUID) -> Bool { selected.contains(id) }
 
+    /// 勾选框绑定用（`$plan[included: id]`），同 `includes` / `set(_:included:)`。
+    subscript(included id: UUID) -> Bool {
+        get { includes(id) }
+        set { set(id, included: newValue) }
+    }
+
     mutating func set(_ id: UUID, included: Bool) {
         guard cascade.contains(where: { $0.id == id }) else { return }
         if included { selected.insert(id) } else { selected.remove(id) }

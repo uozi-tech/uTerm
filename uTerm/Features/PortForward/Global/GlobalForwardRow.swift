@@ -103,7 +103,7 @@ struct GlobalForwardRow: View {
                 .help(whenHovering: hover,
                       errorMessage ?? recentIssue.map { String(localized: "最近连接失败：\($0)") } ?? "")
 
-            UDToggle(Binding(get: { rule.launchAtAppStart }, set: { setKeepConnected($0) }))
+            UDToggle(keepConnectedSwitch)
                 .help(whenHovering: hover, String(localized: "保持连接 · 随 uTerm 启动自动建立"))
                 .accessibilityLabel(rule.launchAtAppStart
                     ? "停止并取消保持「\(rule.name)」" : "保持连接「\(rule.name)」")
@@ -187,6 +187,12 @@ struct GlobalForwardRow: View {
     }
 
     // MARK: - 动作
+
+    /// 只有用户拨开关才建 / 断隧道。不改成绑 `rule.launchAtAppStart` + `onChange`：iCloud 同步来的改动、
+    /// 别的窗口改的也会触发它，跟着就在这台机器上起停隧道。
+    private var keepConnectedSwitch: Binding<Bool> {
+        Binding(get: { rule.launchAtAppStart }, set: { setKeepConnected($0) })
+    }
 
     /// 「保持连接」开关：开 = 持久化 + 立即建立；关 = 清除 + 断开。所见即所得。
     private func setKeepConnected(_ on: Bool) {

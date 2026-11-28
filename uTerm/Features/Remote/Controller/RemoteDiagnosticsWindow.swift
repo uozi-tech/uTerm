@@ -56,7 +56,7 @@ struct RemoteDiagnosticsContent: View {
     @AppStorage(DefaultsKey.remoteIceProbeNote) private var note = ""
     @AppStorage(DefaultsKey.remotePathMatrixRounds) private var rounds = 3
     /// 跳过的路（逗号分隔）。存跳过的而不是要测的：以后加了新路，默认就会测。
-    @AppStorage(DefaultsKey.remotePathMatrixSkippedModes) private var skippedRaw = ""
+    @AppStorage(DefaultsKey.remotePathMatrixSkippedModes) private var probeSkips = RemotePathProbeSkips(rawValue: "")
     @State private var relayName: String?
     @State private var showsHistory = false
     @State private var history: [[RemotePathProbeResult]] = []
@@ -96,7 +96,7 @@ struct RemoteDiagnosticsContent: View {
         directory.macs.first { $0.id == macID && $0.expectedPeer != nil }
     }
 
-    private var modes: [RemotePathProbeMode] { RemotePathProbeMode.enabled(skipping: skippedRaw) }
+    private var modes: [RemotePathProbeMode] { probeSkips.enabledModes }
 
     // MARK: - 对象与环境
 
@@ -191,18 +191,12 @@ struct RemoteDiagnosticsContent: View {
 
     // MARK: - 设置
 
-    private func modeBinding(_ mode: RemotePathProbeMode) -> Binding<Bool> {
-        Binding(get: { modes.contains(mode) }, set: { on in
-            skippedRaw = RemotePathProbeMode.skippedRaw(skippedRaw, setting: mode, enabled: on)
-        })
-    }
-
     private var settingsGroup: some View {
         SettingsGroup(title: String(localized: "检测设置"),
                       footer: String(localized: "局域网走 Bonjour 找到的地址；IPv6 / IPv4 直连只用公网地址打洞；中继这条路由中继转发。两台 Mac 在同一个局域网里也不影响直连和中继的结果。")) {
             ForEach(RemotePathProbeMode.allCases, id: \.self) { mode in
                 SettingsRow(label: mode.label) {
-                    UDToggle(modeBinding(mode))
+                    UDToggle($probeSkips[enabled: mode])
                 }
                 .disabled(model.isRunning)
             }

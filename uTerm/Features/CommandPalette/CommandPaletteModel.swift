@@ -92,6 +92,12 @@ final class CommandPaletteModel {
         rebuild()
     }
 
+    /// 给输入框绑定用：读 `query`，写 = `setQuery(_:)`（同值不动、换值当场重排）。
+    var queryInput: String {
+        get { query }
+        set { setQuery(newValue) }
+    }
+
     func setQuery(_ q: String) {
         // 同值写入必须是 no-op：macOS 的 TextField 按回车提交时会把**同一个**字符串
         // 再写回绑定一次，且先于 onSubmit。若照常重置 selectedIndex，↓ 选中的项在

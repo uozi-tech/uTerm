@@ -284,8 +284,14 @@ struct QuickCommandDetail: View {
 
     // MARK: AI 介入开关
 
+    /// 写入走上层的 `QuickCommandStore.setAIAssisted`（改完立即保存、经 iCloud 同步）。不改成直接绑
+    /// `command.aiAssisted` + `onChange` 保存：别的设备同步来的改动也会触发 `onChange`。
+    private var aiAssistedSwitch: Binding<Bool> {
+        Binding(get: { command.aiAssisted }, set: { onToggleAI($0) })
+    }
+
     private var aiToggleRow: some View {
-        QCAiToggleRow(isOn: Binding(get: { command.aiAssisted }, set: { onToggleAI($0) })) {
+        QCAiToggleRow(isOn: aiAssistedSwitch) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("AI 介入")
                     .font(.system(size: 12.5, weight: .medium))

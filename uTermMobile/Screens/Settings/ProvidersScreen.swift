@@ -50,8 +50,7 @@ struct ProvidersScreen: View {
             }
         }
         .sheet(isPresented: $adding) { NewProviderSheet().mSheetContentMargins(.form) }
-        .alert("无法删除模型服务", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
-               presenting: deleteError) { _ in
+        .alert("无法删除模型服务", item: $deleteError) { _ in
             Button("好", role: .cancel) {}
         } message: { message in
             Text(verbatim: message)
@@ -152,7 +151,7 @@ struct ProviderEditScreen: View {
 
     var body: some View {
         Form {
-            ProviderBasicsSection(name: $provider.name, kind: kindBinding, baseURL: $provider.baseURL)
+            ProviderBasicsSection(name: $provider.name, kind: $provider.kindSelection, baseURL: $provider.baseURL)
 
             Section {
                 ProviderKeyField(text: $draft.keyDraft, placeholder: draft.hasKey ? String(localized: "粘贴新的 API Key 以替换") : "sk-…")
@@ -210,10 +209,6 @@ struct ProviderEditScreen: View {
         }
     }
 
-    private var kindBinding: Binding<ProviderKind> {
-        Binding(get: { provider.kind }, set: { ProviderManagement.setKind($0, on: provider) })
-    }
-
 }
 
 // MARK: - 新建
@@ -244,7 +239,7 @@ struct NewProviderSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                ProviderBasicsSection(name: $name, kind: kindBinding, baseURL: $baseURL,
+                ProviderBasicsSection(name: $name, kind: $kind, baseURL: $baseURL,
                                       reportsEmptyName: false)
                 Section {
                     ProviderKeyField(text: $draft.keyDraft, placeholder: "sk-…")
@@ -267,6 +262,10 @@ struct NewProviderSheet: View {
             .scrollContentBackground(.hidden)
             .background(M.canvas)
             .onChange(of: draft.keyDraft) { keySaveError = nil }
+            // Base URL 还是上一种的预置值就换成新类型的预置；`kind` 只有类型选择器会写。
+            .onChange(of: kind) { old, new in
+                baseURL = ProviderManagement.baseURL(baseURL, switchingFrom: old, to: new)
+            }
             .navigationTitle("添加模型服务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -281,13 +280,6 @@ struct NewProviderSheet: View {
     /// 试连前把表单草稿装进临时对象：它不进库，只为喂给共享的 `testConnection`。
     private func syncDraftProvider() {
         draft.provider = AIProvider(name: name, kind: kind, baseURL: baseURL, model: "")
-    }
-
-    private var kindBinding: Binding<ProviderKind> {
-        Binding(get: { kind }, set: { new in
-            baseURL = ProviderManagement.baseURL(baseURL, switchingFrom: kind, to: new)
-            kind = new
-        })
     }
 
     private func save() {

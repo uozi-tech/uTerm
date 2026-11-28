@@ -188,11 +188,12 @@ struct RemoteMacPaneContent: View {
             onEndRun: { runID in
                 TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? RemoteTerminalPane)?.session }
             })
+        // `remote` 是可选的，键路径写不进去，用只读值 + 关掉时清掉。
         .alert(code.remote?.failure?.title ?? "",
-               isPresented: Binding(get: { code.remote?.failure != nil }, set: { if !$0 { code.remote?.failure = nil } })) {
+               item: Binding(code.remote?.failure, onDismiss: { code.remote?.failure = nil })) { _ in
             Button("好", role: .cancel) {}
-        } message: {
-            Text(code.remote?.failure?.message ?? "")
+        } message: { failure in
+            Text(failure.message)
         }
     }
 }
@@ -308,10 +309,10 @@ struct RemoteMacFollower: View {
             }
             // 用户拖过标签就马上让那台 Mac 跟着排（只看布局变没变，拖动排序没有单独的回调）。
             .onChange(of: model.layout) { _, _ in model.layoutChanged() }
-            .alert("无法继续这个会话", isPresented: Binding(get: { resumeError != nil }, set: { if !$0 { resumeError = nil } })) {
+            .alert("无法继续这个会话", item: $resumeError) { _ in
                 Button("好", role: .cancel) {}
-            } message: {
-                Text(resumeError ?? "")
+            } message: { error in
+                Text(error)
             }
     }
 }

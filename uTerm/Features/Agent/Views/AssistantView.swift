@@ -75,11 +75,8 @@ struct AssistantView: View {
     // 一开窗就把库里全部会话物化出来）。
     @Query(ChatSessionQueries.recent) private var sessions: [ChatSession]
 
-    @AppStorage(DefaultsKey.agentSafety) private var agentSafetyRaw = AgentSafety.readAuto.rawValue
-    private var safetyBinding: Binding<AgentSafety> {
-        Binding(get: { AgentSafety(rawValue: agentSafetyRaw) ?? .readAuto },
-                set: { agentSafetyRaw = $0.rawValue })
-    }
+    /// 存的是 rawValue；认不出的旧值按默认档。
+    @AppStorage(DefaultsKey.agentSafety) private var agentSafety: AgentSafety = .readAuto
 
     @State private var showSessions = false
     @State private var followsChatTail = true
@@ -110,7 +107,7 @@ struct AssistantView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .agentSession(model, safety: safetyBinding.wrappedValue)
+        .agentSession(model, safety: agentSafety)
     }
 
     // MARK: - 顶栏
@@ -589,7 +586,7 @@ struct AssistantView: View {
             model: model,
             placeholder: String(localized: "描述目标，交给 Agent 处理…"),
             minLines: 2,
-            safety: safetyBinding,
+            safety: $agentSafety,
             activeProviderIDString: $activeProviderIDString,
             onSend: { sendIfPossible() },
             onAttach: attachCurrentContext,

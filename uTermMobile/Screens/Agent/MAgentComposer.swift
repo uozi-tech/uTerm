@@ -121,12 +121,18 @@ struct MAgentComposer: View {
         .accessibilityValue(AgentModelMenu.help(model.activeProvider))
     }
 
+    /// `AgentEffortChoice` 是按当前模型算出来的一份快照（存着的档位这个模型不支持就当默认），
+    /// 写回要按服务 + 模型记进偏好，所以经 `select` 写，不是绑一个存着的值。
+    private func effortSelection(_ choice: AgentEffortChoice) -> Binding<String?> {
+        Binding(get: { choice.selection }, set: choice.select)
+    }
+
     /// 思考深度：当前模型支持时才出现。
     @ViewBuilder
     private func effortMenu(compact: Bool) -> some View {
         if let choice = model.effortChoice {
             MMenu {
-                Picker("思考深度", selection: Binding(get: { choice.selection }, set: choice.select)) {
+                Picker("思考深度", selection: effortSelection(choice)) {
                     ForEach(choice.options, id: \.self) { option in
                         Text(option.label).tag(option.value)
                     }

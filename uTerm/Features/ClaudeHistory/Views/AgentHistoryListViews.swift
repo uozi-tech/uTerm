@@ -551,20 +551,17 @@ struct AgentHistoryDeletePrompt: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(AgentHistoryText.deleteConfirmTitle, isPresented: Binding(get: { file != nil },
-                                                                            set: { if !$0 { file = nil } }),
-                   presenting: file) { target in
+            .alert(AgentHistoryText.deleteConfirmTitle, item: $file) { target in
                 Button(AgentHistoryText.deleteConfirmButton, role: .destructive) { delete(target) }
                 Button(String(localized: "取消"), role: .cancel) {}
             } message: { target in
                 Text(AgentHistoryText.deleteConfirmMessage(
                     title: AgentHistoryText.sessionTitle(target, metadata: history.metadata[target.path])))
             }
-            .alert(AgentHistoryText.deleteFailedTitle, isPresented: Binding(get: { failure != nil },
-                                                                           set: { if !$0 { failure = nil } })) {
+            .alert(AgentHistoryText.deleteFailedTitle, item: $failure) { _ in
                 Button(String(localized: "好")) {}
-            } message: {
-                Text(verbatim: failure ?? "")
+            } message: { failure in
+                Text(verbatim: failure)
             }
     }
 
@@ -693,11 +690,10 @@ struct AgentHistoryRenameFailureAlert: ViewModifier {
     let renaming: AgentHistoryRenaming
 
     func body(content: Content) -> some View {
-        content.alert(AgentHistoryText.renameFailedTitle,
-                      isPresented: Binding(get: { renaming.failure != nil }, set: { if !$0 { renaming.failure = nil } })) {
+        content.alert(AgentHistoryText.renameFailedTitle, item: Bindable(renaming).failure) { _ in
             Button(String(localized: "好")) {}
-        } message: {
-            Text(verbatim: renaming.failure ?? "")
+        } message: { failure in
+            Text(verbatim: failure)
         }
     }
 }

@@ -518,6 +518,12 @@ struct RemoteDesktopScreen: View {
         !displays.isEmpty || canPickWindow || canPickKeyboardTrackpad || canCurtain || canManagePassword
     }
 
+    /// 选中的是 Mac 报上来的当前显示器；选别的 = 请 Mac 切过去，切好了它再报回来。
+    private func displaySelection(_ session: RemoteDesktopSession) -> Binding<UInt32> {
+        Binding(get: { session.info?.displayID ?? 0 },
+                set: { id in Task { await session.switchDisplay(to: id) } })
+    }
+
     /// 「更多」菜单。**要矮**：横握时屏幕只有六百多点高，以前十行（两块显示器各占两行、操作方式两行、密码两行）
     /// 比屏幕还高，系统把菜单顶出屏幕外，上下都点不全（2026-11-18 Duo 录屏）。所以成组的选项收进子菜单，
     /// 两选一的做成一个带勾的开关，最多七行。
@@ -525,10 +531,7 @@ struct RemoteDesktopScreen: View {
         Section {
             if let session, !displays.isEmpty {
                 // 子菜单里用系统的选择器：勾单独占一列，几块屏的名字左边对齐。
-                Picker(selection: Binding(
-                    get: { session.info?.displayID ?? 0 },
-                    set: { id in Task { await session.switchDisplay(to: id) } }
-                )) {
+                Picker(selection: displaySelection(session)) {
                     ForEach(displays, id: \.id) { display in
                         Button {} label: {
                             Text(display.name)

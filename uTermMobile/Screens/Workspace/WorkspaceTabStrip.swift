@@ -520,12 +520,9 @@ private struct TabCloseDialog: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let isPresented = Binding(get: { prompt?.tabID == tabID },
-                                  set: { if !$0 { prompt = nil } })
         content.confirmationDialog(title,
-                                   isPresented: isPresented,
-                                   titleVisibility: .visible,
-                                   presenting: prompt) { prompt in
+                                   item: $prompt.only { $0.tabID == tabID },
+                                   titleVisibility: .visible) { prompt in
             switch prompt.kind {
             case .remote:
                 Button("只在手机上关闭") { onConfirm(false) }

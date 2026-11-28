@@ -52,6 +52,33 @@ final class AppLockToggleModelTests: XCTestCase {
         XCTAssertFalse(m.unavailableAlert)
     }
 
+    /// 开关绑的是 `isOnSwitch`：关直接写；开要先验证，验证前仍读到关。
+    func testSwitchTurnsOffDirectlyAndTurnsOnOnlyAfterConfirm() async {
+        defaults.set(true, forKey: AppLockPreference.key)
+        let calls = Counter()
+        let m = model(.success, calls: calls)
+        m.isOnSwitch = false
+        XCTAssertFalse(m.isOnSwitch)
+        XCTAssertEqual(defaults.object(forKey: AppLockPreference.key) as? Bool, false)
+        XCTAssertEqual(calls.count, 0)
+
+        m.isOnSwitch = true
+        XCTAssertFalse(m.isOnSwitch, "验证还没回来，开关留在关")
+        for _ in 0..<50 where !m.isOn { await Task.yield() }
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertTrue(m.isOnSwitch)
+    }
+
+    func testSwitchStaysOffWhenConfirmIsCanceled() async {
+        let calls = Counter()
+        let m = model(.canceled, calls: calls)
+        m.isOnSwitch = true
+        for _ in 0..<50 where calls.count == 0 { await Task.yield() }
+        await Task.yield()
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertFalse(m.isOnSwitch)
+    }
+
     func testUnavailableShowsAlert() async {
         let m = model(.unavailable)
         await m.requestEnable()

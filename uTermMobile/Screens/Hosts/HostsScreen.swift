@@ -142,9 +142,7 @@ struct HostsScreen: View {
         .sheet(item: $editing) { host in
             HostFormSheet(host: host).presentationDragIndicator(.visible).mSheetContentMargins()
         }
-        .alert("删除「\(pendingDelete?.name ?? "")」？",
-               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-               presenting: pendingDelete) { h in
+        .alert("删除「\(pendingDelete?.name ?? "")」？", item: $pendingDelete) { h in
             Button("删除主机", role: .destructive) { delete(h) }
             Button("取消", role: .cancel) {}
         } message: { _ in

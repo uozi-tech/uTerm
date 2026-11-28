@@ -17,7 +17,8 @@ struct RemoteGroupJoinHandler: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: Binding(get: { service.pendingRequest != nil }, set: { _ in })) {
+            // 只读：请求由服务自己收（核对通过、拒绝、过期），单子跟着收起，这里不往回写。
+            .sheet(isPresented: .constant(service.pendingRequest != nil)) {
                 RemoteGroupJoinSheet()
                     .presentationDetents([.medium])
                     .presentationBackground(M.canvas)

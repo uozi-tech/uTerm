@@ -95,11 +95,14 @@ private struct MobileLANSyncHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("收到局域网同步请求", isPresented: pendingOfferPresented) {
+            // 请求归 `lanSync` 管（只读）。两个按钮自己会答；系统收起提示框（没点按钮）时要回 Mac 一句「拒绝」。
+            .alert("收到局域网同步请求", item: Binding(lanSync.pendingOffer, onDismiss: {
+                if lanSync.pendingOffer != nil { lanSync.rejectPendingSync() }
+            })) { _ in
                 Button("拒绝", role: .cancel) { lanSync.rejectPendingSync() }
                 Button("确认并覆盖", role: .destructive) { lanSync.confirmPendingSync() }
-            } message: {
-                Text(pendingOfferMessage)
+            } message: { offer in
+                Text(Self.pendingOfferMessage(offer))
             }
             // 退到后台后系统会让监听失效（状态转为出错 / 停止）。改前只有用户滚到设置里那一块
             // 才会重启，期间 Mac 怎么发都找不到这台手机。已启用过的回前台就重新监听。
@@ -109,14 +112,7 @@ private struct MobileLANSyncHost: ViewModifier {
             }
     }
 
-    private var pendingOfferPresented: Binding<Bool> {
-        Binding(get: { lanSync.pendingOffer != nil }, set: { visible in
-            if !visible, lanSync.pendingOffer != nil { lanSync.rejectPendingSync() }
-        })
-    }
-
-    private var pendingOfferMessage: String {
-        guard let offer = lanSync.pendingOffer else { return "" }
-        return String(localized: "设备：\(offer.deviceName)\n配置与历史记录：\(offer.recordCount) 条\n偏好设置：\(offer.preferenceCount) 项\n敏感凭据：\(offer.secretCount) 项\n\n确认后本机数据将与这台 Mac 完全一致：本机有、Mac 上没有的主机、密钥、命令与对话记录会被删除，并经 iCloud 同步到你的其他设备。")
+    private static func pendingOfferMessage(_ offer: LANSyncOffer) -> String {
+        String(localized: "设备：\(offer.deviceName)\n配置与历史记录：\(offer.recordCount) 条\n偏好设置：\(offer.preferenceCount) 项\n敏感凭据：\(offer.secretCount) 项\n\n确认后本机数据将与这台 Mac 完全一致：本机有、Mac 上没有的主机、密钥、命令与对话记录会被删除，并经 iCloud 同步到你的其他设备。")
     }
 }

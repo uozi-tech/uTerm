@@ -55,20 +55,16 @@ struct FileBrowserContent: View {
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: uploadDroppedFiles)
         .overlay { uploadDropOverlay }
-        .alert("操作失败", isPresented: Binding(
-            get: { model.transientError != nil },
-            set: { if !$0 { model.clearTransientError() } }
-        )) {
+        .alert("操作失败", item: Binding(model.transientError, onDismiss: model.clearTransientError)) { _ in
             Button("好") { model.clearTransientError() }
-        } message: {
-            Text(model.transientError ?? "")
+        } message: { error in
+            Text(error)
         }
-        .alert("重命名", isPresented: Binding(
-            get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
+        .alert("重命名", item: $renameTarget) { t in
             TextField("新名称", text: $renameText)
             Button("取消", role: .cancel) { renameTarget = nil }
             Button("重命名") {
-                if let t = renameTarget, !renameText.isEmpty {
+                if !renameText.isEmpty {
                     Task { await model.rename(entry: t, to: renameText) }
                 }
                 renameTarget = nil
@@ -88,10 +84,7 @@ struct FileBrowserContent: View {
                 if !newFileText.isEmpty { Task { await model.makeFile(name: newFileText) } }
             }
         }
-        .confirmationDialog("删除「\(deleteTarget?.name ?? "")」？",
-            isPresented: Binding(get: { deleteTarget != nil },
-                                 set: { if !$0 { deleteTarget = nil } }),
-            presenting: deleteTarget) { t in
+        .confirmationDialog("删除「\(deleteTarget?.name ?? "")」？", item: $deleteTarget) { t in
             Button("删除", role: .destructive) {
                 Task { await model.delete(entry: t) }
                 deleteTarget = nil
@@ -100,11 +93,10 @@ struct FileBrowserContent: View {
         } message: { t in
             Text(t.isDirectory ? "该文件夹及其内容将被永久删除。" : "该文件将被永久删除。")
         }
-        .confirmationDialog(overwriteDialogTitle,
-            isPresented: Binding(get: { overwritePendingURLs != nil },
-                                 set: { if !$0 { overwritePendingURLs = nil; overwriteConflictNames = [] } })) {
+        // 冲突的文件名和待传的 URL 总是一起写（`requestUpload`），关掉时名字留着也只在下次弹出前被覆盖。
+        .confirmationDialog(overwriteDialogTitle, item: $overwritePendingURLs) { urls in
             Button("覆盖", role: .destructive) {
-                if let urls = overwritePendingURLs { model.enqueueUploads(urls) }
+                model.enqueueUploads(urls)
                 overwritePendingURLs = nil
                 overwriteConflictNames = []
             }
@@ -112,7 +104,7 @@ struct FileBrowserContent: View {
                 overwritePendingURLs = nil
                 overwriteConflictNames = []
             }
-        } message: {
+        } message: { _ in
             Text(overwriteDialogMessage)
         }
         .sheet(item: $permissionTarget) { target in

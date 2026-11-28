@@ -46,6 +46,26 @@ final class BackgroundServiceSettingsTests: XCTestCase {
         XCTAssertEqual(settings.loginItemError, "无法启用登录后台启动：Operation not permitted")
     }
 
+    /// 开关绑的是 `launchAtLoginSwitch`：注册失败时读回来的仍是关。
+    func testSwitchReadsBackFailedRegistrationAsOff() {
+        let service = MockService(status: .notRegistered)
+        service.registerError = TestError()
+        let settings = BackgroundServiceSettings(defaults: defaults(), loginItemService: service)
+
+        settings.launchAtLoginSwitch = true
+
+        XCTAssertFalse(settings.launchAtLoginSwitch)
+        XCTAssertNotNil(settings.loginItemError)
+
+        service.registerError = nil
+        service.statusAfterRegister = .enabled
+        settings.launchAtLoginSwitch = true
+        XCTAssertTrue(settings.launchAtLoginSwitch)
+        settings.launchAtLoginSwitch = false
+        XCTAssertFalse(settings.launchAtLoginSwitch)
+        XCTAssertEqual(service.status, .notRegistered)
+    }
+
     func testRequiresApprovalIsDistinctFromFailure() {
         let service = MockService(status: .notRegistered)
         service.statusAfterRegister = .requiresApproval

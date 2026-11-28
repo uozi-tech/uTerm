@@ -162,6 +162,20 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertEqual(m.selectedIndex, 0)
     }
 
+    /// 输入框绑的是 `queryInput`：换值当场重排、选中回到第一项；同值写入不动选中项。
+    func testQueryInputGoesThroughSetQuery() {
+        let m = model(with: sample())
+        m.queryInput = "i"
+        XCTAssertEqual(m.query, "i")
+        XCTAssertFalse(m.results.isEmpty, "写入时就重排，不等下一拍")
+        m.moveSelection(by: 1)
+        m.queryInput = "i"
+        XCTAssertEqual(m.selectedIndex, 1, "同值写入（回车提交）不重置选中项")
+        m.queryInput = "ma"
+        XCTAssertEqual(m.selectedIndex, 0)
+        XCTAssertEqual(m.queryInput, "ma")
+    }
+
     /// macOS TextField 回车提交时会把同一字符串再写回绑定（先于 onSubmit）：
     /// 不能因此把 ↓ 选中的项重置回第一项。
     func testSetQuerySameValueKeepsSelectionForSubmit() {

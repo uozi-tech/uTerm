@@ -171,6 +171,12 @@ struct QuickCommandDetailView: View {
         .padding(.top, 20)
     }
 
+    /// 写入走 `QuickCommandStore.setAIAssisted`（改完立即保存、经 iCloud 同步）。不改成直接绑
+    /// `cmd.aiAssisted` + `onChange` 保存：别的设备同步来的改动也会触发 `onChange`。
+    private func aiAssistedSwitch(_ cmd: QuickCommand) -> Binding<Bool> {
+        Binding(get: { cmd.aiAssisted }, set: { commandStore.setAIAssisted(cmd, $0) })
+    }
+
     private var aiToggle: some View {
         HStack(spacing: 11) {
             MIcon(name: "spark", size: 16, color: cmd.aiAssisted ? M.aiAccent : M.text3)
@@ -179,7 +185,7 @@ struct QuickCommandDetailView: View {
                 Text("运行时让 AI 读取输出、自动诊断并续接下一步").font(M.sans(12)).foregroundStyle(M.text3)
             }
             Spacer(minLength: 6)
-            MSwitch(String(localized: "AI 介入"), on: Binding(get: { cmd.aiAssisted }, set: { commandStore.setAIAssisted(cmd, $0) }))
+            MSwitch(String(localized: "AI 介入"), on: aiAssistedSwitch(cmd))
         }
         .padding(.horizontal, 13).padding(.vertical, 12)
         .background(cmd.aiAssisted ? M.aiAccent.opacity(0.10) : M.card)

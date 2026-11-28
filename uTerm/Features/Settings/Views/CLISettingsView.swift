@@ -38,10 +38,7 @@ struct CLISettingsView: View {
         SettingsGroup(title: String(localized: "后台服务"),
                       footer: String(localized: "后台实例不弹窗口，也不显示 Dock 图标。")) {
             SettingsRow(label: String(localized: "登录后在后台启动"), hint: String(localized: "登录 macOS 后启动 uTerm 的本机服务")) {
-                UDToggle(Binding(
-                    get: { backgroundSettings.launchAtLogin },
-                    set: { backgroundSettings.setLaunchAtLogin($0) }
-                ))
+                UDToggle(Bindable(backgroundSettings).launchAtLoginSwitch)
             }
             SettingsRow(label: String(localized: "允许 CLI 按需启动"), hint: String(localized: "uTerm 未运行时，utermctl 可以静默启动一个后台实例并等待接口就绪")) {
                 UDToggle(Bindable(backgroundSettings).allowOnDemandLaunch)
@@ -171,15 +168,18 @@ struct CLISettingsView: View {
             label: String(localized: "同时链接到 ~/.local/bin/utermctl"),
             hint: binLinkHint
         ) {
-            UDToggle(Binding(
-                get: { linkToLocalBin },
-                set: { newValue in
-                    linkToLocalBin = newValue
-                    Task { await skills.setBinLinkEnabled(newValue) }
-                }
-            ))
-            .disabled(skills.binLinkBusy)
+            UDToggle(binLinkSwitch)
+                .disabled(skills.binLinkBusy)
         }
+    }
+
+    /// 只有用户拨开关才去建 / 删链接。不改成 `$linkToLocalBin` + `onChange`：这个偏好别处也会写
+    /// （另一扇设置窗口、启动时对齐），`onChange` 会跟着再建 / 删一次。
+    private var binLinkSwitch: Binding<Bool> {
+        Binding(get: { linkToLocalBin }, set: { newValue in
+            linkToLocalBin = newValue
+            Task { await skills.setBinLinkEnabled(newValue) }
+        })
     }
 
     private var binLinkHint: String {

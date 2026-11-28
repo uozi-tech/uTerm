@@ -21,8 +21,7 @@ struct FingerprintsView: View {
         .navigationTitle("已知主机指纹")
         .navigationBarTitleDisplayMode(.inline)
         .alert(KnownHostCopy.deleteTitle(address: pendingDelete?.displayAddress ?? ""),
-               isPresented: deleteBinding,
-               presenting: pendingDelete) { host in
+               item: $pendingDelete) { host in
             Button("删除", role: .destructive) { delete(host) }
             Button("取消", role: .cancel) {}
         } message: { _ in
@@ -56,10 +55,6 @@ struct FingerprintsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-    }
-
-    private var deleteBinding: Binding<Bool> {
-        Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
     }
 
     private func delete(_ host: KnownHost) {

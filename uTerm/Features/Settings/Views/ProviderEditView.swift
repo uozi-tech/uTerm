@@ -47,7 +47,7 @@ struct ProviderEditView: View {
                 }
                 SettingsRow(label: String(localized: "类型", comment: "模型服务的类型")) {
                     UDSegmented(
-                        selection: kindBinding,
+                        selection: $provider.kindSelection,
                         options: ProviderKind.allCases.map { (value: $0, label: $0.displayName) }
                     )
                 }
@@ -71,13 +71,6 @@ struct ProviderEditView: View {
         .task(id: provider.id) {
             if let draft { draft.reset(to: provider) } else { draft = ProviderDraftModel(provider: provider) }
         }
-    }
-
-    /// kind 改时若 baseURL 是另一 kind 的预置，自动同步过来；用户已自定义的 baseURL 不动。
-    private var kindBinding: Binding<ProviderKind> {
-        Binding(
-            get: { provider.kind },
-            set: { ProviderManagement.setKind($0, on: provider) })
     }
 }
 

@@ -172,7 +172,7 @@ struct CodeTabNewSessionPage: View {
     // MARK: 工具
 
     private func toolPicker(_ tools: [AgentHistoryTool], selected: AgentHistoryTool) -> some View {
-        UDSegmented(selection: Binding(get: { selected }, set: { storedTool = $0.rawValue }),
+        UDSegmented(selection: $storedTool.resolved { AgentHistoryNewSessionPlaces.preferredTool(stored: $0, among: tools) ?? selected },
                     options: tools.map { (value: $0, label: $0.displayName) }, fillsWidth: true)
             .accessibilityLabel(Text(AgentHistoryText.newSessionToolLabel))
     }

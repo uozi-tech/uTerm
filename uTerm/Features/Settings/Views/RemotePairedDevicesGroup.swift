@@ -66,26 +66,24 @@ struct RemotePairedDevicesGroup: View {
                 }
             }
         }
-        .alert("重命名设备", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField(renaming?.name ?? "", text: $renameText)
+        .alert("重命名设备", item: $renaming) { peer in
+            TextField(peer.name, text: $renameText)
             Button("取消", role: .cancel) { renaming = nil }
             Button("保存") {
-                if let peer = renaming {
-                    do {
-                        try server.rename(peer.id, to: renameText)
-                    } catch {
-                        renameError = error.localizedDescription
-                    }
+                do {
+                    try server.rename(peer.id, to: renameText)
+                } catch {
+                    renameError = error.localizedDescription
                 }
                 renaming = nil
             }
-        } message: {
+        } message: { _ in
             Text("只改这台 Mac 上显示的名称；留空则恢复为设备上报的名称。")
         }
-        .alert("无法重命名设备", isPresented: Binding(get: { renameError != nil }, set: { if !$0 { renameError = nil } })) {
+        .alert("无法重命名设备", item: $renameError) { _ in
             Button("好", role: .cancel) { renameError = nil }
-        } message: {
-            Text(renameError ?? "")
+        } message: { error in
+            Text(error)
         }
         .confirmationDialog(revokeTitle, isPresented: $confirmingRevoke, presenting: revoking) { pending in
             Button(String(localized: "撤销配对", comment: "确认撤销已配对设备的按钮"), role: .destructive) {

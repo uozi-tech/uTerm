@@ -21,12 +21,7 @@ struct WorkspaceCenter: View {
             let ratio = drag.previewRatio ?? workspace.uiState.previewTerminalRatio
             let topHeight = WorkspaceCenterLayout.topHeight(total: total, ratio: ratio)
             let bounds = WorkspaceCenterLayout.fractionBounds(total: total)
-            let fractionBinding = Binding(
-                // 读的是**实际生效**的比例而不是存档值：存档可能来自更高的窗口 / 旧的
-                // 纯比例 clamp，比现在的下限还小。拿它当拖拽起点，手柄要先空拖一段
-                // 才开始动。
-                get: { total > 0 ? Double(topHeight / total) : ratio },
-                set: { drag.previewRatio = WorkspaceUIState.clampedPreviewRatio($0) })
+            let fractionBinding = ratioBinding(total: total, topHeight: topHeight, ratio: ratio, drag: drag)
 
             VStack(spacing: 0) {
                 // 预览区自己是一整套编辑组区域（标签拖拽 / 分屏 / 投放高亮都在
@@ -55,6 +50,18 @@ struct WorkspaceCenter: View {
                     .position(x: geo.size.width / 2, y: topHeight)
             }
         }
+    }
+
+    /// 拖动条的比例。读的是**实际生效**的比例而不是存档值：存档可能来自更高的窗口 / 旧的
+    /// 纯比例 clamp，比现在的下限还小。拿它当拖拽起点，手柄要先空拖一段才开始动。
+    /// 读值要用量出来的高度，所以是个函数，不是直接绑 `previewTerminalRatio`。
+    /// 读的是**实际生效**的比例而不是存档值：存档可能来自更高的窗口 / 旧的纯比例 clamp，比现在的下限还小，
+    /// 拿它当拖拽起点，手柄要先空拖一段才开始动。拖动中只写 `layoutDrag`（松手才落进 `uiState`，见
+    /// `WorkspaceLayoutDrag`），整窗根视图不跟着每帧重算。
+    private func ratioBinding(total: CGFloat, topHeight: CGFloat, ratio: Double,
+                              drag: WorkspaceLayoutDrag) -> Binding<Double> {
+        Binding(get: { total > 0 ? Double(topHeight / total) : ratio },
+                set: { drag.previewRatio = WorkspaceUIState.clampedPreviewRatio($0) })
     }
 }
 

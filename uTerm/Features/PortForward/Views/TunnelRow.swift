@@ -39,6 +39,10 @@ struct TunnelRow: View {
 
     private var kind: ForwardKind { rule.kind }
     private var active: Bool { status == .active }
+    /// 开关显示隧道此刻的状态（协调器给的，不是存着的值），拨一下 = 请上层启动 / 停止，结果再从状态读回来。
+    private var activeSwitch: Binding<Bool> {
+        Binding(get: { active }, set: { _ in onToggle() })
+    }
     private var isError: Bool { if case .error = status { return true } else { return false } }
     private var errorInfo: ForwardingError? {
         if case .error(let err) = status { return err } else { return nil }
@@ -151,7 +155,7 @@ struct TunnelRow: View {
             if isError {
                 errorChip
             } else {
-                UDToggle(Binding(get: { active }, set: { _ in onToggle() }))
+                UDToggle(activeSwitch)
                     .frame(width: Self.actionWidth, alignment: .trailing)
                     .accessibilityLabel(active ? "停止隧道「\(rule.name)」" : "启动隧道「\(rule.name)」")
             }

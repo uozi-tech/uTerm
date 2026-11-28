@@ -240,10 +240,10 @@ struct ClaudeHistoryWindowView: View {
         .frame(minWidth: 820, minHeight: 480)
         .disablesInitialAutoFocus()
         .task { await start() }
-        .alert("无法继续这个会话", isPresented: Binding(get: { resumeError != nil }, set: { if !$0 { resumeError = nil } })) {
+        .alert("无法继续这个会话", item: $resumeError) { _ in
             Button("好", role: .cancel) {}
-        } message: {
-            Text(resumeError ?? "")
+        } message: { error in
+            Text(error)
         }
         .onDisappear {
             guard !isCatalog else { return }

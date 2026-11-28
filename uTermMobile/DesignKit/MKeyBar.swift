@@ -40,13 +40,19 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         return layoutDirection == .leftToRight ? (left, right) : (right, left)
     }
 
+    /// 分段的选择，读的是这一帧解开的值。不用 `Binding($panel)`：收起面板那一拍 `panel` 已是 nil、
+    /// 分段还在更新，系统那个解包绑定会强制解包崩掉（`BindingOperations.ForceUnwrapping`，两个键盘让位用例实测）。
+    private func segmentSelection(_ shown: Panel) -> Binding<Panel> {
+        Binding(get: { shown }, set: { panel = $0 })
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let panel {
                 VStack(spacing: 0) {
                     // 分段钉在面板顶上、不跟着内容滚：切到另一个面板不用先滚回顶。
                     if tabs.count > 1 {
-                        MSegmented(items: tabs, selection: Binding(get: { panel }, set: { self.panel = $0 }))
+                        MSegmented(items: tabs, selection: segmentSelection(panel))
                             .padding(.horizontal, 10).padding(.top, 8)
                     }
                     ScrollView(.vertical) {

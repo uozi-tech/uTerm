@@ -106,24 +106,27 @@ struct SplitContainerView<First: View, Second: View>: View {
     @ViewBuilder let first: () -> First
     @ViewBuilder let second: () -> Second
 
+    /// 比例归上层的布局树所有，这里只读，拖动时经回调交回去。
+    private var fractionBinding: Binding<Double> {
+        Binding(get: { fraction }, set: { onFractionChange($0) })
+    }
+
     var body: some View {
         GeometryReader { geo in
             let total = direction == .horizontal ? geo.size.width : geo.size.height
             let firstLen = total * fraction
-            let bindingFraction = Binding(
-                get: { fraction }, set: { onFractionChange($0) })
             if direction == .horizontal {
                 HStack(spacing: 0) {
                     first().frame(width: max(0, firstLen))
                     SplitterHandle(orientation: .vertical,
-                                   fraction: bindingFraction, totalLength: total)
+                                   fraction: fractionBinding, totalLength: total)
                     second().frame(maxWidth: .infinity)
                 }
             } else {
                 VStack(spacing: 0) {
                     first().frame(height: max(0, firstLen))
                     SplitterHandle(orientation: .horizontal,
-                                   fraction: bindingFraction, totalLength: total)
+                                   fraction: fractionBinding, totalLength: total)
                     second().frame(maxHeight: .infinity)
                 }
             }

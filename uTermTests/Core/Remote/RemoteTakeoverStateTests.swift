@@ -195,6 +195,20 @@ final class RemotePathDiagnosticsPresentationTests: XCTestCase {
         XCTAssertEqual(RemotePathProbeMode.skippedRaw(raw, setting: .localNetwork, enabled: true), "")
     }
 
+    /// 诊断页的开关绑 `RemotePathProbeSkips[enabled:]`：存的字符串和原来 `skippedRaw` 算出来的一样（偏好不换格式）。
+    func test_probe_skips_toggle_matches_skipped_raw() {
+        var skips = RemotePathProbeSkips(rawValue: "")
+        XCTAssertEqual(skips.enabledModes, RemotePathProbeMode.allCases)
+        skips[enabled: .relay] = false
+        XCTAssertEqual(skips.rawValue, RemotePathProbeMode.skippedRaw("", setting: .relay, enabled: false))
+        XCTAssertFalse(skips[enabled: .relay])
+        XCTAssertTrue(skips[enabled: .localNetwork])
+        skips[enabled: .localNetwork] = false
+        skips[enabled: .relay] = true
+        XCTAssertEqual(skips.rawValue, RemotePathProbeMode.localNetwork.rawValue)
+        XCTAssertEqual(RemotePathProbeSkips(rawValue: "unknown").enabledModes, RemotePathProbeMode.allCases)
+    }
+
     func test_tone_by_pass_rate() {
         XCTAssertEqual(summary(.relay, ok: 3).tone, .passed)
         XCTAssertEqual(summary(.relay, ok: 1).tone, .partial)

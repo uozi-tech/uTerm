@@ -28,11 +28,7 @@ extension View {
     /// 箭头指向所挂的视图。
     func macWorkspaceDialog(_ choices: Binding<RemoteLocalWorkspaces?>,
                             onPick: @escaping (_ directory: String?) -> Void) -> some View {
-        confirmationDialog("在哪个目录打开？",
-                           isPresented: Binding(get: { choices.wrappedValue != nil },
-                                                set: { if !$0 { choices.wrappedValue = nil } }),
-                           titleVisibility: .visible,
-                           presenting: choices.wrappedValue) { workspaces in
+        confirmationDialog("在哪个目录打开？", item: choices, titleVisibility: .visible) { workspaces in
             Button("主目录") { onPick(nil) }
             ForEach(workspaces.directories, id: \.self) { directory in
                 Button(RemoteLocalWorkspaces.displayPath(directory, home: workspaces.home)) { onPick(directory) }

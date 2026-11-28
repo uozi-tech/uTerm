@@ -86,15 +86,7 @@ struct RemoteInternetGroup: View {
                                         tint: allowed ? UD.accent : UD.text3,
                                         title: peer.displayName,
                                         subtitle: allowed ? String(localized: "可经公网连接") : String(localized: "仅限局域网")) {
-                            UDToggle(Binding(
-                                get: { settings.internetDevices.contains(peer.id) },
-                                set: { allowed in
-                                    if allowed {
-                                        settings.internetDevices.insert(peer.id)
-                                    } else {
-                                        settings.internetDevices.remove(peer.id)
-                                    }
-                                }))
+                            UDToggle(Bindable(settings).internetDevices[contains: peer.id])
                         }
                     }
                 }
@@ -115,17 +107,15 @@ struct RemoteInternetGroup: View {
         .fileImporter(isPresented: $importingRelayConfig, allowedContentTypes: [.json]) { result in
             importRelayConfig(result)
         }
-        .alert("无法导入中继配置", isPresented: Binding(get: { relayImportError != nil },
-                                                       set: { if !$0 { relayImportError = nil } })) {
+        .alert("无法导入中继配置", item: $relayImportError) { _ in
             Button("好", role: .cancel) { relayImportError = nil }
-        } message: {
-            Text(relayImportError ?? "")
+        } message: { error in
+            Text(error)
         }
-        .alert("无法导出中继配置", isPresented: Binding(get: { relayExportError != nil },
-                                                       set: { if !$0 { relayExportError = nil } })) {
+        .alert("无法导出中继配置", item: $relayExportError) { _ in
             Button("好", role: .cancel) { relayExportError = nil }
-        } message: {
-            Text(relayExportError ?? "")
+        } message: { error in
+            Text(error)
         }
         .confirmationDialog("移除中继？", isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button("移除", role: .destructive) { removeRelay() }
@@ -190,10 +180,7 @@ struct RemoteInternetGroup: View {
     @ViewBuilder private func relayManagementRows(_ config: RemoteRelayConfig) -> some View {
         if choosingManagedHost {
             SettingsRow(label: String(localized: "所在主机", comment: "中继装在哪台主机上"), hint: String(localized: "中继装在哪台已保存的主机上。uTerm 用它来更新中继")) {
-                SettingsPicker(selection: Binding(get: { managedHostID }, set: { id in
-                                   server.relayManagedHosts.set(id, for: config.relayID)
-                                   managedHostID = id
-                               }),
+                SettingsPicker(selection: managedHostSelection(for: config),
                                options: [(UUID?.none, String(localized: "不指定"))]
                                    + profiles.filter { !$0.sftpOnly }.map { (Optional($0.id), $0.name) },
                                menuWidth: 240)
@@ -232,6 +219,15 @@ struct RemoteInternetGroup: View {
 
     private var managedHost: ServerProfile? {
         managedHostID.flatMap { id in profiles.first { $0.id == id } }
+    }
+
+    /// 选了就写进这台中继的记录（按 `relayID`）。不改成绑 `$managedHostID` + `onChange`：
+    /// `reloadManagedHost` 换中继时也写 `managedHostID`，`onChange` 会把它写到别的中继名下。
+    private func managedHostSelection(for config: RemoteRelayConfig) -> Binding<UUID?> {
+        Binding(get: { managedHostID }, set: { id in
+            server.relayManagedHosts.set(id, for: config.relayID)
+            managedHostID = id
+        })
     }
 
     private func reloadManagedHost() {

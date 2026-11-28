@@ -14,21 +14,18 @@ struct RemotePairingLinkHandler: ViewModifier {
                 guard let invitation = RemotePairingInvitation(scanned: url.absoluteString) else { return }
                 pending = invitation
             }
-            .alert("与「\(pending?.macName ?? "")」配对？",
-                   isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            .alert("与「\(pending?.macName ?? "")」配对？", item: $pending) { invitation in
                 Button("配对") {
-                    if let pending {
-                        if let mac = try? directory.pair(with: pending) {
-                            directory.pendingOpenMacID = mac.id
-                        } else {
-                            failed = true
-                        }
+                    if let mac = try? directory.pair(with: invitation) {
+                        directory.pendingOpenMacID = mac.id
+                    } else {
+                        failed = true
                     }
                     pending = nil
                 }
                 Button("取消", role: .cancel) { pending = nil }
-            } message: {
-                Text(pending.map(Self.message) ?? "")
+            } message: { invitation in
+                Text(Self.message(invitation))
             }
             .alert("无法配对", isPresented: $failed) {
                 Button("好", role: .cancel) {}

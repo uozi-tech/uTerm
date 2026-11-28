@@ -70,9 +70,7 @@ struct RemoteMacsPane: View {
                 }
             }
         }
-        .alert("忘记「\(forgetting?.name ?? "")」？",
-               isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
-               presenting: forgetting) { mac in
+        .alert("忘记「\(forgetting?.name ?? "")」？", item: $forgetting) { mac in
             Button("忘记", role: .destructive) { directory.forget(mac) }
             Button("取消", role: .cancel) {}
         } message: { _ in

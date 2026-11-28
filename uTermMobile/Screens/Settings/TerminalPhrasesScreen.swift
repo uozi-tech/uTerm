@@ -45,9 +45,9 @@ struct TerminalPhrasesScreen: View {
             ToolbarItem(placement: .topBarTrailing) { EditButton() }
             ToolbarItem(placement: .topBarTrailing) { resetMenu }
         }
-        .alert(rejectionTitle, isPresented: Binding(get: { rejection != nil }, set: { if !$0 { rejection = nil } })) {
+        .alert(rejectionTitle, item: $rejection) { _ in
             Button("好", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text(rejectionMessage)
         }
     }
@@ -77,8 +77,13 @@ struct TerminalPhrasesScreen: View {
         }
     }
 
+    /// 没输过的组按空串读。不写成 `$drafts[kind, default: ""]`：`default:` 是自动闭包，进不了键路径。
+    private func draftText(_ kind: TerminalPhraseKind) -> Binding<String> {
+        Binding(get: { drafts[kind] ?? "" }, set: { drafts[kind] = $0 })
+    }
+
     private func addRow(_ kind: TerminalPhraseKind) -> some View {
-        let draft = Binding(get: { drafts[kind] ?? "" }, set: { drafts[kind] = $0 })
+        let draft = draftText(kind)
         let isCommand = kind != .prompt
         return HStack(spacing: 10) {
             TextField(kind.placeholder, text: draft)

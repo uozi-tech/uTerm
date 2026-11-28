@@ -14,14 +14,14 @@ struct RemoteRelayLinkHandler: ViewModifier {
                 guard let config = RemoteRelayConfig(scanned: url.absoluteString) else { return }
                 pending = config
             }
-            .alert("导入中继？", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            .alert("导入中继？", item: $pending) { config in
                 Button("导入") {
-                    if let pending, !directory.importRelayConfig(pending) { failed = true }
+                    if !directory.importRelayConfig(config) { failed = true }
                     pending = nil
                 }
                 Button("取消", role: .cancel) { pending = nil }
-            } message: {
-                Text(pending.map { String(localized: "「\($0.name)」（\($0.endpointDescription)）。导入后，不在同一网络时也能连接已允许这台手机的 Mac。只导入你自己部署的中继。") } ?? "")
+            } message: { config in
+                Text(String(localized: "「\(config.name)」（\(config.endpointDescription)）。导入后，不在同一网络时也能连接已允许这台手机的 Mac。只导入你自己部署的中继。"))
             }
             .alert("无法导入中继", isPresented: $failed) {
                 Button("好", role: .cancel) {}

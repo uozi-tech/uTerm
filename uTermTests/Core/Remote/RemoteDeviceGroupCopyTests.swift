@@ -34,6 +34,20 @@ final class RemoteDeviceGroupCopyTests: XCTestCase {
         XCTAssertEqual(RemoteGroupRemovalPlan(target: target, cascade: []).ids, [target.id])
     }
 
+    /// 勾选框绑的是 `plan[included:]`，规则同 `set(_:included:)`。
+    func test_removal_plan_included_subscript_matches_set() {
+        let target = device("iPhone"), pad = device("iPad")
+        var plan = RemoteGroupRemovalPlan(target: target, cascade: [pad])
+        XCTAssertTrue(plan[included: pad.id])
+        plan[included: pad.id] = false
+        XCTAssertFalse(plan[included: pad.id])
+        XCTAssertEqual(plan.ids, [target.id])
+        plan[included: UUID()] = true
+        XCTAssertEqual(plan.ids, [target.id], "不在连带里的勾不进来")
+        plan[included: pad.id] = true
+        XCTAssertEqual(plan.ids, [target.id, pad.id])
+    }
+
     // MARK: - 被移出后的设备列表
 
     func test_removed_device_still_lists_its_former_group() throws {

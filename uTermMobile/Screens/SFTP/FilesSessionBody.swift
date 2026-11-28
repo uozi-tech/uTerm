@@ -49,10 +49,8 @@ struct FilesSessionBody: View {
                 .animation(.mSwap, value: controller.deletion != nil)
                 // 单次操作失败（删除 / 改名 / chmod / 上传 / 下载 / 打开目录）：只弹提示，
                 // 不再把整个标签翻成「连接失败」页。
-                .alert("操作失败", isPresented: Binding(
-                    get: { controller.transientError != nil },
-                    set: { if !$0 { controller.clearTransientError() } }),
-                    presenting: controller.transientError) { _ in
+                .alert("操作失败",
+                       item: Binding(controller.transientError, onDismiss: controller.clearTransientError)) { _ in
                     Button("好", role: .cancel) { controller.clearTransientError() }
                 } message: { message in
                     Text(message)
@@ -61,9 +59,7 @@ struct FilesSessionBody: View {
         }
         // 整格一个工作面：路径条 / 列表 / 底栏同底色，区块之间只用 hairline。
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
-        .alert("删除「\(pendingDelete?.entry.name ?? "")」？",
-               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-               presenting: pendingDelete) { t in
+        .alert("删除「\(pendingDelete?.entry.name ?? "")」？", item: $pendingDelete) { t in
             Button("删除", role: .destructive) {
                 controller.delete(t.entry, in: t.directory); pendingDelete = nil
             }
@@ -107,11 +103,11 @@ struct FilesSessionBody: View {
             .mSheetContentMargins()
         }
         .sheet(item: $shareItem) { item in ShareSheet(items: [item.url]) }
-        .alert("重命名", isPresented: Binding(get: { renameEntry != nil }, set: { if !$0 { renameEntry = nil } })) {
+        .alert("重命名", item: $renameEntry) { t in
             TextField("名称", text: $renameText)
             Button("取消", role: .cancel) { renameEntry = nil }
             Button("重命名") {
-                if let t = renameEntry { controller.rename(t.entry, to: renameText, in: t.directory) }
+                controller.rename(t.entry, to: renameText, in: t.directory)
                 renameEntry = nil
             }
         }

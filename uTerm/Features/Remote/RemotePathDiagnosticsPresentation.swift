@@ -17,6 +17,21 @@ extension RemotePathProbeMode {
     }
 }
 
+/// 偏好里存的「跳过的路」（`DefaultsKey.remotePathMatrixSkippedModes`，存法同上），按路读写开关：
+/// 诊断页用 `$skips[enabled: mode]` 直接绑开关。
+nonisolated struct RemotePathProbeSkips: RawRepresentable, Equatable, Sendable {
+    var rawValue: String
+
+    init(rawValue: String) { self.rawValue = rawValue }
+
+    var enabledModes: [RemotePathProbeMode] { RemotePathProbeMode.enabled(skipping: rawValue) }
+
+    subscript(enabled mode: RemotePathProbeMode) -> Bool {
+        get { enabledModes.contains(mode) }
+        set { rawValue = RemotePathProbeMode.skippedRaw(rawValue, setting: mode, enabled: newValue) }
+    }
+}
+
 extension RemotePathProbeSummary {
     /// 通过率着色：全通、部分通、全不通。颜色由各端的色板定。
     nonisolated enum Tone: Equatable, Sendable {

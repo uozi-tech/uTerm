@@ -291,10 +291,7 @@ struct WorkspaceWindowView: View {
         }
         .confirmationDialog(
             "文件较大，可能卡顿。继续打开？",
-            isPresented: Binding(
-                get: { largeFileConfirm != nil },
-                set: { if !$0 { largeFileConfirm = nil } }),
-            presenting: largeFileConfirm) { confirm in
+            item: $largeFileConfirm) { confirm in
                 Button("继续") {
                     Task {
                         await workspace.filePreviewModel.open(
@@ -435,8 +432,7 @@ private struct BlockedFileAlerts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("不支持的文件类型",
-                   isPresented: presenting(.unsupportedType),
-                   presenting: blocked) { file in
+                   item: $blocked.only { $0.reason.kind == .unsupportedType }) { file in
                 actions(for: file)
             } message: { file in
                 if case .unsupportedType(let ext) = file.reason {
@@ -444,8 +440,7 @@ private struct BlockedFileAlerts: ViewModifier {
                 }
             }
             .alert("文件太大",
-                   isPresented: presenting(.tooLarge),
-                   presenting: blocked) { file in
+                   item: $blocked.only { $0.reason.kind == .tooLarge }) { file in
                 actions(for: file)
             } message: { file in
                 if case .tooLarge(let size) = file.reason {
@@ -467,11 +462,6 @@ private struct BlockedFileAlerts: ViewModifier {
             }
         }
         Button("取消", role: .cancel) {}
-    }
-
-    private func presenting(_ kind: BlockedFile.Kind) -> Binding<Bool> {
-        Binding(get: { blocked?.reason.kind == kind },
-                set: { if !$0 { blocked = nil } })
     }
 }
 

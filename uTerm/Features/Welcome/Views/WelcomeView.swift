@@ -162,10 +162,7 @@ struct WelcomeView: View {
         }
         .confirmationDialog(
             "删除主机？",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }),
-            presenting: pendingDelete) { p in
+            item: $pendingDelete) { p in
                 Button("删除", role: .destructive) {
                     deleteProfile(p)
                     pendingDelete = nil

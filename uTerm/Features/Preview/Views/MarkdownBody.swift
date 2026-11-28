@@ -16,23 +16,20 @@ struct MarkdownBody: View {
     let buffer: FileBuffer
     var imageLoader: MarkdownImageLoader?
 
-    @AppStorage(DefaultsKey.markdownViewMode) private var storedMode = MarkdownViewMode.preview.rawValue
+    /// 存的是 rawValue；旧值、坏值读出来是默认值，同 `MarkdownViewMode.stored`。
+    @AppStorage(DefaultsKey.markdownViewMode) private var mode: MarkdownViewMode = .preview
     @State private var jump: MarkdownJump?
     @Environment(\.previewPaneClose) private var close
-
-    private var mode: Binding<MarkdownViewMode> {
-        Binding(get: { MarkdownViewMode.stored(storedMode) }, set: { storedMode = $0.rawValue })
-    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 MarkdownPathLabel(path: buffer.remotePath)
                 Spacer(minLength: 8)
-                if mode.wrappedValue == .preview {
+                if mode == .preview {
                     MarkdownOutlineButton(source: buffer.text) { jump = MarkdownJump(blockIndex: $0) }
                 }
-                UDSegmented(selection: mode, options: [
+                UDSegmented(selection: $mode, options: [
                     (value: MarkdownViewMode.preview, label: String(localized: "预览")),
                     (value: MarkdownViewMode.source, label: String(localized: "编辑")),
                 ])
@@ -44,7 +41,7 @@ struct MarkdownBody: View {
             .padding(.vertical, 6)
             .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
 
-            switch mode.wrappedValue {
+            switch mode {
             case .preview:
                 MarkdownRenderer(source: buffer.text, imageLoader: imageLoader, jump: jump)
                     .padding(.horizontal, 16).padding(.vertical, 10)

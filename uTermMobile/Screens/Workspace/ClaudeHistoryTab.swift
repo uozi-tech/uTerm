@@ -610,13 +610,24 @@ private struct ClaudeHistoryList: View {
     }
 
     /// 刷新、分组方式、只看哪几种工具（不止一种工具时才有）、恢复默认。同 Mac。
+    /// 「显示」里某种工具的勾。勾的是此刻实际显示的（没存过 = 全部）；点一下按 `toggling` 的规则算下一份
+    /// （不会一种都不剩）再存，不是单纯的集合加减，所以不直接绑偏好。
+    private func toolShownSwitch(_ tool: AgentHistoryTool, effective: Set<AgentHistoryTool>) -> Binding<Bool> {
+        Binding(get: { effective.contains(tool) }, set: { _ in
+            let next = AgentHistoryListing.toggling(tool, shown: history.shownTools, available: history.availableTools)
+            shownToolsRaw = AgentHistoryListPreferences.encodeTools(next)
+        })
+    }
+
     private var optionsMenu: some View {
         MMenu {
             Button { Task { await history.reload() } } label: {
                 Label(String(localized: "刷新"), systemImage: "arrow.clockwise")
             }
             Section {
-                Picker(selection: Binding(get: { grouping }, set: { groupingRaw = $0.rawValue })) {
+                Picker(selection: $groupingRaw.resolved {
+                    AgentHistoryListPreferences.effectiveGrouping($0, isMultiTool: history.isMultiTool)
+                }) {
                     ForEach(AgentHistoryListPreferences.groupingChoices(isMultiTool: history.isMultiTool)) { choice in
                         Text(AgentHistoryText.groupingName(choice)).tag(choice)
                     }
@@ -631,13 +642,7 @@ private struct ClaudeHistoryList: View {
                 Section(String(localized: "显示", comment: "历史会话列表菜单：只看哪几种编码工具")) {
                     let effective = history.effectiveTools
                     ForEach(history.availableTools) { tool in
-                        Toggle(tool.displayName, isOn: Binding(
-                            get: { effective.contains(tool) },
-                            set: { _ in
-                                let next = AgentHistoryListing.toggling(tool, shown: history.shownTools,
-                                                                        available: history.availableTools)
-                                shownToolsRaw = AgentHistoryListPreferences.encodeTools(next)
-                            }))
+                        Toggle(tool.displayName, isOn: toolShownSwitch(tool, effective: effective))
                         // 不许一种都不勾：只剩它时它点不掉。
                         .disabled(effective == [tool])
                     }

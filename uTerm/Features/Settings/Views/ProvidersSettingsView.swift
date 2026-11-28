@@ -36,17 +36,15 @@ struct ProvidersSettingsView: View {
         }
         .confirmationDialog(
             "删除模型服务？",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingDelete
+            item: $pendingDelete,
+            titleVisibility: .visible
         ) { pending in
             Button("删除", role: .destructive) { delete(id: pending.id) }
             Button("取消", role: .cancel) {}
         } message: { pending in
             Text("「\(pending.name)」和保存在钥匙串里的 API Key 会一起删除，不能恢复。")
         }
-        .alert("无法删除模型服务", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
-               presenting: deleteError) { _ in
+        .alert("无法删除模型服务", item: $deleteError) { _ in
             Button("好", role: .cancel) {}
         } message: { message in
             Text(verbatim: message)

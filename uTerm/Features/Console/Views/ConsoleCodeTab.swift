@@ -66,9 +66,7 @@ extension View {
     func consoleDeleteConfirmation(profile: Binding<ConsoleProfile?>,
                                    onDelete: @escaping (ConsoleProfile) -> Void) -> some View {
         confirmationDialog(String(localized: "删除控制台「\(profile.wrappedValue?.name ?? "")」？"),
-                           isPresented: Binding(get: { profile.wrappedValue != nil },
-                                                set: { if !$0 { profile.wrappedValue = nil } }),
-                           presenting: profile.wrappedValue) { target in
+                           item: profile) { target in
             Button("删除", role: .destructive) { onDelete(target) }
         } message: { _ in
             Text("会结束里面的 Claude，并删掉这个控制台的聊天记录。项目目录里的文件不受影响。")

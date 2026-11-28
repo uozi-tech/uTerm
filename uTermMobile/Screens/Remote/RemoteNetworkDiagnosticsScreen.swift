@@ -20,7 +20,7 @@ struct RemoteNetworkDiagnosticsScreen: View {
     @AppStorage(DefaultsKey.remoteIceProbeNote) private var note = ""
     @AppStorage(DefaultsKey.remotePathMatrixRounds) private var rounds = 3
     /// 跳过的路（逗号分隔）。存跳过的而不是要测的：以后加了新路，默认就会测。
-    @AppStorage(DefaultsKey.remotePathMatrixSkippedModes) private var skippedRaw = ""
+    @AppStorage(DefaultsKey.remotePathMatrixSkippedModes) private var probeSkips = RemotePathProbeSkips(rawValue: "")
     @State private var selectedMacID: String?
     @State private var relayName: String?
     @State private var showsSettings = false
@@ -105,7 +105,7 @@ struct RemoteNetworkDiagnosticsScreen: View {
 
     // MARK: - 运行
 
-    private var modes: [RemotePathProbeMode] { RemotePathProbeMode.enabled(skipping: skippedRaw) }
+    private var modes: [RemotePathProbeMode] { probeSkips.enabledModes }
 
     private var selectedMac: RemoteMacDirectory.Mac? {
         candidates.first { $0.id == selectedMacID }
@@ -150,12 +150,6 @@ struct RemoteNetworkDiagnosticsScreen: View {
 
     // MARK: - 检测设置
 
-    private func modeBinding(_ mode: RemotePathProbeMode) -> Binding<Bool> {
-        Binding(get: { modes.contains(mode) }, set: { on in
-            skippedRaw = RemotePathProbeMode.skippedRaw(skippedRaw, setting: mode, enabled: on)
-        })
-    }
-
     private var settingsGroup: some View {
         MInsetGroup(header: String(localized: "检测设置"), footer: showsSettings
                     ? String(localized: "局域网走 Bonjour 找到的地址；IPv6 / IPv4 直连只用公网地址打洞；中继经你自建的中继转发。每条路径单独测试，插着数据线、连着同一个 Wi-Fi 都不影响结果。")
@@ -167,7 +161,7 @@ struct RemoteNetworkDiagnosticsScreen: View {
                 .accessibilityValue(showsSettings ? Text("已展开") : Text("已收起"))
             if showsSettings {
                 ForEach(RemotePathProbeMode.allCases, id: \.self) { mode in
-                    MInsetRow(label: mode.label, trailing: MSwitch(mode.label, on: modeBinding(mode)))
+                    MInsetRow(label: mode.label, trailing: MSwitch(mode.label, on: $probeSkips[enabled: mode]))
                 }
                 MInsetRow(label: String(localized: "每条路径的轮数"),
                           trailing: Stepper("\(rounds) 轮", value: $rounds, in: 1...10).fixedSize()

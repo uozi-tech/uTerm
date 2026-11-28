@@ -90,6 +90,19 @@ final class ProviderManagementTests: XCTestCase {
         XCTAssertEqual(provider.baseURL, "https://api.deepseek.com", "自定义过的 Base URL 不动")
     }
 
+    /// 类型选择器绑的是 `kindSelection`：写它 = `setKind`，预置的 Base URL 跟着换。
+    func testKindSelectionSwitchesPresetBaseURL() {
+        let provider = AIProvider(name: "p", kind: .anthropic, baseURL: ProviderPreset.anthropicBaseURL, model: "")
+        provider.kindSelection = .openai
+        XCTAssertEqual(provider.kindSelection, .openai)
+        XCTAssertEqual(provider.baseURL, ProviderPreset.openAIBaseURL)
+
+        provider.baseURL = "https://api.deepseek.com"
+        provider.kindSelection = .anthropic
+        XCTAssertEqual(provider.kind, .anthropic)
+        XCTAssertEqual(provider.baseURL, "https://api.deepseek.com", "自定义过的 Base URL 不动")
+    }
+
     func testConnectionWithoutKeyFailsBeforeNetwork() async {
         let provider = AIProvider(name: "p", kind: .openai, baseURL: "https://x", model: "")
         let keychain = AgentKeychain(service: "ProviderManagementTests-\(UUID().uuidString)")

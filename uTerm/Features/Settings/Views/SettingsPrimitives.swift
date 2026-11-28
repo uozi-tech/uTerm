@@ -583,12 +583,14 @@ struct SettingsNumberField: View {
 
     @FocusState private var focused: Bool
 
+    /// 写入时就钳到范围内。不改成 `onChange` 里再钳：那样越界的值会先写进设置（可能经 iCloud 同步出去）再改回来。
+    private var clampedValue: Binding<Int> {
+        Binding(get: { value }, set: { value = min(maxValue, max(minValue, $0)) })
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            TextField("", value: Binding(
-                get: { value },
-                set: { value = min(maxValue, max(minValue, $0)) }
-            ), format: .number)
+            TextField("", value: clampedValue, format: .number)
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .multilineTextAlignment(.trailing)

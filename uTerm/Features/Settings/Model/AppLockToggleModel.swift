@@ -30,6 +30,12 @@ final class AppLockToggleModel {
         self.isOn = AppLockPreference.isEnabled(in: defaults)
     }
 
+    /// 给开关绑定用（`$appLock.isOnSwitch`）：读当前值，写 = `set(_:)`——开要先验证，没过就留在关。
+    var isOnSwitch: Bool {
+        get { isOn }
+        set { set(newValue) }
+    }
+
     /// 开关的 setter：关直接写，开先验证。
     func set(_ wantOn: Bool) {
         guard wantOn else { write(false); return }

@@ -213,8 +213,7 @@ struct RemoteGroupRemoveSheet: View {
                     Text(RemoteDeviceGroupCopy.cascadeHeader)
                         .font(.system(size: 12)).foregroundStyle(UD.text2)
                     ForEach(plan.cascade) { device in
-                        UDCheckbox(device.name, isOn: Binding(get: { plan.includes(device.id) },
-                                                              set: { plan.set(device.id, included: $0) }))
+                        UDCheckbox(device.name, isOn: $plan[included: device.id])
                     }
                 }
             }

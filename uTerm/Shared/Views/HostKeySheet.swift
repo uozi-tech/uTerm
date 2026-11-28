@@ -16,13 +16,8 @@ private struct HostKeySheetModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: Binding(
-                get: { relay.pendingChallenge },
-                set: { new in
-                    // 不是按钮关的（宿主视图卸下、切走标签）：按「没人回答」结束这一问，不当成用户拒绝。
-                    if new == nil, let shown { relay.dismiss(shown) }
-                }
-            )) { challenge in
+            // 不是按钮关的（宿主视图卸下、切走标签）：按「没人回答」结束这一问，不当成用户拒绝。
+            .sheet(item: Binding(relay.pendingChallenge, onDismiss: { if let shown { relay.dismiss(shown) } })) { challenge in
                 HostKeyPromptView(challenge: challenge) { relay.resolve($0, for: challenge.id, byUser: true) }
                     .onAppear { shown = challenge.id }
             }

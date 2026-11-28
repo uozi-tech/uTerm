@@ -56,7 +56,7 @@ struct CodeNewSessionPanel: View {
                 if tools.count > 1, let tool {
                     MSectionCap(text: AgentHistoryText.newSessionToolLabel).padding(.top, 16)
                     MSegmented(items: tools.map { (value: $0, label: $0.displayName) },
-                               selection: Binding(get: { tool }, set: { storedTool = $0.rawValue }))
+                               selection: $storedTool.resolved { AgentHistoryNewSessionPlaces.preferredTool(stored: $0, among: tools) ?? tool })
                         .padding(.top, 8)
                 }
                 MBtn(title: AgentHistoryText.newSessionStartTitle(tool: tool, toolCount: tools.count), icon: "term",

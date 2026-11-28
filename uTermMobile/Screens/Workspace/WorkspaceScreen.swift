@@ -883,11 +883,10 @@ private struct ClaudeHistoryOverlays<Sheet: View>: ViewModifier {
             .sheet(isPresented: $picking) { sheet() }
             .onChange(of: picking) { _, _ in onPickingChanged() }
             .onChange(of: codeKeyboardTerminal) { _, _ in onPickingChanged() }
-            .alert(Text(verbatim: resumeError?.title ?? ""),
-                   isPresented: Binding(get: { resumeError != nil }, set: { if !$0 { resumeError = nil } })) {
+            .alert(resumeError?.title ?? "", item: $resumeError) { _ in
                 Button("好", role: .cancel) { resumeError = nil }
-            } message: {
-                Text(verbatim: resumeError?.message ?? "")
+            } message: { error in
+                Text(verbatim: error.message)
             }
     }
 }

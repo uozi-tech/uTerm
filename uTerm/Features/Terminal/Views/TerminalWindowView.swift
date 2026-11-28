@@ -20,7 +20,7 @@ struct TerminalWindowView: View {
     @Query private var profiles: [ServerProfile]
     @Query(sort: \AIProvider.sortOrder) private var providers: [AIProvider]
     @AppStorage(DefaultsKey.activeProviderID) private var activeProviderIDString: String = ""
-    @AppStorage(DefaultsKey.agentSafety) private var agentSafetyRaw: String = AgentSafety.readAuto.rawValue
+    @AppStorage(DefaultsKey.agentSafety) private var agentSafety: AgentSafety = .readAuto
 
     @State private var model: TerminalWindowModel
     @State private var mode: TerminalWindowContentMode = .terminal
@@ -72,11 +72,6 @@ struct TerminalWindowView: View {
     /// 当前标签是 SSH 标签时它的主机（标题栏按钮、Agent、状态栏）。
     private var activeServer: ServerProfile? {
         model.activeKind == .ssh ? currentServer : nil
-    }
-
-    private var safetyBinding: Binding<AgentSafety> {
-        Binding(get: { AgentSafety(rawValue: agentSafetyRaw) ?? .readAuto },
-                set: { agentSafetyRaw = $0.rawValue })
     }
 
     var body: some View {
@@ -218,7 +213,7 @@ struct TerminalWindowView: View {
                 host: server.displayEndpoint,
                 serverContext: String(localized: "主机：\(server.name)（\(server.displayEndpoint)）",
                                       comment: "附给 Agent 的上下文：当前主机名与地址"),
-                safety: safetyBinding,
+                safety: $agentSafety,
                 activeProviderIDString: $activeProviderIDString,
                 onOpenSettings: { openWindow(id: SettingsWindow.id) })
         }

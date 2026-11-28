@@ -21,7 +21,7 @@ struct SecuritySettingsView: View {
             SettingsGroup(title: String(localized: "应用锁", comment: "设置分组：应用锁"),
                           footer: String(localized: "开启前先验证一次；下次启动 uTerm 时要求触控 ID 或登录密码。")) {
                 SettingsRow(label: String(localized: "启动时验证身份")) {
-                    UDToggle(Binding(get: { appLock.isOn }, set: { appLock.set($0) }))
+                    UDToggle($appLock.isOnSwitch)
                 }
             }
             SettingsGroup(title: String(localized: "密钥、分组与指纹"),

@@ -45,7 +45,7 @@ struct CommandPaletteHost: ViewModifier {
                 .onTapGesture { model.close() }
 
             UDCommandPalette(
-                query: Binding(get: { model.query }, set: { model.setQuery($0) }),
+                query: Bindable(model).queryInput,
                 sections: model.sections,
                 selectedID: model.selectedItemID,
                 onMove: { delta in

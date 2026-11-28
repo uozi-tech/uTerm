@@ -57,10 +57,7 @@ struct QuickCommandList: View {
         .onAppear { selectFirstIfNeeded() }
         .onChange(of: commands.map(\.id)) { _, _ in selectFirstIfNeeded() }
         .confirmationDialog("删除命令「\(pendingDelete?.name ?? "")」？",
-                            isPresented: Binding(get: { pendingDelete != nil },
-                                                 set: { if !$0 { pendingDelete = nil } }),
-                            titleVisibility: .visible,
-                            presenting: pendingDelete) { cmd in
+                            item: $pendingDelete, titleVisibility: .visible) { cmd in
             Button("删除", role: .destructive) {
                 // 先清掉待删项再删：对话框退场时不再读已删除的模型。
                 pendingDelete = nil

@@ -14,7 +14,7 @@ struct SettingsSecuritySection: View {
             MInsetRow(icon: biometry.icon, label: String(localized: "\(biometry.title) 解锁"),
                       sub: String(localized: "回到 uTerm 时需验证身份"),
                       trailing: MSwitch(String(localized: "\(biometry.title) 解锁"),
-                                        on: Binding(get: { appLock.isOn }, set: { appLock.set($0) })))
+                                        on: Bindable(appLock).isOnSwitch))
             NavigationLink { KeysScreen() } label: {
                 MInsetRow(icon: "key", label: String(localized: "SSH 密钥"), value: "\(counts.keys)", chevron: true)
             }.buttonStyle(MRowStyle())

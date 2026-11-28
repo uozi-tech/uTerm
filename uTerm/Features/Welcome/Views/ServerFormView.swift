@@ -82,9 +82,7 @@ struct ServerFormView: View {
             testTask?.cancel()
             hostKeyRelay.abandon()
         }
-        .alert("保存失败",
-               isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } }),
-               presenting: saveError) { error in
+        .alert("保存失败", item: $saveError) { error in
             Button("好") {
                 saveError = nil
                 // 主机已存下（只是密码没存上）：留着表单再点保存会被当成新建，存出第二台。
