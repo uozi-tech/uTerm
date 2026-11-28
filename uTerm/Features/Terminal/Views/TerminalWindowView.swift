@@ -90,6 +90,10 @@ struct TerminalWindowView: View {
                                                fallbackStripID: fallbackStripID) { window in
             handleCloseShortcut(window: window)
         })
+        // ⌘1…⌘9、⇧⌘[ / ⇧⌘]、⌃⇥、⇧⌘W：切标签、关整个标签（数整条标签条）。
+        .background(TerminalTabShortcutInstaller { [model] shortcut, window in
+            model.perform(shortcut, window: window)
+        })
         .commandPalette(model: palette) { terminalCommandItems() }
         // 登记成「在终端中打开」的落点：别处打开主机时作为新标签送进来。
         .background {
