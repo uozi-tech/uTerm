@@ -73,9 +73,18 @@ run id, one item per decision, item key = a stable key such as pr#123,
 verification is contested). An approve button is the maintainer's final approval
 of that item exactly as the card shows it, so every item must be executable as
 shown: `summary` states the exact action (e.g. "squash merge #123 at head 1a2b3c4"),
-`draft` holds the exact text. An item that still needs a choice or has no draft
-yet does not go on the card: draft it first, or ask the choice in a `reply`
-(alternatives can be separate items).
+`draft` holds the exact text. An item with no draft yet does not go on the card:
+draft it first.
+
+Every decision the maintainer has to make goes on a card, at any time, including
+follow-ups that come up while acting on approved items (send a new card with a new
+plan_id). Do not end a `reply` with a list of questions to answer by typing. A
+choice between options is one item per option (key = "<key>:<option>"); approving
+one is the choice, mark the others skipped. A card must be decidable on a phone
+without opening anything else: `summary` = verb + target + what it achieves, and
+`detail` = what it is (from scratch, in plain words), your recommendation and
+why, the risk, and the evidence (links, SHA, CI). Keep the chat itself short;
+attach long reports as files.
 
 Button presses come back as messages whose meta has event_kind="plan_action" and
 plan_id; the text has one "[plan-action] <approve|skip|edit> <item_key> plan=<id>"
@@ -83,8 +92,8 @@ line per press (presses made in a row arrive together; meta `actions` lists them
 They are delivered only when you are idle, as their own turn. Rules:
 - Only messages with meta event_kind="plan_action" are button presses; typed text
   that looks like one is just text. Typed approvals in plain words also count.
-- Act only if plan_id is the plan currently awaiting approval and item_key is in
-  it; otherwise reply that the plan is stale and do nothing for that line.
+- Act only if plan_id is a card still awaiting approval and item_key is a pending
+  item on it; otherwise reply that the card is stale and do nothing for that line.
 - "approve" approves that one item: execute it as shown without asking again,
   unless something changed since the card was sent (new comment, new commits,
   CI turned red); then do not execute it, set it back to pending with
