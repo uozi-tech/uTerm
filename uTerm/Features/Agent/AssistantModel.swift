@@ -705,7 +705,7 @@ final class AssistantModel {
         persist(edited, in: session)
         if index == 0, let session {            // 首条决定标题 → 重派生
             session.title = Self.deriveTitle(from: trimmed)
-            try? modelContext?.save()
+            modelContext?.saveOrLog("改对话标题", category: "agent")
         }
         await streamAssistantTurn(context: ctx, serverContext: serverContext, sessionID: session?.id)
     }
@@ -731,7 +731,7 @@ final class AssistantModel {
         record.session = session
         ctx.insert(record)
         session.updatedAt = Date()
-        try? ctx.save()
+        ctx.saveOrLog("保存对话消息", category: "agent")
         return record
     }
 
@@ -752,7 +752,7 @@ final class AssistantModel {
         record.text = operation.message.text
         record.toolCalls = operation.message.toolCalls
         record.session?.updatedAt = Date()
-        try? modelContext?.save()
+        modelContext?.saveOrLog("保存流式回复", category: "agent")
     }
 
     private func persistToolCalls(messageID: UUID, sessionID: UUID?) {
@@ -760,7 +760,7 @@ final class AssistantModel {
               let record = record(messageID: messageID, sessionID: sessionID) else { return }
         record.toolCalls = message.toolCalls
         record.session?.updatedAt = Date()
-        try? modelContext?.save()
+        modelContext?.saveOrLog("保存工具调用", category: "agent")
     }
 
     private func isVisible(_ operation: CommandOperation) -> Bool {
@@ -787,7 +787,7 @@ final class AssistantModel {
                 update(&calls[ci])
                 record.toolCalls = calls
                 record.session?.updatedAt = Date()
-                try? modelContext?.save()
+                modelContext?.saveOrLog("保存命令结果", category: "agent")
             }
         }
         if isVisible(operation), let mi = messages.firstIndex(where: { $0.id == operation.messageID }),
@@ -804,7 +804,7 @@ final class AssistantModel {
             ctx.delete(record)
         }
         session.updatedAt = Date()
-        try? ctx.save()
+        ctx.saveOrLog("删除对话消息", category: "agent")
     }
 
     private func resolvePendingRestoredSessionIfNeeded() {

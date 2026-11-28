@@ -24,7 +24,7 @@ struct RemoteDiagnosticsWindowView: View {
                 .allowsHitTesting(false)
                 .frame(height: 38)
                 .frame(maxWidth: .infinity)
-                .background(WindowDragHandle(fill: WS.canvasNSColor))
+                .background { WindowDragHandle(fill: WS.canvasNSColor) }
             RemoteDiagnosticsContent(model: model, macID: windowID?.macID)
                 .udCard()
                 .padding(.horizontal, UD.Layout.cardInset)
@@ -32,8 +32,8 @@ struct RemoteDiagnosticsWindowView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.pageBg)
-        .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-        .background(WindowTitleBinding(title: title))
+        .background { WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor) }
+        .background { WindowTitleBinding(title: title) }
         .frame(minWidth: 520, minHeight: 480)
         .onAppear {
             if directory.isActivated { directory.startBrowsing() } else { directory.activate() }

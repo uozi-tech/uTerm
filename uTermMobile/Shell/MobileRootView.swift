@@ -116,7 +116,8 @@ struct MobileRootView: View {
             if let challenge = hostKeyRelay.pendingChallenge {
                 ZStack {
                     M.backdrop.ignoresSafeArea()
-                    MCenterModalContainer(width: 400) {
+                    MCenterModalContainer(width: 400,
+                                          onEscape: { hostKeyRelay.resolve(false, for: challenge.id, byUser: true) }) {
                         HostKeyTrustModal(challenge: challenge,
                                           onCancel: { hostKeyRelay.resolve(false, for: challenge.id, byUser: true) },
                                           onTrust: { hostKeyRelay.resolve(true, for: challenge.id, byUser: true) })
@@ -144,6 +145,8 @@ struct MobileTabShell: View {
             ForEach(MTab.allCases) { tab in
                 Tab(tab.label, systemImage: MGlyph.symbol(tab.icon), value: tab) {
                     tabContent(tab)
+                        // iOS 26.1 以前的「正在运行」条：贴在每个标签自己的底部安全区里，不再写死让开标签栏的高度。
+                        .modifier(ParallelRunAccessoryTabInset())
                 }
             }
         }
@@ -210,30 +213,33 @@ private struct WorkspaceSlideHost: UIViewControllerRepresentable {
     let visible: Bool
 
     func makeUIViewController(context: Context) -> WorkspaceSlideController {
-        WorkspaceSlideController(rootView: content(context.environment), visible: visible)
+        WorkspaceSlideController(rootView: WorkspaceSlideRoot(environment: context.environment), visible: visible)
     }
 
     func updateUIViewController(_ controller: WorkspaceSlideController, context: Context) {
-        controller.hosting.rootView = content(context.environment)
+        controller.hosting.rootView = WorkspaceSlideRoot(environment: context.environment)
         controller.setVisible(visible)
     }
+}
 
-    private func content(_ environment: EnvironmentValues) -> AnyView {
-        AnyView(
-            WorkspaceScreen()
-                .background(M.surface.ignoresSafeArea())
-                .environment(\.self, environment)
-        )
+/// 宿主里的根视图：工作区 + 外层整份环境。具名类型，宿主不用 `AnyView` 擦类型。
+struct WorkspaceSlideRoot: View {
+    let environment: EnvironmentValues
+
+    var body: some View {
+        WorkspaceScreen()
+            .background { M.surface.ignoresSafeArea() }
+            .environment(\.self, environment)
     }
 }
 
 /// 宿主里的工作区只在呈现层上平移：模型层的位置始终贴着屏幕（收起 = 透明），安全区、键盘避让、
 /// 尺寸都不随滑动变，SwiftUI 里面也就不会因为滑动重新布局。
 final class WorkspaceSlideController: UIViewController {
-    let hosting: UIHostingController<AnyView>
+    let hosting: UIHostingController<WorkspaceSlideRoot>
     private(set) var visible: Bool
 
-    init(rootView: AnyView, visible: Bool) {
+    init(rootView: WorkspaceSlideRoot, visible: Bool) {
         hosting = UIHostingController(rootView: rootView)
         self.visible = visible
         super.init(nibName: nil, bundle: nil)

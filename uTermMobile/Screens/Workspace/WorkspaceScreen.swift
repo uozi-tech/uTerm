@@ -26,9 +26,11 @@ struct WorkspaceScreen: View {
     /// 标签条与标签的位置，拖动判定用。
     @State private var stripFrames = WorkspaceStripFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 新建抽屉里已选了主机、连接中页还没盖上来的那一小段（抽屉收起后 0.3s 才发起连接）。
+    /// 新建抽屉里已选了主机、连接中页还没盖上来的那一小段（抽屉收完才发起连接）。
     /// 期间 UIKit 会把抽屉弹出前的第一响应者（旧标签的终端）恢复回来，必须算作「没人拥有键盘」。
     @State private var awaitingConnect = false
+    /// 新建抽屉收完之后要发起的连接：在抽屉的 `onDismiss` 里执行，不按固定延时（主线程忙时连接中页会被系统丢掉）。
+    @State private var afterNewTabSheet = MAfterDismiss()
     /// 关标签前的确认流程（弹窗挂在对应标签上，见 `WorkspaceTabChip`）。
     @State private var closeFlow = MTabCloseFlow()
     /// 正在 stat、还没开预览标签的主机（`showPreview`）。
@@ -135,7 +137,7 @@ struct WorkspaceScreen: View {
             syncKeyboard()
             if workspace.isEmpty { store.showWorkspace = false }
         }
-        .sheet(item: $newKind) { kind in newTabSheet(kind).mSheetContentMargins() }
+        .sheet(item: $newKind, onDismiss: runAfterNewTabSheet) { kind in newTabSheet(kind).mSheetContentMargins() }
         .modifier(ClaudeHistoryOverlays(picking: $pickingHistoryHost, resumeError: $resumeError,
                                         codeKeyboardTerminal: workspace.activeTab?.history?.keyboardTerminal?.id,
                                         onPickingChanged: syncKeyboard) {
@@ -672,7 +674,7 @@ struct WorkspaceScreen: View {
                 drag: tabDrag,
                 frames: stripFrames,
                 onDragTab: { tabDrag.begin($0) },
-                closePrompt: Binding(get: { closeFlow.pending }, set: { closeFlow.pending = $0 }),
+                closePrompt: $closeFlow.pending,
                 onConfirmClose: confirmClose)
             // 标签主体不在这里，见 `tabBodies`；这里只留位置。
             Group {
@@ -790,13 +792,8 @@ struct WorkspaceScreen: View {
                 MCardList {
                     if let macs {
                         MacTerminalRows(directory: macs) { client, sessionID in
-                            awaitingConnect = true
-                            newKind = nil
                             // 同主机行：等抽屉收起再盖连接中页。
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                store.takeOver(client, focus: sessionID)
-                                awaitingConnect = false
-                            }
+                            connectAfterSheet { store.takeOver(client, focus: sessionID) }
                         }
                     }
                     if candidates.isEmpty {
@@ -808,12 +805,7 @@ struct WorkspaceScreen: View {
                         ForEach(candidates) { host in
                             // 新建会话也走连接中页（强制新开一个，即便已有同主机同类型的标签）。
                             hostRow(host, kind: kind) {
-                                awaitingConnect = true
-                                newKind = nil
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    store.requestConnect(host, kind: kind, allowDuplicate: true)
-                                    awaitingConnect = false
-                                }
+                                connectAfterSheet { store.requestConnect(host, kind: kind, allowDuplicate: true) }
                             }
                         }
                     }
@@ -830,6 +822,21 @@ struct WorkspaceScreen: View {
         // 期间刚连上中继的 Mac 才能照旧在 15 秒内出现。
         .task { await macs?.keepLiveStatusFresh() }
         .presentationDetents([.medium, .large])
+    }
+
+    private func runAfterNewTabSheet() {
+        let action = afterNewTabSheet.take()
+        action?()
+    }
+
+    /// 收起新建抽屉，收完再发起连接（盖连接中页）。
+    private func connectAfterSheet(_ connect: @escaping () -> Void) {
+        awaitingConnect = true
+        afterNewTabSheet.schedule {
+            connect()
+            awaitingConnect = false
+        }
+        newKind = nil
     }
 
     private func hostRow(_ host: ServerProfile, kind: MConnectKind,

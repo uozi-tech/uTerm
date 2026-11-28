@@ -21,7 +21,7 @@ struct SettingsTerminalSection: View {
             // 不是固定 13pt——iPhone Duo 外屏 / 分屏更小、展开 / iPad 更大。
             MInsetRow(label: String(localized: "字号"), value: String(localized: "随宽度自适应"))
             MInsetRow(label: String(localized: "光标形状"),
-                      trailing: AnyView(MMenu {
+                      trailing: MMenu {
                           ForEach(TerminalCursorShape.allCases) { shape in
                               Button(shape.localizedLabel) { cursorShapeRaw = shape.rawValue }
                           }
@@ -30,11 +30,11 @@ struct SettingsTerminalSection: View {
                               Text(cursorShape.localizedLabel).font(M.sans(15)).foregroundStyle(M.text2)
                               MIcon(name: "chev-down", size: 11, color: M.text4)
                           }
-                      }))
+                      })
             MInsetRow(label: String(localized: "闪烁", comment: "终端光标闪烁"),
-                      trailing: AnyView(MSwitch(String(localized: "闪烁", comment: "终端光标闪烁"), on: $cursorBlink)))
+                      trailing: MSwitch(String(localized: "闪烁", comment: "终端光标闪烁"), on: $cursorBlink))
             MInsetRow(label: String(localized: "灵动岛与锁屏"), sub: String(localized: "Claude Code 等程序在运行或等你处理时显示"),
-                      trailing: AnyView(MSwitch(String(localized: "灵动岛与锁屏"), on: $liveActivity)))
+                      trailing: MSwitch(String(localized: "灵动岛与锁屏"), on: $liveActivity))
             // 键盘条 AI 面板里的启动命令 / 提示词 / 斜杠命令。只在本机，不跨设备同步。
             NavigationLink { TerminalPhrasesScreen() } label: {
                 MInsetRow(label: String(localized: "键盘条短语"), sub: String(localized: "启动命令、提示词、斜杠命令"), chevron: true, last: true)

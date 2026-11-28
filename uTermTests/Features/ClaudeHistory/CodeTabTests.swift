@@ -476,6 +476,133 @@ final class CodeTabTests: XCTestCase {
         XCTAssertEqual(code.runs.count, 1)
     }
 
+    /// 同一个目录先后开两个 Claude 新会话（用户实测：两行「新会话」一直不变）：起的时候就用 `--session-id` 定好会话 ID，
+    /// 记录写出来后各自按 ID 对上，不靠「同一个目录只有一个在等」去猜。
+    func testTwoClaudeSessionsInOneDirectoryEachMatchTheirOwnRecord() async throws {
+        let (code, history, source) = await makeCode(sessions: [session("old", in: Self.shop, title: "旧的", ago: 600)])
+        let first = try XCTUnwrap(code.startNewSession(tool: .claude, in: Self.shop))
+        let second = try XCTUnwrap(code.startNewSession(tool: .claude, in: Self.shop))
+        let firstID = try XCTUnwrap(first.presetSessionID)
+        let secondID = try XCTUnwrap(second.presetSessionID)
+        XCTAssertNotEqual(firstID, secondID)
+        XCTAssertTrue(ClaudeResumeCommand.isSessionID(firstID))
+        XCTAssertEqual(made.map(\.command), ["cd -- '/srv/shop' && claude --session-id \(firstID)",
+                                             "cd -- '/srv/shop' && claude --session-id \(secondID)"])
+
+        // 后开的那个先说话、先写出记录：不能被先开的那个抢走。
+        await source.add(session(secondID, in: Self.shop, title: "第二个", ago: -1))
+        await code.refreshList()
+        await settle(history)
+        code.matchNewSessions()
+        XCTAssertNil(code.runs.first { $0.id == first.id }?.path, "先开的那个还没写记录：不认别人的")
+        XCTAssertEqual(code.runs.first { $0.id == second.id }?.path, try file(history, secondID).path)
+        XCTAssertEqual(code.title(of: try XCTUnwrap(code.runs.first { $0.id == second.id })), "第二个")
+
+        await source.add(session(firstID, in: Self.shop, title: "第一个", ago: -2))
+        await code.refreshList()
+        await settle(history)
+        code.matchNewSessions()
+        XCTAssertEqual(code.runs.first { $0.id == first.id }?.path, try file(history, firstID).path)
+        XCTAssertEqual(code.title(of: try XCTUnwrap(code.runs.first { $0.id == first.id })), "第一个")
+
+        // 已结束的新会话「重新开始」：换一个新的会话 ID，不撞上用过的那个。
+        let endedID = try await endedUnmatchedRun(code)
+        let restarted = try XCTUnwrap(code.restart(endedID))
+        XCTAssertNotNil(restarted.presetSessionID)
+        XCTAssertFalse([firstID, secondID].contains(restarted.presetSessionID ?? ""))
+    }
+
+    /// 起一个新会话、让它结束且对不上记录（重新开始要的样子）。
+    private func endedUnmatchedRun(_ code: CodeTabModel) async throws -> UUID {
+        let run = try XCTUnwrap(code.startNewSession(tool: .claude, in: Self.shop))
+        let terminal = try XCTUnwrap(made.first { $0.id == run.id })
+        terminal.codeCommandHasEnded = true
+        code.checkRuns()
+        for _ in 0..<200 where code.runs.first(where: { $0.id == run.id })?.isEnded != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(code.runs.first { $0.id == run.id }?.isEnded, true)
+        return run.id
+    }
+
+    /// 这个功能之前开的新会话（没定会话 ID）：用户实测同一个目录里四行「新会话」，下面又各有一行它们自己的记录。
+    /// 从主机上在跑的 Claude 进程（`~/.claude/sessions`）认出自己的会话 ID，之后照定了 ID 的对记录；重启后接回也还记着。
+    func testLegacyNewSessionsAdoptTheirLiveProcess() async throws {
+        let (code, history, source) = await makeCode(sessions: [session("old", in: Self.shop, title: "旧的", ago: 600)])
+        let first = try XCTUnwrap(code.startNewSession(tool: .claude, command: "cd -- '/srv/shop' && claude",
+                                                        directory: Self.shop))
+        let second = try XCTUnwrap(code.startNewSession(tool: .claude, command: "cd -- '/srv/shop' && claude",
+                                                         directory: Self.shop))
+        XCTAssertNil(first.presetSessionID)
+        func live(_ id: String, after seconds: TimeInterval, of run: CodeTabModel.Run, in directory: String = Self.shop)
+            -> AgentLiveSession {
+            AgentLiveSession(tool: .claude, sessionID: id, pid: Int.random(in: 1000...9999), directory: directory,
+                             state: .idle, startedAt: run.startedAt.addingTimeInterval(seconds))
+        }
+        await source.setLiveSessions([
+            live("aaaa1111-0000-4000-8000-000000000001", after: 1.2, of: first),
+            live("bbbb2222-0000-4000-8000-000000000002", after: 0.8, of: second),
+            live("cccc3333-0000-4000-8000-000000000003", after: -3600, of: first),
+            live("dddd4444-0000-4000-8000-000000000004", after: 0.1, of: first, in: Self.infra),
+        ])
+        await history.refreshLiveSessions()
+        code.matchNewSessions()
+        XCTAssertEqual(code.runs.first { $0.id == first.id }?.presetSessionID, "aaaa1111-0000-4000-8000-000000000001")
+        XCTAssertEqual(code.runs.first { $0.id == second.id }?.presetSessionID, "bbbb2222-0000-4000-8000-000000000002")
+        XCTAssertEqual(code.record(id: UUID()).runs.map(\.presetSessionID),
+                       ["aaaa1111-0000-4000-8000-000000000001", "bbbb2222-0000-4000-8000-000000000002"],
+                       "存进布局：重启后接回照旧按它认")
+
+        await source.add(session("aaaa1111-0000-4000-8000-000000000001", in: Self.shop, title: "第一个", ago: -1))
+        await source.add(session("bbbb2222-0000-4000-8000-000000000002", in: Self.shop, title: "第二个", ago: -2))
+        await code.refreshList()
+        await settle(history)
+        code.matchNewSessions()
+        XCTAssertEqual(code.title(of: try XCTUnwrap(code.runs.first { $0.id == first.id })), "第一个")
+        XCTAssertEqual(code.title(of: try XCTUnwrap(code.runs.first { $0.id == second.id })), "第二个")
+        XCTAssertTrue(code.unlistedRuns(shown: Set(history.visibleFiles.map(\.path))).isEmpty,
+                      "顶上的「新会话」没了，回到各自记录那一行（不重复）")
+    }
+
+    func testAdoptRules() {
+        let now = Date()
+        func run(_ directory: String = Self.shop, after seconds: TimeInterval = 0) -> CodeTabModel.Run {
+            CodeTabModel.Run(terminal: FakeTerminal(directory: directory), tool: .claude, directory: directory,
+                             startedAt: now.addingTimeInterval(seconds), path: nil, knownPaths: [], title: nil)
+        }
+        func live(_ id: String, at seconds: TimeInterval, _ directory: String = Self.shop,
+                  tool: AgentHistoryTool = .claude) -> AgentLiveSession {
+            AgentLiveSession(tool: tool, sessionID: id, pid: 1, directory: directory, state: .idle,
+                             startedAt: now.addingTimeInterval(seconds))
+        }
+        let a = run(), b = run(after: 30)
+        let sessions = [live("A", at: 31), live("B", at: 1), live("late", at: 400), live("x", at: 2, Self.infra),
+                        live("codex", at: 0.5, tool: .codex)]
+        XCTAssertEqual(CodeTabModel.adopt([a, b], live: sessions, claimed: []), [a.id: "b", b.id: "a"],
+                       "按时间差从小到大配对；别的目录、别的工具、起得太晚的不要（ID 记成小写）")
+        XCTAssertEqual(CodeTabModel.adopt([a], live: sessions, claimed: ["b"]), [a.id: "a"],
+                       "被别的会话占着的不要：退到下一个合窗口的")
+        XCTAssertEqual(CodeTabModel.adopt([a], live: [live("skewed", at: -3600)], claimed: []), [:],
+                       "主机的钟差得太远：认不上，照旧去猜")
+    }
+
+    /// 只给 Claude 定会话 ID：别的工具没有这个参数，照旧事后去对。
+    func testOnlyClaudeGetsAPresetSessionID() async throws {
+        let source = AgentHistoryFakeSource(tool: .codex, sessions: [])
+        let history = AgentHistoryModel(source: source, preferredDirectory: Self.shop, followsCurrentProject: false)
+        await history.start()
+        await settle(history)
+        let code = CodeTabModel(hostName: "h", directory: Self.shop) { [unowned self] directory in
+            let terminal = FakeTerminal(directory: directory)
+            made.append(terminal)
+            return terminal
+        }
+        code.install(AgentHistoryConnection(history: history))
+        let run = try XCTUnwrap(code.startNewSession(tool: .codex, in: Self.shop))
+        XCTAssertNil(run.presetSessionID)
+        XCTAssertEqual(made.last?.command, "cd -- '/srv/shop' && codex")
+    }
+
     /// 对上了记录、但列表里还没有那一行（还没重列、被「显示」筛掉）：照样留在顶上，不丢。
     func testRunWhoseRecordIsNotListedStaysOnTop() async throws {
         let (code, history, _) = await makeCode(sessions: [session("a", in: Self.shop, title: "t", ago: 60)])
@@ -520,6 +647,21 @@ final class CodeTabTests: XCTestCase {
         let twin = run(directory: Self.shop)
         XCTAssertTrue(CodeTabModel.match([shop, twin], files: files, metadata: [:], claimed: []).isEmpty,
                       "同一个目录同时等着两个新会话：分不清，都不对")
+
+        // 起的时候定好了会话 ID 的（Claude 的 `--session-id`）：按 ID 认，同目录等着几个都分得清；
+        // 没定 ID 的那个不去抢定了 ID 的那份。
+        func preset(_ id: String) -> CodeTabModel.Run {
+            CodeTabModel.Run(terminal: FakeTerminal(directory: Self.shop), tool: .claude, directory: Self.shop,
+                             startedAt: now, path: nil, knownPaths: [], title: nil, presetSessionID: id)
+        }
+        let a = preset("new"), b = preset("newer")
+        XCTAssertEqual(CodeTabModel.match([a, b], files: files, metadata: [:], claimed: []),
+                       [a.id: "/fake/new.jsonl", b.id: "/fake/newer.jsonl"])
+        XCTAssertEqual(CodeTabModel.match([preset("missing")], files: files, metadata: [:], claimed: []), [:],
+                       "定了 ID 的记录还没写出来：不退回去猜别的")
+        XCTAssertEqual(CodeTabModel.match([shop, b], files: files, metadata: [:], claimed: []),
+                       [shop.id: "/fake/new.jsonl", b.id: "/fake/newer.jsonl"],
+                       "同目录另一个是定了 ID 的：不算分不清，最近那份留给它")
     }
 
     // MARK: 关标签页

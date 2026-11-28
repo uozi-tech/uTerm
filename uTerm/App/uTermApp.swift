@@ -17,9 +17,10 @@ struct uTermApp: App {
 
     @State private var appUpdater = AppUpdater()
     /// CloudKit 同步可观测器：订阅镜像事件，喂 AppLogger + 给「同步 › iCloud 同步」行实时状态。
-    @State private var cloudKitSync = CloudKitSyncMonitor()
+    /// 声明处不给初值：`init` 里赋的才是启动引导真正订阅过的那一份（两处都写时声明处的值会赢）。
+    @State private var cloudKitSync: CloudKitSyncMonitor
     /// 普通偏好：本机 UserDefaults 为准，经 iCloud KVS 跨设备保底，局域网同步另按快照传输。
-    @State private var sharedPreferences = SharedPreferencesSync()
+    @State private var sharedPreferences: SharedPreferencesSync
     @State private var lanSync: LANSyncCoordinator
     @State private var forwardingCoordinator: ForwardingCoordinator
     /// 全局端口转发的「启动自动化」编排器（App 级，注入 Welcome 与全局转发窗口）。

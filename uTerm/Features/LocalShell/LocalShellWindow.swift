@@ -842,15 +842,24 @@ struct LocalShellTerminalArea: View {
                                        followsCurrentProject: false, pinHost: { .local },
                                        connect: { _ in RemoteMacFileProvider.localShellAgent() })
             },
-            terminal: { terminal, ended in
-                guard let pane = terminal as? LocalShellPane else { return AnyView(EmptyView()) }
-                // 程序已经退出、留着最后的画面：只画终端本身（shell 也退出了的，面板会换成「shell 已退出」那一页）。
-                if ended { return AnyView(RemoteControlledTerminal(session: pane.session).background(background)) }
-                return AnyView(LocalShellPaneView(pane: pane, background: background) { _ = code.end(pane.id) })
-            },
+            terminal: { terminal, ended in codeTabTerminal(terminal, ended: ended, code: code, background: background) },
             onMoveToTab: { runID in model.moveCodeRunToTab(runID, fromCodeTab: tabID) },
             onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } },
             consoles: .live)
+    }
+
+    /// Code 标签页右边的终端面板。
+    @ViewBuilder
+    private func codeTabTerminal(_ terminal: any CodeTabTerminal, ended: Bool, code: CodeTabModel,
+                                 background: SwiftUI.Color) -> some View {
+        if let pane = terminal as? LocalShellPane {
+            if ended {
+                // 程序已经退出、留着最后的画面：只画终端本身（shell 也退出了的，面板会换成「shell 已退出」那一页）。
+                RemoteControlledTerminal(session: pane.session).background(background)
+            } else {
+                LocalShellPaneView(pane: pane, background: background) { _ = code.end(pane.id) }
+            }
+        }
     }
 
     /// 在每个 chip 自己的 body 里求值：`shellTitle` 可能高频变化，只让这一枚标签跟着重算。
@@ -884,9 +893,12 @@ struct LocalShellTerminalArea: View {
 /// 标签条上的「＋」：一个菜单，开主目录、打开 Code 标签页，有最近的工作区时也列在里面。⌘T 总是直接开主目录。
 struct LocalShellNewTabButton: View {
     let model: LocalShellWindowModel
+    /// 菜单里列的目录。查目录在不在要碰文件系统，放在主线程外、只在候选变了时重查，不在 body 里查。
+    @State private var directories: [String] = []
 
     var body: some View {
-        let directories = LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
+        let open = LocalShellWindowRouter.shared.openDirectories
+        let recent = LocalShellWorkspaces.shared.recent
         Menu {
             Button("主目录") { model.addTab() }
             Button { model.openCodeTabFromActivePane() } label: {
@@ -911,6 +923,12 @@ struct LocalShellNewTabButton: View {
         .iconButtonHover(cornerRadius: 6)
         .help("新建本机终端")
         .accessibilityLabel(Text("新建本机终端"))
+        .task(id: open + recent) {
+            let listed = await LocalShellWorkspaces.shared.listOffMain(open: open)
+            // 查的途中候选又变了：这份已过时，交给新的那一轮。
+            guard !Task.isCancelled else { return }
+            directories = listed
+        }
     }
 }
 

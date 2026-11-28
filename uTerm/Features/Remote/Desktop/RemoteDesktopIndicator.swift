@@ -102,7 +102,7 @@ struct RemoteDesktopIndicatorView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(UD.danger))
+                .background { Circle().fill(UD.danger) }
             Text(viewer.isControlling ? "\(viewer.deviceName) 正在控制这台 Mac" : "\(viewer.deviceName) 正在查看这台 Mac 的屏幕")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(UD.text)
@@ -120,13 +120,13 @@ struct RemoteDesktopIndicatorView: View {
                 .foregroundStyle(UD.danger)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Capsule().fill(UD.danger.opacity(0.12)))
+                .background { Capsule().fill(UD.danger.opacity(0.12)) }
         }
         .padding(.leading, 8)
         .padding(.trailing, 8)
         .padding(.vertical, 6)
-        .background(Capsule().fill(UD.panel)
-            .shadow(color: .black.opacity(0.16), radius: Self.shadowRadius, y: Self.shadowOffset))
+        .background { Capsule().fill(UD.panel)
+            .shadow(color: .black.opacity(0.16), radius: Self.shadowRadius, y: Self.shadowOffset) }
         .fixedSize()
         .padding(Self.shadowInsets)
         .help(viewer.canControl ? "手机可以移动鼠标、点按与打字。点「断开」立即结束" : "手机只能查看，不能操作。点「断开」立即结束")

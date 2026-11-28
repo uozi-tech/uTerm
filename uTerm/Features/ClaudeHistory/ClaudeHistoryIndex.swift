@@ -62,8 +62,15 @@ nonisolated struct ClaudeHistoryLog: Equatable, Sendable {
             guard let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
                   let sessionID = object["sessionId"] as? String, !sessionID.isEmpty else { continue }
             touches.sessionIDs.insert(sessionID)
+            touches.sessionIDs.insert(sessionID.lowercased())
             if let project = object["project"] as? String, !project.isEmpty {
-                touches.projects.insert(ClaudeProjectPath.encode(project))
+                let normalized = ClaudeProjectPath.normalized(project) ?? project
+                touches.projects.insert(ClaudeProjectPath.encode(normalized))
+                if normalized.hasPrefix("/private/") {
+                    touches.projects.insert(ClaudeProjectPath.encode(String(normalized.dropFirst("/private".count))))
+                } else if normalized.hasPrefix("/var/") || normalized.hasPrefix("/tmp/") || normalized.hasPrefix("/etc/") {
+                    touches.projects.insert(ClaudeProjectPath.encode("/private" + normalized))
+                }
             }
         }
         self.position = ClaudeReadPosition(lastLineEndIn: data, from: start) ?? position

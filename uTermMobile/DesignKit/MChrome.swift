@@ -172,16 +172,9 @@ nonisolated extension MChromeGeometry {
     }
 }
 
-private struct MChromeGeometryKey: EnvironmentKey {
-    static let defaultValue = MChromeGeometry()
-}
-
 extension EnvironmentValues {
     /// 根视图量到的系统 UI 几何（见 `MChromeGeometry`）。
-    var mChrome: MChromeGeometry {
-        get { self[MChromeGeometryKey.self] }
-        set { self[MChromeGeometryKey.self] = newValue }
-    }
+    @Entry var mChrome: MChromeGeometry = MChromeGeometry()
 }
 
 /// 在根视图上量 `MChromeGeometry` 并下发给子树。
@@ -399,16 +392,9 @@ private struct MStatusBarAvoidance: ViewModifier {
     }
 }
 
-private struct MInStatusRowKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     /// 本条是否坐在 Duo 竖屏的状态栏那一行（行更高，标签与按钮相应放大，见 WorkspaceTabStrip）。
-    var mInStatusRow: Bool {
-        get { self[MInStatusRowKey.self] }
-        set { self[MInStatusRowKey.self] = newValue }
-    }
+    @Entry var mInStatusRow: Bool = false
 }
 
 /// 全屏居中的过场页（连接中、应用锁）：状态栏在右侧一列时（Duo），横向按整块屏幕居中，而不是

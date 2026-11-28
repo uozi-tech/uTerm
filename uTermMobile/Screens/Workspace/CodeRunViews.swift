@@ -15,6 +15,12 @@ struct CodeRunPane: View {
     /// 窄屏：标题行左边有返回列表。
     let showsBack: Bool
 
+    /// 直连会话断开就是程序退出了（命令后面接着 `exit`），重新连只会开一个空 shell：不给；
+    /// 镜像那台 Mac 的会话在 Mac 上手动断开（或被别的设备接管）后程序还在跑：给「重新连接」。
+    static func offersReconnect(for run: CodeRunBoard<TermTab>.Run) -> Bool {
+        run.isMirrored && run.isRunning
+    }
+
     var body: some View {
         let cover = code.tab.runCovers[run.id]
         VStack(spacing: 0) {
@@ -26,9 +32,9 @@ struct CodeRunPane: View {
                                     onInteract: code.onInteract,
                                     // 镜像那台 Mac 的会话：连不上时的「关闭」只回到列表，不去结束 Mac 上的会话。
                                     onClose: { run.isMirrored ? code.tab.backToList() : code.tab.endRun(run.id) },
-                                    // 断开就是程序退出了（命令后面接着 `exit`），重新连只会开一个空 shell：不给。
-                                    offersReconnect: false,
+                                    offersReconnect: Self.offersReconnect(for: run),
                                     onRetry: { code.tab.retryRun(run.id) })
+                    .id(run.terminal.id)
                     .offset(x: cover == nil ? 0 : -100_000)
                 if let cover, shown {
                     ConnectingCoverView(request: cover,

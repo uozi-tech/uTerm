@@ -120,6 +120,13 @@ nonisolated struct AgentRateLimits: Equatable, Sendable, Codable {
         var didReset = false
         /// 这一份读数是什么时候的（两份来源合起来时各带各的，见 `AgentStatusLineSnapshot.merging`）。nil = 跟着整份的时间。
         var observedAt: Date? = nil
+
+        /// 是否是只管某一部分模型的细分额度（Claude 的 Fable、Antigravity 的 3p / Claude / GPT）；
+        /// 全部模型或本家主池（Claude 全部、Antigravity 的 Gemini）为 false。排序与窄处短名用它分主次。
+        var isSecondaryScope: Bool {
+            guard let scope else { return false }
+            return scope.caseInsensitiveCompare("gemini") != .orderedSame
+        }
     }
 
     var primary: Window?
@@ -131,12 +138,15 @@ nonisolated struct AgentRateLimits: Equatable, Sendable, Codable {
 
     var windows: [Window] { [primary, secondary].compactMap { $0 } + extra }
 
-    /// 最紧的在前：用了最多（剩得最少）的那个最先碰到上限，窄的地方只放得下一两个时先放它。一样多时短的时间窗在前。
+    /// 最紧的在前：用了最多（剩得最少）的那个最先碰到上限，窄的地方只放得下一两个时先放它。
+    /// 一样多时短的时间窗在前，同样长的主池在细分模型之前。
     static func tightestFirst(_ windows: [Window]) -> [Window] {
         windows.enumerated().sorted { a, b in
             if a.element.usedPercent != b.element.usedPercent { return a.element.usedPercent > b.element.usedPercent }
             let left = a.element.windowMinutes ?? .max, right = b.element.windowMinutes ?? .max
-            return left != right ? left < right : a.offset < b.offset
+            if left != right { return left < right }
+            if a.element.isSecondaryScope != b.element.isSecondaryScope { return !a.element.isSecondaryScope }
+            return a.offset < b.offset
         }.map(\.element)
     }
 }

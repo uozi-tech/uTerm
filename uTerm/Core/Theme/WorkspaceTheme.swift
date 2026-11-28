@@ -97,7 +97,7 @@ struct WSStatusPill: View {
         .padding(.leading, 7)
         .padding(.trailing, 8)
         .padding(.vertical, 2)
-        .background(Capsule().fill(isIdle ? UD.uw03 : display.tint.color.opacity(0.14)))
+        .background { Capsule().fill(isIdle ? UD.uw03 : display.tint.color.opacity(0.14)) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("连接状态")
         .accessibilityValue(display.label)

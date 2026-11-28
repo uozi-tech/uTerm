@@ -195,8 +195,7 @@ nonisolated struct AgentStatusLineSnapshot: Equatable, Sendable {
                 guard let entry = quota[key] as? [String: Any], entry["disabled"] as? Bool != true,
                       let remaining = (entry["remaining_fraction"] as? NSNumber)?.doubleValue else { continue }
                 let resets = (entry["reset_time"] as? String).flatMap(ClaudeTimestamp.parse)
-                windows.append(AgentRateLimits.Window(usedPercent: max(0, min(100, (1 - remaining) * 100)),
-                                                      windowMinutes: nil, resetsAt: resets, label: key))
+                windows.append(antigravityWindow(key: key, used: max(0, min(100, (1 - remaining) * 100)), resetsAt: resets))
             }
         }
         let limits = AgentRateLimits(primary: nil, secondary: nil, plan: object["plan_tier"] as? String, extra: windows)
@@ -217,6 +216,47 @@ nonisolated extension AgentStatusLineSnapshot {
         }
         return AgentRateLimits.Window(usedPercent: used, windowMinutes: nil, resetsAt: resetsAt, label: key)
     }
+
+    /// Antigravity 状态栏里 `quota` 的一项：`<模型组>-<时间窗>`（如 `gemini-5h`、`gemini-weekly`、`3p-weekly`、
+    /// `claude-5h`）。拆出时间窗长度（支持进度预警与排序）与模型组（`3p` 在展示层本地化成「第三方」）；认不出后缀的照原样当名字。
+    static func antigravityWindow(key: String, used: Double, resetsAt: Date?) -> AgentRateLimits.Window {
+        let parts = key.split(whereSeparator: { $0 == "-" || $0 == "_" })
+        if let suffix = parts.last, let minutes = antigravityWindowMinutes(String(suffix)) {
+            let prefix = parts.dropLast()
+            let scope = prefix.isEmpty ? nil : antigravityScopeName(prefix.map(String.init))
+            return AgentRateLimits.Window(usedPercent: used, windowMinutes: minutes, resetsAt: resetsAt, scope: scope)
+        }
+        return AgentRateLimits.Window(usedPercent: used, windowMinutes: nil, resetsAt: resetsAt, label: key)
+    }
+
+    private static func antigravityWindowMinutes(_ raw: String) -> Int? {
+        let token = raw.lowercased()
+        switch token {
+        case "weekly": return 7 * 24 * 60
+        case "daily": return 24 * 60
+        case "hourly": return 60
+        default: break
+        }
+        guard token.count >= 2, let unit = token.last, let value = Int(token.dropLast()),
+              value > 0, value <= 10_000 else { return nil }
+        switch unit {
+        case "m": return value
+        case "h": return value * 60
+        case "d": return value * 24 * 60
+        case "w": return value * 7 * 24 * 60
+        default: return nil
+        }
+    }
+
+    private static func antigravityScopeName(_ tokens: [String]) -> String {
+        tokens.map { token in
+            switch token.lowercased() {
+            case "3p": return "3p"
+            case "gpt": return "GPT"
+            default: return token.prefix(1).uppercased() + token.dropFirst().lowercased()
+            }
+        }.joined(separator: " ")
+    }
 }
 
 /// 侧栏底部一种工具的账号额度（`AgentHistoryModel.accountLimits`）。`windows` 最紧的在前（`tightestFirst`），
@@ -230,13 +270,13 @@ nonisolated struct AgentAccountLimits: Equatable, Sendable {
     /// 窄的地方只显示一个：最接近 100% 的那个时间窗（`windows` 已按最紧的在前排好）。
     var headline: AgentRateLimits.Window? { windows.first }
 
-    /// 侧栏底部那一行放的：最紧的三个（Claude 的 5 小时、每周、只管 Fable 的每周），按时间窗从短到长排（5 小时在前），
-    /// 同样长的管全部模型的在前、只管某个模型的在后。
+    /// 悬停摘要放的：最紧的三个（Claude 的 5 小时、每周、只管 Fable 的每周；Antigravity 的 Gemini 5 小时、每周、第三方），
+    /// 按时间窗从短到长排（5 小时在前），同样长的主池在前、细分模型在后。
     var compact: [AgentRateLimits.Window] {
         windows.prefix(3).enumerated().sorted { a, b in
             let left = a.element.windowMinutes ?? .max, right = b.element.windowMinutes ?? .max
             if left != right { return left < right }
-            let leftScoped = a.element.scope != nil, rightScoped = b.element.scope != nil
+            let leftScoped = a.element.isSecondaryScope, rightScoped = b.element.isSecondaryScope
             return leftScoped != rightScoped ? !leftScoped : a.offset < b.offset
         }.map(\.element)
     }

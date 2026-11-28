@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 计划卡片：每一项一行，带「批准 / 跳过 / 改措辞」。点按钮发一个 `plan_action` 给 Claude，不在这里执行任何事：
-/// 批准的是「做哪几项」，真正的操作由 Claude 照它的规则去做，做完回 `update_plan_item` 改这一项的状态。
+/// 计划卡片：每一项一行，带「批准 / 跳过 / 改措辞」；要在几样里选一样的项是一排选项按钮（代替「批准」）。
+/// 点按钮发一个 `plan_action` 给 Claude，不在这里执行任何事：批准的是「做哪几项」，真正的操作由 Claude 照它的规则
+/// 去做，做完回 `update_plan_item` 改这一项的状态。
 struct ConsolePlanCardView: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
@@ -31,11 +32,12 @@ struct ConsolePlanCardView: View {
                 ForEach(plan.items) { planItem in
                     Rectangle().fill(UD.border).frame(height: 1)
                     ConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key],
-                                       onAction: { action in
+                                       onAction: { action, option in
                                            if action == .edit {
                                                editing = planItem
                                            } else {
-                                               hub.planAction(itemID: item.id, key: planItem.key, action: action)
+                                               hub.planAction(itemID: item.id, key: planItem.key, action: action,
+                                                              option: option)
                                            }
                                        })
                         .padding(.horizontal, 16)
@@ -43,7 +45,7 @@ struct ConsolePlanCardView: View {
                 }
             }
             .background(UD.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UD.border))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UD.border) }
             .sheet(item: $editing) { planItem in
                 ConsoleDraftEditor(planItem: planItem,
                                    current: item.itemStates?[planItem.key]?.draft ?? planItem.draft ?? "") { text in
@@ -68,7 +70,8 @@ struct ConsolePlanCardView: View {
 private struct ConsolePlanItemRow: View {
     let planItem: ConsolePlanItem
     let state: ConsoleItemState?
-    let onAction: (ConsoleWire.PlanAction) -> Void
+    /// 按了什么；`choose` 带选项 id。
+    let onAction: (ConsoleWire.PlanAction, String?) -> Void
     @State private var expanded = false
 
     private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
@@ -86,7 +89,20 @@ private struct ConsolePlanItemRow: View {
                 Text(planItem.summary).font(.system(size: 14)).lineSpacing(3).foregroundStyle(UD.text).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                ConsoleStatusBadge(status: status, contested: planItem.contested == true)
+                ConsoleStatusBadge(status: status, contested: planItem.contested == true, choice: planItem.isChoice)
+            }
+            if let chosen = planItem.option(state?.option) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(UD.accent)
+                    Text(ConsoleCopy.chosen(chosen.label)).font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(UD.text)
+                    if let detail = chosen.detail {
+                        Text(detail).font(.system(size: 12)).foregroundStyle(UD.text3).lineLimit(2)
+                    }
+                }
+            }
+            if isPending, let options = planItem.options, !options.isEmpty {
+                ConsolePlanOptions(options: options, enabled: planItem.contested != true) { onAction(.choose, $0) }
             }
             if let note = state?.note, !note.isEmpty {
                 ConsoleMarkdown(text: note, size: 12.5).foregroundStyle(UD.text2).textSelection(.enabled)
@@ -137,16 +153,91 @@ private struct ConsolePlanItemRow: View {
         HStack(spacing: 6) {
             if draft != nil {
                 UDButton(title: String(localized: "改措辞", comment: "计划卡片：修改要发出的草稿"), style: .ghost,
-                         height: 24) { onAction(.edit) }
+                         height: 24) { onAction(.edit, nil) }
             }
             UDButton(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), style: .secondary,
-                     height: 24) { onAction(.skip) }
-            if planItem.contested != true {
+                     height: 24) { onAction(.skip, nil) }
+            if planItem.contested != true, !planItem.isChoice {
                 UDButton(title: String(localized: "批准", comment: "计划卡片：批准这一项"), height: 24) {
-                    onAction(.approve)
+                    onAction(.approve, nil)
                 }
             }
         }
+    }
+}
+
+/// 一项的选项：一个选项一个按钮，竖着排（标题下面一行说这样做会怎样，读完就能按）；Claude 建议的那个画成强调色、
+/// 带「建议」。按下就是带着这个选项批准，不再二次确认（同「批准」按钮）。有争议时按不了。
+private struct ConsolePlanOptions: View {
+    let options: [ConsolePlanOption]
+    let enabled: Bool
+    let onChoose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(options) { option in
+                ConsolePlanOptionButton(option: option) { onChoose(option.id) }
+            }
+            if !enabled {
+                Text(ConsoleCopy.contestedChoice).font(UD.caption).foregroundStyle(UD.text3)
+            }
+        }
+        .disabled(!enabled)
+        .padding(.leading, 14)
+    }
+}
+
+private struct ConsolePlanOptionButton: View {
+    let option: ConsolePlanOption
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var recommended: Bool { option.recommended == true }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(option.label).font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(recommended ? UD.accent : UD.text)
+                        if recommended {
+                            Text(ConsoleCopy.recommended)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(UD.accent)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(UD.accentSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                    }
+                    if let detail = option.detail, !detail.isEmpty {
+                        Text(detail).font(.system(size: 12)).foregroundStyle(UD.text3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hovering ? UD.text2 : UD.text4)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(recommended ? UD.accent.opacity(0.45) : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.5)
+        .onHover { hovering = $0 }
+        .pointerStyle(isEnabled ? .link : nil)
+    }
+
+    private var background: Color {
+        if recommended { return hovering && isEnabled ? UD.accent.opacity(0.22) : UD.accentSoft }
+        return hovering && isEnabled ? UD.fillSoft : UD.fillFaint
     }
 }
 
@@ -154,6 +245,7 @@ private struct ConsolePlanItemRow: View {
 private struct ConsoleStatusBadge: View {
     let status: String
     let contested: Bool
+    let choice: Bool
 
     var body: some View {
         let (title, color) = presentation
@@ -162,11 +254,11 @@ private struct ConsoleStatusBadge: View {
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(color.opacity(0.12), in: Capsule())
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 
     private var presentation: (String, Color) {
-        let status = ConsoleCopy.itemStatus(status, contested: contested)
+        let status = ConsoleCopy.itemStatus(status, contested: contested, choice: choice)
         return (status.title, status.tone.color)
     }
 }

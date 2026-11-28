@@ -10,11 +10,13 @@ nonisolated enum HighlightedText {
         var result = AttributedString(source)
         guard !query.isEmpty, !source.isEmpty else { return result }
 
-        // 大小写不敏感扫描所有命中区间。
-        let lowered = source.lowercased()
-        let needle = query.lowercased()
-        var searchStart = lowered.startIndex
-        while let range = lowered.range(of: needle, range: searchStart..<lowered.endIndex) {
+        // 直接在 source 上找：先 lowercased() 再找会改变长度（如「İ」小写成两个标量），
+        // 下标套回原文就错位。规则与筛选用的 localizedStandardContains 一致（忽略大小写与变音）。
+        var searchStart = source.startIndex
+        while searchStart < source.endIndex,
+              let range = source.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
+                                       range: searchStart..<source.endIndex, locale: .current),
+              !range.isEmpty {
             // 把 String.Range<String.Index> 映射到 AttributedString 上。
             if let attrRange = Range(range, in: result) {
                 result[attrRange].backgroundColor = UD.warning.opacity(0.35)

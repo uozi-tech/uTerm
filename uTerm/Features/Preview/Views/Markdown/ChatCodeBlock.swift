@@ -14,6 +14,8 @@ struct ChatCodeBlock: View {
     let style: MarkdownStyle
 
     @State private var copied = false
+    /// 每拷贝一次加一：「已拷贝」的复位挂在它上面（`.task(id:)`），连点两下时第一次的计时器不会提前复位。
+    @State private var copiedToken = 0
     /// 整块一个 `onHover`：既门控 tooltip，也让复制钮的按压反馈有处可依。
     @State private var isHovering = false
 
@@ -25,12 +27,20 @@ struct ChatCodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            content
+            // 正文单独一个视图：`isHovering` / `copied` 变了（指针进出、滚动时代码块从指针下滑过）不重算它，
+            // 不在主线程上把整块重新高亮一遍。
+            ChatCodeBody(code: trimmed, language: language, isStreaming: isStreaming, style: style)
         }
-        .background(containerShape.fill(style.codeBlockBackground))
+        .background { containerShape.fill(style.codeBlockBackground) }
         .clipShape(containerShape)
-        .overlay(containerShape.strokeBorder(style.border, lineWidth: 1))
+        .overlay { containerShape.strokeBorder(style.border, lineWidth: 1) }
         .onHover { isHovering = $0 }
+        .task(id: copiedToken) {
+            guard copiedToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
     }
 
     /// 复制钮**保持 `Button`**。试过按 uTable playbook §四 第 2 层把它换成
@@ -69,22 +79,27 @@ struct ChatCodeBlock: View {
         pb.clearContents()
         pb.setString(trimmed, forType: .string)
         copied = true
+        copiedToken += 1
         AccessibilityNotification.Announcement(String(localized: "已拷贝代码")).post()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            copied = false
-        }
     }
+}
 
-    @ViewBuilder
-    private var content: some View {
+/// 代码块的正文：流式中纯等宽，落定后高亮。输入只有代码、语言、是否流式、样式，父视图的悬停 / 拷贝状态变了不重算。
+private struct ChatCodeBody: View {
+    let code: String
+    let language: String?
+    let isStreaming: Bool
+    let style: MarkdownStyle
+
+    var body: some View {
         ScrollView(.horizontal) {
             Group {
                 if isStreaming {
-                    Text(trimmed)
+                    Text(code)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(style.textPrimary)
                 } else {
-                    Text(CodeHighlighter.attributed(code: trimmed, language: language))
+                    Text(CodeHighlighter.attributed(code: code, language: language))
                 }
             }
             // 代码和预格式化诊断依赖列对齐；窄侧边栏中应横向滚动，不应把行尾

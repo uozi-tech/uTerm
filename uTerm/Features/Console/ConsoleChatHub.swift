@@ -29,6 +29,10 @@ final class ConsoleChatHub {
     private(set) var bridge: ConsoleBridgeHello?
     /// 桥接最近一次来 poll / post 的时刻。
     private(set) var lastBridgeContact: Date?
+    /// 最近一次来过之后还没到 `bridgeTimeout`：到点由 `contactExpiry` 翻成 false。只按时间算的话，过了时限没有任何
+    /// 可观察的变化，桥接死了以后状态点和「正在等 Claude 连上」的横幅一直停在已连接。
+    private(set) var isWithinContactWindow = false
+    @ObservationIgnored private var contactExpiry: Task<Void, Never>?
     /// 正挂着等事件的 poll 个数。挂着就是连着。
     private(set) var waitingPolls = 0
     /// Claude 自报的状态（`status` 投递），只显示用。
@@ -41,14 +45,22 @@ final class ConsoleChatHub {
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var saveScheduled = false
     @ObservationIgnored private let now: () -> Date
+    /// 当前 App 包里自带的桥接脚本摘要（前 16 位 SHA-256 十六进制）。nil 表示不检查（如无资源文件或测试关闭）。
+    @ObservationIgnored private let expectedBridgeDigest: String?
+    /// 多久没来算断开（测试换成短的）。
+    @ObservationIgnored private let contactTimeout: TimeInterval
 
     /// 多久没有 poll 算断开。比 `ConsoleWire.maxPollSeconds` 长一截：桥接回完一次马上再问，中间只隔几毫秒。
     nonisolated static let bridgeTimeout: TimeInterval = 75
 
-    init(consoleID: UUID, storage: ConsoleChatStorage? = nil, now: @escaping () -> Date = Date.init) {
+    init(consoleID: UUID, storage: ConsoleChatStorage? = nil, now: @escaping () -> Date = Date.init,
+         expectedBridgeDigest: String? = ConsoleRuntime.bundledBridgeDigest,
+         bridgeTimeout: TimeInterval = ConsoleChatHub.bridgeTimeout) {
         self.consoleID = consoleID
         self.storage = storage ?? ConsoleChatStorage(consoleID: consoleID)
         self.now = now
+        self.expectedBridgeDigest = expectedBridgeDigest
+        contactTimeout = bridgeTimeout
         let archive = self.storage.load()
         let start = Int64((now().timeIntervalSince1970 * 1000).rounded())
         baseRevision = start
@@ -124,8 +136,28 @@ final class ConsoleChatHub {
 
     var isBridgeConnected: Bool {
         if waitingPolls > 0 { return true }
-        guard let lastBridgeContact else { return false }
-        return now().timeIntervalSince(lastBridgeContact) < Self.bridgeTimeout
+        guard isWithinContactWindow, let lastBridgeContact else { return false }
+        return now().timeIntervalSince(lastBridgeContact) < contactTimeout
+    }
+
+    /// 桥接来过（hello、poll、post）：记下时刻，到 `contactTimeout` 再看一次。
+    private func noteBridgeContact() {
+        lastBridgeContact = now()
+        if !isWithinContactWindow { isWithinContactWindow = true }
+        contactExpiry?.cancel()
+        let timeout = contactTimeout
+        contactExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard !Task.isCancelled, let self else { return }
+            self.isWithinContactWindow = false
+        }
+    }
+
+    /// 正在跑的桥接不是当前 App 包里的那一份（App 升级过，但 holder 里的 Claude 还在跑旧脚本）。
+    /// 还没连上、或包里读不到脚本时不报。
+    var isBridgeOutdated: Bool {
+        guard isBridgeConnected, let bridge, let expected = expectedBridgeDigest else { return false }
+        return bridge.digest != expected
     }
 
     /// 还没被 Claude 取走的消息数（桥接不在时排着的）。
@@ -135,11 +167,37 @@ final class ConsoleChatHub {
 
     // MARK: - 用户这一侧
 
-    /// 发一条消息，带若干附件（已经读进来的数据）。
+    /// 发一条消息，带若干附件（已经读进来的数据）。有一个存不下（太大）就把已经存下的删掉，整条不发。
     func send(text: String, files: [(name: String, data: Data)]) throws {
-        let trimmed = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ConsoleWire.maxTextLength))
+        let trimmed = Self.trimmedMessage(text)
         guard !trimmed.isEmpty || !files.isEmpty else { return }
-        let stored = try files.prefix(ConsoleWire.maxFilesPerPost).map { try storage.store($0.data, name: $0.name, mime: nil) }
+        var stored: [ConsoleStoredAttachment] = []
+        do {
+            for file in files.prefix(ConsoleWire.maxFilesPerPost) {
+                stored.append(try storage.store(file.data, name: file.name, mime: nil))
+            }
+        } catch {
+            ConsoleAttachmentImport.remove(stored, from: storage)
+            throw error
+        }
+        appendUserMessage(trimmed, attachments: stored)
+    }
+
+    /// 发一条消息，附件是用户挑的文件（Mac 的聊天窗口）：先看大小、再读、再存，都在主线程外
+    ///（`ConsoleAttachmentImport`）；有一个读不出或太大就把已经存下的删掉，整条不发。
+    func send(text: String, fileURLs: [URL]) async throws {
+        let trimmed = Self.trimmedMessage(text)
+        guard !trimmed.isEmpty || !fileURLs.isEmpty else { return }
+        let stored = try await ConsoleAttachmentImport.store(Array(fileURLs.prefix(ConsoleWire.maxFilesPerPost)),
+                                                             in: storage)
+        appendUserMessage(trimmed, attachments: stored)
+    }
+
+    private nonisolated static func trimmedMessage(_ text: String) -> String {
+        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ConsoleWire.maxTextLength))
+    }
+
+    private func appendUserMessage(_ trimmed: String, attachments stored: [ConsoleStoredAttachment]) {
         let item = ConsoleChatItem(role: .user, kind: .message, text: trimmed, attachments: stored, delivered: false)
         items.append(item)
         let sentAt = ControlProtocol.iso8601(item.date)
@@ -150,13 +208,27 @@ final class ConsoleChatHub {
         changed()
     }
 
-    /// 点了计划卡片上的按钮。`edit` 带新措辞。卡片已经过期、这一项已经处理过的不再发。
-    func planAction(itemID: String, key: String, action: ConsoleWire.PlanAction, editedDraft: String? = nil) {
+    /// 某张卡片上的某一项。
+    func planItem(itemID: String, key: String) -> ConsolePlanItem? {
+        items.first { $0.id == itemID }?.plan?.items.first { $0.key == key }
+    }
+
+    /// 点了计划卡片上的按钮。`edit` 带新措辞，`choose` 带选项。卡片已经过期、这一项已经处理过的不再发。
+    /// 带选项的项只能按选项（不能直接批准），没有选项的项不能「选」。
+    func planAction(itemID: String, key: String, action: ConsoleWire.PlanAction, option: String? = nil,
+                    editedDraft: String? = nil) {
         guard let index = items.firstIndex(where: { $0.id == itemID }), let plan = items[index].plan,
-              plan.items.contains(where: { $0.key == key }), ConsoleWire.isPlanItemKey(key) else { return }
+              let planItem = plan.items.first(where: { $0.key == key }), ConsoleWire.isPlanItemKey(key) else { return }
         let current = items[index].itemStates?[key]?.status ?? ConsoleWire.ItemStatus.pending
         guard current == ConsoleWire.ItemStatus.pending else { return }
-        if action == .approve, plan.items.first(where: { $0.key == key })?.contested == true { return }
+        switch action {
+        case .approve:
+            guard planItem.contested != true, !planItem.isChoice else { return }
+        case .choose:
+            guard planItem.contested != true, planItem.option(option) != nil else { return }
+        case .skip, .edit:
+            break
+        }
         var draft: String?
         if action == .edit {
             draft = editedDraft?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -165,16 +237,19 @@ final class ConsoleChatHub {
         var states = items[index].itemStates ?? [:]
         switch action {
         case .approve: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.approved)
+        case .choose: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.approved, option: option)
         case .skip: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.skipped)
         // 改措辞不等于批准：这一项照样待批，只是草稿换了。
         case .edit: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.pending, draft: draft)
         }
+        let chosen = action == .choose ? option : nil
         items[index].itemStates = states
         let actionID = String(UUID().uuidString.lowercased().prefix(16))
         let sentAt = ControlProtocol.iso8601(now())
         inbox.enqueue { seq in
             ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.planAction, messageID: itemID, text: draft,
-                         planID: plan.planID, itemKey: key, action: action.rawValue, actionID: actionID, sentAt: sentAt)
+                         planID: plan.planID, itemKey: key, action: action.rawValue, option: chosen, actionID: actionID,
+                         sentAt: sentAt)
         }
         changed()
     }
@@ -209,7 +284,7 @@ final class ConsoleChatHub {
     func hello(_ hello: ConsoleBridgeHello) {
         let wasConnected = isBridgeConnected
         bridge = hello
-        lastBridgeContact = now()
+        noteBridgeContact()
         if let session = hello.session?.trimmingCharacters(in: .whitespaces), !session.isEmpty,
            !sessionIDs.contains(session) {
             sessionIDs.append(session)
@@ -225,7 +300,7 @@ final class ConsoleChatHub {
 
     /// 长轮询。先确认 `cursor` 及之前的已送达，有新事件马上回，没有就等到有或者到时限。
     func poll(cursor: Int64, waitSeconds: Double) async -> (events: [ConsoleEvent], cursor: Int64) {
-        lastBridgeContact = now()
+        noteBridgeContact()
         let cursor = inbox.normalizedCursor(cursor)
         acknowledge(through: cursor)
         var events = inbox.events(after: cursor)
@@ -233,7 +308,7 @@ final class ConsoleChatHub {
             waitingPolls += 1
             await waitForEvent(seconds: min(waitSeconds, ConsoleWire.maxPollSeconds))
             waitingPolls -= 1
-            lastBridgeContact = now()
+            noteBridgeContact()
             events = inbox.events(after: cursor)
         }
         return (events, events.last?.seq ?? cursor)
@@ -242,7 +317,7 @@ final class ConsoleChatHub {
     /// 桥接投来的一条。`files` 是随请求交来的内容（已经从 fd 读出来）。
     @discardableResult
     func post(_ post: ConsolePost, files: [(name: String, mime: String?, data: Data)]) throws -> ConsoleChatItem? {
-        lastBridgeContact = now()
+        noteBridgeContact()
         switch post.kind {
         case ConsoleWire.PostKind.reply, ConsoleWire.PostKind.notify:
             let stored = try files.prefix(ConsoleWire.maxFilesPerPost).map {
@@ -257,7 +332,7 @@ final class ConsoleChatHub {
             return item
         case ConsoleWire.PostKind.planCard:
             guard var plan = post.plan, !plan.items.isEmpty else { return nil }
-            plan.items = plan.items.filter { ConsoleWire.isPlanItemKey($0.key) }
+            plan.items = plan.items.filter { ConsoleWire.isPlanItemKey($0.key) }.map { $0.normalizingOptions() }
             // 同一份计划再发一次（Claude 改了内容）：老卡片作废，新卡片接着。
             for index in items.indices where items[index].plan?.planID == plan.planID {
                 var states = items[index].itemStates ?? [:]
@@ -275,8 +350,11 @@ final class ConsoleChatHub {
                   let index = items.lastIndex(where: { $0.plan?.planID == update.planID }) else { return nil }
             var states = items[index].itemStates ?? [:]
             let previous = states[update.itemKey]
+            // 选项只认卡片上有的；没给就留着按下时记的那个。
+            let planItem = items[index].plan?.items.first { $0.key == update.itemKey }
+            let option = planItem?.option(update.option)?.id ?? previous?.option
             states[update.itemKey] = ConsoleItemState(status: update.status, note: update.note,
-                                                      draft: update.draft ?? previous?.draft)
+                                                      draft: update.draft ?? previous?.draft, option: option)
             items[index].itemStates = states
             changed()
             return items[index]
@@ -296,10 +374,27 @@ final class ConsoleChatHub {
         case ConsoleWire.PostKind.status:
             claudeStatus = post.status
             return nil
+        case ConsoleWire.PostKind.receipt:
+            applyReceipt(post.receipt)
+            return nil
         default:
             // 新版桥接的新种类：旧 App 不认，忽略，不报错（线格式只加不改）。
             return nil
         }
+    }
+
+    /// 已读回执：只改用户自己的消息；已读不退回排队；不认识的状态不收。
+    private func applyReceipt(_ receipt: ConsoleReceipt?) {
+        guard let receipt, [ConsoleWire.Receipt.queued, ConsoleWire.Receipt.read].contains(receipt.state) else { return }
+        let ids = Set(receipt.messageIDs)
+        var touched = false
+        for index in items.indices where items[index].role == .user && ids.contains(items[index].id) {
+            if items[index].receipt == ConsoleWire.Receipt.read || items[index].receipt == receipt.state { continue }
+            items[index].receipt = receipt.state
+            items[index].delivered = true
+            touched = true
+        }
+        if touched { changed() }
     }
 
     /// 取一个附件的内容（`console-fetch`）。
@@ -364,5 +459,51 @@ final class ConsoleChatHub {
 
     func saveNow() {
         try? storage.save(ConsoleChatArchive(items: items, inbox: inbox, sessionIDs: sessionIDs))
+    }
+}
+
+/// 用户挑的文件变成聊天附件：先看大小（超过上限不读，免得把一整个视频读进内存），再读、再存进聊天的文件夹，
+/// 都在主线程外。有一个不行就把这一趟已经存下的删掉（不留下没有消息引用的文件）。
+nonisolated enum ConsoleAttachmentImport {
+    /// 哪个文件、为什么不行（读不出 / 太大）。
+    struct Failure: Error, Equatable {
+        let name: String
+        let reason: ConsoleAttachmentError
+    }
+
+    @concurrent
+    static func store(_ urls: [URL], in storage: ConsoleChatStorage,
+                      limit: Int64 = ConsoleWire.maxAttachmentBytes) async throws -> [ConsoleStoredAttachment] {
+        var stored: [ConsoleStoredAttachment] = []
+        do {
+            for url in urls {
+                stored.append(try storeOne(url, in: storage, limit: limit))
+            }
+        } catch {
+            remove(stored, from: storage)
+            throw error
+        }
+        return stored
+    }
+
+    static func remove(_ attachments: [ConsoleStoredAttachment], from storage: ConsoleChatStorage) {
+        for attachment in attachments { try? FileManager.default.removeItem(at: storage.url(for: attachment)) }
+    }
+
+    private static func storeOne(_ url: URL, in storage: ConsoleChatStorage, limit: Int64) throws -> ConsoleStoredAttachment {
+        let name = url.lastPathComponent
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, Int64(size) > limit {
+            throw Failure(name: name, reason: .tooLarge)
+        }
+        guard let data = try? Data(contentsOf: url) else { throw Failure(name: name, reason: .unreadable) }
+        // 拿不到大小时读完再核一次。
+        guard Int64(data.count) <= limit else { throw Failure(name: name, reason: .tooLarge) }
+        do {
+            return try storage.store(data, name: name, mime: nil)
+        } catch ConsoleAttachmentError.tooLarge {
+            throw Failure(name: name, reason: .tooLarge)
+        }
     }
 }

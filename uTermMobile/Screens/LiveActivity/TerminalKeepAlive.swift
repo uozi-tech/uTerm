@@ -165,6 +165,9 @@ nonisolated struct TerminalKeepAliveAutoEnd: Equatable, Sendable {
 /// 终端标签页长按菜单里的一项：「离开后继续运行」▸ 15 分钟 / 30 分钟 / 1 小时；保持中换成「停止后台保持」。
 struct TerminalKeepAliveMenu: View {
     let keepAlive: TerminalKeepAlive
+    /// 系统没接这次提交（`start` 返回 false）：由挂菜单的一方提示，不然用户以为开着，切到后台照样被挂起。
+    /// 提示不能挂在菜单内容里（菜单一收就没了）。
+    var onRefused: () -> Void = {}
 
     var body: some View {
         if let until = keepAlive.until {
@@ -179,7 +182,9 @@ struct TerminalKeepAliveMenu: View {
             // 子菜单也走 `MMenu`（`MMenuTintLintTests` 拦直接写的系统菜单）。
             MMenu {
                 ForEach(TerminalKeepAlive.durations, id: \.self) { minutes in
-                    Button(Self.label(minutes: minutes)) { keepAlive.start(minutes: minutes) }
+                    Button(Self.label(minutes: minutes)) {
+                        if !keepAlive.start(minutes: minutes) { onRefused() }
+                    }
                 }
             } label: {
                 Label("离开后继续运行", systemImage: "hourglass")

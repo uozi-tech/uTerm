@@ -30,16 +30,17 @@ enum ProviderManagement {
                                   model: "",
                                   sortOrder: (existing.map(\.sortOrder).max() ?? -1) + 1)
         context.insert(provider)
-        try? context.save()
+        context.saveOrLog("新建模型服务", category: "agent")
         return provider
     }
 
-    /// 删除 provider 连同钥匙串里的 Key。
+    /// 删除 provider 连同钥匙串里的 Key。先删 Key：钥匙串删不掉（被锁、没权限）就不删这一条、把错误抛给调用方提示，
+    /// 不然 Key 留在钥匙串里（还经 iCloud 同步），界面上却再也找不到它来删。存盘失败同样抛出。
     static func delete(_ provider: AIProvider, in context: ModelContext,
-                       keychain: AgentKeychain = AgentKeychain()) {
-        try? keychain.delete(for: provider.id)
+                       keychain: AgentKeychain = AgentKeychain()) throws {
+        try keychain.delete(for: provider.id)
         context.delete(provider)
-        try? context.save()
+        try context.save()
     }
 
     /// 按列表拖动重排后的顺序重写 `sortOrder`（`providers` 须是当前显示顺序）。
@@ -53,7 +54,7 @@ enum ProviderManagement {
         for (index, provider) in ordered.enumerated() where provider.sortOrder != index {
             provider.sortOrder = index
         }
-        try? context.save()
+        context.saveOrLog("调整模型服务顺序", category: "agent")
     }
 
     // MARK: - 列表文案

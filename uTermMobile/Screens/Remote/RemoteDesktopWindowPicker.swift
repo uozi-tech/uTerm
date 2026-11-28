@@ -12,7 +12,6 @@ struct RemoteDesktopWindowPicker: View {
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = true
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var textScale = RemoteDesktopWindowFit.defaultTextScale
     @Environment(\.displayScale) private var displayScale
-    @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var touchMode = false
     @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsFront = false
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentInput = true
     @State private var windows: [RemoteDesktopWindowSummary] = []
@@ -27,43 +26,10 @@ struct RemoteDesktopWindowPicker: View {
                     choice(title: Text("整个屏幕"), detail: nil, selected: session.windowID == nil) { choose(nil) }
                 }
                 .listRowBackground(M.card)
-                Section {
-                    Toggle("把窗口调成这里的大小", isOn: $fitsWindow)
-                    if fitsWindow {
-                        // 字越大，窗口调得越小（排得下的内容越少），整个画面放大铺满这里。
-                        RemoteWindowTextScalePicker(selection: $textScale)
-                    }
-                } footer: {
-                    Text("Mac 上的窗口会改成适合这里的大小，里面的内容重新排版。「最清晰」时 Mac 的像素和这里的像素一一对应，画面最利、字最小；「标准」时字和在 Mac 上一样大；字越大，窗口里排得下的内容越少。看完后窗口恢复原来的大小。")
-                }
-                .listRowBackground(M.card)
-                // 正看着一个窗口时改这两项：马上按新的重调。
-                .onChange(of: fitsWindow) { _, _ in refit() }
-                .onChange(of: textScale) { _, _ in refit() }
-                if session.supportsWindowFront {
-                    Section {
-                        Toggle("看着时保持在最前", isOn: $keepsFront)
-                    } footer: {
-                        Text("被别的窗口盖住、或者它的 App 退到后面时，Mac 不再让这个窗口重绘，动画会停在最后一帧。打开后，看着的这段时间 Mac 会一直把它提到最前；坐在 Mac 前用别的 App 的人会被打断。")
-                    }
-                    .listRowBackground(M.card)
-                    .onChange(of: keepsFront) { _, _ in refit() }
-                }
-                if session.supportsWindowInput {
-                    Section {
-                        Toggle("独立键鼠", isOn: $independentInput)
-                    } footer: {
-                        Text("鼠标和键盘直接发给这个窗口：Mac 上的指针不动，窗口被别的窗口盖住也能操作，坐在 Mac 前的人可以同时用自己的键鼠。个别 App 不响应这样发来的操作，遇到时关掉。")
-                    }
-                    .listRowBackground(M.card)
-                    .onChange(of: independentInput) { _, _ in refit() }
-                }
-                Section {
-                    Toggle("触摸屏模式", isOn: $touchMode)
-                } footer: {
-                    Text("点哪里就是哪里，不显示鼠标指针：单指拖动滚动内容，按住再拖是拖拽，双指轻点是右键。关着时像触控板一样移动指针。")
-                }
-                .listRowBackground(M.card)
+                RemoteWindowOptionSections(supportsFront: session.supportsWindowFront,
+                                           supportsInput: session.supportsWindowInput,
+                                           // 正看着一个窗口时改这几项：马上按新的重调。
+                                           onFitChange: refit)
                 Section {
                     if loading, windows.isEmpty {
                         HStack {
@@ -152,6 +118,61 @@ struct RemoteDesktopWindowPicker: View {
         } catch {
             note = error.localizedDescription
         }
+    }
+}
+
+/// 窗口模式的选项（调成这里的大小、文字大小、保持在最前、独立键鼠、触摸屏模式），两处窗口模式页共用
+///（Mac 面板里的 `MacWindowListPage`、远程桌面里的 `RemoteDesktopWindowPicker`）。设置都是 `@AppStorage`，两处读写同一份。
+struct RemoteWindowOptionSections: View {
+    /// Mac 认不认「保持在最前」「独立键鼠」（老版本不认就不给这两项）。
+    let supportsFront: Bool
+    let supportsInput: Bool
+    /// 影响正看着的那个窗口的几项改了（触摸屏模式只管手势，不算）。
+    var onFitChange: () -> Void = {}
+
+    @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = true
+    @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var textScale = RemoteDesktopWindowFit.defaultTextScale
+    @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var touchMode = false
+    @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsFront = false
+    @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentInput = true
+
+    var body: some View {
+        Section {
+            Toggle("把窗口调成这里的大小", isOn: $fitsWindow)
+            if fitsWindow {
+                // 字越大，窗口调得越小（排得下的内容越少），整个画面放大铺满这里。
+                RemoteWindowTextScalePicker(selection: $textScale)
+            }
+        } footer: {
+            Text("Mac 上的窗口会改成适合这里的大小，里面的内容重新排版。「最清晰」时 Mac 的像素和这里的像素一一对应，画面最利、字最小；「标准」时字和在 Mac 上一样大；字越大，窗口里排得下的内容越少。看完后窗口恢复原来的大小。")
+        }
+        .listRowBackground(M.card)
+        .onChange(of: fitsWindow) { _, _ in onFitChange() }
+        .onChange(of: textScale) { _, _ in onFitChange() }
+        if supportsFront {
+            Section {
+                Toggle("看着时保持在最前", isOn: $keepsFront)
+            } footer: {
+                Text("被别的窗口盖住、或者它的 App 退到后面时，Mac 不再让这个窗口重绘，动画会停在最后一帧。打开后，看着的这段时间 Mac 会一直把它提到最前；坐在 Mac 前用别的 App 的人会被打断。")
+            }
+            .listRowBackground(M.card)
+            .onChange(of: keepsFront) { _, _ in onFitChange() }
+        }
+        if supportsInput {
+            Section {
+                Toggle("独立键鼠", isOn: $independentInput)
+            } footer: {
+                Text("鼠标和键盘直接发给这个窗口：Mac 上的指针不动，窗口被别的窗口盖住也能操作，坐在 Mac 前的人可以同时用自己的键鼠。个别 App 不响应这样发来的操作，遇到时关掉。")
+            }
+            .listRowBackground(M.card)
+            .onChange(of: independentInput) { _, _ in onFitChange() }
+        }
+        Section {
+            Toggle("触摸屏模式", isOn: $touchMode)
+        } footer: {
+            Text("点哪里就是哪里，不显示鼠标指针：单指拖动滚动内容，按住再拖是拖拽，双指轻点是右键。关着时像触控板一样移动指针。")
+        }
+        .listRowBackground(M.card)
     }
 }
 

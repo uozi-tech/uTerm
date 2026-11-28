@@ -30,13 +30,13 @@ struct ForwardingRuleStore {
     /// 插入一条规则并保存。
     func add(_ rule: ForwardingRule) {
         context.insert(rule)
-        try? context.save()
+        context.saveOrLog("新建端口转发规则", category: "forwarding")
     }
 
     /// 删除单条规则并保存。
     func delete(_ rule: ForwardingRule) {
         context.delete(rule)
-        try? context.save()
+        context.saveOrLog("删除端口转发规则", category: "forwarding")
     }
 
     /// 删除某主机的全部规则（孤儿清理：删主机时调用）。
@@ -44,7 +44,7 @@ struct ForwardingRuleStore {
         for rule in rules(forServer: serverID) {
             context.delete(rule)
         }
-        try? context.save()
+        context.saveOrLog("删除主机的端口转发规则", category: "forwarding")
     }
 
     /// 某主机的下一个 `sortOrder`（现有最大值 +1；空则 0）。

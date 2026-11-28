@@ -112,7 +112,12 @@ struct TerminalWindowView: View {
         .modifier(RemoteMacWindowBindings(model: model, windowID: windowID?.id, isCatalog: isCatalog) { macID in
             openRemote(macID: macID)
         })
-        .task { await open() }
+        // 等开窗口带来的那台主机查得到再开：`@Query` 打开 store / CloudKit 导入的瞬间主机可能短暂查不到，
+        // 这时开不出标签（`openTab` 找不到主机就不开）。
+        .task(id: canOpen) {
+            guard canOpen else { return }
+            await open()
+        }
         .onChange(of: controlActiveState, initial: true) { _, state in
             guard let windowID, !isCatalog else { return }
             registry.setKeyWindow(windowID: windowID.id, isKey: state == .key)
@@ -132,11 +137,7 @@ struct TerminalWindowView: View {
         }
         // Agent run_command 真实执行器：每台服务器解析一次认证材料并注入。
         // 失败（缺密码 / 私钥等）→ try? 吞掉、executor 留 nil → Agent 退化为纯文本对话。
-        .task(id: currentServer?.id) {
-            guard !isCatalog, let server = currentServer else { return }
-            workspace.assistantModel.executor = (try? WorkspaceCommandExecutorFactory.make(
-                server: server, container: modelContext.container))?.executor
-        }
+        .task(id: currentServer?.id) { installExecutor(for: currentServer) }
         .onDisappear {
             guard !isCatalog else { return }
             if let windowID { TerminalTabHub.shared.unregister(windowID: windowID.id) }
@@ -257,6 +258,19 @@ struct TerminalWindowView: View {
         } else {
             model.local.addTab(id: windowID.firstPaneID ?? UUID(), directory: windowID.directory)
         }
+    }
+
+    /// 窗口可以开第一个标签了：系统恢复的窗口（没有 id，`open` 里关掉）、不带主机的，或带的主机已经查得到。
+    private var canOpen: Bool {
+        guard let serverID = windowID?.serverID else { return true }
+        return profiles.contains { $0.id == serverID }
+    }
+
+    /// Agent 的 run_command 执行器（单独成函数：写在修饰链的闭包里类型检查会超时）。
+    private func installExecutor(for server: ServerProfile?) {
+        guard !isCatalog, let server else { return }
+        let made = try? WorkspaceCommandExecutorFactory.make(server: server, container: modelContext.container)
+        workspace.assistantModel.executor = made?.executor
     }
 
     /// 开一个连 `serverID` 的新标签并切回终端模式。主机已被删除则忽略。

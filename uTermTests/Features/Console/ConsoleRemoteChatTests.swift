@@ -83,6 +83,11 @@ final class ConsoleRemoteChatTests: XCTestCase {
         XCTAssertEqual(requests.first?.draft, "LGTM")
 
         requests = []
+        await chat.planAction(item: card, key: "probe_config", action: .choose, option: "hide")
+        XCTAssertEqual(requests.first?.planAction, "choose")
+        XCTAssertEqual(requests.first?.option, "hide")
+
+        requests = []
         await chat.answerPermission(item: card, allow: true)
         XCTAssertEqual(requests.first?.allow, true)
 

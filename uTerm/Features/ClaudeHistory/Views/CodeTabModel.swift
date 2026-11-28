@@ -68,10 +68,15 @@ final class CodeTabModel {
         /// 镜像着另一台 Mac 的 Code 标签页里的会话（`CodeTabModel+Mirror`）：起止、对上的记录、标题都照那台 Mac 报的，
         /// 这里不去认记录、不看程序退出；结束、重新开始请那台 Mac 做。
         var isMirrored = false
+        /// 新会话起的时候就定好的会话 ID（Claude Code 的 `--session-id`，`AgentHistoryModel.newSessionLaunch`）：
+        /// 对记录时按它认，不靠「同一个目录只有一个在等」去猜。收不了这个参数的工具、继续的会话、重启后接回的为 nil。
+        /// 起的时候没定、事后从主机上在跑的进程认出来的也记在这里（`adoptLiveSessions`）。
+        var presetSessionID: String?
 
         init(terminal: any CodeTabTerminal, tool: AgentHistoryTool, directory: String, startedAt: Date, path: String?,
              knownPaths: Set<String>, title: String?, showsTranscript: Bool = false, key: AgentHistoryPinKey? = nil,
-             command: String? = nil, resumesRecord: Bool? = nil) {
+             command: String? = nil, resumesRecord: Bool? = nil, presetSessionID: String? = nil) {
+            self.presetSessionID = presetSessionID?.lowercased()
             self.command = command
             self.resumesRecord = resumesRecord ?? (title != nil)
             self.terminal = terminal
@@ -420,20 +425,22 @@ final class CodeTabModel {
     /// 起始页「开始」：在选的目录里起选的工具。这台主机上这种工具在这个目录里新开不了时为 nil。
     @discardableResult
     func startNewSession(tool: AgentHistoryTool, in directory: String) -> Run? {
-        guard let command = history?.newSessionCommand(tool: tool, directory: directory) else { return nil }
+        guard let launch = history?.newSessionLaunch(tool: tool, directory: directory) else { return nil }
         chooseNewSessionDirectory(directory)
-        return startNewSession(tool: tool, command: command, directory: directory)
+        return startNewSession(tool: tool, command: launch.command, directory: directory, presetSessionID: launch.sessionID)
     }
 
     /// 新会话：在右边起一个终端跑新会话的命令。它在列表里还没有行，单独选中，等对上记录（`matchNewSessions`）。
+    /// `presetSessionID`：命令里已经定好的会话 ID（见 `Run.presetSessionID`）。
     @discardableResult
-    func startNewSession(tool: AgentHistoryTool, command: String, directory: String) -> Run? {
+    func startNewSession(tool: AgentHistoryTool, command: String, directory: String,
+                         presetSessionID: String? = nil) -> Run? {
         if remote != nil {
             startOnRemote(tool: tool, command: command, directory: directory)
             return nil
         }
         guard let run = start(command, tool: tool, directory: directory, path: nil, title: nil, key: nil,
-                              resumesRecord: false) else { return nil }
+                              resumesRecord: false, presetSessionID: presetSessionID) else { return nil }
         restoredSelection = nil
         history?.select(nil)
         selectedRunID = run.id
@@ -441,13 +448,14 @@ final class CodeTabModel {
     }
 
     private func start(_ command: String, tool: AgentHistoryTool, directory: String, path: String?,
-                       title: String?, key: AgentHistoryPinKey?, resumesRecord: Bool) -> Run? {
+                       title: String?, key: AgentHistoryPinKey?, resumesRecord: Bool,
+                       presetSessionID: String? = nil) -> Run? {
         guard !isClosed, let terminal = makeTerminal(directory) else { return nil }
         selectedConsoleID = nil
         terminal.runCodeCommand(command)
         let run = Run(terminal: terminal, tool: tool, directory: directory, startedAt: Date(), path: path,
                       knownPaths: Set(history?.files.map(\.path) ?? []), title: title, key: key, command: command,
-                      resumesRecord: resumesRecord)
+                      resumesRecord: resumesRecord, presetSessionID: presetSessionID)
         runs.append(run)
         startWatching()
         return run
@@ -470,7 +478,8 @@ final class CodeTabModel {
             terminal.restoreCodeCommand(marker: saved.marker, startedAt: saved.startedAt)
             runs.append(Run(terminal: terminal, tool: tool, directory: saved.directory, startedAt: saved.startedAt,
                             path: nil, knownPaths: [], title: nil, showsTranscript: saved.showsTranscript ?? false,
-                            key: saved.key, resumesRecord: saved.key != nil))
+                            key: saved.key, resumesRecord: saved.key != nil,
+                            presetSessionID: saved.key == nil ? saved.presetSessionID : nil))
             adopted.append(terminal.id)
         }
         if let id = record.selectedRun, runs.contains(where: { $0.id == id }) {
@@ -547,7 +556,8 @@ final class CodeTabModel {
         let saved = runs.map { run in
             CodeRunRecord(session: run.id, tool: run.tool, sessionID: run.key?.sessionID, directory: run.directory,
                           startedAt: run.startedAt, marker: run.terminal.codeCommandMarker,
-                          showsTranscript: run.showsTranscript ? true : nil)
+                          showsTranscript: run.showsTranscript ? true : nil,
+                          presetSessionID: run.key == nil ? run.presetSessionID : nil)
         }
         var record = CodeTabRecord(id: id, host: host, hostName: hostName, directory: newSessionDirectory, runs: saved)
         switch restoredSelection {
@@ -645,6 +655,12 @@ final class CodeTabModel {
                 if sinceRefresh >= self.timing.refresh {
                     sinceRefresh = .zero
                     if self.runs.contains(where: { $0.path == nil && !$0.isEnded }) {
+                        // 有没对上记录的新会话时，如果侧栏当前没在轮询活进程（例如侧栏收起了），补刷一次 liveSessions
+                        //（同时覆盖无 presetSessionID 的活进程认领与有 presetSessionID 的 `/clear` 自愈）。
+                        if self.runs.contains(where: { $0.isUnmatched && !$0.isEnded }),
+                           let history = self.history, !history.isPollingLiveSessions {
+                            await history.refreshLiveSessions()
+                        }
                         await self.refreshList()
                     } else {
                         await self.refreshRunRecords()
@@ -710,7 +726,10 @@ final class CodeTabModel {
         }
         let file = history.file(at: old.path ?? history.file(for: old.key)?.path)
         let resumes = old.resumesRecord && file != nil
-        let command = old.command
+        // 起的时候定了会话 ID 的新会话：重新开始要换一个新的 ID（原样再打一次会撞上用过的那个）。
+        let fresh = !resumes && (old.command == nil || old.presetSessionID != nil)
+            ? history.newSessionLaunch(tool: old.tool, directory: old.directory) : nil
+        let command = fresh?.command ?? old.command
             ?? (resumes ? file.flatMap { history.resumeCommand(for: $0)?.command }
                 : history.newSessionCommand(tool: old.tool, directory: old.directory))
         guard let command else { return nil }
@@ -718,7 +737,7 @@ final class CodeTabModel {
         let wasSelected = displayedRun?.id == id
         guard let run = start(command, tool: old.tool, directory: old.directory, path: resumes ? file?.path : nil,
                               title: resumes ? title : nil, key: resumes ? file.map { AgentHistoryPinKey($0) } : nil,
-                              resumesRecord: resumes) else { return nil }
+                              resumesRecord: resumes, presetSessionID: fresh?.sessionID) else { return nil }
         // 新的放在旧的位置上（侧栏顶上那一行不挪）。
         runs.removeAll { $0.id == run.id }
         if let index = runs.firstIndex(where: { $0.id == id }) { runs.insert(run, at: index) } else { runs.append(run) }
@@ -791,17 +810,34 @@ final class CodeTabModel {
         await history.refreshProjects(containing: Set(runs.filter { !$0.isEnded }.compactMap(\.path)))
     }
 
-    /// 把还没对上记录的新会话对上列表里的真实记录（规则见 `match`）。对上了：侧栏顶上那一行「新会话」拿掉，
-    /// 列表里那份记录平常的那一行标成在跑（不自动置顶）；
+    /// 把还没对上记录的新会话对上列表里的真实记录（统一走 `CodeRunSessionMatcher`，含活进程认领、`/clear` 自愈、
+    /// preset 精确认领与目录时间窗兜底）。对上了：侧栏顶上那一行「新会话」拿掉，列表里那份记录平常的那一行标成在跑；
     /// 右边正看着它的继续看它的终端（改由列表选中那份记录）。
     func matchNewSessions() {
         applyRestoredState()
         followContinuations()
         guard let history, runs.contains(where: \.isUnmatched) else { return }
-        let claimed = Set(runs.compactMap(\.path))
-        let matches = Self.match(runs.filter(\.isUnmatched), files: history.files, metadata: history.metadata,
-                                 claimed: claimed)
-        for (id, path) in matches {
+        let unmatched = runs.filter(\.isUnmatched)
+        let pending = unmatched.map(Self.pendingRun)
+        let candidates = history.files.map { CodeRunSessionMatcher.Candidate(file: $0, metadata: history.metadata[$0.path]) }
+        let claimedPaths = Set(runs.compactMap(\.path))
+        var claimedSessionIDs = Set(runs.filter { !$0.isUnmatched }.compactMap { $0.presetSessionID ?? $0.key?.sessionID.lowercased() })
+        for path in claimedPaths {
+            claimedSessionIDs.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
+        }
+        let outcome = CodeRunSessionMatcher.reconcile(
+            pending: pending,
+            candidates: candidates,
+            live: history.liveSessions,
+            claimedPaths: claimedPaths,
+            claimedSessionIDs: claimedSessionIDs,
+            matchSlack: 60,
+            ambiguousPolicy: .skipAmbiguous)
+        for (id, adoptedID) in outcome.adoptedSessionIDs {
+            guard let index = runs.firstIndex(where: { $0.id == id }) else { continue }
+            runs[index].presetSessionID = adoptedID
+        }
+        for (id, path) in outcome.matchedPaths {
             guard let index = runs.firstIndex(where: { $0.id == id }) else { continue }
             runs[index].path = path
             let file = history.file(at: path)
@@ -811,6 +847,27 @@ final class CodeTabModel {
                 history.select(file)
             }
         }
+    }
+
+    /// 没定会话 ID 的新会话（这个功能之前开的、收不了 `--session-id` 的情形）从主机上在跑的进程认出自己的会话 ID，
+    /// 记成 `presetSessionID`，之后照定了 ID 的去对记录（规则见 `CodeRunSessionMatcher.adopt`）。
+    func adoptLiveSessions(_ live: [AgentLiveSession]) {
+        let pending = runs.filter { $0.isUnmatched && $0.presetSessionID == nil && !$0.isEnded }
+        guard !pending.isEmpty, !live.isEmpty else { return }
+        var claimed = Set(runs.compactMap { $0.presetSessionID ?? $0.key?.sessionID.lowercased() })
+        for path in runs.compactMap(\.path) {
+            claimed.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
+        }
+        for (id, sessionID) in Self.adopt(pending, live: live, claimed: claimed) {
+            guard let index = runs.firstIndex(where: { $0.id == id }) else { continue }
+            runs[index].presetSessionID = sessionID
+        }
+    }
+
+    nonisolated static let adoptWindow: ClosedRange<TimeInterval> = CodeRunSessionMatcher.adoptWindow
+
+    static func adopt(_ pending: [Run], live: [AgentLiveSession], claimed: Set<String>) -> [UUID: String] {
+        CodeRunSessionMatcher.adopt(pending: pending.map(pendingRun), live: live, claimedSessionIDs: claimed)
     }
 
     /// Claude Code 上下文满了接着往下聊时另起一份新记录（旧的末尾记着接到了哪一份）：跑着的会话跟到最新那一份上，
@@ -826,41 +883,27 @@ final class CodeTabModel {
         }
     }
 
-    /// 新会话对哪份记录。记录文件的名字（会话 ID）由编码工具自己定，起的时候不知道，只能事后对：
-    ///
-    /// 1. 候选：同一种工具、起的时候还不在列表里（`knownPaths`）、没被别的会话占着、修改时间不早于起的时候（留一分钟误差）、
-    ///    目录对得上（项目的目录；Claude 的项目名是目录换出来的；或者记录里的工作目录）。
-    /// 2. 同一种工具、同一个目录只有一个新会话在等时才对：有候选就取最近改过的那份（正跑着的那个一直在写）。
-    ///    同时等着好几个时分不清谁是谁，都不对，各自留在侧栏顶上当「新会话」（不丢、不重复）；跑完一个、剩下一个时再对。
-    ///
-    /// 重启后接回的新会话不知道起的时候列表里已经有哪些记录（`knownPaths` 为空，布局里不存记录的路径），只剩修改时间
-    /// 这一条挡着：同一个目录里另有一个同种工具的会话在 App 不在时也写过记录，就可能被认成它。
+    /// 新会话对哪份记录（规则见 `CodeRunSessionMatcher`）。
     static func match(_ pending: [Run], files: [AgentHistorySessionFile],
                       metadata: [String: AgentHistorySessionMetadata], claimed: Set<String>) -> [UUID: String] {
-        var result: [UUID: String] = [:]
-        var taken = claimed
-        let groups = Dictionary(grouping: pending) { "\($0.tool.rawValue)\u{0}\($0.directory)" }
-        for run in pending.sorted(by: { $0.startedAt < $1.startedAt }) {
-            guard groups["\(run.tool.rawValue)\u{0}\(run.directory)"]?.count == 1 else { continue }
-            let candidates = files.filter { file in
-                file.tool == run.tool && !run.knownPaths.contains(file.path) && !taken.contains(file.path)
-                    && file.modifiedAt >= run.startedAt.addingTimeInterval(-60)
-                    && directoryMatches(file, metadata: metadata[file.path], directory: run.directory)
-            }
-            guard let best = candidates.max(by: { $0.modifiedAt < $1.modifiedAt }) else { continue }
-            result[run.id] = best.path
-            taken.insert(best.path)
-        }
-        return result
+        let candidates = files.map { CodeRunSessionMatcher.Candidate(file: $0, metadata: metadata[$0.path]) }
+        return CodeRunSessionMatcher.reconcile(
+            pending: pending.map(pendingRun),
+            candidates: candidates,
+            claimedPaths: claimed,
+            matchSlack: 60,
+            ambiguousPolicy: .skipAmbiguous).matchedPaths
     }
 
-    private static func directoryMatches(_ file: AgentHistorySessionFile, metadata: AgentHistorySessionMetadata?,
-                                         directory: String) -> Bool {
-        let wanted = ClaudeProjectPath.normalized(directory) ?? directory
-        let known = [file.project.directory, metadata?.resumeDirectory, metadata?.lastDirectory]
-            .compactMap { $0.flatMap { ClaudeProjectPath.normalized($0) ?? $0 } }
-        if known.contains(wanted) { return true }
-        return file.tool == .claude && file.project.id == ClaudeProjectPath.encode(wanted)
+    private static func pendingRun(_ run: Run) -> CodeRunSessionMatcher.PendingRun {
+        CodeRunSessionMatcher.PendingRun(
+            id: run.id,
+            tool: run.tool,
+            directory: run.directory,
+            startedAt: run.startedAt,
+            isRunning: !run.isEnded,
+            knownPaths: run.knownPaths,
+            presetSessionID: run.presetSessionID)
     }
 
     /// 列表里没有行的会话：还没对上记录的新会话，或者对上了但那份记录列表里还没列出来（还没重列、被「显示」筛掉了、

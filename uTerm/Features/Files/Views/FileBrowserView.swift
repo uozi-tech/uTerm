@@ -200,27 +200,18 @@ struct FileBrowserContent: View {
                 .foregroundStyle(UD.text2)
 
             UDSegmented(
-                selection: Binding(
-                    get: { model.sortKey },
-                    set: { model.sortKey = $0 }
-                ),
+                selection: Bindable(model).sortKey,
                 options: FileBrowserModel.SortKey.allCases.map { (value: $0, label: $0.label) },
                 labelFont: Self.sortPopoverControlFont
             )
 
             sortToggleRow(
                 label: String(localized: "升序"),
-                binding: Binding(
-                    get: { model.sortAscending },
-                    set: { model.sortAscending = $0 }
-                )
+                binding: Bindable(model).sortAscending
             )
             sortToggleRow(
                 label: String(localized: "文件夹优先"),
-                binding: Binding(
-                    get: { model.foldersFirst },
-                    set: { model.foldersFirst = $0 }
-                )
+                binding: Bindable(model).foldersFirst
             )
         }
         .padding(12)
@@ -393,7 +384,7 @@ struct FileBrowserContent: View {
         .padding(.horizontal, 10)
         .frame(height: Self.rowHeight)
         // 选中态与 entryRow 同款：满宽底色（无左侧强调条，填充即边界）。
-        .background(Rectangle().fill(upSelected ? UD.rowSelected : Color.clear))
+        .background { Rectangle().fill(upSelected ? UD.rowSelected : Color.clear) }
         .hoverBackground(UD.rowHover, isActive: upSelected,
                          rowHover: rowHover, rowID: Self.upRowID)
         .contentShape(Rectangle())
@@ -482,7 +473,7 @@ struct FileBrowserContent: View {
         // 选中态：满宽 UD.rowSelected 底（无左侧强调条，填充即边界），对齐独立窗口
         // SFTPFileTable。底色优先级高于 hover，故选中时给 hoverBackground 传 isActive
         // 让它让位。
-        .background(Rectangle().fill(isSelected ? UD.rowSelected : Color.clear))
+        .background { Rectangle().fill(isSelected ? UD.rowSelected : Color.clear) }
         .hoverBackground(UD.rowHover, isActive: isSelected,
                          rowHover: rowHover, rowID: entry.id)
         .contentShape(Rectangle())

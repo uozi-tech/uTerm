@@ -207,6 +207,36 @@ final class RemoteReconnectTests: XCTestCase {
         XCTAssertTrue(measured, "连上后第一拍心跳就应 ping 一次、拿到往返")
     }
 
+    /// 开着屏幕时网络条件变了，即使没有安静触发，往返读数也按 `activeRoundTripRefresh` 及时刷新，
+    /// 不等平时的 `roundTripRefresh`（15 秒）。
+    func test_round_trip_refreshes_quickly_while_the_screen_is_open() async throws {
+        var heartbeat = RemoteHeartbeat.standard
+        heartbeat.pingInterval = 60
+        heartbeat.roundTripRefresh = 60
+        heartbeat.activeQuietPing = 60
+        heartbeat.activeTick = 0.1
+        heartbeat.activeRoundTripRefresh = 0.3
+        let fixture = try await makeFixture(heartbeat: heartbeat)
+        defer {
+            fixture.server.stop()
+            fixture.proxy.stop()
+            fixture.session.dispose()
+        }
+        let sink = RemoteChannelSink(onOutput: { _ in }, onClosed: { _, _ in })
+        let attachment = try await fixture.client.attach(sessionID: fixture.sessionID,
+                                                         size: RemoteGridSize(cols: 80, rows: 24), sink: sink)
+        attachment.link.expectSteadyTraffic(true)
+        let initial = await waitUntil(3) { fixture.client.roundTripMillis != nil }
+        XCTAssertTrue(initial)
+        XCTAssertLessThan(fixture.client.roundTripMillis ?? .max, 50)
+
+        // 链路突然变慢（单程 80 ms ≈ 往返 160 ms），不再等 60 s 的 `roundTripRefresh`。
+        fixture.proxy.setImpairment(RemoteLinkImpairment(delay: 0.08))
+        let refreshed = await waitUntil(3) { (fixture.client.roundTripMillis ?? 0) >= 120 }
+        XCTAssertTrue(refreshed,
+                      "开着屏幕时网络延迟应在 activeRoundTripRefresh 内刷新，实际 \(String(describing: fixture.client.roundTripMillis))")
+    }
+
     /// 网络一变就问一声：链路已经走不通时不用等完整的判死时限。
     func test_network_change_probe_detects_dead_link_quickly_and_wakes_backoff() async throws {
         let slowPing = RemoteHeartbeat(pingInterval: 60, replyLimit: 600, probeReplyLimit: 0.3, peerSilenceLimit: 600)

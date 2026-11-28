@@ -3,20 +3,18 @@ import SwiftUI
 
 /// 状态栏（28px）：远程路径（mono）+ 文件夹/文件计数 + 传输 Dock。
 /// WS 暗色调色板，对齐设计稿 `pages/sftp.jsx` 的 `SftpStatusBar`。
+///
+/// 直接拿 model、自己读 `transfers`：传输进度每秒更新几百次，只让状态栏这一小块重算，
+/// 不连带浏览器的路径栏、文件表、检视器。
 struct SFTPStatusBar: View {
-    let path: String
-    let entries: [RemoteEntry]
+    let model: FileBrowserModel
     let selectedCount: Int
-    let transfers: [FileBrowserModel.TransferItem]
-    let onCancel: (UUID) -> Void
-    let onCancelAll: () -> Void
-    let onClearFinished: () -> Void
-    let onRetry: (UUID) -> Void
     /// 「打开」出去、保存后自动回传的文件（有才显示；测试夹具不传）。
     var externalOpen: ExternalOpenCoordinator? = nil
 
-    private var folderCount: Int { entries.filter(\.isDirectory).count }
-    private var fileCount: Int { entries.count - folderCount }
+    private var path: String { model.currentPath }
+    private var folderCount: Int { model.sortedEntries.count(where: \.isDirectory) }
+    private var fileCount: Int { model.sortedEntries.count - folderCount }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -37,9 +35,11 @@ struct SFTPStatusBar: View {
             if let externalOpen {
                 ExternalSyncChip(coordinator: externalOpen)
             }
-            SFTPTransfersDock(transfers: transfers,
-                              onCancel: onCancel, onCancelAll: onCancelAll,
-                              onClearFinished: onClearFinished, onRetry: onRetry)
+            SFTPTransfersDock(transfers: model.transfers,
+                              onCancel: { model.cancelTransfer($0) },
+                              onCancelAll: { model.cancelAllActiveTransfers() },
+                              onClearFinished: { model.clearFinishedTransfers() },
+                              onRetry: { model.retryTransfer($0) })
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)

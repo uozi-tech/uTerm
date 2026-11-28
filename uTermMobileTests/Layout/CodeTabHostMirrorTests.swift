@@ -337,6 +337,36 @@ final class CodeTabHostMirrorTests: XCTestCase {
         XCTAssertTrue(mine.runs.runs.isEmpty)
     }
 
+    /// 直连主机标签页里同时有本地会话和镜像会话：Mac 上手动断开镜像会话后，重新接管只重连镜像会话，不碰本地会话。
+    func testTakeoverAgainReconnectsOnlyDisconnectedMirroredHostRunAndKeepsLocalRun() throws {
+        let host = try savedHost()
+        let ws = workspace(knowing: [host])
+        let mine = ws.openHistory(MobileFakeClaudeHistory.tab(host: host, tree: MobileClaudeFixture.standard()))
+        let localRun = mine.runs.startNew(tool: .codex, directory: "/srv/app", terminal: TermTab(host: host))
+        localRun.terminal.controller.state = .disconnected
+        let client = macClient()
+        let (shell, inCode) = (UUID(), UUID())
+        mac(client, sessions: [(shell, local), (inCode, host.id)], codeTabs: [codeTab(server: host.id, runs: [run(inCode)])])
+
+        takeOver(ws, client, focus: shell)
+        let oldMirror = try XCTUnwrap(mine.mirroredTerminal(session: inCode))
+        oldMirror.controller.state = .disconnected
+        XCTAssertFalse(CodeRunPane.offersReconnect(for: try XCTUnwrap(mine.runs.run(id: localRun.id))))
+        XCTAssertTrue(CodeRunPane.offersReconnect(for: try XCTUnwrap(mine.runs.run(id: inCode))))
+
+        // `follow` 不自动重连。
+        XCTAssertTrue(follow(ws, client).opened.isEmpty)
+        XCTAssertTrue(mine.mirroredTerminal(session: inCode) === oldMirror)
+
+        // 重新 `takeOver`：只换掉镜像的死终端，本地会话原封不动。
+        let again = takeOver(ws, client, focus: inCode)
+        XCTAssertEqual(again.opened.compactMap { $0.remote?.sessionID }, [inCode])
+        let freshMirror = try XCTUnwrap(mine.mirroredTerminal(session: inCode))
+        XCTAssertFalse(freshMirror === oldMirror)
+        XCTAssertTrue(mine.runs.run(id: localRun.id)?.terminal === localRun.terminal)
+        XCTAssertEqual(mine.runs.runs.map(\.id), [localRun.id, inCode])
+    }
+
     // MARK: - 操作
 
     private final class MacActions {

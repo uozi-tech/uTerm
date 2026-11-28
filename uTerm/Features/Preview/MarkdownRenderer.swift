@@ -39,7 +39,7 @@ struct MarkdownRenderer: View {
                     style: .preview,
                     imageLoader: imageLoader,
                     maxBlocks: effectiveLimit,
-                    moreBlocks: { remaining in AnyView(moreButton(remaining: remaining)) })
+                    moreBlocks: $blockLimit)
                     .padding(.vertical, 4)
             }
             .onChange(of: jump) { _, jump in
@@ -63,31 +63,5 @@ struct MarkdownRenderer: View {
             await Task.yield()
             proxy.scrollTo(anchor, anchor: .top)
         }
-    }
-
-    private func moreButton(remaining: Int) -> some View {
-        HStack {
-            Spacer(minLength: 0)
-            Button {
-                blockLimit = MarkdownBlockWindow.expanded(
-                    effectiveLimit, total: effectiveLimit + remaining)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text("继续渲染（还有 \(remaining) 块）")
-                        .font(.system(size: 11))
-                }
-                .foregroundStyle(UD.text3)
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(Capsule().fill(UD.fillSoft))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.udPlain)
-            .accessibilityLabel("继续渲染，还有 \(remaining) 块未渲染")
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 10)
     }
 }

@@ -16,7 +16,7 @@ struct RemoteCapabilitiesGroup: View {
                       footer: String(localized: "本机终端由 uTerm 内置的辅助程序启动（不受 App 沙盒限制，才能读写你的主目录），这台 Mac 上会同时打开对应的窗口，手机断开后窗口保留，可以继续使用。有设备查看屏幕时，屏幕顶部会持续显示提示，可随时断开。")) {
             SettingsRow(label: String(localized: "允许打开本机终端"),
                         hint: String(localized: "配对过的设备可以在这台 Mac 上新开一个终端（你的登录 shell）")) {
-                UDToggle(Binding(get: { settings.isLocalShellEnabled }, set: { settings.isLocalShellEnabled = $0 }))
+                UDToggle(Bindable(settings).isLocalShellEnabled)
             }
             if settings.isLocalShellEnabled {
                 // 正常时只显示状态；连不上才给「重试」（正常还放个「检查」按钮像是要用户做什么）。
@@ -33,7 +33,7 @@ struct RemoteCapabilitiesGroup: View {
 
             SettingsRow(label: String(localized: "允许远程桌面"),
                         hint: String(localized: "查看这台 Mac 的屏幕；有「辅助功能」授权时还能操作鼠标和键盘")) {
-                UDToggle(Binding(get: { settings.isDesktopEnabled }, set: { settings.isDesktopEnabled = $0 }))
+                UDToggle(Bindable(settings).isDesktopEnabled)
             }
             if settings.isDesktopEnabled {
                 if permissions.isLoaded {
@@ -61,14 +61,12 @@ struct RemoteCapabilitiesGroup: View {
                 }
                 SettingsRow(label: String(localized: "允许传输声音"),
                             hint: String(localized: "查看屏幕时把这台 Mac 的声音传到手机，在手机上打开扬声器后才传输。沿用「屏幕录制」授权，不需要其他权限")) {
-                    UDToggle(Binding(get: { settings.isDesktopAudioEnabled },
-                                     set: { settings.isDesktopAudioEnabled = $0 }))
+                    UDToggle(Bindable(settings).isDesktopAudioEnabled)
                 }
                 .settingsNested()
                 SettingsRow(label: String(localized: "允许远程解锁"),
                             hint: String(localized: "Mac 锁屏时，配对过的设备能用登录密码解锁并进入帘幕（屏幕变黑、暂停本机键鼠和扬声器）；屏上弹出要触控 ID 或密码的验证框时，也能替它填入登录密码")) {
-                    UDToggle(Binding(get: { settings.isDesktopUnlockEnabled },
-                                     set: { settings.isDesktopUnlockEnabled = $0 }))
+                    UDToggle(Bindable(settings).isDesktopUnlockEnabled)
                 }
                 .settingsNested()
                 if let viewer = server.desktopViewer {

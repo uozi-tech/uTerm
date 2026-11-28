@@ -61,6 +61,30 @@ extension ClaudeHistoryTab {
         return opened
     }
 
+    /// 重新接管这台 Mac 时，接入已经结束的镜像会话（在 Mac 上手动断开、被别的设备接管、上次接入失败）换上新终端，
+    /// 不然就是一张死画面（同 `MobileWorkspace.openRemoteTabs` 对普通远控标签页的处理）。
+    /// 只换 Mac 上仍在运行且在会话列表里的；还接着的不动。返回换上的新终端（由工作区屏去连）。
+    func reconnectEndedMirroredRuns(in info: RemoteCodeTabInfo, listed: Set<UUID>, client: RemoteMacClient) -> [TermTab] {
+        let liveOnMac = Set(info.runs.filter { $0.endedAt == nil && listed.contains($0.session) }.map(\.session))
+        var opened: [TermTab] = []
+        for run in runs.runs where run.isMirrored && liveOnMac.contains(run.id) {
+            switch run.terminal.controller.state {
+            case .disconnected, .failed:
+                let fresh = TermTab(host: client.tabHost(for: run.id),
+                                    remote: MRemoteSource(client: client, sessionID: run.id))
+                guard let old = runs.replaceMirroredTerminal(run.id, with: fresh) else { continue }
+                old.controller.resignKeyboard()
+                old.controller.close()
+                old.agent.dispose()
+                old.agentTasks.cancelAll()
+                opened.append(fresh)
+            case .idle, .connecting, .connected:
+                break
+            }
+        }
+        return opened
+    }
+
     /// 镜像着的会话的终端（按 Mac 上的会话 id 找）。
     func mirroredTerminal(session: UUID) -> TermTab? {
         guard let run = runs.run(id: session), run.isMirrored else { return nil }

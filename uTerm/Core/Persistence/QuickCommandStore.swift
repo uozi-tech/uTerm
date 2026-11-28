@@ -33,7 +33,7 @@ struct QuickCommandStore {
                                aiAssisted: aiAssisted,
                                sortOrder: nextSortOrder())
         context.insert(cmd)
-        try? context.save()
+        context.saveOrLog("新建快捷命令")
         return cmd
     }
 
@@ -45,13 +45,13 @@ struct QuickCommandStore {
         cmd.command = command.trimmingCharacters(in: .whitespacesAndNewlines)
         cmd.intent = intent.trimmingCharacters(in: .whitespacesAndNewlines)
         cmd.aiAssisted = aiAssisted
-        try? context.save()
+        context.saveOrLog("修改快捷命令")
     }
 
     /// 仅切 AI 介入开关（详情面板直接开 / 关）。
     func setAIAssisted(_ cmd: QuickCommand, _ on: Bool) {
         cmd.aiAssisted = on
-        try? context.save()
+        context.saveOrLog("切换快捷命令的 AI 辅助")
     }
 
     /// 删命令：连带删它的全部执行日志（仿 `WelcomeView.deleteProfile` 连带删规则），同事务 save。
@@ -63,7 +63,7 @@ struct QuickCommandStore {
             context.delete(run)
         }
         context.delete(cmd)
-        try? context.save()
+        context.saveOrLog("删除快捷命令")
     }
 
     // MARK: - 执行日志
@@ -95,7 +95,7 @@ struct QuickCommandStore {
             cmd.lastRunAt = startedAt
             cmd.runCount += 1
         }
-        try? context.save()
+        context.saveOrLog("记录快捷命令的执行结果")
         return run
     }
 
@@ -105,7 +105,7 @@ struct QuickCommandStore {
     func recordInvocation(_ cmd: QuickCommand, at: Date = Date()) {
         cmd.lastRunAt = at
         cmd.runCount += 1
-        try? context.save()
+        context.saveOrLog("记录快捷命令的调用")
     }
 
     /// 物理删除超过 30 天的执行记录（含其 `aiRecordJSON`），确保「自动清理」语义。
@@ -117,6 +117,6 @@ struct QuickCommandStore {
         let expired = (try? context.fetch(descriptor)) ?? []
         guard !expired.isEmpty else { return }
         for run in expired { context.delete(run) }
-        try? context.save()
+        context.saveOrLog("清理过期的执行记录")
     }
 }

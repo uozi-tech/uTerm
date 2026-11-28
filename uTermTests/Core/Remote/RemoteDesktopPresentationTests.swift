@@ -26,10 +26,10 @@ final class RemoteDesktopPresentationTests: XCTestCase {
         }
     }
 
-    /// 读数分项：老 Mac 不报延迟、没开声音时对应的项不出现；数值、单位、补充读数各归各的。
+    /// 读数分项：老 Mac 不报画面延迟、首次 ping 未回、没开声音时对应的项不出现；数值、单位、补充读数各归各的。
     func test_stat_items_follow_what_is_measured() {
         let video = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 4.6, megabitsPerSecond: 13.52, decodeMillis: 5.94)
-        let bare = RemoteDesktopStat.items(latency: nil, video: video, audio: nil)
+        let bare = RemoteDesktopStat.items(latency: nil, networkMillis: nil, video: video, audio: nil)
         XCTAssertEqual(bare.map(\.kind), [.frameRate, .bitrate, .decode])
         XCTAssertEqual(bare.map(\.value), ["5", "13.5", "5.9"])
         XCTAssertEqual(bare.map(\.unit), ["fps", "Mbps", "ms"])
@@ -38,25 +38,32 @@ final class RemoteDesktopPresentationTests: XCTestCase {
         audio.bufferedMillis = 88
         audio.targetMillis = 150
         let full = RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 30, p95Millis: 128),
-                                           video: video, audio: audio)
-        XCTAssertEqual(full.map(\.kind), [.latency, .frameRate, .bitrate, .decode, .audio], "延迟放最前")
-        XCTAssertEqual(full.first?.value, "30")
-        XCTAssertEqual(full.first?.detail, "p95 128")
+                                           networkMillis: 18, video: video, audio: audio)
+        XCTAssertEqual(full.map(\.kind), [.latency, .network, .frameRate, .bitrate, .decode, .audio], "延迟与网络放最前")
+        XCTAssertEqual(full[0].value, "30")
+        XCTAssertEqual(full[0].detail, "p95 128")
+        XCTAssertEqual(full[1].value, "18")
+        XCTAssertEqual(full[1].unit, "ms")
+        XCTAssertNil(full[1].detail)
         XCTAssertEqual(full.last?.value, "88")
         XCTAssertEqual(full.last?.detail?.contains("150"), true)
         XCTAssertEqual(full.last?.detail?.contains("·"), false, "没补过洞就不写补洞")
 
+        let networkOnly = RemoteDesktopStat.items(latency: nil, networkMillis: 12, video: video, audio: nil)
+        XCTAssertEqual(networkOnly.map(\.kind), [.network, .frameRate, .bitrate, .decode], "老 Mac 不报画面延迟时仍显示网络延迟")
+
         audio.counters.concealed = 3
-        let concealed = RemoteDesktopStat.items(latency: nil, video: video, audio: audio)
+        let concealed = RemoteDesktopStat.items(latency: nil, networkMillis: nil, video: video, audio: audio)
         XCTAssertEqual(concealed.last?.detail?.hasSuffix("3"), true, "补过洞才写累计数")
         XCTAssertFalse(RemoteDesktopStat.spokenText(full).isEmpty)
+        XCTAssertTrue(RemoteDesktopStat.spokenText(full).contains("18 ms"))
     }
 
-    /// 变色：延迟过 100 ms 黄、过 200 ms 红；解码超过 60 Hz 的一帧时间黄；帧率、码率低不算问题。
+    /// 变色：画面延迟与网络延迟过 100 ms 黄、过 200 ms 红；解码超过 60 Hz 的一帧时间黄；帧率、码率低不算问题。
     func test_stat_levels() {
         func latencyLevel(_ p50: Int) -> RemoteDesktopStat.Level? {
             RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: p50, p95Millis: 500),
-                                    video: .init(), audio: nil).first?.level
+                                    networkMillis: nil, video: .init(), audio: nil).first?.level
         }
         XCTAssertEqual(latencyLevel(30), .normal, "只看中位数，p95 高不变色")
         XCTAssertEqual(latencyLevel(99), .normal)
@@ -64,8 +71,17 @@ final class RemoteDesktopPresentationTests: XCTestCase {
         XCTAssertEqual(latencyLevel(199), .warning)
         XCTAssertEqual(latencyLevel(200), .poor)
 
+        func networkLevel(_ millis: Int) -> RemoteDesktopStat.Level? {
+            RemoteDesktopStat.items(latency: nil, networkMillis: millis, video: .init(), audio: nil).first?.level
+        }
+        XCTAssertEqual(networkLevel(18), .normal)
+        XCTAssertEqual(networkLevel(99), .normal)
+        XCTAssertEqual(networkLevel(100), .warning)
+        XCTAssertEqual(networkLevel(199), .warning)
+        XCTAssertEqual(networkLevel(200), .poor)
+
         func levels(_ video: RemoteDesktopReceiverStats.Snapshot) -> [RemoteDesktopStat.Level] {
-            RemoteDesktopStat.items(latency: nil, video: video, audio: nil).map(\.level)
+            RemoteDesktopStat.items(latency: nil, networkMillis: nil, video: video, audio: nil).map(\.level)
         }
         XCTAssertEqual(levels(.init(framesPerSecond: 1, megabitsPerSecond: 0.1, decodeMillis: 6)),
                        [.normal, .normal, .normal], "画面不动时帧率、码率本来就低")

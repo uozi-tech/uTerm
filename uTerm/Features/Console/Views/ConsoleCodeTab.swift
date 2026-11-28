@@ -184,7 +184,7 @@ struct ConsoleDetailView: View {
 
     private var chat: some View {
         ConsoleChatView(hub: hub, isRunning: isRunning, onShowTerminal: { showsTerminal = true },
-                        directory: profile.directory)
+                        onRestart: { Task { await runtime.restart(profile.id) } }, directory: profile.directory)
     }
 
     private var header: some View {
@@ -272,12 +272,10 @@ struct ConsoleProfileEditor: View {
     let onSave: (ConsoleProfile) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var model: String
-    @State private var remoteControl: Bool
 
     init(profile: ConsoleProfile, isNew: Bool, onSave: @escaping (ConsoleProfile) -> Void) {
         _profile = State(initialValue: profile)
         _model = State(initialValue: profile.model ?? "")
-        _remoteControl = State(initialValue: profile.remoteControl == true)
         self.isNew = isNew
         self.onSave = onSave
     }
@@ -286,7 +284,6 @@ struct ConsoleProfileEditor: View {
         var saved = profile
         saved.directory = profile.directory.trimmingCharacters(in: .whitespacesAndNewlines)
         saved.model = model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model.trimmingCharacters(in: .whitespaces)
-        saved.remoteControl = remoteControl ? true : nil
         if saved.name.trimmingCharacters(in: .whitespaces).isEmpty {
             saved.name = ConsoleProfile.defaultName(for: saved.directory)
         }
@@ -362,21 +359,6 @@ struct ConsoleProfileEditor: View {
             FormField(label: String(localized: "模型（可选）")) {
                 UDTextField(placeholder: String(localized: "默认", comment: "新建控制台：模型留空时用 Claude Code 自己的缺省"),
                             text: $model, errorMessage: failure == .model ? failure?.message : nil)
-            }
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("推送到手机")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(UD.text)
-                    Text("带上 Claude Code 的 Remote Control：要你决定时经 Claude App 推送到手机（需要登录 claude.ai 账号）。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(UD.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                // `UDToggle` 自己没有读屏标签：把左边的标题交给它。
-                UDToggle($remoteControl)
-                    .accessibilityLabel(Text("推送到手机"))
             }
             if let failure, ![.directory, .startPrompt, .model].contains(failure) {
                 hint(failure.message, isError: true)

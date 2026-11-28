@@ -46,8 +46,10 @@ struct ParallelRunWindowView: View {
             .frame(minWidth: 760, minHeight: 540)
             .ignoresSafeArea(.container, edges: .top)
             .background(UD.bg)
-            .background(WorkspaceWindowChrome(serverName: chromeTitle))
+            .background { WorkspaceWindowChrome(serverName: chromeTitle) }
             .task(id: windowID?.commandID) { buildModelIfNeeded() }
+            // 新 Mac 第一次启动时 CloudKit 还在导入，命令 / 主机晚到：到了再建，不然一直停在「没有可执行的目标主机」。
+            .onChange(of: targets.map(\.id)) { buildModelIfNeeded() }
     }
 
     private var chromeTitle: String {
@@ -61,7 +63,7 @@ struct ParallelRunWindowView: View {
                 ParallelRunTitleBar(commandName: model.commandName,
                                     aiAssisted: model.aiAssisted,
                                     total: model.total,
-                                    mode: Binding(get: { model.mode }, set: { model.mode = $0 }),
+                                    mode: Bindable(model).mode,
                                     running: !model.allDone,
                                     onRerun: { model.rerun() },
                                     onClose: { dismiss() })
@@ -108,7 +110,7 @@ struct ParallelRunWindowView: View {
             }
             .frame(height: 38)
             .frame(maxWidth: .infinity)
-            .background(WindowDragHandle())
+            .background { WindowDragHandle() }
             .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
 
             VStack(spacing: 12) {

@@ -163,22 +163,26 @@ private struct MMDBlockView: View {
     var isStreaming: Bool = false
     @Environment(\.mMarkdownImageLoader) private var imageLoader
 
+    /// 不包 `AnyView`（同 Mac 的 `MDBlockView`）：类型擦除每次都要动态比对、流式时块的类型一变就整块拆了重建。
+    /// 外面包一层 `VStack`，每块是一个视图，不是裸 `switch`。
     var body: some View {
-        switch block {
-        case let h as Heading:         AnyView(headingView(h))
-        case let p as Paragraph:
-            if let imageLoader, MarkdownParagraphLayout.hasImages(p) {
-                AnyView(paragraphWithImages(p, loader: imageLoader))
-            } else {
-                AnyView(MMDInlineView(node: p))
+        VStack(alignment: .leading, spacing: 0) {
+            switch block {
+            case let h as Heading:         headingView(h)
+            case let p as Paragraph:
+                if let imageLoader, MarkdownParagraphLayout.hasImages(p) {
+                    paragraphWithImages(p, loader: imageLoader)
+                } else {
+                    MMDInlineView(node: p)
+                }
+            case let cb as CodeBlock:      MChatCodeBlock(code: cb.code, language: cb.language, isStreaming: isStreaming)
+            case let ul as UnorderedList:  listView(items: Array(ul.listItems), ordered: false)
+            case let ol as OrderedList:    listView(items: Array(ol.listItems), ordered: true)
+            case let bq as BlockQuote:     blockQuoteView(bq)
+            case let tbl as MarkdownTable: tableView(tbl)
+            case is ThematicBreak:         Rectangle().fill(M.divider).frame(height: 1).padding(.vertical, 4)
+            default:                       EmptyView()
             }
-        case let cb as CodeBlock:      AnyView(MChatCodeBlock(code: cb.code, language: cb.language, isStreaming: isStreaming))
-        case let ul as UnorderedList:  AnyView(listView(items: Array(ul.listItems), ordered: false))
-        case let ol as OrderedList:    AnyView(listView(items: Array(ol.listItems), ordered: true))
-        case let bq as BlockQuote:     AnyView(blockQuoteView(bq))
-        case let tbl as MarkdownTable: AnyView(tableView(tbl))
-        case is ThematicBreak:         AnyView(Rectangle().fill(M.divider).frame(height: 1).padding(.vertical, 4))
-        default:                       AnyView(EmptyView())
         }
     }
 
@@ -263,11 +267,11 @@ private struct MMDBlockView: View {
                     }
                 }
                 .padding(.vertical, 4).padding(.horizontal, 6)
-                .overlay(Rectangle().fill(M.divider).frame(height: 0.5), alignment: .top)
+                .overlay(alignment: .top) { Rectangle().fill(M.divider).frame(height: 0.5) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: MRadius.xs).stroke(M.border, lineWidth: 0.5))
+        .background { RoundedRectangle(cornerRadius: MRadius.xs).stroke(M.border, lineWidth: 0.5) }
     }
 }
 
@@ -334,7 +338,8 @@ private struct MMDInlineView: View {
                 }
                 result.append(a)
             case let img as MarkdownImage:
-                var a = AttributedString("[image: \(img.source ?? "")]")
+                var a = AttributedString(String(localized: "[图片：\(img.source ?? "")]",
+                                                comment: "Markdown 里没画出来的图片：占位文字，后面是图片地址"))
                 a.foregroundColor = M.text3
                 result.append(a)
             case is LineBreak: result.append(AttributedString("\n"))
@@ -356,6 +361,8 @@ struct MChatCodeBlock: View {
     var isStreaming: Bool = false
 
     @State private var copied = false
+    /// 每拷贝一次加一：「已拷贝」的复位挂在它上面（`.task(id:)`），连点两下时第一次的计时器不会提前复位。
+    @State private var copiedToken = 0
 
     private var trimmed: String { code.trimmingCharacters(in: .newlines) }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: MRadius.md, style: .continuous) }
@@ -371,8 +378,14 @@ struct MChatCodeBlock: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(shape.fill(M.inputBg))
+        .background { shape.fill(M.inputBg) }
         .clipShape(shape)
+        .task(id: copiedToken) {
+            guard copiedToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
     }
 
     private var header: some View {
@@ -383,7 +396,7 @@ struct MChatCodeBlock: View {
             Button {
                 UIPasteboard.general.string = trimmed
                 copied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+                copiedToken += 1
             } label: {
                 HStack(spacing: 4) {
                     MIcon(name: copied ? "check" : "copy", size: 11, color: copied ? M.success : M.text3)

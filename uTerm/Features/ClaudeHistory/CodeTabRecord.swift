@@ -23,9 +23,13 @@ nonisolated struct CodeRunRecord: Codable, Equatable, Sendable {
     var marker: String?
     /// 右边看的是它的记录（「终端 / 记录」切到了「记录」）。没有 = 看终端。
     var showsTranscript: Bool?
+    /// 还没对上记录的新会话起的时候定好的会话 ID（`CodeTabModel.Run.presetSessionID`）：接回后照旧按它认记录，
+    /// 不退回去按目录与时间猜。没定的为 nil。
+    var presetSessionID: String?
 
     init(session: UUID, tool: AgentHistoryTool, sessionID: String?, directory: String, startedAt: Date,
-         marker: String? = nil, showsTranscript: Bool? = nil) {
+         marker: String? = nil, showsTranscript: Bool? = nil, presetSessionID: String? = nil) {
+        self.presetSessionID = presetSessionID
         self.session = session
         self.tool = tool.rawValue
         self.sessionID = sessionID

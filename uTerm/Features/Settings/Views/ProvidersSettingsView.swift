@@ -11,6 +11,16 @@ struct ProvidersSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \AIProvider.sortOrder) private var providers: [AIProvider]
     @State private var selectedID: UUID?
+    /// 等用户确认要删的服务（连同钥匙串里的 API Key 一起删，删了找不回）。
+    /// 存 ID 和名字而不是模型对象：对话框退场时还会读它，那时模型已经删掉了。
+    @State private var pendingDelete: PendingDelete?
+    /// 删不掉（钥匙串锁着、存不进去）时的说明；行和 API Key 都还在。
+    @State private var deleteError: String?
+
+    private struct PendingDelete {
+        let id: UUID
+        let name: String
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -23,6 +33,23 @@ struct ProvidersSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             if selectedID == nil { selectedID = providers.first?.id }
+        }
+        .confirmationDialog(
+            "删除模型服务？",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { pending in
+            Button("删除", role: .destructive) { delete(id: pending.id) }
+            Button("取消", role: .cancel) {}
+        } message: { pending in
+            Text("「\(pending.name)」和保存在钥匙串里的 API Key 会一起删除，不能恢复。")
+        }
+        .alert("无法删除模型服务", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
+               presenting: deleteError) { _ in
+            Button("好", role: .cancel) {}
+        } message: { message in
+            Text(verbatim: message)
         }
     }
 
@@ -66,7 +93,7 @@ struct ProvidersSettingsView: View {
             HStack(spacing: 6) {
                 UDAddButton(title: String(localized: "添加服务")) { addProvider() }
                     .help("添加模型服务")
-                UDIconButton(systemImage: "trash", size: 32, style: .danger) { deleteSelected() }
+                UDIconButton(systemImage: "trash", size: 32, style: .danger) { requestDeleteSelected() }
                     .disabled(selectedID == nil)
                     .help("删除选中的模型服务")
                     .accessibilityLabel("删除选中的模型服务")
@@ -102,11 +129,33 @@ struct ProvidersSettingsView: View {
         selectedID = ProviderManagement.add(in: modelContext).id
     }
 
-    private func deleteSelected() {
-        guard let id = selectedID,
-              let p = providers.first(where: { $0.id == id }) else { return }
-        ProviderManagement.delete(p, in: modelContext)
-        selectedID = providers.first?.id
+    private func requestDeleteSelected() {
+        guard let id = selectedID, let provider = providers.first(where: { $0.id == id }) else { return }
+        pendingDelete = PendingDelete(id: id,
+                                      name: provider.name.isEmpty ? String(localized: "未命名") : provider.name)
+    }
+
+    private func delete(id: UUID) {
+        pendingDelete = nil
+        guard let provider = providers.first(where: { $0.id == id }) else { return }
+        // 下一个选中项要在删之前从当前列表里挑：删完 `providers` 还是删之前的快照，
+        // 取 `first` 可能正好是刚删的那个，右边就落到「从左侧选择…」。
+        let next = Self.selection(afterDeleting: provider.id, in: providers.map(\.id))
+        do {
+            try ProviderManagement.delete(provider, in: modelContext)
+        } catch {
+            deleteError = error.localizedDescription
+            return
+        }
+        selectedID = next
+    }
+
+    /// 删掉 `id` 之后选谁：原位置的下一个，删的是最后一个就选上一个，删光了是 nil。
+    nonisolated static func selection(afterDeleting id: UUID, in ids: [UUID]) -> UUID? {
+        guard let index = ids.firstIndex(of: id) else { return ids.first }
+        let remaining = ids.filter { $0 != id }
+        guard !remaining.isEmpty else { return nil }
+        return remaining[min(index, remaining.count - 1)]
     }
 }
 
@@ -136,10 +185,10 @@ private struct ProviderRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(selected ? UD.accentSoft : (hovering ? UD.rowHover : Color.clear))
-        )
+        }
         .onHover { hovering = $0 }
     }
 }

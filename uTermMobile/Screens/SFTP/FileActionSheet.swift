@@ -113,7 +113,7 @@ struct PermissionGrid: View {
         }
         .background(M.canvas)
         .safeAreaInset(edge: .top, spacing: 0) { MSheetNavHeader(title: String(localized: "权限", comment: "文件权限")) }
-        .toolbar(.hidden, for: .navigationBar)   // 整栈隐藏系统栏：下钻全程 top inset 恒定
+        .toolbarVisibility(.hidden, for: .navigationBar)   // 整栈隐藏系统栏：下钻全程 top inset 恒定
     }
 }
 
@@ -141,7 +141,7 @@ struct FileInfoView: View {
         }
         .background(M.canvas)
         .safeAreaInset(edge: .top, spacing: 0) { MSheetNavHeader(title: String(localized: "简介", comment: "文件简介")) }
-        .toolbar(.hidden, for: .navigationBar)   // 整栈隐藏系统栏：下钻全程 top inset 恒定
+        .toolbarVisibility(.hidden, for: .navigationBar)   // 整栈隐藏系统栏：下钻全程 top inset 恒定
     }
 }
 
@@ -202,7 +202,7 @@ struct FileActionSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(M.canvas)
-            .toolbar(.hidden, for: .navigationBar)   // 根（动作单）自绘头部；整栈同一隐藏 API → 下钻无栏过渡
+            .toolbarVisibility(.hidden, for: .navigationBar)   // 根（动作单）自绘头部；整栈同一隐藏 API → 下钻无栏过渡
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

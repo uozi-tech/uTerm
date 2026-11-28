@@ -561,9 +561,9 @@ nonisolated final class RemoteLink: @unchecked Sendable {
             // 已经有一个在等回音就不再发：重发会把等回音的计时清零；KCP 可靠送达，回音迟早会来。
             return
         }
-        // 数据报一直在到时 `quiet` 不会涨：一阵没有回应也要问一声，否则单向断要等 `roundTripRefresh` 才发 ping。
+        // 数据报一直在到时 `quiet` 不会涨：一阵没有回应也要问一声，否则单向断要等刷新周期才发 ping。
         if quiet > heartbeat.activeQuietPing || controlQuiet > heartbeat.activeQuietPing
-            || secondsSinceLastPing > heartbeat.roundTripRefresh {
+            || secondsSinceLastPing > heartbeat.activeRoundTripRefresh {
             sendOnQueue(RemoteMessage(.ping))
         }
     }

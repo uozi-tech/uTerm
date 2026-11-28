@@ -844,7 +844,7 @@ final class RemoteMacClient: Identifiable {
             let millis = precise.map { Int($0.rounded()) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    client?.roundTripMillis = millis
+                    if client?.roundTripMillis != millis { client?.roundTripMillis = millis }
                     client?.finishPong(token: nil, millis: precise)
                 }
             }

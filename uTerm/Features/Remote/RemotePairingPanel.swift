@@ -88,6 +88,8 @@ private struct RemotePairingPanelView: View {
     /// 上一次输的不对，还没开始输下一次：格子描红。
     @State private var wrong = false
     @State private var shakes = 0
+    /// 输满后等一下再核对；面板关掉时取消，不在已关的面板上再核对一次。
+    @State private var checkTask: Task<Void, Never>?
 
     private var digits: String { text.filter(\.isNumber) }
 
@@ -111,7 +113,12 @@ private struct RemotePairingPanelView: View {
             // 输满六位自动核对：对了就是「允许」，不用再点按钮。
             UCodeField(code: $text, isError: wrong, shakes: shakes) { _ in
                 // 让最后一位显示出来再核对。
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { check() }
+                checkTask?.cancel()
+                checkTask = Task {
+                    try? await Task.sleep(for: .milliseconds(180))
+                    guard !Task.isCancelled else { return }
+                    check()
+                }
             }
             HStack {
                 Spacer()
@@ -124,6 +131,7 @@ private struct RemotePairingPanelView: View {
         .onChange(of: text) { _, value in
             if !value.isEmpty { wrong = false }
         }
+        .onDisappear { checkTask?.cancel() }
     }
 
     private func check() {

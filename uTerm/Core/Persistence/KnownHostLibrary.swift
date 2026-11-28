@@ -12,6 +12,6 @@ enum KnownHostLibrary {
                        legacyConsent: LegacyAlgorithmConsent = .shared) {
         legacyConsent.remove(host: host.host, port: host.port)
         context.delete(host)
-        try? context.save()
+        context.saveOrLog("删除已知主机指纹")
     }
 }

@@ -117,7 +117,7 @@ struct KeyImportView: View {
                 .accessibilityLabel("私钥内容")
         }
         .frame(minHeight: 200, maxHeight: 300)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
         .overlay {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)

@@ -12,7 +12,10 @@ struct AgentTranscriptMessages: View {
     let transcript: AgentTranscriptModel
     let onOpenSubagent: (AgentSubagentLink) -> Void
 
-    @State private var expanded: Set<String> = []
+    /// 展开了哪些块：每个键单独可观察，展开一块只重画那一块，不让所有已建出来的行都重算。
+    @State private var expansion = AgentTranscriptExpansion()
+    /// 排好的行按条目缓存：body 因为跟随末尾、高亮、新消息提示重算时不把所有条目重排一遍。
+    @State private var layoutCache = AgentTranscriptLayoutCache()
     @State private var pendingAnchor: String?
 
     private let style = AgentTranscriptStyle.platform
@@ -36,9 +39,8 @@ struct AgentTranscriptMessages: View {
     }
 
     private var messages: some View {
-        let items = transcript.items
         // 连续的工具调用折成一行；派出了子代理的那次单独一行，入口露在外面。
-        let layout = AgentTranscriptLayout(items: items) { transcript.subagentLink(for: $0) == nil }
+        let layout = layoutCache.layout(for: transcript)
         // 末尾这一段（打开时读进来的那一页，加上之后接在末尾的）从这一行起，整段排。
         let tailStart = layout.eagerTailStart(from: transcript.tailStartID)
         return ScrollViewReader { proxy in
@@ -116,14 +118,17 @@ struct AgentTranscriptMessages: View {
             .id(row.id)
     }
 
-    @ViewBuilder private func rowView(_ entry: AgentTranscriptEntry, showsTaskLabel: Bool) -> some View {
-        switch entry {
-        case .item(let item):
-            AgentTranscriptRow(item: item, showsTaskLabel: showsTaskLabel, subagent: subagentLink(item),
-                               onOpenSubagent: onOpenSubagent, isHighlighted: item.id == transcript.highlightedItemID,
-                               expanded: $expanded)
-        case .tools(let group):
-            AgentToolGroupRow(group: group, highlightedID: transcript.highlightedItemID, expanded: $expanded)
+    /// 外面包一层 `VStack`：懒栈里每行是一个视图，不是裸 `switch`（裸的走慢路径）。
+    private func rowView(_ entry: AgentTranscriptEntry, showsTaskLabel: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch entry {
+            case .item(let item):
+                AgentTranscriptRow(item: item, showsTaskLabel: showsTaskLabel, subagent: subagentLink(item),
+                                   onOpenSubagent: onOpenSubagent, isHighlighted: item.id == transcript.highlightedItemID,
+                                   expansion: expansion)
+            case .tools(let group):
+                AgentToolGroupRow(group: group, highlightedID: transcript.highlightedItemID, expansion: expansion)
+            }
         }
     }
 
@@ -135,7 +140,9 @@ struct AgentTranscriptMessages: View {
     /// 搜索命中的那一条：在折起来的组里就先展开，再滚到中间（等这一轮布局完）。
     private func focusHighlight(_ layout: AgentTranscriptLayout, proxy: ScrollViewProxy) {
         guard let id = transcript.highlightedItemID else { return }
-        let rowID = layout.reveal(id, expanding: &expanded)
+        var opened: Set<String> = []
+        let rowID = layout.reveal(id, expanding: &opened)
+        for key in opened { expansion.set(key, true) }
         Task { @MainActor in proxy.scrollTo(rowID, anchor: .center) }
     }
 
@@ -180,12 +187,13 @@ nonisolated struct AgentTranscriptStyle: Sendable {
 
     var detailIndent: CGFloat { iconWidth + lineSpacing }
 
+    /// 手机上跟着「文字大小」缩放（`Font.scaledSystem`），Mac 上同 `.system(size:)`。
     func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size + textBump, weight: weight)
+        .scaledSystem(size: size + textBump, weight: weight)
     }
 
     func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        UD.mono(size + textBump, weight: weight)
+        .scaledSystem(size: size + textBump, weight: weight, design: .monospaced)
     }
 
     #if os(macOS)
@@ -195,9 +203,10 @@ nonisolated struct AgentTranscriptStyle: Sendable {
         bubbleInset: 64, bubbleRadius: 14, cardRadius: 8, surface: UD.fillSoft,
         wrapsLongLines: true, copiesEveryRow: true, noticeLineLimit: 2, anchorsGrowthToEnd: true)
     #else
+    // 可展开那一行：最小高度 36 加上下各 4 的内边距，点按区 44pt。
     static let platform = AgentTranscriptStyle(
         textBump: 1, titleSize: 14.5, bannerShowsIcon: false, columnPadding: 16, topPadding: 14, bottomAnchorHeight: 2,
-        iconWidth: 15, lineSpacing: 8, lineMinHeight: 32, revealsChevronOnHover: false,
+        iconWidth: 15, lineSpacing: 8, lineMinHeight: 36, revealsChevronOnHover: false,
         bubbleInset: 40, bubbleRadius: 16, cardRadius: 10, surface: UD.fillFaint,
         wrapsLongLines: false, copiesEveryRow: false, noticeLineLimit: 3, anchorsGrowthToEnd: false)
     #endif
@@ -217,11 +226,55 @@ private struct AgentTranscriptGrowthAnchor: ViewModifier {
     }
 }
 
-extension Binding where Value == Set<String> {
-    /// 展开状态：集合里有这个键就是展开的。
-    func contains(_ key: String) -> Binding<Bool> {
-        Binding<Bool>(get: { wrappedValue.contains(key) },
-                      set: { if $0 { wrappedValue.insert(key) } else { wrappedValue.remove(key) } })
+/// 对话里展开了哪些块（`AgentTranscriptKey` 的键）。每个键一个可观察的小盒子：读的是哪一块就只有那一块跟着它更新；
+/// 行拿到的是这个对象（按身份比较），展开别的块时行的输入不变、不重算。
+@MainActor
+final class AgentTranscriptExpansion {
+    @Observable
+    final class Slot {
+        var isOn = false
+    }
+
+    private var slots: [String: Slot] = [:]
+
+    private func slot(_ key: String) -> Slot {
+        if let slot = slots[key] { return slot }
+        let slot = Slot()
+        slots[key] = slot
+        return slot
+    }
+
+    func isOn(_ key: String) -> Bool { slot(key).isOn }
+
+    func set(_ key: String, _ isOn: Bool) {
+        let slot = slot(key)
+        if slot.isOn != isOn { slot.isOn = isOn }
+    }
+
+    func binding(_ key: String) -> Binding<Bool> {
+        Binding(get: { self.isOn(key) }, set: { self.set(key, $0) })
+    }
+}
+
+/// `AgentTranscriptLayout` 按条目缓存。数组、字典判等先看是不是同一块存储，条目没变时几乎不花时间；变了才重排。
+@MainActor
+final class AgentTranscriptLayoutCache {
+    private var transcriptID: ObjectIdentifier?
+    private var items: [AgentTranscriptItem] = []
+    private var links: [String: AgentSubagentLink] = [:]
+    private var cached: AgentTranscriptLayout?
+
+    func layout(for transcript: AgentTranscriptModel) -> AgentTranscriptLayout {
+        let id = ObjectIdentifier(transcript)
+        if let cached, transcriptID == id, items == transcript.items, links == transcript.subagentLinks {
+            return cached
+        }
+        let layout = AgentTranscriptLayout(items: transcript.items) { transcript.subagentLink(for: $0) == nil }
+        transcriptID = id
+        items = transcript.items
+        links = transcript.subagentLinks
+        cached = layout
+        return layout
     }
 }
 
@@ -236,7 +289,7 @@ private struct AgentTranscriptRow: View {
     let subagent: AgentSubagentLink?
     let onOpenSubagent: (AgentSubagentLink) -> Void
     var isHighlighted = false
-    @Binding var expanded: Set<String>
+    let expansion: AgentTranscriptExpansion
 
     private let style = AgentTranscriptStyle.platform
 
@@ -274,9 +327,9 @@ private struct AgentTranscriptRow: View {
             }
         case .commandOutput(let output):
             AgentDisclosureLine(systemImage: "text.alignleft", title: String(localized: "输出"),
-                                subtitle: output.firstLine, isOpen: $expanded.contains(AgentTranscriptKey.open(item.id))) {
+                                subtitle: output.firstLine, isOpen: expansion.binding(AgentTranscriptKey.open(item.id))) {
                 AgentDetailCard {
-                    AgentClippedBody(id: item.id, text: output, isError: false, expanded: $expanded)
+                    AgentClippedBody(id: item.id, text: output, isError: false, expansion: expansion)
                         .padding(10)
                 }
             }
@@ -288,7 +341,7 @@ private struct AgentTranscriptRow: View {
         case .thinking(let text):
             AgentDisclosureLine(systemImage: "brain", title: String(localized: "思考"),
                                 subtitle: text.firstLine, subtitleIsCode: false,
-                                isOpen: $expanded.contains(AgentTranscriptKey.open(item.id))) {
+                                isOpen: expansion.binding(AgentTranscriptKey.open(item.id))) {
                 Text(verbatim: text.text + (text.isClipped ? "\n…" : ""))
                     .font(style.font(12))
                     .italic()
@@ -299,7 +352,7 @@ private struct AgentTranscriptRow: View {
                     .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 2) }
             }
         case .toolCall, .toolResult:
-            AgentToolLine(item: item, subagent: subagent, onOpenSubagent: onOpenSubagent, expanded: $expanded)
+            AgentToolLine(item: item, subagent: subagent, onOpenSubagent: onOpenSubagent, expansion: expansion)
         case .image:
             Label(String(localized: "图片（不显示）"), systemImage: "photo")
                 .font(style.font(11.5))
@@ -316,9 +369,9 @@ private struct AgentTranscriptRow: View {
                 }
                 AgentDisclosureLine(systemImage: "rectangle.compress.vertical", title: String(localized: "压缩摘要"),
                                     subtitle: summary.firstLine, subtitleIsCode: false,
-                                    isOpen: $expanded.contains(AgentTranscriptKey.open(item.id))) {
+                                    isOpen: expansion.binding(AgentTranscriptKey.open(item.id))) {
                     AgentDetailCard {
-                        AgentClippedBody(id: item.id, text: summary, isError: false, expanded: $expanded)
+                        AgentClippedBody(id: item.id, text: summary, isError: false, expansion: expansion)
                             .padding(10)
                     }
                 }
@@ -334,7 +387,7 @@ private struct AgentTranscriptRow: View {
     }
 }
 
-/// 展开状态的键（`expanded` 集合里）。
+/// 展开状态的键（`AgentTranscriptExpansion` 里）。
 private enum AgentTranscriptKey {
     static func open(_ id: String) -> String { "\(id).open" }
     static func full(_ id: String) -> String { "\(id).full" }
@@ -388,7 +441,7 @@ private struct AgentUserBubble<Content: View>: View {
             content()
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: style.bubbleRadius, style: .continuous).fill(style.surface))
+                .background { RoundedRectangle(cornerRadius: style.bubbleRadius, style: .continuous).fill(style.surface) }
                 // 每一行都能拷贝的那一端，行上已经有了。
                 .modifier(AgentTranscriptCopyable(enabled: !style.copiesEveryRow) { copyText })
         }
@@ -456,7 +509,7 @@ private struct AgentDisclosureLine<Detail: View>: View {
                     .foregroundStyle(UD.danger)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(UD.danger.opacity(0.12)))
+                    .background { Capsule().fill(UD.danger.opacity(0.12)) }
                     .fixedSize()
             }
             if isExpandable {
@@ -471,8 +524,10 @@ private struct AgentDisclosureLine<Detail: View>: View {
         .frame(minHeight: style.lineMinHeight)
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6)
-            .fill(hovering && isExpandable && style.revealsChevronOnHover ? UD.panelHover : .clear))
+        .background {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(hovering && isExpandable && style.revealsChevronOnHover ? UD.panelHover : .clear)
+        }
         .padding(.horizontal, -6)
         .contentShape(Rectangle())
     }
@@ -486,7 +541,7 @@ private struct AgentDetailCard<Content: View>: View {
         let style = AgentTranscriptStyle.platform
         VStack(alignment: .leading, spacing: 0, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous).fill(style.surface))
+            .background { RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous).fill(style.surface) }
     }
 }
 
@@ -495,12 +550,12 @@ private struct AgentToolLine: View {
     let item: AgentTranscriptItem
     var subagent: AgentSubagentLink? = nil
     var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
-    @Binding var expanded: Set<String>
+    let expansion: AgentTranscriptExpansion
 
     private let style = AgentTranscriptStyle.platform
 
     var body: some View {
-        let isOpen = $expanded.contains(AgentTranscriptKey.open(item.id))
+        let isOpen = expansion.binding(AgentTranscriptKey.open(item.id))
         VStack(alignment: .leading, spacing: 4) {
             switch item.kind {
             case .toolCall(let call):
@@ -539,7 +594,7 @@ private struct AgentToolLine: View {
 
     private func resultBody(_ result: AgentToolResult) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            AgentClippedBody(id: item.id, text: result.content, isError: result.isError, expanded: $expanded)
+            AgentClippedBody(id: item.id, text: result.content, isError: result.isError, expansion: expansion)
             if result.imageCount > 0 {
                 Label(AgentHistoryText.resultImages(result.imageCount), systemImage: "photo")
                     .font(style.font(11))
@@ -554,16 +609,16 @@ private struct AgentToolLine: View {
 private struct AgentToolGroupRow: View {
     let group: AgentToolGroup
     let highlightedID: String?
-    @Binding var expanded: Set<String>
+    let expansion: AgentTranscriptExpansion
 
     var body: some View {
         AgentDisclosureLine(systemImage: "square.stack.3d.up", title: AgentHistoryText.toolGroupTitle(group.items.count),
                             subtitle: group.names.joined(separator: String(localized: "、", comment: "并列项之间的分隔符")),
                             subtitleIsCode: false, isError: group.hasError, keepsSubtitleWhenOpen: true,
-                            isOpen: $expanded.contains(group.expansionKey)) {
+                            isOpen: expansion.binding(group.expansionKey)) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(group.items) { item in
-                    AgentToolLine(item: item, expanded: $expanded)
+                    AgentToolLine(item: item, expansion: expansion)
                         .modifier(AgentTranscriptHighlight(isOn: item.id == highlightedID))
                 }
             }
@@ -581,19 +636,19 @@ private struct AgentClippedBody: View {
     let id: String
     let text: AgentClippedText
     let isError: Bool
-    @Binding var expanded: Set<String>
+    let expansion: AgentTranscriptExpansion
 
     private let style = AgentTranscriptStyle.platform
 
     var body: some View {
         let fullKey = AgentTranscriptKey.full(id)
-        let showsAll = expanded.contains(fullKey)
+        let showsAll = expansion.isOn(fullKey)
         let preview = text.preview(lines: AgentTranscriptLimits.previewLines,
                                    characters: AgentTranscriptLimits.previewCharacters)
         VStack(alignment: .leading, spacing: 6) {
             textView(showsAll ? text.text : preview)
             if !showsAll, preview.count < text.text.count {
-                Button(AgentHistoryText.showAll(text.text.count)) { expanded.insert(fullKey) }
+                Button(AgentHistoryText.showAll(text.text.count)) { expansion.set(fullKey, true) }
                     .buttonStyle(.udPlain)
                     .font(style.font(11))
                     .foregroundStyle(UD.accent)
@@ -614,9 +669,10 @@ private struct AgentClippedBody: View {
         if style.wrapsLongLines {
             body.frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 body.fixedSize(horizontal: true, vertical: false)
             }
+            .scrollIndicators(.hidden)
         }
     }
 }

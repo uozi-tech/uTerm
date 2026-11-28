@@ -165,7 +165,7 @@ struct RemoteMyDevicesScreen: View {
                 MInsetRow(icon: glyph(for: row.device), label: row.device.name,
                           sub: RemoteDeviceGroupCopy.memberSubtitle(row), subMono: false, wraps: true,
                           last: index == model.members.count - 1,
-                          trailing: AnyView(menu(for: row, model: model)))
+                          trailing: menu(for: row, model: model))
             }
         }
     }
@@ -181,9 +181,11 @@ struct RemoteMyDevicesScreen: View {
             }
         } label: {
             MIcon(name: "ellipsis", size: 16, color: M.text3)
-                .frame(width: 32, height: 32)
+                .frame(width: M.minTarget, height: M.minTarget)
                 .contentShape(Rectangle())
         }
+        // 纯图标：给读屏一个名字（否则只念符号名）。
+        .accessibilityLabel(Text("更多操作"))
         // 确认框挂在触发它的「…」上：宽屏下它是 popover，箭头指着所挂的视图，挂在整页上会弹在屏幕正中。
         .modifier(LeaveGroupDialog(isPresented: row.isLocal ? $confirmingLeave : .constant(false)) {
             Task { await service.leave() }
@@ -233,7 +235,7 @@ private struct RemoveMemberSheet: View {
                     MInsetGroup(header: RemoteDeviceGroupCopy.cascadeHeader) {
                         ForEach(Array(plan.cascade.enumerated()), id: \.element.id) { index, device in
                             MInsetRow(label: device.name, sub: device.modelDetail, subMono: false, last: index == plan.cascade.count - 1,
-                                      trailing: AnyView(MCheck(device.name, checked: plan.includes(device.id)) { plan.set(device.id, included: $0) }))
+                                      trailing: MCheck(device.name, checked: plan.includes(device.id)) { plan.set(device.id, included: $0) })
                         }
                     }
                 }

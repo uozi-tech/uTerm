@@ -17,6 +17,9 @@ struct RemoteInternetGroup: View {
     @State private var choosingManagedHost = false
     @State private var confirmingUpdate = false
     @State private var relayImportError: String?
+    @State private var relayExportError: String?
+    /// 「移除中继」会关掉公网接入、删掉中继配置（含成员密钥），要先确认。
+    @State private var confirmingRemove = false
     @State private var manager = RemoteRelayManager()
     /// 设置页之外（命令行）换了 / 导入了中继时也要刷新「装在哪台主机」。
     @State private var managedHostID: UUID?
@@ -47,7 +50,7 @@ struct RemoteInternetGroup: View {
                 }
                 if server.relayConfig != nil {
                     SettingsRow(label: String(localized: "允许经公网接入"), hint: String(localized: "不在同一局域网的设备也能连接")) {
-                        UDToggle(Binding(get: { settings.isInternetEnabled }, set: { settings.isInternetEnabled = $0 }))
+                        UDToggle(Bindable(settings).isInternetEnabled)
                     }
                 }
                 if server.relayConfig != nil, settings.isInternetEnabled, server.relayRegistrationBlock == nil {
@@ -63,7 +66,7 @@ struct RemoteInternetGroup: View {
                         }
                     }
                     SettingsRow(label: String(localized: "保持唤醒", comment: "不让 Mac 睡眠"), hint: String(localized: "公网接入期间不让 Mac 闲置睡眠")) {
-                        UDToggle(Binding(get: { settings.keepsAwakeForInternet }, set: { settings.keepsAwakeForInternet = $0 }))
+                        UDToggle(Bindable(settings).keepsAwakeForInternet)
                     }
                     // 「保持唤醒」只拦闲置睡眠，合盖照样睡（系统规则，App 拦不住），紧贴开关说清楚。
                     SettingsInlineNote(tone: .muted,
@@ -118,6 +121,25 @@ struct RemoteInternetGroup: View {
         } message: {
             Text(relayImportError ?? "")
         }
+        .alert("无法导出中继配置", isPresented: Binding(get: { relayExportError != nil },
+                                                       set: { if !$0 { relayExportError = nil } })) {
+            Button("好", role: .cancel) { relayExportError = nil }
+        } message: {
+            Text(relayExportError ?? "")
+        }
+        .confirmationDialog("移除中继？", isPresented: $confirmingRemove, titleVisibility: .visible) {
+            Button("移除", role: .destructive) { removeRelay() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会关掉公网接入，并删掉这台 Mac 上的中继配置（含成员密钥）。之后要重新导入配置才能经公网连接。")
+        }
+    }
+
+    private func removeRelay() {
+        settings.isInternetEnabled = false
+        server.clearRelayConfig()
+        showsRelayCode = false
+        refreshInternetAccess()
     }
 
     /// 中继：没配置时「导入配置」+「让 AI 部署」；配置后显示版本，其余动作收进更多菜单。
@@ -145,11 +167,8 @@ struct RemoteInternetGroup: View {
                         importingRelayConfig = true
                     },
                     .divider(),
-                    UDMenuItem(label: String(localized: "移除中继"), systemImage: "trash", danger: true) {
-                        settings.isInternetEnabled = false
-                        server.clearRelayConfig()
-                        showsRelayCode = false
-                        refreshInternetAccess()
+                    UDMenuItem(label: String(localized: "移除中继…"), systemImage: "trash", danger: true) {
+                        confirmingRemove = true
                     },
                 ])
             }
@@ -246,12 +265,11 @@ struct RemoteInternetGroup: View {
         panel.nameFieldStringValue = "uterm-relay.json"
         panel.allowedContentTypes = [.json]
         panel.message = String(localized: "这份文件含成员密钥，只发给自己的设备。")
-        guard panel.runModal() == .OK, let url = panel.url,
-              let data = try? Self.configEncoder.encode(config) else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try data.write(to: url, options: .atomic)
+            try Self.configEncoder.encode(config).write(to: url, options: .atomic)
         } catch {
-            relayImportError = error.localizedDescription
+            relayExportError = error.localizedDescription
         }
     }
 

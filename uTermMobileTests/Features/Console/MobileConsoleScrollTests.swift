@@ -303,6 +303,63 @@ final class MobileConsoleScrollTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(gap), 2, "转回竖屏：还在最后一条")
     }
 
+    @MainActor @Observable
+    final class ComposerFocusProbe {
+        var dismissCount = 0
+        var observedFocused = false
+    }
+
+    struct ComposerFocusHarness: View {
+        let chat: ConsoleRemoteChat
+        let probe: ComposerFocusProbe
+        @FocusState private var focused: Bool
+
+        var body: some View {
+            MobileConsoleComposer(chat: chat, focused: $focused)
+                .onChange(of: focused, initial: true) { _, value in probe.observedFocused = value }
+                .onChange(of: probe.dismissCount) { _, _ in focused = false }
+        }
+    }
+
+    /// 控制台聊天滚动时立即收起键盘（输入框挂在 safeAreaInset 里，用 `.interactively` 必须拖过整块输入区再滑进键盘才能收），
+    /// 且聚焦输入框后 `@FocusState` 同步成 true（露出「收起键盘」按钮）、清掉焦点后立刻交出第一响应者。
+    func testConsoleTranscriptDismissesKeyboardOnDragAndExposesHideButton() async throws {
+        let gap = try await openFromCodeTab(width: 390, count: 40) { window, _ in
+            let scroll = try self.visibleConsoleScroll(in: window)
+            XCTAssertTrue([.onDrag, .onDragWithAccessory].contains(scroll.keyboardDismissMode),
+                          "拖动聊天记录即刻收起键盘，实际 \(scroll.keyboardDismissMode.rawValue)")
+        }
+        XCTAssertLessThanOrEqual(abs(gap), 2)
+
+        let probe = ComposerFocusProbe()
+        let chat = chat(items(10), delay: .zero)
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 200),
+                                                 placement: .visibleOnScreen, isolateHost: true,
+                                                 rootView: AnyView(ComposerFocusHarness(chat: chat, probe: probe)))
+        defer { MobileProbeWindow.closeAll() }
+        try? await Task.sleep(for: .milliseconds(250))
+        window.layoutIfNeeded()
+
+        let textView = try XCTUnwrap(firstView(ofType: UITextView.self, in: window), "控制台输入框")
+        XCTAssertTrue(textView.becomeFirstResponder(), "聚焦控制台输入框")
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(textView.isFirstResponder)
+        XCTAssertTrue(probe.observedFocused, "聚焦输入框后应同步 FocusState 以显示「收起键盘」按钮")
+
+        probe.dismissCount += 1
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(textView.isFirstResponder, "清掉 FocusState 后应交出第一响应者、收起键盘")
+        XCTAssertFalse(probe.observedFocused)
+    }
+
+    private func firstView<T: UIView>(ofType _: T.Type, in root: UIView) -> T? {
+        if let match = root as? T { return match }
+        for subview in root.subviews {
+            if let found = firstView(ofType: T.self, in: subview) { return found }
+        }
+        return nil
+    }
+
     private func visibleConsoleScroll(in window: UIWindow) throws -> UIScrollView {
         var visible: [UIScrollView] = []
         func walk(_ view: UIView) {

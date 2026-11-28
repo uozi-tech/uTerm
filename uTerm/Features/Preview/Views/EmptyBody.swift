@@ -104,10 +104,10 @@ private struct RecentFileRow: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .contentShape(Rectangle())
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: UD.Radius.sm, style: .continuous)
                 .fill(hovering ? UD.panelHover : Color.clear)
-        )
+        }
         .onTapGesture(perform: onOpen)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)

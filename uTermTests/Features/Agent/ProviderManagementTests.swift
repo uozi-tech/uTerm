@@ -33,7 +33,7 @@ final class ProviderManagementTests: XCTestCase {
     func testDeleteRemovesProvider() throws {
         let context = try makeContext()
         let provider = ProviderManagement.add(in: context)
-        ProviderManagement.delete(provider, in: context)
+        try ProviderManagement.delete(provider, in: context)
         XCTAssertTrue(try ordered(context).isEmpty)
     }
 

@@ -17,9 +17,10 @@ struct MobileApp: App {
 
     @State private var lock: AppLockModel
     /// CloudKit 同步可观测器：订阅镜像事件，喂 AppLogger + 给设置页同步状态。
-    @State private var cloudKitSync = CloudKitSyncMonitor()
+    /// 声明处不给初值：`init` 里赋的才是启动引导真正订阅过的那一份（两处都写时声明处的值会赢）。
+    @State private var cloudKitSync: CloudKitSyncMonitor
     /// 普通偏好：本机 UserDefaults 为准，经 iCloud KVS 跨设备保底，局域网同步另按快照传输。
-    @State private var sharedPreferences = SharedPreferencesSync()
+    @State private var sharedPreferences: SharedPreferencesSync
     @State private var lanSync: LANSyncCoordinator
     /// 远控：配对过的 Mac 及其连接。不会自己开始浏览（要「本地网络」授权），
     /// 等用户在主机页点「控制我的 Mac 上的终端」。测试宿主不碰真实的 iCloud 钥匙串。
@@ -75,6 +76,10 @@ struct MobileApp: App {
                 .environment(cloudKitSync)
                 .environment(subscriptions)
                 .mobileSubscriptionPaywall(subscriptions)
+                // 界面字号跟着系统「文字大小」走（`M.sans` / `M.mono`），到最大的非辅助功能档为止：
+                // 辅助功能档下标签条、按键条这些定高的栏放不下。限的这一层要包在同步那一层外面。
+                .mTracksDynamicType()
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .task {
                     sharedPreferences.startForAppLaunch()
                     subscriptions.start()
@@ -103,7 +108,7 @@ private struct MobileLaunchRoot: View {
                     .zIndex(10)
                     .task {
                         // 尽量短：一瞬品牌过场，极短停留后立即淡出，不拖慢进入。
-                        try? await Task.sleep(nanoseconds: 150_000_000)
+                        try? await Task.sleep(for: .milliseconds(150))
                         withAnimation(.easeOut(duration: 0.25)) { showSplash = false }
                     }
             }

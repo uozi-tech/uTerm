@@ -101,15 +101,15 @@ struct ColumnResizer: View {
 
     var body: some View {
         indicator
-            .overlay(
+            .overlay {
                 Rectangle()
                     .fill(Color.white.opacity(0.001))   // α>0 才接收鼠标
                     .frame(width: appearance == .line ? UD.Layout.dividerHitWidth : UD.Layout.wellGap)
                     .contentShape(Rectangle())
-                    .onHover { inside in
-                        hovering = inside
-                        (inside ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
-                    }
+                    // 光标交给 SwiftUI 按命中区管：`NSCursor.set()` 快速拖出 7pt 的条时会变回箭头，
+                    // 离开时还会改掉别的视图的光标。
+                    .pointerStyle(.columnResize)
+                    .onHover { inside in hovering = inside }
                     .gesture(
                         // 全局坐标：分隔条自身随列宽移动，用 .local 会让 origin 在
                         // 光标下漂移、列宽抖动（同 SplitterHandle 的处理）。
@@ -124,7 +124,7 @@ struct ColumnResizer: View {
                     )
                     .accessibilityLabel(Text("调整列宽"))
                     .accessibilityAddTraits(.allowsDirectInteraction)
-            )
+            }
             // 悬停时的 3pt 线与 7pt 命中区都伸出布局的 1pt、压到两侧的栏上。排在它后面的栏（Code 标签页右边的终端、
             // 带底色的面板）会把伸过去那半边盖掉：标题行旁边 3pt、往下只剩 2pt，在标题行底下错一个台阶。
             // 提到兄弟视图之上，线从上到下一样宽（`CodeTabDividerTests`）。

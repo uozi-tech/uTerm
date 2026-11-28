@@ -150,7 +150,7 @@ struct WorkspaceTitleBar: View {
         // WindowDragHandle 既画画布色实底，又充当窗口拖动手柄：标题栏空白处
         // 按下拖动 = 移动窗口（取代整窗 isMovableByWindowBackground）。其上的按钮 /
         // 红绿灯是更靠前的控件，点击/拖拽会被它们自身消费，不会落到手柄。
-        .background(WindowDragHandle(fill: WS.canvasNSColor))
+        .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 }
 
@@ -168,10 +168,10 @@ struct WSIconButton: View {
                 .font(.system(size: 13))
                 .foregroundStyle(selected ? UD.accent : (hover ? UD.text : UD.text3))
                 .frame(width: 28, height: 26)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(selected ? UD.accentTint : (hover ? UD.rowHover : .clear))
-                )
+                }
         }
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }
@@ -229,8 +229,10 @@ struct WSCanvasTab<Leading: View>: View {
                     .foregroundStyle(closeHovered ? UD.text
                                      : (active || hovered ? UD.text3 : Color.clear))
                     .frame(width: 20, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 5)
-                        .fill(closeHovered ? UD.panelHover : Color.clear))
+                    .background {
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(closeHovered ? UD.panelHover : Color.clear)
+                    }
                     .contentShape(Rectangle())
             }
             .buttonStyle(.udPlain)
@@ -243,7 +245,7 @@ struct WSCanvasTab<Leading: View>: View {
         .background {
             if active {
                 shape.fill(activeFill)
-                    .overlay(shape.strokeBorder(Self.cardRing, lineWidth: 1))
+                    .overlay { shape.strokeBorder(Self.cardRing, lineWidth: 1) }
                     .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.04), radius: 1, x: 0, y: 1)
             } else if hovered {
                 shape.fill(UD.panelHover)
@@ -255,6 +257,9 @@ struct WSCanvasTab<Leading: View>: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(name))
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        // 选中走的是点按手势、关闭按钮被 `.combine` 并进了这一个元素：两样都要给读屏一个动作。
+        .accessibilityAction { onSelect() }
+        .accessibilityAction(named: Text(closeHelp), onClose)
     }
 }
 
@@ -384,8 +389,14 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         var serverName = ""
         var background: NSColor = WS.bgNSColor
 
-        /// 当前窗口上的通知观察者（换窗口时摘掉重挂）。
-        private var windowObservers: [NSObjectProtocol] = []
+        /// 当前窗口上的通知观察者（换窗口时摘掉重挂，视图释放时摘掉）。
+        /// 关窗时视图常常不经 `viewDidMoveToWindow(nil)` 就随窗口释放，不在 deinit 里摘，
+        /// 每关一个窗口就在通知中心里留下 8 个观察者。`nonisolated(unsafe)`：只在主线程读写，deinit 里要摘。
+        nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
+
+        deinit {
+            windowObservers.forEach(NotificationCenter.default.removeObserver)
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

@@ -17,6 +17,12 @@ struct ForwardEditorDraft: Equatable {
 }
 
 extension ForwardEditorDraft {
+    /// 端口框的输入只留半角数字。`Character.isNumber` 会放过全角数字（中文 / 日文输入法打出来的）
+    /// 和别的文字里的数字，`Int(…)` 解不出来，框里显示「８０８０」却报端口不合法；全角换成半角，其余丢掉。
+    nonisolated static func portDigits(_ text: String) -> String {
+        CodeFieldInput.normalize(text, length: text.unicodeScalars.count)
+    }
+
     /// 草稿里决定隧道怎么建的那几项（类型、监听地址、目标地址）和规则现在的值不一样。
     /// 名称和「连接时自动启动」不算：改它们不影响已经建好的隧道。
     func rewiresTunnel(of rule: ForwardingRule) -> Bool {
@@ -39,7 +45,11 @@ extension ForwardEditorDraft {
         rule.destHost = destHost
         rule.destPort = destPort
         rule.autostart = autostart
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            AppLogger.error("保存端口转发规则失败：\(error)", category: "forwarding")
+        }
         return rewires
     }
 }
@@ -239,7 +249,8 @@ struct ForwardEditorSheet: View {
                         .foregroundStyle(UD.text3)
                 }
                 Spacer(minLength: 0)
-                UDToggle($autostart)
+                // 开关状态由 `UDToggle` 自己报（读屏里是系统开关）；不在设置行里，名字在这里给。
+                UDToggle($autostart, label: Text("连接时自动启动"))
             }
 
             commandPreview
@@ -264,7 +275,7 @@ struct ForwardEditorSheet: View {
                         .foregroundStyle(UD.accentInk)
                         .padding(.horizontal, 8)
                         .frame(height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(UD.accentSoft))
+                        .background { RoundedRectangle(cornerRadius: 5).fill(UD.accentSoft) }
                 }
                 .buttonStyle(.udPlain)
             }
@@ -309,7 +320,7 @@ struct ForwardEditorSheet: View {
         .accessibilityLabel("命令预览：\(previewCommand)")
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Self.commandPreviewBackground))
+        .background { RoundedRectangle(cornerRadius: 8).fill(Self.commandPreviewBackground) }
     }
 
     private var footer: some View {
@@ -357,10 +368,10 @@ struct ForwardEditorSheet: View {
             autostart: autostart)
     }
 
-    /// 端口框 Binding：只保留数字（仿设计稿 `replace(/\D/g, '')`）。
+    /// 端口框 Binding：只保留数字（仿设计稿 `replace(/\D/g, '')`），全角数字换成半角。
     private func portBinding(_ source: Binding<String>) -> Binding<String> {
         Binding(
             get: { source.wrappedValue },
-            set: { source.wrappedValue = $0.filter(\.isNumber) })
+            set: { source.wrappedValue = ForwardEditorDraft.portDigits($0) })
     }
 }

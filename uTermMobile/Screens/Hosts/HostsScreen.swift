@@ -24,6 +24,8 @@ struct HostsScreen: View {
     @State private var editing: ServerProfile?
     @State private var creating = false
     @State private var pendingDelete: ServerProfile?
+    /// 详情面板 / 新建表单收完之后要做的事（编辑页、连接中页）。在各自的 `onDismiss` 里执行，不按固定延时。
+    @State private var afterDismiss = MAfterDismiss()
     /// 工具栏「标签页 N」的 N（0 = 不显示）。由 `WorkspaceReturnTracker` 在工作区滑完之后才改，见那里。
     @State private var returnTabs = 0
 
@@ -59,8 +61,8 @@ struct HostsScreen: View {
                 .tint(accent)
                 .accessibilityLabel(Text("回到 \(returnTabs) 个标签页"))
             }
-            MRoundBtn(icon: "search") { store.showPalette = true }
-            MRoundBtn(icon: "plus", filled: true) { creating = true }
+            MRoundBtn(icon: "search", title: String(localized: "搜索")) { store.showPalette = true }
+            MRoundBtn(icon: "plus", title: String(localized: "新建主机"), filled: true) { creating = true }
         }) {
             VStack(spacing: 12) {
                 Picker("筛选", selection: $filter) {
@@ -115,19 +117,22 @@ struct HostsScreen: View {
         }
         .background { WorkspaceReturnTracker(count: $returnTabs) }
         // 主机详情用自绘底部面板（MBottomPanel），不用 .sheet + 测量 detent（真机上「有时候很高」）。
-        .mBottomPanel(item: $inspecting) { host in
+        .mBottomPanel(item: $inspecting, onDismiss: runAfterDismiss) { host in
             HostSheet(host: host,
                       groupColor: ServerGroupTint.color(for: host.group, colors: groupColors),
                       onConnect: { inspecting = nil; store.openTerminal(host) },
                       onSFTP: { inspecting = nil; store.openSFTP(host) },
-                      onEdit: { inspecting = nil; let h = host
-                          DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { editing = h } })
+                      onEdit: {
+                          // 面板收完再弹编辑页：两层弹层同时换，后一个会被系统丢掉。
+                          afterDismiss.schedule { editing = host }
+                          inspecting = nil
+                      })
         }
-        .sheet(isPresented: $creating) {
+        .sheet(isPresented: $creating, onDismiss: runAfterDismiss) {
             // 新建主机保存后自动连接（sftpOnly → 文件浏览，否则 → 终端），走连接中页。
-            // 延后到 sheet 关闭后再呈现中转页覆盖层，避免与 sheet dismiss 同帧冲突。
+            // 等表单收完再呈现中转页覆盖层，避免与 sheet dismiss 同帧冲突。
             HostFormSheet(host: nil) { newHost in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                afterDismiss.schedule {
                     store.requestConnect(newHost, kind: newHost.sftpOnly ? .sftp : .terminal)
                 }
             }
@@ -138,15 +143,21 @@ struct HostsScreen: View {
             HostFormSheet(host: host).presentationDragIndicator(.visible).mSheetContentMargins()
         }
         .alert("删除「\(pendingDelete?.name ?? "")」？",
-               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
-            Button("删除主机", role: .destructive) { if let h = pendingDelete { delete(h) } }
+               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+               presenting: pendingDelete) { h in
+            Button("删除主机", role: .destructive) { delete(h) }
             Button("取消", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("将一并删除该主机保存的密码 / 口令。此操作无法撤销。")
         }
         .onChange(of: store.requestNewServer) { _, newVal in
             if newVal { creating = true; store.requestNewServer = false }
         }
+    }
+
+    private func runAfterDismiss() {
+        let action = afterDismiss.take()
+        action?()
     }
 
     private func sectionLabel(_ text: String) -> some View {

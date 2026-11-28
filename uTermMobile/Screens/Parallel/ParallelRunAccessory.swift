@@ -1,23 +1,38 @@
 import SwiftUI
 
 /// 把「正在运行」条挂到标签栏上方：iOS 26.1 起用系统的 `tabViewBottomAccessory`（玻璃底、
-/// 随标签栏收起变成行内样式，与「音乐」正在播放同款）；更早的系统浮在标签栏上方。
+/// 随标签栏收起变成行内样式，与「音乐」正在播放同款），挂在 `TabView` 上；更早的系统由
+/// `ParallelRunAccessoryTabInset` 挂在每个标签页的内容上。
 /// 只在有并行执行会话（在跑，或跑完还没看 / 没划掉）时出现。
 struct ParallelRunAccessoryHost: ViewModifier {
     @Environment(MobileStore.self) private var store
 
     func body(content: Content) -> some View {
-        let visible = !store.parallelSessions.isEmpty
         if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: visible) { ParallelRunAccessory() }
+            content.tabViewBottomAccessory(isEnabled: !store.parallelSessions.isEmpty) { ParallelRunAccessory() }
         } else {
-            content.overlay(alignment: .bottom) {
-                if visible {
+            content
+        }
+    }
+}
+
+/// iOS 26.1 以前的「正在运行」条：挂在标签页内容上（`TabView` 里每个 `Tab` 的根视图），用底部安全区插入，
+/// 位置由系统按标签栏的实际高度定（改前在 `TabView` 外面写死 58pt，标签栏高度一变就压住或离开它），
+/// 列表也跟着让出这一条，不会被它盖住最后一行。
+struct ParallelRunAccessoryTabInset: ViewModifier {
+    @Environment(MobileStore.self) private var store
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) {
+                if !store.parallelSessions.isEmpty {
                     ParallelRunAccessory()
                         .frame(height: 48)
                         .background(.regularMaterial, in: Capsule())
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 58)   // 标签栏之上
+                        .padding(.bottom, 10)
                 }
             }
         }

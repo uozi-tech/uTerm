@@ -30,6 +30,8 @@ struct FilesSessionBody: View {
     @State private var renameText = ""
     @State private var shareItem: ShareFileItem?
     @State private var showImporter = false
+    /// 操作单收完之后要弹的（改名框、删除确认）：在它的 `onDismiss` 里执行，不按固定延时。
+    @State private var afterActionSheet = MAfterDismiss()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,28 +51,33 @@ struct FilesSessionBody: View {
                 // 不再把整个标签翻成「连接失败」页。
                 .alert("操作失败", isPresented: Binding(
                     get: { controller.transientError != nil },
-                    set: { if !$0 { controller.clearTransientError() } })) {
+                    set: { if !$0 { controller.clearTransientError() } }),
+                    presenting: controller.transientError) { _ in
                     Button("好", role: .cancel) { controller.clearTransientError() }
-                } message: {
-                    Text(controller.transientError ?? "")
+                } message: { message in
+                    Text(message)
                 }
             if case .connected = controller.state { footerBar }
         }
         // 整格一个工作面：路径条 / 列表 / 底栏同底色，区块之间只用 hairline。
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
         .alert("删除「\(pendingDelete?.entry.name ?? "")」？",
-               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+               presenting: pendingDelete) { t in
             Button("删除", role: .destructive) {
-                if let t = pendingDelete { controller.delete(t.entry, in: t.directory); pendingDelete = nil }
+                controller.delete(t.entry, in: t.directory); pendingDelete = nil
             }
             Button("取消", role: .cancel) { pendingDelete = nil }
-        } message: {
-            if pendingDelete?.entry.isDirectory == true {
+        } message: { t in
+            if t.entry.isDirectory {
                 Text("文件夹里的全部内容都会一并删除。此操作无法撤销。")
             }
         }
         // 长按文件 → 操作单（设计稿 FileActionSheet）。
-        .sheet(item: $actionEntry) { target in
+        .sheet(item: $actionEntry, onDismiss: {
+            let action = afterActionSheet.take()
+            action?()
+        }) { target in
             FileActionSheet(
                 entry: target.entry, fullPath: target.fullPath,
                 onEnter: {
@@ -79,10 +86,8 @@ struct FilesSessionBody: View {
                 },
                 onCopyPath: { UIPasteboard.general.string = target.fullPath; actionEntry = nil },
                 onRename: {
+                    afterActionSheet.schedule { renameText = target.entry.name; renameEntry = target }
                     actionEntry = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        renameText = target.entry.name; renameEntry = target
-                    }
                 },
                 onDownload: {
                     actionEntry = nil
@@ -96,8 +101,8 @@ struct FilesSessionBody: View {
                     controller.chmod(target.entry, mode: mode, in: target.directory); actionEntry = nil
                 },
                 onDelete: {
+                    afterActionSheet.schedule { pendingDelete = target }
                     actionEntry = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { pendingDelete = target }
                 })
             .mSheetContentMargins()
         }
@@ -148,7 +153,7 @@ struct FilesSessionBody: View {
     }
 
     private var breadcrumbs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 4) {
                 let segs = RemotePath.breadcrumbs(controller.path)
                 ForEach(Array(segs.enumerated()), id: \.offset) { i, seg in
@@ -166,6 +171,7 @@ struct FilesSessionBody: View {
             }
             .padding(.horizontal, 14)
         }
+        .scrollIndicators(.hidden)
         .mKeepsScrollContentInSafeArea()
     }
 

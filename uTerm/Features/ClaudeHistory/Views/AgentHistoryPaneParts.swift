@@ -92,7 +92,7 @@ struct AgentTranscriptTitleBlock: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Text(transcript.subagent.map(AgentHistoryText.subagentTitle) ?? AgentHistoryText.transcriptTitle(metadata))
-                    .font(.system(size: style.titleSize, weight: .semibold))
+                    .font(.scaledSystem(size: style.titleSize, weight: .semibold))
                     .foregroundStyle(UD.text)
                     .lineLimit(1)
                 if transcript.isUpdating { AgentUpdatingBadge() }
@@ -122,7 +122,7 @@ private struct AgentUpdatingBadge: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(Capsule().fill(UD.success.opacity(0.12)))
+        .background { Capsule().fill(UD.success.opacity(0.12)) }
         .fixedSize()
         .accessibilityElement(children: .combine)
     }
@@ -154,7 +154,7 @@ private struct AgentTranscriptUsageBadge: View {
             .foregroundStyle(level == .normal ? UD.text3 : level.color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Capsule().fill(UD.fillSoft))
+            .background { Capsule().fill(UD.fillSoft) }
             .fixedSize()
             .contentShape(Capsule())
         }
@@ -379,9 +379,10 @@ struct AgentHistoryListContent<List: View>: View {
     }
 }
 
-/// 侧栏最底下一行：每种工具的账号额度（最紧的三个时间窗，`AgentAccountLimits.compact`，如 5 小时、每周、Fable），最后是正在看的
-/// 会话的上下文。每一项是小圆环（颜色按程度蓝 / 黄 / 红）+ 名字 + 用了几成，字不上色；用了多少 / 窗口多大、几时重置
-/// 放在悬停和点开里，不常驻。只有一种工具有额度时不放工具图标。放不下时去掉名字。露着时每分钟重读一次状态栏的数据。
+/// 侧栏最底下一行：账号额度 + 正在看的会话的上下文。Mac 只放全局最紧的那一个 + 上下文（悬停看全部、点开看明细）；
+/// iOS 列表底部每种工具放最紧的一个时间窗（`AgentAccountLimits.headline`，点开看这种工具的全部明细）。
+/// 每一项是小圆环（颜色按程度蓝 / 黄 / 红）+ 名字 + 用了几成，字不上色；只有一种工具有额度时不放工具图标。
+/// 放不下时额度与上下文分两行、再放不下才去掉名字。露着时按 `AgentUsageRefresh` 重读状态栏的数据。
 private struct AgentHistoryAccountLimits: View {
     let history: AgentHistoryModel
     @Environment(\.agentHistoryHidesAccountLimits) private var hidden
@@ -399,7 +400,7 @@ private struct AgentHistoryAccountLimits: View {
                 #if os(macOS)
                 // Mac：只一行——额度里最紧的那一个（带名字）+ 上下文；悬停这一行看全部，点开看明细。
                 macLine(rows, context: context)
-                    .font(.system(size: style.noteSize))
+                    .font(.scaledSystem(size: style.noteSize))
                     .padding(style.accountLimitsPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 #else
@@ -410,7 +411,7 @@ private struct AgentHistoryAccountLimits: View {
                     items(rows, context: context, labeled: false)
                     stacked(rows, context: context, labeled: false)
                 }
-                .font(.system(size: style.noteSize))
+                .font(.scaledSystem(size: style.noteSize))
                 .padding(style.accountLimitsPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 #endif
@@ -478,18 +479,22 @@ private struct AgentHistoryAccountLimits: View {
         .fixedSize()
     }
 
-    /// 每种工具一行、上下文一行。
+    /// 额度一行、上下文一行。
     private func stacked(_ rows: [AgentAccountLimits], context: AgentTurnUsage?, labeled: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(rows, id: \.tool) { row in
-                HStack(spacing: 12) { group(row, showsTool: rows.count > 1, labeled: labeled) }
+            if !rows.isEmpty {
+                HStack(spacing: 12) {
+                    ForEach(rows, id: \.tool) { row in
+                        group(row, showsTool: rows.count > 1, labeled: labeled)
+                    }
+                }
             }
             if let context { AgentContextUsageItem(usage: context, labeled: labeled) }
         }
         .fixedSize()
     }
 
-    /// 一种工具的那几项：几种工具都有额度时前面放工具图标分开它们。点开是这种工具的全部额度。
+    /// 一种工具最紧的那一项：几种工具都有额度时前面放工具图标分开它们。点开是这种工具的全部额度。
     private func group(_ row: AgentAccountLimits, showsTool: Bool, labeled: Bool) -> some View {
         AgentAccountLimitsGroup(row: row, showsTool: showsTool, labeled: labeled)
     }
@@ -503,26 +508,25 @@ private struct AgentAccountLimitsGroup: View {
     @State private var showsDetail = false
 
     var body: some View {
-        let style = AgentHistoryListStyle.platform
-        Button { showsDetail.toggle() } label: {
-            HStack(spacing: 12) {
-                if showsTool {
-                    AgentHistoryToolBadge(tool: row.tool, size: style.toolBadgeSize - 2)
-                        .padding(.trailing, -6)
-                }
-                ForEach(Array(row.compact.enumerated()), id: \.offset) { _, window in
+        if let window = row.headline {
+            let style = AgentHistoryListStyle.platform
+            Button { showsDetail.toggle() } label: {
+                HStack(spacing: 6) {
+                    if showsTool {
+                        AgentHistoryToolBadge(tool: row.tool, size: style.toolBadgeSize - 2)
+                    }
                     AgentUsageItem(fraction: window.usedPercent / 100, level: AgentUsageLevel.of(window),
                                    label: labeled ? AgentHistoryText.rateLimitShortName(window) : nil,
                                    value: "\(Int(window.usedPercent.rounded()))%")
                         .help(AgentHistoryText.rateLimitHelp(window, tool: row.tool))
                 }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
-        }
-        .agentHistoryPressStyle()
-        .popover(isPresented: $showsDetail) {
-            AgentAccountLimitsDetail(row: row)
-                .presentationCompactAdaptation(.popover)
+            .agentHistoryPressStyle()
+            .popover(isPresented: $showsDetail) {
+                AgentAccountLimitsDetail(row: row)
+                    .presentationCompactAdaptation(.popover)
+            }
         }
     }
 }
@@ -617,8 +621,8 @@ struct AgentRateLimitBar: View {
 /// 列表底部：滚到底露出来就再读一批；读完了说一句隐藏了几份；某种工具的记录读不出来（别的照常列着）。
 struct AgentHistoryListFooter: View {
     let history: AgentHistoryModel
-    /// 已经列出的份数：变了它就是一个新视图，格子高、读完一批它还露着时也会接着读（上一批没读够时 `loadMore`
-    /// 自己不起作用，不会一露出来就一路读下去）。
+    /// 已经列出的份数：变了（且底部仍露着）就重新调一次 `loadMore`，格子高、读完一批它还露着时也会接着读
+    ///（上一批没读够时 `loadMore` 自己不起作用，不会一露出来就一路读下去）。
     let listedCount: Int
 
     var body: some View {
@@ -627,15 +631,16 @@ struct AgentHistoryListFooter: View {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text("正在读取…")
-                    .font(.system(size: style.noteSize))
+                    .font(.scaledSystem(size: style.noteSize))
                     .foregroundStyle(UD.text4)
             }
             .padding(style.footerPadding)
-            .id(listedCount)
-            .onAppear { history.loadMore() }
+            // 用 `.task(id: listedCount)` 而非 `.id(listedCount).onAppear`：`.onAppear` 挂在 `.id` 外层时，
+            // 冷启动前几行在视口里触发过一次（被节流）后，涨到满一页时不会再触发，高窗口或滚到底会一直卡在转圈。
+            .task(id: listedCount) { history.loadMore() }
         } else if history.hiddenCount > 0 {
             Text(AgentHistoryText.hiddenNote(history.hiddenCount))
-                .font(.system(size: style.noteSize))
+                .font(.scaledSystem(size: style.noteSize))
                 .foregroundStyle(UD.text4)
                 .padding(style.footerPadding)
         }
@@ -645,17 +650,10 @@ struct AgentHistoryListFooter: View {
     }
 }
 
-private struct AgentHistoryHidesAccountLimitsKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     /// 侧栏底部不列账号额度：平台把它放到了别处（iPhone Duo 横握时放进状态栏那一列，`WorkspaceSideAccountLimits`）。
     /// 列表照旧每分钟重读一次状态栏的数据。
-    var agentHistoryHidesAccountLimits: Bool {
-        get { self[AgentHistoryHidesAccountLimitsKey.self] }
-        set { self[AgentHistoryHidesAccountLimitsKey.self] = newValue }
-    }
+    @Entry var agentHistoryHidesAccountLimits = false
 }
 
 extension AgentUsageLevel {

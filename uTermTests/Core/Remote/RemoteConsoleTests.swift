@@ -104,7 +104,46 @@ final class RemoteConsoleTests: XCTestCase {
         info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
         XCTAssertEqual(info.waiting, 2)
         XCTAssertEqual(info.attention?.seq, seq, "卡片状态变了不算新的一件事（不再发一次通知）")
+        XCTAssertNil(info.bridgeOutdated, "没连桥接时不报过期")
+
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertEqual(info.bridgeOutdated, true, "跑着旧桥接：推给手机")
+        let roundTripped = try RemoteJSON.decode(RemoteConsoleInfo.self, from: RemoteJSON.encode(info))
+        XCTAssertEqual(roundTripped.bridgeOutdated, true)
+
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
+        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertNil(info.bridgeOutdated, "换上当前包里的桥接：不再报过期")
         XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: false), [], "没打开「允许打开本机终端」：不报")
+    }
+
+    /// 多选的一项：设备带着选项按下去；还不认选项的旧手机只会发「批准」，Mac 不收、告诉它去更新（否则 Claude 收到一个
+    /// 不知道选了哪个的批准）。
+    func test_choices_go_through_and_old_clients_are_told_to_update() async throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        let plan = ConsolePlanCard(planID: "P1", title: "1 项待决定", items: [
+            ConsolePlanItem(key: "probe_config", summary: "probe_config 对 api:write", options: [
+                ConsolePlanOption(id: "hide", label: "隐藏"), ConsolePlanOption(id: "keep", label: "保持"),
+            ]),
+        ])
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan), files: []))
+
+        let old = await ConsoleRemote.perform(RemoteConsoleRequest(action: .planAction, console: profile.id, item: card.id,
+                                                                   key: "probe_config", planAction: "approve"),
+                                              store: store, runtime: runtime, allowed: true)
+        XCTAssertNotNil(old.error, "旧手机按「批准」：拒绝并说明")
+        XCTAssertNil(hub.items.last?.itemStates?["probe_config"])
+
+        let chosen = await ConsoleRemote.perform(RemoteConsoleRequest(action: .planAction, console: profile.id, item: card.id,
+                                                                      key: "probe_config", planAction: "choose", option: "keep"),
+                                                 store: store, runtime: runtime, allowed: true)
+        XCTAssertNil(chosen.error)
+        XCTAssertEqual(hub.items.last?.itemStates?["probe_config"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.approved, option: "keep"))
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.option), ["keep"])
     }
 
     /// 真的客户端对真的服务端：设备收到列表、取聊天、发消息、按卡片、答权限；没打开门禁时请求被拒、连接不断。

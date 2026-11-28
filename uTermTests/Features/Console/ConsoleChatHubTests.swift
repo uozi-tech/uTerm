@@ -61,6 +61,34 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertEqual(hub.undeliveredCount, 0)
     }
 
+    /// 已读回执（桥接 2 起）：Claude 正忙时桥接攒着消息、回「排队」，交给 Claude 时回「已读」。只改用户自己的消息，
+    /// 已读不会退回排队；聊天的版本号跟着变（手机据此取到）。
+    func testReceiptsMarkMessagesQueuedThenRead() async throws {
+        let hub = makeHub()
+        try hub.send(text: "合并，然后继续修复", files: [])
+        try hub.send(text: "另外看一下 #2161", files: [])
+        let first = try XCTUnwrap(hub.items.first), second = try XCTUnwrap(hub.items.last)
+        XCTAssertNil(first.receipt)
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "好"), files: [])
+        let reply = try XCTUnwrap(hub.items.last)
+
+        let before = hub.revision
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
+            messageIDs: [first.id, second.id, reply.id, "nope"], state: ConsoleWire.Receipt.queued)), files: [])
+        XCTAssertGreaterThan(hub.revision, before)
+        XCTAssertEqual(hub.items.map(\.receipt), [ConsoleWire.Receipt.queued, ConsoleWire.Receipt.queued, nil])
+        XCTAssertEqual(hub.items.first?.delivered, true, "桥接回了回执就是取走了")
+
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
+            messageIDs: [first.id], state: ConsoleWire.Receipt.read)), files: [])
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
+            messageIDs: [first.id], state: ConsoleWire.Receipt.queued)), files: [])
+        XCTAssertEqual(hub.items.first?.receipt, ConsoleWire.Receipt.read, "已读不退回排队")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
+            messageIDs: [second.id], state: "seen-by-martians")), files: [])
+        XCTAssertEqual(hub.items[1].receipt, ConsoleWire.Receipt.queued, "不认识的状态不收")
+    }
+
     func testEmptyMessagesAreNotSent() async throws {
         let hub = makeHub()
         try hub.send(text: "   ", files: [])
@@ -97,6 +125,39 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertTrue(hub.isBridgeConnected)
         clock = clock.addingTimeInterval(ConsoleChatHub.bridgeTimeout + 1)
         XCTAssertFalse(hub.isBridgeConnected)
+    }
+
+    /// 正在跑的桥接不是当前 App 包里那一份（老桥接没报 digest，或摘要对不上）：连着时标过期，换上新桥接或断开后清掉。
+    func testBridgeOutdatedDetectsMissingAndMismatchedDigest() throws {
+        var clock = Date()
+        let expected = "0123456789abcdef"
+        let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
+                                 now: { clock }, expectedBridgeDigest: expected)
+        XCTAssertFalse(hub.isBridgeOutdated, "还没连上：不报过期")
+
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        XCTAssertTrue(hub.isBridgeOutdated, "没报 digest 的旧桥接：算过期")
+
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: "fedcba9876543210"))
+        XCTAssertTrue(hub.isBridgeOutdated, "摘要不一致（脚本改过但控制台没重启）：算过期")
+
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: expected))
+        XCTAssertFalse(hub.isBridgeOutdated, "摘要一致：不再报过期")
+
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        XCTAssertTrue(hub.isBridgeOutdated)
+        clock = clock.addingTimeInterval(ConsoleChatHub.bridgeTimeout + 1)
+        XCTAssertFalse(hub.isBridgeOutdated, "断开之后不报过期")
+
+        let unchecked = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
+                                       expectedBridgeDigest: nil)
+        unchecked.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        XCTAssertFalse(unchecked.isBridgeOutdated, "包里读不到脚本时不误报")
+
+        XCTAssertEqual(ConsoleRuntime.bridgeDigest(of: Data("abc".utf8)), "ba7816bf8f01cfea",
+                       "和桥接的 hashlib.sha256(...).hexdigest()[:16] 一致")
+        let bundled = try XCTUnwrap(ConsoleRuntime.bundledBridgeDigest)
+        XCTAssertEqual(bundled.count, 16)
     }
 
     // MARK: 计划卡片
@@ -176,6 +237,99 @@ final class ConsoleChatHubTests: XCTestCase {
                      files: [])
         XCTAssertEqual(hub.items.last?.itemStates?["pr#123"]?.status, ConsoleWire.ItemStatus.executed)
         XCTAssertEqual(hub.items.last?.itemStates?["pr#123"]?.note, "merged abc1234def")
+    }
+
+    // MARK: 多选
+
+    private func choicePlan(_ options: [ConsolePlanOption], contested: Bool? = nil) -> ConsolePlanCard {
+        ConsolePlanCard(planID: "plan-2", title: "Decide", items: [
+            ConsolePlanItem(key: "probe_config", summary: "probe_config 对 api:write", options: options, contested: contested),
+            ConsolePlanItem(key: "pr#9", summary: "merge"),
+        ])
+    }
+
+    private let hideOrKeep = [
+        ConsolePlanOption(id: "hide", label: "隐藏", detail: "只读 token 看不到", recommended: true),
+        ConsolePlanOption(id: "keep", label: "保持", detail: "照旧返回"),
+    ]
+
+    /// 带选项的一项：只能按某个选项（不能直接批准），按下的选项随事件交给 Claude、记在这一项上，之后不能再选。
+    func testChoosingAnOptionSendsItAndLocksTheItem() async throws {
+        let hub = makeHub()
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: choicePlan(hideOrKeep)),
+                                              files: []))
+        hub.planAction(itemID: card.id, key: "probe_config", action: .approve)
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose)
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose, option: "delete")
+        hub.planAction(itemID: card.id, key: "pr#9", action: .choose, option: "hide")
+        var events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events, [], "要选的项不能直接批准；没给选项、选项不在卡片上、没有选项的项都不发")
+
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose, option: "hide")
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose, option: "keep")
+        events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.action), ["choose"], "同一项只能选一次")
+        XCTAssertEqual(events.first?.itemKey, "probe_config")
+        XCTAssertEqual(events.first?.option, "hide")
+        XCTAssertEqual(hub.items.last?.itemStates?["probe_config"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.approved, option: "hide"))
+        XCTAssertEqual(hub.waitingCount, 1, "选过的那项不再算待处理")
+    }
+
+    func testContestedChoicesCannotBeChosenButCanBeSkipped() async throws {
+        let hub = makeHub()
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard,
+                                                          plan: choicePlan(hideOrKeep, contested: true)), files: []))
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose, option: "hide")
+        hub.planAction(itemID: card.id, key: "probe_config", action: .skip)
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.action), ["skip"])
+    }
+
+    /// 选项不像样（少于两个、id 重复或带空白、标题是空的）：留下像样的，这一项按有争议处理——不能选，也不能当成普通的一项直接批准。
+    func testMalformedOptionsMakeTheItemContested() throws {
+        let hub = makeHub()
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: choicePlan([
+            ConsolePlanOption(id: "hide", label: " 隐藏 "),
+            ConsolePlanOption(id: "hide", label: "又一个隐藏"),
+            ConsolePlanOption(id: "bad id", label: "坏的"),
+            ConsolePlanOption(id: "blank", label: "  "),
+        ])), files: []))
+        let item = try XCTUnwrap(card.plan?.items.first)
+        XCTAssertEqual(item.options?.map(\.id), ["hide"])
+        XCTAssertEqual(item.options?.first?.label, "隐藏")
+        XCTAssertEqual(item.contested, true)
+
+        let fine = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard,
+                                                          plan: choicePlan(hideOrKeep)), files: []))
+        XCTAssertNil(fine.plan?.items.first?.contested)
+        let tooMany = (1...5).map { ConsolePlanOption(id: "o\($0)", label: "选项 \($0)") }
+        let crowded = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard,
+                                                             plan: choicePlan(tooMany)), files: []))
+        XCTAssertEqual(crowded.plan?.items.first?.contested, true, "超过 \(ConsoleWire.maxPlanOptions) 个：不悄悄丢掉，整项不让选")
+    }
+
+    /// Claude 回报结果时选过的选项留着；维护者打字回答的，Claude 可以在回报里补上选了哪个。
+    func testCardUpdateKeepsOrSetsTheChosenOption() async throws {
+        let hub = makeHub()
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: choicePlan(hideOrKeep)),
+                                              files: []))
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose, option: "hide")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-2", itemKey: "probe_config", status: ConsoleWire.ItemStatus.executed, note: "done")), files: [])
+        XCTAssertEqual(hub.items.last?.itemStates?["probe_config"]?.option, "hide")
+
+        let typed = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard,
+                                                           plan: ConsolePlanCard(planID: "plan-3", title: "Decide",
+                                                                                 items: choicePlan(hideOrKeep).items)),
+                                               files: []))
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-3", itemKey: "probe_config", status: ConsoleWire.ItemStatus.approved, option: "keep")), files: [])
+        XCTAssertEqual(hub.items.first { $0.id == typed.id }?.itemStates?["probe_config"]?.option, "keep")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-3", itemKey: "probe_config", status: ConsoleWire.ItemStatus.executed, option: "nope")), files: [])
+        XCTAssertEqual(hub.items.first { $0.id == typed.id }?.itemStates?["probe_config"]?.option, "keep",
+                       "卡片上没有的选项不认")
     }
 
     // MARK: 权限确认

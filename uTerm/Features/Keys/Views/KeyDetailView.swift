@@ -9,7 +9,8 @@ struct KeyDetailView: View {
     static let publicKeyBlockBackground = UD.panelHi
 
     let key: SSHKey
-    let usedByNames: [String]
+    /// 使用这把密钥的主机（已按名称排好）。传主机本身而不是名字：标签按主机 ID 区分，两台同名主机各画一个。
+    let usedBy: [ServerProfile]
     let onRename: (String) -> Void
     let onDelete: () -> Void
 
@@ -92,7 +93,7 @@ struct KeyDetailView: View {
                 CopyButton(text: key.fingerprint)
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint))
+            .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint) }
         }
     }
 
@@ -110,7 +111,7 @@ struct KeyDetailView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Self.publicKeyBlockBackground))
+                .background { RoundedRectangle(cornerRadius: 7).fill(Self.publicKeyBlockBackground) }
         }
     }
 
@@ -126,7 +127,7 @@ struct KeyDetailView: View {
         }
         .background(UD.border)
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(UD.border, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(UD.border, lineWidth: 1) }
     }
 
     private func metaCell(_ label: String, _ value: String, mono: Bool = false) -> some View {
@@ -144,16 +145,16 @@ struct KeyDetailView: View {
 
     private var usageBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionLabel(String(localized: "使用此密钥的主机 · \(usedByNames.count)"))
-            if usedByNames.isEmpty {
+            sectionLabel(String(localized: "使用此密钥的主机 · \(usedBy.count)"))
+            if usedBy.isEmpty {
                 Text("暂未被任何主机使用")
                     .font(.system(size: 12)).foregroundStyle(UD.text4)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .overlay(RoundedRectangle(cornerRadius: 8)
+                    .overlay { RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
-                        .foregroundStyle(UD.border))
+                        .foregroundStyle(UD.border) }
             } else {
-                WrapChips(names: usedByNames)
+                WrapChips(hosts: usedBy)
             }
         }
     }
@@ -165,15 +166,15 @@ struct KeyDetailView: View {
         return HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("删除此密钥").font(.system(size: 13, weight: .medium)).foregroundStyle(danger)
-                Text("密钥将从钥匙串删除，使用它的 \(usedByNames.count) 台主机将无法连接，需重新选择密钥。")
+                Text("密钥将从钥匙串删除，使用它的 \(usedBy.count) 台主机将无法连接，需重新选择密钥。")
                     .font(.system(size: 11.5)).foregroundStyle(UD.text2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             UDButton(title: String(localized: "删除"), style: .danger, action: onDelete)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(RoundedRectangle(cornerRadius: 8).fill(danger.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(danger.opacity(0.22), lineWidth: 1))
+        .background { RoundedRectangle(cornerRadius: 8).fill(danger.opacity(0.06)) }
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(danger.opacity(0.22), lineWidth: 1) }
     }
 
     private func sectionLabel(_ t: String) -> some View {
@@ -189,6 +190,8 @@ private struct CopyButton: View {
     var label: String = String(localized: "拷贝")
     var bordered: Bool = false
     @State private var copied = false
+    /// 每拷贝一次加一：复位计时挂在 `.task(id:)` 上，连点时上一次的计时被取消，不会提前把「已拷贝」复位。
+    @State private var copyToken = 0
 
     var body: some View {
         UDButton(title: copied ? String(localized: "已拷贝") : label, style: bordered ? .secondary : .ghost) {
@@ -197,24 +200,31 @@ private struct CopyButton: View {
             NSPasteboard.general.setString(text, forType: .string)
             copied = true
             AccessibilityNotification.Announcement(String(localized: "已拷贝")).post()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+            copyToken += 1
         }
         .accessibilityLabel(label)
         .help(label)
+        .task(id: copyToken) {
+            guard copyToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
     }
 }
 
 private struct WrapChips: View {
-    let names: [String]
+    let hosts: [ServerProfile]
     var body: some View {
         FlowLayout(spacing: 6) {
-            ForEach(names, id: \.self) { name in
+            // 按主机 ID：同名的两台主机各画一个标签，增删主机时标签也不会按位置错位。
+            ForEach(hosts, id: \.id) { host in
                 HStack(spacing: 5) {
                     Circle().fill(UD.accent).frame(width: 6, height: 6)
-                    Text(name).font(UD.mono(11.5)).foregroundStyle(UD.text2)
+                    Text(host.name).font(UD.mono(11.5)).foregroundStyle(UD.text2)
                 }
                 .padding(.leading, 8).padding(.trailing, 9).padding(.vertical, 4)
-                .background(Capsule().fill(UD.fillFaint))
+                .background { Capsule().fill(UD.fillFaint) }
             }
         }
     }
@@ -231,6 +241,6 @@ private struct KeyAvatarLarge: View {
         RoundedRectangle(cornerRadius: 8)
             .fill(tint.opacity(0.14))
             .frame(width: 32, height: 32)
-            .overlay(Image(systemName: "key.fill").font(.system(size: 15)).foregroundStyle(tint))
+            .overlay { Image(systemName: "key.fill").font(.system(size: 15)).foregroundStyle(tint) }
     }
 }

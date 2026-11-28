@@ -30,8 +30,8 @@ struct GroupsScreen: View {
                                 NavigationLink { GroupDetailView(group: g) } label: {
                                     MInsetRow(label: g.name, value: String(localized: "\(counts[g.name] ?? 0) 台"), chevron: true,
                                               last: idx == groups.count - 1,
-                                              trailing: AnyView(Circle().fill(g.color).frame(width: 14, height: 14)
-                                                .overlay(Circle().stroke(M.border, lineWidth: 1))))
+                                              trailing: Circle().fill(g.color).frame(width: 14, height: 14)
+                                                .overlay { Circle().stroke(M.border, lineWidth: 1) })
                                 }.buttonStyle(MRowStyle())
                             }
                         }
@@ -51,6 +51,7 @@ struct GroupsScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { creating = true } label: { MIcon(name: "plus", size: 18, color: M.accent) }
+                    .accessibilityLabel(Text("新建分组"))
             }
         }
         .sheet(isPresented: $creating) { GroupFormSheet(group: nil).mSheetContentMargins() }
@@ -82,11 +83,19 @@ struct GroupFormSheet: View {
                         let cols = [GridItem](repeating: GridItem(.flexible()), count: 5)
                         LazyVGrid(columns: cols, spacing: 16) {
                             ForEach(ServerGroup.palette, id: \.self) { hex in
-                                Circle().fill(ServerGroupTint.color(hex: hex))
-                                    .frame(width: 36, height: 36)
-                                    .overlay(Circle().stroke(.white, lineWidth: colorHex == hex ? 3 : 0))
-                                    .overlay(Circle().stroke(M.border, lineWidth: 1))
-                                    .onTapGesture { colorHex = hex }
+                                let on = colorHex == hex
+                                Button { colorHex = hex } label: {
+                                    Circle().fill(ServerGroupTint.color(hex: hex))
+                                        .frame(width: 36, height: 36)
+                                        .overlay { Circle().stroke(.white, lineWidth: on ? 3 : 0) }
+                                        .overlay { Circle().stroke(M.border, lineWidth: 1) }
+                                        // 画出来 36pt，能点的补到 44pt；负内边距收回，不改网格排版。
+                                        .padding(4).contentShape(Rectangle()).padding(-4)
+                                }
+                                .buttonStyle(MPressStyle())
+                                // 选中只画了一圈白边，读屏要报出颜色名和选中。
+                                .accessibilityLabel(Text(verbatim: GroupColorName.name(hex: hex)))
+                                .accessibilityAddTraits(on ? [.isSelected] : [])
                             }
                         }
                         .padding(.horizontal, 20)
@@ -209,6 +218,7 @@ struct GroupDetailView: View {
                     .background(M.fillFaint)
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
             }.buttonStyle(MPressStyle())
+            .accessibilityLabel(Text("删除分组"))
         }
     }
 
@@ -235,11 +245,15 @@ struct GroupDetailView: View {
                             .frame(width: 32, height: 32)
                             .overlay { if on { MIcon(name: "check", size: 15, color: .white, weight: .bold) } }
                             .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
-                            .overlay(RoundedRectangle(cornerRadius: MRadius.sm).stroke(M.canvas, lineWidth: on ? 2 : 0))
+                            .overlay { RoundedRectangle(cornerRadius: MRadius.sm).stroke(M.canvas, lineWidth: on ? 2 : 0) }
                             // 选中环外扩 2pt，圆角跟着加 2 才与色块同心
-                            .overlay(RoundedRectangle(cornerRadius: MRadius.concentric(MRadius.sm, inset: 2))
-                                .stroke(swatch, lineWidth: on ? 2 : 0).padding(-2))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: MRadius.concentric(MRadius.sm, inset: 2))
+                                    .stroke(swatch, lineWidth: on ? 2 : 0).padding(-2)
+                            }
                     }.buttonStyle(MPressStyle())
+                    .accessibilityLabel(Text(verbatim: GroupColorName.name(hex: hex)))
+                    .accessibilityAddTraits(on ? [.isSelected] : [])
                 }
             }
         }
@@ -285,6 +299,7 @@ struct GroupDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: MRadius.xs))
                 .contentShape(Rectangle())   // 整段可点，不必点到文字
         }.buttonStyle(MPressStyle())
+        .accessibilityAddTraits(tab == i ? [.isSelected] : [])
     }
 
     private func memberRow(_ h: ServerProfile, last: Bool) -> some View {
@@ -322,5 +337,25 @@ struct GroupDetailView: View {
     private func delete() {
         deleteOnDisappear = true
         dismiss()
+    }
+}
+
+/// 分组色板里每个颜色的名字：色块只有颜色，读屏要念出名字。
+enum GroupColorName {
+    /// 与 `ServerGroup.palette` 一一对应；色板外的颜色（旧数据 / 别的设备写的）念「自定义颜色」。
+    nonisolated static func name(hex: String) -> String {
+        switch hex.lowercased() {
+        case "#f87171": return String(localized: "红色", comment: "分组颜色")
+        case "#fb923c": return String(localized: "橙色", comment: "分组颜色")
+        case "#fbbf24": return String(localized: "琥珀色", comment: "分组颜色")
+        case "#a3e635": return String(localized: "黄绿色", comment: "分组颜色")
+        case "#34d399": return String(localized: "绿色", comment: "分组颜色")
+        case "#2dd4bf": return String(localized: "青色", comment: "分组颜色")
+        case "#60a5fa": return String(localized: "蓝色", comment: "分组颜色")
+        case "#a78bfa": return String(localized: "紫色", comment: "分组颜色")
+        case "#f472b6": return String(localized: "粉色", comment: "分组颜色")
+        case "#9aa7b5": return String(localized: "灰色", comment: "分组颜色")
+        default: return String(localized: "自定义颜色", comment: "分组颜色：不在色板里的颜色")
+        }
     }
 }

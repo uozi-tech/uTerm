@@ -119,15 +119,15 @@ struct KeyDetailSheet: View {
                         if usedBy.isEmpty {
                             Text("暂未被任何主机使用").font(M.sans(12.5)).foregroundStyle(M.text4)
                                 .frame(maxWidth: .infinity).padding(.vertical, 16)
-                                .overlay(RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                                .overlay { RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])) }
                                 .padding(.horizontal, 16)
                         } else {
-                            FlowChipsView(items: usedBy.map(\.name)).padding(.horizontal, 16)
+                            FlowChipsView(hosts: usedBy).padding(.horizontal, 16)
                         }
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("删除此密钥").font(M.sans(14, weight: .semibold)).foregroundStyle(Color(hex: 0xFCA5A5))
+                        Text("删除此密钥").font(M.sans(14, weight: .semibold)).foregroundStyle(M.danger)
                         Text("密钥将从钥匙串删除，经 iCloud 钥匙串同步的设备上也会删除；使用此密钥的 \(usedBy.count) 台主机将无法连接。")
                             .font(M.sans(12.5)).foregroundStyle(M.text2).lineSpacing(2)
                         MBtn(title: String(localized: "删除密钥"), icon: "trash", kind: .dangerTint, height: 42) { pendingDelete = true }
@@ -136,7 +136,7 @@ struct KeyDetailSheet: View {
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .background(M.danger.opacity(0.06))
                     // 与左下角「删除密钥」钮同心：钮距卡片边 14pt
-                    .overlay(RoundedRectangle(cornerRadius: dangerRadius).stroke(M.danger.opacity(0.22), lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: dangerRadius).stroke(M.danger.opacity(0.22), lineWidth: 1) }
                     .clipShape(RoundedRectangle(cornerRadius: dangerRadius))
                     .padding(.horizontal, 16)
                 }
@@ -169,15 +169,16 @@ struct KeyDetailSheet: View {
 }
 
 /// 简单的横向流式标签（使用主机 chip）。
+/// 按主机 ID 排，不按名字：两台同名主机按名字做 ID 会撞，少画一个标签。
 struct FlowChipsView: View {
-    let items: [String]
+    let hosts: [ServerProfile]
     @Environment(\.mAccent) private var accent
     var body: some View {
         FlowLayout(spacing: 7) {
-            ForEach(items, id: \.self) { name in
+            ForEach(hosts, id: \.id) { host in
                 HStack(spacing: 6) {
                     MDot(color: accent, size: 6)
-                    Text(name).font(M.mono(12.5)).foregroundStyle(M.text2)
+                    Text(host.name).font(M.mono(12.5)).foregroundStyle(M.text2)
                 }
                 .padding(.horizontal, 11).padding(.vertical, 5)
                 .background(M.fillFaint)

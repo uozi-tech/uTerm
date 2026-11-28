@@ -128,6 +128,12 @@ actor MobileFakeAgentSource: AgentHistorySource {
         guard directory.hasPrefix("/") else { return nil }
         return "cd -- '\(directory)' && \(tool.rawValue)"
     }
+
+    /// 同真的数据源：只有 Claude 收 `--session-id`。
+    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String? {
+        guard tool == .claude, let plain = newSessionCommand(directory: directory) else { return nil }
+        return plain + " --session-id \(sessionID)"
+    }
 }
 
 nonisolated enum MobileFakeAgentError: Error, LocalizedError {

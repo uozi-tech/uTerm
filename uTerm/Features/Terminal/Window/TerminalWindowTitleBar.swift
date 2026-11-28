@@ -73,8 +73,27 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
     }
 
     private var newTabMenu: some View {
-        let directories = LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
-        return Menu {
+        TerminalNewTabMenu(model: model, profiles: profiles, pairedMacs: pairedMacs, newTab: newTab,
+                           openServer: openServer, openCodeTab: openCodeTab, openMac: openMac)
+    }
+}
+
+/// 标题栏的「＋」：点一下 = 和当前标签同一台机器开新标签，按住出菜单（本机目录、Code 标签页、主机、配对的 Mac）。
+private struct TerminalNewTabMenu: View {
+    let model: TerminalWindowModel
+    let profiles: [ServerProfile]
+    let pairedMacs: [RemoteMacDirectory.Mac]
+    let newTab: () -> Void
+    let openServer: (UUID) -> Void
+    let openCodeTab: () -> Void
+    let openMac: (String) -> Void
+    /// 菜单里列的本机目录。查目录在不在要碰文件系统，放在主线程外、只在候选变了时重查，不在 body 里查。
+    @State private var directories: [String] = []
+
+    var body: some View {
+        let open = LocalShellWindowRouter.shared.openDirectories
+        let recent = LocalShellWorkspaces.shared.recent
+        Menu {
             Section("本机") {
                 Button("主目录") { model.local.addTab() }
                 ForEach(directories, id: \.self) { directory in
@@ -104,6 +123,11 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
             newTab()
         }
         .terminalNewTabMenuStyle(help: "新建标签页（⌘T）· 按住选择主机或本机终端")
+        .task(id: open + recent) {
+            let listed = await LocalShellWorkspaces.shared.listOffMain(open: open)
+            guard !Task.isCancelled else { return }
+            directories = listed
+        }
     }
 
     /// 「＋」菜单里能开终端的主机：去掉「仅 SFTP」，置顶在前，其余按名称。

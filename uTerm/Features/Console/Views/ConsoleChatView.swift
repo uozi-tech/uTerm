@@ -8,12 +8,16 @@ struct ConsoleChatView: View {
     let hub: ConsoleChatHub
     let isRunning: Bool
     let onShowTerminal: () -> Void
+    /// 桥接过期横幅上的「重新启动」。
+    var onRestart: (() -> Void)? = nil
     /// 控制台的工作目录：消息里的相对路径按它解析（`ConsoleLinkOpener`）。
     var directory: String? = nil
 
     @State private var draft = ""
     @State private var pendingFiles: [URL] = []
     @State private var sendError: String?
+    /// 附件正在主线程外读、存（`ConsoleChatHub.send(text:fileURLs:)`）：这期间不再发。
+    @State private var isSending = false
     @State private var isDropTargeted = false
     /// 停在底部：新来的跟到底。用户往上翻了就是 false。
     @State private var followsTail = true
@@ -21,6 +25,8 @@ struct ConsoleChatView: View {
     @State private var bottomGap: CGFloat = 0
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var tailScroll = TailScrollCoalescer()
+    /// 滚完再核一次在不在底部的那一拍；用户自己滚、视图卸下时一起取消。
+    @State private var pinRetry: Task<Void, Never>?
     @FocusState private var composerFocused: Bool
 
     var body: some View {
@@ -53,6 +59,14 @@ struct ConsoleChatView: View {
                 text: String(localized: "正在等 Claude 连上聊天。第一次启动时终端里会问是否加载开发中的 channel，请在终端里确认。",
                              comment: "控制台：桥接还没连上"),
                 actionTitle: String(localized: "显示终端"), action: onShowTerminal)
+        } else if isRunning, hub.isBridgeOutdated {
+            ConsoleBanner(
+                systemImage: "arrow.triangle.2.circlepath",
+                tint: UD.warning,
+                text: String(localized: "桥接已更新，这个控制台还在运行旧版。重新启动控制台生效，或在终端里用 /mcp 重连以保留对话。",
+                             comment: "控制台：App 升级后正在跑的桥接脚本还是旧的"),
+                actionTitle: onRestart == nil ? nil : String(localized: "重新启动"),
+                action: { onRestart?() })
         } else if !isRunning, hub.undeliveredCount > 0 {
             ConsoleBanner(
                 systemImage: "tray.full",
@@ -92,6 +106,7 @@ struct ConsoleChatView: View {
                 if phase == .tracking || phase == .interacting {
                     followsTail = false
                     tailScroll.cancel()
+                    pinRetry?.cancel()
                 } else if phase == .idle {
                     followsTail = AgentScrollPolicy.isNearBottom(visibleMaxY: context.geometry.visibleRect.maxY,
                                                                  contentHeight: context.geometry.contentSize.height)
@@ -116,7 +131,10 @@ struct ConsoleChatView: View {
                 if hub.items.last?.role == .user { followsTail = true }
                 if followsTail { pinToBottom(proxy) }
             }
-            .onDisappear { tailScroll.cancel() }
+            .onDisappear {
+                tailScroll.cancel()
+                pinRetry?.cancel()
+            }
         }
     }
 
@@ -127,7 +145,10 @@ struct ConsoleChatView: View {
             // 滚到内容的底边（不是滚到底部那个标记的 id：从很远的地方跳过去时，懒栈按估的行高算那个标记的位置，
             // 实测每次都差 50pt、再滚也一样）。
             scrollPosition.scrollTo(edge: .bottom)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            pinRetry?.cancel()
+            pinRetry = Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
                 if followsTail, bottomGap > 1, attempts > 1 { pinToBottom(proxy, attempts: attempts - 1) }
             }
         }
@@ -160,18 +181,19 @@ struct ConsoleChatView: View {
                 placeholder: String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"),
                 minLines: 2,
                 fontSize: ConsoleMarkdown.fontSize,
-                canSend: canSend,
+                canSend: canSend && !isSending,
                 focus: $composerFocused,
                 onSend: send,
                 accessory: {
                     if !pendingFiles.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        ScrollView(.horizontal) {
                             HStack(spacing: 6) {
                                 ForEach(pendingFiles, id: \.self) { url in
                                     ConsolePendingFileChip(url: url) { pendingFiles.removeAll { $0 == url } }
                                 }
                             }
                         }
+                        .scrollIndicators(.hidden)
                     }
                 },
                 toolbar: {
@@ -179,7 +201,7 @@ struct ConsoleChatView: View {
                         Image(systemName: "paperclip")
                     }
                     .buttonStyle(UDComposerGhostIconStyle())
-                    .help(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
+                    .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
                 })
             // 输入框里 ⌘V：剪贴板上是文件或图片时变成附件（输入框本身只会粘文字）。
             .modifier(ConsolePasteAttachments(isActive: composerFocused) { add($0) })
@@ -195,25 +217,31 @@ struct ConsoleChatView: View {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingFiles.isEmpty
     }
 
+    /// 附件先看大小、再读、再存，都在主线程外（`ConsoleAttachmentImport`）；有一个不行整条不发，已经存下的删掉。
     private func send() {
-        guard canSend else { return }
-        var files: [(name: String, data: Data)] = []
-        for url in pendingFiles.prefix(ConsoleWire.maxFilesPerPost) {
-            guard let data = try? Data(contentsOf: url) else {
-                sendError = String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败")
-                return
+        guard canSend, !isSending else { return }
+        let text = draft
+        let files = Array(pendingFiles.prefix(ConsoleWire.maxFilesPerPost))
+        isSending = true
+        Task {
+            defer { isSending = false }
+            do {
+                try await hub.send(text: text, fileURLs: files)
+                // 读附件的这一会儿又打了字、加了附件：只清掉发出去的。
+                if draft == text { draft = "" }
+                pendingFiles.removeAll { files.contains($0) }
+                sendError = nil
+            } catch let failure as ConsoleAttachmentImport.Failure {
+                switch failure.reason {
+                case .tooLarge:
+                    sendError = String(localized: "「\(failure.name)」太大（上限 \(Int(ConsoleWire.maxAttachmentBytes / 1024 / 1024)) MB）",
+                                       comment: "控制台聊天：附件超过上限")
+                default:
+                    sendError = String(localized: "读不出「\(failure.name)」", comment: "控制台聊天：附件读取失败")
+                }
+            } catch {
+                sendError = error.localizedDescription
             }
-            files.append((url.lastPathComponent, data))
-        }
-        do {
-            try hub.send(text: draft, files: files)
-            draft = ""
-            pendingFiles = []
-            sendError = nil
-        } catch ConsoleAttachmentError.tooLarge {
-            sendError = String(localized: "附件太大（上限 \(Int(ConsoleWire.maxAttachmentBytes / 1024 / 1024)) MB）")
-        } catch {
-            sendError = error.localizedDescription
         }
     }
 
@@ -350,13 +378,14 @@ private struct ConsolePasteAttachments: ViewModifier {
 /// 聊天上方的一行提示。
 private struct ConsoleBanner: View {
     let systemImage: String
+    var tint: Color = UD.text3
     let text: String
     let actionTitle: String?
     let action: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: systemImage).foregroundStyle(UD.text3)
+            Image(systemName: systemImage).foregroundStyle(tint)
             Text(text).font(UD.caption).foregroundStyle(UD.text2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let actionTitle {
@@ -383,6 +412,7 @@ private struct ConsolePendingFileChip: View {
             Button(action: onRemove) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                 .buttonStyle(.plain)
                 .help(String(localized: "移除附件"))
+                .accessibilityLabel(Text("移除「\(url.lastPathComponent)」", comment: "控制台聊天：移除待发的附件"))
         }
         .foregroundStyle(UD.text2)
         .padding(.horizontal, 8)
@@ -398,21 +428,24 @@ struct ConsoleChatRow: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
 
+    /// 外面包一层 `VStack`：懒栈里每行是一个视图，不是裸 `switch`（裸的走慢路径）。
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         switch item.kind {
         case .status:
-            HStack(spacing: 10) {
-                Rectangle().fill(UD.border).frame(height: 1)
-                HStack(spacing: 6) {
-                    Text(item.text)
-                    Text(item.date, style: .time).foregroundStyle(UD.text4)
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(UD.text3)
-                .lineLimit(1)
-                .fixedSize()
-                Rectangle().fill(UD.border).frame(height: 1)
+            HStack(spacing: 6) {
+                Text(item.text)
+                Text(item.date, style: .time).foregroundStyle(UD.text4)
             }
+            .font(.system(size: 11))
+            .foregroundStyle(UD.text3)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 2)
         case .plan:
             ConsolePlanCardView(item: item, hub: hub)
@@ -444,9 +477,16 @@ struct ConsoleChatRow: View {
                 }
                 ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .trailing)
                 HStack(spacing: 4) {
-                    if item.delivered == false {
-                        Image(systemName: "clock").font(.system(size: 9.5))
-                            .help(String(localized: "还没交给 Claude", comment: "控制台聊天：消息排队中"))
+                    if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                        HStack(spacing: 3) {
+                            Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
+                            if delivery.showsText { Text(delivery.text) }
+                        }
+                        .foregroundStyle(delivery.tone == .warning ? UD.warning : UD.text4)
+                        .help(delivery.text)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(delivery.text)
+                        Text(verbatim: "·")
                     }
                     Text(item.date, style: .time)
                 }
@@ -488,27 +528,10 @@ struct ConsoleAttachmentsView: View {
                 ForEach(attachments) { attachment in
                     let url = hub.url(for: attachment)
                     Group {
-                        if attachment.info.isImage, let image = NSImage(contentsOf: url) {
-                            // 不放大小图：上限 280 × 220，小于它就按原尺寸。
-                            Image(nsImage: image)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(maxWidth: min(280, image.size.width), maxHeight: min(220, image.size.height))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))
+                        if attachment.info.isImage {
+                            ConsoleAttachmentImage(url: url) { fileCard(attachment) }
                         } else {
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc").font(.system(size: 16)).foregroundStyle(UD.text3)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(attachment.info.name).font(UD.body).lineLimit(1).truncationMode(.middle)
-                                    Text(ByteCountFormatter.string(fromByteCount: attachment.info.size, countStyle: .file))
-                                        .font(UD.caption).foregroundStyle(UD.text3)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .frame(maxWidth: 280, alignment: .leading)
-                            .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 8))
+                            fileCard(attachment)
                         }
                     }
                     .contentShape(Rectangle())
@@ -521,5 +544,84 @@ struct ConsoleAttachmentsView: View {
                 }
             }
         }
+    }
+
+    private func fileCard(_ attachment: ConsoleStoredAttachment) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc").font(.system(size: 16)).foregroundStyle(UD.text3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(attachment.info.name).font(UD.body).lineLimit(1).truncationMode(.middle)
+                Text(ByteCountFormatter.string(fromByteCount: attachment.info.size, countStyle: .file))
+                    .font(UD.caption).foregroundStyle(UD.text3)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// 图片附件的缩略图：在主线程外读文件、解码（`RemoteImageGuard`：声明的像素太多的不解），解好之前与解不开时
+/// 画 `placeholder`（文件卡片）。解过的按路径缓存，懒栈里的行回收再建时不再读盘。
+private struct ConsoleAttachmentImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var decoded: ConsoleDecodedImage?
+
+    init(url: URL, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url
+        self.placeholder = placeholder
+        _decoded = State(initialValue: ConsoleDecodedImage.cache.object(forKey: url as NSURL))
+    }
+
+    var body: some View {
+        Group {
+            if let decoded {
+                // 不放大小图：上限 280 × 220，小于它就按原尺寸。
+                Image(decorative: decoded.image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: min(280, decoded.size.width), maxHeight: min(220, decoded.size.height))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border) }
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            guard decoded == nil else { return }
+            guard let image = await ConsoleDecodedImage.load(url) else { return }
+            ConsoleDecodedImage.cache.setObject(image, forKey: url as NSURL)
+            decoded = image
+        }
+    }
+}
+
+/// 解好的缩略图与原图的尺寸（按点算，同原来 `NSImage` 的 72 dpi 尺寸）。`CGImage` 不可变，跨线程交出来没问题。
+nonisolated private final class ConsoleDecodedImage: @unchecked Sendable {
+    let image: CGImage
+    let size: CGSize
+
+    init(image: CGImage, size: CGSize) {
+        self.image = image
+        self.size = size
+    }
+
+    /// 只在主线程上读写。
+    @MainActor static let cache: NSCache<NSURL, ConsoleDecodedImage> = {
+        let cache = NSCache<NSURL, ConsoleDecodedImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    /// 缩到长边 560 像素：最大 280 点宽，Retina 上也清楚。
+    @concurrent
+    nonisolated static func load(_ url: URL) async -> ConsoleDecodedImage? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let size = RemoteImageGuard.pixelSize(of: data),
+              let image = RemoteImageGuard.decode(data, maxPixelSize: 560) else { return nil }
+        return ConsoleDecodedImage(image: image, size: size)
     }
 }

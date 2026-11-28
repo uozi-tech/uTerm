@@ -17,6 +17,7 @@ struct MobileConsoleView: View {
 
     @Environment(\.codeExpandList) private var expandList
     @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var composerFocused: Bool
 
     private var info: RemoteConsoleInfo? { tab.selectedConsole }
     private var state: RemoteConsoleState { info.flatMap { RemoteConsoleState(rawValue: $0.state) } ?? .stopped }
@@ -25,11 +26,16 @@ struct MobileConsoleView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
             if let info {
                 banner(info)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                 MobileConsoleTranscript(chat: chat)
+                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        MobileConsoleComposer(chat: chat)
+                        MobileConsoleComposer(chat: chat, focused: $composerFocused)
                             .padding(.horizontal, 10)
                             .padding(.bottom, 8)
                     }
@@ -40,6 +46,9 @@ struct MobileConsoleView: View {
             }
         }
         .background(M.bg)
+        .onChange(of: isActive) { _, active in
+            if !active { composerFocused = false }
+        }
         // Mac 推来的版本号变了就去取变了的（只在露着时取；回来时补一次）。
         .onChange(of: isActive && scenePhase == .active ? info?.revision : nil, initial: true) { _, revision in
             guard let revision else { return }
@@ -130,6 +139,13 @@ struct MobileConsoleView: View {
             MobileConsoleBanner(icon: "hourglass", tint: M.warning,
                                 text: String(localized: "正在等 Claude 连上聊天。第一次启动时要在 Mac 的终端里确认加载开发中的 channel。",
                                              comment: "iOS 控制台：桥接还没连上"))
+        case .running where info.bridgeOutdated == true:
+            MobileConsoleBanner(icon: "arrow.triangle.2.circlepath", tint: M.warning,
+                                text: String(localized: "Mac 上的 uTerm 已更新，这个控制台还在运行旧版桥接。重新启动后生效，或在 Mac 的终端里用 /mcp 重连以保留对话。",
+                                             comment: "iOS 控制台：Mac 升级后正在跑的桥接脚本还是旧的"),
+                                actionTitle: String(localized: "重新启动", comment: "控制台：重新启动 Claude")) {
+                Task { await chat.restart() }
+            }
         default:
             EmptyView()
         }
@@ -238,7 +254,9 @@ struct MobileConsoleTranscript: View {
                 break
             }
         }
-        .scrollDismissesKeyboard(.interactively)
+        // 输入框挂在 safeAreaInset 里（不是键盘的 inputAccessoryView），用 `.interactively` 必须拖过整块输入区再滑进键盘
+        // 才收得掉，正常翻看记录收不掉；改为一拖动聊天记录就立即收起键盘。
+        .scrollDismissesKeyboard(.immediately)
         .mKeepsScrollContentInSafeArea()
         .onChange(of: chat.items.last?.id) { _, _ in
             // 自己刚发的一条：不管翻到哪里都回到底部。
@@ -306,9 +324,15 @@ private struct MobileConsoleItemView: View {
                 }
                 MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
                 HStack(spacing: 4) {
-                    if item.delivered == false {
-                        Image(systemName: "clock").font(.system(size: 10))
-                            .accessibilityLabel(Text("还没交给 Claude", comment: "控制台聊天：消息排队中"))
+                    if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                        HStack(spacing: 3) {
+                            Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
+                            if delivery.showsText { Text(delivery.text) }
+                        }
+                        .foregroundStyle(delivery.tone == .warning ? M.warning : M.text4)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(delivery.text)
+                        Text(verbatim: "·")
                     }
                     Text(item.date, style: .time)
                 }
@@ -375,7 +399,7 @@ private struct MobileConsoleImage: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(maxWidth: min(260, image.size.width), maxHeight: min(220, image.size.height))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(M.border))
+                        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(M.border) }
                 }
                 .buttonStyle(MPressStyle())
                 .accessibilityLabel(Text(verbatim: info.name))
@@ -387,7 +411,7 @@ private struct MobileConsoleImage: View {
             } else {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(M.fillFaint)
                     .frame(width: 160, height: 110)
-                    .overlay(ProgressView())
+                    .overlay { ProgressView() }
             }
         }
         .task(id: info.id) {
@@ -489,18 +513,18 @@ private struct MobileConsolePlanCard: View {
                 }
                 ForEach(plan.items) { planItem in
                     Rectangle().fill(M.divider).frame(height: 1)
-                    MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key]) { action in
+                    MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key]) { action, option in
                         if action == .edit {
                             editing = planItem
                         } else {
-                            Task { await chat.planAction(item: item, key: planItem.key, action: action) }
+                            Task { await chat.planAction(item: item, key: planItem.key, action: action, option: option) }
                         }
                     }
                     .padding(14)
                 }
             }
             .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.border))
+            .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.border) }
             .sheet(item: $editing) { planItem in
                 MobileConsoleDraftEditor(planItem: planItem,
                                          current: item.itemStates?[planItem.key]?.draft ?? planItem.draft ?? "") { text in
@@ -514,7 +538,8 @@ private struct MobileConsolePlanCard: View {
 private struct MobileConsolePlanItemRow: View {
     let planItem: ConsolePlanItem
     let state: ConsoleItemState?
-    let onAction: (ConsoleWire.PlanAction) -> Void
+    /// 按了什么；`choose` 带选项 id。
+    let onAction: (ConsoleWire.PlanAction, String?) -> Void
     @State private var expanded = false
 
     private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
@@ -531,16 +556,27 @@ private struct MobileConsolePlanItemRow: View {
                     .padding(.vertical, 1)
                     .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 Spacer(minLength: 4)
-                let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true)
+                let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true, choice: planItem.isChoice)
                 Text(badge.title)
                     .font(M.sans(11.5, weight: .medium)).foregroundStyle(badge.tone.mColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(badge.tone.mColor.opacity(0.12), in: Capsule())
+                    .background(badge.tone.mColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             Text(verbatim: planItem.summary)
                 .font(M.sans(15)).lineSpacing(3).foregroundStyle(M.text)
                 .fixedSize(horizontal: false, vertical: true)
+            if let chosen = planItem.option(state?.option) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(M.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ConsoleCopy.chosen(chosen.label)).font(M.sans(14, weight: .medium)).foregroundStyle(M.text)
+                        if let detail = chosen.detail {
+                            Text(verbatim: detail).font(M.sans(13)).foregroundStyle(M.text3)
+                        }
+                    }
+                }
+            }
             if let note = state?.note, !note.isEmpty {
                 AgentTranscriptMarkdown(text: note).foregroundStyle(M.text2)
             }
@@ -570,27 +606,85 @@ private struct MobileConsolePlanItemRow: View {
                     }
                 }
             }
+            if isPending, let options = planItem.options, !options.isEmpty {
+                MobileConsolePlanOptions(options: options, enabled: planItem.contested != true) { onAction(.choose, $0) }
+            }
             if isPending {
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     if draft != nil {
                         MBtn(title: String(localized: "改措辞", comment: "计划卡片：修改要发出的草稿"), kind: .secondary,
-                             height: M.minTarget) { onAction(.edit) }
+                             height: M.minTarget) { onAction(.edit, nil) }
                             .fixedSize()
                     }
                     MBtn(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), kind: .secondary, height: M.minTarget) {
-                        onAction(.skip)
+                        onAction(.skip, nil)
                     }
                     .fixedSize()
-                    if planItem.contested != true {
+                    if planItem.contested != true, !planItem.isChoice {
                         MBtn(title: String(localized: "批准", comment: "计划卡片：批准这一项"), height: M.minTarget) {
-                            onAction(.approve)
+                            onAction(.approve, nil)
                         }
                         .fixedSize()
                     }
                 }
             }
         }
+    }
+}
+
+/// 一项的选项（同 Mac 的 `ConsolePlanOptions`）：一个选项一行整宽的按钮，标题下面一行说这样做会怎样；Claude 建议的
+/// 那个是强调色、带「建议」。按下就是带着这个选项批准（同「批准」，不再二次确认）。有争议时按不了。
+private struct MobileConsolePlanOptions: View {
+    let options: [ConsolePlanOption]
+    let enabled: Bool
+    let onChoose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(options) { option in
+                Button { onChoose(option.id) } label: { label(option) }
+                    .buttonStyle(MPressStyle())
+            }
+            if !enabled {
+                Text(ConsoleCopy.contestedChoice).font(M.sans(13)).foregroundStyle(M.text3)
+            }
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.5)
+    }
+
+    private func label(_ option: ConsolePlanOption) -> some View {
+        let recommended = option.recommended == true
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(verbatim: option.label).font(M.sans(15, weight: .semibold))
+                        .foregroundStyle(recommended ? M.accent : M.text)
+                    if recommended {
+                        Text(ConsoleCopy.recommended)
+                            .font(M.sans(11, weight: .medium)).foregroundStyle(M.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(M.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                }
+                if let detail = option.detail, !detail.isEmpty {
+                    Text(verbatim: detail).font(M.sans(13)).foregroundStyle(M.text3)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 6)
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(M.text4)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: M.minTarget, alignment: .leading)
+        .background(recommended ? M.accent.opacity(0.12) : M.fillFaint, in: shape)
+        .overlay(shape.strokeBorder(recommended ? M.accent.opacity(0.45) : .clear))
+        .contentShape(shape)
     }
 }
 
@@ -689,7 +783,7 @@ private struct MobileConsolePermission: View {
                 }
                 .padding(14)
                 .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)))
+                .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)) }
             }
         }
     }
@@ -699,8 +793,9 @@ private struct MobileConsolePermission: View {
 
 /// 输入框、附件（照片、文件）、发送。附件每个最多 `RemoteConsoleLimits.attachmentBytes`；照片转成 JPEG 再发
 ///（HEIC 之类 Claude 不一定读得了），长边超过 2048 先缩。
-private struct MobileConsoleComposer: View {
+struct MobileConsoleComposer: View {
     let chat: ConsoleRemoteChat
+    var focused: FocusState<Bool>.Binding
     @State private var text = ""
     @State private var files: [MobileConsolePendingFile] = []
     @State private var photos: [PhotosPickerItem] = []
@@ -708,7 +803,6 @@ private struct MobileConsoleComposer: View {
     @State private var importing = false
     @State private var problem: String?
     @State private var sending = false
-    @FocusState private var focused: Bool
     @Environment(\.mAccent) private var accent
 
     private var canSend: Bool {
@@ -741,23 +835,39 @@ private struct MobileConsoleComposer: View {
                 TextField(String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"), text: $text, axis: .vertical)
                     .font(M.sans(16)).foregroundStyle(M.text)
                     .lineLimit(1...6)
-                    .focused($focused)
+                    .focused(focused)
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                     .onKeyPress(.return, phases: .down) { press in
                         guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
                         send()
                         return .handled
                     }
+                    .onKeyPress(.escape) {
+                        dismissKeyboard()
+                        return .handled
+                    }
                 HStack(spacing: 2) {
                     attachMenu
                     Spacer(minLength: 4)
+                    if focused.wrappedValue {
+                        Button(action: dismissKeyboard) {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(M.text2)
+                                .frame(width: M.minTarget, height: M.minTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(MPressStyle())
+                        .accessibilityLabel(Text("收起键盘"))
+                        .transition(.opacity)
+                    }
                     Button(action: send) {
                         // 画出来 34pt 的圆，能点的是 44pt（frame 要在 label 里面才算进点击区）。
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(canSend ? accent : M.text4.opacity(0.5)))
+                            .background { Circle().fill(canSend ? accent : M.text4.opacity(0.5)) }
                             .frame(width: M.minTarget, height: M.minTarget)
                             .contentShape(Rectangle())
                     }
@@ -765,11 +875,14 @@ private struct MobileConsoleComposer: View {
                     .disabled(!canSend)
                     .accessibilityLabel(Text("发送"))
                 }
+                .animation(.snappy(duration: 0.2), value: focused.wrappedValue)
                 .padding(.leading, 2).padding(.trailing, 3).padding(.bottom, 3)
             }
             .mComposerSurface(shape)
             .contentShape(shape)
-            .onTapGesture { focused = true }
+            .onTapGesture {
+                if !focused.wrappedValue { focused.wrappedValue = true }
+            }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
         .onChange(of: photos) { _, picked in
@@ -799,6 +912,10 @@ private struct MobileConsoleComposer: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
+    }
+
+    private func dismissKeyboard() {
+        focused.wrappedValue = false
     }
 
     private func send() {

@@ -136,9 +136,11 @@ extension RemoteDesktopSession {
         }
     }
 
-    /// 读数：延迟放最前（最先要看的是「点一下多久见到结果」），其余是排查用的分项，开着声音时接上声音缓冲。
+    /// 读数：延迟放最前（最先要看的是「点一下多久见到结果」），紧接着网络往返对照看是不是链路慢，
+    /// 其余是排查用的分项，开着声音时接上声音缓冲。
     var statItems: [RemoteDesktopStat] {
-        RemoteDesktopStat.items(latency: latency, video: stats, audio: isAudioOn ? audioStats : nil)
+        RemoteDesktopStat.items(latency: latency, networkMillis: client.roundTripMillis,
+                                video: stats, audio: isAudioOn ? audioStats : nil)
     }
 
     /// 要多大的画面：按本机屏幕的像素（长边、短边，与方向无关），至少 1080p——放大看细节时还有余量。
@@ -151,7 +153,7 @@ extension RemoteDesktopSession {
 
 /// 读数里的一项：小标题、数值、单位各自分开，两端按自己的版式画（数值亮、标题和单位暗），不再拼成一整串。
 nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
-    enum Kind: Sendable { case latency, frameRate, bitrate, decode, audio }
+    enum Kind: Sendable { case latency, network, frameRate, bitrate, decode, audio }
 
     /// 数值要不要变色提醒。
     enum Level: Sendable {
@@ -172,23 +174,32 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
 
     var id: Kind { kind }
 
-    /// 延迟（画面往返的中位数）到这个数变黄 / 变红：100 ms 以内操作跟手，过了 200 ms 拖动和打字明显滞后。
+    /// 延迟（画面往返的中位数、网络往返）到这个数变黄 / 变红：100 ms 以内操作跟手，过了 200 ms 拖动和打字明显滞后。
     static let latencyWarningMillis = 100
     static let latencyPoorMillis = 200
     /// 解码一帧超过 60 Hz 的一帧时间，硬解就跟不上满帧率了。
     static let decodeWarningMillis = 1000.0 / 60
 
-    /// 按当前读数排出各项。老 Mac 不报延迟、没开声音时，对应的项不出现。帧率与码率不变色：画面不动时
-    /// 本来就只有几帧、几十 kbps，低不代表有问题。
-    static func items(latency: RemoteDesktopLatency?, video: RemoteDesktopReceiverStats.Snapshot,
+    private static func latencyLevel(_ millis: Int) -> Level {
+        millis >= latencyPoorMillis ? .poor : millis >= latencyWarningMillis ? .warning : .normal
+    }
+
+    /// 按当前读数排出各项。老 Mac 不报画面延迟、首次 ping 还没回来、没开声音时，对应的项不出现。
+    /// 帧率与码率不变色：画面不动时本来就只有几帧、几十 kbps，低不代表有问题。
+    static func items(latency: RemoteDesktopLatency?, networkMillis: Int? = nil,
+                      video: RemoteDesktopReceiverStats.Snapshot,
                       audio: RemoteAudioReceiver.Snapshot?) -> [RemoteDesktopStat] {
         var items: [RemoteDesktopStat] = []
         if let latency {
-            let level: Level = latency.p50Millis >= latencyPoorMillis ? .poor
-                : latency.p50Millis >= latencyWarningMillis ? .warning : .normal
             items.append(RemoteDesktopStat(kind: .latency, label: String(localized: "延迟"),
                                            value: String(latency.p50Millis), unit: "ms",
-                                           detail: "p95 \(latency.p95Millis)", level: level))
+                                           detail: "p95 \(latency.p95Millis)",
+                                           level: latencyLevel(latency.p50Millis)))
+        }
+        if let networkMillis {
+            items.append(RemoteDesktopStat(kind: .network, label: String(localized: "网络"),
+                                           value: String(networkMillis), unit: "ms",
+                                           level: latencyLevel(networkMillis)))
         }
         items.append(RemoteDesktopStat(kind: .frameRate, label: String(localized: "帧率"),
                                        value: String(format: "%.0f", video.framesPerSecond), unit: "fps"))

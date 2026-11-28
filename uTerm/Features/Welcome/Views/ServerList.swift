@@ -257,6 +257,8 @@ private struct ServerRowDragModifier: ViewModifier {
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
+    /// 不能排序（搜索 / 筛选）时不挂落点：每个落点在 AppKit 里是一个视图，2000 行的列表滚动时
+    /// 跟着建建拆拆（`WelcomeServerListHoverGateTests` 量的就是这个）。代价是开始搜索那一下各行的结构身份变一次。
     @ViewBuilder
     func body(content: Content) -> some View {
         if !dragEnabled {

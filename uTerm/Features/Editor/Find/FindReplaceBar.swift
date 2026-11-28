@@ -17,6 +17,7 @@ struct FindReplaceBar: View {
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)
+                .udHelp(controller.isReplaceShown ? String(localized: "隐藏替换") : String(localized: "显示替换"))
 
                 queryField
                 toggleStrip
@@ -25,6 +26,8 @@ struct FindReplaceBar: View {
                     Image(systemName: "xmark").frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)
+                .help("关闭（esc）")
+                .accessibilityLabel("关闭")
                 .keyboardShortcut(.escape, modifiers: [])
             }
             if controller.isReplaceShown {
@@ -37,50 +40,54 @@ struct FindReplaceBar: View {
     }
 
     private var queryField: some View {
-        TextField("Search", text: $controller.query)
+        TextField("查找", text: $controller.query)
             .textFieldStyle(.plain)
             .font(.system(size: 12, design: .monospaced))
             .padding(6)
             // 玻璃查找栏上的可编辑输入：overlay（浅色纯白 / 深色不透明深面），不透明保证
             // 默认无边框时字段轮廓仍清晰（inputBg 的微透白在玻璃上会糊掉）。
-            .background(RoundedRectangle(cornerRadius: 3).fill(UD.overlay))
-            .overlay(
+            .background { RoundedRectangle(cornerRadius: 3).fill(UD.overlay) }
+            .overlay {
                 RoundedRectangle(cornerRadius: 3)
                     .stroke(controller.errorMessage == nil ? Color.clear : UD.danger,
                             lineWidth: 1)
-            )
+            }
             .help(controller.errorMessage ?? "")
             .onSubmit { controller.next() }
     }
 
     private var toggleStrip: some View {
         HStack(spacing: 2) {
-            toggleButton(label: "Aa", isOn: controller.options.caseSensitive) {
+            toggleButton(label: "Aa", name: String(localized: "区分大小写"), isOn: controller.options.caseSensitive) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: !o.caseSensitive, regex: o.regex, wholeWord: o.wholeWord)
             }
-            toggleButton(label: ".*", isOn: controller.options.regex) {
+            toggleButton(label: ".*", name: String(localized: "正则表达式"), isOn: controller.options.regex) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: o.caseSensitive, regex: !o.regex, wholeWord: o.wholeWord)
             }
-            toggleButton(label: "W", isOn: controller.options.wholeWord) {
+            toggleButton(label: "W", name: String(localized: "全词匹配"), isOn: controller.options.wholeWord) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: o.caseSensitive, regex: o.regex, wholeWord: !o.wholeWord)
             }
         }
     }
 
-    private func toggleButton(label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    /// `label` 是按钮上的符号（不翻译），`name` 是读屏与悬停提示用的名字；开关状态经 `.isToggle` 报出去。
+    private func toggleButton(label: String, name: String, isOn: Bool,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 11, weight: .medium))
+            Text(verbatim: label).font(.system(size: 11, weight: .medium))
                 .frame(width: 22, height: 18)
                 .foregroundStyle(isOn ? UD.text : UD.text3)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: 3)
                         .fill(isOn ? UD.accent.opacity(0.6) : Color.clear)
-                )
+                }
         }
         .buttonStyle(.udPlain)
+        .udHelp(name)
+        .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
     }
 
     private var matchCounter: some View {
@@ -91,28 +98,28 @@ struct FindReplaceBar: View {
     }
 
     private var matchCounterText: String {
-        if controller.matches.isEmpty { return "No results" }
+        if controller.matches.isEmpty { return String(localized: "无结果") }
         return "\(controller.activeIndex + 1) / \(controller.matches.count)"
     }
 
     private var replaceRow: some View {
         HStack(spacing: 6) {
             Spacer().frame(width: 22)  // align with chevron column
-            TextField("Replace", text: $controller.replacement)
+            TextField("替换", text: $controller.replacement)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12, design: .monospaced))
                 .padding(6)
-                .background(RoundedRectangle(cornerRadius: 3).fill(UD.overlay))
+                .background { RoundedRectangle(cornerRadius: 3).fill(UD.overlay) }
             Button {
                 controller.replaceCurrent()
             } label: {
                 Image(systemName: "arrow.turn.up.left").frame(width: 22, height: 18)
-            }.buttonStyle(.udPlain).help("Replace")
+            }.buttonStyle(.udPlain).udHelp(String(localized: "替换"))
             Button {
                 controller.replaceAll()
             } label: {
                 Image(systemName: "text.badge.checkmark").frame(width: 22, height: 18)
-            }.buttonStyle(.udPlain).help("Replace All (⌘Enter)")
+            }.buttonStyle(.udPlain).help("全部替换（⌘↩）").accessibilityLabel("全部替换")
         }
     }
 }

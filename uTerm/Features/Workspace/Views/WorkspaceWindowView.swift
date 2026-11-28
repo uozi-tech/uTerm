@@ -82,6 +82,55 @@ struct WorkspaceWindowView: View {
         // 注意：不要再加 .windowResizability(.contentMinSize) on scene
         //（macOS 26 实测它把 NSWindow.styleMask 的 .resizable 抹掉）。
         .frame(minWidth: 1280, minHeight: 720)
+        // 一次性的恢复与关窗释放挂在外层 Group 上，不挂在 `if let server` 分支上：`@Query` 打开 store /
+        // CloudKit 导入的瞬间 server 可能短暂为 nil，挂在分支上会 dispose 掉全部会话，分支回来时
+        // didRestore 已是 true，用的是一个已释放的模型，窗口就死了。
+        .task(id: server?.id) {
+            guard let windowID, let server else { return }
+            await restoreOnce(server: server, windowID: windowID)
+        }
+        // 窗口关闭时释放资源（Fix #8）。WorkspaceModel.dispose 关闭 SFTP 会话
+        // 与所有终端 session。SwiftUI 在 view 离开层级时调 onDisappear，
+        // 而正常 re-render 不会触发，故此处是安全的窗口生命周期挂点。
+        .onDisappear {
+            if !isCatalog { workspace.dispose() }
+        }
+    }
+
+    private func restoreOnce(server: ServerProfile, windowID: WorkspaceWindowID) async {
+        // 仅首次执行：载入本窗口的持久化布局，无则开一个默认终端标签。
+        // 在原 workspace 实例上 mutate（不再替换实例）—— SFTPSidebar 的
+        // .task(id: server.id) 持有的 fileBrowserModel 引用因此稳定，
+        // 修复「快照恢复后 SFTP 永久停在 .connecting」的卡死（Fix #1）。
+        //
+        // restoreTerminalSession (spec 02): false 时跳过 snapshot.load()，
+        // 直接开空白单 tab。但保存逻辑（onChange）不动——用户切回 ON 时
+        // 能复现最近一次状态。
+        guard !didRestore, !isCatalog else { return }
+        didRestore = true
+        let heldSessions = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
+        if restoreTerminalSession, let snapshot = WorkspaceStore(windowID: windowID).load() {
+            // 白名单 = 当前真实存在的服务器。指向已删除（或历史上被写坏成随机
+            // UUID）的叶子在恢复时就被剪掉，不会变成一个卡在
+            // 「服务器配置已被删除」的死窗格。
+            workspace.restore(from: snapshot,
+                              knownServerIDs: Set(profiles.map(\.id)))
+        }
+        // 还活着的 SSH 会话不跟「恢复布局」这个开关走：里面的程序还在跑，不能丢。
+        workspace.adoptHeldSessions(heldSessions, knownServerIDs: Set(profiles.map(\.id)))
+        workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
+        // 兜底：快照为空 / 关了自动恢复 / 叶子全被剪掉 —— 都必须留下一个
+        // 连本窗口服务器的可用终端。
+        if workspace.terminalTabs.isEmpty {
+            workspace.openServer(profileID: server.id, title: server.name)
+        }
+        // 连别的主机的终端里 ⌘ 点的路径开在终端区，按那个终端的主机读（侧栏那台的进预览区）。
+        workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
+        workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
+        await workspace.connectSharedSFTP(profile: server, modelContainer: modelContext.container)
+        if workspace.fileBrowserModel.state == .browsing {
+            await workspace.filePreviewModel.loadRestoredBuffersIfNeeded()
+        }
     }
 
     @ViewBuilder
@@ -117,12 +166,8 @@ struct WorkspaceWindowView: View {
             WorkspaceColumns(
                 sidebarVisible: workspace.uiState.leftSidebarVisible,
                 inspectorVisible: workspace.uiState.rightInspectorPresented,
-                sidebarWidth: Binding(
-                    get: { workspace.uiState.sidebarWidth },
-                    set: { workspace.uiState.sidebarWidth = $0 }),
-                inspectorWidth: Binding(
-                    get: { workspace.uiState.inspectorWidth },
-                    set: { workspace.uiState.inspectorWidth = $0 })
+                sidebarWidth: Bindable(workspace).uiState.sidebarWidth,
+                inspectorWidth: Bindable(workspace).uiState.inspectorWidth
             ) {
                 SFTPSidebar(model: workspace.fileBrowserModel, server: server)
             } center: {
@@ -153,11 +198,13 @@ struct WorkspaceWindowView: View {
         // 自绘窗口 chrome：透明标题栏 + full-size content + 不透明画布底 + 深色外观 +
         // 标题栏（WindowDragHandle）可拖移窗口。无系统 toolbar / NavigationSplitView ⇒
         // 不可能再有系统玻璃。
-        .background(WorkspaceWindowChrome(serverName: chromeTitle, background: WS.canvasNSColor))
+        .background { WorkspaceWindowChrome(serverName: chromeTitle, background: WS.canvasNSColor) }
         // ⌘W：仅工作区窗口接管，按焦点先关内容、最后关窗口（见 handleCloseShortcut）。
-        .background(WorkspaceCloseShortcutInstaller { window in
-            handleCloseShortcut(window: window)
-        })
+        .background {
+            WorkspaceCloseShortcutInstaller { window in
+                handleCloseShortcut(window: window)
+            }
+        }
         // host-key sheet 放在 NavigationSplitView 根，sidebar 折叠时也能弹（Fix #2）。
         // SFTPSidebar 不再自挂 sheet —— 二处同名 sheet 会互相抢占。
         .hostKeySheet(workspace.fileBrowserModel.hostKeyRelay)
@@ -165,44 +212,6 @@ struct WorkspaceWindowView: View {
                         searchProvider: workspaceFileSearch()) {
             workspaceCommandItems(server: server)
         }
-        .task {
-            // 仅首次执行：载入本窗口的持久化布局，无则开一个默认终端标签。
-            // 在原 workspace 实例上 mutate（不再替换实例）—— SFTPSidebar 的
-            // .task(id: server.id) 持有的 fileBrowserModel 引用因此稳定，
-            // 修复「快照恢复后 SFTP 永久停在 .connecting」的卡死（Fix #1）。
-            //
-            // restoreTerminalSession (spec 02): false 时跳过 snapshot.load()，
-            // 直接开空白单 tab。但保存逻辑（onChange）不动——用户切回 ON 时
-            // 能复现最近一次状态。
-            guard !didRestore, !isCatalog else { return }
-            didRestore = true
-            let heldSessions = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
-            if restoreTerminalSession, let snapshot = WorkspaceStore(windowID: windowID).load() {
-                // 白名单 = 当前真实存在的服务器。指向已删除（或历史上被写坏成随机
-                // UUID）的叶子在恢复时就被剪掉，不会变成一个卡在
-                // 「服务器配置已被删除」的死窗格。
-                workspace.restore(from: snapshot,
-                                  knownServerIDs: Set(profiles.map(\.id)))
-            }
-            // 还活着的 SSH 会话不跟「恢复布局」这个开关走：里面的程序还在跑，不能丢。
-            workspace.adoptHeldSessions(heldSessions, knownServerIDs: Set(profiles.map(\.id)))
-            workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
-            // 兜底：快照为空 / 关了自动恢复 / 叶子全被剪掉 —— 都必须留下一个
-            // 连本窗口服务器的可用终端。
-            if workspace.terminalTabs.isEmpty {
-                workspace.openServer(profileID: server.id, title: server.name)
-            }
-            // 连别的主机的终端里 ⌘ 点的路径开在终端区，按那个终端的主机读（侧栏那台的进预览区）。
-            workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
-            workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
-            await workspace.connectSharedSFTP(profile: server, modelContainer: modelContext.container)
-            if workspace.fileBrowserModel.state == .browsing {
-                await workspace.filePreviewModel.loadRestoredBuffersIfNeeded()
-            }
-        }
-        // 窗口关闭时释放资源（Fix #8）。WorkspaceModel.dispose 关闭 SFTP 会话
-        // 与所有终端 session。SwiftUI 在 view 离开层级时调 onDisappear，
-        // 而正常 re-render 不会触发，故此处是安全的窗口生命周期挂点。
         // 遥测轮询：start() 幂等且独立于视图生命周期；窗口关闭 dispose→stop。
         .task { if !isCatalog { workspace.telemetryModel.start() } }
         // Agent run_command 真实执行器：每台服务器解析一次认证材料并注入。
@@ -215,9 +224,6 @@ struct WorkspaceWindowView: View {
         // 快捷命令「AI 介入」运行入口：欢迎页把命令入队 QuickCommandInbox 并打开本窗口。
         // 抽成独立 ViewModifier —— 内联 .task + .onChange 会把本就庞大的 body 推过类型检查上限。
         .modifier(QuickCommandInboxConsumer(workspace: workspace, server: server))
-        .onDisappear {
-            if !isCatalog { workspace.dispose() }
-        }
         // 快照防抖保存 + SFTP 进入 browsing 后恢复预览缓冲。抽成独立 ViewModifier ——
         // 两个内联 .onChange 会把本就庞大的 body 推过类型检查上限。
         .modifier(WorkspaceSnapshotAutosave(workspace: workspace, windowID: windowID))
@@ -303,8 +309,8 @@ struct WorkspaceWindowView: View {
                                           using: workspace.fileBrowserModel)
             }))
         // 关窗前先存编辑器里改了没存的文件（自动保存还没到点的那一秒也算）。
-        .background(EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }))
-        .background(TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }))
+        .background { EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }) }
+        .background { TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }) }
         // 「打开 / 下载…」命令接收 + toast 浮层 + 关窗前检查没上传的外部编辑改动。
         .modifier(ExternalOpenWindowBinding(
             coordinator: workspace.externalOpen,

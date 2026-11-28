@@ -46,17 +46,17 @@ struct EmptyServersState: View {
     // MARK: pieces
 
     private var wordmark: some View {
-        Text("u\(Text("Term").foregroundColor(UD.accent))")
+        Text("u\(Text("Term").foregroundStyle(UD.accent))")
             .font(.system(size: 36, weight: .thin))
-            .foregroundColor(UD.text)
+            .foregroundStyle(UD.text)
             .tracking(-1.2)
     }
 
     private var tagline: some View {
         HStack(spacing: 4) {
-            Text("~ \(Text("ssh").foregroundColor(UD.text2)) user@host")
+            Text("~ \(Text("ssh").foregroundStyle(UD.text2)) user@host")
                 .font(.system(size: 13, design: .monospaced))
-                .foregroundColor(UD.text3)
+                .foregroundStyle(UD.text3)
             Rectangle()
                 .fill(UD.accent)
                 .frame(width: 6, height: 13)
@@ -67,9 +67,9 @@ struct EmptyServersState: View {
         Button {
             openWindow(id: "import")
         } label: {
-            Text("或拖拽 \(Text("~/.ssh/config").font(.system(size: 11.5, design: .monospaced)).foregroundColor(UD.text3)) 到此处导入")
+            Text("或拖拽 \(Text("~/.ssh/config").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(UD.text3)) 到此处导入")
                 .font(.system(size: 11.5))
-                .foregroundColor(UD.text3.opacity(0.8))
+                .foregroundStyle(UD.text3.opacity(0.8))
         }
         .buttonStyle(.udPlain)
     }

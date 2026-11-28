@@ -76,7 +76,7 @@ struct SettingsView: View {
         // 预留。取代原「系统原生标题栏」——后者暗夜下是更浅的系统灰，与设计稿底色 UD.bg 不符。
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(serverName: String(localized: "设置", comment: "设置窗口的标题")))
+        .background { WorkspaceWindowChrome(serverName: String(localized: "设置", comment: "设置窗口的标题")) }
     }
 }
 
@@ -98,7 +98,7 @@ private struct SettingsTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) {
             Rectangle().fill(UD.border).frame(height: 1)
         }
@@ -157,10 +157,10 @@ private struct SettingsSidebarRow: View {
             }
             .padding(.horizontal, 6)
             .frame(height: 32)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(isOn ? UD.accentSoft : (hovering ? UD.rowHover : Color.clear))
-            )
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)

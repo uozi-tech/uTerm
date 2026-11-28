@@ -16,9 +16,9 @@ struct MarkdownBlocks: View {
     /// **这不是懒栈**：外层仍是 `VStack`（`1a0bd63d` 的窗口缩放卡死修复），
     /// 只是不把 5 万块一次全建出来。
     var maxBlocks: Int = .max
-    /// 还有块没挂时，渲染这个「继续渲染」的尾巴。nil 表示调用方不提供
-    /// （聊天皮肤不分段）。
-    var moreBlocks: ((Int) -> AnyView)?
+    /// 还有块没挂时，尾巴上画「继续渲染」，点了把调用方的分段上限放开一段（写进这个绑定）。nil 表示调用方不提供
+    /// （聊天皮肤不分段）。传绑定不传闭包：闭包每次 body 都是新的，所有块的输入就永远不相等。
+    var moreBlocks: Binding<Int?>?
 
     var body: some View {
         let all = Array(document.blockChildren)
@@ -31,10 +31,43 @@ struct MarkdownBlocks: View {
                     .id(MarkdownBlockAnchor(index: index))
             }
             if shown < all.count, let moreBlocks {
-                moreBlocks(all.count - shown)
+                MarkdownMoreBlocksButton(shown: shown, total: all.count, limit: moreBlocks)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 分段渲染的尾巴：「继续渲染（还有 N 块）」，点了放开到下一段（`MarkdownBlockWindow.expanded`）。
+private struct MarkdownMoreBlocksButton: View {
+    let shown: Int
+    let total: Int
+    @Binding var limit: Int?
+
+    var body: some View {
+        let remaining = total - shown
+        HStack {
+            Spacer(minLength: 0)
+            Button {
+                limit = MarkdownBlockWindow.expanded(shown, total: total)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("继续渲染（还有 \(remaining) 块）")
+                        .font(.system(size: 11))
+                }
+                .foregroundStyle(UD.text3)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background { Capsule().fill(UD.fillSoft) }
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.udPlain)
+            .accessibilityLabel("继续渲染，还有 \(remaining) 块未渲染")
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
     }
 }
 
@@ -44,17 +77,21 @@ private struct MDBlockView: View {
     var imageLoader: MarkdownImageLoader?
     var isStreaming: Bool = false
 
+    /// 不包 `AnyView`：类型擦除每次都要动态比对、流式时块的类型一变就整块拆了重建。外面包一层 `VStack`，
+    /// 每块是一个视图，不是裸 `switch`。
     var body: some View {
-        switch block {
-        case let h as Heading:        AnyView(headingView(h))
-        case let p as Paragraph:      AnyView(paragraphView(p))
-        case let cb as CodeBlock:     AnyView(codeBlockView(cb))
-        case let ul as UnorderedList: AnyView(listView(items: Array(ul.listItems), ordered: false))
-        case let ol as OrderedList:   AnyView(listView(items: Array(ol.listItems), ordered: true))
-        case let bq as BlockQuote:    AnyView(blockQuoteView(bq))
-        case let tbl as MarkdownTable: AnyView(tableView(tbl))
-        case is ThematicBreak:        AnyView(Rectangle().fill(style.border).frame(height: 1).padding(.vertical, 4))
-        default:                      AnyView(EmptyView())
+        VStack(alignment: .leading, spacing: 0) {
+            switch block {
+            case let h as Heading:        headingView(h)
+            case let p as Paragraph:      paragraphView(p)
+            case let cb as CodeBlock:     codeBlockView(cb)
+            case let ul as UnorderedList: listView(items: Array(ul.listItems), ordered: false)
+            case let ol as OrderedList:   listView(items: Array(ol.listItems), ordered: true)
+            case let bq as BlockQuote:    blockQuoteView(bq)
+            case let tbl as MarkdownTable: tableView(tbl)
+            case is ThematicBreak:        Rectangle().fill(style.border).frame(height: 1).padding(.vertical, 4)
+            default:                      EmptyView()
+            }
         }
     }
 
@@ -168,11 +205,11 @@ private struct MDBlockView: View {
                     }
                 }
                 .padding(.vertical, 4).padding(.horizontal, 6)
-                .overlay(Rectangle().fill(style.border).frame(height: 0.5), alignment: .top)
+                .overlay(alignment: .top) { Rectangle().fill(style.border).frame(height: 0.5) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 5).stroke(style.border, lineWidth: 0.5))
+        .background { RoundedRectangle(cornerRadius: 5).stroke(style.border, lineWidth: 0.5) }
     }
 
     private func imageOnly(in node: Markup) -> MarkdownImage? {
@@ -271,7 +308,7 @@ private struct MDImageBlockView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(style.bgRaised)
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5))
+        .overlay { RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5) }
     }
 
     private var source: String {
@@ -360,7 +397,7 @@ private struct MDLoadedImageView: View {
         }
         .background(style.bgRaised)
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5))
+        .overlay { RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5) }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -481,7 +518,8 @@ private struct MDInlineView: View {
                 }
                 result.append(a)
             case let img as MarkdownImage:
-                var a = AttributedString("[image: \(img.source ?? "")]")
+                var a = AttributedString(String(localized: "[图片：\(img.source ?? "")]",
+                                                comment: "Markdown 里没画出来的图片：占位文字，后面是图片地址"))
                 a.foregroundColor = style.textMuted
                 result.append(a)
             case is LineBreak:  result.append(AttributedString("\n"))

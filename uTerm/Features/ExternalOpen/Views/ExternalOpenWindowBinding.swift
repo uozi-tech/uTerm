@@ -18,7 +18,7 @@ struct ExternalOpenWindowBinding: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay { ExternalOpenOverlay(coordinator: coordinator) }
-            .background(ExternalEditCloseGuardInstaller(coordinators: allCoordinators))
+            .background { ExternalEditCloseGuardInstaller(coordinators: allCoordinators) }
             .onReceive(NotificationCenter.default.publisher(for: .remoteFileCommand)) { note in
                 // 通知广播到所有窗口，只让发起操作的前台窗口处理。
                 guard controlActiveState == .key,

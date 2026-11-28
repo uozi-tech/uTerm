@@ -98,11 +98,11 @@ struct RemoteDesktopWindowView: View {
         .ignoresSafeArea(.container, edges: .top)
         .background(Color.black)
         .environment(\.colorScheme, .dark)
-        .background(WorkspaceWindowChrome(serverName: "", background: .black))
-        .background(WindowTitleBinding(title: model.map { String(localized: "\($0.client.macName) 的屏幕") }
-            ?? String(localized: "屏幕")))
+        .background { WorkspaceWindowChrome(serverName: "", background: .black) }
+        .background { WindowTitleBinding(title: model.map { String(localized: "\($0.client.macName) 的屏幕") }
+            ?? String(localized: "屏幕")) }
         // ⌘W 关这扇窗口，不发给那台 Mac（本机窗口的监听比画布先拿到按键）。
-        .background(WorkspaceCloseShortcutInstaller { window in window.performClose(nil) })
+        .background { WorkspaceCloseShortcutInstaller { window in window.performClose(nil) } }
         .frame(minWidth: 640, minHeight: 420)
         .task { await start() }
         .onDisappear {
@@ -146,7 +146,7 @@ private struct RemoteDesktopTitleBar<Title: View, Trailing: View>: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle(fill: .black))
+        .background { WindowDragHandle(fill: .black) }
     }
 }
 
@@ -420,7 +420,7 @@ struct RemoteDesktopContent: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(RemoteDesktopStat.spokenText(items))
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Capsule().fill(.black.opacity(0.6)))
+            .background { Capsule().fill(.black.opacity(0.6)) }
             .padding(10)
             .allowsHitTesting(false)
         }
@@ -516,7 +516,7 @@ struct RemoteDesktopContent: View {
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Capsule().fill(.black.opacity(0.6)))
+                .background { Capsule().fill(.black.opacity(0.6)) }
                 .padding(.bottom, 20).padding(.horizontal, 20)
         }
         .allowsHitTesting(false)
@@ -581,7 +581,7 @@ struct RemoteDesktopContent: View {
                     }
                 }
                 .padding(16)
-                .background(RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.8)))
+                .background { RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.8)) }
                 .padding(.bottom, 24).padding(.horizontal, 20)
             }
             .onChange(of: prompt.id) { _, _ in authError = nil }
@@ -650,7 +650,7 @@ struct RemoteDesktopContent: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14).padding(.vertical, 7)
-                .background(Capsule().fill(.black.opacity(0.75)))
+                .background { Capsule().fill(.black.opacity(0.75)) }
                 .padding(.top, 10)
                 .transition(.opacity)
                 .allowsHitTesting(false)

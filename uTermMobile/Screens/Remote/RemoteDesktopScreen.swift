@@ -94,13 +94,14 @@ struct RemoteDesktopScreen: View {
         case working
         case failed(String)
     }
-    /// 顶栏左右要让出的距离（按屏幕圆角算，见 `ScreenCornerInsetsReader`）。
-    @State private var barInsets = EdgeInsets(top: 14, leading: 24, bottom: 0, trailing: 24)
-    /// 整块屏幕的大小（和 `barInsets` 同一个探针读的）。
+    /// 顶栏与窗口模式顶边要让出的距离（按屏幕圆角与常驻物理开孔算，见 `ScreenCornerInsetsReader`）。
+    @State private var topInsets = RemoteDesktopTopInsets.default
+    private var barInsets: EdgeInsets { topInsets.bar }
+    /// 整块屏幕的大小（和 `topInsets` 同一个探针读的）。
     @State private var screenSize: CGSize?
     /// 顶栏除去顶边距（`barInsets.top`）的高度：画布上沿离屏幕顶边的距离减顶边距。
     @State private var barRowHeight: CGFloat = 0
-    /// 画布的位置量出来过没有。窗口模式下顶上那一行可以是 0 高（横握、状态栏藏着时安全区上沿就是屏幕顶边），
+    /// 画布的位置量出来过没有。窗口模式下顶上那一行可以是 0 高（无常驻顶边开孔时画面贴屏幕顶边），
     /// 不能再拿「顶栏高度大于 0」当成「排过版了」。
     @State private var canvasMeasured = false
     @Environment(\.scenePhase) private var scenePhase
@@ -109,16 +110,16 @@ struct RemoteDesktopScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            // 顶栏、画面、键盘条自上而下排在安全区里：顶栏不进摄像头开孔 / 圆角，「适配屏幕」把整块
-            // Mac 屏幕放在顶栏之下的可见区；软键盘弹起时安全区底边抬到键盘上方，画面跟着缩到键盘之上，
+            // 顶栏、画面、键盘条自上而下排：顶栏让开屏幕圆角（以及普通手机竖握时的常驻物理开孔），
+            // 不跟随灵动岛活动动态抬高顶部安全区；软键盘弹起时安全区底边抬到键盘上方，画面跟着缩到键盘之上，
             // 不被挡住。只有黑底铺满整屏。
             let barWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
                 - barInsets.leading - barInsets.trailing
             VStack(spacing: 0) {
                 if windowMode {
-                    // 只看一个窗口：顶栏不占一行（Mac 窗口自己的标题栏就在最上面），画面顶到安全区上沿；
-                    // 工具栏收成角上的小按钮，点开时浮在画面上（见 `windowBar`）。
-                    Color.clear.frame(height: geometry.safeAreaInsets.top)
+                    // 只看一个窗口：顶栏不占一行（Mac 窗口自己的标题栏就在最上面），无常驻顶边物理开孔时
+                    // 画面直接贴屏幕顶边，不随灵动岛活动缩高度；工具栏收成角上的小按钮，点开时浮在画面上（见 `windowBar`）。
+                    Color.clear.frame(height: topInsets.windowTop)
                 } else {
                     topBar(width: barWidth)
                 }
@@ -158,8 +159,8 @@ struct RemoteDesktopScreen: View {
             // 开孔压住画面一角可以接受。只忽略容器安全区，软键盘弹起时整列照样缩到键盘上方。
             // 键盘条开着时底边不忽略：键盘收起后键盘条要让开 Home 条（它自己的底色照样铺到屏幕底边）。
             .ignoresSafeArea(.container, edges: keyBarShown ? [.top, .horizontal] : .all)
-            .background(Color.black.ignoresSafeArea())
-            .background(ScreenCornerInsetsReader(insets: $barInsets, screen: $screenSize).ignoresSafeArea())
+            .background { Color.black.ignoresSafeArea() }
+            .background { ScreenCornerInsetsReader(insets: $topInsets, screen: $screenSize).ignoresSafeArea() }
             // Mac 收得了文件时相册里也能选视频。
             .photosPicker(isPresented: $pickingPhoto, selection: $pickedPhoto,
                           matching: session?.canPasteFiles == true ? .any(of: [.images, .videos]) : .images)
@@ -170,7 +171,7 @@ struct RemoteDesktopScreen: View {
                 // 画布按窗口模式的排版算（顶栏不占行）：从整个屏幕换过去时，窗口一次就调成排版换完之后的大小，
                 // 不用等排版变了再调第二次。
                 if let session {
-                    RemoteDesktopWindowPicker(session: session, canvasSize: windowCanvasSize(safeTop: geometry.safeAreaInsets.top))
+                    RemoteDesktopWindowPicker(session: session, canvasSize: windowCanvasSize(windowTop: topInsets.windowTop))
                 }
             }
             .onChange(of: pickedPhoto) { _, item in
@@ -206,7 +207,7 @@ struct RemoteDesktopScreen: View {
             case .streaming, .reconnecting, .unsupported: break
             }
         }
-        .statusBarHidden(true)
+        .modifier(RemoteDesktopHidesStatusBar())
         .persistentSystemOverlays(.hidden)
         // 画布从屏幕边缘起手的操作优先：系统手势要再滑一次才触发。
         .defersSystemGestures(on: .all)
@@ -307,11 +308,11 @@ struct RemoteDesktopScreen: View {
     }
 
     /// 窗口模式下画布有多大：现在就是窗口模式时即 `canvasSize`；还在看整个屏幕时，把顶栏那一行换成窗口模式的
-    /// 那一行（只让出安全区）算出来。
-    private func windowCanvasSize(safeTop: CGFloat) -> CGSize {
+    /// 顶边让位（无常驻物理开孔时为 0）算出来。
+    private func windowCanvasSize(windowTop: CGFloat) -> CGSize {
         guard !windowMode, canvasSize.width > 0, canvasSize.height > 0 else { return canvasSize }
         let barRow = barInsets.top + barRowHeight
-        return CGSize(width: canvasSize.width, height: canvasSize.height + max(0, barRow - safeTop))
+        return CGSize(width: canvasSize.width, height: canvasSize.height + max(0, barRow - windowTop))
     }
 
     /// 画布大小变了（转屏、折叠屏开合）：正在看一个调过大小的窗口时，等它稳住再请 Mac 按新的画布调一次。
@@ -377,7 +378,7 @@ struct RemoteDesktopScreen: View {
             // 底色不透明：半透明时下面亮的 Mac 画面透上来，整条发灰，按钮的浅色底和它混在一起分不出来
             // （2026-11-18 user：「按钮的配色很灾难」）。和看整个屏幕时的顶栏同一个黑底。
             topBar(width: barWidth)
-                .background(Color.black.ignoresSafeArea(edges: .top))
+                .background { Color.black.ignoresSafeArea(edges: .top) }
                 .overlay(alignment: .bottom) { Color.white.opacity(0.12).frame(height: 0.5) }
                 .transition(.opacity)
         } else {
@@ -389,7 +390,7 @@ struct RemoteDesktopScreen: View {
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 24)
                         .background(Color.black.opacity(0.5), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+                        .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5) }
                         // 看着小，点得到：四周多给一圈可点的范围。
                         .padding(8)
                         .contentShape(Rectangle())
@@ -415,6 +416,8 @@ struct RemoteDesktopScreen: View {
                     session?.stop()
                     onClose()
                 }
+                // 全屏远程桌面唯一的出口：读屏要念得出来。
+                .accessibilityLabel(Text("关闭"))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(client.macName)
                         .font(M.sans(13, weight: .semibold))
@@ -429,6 +432,8 @@ struct RemoteDesktopScreen: View {
                 .onTapGesture { showStats.toggle() }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
+                // 点按手势读屏按不到：补上默认动作。
+                .accessibilityAction { showStats.toggle() }
                 if inline, let statsSession {
                     statsStrip(statsSession).padding(.leading, 16)
                 }
@@ -460,8 +465,8 @@ struct RemoteDesktopScreen: View {
                 statsStrip(statsSession)
             }
         }
-        // 上、左、右都是离屏幕边缘的绝对距离（整列已铺满屏幕），按安全区与屏幕圆角取大，
-        // 见 `ScreenCornerInsetsReader`：全屏隐藏状态栏时有的机型安全区接近 0，两端按钮正落在圆角弧线里。
+        // 上、左、右都是离屏幕边缘的绝对距离（整列已铺满屏幕），按屏幕顶角圆角与常驻物理开孔算，
+        // 见 `RemoteDesktopTopInsets`：顶边不跟随灵动岛活动动态抬高，两端按钮也不进圆角弧线。
         .padding(.top, barInsets.top)
         .padding(.bottom, 6)
         .padding(.leading, barInsets.leading)
@@ -475,6 +480,11 @@ struct RemoteDesktopScreen: View {
         RemoteDesktopLiveStats(session: session)
             .contentShape(Rectangle())
             .onTapGesture { showStats.toggle() }
+            // 点一下收起读数：读屏、全键盘操作也要按得到。
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(Text("隐藏延迟与帧率"))
+            .accessibilityAction { showStats.toggle() }
     }
 
     /// 键盘条上的粘贴键（粘贴要能控制，键盘条也只在能控制时出现）。
@@ -616,6 +626,8 @@ struct RemoteDesktopScreen: View {
             .frame(width: 36, height: 32)
             .background(active ? AnyShapeStyle(accent) : AnyShapeStyle(Color.white.opacity(0.14)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            // 看着 36×32，点的范围撑到 44×44，顶栏不变高、按钮间距不变（按钮之间隔 8pt，左右各撑 4pt 正好接上）。
+            .mHitOutset(horizontal: (M.minTarget - 36) / 2, vertical: (M.minTarget - 32) / 2)
     }
 
     // MARK: - 粘贴到 Mac
@@ -690,8 +702,10 @@ struct RemoteDesktopScreen: View {
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: pasteNote.progress == nil ? 100 : 14, style: .continuous)
-                .fill(.black.opacity(0.75)))
+            .background {
+                RoundedRectangle(cornerRadius: pasteNote.progress == nil ? 100 : 14, style: .continuous)
+                    .fill(.black.opacity(0.75))
+            }
             .padding(.top, 10)
             .transition(.opacity)
             .allowsHitTesting(false)
@@ -730,7 +744,7 @@ struct RemoteDesktopScreen: View {
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Capsule().fill(.black.opacity(0.6)))
+                .background { Capsule().fill(.black.opacity(0.6)) }
                 .padding(.bottom, 24).padding(.horizontal, 20)
         }
         .allowsHitTesting(false)
@@ -906,7 +920,7 @@ struct RemoteDesktopScreen: View {
                 }
                 .padding(16)
                 .frame(maxWidth: 420)
-                .background(RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.8)))
+                .background { RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.8)) }
                 .padding(.bottom, 24).padding(.horizontal, 16)
             }
         }
@@ -976,23 +990,102 @@ struct RemoteDesktopScreen: View {
     }
 }
 
-/// 读出贴着屏幕顶边的栏要让出多少，才不被屏幕圆角切掉（都是离屏幕边缘的绝对距离）。
+/// 远程桌面顶栏与窗口模式顶部的让位（都是离屏幕边缘的绝对距离）。
 ///
-/// 全屏隐藏状态栏时，有的机型顶边与两侧的安全区都是 0（Duo 内屏实测：上 0、左右 0），两端按钮
-/// 正落在圆角弧线里。iOS 26 起系统按这块屏幕的圆角给两组安全区：`cornerAdaptation: .horizontal`
-///（同机左右各 16）与 `.vertical`（顶 16）。贴顶又贴边的按钮两组都要满足。
-/// 更早的系统没有这两个接口，用固定的 `cornerClearanceSide` / `cornerClearanceTop`：
-/// (R − 24)² + (R − 14)² ≤ R² 对 R ≤ 62pt（现有 iPhone 的上限）都成立。
-/// 安全区本来就更大（刘海屏竖握、横握的灵动岛那侧）时取安全区。
-/// 铺满全屏、不接触摸，只在布局 / 安全区变化时回报。
-///
-/// 顺带报整块屏幕的大小：向 Mac 要多大的画面要用（`RemoteDesktopRequestSize`），SwiftUI 的排版框在状态栏
-/// 藏起来之前少一条安全区，不是整块屏幕。
-private struct ScreenCornerInsetsReader: UIViewRepresentable {
-    static let cornerClearanceSide: CGFloat = 24
-    static let cornerClearanceTop: CGFloat = 14
+/// 顶边**不跟随**动态的 `safeAreaInsets.top`：这一屏隐藏了状态栏，但灵动岛有实时活动时系统会把
+/// `safeAreaInsets.top`（以及 `safeArea(cornerAdaptation: .vertical)`）撑大；跟着它走会把画布压矮、
+/// 触发窗口模式重调 Mac 窗口，横屏下还会把偏矮的尺寸写进 `RemoteDesktopRequestSizeMemory`。
+/// 改按屏幕顶角的物理圆角算让位（iOS 26 起用 `containerConcentric`，更早系统用固定值）；只有顶边正中
+/// 有常驻物理硬件开孔的姿态（普通灵动岛 / 刘海 iPhone 竖握）才让开开孔，且上限钉在物理开孔高度。
+nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
+    var bar: EdgeInsets
+    /// 窗口模式下画布顶边要让出的高度：无常驻顶边物理开孔时为 0，画布直接贴屏幕顶边。
+    var windowTop: CGFloat
 
-    @Binding var insets: EdgeInsets
+    /// 顶栏两端按钮的圆角半径（与 `barIcon` 的 `RoundedRectangle(cornerRadius: 8)` 一致）。
+    static let buttonCorner: CGFloat = 8
+    /// 无圆角或小圆角屏幕上顶栏的最小顶边距（与底边距 6pt 对齐）。
+    static let minCornerTop: CGFloat = 6
+    /// 无圆角或小圆角屏幕上顶栏的最小侧边距。
+    static let minCornerSide: CGFloat = 14
+    /// 更早系统（读不到 `containerConcentric`）的固定让角距离：
+    /// (R − 24)² + (R − 14)² ≤ R² 对 R ≤ 62pt（现有 iPhone 的上限）都成立。
+    static let cornerClearanceTop: CGFloat = 14
+    static let cornerClearanceSide: CGFloat = 24
+    /// 普通 iPhone 竖握时顶边物理开孔安全区的上限（iPhone 16/17/18 Pro 为 62pt）：
+    /// 灵动岛活动或横幅把安全区抬得更高时，不再继续压矮画布。
+    static let maxFixedTopCutout: CGFloat = 62
+    /// 屏幕圆角沿 45° 对角线往里收的比例：1 − √2/2 ≈ 0.2929。
+    /// R = 55pt（Duo）→ 顶 16pt、侧 24pt，与系统在无灵动岛时给的圆角适配一致。
+    private static let cornerDiagonalFactor: CGFloat = 1 - sqrt(0.5)
+
+    static let `default` = RemoteDesktopTopInsets(
+        bar: EdgeInsets(top: cornerClearanceTop, leading: cornerClearanceSide, bottom: 0, trailing: cornerClearanceSide),
+        windowTop: 0
+    )
+
+    /// 避开半径为 `radius` 的屏幕顶角所需的顶边距。
+    static func cornerTop(radius: CGFloat) -> CGFloat {
+        guard radius > 0 else { return minCornerTop }
+        return max(minCornerTop, (radius * cornerDiagonalFactor).rounded())
+    }
+
+    /// 避开半径为 `radius` 的屏幕顶角所需的侧边距（含按钮自身圆角）。
+    static func cornerSide(radius: CGFloat) -> CGFloat {
+        guard radius > 0 else { return minCornerSide }
+        return max(minCornerSide, cornerTop(radius: radius) + buttonCorner)
+    }
+
+    /// 顶边正中是否有常驻的物理硬件开孔（普通灵动岛 / 刘海 iPhone 竖握）。
+    ///
+    /// 排除：非手机（iPad）、横屏（开孔在侧边）、展开的折叠屏（Duo 内屏，短边 ≥ 600pt）、
+    /// 侧边有状态列或安全区的形态（Duo 外屏）、无圆角直角屏。
+    static func hasFixedTopCutout(idiom: UIUserInterfaceIdiom, screen: CGSize, safe: UIEdgeInsets,
+                                  topCornerRadius: CGFloat?, hasVerticalBar: Bool) -> Bool {
+        guard idiom == .phone, screen.height > screen.width else { return false }
+        guard !MChromeGeometry.isUnfoldedPhone(idiom: idiom, screenSize: screen) else { return false }
+        guard !hasVerticalBar, safe.left == 0, safe.right == 0 else { return false }
+        if let topCornerRadius {
+            return topCornerRadius > 0
+        }
+        return safe.bottom > 0
+    }
+
+    static func compute(idiom: UIUserInterfaceIdiom, screen: CGSize, safe: UIEdgeInsets,
+                        topCorners: (left: CGFloat, right: CGFloat)?, hasVerticalBar: Bool) -> RemoteDesktopTopInsets {
+        let topClearance: CGFloat
+        let leadingClearance: CGFloat
+        let trailingClearance: CGFloat
+        let maxTopCorner: CGFloat?
+        if let topCorners {
+            let maxRadius = max(topCorners.left, topCorners.right)
+            maxTopCorner = maxRadius
+            topClearance = cornerTop(radius: maxRadius)
+            leadingClearance = cornerSide(radius: topCorners.left)
+            trailingClearance = cornerSide(radius: topCorners.right)
+        } else {
+            maxTopCorner = nil
+            topClearance = cornerClearanceTop
+            leadingClearance = cornerClearanceSide
+            trailingClearance = cornerClearanceSide
+        }
+        let fixedTop: CGFloat = hasFixedTopCutout(idiom: idiom, screen: screen, safe: safe,
+                                                  topCornerRadius: maxTopCorner, hasVerticalBar: hasVerticalBar)
+            ? min(safe.top, maxFixedTopCutout) : 0
+        let bar = EdgeInsets(top: max(topClearance, fixedTop),
+                             leading: max(safe.left, leadingClearance),
+                             bottom: 0,
+                             trailing: max(safe.right, trailingClearance))
+        return RemoteDesktopTopInsets(bar: bar, windowTop: fixedTop)
+    }
+}
+
+/// 读出屏幕顶角圆角与侧边安全区，算出远程桌面顶栏与窗口模式的顶边让位（见 `RemoteDesktopTopInsets`）。
+///
+/// 铺满全屏、不接触摸，只在布局 / 安全区 / 竖栏特征变化时回报；顺带报整块屏幕的大小
+/// （向 Mac 要多大的画面要用，`RemoteDesktopRequestSize`）。
+private struct ScreenCornerInsetsReader: UIViewRepresentable {
+    @Binding var insets: RemoteDesktopTopInsets
     @Binding var screen: CGSize?
 
     func makeUIView(context: Context) -> Probe {
@@ -1002,14 +1095,43 @@ private struct ScreenCornerInsetsReader: UIViewRepresentable {
         return probe
     }
 
-    func updateUIView(_ uiView: Probe, context: Context) {}
+    func updateUIView(_ uiView: Probe, context: Context) {
+        uiView.onChange = { insets = $0; screen = $1 }
+    }
 
     final class Probe: UIView {
-        var onChange: ((EdgeInsets, CGSize) -> Void)?
-        private var reported: (insets: EdgeInsets, screen: CGSize)?
+        var onChange: ((RemoteDesktopTopInsets, CGSize) -> Void)?
+        private var reported: (insets: RemoteDesktopTopInsets, screen: CGSize)?
+        /// 铺满全屏、与容器同心的不可见视图：iOS 26 起用它直接读屏幕顶角的物理圆角半径，
+        /// 不走会随灵动岛活动变大的 `safeArea(cornerAdaptation: .vertical)`。
+        private let concentric = UIView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            if #available(iOS 26.0, *) {
+                concentric.isUserInteractionEnabled = false
+                concentric.alpha = 0
+                concentric.cornerConfiguration = .corners(radius: .containerConcentric())
+                addSubview(concentric)
+            }
+            if #available(iOS 27.1, *) {
+                registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+                    (view: Probe, _: UITraitCollection) in view.report()
+                }
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            report()
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            if #available(iOS 26.0, *) { concentric.frame = bounds }
             report()
         }
 
@@ -1019,30 +1141,48 @@ private struct ScreenCornerInsetsReader: UIViewRepresentable {
         }
 
         private func report() {
-            let safe = safeAreaInsets
-            let value: EdgeInsets
+            // 还没挂到窗口或还没排版时没有可靠的屏幕尺寸与圆角可报。
+            guard let window, bounds.width > 0, bounds.height > 0 else { return }
+            let topCorners: (left: CGFloat, right: CGFloat)?
             if #available(iOS 26.0, *) {
-                // 系统按这块屏幕的圆角给的两组安全区：内容离两侧 h、或离顶 v 就避开了圆角。
-                // 栏的两端按钮既贴顶又贴边，所以顶取 v、两侧取 h 再加按钮自身的圆角（8pt）。
-                let h = edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
-                let v = edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
-                let buttonCorner: CGFloat = 8
-                value = EdgeInsets(top: max(safe.top, v.top),
-                                   leading: max(safe.left, h.left + buttonCorner),
-                                   bottom: 0,
-                                   trailing: max(safe.right, h.right + buttonCorner))
+                concentric.frame = bounds
+                concentric.layoutIfNeeded()
+                topCorners = (concentric.effectiveRadius(corner: .topLeft),
+                              concentric.effectiveRadius(corner: .topRight))
             } else {
-                let side = ScreenCornerInsetsReader.cornerClearanceSide
-                value = EdgeInsets(top: max(safe.top, ScreenCornerInsetsReader.cornerClearanceTop),
-                                   leading: max(safe.left, side), bottom: 0, trailing: max(safe.right, side))
+                topCorners = nil
             }
-            // 还没排版（安全区先变）时没有大小可报。
-            guard bounds.width > 0, bounds.height > 0 else { return }
+            let hasVerticalBar: Bool
+            if #available(iOS 27.1, *) {
+                hasVerticalBar = traitCollection.verticalBarEdge != .unspecified
+            } else {
+                hasVerticalBar = false
+            }
+            // 用整块屏幕而不是窗口判是不是展开的折叠屏：Duo 内屏分屏时窗口只有约 330pt 宽。
+            let physicalScreen = window.screen.bounds.size
+            let value = RemoteDesktopTopInsets.compute(
+                idiom: traitCollection.userInterfaceIdiom,
+                screen: physicalScreen,
+                safe: safeAreaInsets,
+                topCorners: topCorners,
+                hasVerticalBar: hasVerticalBar
+            )
             let screen = bounds.size
             guard reported?.insets != value || reported?.screen != screen else { return }
             reported = (value, screen)
             // 布局回调里不直接改 SwiftUI 状态。
             DispatchQueue.main.async { [weak self] in self?.onChange?(value, screen) }
+        }
+    }
+}
+
+/// 全屏远程桌面藏状态栏。iOS 27 起 `statusBarHidden` 换成了工具栏可见性的 `.statusBar` 位置，更早的系统照旧。
+private struct RemoteDesktopHidesStatusBar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content.toolbarVisibility(.hidden, for: .statusBar)
+        } else {
+            content.statusBarHidden(true)
         }
     }
 }

@@ -49,7 +49,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
                         MSegmented(items: tabs, selection: Binding(get: { panel }, set: { self.panel = $0 }))
                             .padding(.horizontal, 10).padding(.top, 8)
                     }
-                    ScrollView(.vertical, showsIndicators: true) {
+                    ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 12) { content(panel) }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,9 +64,10 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
             HStack(spacing: 6) {
                 // 两头各固定一个键，中间整排一起滚。分屏后一格很窄，固定的键不能再多。
                 leading().padding(.leading, rowPadding.leading)
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     HStack(spacing: 6) { row() }
                 }
+                .scrollIndicators(.hidden)
                 .mKeepsScrollContentInSafeArea()
                 trailing().padding(.trailing, rowPadding.trailing)
             }
@@ -232,7 +233,8 @@ struct MPromptGridSection: View {
 
     private func cap(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(mono ? M.mono(13, weight: .medium) : M.sans(13, weight: .medium))
+            // 键帽和系统键盘一样不随「文字大小」变：格子定宽定高，放大了只剩省略号。
+            .font(mono ? M.mono(13, weight: .medium, scales: false) : M.sans(13, weight: .medium, scales: false))
             .foregroundStyle(M.text)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -326,7 +328,8 @@ struct MKeyCap: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(M.mono(13, weight: .medium))
+            // 键帽和系统键盘一样不随「文字大小」变（见 `M.mono` 的 `scales`）。
+            .font(M.mono(13, weight: .medium, scales: false))
             .foregroundStyle(active ? accent : M.text)
             .lineLimit(1)
             .padding(.horizontal, fill ? 4 : 10)

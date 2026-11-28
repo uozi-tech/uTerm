@@ -39,18 +39,18 @@ struct UDCommandPalette: View {
             footer
         }
         .frame(width: 560)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(UD.overlayHi)
-        )
-        .overlay(
+        }
+        .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(UD.border, lineWidth: 1)
-        )
+        }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         // 浮层只配一条细边 + 柔和弹层阴影；不用窗口级阴影（那一档自带 0 0 0 1px 描边环，
         // 与外描边叠成 ~2px 粗边）。.menu 随主题自适应，浅色给轻投影。
         .udShadow(.menu)
-        .background(escHotkey)
+        .background { escHotkey }
         .task {
             // 等浮层和 TextField 真正进入窗口层级后再请求焦点。同步 onAppear
             // 会与触发面板的按键/点击处于同一轮事件中，焦点可能被原控件抢回。
@@ -198,16 +198,18 @@ private struct CommandPaletteRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
+        .background {
             // 选中行 = accent 14% 填充、无 accent 描边（v2）。
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(selected ? UD.accentSoft : Color.clear)
-        )
+        }
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        // 点按靠 onTapGesture，读屏的「按下」要另给一个默认动作。
+        .accessibilityAction { onTap() }
     }
 
     private var accessibilityText: String {
@@ -228,11 +230,11 @@ private struct CommandPaletteKindIcon: View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(isHost ? UD.accent.opacity(0.10) : UD.dyn(.white(0.055), .black(0.065)))
             .frame(width: 26, height: 26)
-            .overlay(
+            .overlay {
                 Image(systemName: kind.symbol)
                     .font(.system(size: 12))
                     .foregroundStyle(isHost ? UD.accent : UD.text2)
-            )
+            }
     }
 }
 
@@ -249,7 +251,8 @@ private func commandPaletteHighlighted(_ text: String, query: String, base: Colo
 
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     if !q.isEmpty,
-       let range = text.range(of: q, options: .caseInsensitive) {
+       // 与筛选用的 localizedStandardContains 同一套规则（忽略大小写与变音），否则筛进来了却不高亮。
+       let range = text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive], locale: .current) {
         let lower = text.distance(from: text.startIndex, to: range.lowerBound)
         let length = text.distance(from: range.lowerBound, to: range.upperBound)
         let lo = attr.index(attr.startIndex, offsetByCharacters: lower)
@@ -270,7 +273,7 @@ private struct CommandPaletteEmpty: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text("没有匹配「\(Text(verbatim: query).foregroundColor(UD.text2))」的结果")
+            Text("没有匹配「\(Text(verbatim: query).foregroundStyle(UD.text2))」的结果")
                 .font(.system(size: 13))
                 .foregroundStyle(UD.text3)
             Text("试试 host、md、导入")

@@ -97,7 +97,7 @@ final class HostDraftTests: XCTestCase {
         host.group = "staging"
         host.port = 2200
 
-        edited.save(original: original, to: host, context: context, keychain: keychain)
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
 
         XCTAssertEqual(host.name, "api-2")
         XCTAssertEqual(host.group, "staging")
@@ -112,7 +112,7 @@ final class HostDraftTests: XCTestCase {
         let original = HostDraft(from: host, keychain: keychain)
         var edited = original
         edited.password = "new-pw"
-        edited.save(original: original, to: host, context: context, keychain: keychain)
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
         XCTAssertEqual(try keychain.load(profileID: host.id, kind: .password), "new-pw")
     }
 
@@ -126,7 +126,7 @@ final class HostDraftTests: XCTestCase {
         context.delete(host)
         try context.save()
 
-        XCTAssertNil(edited.save(original: original, to: host, context: context, keychain: keychain))
+        XCTAssertNil(try edited.save(original: original, to: host, context: context, keychain: keychain))
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<ServerProfile>()), 0)
         XCTAssertNil(try keychain.load(profileID: host.id, kind: .password))
     }
@@ -144,7 +144,7 @@ final class HostDraftTests: XCTestCase {
         edited.auth = .privateKey
         edited.keyID = keyID
 
-        edited.save(original: original, to: host, context: context, keychain: keychain)
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
 
         XCTAssertEqual(host.authMethod, .privateKey)
         XCTAssertEqual(host.keyID, keyID)
@@ -162,7 +162,7 @@ final class HostDraftTests: XCTestCase {
         edited.auth = .password
         edited.password = "pw"
 
-        edited.save(original: original, to: host, context: context, keychain: keychain)
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
 
         XCTAssertEqual(host.authMethod, .password)
         XCTAssertNil(host.keyID)
@@ -183,7 +183,7 @@ final class HostDraftTests: XCTestCase {
         var edited = original
         edited.name = "inner-2"
 
-        edited.save(original: original, to: host, context: context, keychain: keychain)
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
 
         XCTAssertEqual(host.jumpHost?.id, bastion.id)
     }
@@ -197,13 +197,13 @@ final class HostDraftTests: XCTestCase {
         var edited = original
         edited.useJumpHost = true
         edited.jumpHostID = bastion.id
-        edited.save(original: original, to: host, context: context, keychain: keychain)
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
         XCTAssertEqual(host.jumpHost?.id, bastion.id)
 
         let second = HostDraft(from: host, keychain: keychain)
         var off = second
         off.useJumpHost = false
-        off.save(original: second, to: host, context: context, keychain: keychain)
+        try off.save(original: second, to: host, context: context, keychain: keychain)
         XCTAssertNil(host.jumpHost)
     }
 

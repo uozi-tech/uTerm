@@ -12,20 +12,29 @@ struct StreamingMarkdownView: View {
     var imageLoader: MarkdownImageLoader?
     /// 分段渲染的一段大小（见 `MarkdownBlockWindow`）；聊天皮肤不分段。
     var maxBlocks: Int = .max
-    var moreBlocks: ((Int) -> AnyView)?
+    /// 分段上限（见 `MarkdownBlocks.moreBlocks`）。
+    var moreBlocks: Binding<Int?>?
 
-    /// 节流器与 iOS 共用（`StreamingMarkdownRenderer.swift`），macOS 用默认值：固定 100ms、不缓存。
-    @State private var renderer = StreamingMarkdownRenderer()
+    /// 节流器与 iOS 共用（`StreamingMarkdownRenderer.swift`），macOS 固定 100ms。落定的文字进共用缓存：第一次 body 里
+    /// 同步解析的那一份（`document`），`onAppear` 里再取就命中，不解析两遍。
+    @State private var renderer = StreamingMarkdownRenderer(settledCache: .shared)
+
+    /// 第一次 body 在 `onAppear` 之前，renderer 还是空文档：落定的文字在这里同步解析给第一次排版用，懒栈里的行
+    /// 第一次量高就对，不先量成 0 再长高（往回翻长对话时会跳）。流式中的照旧等节流。
+    private var document: Markdown.Document {
+        guard renderer.renderedSource.isEmpty, !text.isEmpty, !isStreaming else { return renderer.document }
+        return MarkdownDocumentCache.shared.document(for: text)
+    }
 
     var body: some View {
         MarkdownBlocks(
-            document: renderer.document,
+            document: document,
             style: style,
             imageLoader: imageLoader,
             isStreaming: isStreaming,
             maxBlocks: maxBlocks,
             moreBlocks: moreBlocks)
-            .onAppear { renderer.renderImmediately(text) }
+            .onAppear { renderer.renderImmediately(text, isStreaming: isStreaming) }
             .onChange(of: text) { _, newText in
                 renderer.update(newText, isStreaming: isStreaming)
             }

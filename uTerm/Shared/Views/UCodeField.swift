@@ -74,9 +74,9 @@ struct UCodeField: View {
             }
         }
         .frame(width: Self.cellSize.width, height: Self.cellSize.height)
-        .background(RoundedRectangle(cornerRadius: UD.Radius.md).fill(UD.inputBg))
-        .overlay(RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(border, lineWidth: 1))
-        .overlay(RoundedRectangle(cornerRadius: UD.Radius.md).stroke(ring, lineWidth: 3))
+        .background { RoundedRectangle(cornerRadius: UD.Radius.md).fill(UD.inputBg) }
+        .overlay { RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(border, lineWidth: 1) }
+        .overlay { RoundedRectangle(cornerRadius: UD.Radius.md).stroke(ring, lineWidth: 3) }
         .animation(.easeOut(duration: 0.12), value: isCurrent)
     }
 }

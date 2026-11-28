@@ -229,12 +229,13 @@ struct FilePreviewSessionBody: View {
 
     private var pathBar: some View {
         HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 Text(verbatim: controller.path)
                     .font(M.mono(12.5)).foregroundStyle(M.text2)
                     .lineLimit(1)
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
+            .scrollIndicators(.hidden)
             .mKeepsScrollContentInSafeArea()
             Button { controller.reload() } label: {
                 MIcon(name: "refresh", size: 15, color: M.text2)

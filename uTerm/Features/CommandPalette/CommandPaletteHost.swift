@@ -12,7 +12,7 @@ struct CommandPaletteHost: ViewModifier {
         content
             // 面板盖着时，下面列表的点击层（`clickToSelect`）不响应：它旁观的是整个窗口的按下事件。
             .environment(\.rowClicksSuspended, model.isPresented)
-            .background(toggleHotkey)
+            .background { toggleHotkey }
             .overlay {
                 if model.isPresented { paletteOverlay }
             }

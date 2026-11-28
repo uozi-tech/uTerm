@@ -13,13 +13,13 @@ enum CodeTabLayout {
 
 /// 一个 Code 标签页的内容：左边会话侧栏（置顶、分组、筛选、搜索；跑着的会话就在它那一行上，标着此刻的状态），右边看选中那份记录，
 /// 或者那个会话在这个标签页里跑着的终端。SSH 的终端区（`TerminalArea`）和本机终端窗口都用它，各自给终端面板怎么画。
-struct CodeTabView: View {
+struct CodeTabView<Terminal: View>: View {
     let code: CodeTabModel
     /// 第一次显示时建文件通道。
     let makeConnection: () -> AgentHistoryConnection
     /// 右边那个终端的面板（SSH 是 `PaneView`，本机是本机终端的面板）。`ended`：程序已经退出、留着最后的画面
-    ///（只画终端本身，不要连接状态那几页）。
-    let terminal: (any CodeTabTerminal, _ ended: Bool) -> AnyView
+    ///（只画终端本身，不要连接状态那几页）。泛型而不是 `AnyView`：各宿主的面板类型固定，不用擦除。
+    let terminal: (any CodeTabTerminal, _ ended: Bool) -> Terminal
     /// 「移到新标签页」；nil = 不出这个按钮。
     var onMoveToTab: ((UUID) -> Void)? = nil
     /// 「结束会话」：宿主先问前台程序（`TerminalCloseGuard.requestEndSession`），再结束。nil = 不出这个按钮。
@@ -60,10 +60,10 @@ struct CodeTabView: View {
 ///
 /// 窄的时候不让侧栏盖在右边上面：右边可能是终端（引擎自己画的图层），叠在上面的 SwiftUI 内容压不住它；
 /// 也不并排挤窄右边：终端会跟着重排。占满再回来，终端的尺寸不变。
-private struct CodeTabBrowser: View {
+private struct CodeTabBrowser<Terminal: View>: View {
     let code: CodeTabModel
     let history: AgentHistoryModel
-    let terminal: (any CodeTabTerminal, _ ended: Bool) -> AnyView
+    let terminal: (any CodeTabTerminal, _ ended: Bool) -> Terminal
     let onMoveToTab: ((UUID) -> Void)?
     let onEndRun: ((UUID) -> Void)?
     let consoles: CodeTabConsoles?

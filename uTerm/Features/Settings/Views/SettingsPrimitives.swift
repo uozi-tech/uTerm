@@ -52,8 +52,8 @@ extension View {
         background(
             RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
                 .fill(UD.bg)
-                .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
-                    .strokeBorder(SettingsLine.card, lineWidth: 1))
+                .overlay { RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
+                    .strokeBorder(SettingsLine.card, lineWidth: 1) }
         )
     }
 }
@@ -357,14 +357,14 @@ enum SettingsListIcon: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(tint)
                 .frame(width: SettingsMetrics.listIcon, height: SettingsMetrics.listIcon)
-                .background(shape.fill(tint.opacity(0.14)))
+                .background { shape.fill(tint.opacity(0.14)) }
                 .accessibilityHidden(true)
         case .monogram(let text, let tint):
             Text(text)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(tint)
                 .frame(width: SettingsMetrics.listIcon, height: SettingsMetrics.listIcon)
-                .background(shape.fill(tint.opacity(0.14)))
+                .background { shape.fill(tint.opacity(0.14)) }
                 .accessibilityHidden(true)
         }
     }
@@ -533,8 +533,8 @@ struct SettingsPicker<Value: Hashable>: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(open ? UD.button2Hover : UD.button2))
+            .background { RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(open ? UD.button2Hover : UD.button2) }
             .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         } content: {
             UDMenu(width: menuWidth, items: options.map { option in
@@ -559,8 +559,8 @@ struct SettingsMoreMenu: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(open ? UD.text : UD.text2)
                 .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(open ? UD.button2Hover : UD.button2))
+                .background { RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(open ? UD.button2Hover : UD.button2) }
                 .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         } content: {
             UDMenu(width: 200, items: items)
@@ -596,9 +596,9 @@ struct SettingsNumberField: View {
                 .foregroundStyle(UD.text)
                 .padding(.horizontal, 10)
                 .frame(width: width, height: 28)
-                .background(RoundedRectangle(cornerRadius: 7).fill(UD.inputBg))
-                .overlay(RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(focused ? UD.accent : .clear, lineWidth: 1))
+                .background { RoundedRectangle(cornerRadius: 7).fill(UD.inputBg) }
+                .overlay { RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(focused ? UD.accent : .clear, lineWidth: 1) }
                 .animation(.easeOut(duration: 0.15), value: focused)
                 .accessibilityValue(suffix.map { "\(value) \($0)" } ?? "\(value)")
             if let suffix {

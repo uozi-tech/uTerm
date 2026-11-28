@@ -36,7 +36,8 @@ struct WelcomeView: View {
     private var startupBehaviorRaw: String = StartupBehavior.welcome.rawValue
 
     @State private var filter = ServerFilter()
-    @State private var pane: WelcomePane = .hosts
+    /// 初值只在 `init` 里给（声明处再写一个初值时以声明处为准，画廊摆的初始窗格会被丢掉）。
+    @State private var pane: WelcomePane
     @State private var formRoute: FormRoute?
     @State private var selectedProfileID: UUID?
     @State private var draggingProfileID: UUID?
@@ -45,6 +46,9 @@ struct WelcomeView: View {
     @State private var didReconcileGroups = false
     @State private var palette = CommandPaletteModel()
     @State private var isDropTargeted = false
+    /// 快捷命令的运行态放在这里而不是快捷命令窗格里：运行中切到「主机」再切回来，
+    /// 窗格会重建，runner 跟着丢了就看不到「运行中…」，同一条命令还能再点一次并发跑两份。
+    @State private var quickCommandRunner = QuickCommandRunner()
 
     private struct NewGroupPrompt: Identifiable {
         let profile: ServerProfile
@@ -134,10 +138,10 @@ struct WelcomeView: View {
         // 系统暗夜标题栏盖住自绘 header。与 SFTPWindowView 结构一致。
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.panel)
-        .background(WorkspaceWindowChrome(serverName: "uTerm", background: WS.panelNSColor))
+        .background { WorkspaceWindowChrome(serverName: "uTerm", background: WS.panelNSColor) }
         // 主机列表键盘导航：↑↓ 移动选中、⌘↑↓ 首末、⌘E 编辑、⌘⌫ 删除。装在窗口级本地
         // 监听里（无需先点中列表）；sheet / 命令面板打开时自动让位（见 handleListKey）。
-        .background(WelcomeKeyboardMonitor(handle: handleListKey).frame(width: 0, height: 0))
+        .background { WelcomeKeyboardMonitor(handle: handleListKey).frame(width: 0, height: 0) }
         .disablesInitialAutoFocus()  // 不要开屏自动聚焦搜索框（macOS 默认会选中第一个文本框）
         .commandPalette(model: palette) { welcomeCommandItems() }
         .sheet(item: $formRoute) { route in
@@ -216,7 +220,7 @@ struct WelcomeView: View {
     @ViewBuilder
     private var bodyContent: some View {
         if pane == .quickCommands {
-            QuickCommandList(hosts: displayProfiles)
+            QuickCommandList(hosts: displayProfiles, runner: quickCommandRunner)
         } else if pane == .remoteMacs {
             RemoteMacsPane()
         } else if displayProfiles.isEmpty {
@@ -435,6 +439,15 @@ struct WelcomeView: View {
         }
     }
 
+    /// 用户在欢迎窗口里的改动（置顶、移分组、最近连接时间）落库。失败不弹窗（改动还在内存里，下次保存会带上），但要留日志。
+    private func saveContext() {
+        do {
+            try modelContext.save()
+        } catch {
+            AppLogger.error("欢迎窗口保存改动失败：\(error)", category: "welcome")
+        }
+    }
+
     private func openServer(_ profile: ServerProfile) {
         #if DEBUG
         // Mock / 空态下的行为对应假数据，拦截以免弹出无法解析的工作区窗口或误写真库。
@@ -446,7 +459,7 @@ struct WelcomeView: View {
     /// 打开 SFTP 文件浏览窗口。`.openSFTP` 动作与「仅 SFTP」主机的连接重定向共用此入口。
     private func openSFTP(_ profile: ServerProfile) {
         profile.lastConnectedAt = Date()
-        try? modelContext.save()
+        saveContext()
         openWindow(value: SFTPWindowID(id: UUID(), serverID: profile.id))
     }
 
@@ -454,7 +467,7 @@ struct WelcomeView: View {
     /// 活跃的那个，没有才新开 —— 不再一台主机一个窗口。
     private func openTerminalWindow(_ profile: ServerProfile) {
         profile.lastConnectedAt = Date()
-        try? modelContext.save()
+        saveContext()
         if TerminalWindowRouter.shared.openInExistingWindow(serverID: profile.id) { return }
         openWindow(value: TerminalWindowID(id: UUID(), serverID: profile.id))
     }
@@ -473,13 +486,13 @@ struct WelcomeView: View {
             openSFTP(profile)
         case .togglePin:
             profile.isPinned.toggle()
-            try? modelContext.save()
+            saveContext()
         case .edit:
             formRoute = .edit(profile)
         case .moveToGroup(let g):
             profile.group = g
             if let g { GroupStore(context: modelContext).ensure(name: g) }
-            try? modelContext.save()
+            saveContext()
         case .newGroup:
             newGroupPrompt = NewGroupPrompt(profile: profile)
         case .duplicate:
@@ -494,7 +507,7 @@ struct WelcomeView: View {
         if !name.isEmpty {
             profile.group = name
             GroupStore(context: modelContext).ensure(name: name)
-            try? modelContext.save()
+            saveContext()
         }
     }
 
@@ -607,11 +620,11 @@ struct WelcomeTitleBar: View {
             UDIconButton(systemImage: "arrow.left.arrow.right") {
                 openWindow(id: "global-forwarding")
             }
-            .help("全局端口转发")
+            .udHelp(String(localized: "全局端口转发"))
             .padding(.trailing, 8)
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle(fill: WS.panelNSColor))
+        .background { WindowDragHandle(fill: WS.panelNSColor) }
     }
 }

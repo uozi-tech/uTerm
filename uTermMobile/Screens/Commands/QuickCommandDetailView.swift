@@ -140,21 +140,31 @@ struct QuickCommandDetailView: View {
         .padding(.top, 20)
     }
 
+    /// 元信息格里的一项。「AI 介入」那一格开着时值用紫色：靠 `aiTinted` 标出来，不拿显示文字比较（换了语言就对不上）。
+    private struct MetaItem {
+        let label: String
+        let value: String
+        var mono = false
+        var aiTinted = false
+    }
+
     private var metaGrid: some View {
-        let aiLabel = String(localized: "AI 介入")
-        let items: [(String, String, Bool)] = [
-            (String(localized: "执行方式"), n > 1 ? String(localized: "并行 · \(n) 台") : String(localized: "单台"), false),
-            (String(localized: "上次运行"), lastRunText, false),
-            (String(localized: "运行次数"), "\(cmd.runCount)", true),
-            (aiLabel, cmd.aiAssisted ? String(localized: "已开启") : String(localized: "已关闭"), false),
+        let items: [MetaItem] = [
+            MetaItem(label: String(localized: "执行方式"),
+                     value: n > 1 ? String(localized: "并行 · \(n) 台") : String(localized: "单台")),
+            MetaItem(label: String(localized: "上次运行"), value: lastRunText),
+            MetaItem(label: String(localized: "运行次数"), value: "\(cmd.runCount)", mono: true),
+            MetaItem(label: String(localized: "AI 介入"),
+                     value: cmd.aiAssisted ? String(localized: "已开启") : String(localized: "已关闭"),
+                     aiTinted: cmd.aiAssisted),
         ]
         return LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
                          spacing: 16) {
-            ForEach(items, id: \.0) { item in
+            ForEach(items, id: \.label) { item in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.0.uppercased()).font(M.sans(11)).tracking(0.4).foregroundStyle(M.text4)
-                    Text(item.1).font(item.2 ? M.mono(14.5) : M.sans(14.5))
-                        .foregroundStyle(item.0 == aiLabel && cmd.aiAssisted ? M.aiAccent : M.text)
+                    Text(item.label.uppercased()).font(M.sans(11)).tracking(0.4).foregroundStyle(M.text4)
+                    Text(item.value).font(item.mono ? M.mono(14.5) : M.sans(14.5))
+                        .foregroundStyle(item.aiTinted ? M.aiAccent : M.text)
                 }
             }
         }
@@ -192,7 +202,7 @@ struct QuickCommandDetailView: View {
                 Text("暂无执行记录\n运行后将在此保留近 30 天")
                     .font(M.sans(12.5)).foregroundStyle(M.text4).multilineTextAlignment(.center).lineSpacing(3)
                     .frame(maxWidth: .infinity).padding(.vertical, 18)
-                    .overlay(RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                    .overlay { RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])) }
             } else {
                 // 30 天内的记录可能上千条，每条首次渲染还要解一次 JSON：按需构建。
                 LazyVStack(spacing: 8) { ForEach(runs) { run in RunLogRow(run: run) } }

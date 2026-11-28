@@ -157,17 +157,10 @@ struct MToolbarCloseButton: View {
     }
 }
 
-private struct MToolbarItemKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     /// 视图是否作为系统工具栏按钮呈现（`MScreen` 的 `actions` 里为 true）。
     /// `MRoundBtn` 据此改用系统工具栏按钮的外观，不再自画圆底。
-    var mToolbarItem: Bool {
-        get { self[MToolbarItemKey.self] }
-        set { self[MToolbarItemKey.self] = newValue }
-    }
+    @Entry var mToolbarItem: Bool = false
 }
 
 /// 顶边净空：常规情况下只补 `M.topBreath`（状态栏已由安全区让开）；当这条视图实际贴着屏幕顶

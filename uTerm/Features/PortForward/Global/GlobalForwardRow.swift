@@ -81,6 +81,12 @@ struct GlobalForwardRow: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: onEdit)
+            // 铅笔只在悬停时才建：读屏和全键盘用户靠这里的动作和右键菜单编辑。
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: Text("编辑配置"), onEdit)
+            .contextMenu {
+                Button("编辑配置", systemImage: "pencil", action: onEdit)
+            }
 
             // hover 浮现「编辑配置」铅笔（双击的可发现入口）。**悬停才建**：改前是常驻一个
             // `Button` 再 `opacity(0)` 藏起来，上千行时那就是上千个真控件。不悬停时换成
@@ -185,7 +191,11 @@ struct GlobalForwardRow: View {
     /// 「保持连接」开关：开 = 持久化 + 立即建立；关 = 清除 + 断开。所见即所得。
     private func setKeepConnected(_ on: Bool) {
         rule.launchAtAppStart = on
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            AppLogger.error("保存「保持连接」失败：\(error)", category: "forwarding")
+        }
         if on {
             // 已经活跃就不重起（避免抖断 —— 比如从单主机页起好的隧道）。
             guard status != .active else { return }

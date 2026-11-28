@@ -83,8 +83,10 @@ struct AgentHistoryRowBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous)
-                .fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear))
+            .background {
+                RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous)
+                    .fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear)
+            }
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -143,7 +145,7 @@ struct AgentHistoryRowTitle: View {
 
     var body: some View {
         Text(verbatim: title)
-            .font(.system(size: AgentHistoryListStyle.platform.titleSize))
+            .font(.scaledSystem(size: AgentHistoryListStyle.platform.titleSize))
             .foregroundStyle(UD.text)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -169,7 +171,7 @@ struct AgentHistoryRunMark: View {
             AgentHistoryRunDot(color: UD.warning, label: record.statusLabel, help: record.tabHelp)
         case .error(let record):
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: AgentHistoryListStyle.platform.titleSize - 1))
+                .font(.scaledSystem(size: AgentHistoryListStyle.platform.titleSize - 1))
                 .foregroundStyle(UD.text3)
                 .help(Text(verbatim: record.tabHelp))
                 .accessibilityLabel(Text(verbatim: record.statusLabel))
@@ -209,21 +211,35 @@ struct AgentHistorySessionRow: View {
     var renaming: AgentHistoryRenaming? = nil
 
     var body: some View {
-        let activity = history.liveActivity(of: file)
         let rename = renaming?.state(of: file, in: history)
         let title: String = if case .saving(let title) = rename { title } else {
             AgentHistoryText.sessionTitle(file, metadata: metadata)
         }
         let editor: AgentHistoryTitleEditor? = if case .editing(let editor) = rename { editor } else { nil }
-        // 悬停提示与读屏里的「几分钟前」到点重算（数据没变也会过时），同各处的时间（`AgentSessionTimeText`）。
-        TimelineView(AgentSessionTimeSchedule(interval: AgentSessionTimeText.refreshInterval)) { _ in
-            AgentHistoryTitleRow(title: title, tool: showsTool ? file.tool : nil, isSelected: isSelected,
-                                 indicator: AgentHistoryRunIndicator(status()),
-                                 detail: AgentHistoryText.sessionSubtitle(file, metadata: metadata, showsProject: true,
-                                                                          activity: activity),
-                                 editor: editor)
-                .help(Text(verbatim: AgentHistoryText.sessionRowHelp(file, metadata: metadata, activity: activity)))
-        }
+        let indicator = AgentHistoryRunIndicator(status())
+        AgentHistoryTitleRow(title: title, tool: showsTool ? file.tool : nil, isSelected: isSelected,
+                             indicator: indicator, editor: editor)
+            .modifier(AgentHistoryRowTimeMeta(history: history, file: file, metadata: metadata, indicator: indicator))
+    }
+}
+
+/// 只订阅共享 `AgentSessionTimeClock` 的轻量叶子修饰：刷新悬停提示与无障碍里的「几分钟前」，不触发行主体的布局重算。
+private struct AgentHistoryRowTimeMeta: ViewModifier {
+    let history: AgentHistoryModel
+    let file: AgentHistorySessionFile
+    let metadata: AgentHistorySessionMetadata?
+    let indicator: AgentHistoryRunIndicator
+
+    func body(content: Content) -> some View {
+        let _ = AgentSessionTimeClock.shared.tick
+        let activity = history.liveActivity(of: file)
+        let detail = AgentHistoryText.sessionSubtitle(file, metadata: metadata, showsProject: true, activity: activity)
+        let value = [indicator.label, detail].compactMap { $0 }.joined(separator: " · ")
+        content
+            .accessibilityValue(Text(verbatim: value))
+            .help(Text(verbatim: AgentHistoryText.sessionRowHelp(file, metadata: metadata, activity: activity)))
+            .onAppear { AgentSessionTimeClock.shared.acquire() }
+            .onDisappear { AgentSessionTimeClock.shared.release() }
     }
 }
 
@@ -243,7 +259,7 @@ struct AgentHistoryGroupHeader: View {
         Button(action: toggle) {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: style.headerChevronSize, weight: .semibold))
+                    .font(.scaledSystem(size: style.headerChevronSize, weight: .semibold))
                     .foregroundStyle(UD.text4)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
                     .frame(width: style.headerChevronSize + 2)
@@ -251,7 +267,7 @@ struct AgentHistoryGroupHeader: View {
                     AgentHistoryToolBadge(tool: tool, size: 16)
                 }
                 Text(AgentHistoryText.groupTitle(group))
-                    .font(.system(size: style.headerSize, weight: .semibold))
+                    .font(.scaledSystem(size: style.headerSize, weight: .semibold))
                     .foregroundStyle(UD.text2)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -262,7 +278,7 @@ struct AgentHistoryGroupHeader: View {
                                        help: AgentHistoryText.groupRunsNote(mark))
                 }
                 Text(verbatim: "\(group.files.count)")
-                    .font(.system(size: style.headerSize - 0.5))
+                    .font(.scaledSystem(size: style.headerSize - 0.5))
                     .monospacedDigit()
                     .foregroundStyle(UD.text4)
             }
@@ -350,13 +366,13 @@ struct AgentHistorySearchResults: View {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text(AgentHistoryText.searchProgress(search))
-                    .font(.system(size: style.noteSize))
+                    .font(.scaledSystem(size: style.noteSize))
                     .foregroundStyle(UD.text3)
                     .lineLimit(2)
                 Spacer(minLength: 4)
                 Button(AgentHistoryText.stopSearch) { history.stopSearch() }
                     .agentHistoryPressStyle()
-                    .font(.system(size: style.noteSize + 0.5, weight: .medium))
+                    .font(.scaledSystem(size: style.noteSize + 0.5, weight: .medium))
                     .foregroundStyle(UD.accent)
                     .frame(minHeight: style.stopButtonMinHeight)
             }
@@ -379,7 +395,7 @@ struct AgentHistorySearchResults: View {
     /// 结果旁的说明。text3 而不是 text4：「哪种工具不参与搜索」这类说明要读得清（text4 压在浅色底上太淡）。
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: style.noteSize))
+            .font(.scaledSystem(size: style.noteSize))
             .foregroundStyle(UD.text3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, style.hitRowPadding.leading)
@@ -393,14 +409,14 @@ struct AgentHistorySearchResults: View {
         VStack(alignment: .leading, spacing: 2) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(AgentHistoryText.sessionTitle(session.file, metadata: session.metadata))
-                    .font(.system(size: style.titleSize, weight: .semibold))
+                    .font(.scaledSystem(size: style.titleSize, weight: .semibold))
                     .foregroundStyle(UD.text)
                     .lineLimit(1)
                 AgentSessionTimeText(history: history, file: session.file) { activity in
                     AgentHistoryText.searchSessionDetail(session, showsProject: history.scope == .all,
                                                          showsTool: showsTool, activity: activity)
                 }
-                .font(.system(size: style.detailSize))
+                .font(.scaledSystem(size: style.detailSize))
                 .foregroundStyle(UD.text3)
                 .lineLimit(1)
             }
@@ -438,10 +454,10 @@ private struct AgentHistorySearchHitRow: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(AgentHistoryText.roleLabel(hit.role, tool: tool))
-                    .font(.system(size: style.roleSize, weight: .semibold))
+                    .font(.scaledSystem(size: style.roleSize, weight: .semibold))
                     .foregroundStyle(UD.text4)
                 Text(AgentHistorySnippetText.attributed(hit.snippet, match: UD.accent))
-                    .font(.system(size: style.snippetSize))
+                    .font(.scaledSystem(size: style.snippetSize))
                     .foregroundStyle(UD.text2)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
@@ -644,7 +660,7 @@ struct AgentHistoryTitleField: View {
     var body: some View {
         TextField(AgentHistoryText.renameTitle, text: $text)
             .textFieldStyle(.plain)
-            .font(.system(size: AgentHistoryListStyle.platform.titleSize))
+            .font(.scaledSystem(size: AgentHistoryListStyle.platform.titleSize))
             .foregroundStyle(UD.text)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)

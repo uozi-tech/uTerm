@@ -39,7 +39,7 @@ struct ServerProfileStore {
             profile.sortOrder = index
             changed = true
         }
-        if changed { try? context.save() }
+        if changed { context.saveOrLog("调整主机顺序") }
     }
 
     /// 删除一台主机及其附属数据，两端共用：
@@ -60,6 +60,6 @@ struct ServerProfileStore {
             other.jumpHost = nil
         }
         context.delete(profile)
-        try? context.save()
+        context.saveOrLog("删除主机")
     }
 }

@@ -16,8 +16,7 @@ struct CommandsScreen: View {
             MScreen(title: String(localized: "命令", comment: "快捷命令标签页标题"),
                     sub: commands.isEmpty ? nil : String(localized: "\(commands.count) 条快捷命令"),
                     maxContentWidth: M.gridContentWidth, embedsNavigationStack: false, pinsHeader: true, actions: {
-                MRoundBtn(icon: "plus", filled: true) { creating = true }
-                    .accessibilityLabel(Text("新建命令"))
+                MRoundBtn(icon: "plus", title: String(localized: "新建命令"), filled: true) { creating = true }
             }) {
                 if commands.isEmpty {
                     MEmptyState(icon: "bolt", title: String(localized: "还没有快捷命令"),
@@ -253,6 +252,9 @@ struct CommandFormSheet: View {
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) { MRowDivider() }
         }.buttonStyle(MRowStyle())
+        // 勾选状态画面上只靠颜色和勾号，读屏要单独报。
+        .accessibilityValue(some && !all ? Text("部分选中", comment: "多选框：一组里只选了一部分") : Text(verbatim: ""))
+        .accessibilityAddTraits(all ? [.isSelected] : [])
     }
 
     private func hostRow(_ h: ServerProfile, last: Bool) -> some View {
@@ -276,6 +278,7 @@ struct CommandFormSheet: View {
                 if !last { MRowDivider(inset: 46) }
             }
         }.buttonStyle(MRowStyle())
+        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     private func load() {

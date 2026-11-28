@@ -23,8 +23,8 @@ struct QCAiToggleRow<Content: View>: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(isOn ? UD.aiAccent.opacity(0.11) : UD.fillFaint))
+        .background { RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(isOn ? UD.aiAccent.opacity(0.11) : UD.fillFaint) }
     }
 }
 
@@ -82,12 +82,12 @@ struct QCPromptGlyph: View {
     var body: some View {
         RoundedRectangle(cornerRadius: size * 8 / 30, style: .continuous)
             .fill(tint.opacity(0.14))
-            .overlay(
+            .overlay {
                 PromptChevronShape()
                     .stroke(tint, style: StrokeStyle(lineWidth: size * 1.5 / 30,
                                                      lineCap: .round, lineJoin: .round))
                     .frame(width: size * 14 / 30, height: size * 14 / 30)
-            )
+            }
             .frame(width: size, height: size)
     }
 }
@@ -109,10 +109,10 @@ struct QCAiBadge: View {
         .foregroundStyle(UD.aiAccent)
         .padding(.horizontal, compact ? 6 : 9)
         .padding(.vertical, compact ? 2 : 3)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(UD.aiAccent.opacity(0.13))
-        )
+        }
         .fixedSize()
     }
 }
@@ -136,10 +136,10 @@ struct QCServersBadge: View {
             .padding(.leading, 7)
             .padding(.trailing, 9)
             .padding(.vertical, 2)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(UD.fillFaint)
-            )
+            }
             .fixedSize()
         } else if count > 1 {
             HStack(spacing: 6) {
@@ -151,10 +151,10 @@ struct QCServersBadge: View {
             .padding(.leading, 8)
             .padding(.trailing, 9)
             .padding(.vertical, 2)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(UD.success.opacity(0.14))
-            )
+            }
             .fixedSize()
         }
     }
@@ -171,6 +171,6 @@ struct QCParallelTag: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 1)
-        .background(Capsule().fill(UD.success.opacity(0.14)))
+        .background { Capsule().fill(UD.success.opacity(0.14)) }
     }
 }

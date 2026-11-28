@@ -152,7 +152,7 @@ private struct ClickToSelectModifier: ViewModifier {
     @Environment(\.rowClicksSuspended) private var suspended
 
     func body(content: Content) -> some View {
-        content.background(RowClickLayer(select: select, activate: activate, enabled: !suspended))
+        content.background { RowClickLayer(select: select, activate: activate, enabled: !suspended) }
     }
 }
 

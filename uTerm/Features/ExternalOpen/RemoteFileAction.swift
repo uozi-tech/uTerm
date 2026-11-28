@@ -207,10 +207,10 @@ struct OpenWithMenuButton: View {
             .foregroundStyle(hovering ? UD.text : UD.text2)
             .frame(height: height)
             .padding(.horizontal, 14)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
                     .fill(hovering ? UD.panelHover : UD.uw04)
-            )
+            }
             .contentShape(Rectangle())
         }
         .menuStyle(.button)

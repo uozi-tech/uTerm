@@ -13,6 +13,8 @@ struct ProvidersScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: [SortDescriptor(\AIProvider.sortOrder)]) private var providers: [AIProvider]
     @State private var adding = false
+    /// 删不掉（钥匙串锁着、存不进去）时的说明；行和 API Key 都还在。
+    @State private var deleteError: String?
 
     var body: some View {
         if showsDone {
@@ -48,7 +50,21 @@ struct ProvidersScreen: View {
             }
         }
         .sheet(isPresented: $adding) { NewProviderSheet().mSheetContentMargins(.form) }
+        .alert("无法删除模型服务", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
+               presenting: deleteError) { _ in
+            Button("好", role: .cancel) {}
+        } message: { message in
+            Text(verbatim: message)
+        }
         .onAppear { AgentModelDirectory.refresh(providers) }
+    }
+
+    private func remove(_ provider: AIProvider) {
+        do {
+            try ProviderManagement.delete(provider, in: context)
+        } catch {
+            deleteError = error.localizedDescription
+        }
     }
 
     private var list: some View {
@@ -62,13 +78,13 @@ struct ProvidersScreen: View {
                     // 左滑按钮只放图标；系统 .onDelete 的左滑带「删除」文字，它只留给编辑模式的减号。
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            ProviderManagement.delete(provider, in: context)
+                            remove(provider)
                         } label: { Image(systemName: "trash") }
                             .accessibilityLabel("删除")
                     }
                 }
                 .onDelete { offsets in
-                    for index in offsets { ProviderManagement.delete(providers[index], in: context) }
+                    for provider in offsets.map({ providers[$0] }) { remove(provider) }
                 }
                 .onMove { source, destination in
                     ProviderManagement.move(providers, fromOffsets: source, toOffset: destination, in: context)
@@ -93,7 +109,7 @@ private struct ProviderListRow: View {
                 .font(M.mono(14, weight: .semibold))
                 .foregroundStyle(accent)
                 .frame(width: 32, height: 32)
-                .background(RoundedRectangle(cornerRadius: MRadius.sm).fill(accent.opacity(0.14)))
+                .background { RoundedRectangle(cornerRadius: MRadius.sm).fill(accent.opacity(0.14)) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider.name.isEmpty ? provider.kind.displayName : provider.name)
                     .font(M.sans(15, weight: .medium)).foregroundStyle(M.text).lineLimit(1)
@@ -185,7 +201,12 @@ struct ProviderEditScreen: View {
         .onDisappear {
             guard deleteOnDisappear else { return }
             deleteOnDisappear = false
-            ProviderManagement.delete(provider, in: context)
+            // 页面已经退出去了，没有地方提示：记一条日志，行和 Key 还在，回到列表能再删一次。
+            do {
+                try ProviderManagement.delete(provider, in: context)
+            } catch {
+                AppLogger.error("删除模型服务失败：\(error)", category: "agent")
+            }
         }
     }
 
@@ -211,6 +232,8 @@ struct NewProviderSheet: View {
     /// 草稿阶段的 Key 与测试连接；`provider` 是不进库的临时对象，测试前换成最新草稿。
     @State private var draft = ProviderDraftModel(
         provider: AIProvider(name: "", kind: .anthropic, baseURL: ProviderPreset.anthropicBaseURL, model: ""))
+    /// 保存时 Key 写不进钥匙串：报在 API Key 那一栏，面板不关（关了就是一条没有 Key 的服务、用户还以为存好了）。
+    @State private var keySaveError: String?
 
     private var valid: Bool {
         ProviderManagement.nameError(name) == nil
@@ -228,7 +251,12 @@ struct NewProviderSheet: View {
                 } header: {
                     Text("API Key")
                 } footer: {
-                    Text("保存在钥匙串（经 iCloud 钥匙串端到端加密同步），请求时仅发送给该服务。")
+                    if let keySaveError {
+                        Label(keySaveError, systemImage: "xmark.octagon.fill")
+                            .foregroundStyle(M.danger)
+                    } else {
+                        Text("保存在钥匙串（经 iCloud 钥匙串端到端加密同步），请求时仅发送给该服务。")
+                    }
                 }
                 .listRowBackground(M.card)
                 ProviderDiagnosticsSection(
@@ -238,6 +266,7 @@ struct NewProviderSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(M.canvas)
+            .onChange(of: draft.keyDraft) { keySaveError = nil }
             .navigationTitle("添加模型服务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -266,7 +295,16 @@ struct NewProviderSheet: View {
                                               kind: kind,
                                               baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
                                               in: context)
-        try? ProviderManagement.saveKey(draft.keyDraft, for: provider)
+        do {
+            try ProviderManagement.saveKey(draft.keyDraft, for: provider)
+        } catch {
+            // 撤掉刚建的那条：不然留下一条没有 Key 的服务，再点保存又多建一条。
+            // 撤不掉也只能这样：钥匙串的错误已经显示在 API Key 一栏。
+            try? ProviderManagement.delete(provider, in: context)
+            keySaveError = String(localized: "保存到钥匙串失败：\(error.localizedDescription)")
+            return
+        }
+        keySaveError = nil
         onCreated(provider)
         dismiss()
     }

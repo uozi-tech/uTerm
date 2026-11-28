@@ -107,7 +107,7 @@ struct HostDetailPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
-        .help("拷贝 \(fullEndpoint)")
+        .udHelp(String(localized: "拷贝 \(fullEndpoint)"))
     }
 
     /// 写剪贴板 + 触发瞬时「已复制」反馈（与 SFTP / 密钥详情的复制实现一致）。
@@ -194,14 +194,14 @@ struct HostDetailPanel: View {
         .foregroundStyle(UD.text3)
         .padding(.horizontal, 13)
         .frame(height: 38)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: 9)
                 .fill(UD.fillFaint)
-        )
-        .overlay(
+        }
+        .overlay {
             RoundedRectangle(cornerRadius: 9)
                 .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        )
+        }
     }
 
     /// 主操作：回车直达工作区。
@@ -252,10 +252,10 @@ private struct EndpointCopyChip: View {
                 .truncationMode(.middle)
                 .padding(.horizontal, 3)
                 .padding(.vertical, 1)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(hover ? UD.accent.opacity(0.14) : .clear)
-                )
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -280,10 +280,10 @@ private struct NameCopyButton: View {
                 .truncationMode(.tail)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(hover ? UD.panelHover : .clear)
-                )
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -307,10 +307,10 @@ struct SftpOnlyBadge: View {
         .foregroundStyle(UD.accent)
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: 5)
                 .fill(UD.accent.opacity(0.12))
-        )
+        }
         .fixedSize()
     }
 }

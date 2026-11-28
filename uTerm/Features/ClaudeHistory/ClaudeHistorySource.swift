@@ -136,7 +136,10 @@ actor ClaudeHistorySource: AgentHistorySource {
         for project in projects {
             if let cached = projectListings[project.id], let modified = project.modifiedAt, cached.modifiedAt == modified,
                modified < recent, !touches.projects.contains(project.id),
-               !cached.files.contains(where: { $0.modifiedAt >= recent || touches.sessionIDs.contains($0.sessionID) }) {
+               !cached.files.contains(where: {
+                   $0.modifiedAt >= recent || touches.sessionIDs.contains($0.sessionID)
+                       || touches.sessionIDs.contains($0.sessionID.lowercased())
+               }) {
                 kept += cached.files
             } else {
                 stale.append(project)
@@ -414,6 +417,10 @@ actor ClaudeHistorySource: AgentHistorySource {
 
     nonisolated func newSessionCommand(directory: String) -> String? {
         ClaudeResumeCommand.makeNew(directory: directory, settings: statusLine.settingsPath)
+    }
+
+    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String? {
+        ClaudeResumeCommand.makeNew(directory: directory, settings: statusLine.settingsPath, sessionID: sessionID)
     }
 
     // MARK: - 状态栏转接（账号额度、上下文窗口）
@@ -711,10 +718,16 @@ nonisolated enum ClaudeResumeCommand {
         return "cd -- \(quoted) && claude\(settingsArgument(settings)) --resume \(sessionID.lowercased())"
     }
 
-    /// 在这个目录里新开一个会话：`cd -- '<目录>' && claude`。目录的规矩同上。
-    static func makeNew(directory: String, settings: String? = nil) -> String? {
+    /// 在这个目录里新开一个会话：`cd -- '<目录>' && claude`。目录的规矩同上。给了 `sessionID` 就带上
+    /// `--session-id <ID>`：记录文件就叫这个名字，起的时候就知道是哪一份（同一个目录同时开好几个也分得清）。
+    static func makeNew(directory: String, settings: String? = nil, sessionID: String? = nil) -> String? {
         guard let quoted = quotedDirectory(directory) else { return nil }
-        return "cd -- \(quoted) && claude\(settingsArgument(settings))"
+        var preset = ""
+        if let sessionID {
+            guard isSessionID(sessionID) else { return nil }
+            preset = " --session-id \(sessionID.lowercased())"
+        }
+        return "cd -- \(quoted) && claude\(settingsArgument(settings))\(preset)"
     }
 
     /// ` --settings '<文件>'`；没装上为空。

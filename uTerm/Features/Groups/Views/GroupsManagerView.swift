@@ -100,7 +100,7 @@ struct GroupsManagerView: View {
         .frame(minWidth: 860, minHeight: 580)
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(serverName: String(localized: "分组管理")))
+        .background { WorkspaceWindowChrome(serverName: String(localized: "分组管理")) }
         .overlay { deleteConfirmOverlay }
         .onAppear {
             if selection == nil {
@@ -155,8 +155,8 @@ struct GroupsManagerView: View {
                     .foregroundStyle(canCreate ? .white : UD.text4)
                     .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(RoundedRectangle(cornerRadius: 5)
-                        .fill(canCreate ? UD.accent : UD.fillSoft))
+                    .background { RoundedRectangle(cornerRadius: 5)
+                        .fill(canCreate ? UD.accent : UD.fillSoft) }
             }
             .buttonStyle(.udPlain)
             .disabled(!canCreate)
@@ -164,7 +164,7 @@ struct GroupsManagerView: View {
         .padding(.leading, 8)
         .padding(.trailing, 3)
         .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 7).fill(UD.inputBg))   // 日间浅灰底
+        .background { RoundedRectangle(cornerRadius: 7).fill(UD.inputBg) }   // 日间浅灰底
         .padding(.horizontal, 12)
         .padding(.top, 12)
         .padding(.bottom, 10)
@@ -333,7 +333,7 @@ private struct GroupRowView: View {
 
             // 彩点 + 1px 同色描边
             Circle().fill(color).frame(width: 9, height: 9)
-                .overlay(Circle().strokeBorder(color.opacity(0.2), lineWidth: 1).padding(-1))
+                .overlay { Circle().strokeBorder(color.opacity(0.2), lineWidth: 1).padding(-1) }
 
             nameLabel
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -343,8 +343,8 @@ private struct GroupRowView: View {
         .padding(.leading, 10)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 6)
-            .fill(selected ? UD.rowSelected : (hover ? UD.rowHover : .clear)))
+        .background { RoundedRectangle(cornerRadius: 6)
+            .fill(selected ? UD.rowSelected : (hover ? UD.rowHover : .clear)) }
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -399,7 +399,7 @@ private struct GroupRowView: View {
                     .foregroundStyle(UD.text4)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(UD.fillFaint))
+                    .background { RoundedRectangle(cornerRadius: 3).fill(UD.fillFaint) }
             }
         }
     }
@@ -500,7 +500,7 @@ private struct GroupDetailView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(UD.text3)
                         .frame(width: 22, height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(UD.fillFaint))
+                        .background { RoundedRectangle(cornerRadius: 5).fill(UD.fillFaint) }
                 }
                 .buttonStyle(.udPlain)
                 .help("重命名")
@@ -581,7 +581,7 @@ private struct GroupDetailView: View {
             segButton(String(localized: "添加 \(candidates.count)", comment: "分组详情标签页，数字是可加入的主机数"), index: 1)
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 7).fill(UD.fillSoft))
+        .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillSoft) }
     }
 
     private func segButton(_ label: String, index: Int) -> some View {
@@ -591,8 +591,8 @@ private struct GroupDetailView: View {
                 .foregroundStyle(tab == index ? UD.text : UD.text3)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 5)
-                    .fill(tab == index ? UD.fillMed : Color.clear))
+                .background { RoundedRectangle(cornerRadius: 5)
+                    .fill(tab == index ? UD.fillMed : Color.clear) }
         }
         .buttonStyle(.udPlain)
     }
@@ -617,9 +617,9 @@ private struct GroupDetailView: View {
             }
         }
         // 成员列表 = 白底容器（panel 底 + 描边 + 行分隔线），非灰底。
-        .background(RoundedRectangle(cornerRadius: 8).fill(UD.panel))
+        .background { RoundedRectangle(cornerRadius: 8).fill(UD.panel) }
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border, lineWidth: 1) }
     }
 
     private func emptyBox(title: String, hint: String?) -> some View {
@@ -632,8 +632,8 @@ private struct GroupDetailView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 24)
         .padding(.horizontal, 16)
-        .overlay(RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .overlay { RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
     }
 }
 
@@ -655,7 +655,7 @@ private struct MemberRowView: View {
                 .font(UD.monoMetric)
                 .foregroundStyle(UD.text3)
                 .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 5).fill(UD.fillFaint))
+                .background { RoundedRectangle(cornerRadius: 5).fill(UD.fillFaint) }
 
             Text(name)
                 .font(UD.mono(12.5))
@@ -673,8 +673,8 @@ private struct MemberRowView: View {
                     .foregroundStyle(action == .remove ? UD.text2 : UD.accentInk)
                     .padding(.horizontal, 10)
                     .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6)
-                        .fill(action == .remove ? UD.fillFaint : UD.accentSoft))
+                    .background { RoundedRectangle(cornerRadius: 6)
+                        .fill(action == .remove ? UD.fillFaint : UD.accentSoft) }
                     .opacity(hover ? 1 : 0.7)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onAction)
@@ -721,8 +721,8 @@ private struct UngroupedDetailView: View {
                             .foregroundStyle(UD.text4)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
-                            .overlay(RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                            .overlay { RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(members.enumerated()), id: \.element.persistentModelID) { idx, p in
@@ -734,9 +734,9 @@ private struct UngroupedDetailView: View {
                             }
                         }
                         // 成员列表 = 白底容器（panel 底 + 描边 + 行分隔线），与 GroupDetailView 一致。
-                        .background(RoundedRectangle(cornerRadius: 8).fill(UD.panel))
+                        .background { RoundedRectangle(cornerRadius: 8).fill(UD.panel) }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border, lineWidth: 1))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border, lineWidth: 1) }
                     }
                 }
             }
@@ -809,10 +809,10 @@ private func groupGlyph(color: Color) -> some View {
     RoundedRectangle(cornerRadius: 10, style: .continuous)
         .fill(color.opacity(0.14))
         .frame(width: 38, height: 38)
-        .overlay(
+        .overlay {
             Circle().fill(color).frame(width: 12, height: 12)
                 .shadow(color: color.opacity(0.6), radius: 6)
-        )
+        }
 }
 
 
@@ -843,7 +843,7 @@ private struct GroupsTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) {
             Rectangle().fill(UD.border).frame(height: 1)
         }

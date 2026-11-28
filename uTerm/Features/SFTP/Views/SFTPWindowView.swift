@@ -70,7 +70,7 @@ struct SFTPWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea(.container, edges: .top)
                 .background(UD.bg)
-                .background(WorkspaceWindowChrome(serverName: "SFTP"))
+                .background { WorkspaceWindowChrome(serverName: "SFTP") }
         }
     }
 
@@ -127,10 +127,12 @@ struct SFTPWindowView: View {
         .background(UD.pageBg)
         // 「打开」的 toast / 同步芯片跟着活动标签；关窗时检查所有标签没上传的改动。
         .modifier(OptionalExternalOpenBinding(tab: activeTab, allTabs: tabs))
-        .background(WorkspaceWindowChrome(
-            serverName: ServerChromeTitle.sftpWindowTitle(serverName: server.name,
-                                                         groupName: server.group),
-            background: WS.canvasNSColor))
+        .background {
+            WorkspaceWindowChrome(
+                serverName: ServerChromeTitle.sftpWindowTitle(serverName: server.name,
+                                                             groupName: server.group),
+                background: WS.canvasNSColor)
+        }
     }
 
     private func tab(_ id: UUID) -> SFTPBrowserTab? { tabs.first { $0.id == id } }
@@ -334,7 +336,7 @@ struct SFTPStatusPill: View {
                 .foregroundStyle(UD.text2)
         }
         .padding(.leading, 7).padding(.trailing, 8).padding(.vertical, 2)
-        .background(Capsule().fill(UD.fillFaint))
+        .background { Capsule().fill(UD.fillFaint) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("连接状态")
         .accessibilityValue(i.text)

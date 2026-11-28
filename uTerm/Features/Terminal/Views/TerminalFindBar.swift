@@ -38,13 +38,13 @@ struct TerminalFindBar: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            iconButton("chevron.up", help: "往上找（↩ 或 ⌘G）",
+            iconButton("chevron.up", help: String(localized: "往上找（↩ 或 ⌘G）"),
                        shortcut: fieldFocused ? KeyboardShortcut("g", modifiers: .command) : nil) { search.next() }
-            iconButton("chevron.down", help: "往下找（⇧↩ 或 ⇧⌘G）",
+            iconButton("chevron.down", help: String(localized: "往下找（⇧↩ 或 ⇧⌘G）"),
                        shortcut: fieldFocused ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil) {
                 search.previous()
             }
-            iconButton("xmark", help: "关闭（esc）", shortcut: nil, action: close)
+            iconButton("xmark", help: String(localized: "关闭（esc）"), shortcut: nil, action: close)
             // 查找框有焦点时再按 ⌘F：选中框里的字（终端有焦点时的 ⌘F 由终端视图接，见 `TerminalSearch.focusRequest`）。
             Button("", action: { search.present() })
                 .keyboardShortcut(fieldFocused ? KeyboardShortcut("f", modifiers: .command) : nil)
@@ -64,7 +64,7 @@ struct TerminalFindBar: View {
         .onChange(of: search.focusRequest) { _, _ in focusField() }
     }
 
-    private func iconButton(_ symbol: String, help: LocalizedStringKey, shortcut: KeyboardShortcut?,
+    private func iconButton(_ symbol: String, help: String, shortcut: KeyboardShortcut?,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
@@ -74,7 +74,7 @@ struct TerminalFindBar: View {
                 .contentShape(Rectangle())
         }
         .keyboardShortcut(shortcut)
-        .help(help)
+        .udHelp(help)
     }
 
     private func focusField() {

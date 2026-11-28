@@ -84,6 +84,8 @@ nonisolated struct RemoteHeartbeat: Sendable {
     var activeReplyLimit: TimeInterval = 2.5
     /// 开着远程桌面时检查得勤一点（平时约 1.7 秒一拍）。
     var activeTick: TimeInterval = 0.5
+    /// 手机：开着远程桌面、流一直在走时也隔这么久 ping 一次，让读数条里的网络延迟跟着刷新（和画面延迟同频）。
+    var activeRoundTripRefresh: TimeInterval = 2
 
     static let standard = RemoteHeartbeat()
 }

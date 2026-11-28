@@ -275,6 +275,8 @@ struct RemoteMacConnectionNotice: View {
 struct RemoteMacFollower: View {
     let model: RemoteMacWindowModel
     let macID: String
+    /// 「继续这个会话」在那台 Mac 上没开起来的原因。
+    @State private var resumeError: String?
 
     var body: some View {
         let client = model.client
@@ -286,7 +288,11 @@ struct RemoteMacFollower: View {
                 model.takeOver()
                 if let pending = ClaudeHistoryResumeRouter.shared.takePendingRemote(macID) {
                     Task {
-                        try? await model.resumeAgentSession(directory: pending.directory, command: pending.command)
+                        do {
+                            try await model.resumeAgentSession(directory: pending.directory, command: pending.command)
+                        } catch {
+                            resumeError = error.localizedDescription
+                        }
                     }
                 }
             }
@@ -297,6 +303,11 @@ struct RemoteMacFollower: View {
             }
             // 用户拖过标签就马上让那台 Mac 跟着排（只看布局变没变，拖动排序没有单独的回调）。
             .onChange(of: model.layout) { _, _ in model.layoutChanged() }
+            .alert("无法继续这个会话", isPresented: Binding(get: { resumeError != nil }, set: { if !$0 { resumeError = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(resumeError ?? "")
+            }
     }
 }
 

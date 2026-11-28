@@ -48,10 +48,7 @@ struct GeneralSettingsView: View {
     private var updateGroup: some View {
         SettingsGroup(title: String(localized: "更新", comment: "设置分组：App 更新")) {
             SettingsRow(label: String(localized: "自动检查更新")) {
-                UDToggle(Binding(
-                    get: { appUpdater.automaticallyChecksForUpdates },
-                    set: { appUpdater.automaticallyChecksForUpdates = $0 }
-                ))
+                UDToggle(Bindable(appUpdater).automaticallyChecksForUpdates)
             }
             SettingsListRow(icon: "arrow.down.circle", tint: UD.accent,
                             title: "uTerm \(AppUpdater.currentVersionString)",

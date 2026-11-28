@@ -180,7 +180,7 @@ struct DesignKitGallery: View {
                 UDToolbar.standard(text: $search, onNew: {})
                     .frame(width: 520)
                     .clipShape(RoundedRectangle(cornerRadius: UD.Radius.lg))
-                    .overlay(RoundedRectangle(cornerRadius: UD.Radius.lg).strokeBorder(UD.border))
+                    .overlay { RoundedRectangle(cornerRadius: UD.Radius.lg).strokeBorder(UD.border) }
             }
             Group(label: "侧边栏 SidebarRow") {
                 VStack(alignment: .leading, spacing: 2) {
@@ -330,7 +330,7 @@ struct DesignKitGallery: View {
                 UDStatusBar()
                     .frame(width: 760)
                     .clipShape(RoundedRectangle(cornerRadius: UD.Radius.md))
-                    .overlay(RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(UD.border))
+                    .overlay { RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(UD.border) }
             }
         }
     }
@@ -390,8 +390,8 @@ private struct Group<Content: View>: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: UD.Radius.lg).fill(UD.panel))
-        .overlay(RoundedRectangle(cornerRadius: UD.Radius.lg).strokeBorder(UD.border))
+        .background { RoundedRectangle(cornerRadius: UD.Radius.lg).fill(UD.panel) }
+        .overlay { RoundedRectangle(cornerRadius: UD.Radius.lg).strokeBorder(UD.border) }
     }
 }
 
@@ -403,7 +403,7 @@ private extension DesignKitGallery {
                     RoundedRectangle(cornerRadius: UD.Radius.md)
                         .fill(item.1)
                         .frame(width: 84, height: 44)
-                        .overlay(RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(UD.border))
+                        .overlay { RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(UD.border) }
                     Text(item.0).font(UD.font(11, weight: .medium)).foregroundStyle(UD.text2)
                 }
             }
@@ -443,8 +443,8 @@ private struct BrandChip<Content: View>: View {
         content
             .padding(.horizontal, 22)
             .frame(height: 88)
-            .background(RoundedRectangle(cornerRadius: UD.Radius.lg)
-                .fill(UD.ColorSpec.hex(0x101012).color()))
+            .background { RoundedRectangle(cornerRadius: UD.Radius.lg)
+                .fill(UD.ColorSpec.hex(0x101012).color()) }
     }
 }
 
@@ -462,7 +462,7 @@ private struct SplashCard<Content: View>: View {
                 .scaleEffect(scale, anchor: .topLeading)
                 .frame(width: 390 * scale, height: 844 * scale, alignment: .topLeading)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(UD.border))
+                .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(UD.border) }
             Text(label).font(UD.caption).foregroundStyle(UD.text3)
         }
     }

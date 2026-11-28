@@ -33,6 +33,8 @@ struct RemoteGroupJoinSheet: View {
     @State private var code = ""
     /// 在验证本人 / 核对：这期间不再提交。
     @State private var submitting = false
+    /// 输满后等一拍再提交；又输满一次时取消上一拍。
+    @State private var pendingSubmit: Task<Void, Never>?
 
     var body: some View {
         if let request = service.pendingRequest {
@@ -50,7 +52,12 @@ struct RemoteGroupJoinSheet: View {
                     MCodeField(code: $code, length: RemoteGroupJoinCrypto.codeLength, groupSize: 3,
                                isError: isWrong(request.status) && code.isEmpty) { full in
                         // 让最后一位显示出来，再验证本人、核对（`service.submit`）。验证没过单子不收，清掉输入可以重输。
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { submit(full, for: request) }
+                        pendingSubmit?.cancel()
+                        pendingSubmit = Task {
+                            try? await Task.sleep(for: .milliseconds(180))
+                            guard !Task.isCancelled else { return }
+                            submit(full, for: request)
+                        }
                     }
                 } else if request.status == .verifying {
                     ProgressView()

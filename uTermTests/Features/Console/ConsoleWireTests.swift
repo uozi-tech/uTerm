@@ -23,6 +23,13 @@ final class ConsoleWireTests: XCTestCase {
             #"{"action":"console-poll","console":{"console":"x","cursor":3,"waitSeconds":25}}"#.utf8))
         XCTAssertEqual(poll.console?.cursor, 3)
         XCTAssertEqual(poll.console?.waitSeconds, 25)
+
+        let hello = try ControlProtocol.decodeRequest(Data(
+            #"{"action":"console-hello","console":{"console":"x","hello":{"version":"2","pid":42,"transport":"uterm","digest":"0123456789abcdef"}}}"#.utf8))
+        XCTAssertEqual(hello.console?.hello?.digest, "0123456789abcdef")
+        let legacyHello = try ControlProtocol.decodeRequest(Data(
+            #"{"action":"console-hello","console":{"console":"x","hello":{"version":"1","transport":"uterm"}}}"#.utf8))
+        XCTAssertNil(legacyHello.console?.hello?.digest)
     }
 
     /// 响应的键名就是桥接读的那些（`events` / `cursor` / `attachment`，事件里 `messageID` 等）。
@@ -37,6 +44,29 @@ final class ConsoleWireTests: XCTestCase {
         XCTAssertEqual(console["cursor"] as? Int, 2)
         let event = try XCTUnwrap((console["events"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(event.keys), ["seq", "kind", "messageID", "planID", "itemKey", "action", "actionID"])
+    }
+
+    /// 多选：桥接发来的卡片里每项的 `options`（`id` / `label` / `detail` / `recommended`）、`card_update` 的 `option`
+    /// 都解得开；按下的选项在事件的 `option` 里。
+    func testPlanOptionsUseTheKeysOfTheBridge() throws {
+        let post = Data("""
+        {"kind": "plan_card", "plan": {"planID": "p", "title": "t", "items": [{"key": "probe_config", "summary": "s",
+          "options": [{"id": "hide", "label": "隐藏", "detail": "只读看不到", "recommended": true},
+                      {"id": "keep", "label": "保持"}]}]},
+         "update": {"planID": "p", "itemKey": "probe_config", "status": "approved", "option": "keep"}}
+        """.utf8)
+        let decoded = try JSONDecoder().decode(ConsolePost.self, from: post)
+        XCTAssertEqual(decoded.plan?.items.first?.options, [
+            ConsolePlanOption(id: "hide", label: "隐藏", detail: "只读看不到", recommended: true),
+            ConsolePlanOption(id: "keep", label: "保持"),
+        ])
+        XCTAssertEqual(decoded.update?.option, "keep")
+
+        let event = ConsoleEvent(seq: 3, kind: ConsoleWire.EventKind.planAction, messageID: "m", planID: "p",
+                                 itemKey: "probe_config", action: "choose", option: "hide", actionID: "a")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(event)) as? [String: Any])
+        XCTAssertEqual(object["option"] as? String, "hide")
+        XCTAssertEqual(ConsoleWire.PlanAction(rawValue: "choose"), .choose)
     }
 
     func testConsoleActionsAreTheirOwnGroupAndLongLived() {
@@ -117,14 +147,11 @@ final class ConsoleLaunchCommandTests: XCTestCase {
                        .failure(.configPath))
     }
 
-    func testRemoteControlAddsANamedFlag() throws {
-        var profile = ConsoleProfile(name: "nginx-ui's", directory: "/a", startPrompt: "/triage", remoteControl: true)
-        let command = try ConsoleLaunchCommand.make(profile: profile, mcpConfigPath: config).get()
-        XCTAssertTrue(command.contains(" --remote-control 'nginx-ui'\\''s' -- '/triage'"), "名字带上、引起来，开场白还在 -- 后面")
-        profile.remoteControl = nil
-        XCTAssertFalse(try ConsoleLaunchCommand.make(profile: profile, mcpConfigPath: config).get().contains("--remote-control"))
-        let old = try JSONDecoder().decode(ConsoleProfile.self, from: Data(#"{"id":"\#(UUID())","name":"x","directory":"/a","startPrompt":""}"#.utf8))
-        XCTAssertNil(old.remoteControl, "老数据没有这个键：算关")
+    /// 老版本存过 `remoteControl`（带 Claude Code 的 `--remote-control`）的控制台照样解得开，启动命令里不再带它。
+    func testOldRemoteControlKeyIsIgnored() throws {
+        let old = try JSONDecoder().decode(ConsoleProfile.self, from: Data(
+            #"{"id":"\#(UUID())","name":"x","directory":"/a","startPrompt":"/triage","remoteControl":true}"#.utf8))
+        XCTAssertFalse(try ConsoleLaunchCommand.make(profile: old, mcpConfigPath: config).get().contains("--remote-control"))
     }
 
     func testPromptIsQuotedAndOptional() throws {

@@ -61,14 +61,14 @@ private struct ExternalOpenToastView: View {
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)
-                .help("关闭")
+                .udHelp(String(localized: "关闭"))
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(width: 300, alignment: .leading)
         .background(UD.overlayHi)
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(UD.border, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(UD.border, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .udShadow(.md)
     }

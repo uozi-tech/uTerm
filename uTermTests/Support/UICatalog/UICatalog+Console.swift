@@ -30,7 +30,7 @@ extension UICatalog {
                            size: CGSize(width: 480, height: 640)) { stage in
                 let s = try stage.session()
                 let profile = ConsoleProfile(name: "nginx-ui", directory: "/Users/demo/Workspace/nginxui/console",
-                                             startPrompt: "--resume", model: "opus", remoteControl: true)
+                                             startPrompt: "--resume", model: "opus")
                 return UICatalogRender(s.wrap(ConsoleProfileEditor(profile: profile, isNew: false) { _ in }))
             },
             // 一个控制台都没有：只有一行「控制台 ＋」。
@@ -72,22 +72,37 @@ final class ConsoleCatalogFixture {
 
     private func fill(_ hub: ConsoleChatHub) throws {
         hub.note("控制台已启动：acme-api")
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
         try hub.send(text: "今天有什么要我处理的？顺便看看这个报错截图。", files: [("error.png", Self.samplePNG)])
         try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: """
             截图里是 **1.4.2** 的旧问题，1.4.3 已经修了（`issue#96`）。
 
             今天有三项要你决定，计划卡片在下面。
             """), files: [("plan-20261127.md", nil, Data("# Triage\n".utf8))])
-        let plan = ConsolePlanCard(planID: "20261127T1500Z", title: "acme-api：3 项待批准", items: [
+        let plan = ConsolePlanCard(planID: "20261127T1500Z", title: "acme-api：5 项待处理", items: [
             ConsolePlanItem(key: "pr#123", summary: "合并依赖升级（CI 全绿）",
                             detail: "只改 `go.mod` / `go.sum`。", draft: "Thanks! Merging."),
             ConsolePlanItem(key: "issue#118", summary: "回复：请补充复现步骤",
                             draft: "Thanks for the report. Could you share the exact steps and your config…"),
             ConsolePlanItem(key: "issue#121", summary: "关闭：判为重复", contested: true),
+            ConsolePlanItem(key: "probe_config", summary: "只读 token 还能读到 probe_config：怎么处理？",
+                            detail: "**是什么**：`GET /api/probe_config` 不检查 `api:write`，只读 token 也能读到探针配置。",
+                            options: [
+                                ConsolePlanOption(id: "hide", label: "对只读 token 隐藏",
+                                                  detail: "加权限检查；依赖它的第三方面板要换写权限 token", recommended: true),
+                                ConsolePlanOption(id: "keep", label: "保持现状",
+                                                  detail: "在文档里写明只读 token 能看到探针配置"),
+                            ]),
+            ConsolePlanItem(key: "issue#130", summary: "issue#130 要的导出格式：先做哪个？", options: [
+                ConsolePlanOption(id: "csv", label: "先做 CSV", detail: "改动小，下个版本能带上", recommended: true),
+                ConsolePlanOption(id: "xlsx", label: "先做 Excel", detail: "要加依赖，约两周"),
+            ]),
         ])
         let card = try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan), files: [])
-        if let card { hub.planAction(itemID: card.id, key: "issue#118", action: .approve) }
+        if let card {
+            hub.planAction(itemID: card.id, key: "issue#118", action: .approve)
+            hub.planAction(itemID: card.id, key: "issue#130", action: .choose, option: "csv")
+        }
         try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
             planID: plan.planID, itemKey: "issue#118", status: ConsoleWire.ItemStatus.executed,
             note: "已回复 https://github.com/example/acme-api/issues/118#issuecomment-1")), files: [])

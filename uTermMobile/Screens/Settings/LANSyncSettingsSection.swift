@@ -46,6 +46,8 @@ private struct PairingCodeSheet: View {
     var onSave: (String) -> Void
     var onClear: () -> Void
     @Environment(\.dismiss) private var dismiss
+    /// 填满后等一拍再保存；又输满一次时取消上一拍，不重复保存。
+    @State private var pendingSave: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 18) {
@@ -57,7 +59,12 @@ private struct PairingCodeSheet: View {
             }
             MCodeField(code: $code, length: 6) { full in
                 // 让最后一位显示出来再收起。
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { onSave(full) }
+                pendingSave?.cancel()
+                pendingSave = Task {
+                    try? await Task.sleep(for: .milliseconds(180))
+                    guard !Task.isCancelled else { return }
+                    onSave(full)
+                }
             }
             HStack(spacing: 10) {
                 if hasSavedCode {

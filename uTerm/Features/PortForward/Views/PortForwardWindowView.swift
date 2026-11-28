@@ -56,7 +56,7 @@ struct PortForwardWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea(.container, edges: .top)
                 .background(UD.bg)
-                .background(WorkspaceWindowChrome(serverName: String(localized: "端口转发")))
+                .background { WorkspaceWindowChrome(serverName: String(localized: "端口转发")) }
         }
     }
 
@@ -68,10 +68,10 @@ struct PortForwardWindowView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(
+        .background { WorkspaceWindowChrome(
             serverName: ServerChromeTitle.portForwardWindowTitle(
                 serverName: server.name.isEmpty ? server.host : server.name,
-                groupName: server.group)))
+                groupName: server.group)) }
         .hostKeySheet(hostKeyRelay)
         .task(id: windowID) {
             // v1 autostart 触发点（spec §6）：打开窗口即建立专用连接并拉起所有
@@ -125,7 +125,7 @@ struct PortForwardTitleBar: View {
         .frame(height: 38)
         .frame(maxWidth: .infinity)
         // WindowDragHandle 既画 UD.panel 实色底，又充当窗口拖动手柄。
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) {
             Rectangle().fill(UD.border).frame(height: 1)
         }

@@ -215,6 +215,8 @@ final class RemoteDesktopAudioEndToEndTests: XCTestCase {
         await session.start()
         XCTAssertFalse(session.isAudioOn)
         XCTAssertFalse(session.statItems.contains { $0.kind == .audio })
+        let measuredNetwork = await waitUntil { session.statItems.contains { $0.kind == .network } }
+        XCTAssertTrue(measuredNetwork, "开流后读数条应带出网络延迟")
 
         session.toggleAudio(defaults: defaults)
         XCTAssertTrue(session.isAudioOn)

@@ -293,7 +293,7 @@ struct MKeyBarNote: View {
         .background(M.button)
         .background(M.surface)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(M.divider, lineWidth: 1))
+        .overlay { shape.strokeBorder(M.divider, lineWidth: 1) }
     }
 }
 

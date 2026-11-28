@@ -116,7 +116,7 @@ final class ClaudeTranscriptLastActivityTests: XCTestCase {
     }
 
     /// 列表里的时间是列出来那一刻的文件修改时间；看着的会话接上了新内容，那一行跟着顶栏一起变新，切到别的会话后
-    /// 还记着，重新列一次才回到列表自己的时间。
+    /// 还记着。后台重列不清掉记的那份（不然刚跑完的会话会掉下去），等记录的信息读到了同样新的那条才不用它。
     func testListRowFollowsTheOpenTranscriptAndRemembersAfterSwitching() async throws {
         let root = "/home/user/.claude/projects"
         let project = "-home-user-projects-demo"
@@ -178,10 +178,28 @@ final class ClaudeTranscriptLastActivityTests: XCTestCase {
         XCTAssertEqual(model.liveActivity(of: fileA), fresh)
         XCTAssertNil(model.liveActivity(of: fileB))
 
-        // 重新列一次：列表里的修改时间是新的了，记的那份清掉。
+        // 重新列一次，主机上列出来的这一份没变（大小、修改时间同前，信息不重读）：记录的信息还没追上，记的那份留着。
         await model.reload()
         await waitUntil { !model.hasMore }
-        XCTAssertNil(model.liveActivity(of: fileA))
+        let relistedA = try XCTUnwrap(model.files.first { $0.path == pathA })
+        XCTAssertEqual(model.recordedActivity(of: relistedA), old, "信息还是原来读的")
+        XCTAssertEqual(model.liveActivity(of: relistedA), fresh, "信息没追上：后台重列不清掉")
+
+        // 主机上列出来的跟上了（大小、修改时间变了，信息重读到新写进来的那条）：记的那份不再用。
+        await sftp.setTree([
+            root: [ClaudeFixture.entry(project, directory: true)],
+            "\(root)/\(project)": [
+                ClaudeFixture.entry("\(ClaudeFixture.sessionID).jsonl", size: UInt64(grown.count), mtime: Date()),
+                ClaudeFixture.entry("\(other).jsonl", size: UInt64(dataB.count), mtime: listed.addingTimeInterval(-60)),
+            ],
+        ])
+        await model.reload()
+        await waitUntil {
+            model.files.first { $0.path == pathA }.map { model.recordedActivity(of: $0) == fresh } ?? false
+        }
+        let caughtUpA = try XCTUnwrap(model.files.first { $0.path == pathA })
+        XCTAssertEqual(model.recordedActivity(of: caughtUpA), fresh, "信息读到了新写进来的那条")
+        XCTAssertNil(model.liveActivity(of: caughtUpA), "信息追上了：那一行用记录里的时间")
     }
 
     func testSubagentHeaderUsesItToo() {

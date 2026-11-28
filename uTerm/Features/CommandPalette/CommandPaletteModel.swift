@@ -115,7 +115,7 @@ final class CommandPaletteModel {
         }
         let debounce = searchDebounceNanos
         searchTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: debounce)
+            try? await Task.sleep(for: .nanoseconds(debounce))
             guard !Task.isCancelled, let self else { return }
             self.isSearching = true
             let items = await provider(trimmed)

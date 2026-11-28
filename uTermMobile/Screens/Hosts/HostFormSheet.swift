@@ -19,6 +19,8 @@ struct HostFormSheet: View {
     /// 同步可能改了这台主机的分组、密钥等，整份写回会悄悄把它们改回旧值。
     @State private var original: HostDraft?
     @FocusState private var passwordFocused: Bool
+    /// 保存出错（数据库写不进 / 钥匙串锁着存不了密码）。弹出说明；主机已存下的那种，确认后关表单。
+    @State private var saveError: HostDraftSaveError?
 
     private var isEdit: Bool { host != nil }
 
@@ -105,6 +107,17 @@ struct HostFormSheet: View {
             }
         }
         .onAppear(perform: load)
+        .alert("保存失败",
+               isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } }),
+               presenting: saveError) { error in
+            Button("好") {
+                saveError = nil
+                // 主机已存下（只是密码没存上）：留着表单再点保存会被当成新建，存出第二台。
+                if error.profileWasSaved { dismiss() }
+            }
+        } message: { error in
+            Text(error.localizedDescription)
+        }
     }
 
     /// 掩码 ⇄ 明文。`SecureField` 与 `TextField` 是两个不同的 UIKit 视图，换一个必然丢焦点
@@ -121,9 +134,11 @@ struct HostFormSheet: View {
 
     private func keyRow(_ key: SSHKey, last: Bool) -> some View {
         let selected = draft.keyID == key.id
-        let check: AnyView? = selected ? AnyView(MIcon(name: "check", size: 15, color: accent)) : nil
+        let check = selected ? MIcon(name: "check", size: 15, color: accent) : nil
+        // 选中只靠对勾图标（读屏读不到），补上「已选」状态。
         return MInsetRow(icon: "key", label: key.name, sub: key.typeLabel,
                   last: last, trailing: check, onTap: { draft.keyID = key.id })
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     @ViewBuilder
@@ -134,7 +149,9 @@ struct HostFormSheet: View {
                            last: Bool = false) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text(label).font(M.sans(15)).foregroundStyle(M.text).frame(width: 78, alignment: .leading)
+                // 不定宽：英 / 日 / 韩的「Host Address」「ホストアドレス」放不进 78pt。
+                Text(label).font(M.sans(15)).foregroundStyle(M.text)
+                    .fixedSize(horizontal: true, vertical: false)
                 TextField(placeholder, text: binding)
                     .font(M.sans(15)).foregroundStyle(M.text)
                     .keyboardType(keyboard).textInputAutocapitalization(autocap)
@@ -161,8 +178,13 @@ struct HostFormSheet: View {
 
     private func save() {
         // 只写改过的字段；主机在表单打开期间被同步删掉时什么都不写（返回 nil）。
-        let saved = draft.save(original: original, to: host, context: context)
-        if host == nil, let saved { onSaved?(saved) }
-        dismiss()
+        do {
+            let saved = try draft.save(original: original, to: host, context: context)
+            if host == nil, let saved { onSaved?(saved) }
+            dismiss()
+        } catch {
+            // 密码没存上时不触发「保存后自动连接」：没有密码连了也是认证失败。
+            saveError = error
+        }
     }
 }

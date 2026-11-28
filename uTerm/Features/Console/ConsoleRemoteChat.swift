@@ -102,9 +102,10 @@ final class ConsoleRemoteChat {
                                               files: files.isEmpty ? nil : files))
     }
 
-    func planAction(item: ConsoleChatItem, key: String, action: ConsoleWire.PlanAction, draft: String? = nil) async {
+    func planAction(item: ConsoleChatItem, key: String, action: ConsoleWire.PlanAction, option: String? = nil,
+                    draft: String? = nil) async {
         await run(RemoteConsoleRequest(action: .planAction, console: consoleID, item: item.id, key: key,
-                                       planAction: action.rawValue, draft: draft))
+                                       planAction: action.rawValue, draft: draft, option: option))
     }
 
     func answerPermission(item: ConsoleChatItem, allow: Bool) async {

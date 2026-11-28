@@ -74,7 +74,7 @@ final class AgentHistoryListCachePersistenceTests: XCTestCase {
             cache.store("host-\(index)", entry(title: "\(index)"))
             await cache.flush()
         }
-        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".json") }
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".sqlite") }
         XCTAssertEqual(names.count, AgentHistoryListCache.capacity)
         let relaunched = AgentHistoryListCache(directory: directory)
         let oldest = await relaunched.persistedEntry("host-0")
@@ -88,7 +88,8 @@ final class AgentHistoryListCachePersistenceTests: XCTestCase {
         let cache = AgentHistoryListCache(directory: directory)
         cache.store("k", entry(title: "x"))
         await cache.flush()
-        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .first { $0.pathExtension == "sqlite" })
         try Data("{\"version\":0}".utf8).write(to: file)
         let restored = await AgentHistoryListCache(directory: directory).persistedEntry("k")
         XCTAssertNil(restored)

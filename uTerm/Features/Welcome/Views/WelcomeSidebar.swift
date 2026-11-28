@@ -97,6 +97,7 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
                 }
             }
 
+        // 不能排序时不挂拖拽：挂着的话拖得起来（只是交空数据），看着像能拖。
         if enabled {
             dropTarget.onDrag {
                 draggingGroupID = groupID
@@ -322,10 +323,10 @@ struct WelcomeSidebar: View {
         // 侧栏不铺底色（与整窗同为卡面色），右侧竖线由 WelcomeView 画。
         // 侧栏快捷键：⌘1…⌘9 直达第 N 项、⌥↑/⌥↓ 顺序切换。隐藏的零尺寸按钮承载 key
         // equivalent（与命令面板 escHotkey 同款），故输入框聚焦时也能触发、不会被吃成文本。
-        .background(
+        .background {
             WelcomeSidebarShortcuts(entries: navEntries, current: currentTarget, onSelect: select)
                 .disabled(paletteActive)
-        )
+        }
         // `.onDrag` 没有「拖拽结束」回调：拖到别处或按 Esc 取消的那次只会留下它的 ID。新的一次拖拽开始时
         // 清掉另一种的残留，否则之后拖分组排序会被当成拖主机，把上次那台主机悄悄移进目标分组。
         .onChange(of: draggingProfileID) { _, profile in

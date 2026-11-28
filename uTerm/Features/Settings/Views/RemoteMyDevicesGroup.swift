@@ -230,7 +230,7 @@ struct RemoteGroupRemoveSheet: View {
                         isRemoving = false
                     }
                 }
-                .keyboardShortcut(.defaultAction)
+                // 破坏性的「移除」不当默认按钮：回车不能直接把设备移出组。
             }
         }
         .padding(20)

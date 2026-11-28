@@ -20,10 +20,7 @@ struct SettingsAppearanceSection: View {
 
             VStack(alignment: .leading, spacing: 11) {
                 Text("强调色").font(M.sans(14)).foregroundStyle(M.text2)
-                UDAccentSwatches(
-                    selection: Binding(get: { AccentState.shared.selected },
-                                       set: { AccentState.shared.selected = $0 }),
-                    size: 30, spacing: 14)
+                UDAccentSwatches(selection: Bindable(AccentState.shared).selected, size: 30, spacing: 14)
             }
             // 色板只占自身宽度，不撑满就会被分组居中（旧版靠行尾 Spacer 撑开）。
             .frame(maxWidth: .infinity, alignment: .leading)

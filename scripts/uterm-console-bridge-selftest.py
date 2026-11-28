@@ -16,6 +16,7 @@ MCP stdio side with in-memory streams, and checks:
 * the reserved IM transport fails tool calls cleanly.
 """
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -47,6 +48,7 @@ class FakeConsole:
         self.path = path
         self.attachments = attachments  # id -> (name, mime, bytes)
         self.requests = []
+        self.hellos = []
         self.posts = []
         self.events = []
         self.cursor_seen = []
@@ -87,6 +89,8 @@ class FakeConsole:
             self.requests.append(action)
         result = {}
         if action == "console-hello":
+            with self.lock:
+                self.hellos.append(payload.get("hello") or {})
             result = {"name": "demo", "cursor": 0}
         elif action == "console-poll":
             cursor = payload.get("cursor", 0)
@@ -202,6 +206,9 @@ def main():
     while "console-hello" not in fake.requests and time.time() < deadline:
         time.sleep(0.02)
     check("console-hello" in fake.requests, "hello on start")
+    expected_digest = hashlib.sha256(open(BRIDGE_PATH, "rb").read()).hexdigest()[:16]
+    check(bridge_module.BRIDGE_DIGEST == expected_digest and len(expected_digest) == 16, "script digest matches file")
+    check(fake.hellos and fake.hellos[-1].get("digest") == expected_digest, "hello carries script digest")
 
     # reply with a file
     attachment = os.path.join(tmp, "report.txt")
@@ -238,6 +245,36 @@ def main():
     check(fake.posts[-1][0] == {"kind": "card_update", "update": {
         "planID": "20261127T1500Z", "itemKey": "pr#123", "status": "executed", "note": "merged"}}, "card update shape")
 
+    # multiple choice: options pass through; malformed options are refused so Claude fixes them
+    tools = {t["name"]: t for t in h.result(2)["result"]["tools"]}
+    item_schema = tools["send_plan_card"]["inputSchema"]["properties"]["items"]["items"]
+    check("options" in item_schema["properties"] and "option" in tools["update_plan_item"]["inputSchema"]["properties"],
+          "schemas offer options")
+    hide_keep = [{"id": "hide", "label": "隐藏", "detail": "read-only tokens stop seeing it", "recommended": True},
+                 {"id": "keep", "label": "保持"}]
+    h.call({"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "send_plan_card", "arguments": {
+        "plan_id": "P2", "title": "Decide", "items": [{"key": "probe_config", "summary": "probe_config", "options": hide_keep}]}}})
+    check(not h.result(12)["result"]["isError"], "choice card sent")
+    check(fake.posts[-1][0]["plan"]["items"][0]["options"] == [
+        {"id": "hide", "label": "隐藏", "detail": "read-only tokens stop seeing it", "recommended": True},
+        {"id": "keep", "label": "保持"}], "options shape")
+    bad_options = [
+        [{"id": "hide", "label": "隐藏"}],
+        [{"id": "hide", "label": "隐藏"}, {"id": "hide", "label": "又一个"}],
+        [{"id": "hide it", "label": "隐藏"}, {"id": "keep", "label": "保持"}],
+        [{"id": "hide", "label": " "}, {"id": "keep", "label": "保持"}],
+        [{"id": "o%d" % n, "label": "选项 %d" % n} for n in range(5)],
+    ]
+    for index, options in enumerate(bad_options):
+        before = len(fake.posts)
+        h.call({"jsonrpc": "2.0", "id": 20 + index, "method": "tools/call", "params": {"name": "send_plan_card", "arguments": {
+            "plan_id": "P3", "title": "Decide", "items": [{"key": "probe_config", "summary": "s", "options": options}]}}})
+        check(h.result(20 + index)["result"]["isError"] and len(fake.posts) == before,
+              "malformed options refused (%d)" % index)
+    h.call({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "update_plan_item", "arguments": {
+        "plan_id": "P2", "item_key": "probe_config", "status": "approved", "option": "keep"}}})
+    check(fake.posts[-1][0]["update"].get("option") == "keep", "card update carries the chosen option")
+
     # permission request relay
     h.call({"jsonrpc": "2.0", "method": "notifications/claude/channel/permission_request", "params": {
         "request_id": "abcde", "tool_name": "Bash", "description": "run gh", "input_preview": "gh pr merge"}})
@@ -258,6 +295,12 @@ def main():
           "image fetched into the inbox")
     check(meta["image_path"].startswith(inbox), "image saved under the inbox")
     check(meta.get("attachment_count") == "1" and "id doc1" in meta.get("attachments", ""), "file listed in meta")
+    receipt, deadline = None, time.time() + 5
+    while receipt is None and time.time() < deadline:
+        receipt = next((p for p, _ in reversed(fake.posts) if p.get("kind") == "receipt"), None)
+        time.sleep(0.02)
+    check(receipt == {"kind": "receipt", "receipt": {"messageIDs": ["m2"], "state": "read"}},
+          "handing a message to Claude posts a read receipt")
     check(all(k.replace("_", "").isalnum() for k in meta), "meta keys are letters/digits/underscore")
 
     # download_attachment
@@ -279,6 +322,21 @@ def main():
     check("```\nNew '''text'''\n```" in act["params"]["content"], "edited wording fenced without breaking the fence")
     check(act["params"]["meta"]["item_key"] == "pr#123" and act["params"]["meta"]["action"] == "edit",
           "plan action meta")
+    fake.push({"kind": "plan_action", "messageID": "card2", "planID": "P2", "itemKey": "probe_config",
+               "action": "choose", "option": "hide", "actionID": "c1"})
+    chose = h.wait_for(lambda m: m.get("method") == "notifications/claude/channel"
+                       and m["params"]["meta"].get("action") == "choose")
+    check(chose["params"]["content"] == "[plan-action] choose probe_config option=hide plan=P2", "choice text")
+    check(chose["params"]["meta"]["item_key"] == "probe_config" and chose["params"]["meta"]["option"] == "hide"
+          and chose["params"]["meta"]["actions"] == "choose probe_config option=hide", "choice meta")
+    fake.push({"kind": "plan_action", "messageID": "card2", "planID": "P2", "itemKey": "probe_config",
+               "action": "choose", "option": "bad option", "actionID": "c2"})
+    fake.push({"kind": "plan_action", "messageID": "card1", "planID": "20261127T1500Z", "itemKey": "pr#123",
+               "action": "skip", "actionID": "c3"})
+    after = h.wait_for(lambda m: m.get("method") == "notifications/claude/channel"
+                       and m["params"]["meta"].get("action_id") == "c3")
+    check("bad option" not in json.dumps(h.messages()) and after["params"]["content"].startswith("[plan-action] skip"),
+          "a choice without a usable option is dropped")
     fake.push({"kind": "permission_verdict", "requestID": "abcde", "behavior": "allow"})
     verdict = h.wait_for(lambda m: m.get("method") == "notifications/claude/channel/permission")
     check(verdict["params"] == {"request_id": "abcde", "behavior": "allow"}, "verdict relayed")
@@ -309,7 +367,20 @@ def main():
     check(dormant.result(3)["result"]["isError"], "dormant refuses tool calls")
 
     # held until Claude is waiting at the prompt (presses mid-turn would be marked untrusted)
-    held = Harness(bridge_module, None, inbox)
+    class Recorder:
+        name = "uterm"
+
+        def __init__(self):
+            self.posts = []
+
+        def post(self, post, fds=None):
+            self.posts.append(post)
+
+    recorder = Recorder()
+    held = Harness(bridge_module, recorder, inbox)
+
+    def receipts():
+        return [p["receipt"] for p in recorder.posts if p.get("kind") == "receipt"]
     state = {"status": "busy", "statusUpdatedAt": 1000}
     held.bridge.session_record = lambda: dict(state)
 
@@ -324,6 +395,9 @@ def main():
     held.bridge.deliver(press("skip", "issue#2145", "a2"))
     held.bridge.deliver({"kind": "message", "messageID": "m9", "text": "also check 2123", "sentAt": "x"})
     check(channel_notes() == [] and len(held.bridge.held) == 3, "nothing delivered while Claude is busy")
+    check(receipts() == [{"messageIDs": ["m9"], "state": "queued"}], "a held message gets a queued receipt (presses don't)")
+    held.bridge.flush_held()
+    check(len(receipts()) == 1, "queued receipt is sent once")
     state["status"] = "idle"
     held.bridge.flush_held()
     notes = channel_notes()
@@ -346,11 +420,49 @@ def main():
     notes = channel_notes()
     check(len(notes) == 2 and notes[1]["params"]["content"] == "also check 2123"
           and notes[1]["params"]["meta"]["message_id"] == "m9", "then the typed message, as its own turn")
+    check(receipts()[-1] == {"messageIDs": ["m9"], "state": "read"}, "read receipt once it is handed over")
     held.bridge.session_record = lambda: None
     held.bridge.deliver(press("approve", "pr#2123", "a3"))
     notes = channel_notes()
     check(len(notes) == 3 and notes[2]["params"]["meta"]["item_key"] == "pr#2123"
           and notes[2]["params"]["meta"]["action"] == "approve", "unknown status delivers at once (single press keeps item_key)")
+
+    # multiple presses returned in the same poll while Claude is idle still go out as one batch
+    batch_recorder = Recorder()
+    batched = Harness(bridge_module, batch_recorder, inbox)
+    batch_state = {"status": "idle", "statusUpdatedAt": 1000}
+    batched.bridge.session_record = lambda: dict(batch_state)
+    batched.bridge.deliver_batch([
+        press("approve", "pr#2161", "b1"),
+        press("approve", "pr#2162", "b2"),
+        {"kind": "message", "messageID": "m10", "text": "after batch", "sentAt": "x"},
+    ])
+    batch_notes = [m for m in batched.messages() if m.get("method") == "notifications/claude/channel"]
+    batch_receipts = [p["receipt"] for p in batch_recorder.posts if p.get("kind") == "receipt"]
+    check(len(batch_notes) == 1
+          and batch_notes[0]["params"]["meta"]["actions"] == "approve pr#2161, approve pr#2162"
+          and batch_notes[0]["params"]["meta"]["message_id"] == "b1",
+          "same-poll plan actions while idle are batched into one turn")
+    check(batch_receipts == [{"messageIDs": ["m10"], "state": "queued"}],
+          "trailing message in the same poll gets queued receipt while batch runs")
+
+    # leading invalid action in a batch must not poison meta or delivered_at
+    bad_first = Harness(bridge_module, Recorder(), inbox)
+    bad_first.bridge.session_record = lambda: {"status": "idle", "statusUpdatedAt": 1000}
+    bad_first.bridge.deliver_batch([
+        {"kind": "plan_action", "messageID": "card-1", "planID": "P1", "itemKey": "k",
+         "action": "choose", "option": "bad option", "actionID": "bad1"},
+    ])
+    check(bad_first.bridge.delivered_at is None, "all-invalid plan action batch does not set delivered_at")
+    bad_first.bridge.deliver_batch([
+        {"kind": "plan_action", "messageID": "card-1", "planID": "P1", "itemKey": "k",
+         "action": "choose", "option": "bad option", "actionID": "bad2"},
+        press("approve", "pr#9", "ok1"),
+    ])
+    bf_notes = [m for m in bad_first.messages() if m.get("method") == "notifications/claude/channel"]
+    check(len(bf_notes) == 1 and bf_notes[0]["params"]["meta"]["message_id"] == "ok1"
+          and bf_notes[0]["params"]["meta"]["action_id"] == "ok1",
+          "meta uses the first valid delivered action when earlier ones were dropped")
 
     # the Claude Code session that started the bridge (~/.claude/sessions/<parent pid>.json)
     sessions = os.path.join(tmp, "sessions")

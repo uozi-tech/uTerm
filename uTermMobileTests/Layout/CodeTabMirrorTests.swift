@@ -254,6 +254,95 @@ final class CodeTabMirrorTests: XCTestCase {
         XCTAssertEqual(try self.code(ws, client).runs.runs.map(\.id), [a, b])
     }
 
+    /// Mac 上手动点「断开」（或上次接入失败）之后：
+    /// - 后续 `follow` 推列表不能自动把会话抢回来；
+    /// - 再次 `takeOver`（从「我的 Mac」重新点进 Code / 该会话）只替换掉已断开或失败、且 Mac 上仍在运行的镜像终端，
+    ///   活着的和已在 Mac 上结束的都不动，标题、顺序、选中态保留。
+    func testTakeoverAgainReconnectsEndedMirroredRunsWhileFollowDoesNot() throws {
+        let ws = MobileWorkspace()
+        let client = macClient()
+        let (shell, live, disconnected, failed, endedOnMac) = (UUID(), UUID(), UUID(), UUID(), UUID())
+        let macTab = UUID()
+        let endedAt = Date(timeIntervalSince1970: 1_800_000_600)
+        let runs = [run(live, title: "活着"),
+                    run(disconnected, title: "在 Mac 上断开了"),
+                    run(failed, title: "上次连不上"),
+                    run(endedOnMac, title: "已退出", ended: endedAt)]
+        let sessions = [shell, live, disconnected, failed, endedOnMac]
+        mac(client, sessions: sessions, codeTabs: [codeTab(macTab, runs: runs)])
+        _ = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: sessions, focus: disconnected))
+        let code = try code(ws, client)
+
+        let liveTerm = try XCTUnwrap(code.mirroredTerminal(session: live))
+        let disconnectedTerm = try XCTUnwrap(code.mirroredTerminal(session: disconnected))
+        let failedTerm = try XCTUnwrap(code.mirroredTerminal(session: failed))
+        let endedTerm = try XCTUnwrap(code.mirroredTerminal(session: endedOnMac))
+        liveTerm.controller.state = .connected
+        disconnectedTerm.controller.state = .disconnected
+        failedTerm.controller.state = .failed("连接超时")
+        endedTerm.controller.state = .disconnected
+        XCTAssertTrue(CodeRunPane.offersReconnect(for: try XCTUnwrap(code.runs.run(id: disconnected))))
+        XCTAssertFalse(CodeRunPane.offersReconnect(for: try XCTUnwrap(code.runs.run(id: endedOnMac))))
+
+        // 普通 `follow` 不自动重连（Mac 上刚点「断开」不能下一拍又被手机抢回）。
+        let followed = follow(ws, client)
+        XCTAssertTrue(followed.opened.isEmpty)
+        XCTAssertTrue(code.mirroredTerminal(session: disconnected) === disconnectedTerm)
+        XCTAssertTrue(code.mirroredTerminal(session: failed) === failedTerm)
+
+        // 重新 `takeOver`：只换掉已断开和失败且仍在运行的镜像终端。
+        let again = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: sessions, focus: disconnected))
+        XCTAssertEqual(again.opened.compactMap { $0.remote?.sessionID }, [disconnected, failed])
+        XCTAssertEqual(code.runs.runs.map(\.id), [live, disconnected, failed, endedOnMac], "列表顺序不变")
+        XCTAssertTrue(code.mirroredTerminal(session: live) === liveTerm, "活着的不重开")
+        XCTAssertTrue(code.mirroredTerminal(session: endedOnMac) === endedTerm, "Mac 上已结束的不重连")
+        let freshDisconnected = try XCTUnwrap(code.mirroredTerminal(session: disconnected))
+        let freshFailed = try XCTUnwrap(code.mirroredTerminal(session: failed))
+        XCTAssertFalse(freshDisconnected === disconnectedTerm)
+        XCTAssertFalse(freshFailed === failedTerm)
+        XCTAssertEqual(freshDisconnected.controller.state, .idle)
+        XCTAssertFalse(disconnectedTerm.controller.canReconnect, "旧终端已关闭释放")
+        XCTAssertEqual(code.title(of: try XCTUnwrap(code.runs.run(id: disconnected))), "在 Mac 上断开了", "标题保留")
+        XCTAssertEqual(code.runs.focusedID, disconnected)
+        XCTAssertEqual(code.runs.focused?.showsTerminal, true)
+        XCTAssertTrue(ws.remoteTerminal(MRemoteSource(client: client, sessionID: disconnected))?.term === freshDisconnected)
+    }
+
+    /// 远控镜像终端在 Mac 上被断开后，就地 `restart()` 可以重新接上同一个会话。
+    func testRemoteMirroredControllerCanRestartInPlaceAfterDisconnect() async throws {
+        let container = try MobileFixtures.emptyContainer()
+        let host = ServerProfile()
+        host.name = "测试 Mac"
+        host.host = "127.0.0.1"
+        let client = macClient()
+        let sessionID = UUID()
+        var backends: [MobileFakeTerminalTransport] = []
+        let factory = MobileTerminalTransportFactory { _ in
+            let backend = MobileFakeTerminalTransport(script: .idle, generation: backends.count)
+            backends.append(backend)
+            return backend
+        }
+        let term = TermTab(host: host, remote: MRemoteSource(client: client, sessionID: sessionID),
+                           transportFactory: factory)
+        term.controller.start(profile: host, container: container, relay: HostKeyChallengeRelay())
+        let firstConnected = await MobileFakeTerminal.waitUntilConnected(term.controller)
+        XCTAssertTrue(firstConnected)
+        XCTAssertFalse(term.controller.canReconnect)
+
+        // 模拟 Mac 点「断开」：后端结束流。
+        await backends[0].simulateDrop()
+        let disconnected = await MobileFakeTerminal.waitUntil { term.controller.state == .disconnected }
+        XCTAssertTrue(disconnected)
+        XCTAssertTrue(term.controller.canReconnect)
+
+        // 点「重新连接」：原地重建传输并连回。
+        term.controller.restart()
+        let reconnected = await MobileFakeTerminal.waitUntilConnected(term.controller)
+        XCTAssertTrue(reconnected)
+        XCTAssertEqual(backends.count, 2)
+        term.controller.close()
+    }
+
     // MARK: - 请 Mac 在它的 Code 标签页里做（消息 64 / 65）
 
     /// 记下发给 Mac 的请求，按给的办法回复（测试不连真 Mac）。

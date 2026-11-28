@@ -106,7 +106,7 @@ struct AssistantView: View {
                             .padding(.horizontal, 12)
                     }
                 }
-                .background(commandReturnShortcut)
+                .background { commandReturnShortcut }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -154,7 +154,7 @@ struct AssistantView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(UD.text2)
                     .frame(width: 28, height: 28)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(UD.uw04))
+                    .background { RoundedRectangle(cornerRadius: 7).fill(UD.uw04) }
                     .contentShape(RoundedRectangle(cornerRadius: 7))
             }
             .buttonStyle(.udPlain)
@@ -221,7 +221,7 @@ struct AssistantView: View {
         // 浮层：实体浮层底 + 1px 细边 + 阴影（v2 保留描边的「浮层边缘」情形）。
         .background(UD.overlay)
         .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
         .shadow(color: UD.dyn(.black(0.55), .black(0.18)), radius: 18, x: 0, y: 14)
     }
 
@@ -254,9 +254,10 @@ struct AssistantView: View {
             }
             .padding(.vertical, 8)
             .padding(.horizontal, 10)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(isActive ? UD.accentSoft : .clear))
+                    .fill(isActive ? UD.accentSoft : .clear)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -269,7 +270,11 @@ struct AssistantView: View {
     private func delete(_ s: ChatSession) {
         if s.id == model.currentSession?.id { model.startNewSession() }
         modelContext.delete(s)
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            AppLogger.error("删除 Agent 会话没存进去：\(error.localizedDescription)", category: "agent")
+        }
     }
 
     // MARK: - 空状态
@@ -418,7 +423,7 @@ struct AssistantView: View {
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 32)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(UD.uw03))
+                        .background { RoundedRectangle(cornerRadius: 8).fill(UD.uw03) }
                         .contentShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.udPlain)
@@ -484,7 +489,7 @@ struct AssistantView: View {
                     .foregroundStyle(UD.text3)
                     .padding(.horizontal, 10)
                     .frame(height: 26)
-                    .background(Capsule().fill(UD.fillSoft))
+                    .background { Capsule().fill(UD.fillSoft) }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.udPlain)
@@ -574,7 +579,7 @@ struct AssistantView: View {
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(UD.accent)
             .frame(width: 24, height: 24)
-            .background(RoundedRectangle(cornerRadius: 7).fill(UD.accentTint))
+            .background { RoundedRectangle(cornerRadius: 7).fill(UD.accentTint) }
     }
 
     // MARK: - 输入区
@@ -650,6 +655,8 @@ private struct AgentToolCallCard: View {
 
     @State private var isResultExpanded = false
     @State private var isCommandCopied = false
+    /// 每拷贝一次加一：「已拷贝」的复位挂在它上面（`.task(id:)`），连点两下时第一次的计时器不会提前复位。
+    @State private var commandCopiedToken = 0
     /// 命令行整行一个 `onHover`，只用来门控 tooltip（见 `HoverGatedHelp`）。
     @State private var isHoveringCommandRow = false
 
@@ -722,11 +729,11 @@ private struct AgentToolCallCard: View {
                 actionFooter
             }
         }
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(UD.card))
-        .overlay(
+        .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(UD.card) }
+        .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(cardStroke, lineWidth: 1)
-        )
+        }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
@@ -804,15 +811,15 @@ private struct AgentToolCallCard: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.uw03))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.uw03) }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         // 收起时灰底本身就是边界；展开后输出区是 `termBg`，浅色下和对话区同为纯白，
         // 没有这圈线输出就散在页面上、看不出属于哪条命令。
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(UD.border, lineWidth: 1)
                 .opacity(isResultExpanded ? 1 : 0)
-        )
+        }
     }
 
     @ViewBuilder
@@ -846,7 +853,7 @@ private struct AgentToolCallCard: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(toneColor)
                 .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7).fill(toneColor.opacity(0.12)))
+                .background { RoundedRectangle(cornerRadius: 7).fill(toneColor.opacity(0.12)) }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(displayTitle)
@@ -876,7 +883,7 @@ private struct AgentToolCallCard: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 22)
-            .background(Capsule().fill(toneColor.opacity(0.11)))
+            .background { Capsule().fill(toneColor.opacity(0.11)) }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
@@ -896,7 +903,7 @@ private struct AgentToolCallCard: View {
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(isCommandCopied ? UD.success : UD.text3)
                     .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(UD.uw04))
+                    .background { RoundedRectangle(cornerRadius: 6).fill(UD.uw04) }
                     .contentShape(RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.udPlain)
@@ -910,6 +917,12 @@ private struct AgentToolCallCard: View {
         .padding(.trailing, 8)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: commandCopiedToken) {
+            guard commandCopiedToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            isCommandCopied = false
+        }
         .hoverGated { isHoveringCommandRow = $0 }
         .background(UD.termBg)
         .overlay(alignment: .top) { Rectangle().fill(UD.border).frame(height: 1) }
@@ -1001,8 +1014,10 @@ private struct AgentToolCallCard: View {
                     .foregroundStyle(approvalEnabled ? UD.accent : UD.text4)
                     .padding(.horizontal, 10)
                     .frame(height: 27)
-                    .background(RoundedRectangle(cornerRadius: 7)
-                        .fill(approvalEnabled ? UD.accentTint : UD.accentTintDisabled))
+                    .background {
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(approvalEnabled ? UD.accentTint : UD.accentTintDisabled)
+                    }
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.udPlain)
@@ -1014,7 +1029,7 @@ private struct AgentToolCallCard: View {
                         .foregroundStyle(approvalEnabled ? UD.text3 : UD.text4)
                         .padding(.horizontal, 10)
                         .frame(height: 27)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(UD.uw04))
+                        .background { RoundedRectangle(cornerRadius: 7).fill(UD.uw04) }
                         .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.udPlain)
@@ -1035,10 +1050,7 @@ private struct AgentToolCallCard: View {
         pasteboard.clearContents()
         pasteboard.setString(call.command, forType: .string)
         isCommandCopied = true
-        Task {
-            try? await Task.sleep(for: .seconds(1.2))
-            isCommandCopied = false
-        }
+        commandCopiedToken += 1
     }
 }
 
@@ -1184,6 +1196,6 @@ private struct UserMessageRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(UD.inputBg)
         .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
     }
 }

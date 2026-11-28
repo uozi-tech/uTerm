@@ -7,7 +7,7 @@ struct PairingQRCode: View {
     let text: String
 
     var body: some View {
-        if let image = Self.render(text) {
+        if let image = Self.image(for: text) {
             Image(nsImage: image)
                 .interpolation(.none)
                 .resizable()
@@ -17,6 +17,20 @@ struct PairingQRCode: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .accessibilityLabel("扫码配对的二维码")
         }
+    }
+
+    /// 按文字缓存：body 每次求值都重新生成一张二维码太浪费（设置页里别的状态一变就重算）。
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 8
+        return cache
+    }()
+
+    private static func image(for text: String) -> NSImage? {
+        if let hit = cache.object(forKey: text as NSString) { return hit }
+        guard let image = render(text) else { return nil }
+        cache.setObject(image, forKey: text as NSString)
+        return image
     }
 
     private static func render(_ text: String) -> NSImage? {

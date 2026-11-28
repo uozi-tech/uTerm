@@ -17,7 +17,7 @@ struct FlowLayout: Layout {
         let maxWidth = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
         for sub in subviews {
-            let size = sub.sizeThatFits(.unspecified)
+            let size = Self.measure(sub, maxWidth: maxWidth)
             if x + size.width > maxWidth, x > 0 { x = 0; y += rowHeight + lineSpacing; rowHeight = 0 }
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
@@ -28,7 +28,7 @@ struct FlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
         for sub in subviews {
-            let size = sub.sizeThatFits(.unspecified)
+            let size = Self.measure(sub, maxWidth: bounds.width)
             if x + size.width > bounds.maxX, x > bounds.minX {
                 x = bounds.minX
                 y += rowHeight + lineSpacing
@@ -38,5 +38,13 @@ struct FlowLayout: Layout {
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+    }
+
+    /// 按理想尺寸量；比容器还宽的（长标签）改按容器宽再量一次，让它在自己那一行里折行，
+    /// 而不是按理想宽度摆出去溢出容器。
+    nonisolated private static func measure(_ sub: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let ideal = sub.sizeThatFits(.unspecified)
+        guard maxWidth.isFinite, ideal.width > maxWidth else { return ideal }
+        return sub.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
     }
 }

@@ -21,7 +21,8 @@ struct CommandPaletteView: View {
     @State private var memo = PaletteMemo()
 
     // MARK: filtering
-    private var query: String { q.trimmingCharacters(in: .whitespaces).lowercased() }
+    /// 匹配走 `localizedStandardContains`（忽略大小写与变音，按区域规则），不用先小写化。
+    private var query: String { q.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         // **一次求值，往下传。**
@@ -111,7 +112,13 @@ struct CommandPaletteView: View {
             // 退出搜索（点搜索栏「取消」）即关面板。只认「激活 → 未激活」这一跳，首帧的 false 不算。
             .onChange(of: searching) { was, now in if was && !now { close() } }
         }
-        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { searching = true } }
+        // 等覆盖层的进场动画走一段再激活搜索栏（搜索栏还没进窗口时设了不生效）。用 `.task`：面板在这之前就关了的话
+        // 任务随之取消，不会在关着的面板上再把搜索栏激活。
+        .task {
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            searching = true
+        }
     }
 
     // MARK: pieces
@@ -156,15 +163,17 @@ struct CommandPaletteView: View {
         .clipShape(RoundedRectangle(cornerRadius: MRadius.concentric(MRadius.sm, inset: 9)))
     }
 
-    /// 标题里匹配子串高亮（设计稿 `Hi`）。
+    /// 标题里匹配子串高亮（设计稿 `Hi`）。规则与筛选同一套（`localizedStandardRange`），筛出来的行才都标得出命中。
+    /// 标题是用户数据，拼成一段 `AttributedString` 交给 `Text`，不进文案目录。
     private func highlight(_ text: String) -> Text {
-        guard !query.isEmpty, let r = text.range(of: q.trimmingCharacters(in: .whitespaces),
-                                                 options: .caseInsensitive) else {
-            return Text(text)
+        guard !query.isEmpty, let r = text.localizedStandardRange(of: query) else {
+            return Text(verbatim: text)
         }
-        return Text(String(text[text.startIndex..<r.lowerBound]))
-            + Text(String(text[r])).foregroundColor(accent).bold()
-            + Text(String(text[r.upperBound...]))
+        var match = AttributedString(String(text[r]))
+        match.foregroundColor = accent
+        match.inlinePresentationIntent = .stronglyEmphasized
+        return Text(AttributedString(String(text[..<r.lowerBound])) + match
+            + AttributedString(String(text[r.upperBound...])))
     }
 
     // MARK: actions
@@ -235,7 +244,8 @@ final class PaletteMemo {
     private static func compute(query: String,
                                 hosts: [ServerProfile], commands: [QuickCommand],
                                 keys: [SSHKey], groups: [ServerGroup]) -> PaletteResults {
-        func hit(_ s: String) -> Bool { query.isEmpty || s.lowercased().contains(query) }
+        // 忽略大小写、变音，按区域规则（「cafe」能搜到「Café」）。
+        func hit(_ s: String) -> Bool { query.isEmpty || s.localizedStandardContains(query) }
 
         var out = PaletteResults()
         out.hosts = hosts.filter { hit($0.name) || hit($0.host) || hit($0.username) || hit($0.group ?? "") }
