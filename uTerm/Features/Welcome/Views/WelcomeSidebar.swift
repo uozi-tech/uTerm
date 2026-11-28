@@ -100,6 +100,8 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
         if enabled {
             dropTarget.onDrag {
                 draggingGroupID = groupID
+                // 上一次拖主机若被取消，它的 ID 还留着（见 `WelcomeSidebar` 里的说明）。
+                draggingProfileID = nil
                 return NSItemProvider(object: "group" as NSString)
             }
         } else {
@@ -324,6 +326,11 @@ struct WelcomeSidebar: View {
             WelcomeSidebarShortcuts(entries: navEntries, current: currentTarget, onSelect: select)
                 .disabled(paletteActive)
         )
+        // `.onDrag` 没有「拖拽结束」回调：拖到别处或按 Esc 取消的那次只会留下它的 ID。新的一次拖拽开始时
+        // 清掉另一种的残留，否则之后拖分组排序会被当成拖主机，把上次那台主机悄悄移进目标分组。
+        .onChange(of: draggingProfileID) { _, profile in
+            if profile != nil { draggingGroupID = nil }
+        }
     }
 
     /// 侧栏分组之间的间距（设计稿 `SidebarSection` marginBottom 16）。

@@ -9,6 +9,16 @@ struct RemotePairedDevicesGroup: View {
     /// 正在改名的设备与输入框里的字。
     @State private var renaming: RemotePeer?
     @State private var renameText = ""
+    /// 等确认的撤销：撤销会拉黑设备，要回到这台 Mac 上重新配对，菜单点一下不能直接生效。
+    @State private var revoking: PendingRevoke?
+    /// 单独的开关：对话框收起时 `revoking` 留着，标题不会在退场动画里变成空的。
+    @State private var confirmingRevoke = false
+
+    private struct PendingRevoke {
+        let peer: RemotePeer
+        /// 连同一组一起撤（经担保添加的几台）时是那一组的台数；只撤这一台为 nil。
+        let familyCount: Int?
+    }
 
     var body: some View {
         SettingsGroup(title: String(localized: "已配对的设备"),
@@ -64,6 +74,28 @@ struct RemotePairedDevicesGroup: View {
         } message: {
             Text("只改这台 Mac 上显示的名称；留空则恢复为设备上报的名称。")
         }
+        .confirmationDialog(revokeTitle, isPresented: $confirmingRevoke, presenting: revoking) { pending in
+            Button(String(localized: "撤销配对", comment: "确认撤销已配对设备的按钮"), role: .destructive) {
+                if pending.familyCount != nil {
+                    server.revokeFamily(of: pending.peer.id)
+                } else {
+                    server.revoke(pending.peer.id)
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { pending in
+            Text(pending.familyCount == nil
+                 ? String(localized: "撤销后这台设备不能再连接这台 Mac，要回到这台 Mac 上重新配对。", comment: "撤销配对的确认说明")
+                 : String(localized: "撤销后这几台设备都不能再连接这台 Mac，要回到这台 Mac 上重新配对。", comment: "撤销同一组设备的确认说明"))
+        }
+    }
+
+    private var revokeTitle: String {
+        guard let revoking else { return "" }
+        if let count = revoking.familyCount {
+            return String(localized: "撤销同一组的 \(count) 台设备？", comment: "撤销同一组设备的确认标题")
+        }
+        return String(localized: "撤销「\(revoking.peer.displayName)」的配对？", comment: "撤销配对的确认标题")
     }
 
     private func menuItems(for peer: RemotePeer) -> [UDMenuItem] {
@@ -73,7 +105,8 @@ struct RemotePairedDevicesGroup: View {
                 renaming = peer
             },
             UDMenuItem(label: String(localized: "撤销配对…"), systemImage: "xmark.circle", danger: true) {
-                server.revoke(peer.id)
+                revoking = PendingRevoke(peer: peer, familyCount: nil)
+                confirmingRevoke = true
             },
         ]
         // 同一个人的几台设备（经担保添加的）可以一起撤掉。
@@ -81,7 +114,8 @@ struct RemotePairedDevicesGroup: View {
         if family.count > 1 {
             items.append(UDMenuItem(label: String(localized: "撤销同一组的 \(family.count) 台设备…"),
                                     systemImage: "xmark.circle.fill", danger: true) {
-                server.revokeFamily(of: peer.id)
+                revoking = PendingRevoke(peer: peer, familyCount: family.count)
+                confirmingRevoke = true
             })
         }
         return items

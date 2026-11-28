@@ -243,6 +243,11 @@ final class CodeEditorController: NSObject {
         return s
     }
 
+    /// 编辑器视图拆掉时（`dismantleNSView`）摘掉按键监视器；deinit 里还会再兜一次。
+    func removeKeyEventMonitor() {
+        if let monitor = keyEventMonitor { NSEvent.removeMonitor(monitor); keyEventMonitor = nil }
+    }
+
     deinit {
         let center = NotificationCenter.default
         if let observer = selectionObserver     { center.removeObserver(observer) }

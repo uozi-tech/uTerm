@@ -94,7 +94,8 @@ struct PermissionGrid: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 16)
                             ForEach(cols, id: \.0) { col in
                                 let idx = cls.1 + col.1
-                                MCheck(checked: bits[idx]) { _ in bits[idx].toggle() }.frame(width: 64)
+                                MCheck(String(localized: "\(cls.0)：\(col.0)", comment: "改权限的格子：哪一类用户的哪一项权限，如「属主：读」"),
+                                       checked: bits[idx]) { _ in bits[idx].toggle() }.frame(width: 64)
                             }
                         }
                         .frame(height: 52)

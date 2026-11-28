@@ -84,7 +84,7 @@ struct HostFormSheet: View {
                                 Text("禁用终端，只允许文件浏览").font(M.sans(12)).foregroundStyle(M.text3)
                             }
                             Spacer()
-                            MSwitch(on: $draft.sftpOnly)
+                            MSwitch(String(localized: "仅 SFTP"), on: $draft.sftpOnly)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 9)
                     }

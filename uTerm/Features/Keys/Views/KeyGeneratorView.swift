@@ -17,6 +17,9 @@ struct KeyGeneratorView: View {
     @State private var generating = false
     @State private var errorText: String?
     @State private var nameTouched = false
+    /// 生成中的任务：点「取消」、面板被换掉时取消它（`KeyGeneration` 被取消就不写钥匙串）。
+    /// 改前没存，RSA-4096 生成的一两秒里点了取消，密钥照样写进钥匙串、插进列表、被选中。
+    @State private var generation: Task<Void, Never>?
 
     private let keyStore = KeyStore()
 
@@ -109,13 +112,19 @@ struct KeyGeneratorView: View {
                     Text(type == .rsa ? "生成约需 1 秒" : "立即生成")
                         .font(.system(size: 11)).foregroundStyle(UD.text4)
                     Spacer()
-                    UDButton(title: String(localized: "取消"), style: .secondary, action: onCancel)
+                    UDButton(title: String(localized: "取消"), style: .secondary, action: cancel)
                     UDButton(title: generating ? String(localized: "生成中…") : String(localized: "生成密钥"), action: generate)
                         .disabled(!canGenerate)
                 }
             }
             .padding(.horizontal, 28).padding(.vertical, 24)
         }
+        .onDisappear { generation?.cancel() }
+    }
+
+    private func cancel() {
+        generation?.cancel()
+        onCancel()
     }
 
     private func generate() {
@@ -126,12 +135,17 @@ struct KeyGeneratorView: View {
         let cmt = comment
         let nm = name
 
-        Task {
+        generation = Task {
             let result = await KeyGeneration.run(
                 kind: chosenType, bits: bits, name: nm, comment: cmt, keyStore: keyStore)
             generating = false
             switch result {
             case .success(let key):
+                // 写完钥匙串的那一刻才取消：撤掉，别插进列表。
+                guard !Task.isCancelled else {
+                    keyStore.delete(keyID: key.id)
+                    return
+                }
                 onCreate(key)
             case .failure(.cancelled):
                 return

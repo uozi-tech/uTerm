@@ -19,8 +19,9 @@ enum WorkspaceCommandPaletteFactory {
                       actions: Actions) -> [CommandPaletteItem] {
         var items: [CommandPaletteItem] = []
 
-        // 主机：连接 = 在当前工作区开新 tab
-        for p in profiles.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+        // 主机：连接 = 在当前工作区开新 tab。「仅 SFTP」的主机不开终端（同 `TerminalArea.hostChoices`）。
+        let connectable = profiles.filter { !$0.sftpOnly }
+        for p in connectable.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
             let id = p.id
             let name = p.name.isEmpty ? p.host : p.name
             items.append(CommandPaletteItem(

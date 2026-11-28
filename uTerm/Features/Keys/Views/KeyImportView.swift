@@ -23,6 +23,8 @@ struct KeyImportView: View {
     @State private var importing = false
     @State private var errorText: String?
     @State private var dropTargeted = false
+    /// 解析中的任务：点「取消」、面板被换掉时取消它（同 iOS 的 `KeyImportSheet`）。
+    @State private var task: Task<Void, Never>?
 
     private var normalizedText: String { KeyPasteText.normalize(keyText) }
 
@@ -75,7 +77,7 @@ struct KeyImportView: View {
 
                 HStack(spacing: 10) {
                     Spacer()
-                    UDButton(title: String(localized: "取消"), style: .secondary, action: onCancel)
+                    UDButton(title: String(localized: "取消"), style: .secondary, action: cancel)
                     UDButton(title: importing ? String(localized: "导入中…") : String(localized: "导入密钥"), isLoading: importing, action: runImport)
                         .disabled(!canImport)
                 }
@@ -86,6 +88,12 @@ struct KeyImportView: View {
             errorText = nil
             passphraseRequested = false
         }
+        .onDisappear { task?.cancel() }
+    }
+
+    private func cancel() {
+        task?.cancel()
+        onCancel()
     }
 
     // MARK: - 编辑框
@@ -166,12 +174,17 @@ struct KeyImportView: View {
         importing = true
         errorText = nil
 
-        Task {
+        task = Task {
             let result = await KeyImport.run(
                 normalizedText: text, name: name, passphrase: passphrase, existingKeys: existingKeys)
             importing = false
             switch result {
             case .success(let key):
+                // 解析期间点了取消：钥匙串已写入，撤掉，免得留下没有记录的孤儿私钥（同 iOS）。
+                guard !Task.isCancelled else {
+                    KeyStore().delete(keyID: key.id)
+                    return
+                }
                 onCreate(key)
             case .failure(let failure):
                 if case .needsPassphrase = failure { passphraseRequested = true }

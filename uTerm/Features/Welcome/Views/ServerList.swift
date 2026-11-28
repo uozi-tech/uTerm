@@ -286,6 +286,11 @@ private struct ServerRowReorderDropDelegate: DropDelegate {
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
+    /// 只接本列表正在进行的拖拽：没有在拖的主机时（别的 App 拖进来的文字等）不接。
+    func validateDrop(info: DropInfo) -> Bool {
+        draggingProfileID != nil
+    }
+
     func dropEntered(info: DropInfo) {
         guard let sourceID = draggingProfileID, sourceID != targetID else { return }
         onMove(sourceID, targetID)

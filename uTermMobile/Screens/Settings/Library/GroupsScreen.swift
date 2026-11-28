@@ -150,6 +150,9 @@ struct GroupDetailView: View {
     @State private var tab = 0   // 0=成员 1=添加
     @State private var pendingDelete = false
     @State private var duplicateName = false
+    /// 点了删除：先退出这一页，等页面真的不在了（`onDisappear`）再删。先删再 dismiss 的话，退场动画期间
+    /// body 还会读已删除的模型（标题、提示里的名字），SwiftData 会直接崩（同 `HostsScreen` 里记的那次）。
+    @State private var deleteOnDisappear = false
 
     private var members: [ServerProfile] { hosts.filter { $0.group == group.name } }
     private var candidates: [ServerProfile] { hosts.filter { ($0.group ?? "") != group.name } }
@@ -173,6 +176,12 @@ struct GroupDetailView: View {
         .navigationTitle(group.name)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { name = group.name }
+        .onDisappear {
+            guard deleteOnDisappear else { return }
+            deleteOnDisappear = false
+            // 成员解组 + 删行同一次 save。
+            GroupStore(context: context).delete(group)
+        }
         .alert("删除分组「\(group.name)」？", isPresented: $pendingDelete) {
             Button("删除", role: .destructive) { delete() }
             Button("取消", role: .cancel) {}
@@ -311,8 +320,7 @@ struct GroupDetailView: View {
         if !GroupStore(context: context).rename(group, to: new) { duplicateName = true }
     }
     private func delete() {
-        // 成员解组 + 删行同一次 save。
-        GroupStore(context: context).delete(group)
+        deleteOnDisappear = true
         dismiss()
     }
 }

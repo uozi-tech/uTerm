@@ -180,6 +180,11 @@ struct FilesSessionBody: View {
         .overlay(alignment: .bottom) { MRowDivider(inset: 55) }
         .contentShape(Rectangle())
         .onTapGesture { controller.goUp() }
+        // 点按手势读屏、全键盘操作按不到：补上按钮特征与默认动作。
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("上一级"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { controller.goUp() }
     }
 
     @ViewBuilder private var content: some View {
@@ -217,12 +222,18 @@ struct FilesSessionBody: View {
                                     // 而面板开着的时候这一行本来就不该响应点击，
                                     // 不双触发时这里读到的又恒是 nil，是个惰性守卫。
                                     guard actionEntry == nil else { return }
-                                    if entry.isDirectory { controller.open(entry) }
-                                    else if entry.isSymlink { openSymlink(entry) }
-                                    else { actionEntry = EntryTarget(entry: entry, directory: controller.path) }
+                                    activate(entry)
                                 }
                                 .onLongPressGesture(minimumDuration: 0.45) {
                                     MHaptics.emphasis()
+                                    actionEntry = EntryTarget(entry: entry, directory: controller.path)
+                                }
+                                // 点按 / 长按手势读屏和全键盘操作都按不到：目录的重命名、删除、改权限、下载
+                                // 原来只能长按。默认动作同单击，「更多操作」同长按。
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { activate(entry) }
+                                .accessibilityAction(named: Text("更多操作")) {
                                     actionEntry = EntryTarget(entry: entry, directory: controller.path)
                                 }
                         }
@@ -231,6 +242,13 @@ struct FilesSessionBody: View {
                 .scrollIndicators(.hidden)
             }
         }
+    }
+
+    /// 点一行：目录进去，符号链接先解析，文件弹操作单。
+    private func activate(_ entry: RemoteEntry) {
+        if entry.isDirectory { controller.open(entry) }
+        else if entry.isSymlink { openSymlink(entry) }
+        else { actionEntry = EntryTarget(entry: entry, directory: controller.path) }
     }
 
     /// 点符号链接：先解析。指向目录 → 控制器直接进入；指向文件 → 按文件处理（弹操作单）。

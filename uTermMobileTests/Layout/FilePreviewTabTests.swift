@@ -195,6 +195,28 @@ final class FilePreviewTabTests: XCTestCase {
         controller.close()
     }
 
+    /// 很长的日志：按行交给懒加载的列表，不整篇塞进一个 `Text`（几 MB 排版能卡好几秒）。
+    func testLongTextIsSplitIntoLines() async throws {
+        let count = MobileFilePreviewController.longTextLines + 1
+        let log = (0..<count).map { "line \($0)" }.joined(separator: "\n")
+        let phase = await MobileFilePreviewController.phase(for: Data(log.utf8), path: "/var/log/app.log")
+        guard case .loaded(.lines(let lines)) = phase else { return XCTFail("\(phase)") }
+        XCTAssertEqual(lines.count, count)
+        XCTAssertEqual(lines.last, "line \(count - 1)")
+
+        let short = await MobileFilePreviewController.phase(for: Data("a\nb".utf8), path: "/srv/a.txt")
+        guard case .loaded(.text("a\nb")) = short else { return XCTFail("短文本照旧是一整段：\(short)") }
+    }
+
+    /// 图片适应格子：大图缩小到格子里（等比），格子还没量出来时按原尺寸。
+    func testImageFitsThePane() {
+        let fitted = FilePreviewImageFit.size(of: CGSize(width: 4096, height: 2048),
+                                              in: CGSize(width: 424, height: 824), inset: 12)
+        XCTAssertEqual(fitted, CGSize(width: 400, height: 200))
+        XCTAssertEqual(FilePreviewImageFit.size(of: CGSize(width: 10, height: 10), in: .zero, inset: 12),
+                       CGSize(width: 10, height: 10))
+    }
+
     private func waitUntilLoaded(_ controller: MobileFilePreviewController) async throws {
         for _ in 0..<200 {
             if case .loading = controller.phase {

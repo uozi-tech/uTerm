@@ -99,7 +99,7 @@ struct CommandFormSheet: View {
                                 Text("运行时让 AI 读取输出、自动诊断并续接下一步").font(M.sans(12)).foregroundStyle(M.text3)
                             }
                             Spacer()
-                            MSwitch(on: $ai)
+                            MSwitch(String(localized: "启用 AI 介入"), on: $ai)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 9)
                     }

@@ -164,7 +164,7 @@ struct RemoteNetworkDiagnosticsScreen: View {
                       onTap: { withAnimation(.easeOut(duration: 0.15)) { showsSettings.toggle() } })
             if showsSettings {
                 ForEach(RemotePathProbeMode.allCases, id: \.self) { mode in
-                    MInsetRow(label: mode.label, trailing: AnyView(MSwitch(on: modeBinding(mode))))
+                    MInsetRow(label: mode.label, trailing: AnyView(MSwitch(mode.label, on: modeBinding(mode))))
                 }
                 MInsetRow(label: String(localized: "每条路径的轮数"), trailing: AnyView(
                     Stepper("\(rounds) 轮", value: $rounds, in: 1...10).fixedSize()

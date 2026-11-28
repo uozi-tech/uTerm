@@ -16,6 +16,9 @@ struct QuickCommandDetailView: View {
 
     @State private var editing = false
     @State private var pendingDelete = false
+    /// 点了删除：先退出这一页，等页面真的不在了（`onDisappear`）再删。先删再 dismiss 的话，退场动画期间
+    /// body 还会读已删除的模型（标题、提示里的名字），SwiftData 会直接崩（同 `HostsScreen` 里记的那次）。
+    @State private var deleteOnDisappear = false
 
     init(cmd: QuickCommand) {
         self.cmd = cmd
@@ -55,6 +58,11 @@ struct QuickCommandDetailView: View {
             Button("删除", role: .destructive) { delete() }
             Button("取消", role: .cancel) {}
         } message: { Text("此操作无法撤销。") }
+        .onDisappear {
+            guard deleteOnDisappear else { return }
+            deleteOnDisappear = false
+            commandStore.delete(cmd)
+        }
     }
 
     // MARK: 头部
@@ -161,7 +169,7 @@ struct QuickCommandDetailView: View {
                 Text("运行时让 AI 读取输出、自动诊断并续接下一步").font(M.sans(12)).foregroundStyle(M.text3)
             }
             Spacer(minLength: 6)
-            MSwitch(on: Binding(get: { cmd.aiAssisted }, set: { commandStore.setAIAssisted(cmd, $0) }))
+            MSwitch(String(localized: "AI 介入"), on: Binding(get: { cmd.aiAssisted }, set: { commandStore.setAIAssisted(cmd, $0) }))
         }
         .padding(.horizontal, 13).padding(.vertical, 12)
         .background(cmd.aiAssisted ? M.aiAccent.opacity(0.10) : M.card)
@@ -255,9 +263,9 @@ struct QuickCommandDetailView: View {
         .clipShape(Capsule())
     }
     private var lastRunText: String { UTermFormat.relative(cmd.lastRunAt) }
-    /// 连带删掉这条命令的全部执行日志（与 macOS 同一个入口）。
+    /// 点了删除：先退出，页面不在了再删（`onDisappear`），连带删掉这条命令的全部执行日志（与 macOS 同一个入口）。
     private func delete() {
-        commandStore.delete(cmd)
+        deleteOnDisappear = true
         dismiss()
     }
 }

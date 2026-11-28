@@ -15816,6 +15816,34 @@
         }
       }
     },
+    "上一级" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parent Folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "親フォルダ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상위 폴더"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一層"
+          }
+        }
+      }
+    },
     "上下文" : {
       "comment" : "用量明细：这一次模型看到的上下文",
       "localizations" : {
@@ -49341,6 +49369,76 @@
         }
       }
     },
+    "撤销「%@」的配对？" : {
+      "comment" : "撤销配对的确认标题",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoke Pairing with “%@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」のペアリングを取り消しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”의 페어링을 해지할까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤銷「%@」的配對？"
+          }
+        }
+      }
+    },
+    "撤销同一组的 %lld 台设备？" : {
+      "comment" : "撤销同一组设备的确认标题",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Revoke %lld Device in This Group?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Revoke %lld Devices in This Group?"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じグループの %lld 台のデバイスを取り消しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "같은 그룹의 기기 %lld대를 해지할까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤銷同一組的 %lld 台裝置？"
+          }
+        }
+      }
+    },
     "撤销同一组的 %lld 台设备…" : {
       "localizations" : {
         "en" : {
@@ -49381,6 +49479,64 @@
         }
       }
     },
+    "撤销后这几台设备都不能再连接这台 Mac，要回到这台 Mac 上重新配对。" : {
+      "comment" : "撤销同一组设备的确认说明",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After revoking, none of these devices can connect to this Mac. Each has to pair again on this Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取り消すと、これらのデバイスはどれもこの Mac に接続できなくなります。この Mac で再度ペアリングする必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해지하면 이 기기들은 모두 더 이상 이 Mac에 연결할 수 없습니다. 이 Mac에서 다시 페어링해야 합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤銷後這幾台裝置都不能再連線這台 Mac，要回到這台 Mac 上重新配對。"
+          }
+        }
+      }
+    },
+    "撤销后这台设备不能再连接这台 Mac，要回到这台 Mac 上重新配对。" : {
+      "comment" : "撤销配对的确认说明",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After revoking, this device can no longer connect to this Mac. It has to pair again on this Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取り消すと、このデバイスはこの Mac に接続できなくなります。この Mac で再度ペアリングする必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해지하면 이 기기는 더 이상 이 Mac에 연결할 수 없습니다. 이 Mac에서 다시 페어링해야 합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤銷後這台裝置不能再連線這台 Mac，要回到這台 Mac 上重新配對。"
+          }
+        }
+      }
+    },
     "撤销后这台设备要重新配对才能连接" : {
       "localizations" : {
         "en" : {
@@ -49405,6 +49561,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "撤銷後這台裝置要重新配對才能連線"
+          }
+        }
+      }
+    },
+    "撤销配对" : {
+      "comment" : "确认撤销已配对设备的按钮",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoke Pairing"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングを取り消す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링 해지"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤銷配對"
           }
         }
       }
@@ -85135,6 +85320,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "那台裝置已不再連著這台 Mac"
+          }
+        }
+      }
+    },
+    "部分选中" : {
+      "comment" : "多选框：一组里只选了一部分",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partially selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 선택됨"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分選取"
           }
         }
       }

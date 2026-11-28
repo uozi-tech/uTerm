@@ -97,6 +97,9 @@ final class RowClickLayerView: NSView {
 private struct RowClickLayer: NSViewRepresentable {
     let select: (CGFloat, CGFloat) -> Void
     let activate: (CGFloat, CGFloat) -> Void
+    /// 窗口里有浮层盖在列表上（命令面板）时为 false：监视器只看落点在不在列表范围里、不管上面盖着什么，
+    /// 不关掉的话双击面板里的一项会先选中下面那一行、第二下直接打开它。
+    let enabled: Bool
 
     func makeNSView(context: Context) -> RowClickLayerView {
         let view = RowClickLayerView()
@@ -114,6 +117,7 @@ private struct RowClickLayer: NSViewRepresentable {
 
     private var handler: (CGFloat, CGFloat, Int) -> Void {
         { y, height, clickCount in
+            guard enabled else { return }
             // clickCount 1 = 第一下（立刻选中，零等待）；2 = 第二下（打开）。
             // 三连击及以上（clickCount ≥ 3）不再重复触发打开 —— 与 Finder 一致。
             if clickCount == 1 {
@@ -137,6 +141,22 @@ extension View {
     func clickToSelect(select: @escaping (_ y: CGFloat, _ containerHeight: CGFloat) -> Void,
                        activate: @escaping (_ y: CGFloat, _ containerHeight: CGFloat) -> Void)
         -> some View {
-        background(RowClickLayer(select: select, activate: activate))
+        modifier(ClickToSelectModifier(select: select, activate: activate))
     }
+}
+
+/// 读 `rowClicksSuspended` 再交给点击层：放在 modifier 里，浮层一开一关点击层就跟着更新。
+private struct ClickToSelectModifier: ViewModifier {
+    let select: (CGFloat, CGFloat) -> Void
+    let activate: (CGFloat, CGFloat) -> Void
+    @Environment(\.rowClicksSuspended) private var suspended
+
+    func body(content: Content) -> some View {
+        content.background(RowClickLayer(select: select, activate: activate, enabled: !suspended))
+    }
+}
+
+extension EnvironmentValues {
+    /// 窗口内的浮层（命令面板）盖住了内容：`clickToSelect` 的点击层暂停，免得点浮层时选中 / 打开下面那一行。
+    @Entry var rowClicksSuspended = false
 }

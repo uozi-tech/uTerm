@@ -371,6 +371,10 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         guard let view = nsView as? ChromeView else { return }
+        // 只在标题或底色变了时重配：窗口根视图每次重算都会走到这里（拖栏宽、拖分屏手柄时每个指针事件一次），
+        // `apply()` 要遍历整棵 NSView 树去玻璃、改 styleMask、排红绿灯，每秒做几十遍拖动就卡。
+        // 换窗口时 `viewDidMoveToWindow` 自己会 apply；AppKit 复位红绿灯由通知观察者处理。
+        guard view.serverName != serverName || view.background != background else { return }
         view.serverName = serverName
         view.background = background
         view.apply()

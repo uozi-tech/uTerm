@@ -13,7 +13,8 @@ struct SettingsSecuritySection: View {
         MInsetGroup(header: String(localized: "安全")) {
             MInsetRow(icon: biometry.icon, label: String(localized: "\(biometry.title) 解锁"),
                       sub: String(localized: "回到 uTerm 时需验证身份"),
-                      trailing: AnyView(MSwitch(on: Binding(get: { appLock.isOn },
+                      trailing: AnyView(MSwitch(String(localized: "\(biometry.title) 解锁"),
+                                                on: Binding(get: { appLock.isOn },
                                                              set: { appLock.set($0) }))))
             NavigationLink { KeysScreen() } label: {
                 MInsetRow(icon: "key", label: String(localized: "SSH 密钥"), value: "\(counts.keys)", chevron: true)

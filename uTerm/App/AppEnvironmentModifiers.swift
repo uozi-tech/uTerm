@@ -37,15 +37,14 @@ struct AppAppearanceSync: ViewModifier {
     }
 }
 
-/// 条件性挂 `.environment(\.locale, _:)` 的 modifier：`.system` 模式下
-/// 不挂任何修改，让 SwiftUI 走默认 `Locale.current`；其它模式下覆盖。
+/// 覆盖 `\.locale` 的 modifier：`.system` 模式下原样透传环境里的语言，其它模式下覆盖。
+/// `.environment` 始终在场（同 `AppAppearanceSync`）：用 if/else 二选一时，「跟随系统」↔ 某种语言一切换
+/// 视图结构就变了，挂着它的每个窗口整个重建（工作区、本机终端的状态全丢，shell 被关掉）。
 struct LocaleOverride: ViewModifier {
     let locale: Locale?
+    @Environment(\.locale) private var systemLocale
+
     func body(content: Content) -> some View {
-        if let locale {
-            content.environment(\.locale, locale)
-        } else {
-            content
-        }
+        content.environment(\.locale, locale ?? systemLocale)
     }
 }

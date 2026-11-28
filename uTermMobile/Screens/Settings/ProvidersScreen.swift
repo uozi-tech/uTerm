@@ -125,6 +125,9 @@ struct ProviderEditScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ProviderDraftModel
     @State private var confirmingDelete = false
+    /// 点了删除：先退出这一页，等页面真的不在了（`onDisappear`）再删。先删再 dismiss 的话，退场动画期间
+    /// body 还会读已删除的模型（标题、提示里的名字），SwiftData 会直接崩（同 `HostsScreen` 里记的那次）。
+    @State private var deleteOnDisappear = false
 
     init(provider: AIProvider) {
         self.provider = provider
@@ -172,12 +175,17 @@ struct ProviderEditScreen: View {
         .onAppear { draft.refreshHasKey() }
         .alert("删除「\(provider.name)」？", isPresented: $confirmingDelete) {
             Button("删除", role: .destructive) {
-                ProviderManagement.delete(provider, in: context)
+                deleteOnDisappear = true
                 dismiss()
             }
             Button("取消", role: .cancel) {}
         } message: {
             Text("钥匙串里的 API Key 一并删除，经 iCloud 同步的设备上也会删除。")
+        }
+        .onDisappear {
+            guard deleteOnDisappear else { return }
+            deleteOnDisappear = false
+            ProviderManagement.delete(provider, in: context)
         }
     }
 

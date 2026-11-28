@@ -233,7 +233,7 @@ private struct RemoveMemberSheet: View {
                     MInsetGroup(header: RemoteDeviceGroupCopy.cascadeHeader) {
                         ForEach(Array(plan.cascade.enumerated()), id: \.element.id) { index, device in
                             MInsetRow(label: device.name, sub: device.modelDetail, subMono: false, last: index == plan.cascade.count - 1,
-                                      trailing: AnyView(MCheck(checked: plan.includes(device.id)) { plan.set(device.id, included: $0) }))
+                                      trailing: AnyView(MCheck(device.name, checked: plan.includes(device.id)) { plan.set(device.id, included: $0) }))
                         }
                     }
                 }

@@ -20,7 +20,7 @@ struct SettingsRemoteSection: View {
             }
             .buttonStyle(MRowStyle())
             MInsetRow(icon: "forward", label: String(localized: "只走公网"), last: true,
-                      trailing: AnyView(MSwitch(on: Binding(get: { remoteMacs.internetOnly },
+                      trailing: AnyView(MSwitch(String(localized: "只走公网"), on: Binding(get: { remoteMacs.internetOnly },
                                                             set: { remoteMacs.internetOnly = $0 }))))
         }
     }

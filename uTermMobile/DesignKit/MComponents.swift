@@ -240,23 +240,41 @@ struct MTextArea: View {
 
 // MARK: - 开关 MSwitch
 
+/// 开关。标签必填：画面上不显示（标题在同一行的左边），只给读屏用——改前是 `Toggle("")`，
+/// 读屏只念「开关，关」，听不出开的是什么。
 struct MSwitch: View {
+    let label: String
     @Binding var on: Bool
     @Environment(\.mAccent) private var accent
+
+    init(_ label: String, on: Binding<Bool>) {
+        self.label = label
+        _on = on
+    }
+
     var body: some View {
-        Toggle("", isOn: $on).labelsHidden().tint(accent)
+        Toggle(isOn: $on) { Text(verbatim: label) }.labelsHidden().tint(accent)
     }
 }
 
 // MARK: - 圆形复选框 MCheck（设计稿 m-kit `MCheck`）
 
 /// 圆形多选框：用于多服务器选择 / chmod 权限网格。
+/// 标签必填（读屏念它、再报是否选中）；画出来 22pt，能点的是 44pt。
 struct MCheck: View {
+    let label: String
     var checked: Bool
     var partial: Bool = false
     var onChange: (Bool) -> Void
     @Environment(\.mAccent) private var accent
     private var active: Bool { checked || partial }
+
+    init(_ label: String, checked: Bool, partial: Bool = false, onChange: @escaping (Bool) -> Void) {
+        self.label = label
+        self.checked = checked
+        self.partial = partial
+        self.onChange = onChange
+    }
 
     var body: some View {
         Button(action: { onChange(!checked) }) {
@@ -271,9 +289,14 @@ struct MCheck: View {
                     RoundedRectangle(cornerRadius: 1).fill(.white).frame(width: 9, height: 2.2)
                 }
             }
+            .frame(minWidth: M.minTarget, minHeight: M.minTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(MPressStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityValue(partial && !checked ? Text("部分选中", comment: "多选框：一组里只选了一部分") : Text(verbatim: ""))
+        .accessibilityAddTraits(checked ? [.isButton, .isSelected] : .isButton)
     }
 }
 

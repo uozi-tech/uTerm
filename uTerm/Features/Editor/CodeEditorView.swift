@@ -124,30 +124,39 @@ private struct CodeEditorViewRepresentable: NSViewRepresentable {
         // Install a local event monitor for find/replace key shortcuts.
         // We filter to events where this textView's window is key and textView is first responder,
         // so the monitor doesn't steal from other windows.
+        // 只弱引用 coordinator 与 textView：监视器的令牌存在 coordinator 上，强引用会成环，
+        // coordinator 的 deinit 永远不跑、监视器也永远不摘（每关一个编辑器漏一整份文本）。
+        // 视图拆掉时 `dismantleNSView` 摘掉监视器。
         let findBinding = $findController
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+            [weak textView, weak coordinator = context.coordinator] event in
             guard
+                let textView, let coordinator,
                 let window = textView.window,
                 event.window === window,
                 window.firstResponder === textView
             else { return event }
 
-            let handled = context.coordinator.handleKeyEvent(event, openFind: { showReplace in
-                let fc = context.coordinator.openFindController(showReplace: showReplace)
+            let handled = coordinator.handleKeyEvent(event, openFind: { [weak coordinator] showReplace in
+                guard let fc = coordinator?.openFindController(showReplace: showReplace) else { return }
                 DispatchQueue.main.async { findBinding.wrappedValue = fc }
-            }, closeFind: {
+            }, closeFind: { [weak coordinator] in
                 DispatchQueue.main.async {
-                    context.coordinator.dismissFindController()
+                    coordinator?.dismissFindController()
                     findBinding.wrappedValue = nil
                 }
-            }, requestSave: {
-                context.coordinator.requestSaveCurrentBuffer()
+            }, requestSave: { [weak coordinator] in
+                coordinator?.requestSaveCurrentBuffer()
             })
             return handled ? nil : event
         }
         context.coordinator.keyEventMonitor = monitor
 
         return scrollView
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: CodeEditorController) {
+        coordinator.removeKeyEventMonitor()
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {

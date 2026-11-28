@@ -39,7 +39,7 @@ private struct DebugLayoutDiagnosticsGroup: View {
     var body: some View {
         MInsetGroup(header: String(localized: "调试"), footer: String(localized: "在屏幕左下角显示安全区、状态栏保留区与终端视图几何，供截图排查布局。仅 Debug 构建可见。")) {
             MInsetRow(label: String(localized: "布局诊断"), last: true,
-                      trailing: AnyView(MSwitch(on: $layoutDiagnostics)))
+                      trailing: AnyView(MSwitch(String(localized: "布局诊断"), on: $layoutDiagnostics)))
         }
     }
 }

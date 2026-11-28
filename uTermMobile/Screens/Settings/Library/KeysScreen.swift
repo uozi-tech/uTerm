@@ -85,6 +85,9 @@ struct KeyDetailSheet: View {
     @Environment(\.modelContext) private var context
     @Query private var hosts: [ServerProfile]
     @State private var pendingDelete = false
+    /// 点了删除：先退出这一页，等页面真的不在了（`onDisappear`）再删。先删再 dismiss 的话，退场动画期间
+    /// body 还会读已删除的模型（标题、提示里的名字），SwiftData 会直接崩（同 `HostsScreen` 里记的那次）。
+    @State private var deleteOnDisappear = false
 
     private var usedBy: [ServerProfile] { SSHKeyLibrary.users(of: key, in: hosts) }
     /// 危险区卡片：`MBtn` 的 `lg` 圆角 + 卡片内边距 14pt。
@@ -151,11 +154,16 @@ struct KeyDetailSheet: View {
                 Button("取消", role: .cancel) {}
             } message: { Text("此操作无法撤销。") }
         }
+        .onDisappear {
+            guard deleteOnDisappear else { return }
+            deleteOnDisappear = false
+            // 连带把引用它的主机 keyID 置空（改前漏了：主机仍指着一把已不存在的密钥）。
+            SSHKeyLibrary(context: context).delete(key)
+        }
     }
 
     private func delete() {
-        // 连带把引用它的主机 keyID 置空（改前漏了：主机仍指着一把已不存在的密钥）。
-        SSHKeyLibrary(context: context).delete(key)
+        deleteOnDisappear = true
         dismiss()
     }
 }
