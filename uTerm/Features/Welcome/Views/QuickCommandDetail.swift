@@ -390,9 +390,8 @@ private struct SquareActionButton: View {
         }
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }
-        .help(help)
-        // 只有图标：给读屏一个名字（`help` 已是本地化好的文字）。
-        .accessibilityLabel(Text(help))
+        // 只有图标：读屏名字和悬停提示同一句（`help` 已是本地化好的文字），`udHelp` 不让它念两遍。
+        .udHelp(help)
     }
 
     private var foreground: Color {

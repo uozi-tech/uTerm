@@ -201,8 +201,7 @@ struct ConsoleChatView: View {
                         Image(systemName: "paperclip")
                     }
                     .buttonStyle(UDComposerGhostIconStyle())
-                    .help(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
-                    .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
+                    .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
                 })
             // 输入框里 ⌘V：剪贴板上是文件或图片时变成附件（输入框本身只会粘文字）。
             .modifier(ConsolePasteAttachments(isActive: composerFocused) { add($0) })

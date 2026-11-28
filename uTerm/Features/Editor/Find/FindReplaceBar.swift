@@ -17,8 +17,7 @@ struct FindReplaceBar: View {
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)
-                .help(controller.isReplaceShown ? "隐藏替换" : "显示替换")
-                .accessibilityLabel(controller.isReplaceShown ? "隐藏替换" : "显示替换")
+                .udHelp(controller.isReplaceShown ? String(localized: "隐藏替换") : String(localized: "显示替换"))
 
                 queryField
                 toggleStrip
@@ -59,15 +58,15 @@ struct FindReplaceBar: View {
 
     private var toggleStrip: some View {
         HStack(spacing: 2) {
-            toggleButton(label: "Aa", name: "区分大小写", isOn: controller.options.caseSensitive) {
+            toggleButton(label: "Aa", name: String(localized: "区分大小写"), isOn: controller.options.caseSensitive) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: !o.caseSensitive, regex: o.regex, wholeWord: o.wholeWord)
             }
-            toggleButton(label: ".*", name: "正则表达式", isOn: controller.options.regex) {
+            toggleButton(label: ".*", name: String(localized: "正则表达式"), isOn: controller.options.regex) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: o.caseSensitive, regex: !o.regex, wholeWord: o.wholeWord)
             }
-            toggleButton(label: "W", name: "全词匹配", isOn: controller.options.wholeWord) {
+            toggleButton(label: "W", name: String(localized: "全词匹配"), isOn: controller.options.wholeWord) {
                 let o = controller.options
                 controller.options = .init(caseSensitive: o.caseSensitive, regex: o.regex, wholeWord: !o.wholeWord)
             }
@@ -75,7 +74,7 @@ struct FindReplaceBar: View {
     }
 
     /// `label` 是按钮上的符号（不翻译），`name` 是读屏与悬停提示用的名字；开关状态经 `.isToggle` 报出去。
-    private func toggleButton(label: String, name: LocalizedStringKey, isOn: Bool,
+    private func toggleButton(label: String, name: String, isOn: Bool,
                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(verbatim: label).font(.system(size: 11, weight: .medium))
@@ -87,8 +86,7 @@ struct FindReplaceBar: View {
                 }
         }
         .buttonStyle(.udPlain)
-        .help(name)
-        .accessibilityLabel(name)
+        .udHelp(name)
         .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
     }
 
@@ -116,7 +114,7 @@ struct FindReplaceBar: View {
                 controller.replaceCurrent()
             } label: {
                 Image(systemName: "arrow.turn.up.left").frame(width: 22, height: 18)
-            }.buttonStyle(.udPlain).help("替换").accessibilityLabel("替换")
+            }.buttonStyle(.udPlain).udHelp(String(localized: "替换"))
             Button {
                 controller.replaceAll()
             } label: {

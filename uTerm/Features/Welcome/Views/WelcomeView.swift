@@ -620,8 +620,7 @@ struct WelcomeTitleBar: View {
             UDIconButton(systemImage: "arrow.left.arrow.right") {
                 openWindow(id: "global-forwarding")
             }
-            .help("全局端口转发")
-            .accessibilityLabel("全局端口转发")
+            .udHelp(String(localized: "全局端口转发"))
             .padding(.trailing, 8)
         }
         .frame(height: 38)

@@ -61,8 +61,7 @@ private struct ExternalOpenToastView: View {
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)
-                .help("关闭")
-                .accessibilityLabel("关闭")
+                .udHelp(String(localized: "关闭"))
             }
         }
         .padding(.horizontal, 12)

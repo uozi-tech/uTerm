@@ -84,8 +84,7 @@ struct ParallelRunTitleBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
-        .help("关闭")
-        .accessibilityLabel("关闭")
+        .udHelp(String(localized: "关闭"))
     }
 }
 
