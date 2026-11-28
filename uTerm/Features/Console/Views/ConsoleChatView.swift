@@ -401,18 +401,14 @@ struct ConsoleChatRow: View {
     var body: some View {
         switch item.kind {
         case .status:
-            HStack(spacing: 10) {
-                Rectangle().fill(UD.border).frame(height: 1)
-                HStack(spacing: 6) {
-                    Text(item.text)
-                    Text(item.date, style: .time).foregroundStyle(UD.text4)
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(UD.text3)
-                .lineLimit(1)
-                .fixedSize()
-                Rectangle().fill(UD.border).frame(height: 1)
+            HStack(spacing: 6) {
+                Text(item.text)
+                Text(item.date, style: .time).foregroundStyle(UD.text4)
             }
+            .font(.system(size: 11))
+            .foregroundStyle(UD.text3)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 2)
         case .plan:
             ConsolePlanCardView(item: item, hub: hub)
