@@ -137,8 +137,11 @@ extension TerminalAttentionCenter: UNUserNotificationCenterDelegate {
         let text = userInfo[Self.sessionIDKey] as? String
         // 这里是全 app 唯一的通知 delegate：中继更新提醒也从这里回来。
         let isRelayUpdate = userInfo[RemoteRelayUpdateMonitor.notificationKey] != nil
+        let console = userInfo[ConsoleNotifier.consoleKey] as? String
         Task { @MainActor in
-            if isRelayUpdate {
+            if let console {
+                _ = ConsoleNotifier.handleClick([ConsoleNotifier.consoleKey: console])
+            } else if isRelayUpdate {
                 RemoteRelayUpdateMonitor.handleNotificationClick()
             } else {
                 self.handleNotificationClick(userInfo: text.map { [Self.sessionIDKey: $0] } ?? [:])

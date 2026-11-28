@@ -1,0 +1,168 @@
+import Foundation
+
+// 控制台（Mac 上常驻的 Claude Code，见 `docs/console-runtime.md`）经远控链路到设备上：66 号消息推控制台列表，
+// 67 / 68 号是设备的请求与 Mac 的回复（看聊天、发消息、按卡片、答权限、起停）。
+//
+// 聊天怎么同步：Mac 上每个控制台的聊天有一个只增不减的版本号（`ConsoleChatHub.revision`），每条记录记着自己最后一次
+// 变化时的版本。列表里带着版本号，设备看到它变了就请求「这个版本之后变了的记录」（`history` + `since`），回复里只有
+// 变了的那几条；聊天被清空过（`reset`）就整份重来。不另开推送通道，也不在远控进程里攒状态。
+//
+// 远控进程也编这个文件（转发 App 交来的列表、转交请求），所以只用 Foundation；聊天记录直接用控制台自己的类型
+//（`ConsoleChatItem`，同样只用 Foundation）。线格式只加不改：新字段一律可选，动作存原始值，Mac 不认的动作回错误。
+
+/// 66 号消息里的一项：Mac 上的一个控制台。
+nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
+    var id: UUID
+    var name: String
+    var directory: String
+    /// `stopped` / `starting` / `running` / `ended` / `failed`（`RemoteConsoleState`）。
+    var state: String
+    /// 启动失败的原因（给人看的）。
+    var failure: String?
+    /// Claude 连着聊天（桥接在 poll）。
+    var connected: Bool
+    /// 聊天的版本号：变了设备就去取变了的记录。
+    var revision: Int64
+    /// 等着用户的：计划卡片里待批准的项、没答的权限确认。
+    var waiting: Int
+    /// 最后一次有记录的时刻。
+    var lastActivity: Date?
+    /// 最近一件要用户注意的事（Claude 的提醒、新的计划卡片、权限确认）。`seq` 变了 = 来了新的一件，设备据此发本地通知。
+    var attention: Attention?
+
+    nonisolated struct Attention: Codable, Equatable, Sendable {
+        /// 那一条记录的版本号（单调增）。
+        var seq: Int64
+        /// `notify` / `plan` / `permission`。
+        var kind: String
+        /// 一句话（通知正文）：提醒的开头、计划卡片的标题、要确认的工具与说明。
+        var text: String
+        /// 那条记录的 id。
+        var item: String
+    }
+}
+
+extension RemoteConsoleInfo.Attention {
+    /// 通知副标题：这是哪一类事（Mac 的系统通知与 iOS 的本地通知同一套说法）。
+    var kindLabel: String {
+        switch kind {
+        case "plan": String(localized: "计划待批准", comment: "控制台通知：新的计划卡片")
+        case "permission": String(localized: "要你确认", comment: "控制台通知：工具权限确认")
+        default: String(localized: "Claude 提醒", comment: "控制台聊天：主动提醒的标签")
+        }
+    }
+}
+
+nonisolated enum RemoteConsoleState: String, Sendable {
+    case stopped, starting, running, ended, failed
+}
+
+/// 66 号消息的负载：Mac 上全部的控制台，每次整份替换。
+nonisolated struct RemoteConsolesUpdate: Codable, Equatable, Sendable {
+    var consoles: [RemoteConsoleInfo]
+}
+
+/// 67 号消息（设备 → Mac，通道 0）：对一个控制台做一件事。只发给 `features` 带 `consoles` 的 Mac。
+nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
+    nonisolated enum Action: String, Codable, Sendable {
+        /// 取聊天：`since` 之后变了的记录（nil = 最近的一页）。
+        case history
+        /// 发一条消息（`text`，可带 `files`）。
+        case send
+        /// 按计划卡片上的按钮（`item` 卡片那条记录的 id、`key` 哪一项、`planAction` approve / skip / edit、`draft` 改的措辞）。
+        case planAction
+        /// 答工具权限确认（`item` 那条记录的 id、`allow`）。
+        case permission
+        case start
+        case stop
+        case restart
+        /// 取一个附件的内容（`attachment` 附件 id），回复的 `data` 是内容。
+        case attachment
+    }
+
+    var requestID: UUID
+    /// `Action.rawValue`。
+    var action: String
+    var console: UUID
+    var since: Int64?
+    var text: String?
+    var files: [File]?
+    var item: String?
+    var key: String?
+    var planAction: String?
+    var draft: String?
+    var allow: Bool?
+    var attachment: String?
+
+    /// 设备发出去的附件。
+    nonisolated struct File: Codable, Equatable, Sendable {
+        var name: String
+        var data: Data
+    }
+
+    init(requestID: UUID = UUID(), action: Action, console: UUID, since: Int64? = nil, text: String? = nil,
+         files: [File]? = nil, item: String? = nil, key: String? = nil, planAction: String? = nil,
+         draft: String? = nil, allow: Bool? = nil, attachment: String? = nil) {
+        self.requestID = requestID
+        self.action = action.rawValue
+        self.console = console
+        self.since = since
+        self.text = text
+        self.files = files
+        self.item = item
+        self.key = key
+        self.planAction = planAction
+        self.draft = draft
+        self.allow = allow
+        self.attachment = attachment
+    }
+
+    var knownAction: Action? { Action(rawValue: action) }
+}
+
+/// 68 号消息（Mac → 设备）：`consoleRequest` 的回复。
+nonisolated struct RemoteConsoleReply: Codable, Equatable, Sendable {
+    var requestID: UUID
+    /// 没做成的原因（给人看的），做成了为 nil。
+    var error: String?
+    /// `history`：现在的版本号，与变了的记录（按时间先后）。
+    var revision: Int64?
+    var items: [ConsoleChatItem]?
+    /// `history`：设备手上的要整份换掉（聊天被清空过，或 `since` 太旧）。
+    var reset: Bool?
+    /// `history`：更早的记录这次没给（一次只给最近的一页）。
+    var hasEarlier: Bool?
+    /// `attachment`：附件内容。
+    var data: Data?
+
+    static func failure(_ request: RemoteConsoleRequest, _ message: String) -> RemoteConsoleReply {
+        RemoteConsoleReply(requestID: request.requestID, error: message)
+    }
+
+    static func done(_ request: RemoteConsoleRequest) -> RemoteConsoleReply {
+        RemoteConsoleReply(requestID: request.requestID)
+    }
+}
+
+nonisolated enum RemoteConsoleLimits {
+    /// `history` 一次最多给多少条（最近的）。
+    static let historyPage = 300
+    /// 一次回复里聊天记录的 JSON 最多多大：超了就从最早的往外丢（`hasEarlier`）。链路一帧 4 MiB，留余量。
+    static let historyBytes = 1_500_000
+    /// 设备发、取的附件每个最多多大（再大的在 Mac 上看）。
+    static let attachmentBytes = 3_000_000
+}
+
+/// 设备对控制台的请求在 Mac 上的落点（同 `RemoteCodeTabActor`）：App 里接控制台（`RemoteConsoleActor.live`），
+/// 远控进程里转给 App 办（XPC），测试里换成假的。
+nonisolated struct RemoteConsoleActor: Sendable {
+    let perform: @MainActor @Sendable (RemoteConsoleRequest) async -> RemoteConsoleReply
+
+    init(perform: @escaping @MainActor @Sendable (RemoteConsoleRequest) async -> RemoteConsoleReply) {
+        self.perform = perform
+    }
+
+    static let unavailable = RemoteConsoleActor { request in
+        .failure(request, String(localized: "这台 Mac 上的 uTerm 不能远程使用控制台"))
+    }
+}

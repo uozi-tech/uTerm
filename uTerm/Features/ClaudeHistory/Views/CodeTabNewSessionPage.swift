@@ -56,6 +56,23 @@ struct CodeTabNewSessionPage: View {
                     .frame(width: Self.formWidth)
                     .padding(.top, 8)
             }
+            // 本机的 Code 标签页：也能在这里开一个控制台（常驻的 Claude，聊天与审批），和新会话同在「＋」后面。
+            if code.allowsConsoles {
+                Button { code.newConsole() } label: {
+                    VStack(spacing: 2) {
+                        Text("新建控制台…")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(UD.accent)
+                        Text("常驻一个 Claude Code，在这里聊天、批准它的计划")
+                            .font(.caption)
+                            .foregroundStyle(UD.text3)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(width: Self.formWidth)
+                .padding(.top, 22)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()

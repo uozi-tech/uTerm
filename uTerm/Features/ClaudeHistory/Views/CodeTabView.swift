@@ -109,8 +109,27 @@ private struct CodeTabBrowser: View {
             code.historySelectionChanged()
             code.sidebarOverlayShown = false
         }
+        .onAppear { code.allowsConsoles = consoles != nil }
+        .sheet(item: Binding(get: { code.consoleEditor }, set: { code.consoleEditor = $0 })) { profile in
+            if let consoles {
+                ConsoleProfileEditor(profile: profile, isNew: consoles.store.profile(profile.id) == nil) { saved in
+                    consoles.store.upsert(saved)
+                    code.selectConsole(saved.id)
+                }
+            }
+        }
         // 控制台自己的会话不在历史列表里重复出现（控制台在侧栏顶上单独一组）。
         .onChange(of: consoles?.sessionIDs ?? [], initial: true) { _, ids in history.hiddenSessionIDs = ids }
+        // 看着控制台时，侧栏底部的「上下文」是它此刻那个 Claude 会话的（同 iOS 看着跑着的会话的终端）。
+        .onChange(of: consoleContextPath, initial: true) { _, path in history.contextSessionPath = path }
+    }
+
+    /// 右边看着的控制台此刻那个 Claude 会话的记录（桥接报上来的最后一个会话 ID）。
+    private var consoleContextPath: String? {
+        guard case .console(let id) = code.detail, let session = consoles?.runtime.hub(for: id)?.sessionIDs.last else {
+            return nil
+        }
+        return history.files.first { $0.sessionID == session }?.path
     }
 
     /// 实时跟随只在看得见记录时查：右边是终端、侧栏占满了、标签页切走了、App 进了后台都停。
@@ -153,7 +172,11 @@ private struct CodeTabBrowser: View {
             }),
             onCollapse: onCollapse,
             onResume: { code.resume($0) },
-            topSection: consoles.map { AnyView(ConsoleCodeSidebarSection(consoles: $0, code: code)) })
+            // 有控制台才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
+            topSection: consoles.flatMap { consoles in
+                consoles.store.profiles.isEmpty ? nil : AnyView(ConsoleCodeSidebarSection(consoles: consoles, code: code))
+            },
+            onNewConsole: consoles == nil ? nil : { code.newConsole() })
     }
 
     // MARK: 右边

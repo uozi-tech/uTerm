@@ -13,7 +13,18 @@ import Observation
 @Observable
 final class ConsoleChatHub {
     let consoleID: UUID
-    private(set) var items: [ConsoleChatItem]
+    private(set) var items: [ConsoleChatItem] {
+        didSet { trackChanges(from: oldValue) }
+    }
+    /// 聊天的版本号（远控设备据此只取变了的记录，`RemoteConsoleReply`）。从这次启动的毫秒时刻起算、每次改动 +1，
+    /// App 重启后仍比之前的大；比 `baseRevision` 旧的请求整份重给。
+    private(set) var revision: Int64
+    @ObservationIgnored private let baseRevision: Int64
+    /// 聊天被清空过的那一刻的版本号：比它旧的请求整份重给。
+    @ObservationIgnored private var resetRevision: Int64
+    /// 每条记录最后一次变化时的版本号、第一次出现时的版本号。启动时读进来的都算 `baseRevision`。
+    @ObservationIgnored private var itemRevisions: [String: Int64] = [:]
+    @ObservationIgnored private var itemCreated: [String: Int64] = [:]
     /// 桥接上一次 hello 报的信息。
     private(set) var bridge: ConsoleBridgeHello?
     /// 桥接最近一次来 poll / post 的时刻。
@@ -39,9 +50,74 @@ final class ConsoleChatHub {
         self.storage = storage ?? ConsoleChatStorage(consoleID: consoleID)
         self.now = now
         let archive = self.storage.load()
+        let start = Int64((now().timeIntervalSince1970 * 1000).rounded())
+        baseRevision = start
+        resetRevision = start
+        revision = start
         items = archive.items
         inbox = archive.inbox
         sessionIDs = archive.sessionIDs ?? []
+    }
+
+    // MARK: - 版本号（远控设备的增量同步）
+
+    private func trackChanges(from old: [ConsoleChatItem]) {
+        let previous = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let next = revision + 1
+        var changed = false
+        for item in items where previous[item.id] != item {
+            itemRevisions[item.id] = next
+            if previous[item.id] == nil { itemCreated[item.id] = next }
+            changed = true
+        }
+        if items.isEmpty, !old.isEmpty {
+            resetRevision = next
+            itemRevisions.removeAll()
+            itemCreated.removeAll()
+            changed = true
+        }
+        if changed { revision = next }
+    }
+
+    /// 给远控设备的聊天记录：`since` 之后变了的；`since` 为 nil、比这次启动或上次清空还旧时整份重给（`reset`），
+    /// 一次最多 `RemoteConsoleLimits.historyPage` 条、JSON 不超过 `historyBytes`（多的从最早的丢，`hasEarlier`）。
+    func remoteHistory(since: Int64?) -> (items: [ConsoleChatItem], revision: Int64, reset: Bool, hasEarlier: Bool) {
+        let reset = since.map { $0 < max(baseRevision, resetRevision) } ?? true
+        let candidates = reset ? items : items.filter { (itemRevisions[$0.id] ?? baseRevision) > since! }
+        var page = Array(candidates.suffix(RemoteConsoleLimits.historyPage))
+        var bytes = page.reduce(0) { $0 + ((try? JSONEncoder().encode($1).count) ?? 0) }
+        while bytes > RemoteConsoleLimits.historyBytes, page.count > 1 {
+            bytes -= (try? JSONEncoder().encode(page.removeFirst()).count) ?? 0
+        }
+        return (page, revision, reset, reset && page.count < candidates.count)
+    }
+
+    /// 等着用户的：没处理的计划项（老卡片作废了的不算）、没答的权限确认。
+    var waitingCount: Int {
+        items.reduce(0) { count, item in
+            if item.kind == .permission, item.verdict == nil { return count + 1 }
+            guard let plan = item.plan else { return count }
+            return count + plan.items.filter { planItem in
+                (item.itemStates?[planItem.key]?.status ?? ConsoleWire.ItemStatus.pending) == ConsoleWire.ItemStatus.pending
+            }.count
+        }
+    }
+
+    /// 最近一件要用户注意的事：Claude 的提醒、计划卡片、权限确认（远控设备据此发通知，Mac 也据此发系统通知）。
+    var attention: RemoteConsoleInfo.Attention? {
+        guard let item = items.last(where: { [.notify, .plan, .permission].contains($0.kind) && $0.role == .claude }) else {
+            return nil
+        }
+        let text: String
+        switch item.kind {
+        case .plan: text = item.plan?.title ?? item.text
+        case .permission:
+            text = [item.permission?.toolName, item.permission?.description].compactMap { $0 }.joined(separator: " · ")
+        default: text = item.text
+        }
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return RemoteConsoleInfo.Attention(seq: itemCreated[item.id] ?? baseRevision, kind: item.kind.rawValue,
+                                           text: String(line.prefix(200)), item: item.id)
     }
 
     // MARK: - 状态

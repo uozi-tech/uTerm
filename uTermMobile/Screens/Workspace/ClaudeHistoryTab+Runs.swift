@@ -118,6 +118,7 @@ extension ClaudeHistoryTab {
     /// 列表里点了一份记录：它在跑就看它的 run（停在它上次看的那一面），否则看它的记录。
     func select(_ file: AgentHistorySessionFile) {
         guard let history = connection.history else { return }
+        selectedConsoleID = nil
         restoredSelection = nil
         runs.focus(runs.run(forSession: file.path)?.id)
         history.select(file)
@@ -126,6 +127,7 @@ extension ClaudeHistoryTab {
     /// 点了列表最顶上那一行（列表里没有它的记录）：看它的终端。对上了记录的，记录那边也选上（「记录」切换要用）。
     func focusRun(_ id: UUID) {
         guard let run = runs.run(id: id), let history = connection.history else { return }
+        selectedConsoleID = nil
         restoredSelection = nil
         runs.focus(id)
         runs.setShowsTerminal(id, true)
@@ -138,6 +140,7 @@ extension ClaudeHistoryTab {
 
     /// 窄屏左上角返回列表。
     func backToList() {
+        selectedConsoleID = nil
         restoredSelection = nil
         runs.focus(nil)
         connection.history?.select(nil)
@@ -149,6 +152,7 @@ extension ClaudeHistoryTab {
         let file = shows ? nil : connection.history?.file(at: runs.run(id: id)?.sessionPath)
         guard shows || file != nil else { return }
         restoredSelection = nil
+        selectedConsoleID = nil
         runs.focus(id)
         runs.setShowsTerminal(id, shows)
         if let file { connection.history?.select(file) }

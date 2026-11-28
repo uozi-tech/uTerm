@@ -105,6 +105,8 @@ final class RemoteHostServer {
     /// 设备请 Mac 在它的 Code 标签页里做的事（64 号消息）。和 `localShellOpener` 一样由 app 在启动时接上，
     /// 远控进程里转给 App，测试里换成假的。
     @ObservationIgnored var codeTabActions: RemoteCodeTabActor = .unavailable
+    /// 设备对控制台的请求（67 号消息）。App 里接控制台，远控进程里转给 App。
+    @ObservationIgnored var consoleActions: RemoteConsoleActor = .unavailable
     /// 远控文件请求（列目录、读写、搜索、跑命令）的落点。和 `localShellOpener` 一样由 app 在启动时接上。
     @ObservationIgnored var fileAccess: RemoteFileAccess = .unavailable
     /// 手机看会话列表、接入之前要等它：Mac 刚重启时本机终端还没接回来。另见 `RemoteHostSessions.waitUntilRestored`。
@@ -1177,6 +1179,11 @@ final class RemoteHostServer {
             codeTabsChanged: { [weak self] in
                 guard let self, self.isRunning, generation == self.observationGeneration else { return }
                 self.codeTabsChanged(generation: generation)
+            },
+            // 控制台：状态、聊天的版本号变了马上推（设备据此取新的聊天记录）。
+            consolesChanged: { [weak self] in
+                guard let self, self.isRunning, generation == self.observationGeneration else { return }
+                for connection in self.connections.values { connection.sendConsolesIfChanged() }
             }))
     }
 

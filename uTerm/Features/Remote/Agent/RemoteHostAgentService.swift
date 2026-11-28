@@ -304,6 +304,13 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             if let id = reply.sessionID { return .success(action, session: id) }
             return .failure(action, reply.error ?? String(localized: "Mac 上的 Code 标签页没能完成这个操作"))
         }
+        server.consoleActions = RemoteConsoleActor { [weak self] request in
+            guard let self else { return .failure(request, String(localized: "远控进程正在退出")) }
+            guard let reply = await self.sessions.request(.consoleRequest(request)) else {
+                return .failure(request, RemoteHostAttachError.appUnavailable.message)
+            }
+            return reply.console ?? .failure(request, reply.error ?? String(localized: "Mac 上的控制台没能完成这个操作"))
+        }
         server.fileAccess = environment.makeFileAccess(settings)
         server.onStateChange = { [weak self] in self?.scheduleStatePush() }
         self.server = server

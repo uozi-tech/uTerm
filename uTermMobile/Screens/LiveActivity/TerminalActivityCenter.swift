@@ -402,7 +402,7 @@ struct TerminalOpenRequest: Equatable {
     let tabID: UUID?
 }
 
-/// 通知中心的 delegate（iOS 上全 App 只有这一个）。点了终端通知就打开那个标签页；
+/// 通知中心的 delegate（iOS 上全 App 只有这一个）。点了终端通知就打开那个标签页，点了控制台的通知打开那个控制台；
 /// 别的通知（并行执行完成等）照旧只是把 App 拉起来。App 在前台时不弹横幅，和没有 delegate 时一样。
 final class TerminalNotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     nonisolated static let urlKey = "uterm.url"
@@ -413,7 +413,9 @@ final class TerminalNotificationRouter: NSObject, UNUserNotificationCenterDelega
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([])
+        // 控制台的通知只在你没看着那个控制台时才发（`MobileConsoleNotifier`），在前台也要出横幅。
+        let console = MobileConsoleNotifier.isConsoleNotification(notification.request.content.userInfo)
+        completionHandler(console ? [.banner, .list, .sound] : [])
     }
 
     nonisolated func userNotificationCenter(
@@ -421,9 +423,17 @@ final class TerminalNotificationRouter: NSObject, UNUserNotificationCenterDelega
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let text = response.notification.request.content.userInfo[Self.urlKey] as? String
+        let userInfo = response.notification.request.content.userInfo
+        let text = userInfo[Self.urlKey] as? String
+        let console = userInfo[MobileConsoleNotifier.consoleKey] as? String
+        let mac = userInfo[MobileConsoleNotifier.macKey] as? String
         Task { @MainActor in
-            if let text, let url = URL(string: text) { self.onOpen(url) }
+            if let console, let mac {
+                MobileConsoleNotifier.shared.handleClick([MobileConsoleNotifier.consoleKey: console,
+                                                          MobileConsoleNotifier.macKey: mac])
+            } else if let text, let url = URL(string: text) {
+                self.onOpen(url)
+            }
         }
         completionHandler()
     }

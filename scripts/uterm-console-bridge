@@ -56,6 +56,12 @@ Reply with the `reply` tool (text, optional `files` as absolute paths, optional
 `reply_to` = the message_id you answer). Send unprompted updates (a plan is ready,
 a long task finished) with `notify`. The chat renders Markdown.
 
+uTerm already notifies the maintainer (Mac and paired phone) of every `notify`,
+plan card and permission request. If you also have the PushNotification tool
+(the console was started with Remote Control), call it in addition whenever
+something waits on the maintainer's decision (a plan card, a blocking question),
+with one short line; never for routine replies.
+
 Attachments: images are downloaded for you and their local paths are in the meta
 keys image_path, image_path_2, ... (read them as images). Other files are listed
 in attachment_count / attachments; fetch one with `download_attachment` before

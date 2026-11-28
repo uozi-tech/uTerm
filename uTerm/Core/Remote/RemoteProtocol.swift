@@ -51,7 +51,7 @@ nonisolated enum RemoteConstants {
                                           RemoteFeature.desktopWindowInput, RemoteFeature.desktopAuthPrompt,
                                           RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                           RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
-                                          RemoteFeature.codeTabHosts]
+                                          RemoteFeature.codeTabHosts, RemoteFeature.consoles]
     /// 文件服务的请求与应答都走这个通道。终端和桌面的通道号从 1 往上数，碰不到它；单独一个通道是为了让
     /// 链路排队（`RemoteLinkFlow`）把文件数据和按键、终端输出轮着发，传大文件时打字不卡。
     static let fileChannel: UInt32 = 0xFFFF_F11E
@@ -185,6 +185,9 @@ nonisolated enum RemoteFeature {
     /// （在那台主机的 Code 标签页里做）。之前的 Mac 不读 `server`，会把 SSH 主机的请求当成本机的做，所以设备只对声明了的
     /// Mac 发 SSH 主机的请求。
     static let codeTabHosts = "code-tab-hosts"
+    /// Mac 上的控制台（`docs/console-runtime.md`）：Mac 给声明了的设备推控制台列表（66），认得设备的请求（67）、回 68。
+    /// 两端都要声明：老设备收到 66 会断开整条连接，老 Mac 收到 67 也会。
+    static let consoles = "consoles"
 }
 
 /// 加密信道里的一条消息：`[u8 类型][u32 通道（大端）][负载]`。
@@ -370,6 +373,13 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         case codeTabAction = 64
         /// Mac → 设备：`codeTabAction` 做完了（或没做成）。负载 = `RemoteCodeTabActionResult`（JSON）。
         case codeTabActionResult = 65
+        /// Mac → 设备：Mac 上的控制台（通道 0）。负载 = `RemoteConsolesUpdate`（JSON），每次整份替换。跟着会话列表一起发，
+        /// 之后有变化（状态、聊天的版本号）就推。只发给 `features` 带 `consoles` 的设备。
+        case consoles = 66
+        /// 设备 → Mac：对一个控制台做一件事（通道 0）。负载 = `RemoteConsoleRequest`（JSON）。只发给带 `consoles` 的 Mac。
+        case consoleRequest = 67
+        /// Mac → 设备：`consoleRequest` 的回复。负载 = `RemoteConsoleReply`（JSON）。
+        case consoleReply = 68
     }
 
     var kind: Kind

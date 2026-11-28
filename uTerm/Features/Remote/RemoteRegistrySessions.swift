@@ -48,6 +48,14 @@ final class RemoteRegistrySessions: RemoteHostSessions {
         registry.codeTabs()
     }
 
+    /// Mac 上的控制台（66 号消息）。App 启动时接上（`ConsoleRemote.catalog`，带「允许打开本机终端」的门禁）；没接上
+    /// （测试宿主）为 nil，不发 66。
+    static var consoleCatalog: (@MainActor () -> [RemoteConsoleInfo])?
+
+    func consoles() -> [RemoteConsoleInfo]? {
+        Self.consoleCatalog?()
+    }
+
     func attach(_ request: RemoteHostAttachRequest) async -> Result<any RemoteHostTerminalAttachment, RemoteHostAttachError> {
         guard let session = registry.session(for: request.sessionID), session.connectionState == .connected else {
             return .failure(.unavailable)
@@ -78,6 +86,22 @@ final class RemoteRegistrySessions: RemoteHostSessions {
         observeProgramStatuses(generation)
         observeOrder(generation, listed: registry.orderedEntries().map(\.id))
         observeCodeTabs(generation, last: registry.codeTabs())
+        observeConsoles(generation, last: consoles())
+    }
+
+    /// 控制台：状态、聊天的版本号、等着用户的项变了就报。
+    private func observeConsoles(_ generation: Int, last: [RemoteConsoleInfo]?) {
+        guard Self.consoleCatalog != nil else { return }
+        withObservationTracking {
+            _ = consoles()
+        } onChange: { [weak self] in
+            Self.onMain {
+                guard let self, self.isCurrent(generation) else { return }
+                let current = self.consoles()
+                if current != last { self.observer?.consolesChanged() }
+                self.observeConsoles(generation, last: current)
+            }
+        }
     }
 
     func stopObserving() {

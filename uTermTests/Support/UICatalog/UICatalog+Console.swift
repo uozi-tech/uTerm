@@ -18,6 +18,21 @@ extension UICatalog {
             UICatalogEntry("控制台/侧栏", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(running: ["x-tests"], consoles: try ConsoleCatalogFixture()))
             },
+            // 新建：只有工作目录必填，空着时「创建」灰着，不先报错。
+            UICatalogEntry("控制台/新建控制台", source: src, symbol: "ConsoleProfileEditor",
+                           size: CGSize(width: 480, height: 600)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(ConsoleProfileEditor(profile: ConsoleProfile(name: "", directory: ""),
+                                                                   isNew: true) { _ in }))
+            },
+            // 编辑：开场白写成了选项（以「-」开头），错误就在那一栏下面。
+            UICatalogEntry("控制台/编辑控制台_出错", source: src, symbol: "ConsoleProfileEditor",
+                           size: CGSize(width: 480, height: 640)) { stage in
+                let s = try stage.session()
+                let profile = ConsoleProfile(name: "nginx-ui", directory: "/Users/demo/Workspace/nginxui/console",
+                                             startPrompt: "--resume", model: "opus", remoteControl: true)
+                return UICatalogRender(s.wrap(ConsoleProfileEditor(profile: profile, isNew: false) { _ in }))
+            },
             // 一个控制台都没有：只有一行「控制台 ＋」。
             UICatalogEntry("控制台/空", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(selects: false))

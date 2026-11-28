@@ -132,6 +132,8 @@ nonisolated struct RemoteHostAgentSessions: Codable, Equatable, Sendable {
     var workspaces: [String]?
     /// Mac 上的 Code 标签页（63 号消息）。和会话目录同一包送达，两者对得上。老 App 不交（nil）：远控进程不发 63。
     var codeTabs: [RemoteCodeTabInfo]? = nil
+    /// Mac 上的控制台（66 号消息）。老 App 不交（nil）：远控进程不发 66。
+    var consoles: [RemoteConsoleInfo]? = nil
 }
 
 nonisolated struct RemoteHostAgentHello: Codable, Sendable {
@@ -275,6 +277,9 @@ nonisolated enum RemoteHostAppRequest: Codable, Sendable {
     /// 设备请 Mac 在它的 Code 标签页里做一件事（64 号消息）：App 办（`RemoteHostServer.codeTabActions`），回复的
     /// `sessionID` 是做完之后的那个会话，失败时 `error`。不认这个请求的旧 App 解不开，远控进程当 App 不在。
     case codeTabAction(RemoteCodeTabAction)
+    /// 设备对控制台的请求（67 号消息）：App 办（`RemoteHostServer.consoleActions`），回复放在 `console`。
+    /// 不认这个请求的旧 App 解不开，远控进程当 App 不在。
+    case consoleRequest(RemoteConsoleRequest)
 }
 
 nonisolated struct RemoteHostAppReply: Codable, Sendable {
@@ -282,6 +287,8 @@ nonisolated struct RemoteHostAppReply: Codable, Sendable {
     var sessionID: UUID?
     var path: String?
     var directories: [String]?
+    /// `consoleRequest` 的回复。
+    var console: RemoteConsoleReply?
 }
 
 nonisolated enum RemoteHostAgentJSON {

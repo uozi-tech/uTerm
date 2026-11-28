@@ -173,6 +173,10 @@ struct uTermApp: App {
             )
             remoteServer.localShellOpener = .live(settings: remoteSettings, registry: terminalRegistry)
             remoteServer.codeTabActions = .live(settings: remoteSettings, registry: terminalRegistry)
+            remoteServer.consoleActions = .live(settings: remoteSettings)
+            RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
+                ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
+            }
             remoteServer.fileAccess = .live(settings: remoteSettings)
             remoteMacs.fileSharing = { [remoteFileSharing] macID in remoteFileSharing.access(for: macID) }
             remoteMacs.onForget = { [remoteFileSharing] macID in remoteFileSharing.removeAll(for: macID) }
@@ -287,6 +291,11 @@ struct uTermApp: App {
             UTermLifecycleDelegate.showGUI()
             return open.newLocalShell(directory: directory)
         }
+        // 点了控制台的通知：切到本机终端窗口的 Code 标签页、选中那个控制台。
+        ConsoleNotifier.openConsole = { id in
+            UTermLifecycleDelegate.showGUI()
+            LocalShellWindowRouter.shared.showConsole(id) { open(value: $0) }
+        }
         // 上次退出时留下的本机终端接回来。`open` 只能在 Scene 环境里拿到，所以在这里装；后台隐藏启动时等 GUI 打开。
         LocalShellRestorer.shared.install { windowID, firstPaneID in
             UTermLifecycleDelegate.showGUI()
@@ -312,6 +321,7 @@ struct uTermApp: App {
             SSHSessionRestorer.shared.restoreIfNeeded()
         }
         // 控制台：holder 里还活着的 Claude 接回来，聊天的 socket 起好，桥接连得上（不开窗口）。
+        ConsoleNotifier.shared.start()
         if !ConsoleProfileStore.shared.profiles.isEmpty {
             ConsoleRuntime.shared.restoreIfNeeded()
         }

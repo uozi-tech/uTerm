@@ -9,6 +9,7 @@ final class RemoteForwardedSessions: RemoteHostSessions {
     private(set) var entries: [RemoteHostSessionEntry] = []
     /// App 最近一次交来的 Code 标签页。App 从没交来过（老 App）为 nil；App 走了留着最后一份。
     private var latestCodeTabs: [RemoteCodeTabInfo]?
+    private var latestConsoles: [RemoteConsoleInfo]?
     private(set) var terminalEngine: String
     /// App 报了「接回完成」。App 走了就变回 false，直到它回来再报。
     private(set) var isRestored = false
@@ -71,6 +72,8 @@ final class RemoteForwardedSessions: RemoteHostSessions {
         entries = update.entries
         let codeTabsChanged = update.codeTabs.map { $0 != latestCodeTabs } ?? false
         if let codeTabs = update.codeTabs { latestCodeTabs = codeTabs }
+        let consolesChanged = update.consoles.map { $0 != latestConsoles } ?? false
+        if let consoles = update.consoles { latestConsoles = consoles }
         let becameRestored = !isRestored
         isRestored = true
         if becameRestored {
@@ -81,6 +84,7 @@ final class RemoteForwardedSessions: RemoteHostSessions {
         // Code 标签页先报：之后会话列表推出去之前，归属已经发给了设备（同一轮里 63 先于 20）。
         if codeTabsChanged { observer?.codeTabsChanged() }
         notifyChanges(from: previous)
+        if consolesChanged { observer?.consolesChanged() }
     }
 
     private func notifyChanges(from previous: [RemoteHostSessionEntry]) {
@@ -104,6 +108,8 @@ final class RemoteForwardedSessions: RemoteHostSessions {
     func orderedSessions() -> [RemoteHostSessionEntry] { entries }
 
     func codeTabs() -> [RemoteCodeTabInfo]? { latestCodeTabs }
+
+    func consoles() -> [RemoteConsoleInfo]? { latestConsoles }
 
     func observe(_ observer: RemoteHostSessionObserver) { self.observer = observer }
 

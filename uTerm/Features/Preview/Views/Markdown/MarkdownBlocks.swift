@@ -435,9 +435,13 @@ private struct MDInlineView: View {
     }
 
     var body: some View {
-        Text(trimsEnds ? MarkdownParagraphLayout.trimmed(attributed(nodes)) : attributed(nodes))
+        let content = trimsEnds ? MarkdownParagraphLayout.trimmed(attributed(nodes)) : attributed(nodes)
+        let hasLinks = MarkdownLinkText.hasLinks(content)
+        // 有链接时链接那几段带标记、悬停换手形光标（`MarkdownLinkPointer`）；没有就是普通的一个 `Text`。
+        (hasLinks ? MarkdownLinkText.text(content) : Text(content))
             .foregroundStyle(style.bodyColor)
             .lineSpacing(style.lineSpacing)
+            .markdownLinkPointer(hasLinks)
     }
 
     private func attributed(_ node: Markup) -> AttributedString {

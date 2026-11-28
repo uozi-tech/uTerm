@@ -239,8 +239,8 @@ private struct MComposerChip<Content: View>: View {
     }
 }
 
-private extension View {
-    /// 输入卡片的表面：iOS 26 液态玻璃，更早退回 `.bar` 材质 + hairline。
+extension View {
+    /// 输入卡片的表面（Agent、控制台的输入区共用）：iOS 26 液态玻璃，更早退回 `.bar` 材质 + hairline。
     @ViewBuilder
     func mComposerSurface(_ shape: RoundedRectangle) -> some View {
         if #available(iOS 26.0, *) {

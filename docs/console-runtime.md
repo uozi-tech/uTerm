@@ -16,6 +16,12 @@
 | `uTerm/Features/Console/ConsoleChatHub.swift` | 一个控制台的聊天状态机：用户发 → 排队 → 桥接 poll；桥接 post → 记录；按钮与权限确认去重 | mac |
 | `uTerm/Features/Console/ConsoleChatService.swift` | `console.sock` 服务端（另起一个 `ControlServer` 实例），fd 读写 | mac |
 | `uTerm/Features/Console/ConsoleRuntime.swift` | 起 / 停 / 重启 / 删除控制台，重启后接回 | mac |
+| `uTerm/Features/Console/ConsoleCopy.swift` | 状态、计划项状态、权限结果的说法（两端同一份，颜色各端按 `Tone` 取） | 共享 |
+| `uTerm/Features/Console/ConsoleRemote.swift` | 远控链路上的 Mac 一侧：列表（66 号）、办设备的请求（67 / 68 号） | mac |
+| `uTerm/Features/Console/ConsoleRemoteChat.swift` | 设备一侧的聊天模型：按版本号增量同步、操作转给 Mac | 共享 |
+| `uTerm/Features/Console/ConsoleNotifier.swift` | Mac 的系统通知 | mac |
+| `uTerm/Core/Remote/RemoteConsoles.swift` | 远控线格式（列表、请求、回复、上限），远控进程也编 | 共享 |
+| `uTermMobile/Screens/Workspace/ClaudeHistoryTab+Consoles.swift`、`MobileConsoleView.swift`、`MobileConsoleNotifier.swift` | iOS：Code 标签页里的控制台、本地通知 | iOS |
 | `uTerm/Features/Console/Views/*` | Code 标签页里的控制台（`ConsoleCodeTab`：侧栏一组、右边详情、编辑表单）、聊天、计划卡片、权限确认 | mac |
 | `scripts/uterm-console-bridge` | 桥接（Python 3.9+ 标准库，channel MCP 服务）；构建期拷进 `Contents/Resources/` | — |
 | `scripts/uterm-console-bridge-selftest.py` | 桥接的离线自测（假 `console.sock`），`make check-cli` 跑 | — |
@@ -119,6 +125,29 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   在右，有争议的项不给批准；同一项只能处理一次，同一份计划再发一次时老卡片作废。
 - 界面画廊：`make gallery GALLERY_FILTER=控制台`（假聊天、不起 Claude；`CodeTabConsoles.catalog` 换掉真的列表：测试宿主和
   正式版共用偏好）。
+- **只有一个「＋」**：列表顶上那个「＋」是新会话；新建控制台在「≡」菜单里（「新建控制台…」），起始页上也有一个链接。
+  控制台那一组的组名右边不再放「＋」。
+
+## 5a. 通知与手机
+
+- **Mac 的系统通知**（`ConsoleNotifier`）：`ConsoleChatHub.attention` 是最近一件要你注意的事（`notify`、新的计划卡片、权限确认），
+  `seq` 是那条记录创建时的版本号。比上次见过的大就发一条（标题 = 控制台名，副标题 = 哪一类事），你正看着那个控制台
+  （App 在前台、Code 标签页右边是它）时不发；同一个控制台后来的顶掉先前的。点通知回到那个控制台。全 App 只有一个通知
+  delegate（`TerminalAttentionCenter`），点击经 `consoleKey` 转回来。
+- **远控链路**（能力 `consoles`，消息 66 / 67 / 68，`RemoteConsoles.swift`；发之前都看对方的能力，老版本不认会断开）：
+  Mac 在会话列表之后推控制台列表（名字、状态、版本号、等你处理的个数、`attention`），一样的不重发；设备看到某个控制台的
+  版本号变了就请求 `history since <版本号>`，回复里只有变了的记录（`ConsoleChatHub.remoteHistory`：每条记着自己最后一次变化时
+  的版本，被清空过或 `since` 比这次启动还旧就整份重来，一次最多 300 条 / 1.5 MB，更早的标 `hasEarlier`）。版本号从这次启动的
+  毫秒时间起算，Mac 重启后一定比以前大。发消息（可带附件，每个 ≤ 3 MB）、按卡片、答权限、起停都是请求，Mac 那边照本机界面的
+  同一个入口办。门禁是「允许打开本机终端」，没打开时列表是空的、请求回错误。远控进程里只转发：列表经 XPC 的
+  `RemoteHostAgentSessions.consoles` 交过去，请求经 `RemoteHostAppRequest.consoleRequest` 转回 App 办。
+- **iOS**：配对的 Mac 的 Code 标签页列表最顶上一组「控制台」（列表读出来之前也在），点一个在详情里看聊天、批卡片、答权限、
+  起停、发文字和照片 / 文件（照片转 JPEG、长边 2048）。终端在 Mac 上看。看着的控制台算「在看」，别的来了要你处理的事发本地
+  通知（`MobileConsoleNotifier`：同一条记录的版本号变大不算新的，第一次见到的从现在算起；点了打开那台 Mac 的 Code 标签页、选中它）。
+  iOS 的通知 delegate 仍只有 `TerminalNotificationRouter` 一个，控制台的通知在前台也出横幅。
+- **离开 App 也要提醒**：uTerm 没有推送（要服务器上放团队的 APNs 钥匙，中继是用户自建的），iOS 被挂起后就收不到，回来连上时只补
+  最近的一件。需要的话在控制台的编辑表单里打开「推送到手机」：启动命令带上 Claude Code 的 `--remote-control '<名字>'`，Claude
+  会话里就有 PushNotification 工具（经 Claude 的 App 推送，要登录 claude.ai）。桥接的说明让 Claude 在要你决定的时候顺带调它一次。
 
 ## 6. 接公司 IM（预留）
 
@@ -143,6 +172,9 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
 
 - `ConsoleChatScrollTests`：往回翻时文档高度不变（滚动条不跳）。
 - `ConsoleCodeTabTests`：Code 标签页里选中控制台、回到会话、删除后的去处、历史列表藏掉控制台的会话。
+- `RemoteConsoleTests`：远控线格式、增量同步的版本号规则、列表的「等你处理」与 `attention`、真客户端对真服务端走一遍
+  （含 `ConsoleRemoteChat`）；`ConsoleRemoteChatTests`：设备一侧的合并、同步、操作字段、附件缓存。
+- iOS `MobileConsoleTests`：本地通知只发新的一件、看着时不发、点击打开；选控制台与选记录互斥；照片编码。
 - 界面：`make gallery GALLERY_FILTER=控制台`（`uTermTests/Support/UICatalog/UICatalog+Console.swift`）。
 
 ## 8. 已知限制
@@ -155,4 +187,5 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   MCP 服务。
 - 桥接只回老协议版本（见脚本里 `KNOWN_PROTOCOL_VERSIONS` 的注释）：协商成新版本时 Claude Code 不注册 channel。
 - 真的 `claude` + 开发中 channel 的整条路需要人在终端里点确认，自动化测试只覆盖到桥接为止（§7 的端到端用驱动脚本扮演 Claude Code）。
-- 手机上没有控制台的界面（逻辑与线格式是共享的，以后加界面不用改协议）。
+- 手机上只看聊天，不镜像控制台的终端；更早的记录（超过一页）在 Mac 上看。
+- 手机的通知只在和 Mac 连着时有（见 §5a）；Mac 控制 Mac 的窗口里还没有控制台的界面（`ConsoleRemoteChat` 是共享的，加界面不用改协议）。

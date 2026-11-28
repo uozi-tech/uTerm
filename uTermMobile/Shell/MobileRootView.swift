@@ -38,6 +38,8 @@ struct MobileRootView: View {
         }
         // 灵动岛 / 锁屏 / 通知点进来：切到那个终端标签页。
         .modifier(TerminalActivityLinkHandler())
+        // 配对的 Mac 上的控制台的通知点进来：打开那个控制台。
+        .modifier(MobileConsoleLinkHandler())
         .onAppear { store.subscription = subscriptions }
         .task {
             activityCenter.start(workspace: workspace)

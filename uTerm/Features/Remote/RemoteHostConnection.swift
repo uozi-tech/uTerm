@@ -41,6 +41,9 @@ final class RemoteHostConnection {
     private var peerTakesCodeTabs = false
     /// 上次发给这台设备的 Code 标签页。没变就不再发：会话列表每推一次都先问一遍。
     private var sentCodeTabs: [RemoteCodeTabInfo]?
+    /// 对端认得控制台（66–68）。本机也要声明过才推、才认请求。
+    private var peerTakesConsoles = false
+    private var sentConsoles: [RemoteConsoleInfo]?
 
     /// 对端设备名与 ID（握手后才有）。
     private(set) var peerName = ""
@@ -207,6 +210,8 @@ final class RemoteHostConnection {
                 && server.localFeatures.contains(RemoteFeature.programStatus)
             peerTakesCodeTabs = peer.supports(RemoteFeature.codeTabs)
                 && server.localFeatures.contains(RemoteFeature.codeTabs)
+            peerTakesConsoles = peer.supports(RemoteFeature.consoles)
+                && server.localFeatures.contains(RemoteFeature.consoles)
             peerTerminalEngine = peer.terminalEngine
             peerTakesTerminalReplay = peer.supports(RemoteFeature.terminalReplay)
                 && server.localFeatures.contains(RemoteFeature.terminalReplay)
@@ -406,6 +411,9 @@ final class RemoteHostConnection {
         case .codeTabAction:
             guard let action = try? RemoteJSON.decode(RemoteCodeTabAction.self, from: message.payload) else { return }
             performCodeTabAction(action)
+        case .consoleRequest:
+            guard let request = try? RemoteJSON.decode(RemoteConsoleRequest.self, from: message.payload) else { return }
+            performConsoleRequest(request)
         case .listLocalWorkspaces:
             guard let request = try? RemoteJSON.decode(RemoteLocalWorkspacesRequest.self, from: message.payload) else { return }
             let reply = RemoteLocalWorkspaces(requestID: request.requestID, home: RemoteLocalShellOpener.realHome,
@@ -479,7 +487,8 @@ final class RemoteHostConnection {
              .desktopCursor, .desktopClipboard, .desktopLatency, .localShellOpened, .terminalImageResult, .localWorkspaces,
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
-             .desktopWindowList, .desktopGeometry, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult:
+             .desktopWindowList, .desktopGeometry, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
+             .consoles, .consoleReply:
             break
         }
     }
@@ -532,6 +541,27 @@ final class RemoteHostConnection {
         // 先于列表：设备收到列表时已经知道哪些会话归 Code 标签页（见 `RemoteMessage.Kind.codeTabs`）。
         sendCodeTabsIfChanged()
         link.send(RemoteMessage(.sessions, payload: RemoteJSON.encode(server.sessionInfos())))
+        sendConsolesIfChanged()
+    }
+
+    /// Mac 上的控制台和上次发给这台设备的不一样就发一份（整份替换）。只发给认得这条消息、订阅了会话列表的设备。
+    func sendConsolesIfChanged() {
+        guard subscribedToSessions, peerTakesConsoles, let consoles = server.sessions.consoles(),
+              consoles != sentConsoles else { return }
+        sentConsoles = consoles
+        link.send(RemoteMessage(.consoles, payload: RemoteJSON.encode(RemoteConsolesUpdate(consoles: consoles))))
+    }
+
+    /// 设备对控制台的请求：交给 `consoleActions`（App 里的控制台），把结果回过去。只认声明过 `consoles` 的设备的。
+    private func performConsoleRequest(_ request: RemoteConsoleRequest) {
+        guard peerTakesConsoles else { return }
+        Task { [weak self] in
+            guard let actor = self?.server.consoleActions else { return }
+            var reply = await actor.perform(request)
+            guard let self, !self.isClosed else { return }
+            reply.requestID = request.requestID
+            self.link.send(RemoteMessage(.consoleReply, payload: RemoteJSON.encode(reply)))
+        }
     }
 
     /// Mac 上的 Code 标签页和上次发给这台设备的不一样就发一份（整份替换）。只发给认得这条消息、订阅了会话列表的设备；

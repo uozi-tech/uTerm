@@ -120,6 +120,16 @@ final class CodeTabModel {
     private(set) var selectedRunID: UUID?
     /// 选中的控制台（只有本机的 Code 标签页有控制台）。选了别的会话、点了「＋」就清掉。
     private(set) var selectedConsoleID: UUID?
+    /// 这个标签页带控制台（本机的 Code 标签页）：起始页与「≡」菜单里有「新建控制台…」。
+    var allowsConsoles = false
+    /// 正在新建 / 编辑的控制台（标签页里的编辑面板开着）。新建时它还不在列表里。
+    var consoleEditor: ConsoleProfile?
+
+    /// 「新建控制台…」：开编辑面板，目录默认是新会话的目录。
+    func newConsole() {
+        let directory = newSessionDirectory ?? ""
+        consoleEditor = ConsoleProfile(name: "", directory: directory)
+    }
     /// 要列表定位到哪个目录（标签页右键「历史会话…」）。
     private(set) var reveal: AgentHistoryReveal?
     /// 拖过的列表宽度。

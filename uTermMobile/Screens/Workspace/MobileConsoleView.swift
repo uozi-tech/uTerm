@@ -1,0 +1,824 @@
+import PhotosUI
+import SwiftUI
+import UDesignKit
+import UIKit
+import UniformTypeIdentifiers
+
+/// Code 标签页详情里的一个控制台（配对的 Mac 上常驻的 Claude Code）：顶栏（返回、名字与状态、起停）、聊天、输入区。
+/// 聊天里的计划卡片能批准 / 跳过 / 改措辞，权限确认能允许 / 拒绝，同 Mac 的控制台；都经远控链路交给 Mac 办，
+/// 状态以 Mac 推回来的为准（`ConsoleRemoteChat`）。终端在 Mac 上看，这里不镜像。
+struct MobileConsoleView: View {
+    let tab: ClaudeHistoryTab
+    let consoleID: UUID
+    let chat: ConsoleRemoteChat
+    let showsBack: Bool
+    /// 露着、标签在前台：才跟 Mac 同步、才算「在看」（不发这个控制台的通知）。
+    let isActive: Bool
+
+    @Environment(\.codeExpandList) private var expandList
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var info: RemoteConsoleInfo? { tab.selectedConsole }
+    private var state: RemoteConsoleState { info.flatMap { RemoteConsoleState(rawValue: $0.state) } ?? .stopped }
+    private var isRunning: Bool { state == .running || state == .starting }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if let info {
+                banner(info)
+                MobileConsoleTranscript(chat: chat)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        MobileConsoleComposer(chat: chat)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 8)
+                    }
+            } else {
+                AgentHistoryStateView(icon: .warning,
+                                      title: String(localized: "这个控制台不在了", comment: "iOS 控制台：Mac 上删掉了或连接断了"),
+                                      detail: String(localized: "Mac 上删掉了它，或者和 Mac 的连接断了。", comment: "iOS 控制台"))
+            }
+        }
+        .background(M.bg)
+        // Mac 推来的版本号变了就去取变了的（只在露着时取；回来时补一次）。
+        .onChange(of: isActive && scenePhase == .active ? info?.revision : nil, initial: true) { _, revision in
+            guard let revision else { return }
+            chat.listed(revision: revision)
+        }
+        .onChange(of: isActive && scenePhase == .active, initial: true) { _, visible in
+            MobileConsoleNotifier.shared.setVisible(consoleID, visible)
+        }
+        .onDisappear { MobileConsoleNotifier.shared.setVisible(consoleID, false) }
+    }
+
+    // MARK: 顶栏
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            if let expandList {
+                CodeExpandListButton(action: expandList)
+            } else if showsBack {
+                Button { tab.closeConsole() } label: {
+                    MIcon(name: "back", size: 17, color: M.text2, weight: .semibold)
+                        .frame(width: M.minTarget, height: M.minTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(MPressStyle())
+                .accessibilityLabel(Text("返回会话列表"))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: info?.name ?? "")
+                    .font(M.sans(16, weight: .semibold)).foregroundStyle(M.text)
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle().fill(ConsoleCopy.stateTone(state, connected: info?.connected == true).mColor)
+                        .frame(width: 7, height: 7)
+                    Text(ConsoleCopy.state(state, connected: info?.connected == true))
+                    if let directory = info?.directory {
+                        Text(verbatim: "·")
+                        Text(verbatim: (directory as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1).truncationMode(.head)
+                    }
+                }
+                .font(M.sans(12.5)).foregroundStyle(M.text3)
+                .lineLimit(1)
+            }
+            .padding(.leading, showsBack || expandList != nil ? 0 : 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if chat.pending > 0 { ProgressView().padding(.trailing, 4) }
+            if info != nil { controls }
+        }
+        .frame(minHeight: 52)
+    }
+
+    private var controls: some View {
+        MMenu {
+            if isRunning {
+                Button { Task { await chat.restart() } } label: {
+                    Label(String(localized: "重新启动", comment: "控制台：重新启动 Claude"), systemImage: "arrow.clockwise")
+                }
+                Button(role: .destructive) { Task { await chat.stop() } } label: {
+                    Label(String(localized: "停止", comment: "控制台：停止 Claude"), systemImage: "stop.fill")
+                }
+            } else {
+                Button { Task { await chat.start() } } label: {
+                    Label(String(localized: "启动", comment: "控制台：启动 Claude"), systemImage: "play.fill")
+                }
+            }
+        } label: {
+            MIcon(name: "ellipsis", size: 16, color: M.text2)
+                .frame(width: M.minTarget, height: M.minTarget)
+                .contentShape(Rectangle())
+        }
+        .padding(.trailing, 4)
+        .accessibilityLabel(Text("控制台操作", comment: "iOS 控制台顶栏的菜单：启动、停止、重新启动"))
+    }
+
+    // MARK: 提示
+
+    @ViewBuilder private func banner(_ info: RemoteConsoleInfo) -> some View {
+        switch state {
+        case .stopped, .ended, .failed:
+            MobileConsoleBanner(icon: state == .failed ? "exclamationmark.triangle" : "pause.circle",
+                                tint: state == .failed ? M.danger : M.text3,
+                                text: bannerText(info),
+                                actionTitle: state == .stopped ? String(localized: "启动", comment: "控制台：启动 Claude")
+                                    : String(localized: "重新启动", comment: "控制台：重新启动 Claude")) {
+                Task { await chat.start() }
+            }
+        case .running where !info.connected:
+            MobileConsoleBanner(icon: "hourglass", tint: M.warning,
+                                text: String(localized: "正在等 Claude 连上聊天。第一次启动时要在 Mac 的终端里确认加载开发中的 channel。",
+                                             comment: "iOS 控制台：桥接还没连上"))
+        default:
+            EmptyView()
+        }
+    }
+
+    private func bannerText(_ info: RemoteConsoleInfo) -> String {
+        if state == .failed, let failure = info.failure, !failure.isEmpty { return failure }
+        return switch state {
+        case .ended: String(localized: "Claude 已退出。消息会排着，重新启动后交给 Claude。", comment: "iOS 控制台")
+        default: String(localized: "控制台没在运行。消息会排着，启动后交给 Claude。", comment: "iOS 控制台")
+        }
+    }
+}
+
+private struct MobileConsoleBanner: View {
+    let icon: String
+    let tint: Color
+    let text: String
+    var actionTitle: String? = nil
+    var action: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 14, weight: .medium)).foregroundStyle(tint)
+            Text(text).font(M.sans(13)).foregroundStyle(M.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if let actionTitle {
+                MBtn(title: actionTitle, kind: .tinted, height: 32, action: action).fixedSize()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(M.fillFaint)
+    }
+}
+
+// MARK: - 聊天
+
+/// 聊天记录：打开就在底部；在底部附近时来了新的跟着滚到底，往上翻着时不动。
+private struct MobileConsoleTranscript: View {
+    let chat: ConsoleRemoteChat
+    @State private var position = ScrollPosition(edge: .bottom)
+    /// 内容底边离可见区底边还有多远（0 = 在底部）。
+    @State private var bottomGap: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if chat.hasEarlier {
+                    Text("更早的记录在 Mac 上看", comment: "iOS 控制台：只同步了最近一页")
+                        .font(M.sans(12.5)).foregroundStyle(M.text4)
+                        .frame(maxWidth: .infinity)
+                }
+                if chat.isLoading, chat.items.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                } else if chat.items.isEmpty {
+                    VStack(spacing: 6) {
+                        Text("在这里和控制台里的 Claude 对话").font(M.sans(15, weight: .medium)).foregroundStyle(M.text2)
+                        Text("计划、提醒和需要你确认的操作也会出现在这里。", comment: "iOS 控制台空聊天的说明")
+                            .font(M.sans(13)).foregroundStyle(M.text3)
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 60)
+                }
+                ForEach(chat.items) { item in
+                    MobileConsoleItemView(item: item, chat: chat)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y
+                - geometry.containerSize.height
+        } action: { _, gap in
+            bottomGap = gap
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .mKeepsScrollContentInSafeArea()
+        .onChange(of: chat.items.last?.id) { _, _ in
+            // 在底部附近（或者刚读出来）：跟到底。懒栈按估计的高度排，一次常常差一截，再量两次。
+            guard bottomGap < 120 else { return }
+            pinToBottom()
+        }
+    }
+
+    private func pinToBottom() {
+        Task { @MainActor in
+            for _ in 0..<3 {
+                position.scrollTo(edge: .bottom)
+                try? await Task.sleep(for: .milliseconds(60))
+                if bottomGap <= 1 { return }
+            }
+        }
+    }
+}
+
+/// 一条记录。
+private struct MobileConsoleItemView: View {
+    let item: ConsoleChatItem
+    let chat: ConsoleRemoteChat
+
+    var body: some View {
+        switch item.kind {
+        case .plan: MobileConsolePlanCard(item: item, chat: chat)
+        case .permission: MobileConsolePermission(item: item, chat: chat)
+        case .status:
+            Text(verbatim: item.text)
+                .font(M.sans(12.5)).foregroundStyle(M.text4)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        case .message, .notify:
+            if item.role == .user { userBubble } else { claudeMessage }
+        }
+    }
+
+    private var userBubble: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 48)
+            VStack(alignment: .trailing, spacing: 6) {
+                if !item.text.isEmpty {
+                    Text(verbatim: item.text)
+                        .font(M.sans(16)).lineSpacing(3).foregroundStyle(M.text)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 14)
+                        .background(M.accent.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .agentTranscriptCopyMenu { item.text }
+                }
+                MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
+                HStack(spacing: 4) {
+                    if item.delivered == false {
+                        Image(systemName: "clock").font(.system(size: 10))
+                            .accessibilityLabel(Text("还没交给 Claude", comment: "控制台聊天：消息排队中"))
+                    }
+                    Text(item.date, style: .time)
+                }
+                .font(M.sans(11.5)).foregroundStyle(M.text4)
+            }
+        }
+    }
+
+    private var claudeMessage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: item.kind == .notify ? "bell" : "sparkles").font(.system(size: 11))
+                Text(item.kind == .notify ? String(localized: "Claude 提醒", comment: "控制台聊天：主动提醒的标签")
+                                          : String(localized: "Claude", comment: "控制台聊天：回复者"))
+                Text(item.date, style: .time).foregroundStyle(M.text4)
+            }
+            .font(M.sans(12.5)).foregroundStyle(item.kind == .notify ? M.warning : M.text3)
+            if !item.text.isEmpty {
+                AgentTranscriptMarkdown(text: item.text)
+                    .agentTranscriptCopyMenu { item.text }
+            }
+            MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - 附件
+
+/// 图片按需从 Mac 取来画缩略图（点开看大图），别的文件一枚卡片。
+private struct MobileConsoleAttachments: View {
+    let attachments: [ConsoleStoredAttachment]
+    let chat: ConsoleRemoteChat
+    let alignment: HorizontalAlignment
+
+    var body: some View {
+        if !attachments.isEmpty {
+            VStack(alignment: alignment, spacing: 6) {
+                ForEach(attachments) { attachment in
+                    if attachment.info.isImage {
+                        MobileConsoleImage(info: attachment.info, chat: chat)
+                    } else {
+                        MobileConsoleFileChip(name: attachment.info.name, size: attachment.info.size)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MobileConsoleImage: View {
+    let info: ConsoleAttachmentInfo
+    let chat: ConsoleRemoteChat
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var viewing = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Button { viewing = true } label: {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: min(260, image.size.width), maxHeight: min(220, image.size.height))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(M.border))
+                }
+                .buttonStyle(MPressStyle())
+                .accessibilityLabel(Text(verbatim: info.name))
+                .fullScreenCover(isPresented: $viewing) {
+                    MobileConsoleImageViewer(image: image, name: info.name)
+                }
+            } else if failed {
+                MobileConsoleFileChip(name: info.name, size: info.size)
+            } else {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(M.fillFaint)
+                    .frame(width: 160, height: 110)
+                    .overlay(ProgressView())
+            }
+        }
+        .task(id: info.id) {
+            guard image == nil else { return }
+            if let data = await chat.attachment(info), let decoded = UIImage(data: data) {
+                image = decoded
+            } else {
+                failed = true
+            }
+        }
+    }
+}
+
+private struct MobileConsoleImageViewer: View {
+    let image: UIImage
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black)
+                .navigationTitle(Text(verbatim: name))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "完成")) { dismiss() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(item: Image(uiImage: image), preview: SharePreview(name, image: Image(uiImage: image)))
+                    }
+                }
+        }
+    }
+}
+
+private struct MobileConsoleFileChip: View {
+    let name: String
+    let size: Int64
+    var onRemove: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            MIcon(name: "file", size: 15, color: M.text3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: name).font(M.sans(13.5)).foregroundStyle(M.text).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                    .font(M.sans(11.5)).foregroundStyle(M.text4)
+            }
+            if let onRemove {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(M.text4)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(MPressStyle())
+                .accessibilityLabel(Text("移除附件"))
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, onRemove == nil ? 12 : 2)
+        .padding(.vertical, onRemove == nil ? 8 : 2)
+        .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+// MARK: - 计划卡片
+
+/// 计划卡片：每一项一行，带「批准 / 跳过 / 改措辞」。按钮只是告诉 Claude 做哪几项（同 Mac 的 `ConsolePlanCardView`）。
+private struct MobileConsolePlanCard: View {
+    let item: ConsoleChatItem
+    let chat: ConsoleRemoteChat
+    @State private var editing: ConsolePlanItem?
+
+    var body: some View {
+        if let plan = item.plan {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "checklist").font(.system(size: 14, weight: .medium)).foregroundStyle(M.accent)
+                    Text(verbatim: plan.title).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    let done = ConsoleCopy.handledCount(plan, states: item.itemStates)
+                    Text(verbatim: "\(done)/\(plan.items.count)")
+                        .font(M.sans(11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(done == plan.items.count ? M.success : M.text3)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(M.fillFaint, in: Capsule())
+                }
+                .padding(14)
+                if !item.text.isEmpty, item.text != plan.title {
+                    AgentTranscriptMarkdown(text: item.text)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                }
+                ForEach(plan.items) { planItem in
+                    Rectangle().fill(M.divider).frame(height: 1)
+                    MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key]) { action in
+                        if action == .edit {
+                            editing = planItem
+                        } else {
+                            Task { await chat.planAction(item: item, key: planItem.key, action: action) }
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.border))
+            .sheet(item: $editing) { planItem in
+                MobileConsoleDraftEditor(planItem: planItem,
+                                         current: item.itemStates?[planItem.key]?.draft ?? planItem.draft ?? "") { text in
+                    Task { await chat.planAction(item: item, key: planItem.key, action: .edit, draft: text) }
+                }
+            }
+        }
+    }
+}
+
+private struct MobileConsolePlanItemRow: View {
+    let planItem: ConsolePlanItem
+    let state: ConsoleItemState?
+    let onAction: (ConsoleWire.PlanAction) -> Void
+    @State private var expanded = false
+
+    private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
+    private var draft: String? { state?.draft ?? planItem.draft }
+    private var isPending: Bool { status == ConsoleWire.ItemStatus.pending }
+    private var hasDetail: Bool { planItem.detail != nil || draft != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: planItem.key)
+                    .font(M.mono(11.5)).foregroundStyle(M.text3)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                Spacer(minLength: 4)
+                let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true)
+                Text(badge.title)
+                    .font(M.sans(11.5, weight: .medium)).foregroundStyle(badge.tone.mColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(badge.tone.mColor.opacity(0.12), in: Capsule())
+            }
+            Text(verbatim: planItem.summary)
+                .font(M.sans(15)).lineSpacing(3).foregroundStyle(M.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let note = state?.note, !note.isEmpty {
+                AgentTranscriptMarkdown(text: note).foregroundStyle(M.text2)
+            }
+            if hasDetail {
+                Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                        Text("详情")
+                    }
+                    .font(M.sans(13)).foregroundStyle(M.text3)
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let detail = planItem.detail { AgentTranscriptMarkdown(text: detail) }
+                    if let draft {
+                        Text("要发出的内容").font(M.sans(12.5)).foregroundStyle(M.text3)
+                        AgentTranscriptMarkdown(text: draft)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+            if isPending {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    if draft != nil {
+                        MBtn(title: String(localized: "改措辞", comment: "计划卡片：修改要发出的草稿"), kind: .secondary,
+                             height: 36) { onAction(.edit) }
+                            .fixedSize()
+                    }
+                    MBtn(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), kind: .secondary, height: 36) {
+                        onAction(.skip)
+                    }
+                    .fixedSize()
+                    if planItem.contested != true {
+                        MBtn(title: String(localized: "批准", comment: "计划卡片：批准这一项"), height: 36) {
+                            onAction(.approve)
+                        }
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 改措辞：改完交给 Claude 替换这一项的草稿（不算批准）。
+private struct MobileConsoleDraftEditor: View {
+    let planItem: ConsolePlanItem
+    let current: String
+    let onSubmit: (String) -> Void
+    @State private var text = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: planItem.key).font(M.mono(12.5)).foregroundStyle(M.text3)
+                TextEditor(text: $text)
+                    .font(M.mono(14))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(M.inputBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text("改措辞不等于批准：Claude 换上新草稿后，这一项仍然等你批准。")
+                    .font(M.sans(12.5)).foregroundStyle(M.text3)
+            }
+            .padding(16)
+            .navigationTitle(Text("改措辞"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "取消")) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "交给 Claude", comment: "改措辞：提交新草稿")) {
+                        onSubmit(text)
+                        dismiss()
+                    }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .onAppear { text = current }
+    }
+}
+
+// MARK: - 权限确认
+
+/// Claude Code 的工具权限确认（Mac 终端里那个对话框的转发）。哪边先答算哪边。
+private struct MobileConsolePermission: View {
+    let item: ConsoleChatItem
+    let chat: ConsoleRemoteChat
+
+    var body: some View {
+        if let request = item.permission {
+            if let verdict = item.verdict {
+                HStack(spacing: 6) {
+                    Image(systemName: verdict == "allow" ? "checkmark.shield" : verdict == "deny" ? "xmark.shield" : "shield")
+                    Text(ConsoleCopy.permissionVerdict(verdict, tool: request.toolName))
+                }
+                .font(M.sans(13)).foregroundStyle(M.text3)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.shield").foregroundStyle(M.warning)
+                        Text("Claude 请求权限", comment: "控制台：工具权限确认的标题")
+                            .font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)
+                        Spacer(minLength: 4)
+                        Text(verbatim: request.toolName).font(M.mono(12.5)).foregroundStyle(M.text2)
+                    }
+                    if !request.description.isEmpty {
+                        Text(verbatim: request.description).font(M.sans(14.5)).foregroundStyle(M.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let preview = request.inputPreview, !preview.isEmpty, preview != request.description {
+                        Text(verbatim: preview)
+                            .font(M.mono(12.5)).foregroundStyle(M.text2)
+                            .lineLimit(12)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        MBtn(title: String(localized: "拒绝"), kind: .secondary, height: 38) {
+                            Task { await chat.answerPermission(item: item, allow: false) }
+                        }
+                        .fixedSize()
+                        MBtn(title: String(localized: "允许"), height: 38) {
+                            Task { await chat.answerPermission(item: item, allow: true) }
+                        }
+                        .fixedSize()
+                    }
+                }
+                .padding(14)
+                .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)))
+            }
+        }
+    }
+}
+
+// MARK: - 输入区
+
+/// 输入框、附件（照片、文件）、发送。附件每个最多 `RemoteConsoleLimits.attachmentBytes`；照片转成 JPEG 再发
+///（HEIC 之类 Claude 不一定读得了），长边超过 2048 先缩。
+private struct MobileConsoleComposer: View {
+    let chat: ConsoleRemoteChat
+    @State private var text = ""
+    @State private var files: [RemoteConsoleRequest.File] = []
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var pickingPhotos = false
+    @State private var importing = false
+    @State private var problem: String?
+    @State private var sending = false
+    @FocusState private var focused: Bool
+    @Environment(\.mAccent) private var accent
+
+    private var canSend: Bool {
+        !sending && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: MRadius.concentric(34 / 2, inset: 8), style: .continuous)
+        VStack(alignment: .leading, spacing: 6) {
+            if let message = problem ?? chat.error {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(M.sans(12.5)).foregroundStyle(M.warning)
+                    .padding(.leading, 10)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if !files.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(files.enumerated()), id: \.offset) { index, file in
+                                MobileConsoleFileChip(name: file.name, size: Int64(file.data.count)) {
+                                    files.remove(at: index)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 10)
+                    }
+                    .scrollIndicators(.never)
+                }
+                TextField(String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"), text: $text, axis: .vertical)
+                    .font(M.sans(16)).foregroundStyle(M.text)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
+                        send()
+                        return .handled
+                    }
+                HStack(spacing: 2) {
+                    attachMenu
+                    Spacer(minLength: 4)
+                    Button(action: send) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(canSend ? accent : M.text4.opacity(0.5)))
+                    }
+                    .buttonStyle(MPressStyle())
+                    .disabled(!canSend)
+                    .accessibilityLabel(Text("发送"))
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                }
+                .padding(.leading, 6).padding(.trailing, 8).padding(.bottom, 8)
+            }
+            .mComposerSurface(shape)
+            .contentShape(shape)
+            .onTapGesture { focused = true }
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
+        .onChange(of: photos) { _, picked in
+            guard !picked.isEmpty else { return }
+            photos = []
+            Task { await addPhotos(picked) }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for url in urls { addFile(url) }
+        }
+    }
+
+    private var attachMenu: some View {
+        MMenu {
+            Button { pickingPhotos = true } label: {
+                Label(String(localized: "照片", comment: "控制台聊天：附加照片"), systemImage: "photo")
+            }
+            Button { importing = true } label: {
+                Label(String(localized: "文件", comment: "控制台聊天：附加文件"), systemImage: "doc")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(M.text2)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
+    }
+
+    private func send() {
+        guard canSend else { return }
+        let message = text
+        let attached = files
+        sending = true
+        problem = nil
+        Task {
+            if await chat.send(text: message, files: attached) {
+                text = ""
+                files = []
+            }
+            sending = false
+        }
+    }
+
+    private func addPhotos(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let jpeg = MobileConsoleImageEncoding.jpeg(from: data) else {
+                problem = String(localized: "有一张照片读不出来", comment: "控制台聊天：照片读取失败")
+                continue
+            }
+            append(RemoteConsoleRequest.File(name: "IMG-\(String(UUID().uuidString.prefix(6))).jpg", data: jpeg))
+        }
+    }
+
+    private func addFile(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            problem = String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败")
+            return
+        }
+        append(RemoteConsoleRequest.File(name: url.lastPathComponent, data: data))
+    }
+
+    private func append(_ file: RemoteConsoleRequest.File) {
+        guard file.data.count <= RemoteConsoleLimits.attachmentBytes else {
+            problem = String(localized: "「\(file.name)」太大了，从手机最多发 \(RemoteConsoleLimits.attachmentBytes / 1_000_000) MB",
+                              comment: "iOS 控制台：附件超过上限")
+            return
+        }
+        problem = nil
+        files.append(file)
+    }
+}
+
+/// 照片转 JPEG（长边超过 2048 先缩）；还超过上限就再压一档。
+nonisolated enum MobileConsoleImageEncoding {
+    static let maxSide: CGFloat = 2048
+
+    static func jpeg(from data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxSide ? maxSide / longest : 1
+        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        for quality in [0.85, 0.7, 0.5] as [CGFloat] {
+            if let jpeg = resized.jpegData(compressionQuality: quality), jpeg.count <= RemoteConsoleLimits.attachmentBytes {
+                return jpeg
+            }
+        }
+        return nil
+    }
+}

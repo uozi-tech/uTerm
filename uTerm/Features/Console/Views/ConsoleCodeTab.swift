@@ -19,34 +19,20 @@ struct CodeTabConsoles {
     }
 }
 
-/// 侧栏顶上「控制台」那一组：组名带「＋」，下面一个控制台一行（状态点、名字、状态）。点一行右边换成它的聊天。
+/// 侧栏顶上「控制台」那一组（有控制台才出）：组名，下面一个控制台一行（状态点、名字、状态）。点一行右边换成它的聊天，
+/// 右键编辑 / 删除。新建在「＋」起始页与「≡」菜单里（`CodeTabModel.newConsole`）。
 struct ConsoleCodeSidebarSection: View {
     let consoles: CodeTabConsoles
     let code: CodeTabModel
-    @State private var editing: ConsoleProfile?
     @State private var deleting: ConsoleProfile?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 4) {
-                Text("控制台")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(UD.text3)
-                Spacer(minLength: 4)
-                Button { editing = ConsoleProfile(name: "", directory: "") } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .medium))
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.udPlain)
-                .iconButtonHover(cornerRadius: 5)
-                .help(String(localized: "新建控制台"))
-                .accessibilityLabel(Text("新建控制台"))
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 6)
-            .frame(height: 26)
+            Text("控制台")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(UD.text3)
+                .padding(.leading, 10)
+                .frame(height: 24, alignment: .center)
             ForEach(consoles.store.profiles) { profile in
                 ConsoleSidebarRow(profile: profile, state: consoles.runtime.state(for: profile.id),
                                   hub: consoles.runtime.hub(for: profile.id),
@@ -54,7 +40,7 @@ struct ConsoleCodeSidebarSection: View {
                     .contentShape(Rectangle())
                     .onTapGesture { code.selectConsole(profile.id) }
                     .contextMenu {
-                        Button("编辑控制台…") { editing = profile }
+                        Button("编辑控制台…") { code.consoleEditor = profile }
                         Divider()
                         Button("删除控制台…", role: .destructive) { deleting = profile }
                     }
@@ -62,14 +48,8 @@ struct ConsoleCodeSidebarSection: View {
         }
         .padding(.horizontal, 6)
         .padding(.top, 6)
-        .padding(.bottom, 4)
+        .padding(.bottom, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1).padding(.horizontal, 10) }
-        .sheet(item: $editing) { profile in
-            ConsoleProfileEditor(profile: profile, isNew: consoles.store.profile(profile.id) == nil) { saved in
-                consoles.store.upsert(saved)
-                code.selectConsole(saved.id)
-            }
-        }
         .consoleDeleteConfirmation(profile: $deleting) { profile in
             consoles.runtime.remove(profile.id)
             code.consoleRemoved(profile.id)
@@ -112,8 +92,9 @@ private struct ConsoleSidebarRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(isSelected ? UD.rowSelected : hovering ? UD.rowHover : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        // 同历史列表的行：选中是中性的灰（`AgentHistoryRowBackground.selected`），不用跟着强调色的 `rowSelected`。
+        .background(isSelected ? AgentHistoryRowBackground.selected : hovering ? UD.rowHover : Color.clear,
+                    in: RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous))
         .onHover { hovering = $0 }
     }
 }
@@ -121,22 +102,24 @@ private struct ConsoleSidebarRow: View {
 /// 控制台状态在界面上的说法。
 enum ConsoleStatePresentation {
     static func title(_ state: ConsoleRuntime.State, connected: Bool) -> String {
-        switch state {
-        case .stopped: String(localized: "未运行", comment: "控制台状态")
-        case .starting: String(localized: "正在启动…", comment: "控制台状态")
-        case .running: connected ? String(localized: "运行中", comment: "控制台状态")
-            : String(localized: "运行中，聊天未连上", comment: "控制台状态：Claude 在跑但桥接没连上")
-        case .ended: String(localized: "Claude 已退出", comment: "控制台状态")
-        case .failed: String(localized: "启动失败", comment: "控制台状态")
-        }
+        ConsoleCopy.state(ConsoleRemote.stateName(state), connected: connected)
     }
 
     static func color(_ state: ConsoleRuntime.State, connected: Bool) -> Color {
-        switch state {
-        case .running: connected ? UD.success : UD.warning
-        case .starting: UD.warning
-        case .failed: UD.danger
-        case .stopped, .ended: UD.text4
+        ConsoleCopy.stateTone(ConsoleRemote.stateName(state), connected: connected).color
+    }
+}
+
+extension ConsoleCopy.Tone {
+    var color: Color {
+        switch self {
+        case .accent: UD.accent
+        case .success: UD.success
+        case .warning: UD.warning
+        case .danger: UD.danger
+        case .neutral: UD.text2
+        case .secondary: UD.text3
+        case .muted: UD.text4
         }
     }
 }
@@ -179,6 +162,9 @@ struct ConsoleDetailView: View {
                 }
             }
         }
+        // 正看着它：它的新消息不发系统通知（`ConsoleNotifier`）。
+        .onAppear { ConsoleNotifier.shared.setVisible(profile.id, true) }
+        .onDisappear { ConsoleNotifier.shared.setVisible(profile.id, false) }
         .onChange(of: state, initial: true) { _, now in
             // 刚启动、Claude 还没连上聊天时把终端打开：第一次加载开发中的 channel 要在终端里确认。
             if now == .starting || (now == .running && !hub.isBridgeConnected) { showsTerminal = true }
@@ -274,13 +260,15 @@ struct ConsoleDetailView: View {
     }
 }
 
-/// 新建 / 编辑控制台。
+/// 新建 / 编辑控制台。同 App 里别的编辑面板（端口转发、主机）：标题一行，下面字段一个一个往下排（名字在上、输入框在下），
+/// 底部一行操作。只有工作目录是必填的；错误只在填了不合规矩的东西时出现，空着就是「创建」按钮灰着。
 struct ConsoleProfileEditor: View {
     @State var profile: ConsoleProfile
     let isNew: Bool
     let onSave: (ConsoleProfile) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var model = ""
+    @State private var remoteControl = false
 
     init(profile: ConsoleProfile, isNew: Bool, onSave: @escaping (ConsoleProfile) -> Void) {
         _profile = State(initialValue: profile)
@@ -288,54 +276,138 @@ struct ConsoleProfileEditor: View {
         self.onSave = onSave
     }
 
-    private var validation: String? {
-        if profile.directory.isEmpty { return String(localized: "请选择工作目录") }
-        var candidate = profile
-        candidate.model = model.isEmpty ? nil : model
+    private var candidate: ConsoleProfile {
+        var saved = profile
+        saved.directory = profile.directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.model = model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model.trimmingCharacters(in: .whitespaces)
+        saved.remoteControl = remoteControl ? true : nil
+        if saved.name.trimmingCharacters(in: .whitespaces).isEmpty {
+            saved.name = ConsoleProfile.defaultName(for: saved.directory)
+        }
+        return saved
+    }
+
+    /// 拼不出启动命令的原因（按字段归位）；目录空着不算错，只是不能创建。
+    private var failure: ConsoleLaunchCommand.Failure? {
+        guard !candidate.directory.isEmpty else { return nil }
         if case .failure(let failure) = ConsoleLaunchCommand.make(profile: candidate, mcpConfigPath: "/tmp/mcp.json") {
-            return failure.message
+            return failure
         }
         return nil
     }
 
+    private var canSave: Bool { !candidate.directory.isEmpty && failure == nil }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(isNew ? "新建控制台" : "编辑控制台").font(.headline)
-            Form {
-                TextField(String(localized: "名称"), text: $profile.name,
-                          prompt: Text(verbatim: ConsoleProfile.defaultName(for: profile.directory)))
-                HStack {
-                    TextField(String(localized: "工作目录"), text: $profile.directory, prompt: Text(verbatim: "/Users/…"))
-                    Button("选择…", action: chooseDirectory)
-                }
-                TextField(String(localized: "开场白"), text: $profile.startPrompt,
-                          prompt: Text(verbatim: "/triage"))
-                TextField(String(localized: "模型（可选）"), text: $model, prompt: Text(verbatim: "opus"))
-            }
-            .formStyle(.grouped)
-            Text("启动后 Claude Code 会在这个目录里运行，并把开场白当作第一句话（通常是一个技能，例如控制台工作流）。第一次启动时终端里会问是否加载开发中的 channel，需要你在终端里确认。")
-                .font(UD.caption).foregroundStyle(UD.text3).fixedSize(horizontal: false, vertical: true)
-            if let validation {
-                Text(validation).font(UD.caption).foregroundStyle(UD.danger)
-            }
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "取消"), style: .secondary) { dismiss() }
-                UDButton(title: isNew ? String(localized: "创建") : String(localized: "保存")) {
-                    var saved = profile
-                    saved.model = model.isEmpty ? nil : model
-                    if saved.name.trimmingCharacters(in: .whitespaces).isEmpty {
-                        saved.name = ConsoleProfile.defaultName(for: saved.directory)
+        VStack(spacing: 0) {
+            header
+            Rectangle().fill(UD.border).frame(height: 1)
+            fields
+            Rectangle().fill(UD.border).frame(height: 1)
+            footer
+        }
+        .frame(width: 480)
+        .background(UD.bg)
+        .onAppear {
+            model = profile.model ?? ""
+            remoteControl = profile.remoteControl == true
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(isNew ? "新建控制台" : "编辑控制台")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(UD.text)
+            Text("在一个目录里常驻一个 Claude Code，在这里和它聊天、批准它的计划。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(UD.text3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 16)
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            FormField(label: String(localized: "工作目录")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        UDTextField(placeholder: "/Users/…", text: $profile.directory,
+                                    errorMessage: failure == .directory ? failure?.message : nil, monospaced: true)
+                        UDButton(title: String(localized: "选择…"), style: .secondary, action: chooseDirectory)
                     }
-                    onSave(saved)
-                    dismiss()
+                    if failure != .directory {
+                        hint(String(localized: "Claude Code 在这里运行，项目的 CLAUDE.md 与技能从这里读。"), isError: false)
+                    }
                 }
-                .disabled(validation != nil)
+            }
+            FormField(label: String(localized: "名称")) {
+                UDTextField(placeholder: ConsoleProfile.defaultName(for: profile.directory).isEmpty
+                                ? String(localized: "默认用目录名") : ConsoleProfile.defaultName(for: profile.directory),
+                            text: $profile.name)
+            }
+            FormField(label: String(localized: "开场白")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    UDTextField(placeholder: "/triage", text: $profile.startPrompt,
+                                errorMessage: failure == .startPrompt ? failure?.message : nil, monospaced: true)
+                    if failure != .startPrompt {
+                        hint(String(localized: "启动后作为第一句话交给 Claude，通常是一个技能。可以空着。"), isError: false)
+                    }
+                }
+            }
+            FormField(label: String(localized: "模型（可选）")) {
+                UDTextField(placeholder: String(localized: "默认", comment: "新建控制台：模型留空时用 Claude Code 自己的缺省"),
+                            text: $model, errorMessage: failure == .model ? failure?.message : nil)
+            }
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("推送到手机")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(UD.text)
+                    Text("带上 Claude Code 的 Remote Control：要你决定时经 Claude App 推送到手机（需要登录 claude.ai 账号）。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(UD.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                UDToggle($remoteControl)
+            }
+            if let failure, ![.directory, .startPrompt, .model].contains(failure) {
+                hint(failure.message, isError: true)
             }
         }
-        .padding(18)
-        .frame(width: 520)
-        .onAppear { model = profile.model ?? "" }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Label("第一次启动时，终端里要确认加载开发中的 channel", systemImage: "info.circle")
+                .font(.system(size: 11))
+                .foregroundStyle(UD.text3)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            UDButton(title: String(localized: "取消"), style: .secondary) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            UDButton(title: isNew ? String(localized: "创建") : String(localized: "保存")) {
+                onSave(candidate)
+                dismiss()
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canSave)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+    }
+
+    @ViewBuilder private func hint(_ text: String?, isError: Bool) -> some View {
+        if let text {
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundStyle(isError ? UD.danger : UD.text3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func chooseDirectory() {
@@ -345,7 +417,6 @@ struct ConsoleProfileEditor: View {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             profile.directory = url.path
-            if profile.name.isEmpty { profile.name = ConsoleProfile.defaultName(for: url.path) }
         }
     }
 }

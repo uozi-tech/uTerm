@@ -118,6 +118,8 @@ final class RemoteMacClient: Identifiable {
     /// 这条连接上最新收到的 Mac 的 Code 标签页（63 号消息）。nil = 还没收到：老 Mac 不发、刚连上、断开了。
     /// 那时设备照旧把每个会话开成终端标签页。新 Mac 先发它再发会话列表，收到列表时它已经在了。
     private(set) var codeTabs: [RemoteCodeTabInfo]?
+    /// 这条连接上最新收到的 Mac 的控制台（66 号消息）。nil = 还没收到（老 Mac 不发、刚连上、断开了）。
+    private(set) var consoles: [RemoteConsoleInfo]?
     /// Mac 上的人拒绝了配对（或没有确认）。再连只会再弹一次审批，自动重连到此为止。
     private(set) var pairingRefused = false
     /// 握手后才知道的 Mac 设备 ID（「忘记这台 Mac」要用）。
@@ -181,6 +183,40 @@ final class RemoteMacClient: Identifiable {
     func codeRunSessionIDs(serverIDs: Set<UUID>) -> Set<UUID> {
         let tabs = (codeTabs ?? []).mirroredPerHost.filter { serverIDs.contains($0.serverID) }
         return Set(tabs.flatMap { $0.runs.filter { AgentHistoryTool(rawValue: $0.tool) != nil }.map(\.session) })
+    }
+
+    /// Mac 会报它的控制台、认得设备对控制台的请求（`consoles`）。
+    var supportsConsoles: Bool { macFeatures.contains(RemoteFeature.consoles) }
+
+    /// 对 Mac 上的一个控制台做一件事（`RemoteConsoleRequest`），返回 Mac 的回复。Mac 做不成抛 `RemoteAttachError.rejected`
+    ///（带给人看的原因），连不上抛连接失败，老 Mac 不认抛 `.rejected`。
+    func performConsoleRequest(_ request: RemoteConsoleRequest) async throws -> RemoteConsoleReply {
+        await connect()
+        guard state == .connected, let link else { throw connectionFailure }
+        guard supportsConsoles else {
+            throw RemoteAttachError.rejected(String(localized: "这台 Mac 上的 uTerm 版本太旧，不能远程使用控制台。把 Mac 上的 uTerm 更新到最新版后再试"))
+        }
+        let reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteConsoleReply, Error>) in
+            consoleWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.consoleRequest, payload: RemoteJSON.encode(request)))
+        }
+        if let error = reply.error { throw RemoteAttachError.rejected(error) }
+        return reply
+    }
+
+    /// 收到 Mac 的控制台列表。一样的不写。
+    func receiveConsoles(_ update: RemoteConsolesUpdate) {
+        guard consoles != update.consoles else { return }
+        consoles = update.consoles
+        Self.consolesChanged?(self)
+    }
+
+    /// 任何一台 Mac 推来的控制台列表变了（iOS 据此发本地通知，`MobileConsoleNotifier`）。没人接为 nil。
+    static var consolesChanged: (@MainActor (RemoteMacClient) -> Void)?
+
+    /// 收到 Mac 对控制台请求的回复（测试直接调）。不是在等的那一次就丢掉。
+    func receiveConsoleReply(_ reply: RemoteConsoleReply) {
+        consoleWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
     }
 
     /// Mac 也报 SSH 主机的 Code 标签页、能在它们里面做事（`code-tab-hosts`）。
@@ -283,6 +319,7 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var desktopWaiters: [UUID: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>] = [:]
     @ObservationIgnored private var localShellWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var codeTabActionWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
+    @ObservationIgnored private var consoleWaiters: [UUID: CheckedContinuation<RemoteConsoleReply, Error>] = [:]
     @ObservationIgnored private var workspaceWaiters: [UUID: CheckedContinuation<RemoteLocalWorkspaces?, Never>] = [:]
     @ObservationIgnored private var imageWaiters: [UUID: CheckedContinuation<RemoteTerminalImageResult, Error>] = [:]
     @ObservationIgnored private var vouchWaiters: [UUID: CheckedContinuation<RemoteVouchResult, Error>] = [:]
@@ -729,6 +766,7 @@ final class RemoteMacClient: Identifiable {
         sessions = []
         listedSessionIDs = nil
         codeTabs = nil
+        consoles = nil
         programStatusBook.removeAllReports()
         if state == .connected || state == .connecting {
             failureIsPermanent = false
@@ -747,6 +785,8 @@ final class RemoteMacClient: Identifiable {
         localShellWaiters.removeAll()
         for (_, waiter) in codeTabActionWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         codeTabActionWaiters.removeAll()
+        for (_, waiter) in consoleWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
+        consoleWaiters.removeAll()
         for (_, waiter) in workspaceWaiters { waiter.resume(returning: nil) }
         workspaceWaiters.removeAll()
         for (_, waiter) in imageWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
@@ -869,6 +909,13 @@ final class RemoteMacClient: Identifiable {
         case .codeTabActionResult:
             guard let result = try? RemoteJSON.decode(RemoteCodeTabActionResult.self, from: message.payload) else { return }
             receiveCodeTabActionResult(result)
+        case .consoles:
+            if let update = try? RemoteJSON.decode(RemoteConsolesUpdate.self, from: message.payload) {
+                receiveConsoles(update)
+            }
+        case .consoleReply:
+            guard let reply = try? RemoteJSON.decode(RemoteConsoleReply.self, from: message.payload) else { return }
+            receiveConsoleReply(reply)
         case .terminalImageResult:
             guard let result = try? RemoteJSON.decode(RemoteTerminalImageResult.self, from: message.payload),
                   let waiter = imageWaiters.removeValue(forKey: result.requestID) else { return }

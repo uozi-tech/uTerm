@@ -25,10 +25,13 @@ protocol RemoteHostSessions: AnyObject {
     /// Mac 上的 Code 标签页（63 号消息，`RemoteCodeTabInfo`）。nil = 没有这份信息（远控进程里 App 还没交来过、
     /// App 是不报它的老版本）：那时一条 63 都不发，设备照旧把每个会话开成终端标签页。
     func codeTabs() -> [RemoteCodeTabInfo]?
+    /// Mac 上的控制台（66 号消息）。nil = 没有这份信息（远控进程里 App 还没交来过、App 是不报它的老版本）：那时不发 66。
+    func consoles() -> [RemoteConsoleInfo]?
 }
 
 extension RemoteHostSessions {
     func codeTabs() -> [RemoteCodeTabInfo]? { nil }
+    func consoles() -> [RemoteConsoleInfo]? { nil }
 }
 
 /// 会话变化的回调。都在主线程上调。
@@ -44,6 +47,8 @@ struct RemoteHostSessionObserver {
     var orderChanged: () -> Void
     /// Code 标签页变了（`codeTabs()` 和上次报的不一样才报）。
     var codeTabsChanged: () -> Void = {}
+    /// 控制台变了（`consoles()` 和上次报的不一样才报）。
+    var consolesChanged: () -> Void = {}
 }
 
 /// 一条会话的远控视图。

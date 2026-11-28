@@ -1,0 +1,137 @@
+import Foundation
+import Observation
+
+/// 设备上看一台配对过的 Mac 上的一个控制台（两端共用：iOS 的 Code 标签页、Mac 控制 Mac 的窗口都只画）。
+///
+/// 聊天按版本号增量同步（`RemoteConsoles.swift`）：先取最近一页，之后列表里这个控制台的版本号一变就取「这之后变了的」，
+/// 按 id 换掉或接上。发消息、按卡片、答权限、起停都转给 Mac，做完 Mac 推来的列表版本号会变，聊天跟着更新。
+@MainActor
+@Observable
+final class ConsoleRemoteChat {
+    let consoleID: UUID
+    /// 聊天记录，按时间先后。
+    private(set) var items: [ConsoleChatItem] = []
+    /// 更早的记录这次没取（Mac 只给最近一页）。
+    private(set) var hasEarlier = false
+    /// 第一次取到之前为 true。
+    private(set) var isLoading = true
+    /// 最近一次没做成的原因（给人看的）。
+    var error: String?
+    /// 正在发的请求个数（按钮转圈）。
+    private(set) var pending = 0
+
+    @ObservationIgnored private let perform: (RemoteConsoleRequest) async throws -> RemoteConsoleReply
+    @ObservationIgnored private var revision: Int64?
+    @ObservationIgnored private var syncing = false
+    @ObservationIgnored private var resyncNeeded = false
+    @ObservationIgnored private var attachmentCache: [String: Data] = [:]
+
+    /// `perform` 把请求交给 Mac（`RemoteMacClient.performConsoleRequest`，测试换成假的）。
+    init(consoleID: UUID, perform: @escaping (RemoteConsoleRequest) async throws -> RemoteConsoleReply) {
+        self.consoleID = consoleID
+        self.perform = perform
+    }
+
+    convenience init(consoleID: UUID, client: RemoteMacClient) {
+        self.init(consoleID: consoleID) { [weak client] request in
+            guard let client else { throw RemoteProtocolError.closed }
+            return try await client.performConsoleRequest(request)
+        }
+    }
+
+    // MARK: - 同步
+
+    /// 列表里这个控制台的版本号（`RemoteConsoleInfo.revision`）：比手上的新就去取。连上 / 重连之后也调一次（`nil` = 不知道，取一次）。
+    func listed(revision listed: Int64?) {
+        if let listed, let revision, listed <= revision, !isLoading { return }
+        Task { await sync() }
+    }
+
+    /// 取变了的记录。同时只跑一次：跑着时又要取，跑完再取一次。
+    func sync() async {
+        guard !syncing else { resyncNeeded = true; return }
+        syncing = true
+        defer { syncing = false }
+        repeat {
+            resyncNeeded = false
+            do {
+                let reply = try await perform(RemoteConsoleRequest(action: .history, console: consoleID, since: revision))
+                apply(reply)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            isLoading = false
+        } while resyncNeeded
+    }
+
+    /// 合进一次 `history` 回复（测试直接调）。
+    func apply(_ reply: RemoteConsoleReply) {
+        let incoming = reply.items ?? []
+        if reply.reset == true {
+            items = incoming
+            hasEarlier = reply.hasEarlier ?? false
+        } else {
+            var index = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for item in incoming {
+                if let at = index[item.id] {
+                    items[at] = item
+                } else {
+                    index[item.id] = items.count
+                    items.append(item)
+                }
+            }
+            if items.count > ConsoleChatArchive.capacity { items.removeFirst(items.count - ConsoleChatArchive.capacity) }
+        }
+        if let next = reply.revision { revision = max(revision ?? next, next) }
+    }
+
+    // MARK: - 操作
+
+    @discardableResult
+    func send(text: String, files: [RemoteConsoleRequest.File] = []) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !files.isEmpty else { return false }
+        return await run(RemoteConsoleRequest(action: .send, console: consoleID, text: trimmed,
+                                              files: files.isEmpty ? nil : files))
+    }
+
+    func planAction(item: ConsoleChatItem, key: String, action: ConsoleWire.PlanAction, draft: String? = nil) async {
+        await run(RemoteConsoleRequest(action: .planAction, console: consoleID, item: item.id, key: key,
+                                       planAction: action.rawValue, draft: draft))
+    }
+
+    func answerPermission(item: ConsoleChatItem, allow: Bool) async {
+        await run(RemoteConsoleRequest(action: .permission, console: consoleID, item: item.id, allow: allow))
+    }
+
+    func start() async { await run(RemoteConsoleRequest(action: .start, console: consoleID)) }
+    func stop() async { await run(RemoteConsoleRequest(action: .stop, console: consoleID)) }
+    func restart() async { await run(RemoteConsoleRequest(action: .restart, console: consoleID)) }
+
+    /// 附件内容（图片缩略图、打开文件）。取过的留着。
+    func attachment(_ info: ConsoleAttachmentInfo) async -> Data? {
+        if let cached = attachmentCache[info.id] { return cached }
+        guard info.size <= RemoteConsoleLimits.attachmentBytes else { return nil }
+        guard let reply = try? await perform(RemoteConsoleRequest(action: .attachment, console: consoleID,
+                                                                  attachment: info.id)),
+              let data = reply.data else { return nil }
+        attachmentCache[info.id] = data
+        return data
+    }
+
+    @discardableResult
+    private func run(_ request: RemoteConsoleRequest) async -> Bool {
+        pending += 1
+        defer { pending -= 1 }
+        do {
+            _ = try await perform(request)
+            error = nil
+            await sync()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+}

@@ -170,6 +170,8 @@ struct AgentHistorySessionList: View {
     var onResume: ((AgentHistorySessionFile) -> Void)? = nil
     /// 列表上面另挂的一块（本机 Code 标签页的「控制台」一组）。搜索时不显示。
     var topSection: AnyView? = nil
+    /// 「≡」菜单里的「新建控制台…」（本机 Code 标签页）；nil = 不出。
+    var onNewConsole: (() -> Void)? = nil
 
     @AppStorage(DefaultsKey.agentHistoryGrouping) private var groupingRaw = AgentHistoryGrouping.default.rawValue
     @AppStorage(DefaultsKey.agentHistoryShownTools) private var shownToolsRaw = ""
@@ -357,6 +359,10 @@ struct AgentHistorySessionList: View {
             groupingRaw = AgentHistoryGrouping.default.rawValue
             shownToolsRaw = ""
         })
+        if let onNewConsole {
+            items.append(.divider())
+            items.append(UDMenuItem(label: String(localized: "新建控制台…")) { onNewConsole() })
+        }
         items.append(.divider())
         items.append(UDMenuItem(label: String(localized: "刷新")) { Task { await history.reload() } })
         if let onCollapse {

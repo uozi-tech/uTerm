@@ -1,0 +1,182 @@
+import XCTest
+@preconcurrency import Network
+@testable import uTerm
+
+/// 控制台经远控链路到设备上（66 号列表、67 / 68 号请求与回复）：线格式、聊天的增量同步（版本号）、Mac 上办请求的规则，
+/// 以及真的 `RemoteMacClient` 对真的 `RemoteHostServer` 走一遍：列表推到设备、设备取聊天、发消息、按卡片、答权限。
+/// 控制台是假的（临时目录里的聊天，不起 Claude）。
+@MainActor
+final class RemoteConsoleTests: XCTestCase {
+    private var directory: URL!
+    private var suite: String!
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appending(path: "remote-console-\(UUID().uuidString.prefix(6))")
+        suite = "remote-console-\(UUID().uuidString)"
+    }
+
+    override func tearDown() async throws {
+        RemoteRegistrySessions.consoleCatalog = nil
+        UserDefaults().removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func fixture() -> (ConsoleProfileStore, ConsoleRuntime, ConsoleProfile) {
+        let store = ConsoleProfileStore(defaults: UserDefaults(suiteName: suite)!)
+        let base = directory!
+        let runtime = ConsoleRuntime(store: store, makeHub: { id in
+            ConsoleChatHub(consoleID: id, storage: ConsoleChatStorage(directory: base.appending(path: id.uuidString)))
+        })
+        let profile = ConsoleProfile(name: "nginx-ui", directory: "/srv/nginx-ui", startPrompt: "/triage")
+        store.upsert(profile)
+        return (store, runtime, profile)
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () async -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !(await condition()) {
+            if Date() > deadline { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    func test_wire_kinds_and_payloads_round_trip() throws {
+        XCTAssertEqual(RemoteMessage.Kind.consoles.rawValue, 66)
+        XCTAssertEqual(RemoteMessage.Kind.consoleRequest.rawValue, 67)
+        XCTAssertEqual(RemoteMessage.Kind.consoleReply.rawValue, 68)
+        XCTAssertTrue(RemoteConstants.localFeatures.contains(RemoteFeature.consoles))
+        let request = RemoteConsoleRequest(action: .send, console: UUID(), text: "批准 2155",
+                                           files: [.init(name: "a.png", data: Data([1, 2]))])
+        XCTAssertEqual(try RemoteJSON.decode(RemoteConsoleRequest.self, from: RemoteJSON.encode(request)), request)
+        let reply = RemoteConsoleReply(requestID: request.requestID, revision: 7,
+                                       items: [ConsoleChatItem(date: Date(timeIntervalSince1970: 1_795_000_000), role: .user,
+                                                                       kind: .message, text: "x")], reset: true)
+        XCTAssertEqual(try RemoteJSON.decode(RemoteConsoleReply.self, from: RemoteJSON.encode(reply)), reply)
+        var unknown = request
+        unknown.action = "teleport"
+        XCTAssertNil(unknown.knownAction, "更新的设备发来的动作：认不出，不解码失败")
+    }
+
+    /// 版本号：设备只取变了的记录；改了一条（送达、卡片状态）只回那一条；清空过或比这次启动还旧的请求整份重给。
+    func test_history_returns_only_what_changed_since_the_revision() throws {
+        let (_, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        try hub.send(text: "看一下", files: [])
+        let first = hub.remoteHistory(since: nil)
+        XCTAssertTrue(first.reset)
+        XCTAssertEqual(first.items.map(\.text), ["看一下"])
+
+        XCTAssertEqual(hub.remoteHistory(since: first.revision).items, [], "没变：什么都不给")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "好"), files: [])
+        let second = hub.remoteHistory(since: first.revision)
+        XCTAssertFalse(second.reset)
+        XCTAssertEqual(second.items.map(\.text), ["好"])
+        XCTAssertGreaterThan(second.revision, first.revision)
+
+        _ = hub.remoteHistory(since: second.revision)
+        Task { _ = await hub.poll(cursor: 0, waitSeconds: 0) }
+        let delivered = hub.remoteHistory(since: second.revision)
+        // poll 把用户那条标成送达（在下一拍）：只回那一条。
+        if !delivered.items.isEmpty { XCTAssertEqual(delivered.items.map(\.text), ["看一下"]) }
+
+        hub.clearHistory()
+        XCTAssertTrue(hub.remoteHistory(since: second.revision).reset, "清空过：整份重来")
+        XCTAssertTrue(hub.remoteHistory(since: 1).reset, "比这次启动还旧：整份重来")
+    }
+
+    /// 列表里的「等着你」与「最近一件要注意的事」：计划卡片待批准的项、没答的权限确认。
+    func test_catalog_counts_what_waits_and_reports_attention() throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        let plan = ConsolePlanCard(planID: "P1", title: "nginx-ui：2 项待批准", items: [
+            ConsolePlanItem(key: "pr#1", summary: "合并"), ConsolePlanItem(key: "pr#2", summary: "合并")])
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan), files: []))
+        _ = try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest, permission: ConsolePermissionRequest(
+            requestID: "abcde", toolName: "Bash", description: "Merge PR #1")), files: [])
+        var info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertEqual(info.waiting, 3)
+        XCTAssertEqual(info.attention?.kind, "permission")
+        XCTAssertEqual(info.attention?.text, "Bash · Merge PR #1")
+        let seq = try XCTUnwrap(info.attention?.seq)
+
+        hub.planAction(itemID: card.id, key: "pr#1", action: .approve)
+        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertEqual(info.waiting, 2)
+        XCTAssertEqual(info.attention?.seq, seq, "卡片状态变了不算新的一件事（不再发一次通知）")
+        XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: false), [], "没打开「允许打开本机终端」：不报")
+    }
+
+    /// 真的客户端对真的服务端：设备收到列表、取聊天、发消息、按卡片、答权限；没打开门禁时请求被拒、连接不断。
+    func test_client_reads_and_drives_a_console_over_the_link() async throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        let plan = ConsolePlanCard(planID: "P1", title: "1 项待批准", items: [ConsolePlanItem(key: "pr#1", summary: "合并")])
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan), files: []))
+        var allowed = true
+        RemoteRegistrySessions.consoleCatalog = { ConsoleRemote.catalog(store: store, runtime: runtime, allowed: allowed) }
+
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false)
+        server.consoleActions = RemoteConsoleActor { request in
+            await ConsoleRemote.perform(request, store: store, runtime: runtime, allowed: allowed)
+        }
+        server.start()
+        defer { server.stop() }
+        _ = await waitUntil { server.port != nil }
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        let connecting = Task { await client.connect() }
+        _ = await waitUntil { !server.pairingRequests.isEmpty }
+        server.approvePairing(try XCTUnwrap(server.pairingRequests.first?.id))
+        await connecting.value
+        XCTAssertTrue(client.supportsConsoles)
+
+        let listed = await waitUntil { client.consoles?.first?.id == profile.id }
+        XCTAssertTrue(listed, "列表推到了设备")
+        XCTAssertEqual(client.consoles?.first?.waiting, 1)
+
+        let history = try await client.performConsoleRequest(RemoteConsoleRequest(action: .history, console: profile.id))
+        XCTAssertEqual(history.reset, true)
+        XCTAssertEqual(history.items?.last?.plan?.planID, "P1")
+
+        _ = try await client.performConsoleRequest(RemoteConsoleRequest(action: .send, console: profile.id, text: "从手机发的",
+                                                                         files: [.init(name: "shot.png", data: Data([0x89, 0x50]))]))
+        XCTAssertEqual(hub.items.last?.text, "从手机发的")
+        XCTAssertEqual(hub.items.last?.attachments.first?.info.name, "shot.png")
+        let moved = await waitUntil { (client.consoles?.first?.revision ?? 0) >= hub.revision }
+        XCTAssertTrue(moved, "聊天变了：列表里的版本号跟着推过来")
+        let delta = try await client.performConsoleRequest(RemoteConsoleRequest(action: .history, console: profile.id,
+                                                                                 since: history.revision))
+        XCTAssertEqual(delta.reset, false)
+        XCTAssertEqual(delta.items?.map(\.text), ["从手机发的"], "只取变了的")
+
+        _ = try await client.performConsoleRequest(RemoteConsoleRequest(action: .planAction, console: profile.id,
+                                                                         item: card.id, key: "pr#1", planAction: "approve"))
+        XCTAssertEqual(hub.items.first { $0.id == card.id }?.itemStates?["pr#1"]?.status, ConsoleWire.ItemStatus.approved)
+        let attachment = try XCTUnwrap(hub.items.last?.attachments.first?.info.id)
+        let fetched = try await client.performConsoleRequest(RemoteConsoleRequest(action: .attachment, console: profile.id,
+                                                                                   attachment: attachment))
+        XCTAssertEqual(fetched.data, Data([0x89, 0x50]))
+
+        // 设备上的聊天模型（iOS 的控制台页用它）经同一条链路：先整页、再按版本号跟上。
+        let chat = ConsoleRemoteChat(consoleID: profile.id, client: client)
+        await chat.sync()
+        XCTAssertEqual(chat.items.map(\.id), hub.items.map(\.id))
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "收到"), files: [])
+        await chat.sync()
+        XCTAssertEqual(chat.items.last?.text, "收到")
+        XCTAssertEqual(chat.items.count, hub.items.count)
+
+        allowed = false
+        do {
+            _ = try await client.performConsoleRequest(RemoteConsoleRequest(action: .history, console: profile.id))
+            XCTFail("门禁关了应当被拒")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("允许打开本机终端"))
+        }
+        XCTAssertEqual(client.state, .connected, "被拒不断开连接")
+    }
+}

@@ -74,6 +74,7 @@ extension ClaudeHistoryTab {
         if let history = connection.history, history.phase == .ready || history.phase == .empty {
             focusRun(session)
         } else {
+            selectedConsoleID = nil
             runs.focus(session)
             runs.setShowsTerminal(session, true)
             restoredSelection = .run(session, showsTranscript: false)

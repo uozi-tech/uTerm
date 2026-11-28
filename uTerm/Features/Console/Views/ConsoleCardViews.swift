@@ -55,9 +55,7 @@ struct ConsolePlanCardView: View {
 
     /// 处理了几项（不再是「待批准」的）/ 一共几项。
     private func progress(_ plan: ConsolePlanCard) -> some View {
-        let done = plan.items.filter {
-            (item.itemStates?[$0.key]?.status ?? ConsoleWire.ItemStatus.pending) != ConsoleWire.ItemStatus.pending
-        }.count
+        let done = ConsoleCopy.handledCount(plan, states: item.itemStates)
         return Text(verbatim: "\(done)/\(plan.items.count)")
             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
             .foregroundStyle(done == plan.items.count ? UD.success : UD.text3)
@@ -168,16 +166,8 @@ private struct ConsoleStatusBadge: View {
     }
 
     private var presentation: (String, Color) {
-        switch status {
-        case ConsoleWire.ItemStatus.approved: (String(localized: "已批准，待执行", comment: "计划项状态"), UD.accent)
-        case ConsoleWire.ItemStatus.skipped: (String(localized: "已跳过", comment: "计划项状态"), UD.text3)
-        case ConsoleWire.ItemStatus.executed: (String(localized: "已执行", comment: "计划项状态"), UD.success)
-        case ConsoleWire.ItemStatus.failed: (String(localized: "执行失败", comment: "计划项状态"), UD.danger)
-        case ConsoleWire.ItemStatus.expired: (String(localized: "已过期", comment: "计划项状态"), UD.text4)
-        default:
-            contested ? (String(localized: "有争议", comment: "计划项状态：验证有争议，不能直接批准"), UD.warning)
-                : (String(localized: "待批准", comment: "计划项状态"), UD.text2)
-        }
+        let status = ConsoleCopy.itemStatus(status, contested: contested)
+        return (status.title, status.tone.color)
     }
 }
 
@@ -243,10 +233,6 @@ struct ConsolePermissionView: View {
     }
 
     private func resolvedText(_ verdict: String, tool: String) -> String {
-        switch verdict {
-        case "allow": String(localized: "已允许 \(tool)", comment: "控制台：权限确认的结果")
-        case "deny": String(localized: "已拒绝 \(tool)", comment: "控制台：权限确认的结果")
-        default: String(localized: "\(tool) 的权限确认已在终端里处理", comment: "控制台：权限确认的结果")
-        }
+        ConsoleCopy.permissionVerdict(verdict, tool: tool)
     }
 }

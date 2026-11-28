@@ -87,6 +87,10 @@ final class ClaudeHistoryTab: Identifiable {
     /// 请 Mac 做完了、回复里的那个会话还没出现在这里（Mac 推来的 Code 标签页晚于回复到）：出现时选上它。
     var pendingMacFocus: UUID?
     @ObservationIgnored var pendingMacFocusExpiry: Task<Void, Never>?
+    /// 详情看着配对的 Mac 上的哪个控制台（`ClaudeHistoryTab+Consoles`）；nil = 没在看。看控制台时不看记录、不看跑着的会话。
+    var selectedConsoleID: UUID?
+    /// 看过的控制台的聊天（同步状态留着，切回来不用重取）。
+    @ObservationIgnored var consoleChats: [UUID: ConsoleRemoteChat] = [:]
 
     init(host: ServerProfile, connection: AgentHistoryConnection, remoteMac: RemoteMacClient? = nil) {
         self.host = host
@@ -200,6 +204,7 @@ final class ClaudeHistoryTab: Identifiable {
 
     func close() {
         closeAllRuns()
+        consoleChats.removeAll()
         connection.close()
     }
 }
@@ -364,7 +369,9 @@ struct ClaudeHistoryBrowser: View {
     private static let listWidth: CGFloat = 300
 
     /// 窄屏上详情这一层露着：看着一份记录，或者看着一个跑着的会话。
-    private var detailActive: Bool { history.transcript != nil || code?.board.focused != nil }
+    private var detailActive: Bool {
+        history.transcript != nil || code?.board.focused != nil || code?.tab.selectedConsoleID != nil
+    }
     /// 详情露着的是终端（而不是记录）。
     private var terminalShown: Bool { code?.board.focused?.showsTerminal ?? false }
 
@@ -432,6 +439,12 @@ struct ClaudeHistoryBrowser: View {
                     let shown = visible && code.board.focusedID == run.id && run.showsTerminal
                     CodeRunPane(code: code, run: run, shown: shown, isActive: isActive && shown,
                                 showsBack: showsBack)
+                }
+                // 配对的 Mac 上的控制台：盖在最上面（看控制台时没有选中的记录、跑着的会话）。
+                if let id = code.tab.selectedConsoleID, let chat = code.tab.consoleChat(id) {
+                    MobileConsoleView(tab: code.tab, consoleID: id, chat: chat, showsBack: showsBack,
+                                      isActive: isActive && visible)
+                        .id(id)
                 }
             }
         }
@@ -523,6 +536,10 @@ private struct ClaudeHistoryList: View {
             // 顶上那一行下面不画横线（同 Mac 的 Code 标签页）。
             header
             searchBar
+            // 列表读出来之前（读取中、没有记录、读不出）控制台照样在最上面；读出来之后在列表里滚。
+            if let code, history.phase != .ready {
+                CodeConsoleListSection(tab: code.tab).padding(.horizontal, 8)
+            }
             // 搜索结果盖在列表上，列表一直挂着：清空搜索后选中的会话、滚动位置都还在。
             ZStack {
                 content
@@ -690,7 +707,8 @@ private struct ClaudeHistoryList: View {
     }
 
     private var content: some View {
-        AgentHistoryListContent(history: history, hasRuns: !(code?.board.runs.isEmpty ?? true)) {
+        AgentHistoryListContent(history: history,
+                                hasRuns: !(code?.board.runs.isEmpty ?? true) || !(code?.tab.consoles.isEmpty ?? true)) {
             list(history.visibleFiles, pinned: history.pinnedFiles)
         }
     }
@@ -717,6 +735,7 @@ private struct ClaudeHistoryList: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if let code {
+                        CodeConsoleListSection(tab: code.tab)
                         ForEach(placement.top) { run in
                             unlistedRunRow(run, code: code, showsTool: history.isMultiTool)
                         }

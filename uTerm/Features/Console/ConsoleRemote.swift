@@ -1,0 +1,104 @@
+import Foundation
+
+/// 控制台经远控链路给设备用（`RemoteConsoles.swift`）在 App 里的这一半：报控制台列表、办设备的请求。
+///
+/// 门禁同 Code 标签页：要打开「允许打开本机终端」（控制台就是在这台 Mac 上跑 Claude）。没打开时列表是空的、请求一律拒绝。
+@MainActor
+enum ConsoleRemote {
+    /// 66 号消息的内容。
+    static func catalog(store: ConsoleProfileStore = .shared, runtime: ConsoleRuntime = .shared,
+                        allowed: Bool) -> [RemoteConsoleInfo] {
+        guard allowed else { return [] }
+        return store.profiles.map { profile in
+            let hub = runtime.hub(for: profile.id)
+            let state = runtime.state(for: profile.id)
+            let failure: String? = if case .failed(let message) = state { message } else { nil }
+            return RemoteConsoleInfo(id: profile.id, name: profile.name, directory: profile.directory,
+                                     state: stateName(state).rawValue, failure: failure,
+                                     connected: hub?.isBridgeConnected ?? false, revision: hub?.revision ?? 0,
+                                     waiting: hub?.waitingCount ?? 0, lastActivity: hub?.items.last?.date,
+                                     attention: hub?.attention)
+        }
+    }
+
+    static func stateName(_ state: ConsoleRuntime.State) -> RemoteConsoleState {
+        switch state {
+        case .stopped: .stopped
+        case .starting: .starting
+        case .running: .running
+        case .ended: .ended
+        case .failed: .failed
+        }
+    }
+
+    /// 办设备的一个请求。
+    static func perform(_ request: RemoteConsoleRequest, store: ConsoleProfileStore = .shared,
+                        runtime: ConsoleRuntime = .shared, allowed: Bool) async -> RemoteConsoleReply {
+        guard allowed else {
+            return .failure(request, String(localized: "Mac 上没有打开「允许打开本机终端」。在 Mac 的 uTerm 里打开「设置 › 远程控制」。"))
+        }
+        guard let action = request.knownAction else {
+            return .failure(request, String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试"))
+        }
+        guard store.profile(request.console) != nil, let hub = runtime.hub(for: request.console) else {
+            return .failure(request, String(localized: "Mac 上没有这个控制台了"))
+        }
+        switch action {
+        case .history:
+            let page = hub.remoteHistory(since: request.since)
+            return RemoteConsoleReply(requestID: request.requestID, revision: page.revision, items: page.items,
+                                      reset: page.reset, hasEarlier: page.hasEarlier)
+        case .send:
+            let files = (request.files ?? []).map { (name: $0.name, data: $0.data) }
+            guard files.allSatisfy({ $0.data.count <= RemoteConsoleLimits.attachmentBytes }) else {
+                return .failure(request, String(localized: "附件太大，在 Mac 上发"))
+            }
+            do {
+                try hub.send(text: request.text ?? "", files: files)
+                return .done(request)
+            } catch {
+                return .failure(request, error.localizedDescription)
+            }
+        case .planAction:
+            guard let item = request.item, let key = request.key,
+                  let planAction = request.planAction.flatMap(ConsoleWire.PlanAction.init(rawValue:)) else {
+                return .failure(request, String(localized: "这个按钮的信息不全"))
+            }
+            hub.planAction(itemID: item, key: key, action: planAction, editedDraft: request.draft)
+            return .done(request)
+        case .permission:
+            guard let item = request.item, let allow = request.allow else {
+                return .failure(request, String(localized: "这个确认的信息不全"))
+            }
+            hub.answerPermission(itemID: item, allow: allow)
+            return .done(request)
+        case .start:
+            await runtime.start(request.console)
+            return .done(request)
+        case .stop:
+            runtime.stop(request.console)
+            return .done(request)
+        case .restart:
+            await runtime.restart(request.console)
+            return .done(request)
+        case .attachment:
+            guard let id = request.attachment, let found = try? hub.attachmentData(id) else {
+                return .failure(request, String(localized: "Mac 上找不到这个附件了"))
+            }
+            guard found.info.size <= RemoteConsoleLimits.attachmentBytes, let data = try? Data(contentsOf: found.url) else {
+                return .failure(request, String(localized: "附件太大，在 Mac 上看"))
+            }
+            return RemoteConsoleReply(requestID: request.requestID, data: data)
+        }
+    }
+}
+
+extension RemoteConsoleActor {
+    /// App 里接控制台。
+    @MainActor
+    static func live(settings: RemoteControlSettings) -> RemoteConsoleActor {
+        RemoteConsoleActor { [weak settings] request in
+            await ConsoleRemote.perform(request, allowed: settings?.isLocalShellEnabled ?? false)
+        }
+    }
+}
