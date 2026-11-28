@@ -111,13 +111,9 @@ struct CommandPaletteView: View {
             .onSubmit(of: .search) { if let h = r.hosts.first { connect(h) } }
             // 退出搜索（点搜索栏「取消」）即关面板。只认「激活 → 未激活」这一跳，首帧的 false 不算。
             .onChange(of: searching) { was, now in if was && !now { close() } }
-        }
-        // 等覆盖层的进场动画走一段再激活搜索栏（搜索栏还没进窗口时设了不生效）。用 `.task`：面板在这之前就关了的话
-        // 任务随之取消，不会在关着的面板上再把搜索栏激活。
-        .task {
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled else { return }
-            searching = true
+            // 搜索栏进了窗口才能激活：初值 true、`onAppear`、`defaultFocus` / `searchFocused` 实测都不聚焦
+            // （覆盖层呈现时内容还没挂进窗口）。等这一层挂进窗口、下一轮主循环再设，不靠固定延时。
+            .background { WindowAttachedSignal { searching = true } }
         }
     }
 
@@ -261,5 +257,33 @@ final class PaletteMemo {
         }
         out.showNewHost = hit(String(localized: "新建主机")) || hit("新建主机") || hit("new host")
         return out
+    }
+}
+
+/// 所在的视图挂进窗口后（下一轮主循环）调一次 `action`。只触发一次：覆盖层收起再打开是新的视图。
+private struct WindowAttachedSignal: UIViewRepresentable {
+    var action: () -> Void
+
+    func makeUIView(context: Context) -> SignalView {
+        let view = SignalView()
+        view.isUserInteractionEnabled = false
+        view.action = action
+        return view
+    }
+
+    func updateUIView(_ view: SignalView, context: Context) { view.action = action }
+
+    final class SignalView: UIView {
+        var action: (() -> Void)?
+        private var fired = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !fired else { return }
+            fired = true
+            // 挂窗发生在呈现过程里；放到下一轮再改 SwiftUI 状态，搜索控制器这时已装好。
+            // 这一轮之前面板就关了的话视图已拆掉，`weak self` 落空，不会在关着的面板上再激活搜索栏。
+            DispatchQueue.main.async { [weak self] in self?.action?() }
+        }
     }
 }
