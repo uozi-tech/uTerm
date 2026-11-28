@@ -318,4 +318,53 @@ final class RemoteTabOrderTests: XCTestCase {
         XCTAssertFalse(model.panes.contains { $0.id == c }, "关掉的照常摘")
         XCTAssertEqual(model.panes.map(\.id).filter { $0 != d }, [a, b])
     }
+
+    /// 终端窗口里和别的机器的标签共用一条标签条：这台 Mac 的标签接在条的最后，后台跟进开的不抢条上当前的那个（别的机器的）。
+    func test_mac_tabs_share_a_window_strip_without_stealing_the_current_tab() throws {
+        let a = UUID(), b = UUID(), c = UUID()
+        let strip = TerminalTabStrip()
+        let local = TerminalTabsModel<String>()
+        local.share(strip)
+        local.openPane(UPaneTab(id: UUID(), payload: "本机"))
+        let localTab = try XCTUnwrap(strip.activeID)
+
+        let client = RemoteMacClient(macName: "远程 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        client.receiveSessions([info(a, order: 0), info(b, order: 1)])
+        let model = RemoteMacWindowModel(client: client, tabStrip: strip) { _ in }
+        defer { model.disposeAll() }
+        model.takeOver()
+        XCTAssertEqual(strip.order.count, 3)
+        XCTAssertEqual(strip.order.first, localTab, "这台 Mac 的标签接在后面")
+        XCTAssertEqual(model.active?.id, a, "接管时第一个放前台")
+
+        strip.activeID = localTab
+        client.receiveSessions([info(a, order: 0), info(b, order: 1), info(c, order: 2)])
+        model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
+        XCTAssertEqual(strip.activeID, localTab, "后台开的新标签不抢别的机器的当前标签")
+        XCTAssertNil(model.active)
+        XCTAssertEqual(model.panes.map(\.id), [a, b, c])
+        XCTAssertEqual(local.tabs.map(\.id), [localTab])
+    }
+
+    /// 共用标签条时照那台 Mac 的顺序排：只在这台 Mac 的标签原来占的位置之间换，别的机器的标签原地不动。
+    func test_mac_order_on_a_shared_strip_keeps_other_tabs_in_place() throws {
+        let a = UUID(), b = UUID()
+        let strip = TerminalTabStrip()
+        let local = TerminalTabsModel<String>()
+        local.share(strip)
+        let client = RemoteMacClient(macName: "远程 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        client.receiveSessions([info(b, order: 0), info(a, order: 1)])
+        let model = RemoteMacWindowModel(client: client, tabStrip: strip) { _ in }
+        defer { model.disposeAll() }
+        model.takeOver()
+        // 条上：b、本机、a。
+        let localTabID = local.openPane(UPaneTab(id: UUID(), payload: "本机"), after: try XCTUnwrap(model.tabs.tabID(ofPane: b)))
+        let tab = { (pane: UUID) in try XCTUnwrap(model.tabs.tabID(ofPane: pane)) }
+        XCTAssertEqual(strip.order, [try tab(b), localTabID, try tab(a)])
+
+        model.arrange(by: [a, b])
+        XCTAssertEqual(strip.order, [try tab(a), localTabID, try tab(b)], "本机标签留在中间")
+    }
 }

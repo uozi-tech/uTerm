@@ -95,11 +95,14 @@ final class RemoteMacWindowModel {
     var panes: [RemoteTerminalPane] { tabs.panes.map(\.payload) }
     var active: RemoteTerminalPane? { tabs.activePane?.payload }
 
+    /// `tabStrip`：和别的标签共用一条标签条（终端窗口里这台 Mac 的标签与 SSH、本机的标签混排）；nil = 独占一条。
     init(client: RemoteMacClient, codeHooks: RemoteMacCodeTabHooks = RemoteMacCodeTabHooks(),
+         tabStrip: TerminalTabStrip? = nil,
          startTerminal: @escaping @MainActor (RemoteTerminalPane) -> Void = { pane in Task { await pane.start() } }) {
         self.client = client
         self.codeHooks = codeHooks
         self.startTerminal = startTerminal
+        if let tabStrip { tabs.share(tabStrip) }
         tabs.onPaneRemoved = { removed, _ in removed.payload.dispose() }
     }
 
@@ -240,11 +243,12 @@ final class RemoteMacWindowModel {
         openTab(UPaneTab(id: id, payload: pane), activate: activate)
     }
 
-    /// 开成一个新标签，排在最后（顺序随后照那台 Mac 的排）。`activate` 为 false 时不抢当前标签（还没有标签时它就是当前的）。
+    /// 开成一个新标签，排在这台 Mac 的标签最后（顺序随后照那台 Mac 的排）。`activate` 为 false 时不抢当前标签
+    /// （标签条上当前的可能是别的机器的标签；条上还没有标签时它就是当前的）。
     func openTab(_ tab: UPaneTab<RemoteTerminalPane>, activate: Bool) {
-        let previous = tabs.activeTab?.id
-        tabs.openPane(tab, after: tabs.tabs.last?.id)
-        if !activate, let previous { tabs.activateTab(previous) }
+        let previous = tabs.strip.activeID
+        tabs.openPane(tab, after: tabs.tabs.last?.id ?? tabs.strip.order.last)
+        if !activate, let previous { tabs.strip.activeID = previous }
     }
 
     /// ⌘D / 分屏按钮：在那台 Mac 上新开一个终端，放在当前这一格旁边（`horizontal` 右边、`vertical` 下边）。
