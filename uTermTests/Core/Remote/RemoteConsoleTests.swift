@@ -146,6 +146,45 @@ final class RemoteConsoleTests: XCTestCase {
         XCTAssertEqual(events.map(\.option), ["keep"])
     }
 
+    /// 用户报的：控制台的 Claude 会话（跑 Workflow 的那个）Mac 的 Code 标签页里藏着，iPhone 上却在历史列表里多出一行、
+    /// 和顶上的控制台重复——设备不知道哪些会话是控制台的。列表里每个控制台带上它用过的会话 ID。
+    func test_catalog_carries_the_console_session_ids() throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "console-s1"))
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "console-s2"))  // `/clear` 换了一个
+        let info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertEqual(info.sessionIDs, ["console-s1", "console-s2"])
+        XCTAssertEqual([info].sessionIDs, ["console-s1", "console-s2"])
+
+        // 这之前的 Mac 不发这个字段：照样解得开，什么都不藏。
+        var old = try JSONSerialization.jsonObject(with: RemoteJSON.encode(info)) as! [String: Any]
+        old.removeValue(forKey: "sessionIDs")
+        let decoded = try RemoteJSON.decode(RemoteConsoleInfo.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(decoded.sessionIDs)
+        XCTAssertEqual([decoded].sessionIDs, [])
+    }
+
+    /// 设备上的历史列表按控制台的会话 ID 藏掉那几行（iOS 的 Code 标签页照 `consoles.sessionIDs` 设 `hiddenSessionIDs`）。
+    func test_history_list_hides_the_sessions_a_console_used() async throws {
+        let (store, runtime, profile) = fixture()
+        runtime.hub(for: profile.id)?.hello(ConsoleBridgeHello(version: "1", session: "console-s1"))
+        let consoles = ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true)
+        AgentHistoryListCache.shared.removeAll()
+        defer { AgentHistoryListCache.shared.removeAll() }
+        let source = AgentHistoryFakeSource(tool: .claude, sessions: [
+            .init(id: "console-s1", projectID: "console", resumeDirectory: "/srv/nginx-ui", title: "控制台",
+                  modifiedAt: Date().addingTimeInterval(-10)),
+            .init(id: "mine", projectID: "console", resumeDirectory: "/srv/nginx-ui", title: "我自己的",
+                  modifiedAt: Date().addingTimeInterval(-60))])
+        let history = AgentHistoryModel(source: source, preferredDirectory: nil, allowsSearch: true,
+                                        followsCurrentProject: false)
+        await history.start()
+        _ = await waitUntil { !history.hasMore && !history.isListing && history.visibleFiles.count == 2 }
+        history.hiddenSessionIDs = consoles.sessionIDs
+        XCTAssertEqual(history.visibleFiles.map(\.sessionID), ["mine"], "控制台的会话不在列表里重复")
+    }
+
     /// 真的客户端对真的服务端：设备收到列表、取聊天、发消息、按卡片、答权限；没打开门禁时请求被拒、连接不断。
     func test_client_reads_and_drives_a_console_over_the_link() async throws {
         let (store, runtime, profile) = fixture()
@@ -176,6 +215,9 @@ final class RemoteConsoleTests: XCTestCase {
         let listed = await waitUntil { client.consoles?.first?.id == profile.id }
         XCTAssertTrue(listed, "列表推到了设备")
         XCTAssertEqual(client.consoles?.first?.waiting, 1)
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "console-s1"))
+        let sessions = await waitUntil { client.consoles?.first?.sessionIDs == ["console-s1"] }
+        XCTAssertTrue(sessions, "控制台换了会话：列表重推，设备拿到会话 ID（用来在历史列表里藏掉）")
 
         let history = try await client.performConsoleRequest(RemoteConsoleRequest(action: .history, console: profile.id))
         XCTAssertEqual(history.reset, true)

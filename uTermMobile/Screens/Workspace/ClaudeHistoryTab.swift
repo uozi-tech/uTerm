@@ -391,6 +391,10 @@ struct ClaudeHistoryBrowser: View {
         .onChange(of: code?.board.focused?.sessionPath, initial: true) { _, path in
             history.contextSessionPath = path
         }
+        // 控制台自己的会话（跑 Workflow 的那个）不在历史列表里重复出现：控制台在列表最顶上单独一组。
+        .onChange(of: code?.tab.consoleSessionIDs ?? [], initial: true) { _, ids in
+            history.hiddenSessionIDs = ids
+        }
     }
 
     private func layout(size: CGSize) -> some View {

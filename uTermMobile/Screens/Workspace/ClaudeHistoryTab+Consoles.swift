@@ -11,6 +11,9 @@ extension ClaudeHistoryTab {
         return remoteMac.consoles ?? []
     }
 
+    /// 控制台自己用过的 Claude Code 会话：历史列表里藏掉，不和顶上的控制台重复（同 Mac 的 Code 标签页）。
+    var consoleSessionIDs: Set<String> { consoles.sessionIDs }
+
     /// 详情看着的那个控制台此刻的信息；Mac 上删掉了、或者连接断了之后列表还没回来时为 nil。
     var selectedConsole: RemoteConsoleInfo? {
         guard let id = selectedConsoleID else { return nil }
