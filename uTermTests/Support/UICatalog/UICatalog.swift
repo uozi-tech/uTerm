@@ -63,7 +63,7 @@ struct UICatalogRender {
 @MainActor
 enum UICatalog {
     static var all: [UICatalogEntry] {
-        welcome + workspace + codeTab + tools + console + settings
+        welcome + workspace + terminalWindow + codeTab + tools + console + settings
     }
 }
 

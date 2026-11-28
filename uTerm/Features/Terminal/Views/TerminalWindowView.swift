@@ -33,13 +33,15 @@ struct TerminalWindowView: View {
     /// 界面画廊注入的现成模型（标签、假后端都已接好）：不恢复会话、不开新标签、不接真执行器、关时不释放。
     private let isCatalog: Bool
 
-    /// `catalogConfigure`：界面画廊在窗口模型建好之后再往里加东西（例如配对的 Mac 的标签）。
+    /// `catalogWindow`：界面画廊注入搭好的整个窗口模型（SSH 与本机标签混排）；`catalogConfigure`：窗口模型建好之后
+    /// 再往里加东西（例如配对的 Mac 的标签）。
     init(windowID: TerminalWindowID?, catalogModel: WorkspaceModel? = nil,
-         catalogLocal: LocalShellWindowModel? = nil, catalogMode: TerminalWindowContentMode = .terminal,
+         catalogLocal: LocalShellWindowModel? = nil, catalogWindow: TerminalWindowModel? = nil,
+         catalogMode: TerminalWindowContentMode = .terminal,
          catalogConfigure: ((TerminalWindowModel) -> Void)? = nil) {
         self.windowID = windowID
-        isCatalog = catalogModel != nil || catalogLocal != nil || catalogConfigure != nil
-        let model = TerminalWindowModel(ssh: catalogModel, local: catalogLocal)
+        isCatalog = catalogModel != nil || catalogLocal != nil || catalogWindow != nil || catalogConfigure != nil
+        let model = catalogWindow ?? TerminalWindowModel(ssh: catalogModel, local: catalogLocal)
         catalogConfigure?(model)
         _model = State(initialValue: model)
         if isCatalog {
