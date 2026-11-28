@@ -31,6 +31,9 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     var attention: Attention?
     /// 正在跑的桥接不是 Mac 上当前 uTerm 包里的那一份（升级过 uTerm，但控制台还没重启）。旧 Mac 不发，为 nil。
     var bridgeOutdated: Bool? = nil
+    /// 控制台用过的 Claude Code 会话（`ConsoleChatHub.sessionIDs`，`/clear` 一次多一个）：设备的 Code 标签页据此把它们从
+    /// 历史列表里藏掉，不和最顶上的控制台重复（同 Mac 的 `AgentHistoryModel.hiddenSessionIDs`）。这之前的 Mac 不发，为 nil。
+    var sessionIDs: [String]?
 
     nonisolated struct Attention: Codable, Equatable, Sendable {
         /// 那一条记录的版本号（单调增）。
@@ -42,6 +45,11 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
         /// 那条记录的 id。
         var item: String
     }
+}
+
+extension Sequence where Element == RemoteConsoleInfo {
+    /// 这些控制台用过的全部 Claude Code 会话：Code 标签页的历史列表里不出（`AgentHistoryModel.hiddenSessionIDs`）。
+    var sessionIDs: Set<String> { Set(flatMap { $0.sessionIDs ?? [] }) }
 }
 
 extension RemoteConsoleInfo.Attention {

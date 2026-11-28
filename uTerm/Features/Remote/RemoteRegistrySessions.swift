@@ -89,7 +89,7 @@ final class RemoteRegistrySessions: RemoteHostSessions {
         observeConsoles(generation, last: consoles())
     }
 
-    /// 控制台：状态、聊天的版本号、等着用户的项变了就报。
+    /// 控制台：状态、聊天的版本号、等着用户的项、用过的会话变了就报。
     private func observeConsoles(_ generation: Int, last: [RemoteConsoleInfo]?) {
         guard Self.consoleCatalog != nil else { return }
         withObservationTracking {

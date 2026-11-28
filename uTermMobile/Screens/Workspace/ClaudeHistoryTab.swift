@@ -391,6 +391,10 @@ struct ClaudeHistoryBrowser: View {
         .onChange(of: code?.board.focused?.sessionPath, initial: true) { _, path in
             history.contextSessionPath = path
         }
+        // 控制台自己的会话（跑 Workflow 的那个）不在历史列表里重复出现：控制台在列表最顶上单独一组。
+        .onChange(of: code?.tab.consoleSessionIDs ?? [], initial: true) { _, ids in
+            history.hiddenSessionIDs = ids
+        }
     }
 
     private func layout(size: CGSize) -> some View {
@@ -409,8 +413,8 @@ struct ClaudeHistoryBrowser: View {
         return ZStack(alignment: .topLeading) {
             ClaudeHistoryList(history: history, newSession: newSession, reveal: reveal, code: code,
                               onResume: canResume ? onResume : nil, onCollapse: collapse)
-                // 主机上在跑的会话：列表在屏上（窄屏上没被详情盖住）、标签在前台时才读。
-                .modifier(AgentHistoryLiveSessionsPolling(history: history, active: isActive && showsList))
+                // 主机上在跑的会话、别的设备删掉 / 新起的会话：列表在屏上（窄屏上没被详情盖住）、标签在前台时才去看。
+                .modifier(AgentHistoryListVisibility(history: history, active: isActive && showsList))
                 .frame(width: wide ? Self.listWidth : size.width, height: size.height)
                 .offset(x: showsList ? 0 : -100_000)
                 .allowsHitTesting(showsList)

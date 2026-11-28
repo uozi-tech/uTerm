@@ -127,6 +127,14 @@ nonisolated struct AgentRateLimits: Equatable, Sendable, Codable {
             guard let scope else { return false }
             return scope.caseInsensitiveCompare("gemini") != .orderedSame
         }
+
+        /// Antigravity 里第三方模型（`3p`、`claude`、`gpt` 开头的 bucket）的额度：开 agy 是为了用 Gemini，这几项不参与
+        /// 「最紧」的排序（`tightestFirst` 排到最后），窄处只放一个时不放它们；明细里照样列出。Claude Code 的细分模型
+        /// （Fable、Opus 之类）不在此列。
+        var isThirdPartyScope: Bool {
+            guard let scope else { return false }
+            return ["3p", "claude", "gpt"].contains { scope.caseInsensitiveCompare($0) == .orderedSame }
+        }
     }
 
     var primary: Window?
@@ -139,9 +147,11 @@ nonisolated struct AgentRateLimits: Equatable, Sendable, Codable {
     var windows: [Window] { [primary, secondary].compactMap { $0 } + extra }
 
     /// 最紧的在前：用了最多（剩得最少）的那个最先碰到上限，窄的地方只放得下一两个时先放它。
-    /// 一样多时短的时间窗在前，同样长的主池在细分模型之前。
+    /// 一样多时短的时间窗在前，同样长的主池在细分模型之前。Antigravity 的第三方模型额度不论用了多少都排在最后
+    /// （`isThirdPartyScope`）。
     static func tightestFirst(_ windows: [Window]) -> [Window] {
         windows.enumerated().sorted { a, b in
+            if a.element.isThirdPartyScope != b.element.isThirdPartyScope { return !a.element.isThirdPartyScope }
             if a.element.usedPercent != b.element.usedPercent { return a.element.usedPercent > b.element.usedPercent }
             let left = a.element.windowMinutes ?? .max, right = b.element.windowMinutes ?? .max
             if left != right { return left < right }

@@ -117,6 +117,41 @@ final class AgentStatusLineBridgeTests: XCTestCase {
         XCTAssertNil(rows[1].windows[0].resetsAt)
     }
 
+    /// 侧栏底部只放一个额度时放正在看的会话那种工具的（实机：看着 Claude 的会话，底部却是 Antigravity 的「第三方 50%」），
+    /// 那种工具排第一；没在看会话、或那种工具没有额度时放几种里最紧的。
+    func testAccountLimitsPreferTheViewedSessionsTool() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let claude = AgentHistoryFakeSource(tool: .claude, sessions: [
+            .init(id: "c", projectID: "-p", resumeDirectory: "/p", title: "c", modifiedAt: now),
+        ])
+        await claude.setStatusLine(AgentStatusLineSnapshot(rateLimits: AgentRateLimits(
+            primary: .init(usedPercent: 20, windowMinutes: 300, resetsAt: nil), secondary: nil, plan: nil), at: now))
+        let antigravity = AgentHistoryFakeSource(tool: .antigravity, sessions: [
+            .init(id: "a", projectID: "-q", resumeDirectory: "/q", title: "a", modifiedAt: now),
+        ])
+        await antigravity.setStatusLine(AgentStatusLineSnapshot(rateLimits: AgentRateLimits(
+            primary: .init(usedPercent: 50, windowMinutes: 10080, resetsAt: nil), secondary: nil, plan: nil), at: now))
+        let model = AgentHistoryModel(source: AgentHistoryCompositeSource([claude, antigravity]), preferredDirectory: nil)
+        await model.start()
+        await model.prepareStatusLines()
+
+        // 没在看会话：最紧的那个。
+        XCTAssertNil(model.currentSessionTool)
+        XCTAssertEqual(AgentAccountLimits.headline(of: model.accountLimits(now: now), preferring: nil)?.row.tool, .antigravity)
+
+        // 看着 Claude 的会话：Claude 排第一、放 Claude 的，哪怕 Antigravity 用得更多。
+        model.contextSessionPath = try XCTUnwrap(model.files.first { $0.tool == .claude }).path
+        XCTAssertEqual(model.currentSessionTool, .claude)
+        let rows = model.accountLimits(now: now)
+        XCTAssertEqual(rows.map(\.tool), [.claude, .antigravity])
+        let headline = try XCTUnwrap(AgentAccountLimits.headline(of: rows, preferring: model.currentSessionTool))
+        XCTAssertEqual(headline.row.tool, .claude)
+        XCTAssertEqual(headline.window.usedPercent, 20)
+
+        // 看着的那种工具没有额度（Codex 还没写过）：退回最紧的。
+        XCTAssertEqual(AgentAccountLimits.headline(of: rows, preferring: .codex)?.row.tool, .antigravity)
+    }
+
     /// 每个模型最近一次报的窗口：文件名同脚本（去掉 `[1m]`、小写、别的字符换成 `_`），内容是窗口大小。
     func testModelWindows() async throws {
         XCTAssertEqual(B.modelKey("claude-opus-5-5"), "claude-opus-5-5")
@@ -203,8 +238,17 @@ final class AgentStatusLineBridgeTests: XCTestCase {
 
         let row = AgentAccountLimits(tool: .antigravity, limits: AgentRateLimits(primary: nil, secondary: nil, plan: nil),
                                      windows: AgentRateLimits.tightestFirst([thirdParty, gemini5h, geminiWeekly]), at: nil)
-        XCTAssertEqual(row.headline.map(AgentHistoryText.rateLimitShortName), "第三方")
+        // 第三方用了 50% 也不算最紧（正经开 agy 用的是 Gemini）：窄处放 Gemini 的，第三方排最后、悬停摘要里照样有。
+        XCTAssertEqual(row.headline.map(AgentHistoryText.rateLimitShortName), "5 小时")
+        XCTAssertEqual(row.windows.map(\.usedPercent), [13, 11, 50])
         XCTAssertEqual(row.compact.map(AgentHistoryText.rateLimitShortName), ["5 小时", "每周", "第三方"])
+        // Antigravity 的 claude / gpt bucket 同样算第三方；Claude Code 的细分模型（Fable）照常参与排序。
+        XCTAssertEqual(AgentRateLimits.tightestFirst([
+            AgentStatusLineSnapshot.antigravityWindow(key: "claude-5h", used: 90, resetsAt: nil),
+            AgentStatusLineSnapshot.antigravityWindow(key: "gpt-weekly", used: 80, resetsAt: nil),
+            geminiWeekly,
+        ]).map(\.usedPercent), [11, 90, 80])
+        XCTAssertFalse(AgentRateLimits.Window(usedPercent: 92, windowMinutes: 10080, resetsAt: nil, scope: "Fable").isThirdPartyScope)
 
         // 同样用量、同样窗长：主池 Gemini 排在第三方之前，不受 JSON 键字母序（3p < gemini）影响。
         let tied = AgentRateLimits.tightestFirst([

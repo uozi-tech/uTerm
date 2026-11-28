@@ -379,7 +379,7 @@ struct AgentHistoryListContent<List: View>: View {
     }
 }
 
-/// 侧栏最底下一行：账号额度 + 正在看的会话的上下文。Mac 只放全局最紧的那一个 + 上下文（悬停看全部、点开看明细）；
+/// 侧栏最底下一行：账号额度 + 正在看的会话的上下文。Mac 只放一个额度（正在看的会话那种工具的，没有时放全局最紧的）+ 上下文（悬停看全部、点开看明细）；
 /// iOS 列表底部每种工具放最紧的一个时间窗（`AgentAccountLimits.headline`，点开看这种工具的全部明细）。
 /// 每一项是小圆环（颜色按程度蓝 / 黄 / 红）+ 名字 + 用了几成，字不上色；只有一种工具有额度时不放工具图标。
 /// 放不下时额度与上下文分两行、再放不下才去掉名字。露着时按 `AgentUsageRefresh` 重读状态栏的数据。
@@ -423,9 +423,8 @@ private struct AgentHistoryAccountLimits: View {
 
     #if os(macOS)
     private func macLine(_ rows: [AgentAccountLimits], context: AgentTurnUsage?) -> some View {
-        // 几种工具里用得最多的那个时间窗。
-        let tightest = rows.compactMap { row in row.headline.map { (row: row, window: $0) } }
-            .max { $0.window.usedPercent < $1.window.usedPercent }
+        // 正在看的会话那种工具的额度；它没有额度时放几种工具里用得最多的那个时间窗。
+        let tightest = AgentAccountLimits.headline(of: rows, preferring: history.currentSessionTool)
         return Button { showsDetail.toggle() } label: {
             ViewThatFits(in: .horizontal) {
                 macItems(tightest, showsTool: rows.count > 1, context: context, labeled: true)

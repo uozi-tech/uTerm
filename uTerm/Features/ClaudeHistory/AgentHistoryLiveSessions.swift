@@ -141,3 +141,16 @@ nonisolated struct AgentHistoryLiveTiming: Sendable {
         return delay
     }
 }
+
+/// 列表露出来时多久重列一次（`AgentHistoryModel.setListVisible`，测试换成短的）。
+nonisolated struct AgentHistoryRelistTiming: Sendable {
+    /// 离上一次列表超过这么久，列表再露出来就重列。
+    var staleAfter: Duration
+    /// 露着的时候隔多久再看一次。
+    var interval: Duration
+    var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    /// 切回来时 15 秒内列过就不再列（刚打开、刚下拉刷新）；露着时一分钟看一次。一趟重列是每个项目列一次目录
+    /// （读过的记录按缓存键复用，不重读），远控 / SSH 上项目多时也要几百毫秒，所以不跟在跑的会话那样几秒一次。
+    static let standard = AgentHistoryRelistTiming(staleAfter: .seconds(15), interval: .seconds(60))
+}

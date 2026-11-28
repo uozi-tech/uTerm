@@ -18,7 +18,8 @@ enum ConsoleRemote {
                                      connected: hub?.isBridgeConnected ?? false, revision: hub?.revision ?? 0,
                                      waiting: hub?.waitingCount ?? 0, lastActivity: hub?.items.last?.date,
                                      attention: hub?.attention,
-                                     bridgeOutdated: hub?.isBridgeOutdated == true ? true : nil)
+                                     bridgeOutdated: hub?.isBridgeOutdated == true ? true : nil,
+                                     sessionIDs: hub?.sessionIDs)
         }
     }
 
