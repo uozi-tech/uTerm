@@ -176,6 +176,9 @@ private struct QRCodeCamera: UIViewControllerRepresentable {
     final class Controller: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         var onCode: ((String) -> Bool)?
         private let session = AVCaptureSession()
+        /// 开关会话的串行队列（Apple 的写法）：放在并发的全局队列上，很快地进出时 `stopRunning` 可能比
+        /// `startRunning` 先跑，摄像头就一直开着。
+        private let sessionQueue = DispatchQueue(label: "com.uozi.uTerm.pairing-scanner.session")
         private var preview: AVCaptureVideoPreviewLayer?
         /// 取景画面的旋转：按相机装在机身上的方向和此刻的姿态（含屏幕方向）算角度，跟着转。
         /// 不设时预览一直是传感器的原始方向，横握或倒握时画面是歪的。
@@ -223,13 +226,13 @@ private struct QRCodeCamera: UIViewControllerRepresentable {
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             let box = CaptureSessionBox(session: session)
-            DispatchQueue.global(qos: .userInitiated).async { box.session.startRunning() }
+            sessionQueue.async { box.session.startRunning() }
         }
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             let box = CaptureSessionBox(session: session)
-            DispatchQueue.global(qos: .userInitiated).async { box.session.stopRunning() }
+            sessionQueue.async { box.session.stopRunning() }
         }
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject],
