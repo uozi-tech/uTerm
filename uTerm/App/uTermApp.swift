@@ -547,7 +547,7 @@ struct uTermApp: App {
         .windowStyle(.hiddenTitleBar)
         .routesNewWindowToWelcome()
 
-        // 终端窗口 —— SSH 标签与本机 shell 标签混在标题栏的一条标签条上（同浏览器），标签里可分屏，可多实例。
+        // 终端窗口 —— SSH 标签、本机 shell 标签与配对的 Mac 的标签混在标题栏的一条标签条上（同浏览器），标签里可分屏，可多实例。
         // SSH 标签复用 WorkspaceModel 的会话 + Agent，但不含 SFTP 侧栏 / 预览区；本机 shell 由不带沙盒的辅助进程起。
         WindowGroup(for: TerminalWindowID.self) { $termID in
             TerminalWindowView(windowID: termID)
@@ -558,6 +558,7 @@ struct uTermApp: App {
                 .environment(forwardingCoordinator)
                 .environment(controlSettings)
                 .environment(terminalRegistry)
+                .environment(remoteMacs)
                 .bootstrapsAppServices(bootstrapAppServices)
         }
         .modelContainer(modelContainer)
@@ -567,21 +568,6 @@ struct uTermApp: App {
         // 不用系统的窗口恢复：会话的真值在 holder 里，由 `SSHSessionRestorer` / `LocalShellRestorer` 接回（两边按同一个
         // 窗口 id 开窗口，落到同一个窗口里）。系统恢复的窗口里值可能是空的，还原出来是没有标签的空窗口；已关闭的会话也会
         // 被它按旧 id 新开。
-        .restorationBehavior(.disabled)
-        .routesNewWindowToWelcome()
-
-        // 一台远程 Mac 一个窗口：整台接管它的终端，每个一个标签。连接不跨重启，不用系统的窗口恢复。
-        WindowGroup(for: RemoteMacWindowID.self) { $macID in
-            RemoteMacWindowView(windowID: macID)
-                .modifier(AppAppearanceSync(preference: currentAppearance))
-                .modifier(LocaleOverride(locale: currentLocale))
-                .modifier(TitlebarDragRegion())
-                .appLockGate(lockModel)
-                .environment(remoteMacs)
-                .bootstrapsAppServices(bootstrapAppServices)
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 900, height: 600)
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 

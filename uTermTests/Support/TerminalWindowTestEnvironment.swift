@@ -10,8 +10,12 @@ extension View {
         let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         // swiftlint:disable:next force_try
         let container = try! ModelContainer(for: Schema(ModelRegistry.types), configurations: config)
+        // 配对的 Mac 的名单只在内存里（不读真身份、不开始局域网浏览）。
+        let macs = RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()),
+                                      adoptsRelayAsDefault: false)
         return environment(registry)
             .environment(ForwardingCoordinator())
+            .environment(macs)
             .modelContainer(container)
     }
 }

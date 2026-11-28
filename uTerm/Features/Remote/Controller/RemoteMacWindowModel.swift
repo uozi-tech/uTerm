@@ -3,12 +3,6 @@ import Observation
 import UPaneGroups
 import UPaneTree
 
-/// 远程 Mac 窗口的身份：一台 Mac 一个窗口（同一个值再开会带出已有的那个）。
-nonisolated struct RemoteMacWindowID: Codable, Hashable, Sendable {
-    /// `RemoteMacDirectory.Mac.id`（设备 ID 的字符串）。
-    let macID: String
-}
-
 /// 远程 Mac 上的一个终端在本机的标签。`id` 就是那台 Mac 上的会话 id。
 /// 也可能是这扇窗口里的 Code 标签页（`codeTab`，镜像那台 Mac 的 Code 标签页，见 `RemoteMacWindowModel+Code`）：
 /// 它不是终端，不接入；里面跑着的会话各有自己的 `RemoteTerminalPane`，不在标签树里。
@@ -20,17 +14,21 @@ final class RemoteTerminalPane: Identifiable {
     let id: UUID
     let session = TerminalSession()
     let codeTab: CodeTabModel?
+    /// 终端窗口里这台 Mac 还没有终端标签时占位的那一枚（连接中、核对配对数字、连不上、没有终端），见
+    /// `RemoteMacWindowModel.showStatusTab`。不接入任何会话。
+    let isStatus: Bool
     @ObservationIgnored private let client: RemoteMacClient
 
-    init(id: UUID, client: RemoteMacClient, codeTab: CodeTabModel? = nil) {
+    init(id: UUID, client: RemoteMacClient, codeTab: CodeTabModel? = nil, isStatus: Bool = false) {
         self.id = id
         self.client = client
         self.codeTab = codeTab
+        self.isStatus = isStatus
     }
 
     /// 接入（或重新接入）这个终端。第一帧是那台 Mac 发来的快照，接上屏幕就对齐。
     func start() async {
-        guard codeTab == nil, session.connectionState != .connected, session.connectionState != .connecting else { return }
+        guard codeTab == nil, !isStatus, session.connectionState != .connected, session.connectionState != .connecting else { return }
         await session.close()
         // 状态是那台 Mac 推来的：到达时这个标签正看着，就当场算看过（同本机终端），不用等下次获得焦点。
         client.setProgramStatusLooker(id) { [weak session] in session?.isUserLooking ?? false }
@@ -43,6 +41,7 @@ final class RemoteTerminalPane: Identifiable {
             codeTab.close()
             return
         }
+        guard !isStatus else { return }
         client.setProgramStatusLooker(id, nil)
         session.closeForDisposal()
     }
@@ -63,11 +62,11 @@ extension RemoteTerminalPane: CodeTabTerminal {
     var codeProgramStatus: ProgramStatusRecord? { client.programReport(for: id) }
 }
 
-/// 一台远程 Mac 的窗口：整台接管它的终端，每个一个标签，之后跟着它增减（`RemoteSessionFollower`）。
-/// 标签同浏览器：一条标签条，标签里可以分屏（`TerminalTabsModel`）；分屏 = 在那台 Mac 上新开一个终端放在旁边。
-/// 那台 Mac 报它的 Code 标签页、也认得文件请求时，Code 标签页里跑着的会话不各开标签，开成这扇窗口里的 Code 标签页
-/// （`RemoteMacWindowModel+Code`）。
-/// 屏幕不在这里，单独开一扇窗口（`RemoteDesktopWindow`）。
+/// 终端窗口里一台配对的 Mac 的标签（`TerminalWindowModel.remotes`）：整台接管它的终端，每个一个标签，之后跟着它增减
+///（`RemoteSessionFollower`）。标签和 SSH、本机的标签混排在窗口的标签条上，标签里可以分屏（`TerminalTabsModel`）；
+/// 分屏 = 在那台 Mac 上新开一个终端放在旁边。
+/// 那台 Mac 报它的 Code 标签页、也认得文件请求时，Code 标签页里跑着的会话不各开标签，开成这里的 Code 标签页
+/// （`RemoteMacWindowModel+Code`）。屏幕、文件各开一扇窗口（`RemoteDesktopWindow`、`RemoteMacFilesWindow`）。
 @MainActor
 @Observable
 final class RemoteMacWindowModel {
@@ -92,7 +91,13 @@ final class RemoteMacWindowModel {
     /// 请那台 Mac 把 Code 标签页里的会话「移到新标签页」之后，等它作为终端标签页开出来时放到前台。
     @ObservationIgnored var frontOnOpen: UUID?
 
-    var panes: [RemoteTerminalPane] { tabs.panes.map(\.payload) }
+    /// 「新建终端」的进行状态（标题栏「＋」、⌘T、⌘D、空态按钮共用）。
+    @ObservationIgnored let newShell = RemoteMacNewShellState()
+    /// 占位标签（`showStatusTab`）的窗格 id；nil = 没有。
+    private(set) var statusPaneID: UUID?
+
+    /// 这台 Mac 的终端与 Code 标签页（不含占位标签）。
+    var panes: [RemoteTerminalPane] { tabs.panes.map(\.payload).filter { !$0.isStatus } }
     var active: RemoteTerminalPane? { tabs.activePane?.payload }
 
     /// `tabStrip`：和别的标签共用一条标签条（终端窗口里这台 Mac 的标签与 SSH、本机的标签混排）；nil = 独占一条。
@@ -245,9 +250,29 @@ final class RemoteMacWindowModel {
 
     /// 开成一个新标签，排在这台 Mac 的标签最后（顺序随后照那台 Mac 的排）。`activate` 为 false 时不抢当前标签
     /// （标签条上当前的可能是别的机器的标签；条上还没有标签时它就是当前的）。
+    /// 有占位标签时第一个真标签顶替它的位置（占位标签正看着就看新的）。
     func openTab(_ tab: UPaneTab<RemoteTerminalPane>, activate: Bool) {
         let previous = tabs.strip.activeID
+        if let statusID = statusPaneID, let statusTab = tabs.tabID(ofPane: statusID) {
+            let showing = previous == statusTab
+            tabs.openPane(tab, after: statusTab)
+            statusPaneID = nil
+            tabs.closePane(statusID)
+            if !activate, !showing, let previous { tabs.strip.activeID = previous }
+            return
+        }
         tabs.openPane(tab, after: tabs.tabs.last?.id ?? tabs.strip.order.last)
+        if !activate, let previous { tabs.strip.activeID = previous }
+    }
+
+    /// 终端窗口里刚加进这台 Mac、还没有终端标签：先放一枚占位标签（名字是 Mac 的名字），里面显示连接中、核对配对数字、
+    /// 连不上或「没有打开的终端」。第一个终端标签开出来时顶替它；用户关掉它就是不要这台 Mac 了。已经有标签时什么也不做。
+    func showStatusTab(activate: Bool) {
+        guard tabs.isEmpty else { return }
+        let pane = RemoteTerminalPane(id: UUID(), client: client, isStatus: true)
+        statusPaneID = pane.id
+        let previous = tabs.strip.activeID
+        tabs.openPane(UPaneTab(id: pane.id, payload: pane), after: tabs.strip.order.last)
         if !activate, let previous { tabs.strip.activeID = previous }
     }
 
@@ -255,7 +280,8 @@ final class RemoteMacWindowModel {
     /// 那台 Mac 的会话列表可能先到、已经把它开成了单独的标签：并过来。返回新会话 id。
     @discardableResult
     func splitActivePane(direction: SplitDirection) async throws -> UUID {
-        let origin = tabs.activePane?.id
+        // 占位标签旁边不分屏：新终端直接顶替它。
+        let origin = tabs.activePane.flatMap { $0.payload.isStatus ? nil : $0.id }
         let id = try await client.openLocalShell(directory: nil)
         noticeHandReorder()
         let zone: UPaneGroups.PaneDropZone = direction == .horizontal ? .trailing : .bottom
@@ -280,6 +306,7 @@ final class RemoteMacWindowModel {
     @discardableResult
     func close(_ id: UUID) -> Bool {
         guard let pane = tabs.pane(id) else { return false }
+        if id == statusPaneID { statusPaneID = nil }
         if let macTab = pane.payload.codeTab?.remote?.macTabID { closedCodeTabs.insert(macTab) }
         return tabs.closePane(id)
     }
@@ -299,6 +326,7 @@ final class RemoteMacWindowModel {
     func disposeAll() {
         for pane in panes { pane.dispose() }
         tabs.reset()
+        statusPaneID = nil
         takeover = nil
         lastLayout = []
         closedCodeTabs = []

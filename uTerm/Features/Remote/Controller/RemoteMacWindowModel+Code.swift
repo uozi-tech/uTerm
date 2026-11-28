@@ -46,6 +46,7 @@ extension RemoteMacWindowModel {
     /// 这个标签在那台 Mac 的标签顺序里是谁：终端标签是它接着的会话，镜像着的 Code 标签页是 Mac 上那个 Code 标签页；
     /// 还没在镜像的 Code 标签页不在 Mac 上，为 nil。
     func orderID(of pane: RemoteTerminalPane) -> UUID? {
+        if pane.isStatus { return nil }
         guard let code = pane.codeTab else { return pane.id }
         return code.remote?.macTabID
     }

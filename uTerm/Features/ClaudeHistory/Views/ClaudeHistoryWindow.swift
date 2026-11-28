@@ -42,7 +42,7 @@ final class ClaudeHistoryResumeRouter {
     /// 在那台 Mac 上新开本机终端（开在 `directory`），接上之后打进 `command`。
     typealias RemoteHandler = @MainActor (_ directory: String, _ command: String) async throws -> Void
 
-    /// 一台 Mac 一扇远程 Mac 窗口（`RemoteMacWindowID`），所以按 Mac 登记，不按打开历史的那一次。
+    /// 一台 Mac 在终端窗口里至多一处（`RemoteMacTabRouter` 送到已经接管着它的窗口），所以按 Mac 登记，不按打开历史的那一次。
     private var remoteHandlers: [String: RemoteHandler] = [:]
     /// 那扇窗口已经关了：先记下，窗口重新打开、连上之后由它取走（`takePendingRemote`）。
     private var pendingRemote: [String: (directory: String, command: String)] = [:]
@@ -90,14 +90,14 @@ enum ClaudeHistoryResume {
         }
     }
 
-    /// 配对的 Mac：那台 Mac 的远程窗口开着就在它里面新开终端；关了就先打开它，连上之后再开（`takePendingRemote`）。
+    /// 配对的 Mac：哪个终端窗口里接管着它就在那里新开终端；没有就先打开它，连上之后再开（`takePendingRemote`）。
     static func pairedMac(macID: String, directory: String, command: String, openWindow: OpenWindowAction) async throws {
         if let handler = ClaudeHistoryResumeRouter.shared.remoteHandler(for: macID) {
             try await handler(directory, command)
             return
         }
         ClaudeHistoryResumeRouter.shared.queueRemote(macID, directory: directory, command: command)
-        openWindow(value: RemoteMacWindowID(macID: macID))
+        openWindow.openRemoteMac(macID)
     }
 
     /// SSH 主机：新开一个终端窗口跑（这个窗口只剩系统恢复的旧窗口会走到，SSH 终端区用 Code 标签页）。

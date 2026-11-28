@@ -2,11 +2,11 @@ import SwiftUI
 import UDesignKit
 import UPaneGroups
 
-/// 终端窗口的标题栏：红绿灯右边一条标签条（SSH 与本机标签混排），后面是「＋」，右端是 `trailing`
-///（端口转发、Agent 跟着当前 SSH 标签走，分屏）。
+/// 终端窗口的标题栏：红绿灯右边一条标签条（SSH、本机、配对的 Mac 的标签混排），后面是「＋」，右端是 `trailing`
+///（端口转发、Agent 跟着当前 SSH 标签走，文件、屏幕跟着当前 Mac 的标签走，分屏）。
 ///
-/// 「＋」点一下和当前标签同一种（同一台主机 / 本机 shell），按住出菜单：本机终端（主目录、最近的工作区）、
-/// Code 标签页、全部主机。
+/// 「＋」点一下和当前标签同一种（同一台主机 / 本机 shell / 同一台 Mac），按住出菜单：本机终端（主目录、最近的工作区）、
+/// Code 标签页、全部主机、配对的 Mac。
 struct TerminalWindowTitleBar<Trailing: View>: View {
     let model: TerminalWindowModel
     let windowID: UUID
@@ -16,6 +16,9 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
     let openCodeTab: () -> Void
     /// 「移到新窗口」、拖出窗口外松手：把标签拖出成新窗口（`TerminalTabHub`）。
     let tearOff: (_ tabID: UUID, _ screenPoint: NSPoint?) -> Void
+    /// 「＋」菜单里列的配对的 Mac。
+    var pairedMacs: [RemoteMacDirectory.Mac] = []
+    var openMac: (String) -> Void = { _ in }
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
@@ -39,6 +42,10 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
                     SSHTerminalTabMenu(workspace: model.ssh, windowTabID: tabID, profiles: byID, onMoveToNewWindow: moveOut)
                 case .local:
                     LocalShellTabMenu(model: model.local, windowTabID: tabID, onMoveToNewWindow: moveOut)
+                case .remote(let macID):
+                    if let remote = model.remote(macID) {
+                        RemoteMacTabMenu(model: remote, macID: macID, windowTabID: tabID, onMoveToNewWindow: moveOut)
+                    }
                 case nil: EmptyView()
                 }
             })
@@ -52,6 +59,10 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
             TerminalArea.descriptor(for: $0, profiles: profiles, showsHost: true)
         }) {
             return ssh
+        }
+        if case .remote(let macID)? = model.kind(of: id), let remote = model.remote(macID),
+           let descriptor = remote.tabs.stripDescriptor(id, pane: { RemoteMacTabs.descriptor(for: $0.payload, model: remote) }) {
+            return descriptor
         }
         guard let local = model.local.tabs.stripDescriptor(id, pane: { LocalShellTerminalArea.descriptor(for: $0.payload) })
         else { return UPaneTabDescriptor(title: "") }
@@ -78,6 +89,13 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
             Section("在新标签页中打开") {
                 ForEach(hostChoices) { profile in
                     Button(profile.name) { openServer(profile.id) }
+                }
+            }
+            if !pairedMacs.isEmpty {
+                Section("配对的 Mac") {
+                    ForEach(pairedMacs) { mac in
+                        Button(mac.name) { openMac(mac.id) }
+                    }
                 }
             }
         } label: {

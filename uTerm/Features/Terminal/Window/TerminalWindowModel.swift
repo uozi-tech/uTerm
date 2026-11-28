@@ -3,19 +3,29 @@ import Foundation
 import UPaneGroups
 import UPaneTree
 
-/// 一个终端窗口：SSH 标签（`WorkspaceModel`）和本机标签（`LocalShellWindowModel`）混排在同一条标签条上
-///（`TerminalTabStrip`，同浏览器）。两边各管各的会话、Code 标签页、文件标签和保持进程里的布局；这里只管跨两边的事：
-/// 标签是谁的、⌘W / 分屏落到哪边、注册表的窗口级入口、整条标签条的先后跟着布局存取。
+/// 一个终端窗口：SSH 标签（`WorkspaceModel`）、本机标签（`LocalShellWindowModel`）和配对的 Mac 的标签
+///（`RemoteMacWindowModel`，一台 Mac 一个）混排在同一条标签条上（`TerminalTabStrip`，同浏览器）。各边各管各的会话、
+/// Code 标签页、文件标签和保持进程里的布局；这里只管跨几边的事：标签是谁的、⌘W / 分屏落到哪边、注册表的窗口级入口、
+/// 整条标签条的先后跟着布局存取。
 ///
-/// 一个标签里只能分出同一种窗格（SSH 和本机不能分在同一个标签里）：两边的会话、文件读写走不同的路。
+/// 一个标签里只能分出同一种窗格（SSH、本机、某台 Mac 不能分在同一个标签里）：各边的会话、文件读写走不同的路。
+/// 配对的 Mac 的终端不进本机的会话注册表、不进保持进程（跨重启不接回），关它的标签只断开接入。
 @MainActor
 @Observable
 final class TerminalWindowModel {
-    enum Kind: Equatable { case ssh, local }
+    enum Kind: Equatable {
+        case ssh, local
+        /// 配对的 Mac（`RemoteMacDirectory.Mac.id`）。
+        case remote(String)
+    }
 
     let ssh: WorkspaceModel
     let local: LocalShellWindowModel
     var strip: TerminalTabStrip { ssh.terminalTabs.strip }
+    /// 窗口里的配对的 Mac，按加进来的先后。
+    private(set) var remotes: [(macID: String, model: RemoteMacWindowModel)] = []
+    /// 一台 Mac 不在这个窗口里了（标签都关了、窗口关了）：放掉它的连接。
+    @ObservationIgnored var onRemoteDropped: ((String) -> Void)?
 
     /// 本窗口（视图挂进窗口时交进来）：别的窗口切到这里的 Code 标签页时带到前台。
     @ObservationIgnored weak var hostWindow: NSWindow? {
@@ -50,14 +60,25 @@ final class TerminalWindowModel {
     func kind(of tabID: UUID) -> Kind? {
         if ssh.terminalTabs.tab(tabID) != nil { return .ssh }
         if local.tabs.tab(tabID) != nil { return .local }
+        if let remote = remotes.first(where: { $0.model.tabs.tab(tabID) != nil }) { return .remote(remote.macID) }
         return nil
+    }
+
+    func remote(_ macID: String) -> RemoteMacWindowModel? { remotes.first { $0.macID == macID }?.model }
+
+    /// 当前标签是某台 Mac 的时，那台 Mac 的标签。
+    var activeRemote: (macID: String, model: RemoteMacWindowModel)? {
+        guard case .remote(let macID) = activeKind, let model = remote(macID) else { return nil }
+        return (macID, model)
     }
 
     /// 当前标签是哪种。没有标签为 nil。
     var activeKind: Kind? { strip.activeID.flatMap(kind(of:)) }
     var isEmpty: Bool { strip.order.isEmpty }
-    var paneCount: Int { ssh.terminalTabs.paneCount + local.tabs.paneCount }
-    /// 关窗口前要问的那些终端会话（含 Code 标签页里跑着的）。
+    var paneCount: Int {
+        ssh.terminalTabs.paneCount + local.tabs.paneCount + remotes.reduce(0) { $0 + $1.model.tabs.paneCount }
+    }
+    /// 关窗口前要问的那些终端会话（含 Code 标签页里跑着的）。配对的 Mac 上的不算：关了只断开，那边照常运行。
     var sessions: [TerminalSession] { ssh.terminalSessions + local.panes.map(\.session) }
 
     /// 前台的终端会话 id（注册表的「哪个会话在前台」）。
@@ -65,7 +86,7 @@ final class TerminalWindowModel {
         switch activeKind {
         case .ssh: ssh.focusedTerminalSessionID
         case .local: local.focusedSessionID
-        case nil: nil
+        case .remote, nil: nil
         }
     }
 
@@ -76,6 +97,7 @@ final class TerminalWindowModel {
         switch kind(of: tabID) {
         case .ssh: ssh.requestCloseWindowTab(tabID, window: window)
         case .local: local.requestCloseTab(tabID, window: window)
+        case .remote(let macID): remote(macID)?.closeTab(tabID)
         case nil: break
         }
     }
@@ -97,18 +119,63 @@ final class TerminalWindowModel {
                     local.requestClose(pane.id, window: window)
                 }
             }
+        case .remote(let macID):
+            guard let remote = remote(macID) else { return closeWindow() }
+            // 前台是 Code 标签页、右边显示着它里面的会话：只结束那个会话。
+            if let window, TerminalCloseGuard.endDisplayedSession(of: remote.active?.codeTab, window: window,
+                                                                  session: { ($0 as? RemoteTerminalPane)?.session }) {
+                return
+            }
+            if last {
+                closeWindow()
+            } else if let pane = remote.active {
+                remote.close(pane.id)
+            }
         case nil:
             closeWindow()
         }
     }
 
-    /// ⌘D / ⇧⌘D：在当前窗格旁边分出一格，同一种（同一台主机 / 本机同一个目录）。
+    /// ⌘D / ⇧⌘D：在当前窗格旁边分出一格，同一种（同一台主机 / 本机同一个目录 / 同一台 Mac 上新开一个终端）。
     func splitActivePane(direction: SplitDirection) {
         switch activeKind {
         case .ssh: ssh.splitActivePane(direction: direction)
         case .local: local.splitActivePane(direction: direction)
+        case .remote(let macID):
+            guard let remote = remote(macID) else { return }
+            remote.newShell.split(remote, direction: direction)
         case nil: break
         }
+    }
+
+    // MARK: 配对的 Mac
+
+    /// 把一台配对的 Mac 加进这个窗口（已经在就返回原来的）：先放一枚占位标签（连接中、配对、没有终端），连上之后由
+    /// `RemoteMacFollower` 接管它的全部终端、顶替占位标签。`activate` 为 true 时切到它的标签。
+    @discardableResult
+    func addRemote(macID: String, client: RemoteMacClient, activate: Bool = true,
+                   startTerminal: (@MainActor (RemoteTerminalPane) -> Void)? = nil) -> RemoteMacWindowModel {
+        if let existing = remote(macID) {
+            if activate, let first = existing.tabs.tabs.first, activeRemote?.macID != macID { strip.activeID = first.id }
+            return existing
+        }
+        let model = startTerminal.map { RemoteMacWindowModel(client: client, tabStrip: strip, startTerminal: $0) }
+            ?? RemoteMacWindowModel(client: client, tabStrip: strip)
+        remotes.append((macID, model))
+        model.showStatusTab(activate: activate)
+        return model
+    }
+
+    /// 标签都关掉了的 Mac 从窗口里拿掉、放掉连接（标签条变了时调）。
+    func pruneRemotes() {
+        for entry in remotes where entry.model.tabs.isEmpty { dropRemote(entry.macID) }
+    }
+
+    private func dropRemote(_ macID: String) {
+        guard let index = remotes.firstIndex(where: { $0.macID == macID }) else { return }
+        let entry = remotes.remove(at: index)
+        entry.model.disposeAll()
+        onRemoteDropped?(macID)
     }
 
     /// 按会话 id 关掉（手机远控「同时关闭 Mac 上的终端」）。
@@ -126,6 +193,7 @@ final class TerminalWindowModel {
     func dispose(registry: TerminalSessionRegistry?, windowID: UUID?) {
         ssh.dispose()
         local.disposeAll()
+        for macID in remotes.map(\.macID) { dropRemote(macID) }
         if let registry, let windowID { registry.forgetWindow(windowID) }
     }
 
@@ -229,6 +297,9 @@ final class TerminalWindowModel {
 extension TerminalWindowModel {
     /// 把一整个标签交给 `target` 窗口，放在 `slot`（拖到别的窗口的标签条上、拖出成新窗口、「移到新窗口」）。
     /// 会话不断：交给同一种的那一边（SSH 交 SSH，本机交本机）。同一个窗口只挪位置。返回动没动。
+    ///
+    /// 配对的 Mac 的标签整台一起搬（这台 Mac 的标签都过去，连同跟着它走的接管状态、连接）：一台 Mac 在终端窗口里至多一处，
+    /// 同一条连接上同一个会话不能接两次，新开的终端也只有一个落点。`target` 里已经有这台 Mac 时不搬。
     @discardableResult
     func moveTab(_ tabID: UUID, to target: TerminalWindowModel, at slot: UPaneReorderSlot) -> Bool {
         if target === self {
@@ -240,6 +311,14 @@ extension TerminalWindowModel {
         switch kind(of: tabID) {
         case .ssh: return ssh.handOver(tabID, to: target.ssh, at: slot)
         case .local: return local.handOver(tabID, to: target.local, at: slot)
+        case .remote(let macID):
+            guard target.remote(macID) == nil, let index = remotes.firstIndex(where: { $0.macID == macID }) else {
+                return false
+            }
+            let entry = remotes.remove(at: index)
+            entry.model.tabs.moveAll(to: target.strip, at: slot)
+            target.remotes.append(entry)
+            return true
         case nil: return false
         }
     }
@@ -249,13 +328,17 @@ extension TerminalWindowModel {
     @discardableResult
     func mergeTab(_ tabID: UUID, from source: TerminalWindowModel, intoGroup groupID: UUID,
                   zone: UPaneGroups.PaneDropZone) -> Bool {
+        let remoteTarget = remotes.first { $0.model.tabs.tab(containingGroup: groupID) != nil }
         let targetKind: Kind? = ssh.terminalTabs.tab(containingGroup: groupID) != nil ? .ssh
-            : local.tabs.tab(containingGroup: groupID) != nil ? .local : nil
+            : local.tabs.tab(containingGroup: groupID) != nil ? .local
+            : remoteTarget.map { .remote($0.macID) }
         guard let targetKind, source.kind(of: tabID) == targetKind,
               source.moveTab(tabID, to: self, at: .end) else { return false }
         switch targetKind {
         case .ssh: return ssh.terminalTabs.mergeTab(tabID, intoGroup: groupID, zone: zone)
         case .local: return local.tabs.mergeTab(tabID, intoGroup: groupID, zone: zone)
+        // 同一台 Mac 在两个窗口里不会同时有：搬不过来（`moveTab` 已经拒了），走不到这里。
+        case .remote: return remoteTarget?.model.tabs.mergeTab(tabID, intoGroup: groupID, zone: zone) ?? false
         }
     }
 

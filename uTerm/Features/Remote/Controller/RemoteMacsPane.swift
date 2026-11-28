@@ -5,7 +5,7 @@ import UDesignKit
 /// 欢迎窗口里的「我的 Mac」：从这台 Mac 去控制别的 Mac。与「全部」「快捷命令」同构——左列表、右详情。
 ///
 /// 左列配对过的（在上）与局域网里还没配对、登记在同一个 iCloud 账户里的（另起一组「附近的 Mac」），双击打开它的
-/// 窗口（`RemoteMacWindowView`，没配对的在那里走配对）。不在这个账户里的 Mac 不自动列出来：列表头的「配对其他
+/// 终端：送进终端窗口成为一种标签（`OpenWindowAction.openRemoteMac`，没配对的在它的占位标签里走配对）。不在这个账户里的 Mac 不自动列出来：列表头的「配对其他
 /// Mac」面板里粘贴那台 Mac 设置里拷出的邀请链接，或从同一局域网里挑一台（`RemotePairingOtherMacSheet`）。
 /// 右栏是选中那台的详情：在线状态与路径、打开终端 / 屏幕、网络诊断。「忘记」只在列表的右键菜单里。
 struct RemoteMacsPane: View {
@@ -64,9 +64,9 @@ struct RemoteMacsPane: View {
             RemotePairingOtherMacSheet(initialText: linkText) { mac in
                 pasting = false
                 if let mac {
-                    // 从「附近的其他 Mac」挑的那台配上之前不在列表里：不改选中，只打开它的窗口。
+                    // 从「附近的其他 Mac」挑的那台配上之前不在列表里：不改选中，只打开它的终端。
                     if allMacs.contains(where: { $0.id == mac.id }) { selectedID = mac.id }
-                    openWindow(value: RemoteMacWindowID(macID: mac.id))
+                    openWindow.openRemoteMac(mac.id)
                 }
             }
         }
@@ -92,10 +92,10 @@ struct RemoteMacsPane: View {
         selectedID = allMacs.first { $0.id == initialSelectionID }?.id ?? allMacs.first?.id
     }
 
-    /// 打开这台 Mac 的窗口：配对过的直接连，没配对的在窗口里走配对。不在线的配对过的 Mac 打不开。
+    /// 打开这台 Mac 的终端：配对过的直接连，没配对的在占位标签里走配对。不在线的配对过的 Mac 打不开。
     private func open(_ mac: RemoteMacDirectory.Mac) {
         guard mac.source == .nearby || mac.isOnline else { return }
-        openWindow(value: RemoteMacWindowID(macID: mac.id))
+        openWindow.openRemoteMac(mac.id)
     }
 
     // MARK: 左列表

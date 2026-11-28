@@ -55,10 +55,15 @@ extension UICatalog {
                 try await workspaceRender(stage, .init(scripts: [UICatalogTerminalScripts.nginx, UICatalogTerminalScripts.memory],
                                                        split: .horizontal, inspector: false, terminalWindow: true))
             },
-            // 远程 Mac 窗口：标签条在标题栏里，第一个标签左右分屏（那台 Mac 上的两个终端），右端是 Mac 名字与分屏按钮。
-            UICatalogEntry("远程 Mac/标签与分屏", source: "uTerm/Features/Remote/Controller/RemoteMacWindow.swift",
-                           symbol: "RemoteMacWindowView", size: CGSize(width: 1100, height: 680), live: true) { stage in
-                try await remoteMacRender(stage)
+            // 终端窗口里的配对的 Mac：本机标签之后是那台 Mac 的标签（显示器图标），第一个左右分屏；右端是 Mac 名字、分屏。
+            UICatalogEntry("终端窗口/配对的 Mac", source: "uTerm/Features/Remote/Controller/RemoteMacTabViews.swift",
+                           symbol: "RemoteMacTabArea", size: CGSize(width: 1100, height: 680), live: true) { stage in
+                try await remoteMacRender(stage, connected: true)
+            },
+            // 刚加进来、还在连：一枚以 Mac 名字为题的占位标签。
+            UICatalogEntry("终端窗口/配对的 Mac_连接中", source: "uTerm/Features/Remote/Controller/RemoteMacTabViews.swift",
+                           symbol: "RemoteMacStatusView", size: CGSize(width: 1100, height: 680), live: true) { stage in
+                try await remoteMacRender(stage, connected: false)
             },
             UICatalogEntry("工作区/文件预览与终端", source: src, symbol: "WorkspaceWindowView", live: true) { stage in
                 try await workspaceRender(stage, .init(scripts: [UICatalogTerminalScripts.nginx], inspector: false,
@@ -404,8 +409,9 @@ enum UICatalogChat {
 
 @MainActor
 extension UICatalog {
-    /// 远程 Mac 窗口：不连真 Mac，会话列表直接塞给连接，终端接假后端、挂上后喂写好的输出。
-    static func remoteMacRender(_ stage: UICatalogStage) async throws -> UICatalogRender {
+    /// 终端窗口：一个本机标签 + 一台配对的 Mac。不连真 Mac，会话列表直接塞给连接，终端接假后端、挂上后喂写好的输出。
+    /// `connected` 为 false 时只有那台 Mac 的占位标签（连接中）。
+    static func remoteMacRender(_ stage: UICatalogStage, connected: Bool) async throws -> UICatalogRender {
         let s = try stage.session()
         let client = RemoteMacClient(macName: "Studio", endpoint: .hostPort(host: "127.0.0.1", port: 1),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
@@ -414,25 +420,37 @@ extension UICatalog {
             RemoteSessionInfo(id: id, serverID: RemoteConstants.localShellServerID, serverName: LocalShellIdentity.serverName,
                               title: title, windowKind: TerminalWindowKind.terminal, connectedAt: nil, order: order)
         }
-        client.receiveSessions([info(left, "nginx", 0), info(right, "htop", 1), info(other, "zsh", 2)])
-        let model = RemoteMacWindowModel(client: client) { pane in
+        let local = LocalShellWindowModel(startShell: { _ in })
+        local.addTab()
+        for pane in local.panes {
             pane.session.attentionSink = { _ in }
-            Task { await pane.session.connect(using: MockBackend()) }
+            await pane.session.connect(using: MockBackend())
         }
-        model.takeOver()
-        if let tab = model.tabs.tabID(ofPane: right), let group = model.tabs.locate(left)?.groupID {
-            model.tabs.mergeTab(tab, intoGroup: group, zone: .trailing)
-        }
-        model.tabs.activatePane(left)
-        model.recordLayout()
-        let view = s.wrap(RemoteMacWindowView(windowID: RemoteMacWindowID(macID: "catalog"), catalogModel: model))
+        var remote: RemoteMacWindowModel?
+        let view = s.wrap(TerminalWindowView(windowID: TerminalWindowID(id: UUID()), catalogLocal: local) { window in
+            let model = window.addRemote(macID: "catalog", client: client) { pane in
+                pane.session.attentionSink = { _ in }
+                Task { await pane.session.connect(using: MockBackend()) }
+            }
+            remote = model
+            guard connected else { return }
+            client.receiveSessions([info(left, "nginx", 0), info(right, "htop", 1), info(other, "zsh", 2)])
+            model.takeOver()
+            if let tab = model.tabs.tabID(ofPane: right), let group = model.tabs.locate(left)?.groupID {
+                model.tabs.mergeTab(tab, intoGroup: group, zone: .trailing)
+            }
+            model.tabs.activatePane(left)
+            model.recordLayout()
+        })
         return UICatalogRender(view, after: { _ in
             try? await Task.sleep(for: .milliseconds(400))
-            model.tabs.pane(left)?.payload.session.feedOutput(text: UICatalogTerminalScripts.nginx)
-            model.tabs.pane(right)?.payload.session.feedOutput(text: UICatalogTerminalScripts.memory)
+            local.panes.first?.session.feedOutput(text: UICatalogTerminalScripts.memory)
+            remote?.tabs.pane(left)?.payload.session.feedOutput(text: UICatalogTerminalScripts.nginx)
+            remote?.tabs.pane(right)?.payload.session.feedOutput(text: UICatalogTerminalScripts.memory)
             try? await Task.sleep(for: .milliseconds(300))
         }, cleanup: {
-            model.disposeAll()
+            remote?.disposeAll()
+            local.disposeAll()
         })
     }
 }

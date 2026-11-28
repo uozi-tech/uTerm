@@ -190,6 +190,21 @@ final class TerminalTabsModel<Payload> {
 
     // MARK: 换窗口（拖到别的窗口、拖出成新窗口）
 
+    /// 整个模型换到另一条标签条上（终端窗口之间搬一整台配对的 Mac）：本模型的标签从旧条上摘下、按原来的先后放到新条的
+    /// `slot`，切到原来的当前标签（没有就第一个）。窗格不动、不调 `onPaneRemoved`。
+    func moveAll(to newStrip: TerminalTabStrip, at slot: UPaneReorderSlot) {
+        guard newStrip !== strip else { return }
+        let ids = tabs.map(\.id)
+        let active = activeTabID
+        for id in ids { strip.remove(id) }
+        strip = newStrip
+        for id in ids {
+            newStrip.append(id)
+            newStrip.move(id, to: slot)
+        }
+        if let first = active ?? ids.first { newStrip.activeID = first }
+    }
+
     /// 把整个标签摘出来交给别的窗口：窗格不关，不调 `onPaneRemoved`。
     func detachTab(_ tabID: UUID) -> Tab? {
         guard let tab = store.removeValue(forKey: tabID) else { return nil }

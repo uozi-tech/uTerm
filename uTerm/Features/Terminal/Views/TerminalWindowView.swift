@@ -8,9 +8,9 @@ import AppKit
 /// 终端窗口内容区两态：纯终端窗格 ⇄ Agent 自然语言。编码工具的历史会话是终端区里的一种标签页（Code 标签页），不是一档模式。
 enum TerminalWindowContentMode: Hashable, CaseIterable { case terminal, agent }
 
-/// 终端窗口：SSH 标签与本机 shell 标签混在一条标签条上（`TerminalWindowModel`，同浏览器），标签条在标题栏里，
-/// 每个标签里可以分屏。「在终端中打开」把主机作为新标签送进最近活跃的终端窗口（`TerminalWindowRouter`），新开本机终端
-/// 同理（`LocalShellWindowRouter`），没有窗口才新开。
+/// 终端窗口：SSH 标签、本机 shell 标签与配对的 Mac 的标签混在一条标签条上（`TerminalWindowModel`，同浏览器），
+/// 标签条在标题栏里，每个标签里可以分屏。「在终端中打开」把主机作为新标签送进最近活跃的终端窗口（`TerminalWindowRouter`），
+/// 新开本机终端、打开配对的 Mac 同理（`LocalShellWindowRouter`、`RemoteMacTabRouter`），没有窗口才新开。
 ///
 /// 标题栏右端的端口转发、Agent 跟着当前标签的主机走，当前是本机标签时不出；状态栏只在 SSH 标签时有。
 /// Agent 模式只对 SSH 标签：切到本机标签时内容区照常显示终端。
@@ -33,11 +33,15 @@ struct TerminalWindowView: View {
     /// 界面画廊注入的现成模型（标签、假后端都已接好）：不恢复会话、不开新标签、不接真执行器、关时不释放。
     private let isCatalog: Bool
 
+    /// `catalogConfigure`：界面画廊在窗口模型建好之后再往里加东西（例如配对的 Mac 的标签）。
     init(windowID: TerminalWindowID?, catalogModel: WorkspaceModel? = nil,
-         catalogLocal: LocalShellWindowModel? = nil, catalogMode: TerminalWindowContentMode = .terminal) {
+         catalogLocal: LocalShellWindowModel? = nil, catalogMode: TerminalWindowContentMode = .terminal,
+         catalogConfigure: ((TerminalWindowModel) -> Void)? = nil) {
         self.windowID = windowID
-        isCatalog = catalogModel != nil || catalogLocal != nil
-        _model = State(initialValue: TerminalWindowModel(ssh: catalogModel, local: catalogLocal))
+        isCatalog = catalogModel != nil || catalogLocal != nil || catalogConfigure != nil
+        let model = TerminalWindowModel(ssh: catalogModel, local: catalogLocal)
+        catalogConfigure?(model)
+        _model = State(initialValue: model)
         if isCatalog {
             _didOpen = State(initialValue: true)
             _mode = State(initialValue: catalogMode)
@@ -50,6 +54,7 @@ struct TerminalWindowView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ForwardingCoordinator.self) private var forwarding
     @Environment(TerminalSessionRegistry.self) private var registry
+    @Environment(RemoteMacDirectory.self) private var remoteMacs
 
     private var workspace: WorkspaceModel { model.ssh }
 
@@ -101,6 +106,10 @@ struct TerminalWindowView: View {
                 TerminalWindowRouterBinding(windowID: windowID.id) { serverID in openTab(serverID: serverID) }
             }
         }
+        // 窗口里的配对的 Mac：各自跟着那台 Mac 走；标签都关了的拿掉；登记成「打开配对的 Mac」的落点。
+        .modifier(RemoteMacWindowBindings(model: model, windowID: windowID?.id, isCatalog: isCatalog) { macID in
+            openRemote(macID: macID)
+        })
         .task { await open() }
         .onChange(of: controlActiveState, initial: true) { _, state in
             guard let windowID, !isCatalog else { return }
@@ -108,6 +117,7 @@ struct TerminalWindowView: View {
             if state == .key {
                 TerminalWindowRouter.shared.markActive(windowID: windowID.id)
                 LocalShellWindowRouter.shared.markActive(windowID: windowID.id)
+                RemoteMacTabRouter.shared.markActive(windowID: windowID.id)
             }
         }
         .onChange(of: workspace.focusedTerminalServerID) { _, id in
@@ -153,8 +163,13 @@ struct TerminalWindowView: View {
             newTab: { newTabLikeActive() },
             openServer: { openTab(serverID: $0) },
             openCodeTab: { openCodeTab() },
-            tearOff: { tabID, point in tearOff(tabID, at: point) }
+            tearOff: { tabID, point in tearOff(tabID, at: point) },
+            pairedMacs: remoteMacs.macs.filter { $0.source == .paired },
+            openMac: { openRemote(macID: $0) }
         ) {
+            if let (macID, remote) = model.activeRemote {
+                RemoteMacTitleButtons(model: remote, macID: macID)
+            }
             if let server = activeServer {
                 TerminalWindowTitleButtons(
                     mode: $mode,
@@ -177,6 +192,8 @@ struct TerminalWindowView: View {
         switch model.activeKind {
         case .local:
             LocalShellTerminalArea(model: model.local)
+        case .remote(let macID):
+            if let remote = model.remote(macID) { RemoteMacTabArea(model: remote, macID: macID) }
         case .ssh:
             if let server = currentServer {
                 sshContent(server: server)
@@ -233,6 +250,8 @@ struct TerminalWindowView: View {
         guard model.isEmpty else { return }
         if let serverID = windowID.serverID {
             openTab(serverID: serverID)
+        } else if let macID = windowID.macID {
+            openRemote(macID: macID)
         } else {
             model.local.addTab(id: windowID.firstPaneID ?? UUID(), directory: windowID.directory)
         }
@@ -245,9 +264,30 @@ struct TerminalWindowView: View {
         mode = .terminal
     }
 
-    /// ⌘T、「＋」点一下：和当前标签同一种——SSH 标签连同一台主机，本机标签开本机 shell（主目录）。
+    /// 打开一台配对的 Mac：已经在这个窗口里就切到它的标签；否则加进来（先是占位标签，连上之后接管它的全部终端）。
+    /// 这台 Mac 已被忘记时什么也不做。
+    private func openRemote(macID: String) {
+        mode = .terminal
+        if model.remote(macID) != nil {
+            model.addRemote(macID: macID, client: model.remote(macID)!.client)
+            return
+        }
+        if !remoteMacs.isActivated { remoteMacs.activate() }
+        guard let mac = remoteMacs.mac(id: macID) else { return }
+        let remote = model.addRemote(macID: macID, client: remoteMacs.acquireClient(for: mac))
+        // Claude 历史会话里的「继续这个会话」：在这台 Mac 上新开终端，开在这个窗口里。
+        ClaudeHistoryResumeRouter.shared.registerRemote(macID) { [weak remote] directory, command in
+            try await remote?.resumeAgentSession(directory: directory, command: command)
+        }
+        Task { await remote.client.connectInteractively() }
+    }
+
+    /// ⌘T、「＋」点一下：和当前标签同一种——SSH 标签连同一台主机，本机标签开本机 shell（主目录），配对的 Mac 的标签
+    /// 在那台 Mac 上新开一个终端。
     private func newTabLikeActive() {
-        if model.activeKind == .ssh, let server = currentServer {
+        if let (_, remote) = model.activeRemote {
+            remote.newShell.start(remote)
+        } else if model.activeKind == .ssh, let server = currentServer {
             openTab(serverID: server.id)
         } else {
             model.local.addTab()
@@ -266,7 +306,9 @@ struct TerminalWindowView: View {
     /// 「＋」菜单里的 Code / 命令面板：当前标签是哪边就开哪边的 Code 标签页。
     private func openCodeTab() {
         mode = .terminal
-        if model.activeKind == .ssh, let server = currentServer {
+        if let (_, remote) = model.activeRemote, remote.offersCodeTab {
+            remote.openCodeTab()
+        } else if model.activeKind == .ssh, let server = currentServer {
             let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { names[$0] ?? server.name }
         } else {
@@ -389,6 +431,9 @@ struct TerminalWindowTitleBinding: View {
     }
 
     private var title: String {
+        if let (_, remote) = model.activeRemote {
+            return ServerChromeTitle.terminalWindowTitle(serverName: remote.client.macName, groupName: nil)
+        }
         if model.activeKind == .local {
             guard let pane = model.local.active else { return ServerChromeTitle.localShellWindowTitle(tabTitle: nil) }
             let tabTitle = pane.codeTab != nil ? pane.defaultTitle
@@ -508,3 +553,65 @@ struct TerminalWindowTitleButtons: View {
     }
 }
 
+// MARK: - 配对的 Mac
+
+/// 窗口里的配对的 Mac 的接线：各自跟着那台 Mac 走（`RemoteMacFollower`）；标签都关了的拿掉、放掉连接；
+/// 登记成「打开配对的 Mac」的落点（`RemoteMacTabRouter`）。单独成 modifier：窗口 body 贴着类型检查上限。
+private struct RemoteMacWindowBindings: ViewModifier {
+    let model: TerminalWindowModel
+    let windowID: UUID?
+    let isCatalog: Bool
+    let open: @MainActor (String) -> Void
+
+    @Environment(RemoteMacDirectory.self) private var remoteMacs
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ForEach(model.remotes, id: \.macID) { entry in
+                    RemoteMacFollower(model: entry.model, macID: entry.macID)
+                }
+                if let windowID, !isCatalog {
+                    RemoteMacTabRouterBinding(windowID: windowID, hosts: { [weak model] in model?.remote($0) != nil },
+                                              open: open)
+                }
+            }
+            .onChange(of: model.strip.order) { _, _ in model.pruneRemotes() }
+            .onAppear {
+                guard !isCatalog else { return }
+                model.onRemoteDropped = { [remoteMacs] macID in
+                    remoteMacs.releaseClient(macID: macID)
+                    ClaudeHistoryResumeRouter.shared.unregisterRemote(macID)
+                }
+            }
+    }
+}
+
+/// 当前标签是配对的 Mac 的：标题栏右端的「浏览文件」「查看屏幕」（各开一扇窗口），前面写着 Mac 的名字。
+struct RemoteMacTitleButtons: View {
+    let model: RemoteMacWindowModel
+    let macID: String
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(model.client.macName)
+            .font(UD.mono(12))
+            .foregroundStyle(UD.text3)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.trailing, 4)
+            .allowsHitTesting(false)
+        if model.client.supportsFiles {
+            WSIconButton(systemName: "folder", help: String(localized: "在新窗口里浏览这台 Mac 的文件")) {
+                openWindow(value: RemoteMacFilesWindowID(macID: macID))
+            }
+            .disabled(model.client.state != .connected)
+        }
+        if model.client.supportsDesktop {
+            WSIconButton(systemName: "display", help: String(localized: "在新窗口里查看这台 Mac 的屏幕")) {
+                openWindow(value: RemoteDesktopWindowID(macID: macID))
+            }
+            .disabled(model.client.state != .connected)
+        }
+    }
+}

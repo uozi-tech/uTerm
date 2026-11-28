@@ -6,7 +6,8 @@ import Foundation
 /// 已有窗口（`TerminalWindowRouter`），新开本机终端同理（`LocalShellWindowRouter`）。下面几个可选字段只说明
 /// 窗口**第一次出现时**开什么标签：
 /// - `serverID`：连这台主机（字段名沿用旧版，旧数据照样能解）；
-/// - `firstPaneID` / `directory`：开一个本机 shell，会话 id 预先定好（手机、命令行按它等会话登记），开在这个目录。
+/// - `firstPaneID` / `directory`：开一个本机 shell，会话 id 预先定好（手机、命令行按它等会话登记），开在这个目录；
+/// - `macID`：接管这台配对的 Mac 的终端（`RemoteMacDirectory.Mac.id`）。
 /// 都没有时窗口里只有接回来的会话。
 ///
 /// 相等与哈希只看 `id`：SSH 与本机两个恢复器各自按同一个窗口 id 请求开窗口时，第二次落到已经开着的那个窗口上。
@@ -15,6 +16,7 @@ nonisolated struct TerminalWindowID: Codable, Hashable, Sendable, Identifiable {
     var serverID: UUID?
     var firstPaneID: UUID?
     var directory: String?
+    var macID: String?
 
     init(id: UUID, serverID: UUID) {
         self.id = id
@@ -25,6 +27,11 @@ nonisolated struct TerminalWindowID: Codable, Hashable, Sendable, Identifiable {
         self.id = id
         self.firstPaneID = firstPaneID
         self.directory = directory
+    }
+
+    init(id: UUID, macID: String) {
+        self.id = id
+        self.macID = macID
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
