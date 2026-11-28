@@ -68,6 +68,13 @@ final class MobileConsoleTests: XCTestCase {
         XCTAssertTrue(notifier.pendingOpen?.client === mac)
         XCTAssertEqual(notifier.pendingOpen?.console, console)
         XCTAssertFalse(notifier.handleClick(["uterm.url": "uterm://terminal/x"]), "终端的通知不归这里")
+
+        // App 被系统结束后从通知点开：新进程里没有那个客户端，照样交出去，由根视图按 Mac 去配对的 Mac 里找。
+        let relaunched = MobileConsoleNotifier()
+        XCTAssertTrue(relaunched.handleClick(userInfo))
+        XCTAssertNil(relaunched.pendingOpen?.client)
+        XCTAssertEqual(relaunched.pendingOpen?.mac, userInfo[MobileConsoleNotifier.macKey] as? String)
+        XCTAssertEqual(relaunched.pendingOpen?.console, console)
     }
 
     /// 看控制台时不看记录、不看跑着的会话；点回记录、返回列表都把控制台放下。聊天模型留着（切回来不重取）。
@@ -88,18 +95,38 @@ final class MobileConsoleTests: XCTestCase {
         XCTAssertTrue(tab.consoles.isEmpty, "Mac 没在握手里声明 consoles：不列")
     }
 
-    func test_photos_are_sent_as_jpeg_within_the_limit() throws {
+    func test_photos_are_sent_as_jpeg_within_the_limit() async throws {
         let size = CGSize(width: 4000, height: 3000)
         let image = UIGraphicsImageRenderer(size: size).image { context in
             UIColor.systemTeal.setFill()
             context.fill(CGRect(origin: .zero, size: size))
         }
         let png = try XCTUnwrap(image.pngData())
-        let jpeg = try XCTUnwrap(MobileConsoleImageEncoding.jpeg(from: png))
+        let encoded = await MobileConsoleImageEncoding.jpeg(from: png)
+        let jpeg = try XCTUnwrap(encoded)
         let decoded = try XCTUnwrap(UIImage(data: jpeg))
         XCTAssertEqual(max(decoded.size.width * decoded.scale, decoded.size.height * decoded.scale), 2048, accuracy: 1)
         XCTAssertLessThanOrEqual(jpeg.count, RemoteConsoleLimits.attachmentBytes)
         XCTAssertEqual(Array(jpeg.prefix(2)), [0xFF, 0xD8], "JPEG")
-        XCTAssertNil(MobileConsoleImageEncoding.jpeg(from: Data([1, 2, 3])))
+        let garbage = await MobileConsoleImageEncoding.jpeg(from: Data([1, 2, 3]))
+        XCTAssertNil(garbage)
+    }
+
+    /// 挑了个超过上限的大文件：看大小就拒，不把它读进内存；小文件照常读；读不了的报读不出。
+    func test_picked_files_are_size_checked_before_reading() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "console-files-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let small = directory.appending(path: "notes.txt")
+        try Data("hello".utf8).write(to: small)
+        let big = directory.appending(path: "video.mov")
+        try Data(count: 64).write(to: big)
+
+        let read = await MobileConsoleFileReading.read(small, limit: 32)
+        XCTAssertEqual(try read.get(), Data("hello".utf8))
+        let tooLarge = await MobileConsoleFileReading.read(big, limit: 32)
+        XCTAssertEqual(tooLarge, .failure(.tooLarge))
+        let missing = await MobileConsoleFileReading.read(directory.appending(path: "gone.bin"), limit: 32)
+        XCTAssertEqual(missing, .failure(.unreadable))
     }
 }

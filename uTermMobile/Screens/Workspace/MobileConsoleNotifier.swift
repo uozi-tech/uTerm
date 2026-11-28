@@ -25,7 +25,10 @@ final class MobileConsoleNotifier {
 
     struct OpenRequest: Equatable {
         let id = UUID()
-        let client: RemoteMacClient
+        /// 发通知时连着的那个客户端；App 被结束后重新打开时没有了，按 `mac` 去配对的 Mac 里找。
+        let client: RemoteMacClient?
+        /// 那台 Mac（`RemoteMacDirectory.Mac.id`，即设备 ID）。
+        let mac: String
         let console: UUID
 
         static func == (lhs: OpenRequest, rhs: OpenRequest) -> Bool { lhs.id == rhs.id }
@@ -102,16 +105,18 @@ final class MobileConsoleNotifier {
     func handleClick(_ userInfo: [AnyHashable: Any]) -> Bool {
         guard let text = userInfo[Self.consoleKey] as? String, let console = UUID(uuidString: text),
               let mac = userInfo[Self.macKey] as? String else { return false }
-        guard let client = clients[mac]?.client else { return true }
-        pendingOpen = OpenRequest(client: client, console: console)
+        pendingOpen = OpenRequest(client: clients[mac]?.client, mac: mac, console: console)
         return true
     }
 }
 
 /// 根视图上：点了控制台的通知，打开那台 Mac 的 Code 标签页、选中那个控制台、展开工作区。
+/// 发通知时的连接没了（App 被系统结束后从通知点开）就在配对的 Mac 里找那一台；刚启动还没找到它时等它上线再开。
 struct MobileConsoleLinkHandler: ViewModifier {
     @Environment(MobileStore.self) private var store
     @Environment(MobileWorkspace.self) private var workspace
+    @Environment(RemoteMacDirectory.self) private var directory
+    @State private var waiting: MobileConsoleNotifier.OpenRequest?
     private let notifier = MobileConsoleNotifier.shared
 
     func body(content: Content) -> some View {
@@ -120,9 +125,29 @@ struct MobileConsoleLinkHandler: ViewModifier {
             .onChange(of: notifier.pendingOpen) { _, request in
                 guard let request else { return }
                 notifier.pendingOpen = nil
-                let tab = workspace.openHistory(ClaudeHistoryTab(pairedMac: request.client))
-                tab.selectConsole(request.console)
-                store.showWorkspace = true
+                open(request)
             }
+            .onChange(of: onlineMacIDs) { _, _ in
+                if let waiting { open(waiting) }
+            }
+    }
+
+    /// 只在等着的时候才看在线的 Mac（不等时不订阅名单的变化）。
+    private var onlineMacIDs: [String] {
+        guard waiting != nil else { return [] }
+        return directory.macs.filter(\.isOnline).map(\.id)
+    }
+
+    private func open(_ request: MobileConsoleNotifier.OpenRequest) {
+        let client = request.client
+            ?? directory.macs.first { $0.id == request.mac && $0.isOnline }.map { directory.client(for: $0) }
+        guard let client else {
+            waiting = request
+            return
+        }
+        waiting = nil
+        let tab = workspace.openHistory(ClaudeHistoryTab(pairedMac: client))
+        tab.selectConsole(request.console)
+        store.showWorkspace = true
     }
 }

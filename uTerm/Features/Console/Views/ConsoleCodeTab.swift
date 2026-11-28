@@ -34,16 +34,20 @@ struct ConsoleCodeSidebarSection: View {
                 .padding(.leading, 10)
                 .frame(height: 24, alignment: .center)
             ForEach(consoles.store.profiles) { profile in
-                ConsoleSidebarRow(profile: profile, state: consoles.runtime.state(for: profile.id),
-                                  hub: consoles.runtime.hub(for: profile.id),
-                                  isSelected: code.detail == .console(profile.id))
-                    .contentShape(Rectangle())
-                    .onTapGesture { code.selectConsole(profile.id) }
-                    .contextMenu {
-                        Button("编辑控制台…") { code.consoleEditor = profile }
-                        Divider()
-                        Button("删除控制台…", role: .destructive) { deleting = profile }
-                    }
+                let isSelected = code.detail == .console(profile.id)
+                // 按钮而不是点按手势：读屏、全键盘操作才按得到。
+                Button { code.selectConsole(profile.id) } label: {
+                    ConsoleSidebarRow(profile: profile, state: consoles.runtime.state(for: profile.id),
+                                      hub: consoles.runtime.hub(for: profile.id), isSelected: isSelected)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.udPlain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .contextMenu {
+                    Button("编辑控制台…") { code.consoleEditor = profile }
+                    Divider()
+                    Button("删除控制台…", role: .destructive) { deleting = profile }
+                }
             }
         }
         .padding(.horizontal, 6)
@@ -263,15 +267,17 @@ struct ConsoleDetailView: View {
 /// 新建 / 编辑控制台。同 App 里别的编辑面板（端口转发、主机）：标题一行，下面字段一个一个往下排（名字在上、输入框在下），
 /// 底部一行操作。只有工作目录是必填的；错误只在填了不合规矩的东西时出现，空着就是「创建」按钮灰着。
 struct ConsoleProfileEditor: View {
-    @State var profile: ConsoleProfile
+    @State private var profile: ConsoleProfile
     let isNew: Bool
     let onSave: (ConsoleProfile) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var model = ""
-    @State private var remoteControl = false
+    @State private var model: String
+    @State private var remoteControl: Bool
 
     init(profile: ConsoleProfile, isNew: Bool, onSave: @escaping (ConsoleProfile) -> Void) {
         _profile = State(initialValue: profile)
+        _model = State(initialValue: profile.model ?? "")
+        _remoteControl = State(initialValue: profile.remoteControl == true)
         self.isNew = isNew
         self.onSave = onSave
     }
@@ -288,7 +294,7 @@ struct ConsoleProfileEditor: View {
     }
 
     /// 拼不出启动命令的原因（按字段归位）；目录空着不算错，只是不能创建。
-    private var failure: ConsoleLaunchCommand.Failure? {
+    private static func failure(of candidate: ConsoleProfile) -> ConsoleLaunchCommand.Failure? {
         guard !candidate.directory.isEmpty else { return nil }
         if case .failure(let failure) = ConsoleLaunchCommand.make(profile: candidate, mcpConfigPath: "/tmp/mcp.json") {
             return failure
@@ -296,22 +302,19 @@ struct ConsoleProfileEditor: View {
         return nil
     }
 
-    private var canSave: Bool { !candidate.directory.isEmpty && failure == nil }
-
     var body: some View {
+        // 每次重画只拼一次（字段的错误、底部按钮都看它）。
+        let candidate = candidate
+        let failure = Self.failure(of: candidate)
         VStack(spacing: 0) {
             header
             Rectangle().fill(UD.border).frame(height: 1)
-            fields
+            fields(failure: failure)
             Rectangle().fill(UD.border).frame(height: 1)
-            footer
+            footer(candidate: candidate, canSave: !candidate.directory.isEmpty && failure == nil)
         }
         .frame(width: 480)
         .background(UD.bg)
-        .onAppear {
-            model = profile.model ?? ""
-            remoteControl = profile.remoteControl == true
-        }
     }
 
     private var header: some View {
@@ -328,7 +331,7 @@ struct ConsoleProfileEditor: View {
         .padding(.vertical, 16)
     }
 
-    private var fields: some View {
+    private func fields(failure: ConsoleLaunchCommand.Failure?) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             FormField(label: String(localized: "工作目录")) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -371,7 +374,9 @@ struct ConsoleProfileEditor: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
+                // `UDToggle` 自己没有读屏标签：把左边的标题交给它。
                 UDToggle($remoteControl)
+                    .accessibilityLabel(Text("推送到手机"))
             }
             if let failure, ![.directory, .startPrompt, .model].contains(failure) {
                 hint(failure.message, isError: true)
@@ -381,7 +386,7 @@ struct ConsoleProfileEditor: View {
         .padding(.vertical, 20)
     }
 
-    private var footer: some View {
+    private func footer(candidate: ConsoleProfile, canSave: Bool) -> some View {
         HStack(spacing: 10) {
             Label("第一次启动时，终端里要确认加载开发中的 channel", systemImage: "info.circle")
                 .font(.system(size: 11))

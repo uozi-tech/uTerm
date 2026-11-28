@@ -158,7 +158,7 @@ private struct MobileConsoleBanner: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let actionTitle {
-                MBtn(title: actionTitle, kind: .tinted, height: 32, action: action).fixedSize()
+                MBtn(title: actionTitle, kind: .tinted, height: M.minTarget, action: action).fixedSize()
             }
         }
         .padding(.horizontal, 14)
@@ -443,7 +443,7 @@ private struct MobileConsoleFileChip: View {
             if let onRemove {
                 Button(action: onRemove) {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(M.text4)
-                        .frame(width: 32, height: 32)
+                        .frame(width: M.minTarget, height: M.minTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(MPressStyle())
@@ -451,8 +451,8 @@ private struct MobileConsoleFileChip: View {
             }
         }
         .padding(.leading, 10)
-        .padding(.trailing, onRemove == nil ? 12 : 2)
-        .padding(.vertical, onRemove == nil ? 8 : 2)
+        .padding(.trailing, onRemove == nil ? 12 : 0)
+        .padding(.vertical, onRemove == nil ? 8 : 0)
         .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
@@ -553,7 +553,7 @@ private struct MobileConsolePlanItemRow: View {
                         Text("详情")
                     }
                     .font(M.sans(13)).foregroundStyle(M.text3)
-                    .frame(minHeight: 32)
+                    .frame(minHeight: M.minTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -575,15 +575,15 @@ private struct MobileConsolePlanItemRow: View {
                     Spacer(minLength: 0)
                     if draft != nil {
                         MBtn(title: String(localized: "改措辞", comment: "计划卡片：修改要发出的草稿"), kind: .secondary,
-                             height: 36) { onAction(.edit) }
+                             height: M.minTarget) { onAction(.edit) }
                             .fixedSize()
                     }
-                    MBtn(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), kind: .secondary, height: 36) {
+                    MBtn(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), kind: .secondary, height: M.minTarget) {
                         onAction(.skip)
                     }
                     .fixedSize()
                     if planItem.contested != true {
-                        MBtn(title: String(localized: "批准", comment: "计划卡片：批准这一项"), height: 36) {
+                        MBtn(title: String(localized: "批准", comment: "计划卡片：批准这一项"), height: M.minTarget) {
                             onAction(.approve)
                         }
                         .fixedSize()
@@ -597,10 +597,16 @@ private struct MobileConsolePlanItemRow: View {
 /// 改措辞：改完交给 Claude 替换这一项的草稿（不算批准）。
 private struct MobileConsoleDraftEditor: View {
     let planItem: ConsolePlanItem
-    let current: String
     let onSubmit: (String) -> Void
-    @State private var text = ""
+    /// 打开时是当前的草稿；只在这里初始化一次。
+    @State private var text: String
     @Environment(\.dismiss) private var dismiss
+
+    init(planItem: ConsolePlanItem, current: String, onSubmit: @escaping (String) -> Void) {
+        self.planItem = planItem
+        self.onSubmit = onSubmit
+        _text = State(initialValue: current)
+    }
 
     var body: some View {
         NavigationStack {
@@ -630,7 +636,6 @@ private struct MobileConsoleDraftEditor: View {
                 }
             }
         }
-        .onAppear { text = current }
     }
 }
 
@@ -672,11 +677,11 @@ private struct MobileConsolePermission: View {
                     }
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)
-                        MBtn(title: String(localized: "拒绝"), kind: .secondary, height: 38) {
+                        MBtn(title: String(localized: "拒绝"), kind: .secondary, height: M.minTarget) {
                             Task { await chat.answerPermission(item: item, allow: false) }
                         }
                         .fixedSize()
-                        MBtn(title: String(localized: "允许"), height: 38) {
+                        MBtn(title: String(localized: "允许"), height: M.minTarget) {
                             Task { await chat.answerPermission(item: item, allow: true) }
                         }
                         .fixedSize()
@@ -697,7 +702,7 @@ private struct MobileConsolePermission: View {
 private struct MobileConsoleComposer: View {
     let chat: ConsoleRemoteChat
     @State private var text = ""
-    @State private var files: [RemoteConsoleRequest.File] = []
+    @State private var files: [MobileConsolePendingFile] = []
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var importing = false
@@ -722,9 +727,9 @@ private struct MobileConsoleComposer: View {
                 if !files.isEmpty {
                     ScrollView(.horizontal) {
                         HStack(spacing: 6) {
-                            ForEach(Array(files.enumerated()), id: \.offset) { index, file in
-                                MobileConsoleFileChip(name: file.name, size: Int64(file.data.count)) {
-                                    files.remove(at: index)
+                            ForEach(files) { pending in
+                                MobileConsoleFileChip(name: pending.file.name, size: Int64(pending.file.data.count)) {
+                                    files.removeAll { $0.id == pending.id }
                                 }
                             }
                         }
@@ -747,18 +752,20 @@ private struct MobileConsoleComposer: View {
                     attachMenu
                     Spacer(minLength: 4)
                     Button(action: send) {
+                        // 画出来 34pt 的圆，能点的是 44pt（frame 要在 label 里面才算进点击区）。
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
                             .background(Circle().fill(canSend ? accent : M.text4.opacity(0.5)))
+                            .frame(width: M.minTarget, height: M.minTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(MPressStyle())
                     .disabled(!canSend)
                     .accessibilityLabel(Text("发送"))
-                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
                 }
-                .padding(.leading, 6).padding(.trailing, 8).padding(.bottom, 8)
+                .padding(.leading, 2).padding(.trailing, 3).padding(.bottom, 3)
             }
             .mComposerSurface(shape)
             .contentShape(shape)
@@ -772,7 +779,7 @@ private struct MobileConsoleComposer: View {
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
-            for url in urls { addFile(url) }
+            Task { await addFiles(urls) }
         }
     }
 
@@ -788,7 +795,7 @@ private struct MobileConsoleComposer: View {
             Image(systemName: "plus")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(M.text2)
-                .frame(width: 36, height: 36)
+                .frame(width: M.minTarget, height: M.minTarget)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
@@ -797,7 +804,7 @@ private struct MobileConsoleComposer: View {
     private func send() {
         guard canSend else { return }
         let message = text
-        let attached = files
+        let attached = files.map(\.file)
         sending = true
         problem = nil
         Task {
@@ -811,8 +818,9 @@ private struct MobileConsoleComposer: View {
 
     private func addPhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
+            // 解码、缩放、压 JPEG 不在主线程（一张原图要几百毫秒，一次最多 6 张）。
             guard let data = try? await item.loadTransferable(type: Data.self),
-                  let jpeg = MobileConsoleImageEncoding.jpeg(from: data) else {
+                  let jpeg = await MobileConsoleImageEncoding.jpeg(from: data) else {
                 problem = String(localized: "有一张照片读不出来", comment: "控制台聊天：照片读取失败")
                 continue
             }
@@ -820,24 +828,57 @@ private struct MobileConsoleComposer: View {
         }
     }
 
-    private func addFile(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            problem = String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败")
-            return
+    private func addFiles(_ urls: [URL]) async {
+        for url in urls {
+            switch await MobileConsoleFileReading.read(url, limit: RemoteConsoleLimits.attachmentBytes) {
+            case .success(let data):
+                append(RemoteConsoleRequest.File(name: url.lastPathComponent, data: data))
+            case .failure(.tooLarge):
+                problem = tooLarge(url.lastPathComponent)
+            case .failure(.unreadable):
+                problem = String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败")
+            }
         }
-        append(RemoteConsoleRequest.File(name: url.lastPathComponent, data: data))
     }
 
     private func append(_ file: RemoteConsoleRequest.File) {
         guard file.data.count <= RemoteConsoleLimits.attachmentBytes else {
-            problem = String(localized: "「\(file.name)」太大了，从手机最多发 \(RemoteConsoleLimits.attachmentBytes / 1_000_000) MB",
-                              comment: "iOS 控制台：附件超过上限")
+            problem = tooLarge(file.name)
             return
         }
         problem = nil
-        files.append(file)
+        files.append(MobileConsolePendingFile(file: file))
+    }
+
+    private func tooLarge(_ name: String) -> String {
+        String(localized: "「\(name)」太大了，从手机最多发 \(RemoteConsoleLimits.attachmentBytes / 1_000_000) MB",
+               comment: "iOS 控制台：附件超过上限")
+    }
+}
+
+/// 输入区里待发的一个附件。线格式 `RemoteConsoleRequest.File` 没有 id，这里另给一个，删掉一个时别的不换身份。
+private struct MobileConsolePendingFile: Identifiable {
+    let id = UUID()
+    let file: RemoteConsoleRequest.File
+}
+
+/// 读用户挑的文件：先看大小（超过上限就不读，免得把一整个视频读进内存），读在主线程外。
+nonisolated enum MobileConsoleFileReading {
+    enum Failure: Error, Equatable {
+        case tooLarge
+        case unreadable
+    }
+
+    @concurrent
+    static func read(_ url: URL, limit: Int) async -> Result<Data, Failure> {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit {
+            return .failure(.tooLarge)
+        }
+        guard let data = try? Data(contentsOf: url) else { return .failure(.unreadable) }
+        // 拿不到大小（某些文件提供者）时读完再核一次。
+        return data.count > limit ? .failure(.tooLarge) : .success(data)
     }
 }
 
@@ -845,7 +886,8 @@ private struct MobileConsoleComposer: View {
 nonisolated enum MobileConsoleImageEncoding {
     static let maxSide: CGFloat = 2048
 
-    static func jpeg(from data: Data) -> Data? {
+    @concurrent
+    static func jpeg(from data: Data) async -> Data? {
         guard let image = UIImage(data: data) else { return nil }
         let longest = max(image.size.width, image.size.height)
         let scale = longest > maxSide ? maxSide / longest : 1

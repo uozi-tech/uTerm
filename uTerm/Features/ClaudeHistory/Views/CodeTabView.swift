@@ -84,7 +84,7 @@ private struct CodeTabBrowser: View {
                 } else if inline {
                     sessionList(onCollapse: { code.sidebarHidden = true })
                         .frame(width: min(max(code.sidebarWidth, AgentHistoryBrowser.sidebarRange.lowerBound), upper))
-                    ColumnResizer(width: Binding(get: { code.sidebarWidth }, set: { code.sidebarWidth = $0 }),
+                    ColumnResizer(width: Bindable(code).sidebarWidth,
                                   range: AgentHistoryBrowser.sidebarRange.lowerBound...upper, sign: 1)
                 } else {
                     CodeTabRail(runningCount: code.runningCount) {
@@ -109,8 +109,8 @@ private struct CodeTabBrowser: View {
             code.historySelectionChanged()
             code.sidebarOverlayShown = false
         }
-        .onAppear { code.allowsConsoles = consoles != nil }
-        .sheet(item: Binding(get: { code.consoleEditor }, set: { code.consoleEditor = $0 })) { profile in
+        .onChange(of: consoles != nil, initial: true) { _, has in code.allowsConsoles = has }
+        .sheet(item: Bindable(code).consoleEditor) { profile in
             if let consoles {
                 ConsoleProfileEditor(profile: profile, isNew: consoles.store.profile(profile.id) == nil) { saved in
                     consoles.store.upsert(saved)
@@ -121,15 +121,7 @@ private struct CodeTabBrowser: View {
         // 控制台自己的会话不在历史列表里重复出现（控制台在侧栏顶上单独一组）。
         .onChange(of: consoles?.sessionIDs ?? [], initial: true) { _, ids in history.hiddenSessionIDs = ids }
         // 看着控制台时，侧栏底部的「上下文」是它此刻那个 Claude 会话的（同 iOS 看着跑着的会话的终端）。
-        .onChange(of: consoleContextPath, initial: true) { _, path in history.contextSessionPath = path }
-    }
-
-    /// 右边看着的控制台此刻那个 Claude 会话的记录（桥接报上来的最后一个会话 ID）。
-    private var consoleContextPath: String? {
-        guard case .console(let id) = code.detail, let session = consoles?.runtime.hub(for: id)?.sessionIDs.last else {
-            return nil
-        }
-        return history.files.first { $0.sessionID == session }?.path
+        .modifier(ConsoleContextSync(code: code, history: history, consoles: consoles))
     }
 
     /// 实时跟随只在看得见记录时查：右边是终端、侧栏占满了、标签页切走了、App 进了后台都停。
@@ -341,5 +333,24 @@ private struct CodeTabRail: View {
         }
         .frame(width: CodeTabLayout.railWidth)
         .frame(maxHeight: .infinity)
+    }
+}
+
+/// 看着控制台时把侧栏底部「上下文」指到它此刻那个 Claude 会话的记录（桥接报上来的最后一个会话 ID）。
+/// 单独一层：找记录要读整张 `history.files`，放在这里列表一变只重算这一层，不连带整个 `CodeTabBrowser`。
+private struct ConsoleContextSync: ViewModifier {
+    let code: CodeTabModel
+    let history: AgentHistoryModel
+    let consoles: CodeTabConsoles?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
+    }
+
+    private var path: String? {
+        guard case .console(let id) = code.detail, let session = consoles?.runtime.hub(for: id)?.sessionIDs.last else {
+            return nil
+        }
+        return history.files.first { $0.sessionID == session }?.path
     }
 }

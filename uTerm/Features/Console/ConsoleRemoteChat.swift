@@ -24,7 +24,13 @@ final class ConsoleRemoteChat {
     @ObservationIgnored private var revision: Int64?
     @ObservationIgnored private var syncing = false
     @ObservationIgnored private var resyncNeeded = false
-    @ObservationIgnored private var attachmentCache: [String: Data] = [:]
+    /// 取过的附件。有上限（一张最多 3 MB、聊天对象跟着标签页一直在）：满了系统按需丢掉旧的，再看时重取。
+    @ObservationIgnored private let attachmentCache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = ConsoleRemoteChat.attachmentCacheBytes
+        return cache
+    }()
+    nonisolated static let attachmentCacheBytes = 24_000_000
 
     /// `perform` 把请求交给 Mac（`RemoteMacClient.performConsoleRequest`，测试换成假的）。
     init(consoleID: UUID, perform: @escaping (RemoteConsoleRequest) async throws -> RemoteConsoleReply) {
@@ -111,12 +117,12 @@ final class ConsoleRemoteChat {
 
     /// 附件内容（图片缩略图、打开文件）。取过的留着。
     func attachment(_ info: ConsoleAttachmentInfo) async -> Data? {
-        if let cached = attachmentCache[info.id] { return cached }
+        if let cached = attachmentCache.object(forKey: info.id as NSString) { return cached as Data }
         guard info.size <= RemoteConsoleLimits.attachmentBytes else { return nil }
         guard let reply = try? await perform(RemoteConsoleRequest(action: .attachment, console: consoleID,
                                                                   attachment: info.id)),
               let data = reply.data else { return nil }
-        attachmentCache[info.id] = data
+        attachmentCache.setObject(data as NSData, forKey: info.id as NSString, cost: data.count)
         return data
     }
 
