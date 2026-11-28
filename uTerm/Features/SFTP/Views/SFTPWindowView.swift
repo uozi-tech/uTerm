@@ -1,13 +1,15 @@
 import UDesignKit
+import UPaneGroups
+import AppKit
 import SwiftUI
 import SwiftData
 
 /// 一个 SFTP 独立窗口：绑定单台服务器（由 `SFTPWindowID` 指定）。纯文件浏览，
 /// 无终端 / 无 Agent。复用 `FileBrowserModel` 作为 SFTP 引擎。
 ///
-/// 视觉：完全对齐设计稿 `pages/sftp.jsx` —— 自绘扁平窗口，外观随主题（`WorkspaceWindowChrome`
-/// 透明标题栏 + full-size content + 去玻璃），**不出现任何系统 Liquid Glass**。
-/// 标题栏自绘（红绿灯让位 + 居中 SFTP·user@host + 状态胶囊）。
+/// 视觉：自绘扁平窗口，外观随主题（`WorkspaceWindowChrome` 透明标题栏 + full-size content + 去玻璃），
+/// **不出现任何系统 Liquid Glass**。标签条在标题栏里，同终端窗口（`TerminalWindowTabBar`，同浏览器）：红绿灯右边
+/// 一条标签条、「＋」紧跟最后一个标签，右端是主机与连接状态。
 struct SFTPWindowView: View {
     let windowID: SFTPWindowID?
 
@@ -18,15 +20,22 @@ struct SFTPWindowView: View {
     /// 该窗口的所有 SFTP 标签 —— 每个标签 = 一个独立 `FileBrowserModel`（独立路径历史 /
     /// 选中 / 排序 / 检视器宽度）。全部挂载、按激活态显隐以保留各自状态（对齐设计稿
     /// `pages/sftp.jsx`）。同一窗口的标签共用一台服务器（由 `SFTPWindowID` 指定）。
-    @State private var tabs: [SFTPBrowserTab] = [SFTPBrowserTab()]
-    @State private var activeTabID: UUID?
+    @State private var tabs: [SFTPBrowserTab]
+    /// 标签的先后与当前标签（标题栏的标签条画它，拖动排序改它）。
+    @State private var strip = TerminalTabStrip()
+    /// 标签条的身份（拖拽状态按它认「同一条标签条」）。
+    @State private var stripID = UUID()
     /// 界面画廊注入的现成标签（假 SFTP 已接好）：不去连主机，关窗时也不释放。
     private let isCatalog: Bool
 
     init(windowID: SFTPWindowID?, catalogTabs: [SFTPBrowserTab]? = nil) {
         self.windowID = windowID
         self.isCatalog = catalogTabs != nil
-        if let catalogTabs { _tabs = State(initialValue: catalogTabs) }
+        let tabs = catalogTabs ?? [SFTPBrowserTab()]
+        _tabs = State(initialValue: tabs)
+        let strip = TerminalTabStrip()
+        for tab in tabs { strip.append(tab.id) }
+        _strip = State(initialValue: strip)
     }
 
     private var server: ServerProfile? {
@@ -34,8 +43,8 @@ struct SFTPWindowView: View {
         return profiles.first { $0.id == id }
     }
 
-    /// 实际激活标签 id（activeTabID 未显式设过时回退到首个标签）。
-    private var effectiveActiveID: UUID? { activeTabID ?? tabs.first?.id }
+    /// 当前标签 id（标签条上当前的那个，失效时回落到第一个）。
+    private var effectiveActiveID: UUID? { strip.activeID ?? strip.order.first }
     /// 激活标签的 model —— 供标题栏状态胶囊读取当前连接状态。
     private var activeModel: FileBrowserModel? { activeTab?.model }
     private var activeTab: SFTPBrowserTab? {
@@ -74,13 +83,27 @@ struct SFTPWindowView: View {
     private func sftpBody(server: ServerProfile) -> some View {
         let chromeTitle = ServerChromeTitle.serverTitle(serverName: server.name, groupName: server.group)
         VStack(spacing: 0) {
-            SFTPTitleBar(server: server, serverTitle: chromeTitle,
-                         state: activeModel?.state ?? .idle)
-            SFTPTabBar(
-                tabs: tabs, activeID: effectiveActiveID, serverHost: server.host,
-                onSelect: { activeTabID = $0 },
-                onClose: { closeTab($0) },
-                onNew: newTab)
+            TerminalWindowTabBar(
+                windowID: stripID,
+                strip: strip,
+                descriptor: { id in descriptor(id, serverHost: server.host) },
+                onRequestCloseTab: { closeTab($0) },
+                newTab: {
+                    WSIconButton(systemName: "plus", help: String(localized: "新建 SFTP 标签页")) { newTab() }
+                        .accessibilityLabel(Text("新建 SFTP 标签页"))
+                },
+                trailing: {
+                    SFTPTitleInfo(server: server, serverTitle: chromeTitle, state: activeModel?.state ?? .idle)
+                },
+                tabMenu: { id in
+                    Button { NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(tab(id)?.model.currentPath ?? "", forType: .string)
+                    } label: {
+                        Label("拷贝路径", systemImage: "doc.on.clipboard")
+                    }
+                    Divider()
+                    Button { closeTab(id) } label: { Label("关闭标签页", systemImage: "xmark") }
+                })
             // 全部标签同时挂载、按激活态显隐 —— 各浏览器保留自己的导航 / 选中 / 检视器宽度
             // @State；切换标签不重建 model（对齐设计稿「全部挂载 + 显隐」实现）。
             // 分区方案 v3：浏览器整体是一张内容卡（距窗口左右 / 下 8pt），标签条在画布上。
@@ -110,6 +133,16 @@ struct SFTPWindowView: View {
             background: WS.canvasNSColor))
     }
 
+    private func tab(_ id: UUID) -> SFTPBrowserTab? { tabs.first { $0.id == id } }
+
+    /// 标签的样子：文件夹图标 + 当前目录名（根目录回退主机名，好区分各标签），悬停是完整路径。
+    private func descriptor(_ id: UUID, serverHost: String) -> UPaneTabDescriptor {
+        guard let tab = tab(id) else { return UPaneTabDescriptor(title: "") }
+        let path = tab.model.currentPath
+        let title = path.split(separator: "/").last.map(String.init) ?? serverHost
+        return UPaneTabDescriptor(title: title, icon: .system("folder"), help: path.isEmpty ? serverHost : path)
+    }
+
     private func placeholder(_ title: String, systemImage: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: systemImage)
@@ -137,7 +170,8 @@ struct SFTPWindowView: View {
     private func newTab() {
         let tab = SFTPBrowserTab()
         tabs.append(tab)
-        activeTabID = tab.id
+        strip.insert(tab.id, after: strip.activeID)
+        strip.activeID = tab.id
     }
 
     /// 关闭标签：释放其 model，激活相邻标签。关闭最后一个标签 = 关窗（不留空窗口）。
@@ -149,15 +183,13 @@ struct SFTPWindowView: View {
         }
     }
 
+    /// 关掉的是当前标签时切到它右边那个（没有就左边），同浏览器（`TerminalTabStrip.remove`）。
     private func removeTab(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
-        let wasActive = (effectiveActiveID == id)
         tabs[idx].externalOpen.dispose()
         tabs[idx].model.dispose()
         tabs.remove(at: idx)
-        if wasActive {
-            activeTabID = (tabs.indices.contains(idx) ? tabs[idx] : tabs[tabs.count - 1]).id
-        }
+        strip.remove(id)
     }
 
     /// 关最后一个标签：不走 `windowShouldClose`，自己先问一遍
@@ -234,103 +266,30 @@ private struct SFTPBrowserContainer: View {
     }
 }
 
-// MARK: - 标签栏
+// MARK: - 标题栏右端
 
-/// SFTP 多标签栏（高 36）：文件夹图标 + 当前目录名 + 关闭按钮 + 末尾「+」。
-/// 分区方案 v3：标签条坐在窗口画布上（与标题栏同层），激活标签是**浮起的卡色胶囊**
-/// （`UD.panel` + 卡片细轮廓，28 高、圆角 7），与下方的浏览器内容卡同色；未激活 text3，
-/// 悬停 `panelHover`。去掉底线与 accent 顶条。
-/// 标签名取该 model 当前目录 basename（根目录回退主机名），随导航实时更新。
-struct SFTPTabBar: View {
-    let tabs: [SFTPBrowserTab]
-    let activeID: UUID?
-    let serverHost: String
-    let onSelect: (UUID) -> Void
-    let onClose: (UUID) -> Void
-    let onNew: () -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    ForEach(tabs) { tab in
-                        WSCanvasTab(
-                            name: title(for: tab),
-                            active: tab.id == activeID,
-                            onSelect: { onSelect(tab.id) },
-                            onClose: { onClose(tab.id) }
-                        ) { active in
-                            Image(systemName: "folder")
-                                .font(.system(size: 11))
-                                .foregroundStyle(active ? UD.accent : UD.text4)
-                        }
-                    }
-                    Button(action: onNew) {
-                        Image(systemName: "plus")
-                            .frame(width: 26, height: 26)
-                    }
-                    .buttonStyle(.udPlain)
-                    .iconButtonHover(cornerRadius: 6)
-                    .help("新建 SFTP 标签页")
-                    .accessibilityLabel(Text("新建 SFTP 标签页"))
-                    .padding(.leading, 4)
-                }
-                // 胶囊比卡片轮廓 / 投影多出 1–2pt，留出来别被 ScrollView 裁掉。
-                .padding(.vertical, 2)
-                .padding(.horizontal, 8)
-                .accessibilityElement(children: .contain)
-            }
-        }
-        // 36 高、底部多留 4pt（设计稿 padding 0 8 4）：胶囊与下方内容卡之间有呼吸。
-        .padding(.bottom, 4)
-        .frame(height: 36)
-    }
-
-    /// 标签名 = 当前目录 basename；根目录 "/" 回退主机名以便区分各标签。
-    private func title(for tab: SFTPBrowserTab) -> String {
-        let last = tab.model.currentPath.split(separator: "/").last
-        return last.map(String.init) ?? serverHost
-    }
-}
-
-// MARK: - 标题栏
-
-/// 自绘 SFTP 标题栏（替代系统 toolbar）——对齐设计稿：左侧让位窗口红绿灯，居中
-/// 文件夹图标 + `SFTP` + `user@host`(mono) + 连接状态胶囊。38px，
-/// 分区方案 v3：画在窗口画布上，无底色、无分隔线。彻底脱离系统 Liquid Glass。
-struct SFTPTitleBar: View {
+/// 标题栏右端：主机名 · `user@host`(mono) · 连接状态胶囊（跟着当前标签）。纯展示，不参与命中测试：
+/// 否则会截走标题栏空白处的双击（缩放）/ 拖动（见 `WindowDragHandle`）。
+struct SFTPTitleInfo: View {
     let server: ServerProfile
     let serverTitle: String
     let state: FileBrowserModel.State
 
     var body: some View {
-        ZStack {
-            // 居中簇：folder · SFTP · user@host · 状态胶囊
-            HStack(spacing: 9) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.accent)
-                Text("SFTP")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(UD.text)
-                Text(serverTitle)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text("\(server.username)@\(server.host)")
-                    .font(UD.mono(12))
-                    .foregroundStyle(UD.text3)
-                SFTPStatusPill(state: state)
-            }
-            // 纯展示，不参与命中测试：否则会截走标题栏空白处的双击（缩放）/ 拖动（见 WindowDragHandle）。
-            .allowsHitTesting(false)
+        HStack(spacing: 9) {
+            Text(serverTitle)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(UD.text2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text("\(server.username)@\(server.host)")
+                .font(UD.mono(12))
+                .foregroundStyle(UD.text3)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            SFTPStatusPill(state: state)
         }
-        .frame(height: 38)
-        .frame(maxWidth: .infinity)
-        // WindowDragHandle 既画画布色实底，又充当窗口拖动手柄（窗口 chrome 已关
-        // isMovableByWindowBackground）。其上的按钮 / 红绿灯更靠前，点击不落到手柄。
-        .background(WindowDragHandle(fill: WS.canvasNSColor))
+        .allowsHitTesting(false)
     }
 }
 

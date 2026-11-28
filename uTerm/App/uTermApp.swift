@@ -541,7 +541,7 @@ struct uTermApp: App {
                 .bootstrapsAppServices(bootstrapAppServices)
         }
         .modelContainer(modelContainer)
-        // 同工作区窗口：隐藏系统标题栏，红绿灯浮在自绘 SFTPTitleBar 上、内容铺到顶。
+        // 同工作区窗口：隐藏系统标题栏，红绿灯浮在标题栏的标签条（TerminalWindowTabBar）上、内容铺到顶。
         // 这一句是关键修复 —— 仅靠 WorkspaceWindowChrome 的 NSWindow.titlebarAppearsTransparent
         // 在 SwiftUI WindowGroup 下不稳定，会被系统不透明标题栏盖住（即「自定义 header 被遮挡」）。
         .windowStyle(.hiddenTitleBar)

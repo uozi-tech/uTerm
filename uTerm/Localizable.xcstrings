@@ -13927,6 +13927,7 @@
       }
     },
     "SFTP" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
