@@ -26,6 +26,10 @@ struct TerminalWindowTabBar<NewTab: View, Trailing: View, TabMenu: View>: View {
     let descriptor: (UUID) -> UPaneTabDescriptor
     /// 标签条上的 ×：关一整个标签（调用方决定要不要先确认）。
     let onRequestCloseTab: (UUID) -> Void
+    /// 别的窗口的标签拖进来（`slot` 是落位）。nil = 不收别处的标签。
+    var onReceiveTab: ((_ tabID: UUID, _ slot: UPaneReorderSlot) -> Void)? = nil
+    /// 拖着标签松手（屏幕坐标、有没有落点接住）。没接住 = 拖出成新窗口。
+    var onDragEnded: ((_ tabID: UUID, _ screenPoint: NSPoint, _ accepted: Bool) -> Void)? = nil
     @ViewBuilder let newTab: () -> NewTab
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let tabMenu: (UUID) -> TabMenu
@@ -61,9 +65,14 @@ struct TerminalWindowTabBar<NewTab: View, Trailing: View, TabMenu: View>: View {
                 onActivate: { strip.activeID = $0 },
                 onRequestClose: onRequestCloseTab,
                 onMove: { id, slot in
+                    guard strip.order.contains(id) else {
+                        onReceiveTab?(id, slot)
+                        return
+                    }
                     strip.move(id, to: slot)
                     strip.activeID = id
                 },
+                onDragEnded: onDragEnded,
                 tabMenu: tabMenu)
             .layoutPriority(1)
             newTab()

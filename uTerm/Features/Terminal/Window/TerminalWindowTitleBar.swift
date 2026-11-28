@@ -14,6 +14,8 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
     let newTab: () -> Void
     let openServer: (UUID) -> Void
     let openCodeTab: () -> Void
+    /// 「移到新窗口」、拖出窗口外松手：把标签拖出成新窗口（`TerminalTabHub`）。
+    let tearOff: (_ tabID: UUID, _ screenPoint: NSPoint?) -> Void
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
@@ -23,12 +25,20 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
             strip: model.strip,
             descriptor: { Self.descriptor($0, model: model, profiles: byID) },
             onRequestCloseTab: { model.requestCloseTab($0) },
+            onReceiveTab: { tabID, slot in TerminalTabHub.shared.moveTab(tabID, into: model, at: slot) },
+            onDragEnded: { tabID, point, accepted in
+                // 没有落点接住（松在窗口外、桌面上）：拖出成新窗口，同浏览器。
+                if !accepted { tearOff(tabID, point) }
+            },
             newTab: { newTabMenu },
             trailing: trailing,
             tabMenu: { tabID in
+                let moveOut: (() -> Void)? = model.strip.order.count > 1 ? { tearOff(tabID, nil) } : nil
                 switch model.kind(of: tabID) {
-                case .ssh: SSHTerminalTabMenu(workspace: model.ssh, windowTabID: tabID, profiles: byID)
-                case .local: LocalShellTabMenu(model: model.local, windowTabID: tabID)
+                case .ssh:
+                    SSHTerminalTabMenu(workspace: model.ssh, windowTabID: tabID, profiles: byID, onMoveToNewWindow: moveOut)
+                case .local:
+                    LocalShellTabMenu(model: model.local, windowTabID: tabID, onMoveToNewWindow: moveOut)
                 case nil: EmptyView()
                 }
             })
@@ -93,6 +103,7 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
 struct LocalShellTabMenu: View {
     let model: LocalShellWindowModel
     let windowTabID: UUID
+    var onMoveToNewWindow: (() -> Void)? = nil
 
     var body: some View {
         if let pane = model.tabs.tab(windowTabID)?.groups.activeTab?.payload {
@@ -100,6 +111,7 @@ struct LocalShellTabMenu: View {
                 title: pane.isTerminal ? pane.session.shellTitle ?? pane.defaultTitle : pane.defaultTitle,
                 directory: pane.isTerminal ? pane.workingDirectory : nil,
                 onOpenClaudeHistory: pane.isTerminal ? { model.showCodeTab(for: pane) } : nil,
+                onMoveToNewWindow: onMoveToNewWindow,
                 onClose: { model.requestCloseTab(windowTabID) })
         }
     }

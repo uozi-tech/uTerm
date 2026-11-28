@@ -252,12 +252,14 @@ struct SSHTerminalTabMenu: View {
     let workspace: WorkspaceModel
     let windowTabID: UUID
     let profiles: [UUID: ServerProfile]
+    var onMoveToNewWindow: (() -> Void)? = nil
 
     var body: some View {
         if let tab = workspace.terminalTabs.tab(windowTabID)?.groups.activeTab {
             TerminalTabContextMenu(
                 title: TerminalArea.copyableTitle(for: tab, profiles: profiles),
                 onOpenClaudeHistory: claudeHistoryAction(tab),
+                onMoveToNewWindow: onMoveToNewWindow,
                 onClose: { workspace.requestCloseWindowTab(windowTabID) })
         }
     }
@@ -294,6 +296,8 @@ struct TerminalTabContextMenu: View {
     var directory: String? = nil
     /// 打开这台主机上的历史会话（Claude Code、Codex 等编码工具）；nil = 不出这一项。
     var onOpenClaudeHistory: (() -> Void)? = nil
+    /// 把标签拖出成新窗口；nil = 不出这一项（窗口里只有这一个标签）。
+    var onMoveToNewWindow: (() -> Void)? = nil
     let onClose: () -> Void
 
     var body: some View {
@@ -312,6 +316,11 @@ struct TerminalTabContextMenu: View {
             }
         }
         Divider()
+        if let onMoveToNewWindow {
+            Button(action: onMoveToNewWindow) {
+                Label("移到新窗口", systemImage: "macwindow.badge.plus")
+            }
+        }
         Button(action: onClose) {
             Label("关闭标签页", systemImage: "xmark")
         }

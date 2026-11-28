@@ -223,3 +223,49 @@ final class TerminalWindowModel {
         }
     }
 }
+
+// MARK: 换窗口
+
+extension TerminalWindowModel {
+    /// 把一整个标签交给 `target` 窗口，放在 `slot`（拖到别的窗口的标签条上、拖出成新窗口、「移到新窗口」）。
+    /// 会话不断：交给同一种的那一边（SSH 交 SSH，本机交本机）。同一个窗口只挪位置。返回动没动。
+    @discardableResult
+    func moveTab(_ tabID: UUID, to target: TerminalWindowModel, at slot: UPaneReorderSlot) -> Bool {
+        if target === self {
+            guard strip.order.contains(tabID) else { return false }
+            strip.move(tabID, to: slot)
+            strip.activeID = tabID
+            return true
+        }
+        switch kind(of: tabID) {
+        case .ssh: return ssh.handOver(tabID, to: target.ssh, at: slot)
+        case .local: return local.handOver(tabID, to: target.local, at: slot)
+        case nil: return false
+        }
+    }
+
+    /// 把 `source` 窗口的一个标签并进本窗口某一格的旁边（拖到窗格的边上 = 合成分屏）。只能并进同一种的标签里
+    ///（SSH 的格子旁边不能放本机 shell）。返回接没接住。
+    @discardableResult
+    func mergeTab(_ tabID: UUID, from source: TerminalWindowModel, intoGroup groupID: UUID,
+                  zone: UPaneGroups.PaneDropZone) -> Bool {
+        let targetKind: Kind? = ssh.terminalTabs.tab(containingGroup: groupID) != nil ? .ssh
+            : local.tabs.tab(containingGroup: groupID) != nil ? .local : nil
+        guard let targetKind, source.kind(of: tabID) == targetKind,
+              source.moveTab(tabID, to: self, at: .end) else { return false }
+        switch targetKind {
+        case .ssh: return ssh.terminalTabs.mergeTab(tabID, intoGroup: groupID, zone: zone)
+        case .local: return local.tabs.mergeTab(tabID, intoGroup: groupID, zone: zone)
+        }
+    }
+
+    /// 别的窗口的标签拖到本窗口的窗格上：交给 `TerminalTabHub` 找来源、并进来。
+    func acceptsTabsDroppedOnPanes(via hub: TerminalTabHub) {
+        let handler: (UUID, UUID, UPaneGroups.PaneDropZone) -> Bool = { [weak self, weak hub] tabID, groupID, zone in
+            guard let self, let hub, let source = hub.window(containing: tabID) else { return false }
+            return self.mergeTab(tabID, from: source, intoGroup: groupID, zone: zone)
+        }
+        ssh.terminalTabs.onTabDroppedOnPane = handler
+        local.tabs.onTabDroppedOnPane = handler
+    }
+}

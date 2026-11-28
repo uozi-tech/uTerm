@@ -908,10 +908,38 @@ final class WorkspaceModel {
     }
 
     private func makeCodeTab(id: UUID = UUID(), serverID: UUID, hostName: String, directory: String?) -> TerminalTab {
-        let code = CodeTabModel(hostName: hostName, directory: directory) { [weak self] _ in
-            self?.makeCodeRun(serverID: serverID, hostName: hostName)
-        }
+        let code = CodeTabModel(hostName: hostName, directory: directory,
+                                makeTerminal: codeRunFactory(serverID: serverID, hostName: hostName))
         return TerminalTab(payload: makePane(id: id, serverProfileID: serverID, codeTab: code, tabTitle: hostName))
+    }
+
+    private func codeRunFactory(serverID: UUID, hostName: String) -> @MainActor (String) -> (any CodeTabTerminal)? {
+        { [weak self] _ in self?.makeCodeRun(serverID: serverID, hostName: hostName) }
+    }
+
+    // MARK: 换窗口
+
+    /// 把一整个标签交给别的窗口（拖到别的窗口的标签条或窗格上、拖出成新窗口），放在 `slot`。会话不断，开着的文件、
+    /// Code 标签页里跑着的会话一起过去，之后由那个窗口登记、写保持进程的归属。返回 false = 没有这个标签。
+    @discardableResult
+    func handOver(_ tabID: UUID, to target: WorkspaceModel, at slot: UPaneReorderSlot) -> Bool {
+        guard target !== self, let tab = terminalTabs.detachTab(tabID) else { return false }
+        for pane in tab.groups.allTabs.map(\.payload) {
+            if let buffer = pane.fileBuffer { filePreviewModel.handOverDetached(buffer.id, to: target.filePreviewModel) }
+            target.rebind(pane)
+        }
+        target.terminalTabs.adoptTab(tab, at: slot)
+        target.syncTerminalTitles()
+        return true
+    }
+
+    /// 别的窗口交过来的窗格：本窗口的打开文件入口、注册表凭条（换成本窗口登记、改写保持进程的归属）、Code 标签页的会话工厂。
+    private func rebind(_ pane: PaneModel) {
+        stamp(pane)
+        if let registrar = sessionRegistrar { pane.adopt(registrar: registrar) }
+        guard let code = pane.codeTab else { return }
+        code.rebind(makeTerminal: codeRunFactory(serverID: pane.serverProfileID, hostName: code.hostName))
+        for run in code.runs { if let terminal = run.terminal as? PaneModel { rebind(terminal) } }
     }
 
     /// 存进布局的 Code 标签页（`HeldSessionLayout.codeTabs`），id 是它的 `PaneModel.id`（同 `layoutTabID`）。

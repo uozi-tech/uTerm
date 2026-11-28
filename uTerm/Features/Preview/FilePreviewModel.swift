@@ -327,6 +327,18 @@ final class FilePreviewModel {
 
     func isDetached(_ id: UUID) -> Bool { detached[id] != nil }
 
+    /// 终端区的标签换了窗口：它开着的游离文档交给那个窗口（读写还走原来的主机，自动保存、⌘S、关窗前存都归它）。
+    func handOverDetached(_ id: UUID, to target: FilePreviewModel) {
+        guard target !== self, let entry = detached.removeValue(forKey: id) else { return }
+        cancelAutosave(id)
+        markdownImageRequests[id] = nil
+        let buffer = entry.buffer
+        buffer.onBecameDirty = { [weak target] in target?.promoteTransientTabs(for: $0) }
+        buffer.onEdited = { [weak target] in target?.scheduleAutosave($0) }
+        target.detached[id] = entry
+        if buffer.isDirty { target.scheduleAutosave(buffer) }
+    }
+
     /// 这个文档开在本窗口里（预览区或终端区）。⌘S 的通知会广播到所有窗口，只有它的主人处理。
     func owns(_ id: UUID) -> Bool { knownBuffer(id) != nil }
 

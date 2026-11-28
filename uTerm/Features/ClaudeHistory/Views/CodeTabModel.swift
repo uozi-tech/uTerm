@@ -164,7 +164,7 @@ final class CodeTabModel {
     private var restoredSelection: RestoredSelection?
 
     /// 宿主建一个终端，开在 `directory`，返回它（已经登记、开始连接）。宿主没了为 nil。
-    @ObservationIgnored private let makeTerminal: @MainActor (_ directory: String) -> (any CodeTabTerminal)?
+    @ObservationIgnored private var makeTerminal: @MainActor (_ directory: String) -> (any CodeTabTerminal)?
     @ObservationIgnored private var revealGeneration = 0
     @ObservationIgnored private var watcher: Task<Void, Never>?
     @ObservationIgnored private var isClosed = false
@@ -184,6 +184,11 @@ final class CodeTabModel {
     }
 
     var history: AgentHistoryModel? { connection?.history }
+
+    /// 标签页换了窗口（拖到别的窗口）：之后新开的会话由新窗口建。
+    func rebind(makeTerminal: @escaping @MainActor (_ directory: String) -> (any CodeTabTerminal)?) {
+        self.makeTerminal = makeTerminal
+    }
 
     // MARK: 连接
 

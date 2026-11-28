@@ -123,6 +123,7 @@ struct TerminalWindowView: View {
         }
         .onDisappear {
             guard !isCatalog else { return }
+            if let windowID { TerminalTabHub.shared.unregister(windowID: windowID.id) }
             model.dispose(registry: registry, windowID: windowID?.id)
         }
         .modifier(TerminalWindowCommandHandlers(
@@ -147,7 +148,8 @@ struct TerminalWindowView: View {
             profiles: profiles,
             newTab: { newTabLikeActive() },
             openServer: { openTab(serverID: $0) },
-            openCodeTab: { openCodeTab() }
+            openCodeTab: { openCodeTab() },
+            tearOff: { tabID, point in tearOff(tabID, at: point) }
         ) {
             if let server = activeServer {
                 TerminalWindowTitleButtons(
@@ -214,6 +216,9 @@ struct TerminalWindowView: View {
         workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
         workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
         model.attach(registry: registry, windowID: windowID.id)
+        TerminalTabHub.shared.register(windowID: windowID.id, model: model)
+        // 从别的窗口拖出来的：接过那个标签就是全部内容。
+        if TerminalTabHub.shared.claimTearOff(windowID: windowID.id, into: model) { return }
         let held = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
         if !held.isEmpty {
             workspace.adoptHeldSessions(held, knownServerIDs: Set(profiles.map(\.id)))
@@ -243,6 +248,15 @@ struct TerminalWindowView: View {
         } else {
             model.local.addTab()
         }
+    }
+
+    /// 把标签拖出成新窗口（拖到窗口外松手、右键「移到新窗口」）。拖出来的摆在松手的地方（标签大致落在光标下），
+    /// 菜单里点的错开一点摆在本窗口旁边。
+    private func tearOff(_ tabID: UUID, at point: NSPoint?) {
+        let topLeft: NSPoint? = point.map { NSPoint(x: $0.x - 120, y: $0.y + 19) }
+            ?? model.hostWindow.map { NSPoint(x: $0.frame.minX + 32, y: $0.frame.maxY - 32) }
+        guard let id = TerminalTabHub.shared.prepareTearOff(tabID, from: model, topLeft: topLeft) else { return }
+        openWindow(value: TerminalWindowID(id: id))
     }
 
     /// 「＋」菜单里的 Code / 命令面板：当前标签是哪边就开哪边的 Code 标签页。
@@ -351,7 +365,10 @@ private struct TerminalWindowChromeBindings: ViewModifier {
             // 关窗前先存文件标签里改了没存的（自动保存还没到点的那一秒也算），再问还有程序在跑的终端。
             .background(EditorWindowCloseGuardInstaller(models: { [model.ssh.filePreviewModel, model.local.filePreviewModel] }))
             .background(TerminalWindowCloseGuardInstaller(sessions: { model.sessions }))
-            .background(HostWindowProbe { [weak model] window in model?.hostWindow = window })
+            .background(HostWindowProbe { [weak model] window in
+                model?.hostWindow = window
+                if let window, let windowID { TerminalTabHub.shared.placeIfPending(windowID: windowID.id, window: window) }
+            })
             // 登记成「新开本机终端」的落点：手机、命令行、菜单新开的本机 shell 作为新标签送进来。
             .background(LocalShellWindowRouterBinding(windowID: windowID?.id, model: model.local))
     }

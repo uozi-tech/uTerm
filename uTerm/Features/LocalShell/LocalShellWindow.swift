@@ -510,11 +510,37 @@ final class LocalShellWindowModel {
                                 directoryChooser: .localFolder,
                                 recentDirectories: {
                                     LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
-                                }) { [weak self] directory in
-            self?.makeCodeRun(directory: directory)
-        }
+                                }, makeTerminal: codeRunFactory())
         let pane = LocalShellPane(id: id, ordinal: 0, codeTab: code)
         return UPaneTab(id: pane.id, payload: pane)
+    }
+
+    private func codeRunFactory() -> @MainActor (String) -> (any CodeTabTerminal)? {
+        { [weak self] directory in self?.makeCodeRun(directory: directory) }
+    }
+
+    // MARK: 换窗口
+
+    /// 把一整个标签交给别的窗口（拖到别的窗口的标签条或窗格上、拖出成新窗口），放在 `slot`。shell 不断，开着的文件、
+    /// Code 标签页里跑着的 shell 一起过去，之后由那个窗口登记、写保持进程的归属。返回 false = 没有这个标签。
+    @discardableResult
+    func handOver(_ tabID: UUID, to target: LocalShellWindowModel, at slot: UPaneReorderSlot) -> Bool {
+        guard target !== self, let tab = tabs.detachTab(tabID) else { return false }
+        for pane in tab.groups.allTabs.map(\.payload) {
+            if let buffer = pane.fileBuffer { filePreviewModel.handOverDetached(buffer.id, to: target.filePreviewModel) }
+            target.rebind(pane)
+        }
+        target.tabs.adoptTab(tab, at: slot)
+        return true
+    }
+
+    /// 别的窗口交过来的 shell：本窗口的打开文件入口、注册表凭条、Code 标签页的会话工厂。
+    private func rebind(_ pane: LocalShellPane) {
+        wireFileOpening(pane)
+        if let registrar { pane.attach(registrar) }
+        guard let code = pane.codeTab else { return }
+        code.rebind(makeTerminal: codeRunFactory())
+        for run in code.runs { if let shell = run.terminal as? LocalShellPane { rebind(shell) } }
     }
 
     /// 重启后开回一个 Code 标签页（同一个 id），记在它名下的 shell 按会话 id 接回保持进程、放回它里面。
