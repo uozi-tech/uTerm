@@ -392,7 +392,7 @@ final class HeldSSHIntegrationTests: XCTestCase {
         model.adoptHeldSessions([session])
         model.openServer(profileID: UUID(), title: "front")
         model.reattachHeldSessions([session], profiles: [profile], modelContainer: container)
-        let pane = try XCTUnwrap(model.terminalGroups.allTabs.first { $0.payload.id == id }?.payload)
+        let pane = try XCTUnwrap(model.terminalTabs.panes.first { $0.payload.id == id }?.payload)
         let reattached = await wait { pane.session.connectionState == .connected }
         XCTAssertTrue(reattached, "\(pane.session.connectionState)")
         await pane.session.close()
@@ -435,14 +435,14 @@ final class WorkspaceHeldSessionTests: XCTestCase {
         let server = UUID()
         let model = WorkspaceModel()
         model.openServer(profileID: server, title: "t")
-        let paneID = try XCTUnwrap(model.terminalGroups.allTabs.first?.payload.id)
+        let paneID = try XCTUnwrap(model.terminalTabs.panes.first?.payload.id)
         let snapshot = model.snapshot()
-        let session = try XCTUnwrap(snapshot.terminalGroups?.groups.first?.tabs.first?.sessionID)
+        let session = try XCTUnwrap(snapshot.terminalTabs?.paneOrder.first?.sessionID)
         XCTAssertEqual(session, paneID)
 
         let restored = WorkspaceModel()
         restored.restore(from: snapshot, knownServerIDs: [server])
-        XCTAssertEqual(restored.terminalGroups.allTabs.first?.payload.id, session)
+        XCTAssertEqual(restored.terminalTabs.panes.first?.payload.id, session)
         model.dispose()
         restored.dispose()
     }
@@ -457,14 +457,14 @@ final class WorkspaceHeldSessionTests: XCTestCase {
         let server = UUID()
         let model = WorkspaceModel()
         model.openServer(profileID: server, title: "t")
-        let existing = model.terminalGroups.allTabs[0].payload.id
+        let existing = model.terminalTabs.panes[0].payload.id
         let extra = UUID()
         model.adoptHeldSessions([
             SSHSessionRestorer.Session(id: existing, serverID: server, title: "t", order: 1),
             SSHSessionRestorer.Session(id: extra, serverID: server, title: "new", order: 2),
         ])
-        XCTAssertEqual(model.terminalGroups.allTabs.count, 2)
-        XCTAssertEqual(model.terminalGroups.allTabs.first { $0.payload.id == extra }?.payload.tabTitle, "new")
+        XCTAssertEqual(model.terminalTabs.panes.count, 2)
+        XCTAssertEqual(model.terminalTabs.panes.first { $0.payload.id == extra }?.payload.tabTitle, "new")
         model.dispose()
     }
 }

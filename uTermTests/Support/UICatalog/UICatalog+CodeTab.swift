@@ -208,7 +208,7 @@ extension UICatalog {
         }
         let codeID = workspace.openCodeTab(serverID: server.id, hostName: server.name,
                                            directory: setup.directory ?? UICatalogCodeMode.shop)
-        guard let code = workspace.terminalGroups.tab(codeID)?.payload.codeTab else { throw CancellationError() }
+        guard let code = workspace.terminalTabs.pane(codeID)?.payload.codeTab else { throw CancellationError() }
         var fixtures = setup.fixtures
         fixtures.pinDefaults = s.defaults
         let terminals = await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.sshRoot)

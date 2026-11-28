@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 import UPaneGroups
+import UniformTypeIdentifiers
 
 /// 所有终端窗口共用的一份拖拽状态：标签从一个窗口的标签条拖到另一个窗口时，那边才看得到「正在拖哪个」。
 @MainActor
@@ -9,11 +10,15 @@ enum TerminalTabDrag {
     static let state = UPaneDragState()
 }
 
+/// 终端区标签条画在哪：终端窗口的标题栏里（让出红绿灯、空白处拖窗），或工作区窗口终端区的卡片顶上。
+enum TerminalTabBarPlacement { case titleBar, card }
+
 /// 终端窗口的标题栏：红绿灯右边起一条窗口级标签条（`UWindowTabStrip`，同浏览器），后面紧跟「＋」，右端是跟着
 /// 当前标签走的按钮。空白处拖动窗口、双击按系统设置缩放（`WindowDragHandle`）；标签、按钮自己吃鼠标。
 ///
 /// 每个标签的样子取它里面**活动窗格**的样子（`descriptor`）；分了屏的标签图标换成分屏记号，悬停列出每一格。
 struct TerminalWindowTabBar<Payload, NewTab: View, Trailing: View, TabMenu: View>: View {
+    var placement: TerminalTabBarPlacement = .titleBar
     let windowID: UUID
     let tabs: TerminalTabsModel<Payload>
     /// 一个窗格的样子（标题、状态点、图标）。在 chip 自己的 body 里求值。
@@ -32,14 +37,25 @@ struct TerminalWindowTabBar<Payload, NewTab: View, Trailing: View, TabMenu: View
     static var trafficLightsWidth: CGFloat { 76 }
 
     var body: some View {
+        switch placement {
+        case .titleBar:
+            row(leading: isFullScreen ? 8 : Self.trafficLightsWidth, height: Self.height)
+                .background(WindowDragHandle(fill: WS.canvasNSColor))
+                .background(WindowFullScreenReader(isFullScreen: $isFullScreen))
+        case .card:
+            row(leading: 4, height: WorkspacePaneHeaderLayout.height)
+        }
+    }
+
+    private func row(leading: CGFloat, height: CGFloat) -> some View {
         HStack(spacing: 4) {
-            Color.clear.frame(width: isFullScreen ? 8 : Self.trafficLightsWidth, height: 1)
+            Color.clear.frame(width: leading, height: 1)
             UWindowTabStrip(
                 stripID: windowID,
                 tabIDs: tabs.tabs.map(\.id),
                 activeTabID: tabs.activeTab?.id,
                 dragType: .utermTabID,
-                height: Self.height,
+                height: height,
                 descriptor: { tabDescriptor($0) },
                 onActivate: { tabs.activateTab($0) },
                 onRequestClose: onRequestCloseTab,
@@ -51,10 +67,8 @@ struct TerminalWindowTabBar<Payload, NewTab: View, Trailing: View, TabMenu: View
             HStack(spacing: 4) { trailing() }
         }
         .padding(.trailing, 8)
-        .frame(height: Self.height)
+        .frame(height: height)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle(fill: WS.canvasNSColor))
-        .background(WindowFullScreenReader(isFullScreen: $isFullScreen))
     }
 
     private func tabDescriptor(_ id: UUID) -> UPaneTabDescriptor {
@@ -80,6 +94,11 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
     let background: SwiftUI.Color
     @ViewBuilder let content: (UPaneTab<Payload>, Bool) -> Content
     let onRequestClose: (UPaneTab<Payload>) -> Void
+    /// 别处拖进来的东西（预览区的文件标签）落到某一格的投放区。
+    var foreignDropTypes: [UTType] = []
+    var onForeignDrop: (_ providers: [NSItemProvider], _ groupID: UUID, _ zone: UPaneGroups.PaneDropZone) -> Bool = {
+        _, _, _ in false
+    }
     @ViewBuilder let placeholder: () -> Placeholder
 
     var body: some View {
@@ -93,7 +112,9 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
                 descriptor: { _ in UPaneTabDescriptor(title: "") },
                 content: content,
                 emptyGroup: { _ in background },
-                onRequestClose: onRequestClose)
+                onRequestClose: onRequestClose,
+                foreignDropTypes: foreignDropTypes,
+                onForeignDrop: onForeignDrop)
             .uPaneGroupTabStrip(.hidden)
             .uPaneGroupStyle(.card)
             .uPaneGroupWells()

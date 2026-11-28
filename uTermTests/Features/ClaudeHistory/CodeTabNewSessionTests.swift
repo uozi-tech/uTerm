@@ -226,7 +226,7 @@ final class CodeTabNewSessionTests: XCTestCase {
         XCTAssertEqual(local.directoryChooser, .localFolder)
         let workspace = WorkspaceModel()
         let codeID = workspace.openCodeTab(serverID: UUID(), hostName: "h", directory: nil)
-        XCTAssertEqual(workspace.terminalGroups.tab(codeID)?.payload.codeTab?.directoryChooser, .typedPath)
+        XCTAssertEqual(workspace.terminalTabs.pane(codeID)?.payload.codeTab?.directoryChooser, .typedPath)
         model.disposeAll()
         workspace.dispose()
     }

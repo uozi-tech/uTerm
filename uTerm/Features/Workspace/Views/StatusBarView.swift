@@ -68,10 +68,9 @@ struct StatusBarView: View {
                 if let ts = t.timestamp {
                     metric(icon: "calendar", color: UD.mEndpoint, text: ts)
                 }
-            } else if !workspace.terminalGroups.isEmpty {
-                // 未连接 / 无遥测：回退到分组 · 标签计数（旧文案是「窗格 · 标签」，
-                // 但窗口级标签这个层次已经没有了，数的是组与全部标签）。
-                Text("\(workspace.terminalGroups.groupCount) 个分组 · \(workspace.terminalGroups.allTabs.count) 个标签页")
+            } else if !workspace.terminalTabs.isEmpty {
+                // 未连接 / 无遥测：回退到标签 · 窗格计数。
+                Text("\(workspace.terminalTabs.tabs.count) 个标签页 · \(workspace.terminalTabs.paneCount) 个窗格")
                     .foregroundStyle(UD.text3)
             }
         }
@@ -149,7 +148,7 @@ struct StatusBarView: View {
     }
 
     private var endpointText: String? {
-        guard let pane = workspace.terminalGroups.activeTab?.payload,
+        guard let pane = workspace.terminalTabs.activePane?.payload,
               let profile = profiles.first(where: { $0.id == pane.serverProfileID })
         else { return nil }
         return profile.displayEndpoint

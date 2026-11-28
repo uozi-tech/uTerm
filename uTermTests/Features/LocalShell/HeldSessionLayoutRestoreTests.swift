@@ -159,8 +159,8 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
 
     // MARK: SSH 终端
 
-    private func sshTree(_ model: WorkspaceModel) -> UPaneGroupsSnapshot<UUID> {
-        model.terminalGroups.snapshot { $0.payload.fileBuffer == nil ? $0.payload.id : nil }
+    private func sshTabs(_ model: WorkspaceModel) -> TerminalTabsSnapshot<UUID> {
+        model.terminalTabs.snapshot { $0.payload.fileBuffer == nil ? $0.payload.id : nil }
     }
 
     func test_ssh_terminal_window_reordered_and_split_tabs_come_back_in_place() async throws {
@@ -171,17 +171,19 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
         let a = model.openServer(profileID: server, title: "a")
         let b = model.openServer(profileID: server, title: "b")
         let c = model.openServer(profileID: server, title: "c")
-        model.terminalGroups.reorderTab(c, before: a)
-        let group = try XCTUnwrap(model.terminalGroups.locateTab(b)?.groupID)
-        model.terminalGroups.moveTab(b, toGroup: group, zone: .bottom)
-        let session = { (tab: UUID) in model.terminalGroups.tab(tab)?.payload.id }
-        let expected = sshTree(model)
-        XCTAssertEqual(expected.groups.map(\.tabs), [[session(c), session(a)].compactMap { $0 }, [session(b)].compactMap { $0 }])
-        XCTAssertEqual(expected.root, .split(direction: .vertical, fraction: 0.5, first: .leaf(groupIndex: 0),
-                                             second: .leaf(groupIndex: 1)))
+        let tabOf = { (pane: UUID) in try XCTUnwrap(model.terminalTabs.tabID(ofPane: pane)) }
+        model.terminalTabs.moveTab(try tabOf(c), to: .before(try tabOf(a)))
+        // b 并进 a 那个标签的下半格。
+        let group = try XCTUnwrap(model.terminalTabs.locate(a)?.groupID)
+        XCTAssertTrue(model.terminalTabs.mergeTab(try tabOf(b), intoGroup: group, zone: .bottom))
+        let session = { (tab: UUID) in model.terminalTabs.pane(tab)?.payload.id }
+        let expected = sshTabs(model)
+        XCTAssertEqual(expected.tabs.map(\.tabOrder), [[session(c)].compactMap { $0 }, [session(a), session(b)].compactMap { $0 }])
+        XCTAssertEqual(expected.tabs[1].root, .split(direction: .vertical, fraction: 0.5, first: .leaf(groupIndex: 0),
+                                                     second: .leaf(groupIndex: 1)))
 
-        let panes = model.terminalGroups.allTabs.map(\.payload)
-        let written = await wait { panes.allSatisfy { $0.heldAttributes()?.layout?.tree == expected } }
+        let panes = model.terminalTabs.panes.map(\.payload)
+        let written = await wait { panes.allSatisfy { $0.heldAttributes()?.layout?.tabs == expected } }
         XCTAssertTrue(written, "布局没写进每条会话")
         // 恢复器交来的顺序是打开先后（旧的 order），布局要把它纠正过来。
         let sessions = try panes.map { pane -> SSHSessionRestorer.Session in
@@ -194,7 +196,7 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
 
         let restored = WorkspaceModel()
         restored.adoptHeldSessions(sessions)
-        XCTAssertEqual(sshTree(restored), expected)
+        XCTAssertEqual(sshTabs(restored), expected)
         restored.dispose()
     }
 
@@ -207,17 +209,18 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
         let second = workspace.openServer(profileID: server, title: "b")
         let local = localModel(windowID: UUID())
         let x = local.addTab(), y = local.addTab()
-        let panes = workspace.terminalGroups.allTabs.map(\.payload)
+        let panes = workspace.terminalTabs.panes.map(\.payload)
         let settled = await wait {
             panes.allSatisfy { $0.heldAttributes()?.layout != nil } && local.panes.allSatisfy { $0.attributes?.layout != nil }
         }
         XCTAssertTrue(settled)
 
-        workspace.terminalGroups.reorderTab(second, before: first)
+        workspace.terminalTabs.moveTab(try XCTUnwrap(workspace.terminalTabs.tabID(ofPane: second)),
+                                       to: .before(try XCTUnwrap(workspace.terminalTabs.tabID(ofPane: first))))
         local.tabs.moveTab(try XCTUnwrap(local.tabs.tabID(ofPane: y)), to: .before(try XCTUnwrap(local.tabs.tabID(ofPane: x))))
         HeldLayoutWriters.flushPending()   // 同步：不让出主线程。
-        let sshTree = sshTree(workspace)
-        XCTAssertTrue(panes.allSatisfy { $0.heldAttributes()?.layout?.tree == sshTree }, "SSH 窗格还是旧布局")
+        let sshTabs = sshTabs(workspace)
+        XCTAssertTrue(panes.allSatisfy { $0.heldAttributes()?.layout?.tabs == sshTabs }, "SSH 窗格还是旧布局")
         XCTAssertTrue(local.panes.allSatisfy { $0.attributes?.layout?.tabs.paneOrder == [y, x] }, "本机终端还是旧布局")
         workspace.dispose()
         local.disposeAll()
@@ -262,8 +265,7 @@ final class HeldSessionLayoutRestoreTests: XCTestCase {
             SSHSessionRestorer.Session(id: first, serverID: server, title: "1", order: 1),
             SSHSessionRestorer.Session(id: second, serverID: server, title: "2", order: 2),
         ])
-        XCTAssertEqual(model.terminalGroups.groupCount, 1)
-        XCTAssertEqual(model.terminalGroups.allTabs.map(\.payload.id), [first, second])
+        XCTAssertEqual(model.terminalTabs.panes.map(\.payload.id), [first, second])
         model.dispose()
     }
 

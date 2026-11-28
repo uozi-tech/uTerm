@@ -86,9 +86,9 @@ final class WorkspaceCodeTabPublishTests: XCTestCase {
         XCTAssertEqual(tabs.mirroredPerHost.map(\.id), [localCodeID, codeID])
 
         // Code 标签页拖到终端标签页前面：位置跟着变。
-        let terminalTab = try XCTUnwrap(ssh.workspace.terminalGroups.allTabs.first { $0.payload.id == terminal }?.id)
-        let codeTab = try XCTUnwrap(ssh.workspace.terminalGroups.allTabs.first { $0.payload.id == codeID }?.id)
-        ssh.workspace.terminalGroups.arrangeTabs(by: [codeTab, terminalTab]) { $0.id }
+        let terminalTab = try XCTUnwrap(ssh.workspace.terminalTabs.panes.first { $0.payload.id == terminal }?.id)
+        let codeTab = try XCTUnwrap(ssh.workspace.terminalTabs.panes.first { $0.payload.id == codeID }?.id)
+        ssh.workspace.terminalTabs.arrangeTabs(by: [codeTab, terminalTab]) { $0.id }
         XCTAssertEqual(registry.codeTabs().last?.slot, 1)
     }
 
@@ -138,7 +138,7 @@ final class WorkspaceCodeTabPublishTests: XCTestCase {
         code.checkRuns()
         XCTAssertNotNil(registry.codeTabs().first?.runs.first { $0.session == exits.id }?.endedAt, "报了结束的时刻")
 
-        let codeTab = try XCTUnwrap(ssh.workspace.terminalGroups.allTabs.first { $0.payload.id == codeID }?.id)
+        let codeTab = try XCTUnwrap(ssh.workspace.terminalTabs.panes.first { $0.payload.id == codeID }?.id)
         ssh.workspace.moveCodeRunToTab(moved.id, fromCodeTab: codeTab)
         XCTAssertEqual(registry.codeTabs().first?.runs.map(\.session), [exits.id, closed.id])
         XCTAssertEqual(registry.codeTabs().first?.slot, 0, "挪出去的标签排在 Code 标签页后面")

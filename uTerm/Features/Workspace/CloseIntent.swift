@@ -50,12 +50,6 @@ extension WorkspaceModel {
             activeTerminalTabID: terminalCloseTargetID))
     }
 
-    /// ⌘W 在终端区有没有东西可关：活动组的前台标签；活动组是空的（分屏开出来还
-    /// 没放东西）但树里还有别的组时，可关的是那个**空组**本身 —— 用组 id 顶上，
-    /// `closeActiveTerminalTab()` 会把它收掉。都没有则 nil，回落到关窗口。
-    private var terminalCloseTargetID: UUID? {
-        if let id = terminalGroups.activeTab?.id { return id }
-        guard terminalGroups.groupCount > 1 else { return nil }
-        return terminalGroups.activeGroupID
-    }
+    /// ⌘W 在终端区有没有东西可关：当前窗格。没有则 nil，回落到关窗口。
+    private var terminalCloseTargetID: UUID? { terminalTabs.activePane?.id }
 }

@@ -10,7 +10,7 @@ final class RegistryTitleIsolationTests: XCTestCase {
         let workspace = WorkspaceModel()
         workspace.attachSessionRegistry(registry, windowID: UUID(), windowKind: TerminalWindowKind.workspace)
         let tabID = workspace.openServer(profileID: UUID(), title: "生产 web")
-        let pane = workspace.terminalGroups.allTabs.first { $0.id == tabID }!.payload
+        let pane = workspace.terminalTabs.panes.first { $0.id == tabID }!.payload
         workspace.sessionRegistrar?.register(paneID: pane.id, serverID: pane.serverProfileID,
                                              serverName: "prod-1", session: pane.session)
 

@@ -80,17 +80,18 @@ struct TerminalWindowView: View {
     @ViewBuilder
     private func terminalBody(server: ServerProfile, windowID: TerminalWindowID) -> some View {
         VStack(spacing: 0) {
-            TerminalWindowTitleBar(
-                host: server.displayEndpoint,
-                session: workspace.focusedTerminalSession(),
-                mode: $mode,
-                activeForwardCount: forwarding.activeCount(forServer: server.id),
-                onOpenForwarding: {
-                    openWindow(value: PortForwardWindowID(id: UUID(), serverID: server.id))
-                })
+            // 标题栏 = 标签条（同浏览器）。右端的按钮跟着当前标签的主机：端口转发、Agent。
+            TerminalAreaTabBar(windowID: windowID.id, workspace: workspace, server: server, allowsOtherHosts: true) {
+                TerminalWindowTitleButtons(
+                    mode: $mode,
+                    activeForwardCount: forwarding.activeCount(forServer: server.id),
+                    onOpenForwarding: {
+                        openWindow(value: PortForwardWindowID(id: UUID(), serverID: server.id))
+                    })
+            }
 
-            // 内容区两态切换，同一张内容卡（分区方案 v3：距窗口左右 8pt，标签胶囊条 +
-            // 终端凹槽 / Agent 对话都在卡里）；状态栏两态共用、坐在画布上，提到 switch 外。
+            // 内容区两态切换，同一张内容卡（分区方案 v3：距窗口左右 8pt，终端凹槽 / Agent 对话都在卡里）；
+            // 状态栏两态共用、坐在画布上，提到 switch 外。
             Group {
                 switch mode {
                 case .terminal:
@@ -113,6 +114,7 @@ struct TerminalWindowView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.pageBg)
+        .uPaneSharedDragState(TerminalTabDrag.state)
         .background(WorkspaceWindowChrome(
             serverName: ServerChromeTitle.terminalWindowTitle(serverName: server.name,
                                                               groupName: server.group),
@@ -184,11 +186,11 @@ struct TerminalWindowView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneHorizontal)) { _ in
             guard controlActiveState == .key, mode == .terminal else { return }
-            workspace.splitActiveGroup(direction: .horizontal)
+            workspace.splitActivePane(direction: .horizontal)
         }
         .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneVertical)) { _ in
             guard controlActiveState == .key, mode == .terminal else { return }
-            workspace.splitActiveGroup(direction: .vertical)
+            workspace.splitActivePane(direction: .vertical)
         }
         .modifier(AssistantBindingModifier(
             assistant: workspace.assistantModel,
@@ -217,21 +219,21 @@ struct TerminalWindowView: View {
     /// ⌘K 命令面板：终端布局相关命令（对齐设计稿 terminal.jsx 的命令面板）。
     @MainActor
     private func terminalCommandItems(server: ServerProfile) -> [CommandPaletteItem] {
-        let single = workspace.terminalGroups.groupCount <= 1
+        let single = workspace.terminalTabs.paneCount <= 1
         return [
             CommandPaletteItem(id: "term.splitH", kind: .command,
                                title: String(localized: "向右分屏"), detail: "", hint: "⌘D", group: nil) {
                 mode = .terminal
-                workspace.splitActiveGroup(direction: .horizontal)
+                workspace.splitActivePane(direction: .horizontal)
             },
             CommandPaletteItem(id: "term.splitV", kind: .command,
                                title: String(localized: "向下分屏"), detail: "", hint: "⇧⌘D", group: nil) {
                 mode = .terminal
-                workspace.splitActiveGroup(direction: .vertical)
+                workspace.splitActivePane(direction: .vertical)
             },
             CommandPaletteItem(id: "term.closePane", kind: .command,
                                title: String(localized: "关闭当前终端标签页"),
-                               detail: single ? String(localized: "仅一个分组") : "", hint: "⌘W", group: nil) {
+                               detail: single ? String(localized: "仅一个窗格") : "", hint: "⌘W", group: nil) {
                 workspace.requestCloseActiveTerminalTab()
             },
             CommandPaletteItem(id: "term.newTab", kind: .command,
@@ -250,7 +252,7 @@ struct TerminalWindowView: View {
                                hint: "", group: nil) {
                 mode = .terminal
                 let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-                workspace.openCodeTab(fallbackServerID: server.id) { names[$0] ?? server.name }
+                workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { names[$0] ?? server.name }
             },
         ] + hostCommandItems()
     }
@@ -324,94 +326,28 @@ private struct TerminalWindowRouterBinding: NSViewRepresentable {
 
 // MARK: - 标题栏
 
-/// 终端窗口自绘标题栏：左让位红绿灯 + 「终端 | Agent」分段开关；居中主机 · 已连接；
-/// 右端口转发。38px，分区方案 v3：画在窗口画布上，无底色、无分隔线。
-struct TerminalWindowTitleBar: View {
-    let host: String
-    let session: TerminalSession?
+/// 终端窗口标题栏右端的按钮（标签条在左边，`TerminalAreaTabBar`）：端口转发（带在用的条数）、Agent。
+/// 都跟着当前标签的主机走。
+struct TerminalWindowTitleButtons: View {
     @Binding var mode: TerminalWindowContentMode
     let activeForwardCount: Int
     let onOpenForwarding: () -> Void
 
-    /// 左边那一簇（红绿灯让位 + 模式开关）有多宽：居中的主机名两侧都让出这么多，窗口窄时截短主机名，不压到开关上。
-    @State private var leadingWidth: CGFloat = 0
-
     var body: some View {
-        ZStack {
-            // 居中：主机 mono + 连接状态胶囊
-            HStack(spacing: 9) {
-                Text(host)
-                    .font(UD.mono(13))
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let session {
-                    WSStatusPill(state: session.connectionState)
-                        .fixedSize()
-                }
+        ZStack(alignment: .topTrailing) {
+            WSIconButton(systemName: "arrow.left.arrow.right",
+                         help: String(localized: "端口转发"), action: onOpenForwarding)
+            if activeForwardCount > 0 {
+                UDCountBadge(activeForwardCount, accent: true)
+                    .scaleEffect(0.72)
+                    .offset(x: 6, y: -5)
+                    .allowsHitTesting(false)
             }
-            .padding(.horizontal, leadingWidth + 16)
-            // 纯展示，不参与命中测试：否则会截走标题栏空白处的双击（缩放）/ 拖动（见 WindowDragHandle）。
-            .allowsHitTesting(false)
-
-            // 两侧簇
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Color.clear.frame(width: 68)   // 让位窗口红绿灯
-                    TerminalModeToggle(mode: $mode)
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { leadingWidth = $0 }
-                Spacer()
-                ZStack(alignment: .topTrailing) {
-                    WSIconButton(systemName: "arrow.left.arrow.right",
-                                 help: String(localized: "端口转发"), action: onOpenForwarding)
-                    if activeForwardCount > 0 {
-                        UDCountBadge(activeForwardCount, accent: true)
-                            .scaleEffect(0.72)
-                            .offset(x: 6, y: -5)
-                            .allowsHitTesting(false)
-                    }
-                }
-            }
-            .padding(.horizontal, 8)
         }
-        .frame(height: 38)
-        .frame(maxWidth: .infinity)
-        .background(WindowDragHandle(fill: WS.canvasNSColor))
+        // 「Agent」是名字，五种语言都不翻译。
+        WSIconButton(systemName: "sparkles", help: "Agent", selected: mode == .agent) {
+            mode = mode == .agent ? .terminal : .agent
+        }
     }
 }
 
-/// 「终端 | Agent」分段开关（对齐设计稿 terminal.jsx 的 ModeTab）：激活段 accent 底 + 白字。
-/// 「Agent」是名字，五种语言都不翻译。
-struct TerminalModeToggle: View {
-    @Binding var mode: TerminalWindowContentMode
-
-    var body: some View {
-        HStack(spacing: 2) {
-            segment(.terminal, label: String(localized: "终端", comment: "终端 / Agent 模式切换"), systemImage: "terminal")
-            segment(.agent, label: "Agent", systemImage: "sparkles")
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8).fill(UD.fillFaint))
-    }
-
-    private func segment(_ m: TerminalWindowContentMode, label: String, systemImage: String) -> some View {
-        let active = mode == m
-        return Button {
-            withAnimation(.easeInOut(duration: 0.12)) { mode = m }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage).font(.system(size: 11))
-                Text(label).font(.system(size: 12, weight: .medium))
-            }
-            .foregroundStyle(active ? .white : UD.text3)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6).fill(active ? UD.accent : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .accessibilityLabel(Text(label))
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-    }
-}

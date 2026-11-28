@@ -94,7 +94,7 @@ extension UICatalog {
         let ws = WorkspaceModel(windowID: nil, fileBrowserModel: files)
         ws.bindDefaultServer(id: server.id, title: server.name)
         ws.openServer(profileID: server.id, title: server.name)
-        if let split = setup.split { ws.splitActiveGroup(direction: split) }
+        if let split = setup.split { ws.splitActivePane(direction: split) }
         ws.uiState.rightInspectorPresented = setup.inspector
         ws.uiState.leftSidebarVisibility = setup.sidebar ? .all : .detailOnly
         ws.uiState.sidebarWidth = 248
@@ -102,7 +102,7 @@ extension UICatalog {
         ws.uiState.previewTerminalRatio = setup.previewRatio
 
         // 每个终端标签接一个假后端（已连上）：视图出现时的 `connect(profile:)` 看到已连接就不再真去连。
-        let panes = ws.terminalGroups.allTabs.map(\.payload).filter { $0.fileBuffer == nil }
+        let panes = ws.terminalTabs.panes.map(\.payload).filter { $0.fileBuffer == nil }
         for pane in panes {
             pane.session.attentionSink = { _ in }
             await pane.session.connect(using: MockBackend())

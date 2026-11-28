@@ -296,12 +296,12 @@ final class TerminalProgramStatusTests: XCTestCase {
         let second = PaneModel(serverProfileID: UUID())
         let firstTab = TerminalTab(payload: first)
         let secondTab = TerminalTab(payload: second)
-        workspace.terminalGroups.openTab({ firstTab }, in: nil)
-        workspace.terminalGroups.openTab({ secondTab }, in: nil)
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.payload.id, second.id)
+        workspace.terminalTabs.openPane(firstTab)
+        workspace.terminalTabs.openPane(secondTab)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.payload.id, second.id)
 
         XCTAssertTrue(workspace.revealTerminal(paneID: first.id))
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.payload.id, first.id)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.payload.id, first.id)
         XCTAssertFalse(workspace.revealTerminal(paneID: UUID()))
     }
 

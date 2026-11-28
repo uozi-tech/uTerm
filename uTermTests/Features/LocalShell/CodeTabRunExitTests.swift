@@ -566,7 +566,7 @@ final class CodeTabRunExitTests: XCTestCase {
         }
         let directory = "/srv/shop"
         let codeID = workspace.openCodeTab(serverID: server.id, hostName: server.name, directory: directory)
-        let code = try XCTUnwrap(workspace.terminalGroups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(workspace.terminalTabs.pane(codeID)?.payload.codeTab)
         code.install(await fakeConnection(directory: directory, command: "claude"))
         let started = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: directory))
         let pane = try XCTUnwrap(started.terminal as? PaneModel)
@@ -585,15 +585,15 @@ final class CodeTabRunExitTests: XCTestCase {
         await wait("会话收尾") { code.runs.allSatisfy(\.isEnded) }
         try await Task.sleep(for: .seconds(2))
 
-        XCTAssertEqual(workspace.terminalGroups.allTabs.map(\.id), [terminalID, codeID], "标签页都还在",
+        XCTAssertEqual(workspace.terminalTabs.panes.map(\.id), [terminalID, codeID], "标签页都还在",
                        file: file, line: line)
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, codeID, "Code 标签页还是前台", file: file, line: line)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, codeID, "Code 标签页还是前台", file: file, line: line)
         XCTAssertEqual(code.detail, .terminal(pane.id), "没有对话记录：留着那个终端、标成已结束", file: file, line: line)
         XCTAssertEqual(code.runningCount, 0, file: file, line: line)
         code.dismissEnded(pane.id)
         XCTAssertEqual(code.detail, .empty, "「关闭」之后回到起始页", file: file, line: line)
         XCTAssertTrue(code.runs.isEmpty, file: file, line: line)
-        XCTAssertEqual(workspace.terminalGroups.tab(terminalID)?.payload.session.connectionState, .connected,
+        XCTAssertEqual(workspace.terminalTabs.pane(terminalID)?.payload.session.connectionState, .connected,
                        file: file, line: line)
     }
 }

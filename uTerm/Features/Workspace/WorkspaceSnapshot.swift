@@ -100,18 +100,17 @@ nonisolated struct OpenFileSnapshot: Codable, Equatable, Sendable {
 
 /// 整个工作区的快照。
 nonisolated struct WorkspaceSnapshot: Codable, Equatable, Sendable {
-    /// **旧格式**：一个窗口级标签一棵窗格树。新模型（全窗口一棵组树）表达不了它。
+    /// **最早的格式**：一个窗口级标签一棵窗格树。
     ///
-    /// 读：只在 `terminalGroups` 缺失时用作迁移输入（`migratingLegacyTabs`）。
-    /// 写：**仍然写**，作为降级回滚通道 —— 用户装回旧版本时不至于开出一个空窗口。
-    /// 降维方式是「一个标签一条 `TabSnapshot`，layout 恒为单叶」而不是设计文档
-    /// §4.2 建议的「一个组一条」：前者会话一条不丢（旧版本把它们摊成一排窗口级
-    /// 标签），后者会把每个组的后台标签整条丢掉。
+    /// 读：只在 `terminalTabs` 与 `terminalGroups` 都缺失时用（`convertingLegacyTabs`，分屏保留）。
+    /// 写：**仍然写**，作为降级回滚通道 —— 一个窗格一条、layout 恒为单叶，会话一条不丢。
     var tabs: [TabSnapshot]
     var activeTabIndex: Int?
-    /// **新格式**：终端区的组树，分屏形状 / fraction / 每组标签顺序 / 每组前台标签 /
-    /// 活动组全在里面。nil = 老快照，按 `migratingLegacyTabs` 迁移。
+    /// **上一版的格式**：终端区的一棵编辑组树。新版照写一份（每个窗格依次排进一个组）给上一版读；
+    /// 新版只在 `terminalTabs` 缺失时用它迁移。
     var terminalGroups: TerminalGroupsSnapshot?
+    /// **新格式**：终端区的标签条，每个标签一棵分屏树（`TerminalTabsModel`）。nil = 更早的快照。
+    var terminalTabs: TerminalTabsSnapshot<TerminalTabSnapshot>?
     /// 窗口的 UI 状态（sidebar / inspector / 预览-终端比例）。
     /// 老的 workspace-<id>.json 没有这个字段，解码后为 nil，由 `WorkspaceModel`
     /// 用默认 `WorkspaceUIState()` 接住。
@@ -127,6 +126,7 @@ nonisolated struct WorkspaceSnapshot: Codable, Equatable, Sendable {
     init(tabs: [TabSnapshot],
          activeTabIndex: Int?,
          terminalGroups: TerminalGroupsSnapshot? = nil,
+         terminalTabs: TerminalTabsSnapshot<TerminalTabSnapshot>? = nil,
          uiState: WorkspaceUIState? = nil,
          fileBrowserPath: String? = nil,
          openFiles: [OpenFileSnapshot]? = nil,
@@ -135,6 +135,7 @@ nonisolated struct WorkspaceSnapshot: Codable, Equatable, Sendable {
         self.tabs = tabs
         self.activeTabIndex = activeTabIndex
         self.terminalGroups = terminalGroups
+        self.terminalTabs = terminalTabs
         self.uiState = uiState
         self.fileBrowserPath = fileBrowserPath
         self.openFiles = openFiles
@@ -146,62 +147,38 @@ nonisolated struct WorkspaceSnapshot: Codable, Equatable, Sendable {
 // MARK: - 终端区：新格式优先，老格式迁移
 
 extension WorkspaceSnapshot {
-    /// 终端区该恢复成什么样的组树。
+    /// 终端区该恢复成什么样的标签。
     ///
-    /// 新快照直接取 `terminalGroups`；老快照（该键为 nil）走 `migratingLegacyTabs`。
-    /// 白名单剪枝**不在这里做** —— 它在 `UPaneGroupsModel.restore` 的 `make` 闭包里，
-    /// 对新老两种格式一视同仁。
-    nonisolated var terminalGroupsForRestore: TerminalGroupsSnapshot {
-        terminalGroups ?? Self.migratingLegacyTabs(tabs, activeTabIndex: activeTabIndex)
+    /// 新快照直接取 `terminalTabs`；上一版的快照（只有 `terminalGroups`）每个窗格变成一个标签（旧的分屏丢掉）；
+    /// 更早的快照（只有 `tabs`）本来就是「每个标签一棵窗格树」，原样转过来，分屏保留。
+    nonisolated var terminalTabsForRestore: TerminalTabsSnapshot<TerminalTabSnapshot> {
+        if let terminalTabs { return terminalTabs }
+        if let terminalGroups { return TerminalTabsSnapshot(legacy: terminalGroups) }
+        return Self.convertingLegacyTabs(tabs, activeTabIndex: activeTabIndex)
     }
 
-    /// 老格式（每个窗口级标签一棵窗格树）→ 新格式（全窗口一棵组树）。
-    /// 设计文档 §4.2 的 M2 规则，逐条：
-    ///
-    /// 1. **活动标签保形**：`activeTabIndex` 那棵窗格树整棵迁过来，每个叶子变成一个
-    ///    组、组里放一个标签。分屏方向与 `fraction` 全部保留。
-    /// 2. 其余每个标签按深度优先把它树里的每个叶子各变成一个标签，**追加到第一个组
-    ///    的标签列表末尾**（保留原标签顺序）。
-    /// 3. 活动组 = 第一个组（旧的 `focusedPaneID` 本来就不持久化）；第一个组的前台
-    ///    标签是它自己那条，即索引 0。
-    ///
-    /// **代价：非活动标签的分屏形状丢掉。** 会话一条不丢（都会重连），丢的只是
-    /// 「标签 B 曾经是 2×2 四宫格」这条布局信息 —— 新模型全窗口只有一棵组树，
-    /// 表达不了「每个标签一套分屏」（设计文档 §4.4(b)，用户已知悉并接受）。
-    ///
-    /// `activeTabIndex` 为 nil / 越界时取第 0 个标签；`tabs` 为空时给一个空组。
-    nonisolated static func migratingLegacyTabs(
-        _ tabs: [TabSnapshot], activeTabIndex: Int?) -> TerminalGroupsSnapshot {
-        guard !tabs.isEmpty else { return .empty }
-        let activeIndex = tabs.indices.contains(activeTabIndex ?? -1) ? activeTabIndex! : 0
-
-        var groups: [TerminalGroupsSnapshot.Group] = []
-        // 步骤 1：活动标签保形。DFS 顺序铸组，所以第一个叶子必然是 groups[0]。
-        func convert(_ node: NodeSnapshot, title: String) -> TerminalGroupsSnapshot.Node {
-            switch node {
-            case .leaf(let serverProfileID):
-                groups.append(TerminalGroupsSnapshot.Group(
-                    tabs: [TerminalTabSnapshot(serverProfileID: serverProfileID, title: title)],
-                    activeIndex: 0))
-                return .leaf(groupIndex: groups.count - 1)
-            case .split(let direction, let fraction, let first, let second):
-                // 先左后右，保证 groupIndex 与 DFS 叶子序一致。
-                let lhs = convert(first, title: title)
-                let rhs = convert(second, title: title)
-                return .split(direction: direction, fraction: fraction, first: lhs, second: rhs)
+    /// 最早的格式（每个窗口级标签一棵窗格树）→ 标签条：一一对应，树里每个叶子一格。
+    nonisolated static func convertingLegacyTabs(
+        _ tabs: [TabSnapshot], activeTabIndex: Int?) -> TerminalTabsSnapshot<TerminalTabSnapshot> {
+        let converted = tabs.map { tab -> UPaneGroupsSnapshot<TerminalTabSnapshot> in
+            var groups: [TerminalGroupsSnapshot.Group] = []
+            func convert(_ node: NodeSnapshot) -> TerminalGroupsSnapshot.Node {
+                switch node {
+                case .leaf(let serverProfileID):
+                    groups.append(.init(tabs: [TerminalTabSnapshot(serverProfileID: serverProfileID, title: tab.title)],
+                                        activeIndex: 0))
+                    return .leaf(groupIndex: groups.count - 1)
+                case .split(let direction, let fraction, let first, let second):
+                    let lhs = convert(first)
+                    let rhs = convert(second)
+                    return .split(direction: direction, fraction: fraction, first: lhs, second: rhs)
+                }
             }
+            let root = convert(tab.layout)
+            return UPaneGroupsSnapshot(root: root, groups: groups, activeGroupIndex: 0)
         }
-        let root = convert(tabs[activeIndex].layout, title: tabs[activeIndex].title)
-
-        // 步骤 2：其余标签的每个窗格 → 第一个组的一个标签。
-        for (index, tab) in tabs.enumerated() where index != activeIndex {
-            for serverProfileID in tab.layout.leafServerIDs {
-                groups[0].tabs.append(
-                    TerminalTabSnapshot(serverProfileID: serverProfileID, title: tab.title))
-            }
-        }
-        // 步骤 3：活动组 = 第一个组；它的前台标签是活动标签自己那条（索引 0）。
-        return TerminalGroupsSnapshot(root: root, groups: groups, activeGroupIndex: 0)
+        let active = activeTabIndex.flatMap { converted.indices.contains($0) ? $0 : nil } ?? (converted.isEmpty ? nil : 0)
+        return TerminalTabsSnapshot(tabs: converted, activeTab: active)
     }
 }
 

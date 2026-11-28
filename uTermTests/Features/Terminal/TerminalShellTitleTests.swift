@@ -71,17 +71,17 @@ final class TerminalShellTitleTests: XCTestCase {
     func testOpenSplitAndRestoreLeaveCustomTitleEmpty() {
         let workspace = WorkspaceModel()
         workspace.openServer(profileID: UUID(), title: "web-1")
-        workspace.splitActiveGroup(direction: .horizontal)
+        workspace.splitActivePane(direction: .horizontal)
 
-        XCTAssertEqual(workspace.terminalGroups.allTabs.count, 2)
-        for tab in workspace.terminalGroups.allTabs {
+        XCTAssertEqual(workspace.terminalTabs.panes.count, 2)
+        for tab in workspace.terminalTabs.panes {
             XCTAssertNil(tab.customTitle)
             XCTAssertEqual(tab.payload.tabTitle, "web-1")
         }
 
         let restored = WorkspaceModel(snapshot: workspace.snapshot())
-        XCTAssertEqual(restored.terminalGroups.allTabs.count, 2)
-        for tab in restored.terminalGroups.allTabs {
+        XCTAssertEqual(restored.terminalTabs.panes.count, 2)
+        for tab in restored.terminalTabs.panes {
             XCTAssertNil(tab.customTitle)
             XCTAssertEqual(tab.payload.tabTitle, "web-1")
         }
@@ -92,24 +92,29 @@ final class TerminalShellTitleTests: XCTestCase {
     func testMountedChipFollowsShellTitleWithoutRebuildingPanes() async throws {
         let workspace = WorkspaceModel()
         workspace.openServer(profileID: UUID(), title: "web-1")
-        let session = try XCTUnwrap(workspace.terminalGroups.activeTab).payload.session
+        let session = try XCTUnwrap(workspace.terminalTabs.activePane).payload.session
 
         var titles: [String] = []
         var contentBuilds = 0
-        let area = UPaneGroupArea(
-            model: workspace.terminalGroups,
-            dragType: .utermTabID,
-            descriptor: { tab in
-                let descriptor = TerminalArea.descriptor(for: tab, profiles: [:])
-                titles.append(descriptor.title)
-                return descriptor
-            },
-            content: { _, _ in
-                contentBuilds += 1
-                return SwiftUI.Color.clear
-            },
-            emptyGroup: { _ in SwiftUI.Color.clear },
-            onRequestClose: { _ in })
+        let area = VStack(spacing: 0) {
+            TerminalWindowTabBar(
+                placement: .card, windowID: UUID(), tabs: workspace.terminalTabs,
+                descriptor: { tab in
+                    let descriptor = TerminalArea.descriptor(for: tab, profiles: [:])
+                    titles.append(descriptor.title)
+                    return descriptor
+                },
+                onRequestCloseTab: { _ in },
+                newTab: { EmptyView() }, trailing: { EmptyView() }, tabMenu: { _ in EmptyView() })
+            TerminalTabsArea(
+                tabs: workspace.terminalTabs, background: .clear,
+                content: { _, _ in
+                    contentBuilds += 1
+                    return SwiftUI.Color.clear
+                },
+                onRequestClose: { _ in },
+                placeholder: { SwiftUI.Color.clear })
+        }
         let size = NSSize(width: 600, height: 300)
         let host = NSHostingView(rootView: area)
         let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),

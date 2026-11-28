@@ -189,7 +189,7 @@ struct WorkspaceWindowView: View {
             workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
             // 兜底：快照为空 / 关了自动恢复 / 叶子全被剪掉 —— 都必须留下一个
             // 连本窗口服务器的可用终端。
-            if workspace.terminalGroups.isEmpty {
+            if workspace.terminalTabs.isEmpty {
                 workspace.openServer(profileID: server.id, title: server.name)
             }
             // 连别的主机的终端里 ⌘ 点的路径开在终端区，按那个终端的主机读（侧栏那台的进预览区）。
@@ -336,7 +336,7 @@ struct WorkspaceWindowView: View {
                 openImport: { openWindow(id: "import") },
                 openSettings: { openWindow(id: SettingsWindow.id) },
                 openCodeTab: {
-                    workspace.openCodeTab(fallbackServerID: server.id) { names[$0] ?? server.name }
+                    workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { names[$0] ?? server.name }
                 }))
     }
 
@@ -516,11 +516,11 @@ private struct WorkspaceGlobalCommandHandlers: ViewModifier {
         content
             .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneVertical)) { _ in
                 guard controlActiveState == .key else { return }
-                workspace.splitActiveGroup(direction: .vertical)
+                workspace.splitActivePane(direction: .vertical)
             }
             .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneHorizontal)) { _ in
                 guard controlActiveState == .key else { return }
-                workspace.splitActiveGroup(direction: .horizontal)
+                workspace.splitActivePane(direction: .horizontal)
             }
             .onReceive(NotificationCenter.default.publisher(for: .toggleLeftSidebar)) { _ in
                 guard controlActiveState == .key else { return }

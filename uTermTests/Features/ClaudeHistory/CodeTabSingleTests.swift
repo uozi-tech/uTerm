@@ -32,7 +32,7 @@ final class CodeTabSingleTests: XCTestCase {
     }
 
     private func codeTabs(_ workspace: WorkspaceModel, host: UUID? = nil) -> [UUID] {
-        workspace.terminalGroups.allTabs
+        workspace.terminalTabs.panes
             .filter { $0.payload.codeTab != nil && (host == nil || $0.payload.serverProfileID == host) }
             .map(\.id)
     }
@@ -149,35 +149,32 @@ final class CodeTabSingleTests: XCTestCase {
         let web = UUID(), db = UUID()
         let names = [web: "prod-web-01", db: "prod-db-01"]
         let webTerminal = workspace.openServer(profileID: web, title: "prod-web-01")
-        let webCode = workspace.openCodeTab(fallbackServerID: web) { names[$0] ?? "" }
-        let code = try XCTUnwrap(workspace.terminalGroups.tab(webCode)?.payload.codeTab)
+        let webCode = workspace.openCodeTabFromActivePane(fallbackServerID: web) { names[$0] ?? "" }
+        let code = try XCTUnwrap(workspace.terminalTabs.pane(webCode)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: "/srv/shop"))
 
         workspace.openServer(profileID: db, title: "prod-db-01")
-        let dbCode = workspace.openCodeTab(fallbackServerID: web) { names[$0] ?? "" }
+        let dbCode = workspace.openCodeTabFromActivePane(fallbackServerID: web) { names[$0] ?? "" }
         XCTAssertNotEqual(dbCode, webCode, "另一台主机：另开一个")
-        XCTAssertEqual(workspace.terminalGroups.tab(dbCode)?.payload.serverProfileID, db)
+        XCTAssertEqual(workspace.terminalTabs.pane(dbCode)?.payload.serverProfileID, db)
 
-        let group = try XCTUnwrap(workspace.terminalGroups.locateTab(webTerminal))
-        workspace.terminalGroups.activateTab(groupID: group.groupID, index: group.index)
-        XCTAssertEqual(workspace.openCodeTab(fallbackServerID: web) { names[$0] ?? "" }, webCode, "同一台：切过去")
+        workspace.terminalTabs.activatePane(webTerminal)
+        XCTAssertEqual(workspace.openCodeTabFromActivePane(fallbackServerID: web) { names[$0] ?? "" }, webCode, "同一台：切过去")
         XCTAssertEqual(workspace.openCodeTab(serverID: web, hostName: "prod-web-01", directory: "/srv/blog"), webCode)
         XCTAssertEqual(codeTabs(workspace, host: web), [webCode])
         XCTAssertEqual(codeTabs(workspace).count, 2)
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, webCode)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, webCode)
         XCTAssertEqual(code.newSessionDirectory, "/srv/blog")
         XCTAssertEqual(code.reveal?.directory, "/srv/blog")
         XCTAssertEqual(code.runs.map(\.id), [run.id], "右边正跑着的会话不动")
 
-        // 右键「历史会话…」、拖到本组边缘同一条规则。
-        let webPane = try XCTUnwrap(workspace.terminalGroups.tab(webTerminal)?.payload)
+        // 右键「历史会话…」、分屏同一条规则：分屏开的是终端，不是第二个 Code 标签页。
+        let webPane = try XCTUnwrap(workspace.terminalTabs.pane(webTerminal)?.payload)
         workspace.showCodeTab(for: webPane, hostName: "prod-web-01")
         XCTAssertEqual(codeTabs(workspace, host: web), [webCode])
-        let codeGroup = try XCTUnwrap(workspace.terminalGroups.locateTab(webCode)?.groupID)
-        workspace.terminalGroups.moveTab(webCode, toGroup: codeGroup, zone: .trailing)
-        let alone = try XCTUnwrap(workspace.terminalGroups.locateTab(webCode)?.groupID)
-        workspace.terminalGroups.moveTab(webCode, toGroup: alone, zone: .trailing)
+        workspace.splitActivePane(direction: .horizontal)
         XCTAssertEqual(codeTabs(workspace, host: web), [webCode], "不克隆")
+        XCTAssertTrue(workspace.terminalTabs.activePane?.payload.isTerminal ?? false)
         workspace.dispose()
     }
 
@@ -186,7 +183,7 @@ final class CodeTabSingleTests: XCTestCase {
         let first = workspace(kind: TerminalWindowKind.workspace)
         first.openServer(profileID: web, title: "prod-web-01")
         let webCode = first.openCodeTab(serverID: web, hostName: "prod-web-01", directory: "/srv/shop")
-        let code = try XCTUnwrap(first.terminalGroups.tab(webCode)?.payload.codeTab)
+        let code = try XCTUnwrap(first.terminalTabs.pane(webCode)?.payload.codeTab)
         first.openServer(profileID: web, title: "prod-web-01")
 
         let second = workspace()
@@ -194,7 +191,7 @@ final class CodeTabSingleTests: XCTestCase {
         XCTAssertEqual(second.openCodeTab(serverID: web, hostName: "prod-web-01", directory: "/srv/blog"), webCode,
                        "整个 App 一台主机一个：切到别的窗口里的那个")
         XCTAssertTrue(codeTabs(second).isEmpty)
-        XCTAssertEqual(first.terminalGroups.activeTab?.id, webCode)
+        XCTAssertEqual(first.terminalTabs.activePane?.id, webCode)
         XCTAssertEqual(code.newSessionDirectory, "/srv/blog")
 
         second.openServer(profileID: db, title: "prod-db-01")

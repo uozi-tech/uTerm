@@ -31,17 +31,17 @@ enum TerminalPaneAreaTuning {
     static let keepAlive: UPaneGroupsPolicy.KeepAlive = .activeTabPerGroup
 }
 
-/// 整个终端工作区：一棵终端组树 + 三栏 UI 状态 + 左/右栏的内置 model。
+/// 整个终端工作区：终端区的标签 + 三栏 UI 状态 + 左/右栏的内置 model。
 ///
-/// 终端区是 **VSCode 编辑组模型**：全窗口一棵分屏树，树的叶子是「组」，每个组有
-/// 自己的一条标签条与一个前台标签。旧模型（窗口级标签，每个标签内部一棵窗格树）
-/// 连同 `TabModel` 已整个删除 —— 代价是「每个标签一套自己的分屏布局」这个能力在
-/// 新模型下无法表达（设计文档 §4.4(b)，已确认接受）。
+/// 终端区是浏览器 / iTerm2 的模型：一条标签条，**每个标签里一棵分屏树**（`TerminalTabsModel`），
+/// 树里每格一个窗格。终端窗口把标签条画在标题栏里，工作区窗口画在终端区顶上。
 @MainActor
 @Observable
 final class WorkspaceModel {
-    /// 终端区的组树。所有开 / 关 / 切 / 分屏 / 拖拽都走它。
-    let terminalGroups: UPaneGroupsModel<PaneModel>
+    /// 终端区的标签。所有开 / 关 / 切 / 分屏 / 拖拽都走它。
+    let terminalTabs = TerminalTabsModel<PaneModel>()
+    /// 终端区标签条的身份（拖拽状态按它认「同一条标签条」）。
+    @ObservationIgnored let tabStripID = UUID()
 
     /// 本窗口绑定的服务器。没有活动标签时（区域空掉、或分屏按钮开在空组上）的
     /// 回落来源，由 `TerminalArea` 注入。
@@ -102,12 +102,6 @@ final class WorkspaceModel {
         // 分屏按钮不限组数（uTerm 一向无上限，与 uTable 的 3 组封顶不同）；
         // 组丢掉最后一个标签就塌缩，但整棵树的最后一个组留着显示
         // 「没有打开的终端标签」空态 —— 那正是旧 `TerminalArea` 的空态。
-        self.terminalGroups = UPaneGroupsModel<PaneModel>(policy: UPaneGroupsPolicy(
-            splitButtonMaxGroups: nil,
-            collapsesEmptyGroups: true,
-            allowsLastGroupEmpty: true,
-            releasesHiddenEditorFocusOnTabSwitch: true,
-            keepAlive: TerminalPaneAreaTuning.keepAlive))
         // 按 windowID 命名 recents 文件；windowID 为 nil（测试）走临时目录。
         let store: RecentFilesStore
         if let wid = windowID {
@@ -139,44 +133,28 @@ final class WorkspaceModel {
         wireTerminalGroups()
     }
 
-    /// 组树的三个钩子。组件对载荷零操作，会话生命周期全在这里收口。
+    /// 标签模型的钩子。组件对载荷零操作，会话生命周期全在这里收口。
     private func wireTerminalGroups() {
-        // 标签被移出模型 = 那条会话该关（关 PTY + 解 host-key relay）。
+        // 窗格被移出模型 = 那条会话该关（关 PTY + 解 host-key relay）。
         // 文件窗格的 `dispose()` 自带 no-op 守卫：buffer 归 FilePreviewModel 所有，
         // 关掉一个引用它的终端标签不该把它释放掉。
-        terminalGroups.onTabRemoved = { [weak self] removed, remaining in
+        terminalTabs.onPaneRemoved = { [weak self] removed, remaining in
             removed.payload.dispose()
-            // 终端区里由终端打开的文件：最后一个引用它的标签关掉时放掉文档（克隆出来的标签共用同一个）。
+            // 终端区里由终端打开的文件：最后一个引用它的窗格关掉时放掉文档。
             if let buffer = removed.payload.fileBuffer,
                !remaining.contains(where: { $0.payload.fileBuffer === buffer }) {
                 self?.filePreviewModel.releaseDetached(buffer.id)
             }
         }
-        // 组内唯一标签拖到本组边缘 → 克隆。终端标签克隆 = 同服务器新开一条会话；
-        // 文件标签克隆 = 同一个 buffer 再挂一份（对齐旧 `insertPane(copying:)`）。
-        terminalGroups.cloneTab = { [weak self] tab in
-            // Code 标签页不克隆：一台主机只开一个（`openCodeTab`），拖到本组边缘不分屏。
-            if tab.payload.codeTab != nil { return nil }
-            if let buffer = tab.payload.fileBuffer {
-                let pane = PaneModel(serverProfileID: tab.payload.serverProfileID, fileBuffer: buffer)
-                self?.stamp(pane)
-                return TerminalTab(payload: pane)
-            }
-            let pane = PaneModel(serverProfileID: tab.payload.serverProfileID, tabTitle: tab.payload.tabTitle)
-            self?.stamp(pane)
-            return TerminalTab(payload: pane)
-        }
-        // 分屏按钮 / ⌘D 开的新组里放一条新会话 —— **保留旧的克隆语义**
-        // （uTable 那边是有意开空组，理由是克隆大表的数据网格；终端没有这个问题，
-        // 空的终端组只能显示一个「新建终端」按钮，白白多一次点击）。
-        terminalGroups.makeTabForNewGroup = { [weak self] in
-            guard let self, let seed = self.splitSeedServer() else { return nil }
+        // 分屏（⌘D）开的新格里放一条新会话，连分屏起点那个窗格的主机（文件窗格、Code 标签页也算它那台）。
+        terminalTabs.makePaneForSplit = { [weak self] origin in
+            guard let self, let seed = self.splitSeedServer(origin: origin?.payload) else { return nil }
             return TerminalTab(payload: self.makePane(serverProfileID: seed.id, tabTitle: seed.title))
         }
         // 布局写进每条 SSH 会话的 holder 归属：重启后没有工作区快照可用时（纯终端窗口、关了自动恢复）
         // 按它放回标签的顺序与分屏。文件标签不是会话，不进布局。
         // Code 标签页记成它自己的 id，里面跑着哪些会话记在 `codeTabs`：重启后它和里面的会话回到原位。
-        let layoutWriter = HeldLayoutWriter(groups: terminalGroups, id: Self.layoutTabID, codeTabs: { [weak self] in
+        let layoutWriter = HeldLayoutWriter(tabs: terminalTabs, id: Self.layoutTabID, codeTabs: { [weak self] in
             self?.codeTabRecords() ?? []
         }) { [weak self] layout in
             // Code 标签页里跑着的会话也各存一份：窗口里只剩它们时也接得回来。
@@ -186,12 +164,10 @@ final class WorkspaceModel {
         self.layoutWriter = layoutWriter
     }
 
-    /// 分屏开新组时新会话连哪台服务器：跟随当前活动标签（旧
-    /// `splitFocusedPane` 就是复制聚焦窗格的 `serverProfileID`），没有活动标签时
-    /// 回落到本窗口绑定的服务器。
-    private func splitSeedServer() -> (id: UUID, title: String)? {
-        if let tab = terminalGroups.activeTab, tab.payload.fileBuffer == nil {
-            return (tab.payload.serverProfileID, tab.payload.tabTitle ?? defaultServerTitle)
+    /// 分屏时新会话连哪台服务器：跟随分屏起点那个窗格，没有时回落到本窗口绑定的服务器。
+    private func splitSeedServer(origin: PaneModel?) -> (id: UUID, title: String)? {
+        if let origin {
+            return (origin.serverProfileID, origin.tabTitle ?? defaultServerTitle)
         }
         guard let id = defaultServerProfileID else { return nil }
         return (id, defaultServerTitle)
@@ -241,18 +217,16 @@ final class WorkspaceModel {
         agentBackgroundRefreshTask?.cancel()
         agentBackgroundRefreshTask = nil
         // 先 dispose 旧标签的资源（实践中 restore 通常在空 model 上调用，但保留
-        // 正确语义供未来「重连 / 切换布局」复用）。组件的 `restore` 整树替换、
-        // 不走 `onTabRemoved`（它是换作用域，不是逐个关标签），所以这里手动 dispose。
-        for tab in terminalGroups.allTabs { tab.payload.dispose() }
+        // 正确语义供未来「重连 / 切换布局」复用）。整体替换不走 `onPaneRemoved`，所以这里手动 dispose。
+        for tab in terminalTabs.panes { tab.payload.dispose() }
+        terminalTabs.reset()
 
-        // 终端区：新快照直接吃 `terminalGroups` 组树；老快照（该键为 nil）按设计
-        // 文档 §4.2 的 M2 规则迁移 —— 见 `WorkspaceSnapshot.migratingLegacyTabs`。
+        // 终端区：新快照直接吃 `terminalTabs`；更早的两种格式迁移过来，见 `WorkspaceSnapshot.terminalTabsForRestore`。
         //
-        // 白名单剪枝在下面这个 `make` 闭包里，对新老两种格式一视同仁：返回 nil 的
-        // 标签丢掉 → 标签被丢光的组丢掉 → split 只剩一侧就把那一侧上提 → 整棵树都
-        // 没剩下就回落到一个空组，由调用方「没有标签就开一个」兜底。
+        // 白名单剪枝在下面这个 `make` 闭包里，对各种格式一视同仁：返回 nil 的窗格丢掉 → 分屏只剩一侧就把那一侧上提
+        // → 整个标签都没剩下就不留，由调用方「没有标签就开一个」兜底。
         // **绝不给缺失项回落一个随机 UUID。**
-        terminalGroups.restore(snapshot.terminalGroupsForRestore) { tabSnap in
+        terminalTabs.restore(snapshot.terminalTabsForRestore) { tabSnap in
             guard knownServerIDs.isEmpty || knownServerIDs.contains(tabSnap.serverProfileID)
             else { return nil }
             return TerminalTab(payload: self.makePane(id: tabSnap.sessionID, serverProfileID: tabSnap.serverProfileID,
@@ -283,7 +257,7 @@ final class WorkspaceModel {
         assistantModel.dispose()
         agentBackgroundRefreshTask?.cancel()
         agentBackgroundRefreshTask = nil
-        for tab in terminalGroups.allTabs { tab.payload.dispose() }
+        for tab in terminalTabs.panes { tab.payload.dispose() }
         // 窗格各自注销了会话；这里再把本窗口的 key/focus 状态从注册表里抹掉。
         if let registrar = sessionRegistrar {
             registrar.registry.forgetWindow(registrar.windowID)
@@ -322,14 +296,9 @@ final class WorkspaceModel {
         uiState.rightInspectorPresented.toggle()
     }
 
-    /// 活动组的前台终端会话；没有活动标签则返回 nil。
-    /// 工具栏徽标与状态栏按此决定要不要渲染。
-    ///
-    /// 旧语义是「活动标签的**聚焦窗格**」；新语义是「活动组的前台标签」——
-    /// 全窗口唯一，语义反而更准（旧模型里一个标签四个窗格连四台机器时，
-    /// 这里只反映聚焦那一个）。
+    /// 当前标签里活动窗格的终端会话；没有则返回 nil。工具栏徽标与状态栏按此决定要不要渲染。
     func focusedTerminalSession() -> TerminalSession? {
-        guard let pane = terminalGroups.activeTab?.payload else { return nil }
+        guard let pane = terminalTabs.activePane?.payload else { return nil }
         // Code 标签页：右边正显示的那个终端；看着记录时没有。
         if let code = pane.codeTab { return (code.displayedTerminal as? PaneModel)?.session }
         return pane.session
@@ -367,11 +336,11 @@ final class WorkspaceModel {
         }
         // 手机远控按 Mac 上的标签顺序排标签：取写进 holder 的同一份布局。
         registry.setTabOrder(forWindow: windowID) { [weak self] in
-            self?.terminalGroups.snapshot(Self.heldSessionID).tabOrder ?? []
+            self?.terminalTabs.paneOrder(id: Self.heldSessionID) ?? []
         }
         // 手机远控上亲手排过 Mac 的标签：这个窗口跟着排。
         registry.setArranger(forWindow: windowID) { [weak self] order in
-            self?.terminalGroups.arrangeTabs(by: order, id: Self.heldSessionID)
+            self?.terminalTabs.arrangeTabs(by: order, id: Self.heldSessionID)
         }
         // 一台主机只开一个 Code 标签页：别的窗口要开这台主机的，切到这里的那个。
         registry.setCodeTabFocuser(forWindow: windowID) { [weak self] host, directory in
@@ -390,9 +359,8 @@ final class WorkspaceModel {
     @discardableResult
     func closeTerminal(paneID: UUID) -> Bool {
         if let (_, code) = codeTab(running: paneID) { return code.end(paneID) }
-        guard terminalGroups.allTabs.contains(where: { $0.payload.id == paneID }) else { return false }
-        terminalGroups.closeTabs { $0.payload.id == paneID }
-        return true
+        guard let tab = terminalTabs.panes.first(where: { $0.payload.id == paneID }) else { return false }
+        return terminalTabs.closePane(tab.id)
     }
 
     /// 把某个终端窗格的标签切到前台并带出窗口。返回 false = 没有这个窗格。
@@ -401,15 +369,14 @@ final class WorkspaceModel {
     func revealTerminal(paneID: UUID) -> Bool {
         let window = terminalPanes.lazy.compactMap { $0.session.ghostty.view.window }.first
         // Code 标签页里跑着的会话：切到那个标签页，右边换成它的终端。
-        if let (tab, code) = codeTab(running: paneID), let at = terminalGroups.locateTab(tab.id) {
-            terminalGroups.activateTab(groupID: at.groupID, index: at.index)
+        if let (tab, code) = codeTab(running: paneID) {
+            terminalTabs.activatePane(tab.id)
             code.selectRun(paneID)
             window?.bringToFront()
             return true
         }
-        guard let tab = terminalGroups.allTabs.first(where: { $0.payload.id == paneID }),
-              let at = terminalGroups.locateTab(tab.id) else { return false }
-        terminalGroups.activateTab(groupID: at.groupID, index: at.index)
+        guard let tab = terminalTabs.panes.first(where: { $0.payload.id == paneID }) else { return false }
+        terminalTabs.activatePane(tab.id)
         window?.bringToFront()
         return true
     }
@@ -439,7 +406,7 @@ final class WorkspaceModel {
     /// `TerminalRegistryBinding` 用它做 `onChange` 的观察源 —— 那边不想 import
     /// `UPaneGroups` 只为拿一个 `activeTab`。
     var focusedTerminalSessionID: UUID? {
-        guard let pane = terminalGroups.activeTab?.payload else { return nil }
+        guard let pane = terminalTabs.activePane?.payload else { return nil }
         if let code = pane.codeTab {
             guard case .terminal(let id) = code.detail else { return nil }
             return id
@@ -451,7 +418,7 @@ final class WorkspaceModel {
     /// 主机，标题栏 / 端口转发 / Agent 按它跟随活动标签。
     /// Code 标签页算它那台主机。
     var focusedTerminalServerID: UUID? {
-        terminalGroups.activeTab.flatMap { $0.payload.fileBuffer == nil ? $0.payload.serverProfileID : nil }
+        terminalTabs.activePane.flatMap { $0.payload.fileBuffer == nil ? $0.payload.serverProfileID : nil }
     }
 
     /// 把当前活动的终端标签同步给注册表（喂 `isKeyWindowFocused`）。
@@ -558,116 +525,128 @@ final class WorkspaceModel {
     func openInTerminalArea(_ path: String, serverID: UUID, besidePane paneID: UUID?) async {
         guard let sftp = await fileProvider(for: serverID) else { return }
         guard let stat = try? await sftp.stat(path), TerminalLinkTarget.isOpenableFile(stat) else { return }
-        let sourceTabID = paneID.flatMap { id in terminalGroups.allTabs.first { $0.payload.id == id }?.id }
-        let source = sourceTabID.flatMap { terminalGroups.locateTab($0) }
+        let sourceTabID = paneID.flatMap { id in terminalTabs.panes.first { $0.payload.id == id }?.id }
 
-        // 已经开着：带到它那一组的前台并重读（程序刚改过它）。
-        if let existing = terminalGroups.allTabs.first(where: {
+        // 已经开着：切过去并重读（程序刚改过它）。
+        if let existing = terminalTabs.panes.first(where: {
             $0.payload.serverProfileID == serverID && $0.payload.fileBuffer?.remotePath.remoteKey == path.remoteKey
-        }), let at = terminalGroups.locateTab(existing.id), let buffer = existing.payload.fileBuffer {
-            terminalGroups.activateTab(groupID: at.groupID, index: at.index)
+        }), let buffer = existing.payload.fileBuffer {
+            terminalTabs.activatePane(existing.id)
             restoreFocus(to: sourceTabID)
             await filePreviewModel.reloadDetached(buffer)
             return
         }
 
         let buffer = await filePreviewModel.openDetached(path: path, provider: sftp)
-        // 放进发起那个终端以外的组；只有一组时先开在本组，再挪到本组右边缘分出一组（不会顺带开一个新终端）。
-        let otherGroup = terminalGroups.groupIDs.first { $0 != source?.groupID }
-        let targetGroup = otherGroup ?? source?.groupID ?? terminalGroups.activeGroupID
-        let displaced = targetGroup.flatMap { terminalGroups.groups[$0]?.tabs.first(where: \.isTransient)?.payload }
-        let tabID = terminalGroups.openTab({ TerminalTab(payload: self.makePane(serverProfileID: serverID,
-                                                                                  fileBuffer: buffer)) },
-                                           asTransient: true, in: targetGroup)
-        // 被顶替的临时标签是就地覆盖的，组件不发 `onTabRemoved`：它的文档在这里放掉。
-        if let displaced, let old = displaced.fileBuffer,
-           !terminalGroups.allTabs.contains(where: { $0.payload.fileBuffer === old }) {
-            filePreviewModel.releaseDetached(old.id)
-        }
-        if otherGroup == nil, let group = targetGroup, (terminalGroups.groups[group]?.tabs.count ?? 0) > 1 {
-            terminalGroups.moveTab(tabID, toGroup: group, zone: .trailing)
+        // 在发起那个终端所在的标签里往右分出一格；那个标签里已经有一格临时打开的文件就顶替它。
+        let fileTab = TerminalTab(payload: makePane(serverProfileID: serverID, fileBuffer: buffer), isTransient: true)
+        if let sourceTabID, let at = terminalTabs.locate(sourceTabID) {
+            let transient = at.tab.groups.allTabs.first { $0.isTransient && $0.payload.fileBuffer != nil }
+            if let transient, let slot = at.tab.groups.locateTab(transient.id) {
+                // 就地顶替那一格（组件不发 `onTabRemoved`）：它的文档在这里放掉。
+                at.tab.groups.openTab({ fileTab }, asTransient: true, in: slot.groupID)
+                if let old = transient.payload.fileBuffer,
+                   !terminalTabs.panes.contains(where: { $0.payload.fileBuffer === old }) {
+                    filePreviewModel.releaseDetached(old.id)
+                }
+            } else {
+                terminalTabs.insertPane(fileTab, nextTo: sourceTabID, zone: .trailing)
+            }
+        } else {
+            terminalTabs.openPane(fileTab)
         }
         restoreFocus(to: sourceTabID)
     }
 
-    /// 发起的那个终端回到它那一组的前台、那一组回到活动组（键盘焦点、标题栏跟着它）。
+    /// 发起的那个终端回到前台（键盘焦点、标题栏跟着它）。
     private func restoreFocus(to tabID: UUID?) {
-        guard let tabID, let at = terminalGroups.locateTab(tabID) else { return }
-        terminalGroups.activateTab(groupID: at.groupID, index: at.index)
+        guard let tabID else { return }
+        terminalTabs.activatePane(tabID)
     }
 
     func connectSharedSFTP(profile: ServerProfile, modelContainer: ModelContainer) async {
         await fileBrowserModel.connect(profile: profile, modelContainer: modelContainer)
     }
 
-    /// 在活动组（或指定组）里新开一个标签连指定服务器，并设为该组的前台标签。
-    /// 旧 `openServer` 是「新开一个窗口级标签」；⌘T 的行为等价。
+    /// 新开一个标签连指定服务器（排在当前标签后面）并切过去，返回窗格的标签 id（`TerminalTab.id`）。⌘T 同。
     @discardableResult
-    func openServer(profileID: UUID, title: String, in groupID: UUID? = nil) -> UUID {
-        let id = terminalGroups.openTab({
-            TerminalTab(payload: self.makePane(serverProfileID: profileID, tabTitle: title))
-        }, in: groupID)
+    func openServer(profileID: UUID, title: String) -> UUID {
+        let tab = TerminalTab(payload: makePane(serverProfileID: profileID, tabTitle: title))
+        terminalTabs.openPane(tab)
         syncTerminalTitles()
-        return id
+        return tab.id
     }
 
-    /// ⌘D / ⇧⌘D / 标签条右侧的分屏按钮：对活动组分屏，新组里放一条新会话。
-    func splitActiveGroup(direction: SplitDirection) {
-        guard let groupID = terminalGroups.activeGroupID ?? terminalGroups.root.firstLeafID
-        else { return }
-        terminalGroups.splitGroup(groupID, direction: direction)
+    /// ⌘D / ⇧⌘D / 分屏按钮：在当前窗格旁边分出一格，放一条新会话（同一台主机）。
+    func splitActivePane(direction: SplitDirection) {
+        terminalTabs.splitActivePane(direction: direction)
     }
 
-    /// ⌘W 的终端分支：关活动组的前台标签；组因此空掉就从分屏树里塌缩。
-    /// 活动组是空的（分屏开出来还没放东西）时改为收掉那个空组。
-    /// 返回 false = 终端区没东西可关，调用方回落到关窗口。
+    /// 关当前窗格（不问）。返回 false = 终端区没东西可关，调用方回落到关窗口。
     @discardableResult
     func closeActiveTerminalTab() -> Bool {
-        terminalGroups.closeActiveTab()
+        guard let pane = terminalTabs.activePane else { return false }
+        return terminalTabs.closePane(pane.id)
     }
 
-    /// 用户要关一个终端标签：前台还有程序在跑时先确认。程序化的关闭（手机远控、CLI）走
+    /// 标签条上的 ×：关一整个标签。只有一格时同 `requestCloseTerminalTab`；分了屏的，里面有程序在跑时一起问一次，
+    /// 改过没存的文件各自先存。
+    func requestCloseWindowTab(_ windowTabID: UUID, window: NSWindow? = NSApp.keyWindow) {
+        guard let tab = terminalTabs.tab(windowTabID) else { return }
+        let panes = tab.groups.allTabs
+        if panes.count == 1, let only = panes.first {
+            requestCloseTerminalTab(only.id)
+            return
+        }
+        let sessions = panes.flatMap { tab -> [TerminalSession] in
+            let pane = tab.payload
+            if let code = pane.codeTab { return code.terminals.compactMap { ($0 as? PaneModel)?.session } }
+            return pane.isTerminal ? [pane.session] : []
+        }
+        TerminalCloseGuard.requestClose(sessions, tabName: nil, window: window) { [weak self] in
+            guard let self else { return }
+            for pane in panes {
+                if let buffer = pane.payload.fileBuffer,
+                   !self.terminalTabs.panes.contains(where: { $0.id != pane.id && $0.payload.fileBuffer === buffer }),
+                   !self.filePreviewModel.panes.allTabs.contains(where: { $0.payload === buffer }) {
+                    self.filePreviewModel.closeAfterSaving(buffer) { [weak self] in _ = self?.terminalTabs.closePane(pane.id) }
+                } else {
+                    self.terminalTabs.closePane(pane.id)
+                }
+            }
+        }
+    }
+
+    /// 用户要关一个窗格（`tabID` 是窗格的 `TerminalTab.id`）：前台还有程序在跑时先确认。程序化的关闭（手机远控、CLI）走
     /// `closeTerminal(paneID:)`，那边已经由发起方确认过。
     func requestCloseTerminalTab(_ tabID: UUID) {
-        guard let tab = terminalGroups.allTabs.first(where: { $0.id == tabID }) else { return }
+        guard let tab = terminalTabs.pane(tabID) else { return }
+        let close: @MainActor () -> Void = { [weak self] in _ = self?.terminalTabs.closePane(tabID) }
         if let code = tab.payload.codeTab {
-            // Code 标签页：里面跑着的会话有前台程序时问一次，确认后一起结束（`onTabRemoved` → `CodeTabModel.close`）。
-            TerminalCloseGuard.requestClose(code.terminals.compactMap { ($0 as? PaneModel)?.session }, tabName: TerminalArea.codeTabBaseTitle) { [weak self] in
-                guard let self, let at = terminalGroups.locateTab(tabID) else { return }
-                terminalGroups.closeTab(groupID: at.groupID, index: at.index)
-            }
+            // Code 标签页：里面跑着的会话有前台程序时问一次，确认后一起结束（`onPaneRemoved` → `CodeTabModel.close`）。
+            TerminalCloseGuard.requestClose(code.terminals.compactMap { ($0 as? PaneModel)?.session },
+                                            tabName: TerminalArea.codeTabBaseTitle, close: close)
             return
         }
         if let buffer = tab.payload.fileBuffer {
-            // 文件标签：没有程序要问，要问的是改过没存的内容。别处（另一个标签、预览区）还开着同一个文档就直接关。
-            let elsewhere = terminalGroups.allTabs.contains { $0.id != tabID && $0.payload.fileBuffer === buffer }
+            // 文件标签：没有程序要问，要问的是改过没存的内容。别处（另一个窗格、预览区）还开着同一个文档就直接关。
+            let elsewhere = terminalTabs.panes.contains { $0.id != tabID && $0.payload.fileBuffer === buffer }
                 || filePreviewModel.panes.allTabs.contains { $0.payload === buffer }
-            let close: @MainActor () -> Void = { [weak self] in
-                guard let self, let at = terminalGroups.locateTab(tabID) else { return }
-                terminalGroups.closeTab(groupID: at.groupID, index: at.index)
-            }
             if elsewhere { close() } else { filePreviewModel.closeAfterSaving(buffer, close: close) }
             return
         }
         let pane = tab.payload
         let tabName = pane.session.shellTitle ?? pane.tabTitle ?? pane.connectedServerName
-        TerminalCloseGuard.requestClose(pane.session, tabName: tabName) { [weak self] in
-            // 确认期间标签可能被拖到别的组、或已经被关掉，到这时再定位。
-            guard let self, let at = terminalGroups.locateTab(tabID) else { return }
-            terminalGroups.closeTab(groupID: at.groupID, index: at.index)
-        }
+        // 确认期间窗格可能被拖走、或已经被关掉，`closePane` 到时再定位。
+        TerminalCloseGuard.requestClose(pane.session, tabName: tabName, close: close)
     }
 
     /// 终端区前台的文件标签的文档（终端窗口里 ⌘S 没带文档 id 时存它）。
-    var activeTerminalFileBufferID: UUID? { terminalGroups.activeTab?.payload.fileBuffer?.id }
+    var activeTerminalFileBufferID: UUID? { terminalTabs.activePane?.payload.fileBuffer?.id }
 
-    /// ⌘W / 命令面板。活动组是空的时没有会话要问，直接收掉空组。
+    /// ⌘W / 命令面板：关当前窗格（先问）。
     func requestCloseActiveTerminalTab() {
-        if let tab = terminalGroups.activeTab {
-            requestCloseTerminalTab(tab.id)
-        } else {
-            _ = closeActiveTerminalTab()
-        }
+        if let tab = terminalTabs.activePane { requestCloseTerminalTab(tab.id) }
     }
 
     /// ⌘W 落在工作区窗口的终端区：前台是 Code 标签页、右边显示着它里面的会话时只结束那个会话
@@ -677,23 +656,18 @@ final class WorkspaceModel {
         requestCloseActiveTerminalTab()
     }
 
-    /// ⌘W 落在终端窗口（终端模式）：同上，只是只剩一个组一个标签时关窗口（纯终端窗口没有「空终端区」这个有意义的状态，
-    /// 对齐旧的「最后一个窗格 / 最后一个标签 → 关窗口」）。
+    /// ⌘W 落在终端窗口（终端模式）：同上，只是只剩最后一个窗格时关窗口（纯终端窗口没有「空终端区」这个有意义的状态）。
     func handleTerminalWindowCloseShortcut(window: NSWindow? = NSApp.keyWindow, closeWindow: () -> Void) {
         if endDisplayedCodeSession(window: window) { return }
-        guard terminalGroups.groupCount > 1 || terminalGroups.allTabs.count > 1 else {
+        guard terminalTabs.paneCount > 1, let tab = terminalTabs.activePane else {
             closeWindow()
             return
         }
-        if let tab = terminalGroups.activeTab {
-            requestCloseTerminalTab(tab.id)
-        } else if !closeActiveTerminalTab() {
-            closeWindow()
-        }
+        requestCloseTerminalTab(tab.id)
     }
 
     private func endDisplayedCodeSession(window: NSWindow?) -> Bool {
-        TerminalCloseGuard.endDisplayedSession(of: terminalGroups.activeTab?.payload.codeTab, window: window) {
+        TerminalCloseGuard.endDisplayedSession(of: terminalTabs.activePane?.payload.codeTab, window: window) {
             ($0 as? PaneModel)?.session
         }
     }
@@ -769,21 +743,12 @@ final class WorkspaceModel {
     @discardableResult
     func dropFileBuffer(_ buffer: FileBuffer, ontoGroup groupID: UUID,
                         zone: GroupDropZone) -> Bool {
-        guard let group = terminalGroups.groups[groupID] else { return false }
-        // 文件窗格跟着目标组当前那台服务器走（旧 `insertFilePane` 取的是目标窗格的
-        // `serverProfileID`）。
-        let serverID = group.activeTab?.payload.serverProfileID
-            ?? defaultServerProfileID
-            ?? UUID()
-        let tab = TerminalTab(payload: makePane(serverProfileID: serverID, fileBuffer: buffer))
-        // 空组的边缘 = 把一个空组再劈成两半，没有意义；一律并入。
-        guard zone != .center, !group.tabs.isEmpty else {
-            terminalGroups.openTab({ tab }, in: groupID)
-            return true
-        }
-        // 组件的 `moveTab` 只搬**已经在树里**的标签，所以先开进目标组再搬到边缘。
-        let id = terminalGroups.openTab({ tab }, in: groupID)
-        terminalGroups.moveTab(id, toGroup: groupID, zone: zone)
+        guard let tab = terminalTabs.tab(containingGroup: groupID),
+              let target = tab.groups.groups[groupID]?.activeTab else { return false }
+        // 文件窗格跟着落点那一格的服务器走。
+        let pane = TerminalTab(payload: makePane(serverProfileID: target.payload.serverProfileID, fileBuffer: buffer))
+        // 落在一格的正中 = 放在它右边（一格只装一个窗格）。
+        terminalTabs.insertPane(pane, nextTo: target.id, zone: zone == .center ? .trailing : zone)
         return true
     }
 
@@ -819,10 +784,11 @@ final class WorkspaceModel {
             tab.payload.codeTab?.restore(record, terminals: terminals)
             return tab
         }
-        let applied = terminalGroups.adoptHeldSessions(
+        let applied = terminalTabs.adoptHeldSessions(
             sessions.map(\.id).filter { !inCodeTabs.contains($0) && !present.contains($0) }, layout: layout,
             id: Self.layoutTabID, make: tab,
-            append: { id in terminalGroups.openTab({ tab(id) }, in: nil) },
+            // 接回的会话排到最后（不是当前标签后面）：保持它们之间的先后。
+            append: { id in terminalTabs.openPane(tab(id), after: terminalTabs.tabs.last?.id) },
             extras: codeTabs.map(\.id), makeExtra: codeTab)
         // 窗口只有挂了 `HeldWindowTrackerBinding`（纯终端窗口）才会被摆；工作区窗口的位置归系统恢复。
         if applied { windowTracker.restore(layout?.window) }
@@ -844,7 +810,7 @@ final class WorkspaceModel {
 
     /// 窗口里所有的终端会话：终端标签页，加上 Code 标签页里跑着的（它们不在标签树里）。
     var terminalPanes: [PaneModel] {
-        terminalGroups.allTabs.flatMap { tab -> [PaneModel] in
+        terminalTabs.panes.flatMap { tab -> [PaneModel] in
             if let code = tab.payload.codeTab { return code.runs.compactMap { $0.terminal as? PaneModel } }
             return tab.payload.isTerminal ? [tab.payload] : []
         }
@@ -860,69 +826,68 @@ final class WorkspaceModel {
     @ObservationIgnored weak var hostWindow: NSWindow?
 
     /// 打开 `serverID` 的 Code 标签页并设为前台。一台主机只开一个（整个 App，同 iOS）：本窗口或别的窗口里已经有了就切过去
-    /// （`focusCodeTab`），没有才在 `groupID`（默认活动组）新开。`directory` 是「＋」新会话默认的目录。返回那个标签页的 id。
+    /// （`focusCodeTab`），没有才新开一个标签。`directory` 是「＋」新会话默认的目录。返回那个窗格的 id。
     @discardableResult
-    func openCodeTab(serverID: UUID, hostName: String, directory: String?, in groupID: UUID? = nil) -> UUID {
+    func openCodeTab(serverID: UUID, hostName: String, directory: String?) -> UUID {
         if let id = focusCodeTab(host: serverID, directory: directory) { return id }
         if let registrar = sessionRegistrar,
            let id = registrar.registry.focusCodeTab(host: serverID, directory: directory, notInWindow: registrar.windowID) {
             return id
         }
-        return terminalGroups.openTab({ self.makeCodeTab(serverID: serverID, hostName: hostName, directory: directory) },
-                                      in: groupID)
+        let code = makeCodeTab(serverID: serverID, hostName: hostName, directory: directory)
+        terminalTabs.openPane(code)
+        return code.id
     }
 
     /// 本窗口里 `host` 的 Code 标签页（这条规则之前存下的布局里可能有几个，取第一个）：切过去；`directory` 同新开时，
     /// 记成「新会话」的目录、列表定位到它（右边正看的会话不动）。返回它的 id，本窗口没有为 nil。
     @discardableResult
     func focusCodeTab(host: UUID, directory: String?) -> UUID? {
-        guard let tab = terminalGroups.allTabs.first(where: { Self.isCodeTab($0, of: host) }),
-              let code = tab.payload.codeTab, let at = terminalGroups.locateTab(tab.id) else { return nil }
+        guard let tab = terminalTabs.panes.first(where: { Self.isCodeTab($0, of: host) }),
+              let code = tab.payload.codeTab else { return nil }
         if let directory {
             code.newSessionDirectory = directory
             code.requestReveal(directory: directory)
         }
-        terminalGroups.activateTab(groupID: at.groupID, index: at.index)
+        terminalTabs.activatePane(tab.id)
         return tab.id
     }
 
-    /// 标签条上的 Code 按钮 / ⌘K：开那个组（默认活动组）前台标签页所在主机的 Code 标签页；组里一个标签页都没有时开
-    /// `fallbackServerID`（本窗口绑定的那台，同「＋」）。目录取前台终端的当前目录。`hostName` 由主机 id 查名字。
+    /// 「＋」菜单里的 Code / ⌘K：开当前窗格所在主机的 Code 标签页；一个窗格都没有时开 `fallbackServerID`（本窗口绑定的那台）。
+    /// 目录取当前终端的当前目录。`hostName` 由主机 id 查名字。
     @discardableResult
-    func openCodeTab(in groupID: UUID? = nil, fallbackServerID: UUID, hostName: (UUID) -> String) -> UUID {
-        let group = groupID ?? terminalGroups.activeGroupID
-        let front = group.flatMap { terminalGroups.groups[$0]?.activeTab?.payload } ?? terminalGroups.activeTab?.payload
+    func openCodeTabFromActivePane(fallbackServerID: UUID, hostName: (UUID) -> String) -> UUID {
+        let front = terminalTabs.activePane?.payload
         let serverID = front?.serverProfileID ?? fallbackServerID
         return openCodeTab(serverID: serverID, hostName: hostName(serverID),
-                           directory: front.flatMap { Self.codeDirectory(of: $0) }, in: group)
+                           directory: front.flatMap { Self.codeDirectory(of: $0) })
     }
 
     /// 终端标签页右键「历史会话…」：这台主机已经有 Code 标签页就切过去，没有就在这个组新开一个；列表定位到那个终端所在目录的那一组。
     func showCodeTab(for pane: PaneModel, hostName: String) {
-        guard let tab = terminalGroups.allTabs.first(where: { $0.payload === pane }),
-              let at = terminalGroups.locateTab(tab.id) else { return }
+        guard terminalTabs.panes.contains(where: { $0.payload === pane }) else { return }
         let directory = Self.codeDirectory(of: pane)
-        let existed = terminalGroups.allTabs.contains { Self.isCodeTab($0, of: pane.serverProfileID) }
-        let id = openCodeTab(serverID: pane.serverProfileID, hostName: hostName, directory: directory, in: at.groupID)
+        let existed = terminalTabs.panes.contains { Self.isCodeTab($0, of: pane.serverProfileID) }
+        let id = openCodeTab(serverID: pane.serverProfileID, hostName: hostName, directory: directory)
         // 新开的：起始目录已经是它，列表照样定位过去（切过去的那个 `focusCodeTab` 已经定位过）。
-        if !existed { terminalGroups.tab(id)?.payload.codeTab?.requestReveal(directory: directory) }
+        if !existed { terminalTabs.pane(id)?.payload.codeTab?.requestReveal(directory: directory) }
     }
 
     private static func isCodeTab(_ tab: TerminalTab, of host: UUID) -> Bool {
         tab.payload.codeTab != nil && tab.payload.serverProfileID == host
     }
 
-    /// 「移到新标签页」：把 Code 标签页里跑着的一个会话开成同一组里的普通终端标签页（同一条会话，不重开）。
+    /// 「移到新标签页」：把 Code 标签页里跑着的一个会话开成普通终端标签页，排在 Code 标签页后面（同一条会话，不重开）。
     func moveCodeRunToTab(_ runID: UUID, fromCodeTab tabID: UUID) {
-        guard let code = terminalGroups.tab(tabID)?.payload.codeTab, let at = terminalGroups.locateTab(tabID),
+        guard let code = terminalTabs.pane(tabID)?.payload.codeTab,
               let pane = code.detach(runID) as? PaneModel else { return }
-        terminalGroups.openTab({ TerminalTab(id: pane.id, payload: pane) }, in: at.groupID)
+        terminalTabs.openPane(TerminalTab(id: pane.id, payload: pane), after: terminalTabs.tabID(ofPane: tabID))
         syncTerminalTitles()
     }
 
     /// 跑着 `paneID` 这个会话的 Code 标签页。
     func codeTab(running paneID: UUID) -> (tab: TerminalTab, code: CodeTabModel)? {
-        for tab in terminalGroups.allTabs {
+        for tab in terminalTabs.panes {
             if let code = tab.payload.codeTab, code.runs.contains(where: { $0.id == paneID }) { return (tab, code) }
         }
         return nil
@@ -937,7 +902,7 @@ final class WorkspaceModel {
 
     /// 存进布局的 Code 标签页（`HeldSessionLayout.codeTabs`），id 是它的 `PaneModel.id`（同 `layoutTabID`）。
     func codeTabRecords() -> [CodeTabRecord] {
-        terminalGroups.allTabs.compactMap { tab in
+        terminalTabs.panes.compactMap { tab in
             tab.payload.codeTab?.record(id: tab.payload.id, host: tab.payload.serverProfileID)
         }
     }
@@ -974,20 +939,16 @@ final class WorkspaceModel {
             input: ""))
     }
 
-    /// 终端区**同时写两份**：
+    /// 终端区**写三份**：
     ///
-    /// - 新键 `terminalGroups`：整棵组树（分屏形状 / fraction / 每组的标签顺序 /
-    ///   每组前台标签 / 活动组），恢复时逐项还原。走组件的 `snapshot(_:)`。
-    /// - 旧键 `tabs` + `activeTabIndex`：**降级回滚通道**（设计文档 §4.2 末条）。
-    ///   把组树降维成「一个标签一条 `TabSnapshot`，layout 恒为单叶」——会话一条
-    ///   不丢，装回旧版本会看到它们摊成一排窗口级标签，只是分屏形状没了。
-    ///   （文档建议的「一个组一条」会把每个组的后台标签整条丢掉，这里不采纳。）
+    /// - `terminalTabs`：标签条 + 每个标签的分屏树，恢复时逐项还原。
+    /// - `terminalGroups`：上一版的一棵编辑组树，给上一版读（每个窗格依次排进一个组，分屏丢掉、会话一条不丢）。
+    /// - `tabs` + `activeTabIndex`：更早的格式，同样一个窗格一条，降级回滚通道。
     ///
-    /// 两份都**绝不给缺失项回落随机 UUID** —— 那会写进一个不存在的
-    /// serverProfileID，恢复出永远「服务器配置已被删除」的终端。文件窗格返回 nil
-    /// 直接丢掉（buffer 由 `openFiles` 单独持久化）。
+    /// 都**绝不给缺失项回落随机 UUID** —— 那会写进一个不存在的 serverProfileID，恢复出永远「服务器配置已被删除」的终端。
+    /// 文件窗格返回 nil 直接丢掉（buffer 由 `openFiles` 单独持久化）。
     private func makeSnapshot(agentState: AgentSnapshot) -> WorkspaceSnapshot {
-        let groups = terminalGroups.snapshot { tab -> TerminalTabSnapshot? in
+        let tabs = terminalTabs.snapshot { tab -> TerminalTabSnapshot? in
             guard tab.payload.isTerminal else { return nil }
             return TerminalTabSnapshot(serverProfileID: tab.payload.serverProfileID,
                                        title: tab.payload.tabTitle ?? String(localized: "终端", comment: "终端标签页的默认标题"),
@@ -996,8 +957,8 @@ final class WorkspaceModel {
 
         var activeIdx: Int?
         var tabSnaps: [TabSnapshot] = []
-        let activeTabID = terminalGroups.activeTab?.id
-        for tab in terminalGroups.allTabs {
+        let activeTabID = terminalTabs.activePane?.id
+        for tab in terminalTabs.panes {
             guard tab.payload.isTerminal else { continue }
             if tab.id == activeTabID {
                 activeIdx = tabSnaps.count
@@ -1010,7 +971,8 @@ final class WorkspaceModel {
         return WorkspaceSnapshot(
             tabs: tabSnaps,
             activeTabIndex: activeIdx,
-            terminalGroups: groups,
+            terminalGroups: tabs.legacyTree,
+            terminalTabs: tabs,
             uiState: uiState,
             fileBrowserPath: fileBrowserModel.snapshotCurrentPath,
             openFiles: openFiles,

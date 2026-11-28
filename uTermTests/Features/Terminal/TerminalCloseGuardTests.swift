@@ -131,11 +131,11 @@ final class TerminalCloseGuardTests: XCTestCase {
         let workspace = WorkspaceModel()
         workspace.openServer(profileID: UUID(), title: "A")
         workspace.openServer(profileID: UUID(), title: "B")
-        let tabs = workspace.terminalGroups.allTabs
+        let tabs = workspace.terminalTabs.panes
         XCTAssertEqual(tabs.count, 2)
         workspace.requestCloseTerminalTab(tabs[0].id)
-        try await waitUntil { workspace.terminalGroups.allTabs.count == 1 }
-        XCTAssertEqual(workspace.terminalGroups.allTabs.first?.id, tabs[1].id)
+        try await waitUntil { workspace.terminalTabs.panes.count == 1 }
+        XCTAssertEqual(workspace.terminalTabs.panes.first?.id, tabs[1].id)
     }
 
     // MARK: - 关窗（红灯、⌘W 关最后一个标签都走 performClose）

@@ -436,7 +436,7 @@ final class CodeTabRestoreTests: XCTestCase {
         workspace.attachSessionRegistry(registry, windowID: windowID, windowKind: TerminalWindowKind.terminal)
         workspace.openServer(profileID: server, title: "prod-web-01")
         let sshCodeID = workspace.openCodeTab(serverID: server, hostName: "prod-web-01", directory: Self.shop)
-        let sshCode = try XCTUnwrap(workspace.terminalGroups.tab(sshCodeID)?.payload.codeTab)
+        let sshCode = try XCTUnwrap(workspace.terminalTabs.pane(sshCodeID)?.payload.codeTab)
         _ = try XCTUnwrap(sshCode.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
         let panes = workspace.terminalPanes
         let written = await wait { panes.allSatisfy { $0.heldAttributes()?.layout?.codeTabs?.first?.runs.count == 1 } }
@@ -459,18 +459,19 @@ final class CodeTabRestoreTests: XCTestCase {
         workspace.attachSessionRegistry(registry, windowID: windowID, windowKind: TerminalWindowKind.terminal)
         let first = workspace.openServer(profileID: server, title: "prod-web-01")
         let codeID = workspace.openCodeTab(serverID: server, hostName: "prod-web-01", directory: Self.shop)
-        let codePane = try XCTUnwrap(workspace.terminalGroups.tab(codeID)?.payload)
+        let codePane = try XCTUnwrap(workspace.terminalTabs.pane(codeID)?.payload)
         let code = try XCTUnwrap(codePane.codeTab)
         code.install(AgentHistoryConnection(history: await history(source)))
         let run = try XCTUnwrap(code.resume(try file(try XCTUnwrap(code.history), "a1")))
-        workspace.terminalGroups.reorderTab(codeID, before: first)
-        let firstPane = try XCTUnwrap(workspace.terminalGroups.tab(first)?.payload.id)
-        let expected = workspace.terminalGroups.snapshot(WorkspaceModel.layoutTabID)
-        XCTAssertEqual(expected.groups.map(\.tabs), [[codePane.id, firstPane]])
+        workspace.terminalTabs.moveTab(try XCTUnwrap(workspace.terminalTabs.tabID(ofPane: codeID)),
+                                       to: .before(try XCTUnwrap(workspace.terminalTabs.tabID(ofPane: first))))
+        let firstPane = try XCTUnwrap(workspace.terminalTabs.pane(first)?.payload.id)
+        let expected = workspace.terminalTabs.snapshot(WorkspaceModel.layoutTabID)
+        XCTAssertEqual(expected.paneOrder, [codePane.id, firstPane])
 
         let panes = workspace.terminalPanes
         let written = await wait {
-            panes.allSatisfy { $0.heldAttributes()?.layout?.tree == expected && $0.heldAttributes()?.layout?.codeTabs?.count == 1 }
+            panes.allSatisfy { $0.heldAttributes()?.layout?.tabs == expected && $0.heldAttributes()?.layout?.codeTabs?.count == 1 }
         }
         XCTAssertTrue(written, "布局没写进每条会话")
         let sessions = try panes.map { pane -> SSHSessionRestorer.Session in
@@ -484,13 +485,13 @@ final class CodeTabRestoreTests: XCTestCase {
         let restored = WorkspaceModel()
         restored.attachSessionRegistry(registry, windowID: windowID, windowKind: TerminalWindowKind.terminal)
         restored.adoptHeldSessions(sessions, knownServerIDs: [server])
-        XCTAssertEqual(restored.terminalGroups.snapshot(WorkspaceModel.layoutTabID), expected, "Code 标签页回到原位")
-        let tab = try XCTUnwrap(restored.terminalGroups.allTabs.first)
+        XCTAssertEqual(restored.terminalTabs.snapshot(WorkspaceModel.layoutTabID), expected, "Code 标签页回到原位")
+        let tab = try XCTUnwrap(restored.terminalTabs.panes.first)
         let back = try XCTUnwrap(tab.payload.codeTab)
         XCTAssertEqual(tab.payload.serverProfileID, server)
         XCTAssertEqual(back.hostName, "prod-web-01")
         XCTAssertEqual(back.runs.map(\.id), [run.id], "会话回到这个标签页里")
-        XCTAssertEqual(restored.terminalGroups.allTabs.count, 2)
+        XCTAssertEqual(restored.terminalTabs.panes.count, 2)
         XCTAssertEqual(Set(restored.terminalPanes.map(\.id)), [firstPane, run.id])
         XCTAssertEqual(restored.focusedTerminalSessionID, run.id)
         XCTAssertEqual((back.runs.first?.terminal as? PaneModel)?.tabTitle, "prod-web-01")
@@ -498,7 +499,7 @@ final class CodeTabRestoreTests: XCTestCase {
         // 主机已经删了：Code 标签页不开（会话本身由恢复器按同一张表筛）。
         let deleted = WorkspaceModel()
         deleted.adoptHeldSessions(sessions.filter { $0.id == firstPane }, knownServerIDs: [UUID()])
-        XCTAssertTrue(deleted.terminalGroups.allTabs.allSatisfy { $0.payload.codeTab == nil })
+        XCTAssertTrue(deleted.terminalTabs.panes.allSatisfy { $0.payload.codeTab == nil })
         restored.dispose()
         deleted.dispose()
     }
@@ -512,12 +513,12 @@ final class CodeTabRestoreTests: XCTestCase {
         let a = workspace.openServer(profileID: server, title: "h")
         let codeID = workspace.openCodeTab(serverID: server, hostName: "h", directory: Self.shop)
         let b = workspace.openServer(profileID: server, title: "h")
-        let code = try XCTUnwrap(workspace.terminalGroups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(workspace.terminalTabs.pane(codeID)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
-        workspace.terminalGroups.activateTab(groupID: try XCTUnwrap(workspace.terminalGroups.activeGroupID), index: 2)
-        let paneA = try XCTUnwrap(workspace.terminalGroups.tab(a)?.payload.id)
-        let paneB = try XCTUnwrap(workspace.terminalGroups.tab(b)?.payload.id)
-        let codePaneID = try XCTUnwrap(workspace.terminalGroups.tab(codeID)?.payload.id)
+        workspace.terminalTabs.activateTab(at: 2)
+        let paneA = try XCTUnwrap(workspace.terminalTabs.pane(a)?.payload.id)
+        let paneB = try XCTUnwrap(workspace.terminalTabs.pane(b)?.payload.id)
+        let codePaneID = try XCTUnwrap(workspace.terminalTabs.pane(codeID)?.payload.id)
         let snapshot = workspace.snapshot()
         let panes = workspace.terminalPanes
         let written = await wait { panes.allSatisfy { $0.heldAttributes()?.layout?.codeTabs?.count == 1 } }
@@ -531,11 +532,11 @@ final class CodeTabRestoreTests: XCTestCase {
 
         let restored = WorkspaceModel()
         restored.restore(from: snapshot, knownServerIDs: [server])
-        XCTAssertEqual(restored.terminalGroups.allTabs.map(\.payload.id), [paneA, paneB], "快照里没有 Code 标签页")
+        XCTAssertEqual(restored.terminalTabs.panes.map(\.payload.id), [paneA, paneB], "快照里没有 Code 标签页")
         restored.adoptHeldSessions(sessions, knownServerIDs: [server])
-        XCTAssertEqual(restored.terminalGroups.allTabs.map(\.payload.id), [paneA, codePaneID, paneB], "插回原来的位置")
-        XCTAssertEqual(restored.terminalGroups.activeTab?.payload.id, paneB, "不抢前台")
-        XCTAssertEqual(restored.terminalGroups.allTabs[1].payload.codeTab?.runs.map(\.id), [run.id])
+        XCTAssertEqual(restored.terminalTabs.panes.map(\.payload.id), [paneA, codePaneID, paneB], "插回原来的位置")
+        XCTAssertEqual(restored.terminalTabs.activePane?.payload.id, paneB, "不抢前台")
+        XCTAssertEqual(restored.terminalTabs.panes[1].payload.codeTab?.runs.map(\.id), [run.id])
         restored.dispose()
     }
 

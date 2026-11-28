@@ -334,11 +334,11 @@ final class RemoteCodeTabsTests: XCTestCase {
         XCTAssertEqual(sessions.first { $0.id == run.id }?.serverID, ssh.host)
 
         let before = phone.inbox.all.count
-        let codeTab = try XCTUnwrap(ssh.workspace.terminalGroups.allTabs.first { $0.payload.id == codeID }?.id)
+        let codeTab = try XCTUnwrap(ssh.workspace.terminalTabs.panes.first { $0.payload.id == codeID }?.id)
         ssh.workspace.moveCodeRunToTab(run.id, fromCodeTab: codeTab)
         // 挪出去的标签排到最前（同 Mac 上拖过去）：列表顺序变了才重推。
-        let terminalTab = try XCTUnwrap(ssh.workspace.terminalGroups.allTabs.first { $0.payload.id == terminal }?.id)
-        ssh.workspace.terminalGroups.arrangeTabs(by: [run.id, codeTab, terminalTab]) { $0.id }
+        let terminalTab = try XCTUnwrap(ssh.workspace.terminalTabs.panes.first { $0.payload.id == terminal }?.id)
+        ssh.workspace.terminalTabs.arrangeTabs(by: [run.id, codeTab, terminalTab]) { $0.id }
         let reordered = await waitUntil {
             phone.inbox.index(after: before) { message in
                 message.kind == .sessions

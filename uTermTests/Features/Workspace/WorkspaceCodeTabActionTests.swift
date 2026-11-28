@@ -90,7 +90,7 @@ final class WorkspaceCodeTabActionTests: XCTestCase {
                                         directory: Self.shop, server: ssh.host)
         let started = try success(await route(start, local: [local], registry: registry), start)
         XCTAssertEqual(code.runs.map(\.id), [started])
-        XCTAssertEqual(ssh.workspace.terminalGroups.activeTab?.payload.id, codeID, "Mac 上切到那个 Code 标签页")
+        XCTAssertEqual(ssh.workspace.terminalTabs.activePane?.payload.id, codeID, "Mac 上切到那个 Code 标签页")
         XCTAssertTrue(otherCode.runs.isEmpty, "别的主机的不动")
         XCTAssertTrue(localCode.runs.isEmpty, "本机的不动")
         let published = await waitUntil {
@@ -214,7 +214,7 @@ final class WorkspaceCodeTabActionTests: XCTestCase {
         XCTAssertNotEqual(restarted, first.id)
         XCTAssertEqual(code.runs.map(\.id), [restarted, second.id], "新的放在旧的位置上")
         XCTAssertEqual(code.detail, .terminal(restarted), "Mac 上右边是新的")
-        XCTAssertEqual(ssh.workspace.terminalGroups.activeTab?.payload.id, codeID)
+        XCTAssertEqual(ssh.workspace.terminalTabs.activePane?.payload.id, codeID)
 
         let move = RemoteCodeTabAction(action: .moveToTab, tab: codeID, session: second.id, server: ssh.host)
         let moved = await route(move, registry: registry)

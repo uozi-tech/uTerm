@@ -3,52 +3,39 @@ import UPaneTree
 import XCTest
 @testable import uTerm
 
-/// 终端区持久化（P4）：新格式往返 + 老格式迁移 + 损坏快照的兜底。
+/// 终端区持久化：新格式往返 + 两种旧格式迁移 + 损坏快照的兜底。
 ///
-/// 新格式 = `WorkspaceSnapshot.terminalGroups`：一棵组树 + 每组的标签列表 +
-/// 每组 `activeIndex` + 活动组。老格式 = `tabs: [TabSnapshot]`，每个窗口级标签
-/// 一棵窗格树，新模型表达不了，按设计文档 §4.2 的 M2 规则迁移。
+/// 新格式 = `WorkspaceSnapshot.terminalTabs`：一条标签条，每个标签一棵分屏树（`TerminalTabsModel`）。
+/// 上一版 = `terminalGroups`：全窗口一棵 VSCode 编辑组树。最早 = `tabs`：每个窗口级标签一棵窗格树。
 @MainActor
 final class TerminalGroupsPersistenceTests: XCTestCase {
 
     // MARK: 形状签名 —— 不含 UUID，可以逐项断言分屏形状 / fraction / 标签顺序
 
-    /// 一棵组树摊成「树形 + 每组的标签标题序列」。组 id 与分屏节点 id 每次恢复都会
-    /// 重新铸造，直接比 `LayoutNode` 永远不相等，所以比签名。
-    indirect enum GroupShape: Equatable {
-        /// 一个组：它的标签标题按顺序 + 前台标签下标。
-        case group(titles: [String], active: Int)
-        case split(SplitDirection, Double, GroupShape, GroupShape)
+    /// 一棵分屏树摊成「树形 + 每格的标题」。组 id 与分屏节点 id 每次恢复都重新铸造，所以比签名。
+    indirect enum PaneShape: Equatable {
+        case pane(String)
+        case split(SplitDirection, Double, PaneShape, PaneShape)
     }
 
-    func shape(of model: UPaneGroupsModel<PaneModel>) -> GroupShape {
-        func walk(_ node: LayoutNode) -> GroupShape {
+    func shape(of groups: UPaneGroupsModel<PaneModel>) -> PaneShape {
+        func walk(_ node: LayoutNode) -> PaneShape {
             switch node {
-            case .leaf(let paneID):
-                let group = model.groups[paneID]
-                return .group(titles: group?.tabs.map { $0.payload.tabTitle ?? "" } ?? [],
-                              active: group?.activeIndex ?? -1)
+            case .leaf(let groupID):
+                let titles = groups.groups[groupID]?.tabs.map { $0.payload.tabTitle ?? "" } ?? []
+                return .pane(titles.joined(separator: "+"))
             case .split(let s):
                 return .split(s.direction, s.fraction, walk(s.first), walk(s.second))
             }
         }
-        return walk(model.root)
+        return walk(groups.root)
     }
 
-    func shape(of snapshot: TerminalGroupsSnapshot) -> GroupShape {
-        func walk(_ node: TerminalGroupsSnapshot.Node) -> GroupShape {
-            switch node {
-            case .leaf(let groupIndex):
-                guard snapshot.groups.indices.contains(groupIndex) else {
-                    return .group(titles: ["<越界>"], active: -1)
-                }
-                let group = snapshot.groups[groupIndex]
-                return .group(titles: group.tabs.map(\.title), active: group.activeIndex)
-            case .split(let direction, let fraction, let first, let second):
-                return .split(direction, fraction, walk(first), walk(second))
-            }
-        }
-        return walk(snapshot.root)
+    /// 整个终端区：每个标签一棵树，按标签顺序。
+    func shapes(of ws: WorkspaceModel) -> [PaneShape] { ws.terminalTabs.tabs.map { shape(of: $0.groups) } }
+
+    func activeTabIndex(of ws: WorkspaceModel) -> Int? {
+        ws.terminalTabs.tabs.firstIndex { $0.id == ws.terminalTabs.activeTab?.id }
     }
 
     /// 树里所有 split 节点的 id，深度优先 —— 测试要靠它调 `setFraction`。
@@ -68,297 +55,209 @@ final class TerminalGroupsPersistenceTests: XCTestCase {
                               second: .leaf(serverProfileID: d)))
     }
 
+    func quadShape(_ title: String) -> PaneShape {
+        .split(.horizontal, 0.35,
+               .split(.vertical, 0.62, .pane(title), .pane(title)),
+               .split(.vertical, 0.28, .pane(title), .pane(title)))
+    }
+
+    /// 两个标签：第一个三格分屏（两个 split 都是非默认 fraction），第二个单格。当前标签停在第一个。
+    func makeTwoTabWorkspace() -> WorkspaceModel {
+        let ws = WorkspaceModel()
+        ws.openServer(profileID: UUID(), title: "甲")
+        ws.splitActivePane(direction: .vertical)
+        ws.splitActivePane(direction: .horizontal)
+        ws.openServer(profileID: UUID(), title: "乙")
+        let first = ws.terminalTabs.tabs[0]
+        let splits = splitIDs(of: first.groups.root)
+        first.groups.setFraction(0.27, splitID: splits[0])
+        first.groups.setFraction(0.73, splitID: splits[1])
+        ws.terminalTabs.activateTab(first.id)
+        return ws
+    }
+
     // MARK: 新格式往返
 
-    /// 多组 + 每组多标签 + 非默认 fraction + 非零 activeIndex → 逐项相等。
-    func testNewFormatRoundTripPreservesShapeFractionsOrderAndActiveTab() {
-        let ws = WorkspaceModel()
-        let s1 = UUID(), s2 = UUID(), s3 = UUID(), s4 = UUID()
-        ws.openServer(profileID: s1, title: "组1标签1")
-        ws.splitActiveGroup(direction: .vertical)          // 开出第二个组
-        ws.splitActiveGroup(direction: .horizontal)        // 再开第三个组
-        guard let g3 = ws.terminalGroups.activeGroupID,
-              let g1 = ws.terminalGroups.groupIDs.first else {
-            return XCTFail("应该有三个组")
-        }
-        XCTAssertEqual(ws.terminalGroups.groupCount, 3)
-
-        // 第一个组三个标签，前台停在中间那个（非零 activeIndex）。
-        ws.openServer(profileID: s2, title: "组1标签2", in: g1)
-        ws.openServer(profileID: s3, title: "组1标签3", in: g1)
-        ws.terminalGroups.activateTab(groupID: g1, index: 1)
-        // 最后一个组再加一个标签，并把活动组停在它身上。
-        ws.openServer(profileID: s4, title: "组3标签2", in: g3)
-
-        // 两个 split 都改成非默认 fraction。
-        let splits = splitIDs(of: ws.terminalGroups.root)
-        XCTAssertEqual(splits.count, 2)
-        ws.terminalGroups.setFraction(0.27, splitID: splits[0])
-        ws.terminalGroups.setFraction(0.73, splitID: splits[1])
-
-        let before = shape(of: ws.terminalGroups)
-        let activeTitleBefore = ws.terminalGroups.activeTab?.payload.tabTitle
-        let activeServerBefore = ws.terminalGroups.activeTab?.payload.serverProfileID
+    /// 每个标签的分屏形状 / fraction / 窗格顺序 / 当前标签 / 当前窗格逐项还原。
+    func testNewFormatRoundTripPreservesEachTabsSplitsAndActiveTab() {
+        let ws = makeTwoTabWorkspace()
+        XCTAssertEqual(ws.terminalTabs.tabs.count, 2)
+        XCTAssertEqual(ws.terminalTabs.tabs[0].groups.groupCount, 3)
 
         let snap = ws.snapshot()
-        XCTAssertNotNil(snap.terminalGroups, "新格式必须写进快照")
+        XCTAssertNotNil(snap.terminalTabs, "新格式必须写进快照")
         let restored = WorkspaceModel(snapshot: snap)
 
-        XCTAssertEqual(shape(of: restored.terminalGroups), before,
-                       "分屏形状 / fraction / 每组标签顺序 / 每组前台标签必须逐项还原")
-        XCTAssertEqual(restored.terminalGroups.groupCount, 3)
-        // 3（第一个组）+ 1（第一次分屏克隆出的）+ 2（第二次分屏克隆的 + 后开的）
-        XCTAssertEqual(restored.terminalGroups.allTabs.count, 6)
-        XCTAssertEqual(restored.terminalGroups.allTabs.map(\.payload.serverProfileID),
-                       ws.terminalGroups.allTabs.map(\.payload.serverProfileID))
-        XCTAssertEqual(restored.terminalGroups.activeTab?.payload.tabTitle, activeTitleBefore)
-        XCTAssertEqual(restored.terminalGroups.activeTab?.payload.serverProfileID,
-                       activeServerBefore)
+        XCTAssertEqual(shapes(of: restored), shapes(of: ws))
+        XCTAssertEqual(activeTabIndex(of: restored), 0)
+        XCTAssertEqual(restored.terminalTabs.panes.map(\.payload.serverProfileID),
+                       ws.terminalTabs.panes.map(\.payload.serverProfileID))
+        XCTAssertEqual(restored.terminalTabs.panes.map(\.payload.id), ws.terminalTabs.panes.map(\.payload.id),
+                       "会话 id 跟着走，holder 里的会话才接得回来")
+        XCTAssertEqual(restored.terminalTabs.activePane?.payload.serverProfileID,
+                       ws.terminalTabs.activePane?.payload.serverProfileID)
     }
 
-    /// 组树快照本身能过一遍 JSON，且解码后的形状不变。
+    /// 快照过一遍 JSON，形状不变。
     func testNewFormatSurvivesJSONEncoding() throws {
-        let ws = WorkspaceModel()
-        ws.openServer(profileID: UUID(), title: "a")
-        ws.splitActiveGroup(direction: .vertical)
-        ws.openServer(profileID: UUID(), title: "b")
-        let splits = splitIDs(of: ws.terminalGroups.root)
-        ws.terminalGroups.setFraction(0.31, splitID: splits[0])
-
+        let ws = makeTwoTabWorkspace()
         let data = try JSONEncoder().encode(ws.snapshot())
         let decoded = try JSONDecoder().decode(WorkspaceSnapshot.self, from: data)
-        let restored = WorkspaceModel(snapshot: decoded)
-        XCTAssertEqual(shape(of: restored.terminalGroups), shape(of: ws.terminalGroups))
+        XCTAssertEqual(shapes(of: WorkspaceModel(snapshot: decoded)), shapes(of: ws))
     }
 
-    /// 老版本写的 JSON 没有 `terminalGroups` 键，解码后必须是 nil（走迁移），不能抛。
-    func testLegacyJSONDecodesWithNilTerminalGroups() throws {
+    /// 再存再开两轮不能丢形状。
+    func testLayoutSurvivesRepeatedRestarts() {
+        let ws = makeTwoTabWorkspace()
+        let second = WorkspaceModel(snapshot: ws.snapshot())
+        let third = WorkspaceModel(snapshot: second.snapshot())
+        XCTAssertEqual(shapes(of: third), shapes(of: ws))
+    }
+
+    // MARK: 降级回滚通道
+
+    /// 仍写两种旧键：`tabs` 一个窗格一条（单叶）；`terminalGroups` 把全部窗格依次排进一个组。会话一条不丢。
+    func testSnapshotStillWritesBothLegacyFormatsForDowngrade() throws {
+        let ws = makeTwoTabWorkspace()
+        let snap = ws.snapshot()
+        let titles = ws.terminalTabs.panes.map { $0.payload.tabTitle ?? "" }
+
+        XCTAssertEqual(snap.tabs.map(\.title), titles)
+        for tab in snap.tabs {
+            guard case .leaf = tab.layout else { return XCTFail("降级写的 layout 必须是单叶") }
+        }
+        let legacy = try XCTUnwrap(snap.terminalGroups)
+        XCTAssertEqual(legacy.groups.count, 1)
+        XCTAssertEqual(legacy.groups.first?.tabs.map(\.title), titles)
+        XCTAssertEqual(legacy.groups.first?.tabs.map(\.sessionID), ws.terminalTabs.panes.map(\.payload.id))
+    }
+
+    // MARK: 上一版（一棵编辑组树）迁移
+
+    /// 每个窗格变成一个标签，先后不变；旧的活动组前台标签成为当前标签。
+    func testPreviousGroupTreeFormatBecomesOneTabPerPane() {
+        let a = UUID(), b = UUID(), c = UUID()
+        let snap = WorkspaceSnapshot(
+            tabs: [], activeTabIndex: nil,
+            terminalGroups: TerminalGroupsSnapshot(
+                root: .split(direction: .horizontal, fraction: 0.4,
+                             first: .leaf(groupIndex: 0), second: .leaf(groupIndex: 1)),
+                groups: [
+                    .init(tabs: [TerminalTabSnapshot(serverProfileID: a, title: "一"),
+                                 TerminalTabSnapshot(serverProfileID: b, title: "二")], activeIndex: 0),
+                    .init(tabs: [TerminalTabSnapshot(serverProfileID: c, title: "三")], activeIndex: 0),
+                ],
+                activeGroupIndex: 1))
+        let ws = WorkspaceModel(snapshot: snap)
+        XCTAssertEqual(shapes(of: ws), [.pane("一"), .pane("二"), .pane("三")])
+        XCTAssertEqual(activeTabIndex(of: ws), 2)
+        XCTAssertEqual(ws.terminalTabs.panes.map(\.payload.serverProfileID), [a, b, c])
+    }
+
+    /// 上一版写的 JSON 没有 `terminalTabs`，最早的没有 `terminalGroups`：解码不抛，键是 nil。
+    func testOlderJSONDecodesWithNilNewKeys() throws {
         let json = #"""
         {"tabs":[{"title":"uozi","layout":{"leaf":{"serverProfileID":"00000000-0000-0000-0000-0000000000A1","kind":"terminal"}}}],"activeTabIndex":0}
         """#.data(using: .utf8)!
         let snap = try JSONDecoder().decode(WorkspaceSnapshot.self, from: json)
         XCTAssertNil(snap.terminalGroups)
+        XCTAssertNil(snap.terminalTabs)
         XCTAssertEqual(snap.tabs.count, 1)
     }
 
-    // MARK: 老格式迁移（设计文档 §4.2 的 M2）
+    // MARK: 最早格式（每个标签一棵窗格树）转换
 
-    /// 活动标签是四宫格、另有两个标签各自单窗格：
-    /// 活动标签的分屏形状保住、另外两个标签的窗格变成第一组里的标签、会话总数不变。
-    func testMigrationKeepsActiveTabShapeAndFoldsOtherTabsIntoFirstGroup() {
-        let q1 = UUID(), q2 = UUID(), q3 = UUID(), q4 = UUID()
-        let before = UUID(), after = UUID()
-        let tabs = [
-            TabSnapshot(title: "前面那个", layout: .leaf(serverProfileID: before)),
-            TabSnapshot(title: "四宫格", layout: quadSplit(q1, q2, q3, q4)),
-            TabSnapshot(title: "后面那个", layout: .leaf(serverProfileID: after)),
-        ]
-        let migrated = WorkspaceSnapshot.migratingLegacyTabs(tabs, activeTabIndex: 1)
-
-        XCTAssertEqual(shape(of: migrated), .split(.horizontal, 0.35,
-            .split(.vertical, 0.62,
-                   // 第一个组 = 活动标签 DFS 的第一个叶子；其余标签的窗格追加在后面。
-                   .group(titles: ["四宫格", "前面那个", "后面那个"], active: 0),
-                   .group(titles: ["四宫格"], active: 0)),
-            .split(.vertical, 0.28,
-                   .group(titles: ["四宫格"], active: 0),
-                   .group(titles: ["四宫格"], active: 0))))
-        XCTAssertEqual(migrated.activeGroupIndex, 0)
-
-        // 会话一条不丢：迁移前后叶子总数相等。
-        let leavesBefore = tabs.reduce(0) { $0 + $1.layout.leafServerIDs.count }
-        let tabsAfter = migrated.groups.reduce(0) { $0 + $1.tabs.count }
-        XCTAssertEqual(tabsAfter, leavesBefore)
-        XCTAssertEqual(tabsAfter, 6)
-
-        // 服务器身份也要对上（不能给谁回落成随机 UUID）。
-        XCTAssertEqual(migrated.groups[0].tabs.map(\.serverProfileID), [q1, before, after])
-        XCTAssertEqual(migrated.groups.dropFirst().flatMap { $0.tabs.map(\.serverProfileID) },
-                       [q2, q3, q4])
-    }
-
-    /// 同一条迁移走完整的 `WorkspaceModel.restore`：模型里的组树也要保形。
-    func testMigrationThroughRestoreProducesSameShapeInModel() {
+    /// 一一对应：每个标签的分屏原样保住（以前迁到编辑组树时非活动标签的分屏会丢，现在不丢）。
+    func testOldestFormatKeepsEveryTabsSplits() {
         let q = (UUID(), UUID(), UUID(), UUID())
+        let r = (UUID(), UUID(), UUID(), UUID())
         let lone = UUID()
         let snap = WorkspaceSnapshot(
             tabs: [
+                TabSnapshot(title: "单格", layout: .leaf(serverProfileID: lone)),
                 TabSnapshot(title: "四宫格", layout: quadSplit(q.0, q.1, q.2, q.3)),
-                TabSnapshot(title: "单窗格", layout: .leaf(serverProfileID: lone)),
+                TabSnapshot(title: "又一个四宫格", layout: quadSplit(r.0, r.1, r.2, r.3)),
             ],
-            activeTabIndex: 0)
+            activeTabIndex: 1)
         let ws = WorkspaceModel(snapshot: snap)
-
-        XCTAssertEqual(ws.terminalGroups.groupCount, 4, "活动标签的四宫格必须保住")
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 5, "会话一条不丢")
-        XCTAssertEqual(shape(of: ws.terminalGroups), shape(of: snap.terminalGroupsForRestore))
-        XCTAssertEqual(ws.terminalGroups.activeTab?.payload.tabTitle, "四宫格")
-        XCTAssertEqual(ws.terminalGroups.activeTab?.payload.serverProfileID, q.0)
-        XCTAssertEqual(ws.terminalGroups.allTabs.map(\.payload.serverProfileID),
-                       [q.0, lone, q.1, q.2, q.3])
+        XCTAssertEqual(shapes(of: ws), [.pane("单格"), quadShape("四宫格"), quadShape("又一个四宫格")])
+        XCTAssertEqual(activeTabIndex(of: ws), 1)
+        XCTAssertEqual(ws.terminalTabs.panes.map(\.payload.serverProfileID),
+                       [lone, q.0, q.1, q.2, q.3, r.0, r.1, r.2, r.3])
     }
 
-    /// 迁移一次之后写回的是新格式，第二次重启不能再降级 —— P3 的退化是「每次重启
-    /// 都把分屏拍平」，这条钉住它不再发生。
-    func testMigratedLayoutSurvivesASecondRestart() {
-        let q = (UUID(), UUID(), UUID(), UUID())
-        let legacy = WorkspaceSnapshot(
-            tabs: [TabSnapshot(title: "四宫格", layout: quadSplit(q.0, q.1, q.2, q.3))],
-            activeTabIndex: 0)
-        let first = WorkspaceModel(snapshot: legacy)
-        let second = WorkspaceModel(snapshot: first.snapshot())
-        let third = WorkspaceModel(snapshot: second.snapshot())
-        XCTAssertEqual(third.terminalGroups.groupCount, 4)
-        XCTAssertEqual(shape(of: third.terminalGroups), shape(of: first.terminalGroups))
-    }
-
-    /// 迁移仍要写旧键作为降级回滚通道：一个标签一条，layout 恒单叶。
-    func testSnapshotStillWritesLegacyTabsForDowngrade() {
-        let ws = WorkspaceModel()
-        let s1 = UUID(), s2 = UUID()
-        ws.openServer(profileID: s1, title: "a")
-        ws.splitActiveGroup(direction: .vertical)
-        ws.openServer(profileID: s2, title: "b")
-
-        let snap = ws.snapshot()
-        XCTAssertEqual(snap.tabs.count, ws.terminalGroups.allTabs.count,
-                       "旧键一个标签一条，会话一条不丢")
-        for tab in snap.tabs {
-            guard case .leaf = tab.layout else {
-                return XCTFail("降级写的 layout 必须是单叶")
-            }
-        }
-        XCTAssertEqual(snap.tabs.map(\.title), ws.terminalGroups.allTabs.map { $0.payload.tabTitle ?? "" })
-    }
-
-    /// `activeTabIndex` 缺失 / 越界 / 为负时取第 0 个标签的形状，不能崩也不能空。
-    func testMigrationFallsBackToFirstTabWhenActiveIndexIsUnusable() {
-        let quad = quadSplit(UUID(), UUID(), UUID(), UUID())
+    /// `activeTabIndex` 缺失 / 越界 / 为负时当前标签取第 0 个，不能崩也不能空。
+    func testOldestFormatFallsBackToFirstTabWhenActiveIndexIsUnusable() {
         let tabs = [
-            TabSnapshot(title: "第一个", layout: quad),
+            TabSnapshot(title: "第一个", layout: quadSplit(UUID(), UUID(), UUID(), UUID())),
             TabSnapshot(title: "第二个", layout: .leaf(serverProfileID: UUID())),
         ]
         for bogus in [nil, 99, -1, 2] as [Int?] {
-            let migrated = WorkspaceSnapshot.migratingLegacyTabs(tabs, activeTabIndex: bogus)
-            XCTAssertEqual(migrated.groups.count, 4, "回落到第 0 个标签的四宫格：\(String(describing: bogus))")
-            XCTAssertEqual(migrated.activeGroupIndex, 0)
-            XCTAssertEqual(migrated.groups.reduce(0) { $0 + $1.tabs.count }, 5)
+            let converted = WorkspaceSnapshot.convertingLegacyTabs(tabs, activeTabIndex: bogus)
+            XCTAssertEqual(converted.tabs.count, 2, "\(String(describing: bogus))")
+            XCTAssertEqual(converted.activeTab, 0, "\(String(describing: bogus))")
+            XCTAssertEqual(converted.paneOrder.count, 5)
         }
     }
 
-    // MARK: 迁移 + 白名单剪枝
+    // MARK: 白名单剪枝
 
-    /// 老格式迁移与 `knownServerIDs` 白名单剪枝同时生效（旧 `pruningUnknownServers`
-    /// 那条语义现在收在 `restore` 的 `make` 闭包里，对新老两种格式一视同仁）：
-    /// 指向不存在服务器的标签丢掉 → 标签被丢光的组丢掉 → split 只剩一侧就上提。
-    func testMigrationAndUnknownServerPruningTogether() {
+    /// 指向已删除主机的窗格丢掉 → 分屏只剩一侧就上提 → 整个标签都没剩下就不留。
+    func testUnknownServerPruningCollapsesSplitsAndDropsEmptyTabs() {
         let live1 = UUID(), live2 = UUID()
         let dead1 = UUID(), dead2 = UUID(), dead3 = UUID()
         let snap = WorkspaceSnapshot(
             tabs: [
-                // 活动标签：四宫格，两活两死 → 剩下的两个组，外层 split 保留。
                 TabSnapshot(title: "四宫格", layout: quadSplit(live1, dead1, dead2, live2)),
-                // 另一个标签：整条都是死的 → 追加到第一个组后全被剪掉。
                 TabSnapshot(title: "全死", layout: .leaf(serverProfileID: dead3)),
             ],
             activeTabIndex: 0)
         let ws = WorkspaceModel()
         ws.restore(from: snap, knownServerIDs: [live1, live2])
 
-        XCTAssertEqual(ws.terminalGroups.allTabs.map(\.payload.serverProfileID), [live1, live2])
-        XCTAssertEqual(ws.terminalGroups.groupCount, 2, "两个空掉的组塌缩，内层 split 上提")
-        XCTAssertEqual(shape(of: ws.terminalGroups),
-                       .split(.horizontal, 0.35,
-                              .group(titles: ["四宫格"], active: 0),
-                              .group(titles: ["四宫格"], active: 0)))
+        XCTAssertEqual(ws.terminalTabs.panes.map(\.payload.serverProfileID), [live1, live2])
+        XCTAssertEqual(shapes(of: ws), [.split(.horizontal, 0.35, .pane("四宫格"), .pane("四宫格"))])
     }
 
-    /// 白名单对**新格式**同样生效 —— 剪枝不是只给老快照用的迁移逻辑。
-    /// 第二个组整组指向已删除的服务器：组丢掉、split 只剩一侧就上提。
-    func testWhitelistPruningAppliesToNewFormatToo() {
-        let live = UUID(), dead = UUID()
-        let snap = WorkspaceSnapshot(
-            tabs: [], activeTabIndex: nil,
-            terminalGroups: TerminalGroupsSnapshot(
-                root: .split(direction: .horizontal, fraction: 0.4,
-                             first: .leaf(groupIndex: 0),
-                             second: .leaf(groupIndex: 1)),
-                groups: [
-                    TerminalGroupsSnapshot.Group(
-                        tabs: [TerminalTabSnapshot(serverProfileID: live, title: "活的"),
-                               TerminalTabSnapshot(serverProfileID: dead, title: "死的")],
-                        activeIndex: 1),
-                    TerminalGroupsSnapshot.Group(
-                        tabs: [TerminalTabSnapshot(serverProfileID: dead, title: "整组都死")],
-                        activeIndex: 0),
-                ],
-                activeGroupIndex: 1))
-
-        let ws = WorkspaceModel()
-        ws.restore(from: snap, knownServerIDs: [live])
-        XCTAssertEqual(ws.terminalGroups.allTabs.map(\.payload.serverProfileID), [live])
-        XCTAssertEqual(ws.terminalGroups.groupCount, 1)
-        XCTAssertEqual(ws.terminalGroups.activeTab?.payload.tabTitle, "活的")
-        XCTAssertEqual(ws.terminalGroups.activeGroupID, ws.terminalGroups.groupIDs.first,
-                       "活动组指向被剪掉的组时回落到树的第一个叶子")
-    }
-
-    /// 全部服务器都不认识 → 整棵树剪光，回落到一个空组，由调用方兜底开新标签。
-    func testPruningEverythingLeavesOneEmptyGroup() {
+    /// 全部主机都不认识：标签全剪光，终端区空着，由调用方兜底开新标签。
+    func testPruningEverythingLeavesNoTabs() {
         let snap = WorkspaceSnapshot(
             tabs: [TabSnapshot(title: "坏的", layout: quadSplit(UUID(), UUID(), UUID(), UUID()))],
             activeTabIndex: 0)
         let ws = WorkspaceModel()
         ws.restore(from: snap, knownServerIDs: [UUID()])
-        XCTAssertTrue(ws.terminalGroups.isEmpty)
-        XCTAssertEqual(ws.terminalGroups.groupCount, 1)
-        XCTAssertNil(ws.terminalGroups.activeTab)
+        XCTAssertTrue(ws.terminalTabs.isEmpty)
+        XCTAssertNil(ws.terminalTabs.activePane)
     }
 
     // MARK: 损坏 / 空 / 缺字段的快照
 
-    func testEmptySnapshotRestoresToOneEmptyGroup() {
+    func testEmptySnapshotRestoresToNoTabs() {
         let ws = WorkspaceModel()
         ws.restore(from: WorkspaceSnapshot(tabs: [], activeTabIndex: nil))
-        XCTAssertTrue(ws.terminalGroups.isEmpty)
-        XCTAssertEqual(ws.terminalGroups.groupCount, 1)
-        XCTAssertNotNil(ws.terminalGroups.activeGroupID)
+        XCTAssertTrue(ws.terminalTabs.isEmpty)
     }
 
-    /// 新格式里 `groups` 是空的、root 却引用了 groupIndex 0：不能崩，回落到空组。
-    func testNewFormatWithDanglingGroupIndexDoesNotCrash() {
-        let snap = WorkspaceSnapshot(
-            tabs: [], activeTabIndex: nil,
-            terminalGroups: TerminalGroupsSnapshot(root: .leaf(groupIndex: 0),
-                                                   groups: [],
-                                                   activeGroupIndex: 7))
-        let ws = WorkspaceModel(snapshot: snap)
-        XCTAssertEqual(ws.terminalGroups.groupCount, 1)
-        XCTAssertTrue(ws.terminalGroups.isEmpty)
-    }
-
-    /// 组的 `activeIndex` 越界 / 活动组下标越界 / split 引用不存在的组：全部要兜住。
-    func testNewFormatWithOutOfRangeIndexesIsClamped() {
+    /// 标签里的分屏树引用了不存在的组、当前标签下标越界：不能崩，引用不到的一侧上提。
+    func testNewFormatWithDanglingIndexesIsClamped() {
         let a = UUID(), b = UUID()
-        let snap = WorkspaceSnapshot(
-            tabs: [], activeTabIndex: nil,
-            terminalGroups: TerminalGroupsSnapshot(
-                root: .split(direction: .horizontal, fraction: 0.5,
-                             first: .leaf(groupIndex: 0),
-                             second: .leaf(groupIndex: 42)),
-                groups: [
-                    TerminalGroupsSnapshot.Group(
-                        tabs: [TerminalTabSnapshot(serverProfileID: a, title: "一"),
-                               TerminalTabSnapshot(serverProfileID: b, title: "二")],
-                        activeIndex: 99),
-                ],
-                activeGroupIndex: -3))
+        let tree = UPaneGroupsSnapshot<TerminalTabSnapshot>(
+            root: .split(direction: .horizontal, fraction: 0.5,
+                         first: .leaf(groupIndex: 0), second: .leaf(groupIndex: 42)),
+            groups: [.init(tabs: [TerminalTabSnapshot(serverProfileID: a, title: "一")], activeIndex: 99)],
+            activeGroupIndex: -3)
+        let broken = UPaneGroupsSnapshot<TerminalTabSnapshot>(root: .leaf(groupIndex: 0), groups: [],
+                                                              activeGroupIndex: 7)
+        let fine = UPaneGroupsSnapshot<TerminalTabSnapshot>(
+            root: .leaf(groupIndex: 0),
+            groups: [.init(tabs: [TerminalTabSnapshot(serverProfileID: b, title: "二")], activeIndex: 0)],
+            activeGroupIndex: 0)
+        let snap = WorkspaceSnapshot(tabs: [], activeTabIndex: nil,
+                                     terminalTabs: TerminalTabsSnapshot(tabs: [tree, broken, fine], activeTab: 9))
         let ws = WorkspaceModel(snapshot: snap)
-        XCTAssertEqual(ws.terminalGroups.groupCount, 1, "引用不到的一侧上提")
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 2)
-        XCTAssertNotNil(ws.terminalGroups.activeGroupID)
-        // activeIndex 越界时 `activeTab` 为 nil 而不是崩；活动组仍要落在树里。
-        XCTAssertTrue(ws.terminalGroups.groupIDs.contains(ws.terminalGroups.activeGroupID!))
+        XCTAssertEqual(ws.terminalTabs.panes.map(\.payload.serverProfileID), [a, b])
+        XCTAssertEqual(ws.terminalTabs.tabs.count, 2, "一格都开不出来的标签不留")
+        XCTAssertNotNil(ws.terminalTabs.activeTab, "当前标签越界时回落到第一个")
     }
 
     /// 半截 / 损坏的 JSON：`WorkspaceStore.load()` 返回 nil，不抛不崩。
@@ -370,9 +269,8 @@ final class TerminalGroupsPersistenceTests: XCTestCase {
         let windowID = WorkspaceWindowID(serverID: serverID)
         let url = dir.appendingPathComponent("workspace-\(serverID.uuidString).json")
 
-        // 半截 JSON（写盘被打断）。
-        let full = #"{"tabs":[],"activeTabIndex":null,"terminalGroups":{"root":{"leaf":{"groupIndex":0}},"groups":[]}}"#
-        for truncated in [String(full.prefix(40)), "", "{", "not json at all"] {
+        let full = #"{"tabs":[],"activeTabIndex":null,"terminalTabs":{"tabs":[]}}"#
+        for truncated in [String(full.prefix(30)), "", "{", "not json at all"] {
             try truncated.data(using: .utf8)!.write(to: url)
             XCTAssertNil(WorkspaceStore(windowID: windowID, directory: dir).load(),
                          "损坏快照必须解码失败并回落 nil：\(truncated)")
@@ -381,8 +279,8 @@ final class TerminalGroupsPersistenceTests: XCTestCase {
 
     // MARK: 真实老快照文件走完整落盘路径
 
-    /// 一份形状照抄真实 pre-P3 `workspace-<serverID>.json` 的老快照（含 pane-types
-    /// 时期才有的 `kind` 键），从磁盘 → `WorkspaceStore.load()` → `restore` 全程走一遍。
+    /// 一份形状照抄真实最早期 `workspace-<serverID>.json` 的快照（含 pane-types 时期才有的 `kind` 键），
+    /// 磁盘 → `WorkspaceStore.load()` → `restore` → 再存 → 再读，全程走一遍。
     func testRealLegacyJSONFileOnDiskMigratesEndToEnd() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -418,31 +316,21 @@ final class TerminalGroupsPersistenceTests: XCTestCase {
         guard let loaded = WorkspaceStore(windowID: windowID, directory: dir).load() else {
             return XCTFail("真实老快照必须能解码")
         }
-        XCTAssertNil(loaded.terminalGroups, "老文件没有新键")
+        XCTAssertNil(loaded.terminalTabs, "老文件没有新键")
 
         let ws = WorkspaceModel()
         ws.restore(from: loaded, knownServerIDs: [serverID, other])
-
-        // 活动标签（四宫格）保形；另外两个标签的窗格追加到第一个组。
-        XCTAssertEqual(shape(of: ws.terminalGroups),
-                       .split(.horizontal, 0.35,
-                              .split(.vertical, 0.62,
-                                     .group(titles: ["四宫格", "demo-server", "旁边那个"], active: 0),
-                                     .group(titles: ["四宫格"], active: 0)),
-                              .split(.vertical, 0.28,
-                                     .group(titles: ["四宫格"], active: 0),
-                                     .group(titles: ["四宫格"], active: 0))))
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 6, "会话一条不丢")
+        XCTAssertEqual(shapes(of: ws), [.pane("demo-server"), quadShape("四宫格"), .pane("旁边那个")])
+        XCTAssertEqual(activeTabIndex(of: ws), 1)
         XCTAssertEqual(ws.uiState.previewTerminalRatio, 0.667, accuracy: 0.0001)
 
-        // 再存一次：新键写上了，旧键仍在（降级回滚）。
+        // 再存一次：新键写上了，两种旧键仍在（降级回滚）。
         let resaved = ws.snapshot()
+        XCTAssertNotNil(resaved.terminalTabs)
         XCTAssertNotNil(resaved.terminalGroups)
         XCTAssertEqual(resaved.tabs.count, 6)
         try WorkspaceStore(windowID: windowID, directory: dir).save(resaved)
-        let reloaded = WorkspaceStore(windowID: windowID, directory: dir).load()
-        XCTAssertNotNil(reloaded?.terminalGroups)
-        XCTAssertEqual(shape(of: WorkspaceModel(snapshot: reloaded!).terminalGroups),
-                       shape(of: ws.terminalGroups))
+        let reloaded = try XCTUnwrap(WorkspaceStore(windowID: windowID, directory: dir).load())
+        XCTAssertEqual(shapes(of: WorkspaceModel(snapshot: reloaded)), shapes(of: ws))
     }
 }

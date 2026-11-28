@@ -152,7 +152,7 @@ final class HeldWindowFrameRestoreTests: XCTestCase {
         model.openServer(profileID: server, title: "b")
         let before = window(savedOnMainScreen)
         model.windowTracker.attach(before)
-        let panes = model.terminalGroups.allTabs.map(\.payload)
+        let panes = model.terminalTabs.panes.map(\.payload)
         let written = await wait { panes.allSatisfy { $0.heldAttributes()?.layout?.window?.rect == before.frame } }
         XCTAssertTrue(written, "窗口位置没写进每条会话")
         let sessions = try panes.map { pane -> SSHSessionRestorer.Session in

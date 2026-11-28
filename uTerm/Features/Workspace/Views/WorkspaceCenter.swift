@@ -32,8 +32,13 @@ struct WorkspaceCenter: View {
                 PreviewArea(model: workspace.filePreviewModel,
                             onRequestClose: onRequestCloseTab)
                     .frame(height: topHeight)
-                TerminalArea(workspace: workspace, server: server)
-                    .frame(maxHeight: .infinity)
+                // 终端区：顶上一条标签条（每个标签里一棵分屏树），下面是当前标签的内容。
+                VStack(spacing: 0) {
+                    TerminalAreaTabBar(placement: .card, windowID: workspace.tabStripID,
+                                       workspace: workspace, server: server) { EmptyView() }
+                    TerminalArea(workspace: workspace, server: server)
+                }
+                .frame(maxHeight: .infinity)
             }
             // 拖动条浮在接缝上：center 落在 y=topHeight，7pt 高骑跨边界（上 3pt 压在
             // 非交互的状态条底缘、下 3pt 压在 tab 条顶缘），仅 1pt 线可见。

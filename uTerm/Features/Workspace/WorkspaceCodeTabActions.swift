@@ -46,12 +46,11 @@ extension WorkspaceModel: CodeTabActionHost {
     }
 
     func activateCodeTab(_ tabID: UUID) {
-        guard let at = terminalGroups.locateTab(tabID) else { return }
-        terminalGroups.activateTab(groupID: at.groupID, index: at.index)
+        terminalTabs.activatePane(tabID)
     }
 
     func hasTerminalTab(_ session: UUID) -> Bool {
-        terminalGroups.allTabs.contains { $0.payload.isTerminal && $0.payload.id == session }
+        terminalTabs.panes.contains { $0.payload.isTerminal && $0.payload.id == session }
     }
 
     /// `action.server` 的 Code 标签页：本窗口有就切过去，没有就在本窗口新开（`WorkspaceCodeTabActions.perform` 只把连着这台
@@ -65,12 +64,12 @@ extension WorkspaceModel: CodeTabActionHost {
             guard let name = codeTabHostName(host) else { return nil }
             id = openCodeTab(serverID: host, hostName: name, directory: action.directory)
         }
-        return terminalGroups.tab(id)?.payload.codeTab
+        return terminalTabs.pane(id)?.payload.codeTab
     }
 
     /// 本窗口里 `host` 的 Code 标签页报给设备的 id（`remoteCodeTabs`，即 `PaneModel.id`）；没有为 nil。
     func codeTabID(of host: UUID) -> UUID? {
-        terminalGroups.allTabs.first { $0.payload.codeTab != nil && $0.payload.serverProfileID == host }?.payload.id
+        terminalTabs.panes.first { $0.payload.codeTab != nil && $0.payload.serverProfileID == host }?.payload.id
     }
 
     /// 这个窗口连着 `host` 时，给它新开的 Code 标签页用的主机名：它的终端标签页连上时的名字（没有就标签名），或窗口绑定的

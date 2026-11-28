@@ -55,7 +55,7 @@ enum WorkspaceCommandPaletteFactory {
         items.append(CommandPaletteItem(
             id: "cmd.splitPane", kind: .command,
             title: String(localized: "向下分屏"), detail: "", hint: "⇧⌘D", group: nil) {
-                workspace.splitActiveGroup(direction: .vertical)
+                workspace.splitActivePane(direction: .vertical)
             })
         items.append(CommandPaletteItem(
             id: "cmd.closeTab", kind: .command,

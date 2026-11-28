@@ -5,15 +5,10 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// 工作区中央下半部：终端区 = 共享组件 `UPaneGroupArea` 的 uTerm 装配层。
+/// 终端区的内容：当前标签的分屏树（`TerminalTabsArea`，一格一个窗格）。标签条另画（`TerminalAreaTabBar`）：
+/// 终端窗口画在标题栏里，工作区窗口画在终端区卡片的顶上。
 ///
-/// **模型是「分屏里装标签」（VSCode 编辑组）**：全窗口一棵分屏树，叶子是组，
-/// 每个组一条标签条 + 一个前台终端。旧的「标签里装分屏」（`TerminalTabBar` +
-/// `TabContentView` + `PaneView` 的 22px 窗格头）整套删除。
-///
-/// 分屏树摊平定位、按 `tab.id` 定身份的面板保活、按下即激活的 NSEvent 探针、
-/// 五区拖放与投放高亮、活动态三档、活动组焦点框，全部在组件里（uAppKit
-/// `UPaneGroups`）。
+/// 分屏树摊平定位、按下即激活的 NSEvent 探针、拖放与投放高亮，全部在组件里（uAppKit `UPaneGroups`）。
 struct TerminalArea: View {
     let workspace: WorkspaceModel
     /// 新建标签 / 空态按钮默认连的主机。工作区窗口是它绑定的那台；终端窗口是活动标签那台。
@@ -38,23 +33,9 @@ struct TerminalArea: View {
                                       uniquingKeysWith: { first, _ in first })
         let profileCount = profiles.count
         let background = terminalAreaBG
-        UPaneGroupArea(
-            model: workspace.terminalGroups,
-            // 拖拽类型必须由 app 传：`UTType(exportedAs:)` 要在自家 Info.plist 的
-            // `UTExportedTypeDeclarations` 里登记，包替 app 声明不了。
-            dragType: .utermTabID,
-            // 40pt：与工作区主卡里文件树头 / 预览标签条 / Agent 头同高（分区方案 v3.2）。
-            stripHeight: WorkspacePaneHeaderLayout.height,
-            showsSplitButton: true,
-            // 分屏时不给聚焦窗格画 accent 外框（用户要求去掉）：焦点只靠前台标签的
-            // panelHi 胶囊与终端光标表达，凹槽之间的淡轮廓仍在（UPaneGroupWells）。
-            showsActiveGroupRing: false,
-            // 旧 pane header 的分屏按钮按窗格长宽比自动选方向（`autoSplitDirection`）。
-            splitButtonDirection: .automatic,
-            splitButtonIcon: .system("rectangle.split.2x1"),
-            descriptor: { tab in
-                Self.descriptor(for: tab, profiles: profilesByID, showsHost: allowsOtherHosts)
-            },
+        TerminalTabsArea(
+            tabs: workspace.terminalTabs,
+            background: background,
             content: { tab, _ in
                 if let code = tab.payload.codeTab {
                     codeTab(code, tabID: tab.id, serverID: tab.payload.serverProfileID,
@@ -63,31 +44,17 @@ struct TerminalArea: View {
                     paneView(tab.payload, profiles: profilesByID, profileCount: profileCount, background: background)
                 }
             },
-            emptyGroup: { _ in emptyState },
             onRequestClose: { tab in
-                // 组件只发「请求关闭」，真关由 app 做：前台还有程序在跑时先确认。
-                // 会话的释放走模型的 `onTabRemoved`。
+                // 组件只发「请求关闭」，真关由 app 做：前台还有程序在跑时先确认。会话的释放走模型的 `onPaneRemoved`。
                 workspace.requestCloseTerminalTab(tab.id)
             },
-            // 「打开 Code 标签页」在「＋」的菜单里（按住），标签条上不另放按钮。
-            stripAccessory: { groupID in newTabButton(groupID) },
-            tabMenu: { tab in
-                TerminalTabContextMenu(
-                    title: Self.copyableTitle(for: tab, profiles: profilesByID),
-                    onOpenClaudeHistory: claudeHistoryAction(tab, profiles: profilesByID),
-                    onClose: { workspace.requestCloseTerminalTab(tab.id) })
-            },
-            // 预览标签拖进终端组 —— 组件不认识的载荷转给 app。
+            // 预览标签拖进终端区的某一格 —— 组件不认识的载荷转给 app。
             foreignDropTypes: [.utermFileBufferID],
             onForeignDrop: { providers, groupID, zone in
                 workspace.dropForeignPayload(providers, ontoGroup: groupID, zone: zone)
-            })
-        // 分区方案 v3：终端区坐在内容卡上 —— 标签胶囊条透出卡面；每个组的终端是卡内凹槽
-        // （外缘内缩 6pt、圆角 8，底色 = 终端配色背景，由 PaneView 自己铺），组与组之间
-        // 6pt 卡面间隙。区域本身不再铺终端底色。
-        .uPaneGroupStyle(.card)
-        .uPaneGroupWells()
-        // 区域空掉 / 分屏按钮开在空组上时，新会话连本窗口绑定的这台服务器。
+            },
+            placeholder: { emptyState })
+        // 区域空掉时，新会话连本窗口绑定的这台服务器。
         .task(id: server.id) { workspace.bindDefaultServer(id: server.id, title: server.name) }
     }
 
@@ -193,86 +160,7 @@ struct TerminalArea: View {
     /// 见 `TerminalTitle.clippedForTab`（两端共用）。
     static func clippedTabTitle(_ title: String) -> String { TerminalTitle.clippedForTab(title) }
 
-    /// 标签条右侧的「＋新建终端」。⌘T 走 `uTermApp` 的 CommandGroup 单独注册
-    /// （按在终端焦点区时也能触发），这里只是 UI 入口。
-    ///
-    /// `allowsOtherHosts` 时是带主操作的菜单：点一下照旧开同一台，按住（或点旁边的
-    /// 下拉）列出全部主机，挑哪台就在这个组里开哪台。
-    @ViewBuilder
-    private func newTabButton(_ groupID: UUID) -> some View {
-        if allowsOtherHosts {
-            Menu {
-                Button { openCodeTab(in: groupID) } label: {
-                    Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
-                }
-                Section("在新标签页中打开") {
-                    ForEach(hostChoices) { profile in
-                        Button(profile.name) {
-                            workspace.openServer(profileID: profile.id, title: profile.name, in: groupID)
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "plus")
-            } primaryAction: {
-                workspace.openServer(profileID: server.id, title: server.name, in: groupID)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
-            .iconButtonHover(cornerRadius: 6)
-            .help("新建终端标签页（⌘T）· 按住选择其他主机")
-            .accessibilityLabel(Text("新建终端标签页"))
-        } else {
-            // 点一下照旧开同一台；按住出「打开 Code 标签页」。
-            Menu {
-                Button { openCodeTab(in: groupID) } label: {
-                    Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
-                }
-            } label: {
-                Image(systemName: "plus")
-            } primaryAction: {
-                workspace.openServer(profileID: server.id, title: server.name, in: groupID)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
-            .iconButtonHover(cornerRadius: 6)
-            .help("新建终端标签页（⌘T）· 按住打开 Code 标签页")
-            .accessibilityLabel(Text("新建终端标签页"))
-        }
-    }
-
-    /// 右键菜单里的「历史会话…」：切到（没有就新开）这台主机的 Code 标签页，定位到这个终端所在的目录。
-    /// 文件标签、Code 标签页没有。
-    private func claudeHistoryAction(_ tab: TerminalTab, profiles: [UUID: ServerProfile]) -> (() -> Void)? {
-        let pane = tab.payload
-        guard pane.isTerminal else { return nil }
-        let workspace = self.workspace
-        let hostName = profiles[pane.serverProfileID]?.name ?? pane.tabTitle ?? ""
-        return { workspace.showCodeTab(for: pane, hostName: hostName) }
-    }
-
-    /// 开那个组前台标签页所在主机的 Code 标签页（组里空着就是本窗口绑定的那台）。
-    private func openCodeTab(in groupID: UUID) {
-        let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let fallback = server.name
-        workspace.openCodeTab(in: groupID, fallbackServerID: server.id) { id in names[id] ?? fallback }
-    }
-
-    /// 「＋」菜单里能开终端的主机：去掉「仅 SFTP」，置顶在前，其余按名称。
-    private var hostChoices: [ServerProfile] {
-        profiles
-            .filter { !$0.sftpOnly }
-            .sorted { lhs, rhs in
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
-    }
-
-    /// 空组占位。整棵树只剩一个组且它空掉时，这就是终端区的空态。
+    /// 终端区的空态（一个标签都没有）。
     ///
     /// 空间不够时逐级退化（图标 → 文案），按钮留到最后；`minHeight: 0` 让它肯被压扁，
     /// 否则组外壳装不下会整体居中溢出、把标签条顶出终端区上沿（同 `EmptyBody`）。
@@ -305,6 +193,130 @@ struct TerminalArea: View {
             }
         }
     }
+}
+
+/// 终端区的标签条：每个标签取它活动窗格的样子；后面是「＋」（点一下开同一台主机，按住出 Code 与别的主机），
+/// 右端是分屏按钮与 `trailing`。终端窗口放在标题栏里，工作区窗口放在终端区卡片的顶上。
+struct TerminalAreaTabBar<Trailing: View>: View {
+    var placement: TerminalTabBarPlacement = .titleBar
+    let windowID: UUID
+    let workspace: WorkspaceModel
+    /// 新建标签默认连的主机。工作区窗口是它绑定的那台；终端窗口是当前标签那台。
+    let server: ServerProfile
+    /// 「＋」能不能挑别的主机开新标签（终端窗口能；工作区窗口的侧栏 / 预览 / Agent 都绑在一台上）。
+    var allowsOtherHosts = false
+    @ViewBuilder var trailing: () -> Trailing
+
+    @Query private var profiles: [ServerProfile]
+
+    var body: some View {
+        let profilesByID = Dictionary(profiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        TerminalWindowTabBar(
+            placement: placement,
+            windowID: windowID,
+            tabs: workspace.terminalTabs,
+            descriptor: { TerminalArea.descriptor(for: $0, profiles: profilesByID, showsHost: allowsOtherHosts) },
+            onRequestCloseTab: { workspace.requestCloseWindowTab($0) },
+            newTab: { AnyView(newTabButton) },
+            trailing: {
+                AnyView(HStack(spacing: 4) {
+                    trailing()
+                    WSIconButton(systemName: "rectangle.split.2x1", help: String(localized: "向右分屏")) {
+                        workspace.splitActivePane(direction: .horizontal)
+                    }
+                })
+            },
+            tabMenu: { tabID in
+                AnyView(Group {
+                    if let tab = workspace.terminalTabs.tab(tabID)?.groups.activeTab {
+                        TerminalTabContextMenu(
+                            title: TerminalArea.copyableTitle(for: tab, profiles: profilesByID),
+                            onOpenClaudeHistory: claudeHistoryAction(tab, profiles: profilesByID),
+                            onClose: { workspace.requestCloseWindowTab(tabID) })
+                    }
+                })
+            })
+    }
+
+    /// 标签条右侧的「＋新建终端」。⌘T 走 `uTermApp` 的 CommandGroup 单独注册
+    /// （按在终端焦点区时也能触发），这里只是 UI 入口。
+    ///
+    /// `allowsOtherHosts` 时是带主操作的菜单：点一下照旧开同一台，按住（或点旁边的
+    /// 下拉）列出全部主机，挑哪台就在这个组里开哪台。
+    @ViewBuilder
+    private var newTabButton: some View {
+        if allowsOtherHosts {
+            Menu {
+                Button { openCodeTab() } label: {
+                    Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
+                }
+                Section("在新标签页中打开") {
+                    ForEach(hostChoices) { profile in
+                        Button(profile.name) {
+                            workspace.openServer(profileID: profile.id, title: profile.name)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "plus")
+            } primaryAction: {
+                workspace.openServer(profileID: server.id, title: server.name)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 26, height: 26)
+            .contentShape(Rectangle())
+            .iconButtonHover(cornerRadius: 6)
+            .help("新建终端标签页（⌘T）· 按住选择其他主机")
+            .accessibilityLabel(Text("新建终端标签页"))
+        } else {
+            // 点一下照旧开同一台；按住出「打开 Code 标签页」。
+            Menu {
+                Button { openCodeTab() } label: {
+                    Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
+                }
+            } label: {
+                Image(systemName: "plus")
+            } primaryAction: {
+                workspace.openServer(profileID: server.id, title: server.name)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 26, height: 26)
+            .contentShape(Rectangle())
+            .iconButtonHover(cornerRadius: 6)
+            .help("新建终端标签页（⌘T）· 按住打开 Code 标签页")
+            .accessibilityLabel(Text("新建终端标签页"))
+        }
+    }
+
+    /// 右键菜单里的「历史会话…」：切到（没有就新开）这台主机的 Code 标签页，定位到这个终端所在的目录。
+    /// 文件标签、Code 标签页没有。
+    private func claudeHistoryAction(_ tab: TerminalTab, profiles: [UUID: ServerProfile]) -> (() -> Void)? {
+        let pane = tab.payload
+        guard pane.isTerminal else { return nil }
+        let workspace = self.workspace
+        let hostName = profiles[pane.serverProfileID]?.name ?? pane.tabTitle ?? ""
+        return { workspace.showCodeTab(for: pane, hostName: hostName) }
+    }
+
+    /// 开当前窗格所在主机的 Code 标签页（一个窗格都没有就是本窗口绑定的那台）。
+    private func openCodeTab() {
+        let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let fallback = server.name
+        workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { id in names[id] ?? fallback }
+    }
+
+    /// 「＋」菜单里能开终端的主机：去掉「仅 SFTP」，置顶在前，其余按名称。
+    private var hostChoices: [ServerProfile] {
+        profiles
+            .filter { !$0.sftpOnly }
+            .sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+    }
+
 }
 
 /// 终端标签的右键菜单，SSH 终端窗口与本机终端窗口共用。

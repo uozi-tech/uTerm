@@ -279,37 +279,38 @@ final class TerminalFilePreviewTests: XCTestCase {
         workspace.makeFileProvider = { _ in mock }
         let serverID = UUID()
         let tabID = workspace.openServer(profileID: serverID, title: "uozi-sz")
-        let paneID = try XCTUnwrap(workspace.terminalGroups.tab(tabID)?.payload.id)
+        let paneID = try XCTUnwrap(workspace.terminalTabs.pane(tabID)?.payload.id)
         try await mock.write("/srv/plan.md", data: Data("# Plan".utf8))
         try await mock.write("/srv/next.md", data: Data("# Next".utf8))
         return (workspace, mock, serverID, paneID)
     }
 
     private func fileTabs(_ workspace: WorkspaceModel) -> [TerminalTab] {
-        workspace.terminalGroups.allTabs.filter { $0.payload.fileBuffer != nil }
+        workspace.terminalTabs.panes.filter { $0.payload.fileBuffer != nil }
     }
 
     func testTerminalWindowOpensFilesBesideTheTerminal() async throws {
         let (workspace, _, serverID, paneID) = try await terminalWindow()
-        let terminalTab = try XCTUnwrap(workspace.terminalGroups.activeTab?.id)
+        let terminalTab = try XCTUnwrap(workspace.terminalTabs.activePane?.id)
 
         await workspace.openInTerminalArea("/srv/plan.md", serverID: serverID, besidePane: paneID)
 
-        XCTAssertEqual(workspace.terminalGroups.groupCount, 2, "只有一组时往右分出一组")
+        XCTAssertEqual(workspace.terminalTabs.tabs.count, 1, "开在发起的终端所在的标签里")
+        XCTAssertEqual(workspace.terminalTabs.activeTab?.groups.groupCount, 2, "往右分出一格")
         let file = try XCTUnwrap(fileTabs(workspace).first)
         XCTAssertTrue(file.isTransient, "临时标签，下一个会顶替它")
         XCTAssertEqual(file.payload.fileBuffer?.text, "# Plan")
         XCTAssertEqual(file.payload.serverProfileID, serverID)
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, terminalTab, "焦点留在发起的终端上")
-        XCTAssertNotEqual(workspace.terminalGroups.locateTab(file.id)?.groupID,
-                          workspace.terminalGroups.locateTab(terminalTab)?.groupID)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, terminalTab, "焦点留在发起的终端上")
+        XCTAssertNotEqual(workspace.terminalTabs.locate(file.id)?.groupID,
+                          workspace.terminalTabs.locate(terminalTab)?.groupID)
 
         await workspace.openInTerminalArea("/srv/next.md", serverID: serverID, besidePane: paneID)
-        XCTAssertEqual(workspace.terminalGroups.groupCount, 2, "已经有别的组就放进去，不再分")
+        XCTAssertEqual(workspace.terminalTabs.activeTab?.groups.groupCount, 2, "顶替那一格，不再分")
         XCTAssertEqual(fileTabs(workspace).map { $0.payload.fileBuffer?.remotePath }, ["/srv/next.md"], "顶替上一个")
         let replaced = try XCTUnwrap(file.payload.fileBuffer)
         XCTAssertFalse(workspace.filePreviewModel.isDetached(replaced.id), "被顶替的文档放掉了")
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, terminalTab)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, terminalTab)
     }
 
     func testTerminalWindowReloadsOpenFilesAndSkipsDirectoriesAndMissingPaths() async throws {
@@ -333,8 +334,7 @@ final class TerminalFilePreviewTests: XCTestCase {
         let file = try XCTUnwrap(fileTabs(workspace).first)
         let buffer = try XCTUnwrap(file.payload.fileBuffer)
         XCTAssertTrue(workspace.filePreviewModel.isDetached(buffer.id))
-        let at = try XCTUnwrap(workspace.terminalGroups.locateTab(file.id))
-        workspace.terminalGroups.closeTab(groupID: at.groupID, index: at.index)
+        workspace.terminalTabs.closePane(file.id)
         XCTAssertFalse(workspace.filePreviewModel.isDetached(buffer.id))
     }
 

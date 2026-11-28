@@ -24,7 +24,7 @@ final class WorkspaceTerminalTitleTests: XCTestCase {
         let registry = TerminalSessionRegistry()
         let workspace = makeWorkspace(registry)
         let tabID = workspace.openServer(profileID: UUID(), title: "生产 web")
-        let pane = workspace.terminalGroups.allTabs.first { $0.id == tabID }!.payload
+        let pane = workspace.terminalTabs.panes.first { $0.id == tabID }!.payload
 
         workspace.sessionRegistrar?.register(
             paneID: pane.id, serverID: pane.serverProfileID,
@@ -48,9 +48,7 @@ final class WorkspaceTerminalTitleTests: XCTestCase {
             serverName: "prod-1", session: pane.session)
         XCTAssertEqual(registry.snapshots().first?.title, "prod-1")
 
-        workspace.terminalGroups.openTab({
-            TerminalTab(payload: pane)
-        })
+        workspace.terminalTabs.openPane(TerminalTab(payload: pane))
         workspace.syncTerminalTitles()
 
         XCTAssertEqual(registry.snapshots().first?.title, "生产 web")
@@ -65,7 +63,7 @@ final class WorkspaceTerminalTitleTests: XCTestCase {
         workspace.sessionRegistrar?.register(
             paneID: pane.id, serverID: pane.serverProfileID,
             serverName: "prod-1", session: pane.session)
-        workspace.terminalGroups.openTab({ TerminalTab(payload: pane) })
+        workspace.terminalTabs.openPane(TerminalTab(payload: pane))
 
         workspace.syncFocusedTerminalSession()
 
@@ -81,7 +79,7 @@ final class WorkspaceTerminalTitleTests: XCTestCase {
         workspace.sessionRegistrar?.register(
             paneID: pane.id, serverID: pane.serverProfileID,
             serverName: "prod-1", session: pane.session)
-        workspace.terminalGroups.openTab({ TerminalTab(payload: pane) })
+        workspace.terminalTabs.openPane(TerminalTab(payload: pane))
 
         workspace.syncTerminalTitles()
 

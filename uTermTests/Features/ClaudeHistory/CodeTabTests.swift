@@ -387,7 +387,7 @@ final class CodeTabTests: XCTestCase {
         let host = UUID()
         defer { workspace.dispose() }
         let codeID = workspace.openCodeTab(serverID: host, hostName: "h", directory: Self.shop)
-        let code = try XCTUnwrap(workspace.terminalGroups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(workspace.terminalTabs.pane(codeID)?.payload.codeTab)
 
         // 终端窗口：Code 标签页是唯一的标签页。
         var windowCloses = 0
@@ -396,24 +396,24 @@ final class CodeTabTests: XCTestCase {
         for _ in 0..<200 where !code.runs.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(code.runs.isEmpty, "结束右边那个会话")
         XCTAssertTrue(workspace.terminalPanes.isEmpty, "它的终端结束了")
-        XCTAssertEqual(workspace.terminalGroups.allTabs.map(\.id), [codeID], "Code 标签页还在")
+        XCTAssertEqual(workspace.terminalTabs.panes.map(\.id), [codeID], "Code 标签页还在")
         XCTAssertEqual(windowCloses, 0)
         workspace.handleTerminalWindowCloseShortcut { windowCloses += 1 }
         XCTAssertEqual(windowCloses, 1, "起始页：照旧，唯一的标签页时关窗口")
 
         // 工作区窗口的终端区：先结束会话，再按一次关 Code 标签页（终端区空着也不关窗口）。
         let terminalID = workspace.openServer(profileID: host, title: "h")
-        workspace.terminalGroups.activateTab(groupID: try XCTUnwrap(workspace.terminalGroups.activeGroupID), index: 0)
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, codeID)
+        workspace.terminalTabs.activateTab(at: 0)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, codeID)
         let second = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
         workspace.handleTerminalCloseShortcut()
         for _ in 0..<200 where !code.runs.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(code.runs.contains { $0.id == second.id })
-        XCTAssertEqual(workspace.terminalGroups.allTabs.map(\.id), [codeID, terminalID])
+        XCTAssertEqual(workspace.terminalTabs.panes.map(\.id), [codeID, terminalID])
 
         workspace.handleTerminalCloseShortcut()
-        for _ in 0..<200 where workspace.terminalGroups.tab(codeID) != nil { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(workspace.terminalGroups.allTabs.map(\.id), [terminalID], "起始页：关 Code 标签页")
+        for _ in 0..<200 where workspace.terminalTabs.pane(codeID) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(workspace.terminalTabs.panes.map(\.id), [terminalID], "起始页：关 Code 标签页")
     }
 
     /// 结束会话前的确认：标题同关终端标签页（说在跑的是哪个程序），正文说结束会话。
@@ -554,22 +554,22 @@ final class CodeTabTests: XCTestCase {
         let workspace = WorkspaceModel()
         let host = UUID(), other = UUID()
         workspace.openServer(profileID: host, title: "prod-web-01")
-        let codeID = workspace.openCodeTab(fallbackServerID: other) { $0 == host ? "prod-web-01" : "fallback" }
-        let tab = try XCTUnwrap(workspace.terminalGroups.tab(codeID))
+        let codeID = workspace.openCodeTabFromActivePane(fallbackServerID: other) { $0 == host ? "prod-web-01" : "fallback" }
+        let tab = try XCTUnwrap(workspace.terminalTabs.pane(codeID))
         let code = try XCTUnwrap(tab.payload.codeTab)
         XCTAssertEqual(tab.payload.serverProfileID, host, "开的是前台标签页那台")
         XCTAssertEqual(code.hostName, "prod-web-01")
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, codeID)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, codeID)
         XCTAssertEqual(workspace.focusedTerminalServerID, host, "标题栏跟着 Code 标签页的主机")
         XCTAssertNil(workspace.focusedTerminalSession(), "右边没有终端")
 
         XCTAssertNil(WorkspaceModel.heldSessionID(tab), "Code 标签页不是会话（手机远控的标签顺序不含它）")
         XCTAssertEqual(WorkspaceModel.layoutTabID(tab), tab.payload.id, "保持进程的布局里记着它自己的 id，重启后在原位开回来")
-        XCTAssertEqual(workspace.snapshot().terminalGroups?.groups.flatMap(\.tabs).count, 1, "不进工作区快照")
+        XCTAssertEqual(workspace.snapshot().terminalTabs?.paneOrder.count, 1, "不进工作区快照")
 
         let empty = WorkspaceModel()
-        let fallbackID = empty.openCodeTab(fallbackServerID: other) { _ in "fallback" }
-        XCTAssertEqual(empty.terminalGroups.tab(fallbackID)?.payload.serverProfileID, other, "一个标签页都没有：开本窗口那台")
+        let fallbackID = empty.openCodeTabFromActivePane(fallbackServerID: other) { _ in "fallback" }
+        XCTAssertEqual(empty.terminalTabs.pane(fallbackID)?.payload.serverProfileID, other, "一个标签页都没有：开本窗口那台")
         workspace.dispose()
         empty.dispose()
     }
@@ -580,31 +580,31 @@ final class CodeTabTests: XCTestCase {
         var connected: [UUID] = []
         workspace.connectCodeRun = { connected.append($0.id) }
         workspace.openServer(profileID: host, title: "prod-web-01")
-        let codeID = workspace.openCodeTab(fallbackServerID: host) { _ in "prod-web-01" }
-        let code = try XCTUnwrap(workspace.terminalGroups.tab(codeID)?.payload.codeTab)
+        let codeID = workspace.openCodeTabFromActivePane(fallbackServerID: host) { _ in "prod-web-01" }
+        let code = try XCTUnwrap(workspace.terminalTabs.pane(codeID)?.payload.codeTab)
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
         let pane = try XCTUnwrap(run.terminal as? PaneModel)
 
         XCTAssertEqual(connected, [pane.id], "建好就去连，不等面板显示出来")
         XCTAssertEqual(pane.serverProfileID, host)
         XCTAssertEqual(pane.tabTitle, "prod-web-01", "旧版重启后把它接回成普通标签页时的名字")
-        XCTAssertEqual(workspace.terminalGroups.allTabs.count, 2, "不在标签树里")
+        XCTAssertEqual(workspace.terminalTabs.panes.count, 2, "不在标签树里")
         XCTAssertTrue(workspace.terminalPanes.contains { $0 === pane }, "关窗口的确认、注册表都看得到它")
         XCTAssertTrue(workspace.terminalSessions.contains { $0 === pane.session })
         XCTAssertEqual(workspace.focusedTerminalSessionID, pane.id, "右边是它的终端时它就是前台会话")
         XCTAssertTrue(workspace.focusedTerminalSession() === pane.session)
 
         // 点系统通知回到它：切到 Code 标签页，右边换成它。
-        workspace.terminalGroups.activateTab(groupID: try XCTUnwrap(workspace.terminalGroups.activeGroupID), index: 0)
+        workspace.terminalTabs.activateTab(at: 0)
         XCTAssertTrue(workspace.revealTerminal(paneID: pane.id))
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, codeID)
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, codeID)
         XCTAssertEqual(code.detail, .terminal(pane.id))
 
         // 挪成普通标签页：同一条会话，不重开。
         workspace.moveCodeRunToTab(pane.id, fromCodeTab: codeID)
         XCTAssertTrue(code.runs.isEmpty)
-        XCTAssertTrue(workspace.terminalGroups.tab(pane.id)?.payload === pane)
-        XCTAssertEqual(WorkspaceModel.heldSessionID(try XCTUnwrap(workspace.terminalGroups.tab(pane.id))), pane.id)
+        XCTAssertTrue(workspace.terminalTabs.pane(pane.id)?.payload === pane)
+        XCTAssertEqual(WorkspaceModel.heldSessionID(try XCTUnwrap(workspace.terminalTabs.pane(pane.id))), pane.id)
         workspace.dispose()
     }
 
@@ -612,14 +612,14 @@ final class CodeTabTests: XCTestCase {
         let workspace = WorkspaceModel()
         let host = UUID()
         let codeID = workspace.openCodeTab(serverID: host, hostName: "h", directory: Self.shop)
-        let code = try XCTUnwrap(workspace.terminalGroups.tab(codeID)?.payload.codeTab)
+        let code = try XCTUnwrap(workspace.terminalTabs.pane(codeID)?.payload.codeTab)
         let first = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
         let second = try XCTUnwrap(code.startNewSession(tool: .codex, command: "codex", directory: Self.shop))
 
         XCTAssertTrue(workspace.closeTerminal(paneID: first.id), "手机远控「同时关闭 Mac 上的终端」")
         XCTAssertEqual(code.runs.map(\.id), [second.id])
 
-        workspace.terminalGroups.closeTabs { $0.id == codeID }
+        workspace.terminalTabs.closePane(codeID)
         XCTAssertTrue(code.runs.isEmpty, "关 Code 标签页：里面的会话一起结束")
         XCTAssertTrue(workspace.terminalPanes.isEmpty)
         workspace.dispose()
@@ -629,21 +629,21 @@ final class CodeTabTests: XCTestCase {
         let workspace = WorkspaceModel()
         let host = UUID()
         let terminalID = workspace.openServer(profileID: host, title: "prod-web-01")
-        let terminal = try XCTUnwrap(workspace.terminalGroups.tab(terminalID)?.payload)
+        let terminal = try XCTUnwrap(workspace.terminalTabs.pane(terminalID)?.payload)
 
         workspace.showCodeTab(for: terminal, hostName: "prod-web-01")
-        XCTAssertEqual(workspace.terminalGroups.allTabs.count, 2, "没有就新开")
-        let codeTab = try XCTUnwrap(workspace.terminalGroups.activeTab)
+        XCTAssertEqual(workspace.terminalTabs.panes.count, 2, "没有就新开")
+        let codeTab = try XCTUnwrap(workspace.terminalTabs.activePane)
         XCTAssertNotNil(codeTab.payload.codeTab)
 
-        workspace.terminalGroups.activateTab(groupID: try XCTUnwrap(workspace.terminalGroups.activeGroupID), index: 0)
+        workspace.terminalTabs.activateTab(at: 0)
         workspace.showCodeTab(for: terminal, hostName: "prod-web-01")
-        XCTAssertEqual(workspace.terminalGroups.allTabs.count, 2, "组里已经有同一台主机的：切过去")
-        XCTAssertEqual(workspace.terminalGroups.activeTab?.id, codeTab.id)
+        XCTAssertEqual(workspace.terminalTabs.panes.count, 2, "组里已经有同一台主机的：切过去")
+        XCTAssertEqual(workspace.terminalTabs.activePane?.id, codeTab.id)
 
         let otherHost = workspace.openServer(profileID: UUID(), title: "other")
-        workspace.showCodeTab(for: try XCTUnwrap(workspace.terminalGroups.tab(otherHost)?.payload), hostName: "other")
-        XCTAssertEqual(workspace.terminalGroups.allTabs.filter { $0.payload.codeTab != nil }.count, 2, "别的主机另开一个")
+        workspace.showCodeTab(for: try XCTUnwrap(workspace.terminalTabs.pane(otherHost)?.payload), hostName: "other")
+        XCTAssertEqual(workspace.terminalTabs.panes.filter { $0.payload.codeTab != nil }.count, 2, "别的主机另开一个")
         workspace.dispose()
     }
 
@@ -728,7 +728,7 @@ final class CodeTabTests: XCTestCase {
     func testCodeTabChipHasNoIcon() throws {
         let workspace = WorkspaceModel()
         let codeID = workspace.openCodeTab(serverID: UUID(), hostName: "prod-web-01", directory: Self.shop)
-        let tab = try XCTUnwrap(workspace.terminalGroups.tab(codeID))
+        let tab = try XCTUnwrap(workspace.terminalTabs.pane(codeID))
         let descriptor = TerminalArea.descriptor(for: tab, profiles: [:], showsHost: true)
         XCTAssertEqual(descriptor.icon, .none)
         XCTAssertEqual(descriptor.title, "Code · prod-web-01")

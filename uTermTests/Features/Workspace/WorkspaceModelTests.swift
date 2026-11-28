@@ -16,10 +16,10 @@ final class WorkspaceModelTests: XCTestCase {
         let ws = WorkspaceModel()
         let server = UUID()
         let tabID = ws.openServer(profileID: server, title: "s1")
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 1)
-        XCTAssertEqual(ws.terminalGroups.activeTab?.id, tabID)
-        XCTAssertEqual(ws.terminalGroups.activeTab?.payload.serverProfileID, server)
-        XCTAssertEqual(ws.terminalGroups.groupCount, 1)
+        XCTAssertEqual(ws.terminalTabs.panes.count, 1)
+        XCTAssertEqual(ws.terminalTabs.activePane?.id, tabID)
+        XCTAssertEqual(ws.terminalTabs.activePane?.payload.serverProfileID, server)
+        XCTAssertEqual(ws.terminalTabs.tabs.count, 1)
     }
 
     func testCloseActiveTabSelectsNeighbor() {
@@ -27,20 +27,17 @@ final class WorkspaceModelTests: XCTestCase {
         let t1 = ws.openServer(profileID: UUID(), title: "a")
         _ = ws.openServer(profileID: UUID(), title: "b")
         XCTAssertTrue(ws.closeActiveTerminalTab())
-        XCTAssertEqual(ws.terminalGroups.allTabs.map(\.id), [t1])
-        XCTAssertEqual(ws.terminalGroups.activeTab?.id, t1)
+        XCTAssertEqual(ws.terminalTabs.panes.map(\.id), [t1])
+        XCTAssertEqual(ws.terminalTabs.activePane?.id, t1)
     }
 
-    /// 最后一个标签关掉后，唯一的那个组留着显示空态（`allowsLastGroupEmpty`）——
-    /// 不再是旧模型的「关掉整个标签、activeTabID 变 nil」。再按一次 ⌘W 没东西可关，
-    /// 由调用方回落到关窗口。
-    func testCloseLastTabLeavesOneEmptyGroup() {
+    /// 最后一个标签关掉后终端区空着（显示空态）。再按一次 ⌘W 没东西可关，由调用方回落到关窗口。
+    func testCloseLastTabLeavesTheAreaEmpty() {
         let ws = WorkspaceModel()
         _ = ws.openServer(profileID: UUID(), title: "a")
         XCTAssertTrue(ws.closeActiveTerminalTab())
-        XCTAssertTrue(ws.terminalGroups.isEmpty)
-        XCTAssertEqual(ws.terminalGroups.groupCount, 1)
-        XCTAssertNil(ws.terminalGroups.activeTab)
+        XCTAssertTrue(ws.terminalTabs.isEmpty)
+        XCTAssertNil(ws.terminalTabs.activePane)
         XCTAssertFalse(ws.closeActiveTerminalTab())
     }
 
@@ -48,23 +45,21 @@ final class WorkspaceModelTests: XCTestCase {
         let ws = WorkspaceModel()
         let t1 = ws.openServer(profileID: UUID(), title: "a")
         let t2 = ws.openServer(profileID: UUID(), title: "b")
-        ws.terminalGroups.reorderTab(t2, before: t1)
-        XCTAssertEqual(ws.terminalGroups.allTabs.map(\.id), [t2, t1])
+        ws.terminalTabs.moveTab(ws.terminalTabs.tabID(ofPane: t2)!, to: .before(ws.terminalTabs.tabID(ofPane: t1)!))
+        XCTAssertEqual(ws.terminalTabs.panes.map(\.id), [t2, t1])
     }
 
-    /// ⌘D / ⇧⌘D：新组里放一条**新会话**，服务器跟随当前活动标签
-    /// （旧 `splitFocusedPane` 就是复制聚焦窗格的 serverProfileID）。
-    func testSplitActiveGroupSeedsNewSessionOnSameServer() {
+    /// ⌘D / ⇧⌘D：当前标签里分出一格，放一条**新会话**，服务器跟随分屏起点那一格。
+    func testSplitActivePaneSeedsNewSessionOnSameServer() {
         let ws = WorkspaceModel()
         let server = UUID()
         let first = ws.openServer(profileID: server, title: "a")
-        ws.splitActiveGroup(direction: .horizontal)
+        ws.splitActivePane(direction: .horizontal)
 
-        XCTAssertEqual(ws.terminalGroups.groupCount, 2)
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 2)
-        XCTAssertEqual(Set(ws.terminalGroups.allTabs.map(\.payload.serverProfileID)), [server])
-        XCTAssertNotEqual(ws.terminalGroups.activeTab?.id, first, "新组成为活动组")
-        XCTAssertEqual(ws.terminalGroups.activeGroup?.tabs.count, 1)
+        XCTAssertEqual(ws.terminalTabs.activeTab?.groups.groupCount, 2)
+        XCTAssertEqual(ws.terminalTabs.panes.count, 2)
+        XCTAssertEqual(Set(ws.terminalTabs.panes.map(\.payload.serverProfileID)), [server])
+        XCTAssertNotEqual(ws.terminalTabs.activePane?.id, first, "新的那一格成为当前窗格")
     }
 
     func testConnectSharedSFTPStartsFileBrowserConnectionForTelemetryOnWorkspaceOpen() async throws {
@@ -149,45 +144,34 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(ws.snapshot().agentState?.input, "second draft")
     }
 
-    /// 标签在组之间移动由 `UPaneGroups` 全权处理：**真移动**，不复制、不关源。
-    /// 旧 `dropTab` 是「复制源标签的聚焦窗格，源标签若非当前则整个关掉」。
-    func testMoveTabToEdgeSplitsIntoNewGroup() {
+    /// 标签拖到另一个标签的终端边上：并成那个标签里的一格（**真移动**，不复制、不关源）。
+    func testDroppingATabOnAnotherTabsPaneSplitsIt() throws {
         let ws = WorkspaceModel()
         let targetServer = UUID()
         let sourceServer = UUID()
         let target = ws.openServer(profileID: targetServer, title: "target")
         let source = ws.openServer(profileID: sourceServer, title: "source")
-        guard let groupID = ws.terminalGroups.locateTab(target)?.groupID else {
-            XCTFail("target tab should live in a group")
-            return
-        }
+        let at = try XCTUnwrap(ws.terminalTabs.locate(target))
 
-        ws.terminalGroups.moveTab(source, toGroup: groupID, zone: .trailing)
+        at.tab.groups.moveTab(try XCTUnwrap(ws.terminalTabs.tabID(ofPane: source)), toGroup: at.groupID, zone: .trailing)
 
-        XCTAssertEqual(ws.terminalGroups.groupCount, 2)
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 2, "移动不复制，也不关掉源")
-        XCTAssertEqual(ws.terminalGroups.activeTab?.id, source)
-        XCTAssertEqual(Set(ws.terminalGroups.allTabs.map(\.payload.serverProfileID)),
+        XCTAssertEqual(ws.terminalTabs.tabs.count, 1)
+        XCTAssertEqual(ws.terminalTabs.activeTab?.groups.groupCount, 2)
+        XCTAssertEqual(ws.terminalTabs.panes.count, 2, "移动不复制，也不关掉源")
+        XCTAssertEqual(Set(ws.terminalTabs.panes.map(\.payload.serverProfileID)),
                        [targetServer, sourceServer])
     }
 
-    /// 组里唯一的标签拖到**本组**边缘 → 走 `cloneTab`：同服务器新开一条会话。
-    /// 真移动会让源组塌缩，分完还是一个组，等于没分。
-    func testMoveOnlyTabToOwnEdgeClonesSession() {
+    /// 标签拖到自己的终端上：什么都不做（不克隆、不分屏）。
+    func testDroppingATabOnItsOwnPaneDoesNothing() throws {
         let ws = WorkspaceModel()
-        let server = UUID()
-        let only = ws.openServer(profileID: server, title: "target")
-        guard let groupID = ws.terminalGroups.locateTab(only)?.groupID else {
-            XCTFail("tab should live in a group")
-            return
-        }
+        let only = ws.openServer(profileID: UUID(), title: "target")
+        let at = try XCTUnwrap(ws.terminalTabs.locate(only))
 
-        ws.terminalGroups.moveTab(only, toGroup: groupID, zone: .trailing)
+        at.tab.groups.moveTab(at.tab.id, toGroup: at.groupID, zone: .trailing)
 
-        XCTAssertEqual(ws.terminalGroups.groupCount, 2)
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 2)
-        XCTAssertEqual(
-            ws.terminalGroups.allTabs.filter { $0.payload.serverProfileID == server }.count, 2)
+        XCTAssertEqual(ws.terminalTabs.activeTab?.groups.groupCount, 1)
+        XCTAssertEqual(ws.terminalTabs.panes.count, 1)
     }
 
     /// 预览标签拖进终端组：组件不认识这个载荷，转给 app 的 `onForeignDrop`。
@@ -197,7 +181,7 @@ final class WorkspaceModelTests: XCTestCase {
         _ = ws.openServer(profileID: UUID(), title: "target")
         await ws.filePreviewModel.open(path: "/tmp/readme.md", fileSize: 0, mtime: nil)
 
-        guard let groupID = ws.terminalGroups.activeGroupID,
+        guard let groupID = ws.terminalTabs.activeTab?.groups.activeGroupID,
               let buffer = ws.filePreviewModel.buffers.first else {
             XCTFail("workspace should have a group and a preview buffer")
             return
@@ -206,9 +190,9 @@ final class WorkspaceModelTests: XCTestCase {
         ws.beginDrag(.fileBuffer(buffer.id))
         XCTAssertTrue(ws.dropForeignPayload([], ontoGroup: groupID, zone: .bottom))
         XCTAssertNil(ws.dragSource)
-        XCTAssertEqual(ws.terminalGroups.groupCount, 2)
+        XCTAssertEqual(ws.terminalTabs.activeTab?.groups.groupCount, 2)
         XCTAssertEqual(
-            ws.terminalGroups.allTabs.filter { $0.payload.fileBuffer?.id == buffer.id }.count, 1)
+            ws.terminalTabs.panes.filter { $0.payload.fileBuffer?.id == buffer.id }.count, 1)
     }
 
     func testSnapshotSkipsFileBufferTabs() {
@@ -216,41 +200,34 @@ final class WorkspaceModelTests: XCTestCase {
         let server = UUID()
         _ = ws.openServer(profileID: server, title: "target")
         let buffer = FileBuffer(remotePath: "/tmp/readme.md", kind: .markdown)
-        guard let groupID = ws.terminalGroups.activeGroupID else {
+        guard let groupID = ws.terminalTabs.activeTab?.groups.activeGroupID else {
             XCTFail("workspace should have a group")
             return
         }
         ws.dropFileBuffer(buffer, ontoGroup: groupID, zone: .center)
 
         let restored = WorkspaceModel(snapshot: ws.snapshot())
-        XCTAssertEqual(restored.terminalGroups.allTabs.count, 1)
-        XCTAssertNil(restored.terminalGroups.allTabs.first?.payload.fileBuffer)
-        XCTAssertEqual(restored.terminalGroups.allTabs.first?.payload.serverProfileID, server)
+        XCTAssertEqual(restored.terminalTabs.panes.count, 1)
+        XCTAssertNil(restored.terminalTabs.panes.first?.payload.fileBuffer)
+        XCTAssertEqual(restored.terminalTabs.panes.first?.payload.serverProfileID, server)
     }
 
-    /// P4 起分屏形状进盘：往返后组数、每组的标签、活动标签全部还在。
-    /// （P3 这条钉的是退化行为 —— 那时每次重启都会把分屏拍平成一个组。）
+    /// 标签与每个标签里的分屏形状进盘：往返后标签数、分屏、每格的主机、当前标签全部还在。
     /// 逐项保形的详细断言在 `TerminalGroupsPersistenceTests`。
-    func testSnapshotRoundTripPreservesGroups() {
+    func testSnapshotRoundTripPreservesTabsAndSplits() {
         let ws = WorkspaceModel()
         let s1 = UUID(), s2 = UUID()
         _ = ws.openServer(profileID: s1, title: "a")
-        ws.splitActiveGroup(direction: .vertical)
+        ws.splitActivePane(direction: .vertical)
         _ = ws.openServer(profileID: s2, title: "b")
-        XCTAssertEqual(ws.terminalGroups.groupCount, 2)
+        XCTAssertEqual(ws.terminalTabs.tabs.count, 2)
 
         let restored = WorkspaceModel(snapshot: ws.snapshot())
-        XCTAssertEqual(restored.terminalGroups.allTabs.count, 3)
-        XCTAssertEqual(restored.terminalGroups.groupCount, 2, "分屏形状必须还原")
-        XCTAssertEqual(restored.terminalGroups.allTabs.map(\.payload.tabTitle), ["a", "a", "b"])
-        XCTAssertEqual(restored.terminalGroups.allTabs.map(\.payload.serverProfileID),
-                       [s1, s1, s2])
-        XCTAssertEqual(restored.terminalGroups.activeTab?.payload.tabTitle, "b")
-        // 第一个组一个标签，第二个组两个（分屏克隆的 + 后开的 b）。
-        let groupTabCounts = restored.terminalGroups.groupIDs.map {
-            restored.terminalGroups.groups[$0]?.tabs.count ?? 0
-        }
-        XCTAssertEqual(groupTabCounts, [1, 2])
+        XCTAssertEqual(restored.terminalTabs.tabs.count, 2)
+        XCTAssertEqual(restored.terminalTabs.tabs.first?.groups.groupCount, 2, "分屏形状必须还原")
+        XCTAssertEqual(restored.terminalTabs.panes.map(\.payload.tabTitle), ["a", "a", "b"])
+        XCTAssertEqual(restored.terminalTabs.panes.map(\.payload.serverProfileID), [s1, s1, s2])
+        XCTAssertEqual(restored.terminalTabs.activePane?.payload.tabTitle, "b")
     }
 
     // MARK: ownership + UI state（Spec 1 §3.1）
@@ -386,7 +363,7 @@ final class WorkspaceModelTests: XCTestCase {
         let ws = WorkspaceModel()
         ws.openServer(profileID: UUID(), title: "x")
         XCTAssertNotNil(ws.focusedTerminalSession())
-        XCTAssertTrue(ws.focusedTerminalSession() === ws.terminalGroups.activeTab?.payload.session)
+        XCTAssertTrue(ws.focusedTerminalSession() === ws.terminalTabs.activePane?.payload.session)
     }
 
     // MARK: restore(from:) & dispose（Fix #1 / #8）
@@ -413,7 +390,7 @@ final class WorkspaceModelTests: XCTestCase {
         let ws = WorkspaceModel()
         ws.openServer(profileID: UUID(), title: "old1")
         ws.openServer(profileID: UUID(), title: "old2")
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 2)
+        XCTAssertEqual(ws.terminalTabs.panes.count, 2)
 
         let restoredServer = UUID()
         let snap = WorkspaceSnapshot(
@@ -421,8 +398,8 @@ final class WorkspaceModelTests: XCTestCase {
                                layout: .leaf(serverProfileID: restoredServer))],
             activeTabIndex: 0, uiState: nil)
         ws.restore(from: snap)
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 1)
-        XCTAssertEqual(ws.terminalGroups.allTabs[0].payload.tabTitle, "restored")
+        XCTAssertEqual(ws.terminalTabs.panes.count, 1)
+        XCTAssertEqual(ws.terminalTabs.panes[0].payload.tabTitle, "restored")
     }
 
     func testConvenienceInitFromSnapshotGoesThroughRestore() {
@@ -431,8 +408,8 @@ final class WorkspaceModelTests: XCTestCase {
             tabs: [TabSnapshot(title: "x", layout: .leaf(serverProfileID: id))],
             activeTabIndex: 0, uiState: nil)
         let ws = WorkspaceModel(snapshot: snap)
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 1)
-        XCTAssertEqual(ws.terminalGroups.activeTab?.id, ws.terminalGroups.allTabs[0].id)
+        XCTAssertEqual(ws.terminalTabs.panes.count, 1)
+        XCTAssertEqual(ws.terminalTabs.activePane?.id, ws.terminalTabs.panes[0].id)
     }
 
     /// Fix #8：dispose 必须清理所有终端标签的会话 + 左 sidebar 的 SFTP 会话。
@@ -479,8 +456,8 @@ final class WorkspaceModelTests: XCTestCase {
             tabs: [TabSnapshot(title: "坏的", layout: .leaf(serverProfileID: dead))],
             activeTabIndex: 0, uiState: nil)
         ws.restore(from: snap, knownServerIDs: [UUID()])
-        XCTAssertTrue(ws.terminalGroups.isEmpty, "指向不存在服务器的标签必须被剪掉")
-        XCTAssertNil(ws.terminalGroups.activeTab)
+        XCTAssertTrue(ws.terminalTabs.isEmpty, "指向不存在服务器的标签必须被剪掉")
+        XCTAssertNil(ws.terminalTabs.activePane)
     }
 
     func testRestoreWithEmptyWhitelistSkipsValidation() {
@@ -490,7 +467,7 @@ final class WorkspaceModelTests: XCTestCase {
             tabs: [TabSnapshot(title: "x", layout: .leaf(serverProfileID: unknown))],
             activeTabIndex: 0, uiState: nil)
         ws.restore(from: snap, knownServerIDs: [])
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 1,
+        XCTAssertEqual(ws.terminalTabs.panes.count, 1,
                        "空白名单 = 不校验（ServerProfile 未载入时不误伤）")
     }
 
@@ -506,8 +483,8 @@ final class WorkspaceModelTests: XCTestCase {
                 second: .leaf(serverProfileID: live)))],
             activeTabIndex: 0, uiState: nil)
         ws.restore(from: snap, knownServerIDs: [live])
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 1)
-        XCTAssertEqual(ws.terminalGroups.allTabs[0].payload.serverProfileID, live)
+        XCTAssertEqual(ws.terminalTabs.panes.count, 1)
+        XCTAssertEqual(ws.terminalTabs.panes[0].payload.serverProfileID, live)
     }
 
     /// 剪掉靠前的标签后，activeTabIndex 必须跟着重映射，不能指到别的标签上。
@@ -521,8 +498,8 @@ final class WorkspaceModelTests: XCTestCase {
             ],
             activeTabIndex: 1, uiState: nil)
         ws.restore(from: snap, knownServerIDs: [live])
-        XCTAssertEqual(ws.terminalGroups.allTabs.count, 1)
-        XCTAssertEqual(ws.terminalGroups.activeTab?.id, ws.terminalGroups.allTabs[0].id)
-        XCTAssertEqual(ws.terminalGroups.activeTab?.payload.tabTitle, "好的")
+        XCTAssertEqual(ws.terminalTabs.panes.count, 1)
+        XCTAssertEqual(ws.terminalTabs.activePane?.id, ws.terminalTabs.panes[0].id)
+        XCTAssertEqual(ws.terminalTabs.activePane?.payload.tabTitle, "好的")
     }
 }

@@ -24,7 +24,7 @@ final class SSHCodeTabWindowRig {
     /// 一个连着这台主机的终端标签页，等它登记。返回会话 id（`PaneModel.id`）。
     func openTerminal() async -> UUID? {
         let tabID = workspace.openServer(profileID: host, title: hostName)
-        guard let pane = workspace.terminalGroups.tab(tabID)?.payload else { return nil }
+        guard let pane = workspace.terminalTabs.pane(tabID)?.payload else { return nil }
         connect(pane)
         return await waitUntil { self.isRegistered(pane.id) } ? pane.id : nil
     }
@@ -33,7 +33,7 @@ final class SSHCodeTabWindowRig {
     func openCodeTab(directory: String, sessions: [AgentHistoryFakeSource.Session] = []) async
         -> (id: UUID, code: CodeTabModel)? {
         let tabID = workspace.openCodeTab(serverID: host, hostName: hostName, directory: directory)
-        guard let tab = workspace.terminalGroups.tab(tabID), let code = tab.payload.codeTab else { return nil }
+        guard let tab = workspace.terminalTabs.pane(tabID), let code = tab.payload.codeTab else { return nil }
         code.install(await Self.connection(directory: directory, sessions: sessions))
         return (tab.payload.id, code)
     }
@@ -41,7 +41,7 @@ final class SSHCodeTabWindowRig {
     /// 本窗口里还没有 Code 标签页、请求中途开出来的那个：接上假的记录列表（窗口视图显示它时才去连，测试里替它接）。
     func installHistoryWhenOpened(directory: String) async -> CodeTabModel? {
         let opened = await waitUntil { self.workspace.codeTabID(of: self.host) != nil }
-        guard opened, let code = workspace.terminalGroups.allTabs.first(where: { $0.payload.codeTab != nil })?.payload.codeTab
+        guard opened, let code = workspace.terminalTabs.panes.first(where: { $0.payload.codeTab != nil })?.payload.codeTab
         else { return nil }
         code.install(await Self.connection(directory: directory, sessions: []))
         return code

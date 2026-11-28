@@ -196,17 +196,17 @@ final class FileAutosaveTests: XCTestCase {
         workspace.filePreviewModel.autosaveDelay = .seconds(60)
         let serverID = UUID()
         let terminalTab = workspace.openServer(profileID: serverID, title: "uozi-sz")
-        let paneID = try XCTUnwrap(workspace.terminalGroups.tab(terminalTab)?.payload.id)
+        let paneID = try XCTUnwrap(workspace.terminalTabs.pane(terminalTab)?.payload.id)
         await mock.setFile("/srv/plan.md", data: Data("# Plan".utf8), mtime: Date(timeIntervalSince1970: 1_000))
         await workspace.openInTerminalArea("/srv/plan.md", serverID: serverID, besidePane: paneID)
-        let fileTab = try XCTUnwrap(workspace.terminalGroups.allTabs.first { $0.payload.fileBuffer != nil })
+        let fileTab = try XCTUnwrap(workspace.terminalTabs.panes.first { $0.payload.fileBuffer != nil })
         let buf = try XCTUnwrap(fileTab.payload.fileBuffer)
 
         buf.applyEdit("# Plan v2")
         workspace.requestCloseTerminalTab(fileTab.id)
 
         try await waitUntil("存完并关掉") {
-            !workspace.terminalGroups.allTabs.contains { $0.id == fileTab.id }
+            !workspace.terminalTabs.panes.contains { $0.id == fileTab.id }
         }
         let written = String(decoding: try await mock.read("/srv/plan.md"), as: UTF8.self)
         XCTAssertEqual(written, "# Plan v2")
