@@ -16,29 +16,30 @@ struct RemoteDesktopStatsStrip: View {
     let items: [RemoteDesktopStat]
 
     var body: some View {
-        // 放得下就带补充读数（p95、声音缓冲的目标），放不下只留主数值，再不够就把格子挤紧。
+        // 放得下就带补充读数（p95、声音缓冲的目标），放不下只留主数值，再不够就把格子挤紧、缩半号字。
         ViewThatFits(in: .horizontal) {
-            row(detailed: true, spacing: 16)
-            row(detailed: false, spacing: 16)
-            row(detailed: false, spacing: 8)
+            row(detailed: true, spacing: 16, compact: false)
+            row(detailed: false, spacing: 16, compact: false)
+            row(detailed: false, spacing: 8, compact: false)
+            row(detailed: false, spacing: 6, compact: true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(RemoteDesktopStat.spokenText(items))
     }
 
-    private func row(detailed: Bool, spacing: CGFloat) -> some View {
+    private func row(detailed: Bool, spacing: CGFloat, compact: Bool) -> some View {
         HStack(alignment: .top, spacing: spacing) {
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.label)
-                        .font(M.sans(9.5))
+                        .font(M.sans(compact ? 9 : 9.5))
                         .foregroundStyle(.white.opacity(0.5))
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: compact ? 1 : 2) {
                         Text(item.value)
-                            .font(M.mono(12, weight: .medium))
+                            .font(M.mono(compact ? 11 : 12, weight: .medium))
                             .foregroundStyle(Self.color(item.level))
                         Text(item.unit)
-                            .font(M.mono(9.5))
+                            .font(M.mono(compact ? 8.5 : 9.5))
                             .foregroundStyle(.white.opacity(0.5))
                         if detailed, let detail = item.detail {
                             Text(detail)

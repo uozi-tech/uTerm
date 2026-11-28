@@ -14,6 +14,7 @@ final class RemoteDesktopStatsStripTests: XCTestCase {
         audio.counters.concealed = 128
         return RemoteDesktopStat.items(
             latency: RemoteDesktopLatency(p50Millis: 1280, p95Millis: 2400),
+            networkMillis: 1280,
             video: .init(framesPerSecond: 120, megabitsPerSecond: 28.6, decodeMillis: 16.9), audio: audio)
     }
 
@@ -40,10 +41,12 @@ final class RemoteDesktopStatsStripTests: XCTestCase {
         audio.targetMillis = 150
         let typical = RemoteDesktopStat.items(
             latency: RemoteDesktopLatency(p50Millis: 30, p95Millis: 128),
+            networkMillis: 12,
             video: .init(framesPerSecond: 5, megabitsPerSecond: 13.5, decodeMillis: 5.9), audio: audio)
         audio.counters.concealed = 12
         let slow = RemoteDesktopStat.items(
             latency: RemoteDesktopLatency(p50Millis: 236, p95Millis: 410),
+            networkMillis: 182,
             video: .init(framesPerSecond: 24, megabitsPerSecond: 3.2, decodeMillis: 18.4), audio: audio)
         for (name, width) in [("wide", CGFloat(620)), ("narrow", 282)] {
             let view = VStack(alignment: .leading, spacing: 14) {
