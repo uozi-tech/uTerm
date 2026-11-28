@@ -92,7 +92,7 @@ struct AgentTranscriptTitleBlock: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Text(transcript.subagent.map(AgentHistoryText.subagentTitle) ?? AgentHistoryText.transcriptTitle(metadata))
-                    .font(.system(size: style.titleSize, weight: .semibold))
+                    .font(.scaledSystem(size: style.titleSize, weight: .semibold))
                     .foregroundStyle(UD.text)
                     .lineLimit(1)
                 if transcript.isUpdating { AgentUpdatingBadge() }
@@ -122,7 +122,7 @@ private struct AgentUpdatingBadge: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(Capsule().fill(UD.success.opacity(0.12)))
+        .background { Capsule().fill(UD.success.opacity(0.12)) }
         .fixedSize()
         .accessibilityElement(children: .combine)
     }
@@ -154,7 +154,7 @@ private struct AgentTranscriptUsageBadge: View {
             .foregroundStyle(level == .normal ? UD.text3 : level.color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Capsule().fill(UD.fillSoft))
+            .background { Capsule().fill(UD.fillSoft) }
             .fixedSize()
             .contentShape(Capsule())
         }
@@ -400,7 +400,7 @@ private struct AgentHistoryAccountLimits: View {
                 #if os(macOS)
                 // Mac：只一行——额度里最紧的那一个（带名字）+ 上下文；悬停这一行看全部，点开看明细。
                 macLine(rows, context: context)
-                    .font(.system(size: style.noteSize))
+                    .font(.scaledSystem(size: style.noteSize))
                     .padding(style.accountLimitsPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 #else
@@ -411,7 +411,7 @@ private struct AgentHistoryAccountLimits: View {
                     items(rows, context: context, labeled: false)
                     stacked(rows, context: context, labeled: false)
                 }
-                .font(.system(size: style.noteSize))
+                .font(.scaledSystem(size: style.noteSize))
                 .padding(style.accountLimitsPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 #endif
@@ -631,7 +631,7 @@ struct AgentHistoryListFooter: View {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text("正在读取…")
-                    .font(.system(size: style.noteSize))
+                    .font(.scaledSystem(size: style.noteSize))
                     .foregroundStyle(UD.text4)
             }
             .padding(style.footerPadding)
@@ -640,7 +640,7 @@ struct AgentHistoryListFooter: View {
             .task(id: listedCount) { history.loadMore() }
         } else if history.hiddenCount > 0 {
             Text(AgentHistoryText.hiddenNote(history.hiddenCount))
-                .font(.system(size: style.noteSize))
+                .font(.scaledSystem(size: style.noteSize))
                 .foregroundStyle(UD.text4)
                 .padding(style.footerPadding)
         }
@@ -650,17 +650,10 @@ struct AgentHistoryListFooter: View {
     }
 }
 
-private struct AgentHistoryHidesAccountLimitsKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     /// 侧栏底部不列账号额度：平台把它放到了别处（iPhone Duo 横握时放进状态栏那一列，`WorkspaceSideAccountLimits`）。
     /// 列表照旧每分钟重读一次状态栏的数据。
-    var agentHistoryHidesAccountLimits: Bool {
-        get { self[AgentHistoryHidesAccountLimitsKey.self] }
-        set { self[AgentHistoryHidesAccountLimitsKey.self] = newValue }
-    }
+    @Entry var agentHistoryHidesAccountLimits = false
 }
 
 extension AgentUsageLevel {
