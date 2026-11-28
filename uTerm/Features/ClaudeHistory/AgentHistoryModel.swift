@@ -122,6 +122,7 @@ final class AgentHistoryModel {
         metadataCommitTask?.cancel()
         searchTask?.cancel()
         livePolling?.cancel()
+        relistPolling?.cancel()
     }
 
     init(source: any AgentHistorySource, preferredDirectory: String?,
@@ -519,6 +520,9 @@ final class AgentHistoryModel {
     func reload(showsLoading: Bool = true) async {
         // 落盘的诊断（只有条数、耗时，没有路径与标题）：侧栏一下子空掉时，事后查是哪一趟重列、列到了什么。
         let started = ContinuousClock.now
+        lastListingStarted = started
+        reloadsInFlight += 1
+        defer { reloadsInFlight -= 1 }
         let shownBefore = visibleFiles.count
         let filesBefore = files.count
         AppLogger.notice("历史会话：重列开始（\(showsLoading ? "前台" : "后台")，显示着 \(shownBefore) 行 / \(filesBefore) 份）",
@@ -1460,6 +1464,51 @@ final class AgentHistoryModel {
 
     /// 正在定时读（测试看）。
     var isPollingLiveSessions: Bool { livePolling != nil }
+
+    // MARK: - 列表露出来时跟上主机
+
+    /// 隔多久重列（测试换成短的）。
+    @ObservationIgnored var relistTiming = AgentHistoryRelistTiming.standard
+
+    @ObservationIgnored private var relistPolling: Task<Void, Never>?
+    /// 上一次整个重列是什么时候开始的（`reload`；只重列几个项目的 `refreshProjects` 不算）。nil = 还没列过。
+    @ObservationIgnored private var lastListingStarted: ContinuousClock.Instant?
+    /// 正在跑的 `reload` 有几趟（列项目那一步还不算 `isListing`）。
+    @ObservationIgnored private var reloadsInFlight = 0
+
+    /// 平台告诉它列表现在露没露着（露着的意思同 `setLiveSessionsVisible`，主机上在跑的会话照它读）。
+    ///
+    /// 另外跟上主机上的记录：别的设备删了会话、新起了会话，这一端开着的列表原来只在下拉刷新、本设备的会话跑完时才重列
+    /// （用户报的：Mac 上删了一个会话，iOS 上开着的 Code 标签页里它一直还在）。露出来时离上一次列表超过
+    /// `relistTiming.staleAfter` 就悄悄重列一次（不闪「正在读取」），露着的时候隔 `interval` 再看一次；不露就停。
+    /// 列目录不用跑命令，只许 SFTP 的主机也照样重列。
+    func setListVisible(_ visible: Bool) {
+        setLiveSessionsVisible(visible)
+        guard visible else {
+            relistPolling?.cancel()
+            relistPolling = nil
+            return
+        }
+        guard relistPolling == nil else { return }
+        let timing = relistTiming
+        relistPolling = Task { [weak self] in
+            while !Task.isCancelled {
+                guard await self?.relistIfStale() != nil else { return }
+                do { try await timing.sleep(timing.interval) } catch { return }
+            }
+        }
+    }
+
+    /// 露着时在定时看要不要重列（测试看）。
+    var isPollingRelist: Bool { relistPolling != nil }
+
+    /// 离上一次列表够久了就悄悄重列。还没列过（刚打开，`start` 正要列）、正在列、搜着（重列会把搜索在主机上整个重跑一遍）、
+    /// 停在失败页（等用户点「重试」）都不动。
+    private func relistIfStale() async {
+        guard phase == .ready || phase == .empty, !isListing, reloadsInFlight == 0, search == nil,
+              let lastListingStarted, ContinuousClock.now - lastListingStarted >= relistTiming.staleAfter else { return }
+        await reload(showsLoading: false)
+    }
 
     // MARK: - 实时跟随
 

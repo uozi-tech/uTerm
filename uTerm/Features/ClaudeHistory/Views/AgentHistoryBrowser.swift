@@ -220,7 +220,7 @@ struct AgentHistorySessionList: View {
         .onChange(of: history.pins?.keys) { _, _ in history.readPinnedMetadata() }
         .modifier(AgentHistoryDeletePrompt(history: history, file: $pendingDelete))
         .modifier(AgentHistoryRenameFailureAlert(renaming: renaming))
-        .modifier(AgentHistoryLiveSessionsPolling(history: history))
+        .modifier(AgentHistoryListVisibility(history: history))
     }
 
     private var header: some View {
