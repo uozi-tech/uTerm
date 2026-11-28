@@ -10,8 +10,11 @@ nonisolated struct WorkspaceUIState: Codable, Equatable, Sendable {
     private var _previewTerminalRatio: Double = 0.667
     var previewTerminalRatio: Double {
         get { _previewTerminalRatio }
-        set { _previewTerminalRatio = min(0.9, max(0.1, newValue)) }
+        set { _previewTerminalRatio = Self.clampedPreviewRatio(newValue) }
     }
+
+    /// 预览区比例的存档范围。拖动中的现值（`WorkspaceLayoutDrag.previewRatio`）也夹进这里，松手写回时才不跳。
+    static func clampedPreviewRatio(_ ratio: Double) -> Double { min(0.9, max(0.1, ratio)) }
 
     /// 自绘三栏的列宽（pt），持久化。clamp 在拖拽处（ColumnResizer）做。
     var sidebarWidth: Double = 300
@@ -85,4 +88,18 @@ nonisolated struct WorkspaceUIState: Codable, Equatable, Sendable {
             && abs(lhs.sidebarWidth - rhs.sidebarWidth) < 0.5
             && abs(lhs.inspectorWidth - rhs.inspectorWidth) < 0.5
     }
+}
+
+/// 拖动列宽、预览 | 终端分隔条时的现值：只在拖动中非 nil，松手由 `WorkspaceModel.commitLayoutDrag()` 写回
+/// `uiState`（持久化）再清空。
+///
+/// 单独一个对象：拖动时每个指针事件都要写一次。写进 `uiState`（`WorkspaceModel` 的一个属性）的话，读过 `uiState`
+/// 任何一项的视图——包括整个工作区窗口的根视图——每帧都要重算 body，快照自动保存也每帧重拼一份快照
+/// （`WorkspaceLayoutDragCostTests`）。这里只有分栏容器（`WorkspaceColumns`）和中央列（`WorkspaceCenter`）读。
+@MainActor
+@Observable
+final class WorkspaceLayoutDrag {
+    var sidebarWidth: Double?
+    var inspectorWidth: Double?
+    var previewRatio: Double?
 }

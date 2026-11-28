@@ -52,6 +52,21 @@ final class WorkspaceModel {
     /// 三栏 UI 状态：sidebar 折叠 / inspector 显隐 / 预览-终端比例。持久化进 snapshot。
     var uiState = WorkspaceUIState()
 
+    /// 拖动分栏时的现值（见 `WorkspaceLayoutDrag`）。`let`：变的是它里面的值，只有读那几项的视图跟着重算。
+    let layoutDrag = WorkspaceLayoutDrag()
+
+    /// 松手：拖动中的现值写回 `uiState`（持久化），清空现值。没在拖就什么都不做。
+    func commitLayoutDrag() {
+        var ui = uiState
+        if let width = layoutDrag.sidebarWidth { ui.sidebarWidth = width }
+        if let width = layoutDrag.inspectorWidth { ui.inspectorWidth = width }
+        if let ratio = layoutDrag.previewRatio { ui.previewTerminalRatio = ratio }
+        if ui != uiState { uiState = ui }
+        if layoutDrag.sidebarWidth != nil { layoutDrag.sidebarWidth = nil }
+        if layoutDrag.inspectorWidth != nil { layoutDrag.inspectorWidth = nil }
+        if layoutDrag.previewRatio != nil { layoutDrag.previewRatio = nil }
+    }
+
     /// 左 sidebar 的 SFTP 浏览器 model；与 workspace 同生命周期。
     let fileBrowserModel: FileBrowserModel
 

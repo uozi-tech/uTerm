@@ -32,6 +32,9 @@ struct WorkspaceWindowView: View {
     /// 不起遥测与 Agent 执行器，关窗也不 dispose（会话由画廊收尾）。App 里恒为 nil。
     private let isCatalog: Bool
 
+    /// 根视图（`workspaceBody`）求值的次数。只给 `WorkspaceLayoutDragCostTests` 数：拖分栏时根视图不该跟着每帧重算。
+    static var rootBodyEvaluations = 0
+
     init(windowID: WorkspaceWindowID?, catalogModel: WorkspaceModel? = nil) {
         self.windowID = windowID
         self.isCatalog = catalogModel != nil
@@ -137,6 +140,7 @@ struct WorkspaceWindowView: View {
     private func workspaceBody(server: ServerProfile,
                                windowID: WorkspaceWindowID) -> some View {
         let chromeTitle = serverChromeTitle(for: server)
+        let _ = Self.rootBodyEvaluations += 1
         VStack(spacing: 0) {
             // 自绘标题栏（替代系统 toolbar）：左「文件」开关 / 居中服务器名 + 状态
             // 胶囊 / 右 Agent 开关。彻底脱离系统 toolbar 及其 Liquid Glass。
@@ -166,8 +170,11 @@ struct WorkspaceWindowView: View {
             WorkspaceColumns(
                 sidebarVisible: workspace.uiState.leftSidebarVisible,
                 inspectorVisible: workspace.uiState.rightInspectorPresented,
-                sidebarWidth: Bindable(workspace).uiState.sidebarWidth,
-                inspectorWidth: Bindable(workspace).uiState.inspectorWidth
+                sidebarWidth: workspace.uiState.sidebarWidth,
+                inspectorWidth: workspace.uiState.inspectorWidth,
+                // 拖动中的列宽写进 `layoutDrag`、只有分栏容器读，松手才写回 uiState：否则每个指针事件都让这个根视图重算一遍。
+                drag: workspace.layoutDrag,
+                onDragEnded: { workspace.commitLayoutDrag() }
             ) {
                 SFTPSidebar(model: workspace.fileBrowserModel, server: server)
             } center: {
@@ -489,6 +496,8 @@ private struct WorkspaceSnapshotAutosave: ViewModifier {
             }
             .onDisappear {
                 saveTask?.cancel()
+                // 拖着分栏关窗（没等到松手）：现值也存下来。
+                workspace.commitLayoutDrag()
                 let snapshot = workspace.snapshot()
                 let store = WorkspaceStore(windowID: windowID)
                 saveTask = Task {

@@ -30,6 +30,8 @@ struct SplitterHandle: View {
     var minFraction: Double = 0.15
     var maxFraction: Double = 0.85
     var appearance: Appearance = .gap
+    /// 松手。拖动中每个事件都写 `fraction`，持久化的那一份可以等这里再写（工作区的预览 | 终端，见 `WorkspaceLayoutDrag`）。
+    var onDragEnded: (() -> Void)? = nil
 
     @State private var dragStartFraction: Double?
     @State private var hovering = false
@@ -70,6 +72,7 @@ struct SplitterHandle: View {
                     }
                     .onEnded { _ in
                         dragStartFraction = nil
+                        onDragEnded?()
                     }
             )
             .accessibilityLabel(Text(orientation == .vertical ? "调整左右窗格宽度" : "调整上下窗格高度"))

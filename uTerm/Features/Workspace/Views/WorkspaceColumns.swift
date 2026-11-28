@@ -4,7 +4,7 @@ import AppKit
 
 /// 自绘三栏布局（替代 NavigationSplitView + .inspector）：
 /// `[文件 sidebar | 可拖分隔 | 中央 | 可拖分隔 | Agent inspector]`。
-/// sidebar / inspector 可折叠（带动画）；列宽由 binding 持久化。
+/// sidebar / inspector 可折叠（带动画）；列宽存在 `uiState` 里，拖动中的现值在 `drag`（只有这里读），松手 `onDragEnded` 写回。
 ///
 /// 分区方案 v3.2：三栏同在**一张主内容卡**里（调用方套 `.udCard()`），同为卡面色，
 /// 栏间各一条 1pt 竖线（`ColumnResizer`，兼拖拽命中区）；收起的栏连同它的线一起消失，
@@ -15,8 +15,11 @@ import AppKit
 struct WorkspaceColumns<Sidebar: View, Center: View, Inspector: View>: View {
     let sidebarVisible: Bool
     let inspectorVisible: Bool
-    @Binding var sidebarWidth: Double
-    @Binding var inspectorWidth: Double
+    /// 存档的列宽（`uiState`）。拖动中读 `drag` 里的现值。
+    let sidebarWidth: Double
+    let inspectorWidth: Double
+    let drag: WorkspaceLayoutDrag
+    let onDragEnded: () -> Void
     private let sidebar: Sidebar
     private let center: Center
     private let inspector: Inspector
@@ -26,36 +29,44 @@ struct WorkspaceColumns<Sidebar: View, Center: View, Inspector: View>: View {
 
     init(sidebarVisible: Bool,
          inspectorVisible: Bool,
-         sidebarWidth: Binding<Double>,
-         inspectorWidth: Binding<Double>,
+         sidebarWidth: Double,
+         inspectorWidth: Double,
+         drag: WorkspaceLayoutDrag,
+         onDragEnded: @escaping () -> Void,
          @ViewBuilder sidebar: () -> Sidebar,
          @ViewBuilder center: () -> Center,
          @ViewBuilder inspector: () -> Inspector) {
         self.sidebarVisible = sidebarVisible
         self.inspectorVisible = inspectorVisible
-        self._sidebarWidth = sidebarWidth
-        self._inspectorWidth = inspectorWidth
+        self.sidebarWidth = sidebarWidth
+        self.inspectorWidth = inspectorWidth
+        self.drag = drag
+        self.onDragEnded = onDragEnded
         self.sidebar = sidebar()
         self.center = center()
         self.inspector = inspector()
     }
 
     var body: some View {
+        let liveSidebar = drag.sidebarWidth ?? sidebarWidth
+        let liveInspector = drag.inspectorWidth ?? inspectorWidth
         HStack(spacing: 0) {
             if sidebarVisible {
                 sidebar
-                    .frame(width: sidebarWidth)
+                    .frame(width: liveSidebar)
                     .transition(.move(edge: .leading).combined(with: .opacity))
-                ColumnResizer(width: $sidebarWidth, range: sidebarRange, sign: 1)
+                ColumnResizer(width: Binding(get: { liveSidebar }, set: { drag.sidebarWidth = $0 }),
+                              range: sidebarRange, sign: 1, onEnded: onDragEnded)
             }
 
             center
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if inspectorVisible {
-                ColumnResizer(width: $inspectorWidth, range: inspectorRange, sign: -1)
+                ColumnResizer(width: Binding(get: { liveInspector }, set: { drag.inspectorWidth = $0 }),
+                              range: inspectorRange, sign: -1, onEnded: onDragEnded)
                 inspector
-                    .frame(width: inspectorWidth)
+                    .frame(width: liveInspector)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -74,6 +85,8 @@ struct ColumnResizer: View {
     let range: ClosedRange<Double>
     let sign: Double
     var appearance: SplitterHandle.Appearance = .line
+    /// 松手。拖动中每个事件都写 `width`，持久化的那一份等这里再写（见 `WorkspaceLayoutDrag`）。
+    var onEnded: (() -> Void)? = nil
 
     @State private var startWidth: Double?
     @State private var hovering = false
@@ -120,7 +133,10 @@ struct ColumnResizer: View {
                                 let delta = Double(value.translation.width) * sign
                                 width = min(range.upperBound, max(range.lowerBound, base + delta))
                             }
-                            .onEnded { _ in startWidth = nil }
+                            .onEnded { _ in
+                                startWidth = nil
+                                onEnded?()
+                            }
                     )
                     .accessibilityLabel(Text("调整列宽"))
                     .accessibilityAddTraits(.allowsDirectInteraction)

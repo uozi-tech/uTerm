@@ -6,7 +6,8 @@ import SwiftUI
 /// 接缝是一条 1pt `UD.border` 横线（分区方案 v3.2 第 3 条）。可拖的 `SplitterHandle`
 /// （`.line` 外观）以 overlay + `.position` 浮在接缝上、7pt 命中区骑跨边界 —— 不占布局
 /// 高度，所以不会在状态条下方撑出一段「死空」把状态文字顶高；悬停时线转 accent。
-/// fraction 直接回写 WorkspaceUIState.previewTerminalRatio 持久化（拖完即存）。
+/// 拖动中的比例写进 `WorkspaceLayoutDrag.previewRatio`（只有这里读），松手才写回 `WorkspaceUIState.previewTerminalRatio`
+/// 持久化：每个指针事件都写 `uiState` 的话，整个窗口根视图每帧都要重算。
 struct WorkspaceCenter: View {
     let workspace: WorkspaceModel
     let server: ServerProfile
@@ -16,15 +17,16 @@ struct WorkspaceCenter: View {
     var body: some View {
         GeometryReader { geo in
             let total = geo.size.height
-            let topHeight = WorkspaceCenterLayout.topHeight(
-                total: total, ratio: workspace.uiState.previewTerminalRatio)
+            let drag = workspace.layoutDrag
+            let ratio = drag.previewRatio ?? workspace.uiState.previewTerminalRatio
+            let topHeight = WorkspaceCenterLayout.topHeight(total: total, ratio: ratio)
             let bounds = WorkspaceCenterLayout.fractionBounds(total: total)
             let fractionBinding = Binding(
                 // 读的是**实际生效**的比例而不是存档值：存档可能来自更高的窗口 / 旧的
                 // 纯比例 clamp，比现在的下限还小。拿它当拖拽起点，手柄要先空拖一段
                 // 才开始动。
-                get: { total > 0 ? Double(topHeight / total) : workspace.uiState.previewTerminalRatio },
-                set: { workspace.uiState.previewTerminalRatio = $0 })
+                get: { total > 0 ? Double(topHeight / total) : ratio },
+                set: { drag.previewRatio = WorkspaceUIState.clampedPreviewRatio($0) })
 
             VStack(spacing: 0) {
                 // 预览区自己是一整套编辑组区域（标签拖拽 / 分屏 / 投放高亮都在
@@ -47,7 +49,8 @@ struct WorkspaceCenter: View {
                                totalLength: total,
                                minFraction: bounds.lowerBound,
                                maxFraction: bounds.upperBound,
-                               appearance: .line)
+                               appearance: .line,
+                               onDragEnded: { workspace.commitLayoutDrag() })
                     .frame(width: geo.size.width)
                     .position(x: geo.size.width / 2, y: topHeight)
             }
