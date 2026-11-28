@@ -440,7 +440,7 @@ private struct AgentUserBubble<Content: View>: View {
             content()
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: style.bubbleRadius, style: .continuous).fill(style.surface))
+                .background { RoundedRectangle(cornerRadius: style.bubbleRadius, style: .continuous).fill(style.surface) }
                 // 每一行都能拷贝的那一端，行上已经有了。
                 .modifier(AgentTranscriptCopyable(enabled: !style.copiesEveryRow) { copyText })
         }
@@ -508,7 +508,7 @@ private struct AgentDisclosureLine<Detail: View>: View {
                     .foregroundStyle(UD.danger)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(UD.danger.opacity(0.12)))
+                    .background { Capsule().fill(UD.danger.opacity(0.12)) }
                     .fixedSize()
             }
             if isExpandable {
@@ -523,8 +523,10 @@ private struct AgentDisclosureLine<Detail: View>: View {
         .frame(minHeight: style.lineMinHeight)
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6)
-            .fill(hovering && isExpandable && style.revealsChevronOnHover ? UD.panelHover : .clear))
+        .background {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(hovering && isExpandable && style.revealsChevronOnHover ? UD.panelHover : .clear)
+        }
         .padding(.horizontal, -6)
         .contentShape(Rectangle())
     }
@@ -538,7 +540,7 @@ private struct AgentDetailCard<Content: View>: View {
         let style = AgentTranscriptStyle.platform
         VStack(alignment: .leading, spacing: 0, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous).fill(style.surface))
+            .background { RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous).fill(style.surface) }
     }
 }
 

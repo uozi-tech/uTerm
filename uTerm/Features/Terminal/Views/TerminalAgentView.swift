@@ -37,7 +37,7 @@ struct TerminalAgentView: View {
                     conversation
                     composer
                 }
-                .background(commandReturnShortcut)
+                .background { commandReturnShortcut }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -175,7 +175,7 @@ struct TerminalAgentView: View {
                     .foregroundStyle(UD.text3)
                     .padding(.horizontal, 10)
                     .frame(height: 26)
-                    .background(Capsule().fill(UD.fillSoft))
+                    .background { Capsule().fill(UD.fillSoft) }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.udPlain)
@@ -205,8 +205,10 @@ struct TerminalAgentView: View {
                     .foregroundStyle(UD.text)
                     .textSelection(.enabled)
                     .padding(.vertical, 10).padding(.horizontal, 13)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(UD.accentSoft))
+                    .background {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(UD.accentSoft)
+                    }
             }
             .id(m.id)
         } else {
@@ -253,7 +255,7 @@ struct TerminalAgentView: View {
             .font(.system(size: 12))
             .foregroundStyle(UD.accent)
             .frame(width: 22, height: 22)
-            .background(RoundedRectangle(cornerRadius: 7).fill(UD.accentSoft))
+            .background { RoundedRectangle(cornerRadius: 7).fill(UD.accentSoft) }
     }
 
     private func udStatus(_ call: ToolCallState) -> UDToolCall.Status {
@@ -272,7 +274,7 @@ struct TerminalAgentView: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 24)).foregroundStyle(UD.accent)
                     .frame(width: 48, height: 48)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(UD.accentSoft))
+                    .background { RoundedRectangle(cornerRadius: 14).fill(UD.accentSoft) }
                 VStack(spacing: 5) {
                     Text("用自然语言操作 \(host)")
                         .font(.system(size: 16, weight: .medium)).foregroundStyle(UD.text)
@@ -310,7 +312,7 @@ struct TerminalAgentView: View {
             .font(.system(size: 12)).foregroundStyle(UD.text2)
             .multilineTextAlignment(.center)
             .padding(.vertical, 7).padding(.horizontal, 11)
-            .background(RoundedRectangle(cornerRadius: 8).fill(UD.fillFaint))
+            .background { RoundedRectangle(cornerRadius: 8).fill(UD.fillFaint) }
             .contentShape(Rectangle())
     }
 

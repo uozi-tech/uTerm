@@ -95,7 +95,7 @@ struct HostKeyRetryCard: View {
         }
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.10)))
+        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.10)) }
     }
 
     @ViewBuilder

@@ -370,11 +370,11 @@ struct WorkspaceTabChip: View {
             if isFront || hovering {
                 Button(action: onClose) {
                     MIcon(name: "x", size: 10, color: M.text3, weight: .semibold)
-                        .frame(width: 32, height: pillHeight)
+                        .frame(width: 26, height: pillHeight)
                         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: MRadius.sm, style: .continuous))
-                        // 命中区上下撑到 44pt（和整枚标签的命中区一样高），胶囊不变高：
-                        // 点在 × 的上下方是关闭，不是落到标签上变成选中。
-                        .mHitOutset(vertical: (44 - pillHeight) / 2)
+                        // 命中区撑到 32×44（上下和整枚标签的命中区一样高、左右各 3pt），胶囊的排版尺寸不变：
+                        // 点在 × 的上下方、稍偏一点也是关闭，不是落到标签上变成选中。
+                        .mHitOutset(horizontal: 3, vertical: (44 - pillHeight) / 2)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("关闭标签页"))
@@ -382,9 +382,10 @@ struct WorkspaceTabChip: View {
         }
         .padding(.leading, 10).padding(.trailing, isFront || hovering ? 0 : 10).frame(height: pillHeight)
         .opacity(isPlaceholder ? 0 : 1)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: MRadius.sm, style: .continuous)
-                .fill(isPlaceholder ? M.pressed : isFront ? M.panelHi : (hovering ? M.pressed : Color.clear)))
+                .fill(isPlaceholder ? M.pressed : isFront ? M.panelHi : (hovering ? M.pressed : Color.clear))
+        }
         // 挂在胶囊上而不是下面撑到 44pt 的命中区上：popover 的箭头要贴着看得见的标签。
         .modifier(TabCloseDialog(tabID: tab.id, prompt: closePrompt, onConfirm: onConfirmClose))
         .alert("无法在后台继续运行", isPresented: $keepAliveRefused) {

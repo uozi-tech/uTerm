@@ -149,9 +149,9 @@ struct QuickCommandForm: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 34)
-            .background(RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous).fill(UD.inputBg))
-            .overlay(RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
-                .strokeBorder(serverPopoverOpen ? UD.accent : .clear, lineWidth: 1))
+            .background { RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous).fill(UD.inputBg) }
+            .overlay { RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
+                .strokeBorder(serverPopoverOpen ? UD.accent : .clear, lineWidth: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -192,7 +192,7 @@ struct QuickCommandForm: View {
                     .foregroundStyle(UD.text2)
                     .padding(.horizontal, 9)
                     .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(UD.fillFaint))
+                    .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(UD.fillFaint) }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -269,8 +269,8 @@ struct QuickCommandForm: View {
             .padding(.leading, 14)
             .padding(.trailing, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(on ? UD.accentSoft : .clear))
+            .background { RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(on ? UD.accentSoft : .clear) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -299,7 +299,7 @@ struct QuickCommandForm: View {
                 .padding(EdgeInsets(top: 8, leading: 9, bottom: 8, trailing: 8))
                 .frame(minHeight: 64)
         }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.aiAccent.opacity(0.08)))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.aiAccent.opacity(0.08)) }
     }
 
     // MARK: 执行命令
@@ -322,7 +322,7 @@ struct QuickCommandForm: View {
                 .frame(minHeight: 80)
         }
         // 可编辑输入用 inputBg（可见灰底、无描边）——区别于只读命令展示块的 panelHi。
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
     }
 
     // MARK: AI 介入

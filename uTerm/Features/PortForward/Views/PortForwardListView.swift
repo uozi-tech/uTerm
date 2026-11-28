@@ -153,7 +153,7 @@ struct PortForwardListView: View {
                 LazyVStack(spacing: 0) { rows(visible) }
                     .background(UD.bg)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
                     // 整表一个 tracking area 的悬停跟踪器 + 滚动期间停更。
                     // 见 `UAppKitBridge/RowHoverTracker.swift` / `ScrollHoverGate.swift`。
                     .rowHoverTracker(rowHover, geometry: hoverGeometry(visible))
@@ -162,7 +162,7 @@ struct PortForwardListView: View {
                 VStack(spacing: 0) { rows(visible) }
                     .background(UD.bg)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
                     .rowHoverTracker(rowHover, geometry: hoverGeometry(visible))
                     .scrollHoverGate()
             }

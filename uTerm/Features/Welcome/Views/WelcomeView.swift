@@ -138,10 +138,10 @@ struct WelcomeView: View {
         // 系统暗夜标题栏盖住自绘 header。与 SFTPWindowView 结构一致。
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.panel)
-        .background(WorkspaceWindowChrome(serverName: "uTerm", background: WS.panelNSColor))
+        .background { WorkspaceWindowChrome(serverName: "uTerm", background: WS.panelNSColor) }
         // 主机列表键盘导航：↑↓ 移动选中、⌘↑↓ 首末、⌘E 编辑、⌘⌫ 删除。装在窗口级本地
         // 监听里（无需先点中列表）；sheet / 命令面板打开时自动让位（见 handleListKey）。
-        .background(WelcomeKeyboardMonitor(handle: handleListKey).frame(width: 0, height: 0))
+        .background { WelcomeKeyboardMonitor(handle: handleListKey).frame(width: 0, height: 0) }
         .disablesInitialAutoFocus()  // 不要开屏自动聚焦搜索框（macOS 默认会选中第一个文本框）
         .commandPalette(model: palette) { welcomeCommandItems() }
         .sheet(item: $formRoute) { route in
@@ -626,6 +626,6 @@ struct WelcomeTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle(fill: WS.panelNSColor))
+        .background { WindowDragHandle(fill: WS.panelNSColor) }
     }
 }

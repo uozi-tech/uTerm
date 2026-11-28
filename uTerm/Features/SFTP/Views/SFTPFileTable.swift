@@ -339,7 +339,7 @@ struct SFTPFileTable: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.rowHeight)
         // 选中态：满宽底色（无左侧强调条，填充即边界），与工作区侧栏文件行一致。
-        .background(Rectangle().fill(selected ? UD.rowSelected : Color.clear))
+        .background { Rectangle().fill(selected ? UD.rowSelected : Color.clear) }
         .hoverBackground(UD.rowHover, isActive: selected, rowHover: rowHover, rowID: e.id)
         .contentShape(Rectangle())
         // 单 / 双击由整表的透明点击层接（`clickRow(atY:activating:)`）。行里写两个
@@ -375,7 +375,7 @@ struct SFTPFileTable: View {
         Text(e.octalText)
             .font(UD.mono(11)).foregroundStyle(UD.text2)
             .padding(.horizontal, 6).padding(.vertical, 1.5)
-            .background(RoundedRectangle(cornerRadius: 4).fill(UD.fillSoft))
+            .background { RoundedRectangle(cornerRadius: 4).fill(UD.fillSoft) }
             .help(e.symbolicText)
     }
 }

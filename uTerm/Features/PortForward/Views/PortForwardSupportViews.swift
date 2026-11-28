@@ -46,8 +46,8 @@ struct PFEmptyState: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
         .padding(.vertical, 48)
-        .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .overlay { RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
     }
 }
 

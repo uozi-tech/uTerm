@@ -59,7 +59,7 @@ struct GlobalForwardingWindowView: View {
         .frame(minWidth: 680, minHeight: 560)
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(serverName: String(localized: "全局端口转发")))
+        .background { WorkspaceWindowChrome(serverName: String(localized: "全局端口转发")) }
         .hostKeySheet(relay)
         .overlay { editorOverlay }
     }
@@ -100,7 +100,7 @@ struct GlobalForwardingWindowView: View {
             .foregroundStyle(UD.accentInk)
             .padding(.horizontal, 9)
             .frame(height: 22)
-            .background(RoundedRectangle(cornerRadius: 6).fill(UD.accentSoft))
+            .background { RoundedRectangle(cornerRadius: 6).fill(UD.accentSoft) }
         }
         .buttonStyle(.udPlain)
         .popover(isPresented: $newPickerOpen, arrowEdge: .bottom) { newHostPicker }
@@ -362,7 +362,7 @@ struct GlobalForwardingList: View {
                     Text("未连接")
                         .font(.system(size: 10.5)).foregroundStyle(UD.text3)
                         .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(UD.fillFaint))
+                        .background { RoundedRectangle(cornerRadius: 4).fill(UD.fillFaint) }
                 }
                 Spacer()
                 Text("\(activeN)/\(group.rules.count) 活跃")
@@ -385,7 +385,7 @@ struct GlobalForwardingList: View {
                                      rowHover: rowHover)
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
             .clipShape(RoundedRectangle(cornerRadius: 9))
         }
     }
@@ -485,7 +485,7 @@ struct GlobalForwardingTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 }
@@ -530,7 +530,7 @@ struct StartupAutomationBanner: View {
                     }
                     .foregroundStyle(UD.text2)
                     .padding(.horizontal, 10).frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(UD.panelHover))
+                    .background { RoundedRectangle(cornerRadius: 6).fill(UD.panelHover) }
                 }
                 .buttonStyle(.udPlain)
             }

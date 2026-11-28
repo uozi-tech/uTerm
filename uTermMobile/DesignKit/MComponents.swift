@@ -31,7 +31,7 @@ struct MBtn: View {
             .padding(.horizontal, 18)
             .foregroundStyle(fg)
             .background(bg)
-            .overlay(RoundedRectangle(cornerRadius: MRadius.lg).stroke(stroke, lineWidth: 1))
+            .overlay { RoundedRectangle(cornerRadius: MRadius.lg).stroke(stroke, lineWidth: 1) }
             .clipShape(RoundedRectangle(cornerRadius: MRadius.lg))
             .opacity(disabled ? 0.45 : 1)
         }
@@ -173,7 +173,7 @@ struct MInput: View {
         }
         .padding(.horizontal, 13).padding(.vertical, 11)
         .background(M.inputBg)
-        .overlay(RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? accent : .clear, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? accent : .clear, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: MRadius.lg))
         .task {
             guard autofocus else { return }
@@ -238,7 +238,7 @@ struct MTextArea: View {
         }
         .frame(minHeight: minHeight, alignment: .topLeading)
         .background(M.inputBg)
-        .overlay(RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? accent : .clear, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? accent : .clear, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: MRadius.lg))
     }
 }
@@ -364,14 +364,23 @@ struct MChip: View {
 
 // MARK: - 分组内嵌列表 InsetGroup / InsetRow（iOS 设置风格）
 
-struct MInsetGroup<Content: View>: View {
-    var header: String? = nil
-    /// 区段标题右侧的小操作（例如「扫码配对」）。
-    var headerTrailing: AnyView? = nil
-    var footer: String? = nil
+struct MInsetGroup<Content: View, HeaderTrailing: View>: View {
+    var header: String?
+    /// 区段标题右侧的小操作（例如「扫码配对」）。泛型槽，调用处不用包 `AnyView`。
+    var headerTrailing: HeaderTrailing?
+    var footer: String?
     /// 行数可能上千（如已知主机指纹）时置 true：行按需构建，而不是一打开就全部建出来。
-    var lazy = false
-    @ViewBuilder var content: Content
+    var lazy: Bool
+    var content: Content
+
+    init(header: String? = nil, headerTrailing: HeaderTrailing?, footer: String? = nil, lazy: Bool = false,
+         @ViewBuilder content: () -> Content) {
+        self.header = header
+        self.headerTrailing = headerTrailing
+        self.footer = footer
+        self.lazy = lazy
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -405,6 +414,13 @@ struct MInsetGroup<Content: View>: View {
     }
 }
 
+extension MInsetGroup where HeaderTrailing == EmptyView {
+    /// 区段标题右侧没有操作。
+    init(header: String? = nil, footer: String? = nil, lazy: Bool = false, @ViewBuilder content: () -> Content) {
+        self.init(header: header, headerTrailing: nil, footer: footer, lazy: lazy, content: content)
+    }
+}
+
 /// 行分隔线：对齐系统 List 默认样式（hairline 粗细 + 系统 separator 色）。
 /// `inset` 为左缩进，按系统惯例与行内标题文本起点对齐（图标行传图标后的文本起点）；0 = 通栏。
 struct MRowDivider: View {
@@ -414,24 +430,43 @@ struct MRowDivider: View {
     }
 }
 
-struct MInsetRow: View {
-    var icon: String? = nil
-    var iconColor: Color? = nil
+struct MInsetRow<Trailing: View>: View {
+    var icon: String?
+    var iconColor: Color?
     var label: String
-    var sub: String? = nil
+    var sub: String?
     /// 副标题是地址、路径这类要逐字看的内容时用等宽（默认）；是一句话（「由某某添加」）时关掉。
-    var subMono: Bool = true
+    var subMono: Bool
     /// 标题和副标题是整句话、截断了就看不懂时打开：标题不限行，副标题最多三行。默认各一行。
-    var wraps: Bool = false
-    var value: String? = nil
-    var valueMono: Bool = false
-    var chevron: Bool = false
-    var danger: Bool = false
-    var last: Bool = false
-    var trailing: AnyView? = nil
-    var onTap: (() -> Void)? = nil
+    var wraps: Bool
+    var value: String?
+    var valueMono: Bool
+    var chevron: Bool
+    var danger: Bool
+    var last: Bool
+    /// 行尾的控件（开关、菜单、勾选……）。泛型槽，调用处不用包 `AnyView`；传 `AnyView?` 也照样能用。
+    var trailing: Trailing?
+    var onTap: (() -> Void)?
 
     @Environment(\.mAccent) private var accent
+
+    init(icon: String? = nil, iconColor: Color? = nil, label: String, sub: String? = nil, subMono: Bool = true,
+         wraps: Bool = false, value: String? = nil, valueMono: Bool = false, chevron: Bool = false,
+         danger: Bool = false, last: Bool = false, trailing: Trailing?, onTap: (() -> Void)? = nil) {
+        self.icon = icon
+        self.iconColor = iconColor
+        self.label = label
+        self.sub = sub
+        self.subMono = subMono
+        self.wraps = wraps
+        self.value = value
+        self.valueMono = valueMono
+        self.chevron = chevron
+        self.danger = danger
+        self.last = last
+        self.trailing = trailing
+        self.onTap = onTap
+    }
 
     var body: some View {
         let row = HStack(spacing: 12) {
@@ -474,6 +509,17 @@ struct MInsetRow: View {
         } else {
             row
         }
+    }
+}
+
+extension MInsetRow where Trailing == EmptyView {
+    /// 行尾没有控件。
+    init(icon: String? = nil, iconColor: Color? = nil, label: String, sub: String? = nil, subMono: Bool = true,
+         wraps: Bool = false, value: String? = nil, valueMono: Bool = false, chevron: Bool = false,
+         danger: Bool = false, last: Bool = false, onTap: (() -> Void)? = nil) {
+        self.init(icon: icon, iconColor: iconColor, label: label, sub: sub, subMono: subMono, wraps: wraps,
+                  value: value, valueMono: valueMono, chevron: chevron, danger: danger, last: last,
+                  trailing: nil, onTap: onTap)
     }
 }
 
@@ -539,7 +585,7 @@ struct MCopyField: View {
                     .foregroundStyle(done ? M.success : M.text3)
                     .padding(.horizontal, 10).frame(height: 26)
                     .background(M.panel)
-                    .overlay(RoundedRectangle(cornerRadius: MRadius.xs).stroke(M.border, lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: MRadius.xs).stroke(M.border, lineWidth: 1) }
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.xs))
             }
             .buttonStyle(MPressStyle())
@@ -617,7 +663,7 @@ struct MSearchField: View {
         }
         .padding(.horizontal, 12).frame(height: 38)
         .background(M.inputBg)
-        .overlay(RoundedRectangle(cornerRadius: MRadius.md).stroke(focused ? accent : .clear, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: MRadius.md).stroke(focused ? accent : .clear, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
     }
 }

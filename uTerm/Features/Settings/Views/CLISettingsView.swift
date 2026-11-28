@@ -44,10 +44,7 @@ struct CLISettingsView: View {
                 ))
             }
             SettingsRow(label: String(localized: "允许 CLI 按需启动"), hint: String(localized: "uTerm 未运行时，utermctl 可以静默启动一个后台实例并等待接口就绪")) {
-                UDToggle(Binding(
-                    get: { backgroundSettings.allowOnDemandLaunch },
-                    set: { backgroundSettings.allowOnDemandLaunch = $0 }
-                ))
+                UDToggle(Bindable(backgroundSettings).allowOnDemandLaunch)
             }
             if let error = backgroundSettings.loginItemError {
                 SettingsInlineNote(tone: .danger, text: error)
@@ -71,7 +68,7 @@ struct CLISettingsView: View {
                 hint: String(localized: "本机的 AI 工具可以经 uTerm 使用你已保存的主机执行命令、读写文件、启停隧道")
             ) {
                 UDToggle(
-                    Binding(get: { settings.isEnabled }, set: { settings.isEnabled = $0 })
+                    Bindable(settings).isEnabled
                 )
             }
 
@@ -80,7 +77,7 @@ struct CLISettingsView: View {
                 hint: String(localized: "放开 run、SFTP 写入、端口转发启停与终端注入")
             ) {
                 UDToggle(
-                    Binding(get: { settings.allowMutations }, set: { settings.allowMutations = $0 })
+                    Bindable(settings).allowMutations
                 )
                 .disabled(!settings.isEnabled)
                 .opacity(settings.isEnabled ? 1 : 0.45)
@@ -219,6 +216,6 @@ struct CLISettingsView: View {
             .foregroundStyle(color)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Capsule(style: .continuous).fill(color.opacity(0.14)))
+            .background { Capsule(style: .continuous).fill(color.opacity(0.14)) }
     }
 }

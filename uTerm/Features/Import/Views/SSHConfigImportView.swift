@@ -34,7 +34,7 @@ struct SSHConfigImportView: View {
         .frame(minWidth: 680, minHeight: 520)
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(serverName: String(localized: "导入 SSH 配置")))
+        .background { WorkspaceWindowChrome(serverName: String(localized: "导入 SSH 配置")) }
         .onAppear { consumeInboxOrResetIfDone() }
         .onChange(of: ImportInbox.shared.serial) { _, _ in consumeInbox() }
         .onDisappear { cleanupStaging() }
@@ -175,7 +175,7 @@ struct SSHConfigImportView: View {
     private func tag(_ s: String, _ c: Color) -> some View {
         Text(s).font(.system(size: 9)).foregroundStyle(c)
             .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 3).fill(c.opacity(0.14)))
+            .background { RoundedRectangle(cornerRadius: 3).fill(c.opacity(0.14)) }
     }
 
     private func runImport() {
@@ -246,7 +246,7 @@ private struct ImportTitleBar: View {
             Spacer()
         }
         .frame(height: 38).frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 }

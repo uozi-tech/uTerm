@@ -29,7 +29,7 @@ struct SFTPInspector: View {
                 .font(.system(size: 24))
                 .foregroundStyle(UD.text4)
                 .frame(width: 56, height: 56)
-                .background(RoundedRectangle(cornerRadius: 14).fill(UD.fillFaint))
+                .background { RoundedRectangle(cornerRadius: 14).fill(UD.fillFaint) }
             VStack(spacing: 6) {
                 Text("未选择文件").font(.system(size: 14, weight: .medium))
                     .foregroundStyle(UD.text2)
@@ -105,7 +105,7 @@ struct SFTPInspector: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 11).padding(.vertical, 9)
                             // 代码块底用 panelHi（随主题）——检视器与表格同为卡面色。
-                            .background(RoundedRectangle(cornerRadius: 7).fill(UD.panelHi))
+                            .background { RoundedRectangle(cornerRadius: 7).fill(UD.panelHi) }
                     }
                 }
                 .padding(.horizontal, 22).padding(.bottom, 18)
@@ -144,7 +144,7 @@ struct SFTPInspector: View {
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity).frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 8).fill(UD.accent))
+            .background { RoundedRectangle(cornerRadius: 8).fill(UD.accent) }
             .shadow(color: UD.accent.opacity(0.45), radius: 7, y: 4)
         }
         .buttonStyle(.udPlain)
@@ -169,9 +169,11 @@ struct SFTPSecondaryButton: View {
             }
                 .foregroundStyle(danger ? UD.danger : UD.text2)
                 .frame(maxWidth: .infinity).frame(height: 32)
-                .background(RoundedRectangle(cornerRadius: 7)
-                    .fill(danger ? UD.danger.opacity(hover ? 0.18 : 0.12)
-                                 : (hover ? UD.rowHover : UD.fillFaint)))
+                .background {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(danger ? UD.danger.opacity(hover ? 0.18 : 0.12)
+                                     : (hover ? UD.rowHover : UD.fillFaint))
+                }
         }
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }

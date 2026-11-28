@@ -25,6 +25,8 @@ struct ConsoleChatView: View {
     @State private var bottomGap: CGFloat = 0
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var tailScroll = TailScrollCoalescer()
+    /// 滚完再核一次在不在底部的那一拍；用户自己滚、视图卸下时一起取消。
+    @State private var pinRetry: Task<Void, Never>?
     @FocusState private var composerFocused: Bool
 
     var body: some View {
@@ -104,6 +106,7 @@ struct ConsoleChatView: View {
                 if phase == .tracking || phase == .interacting {
                     followsTail = false
                     tailScroll.cancel()
+                    pinRetry?.cancel()
                 } else if phase == .idle {
                     followsTail = AgentScrollPolicy.isNearBottom(visibleMaxY: context.geometry.visibleRect.maxY,
                                                                  contentHeight: context.geometry.contentSize.height)
@@ -128,7 +131,10 @@ struct ConsoleChatView: View {
                 if hub.items.last?.role == .user { followsTail = true }
                 if followsTail { pinToBottom(proxy) }
             }
-            .onDisappear { tailScroll.cancel() }
+            .onDisappear {
+                tailScroll.cancel()
+                pinRetry?.cancel()
+            }
         }
     }
 
@@ -139,7 +145,10 @@ struct ConsoleChatView: View {
             // 滚到内容的底边（不是滚到底部那个标记的 id：从很远的地方跳过去时，懒栈按估的行高算那个标记的位置，
             // 实测每次都差 50pt、再滚也一样）。
             scrollPosition.scrollTo(edge: .bottom)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            pinRetry?.cancel()
+            pinRetry = Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
                 if followsTail, bottomGap > 1, attempts > 1 { pinToBottom(proxy, attempts: attempts - 1) }
             }
         }
@@ -577,7 +586,7 @@ private struct ConsoleAttachmentImage<Placeholder: View>: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: min(280, decoded.size.width), maxHeight: min(220, decoded.size.height))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border) }
             } else {
                 placeholder()
             }

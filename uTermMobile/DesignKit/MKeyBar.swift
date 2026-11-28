@@ -49,7 +49,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
                         MSegmented(items: tabs, selection: Binding(get: { panel }, set: { self.panel = $0 }))
                             .padding(.horizontal, 10).padding(.top, 8)
                     }
-                    ScrollView(.vertical, showsIndicators: true) {
+                    ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 12) { content(panel) }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,9 +64,10 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
             HStack(spacing: 6) {
                 // 两头各固定一个键，中间整排一起滚。分屏后一格很窄，固定的键不能再多。
                 leading().padding(.leading, rowPadding.leading)
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     HStack(spacing: 6) { row() }
                 }
+                .scrollIndicators(.hidden)
                 .mKeepsScrollContentInSafeArea()
                 trailing().padding(.trailing, rowPadding.trailing)
             }

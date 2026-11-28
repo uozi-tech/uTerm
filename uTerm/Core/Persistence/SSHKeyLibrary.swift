@@ -19,7 +19,7 @@ struct SSHKeyLibrary {
             profile.keyID = nil
         }
         context.delete(key)
-        try? context.save()
+        context.saveOrLog("删除密钥")
     }
 
     /// `keyID → 使用它的主机数`，一趟建好给列表查表用。

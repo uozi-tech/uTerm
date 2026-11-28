@@ -38,9 +38,8 @@ struct FingerprintsView: View {
                     MInsetRow(icon: "shield", label: h.displayAddress,
                               sub: "\(h.fingerprint) · \(h.keyTypeLabel)",
                               last: true,
-                              trailing: AnyView(
-                                Text(h.trustedDateText)
-                                    .font(M.mono(12)).foregroundStyle(M.text4)))
+                              trailing: Text(h.trustedDateText)
+                                  .font(M.mono(12)).foregroundStyle(M.text4))
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(M.card)
                         // 只放图标不带文字；不用 role: .destructive——那会在确认之前就把行乐观地划走。

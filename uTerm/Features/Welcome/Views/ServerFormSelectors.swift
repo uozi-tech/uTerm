@@ -28,8 +28,8 @@ struct KeySelectorView: View {
                 Chevron(open: open)
             }
             .padding(.horizontal, 10).frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accent : .clear, lineWidth: 1))
+            .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint) }
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accent : .clear, lineWidth: 1) }
         }
         .buttonStyle(.udPlain)
         .popover(isPresented: $open, arrowEdge: .bottom) {
@@ -82,7 +82,7 @@ struct KeySelectorView: View {
                 if isSel { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(UD.accent) }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isSel ? UD.accentSoft : Color.clear))
+            .background { RoundedRectangle(cornerRadius: 6).fill(isSel ? UD.accentSoft : Color.clear) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -110,8 +110,8 @@ struct JumpHostSelectorView: View {
                 Chevron(open: open)
             }
             .padding(.horizontal, 10).frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accent : .clear, lineWidth: 1))
+            .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint) }
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accent : .clear, lineWidth: 1) }
         }
         .buttonStyle(.udPlain)
         .popover(isPresented: $open, arrowEdge: .bottom) {
@@ -153,12 +153,12 @@ struct JumpHostSelectorView: View {
                 if let g = h.group, !g.isEmpty {
                     Text(g).font(.system(size: 10)).foregroundStyle(UD.text4)
                         .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(UD.fillFaint))
+                        .background { RoundedRectangle(cornerRadius: 3).fill(UD.fillFaint) }
                 }
                 if isSel { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(UD.accent) }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isSel ? UD.accentSoft : Color.clear))
+            .background { RoundedRectangle(cornerRadius: 6).fill(isSel ? UD.accentSoft : Color.clear) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -193,6 +193,6 @@ private struct KeyGlyph: View {
         RoundedRectangle(cornerRadius: size * 0.25)
             .fill(tint.opacity(0.14))
             .frame(width: size, height: size)
-            .overlay(Image(systemName: "key.fill").font(.system(size: size * 0.5)).foregroundStyle(tint))
+            .overlay { Image(systemName: "key.fill").font(.system(size: size * 0.5)).foregroundStyle(tint) }
     }
 }

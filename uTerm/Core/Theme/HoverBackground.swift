@@ -29,10 +29,10 @@ private struct HoverBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         let painted = content
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: cornerRadius)
                     .fill(backgroundColor)
-            )
+            }
         if let rowID {
             painted.rowHover(rowHover, id: rowID) { isHovering = $0 }
         } else {
@@ -86,10 +86,10 @@ private struct IconButtonHover: ViewModifier {
         content
             .foregroundStyle(isHovering ? UD.text
                                         : UD.text2)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: cornerRadius)
                     .fill(isHovering ? UD.panelHover : .clear)
-            )
+            }
             .hoverGated { isHovering = $0 }
     }
 }
@@ -116,10 +116,10 @@ private struct WSIconButtonHover: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(isHovering ? UD.text : UD.text2)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: cornerRadius)
                     .fill(isHovering ? UD.panelHover : .clear)
-            )
+            }
             .hoverGated { isHovering = $0 }
     }
 }

@@ -73,7 +73,7 @@ struct MobileAgentChat: View {
                         // 输入区挂成底部 bar：随键盘上浮，消息从它下面滚过（iOS 26 有边缘虚化）。
                         .mAgentBottomBar { bottomBar }
                 }
-                .background(commandReturnShortcut)
+                .background { commandReturnShortcut }
             }
         }
         // 与终端同一个工作面（Agent 与终端在同一条会话标签栏下切换，底色不跳）。
@@ -295,7 +295,7 @@ struct MobileAgentChat: View {
                 Label("显示更早的 \(min(hidden, AgentMessageWindow.step)) 条", systemImage: "chevron.up")
                     .font(M.sans(12)).foregroundStyle(M.text3)
                     .padding(.horizontal, 12).frame(height: 32)
-                    .background(Capsule().fill(M.fillFaint))
+                    .background { Capsule().fill(M.fillFaint) }
                     .contentShape(Capsule())
             }
             .buttonStyle(MPressStyle())

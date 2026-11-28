@@ -278,7 +278,7 @@ struct ForwardEditorSheet: View {
                         .foregroundStyle(UD.accentInk)
                         .padding(.horizontal, 8)
                         .frame(height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(UD.accentSoft))
+                        .background { RoundedRectangle(cornerRadius: 5).fill(UD.accentSoft) }
                 }
                 .buttonStyle(.udPlain)
             }
@@ -323,7 +323,7 @@ struct ForwardEditorSheet: View {
         .accessibilityLabel("命令预览：\(previewCommand)")
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Self.commandPreviewBackground))
+        .background { RoundedRectangle(cornerRadius: 8).fill(Self.commandPreviewBackground) }
     }
 
     private var footer: some View {

@@ -73,7 +73,7 @@ struct ServerFormView: View {
         .frame(width: 540)
         .frame(maxHeight: 640)
         .background(UD.bg)
-        .background(WorkspaceWindowAppearance())
+        .background { WorkspaceWindowAppearance() }
         .onAppear(perform: loadForEditing)
         // 首连未知主机的信任弹窗 —— 测试连接走与正式连接一致的 host-key TOFU 流程。
         .hostKeySheet(hostKeyRelay)
@@ -209,10 +209,10 @@ struct ServerFormView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(ServerFormLayout.infoCardPadding)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(UD.accent.opacity(0.11))
-                )
+                }
             }
         }
     }

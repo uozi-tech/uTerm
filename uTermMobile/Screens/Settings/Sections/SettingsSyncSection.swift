@@ -14,7 +14,7 @@ struct SettingsSyncSection: View {
 
     var body: some View {
         MInsetGroup(header: String(localized: "同步"), footer: ChatRetentionPresentation.footer(for: chatRetentionDays, platform: .iOS)) {
-            MInsetRow(icon: "icloud", label: String(localized: "iCloud 同步"), trailing: AnyView(cloudBadge))
+            MInsetRow(icon: "icloud", label: String(localized: "iCloud 同步"), trailing: cloudBadge)
             MInsetRow(icon: "diag", label: String(localized: "同步诊断"), sub: diagnosticsSubtitle,
                       chevron: true, onTap: showDiagnostics)
             ChatRetentionRow(days: $chatRetentionDays, last: true)
@@ -40,8 +40,7 @@ struct ChatRetentionRow: View {
 
     var body: some View {
         MInsetRow(icon: "clock", label: String(localized: "AI 对话保留"), last: last,
-                  trailing: AnyView(
-                      MMenu {
+                  trailing: MMenu {
                           ForEach(ChatRetentionPresentation.options, id: \.days) { option in
                               Button(option.label) { days = option.days }
                           }
@@ -51,6 +50,6 @@ struct ChatRetentionRow: View {
                                   .font(M.sans(15)).foregroundStyle(M.text2)
                               MIcon(name: "chev-down", size: 11, color: M.text4)
                           }
-                      }))
+                      })
     }
 }

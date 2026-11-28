@@ -24,7 +24,7 @@ struct GroupStore {
                                        isPinned: false, sortOrder: maxOrder))
             count += 1
         }
-        try? context.save()
+        context.saveOrLog("补建分组")
     }
 
     /// 按名取 ServerGroup；缺则建并返回。
@@ -38,7 +38,7 @@ struct GroupStore {
                             isPinned: false,
                             sortOrder: (existing.map(\.sortOrder).max() ?? -1) + 1)
         context.insert(g)
-        try? context.save()
+        context.saveOrLog("新建分组")
         return g
     }
 
@@ -102,7 +102,7 @@ struct GroupStore {
             p.group = trimmed
         }
         group.name = trimmed
-        try? context.save()
+        context.saveOrLog("重命名分组")
         return true
     }
 
@@ -113,11 +113,11 @@ struct GroupStore {
             p.group = nil
         }
         context.delete(group)
-        try? context.save()
+        context.saveOrLog("删除分组")
     }
 
-    func setColor(_ group: ServerGroup, hex: String) { group.colorHex = hex; try? context.save() }
-    func setPinned(_ group: ServerGroup, _ pinned: Bool) { group.isPinned = pinned; try? context.save() }
+    func setColor(_ group: ServerGroup, hex: String) { group.colorHex = hex; context.saveOrLog("改分组颜色") }
+    func setPinned(_ group: ServerGroup, _ pinned: Bool) { group.isPinned = pinned; context.saveOrLog("置顶分组") }
 
     /// 拖拽排序后按给定可视顺序重写 `sortOrder`（0…n）。只改有变化的行，幂等。
     func reorder(_ ordered: [ServerGroup]) {
@@ -126,12 +126,12 @@ struct GroupStore {
             g.sortOrder = i
             changed = true
         }
-        if changed { try? context.save() }
+        if changed { context.saveOrLog("调整分组顺序") }
     }
 
     /// 把 profile 加入组（从原组移走；单组归属）。
-    func addMember(_ profile: ServerProfile, to name: String) { profile.group = name; try? context.save() }
-    func removeMember(_ profile: ServerProfile) { profile.group = nil; try? context.save() }
+    func addMember(_ profile: ServerProfile, to name: String) { profile.group = name; context.saveOrLog("把主机加入分组") }
+    func removeMember(_ profile: ServerProfile) { profile.group = nil; context.saveOrLog("把主机移出分组") }
 
     /// 某名的成员。读 @Model 属性 → `@MainActor`（默认隔离，不要标 nonisolated）。
     static func members(of name: String, in profiles: [ServerProfile]) -> [ServerProfile] {

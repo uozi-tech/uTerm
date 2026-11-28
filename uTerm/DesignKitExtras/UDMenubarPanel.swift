@@ -20,11 +20,11 @@ struct UDMenubarPanel: View {
         }
         .frame(width: 340)
         .background(UD.overlayHi)
-        .overlay(
+        .overlay {
             // 浮层细发丝边：单层 UD.border（白 7% / 黑 10%）。
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(UD.border, lineWidth: 1)
-        )
+        }
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .udShadow(.lg)
     }
@@ -121,10 +121,10 @@ private struct UDMenubarIconButton: View {
                 .font(UD.font(12))
                 .foregroundStyle(UD.text3)
                 .frame(width: 24, height: 24)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: UD.Radius.sm)
                         .fill(hovered ? UD.panelHover : .clear)
-                )
+                }
                 .contentShape(RoundedRectangle(cornerRadius: UD.Radius.sm))
         }
         .buttonStyle(.udPlain)
@@ -146,10 +146,10 @@ private struct UDMenubarPill: View {
                 .foregroundStyle(selected ? UD.text : UD.text3)
                 .padding(.vertical, 4)
                 .padding(.horizontal, 10)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: 7)
                         .fill(selected ? UD.dyn(.white(0.08), .black(0.08)) : .clear)
-                )
+                }
                 .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.udPlain)
@@ -188,21 +188,21 @@ private struct UDMenubarRunningRow: View {
                     .foregroundStyle(UD.accentInk)
                     .padding(.vertical, 4)
                     .padding(.horizontal, 12)
-                    .background(
+                    .background {
                         // 「驾驶舱」高亮：accent 14% 底 + accent 文字、无描边（v2）。
                         RoundedRectangle(cornerRadius: 7)
                             .fill(UD.accentSoft)
-                    )
+                    }
                     .contentShape(RoundedRectangle(cornerRadius: 7))
             }
             .buttonStyle(.udPlain)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 10)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: UD.Radius.sm)
                 .fill(hovered ? UD.rowHover : .clear)
-        )
+        }
         .contentShape(RoundedRectangle(cornerRadius: UD.Radius.sm))
         .onHover { hovered = $0 }
     }
@@ -236,10 +236,10 @@ private struct UDMenubarActionRow: View {
             }
             .padding(.vertical, 8)
             .padding(.horizontal, 10)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: UD.Radius.sm)
                     .fill(hovered ? UD.rowHover : .clear)
-            )
+            }
             .contentShape(RoundedRectangle(cornerRadius: UD.Radius.sm))
         }
         .buttonStyle(.udPlain)

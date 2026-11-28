@@ -51,23 +51,25 @@ struct FilesSessionBody: View {
                 // 不再把整个标签翻成「连接失败」页。
                 .alert("操作失败", isPresented: Binding(
                     get: { controller.transientError != nil },
-                    set: { if !$0 { controller.clearTransientError() } })) {
+                    set: { if !$0 { controller.clearTransientError() } }),
+                    presenting: controller.transientError) { _ in
                     Button("好", role: .cancel) { controller.clearTransientError() }
-                } message: {
-                    Text(controller.transientError ?? "")
+                } message: { message in
+                    Text(message)
                 }
             if case .connected = controller.state { footerBar }
         }
         // 整格一个工作面：路径条 / 列表 / 底栏同底色，区块之间只用 hairline。
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
         .alert("删除「\(pendingDelete?.entry.name ?? "")」？",
-               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+               presenting: pendingDelete) { t in
             Button("删除", role: .destructive) {
-                if let t = pendingDelete { controller.delete(t.entry, in: t.directory); pendingDelete = nil }
+                controller.delete(t.entry, in: t.directory); pendingDelete = nil
             }
             Button("取消", role: .cancel) { pendingDelete = nil }
-        } message: {
-            if pendingDelete?.entry.isDirectory == true {
+        } message: { t in
+            if t.entry.isDirectory {
                 Text("文件夹里的全部内容都会一并删除。此操作无法撤销。")
             }
         }

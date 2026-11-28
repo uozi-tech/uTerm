@@ -847,6 +847,35 @@
         }
       }
     },
+    "[图片：%@]" : {
+      "comment" : "Markdown 里没画出来的图片：占位文字，后面是图片地址",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[Image: %@]"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[画像：%@]"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[이미지: %@]"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[圖片：%@]"
+          }
+        }
+      }
+    },
     "[执行超时：%@]" : {
       "localizations" : {
         "en" : {
@@ -1347,6 +1376,63 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%1$@」符合多條規則：%2$@；請改用 UUID"
+          }
+        }
+      }
+    },
+    "「%@」和保存在钥匙串里的 API Key 会一起删除，不能恢复。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” and the API key saved in the keychain will both be deleted. This can’t be undone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」とキーチェーンに保存された API キーが一緒に削除されます。元に戻せません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 및 키체인에 저장된 API 키가 함께 삭제됩니다. 되돌릴 수 없습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」和儲存在鑰匙圈裡的 API Key 會一起刪除，無法復原。"
+          }
+        }
+      }
+    },
+    "「%@」太大（上限 %lld MB）" : {
+      "comment" : "控制台聊天：附件超过上限",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is too large (limit %lld MB)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」が大きすぎます（上限 %lld MB）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 파일이 너무 큽니다(최대 %lld MB)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」太大（上限 %lld MB）"
           }
         }
       }
@@ -13722,6 +13808,7 @@
       }
     },
     "Replace" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13750,6 +13837,7 @@
       }
     },
     "Replace All (⌘Enter)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13806,6 +13894,7 @@
       }
     },
     "Search" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -19268,6 +19357,34 @@
         }
       }
     },
+    "主机已保存，但密码没能存进钥匙串：%@。请解锁钥匙串后重新编辑这台主机，再填一次密码。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The host was saved, but its password couldn’t be stored in the keychain: %@. Unlock the keychain, then edit this host and enter the password again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストは保存されましたが、パスワードをキーチェーンに保存できませんでした：%@。キーチェーンのロックを解除してから、このホストを編集してパスワードをもう一度入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트는 저장되었지만 암호를 키체인에 저장하지 못했습니다: %@. 키체인 잠금을 해제한 후 이 호스트를 편집해 암호를 다시 입력하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機已儲存，但密碼沒能存進鑰匙圈：%@。請解鎖鑰匙圈後重新編輯這台主機，再輸入一次密碼。"
+          }
+        }
+      }
+    },
     "主机已删除" : {
       "localizations" : {
         "en" : {
@@ -19460,6 +19577,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主機沒有確認寫入，請檢查登入 shell 和主目錄的寫入權限"
+          }
+        }
+      }
+    },
+    "主机没能保存：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the host: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストを保存できませんでした：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트를 저장하지 못했습니다: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機沒能儲存：%@"
           }
         }
       }
@@ -20782,6 +20927,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "任務"
+          }
+        }
+      }
+    },
+    "会关掉公网接入，并删掉这台 Mac 上的中继配置（含成员密钥）。之后要重新导入配置才能经公网连接。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This turns off internet access and deletes the relay configuration on this Mac, including the member key. To connect over the internet again, you’ll need to import the configuration again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インターネット経由の接続がオフになり、この Mac のリレー構成（メンバーキーを含む）が削除されます。再びインターネット経由で接続するには、構成をもう一度読み込む必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인터넷 접속이 꺼지고 이 Mac의 릴레이 구성(멤버 키 포함)이 삭제됩니다. 다시 인터넷으로 연결하려면 구성을 다시 가져와야 합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "會關閉公網連入，並刪除這台 Mac 上的中繼設定（含成員金鑰）。之後要重新匯入設定才能經公網連線。"
           }
         }
       }
@@ -23526,6 +23699,34 @@
         }
       }
     },
+    "全词匹配" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whole Word"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "単語単位"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단어 단위"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全字匹配"
+          }
+        }
+      }
+    },
     "全选" : {
       "localizations" : {
         "en" : {
@@ -23732,6 +23933,62 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部回復預設值"
+          }
+        }
+      }
+    },
+    "全部替换" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace All"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべて置換"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 바꾸기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部取代"
+          }
+        }
+      }
+    },
+    "全部替换（⌘↩）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace All (⌘↩)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべて置換（⌘↩）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 바꾸기(⌘↩)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部取代（⌘↩）"
           }
         }
       }
@@ -26976,6 +27233,34 @@
         }
       }
     },
+    "删除模型服务？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Model Service?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルサービスを削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델 서비스를 삭제할까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除模型服務？"
+          }
+        }
+      }
+    },
     "删除此密钥" : {
       "localizations" : {
         "en" : {
@@ -28129,6 +28414,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "動手前先問我手機連線用的網域或公用 IP。監聽連接埠讓安裝腳本隨機挑一個，裝完告訴我是哪個，提醒我在安全群組放行它的 TCP 和 UDP。"
+          }
+        }
+      }
+    },
+    "区分大小写" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Match Case"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大文字と小文字を区別"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대소문자 구분"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區分大小寫"
           }
         }
       }
@@ -40895,6 +41208,34 @@
         }
       }
     },
+    "已收起" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapsed"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "折りたたみ済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "접힘"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已收合"
+          }
+        }
+      }
+    },
     "已改为下载到本地打开。" : {
       "localizations" : {
         "en" : {
@@ -52703,6 +53044,34 @@
         }
       }
     },
+    "无法删除模型服务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t Delete Model Service"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルサービスを削除できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델 서비스를 삭제할 수 없음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法刪除模型服務"
+          }
+        }
+      }
+    },
     "无法到达 %@：主机不可达" : {
       "localizations" : {
         "en" : {
@@ -52815,6 +53184,34 @@
         }
       }
     },
+    "无法在后台继续运行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t Keep Running in the Background"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドで実行を続けられません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드에서 계속 실행할 수 없음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法在背景繼續執行"
+          }
+        }
+      }
+    },
     "无法导入中继" : {
       "localizations" : {
         "en" : {
@@ -52867,6 +53264,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法匯入中繼設定"
+          }
+        }
+      }
+    },
+    "无法导出中继配置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t Export Relay Configuration"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リレー構成を書き出せません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴레이 구성을 내보낼 수 없음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法匯出中繼設定"
           }
         }
       }
@@ -53992,6 +54417,34 @@
         }
       }
     },
+    "无法重命名设备" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t Rename Device"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイス名を変更できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 이름을 변경할 수 없음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法重新命名裝置"
+          }
+        }
+      }
+    },
     "无法重新开始这个会话" : {
       "localizations" : {
         "en" : {
@@ -54817,6 +55270,34 @@
         }
       }
     },
+    "显示替换" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Replace"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "置換を表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바꾸기 보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示取代"
+          }
+        }
+      }
+    },
     "显示简介" : {
       "localizations" : {
         "en" : {
@@ -55488,6 +55969,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "替 %@ 填寫密碼"
+          }
+        }
+      }
+    },
+    "替换" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "置換"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바꾸기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取代"
           }
         }
       }
@@ -59650,6 +60159,35 @@
         }
       }
     },
+    "橙色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orange"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オレンジ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주황색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "橙色"
+          }
+        }
+      }
+    },
     "欢迎页" : {
       "comment" : "启动时：显示欢迎页",
       "localizations" : {
@@ -59703,6 +60241,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正規表示式不正確：%@"
+          }
+        }
+      }
+    },
+    "正则表达式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regular Expression"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正規表現"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정규 표현식"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正規表示式"
           }
         }
       }
@@ -64707,6 +65273,34 @@
         }
       }
     },
+    "清除" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消去"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지우기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除"
+          }
+        }
+      }
+    },
     "清除已完成" : {
       "localizations" : {
         "en" : {
@@ -64759,6 +65353,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "清除配對碼"
+          }
+        }
+      }
+    },
+    "灰色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gray"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グレイ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "회색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "灰色"
           }
         }
       }
@@ -65406,6 +66029,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "現在無法連線這台 Mac"
+          }
+        }
+      }
+    },
+    "琥珀色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Amber"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アンバー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호박색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "琥珀色"
           }
         }
       }
@@ -68257,6 +68909,7 @@
       }
     },
     "移除「%@」" : {
+      "comment" : "控制台聊天：移除待发的附件",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -68341,6 +68994,7 @@
       }
     },
     "移除中继" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -68364,6 +69018,62 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除中繼"
+          }
+        }
+      }
+    },
+    "移除中继？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Relay?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リレーを削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴레이를 제거할까요?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除中繼？"
+          }
+        }
+      }
+    },
+    "移除中继…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Relay…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リレーを削除…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴레이 제거…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除中繼…"
           }
         }
       }
@@ -70179,6 +70889,35 @@
         }
       }
     },
+    "粉色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pink"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ピンク"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "분홍색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粉紅色"
+          }
+        }
+      }
+    },
     "粘贴" : {
       "localizations" : {
         "en" : {
@@ -70375,6 +71114,34 @@
         }
       }
     },
+    "系统此刻没有允许。离开 App 约 30 秒后终端会暂停，可以稍后再试一次。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The system didn’t allow it right now. About 30 seconds after you leave the app, the terminal will pause. You can try again later."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在システムに許可されませんでした。App を離れて約 30 秒後にターミナルは一時停止します。あとでもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 시스템이 허용하지 않았습니다. 앱을 떠나고 약 30초 후 터미널이 일시 정지됩니다. 나중에 다시 시도해 보세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統此刻沒有允許。離開 App 約 30 秒後終端機會暫停，可以稍後再試一次。"
+          }
+        }
+      }
+    },
     "系统等宽" : {
       "localizations" : {
         "en" : {
@@ -70399,6 +71166,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系統等寬"
+          }
+        }
+      }
+    },
+    "红色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Red"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "レッド"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "빨간색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紅色"
+          }
+        }
+      }
+    },
+    "紫色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purple"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パープル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보라색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紫色"
           }
         }
       }
@@ -71393,6 +72218,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "續接下一步"
+          }
+        }
+      }
+    },
+    "绿色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Green"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グリーン"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초록색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "綠色"
           }
         }
       }
@@ -72746,6 +73600,35 @@
         }
       }
     },
+    "自定义颜色" : {
+      "comment" : "分组颜色：不在色板里的颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Color"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタムカラー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 지정 색상"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂顏色"
+          }
+        }
+      }
+    },
     "自然语言 · 描述你想让 AI 做什么" : {
       "localizations" : {
         "en" : {
@@ -72838,6 +73721,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取得失敗：%@"
+          }
+        }
+      }
+    },
+    "蓝色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blue"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブルー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파란색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "藍色"
           }
         }
       }
@@ -81597,6 +82509,34 @@
         }
       }
     },
+    "这条命令和它的全部执行日志都会删除，此操作无法撤销。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This command and all of its run logs will be deleted. This can’t be undone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコマンドとそのすべての実行ログが削除されます。この操作は取り消せません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 명령과 모든 실행 로그가 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這條指令和它的全部執行記錄都會刪除，此操作無法還原。"
+          }
+        }
+      }
+    },
     "这条记录太大（%@），没有显示" : {
       "localizations" : {
         "en" : {
@@ -85054,6 +85994,7 @@
       }
     },
     "通 " : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -85077,6 +86018,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "通 "
+          }
+        }
+      }
+    },
+    "通 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Succeeded %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "成功 %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "성공 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通 %@"
           }
         }
       }
@@ -87489,6 +88458,34 @@
         }
       }
     },
+    "隐藏替换" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Replace"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "置換を隠す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바꾸기 숨기기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏取代"
+          }
+        }
+      }
+    },
     "隐藏等效命令" : {
       "localizations" : {
         "en" : {
@@ -87850,6 +88847,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要登入"
+          }
+        }
+      }
+    },
+    "青色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teal"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ティール"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "청록색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "青色"
           }
         }
       }
@@ -88455,6 +89481,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "驗證身分"
+          }
+        }
+      }
+    },
+    "黄绿色" : {
+      "comment" : "分组颜色",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lime"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연두색"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "黃綠色"
           }
         }
       }

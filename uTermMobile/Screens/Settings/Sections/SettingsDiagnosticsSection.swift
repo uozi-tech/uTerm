@@ -12,8 +12,7 @@ struct SettingsDiagnosticsSection: View {
     var body: some View {
         MInsetGroup(header: String(localized: "诊断"), footer: LogLevel.settingsHint) {
             MInsetRow(icon: "diag", label: String(localized: "日志等级"), last: true,
-                      trailing: AnyView(
-                          MMenu {
+                      trailing: MMenu {
                               ForEach(LogLevel.allCases) { level in
                                   Button(level.localizedLabel) { logLevel.wrappedValue = level }
                               }
@@ -23,7 +22,7 @@ struct SettingsDiagnosticsSection: View {
                                       .font(M.sans(15)).foregroundStyle(M.text2)
                                   MIcon(name: "chev-down", size: 11, color: M.text4)
                               }
-                          }))
+                          })
         }
         #if DEBUG
         DebugLayoutDiagnosticsGroup()
@@ -39,7 +38,7 @@ private struct DebugLayoutDiagnosticsGroup: View {
     var body: some View {
         MInsetGroup(header: String(localized: "调试"), footer: String(localized: "在屏幕左下角显示安全区、状态栏保留区与终端视图几何，供截图排查布局。仅 Debug 构建可见。")) {
             MInsetRow(label: String(localized: "布局诊断"), last: true,
-                      trailing: AnyView(MSwitch(String(localized: "布局诊断"), on: $layoutDiagnostics)))
+                      trailing: MSwitch(String(localized: "布局诊断"), on: $layoutDiagnostics))
         }
     }
 }

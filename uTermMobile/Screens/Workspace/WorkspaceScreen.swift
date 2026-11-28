@@ -674,7 +674,7 @@ struct WorkspaceScreen: View {
                 drag: tabDrag,
                 frames: stripFrames,
                 onDragTab: { tabDrag.begin($0) },
-                closePrompt: Binding(get: { closeFlow.pending }, set: { closeFlow.pending = $0 }),
+                closePrompt: $closeFlow.pending,
                 onConfirmClose: confirmClose)
             // 标签主体不在这里，见 `tabBodies`；这里只留位置。
             Group {

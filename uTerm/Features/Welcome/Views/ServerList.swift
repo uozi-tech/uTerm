@@ -257,21 +257,21 @@ private struct ServerRowDragModifier: ViewModifier {
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
-    /// 落点一直挂着、由 delegate 按 `reorderEnabled` 决定接不接：按它用 if/else 挂修饰符的话，
-    /// 搜索框输入第一个字（不能排序了）就改了每一行的结构身份，整列重建。
-    /// `dragEnabled` 是探针用的固定配置，不会在运行中变，照旧分支。
+    /// 不能排序（搜索 / 筛选）时不挂落点：每个落点在 AppKit 里是一个视图，2000 行的列表滚动时
+    /// 跟着建建拆拆（`WelcomeServerListHoverGateTests` 量的就是这个）。代价是开始搜索那一下各行的结构身份变一次。
     @ViewBuilder
     func body(content: Content) -> some View {
         if !dragEnabled {
             content
-        } else {
+        } else if reorderEnabled {
             draggable(content)
                 .onDrop(of: [.text], delegate: ServerRowReorderDropDelegate(
                     targetID: profileID,
-                    enabled: reorderEnabled,
                     draggingProfileID: $draggingProfileID,
                     onMove: onMove
                 ))
+        } else {
+            draggable(content)
         }
     }
 
@@ -285,27 +285,25 @@ private struct ServerRowDragModifier: ViewModifier {
 
 private struct ServerRowReorderDropDelegate: DropDelegate {
     let targetID: UUID
-    /// 此刻能不能排序（搜索 / 筛选时不能）。不能时整个落点不接。
-    let enabled: Bool
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
     /// 只接本列表正在进行的拖拽：没有在拖的主机时（别的 App 拖进来的文字等）不接。
     func validateDrop(info: DropInfo) -> Bool {
-        enabled && draggingProfileID != nil
+        draggingProfileID != nil
     }
 
     func dropEntered(info: DropInfo) {
-        guard enabled, let sourceID = draggingProfileID, sourceID != targetID else { return }
+        guard let sourceID = draggingProfileID, sourceID != targetID else { return }
         onMove(sourceID, targetID)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: enabled ? .move : .forbidden)
+        DropProposal(operation: .move)
     }
 
     func performDrop(info: DropInfo) -> Bool {
         draggingProfileID = nil
-        return enabled
+        return true
     }
 }

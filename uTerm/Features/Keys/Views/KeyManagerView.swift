@@ -38,7 +38,7 @@ struct KeyManagerView: View {
         // 暗夜标题栏）——后者正是「chrome 还是系统默认暗夜配色」的来源。
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(serverName: String(localized: "密钥管理")))
+        .background { WorkspaceWindowChrome(serverName: String(localized: "密钥管理")) }
         .overlay { deleteConfirmOverlay }
         .onAppear { if selectedID == nil { selectedID = keys.first?.id } }
     }
@@ -106,9 +106,9 @@ struct KeyManagerView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 20).padding(.horizontal, 12)
-        .overlay(RoundedRectangle(cornerRadius: 8)
+        .overlay { RoundedRectangle(cornerRadius: 8)
             .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
-            .foregroundStyle(UD.border))
+            .foregroundStyle(UD.border) }
         .padding(12)
     }
 
@@ -121,7 +121,7 @@ struct KeyManagerView: View {
                 onCancel: { generating = false },
                 onCreate: { created in
                     modelContext.insert(created)
-                    try? modelContext.save()
+                    save("新生成的密钥")
                     selectedID = created.id
                     generating = false
                 })
@@ -131,15 +131,15 @@ struct KeyManagerView: View {
                 onCancel: { importing = false },
                 onCreate: { created in
                     modelContext.insert(created)
-                    try? modelContext.save()
+                    save("导入的密钥")
                     selectedID = created.id
                     importing = false
                 })
         } else if let key = selected {
             KeyDetailView(
                 key: key,
-                usedByNames: usedByNames(for: key),
-                onRename: { newName in key.name = newName; try? modelContext.save() },
+                usedBy: hostsUsing(key),
+                onRename: { newName in key.name = newName; save("密钥改名") },
                 onDelete: { pendingDelete = key })
             .id(key.id)
         } else {
@@ -174,8 +174,8 @@ struct KeyManagerView: View {
 
     /// `keyID → 使用该密钥的主机数`，一趟建好给列表查表用。
     private var hostCounts: [UUID: Int] { SSHKeyLibrary.usageCounts(profiles) }
-    private func usedByNames(for key: SSHKey) -> [String] {
-        profilesUsing(key).map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    private func hostsUsing(_ key: SSHKey) -> [ServerProfile] {
+        profilesUsing(key).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     // MARK: - 动作
@@ -190,6 +190,15 @@ struct KeyManagerView: View {
         importing = true
         generating = false
         selectedID = nil
+    }
+
+    /// 存盘失败不静默吞掉：记一笔，iCloud 同步出问题时查得到（数据仍在内存里，下次存盘会带上）。
+    private func save(_ what: String) {
+        do {
+            try modelContext.save()
+        } catch {
+            AppLogger.error("保存\(what)失败：\(error.localizedDescription)", category: "keys")
+        }
     }
 
     private func select(_ key: SSHKey) {
@@ -233,8 +242,8 @@ private struct KeyRow: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 6)
-            .fill(selected ? UD.rowSelected : Color.clear))
+        .background { RoundedRectangle(cornerRadius: 6)
+            .fill(selected ? UD.rowSelected : Color.clear) }
         .padding(.horizontal, 6)
     }
 }
@@ -252,8 +261,8 @@ private struct KeyAvatar: View {
         RoundedRectangle(cornerRadius: size * 0.25)
             .fill(tint.opacity(0.14))
             .frame(width: size, height: size)
-            .overlay(Image(systemName: "key.fill")
-                .font(.system(size: size * 0.45)).foregroundStyle(tint))
+            .overlay { Image(systemName: "key.fill")
+                .font(.system(size: size * 0.45)).foregroundStyle(tint) }
     }
 }
 
@@ -281,7 +290,7 @@ private struct KeysTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) {
             Rectangle().fill(UD.border).frame(height: 1)
         }

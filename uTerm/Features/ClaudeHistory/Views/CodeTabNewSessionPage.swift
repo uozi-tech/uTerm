@@ -119,8 +119,10 @@ struct CodeTabNewSessionPage: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
-                .fill(open ? UD.button2Hover : UD.button2))
+            .background {
+                RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
+                    .fill(open ? UD.button2Hover : UD.button2)
+            }
             .contentShape(RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous))
         } content: {
             // 点开时才算候选（本机那一份要逐个看目录还在不在）。

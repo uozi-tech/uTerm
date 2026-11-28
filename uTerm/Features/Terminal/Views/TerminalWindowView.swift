@@ -105,8 +105,8 @@ struct TerminalWindowView: View {
         }
     }
 
-    @ViewBuilder
-    private func terminalBody(server: ServerProfile, windowID: TerminalWindowID) -> some View {
+    /// 窗口内容和挂在窗口上的绑定、关窗守卫（和下面的修饰链拆开：写在一起类型检查会超时）。
+    private func terminalContent(server: ServerProfile) -> some View {
         VStack(spacing: 0) {
             TerminalWindowTitleBar(
                 host: server.displayEndpoint,
@@ -141,17 +141,26 @@ struct TerminalWindowView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.pageBg)
-        .background(WorkspaceWindowChrome(
-            serverName: ServerChromeTitle.terminalWindowTitle(serverName: server.name,
-                                                              groupName: server.group),
-            background: WS.canvasNSColor))
-        .background(WorkspaceCloseShortcutInstaller { window in
-            handleCloseShortcut(window: window)
-        })
-        .background(HeldWindowTrackerBinding(tracker: workspace.windowTracker))
+        .background {
+            WorkspaceWindowChrome(
+                serverName: ServerChromeTitle.terminalWindowTitle(serverName: server.name,
+                                                                  groupName: server.group),
+                background: WS.canvasNSColor)
+        }
+        .background {
+            WorkspaceCloseShortcutInstaller { window in
+                handleCloseShortcut(window: window)
+            }
+        }
+        .background { HeldWindowTrackerBinding(tracker: workspace.windowTracker) }
         // 关窗前先存编辑器里改了没存的文件（自动保存还没到点的那一秒也算）。
-        .background(EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }))
-        .background(TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }))
+        .background { EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }) }
+        .background { TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }) }
+    }
+
+    @ViewBuilder
+    private func terminalBody(server: ServerProfile, windowID: TerminalWindowID) -> some View {
+        terminalContent(server: server)
         .commandPalette(model: palette) { terminalCommandItems(server: server) }
         // 把本窗口的终端会话接进跨窗口注册表（CLI 的 terminals / read / send）。
         .modifier(TerminalRegistryBinding(
@@ -159,9 +168,11 @@ struct TerminalWindowView: View {
             windowID: windowID.id,
             windowKind: TerminalWindowKind.terminal))
         // 登记成「在终端中打开」的落点：别处打开主机时作为新标签送进来。
-        .background(TerminalWindowRouterBinding(windowID: windowID.id) { serverID in
-            openTab(serverID: serverID)
-        })
+        .background {
+            TerminalWindowRouterBinding(windowID: windowID.id) { serverID in
+                openTab(serverID: serverID)
+            }
+        }
         .onChange(of: controlActiveState, initial: true) { _, state in
             if state == .key { TerminalWindowRouter.shared.markActive(windowID: windowID.id) }
         }
@@ -170,11 +181,7 @@ struct TerminalWindowView: View {
         }
         // Agent run_command 真实执行器：每台服务器解析一次认证材料并注入。
         // 失败（缺密码 / 私钥等）→ try? 吞掉、executor 留 nil → Agent 退化为纯文本对话。
-        .task(id: server.id) {
-            guard !isCatalog else { return }
-            workspace.assistantModel.executor = (try? WorkspaceCommandExecutorFactory.make(
-                server: server, container: modelContext.container))?.executor
-        }
+        .task(id: server.id) { installExecutor(for: server) }
         // 全局 CommandGroup 通知广播到所有窗口；controlActiveState == .key 守卫，只让
         // 前台窗口响应。分屏命令仅终端模式生效。
         // ⌘S：终端区里的文件标签（⌘ 点的路径、程序请求预览的文件）。编辑器聚焦时通知里带着正在编辑的文档。
@@ -202,6 +209,13 @@ struct TerminalWindowView: View {
             assistant: workspace.assistantModel,
             providers: providers,
             activeProviderIDString: activeProviderIDString))
+    }
+
+    /// Agent 的 run_command 执行器（单独成函数：写在修饰链的闭包里类型检查会超时）。
+    private func installExecutor(for server: ServerProfile) {
+        guard !isCatalog else { return }
+        let made = try? WorkspaceCommandExecutorFactory.make(server: server, container: modelContext.container)
+        workspace.assistantModel.executor = made?.executor
     }
 
     /// 在活动组里开一个连 `serverID` 的新标签并切回终端模式。主机已被删除则忽略。
@@ -385,7 +399,7 @@ struct TerminalWindowTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle(fill: WS.canvasNSColor))
+        .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 }
 
@@ -400,7 +414,7 @@ struct TerminalModeToggle: View {
             segment(.agent, label: "Agent", systemImage: "sparkles")
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8).fill(UD.fillFaint))
+        .background { RoundedRectangle(cornerRadius: 8).fill(UD.fillFaint) }
     }
 
     private func segment(_ m: TerminalWindowContentMode, label: String, systemImage: String) -> some View {
@@ -415,7 +429,7 @@ struct TerminalModeToggle: View {
             .foregroundStyle(active ? .white : UD.text3)
             .padding(.horizontal, 10)
             .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6).fill(active ? UD.accent : .clear))
+            .background { RoundedRectangle(cornerRadius: 6).fill(active ? UD.accent : .clear) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)

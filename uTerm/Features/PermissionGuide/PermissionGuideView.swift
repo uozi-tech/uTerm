@@ -42,7 +42,7 @@ struct PermissionGuideView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(UD.pageBg)
         .contentSizedUnderTitleBar()
-        .background(WorkspaceWindowChrome(serverName: String(localized: "授权引导"), background: WS.canvasNSColor))
+        .background { WorkspaceWindowChrome(serverName: String(localized: "授权引导"), background: WS.canvasNSColor) }
         .onAppear { model.start() }
         .onDisappear { model.stop() }
         // 从系统设置切回来时重新读一遍（屏幕录制 / 辅助功能在本进程里通常仍是旧值，要重启才变）。
@@ -121,7 +121,7 @@ struct PermissionGuideView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.caution.opacity(0.1)))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.caution.opacity(0.1)) }
         .padding(.horizontal, PermissionGuideMetrics.inset - 8)
         .padding(.top, 6)
     }
@@ -163,7 +163,7 @@ private struct PermissionGuideRow: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(UD.accent)
                 .frame(width: PermissionGuideMetrics.iconSize, height: PermissionGuideMetrics.iconSize)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.accentSoft))
+                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.accentSoft) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(kind.title)
@@ -242,7 +242,7 @@ private struct PermissionStatusChip: View {
         }
         .padding(.horizontal, 7)
         .frame(height: 18)
-        .background(Capsule().fill(UD.fillFaint))
+        .background { Capsule().fill(UD.fillFaint) }
     }
 
     private var label: String {
@@ -282,7 +282,7 @@ private struct ContentSizedUnderTitleBar: ViewModifier {
         content
             .padding(.bottom, -topInset)
             .ignoresSafeArea(.container, edges: .top)
-            .background(TitleBarHeightReader { topInset = $0 })
+            .background { TitleBarHeightReader { topInset = $0 } }
     }
 }
 
@@ -353,7 +353,7 @@ private struct PermissionGuideTitleBar: View {
             .allowsHitTesting(false)
             .frame(height: 38)
             .frame(maxWidth: .infinity)
-            .background(WindowDragHandle(fill: WS.canvasNSColor))
+            .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 }
 

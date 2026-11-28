@@ -39,6 +39,8 @@ private struct MBottomPanelPresenter<Item: Identifiable, Panel: View>: ViewModif
     /// 驱动 fullScreenCover 的那份（呈现 / 撤下都不带系统动画，进出动画由卡片自己做）。
     @State private var presented: Item?
     @State private var shown = false
+    /// 等卡片滑出再撤承载层的那一拍；重新呈现时取消，免得旧计时把新面板撤掉。
+    @State private var teardown: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
@@ -55,6 +57,8 @@ private struct MBottomPanelPresenter<Item: Identifiable, Panel: View>: ViewModif
         // 底下的视图（终端等）若开着键盘，先收起：透明的 fullScreenCover 不换第一响应者，键盘会留着挡住面板。
         // 这里是全局收起，不记成用户点了「收起键盘」，之后切回终端照常弹回。
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        teardown?.cancel()
+        teardown = nil
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { presented = value }
@@ -64,8 +68,10 @@ private struct MBottomPanelPresenter<Item: Identifiable, Panel: View>: ViewModif
         guard presented != nil else { return }
         shown = false
         // 等卡片滑出再撤下承载层。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
-            guard item == nil else { return }
+        teardown?.cancel()
+        teardown = Task {
+            try? await Task.sleep(for: .milliseconds(240))
+            guard !Task.isCancelled, item == nil else { return }
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) { presented = nil }

@@ -84,7 +84,7 @@ struct HostKeyTrustModal: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(fill)
-            .overlay(RoundedRectangle(cornerRadius: MRadius.md).stroke(stroke ?? .clear, lineWidth: 1))
+            .overlay { RoundedRectangle(cornerRadius: MRadius.md).stroke(stroke ?? .clear, lineWidth: 1) }
             .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
     }
 
@@ -114,7 +114,7 @@ struct HostKeyTrustModal: View {
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(M.fillFaint)
             // danger 为状态描边（密钥不匹配警示），保留；常态不描边
-            .overlay(RoundedRectangle(cornerRadius: MRadius.md).stroke(danger ? M.danger.opacity(0.5) : .clear, lineWidth: 1))
+            .overlay { RoundedRectangle(cornerRadius: MRadius.md).stroke(danger ? M.danger.opacity(0.5) : .clear, lineWidth: 1) }
             .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
         }
     }

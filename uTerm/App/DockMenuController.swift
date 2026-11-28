@@ -103,7 +103,12 @@ enum ServerWindowOpener {
     static func connect(_ profile: ServerProfile, context: ModelContext,
                         openSFTP: (SFTPWindowID) -> Void, openWorkspace: (WorkspaceWindowID) -> Void) {
         profile.lastConnectedAt = Date()
-        try? context.save()
+        // 只是「最近连接」的排序时间，存不上也照常打开窗口；记一笔，同步出问题时查得到。
+        do {
+            try context.save()
+        } catch {
+            AppLogger.error("记录主机最近连接时间失败：\(error)", category: "app")
+        }
         // 「仅 SFTP」主机禁用终端会话：任何连接入口都改开 SFTP 浏览。
         if profile.sftpOnly {
             openSFTP(SFTPWindowID(id: UUID(), serverID: profile.id))

@@ -47,7 +47,7 @@ struct ChatHistoryStore {
         let expired = (try? context.fetch(descriptor)) ?? []
         guard !expired.isEmpty else { return 0 }
         for session in expired { context.delete(session) }
-        try? context.save()
+        context.saveOrLog("清理过期的对话", category: "agent")
         return expired.count
     }
 }

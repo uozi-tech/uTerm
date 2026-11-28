@@ -80,7 +80,7 @@ struct RemotePairingScanner: View {
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Capsule().fill(.black.opacity(0.6)))
+                        .background { Capsule().fill(.black.opacity(0.6)) }
                         .padding(.bottom, 40).padding(.horizontal, 24)
                 }
             }

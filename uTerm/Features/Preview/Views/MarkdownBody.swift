@@ -189,8 +189,10 @@ private struct MarkdownOutlineRowStyle: ButtonStyle {
         configuration.label
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: UD.Radius.sm)
-                .fill(hovering || configuration.isPressed ? UD.fillSoft : .clear))
+            .background {
+                RoundedRectangle(cornerRadius: UD.Radius.sm)
+                    .fill(hovering || configuration.isPressed ? UD.fillSoft : .clear)
+            }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
     }

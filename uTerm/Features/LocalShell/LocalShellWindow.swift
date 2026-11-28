@@ -783,26 +783,8 @@ struct LocalShellWindowView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            titleBar
-            LocalShellTerminalArea(model: model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .udCard()
-                .padding(.horizontal, UD.Layout.cardInset)
-                .padding(.bottom, UD.Layout.cardInset)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.pageBg)
-        .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-        .background(LocalShellWindowTitleBinding(model: model))
-        .background(LocalShellWindowRouterBinding(windowID: windowID?.id, model: model))
-        .background(HeldWindowTrackerBinding(tracker: model.windowTracker))
-        .background(WorkspaceCloseShortcutInstaller { window in
-            model.handleCloseShortcut(window: window) { window.performClose(nil) }
-        })
-        // 关窗前先存文件标签里改了没存的（自动保存还没到点的那一秒也算）。
-        .background(EditorWindowCloseGuardInstaller(models: { [model.filePreviewModel] }))
-        .background(TerminalWindowCloseGuardInstaller(sessions: { model.panes.map(\.session) }))
+        // 修饰链拆成两段：整条写在一起类型检查会超时。
+        windowContent
         .frame(minWidth: 560, minHeight: 360)
         .task {
             // 这是系统恢复的窗口（值要过几十毫秒才到，我们请求打开的窗口第一次就有值）。关掉：会话由
@@ -880,6 +862,32 @@ struct LocalShellWindowView: View {
         }
     }
 
+    /// 窗口内容和挂在窗口上的各种绑定、关窗守卫。
+    private var windowContent: some View {
+        VStack(spacing: 0) {
+            titleBar
+            LocalShellTerminalArea(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .udCard()
+                .padding(.horizontal, UD.Layout.cardInset)
+                .padding(.bottom, UD.Layout.cardInset)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(UD.pageBg)
+        .background { WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor) }
+        .background { LocalShellWindowTitleBinding(model: model) }
+        .background { LocalShellWindowRouterBinding(windowID: windowID?.id, model: model) }
+        .background { HeldWindowTrackerBinding(tracker: model.windowTracker) }
+        .background {
+            WorkspaceCloseShortcutInstaller { window in
+                model.handleCloseShortcut(window: window) { window.performClose(nil) }
+            }
+        }
+        // 关窗前先存文件标签里改了没存的（自动保存还没到点的那一秒也算）。
+        .background { EditorWindowCloseGuardInstaller(models: { [model.filePreviewModel] }) }
+        .background { TerminalWindowCloseGuardInstaller(sessions: { model.panes.map(\.session) }) }
+    }
+
     // MARK: - 标题栏
 
     private var titleBar: some View {
@@ -890,7 +898,7 @@ struct LocalShellWindowView: View {
             .allowsHitTesting(false)
             .frame(height: 38)
             .frame(maxWidth: .infinity)
-            .background(WindowDragHandle(fill: WS.canvasNSColor))
+            .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 }
 
@@ -951,15 +959,24 @@ struct LocalShellTerminalArea: View {
                                        followsCurrentProject: false, pinHost: { .local },
                                        connect: { _ in RemoteMacFileProvider.localShellAgent() })
             },
-            terminal: { terminal, ended in
-                guard let pane = terminal as? LocalShellPane else { return AnyView(EmptyView()) }
-                // 程序已经退出、留着最后的画面：只画终端本身（shell 也退出了的，面板会换成「shell 已退出」那一页）。
-                if ended { return AnyView(RemoteControlledTerminal(session: pane.session).background(background)) }
-                return AnyView(LocalShellPaneView(pane: pane, background: background) { _ = code.end(pane.id) })
-            },
+            terminal: { terminal, ended in codeTabTerminal(terminal, ended: ended, code: code, background: background) },
             onMoveToTab: { runID in model.moveCodeRunToTab(runID, fromCodeTab: tabID) },
             onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } },
             consoles: .live)
+    }
+
+    /// Code 标签页右边的终端面板。
+    @ViewBuilder
+    private func codeTabTerminal(_ terminal: any CodeTabTerminal, ended: Bool, code: CodeTabModel,
+                                 background: SwiftUI.Color) -> some View {
+        if let pane = terminal as? LocalShellPane {
+            if ended {
+                // 程序已经退出、留着最后的画面：只画终端本身（shell 也退出了的，面板会换成「shell 已退出」那一页）。
+                RemoteControlledTerminal(session: pane.session).background(background)
+            } else {
+                LocalShellPaneView(pane: pane, background: background) { _ = code.end(pane.id) }
+            }
+        }
     }
 
     /// 在每个 chip 自己的 body 里求值：`shellTitle` 可能高频变化，只让这一枚标签跟着重算。

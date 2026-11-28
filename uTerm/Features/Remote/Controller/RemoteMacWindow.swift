@@ -24,9 +24,9 @@ struct RemoteMacWindowView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.pageBg)
-        .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-        .background(WindowTitleBinding(title: title))
-        .background(WorkspaceCloseShortcutInstaller { window in
+        .background { WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor) }
+        .background { WindowTitleBinding(title: title) }
+        .background { WorkspaceCloseShortcutInstaller { window in
             // 前台是 Code 标签页、右边显示着它里面的会话：只结束那个会话（`CodeTabModel.closeShortcut`）。
             if TerminalCloseGuard.endDisplayedSession(of: model?.active?.codeTab, window: window,
                                                       session: { ($0 as? RemoteTerminalPane)?.session }) {
@@ -37,7 +37,7 @@ struct RemoteMacWindowView: View {
                 return
             }
             model.close(active.id)
-        })
+        } }
         .frame(minWidth: 560, minHeight: 360)
         .task { await start() }
         .onDisappear {
@@ -58,7 +58,7 @@ struct RemoteMacWindowView: View {
             .allowsHitTesting(false)
             .frame(height: 38)
             .frame(maxWidth: .infinity)
-            .background(WindowDragHandle(fill: WS.canvasNSColor))
+            .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 
     @ViewBuilder private var content: some View {

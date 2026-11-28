@@ -16,10 +16,10 @@ struct KbdChip: View {
             .foregroundStyle(UD.text2)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 20)
-            .background(
+            .background {
                 RoundedRectangle(cornerRadius: 4)
                     .fill(UD.fillSoft)
-            )
+            }
     }
 }
 
@@ -57,13 +57,13 @@ struct DetailActionButton: View {
                     .font(.system(size: 10.5, design: .monospaced))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.18)))
+                    .background { RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.18)) }
             }
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity)
         .frame(height: 40)
-        .background(RoundedRectangle(cornerRadius: 9).fill(UD.accent))
+        .background { RoundedRectangle(cornerRadius: 9).fill(UD.accent) }
         .shadow(color: UD.accent.opacity(isEnabled ? 0.45 : 0), radius: 10, y: 5)
     }
 
@@ -80,7 +80,7 @@ struct DetailActionButton: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 38)
-        .background(RoundedRectangle(cornerRadius: 9).fill(UD.fillSoft))
+        .background { RoundedRectangle(cornerRadius: 9).fill(UD.fillSoft) }
         .contentShape(Rectangle())
     }
 }

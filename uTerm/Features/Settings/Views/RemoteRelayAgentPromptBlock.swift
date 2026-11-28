@@ -53,7 +53,7 @@ struct RemoteRelayAgentPromptBlock: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg))
+                    .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
                 HStack {
                     Text("贴给 Claude Code、Codex 等装了 uterm 技能的 AI 工具。提示词里没有密钥，配置由 uTerm 自己从主机读取。")
                         .font(.system(size: 11.5))

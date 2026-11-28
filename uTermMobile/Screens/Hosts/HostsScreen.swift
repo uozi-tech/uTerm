@@ -143,10 +143,11 @@ struct HostsScreen: View {
             HostFormSheet(host: host).presentationDragIndicator(.visible).mSheetContentMargins()
         }
         .alert("删除「\(pendingDelete?.name ?? "")」？",
-               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
-            Button("删除主机", role: .destructive) { if let h = pendingDelete { delete(h) } }
+               isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+               presenting: pendingDelete) { h in
+            Button("删除主机", role: .destructive) { delete(h) }
             Button("取消", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("将一并删除该主机保存的密码 / 口令。此操作无法撤销。")
         }
         .onChange(of: store.requestNewServer) { _, newVal in

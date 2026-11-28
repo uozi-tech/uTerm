@@ -45,7 +45,7 @@ struct ConsolePlanCardView: View {
                 }
             }
             .background(UD.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UD.border))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UD.border) }
             .sheet(item: $editing) { planItem in
                 ConsoleDraftEditor(planItem: planItem,
                                    current: item.itemStates?[planItem.key]?.draft ?? planItem.draft ?? "") { text in

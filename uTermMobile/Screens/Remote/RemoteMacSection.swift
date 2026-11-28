@@ -29,7 +29,7 @@ struct RemoteMacSection: View {
 
     private func group(_ directory: RemoteMacDirectory) -> some View {
         VStack(spacing: 12) {
-            MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: AnyView(scanButton)) {
+            MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: scanButton) {
                 if !directory.isActivated {
                     MInsetRow(icon: "mac", label: String(localized: "控制我的 Mac 上的终端"), chevron: true, last: true) {
                         directory.activate()

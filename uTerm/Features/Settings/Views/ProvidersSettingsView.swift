@@ -14,6 +14,8 @@ struct ProvidersSettingsView: View {
     /// 等用户确认要删的服务（连同钥匙串里的 API Key 一起删，删了找不回）。
     /// 存 ID 和名字而不是模型对象：对话框退场时还会读它，那时模型已经删掉了。
     @State private var pendingDelete: PendingDelete?
+    /// 删不掉（钥匙串锁着、存不进去）时的说明；行和 API Key 都还在。
+    @State private var deleteError: String?
 
     private struct PendingDelete {
         let id: UUID
@@ -42,6 +44,12 @@ struct ProvidersSettingsView: View {
             Button("取消", role: .cancel) {}
         } message: { pending in
             Text("「\(pending.name)」和保存在钥匙串里的 API Key 会一起删除，不能恢复。")
+        }
+        .alert("无法删除模型服务", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
+               presenting: deleteError) { _ in
+            Button("好", role: .cancel) {}
+        } message: { message in
+            Text(verbatim: message)
         }
     }
 
@@ -133,7 +141,12 @@ struct ProvidersSettingsView: View {
         // 下一个选中项要在删之前从当前列表里挑：删完 `providers` 还是删之前的快照，
         // 取 `first` 可能正好是刚删的那个，右边就落到「从左侧选择…」。
         let next = Self.selection(afterDeleting: provider.id, in: providers.map(\.id))
-        ProviderManagement.delete(provider, in: modelContext)
+        do {
+            try ProviderManagement.delete(provider, in: modelContext)
+        } catch {
+            deleteError = error.localizedDescription
+            return
+        }
         selectedID = next
     }
 
@@ -172,10 +185,10 @@ private struct ProviderRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(selected ? UD.accentSoft : (hovering ? UD.rowHover : Color.clear))
-        )
+        }
         .onHover { hovering = $0 }
     }
 }

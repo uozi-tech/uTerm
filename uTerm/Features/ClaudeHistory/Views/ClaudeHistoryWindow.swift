@@ -235,8 +235,8 @@ struct ClaudeHistoryWindowView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.pageBg)
-        .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-        .background(WindowTitleBinding(title: title))
+        .background { WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor) }
+        .background { WindowTitleBinding(title: title) }
         .frame(minWidth: 820, minHeight: 480)
         .disablesInitialAutoFocus()
         .task { await start() }
@@ -263,7 +263,7 @@ struct ClaudeHistoryWindowView: View {
             .allowsHitTesting(false)
             .frame(height: 38)
             .frame(maxWidth: .infinity)
-            .background(WindowDragHandle(fill: WS.canvasNSColor))
+            .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 
     @ViewBuilder private var content: some View {

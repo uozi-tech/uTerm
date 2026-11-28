@@ -196,8 +196,8 @@ struct TunnelRow: View {
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(UD.danger)
         .frame(width: Self.actionWidth, height: 24)
-        .background(RoundedRectangle(cornerRadius: 6).fill(UD.danger.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(UD.danger.opacity(0.3), lineWidth: 1))
+        .background { RoundedRectangle(cornerRadius: 6).fill(UD.danger.opacity(0.12)) }
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(UD.danger.opacity(0.3), lineWidth: 1) }
     }
 
     // MARK: - 原因条
@@ -260,7 +260,7 @@ struct TunnelRow: View {
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(UD.text2)
             .frame(width: Self.actionWidth, height: 24)
-            .background(RoundedRectangle(cornerRadius: 6).fill(UD.fillSoft))
+            .background { RoundedRectangle(cornerRadius: 6).fill(UD.fillSoft) }
         }
         .buttonStyle(.udPlain)
     }
@@ -285,8 +285,8 @@ struct TypeBadge: View {
         .foregroundStyle(dim ? UD.text3 : kind.tint)
         .padding(.horizontal, 7)
         .padding(.vertical, 2)
-        .background(RoundedRectangle(cornerRadius: 5)
-            .fill(dim ? UD.fillSoft : kind.tint.opacity(0.14)))
+        .background { RoundedRectangle(cornerRadius: 5)
+            .fill(dim ? UD.fillSoft : kind.tint.opacity(0.14)) }
         .fixedSize()
     }
 }

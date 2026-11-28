@@ -76,8 +76,9 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
 
     @State private var isProfileTargeted = false
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
+        let dropTarget = content
             .onDrop(of: [.text], delegate: WelcomeSidebarGroupDropDelegate(
                 targetID: groupID,
                 profileDropTarget: profileDropTarget,
@@ -95,15 +96,18 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-            // 拖拽一直挂着、不能拖时交一份空数据（落点只认 `draggingGroupID`，不会动）：按 `enabled`
-            // 用 if/else 挂的话，搜索框输入第一个字就改了每一行的结构身份，整列重建。
-            .onDrag {
+
+        // 不能排序时不挂拖拽：挂着的话拖得起来（只是交空数据），看着像能拖。
+        if enabled {
+            dropTarget.onDrag {
+                draggingGroupID = groupID
                 // 上一次拖主机若被取消，它的 ID 还留着（见 `WelcomeSidebar` 里的说明）。
                 draggingProfileID = nil
-                guard enabled else { return NSItemProvider() }
-                draggingGroupID = groupID
                 return NSItemProvider(object: "group" as NSString)
             }
+        } else {
+            dropTarget
+        }
     }
 }
 
@@ -319,10 +323,10 @@ struct WelcomeSidebar: View {
         // 侧栏不铺底色（与整窗同为卡面色），右侧竖线由 WelcomeView 画。
         // 侧栏快捷键：⌘1…⌘9 直达第 N 项、⌥↑/⌥↓ 顺序切换。隐藏的零尺寸按钮承载 key
         // equivalent（与命令面板 escHotkey 同款），故输入框聚焦时也能触发、不会被吃成文本。
-        .background(
+        .background {
             WelcomeSidebarShortcuts(entries: navEntries, current: currentTarget, onSelect: select)
                 .disabled(paletteActive)
-        )
+        }
         // `.onDrag` 没有「拖拽结束」回调：拖到别处或按 Esc 取消的那次只会留下它的 ID。新的一次拖拽开始时
         // 清掉另一种的残留，否则之后拖分组排序会被当成拖主机，把上次那台主机悄悄移进目标分组。
         .onChange(of: draggingProfileID) { _, profile in

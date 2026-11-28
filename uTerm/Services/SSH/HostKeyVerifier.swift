@@ -160,7 +160,7 @@ actor HostKeyVerifier {
             h.fingerprint = fingerprint
             modelContext.insert(h)
         }
-        try? modelContext.save()
+        modelContext.saveOrLog("信任主机密钥", category: "ssh")
     }
 
     /// 测试辅助：某 host:port 的记录条数。

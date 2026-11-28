@@ -267,11 +267,11 @@ private struct MMDBlockView: View {
                     }
                 }
                 .padding(.vertical, 4).padding(.horizontal, 6)
-                .overlay(Rectangle().fill(M.divider).frame(height: 0.5), alignment: .top)
+                .overlay(alignment: .top) { Rectangle().fill(M.divider).frame(height: 0.5) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: MRadius.xs).stroke(M.border, lineWidth: 0.5))
+        .background { RoundedRectangle(cornerRadius: MRadius.xs).stroke(M.border, lineWidth: 0.5) }
     }
 }
 
@@ -378,7 +378,7 @@ struct MChatCodeBlock: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(shape.fill(M.inputBg))
+        .background { shape.fill(M.inputBg) }
         .clipShape(shape)
         .task(id: copiedToken) {
             guard copiedToken > 0 else { return }

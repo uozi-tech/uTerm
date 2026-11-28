@@ -47,7 +47,7 @@ struct TweaksWindow: View {
         .frame(minWidth: 460, minHeight: 520)
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(serverName: "Tweaks"))
+        .background { WorkspaceWindowChrome(serverName: "Tweaks") }
         .disablesInitialAutoFocus()
     }
 }
@@ -65,7 +65,7 @@ private struct TweaksTitleBar: View {
         }
         .frame(height: 36)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) {
             Rectangle().fill(UD.border).frame(height: 1)
         }

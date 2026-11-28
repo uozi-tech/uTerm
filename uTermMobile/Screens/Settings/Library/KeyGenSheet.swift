@@ -79,7 +79,10 @@ struct KeyGenSheet: View {
             switch result {
             case .success(let key):
                 context.insert(key)
-                try? context.save()
+                // 存不进库也照样收起：私钥已进钥匙串、记录已插进上下文，自动保存会再试；留着弹窗再点一次会多一把。
+                do { try context.save() } catch {
+                    AppLogger.error("保存生成的密钥失败：\(error.localizedDescription)", category: "keys")
+                }
                 dismiss()
             case .failure(.cancelled):
                 return

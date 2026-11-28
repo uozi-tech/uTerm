@@ -35,10 +35,10 @@ struct PaneGhostCard: View {
         }
         .frame(width: max(paneSize.width, 1), height: max(paneSize.height, 1))
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: Self.cornerRadius)
                 .strokeBorder(UD.border, lineWidth: 1)
-        )
+        }
         .opacity(0.9)
         .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
         .padding(Self.shadowPadding)

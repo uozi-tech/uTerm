@@ -150,7 +150,7 @@ struct WorkspaceTitleBar: View {
         // WindowDragHandle 既画画布色实底，又充当窗口拖动手柄：标题栏空白处
         // 按下拖动 = 移动窗口（取代整窗 isMovableByWindowBackground）。其上的按钮 /
         // 红绿灯是更靠前的控件，点击/拖拽会被它们自身消费，不会落到手柄。
-        .background(WindowDragHandle(fill: WS.canvasNSColor))
+        .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 }
 
@@ -168,10 +168,10 @@ struct WSIconButton: View {
                 .font(.system(size: 13))
                 .foregroundStyle(selected ? UD.accent : (hover ? UD.text : UD.text3))
                 .frame(width: 28, height: 26)
-                .background(
+                .background {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(selected ? UD.accentTint : (hover ? UD.rowHover : .clear))
-                )
+                }
         }
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }
@@ -229,8 +229,10 @@ struct WSCanvasTab<Leading: View>: View {
                     .foregroundStyle(closeHovered ? UD.text
                                      : (active || hovered ? UD.text3 : Color.clear))
                     .frame(width: 20, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 5)
-                        .fill(closeHovered ? UD.panelHover : Color.clear))
+                    .background {
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(closeHovered ? UD.panelHover : Color.clear)
+                    }
                     .contentShape(Rectangle())
             }
             .buttonStyle(.udPlain)
@@ -243,7 +245,7 @@ struct WSCanvasTab<Leading: View>: View {
         .background {
             if active {
                 shape.fill(activeFill)
-                    .overlay(shape.strokeBorder(Self.cardRing, lineWidth: 1))
+                    .overlay { shape.strokeBorder(Self.cardRing, lineWidth: 1) }
                     .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.04), radius: 1, x: 0, y: 1)
             } else if hovered {
                 shape.fill(UD.panelHover)

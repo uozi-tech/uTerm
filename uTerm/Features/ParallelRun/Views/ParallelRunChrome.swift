@@ -55,7 +55,7 @@ struct ParallelRunTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 
@@ -68,7 +68,7 @@ struct ParallelRunTitleBar: View {
             .foregroundStyle(running ? UD.text4 : UD.text2)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.fillFaint))
+            .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.fillFaint) }
         }
         .buttonStyle(.udPlain)
         .disabled(running)
@@ -100,7 +100,7 @@ private struct ParModeToggle: View {
             tab(.ai, label: "AI", systemImage: "sparkles", tint: UD.aiAccent)
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.fillFaint))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.fillFaint) }
     }
 
     private func tab(_ value: ParallelViewMode, label: String, systemImage: String, tint: Color) -> some View {
@@ -115,7 +115,7 @@ private struct ParModeToggle: View {
             .foregroundStyle(active ? Color.white : UD.text3)
             .padding(.horizontal, 11)
             .frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? tint : .clear))
+            .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? tint : .clear) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -175,7 +175,7 @@ struct ParallelBroadcastBar: View {
         .font(.system(size: 12.5, design: .monospaced))
         .padding(.horizontal, 11)
         .frame(minHeight: 36)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ParTermSurface.bg))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ParTermSurface.bg) }
     }
 
     private var progressTrack: some View {
@@ -273,7 +273,7 @@ struct ParBadge: View {
         .padding(.leading, 8)
         .padding(.trailing, 9)
         .padding(.vertical, 3)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint.opacity(0.14)))
+        .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint.opacity(0.14)) }
         .fixedSize()
     }
 }
@@ -284,7 +284,7 @@ struct ParAgentAvatar: View {
     var body: some View {
         RoundedRectangle(cornerRadius: size * 8 / 30, style: .continuous)
             .fill(UD.aiAccent.opacity(0.15))
-            .overlay(Image(systemName: "sparkles").font(.system(size: size * 0.46)).foregroundStyle(UD.aiAccent))
+            .overlay { Image(systemName: "sparkles").font(.system(size: size * 0.46)).foregroundStyle(UD.aiAccent) }
             .frame(width: size, height: size)
     }
 }

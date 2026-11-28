@@ -69,7 +69,7 @@ private struct ExternalOpenToastView: View {
         .padding(.vertical, 10)
         .frame(width: 300, alignment: .leading)
         .background(UD.overlayHi)
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(UD.border, lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(UD.border, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .udShadow(.md)
     }

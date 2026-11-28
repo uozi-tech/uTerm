@@ -31,9 +31,9 @@ struct ChatCodeBlock: View {
             // 不在主线程上把整块重新高亮一遍。
             ChatCodeBody(code: trimmed, language: language, isStreaming: isStreaming, style: style)
         }
-        .background(containerShape.fill(style.codeBlockBackground))
+        .background { containerShape.fill(style.codeBlockBackground) }
         .clipShape(containerShape)
-        .overlay(containerShape.strokeBorder(style.border, lineWidth: 1))
+        .overlay { containerShape.strokeBorder(style.border, lineWidth: 1) }
         .onHover { isHovering = $0 }
         .task(id: copiedToken) {
             guard copiedToken > 0 else { return }

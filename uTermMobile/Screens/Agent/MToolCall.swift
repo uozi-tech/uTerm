@@ -46,9 +46,9 @@ struct MToolCall: View {
             }
             if case .pending = status { actions } else if case .running = status { actions }
         }
-        .background(shape.fill(M.panel))
+        .background { shape.fill(M.panel) }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(M.border, lineWidth: 1))
+        .overlay { shape.strokeBorder(M.border, lineWidth: 1) }
         .padding(.vertical, 6)
     }
 
@@ -108,8 +108,10 @@ struct MToolCall: View {
                     }
                 }
                 .padding(.horizontal, 14).frame(height: 34)
-                .background(RoundedRectangle(cornerRadius: MRadius.sm)
-                    .fill(M.accent.opacity(approvalsDisabled ? 0.08 : 0.14)))
+                .background {
+                    RoundedRectangle(cornerRadius: MRadius.sm)
+                        .fill(M.accent.opacity(approvalsDisabled ? 0.08 : 0.14))
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(MPressStyle())
@@ -118,7 +120,7 @@ struct MToolCall: View {
             Button(action: onSkip) {
                 Text("跳过").font(M.sans(12.5)).foregroundStyle(approvalsDisabled ? M.text4 : M.text3)
                     .padding(.horizontal, 14).frame(height: 34)
-                    .background(RoundedRectangle(cornerRadius: MRadius.sm).fill(M.button))
+                    .background { RoundedRectangle(cornerRadius: MRadius.sm).fill(M.button) }
                     .contentShape(Rectangle())
             }
             .buttonStyle(MPressStyle())

@@ -92,7 +92,7 @@ struct SFTPPathBar: View {
     // MARK: 面包屑
 
     private var breadcrumbs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 2) {
                 ForEach(Array(crumbs.enumerated()), id: \.offset) { i, c in
                     if i > 0 {
@@ -105,6 +105,8 @@ struct SFTPPathBar: View {
             }
             .padding(.vertical, 2)
         }
+        // `.never` 而不是 `.hidden`：Mac 接着鼠标时 `.hidden` 仍会露出滚动条，这条路径栏里不要。
+        .scrollIndicators(.never)
     }
 
     private func crumbButton(index i: Int, name: String, full: String) -> some View {
@@ -129,8 +131,10 @@ struct SFTPPathBar: View {
         .accessibilityLabel(i == 0 ? "根目录" : "进入目录 \(name)")
         .accessibilityValue(full)
         .buttonStyle(.udPlain)
-        .background(RoundedRectangle(cornerRadius: 7)
-            .fill(isLast ? UD.fillSoft : .clear))
+        .background {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(isLast ? UD.fillSoft : .clear)
+        }
         .hoverBackground(isLast ? .clear : UD.rowHover, cornerRadius: 7, isActive: isLast)
         .padding(.leading, SFTPPathBarLayout.leadingGapForCrumb(index: i, isLast: isLast))
     }
@@ -153,7 +157,7 @@ struct SFTPPathBar: View {
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
             .padding(.horizontal, 12).frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 8).fill(UD.fillFaint))
+            .background { RoundedRectangle(cornerRadius: 8).fill(UD.fillFaint) }
             .contentShape(RoundedRectangle(cornerRadius: 8))
         } content: {
             UDMenu(width: 200, head: String(localized: "排序", comment: "文件列表排序方式"), items: actionsMenuItems)
@@ -189,8 +193,10 @@ struct SFTPToolButton: View {
                 .font(.system(size: 13))
                 .foregroundStyle(hover ? UD.text : UD.text2)
                 .frame(width: 32, height: 32)
-                .background(RoundedRectangle(cornerRadius: 8)
-                    .fill(hover ? UD.panelHover : UD.fillFaint))
+                .background {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(hover ? UD.panelHover : UD.fillFaint)
+                }
         }
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }
@@ -214,8 +220,10 @@ struct SFTPOpenWorkspaceButton: View {
                     .foregroundStyle(UD.accentInk)
             }
             .padding(.horizontal, 12).frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 8)
-                .fill(hover ? UD.accent.opacity(0.22) : UD.accentSoft))
+            .background {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(hover ? UD.accent.opacity(0.22) : UD.accentSoft)
+            }
         }
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }

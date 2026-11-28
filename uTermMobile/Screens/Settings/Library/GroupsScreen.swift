@@ -30,8 +30,8 @@ struct GroupsScreen: View {
                                 NavigationLink { GroupDetailView(group: g) } label: {
                                     MInsetRow(label: g.name, value: String(localized: "\(counts[g.name] ?? 0) 台"), chevron: true,
                                               last: idx == groups.count - 1,
-                                              trailing: AnyView(Circle().fill(g.color).frame(width: 14, height: 14)
-                                                .overlay(Circle().stroke(M.border, lineWidth: 1))))
+                                              trailing: Circle().fill(g.color).frame(width: 14, height: 14)
+                                                .overlay { Circle().stroke(M.border, lineWidth: 1) })
                                 }.buttonStyle(MRowStyle())
                             }
                         }
@@ -87,8 +87,8 @@ struct GroupFormSheet: View {
                                 Button { colorHex = hex } label: {
                                     Circle().fill(ServerGroupTint.color(hex: hex))
                                         .frame(width: 36, height: 36)
-                                        .overlay(Circle().stroke(.white, lineWidth: on ? 3 : 0))
-                                        .overlay(Circle().stroke(M.border, lineWidth: 1))
+                                        .overlay { Circle().stroke(.white, lineWidth: on ? 3 : 0) }
+                                        .overlay { Circle().stroke(M.border, lineWidth: 1) }
                                         // 画出来 36pt，能点的补到 44pt；负内边距收回，不改网格排版。
                                         .padding(4).contentShape(Rectangle()).padding(-4)
                                 }
@@ -245,10 +245,12 @@ struct GroupDetailView: View {
                             .frame(width: 32, height: 32)
                             .overlay { if on { MIcon(name: "check", size: 15, color: .white, weight: .bold) } }
                             .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
-                            .overlay(RoundedRectangle(cornerRadius: MRadius.sm).stroke(M.canvas, lineWidth: on ? 2 : 0))
+                            .overlay { RoundedRectangle(cornerRadius: MRadius.sm).stroke(M.canvas, lineWidth: on ? 2 : 0) }
                             // 选中环外扩 2pt，圆角跟着加 2 才与色块同心
-                            .overlay(RoundedRectangle(cornerRadius: MRadius.concentric(MRadius.sm, inset: 2))
-                                .stroke(swatch, lineWidth: on ? 2 : 0).padding(-2))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: MRadius.concentric(MRadius.sm, inset: 2))
+                                    .stroke(swatch, lineWidth: on ? 2 : 0).padding(-2)
+                            }
                     }.buttonStyle(MPressStyle())
                     .accessibilityLabel(Text(verbatim: GroupColorName.name(hex: hex)))
                     .accessibilityAddTraits(on ? [.isSelected] : [])

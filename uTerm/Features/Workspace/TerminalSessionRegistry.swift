@@ -574,7 +574,7 @@ struct TerminalRegistryBinding: ViewModifier {
                 workspace.syncFocusedTerminalSession()
             }
             // 别的窗口要切到这里的 Code 标签页时得把窗口带到前台（它里面可能一个终端都没有，从终端找不到窗口）。
-            .background(HostWindowProbe { [weak workspace] window in workspace?.hostWindow = window })
+            .background { HostWindowProbe { [weak workspace] window in workspace?.hostWindow = window } }
     }
 }
 

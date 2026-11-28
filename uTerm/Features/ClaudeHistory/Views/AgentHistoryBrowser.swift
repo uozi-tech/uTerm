@@ -720,7 +720,7 @@ struct AgentHistoryRowMoreButton<Items: View>: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(hovered ? UD.text : UD.text2)
                 .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 5).fill(hovered ? UD.panelHover : Color.clear))
+                .background { RoundedRectangle(cornerRadius: 5).fill(hovered ? UD.panelHover : Color.clear) }
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
@@ -734,7 +734,7 @@ struct AgentHistoryRowMoreButton<Items: View>: View {
         .background {
             // 右边两个角同这一行选中底色的圆角（6）。
             let strip = UnevenRoundedRectangle(bottomTrailingRadius: 6, topTrailingRadius: 6)
-            strip.fill(UD.card).overlay(strip.fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear))
+            strip.fill(UD.card).overlay { strip.fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear) }
         }
     }
 }
@@ -980,9 +980,9 @@ private struct AgentHistoryPinDropStrip: View {
         .foregroundStyle(isTargeted ? UD.accent : UD.text3)
         .frame(maxWidth: .infinity)
         .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 6).fill(isTargeted ? UD.accentSoft : UD.fillSoft))
+        .background { RoundedRectangle(cornerRadius: 6).fill(isTargeted ? UD.accentSoft : UD.fillSoft) }
         // 盖在列表上（不占位置）：底下垫一层不透明的，免得透出下面那一行的字。
-        .background(RoundedRectangle(cornerRadius: 6).fill(UD.card))
+        .background { RoundedRectangle(cornerRadius: 6).fill(UD.card) }
         .padding(.bottom, 2)
         .accessibilityElement(children: .combine)
     }
@@ -1085,8 +1085,8 @@ struct AgentNewMessagesPill: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             // 浮层的底色（浅色下是白的），不用强调色整块铺：它盖在对话上，只是个提示。
-            .background(Capsule().fill(UD.overlay))
-            .overlay(Capsule().strokeBorder(UD.border, lineWidth: 1))
+            .background { Capsule().fill(UD.overlay) }
+            .overlay { Capsule().strokeBorder(UD.border, lineWidth: 1) }
             .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
             .contentShape(Capsule())
         }
@@ -1137,7 +1137,7 @@ struct AgentSubagentEntry: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(UD.accentSoft))
+            .background { RoundedRectangle(cornerRadius: 6).fill(UD.accentSoft) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -1257,8 +1257,8 @@ struct AgentHistoryPinDragPreview: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.card))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(UD.border))
+            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.card) }
+            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(UD.border) }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
             .padding(10)

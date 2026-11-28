@@ -119,7 +119,7 @@ struct KeyDetailSheet: View {
                         if usedBy.isEmpty {
                             Text("暂未被任何主机使用").font(M.sans(12.5)).foregroundStyle(M.text4)
                                 .frame(maxWidth: .infinity).padding(.vertical, 16)
-                                .overlay(RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                                .overlay { RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])) }
                                 .padding(.horizontal, 16)
                         } else {
                             FlowChipsView(hosts: usedBy).padding(.horizontal, 16)
@@ -136,7 +136,7 @@ struct KeyDetailSheet: View {
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .background(M.danger.opacity(0.06))
                     // 与左下角「删除密钥」钮同心：钮距卡片边 14pt
-                    .overlay(RoundedRectangle(cornerRadius: dangerRadius).stroke(M.danger.opacity(0.22), lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: dangerRadius).stroke(M.danger.opacity(0.22), lineWidth: 1) }
                     .clipShape(RoundedRectangle(cornerRadius: dangerRadius))
                     .padding(.horizontal, 16)
                 }

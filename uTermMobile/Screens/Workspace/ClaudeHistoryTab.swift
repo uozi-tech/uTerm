@@ -245,8 +245,8 @@ struct ClaudeHistorySessionBody: View {
                     history: history, canResume: tab.canResume, isActive: isActive,
                     // 「＋」不直接开：弹出新会话面板选目录、选工具（见 `CodeNewSessionPanel`）。
                     newSession: tab.canResume ? AgentHistoryNewSession(presenting: { tab.presentNewSession() }) : nil,
-                    reveal: Binding(get: { tab.pendingReveal }, set: { tab.pendingReveal = $0 }),
-                    listCollapsed: Binding(get: { tab.listCollapsed }, set: { tab.listCollapsed = $0 }),
+                    reveal: Bindable(tab).pendingReveal,
+                    listCollapsed: Bindable(tab).listCollapsed,
                     code: codeRuns) { file in
                     resume(file, in: history)
                 }
@@ -256,7 +256,7 @@ struct ClaudeHistorySessionBody: View {
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
         // 接管时在后台开出来的直连主机标签页：第一次露出来才连那台主机。
         .onChange(of: isActive, initial: true) { _, active in if active { tab.startIfDeferred() } }
-        .mBottomPanel(item: Binding(get: { tab.newSessionDraft }, set: { tab.newSessionDraft = $0 })) { draft in
+        .mBottomPanel(item: Bindable(tab).newSessionDraft) { draft in
             if let history = tab.connection.history {
                 CodeNewSessionPanel(draft: draft, history: history, connection: tab.connection, hostName: tab.hostName) {
                     tool, directory in
@@ -1086,7 +1086,7 @@ struct AgentSubagentEntry: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(minHeight: M.minTarget)
-            .background(RoundedRectangle(cornerRadius: MRadius.md, style: .continuous).fill(M.fillFaint))
+            .background { RoundedRectangle(cornerRadius: MRadius.md, style: .continuous).fill(M.fillFaint) }
             .contentShape(Rectangle())
         }
         .buttonStyle(MPressStyle())
@@ -1109,8 +1109,8 @@ struct AgentNewMessagesPill: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
             // 浮层的底色（浅色下是白的），同 Mac。
-            .background(Capsule().fill(M.overlay))
-            .overlay(Capsule().strokeBorder(M.border, lineWidth: 1))
+            .background { Capsule().fill(M.overlay) }
+            .overlay { Capsule().strokeBorder(M.border, lineWidth: 1) }
             .shadow(color: .black.opacity(0.18), radius: 5, y: 1)
             .contentShape(Capsule())
         }

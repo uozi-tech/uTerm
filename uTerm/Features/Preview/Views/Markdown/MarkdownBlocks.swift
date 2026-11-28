@@ -60,7 +60,7 @@ private struct MarkdownMoreBlocksButton: View {
                 .foregroundStyle(UD.text3)
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background(Capsule().fill(UD.fillSoft))
+                .background { Capsule().fill(UD.fillSoft) }
                 .contentShape(Capsule())
             }
             .buttonStyle(.udPlain)
@@ -205,11 +205,11 @@ private struct MDBlockView: View {
                     }
                 }
                 .padding(.vertical, 4).padding(.horizontal, 6)
-                .overlay(Rectangle().fill(style.border).frame(height: 0.5), alignment: .top)
+                .overlay(alignment: .top) { Rectangle().fill(style.border).frame(height: 0.5) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 5).stroke(style.border, lineWidth: 0.5))
+        .background { RoundedRectangle(cornerRadius: 5).stroke(style.border, lineWidth: 0.5) }
     }
 
     private func imageOnly(in node: Markup) -> MarkdownImage? {
@@ -308,7 +308,7 @@ private struct MDImageBlockView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(style.bgRaised)
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5))
+        .overlay { RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5) }
     }
 
     private var source: String {
@@ -397,7 +397,7 @@ private struct MDLoadedImageView: View {
         }
         .background(style.bgRaised)
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5))
+        .overlay { RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5) }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

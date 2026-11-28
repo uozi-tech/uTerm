@@ -202,7 +202,7 @@ struct QuickCommandDetailView: View {
                 Text("暂无执行记录\n运行后将在此保留近 30 天")
                     .font(M.sans(12.5)).foregroundStyle(M.text4).multilineTextAlignment(.center).lineSpacing(3)
                     .frame(maxWidth: .infinity).padding(.vertical, 18)
-                    .overlay(RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                    .overlay { RoundedRectangle(cornerRadius: MRadius.list).stroke(M.border, style: StrokeStyle(lineWidth: 1, dash: [4])) }
             } else {
                 // 30 天内的记录可能上千条，每条首次渲染还要解一次 JSON：按需构建。
                 LazyVStack(spacing: 8) { ForEach(runs) { run in RunLogRow(run: run) } }

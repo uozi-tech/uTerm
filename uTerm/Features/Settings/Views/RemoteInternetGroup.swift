@@ -50,7 +50,7 @@ struct RemoteInternetGroup: View {
                 }
                 if server.relayConfig != nil {
                     SettingsRow(label: String(localized: "允许经公网接入"), hint: String(localized: "不在同一局域网的设备也能连接")) {
-                        UDToggle(Binding(get: { settings.isInternetEnabled }, set: { settings.isInternetEnabled = $0 }))
+                        UDToggle(Bindable(settings).isInternetEnabled)
                     }
                 }
                 if server.relayConfig != nil, settings.isInternetEnabled, server.relayRegistrationBlock == nil {
@@ -66,7 +66,7 @@ struct RemoteInternetGroup: View {
                         }
                     }
                     SettingsRow(label: String(localized: "保持唤醒", comment: "不让 Mac 睡眠"), hint: String(localized: "公网接入期间不让 Mac 闲置睡眠")) {
-                        UDToggle(Binding(get: { settings.keepsAwakeForInternet }, set: { settings.keepsAwakeForInternet = $0 }))
+                        UDToggle(Bindable(settings).keepsAwakeForInternet)
                     }
                     // 「保持唤醒」只拦闲置睡眠，合盖照样睡（系统规则，App 拦不住），紧贴开关说清楚。
                     SettingsInlineNote(tone: .muted,

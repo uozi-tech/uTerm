@@ -101,6 +101,8 @@ struct RemoteDeviceGroupPromptView: View {
     @State private var shakes = 0
     /// 在验证本人 / 核对：这期间再输满、按回车都不再提交。
     @State private var submitting = false
+    /// 输满后等一下再提交；面板关掉时取消。
+    @State private var submitTask: Task<Void, Never>?
 
     private var request: RemoteDeviceGroup.JoinRequest? {
         service.pendingRequest.flatMap { $0.id == candidateID ? $0 : nil }
@@ -112,6 +114,7 @@ struct RemoteDeviceGroupPromptView: View {
                 .padding(20)
                 .frame(width: 400)
                 .background(UD.panel)
+                .onDisappear { submitTask?.cancel() }
         }
     }
 
@@ -139,7 +142,12 @@ struct RemoteDeviceGroupPromptView: View {
                 UCodeField(code: $text, length: RemoteGroupJoinCrypto.codeLength,
                            isError: isWrong(request.status) && text.isEmpty, shakes: shakes) { _ in
                     // 让最后一位显示出来再核对。
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { submit(request) }
+                    submitTask?.cancel()
+                    submitTask = Task {
+                        try? await Task.sleep(for: .milliseconds(180))
+                        guard !Task.isCancelled else { return }
+                        submit(request)
+                    }
                 }
             } else if request.status == .verifying {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity)

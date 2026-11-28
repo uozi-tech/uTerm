@@ -83,8 +83,10 @@ struct AgentHistoryRowBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous)
-                .fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear))
+            .background {
+                RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous)
+                    .fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear)
+            }
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

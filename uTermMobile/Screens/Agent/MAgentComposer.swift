@@ -181,7 +181,7 @@ struct MAgentComposer: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(M.text)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(M.fillMed))
+                        .background { Circle().fill(M.fillMed) }
                 }
                 .buttonStyle(MPressStyle())
                 .accessibilityLabel("停止")
@@ -194,7 +194,7 @@ struct MAgentComposer: View {
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(model.hasDraft ? accent : M.text4.opacity(0.5)))
+                        .background { Circle().fill(model.hasDraft ? accent : M.text4.opacity(0.5)) }
                 }
                 .buttonStyle(MPressStyle())
                 .disabled(!model.hasDraft)
@@ -247,7 +247,7 @@ extension View {
             glassEffect(.regular, in: shape)
         } else {
             background(.bar, in: shape)
-                .overlay(shape.strokeBorder(M.border, lineWidth: 1))
+                .overlay { shape.strokeBorder(M.border, lineWidth: 1) }
         }
     }
 }

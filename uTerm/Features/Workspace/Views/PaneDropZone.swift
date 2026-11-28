@@ -49,37 +49,37 @@ struct PaneDropHighlight: View {
                     Rectangle().fill(color).frame(height: thickness)
                     Color.clear
                 }
-                .background(
+                .background(alignment: .top) {
                     Rectangle().fill(color.opacity(0.10))
-                        .frame(height: geo.size.height / 2),
-                    alignment: .top)
+                        .frame(height: geo.size.height / 2)
+                }
             case .bottom:
                 VStack(spacing: 0) {
                     Color.clear
                     Rectangle().fill(color).frame(height: thickness)
                 }
-                .background(
+                .background(alignment: .bottom) {
                     Rectangle().fill(color.opacity(0.10))
-                        .frame(height: geo.size.height / 2),
-                    alignment: .bottom)
+                        .frame(height: geo.size.height / 2)
+                }
             case .leading:
                 HStack(spacing: 0) {
                     Rectangle().fill(color).frame(width: thickness)
                     Color.clear
                 }
-                .background(
+                .background(alignment: .leading) {
                     Rectangle().fill(color.opacity(0.10))
-                        .frame(width: geo.size.width / 2),
-                    alignment: .leading)
+                        .frame(width: geo.size.width / 2)
+                }
             case .trailing:
                 HStack(spacing: 0) {
                     Color.clear
                     Rectangle().fill(color).frame(width: thickness)
                 }
-                .background(
+                .background(alignment: .trailing) {
                     Rectangle().fill(color.opacity(0.10))
-                        .frame(width: geo.size.width / 2),
-                    alignment: .trailing)
+                        .frame(width: geo.size.width / 2)
+                }
             }
         }
         .allowsHitTesting(false)

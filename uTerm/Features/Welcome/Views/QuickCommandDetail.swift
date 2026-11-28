@@ -135,7 +135,7 @@ struct QuickCommandDetail: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.fillFaint))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.fillFaint) }
     }
 
     @ViewBuilder
@@ -212,7 +212,7 @@ struct QuickCommandDetail: View {
                     .padding(.leading, 7)
                     .padding(.trailing, 9)
                     .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.fillFaint))
+                    .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.fillFaint) }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.udPlain)
@@ -225,7 +225,7 @@ struct QuickCommandDetail: View {
         }
         .padding(EdgeInsets(top: 11, leading: 12, bottom: 12, trailing: 12))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(UD.aiAccent.opacity(0.08)))
+        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(UD.aiAccent.opacity(0.08)) }
     }
 
     // MARK: 命令块
@@ -241,7 +241,7 @@ struct QuickCommandDetail: View {
             .textSelection(.enabled)
             .padding(EdgeInsets(top: 12, leading: 13, bottom: 12, trailing: 12))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(UD.panelHi))
+            .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(UD.panelHi) }
 
             Button(action: copy) {
                 Text(copied ? "已拷贝" : "拷贝")
@@ -249,8 +249,8 @@ struct QuickCommandDetail: View {
                     .foregroundStyle(copied ? UD.success : UD.text3)
                     .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(UD.panel))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(UD.border, lineWidth: 1))
+                    .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(UD.panel) }
+                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(UD.border, lineWidth: 1) }
             }
             .buttonStyle(.udPlain)
             .padding(8)
@@ -319,7 +319,7 @@ struct QuickCommandDetail: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 40)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(runTint))
+                .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(runTint) }
                 .opacity(isRunning ? 0.7 : 1)
             }
             .buttonStyle(.udPlain)
@@ -366,7 +366,7 @@ private struct KbdReturn: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.18)))
+            .background { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.18)) }
     }
 }
 
@@ -385,8 +385,8 @@ private struct SquareActionButton: View {
                 .font(.system(size: 14))
                 .foregroundStyle(foreground)
                 .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(fill))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(border, lineWidth: 1))
+                .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(fill) }
+                .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(border, lineWidth: 1) }
         }
         .buttonStyle(.udPlain)
         .onHover { hover = $0 }

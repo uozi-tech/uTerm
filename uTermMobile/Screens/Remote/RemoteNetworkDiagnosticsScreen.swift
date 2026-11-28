@@ -74,7 +74,7 @@ struct RemoteNetworkDiagnosticsScreen: View {
             } else {
                 ForEach(macs) { mac in
                     MInsetRow(icon: "mac", label: mac.name, value: reachability(mac), last: mac.id == macs.last?.id,
-                              trailing: AnyView(selectionMark(mac.id == selectedMacID)),
+                              trailing: selectionMark(mac.id == selectedMacID),
                               onTap: model.isRunning ? nil : { selectedMacID = mac.id })
                         // 选中只靠勾号（图标对读屏隐藏）：报出选中状态。
                         .accessibilityAddTraits(mac.id == selectedMacID ? [.isSelected] : [])
@@ -161,17 +161,17 @@ struct RemoteNetworkDiagnosticsScreen: View {
                     ? String(localized: "局域网走 Bonjour 找到的地址；IPv6 / IPv4 直连只用公网地址打洞；中继经你自建的中继转发。每条路径单独测试，插着数据线、连着同一个 Wi-Fi 都不影响结果。")
                     : nil) {
             MInsetRow(label: String(localized: "测试项与轮数"), value: settingsSummary, last: !showsSettings,
-                      trailing: AnyView(MIcon(name: showsSettings ? "chev-down" : "chev", size: 14, color: M.text4,
-                                              weight: .semibold)),
+                      trailing: MIcon(name: showsSettings ? "chev-down" : "chev", size: 14, color: M.text4,
+                                      weight: .semibold),
                       onTap: { withAnimation(.easeOut(duration: 0.15)) { showsSettings.toggle() } })
                 .accessibilityValue(showsSettings ? Text("已展开") : Text("已收起"))
             if showsSettings {
                 ForEach(RemotePathProbeMode.allCases, id: \.self) { mode in
-                    MInsetRow(label: mode.label, trailing: AnyView(MSwitch(mode.label, on: modeBinding(mode))))
+                    MInsetRow(label: mode.label, trailing: MSwitch(mode.label, on: modeBinding(mode)))
                 }
-                MInsetRow(label: String(localized: "每条路径的轮数"), trailing: AnyView(
-                    Stepper("\(rounds) 轮", value: $rounds, in: 1...10).fixedSize()
-                        .font(M.sans(14)).foregroundStyle(M.text2)))
+                MInsetRow(label: String(localized: "每条路径的轮数"),
+                          trailing: Stepper("\(rounds) 轮", value: $rounds, in: 1...10).fixedSize()
+                              .font(M.sans(14)).foregroundStyle(M.text2))
                 HStack(spacing: 12) {
                     Text("备注").font(M.sans(15, weight: .medium)).foregroundStyle(M.text)
                     TextField("如：移动 5G ↔ 家里电信", text: $note)

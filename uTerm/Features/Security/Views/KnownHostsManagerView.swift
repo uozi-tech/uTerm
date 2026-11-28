@@ -33,7 +33,7 @@ struct KnownHostsManagerView: View {
         // 内容区与设置窗同一套：窗底上一张描边卡片列表（见 SettingsPrimitives）。
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.bg)
-        .background(WorkspaceWindowChrome(serverName: String(localized: "已知主机指纹")))
+        .background { WorkspaceWindowChrome(serverName: String(localized: "已知主机指纹")) }
         .overlay { deleteConfirmOverlay }
     }
 
@@ -147,7 +147,7 @@ private struct KnownHostRow: View {
                     .foregroundStyle(UD.text2)
                     .padding(.horizontal, 6)
                     .frame(height: 18)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(UD.fillFaint))
+                    .background { RoundedRectangle(cornerRadius: 4).fill(UD.fillFaint) }
                     .fixedSize()
                 Text(host.trustedDateText)
                     .font(UD.monoMetric)
@@ -198,7 +198,7 @@ private struct KnownHostsTitleBar: View {
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        .background(WindowDragHandle())
+        .background { WindowDragHandle() }
         .overlay(alignment: .bottom) {
             Rectangle().fill(UD.border).frame(height: 1)
         }

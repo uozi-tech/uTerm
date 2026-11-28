@@ -50,7 +50,7 @@ struct RemotePairedDevicesGroup: View {
             }
             SettingsRow(label: String(localized: "允许已配对的设备开通主人的其它设备"),
                         hint: String(localized: "比如配对过的 iPhone 可以替同一个人的 iPad 开通，不用再到这台 Mac 上配对。新设备只能拿到 iPhone 已有的权限，每次开通都会通知你。")) {
-                UDToggle(Binding(get: { settings.isDeviceVouchingEnabled }, set: { settings.isDeviceVouchingEnabled = $0 }))
+                UDToggle(Bindable(settings).isDeviceVouchingEnabled)
             }
             if server.trustedPeers.isEmpty {
                 SettingsEmptyRow(symbol: "iphone.slash", text: String(localized: "还没有配对的设备"))

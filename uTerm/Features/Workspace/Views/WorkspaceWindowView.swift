@@ -166,12 +166,8 @@ struct WorkspaceWindowView: View {
             WorkspaceColumns(
                 sidebarVisible: workspace.uiState.leftSidebarVisible,
                 inspectorVisible: workspace.uiState.rightInspectorPresented,
-                sidebarWidth: Binding(
-                    get: { workspace.uiState.sidebarWidth },
-                    set: { workspace.uiState.sidebarWidth = $0 }),
-                inspectorWidth: Binding(
-                    get: { workspace.uiState.inspectorWidth },
-                    set: { workspace.uiState.inspectorWidth = $0 })
+                sidebarWidth: Bindable(workspace).uiState.sidebarWidth,
+                inspectorWidth: Bindable(workspace).uiState.inspectorWidth
             ) {
                 SFTPSidebar(model: workspace.fileBrowserModel, server: server)
             } center: {
@@ -202,11 +198,13 @@ struct WorkspaceWindowView: View {
         // 自绘窗口 chrome：透明标题栏 + full-size content + 不透明画布底 + 深色外观 +
         // 标题栏（WindowDragHandle）可拖移窗口。无系统 toolbar / NavigationSplitView ⇒
         // 不可能再有系统玻璃。
-        .background(WorkspaceWindowChrome(serverName: chromeTitle, background: WS.canvasNSColor))
+        .background { WorkspaceWindowChrome(serverName: chromeTitle, background: WS.canvasNSColor) }
         // ⌘W：仅工作区窗口接管，按焦点先关内容、最后关窗口（见 handleCloseShortcut）。
-        .background(WorkspaceCloseShortcutInstaller { window in
-            handleCloseShortcut(window: window)
-        })
+        .background {
+            WorkspaceCloseShortcutInstaller { window in
+                handleCloseShortcut(window: window)
+            }
+        }
         // host-key sheet 放在 NavigationSplitView 根，sidebar 折叠时也能弹（Fix #2）。
         // SFTPSidebar 不再自挂 sheet —— 二处同名 sheet 会互相抢占。
         .hostKeySheet(workspace.fileBrowserModel.hostKeyRelay)
@@ -311,8 +309,8 @@ struct WorkspaceWindowView: View {
                                           using: workspace.fileBrowserModel)
             }))
         // 关窗前先存编辑器里改了没存的文件（自动保存还没到点的那一秒也算）。
-        .background(EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }))
-        .background(TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }))
+        .background { EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }) }
+        .background { TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }) }
         // 「打开 / 下载…」命令接收 + toast 浮层 + 关窗前检查没上传的外部编辑改动。
         .modifier(ExternalOpenWindowBinding(
             coordinator: workspace.externalOpen,

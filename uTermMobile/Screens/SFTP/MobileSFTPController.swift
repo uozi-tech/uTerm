@@ -108,7 +108,10 @@ final class MobileSFTPController {
         let ctx = container.mainContext
         if let profile = ctx.model(for: pid) as? ServerProfile {
             profile.lastConnectedAt = Date()
-            try? ctx.save()
+            // 只是「最近连接」的时间，存不进去不打断浏览，记一笔日志。
+            do { try ctx.save() } catch {
+                AppLogger.error("保存主机的最近连接时间失败：\(error)", category: "sftp")
+            }
         }
     }
 

@@ -82,7 +82,7 @@ struct SSHConfigImporter {
                 profile.authMethod = .privateKey
             }
         }
-        try? context.save()
+        context.saveOrLog("导入 SSH 配置", category: "ssh")
         return result
     }
 

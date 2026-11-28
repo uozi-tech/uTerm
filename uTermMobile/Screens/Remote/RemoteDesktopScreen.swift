@@ -159,8 +159,8 @@ struct RemoteDesktopScreen: View {
             // 开孔压住画面一角可以接受。只忽略容器安全区，软键盘弹起时整列照样缩到键盘上方。
             // 键盘条开着时底边不忽略：键盘收起后键盘条要让开 Home 条（它自己的底色照样铺到屏幕底边）。
             .ignoresSafeArea(.container, edges: keyBarShown ? [.top, .horizontal] : .all)
-            .background(Color.black.ignoresSafeArea())
-            .background(ScreenCornerInsetsReader(insets: $topInsets, screen: $screenSize).ignoresSafeArea())
+            .background { Color.black.ignoresSafeArea() }
+            .background { ScreenCornerInsetsReader(insets: $topInsets, screen: $screenSize).ignoresSafeArea() }
             // Mac 收得了文件时相册里也能选视频。
             .photosPicker(isPresented: $pickingPhoto, selection: $pickedPhoto,
                           matching: session?.canPasteFiles == true ? .any(of: [.images, .videos]) : .images)
@@ -378,7 +378,7 @@ struct RemoteDesktopScreen: View {
             // 底色不透明：半透明时下面亮的 Mac 画面透上来，整条发灰，按钮的浅色底和它混在一起分不出来
             // （2026-11-18 user：「按钮的配色很灾难」）。和看整个屏幕时的顶栏同一个黑底。
             topBar(width: barWidth)
-                .background(Color.black.ignoresSafeArea(edges: .top))
+                .background { Color.black.ignoresSafeArea(edges: .top) }
                 .overlay(alignment: .bottom) { Color.white.opacity(0.12).frame(height: 0.5) }
                 .transition(.opacity)
         } else {
@@ -390,7 +390,7 @@ struct RemoteDesktopScreen: View {
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 24)
                         .background(Color.black.opacity(0.5), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+                        .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5) }
                         // 看着小，点得到：四周多给一圈可点的范围。
                         .padding(8)
                         .contentShape(Rectangle())
@@ -702,8 +702,10 @@ struct RemoteDesktopScreen: View {
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: pasteNote.progress == nil ? 100 : 14, style: .continuous)
-                .fill(.black.opacity(0.75)))
+            .background {
+                RoundedRectangle(cornerRadius: pasteNote.progress == nil ? 100 : 14, style: .continuous)
+                    .fill(.black.opacity(0.75))
+            }
             .padding(.top, 10)
             .transition(.opacity)
             .allowsHitTesting(false)
@@ -742,7 +744,7 @@ struct RemoteDesktopScreen: View {
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Capsule().fill(.black.opacity(0.6)))
+                .background { Capsule().fill(.black.opacity(0.6)) }
                 .padding(.bottom, 24).padding(.horizontal, 20)
         }
         .allowsHitTesting(false)
@@ -918,7 +920,7 @@ struct RemoteDesktopScreen: View {
                 }
                 .padding(16)
                 .frame(maxWidth: 420)
-                .background(RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.8)))
+                .background { RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.8)) }
                 .padding(.bottom, 24).padding(.horizontal, 16)
             }
         }

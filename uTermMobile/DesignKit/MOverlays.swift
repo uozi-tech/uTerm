@@ -30,7 +30,7 @@ struct MCenterModalContainer<Content: View>: View {
         content
             .frame(maxWidth: width)
             .background(M.overlayHi)
-            .overlay(RoundedRectangle(cornerRadius: MRadius.dialog).stroke(M.borderHi, lineWidth: 1))
+            .overlay { RoundedRectangle(cornerRadius: MRadius.dialog).stroke(M.borderHi, lineWidth: 1) }
             .clipShape(RoundedRectangle(cornerRadius: MRadius.dialog))
             .padding(22)
     }
@@ -112,7 +112,7 @@ struct MConfirmDialog: View {
                 MIcon(name: "warn", size: 19, color: M.danger)
                     .frame(width: 38, height: 38)
                     .background(M.danger.opacity(0.14))
-                    .overlay(RoundedRectangle(cornerRadius: iconRadius).stroke(M.danger.opacity(0.3), lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: iconRadius).stroke(M.danger.opacity(0.3), lineWidth: 1) }
                     .clipShape(RoundedRectangle(cornerRadius: iconRadius))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text)

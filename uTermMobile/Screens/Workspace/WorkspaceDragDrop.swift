@@ -279,7 +279,7 @@ struct WorkspaceDropHighlight: View {
         case .pane:
             RoundedRectangle(cornerRadius: MRadius.sm)
                 .strokeBorder(accent, lineWidth: 2)
-                .background(RoundedRectangle(cornerRadius: MRadius.sm).fill(accent.opacity(0.06)))
+                .background { RoundedRectangle(cornerRadius: MRadius.sm).fill(accent.opacity(0.06)) }
         case .edge(let edge):
             Rectangle().fill(accent.opacity(0.10))
                 .overlay(alignment: alignment(edge)) {

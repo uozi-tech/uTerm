@@ -134,7 +134,7 @@ struct HostFormSheet: View {
 
     private func keyRow(_ key: SSHKey, last: Bool) -> some View {
         let selected = draft.keyID == key.id
-        let check: AnyView? = selected ? AnyView(MIcon(name: "check", size: 15, color: accent)) : nil
+        let check = selected ? MIcon(name: "check", size: 15, color: accent) : nil
         // 选中只靠对勾图标（读屏读不到），补上「已选」状态。
         return MInsetRow(icon: "key", label: key.name, sub: key.typeLabel,
                   last: last, trailing: check, onTap: { draft.keyID = key.id })

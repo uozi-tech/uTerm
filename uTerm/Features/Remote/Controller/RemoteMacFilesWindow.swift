@@ -89,8 +89,8 @@ struct RemoteMacFilesWindowView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.pageBg)
-        .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-        .background(WindowTitleBinding(title: title))
+        .background { WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor) }
+        .background { WindowTitleBinding(title: title) }
         .frame(minWidth: 760, minHeight: 460)
         .disablesInitialAutoFocus()
         .task { await start() }
@@ -112,7 +112,7 @@ struct RemoteMacFilesWindowView: View {
             .allowsHitTesting(false)
             .frame(height: 38)
             .frame(maxWidth: .infinity)
-            .background(WindowDragHandle(fill: WS.canvasNSColor))
+            .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 
     @ViewBuilder private var content: some View {

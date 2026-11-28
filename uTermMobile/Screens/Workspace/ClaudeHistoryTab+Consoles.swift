@@ -92,7 +92,7 @@ private struct CodeConsoleRow: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .frame(minWidth: 20, minHeight: 20)
-                    .background(Capsule().fill(M.warning))
+                    .background { Capsule().fill(M.warning) }
             }
         }
         .padding(style.rowPadding)

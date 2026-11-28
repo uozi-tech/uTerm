@@ -399,7 +399,7 @@ private struct MobileConsoleImage: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(maxWidth: min(260, image.size.width), maxHeight: min(220, image.size.height))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(M.border))
+                        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(M.border) }
                 }
                 .buttonStyle(MPressStyle())
                 .accessibilityLabel(Text(verbatim: info.name))
@@ -411,7 +411,7 @@ private struct MobileConsoleImage: View {
             } else {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(M.fillFaint)
                     .frame(width: 160, height: 110)
-                    .overlay(ProgressView())
+                    .overlay { ProgressView() }
             }
         }
         .task(id: info.id) {
@@ -524,7 +524,7 @@ private struct MobileConsolePlanCard: View {
                 }
             }
             .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.border))
+            .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.border) }
             .sheet(item: $editing) { planItem in
                 MobileConsoleDraftEditor(planItem: planItem,
                                          current: item.itemStates?[planItem.key]?.draft ?? planItem.draft ?? "") { text in
@@ -783,7 +783,7 @@ private struct MobileConsolePermission: View {
                 }
                 .padding(14)
                 .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)))
+                .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)) }
             }
         }
     }
@@ -867,7 +867,7 @@ struct MobileConsoleComposer: View {
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(canSend ? accent : M.text4.opacity(0.5)))
+                            .background { Circle().fill(canSend ? accent : M.text4.opacity(0.5)) }
                             .frame(width: M.minTarget, height: M.minTarget)
                             .contentShape(Rectangle())
                     }
