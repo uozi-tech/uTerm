@@ -155,6 +155,8 @@ private struct PendingCodeRuns {
     let tab: ClaudeHistoryTab
     let info: RemoteCodeTabInfo
     let added: [RemoteCodeTabInfo.Run]
+    /// 重新接管时要把已断开 / 失败的镜像会话换上新终端：Mac 此刻列着的会话。nil = `follow`，不自动重连。
+    let reconnectListed: Set<UUID>?
     /// 刚开出来：照 Mac 那边看着的选一次。
     let adoptsSelection: Bool
 }
@@ -412,7 +414,7 @@ final class MobileWorkspace {
         follows.append(RemoteFollow(client: client, state: RemoteTakeoverState(takingOver: [])))
         var changes = RemoteTabChanges()
         let listed = Set(takeover.sessionIDs).union(client.listedSessionIDs ?? [])
-        let mirror = beginCodeTabMirror(client, listed: listed, changes: &changes)
+        let mirror = beginCodeTabMirror(client, listed: listed, changes: &changes, reconnectEnded: true)
         let sessionIDs = takeover.sessionIDs.filter { !mirror.excluded.contains($0) }
         if let index = follows.firstIndex(where: { $0.client === client }) {
             follows[index].state = RemoteTakeoverState(takingOver: sessionIDs)
@@ -510,7 +512,7 @@ final class MobileWorkspace {
     /// SSH 主机、仅 SFTP、那台主机的 Code 标签页已经在镜像另一台 Mac）不算：它们照旧开成终端标签页。同一个会话在同一条连接上
     /// 接两次会互相顶掉，所以这份必须和实际镜像的一致。
     private func beginCodeTabMirror(_ client: RemoteMacClient, listed: Set<UUID>,
-                                    changes: inout RemoteTabChanges) -> CodeMirrorRound {
+                                    changes: inout RemoteTabChanges, reconnectEnded: Bool = false) -> CodeMirrorRound {
         var round = CodeMirrorRound()
         guard let index = follows.firstIndex(where: { $0.client === client }), let infos = client.codeTabs else { return round }
         let closed = follows[index].closedCodeTabs
@@ -541,7 +543,8 @@ final class MobileWorkspace {
             let plan = code.mirrorPlan(info, listed: listed)
             code.removeMirroredRuns(plan.removed)
             code.applyMirrorUpdates(plan.updated)
-            round.pending.append(PendingCodeRuns(tab: code, info: info, added: plan.added, adoptsSelection: isNew))
+            round.pending.append(PendingCodeRuns(tab: code, info: info, added: plan.added,
+                                                 reconnectListed: reconnectEnded ? listed : nil, adoptsSelection: isNew))
         }
         for code in mirroringCodeTabs(of: client) where !bound.contains(ObjectIdentifier(code)) {
             let server = code.mirroredServerID ?? RemoteConstants.localShellServerID
@@ -575,10 +578,13 @@ final class MobileWorkspace {
         })
     }
 
-    /// 第二步：加进 Mac 上新出现的会话（它们的终端交给工作区屏去连）；刚开出来的照 Mac 那边看着的选一次。
+    /// 第二步：重新接管时复活已断开的镜像会话、加进 Mac 上新出现的会话（它们的终端交给工作区屏去连）；刚开出来的照 Mac 那边看着的选一次。
     private func finishCodeTabMirror(_ pending: [PendingCodeRuns], client: RemoteMacClient,
                                      changes: inout RemoteTabChanges) {
         for item in pending {
+            if let listed = item.reconnectListed {
+                changes.opened += item.tab.reconnectEndedMirroredRuns(in: item.info, listed: listed, client: client)
+            }
             changes.opened += item.tab.addMirroredRuns(item.added, client: client)
             if item.adoptsSelection { item.tab.adoptMacSelection(of: item.info) }
         }

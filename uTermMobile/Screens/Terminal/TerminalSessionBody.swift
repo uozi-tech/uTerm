@@ -98,7 +98,8 @@ struct TerminalSessionBody: View {
     /// 用户点了这片终端（分屏时据此把焦点切到它所在的格）。
     var onInteract: (() -> Void)? = nil
     var onClose: () -> Void
-    /// 断开后给不给「重新连接」。Code 标签页里的会话不给：断开就是程序退出了，重新连只会开一个空 shell。
+    /// 断开后给不给「重新连接」。直连的 Code 标签页会话不给（断开就是程序退出了，重新连只会开一个空 shell）；
+    /// 镜像那台 Mac 的会话与普通远控终端在 Mac 上手动断开（或被别的设备接管）后，Mac 上的会话还在跑，可以重新连回去。
     var offersReconnect = true
     /// 失败页上的「重试」；nil = 同一个控制器重连。Code 标签页里的会话还要重新打一遍命令。
     var onRetry: (() -> Void)? = nil
@@ -192,7 +193,7 @@ struct TerminalSessionBody: View {
             MTerminalAttentionBanner(message: message) { controller.retryAfterAttention() }
         } else if controller.isReconnecting {
             MTerminalReconnectBanner(notice: controller.reconnectNotice, failure: controller.reconnectFailure)
-        } else if tab.remote == nil, offersReconnect, controller.canReconnect {
+        } else if offersReconnect, controller.canReconnect {
             MTerminalDisconnectedBanner { controller.restart() }
         } else if controller.state == .connecting, store.connecting?.tabID != tab.id {
             MTerminalReconnectBanner(notice: "正在连接…")
