@@ -62,7 +62,8 @@ final class WorkspaceChromeTitleTests: XCTestCase {
 
     @MainActor
     func testLocalShellWindowTitleFollowsActiveTab() throws {
-        let model = LocalShellWindowModel(startShell: { _ in })
+        let windowModel = TerminalWindowModel(local: LocalShellWindowModel(startShell: { _ in }))
+        let model = windowModel.local
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
             styleMask: [.titled],
@@ -70,9 +71,9 @@ final class WorkspaceChromeTitleTests: XCTestCase {
             defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.contentView = NSHostingView(rootView: LocalShellWindowTitleBinding(model: model))
+        window.contentView = NSHostingView(rootView: TerminalWindowTitleBinding(model: windowModel, server: nil))
 
-        waitForTitle("本机终端", in: window)
+        waitForTitle("终端", in: window)
 
         let firstID = model.addTab()
         let firstPane = try XCTUnwrap(model.active)

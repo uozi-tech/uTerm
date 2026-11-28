@@ -96,8 +96,10 @@ final class WorkspaceModel {
         $0.payload.isTerminal || $0.payload.codeTab != nil ? $0.payload.id : nil
     }
 
+    /// `tabStrip`：和别的标签模型共用的标签条（终端窗口里 SSH 与本机标签混排，`TerminalWindowModel`）。
     init(windowID: WorkspaceWindowID? = nil,
-         fileBrowserModel: FileBrowserModel = FileBrowserModel()) {
+         fileBrowserModel: FileBrowserModel = FileBrowserModel(),
+         tabStrip: TerminalTabStrip? = nil) {
         self.fileBrowserModel = fileBrowserModel
         // 分屏按钮不限组数（uTerm 一向无上限，与 uTable 的 3 组封顶不同）；
         // 组丢掉最后一个标签就塌缩，但整棵树的最后一个组留着显示
@@ -130,6 +132,7 @@ final class WorkspaceModel {
         assistantModel.onCommandExecutionFinished = { [weak self] in
             await self?.refreshAfterAgentCommandAttempt()
         }
+        if let tabStrip { terminalTabs.share(tabStrip) }
         wireTerminalGroups()
     }
 
@@ -423,8 +426,10 @@ final class WorkspaceModel {
 
     /// 把当前活动的终端标签同步给注册表（喂 `isKeyWindowFocused`）。
     /// 文件窗格不是终端会话，视作「本窗口没有终端在前台」。
+    /// 和本机标签共用标签条、当前的是本机标签时不报（由那一边报，免得两边抢着写同一个窗口）。
     func syncFocusedTerminalSession() {
         guard let registrar = sessionRegistrar else { return }
+        guard terminalTabs.activeTab != nil || terminalTabs.strip.activeID == nil else { return }
         registrar.registry.setFocusedSession(focusedTerminalSessionID, inWindow: registrar.windowID)
         syncTerminalTitles()
     }
@@ -793,6 +798,15 @@ final class WorkspaceModel {
         // 窗口只有挂了 `HeldWindowTrackerBinding`（纯终端窗口）才会被摆；工作区窗口的位置归系统恢复。
         if applied { windowTracker.restore(layout?.window) }
         syncTerminalTitles()
+        onHeldSessionsAdopted?(layout)
+    }
+
+    /// 接回了上次留下的会话（终端窗口按布局里整条标签条的先后把 SSH 与本机标签排回去）。
+    @ObservationIgnored var onHeldSessionsAdopted: ((HeldSessionLayout?) -> Void)?
+
+    /// 整个窗口标签条的先后，跟布局一起写进保持进程（`HeldSessionLayout.windowOrder`）。
+    func setHeldWindowOrder(_ order: @escaping @MainActor () -> [UUID]?) {
+        layoutWriter?.windowOrder = order
     }
 
     /// 窗格平时要等显示出来才连接，后台标签就一直不连。接回不一样：不握手，几乎没有成本，而且没接回之前

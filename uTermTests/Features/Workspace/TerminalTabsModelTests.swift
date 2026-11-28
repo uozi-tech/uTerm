@@ -285,12 +285,12 @@ final class TerminalTabsModelTests: XCTestCase {
         XCTAssertEqual(strip.activeID, a)
     }
 
-    func testStripArrangeKeepsUnrankedTabsInTheirRelativeOrder() {
+    func testStripArrangeMovesRankedTabsBetweenTheirOwnSlotsAndLeavesTheRestInPlace() {
         let strip = TerminalTabStrip()
         let ids = (0..<4).map { _ in UUID() }
         ids.forEach(strip.append)
         strip.arrange { id in id == ids[3] ? 0 : id == ids[1] ? 1 : nil }
-        XCTAssertEqual(strip.order, [ids[3], ids[1], ids[0], ids[2]])
+        XCTAssertEqual(strip.order, [ids[0], ids[3], ids[2], ids[1]])
     }
 
     // MARK: 快照

@@ -579,7 +579,7 @@ struct TerminalRegistryBinding: ViewModifier {
 }
 
 /// 把所在的 NSWindow 交出去（挂上、换窗口、摘下都报一次）。
-private struct HostWindowProbe: NSViewRepresentable {
+struct HostWindowProbe: NSViewRepresentable {
     let report: @MainActor (NSWindow?) -> Void
 
     func makeNSView(context: Context) -> ProbeView { ProbeView(report: report) }

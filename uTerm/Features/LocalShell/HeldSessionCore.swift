@@ -281,6 +281,9 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     var window: HeldWindowFrame? = nil
     /// 窗口里的 Code 标签页（树里记着它们的 id）。旧版写的没有。
     var codeTabs: [CodeTabRecord]? = nil
+    /// 整个窗口标签条的先后：每个标签记它第一个窗格的 id，SSH 与本机的混在一起（终端窗口里两种标签混排，
+    /// 各自的 `windowTabs` 只记得自己那几个）。旧版写的、只有一种标签的窗口没有。
+    var windowOrder: [UUID]? = nil
 
     init(revision: Double, tree: UPaneGroupsSnapshot<UUID>, window: HeldWindowFrame? = nil,
          codeTabs: [CodeTabRecord]? = nil) {
@@ -292,12 +295,13 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     }
 
     init(revision: Double, tabs: TerminalTabsSnapshot<UUID>, window: HeldWindowFrame? = nil,
-         codeTabs: [CodeTabRecord]? = nil) {
+         codeTabs: [CodeTabRecord]? = nil, windowOrder: [UUID]? = nil) {
         self.revision = revision
         self.tree = tabs.legacyTree
         self.windowTabs = tabs
         self.window = window
         self.codeTabs = codeTabs
+        self.windowOrder = windowOrder
     }
 
     /// 窗口的标签：新版写的照原样，旧版写的从旧树迁移（每个窗格一个标签）。
@@ -312,6 +316,7 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
         windowTabs = try? container.decodeIfPresent(TerminalTabsSnapshot<UUID>.self, forKey: .windowTabs)
         window = try container.decodeIfPresent(HeldWindowFrame.self, forKey: .window)
         codeTabs = try? container.decodeIfPresent([CodeTabRecord].self, forKey: .codeTabs)
+        windowOrder = try? container.decodeIfPresent([UUID].self, forKey: .windowOrder)
     }
 
     static func newest(_ layouts: some Sequence<HeldSessionLayout?>) -> HeldSessionLayout? {
@@ -458,10 +463,13 @@ extension TerminalTabsModel {
         var slots = sortedRanked.makeIterator()
         let arranged = keyed.map { $0.1 == nil ? $0.0 : slots.next()! }
         guard arranged != tabs.map(\.id) else { return false }
+        // 标签条可能和别的模型共用：只在本模型的标签占的位置之间换，别人的标签原地不动。
+        let own = Set(arranged)
+        var next = arranged.makeIterator()
+        let target = strip.order.map { own.contains($0) ? next.next()! : $0 }
         let active = strip.activeID
-        for (index, tabID) in arranged.enumerated().reversed() {
-            let next = index + 1 < arranged.count ? UPaneReorderSlot.before(arranged[index + 1]) : .end
-            moveTab(tabID, to: next)
+        for (index, tabID) in target.enumerated().reversed() {
+            strip.move(tabID, to: index + 1 < target.count ? .before(target[index + 1]) : .end)
         }
         strip.activeID = active
         return true
@@ -548,6 +556,13 @@ final class HeldLayoutWriter {
     private var isStopped = false
     /// 窗口最近的位置（`HeldWindowTracker` 报来）。
     private var window: HeldWindowFrame?
+    /// 整个窗口标签条的先后（`HeldSessionLayout.windowOrder`）。终端窗口把 SSH 与本机两边接起来时给；变了也要重写。
+    var windowOrder: (@MainActor () -> [UUID]?)? {
+        didSet {
+            isDirty = true
+            changed()
+        }
+    }
 
     /// `id` 返回 nil 的窗格（文件预览）不进布局。
     convenience init<Payload>(tabs model: TerminalTabsModel<Payload>, delay: Duration = .milliseconds(300),
@@ -612,7 +627,7 @@ final class HeldLayoutWriter {
         guard !isStopped, let tabs = tabs() else { return }
         let codeTabs = codeTabs()
         write(HeldSessionLayout(revision: Date().timeIntervalSince1970, tabs: tabs, window: window,
-                                codeTabs: codeTabs.isEmpty ? nil : codeTabs))
+                                codeTabs: codeTabs.isEmpty ? nil : codeTabs, windowOrder: windowOrder?()))
     }
 
     private func observe() {
@@ -620,6 +635,7 @@ final class HeldLayoutWriter {
         withObservationTracking {
             _ = tabs()
             _ = codeTabs()
+            _ = windowOrder?()
         } onChange: { [weak self] in
             // 布局模型只在主线程上改，回调同步跑在改它的那一刻。
             MainActor.assumeIsolated { self?.isDirty = true }

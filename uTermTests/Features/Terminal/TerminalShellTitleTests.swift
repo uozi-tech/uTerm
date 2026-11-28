@@ -98,9 +98,11 @@ final class TerminalShellTitleTests: XCTestCase {
         var contentBuilds = 0
         let area = VStack(spacing: 0) {
             TerminalWindowTabBar(
-                placement: .card, windowID: UUID(), tabs: workspace.terminalTabs,
-                descriptor: { tab in
-                    let descriptor = TerminalArea.descriptor(for: tab, profiles: [:])
+                placement: .card, windowID: UUID(), strip: workspace.terminalTabs.strip,
+                descriptor: { id in
+                    let descriptor = workspace.terminalTabs.stripDescriptor(id) {
+                        TerminalArea.descriptor(for: $0, profiles: [:])
+                    } ?? UPaneTabDescriptor(title: "")
                     titles.append(descriptor.title)
                     return descriptor
                 },

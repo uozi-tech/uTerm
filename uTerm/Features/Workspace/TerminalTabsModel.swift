@@ -301,17 +301,14 @@ final class TerminalTabStrip {
         }
     }
 
-    /// 按 `rank` 排（数小的在前），排不上的（nil）保持原来的相对先后、排在后面。
+    /// 按 `rank` 排（数小的在前）：有名次的标签在它们原来占的那几个位置之间换，没有名次的（nil）原地不动。
     func arrange(by rank: (UUID) -> Int?) {
-        let indexed = order.enumerated().map { (offset: $0.offset, id: $0.element, rank: rank($0.element)) }
-        order = indexed.sorted { lhs, rhs in
-            switch (lhs.rank, rhs.rank) {
-            case let (l?, r?): return l == r ? lhs.offset < rhs.offset : l < r
-            case (.some, nil): return true
-            case (nil, .some): return false
-            case (nil, nil): return lhs.offset < rhs.offset
-            }
-        }.map(\.id)
+        let keyed = order.map { (id: $0, rank: rank($0)) }
+        var ranked = keyed.filter { $0.rank != nil }.enumerated()
+            .sorted { $0.element.rank! == $1.element.rank! ? $0.offset < $1.offset : $0.element.rank! < $1.element.rank! }
+            .map(\.element.id).makeIterator()
+        let arranged = keyed.map { $0.rank == nil ? $0.id : ranked.next()! }
+        if arranged != order { order = arranged }
     }
 
     func activate(at index: Int) {

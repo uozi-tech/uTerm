@@ -34,8 +34,7 @@ struct WorkspaceCenter: View {
                     .frame(height: topHeight)
                 // 终端区：顶上一条标签条（每个标签里一棵分屏树），下面是当前标签的内容。
                 VStack(spacing: 0) {
-                    TerminalAreaTabBar(placement: .card, windowID: workspace.tabStripID,
-                                       workspace: workspace, server: server) { EmptyView() }
+                    TerminalAreaTabBar(windowID: workspace.tabStripID, workspace: workspace, server: server)
                     TerminalArea(workspace: workspace, server: server)
                 }
                 .frame(maxHeight: .infinity)

@@ -16,13 +16,14 @@ enum TerminalTabBarPlacement { case titleBar, card }
 /// 终端窗口的标题栏：红绿灯右边起一条窗口级标签条（`UWindowTabStrip`，同浏览器），后面紧跟「＋」，右端是跟着
 /// 当前标签走的按钮。空白处拖动窗口、双击按系统设置缩放（`WindowDragHandle`）；标签、按钮自己吃鼠标。
 ///
-/// 每个标签的样子取它里面**活动窗格**的样子（`descriptor`）；分了屏的标签图标换成分屏记号，悬停列出每一格。
-struct TerminalWindowTabBar<Payload, NewTab: View, Trailing: View, TabMenu: View>: View {
+/// 只认标签 id（`TerminalTabStrip`）：终端窗口里 SSH 与本机两种标签混在一条上，各自的样子由 `descriptor` 给
+///（`TerminalTabsModel.stripDescriptor`）。
+struct TerminalWindowTabBar<NewTab: View, Trailing: View, TabMenu: View>: View {
     var placement: TerminalTabBarPlacement = .titleBar
     let windowID: UUID
-    let tabs: TerminalTabsModel<Payload>
-    /// 一个窗格的样子（标题、状态点、图标）。在 chip 自己的 body 里求值。
-    let descriptor: (UPaneTab<Payload>) -> UPaneTabDescriptor
+    let strip: TerminalTabStrip
+    /// 一个标签的样子。在 chip 自己的 body 里求值。
+    let descriptor: (UUID) -> UPaneTabDescriptor
     /// 标签条上的 ×：关一整个标签（调用方决定要不要先确认）。
     let onRequestCloseTab: (UUID) -> Void
     @ViewBuilder let newTab: () -> NewTab
@@ -52,14 +53,17 @@ struct TerminalWindowTabBar<Payload, NewTab: View, Trailing: View, TabMenu: View
             Color.clear.frame(width: leading, height: 1)
             UWindowTabStrip(
                 stripID: windowID,
-                tabIDs: tabs.tabs.map(\.id),
-                activeTabID: tabs.activeTab?.id,
+                tabIDs: strip.order,
+                activeTabID: strip.activeID,
                 dragType: .utermTabID,
                 height: height,
-                descriptor: { tabDescriptor($0) },
-                onActivate: { tabs.activateTab($0) },
+                descriptor: descriptor,
+                onActivate: { strip.activeID = $0 },
                 onRequestClose: onRequestCloseTab,
-                onMove: { id, slot in tabs.moveTab(id, to: slot) },
+                onMove: { id, slot in
+                    strip.move(id, to: slot)
+                    strip.activeID = id
+                },
                 tabMenu: tabMenu)
             .layoutPriority(1)
             newTab()
@@ -70,19 +74,21 @@ struct TerminalWindowTabBar<Payload, NewTab: View, Trailing: View, TabMenu: View
         .frame(height: height)
         .frame(maxWidth: .infinity)
     }
+}
 
-    private func tabDescriptor(_ id: UUID) -> UPaneTabDescriptor {
-        guard let tab = tabs.tab(id), let front = tab.groups.activeTab ?? tab.groups.allTabs.first else {
-            return UPaneTabDescriptor(title: "")
-        }
-        let base = descriptor(front)
+extension TerminalTabsModel {
+    /// 标签条上一个标签的样子：取它**活动窗格**的样子（`pane`）；分了屏的图标换成分屏记号，悬停列出每一格，
+    /// 任何一格改了没存就算改了没存。不是本模型的标签为 nil。
+    func stripDescriptor(_ id: UUID, pane: (UPaneTab<Payload>) -> UPaneTabDescriptor) -> UPaneTabDescriptor? {
+        guard let tab = tab(id), let front = tab.groups.activeTab ?? tab.groups.allTabs.first else { return nil }
+        let base = pane(front)
         let panes = tab.groups.allTabs
         guard panes.count > 1 else { return base }
-        let titles = panes.map { descriptor($0).title }.joined(separator: "\n")
+        let titles = panes.map { pane($0).title }.joined(separator: "\n")
         let icon: UPaneTabIcon
         if case .none = base.icon { icon = .system("rectangle.split.2x1") } else { icon = base.icon }
         return UPaneTabDescriptor(title: base.title, icon: icon, accentColor: base.accentColor,
-                                  leadingDot: base.leadingDot, isDirty: panes.contains { descriptor($0).isDirty },
+                                  leadingDot: base.leadingDot, isDirty: panes.contains { pane($0).isDirty },
                                   help: titles)
     }
 }

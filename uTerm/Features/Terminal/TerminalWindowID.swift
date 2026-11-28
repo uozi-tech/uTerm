@@ -1,14 +1,35 @@
 import Foundation
 
-/// 一个独立终端窗口的身份。Codable/Hashable 供 `WindowGroup(for:)` 状态恢复。
+/// 一个终端窗口的身份。SSH 标签与本机标签混在同一个窗口里（`TerminalWindowModel`），标签条在标题栏里。
 ///
-/// 终端窗口**不绑定单台服务器**：不同标签可以连不同主机，「在终端中打开」把主机作为
-/// 新标签送进已有窗口（见 `TerminalWindowRouter`）。`serverID` 只是窗口首次出现时
-/// 第一个标签连的主机（字段名沿用旧版，状态恢复的旧数据照样能解）。
+/// 窗口**不绑定单台服务器**：不同标签可以连不同主机、也可以是本机 shell，「在终端中打开」把主机作为新标签送进
+/// 已有窗口（`TerminalWindowRouter`），新开本机终端同理（`LocalShellWindowRouter`）。下面几个可选字段只说明
+/// 窗口**第一次出现时**开什么标签：
+/// - `serverID`：连这台主机（字段名沿用旧版，旧数据照样能解）；
+/// - `firstPaneID` / `directory`：开一个本机 shell，会话 id 预先定好（手机、命令行按它等会话登记），开在这个目录。
+/// 都没有时窗口里只有接回来的会话。
 ///
-/// 与 `WorkspaceWindowID`（完整工作区）/ `SFTPWindowID`（纯文件浏览）并列：
-/// 终端窗口只含「终端 ⇄ Agent」两态，无 SFTP 侧栏 / 无预览区。
+/// 相等与哈希只看 `id`：SSH 与本机两个恢复器各自按同一个窗口 id 请求开窗口时，第二次落到已经开着的那个窗口上。
 nonisolated struct TerminalWindowID: Codable, Hashable, Sendable, Identifiable {
     let id: UUID
-    let serverID: UUID
+    var serverID: UUID?
+    var firstPaneID: UUID?
+    var directory: String?
+
+    init(id: UUID, serverID: UUID) {
+        self.id = id
+        self.serverID = serverID
+    }
+
+    init(id: UUID, firstPaneID: UUID? = nil, directory: String? = nil) {
+        self.id = id
+        self.firstPaneID = firstPaneID
+        self.directory = directory
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
+
+/// 本机终端原来单独一种窗口，现在和 SSH 终端是同一种窗口。
+typealias LocalShellWindowID = TerminalWindowID

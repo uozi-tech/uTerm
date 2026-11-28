@@ -8,15 +8,12 @@ import AppKit
 /// 终端窗口内容区两态：纯终端窗格 ⇄ Agent 自然语言。编码工具的历史会话是终端区里的一种标签页（Code 标签页），不是一档模式。
 enum TerminalWindowContentMode: Hashable, CaseIterable { case terminal, agent }
 
-/// 一个独立「纯终端」窗口。**不绑定单台服务器**：每个标签各连各的主机，「在终端中打开」
-/// 把主机作为新标签送进最近活跃的终端窗口（`TerminalWindowRouter`），不再一台主机一个窗口。
-/// 标题栏 / 端口转发 / Agent 都跟随**活动标签**的那台主机。
+/// 终端窗口：SSH 标签与本机 shell 标签混在一条标签条上（`TerminalWindowModel`，同浏览器），标签条在标题栏里，
+/// 每个标签里可以分屏。「在终端中打开」把主机作为新标签送进最近活跃的终端窗口（`TerminalWindowRouter`），新开本机终端
+/// 同理（`LocalShellWindowRouter`），没有窗口才新开。
 ///
-/// 结构自上而下：标题栏（终端 ⇄ Agent 开关 / 主机 · 已连接 / 端口转发 · 断开）→
-/// 终端模式：会话标签栏 + 可拖拽分屏窗格树 + 状态栏；Agent 模式：自然语言交互层 +
-/// 状态栏。复用 `WorkspaceModel`（多标签 + 分屏 + 拖拽 + Agent model），但**不挂**
-/// SFTP 侧栏 / 预览区 —— 终端窗口的精简形态。对齐设计稿 `pages/terminal.jsx` /
-/// `pages/terminal-agent.jsx`。
+/// 标题栏右端的端口转发、Agent 跟着当前标签的主机走，当前是本机标签时不出；状态栏只在 SSH 标签时有。
+/// Agent 模式只对 SSH 标签：切到本机标签时内容区照常显示终端。
 struct TerminalWindowView: View {
     let windowID: TerminalWindowID?
 
@@ -25,21 +22,23 @@ struct TerminalWindowView: View {
     @AppStorage(DefaultsKey.activeProviderID) private var activeProviderIDString: String = ""
     @AppStorage(DefaultsKey.agentSafety) private var agentSafetyRaw: String = AgentSafety.readAuto.rawValue
 
-    @State private var workspace = WorkspaceModel()
+    @State private var model: TerminalWindowModel
     @State private var mode: TerminalWindowContentMode = .terminal
     @State private var didOpen = false
     @State private var palette = CommandPaletteModel()
-    /// 最近一次活动终端标签连的主机。标签全关掉（或前台不是终端）时标题栏 / ⌘T 回落到它。
+    /// 标签条的身份。系统恢复的空窗口（`windowID` 为 nil，马上就关）用一个临时的。
+    @State private var fallbackStripID = UUID()
+    /// 最近一次活动 SSH 标签连的主机。前台不是 SSH 标签时 Agent、⌘T 之外的地方回落到它。
     @State private var lastServerID: UUID?
     /// 界面画廊注入的现成模型（标签、假后端都已接好）：不恢复会话、不开新标签、不接真执行器、关时不释放。
     private let isCatalog: Bool
 
     init(windowID: TerminalWindowID?, catalogModel: WorkspaceModel? = nil,
-         catalogMode: TerminalWindowContentMode = .terminal) {
+         catalogLocal: LocalShellWindowModel? = nil, catalogMode: TerminalWindowContentMode = .terminal) {
         self.windowID = windowID
-        self.isCatalog = catalogModel != nil
-        if let catalogModel {
-            _workspace = State(initialValue: catalogModel)
+        isCatalog = catalogModel != nil || catalogLocal != nil
+        _model = State(initialValue: TerminalWindowModel(ssh: catalogModel, local: catalogLocal))
+        if isCatalog {
             _didOpen = State(initialValue: true)
             _mode = State(initialValue: catalogMode)
         }
@@ -48,16 +47,24 @@ struct TerminalWindowView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
     @Environment(ForwardingCoordinator.self) private var forwarding
+    @Environment(TerminalSessionRegistry.self) private var registry
 
-    /// 标题栏 / 端口转发 / Agent / ⌘T 当前作用的主机：活动终端标签那台 → 最近一次活动的那台 →
-    /// 窗口首个标签那台 → 任意一台能开终端的主机（前几台都被删了也别让整窗变成空态）。
+    private var workspace: WorkspaceModel { model.ssh }
+
+    /// 当前 SSH 标签连的主机 → 最近一次的那台 → 窗口第一次开的那台。都被删了为 nil。
     private var currentServer: ServerProfile? {
         let candidates = [workspace.focusedTerminalServerID, lastServerID, windowID?.serverID]
         for case let id? in candidates {
             if let profile = profiles.first(where: { $0.id == id }) { return profile }
         }
-        return profiles.first { !$0.sftpOnly }
+        return nil
+    }
+
+    /// 当前标签是 SSH 标签时它的主机（标题栏按钮、Agent、状态栏）。
+    private var activeServer: ServerProfile? {
+        model.activeKind == .ssh ? currentServer : nil
     }
 
     private var safetyBinding: Binding<AgentSafety> {
@@ -66,22 +73,83 @@ struct TerminalWindowView: View {
     }
 
     var body: some View {
-        Group {
-            if let windowID, let server = currentServer {
-                terminalBody(server: server, windowID: windowID)
-            } else {
-                ContentUnavailableView(windowID == nil ? "正在恢复…" : "主机已删除",
-                                       systemImage: windowID == nil ? "clock" : "server.rack")
+        VStack(spacing: 0) {
+            titleBar
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .udCard()
+                .padding(.horizontal, UD.Layout.cardInset)
+                .padding(.bottom, activeServer == nil ? UD.Layout.cardInset : 0)
+            if activeServer != nil { StatusBarView(workspace: workspace) }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(UD.pageBg)
+        .uPaneSharedDragState(TerminalTabDrag.state)
+        .frame(minWidth: 560, minHeight: 360)
+        .modifier(TerminalWindowChromeBindings(model: model, windowID: windowID, server: activeServer,
+                                               fallbackStripID: fallbackStripID) { window in
+            handleCloseShortcut(window: window)
+        })
+        .commandPalette(model: palette) { terminalCommandItems() }
+        // 登记成「在终端中打开」的落点：别处打开主机时作为新标签送进来。
+        .background {
+            if let windowID {
+                TerminalWindowRouterBinding(windowID: windowID.id) { serverID in openTab(serverID: serverID) }
             }
         }
-        .frame(minWidth: 760, minHeight: 480)
+        .task { await open() }
+        .onChange(of: controlActiveState, initial: true) { _, state in
+            guard let windowID, !isCatalog else { return }
+            registry.setKeyWindow(windowID: windowID.id, isKey: state == .key)
+            if state == .key {
+                TerminalWindowRouter.shared.markActive(windowID: windowID.id)
+                LocalShellWindowRouter.shared.markActive(windowID: windowID.id)
+            }
+        }
+        .onChange(of: workspace.focusedTerminalServerID) { _, id in
+            if let id { lastServerID = id }
+        }
+        .onChange(of: model.focusedSessionID) { _, _ in model.syncFocus() }
+        // 最后一个标签关掉（点 ×，或手机远控连 Mac 上的一起关）就关窗口，同浏览器。
+        .onChange(of: model.isEmpty) { _, empty in
+            if empty, !isCatalog { dismiss() }
+        }
+        // Agent run_command 真实执行器：每台服务器解析一次认证材料并注入。
+        // 失败（缺密码 / 私钥等）→ try? 吞掉、executor 留 nil → Agent 退化为纯文本对话。
+        .task(id: currentServer?.id) {
+            guard !isCatalog, let server = currentServer else { return }
+            workspace.assistantModel.executor = (try? WorkspaceCommandExecutorFactory.make(
+                server: server, container: modelContext.container))?.executor
+        }
+        .onDisappear {
+            guard !isCatalog else { return }
+            model.dispose(registry: registry, windowID: windowID?.id)
+        }
+        .modifier(TerminalWindowCommandHandlers(
+            model: model, isKey: controlActiveState == .key,
+            newTab: { newTabLikeActive() },
+            split: { direction in
+                guard mode == .terminal || model.activeKind != .ssh else { return }
+                model.splitActivePane(direction: direction)
+            }))
+        .modifier(AssistantBindingModifier(
+            assistant: workspace.assistantModel,
+            providers: providers,
+            activeProviderIDString: activeProviderIDString))
     }
 
-    @ViewBuilder
-    private func terminalBody(server: ServerProfile, windowID: TerminalWindowID) -> some View {
-        VStack(spacing: 0) {
-            // 标题栏 = 标签条（同浏览器）。右端的按钮跟着当前标签的主机：端口转发、Agent。
-            TerminalAreaTabBar(windowID: windowID.id, workspace: workspace, server: server, allowsOtherHosts: true) {
+    // MARK: 标题栏
+
+    private var titleBar: some View {
+        TerminalWindowTitleBar(
+            model: model,
+            windowID: windowID?.id ?? fallbackStripID,
+            profiles: profiles,
+            newTab: { newTabLikeActive() },
+            openServer: { openTab(serverID: $0) },
+            openCodeTab: { openCodeTab() }
+        ) {
+            if let server = activeServer {
                 TerminalWindowTitleButtons(
                     mode: $mode,
                     activeForwardCount: forwarding.activeCount(forServer: server.id),
@@ -89,172 +157,161 @@ struct TerminalWindowView: View {
                         openWindow(value: PortForwardWindowID(id: UUID(), serverID: server.id))
                     })
             }
-
-            // 内容区两态切换，同一张内容卡（分区方案 v3：距窗口左右 8pt，终端凹槽 / Agent 对话都在卡里）；
-            // 状态栏两态共用、坐在画布上，提到 switch 外。
-            Group {
-                switch mode {
-                case .terminal:
-                    TerminalArea(workspace: workspace, server: server, allowsOtherHosts: true)
-                case .agent:
-                    TerminalAgentView(
-                        model: workspace.assistantModel,
-                        host: server.displayEndpoint,
-                        serverContext: String(localized: "主机：\(server.name)（\(server.displayEndpoint)）",
-                                              comment: "附给 Agent 的上下文：当前主机名与地址"),
-                        safety: safetyBinding,
-                        activeProviderIDString: $activeProviderIDString,
-                        onOpenSettings: { openWindow(id: SettingsWindow.id) })
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .udCard()
-            .padding(.horizontal, UD.Layout.cardInset)
-            StatusBarView(workspace: workspace)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.pageBg)
-        .uPaneSharedDragState(TerminalTabDrag.state)
-        .background(WorkspaceWindowChrome(
-            serverName: ServerChromeTitle.terminalWindowTitle(serverName: server.name,
-                                                              groupName: server.group),
-            background: WS.canvasNSColor))
-        .background(WorkspaceCloseShortcutInstaller { window in
-            handleCloseShortcut(window: window)
-        })
-        .background(HeldWindowTrackerBinding(tracker: workspace.windowTracker))
-        // 关窗前先存编辑器里改了没存的文件（自动保存还没到点的那一秒也算）。
-        .background(EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }))
-        .background(TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }))
-        .commandPalette(model: palette) { terminalCommandItems(server: server) }
-        // 把本窗口的终端会话接进跨窗口注册表（CLI 的 terminals / read / send）。
-        .modifier(TerminalRegistryBinding(
-            workspace: workspace,
-            windowID: windowID.id,
-            windowKind: TerminalWindowKind.terminal))
-        // 登记成「在终端中打开」的落点：别处打开主机时作为新标签送进来。
-        .background(TerminalWindowRouterBinding(windowID: windowID.id) { serverID in
-            openTab(serverID: serverID)
-        })
-        .onChange(of: controlActiveState, initial: true) { _, state in
-            if state == .key { TerminalWindowRouter.shared.markActive(windowID: windowID.id) }
-        }
-        .onChange(of: workspace.focusedTerminalServerID) { _, id in
-            if let id { lastServerID = id }
-        }
-        .task {
-            // 仅首次：上次留下的会话放回来；没有就把开窗口时带来的那台主机作为第一个标签。
-            // 窗格连接由 PaneView 自身的 .task 走共享 modelContainer 自动建立（与工作区窗口同路径）。
-            guard !didOpen else { return }
-            didOpen = true
-            // 终端里 ⌘ 点的路径 / 程序请求预览的文件开在终端区，按那个终端的主机读。
-            workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
-            workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
-            let heldSessions = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
-            if heldSessions.isEmpty {
-                openTab(serverID: windowID.serverID)
-            } else {
-                workspace.adoptHeldSessions(heldSessions, knownServerIDs: Set(profiles.map(\.id)))
-                workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
+            WSIconButton(systemName: "rectangle.split.2x1", help: String(localized: "向右分屏")) {
+                mode = .terminal
+                model.splitActivePane(direction: .horizontal)
             }
         }
-        // Agent run_command 真实执行器：每台服务器解析一次认证材料并注入。
-        // 失败（缺密码 / 私钥等）→ try? 吞掉、executor 留 nil → Agent 退化为纯文本对话。
-        .task(id: server.id) {
-            guard !isCatalog else { return }
-            workspace.assistantModel.executor = (try? WorkspaceCommandExecutorFactory.make(
-                server: server, container: modelContext.container))?.executor
-        }
-        .onDisappear {
-            guard !isCatalog else { return }
-            workspace.dispose()
-        }
-        // 全局 CommandGroup 通知广播到所有窗口；controlActiveState == .key 守卫，只让
-        // 前台窗口响应。分屏命令仅终端模式生效。
-        // ⌘S：终端区里的文件标签（⌘ 点的路径、程序请求预览的文件）。编辑器聚焦时通知里带着正在编辑的文档。
-        .onReceive(NotificationCenter.default.publisher(for: .savePreviewBuffer)) { note in
-            guard controlActiveState == .key else { return }
-            let requested = note.userInfo?[SavePreviewBufferKey.bufferID] as? UUID
-            guard let id = requested ?? workspace.activeTerminalFileBufferID,
-                  workspace.filePreviewModel.owns(id) else { return }
-            Task { await workspace.filePreviewModel.saveInteractively(id) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .newTerminalTab)) { _ in
-            guard controlActiveState == .key else { return }
-            workspace.openServer(profileID: server.id, title: server.name)
-            mode = .terminal
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneHorizontal)) { _ in
-            guard controlActiveState == .key, mode == .terminal else { return }
-            workspace.splitActivePane(direction: .horizontal)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneVertical)) { _ in
-            guard controlActiveState == .key, mode == .terminal else { return }
-            workspace.splitActivePane(direction: .vertical)
-        }
-        .modifier(AssistantBindingModifier(
-            assistant: workspace.assistantModel,
-            providers: providers,
-            activeProviderIDString: activeProviderIDString))
     }
 
-    /// 在活动组里开一个连 `serverID` 的新标签并切回终端模式。主机已被删除则忽略。
+    // MARK: 内容
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.activeKind {
+        case .local:
+            LocalShellTerminalArea(model: model.local)
+        case .ssh:
+            if let server = currentServer {
+                sshContent(server: server)
+            } else {
+                ContentUnavailableView("主机已删除", systemImage: "server.rack")
+            }
+        case nil:
+            Color.clear
+        }
+    }
+
+    @ViewBuilder
+    private func sshContent(server: ServerProfile) -> some View {
+        switch mode {
+        case .terminal:
+            TerminalArea(workspace: workspace, server: server, allowsOtherHosts: true)
+        case .agent:
+            TerminalAgentView(
+                model: workspace.assistantModel,
+                host: server.displayEndpoint,
+                serverContext: String(localized: "主机：\(server.name)（\(server.displayEndpoint)）",
+                                      comment: "附给 Agent 的上下文：当前主机名与地址"),
+                safety: safetyBinding,
+                activeProviderIDString: $activeProviderIDString,
+                onOpenSettings: { openWindow(id: SettingsWindow.id) })
+        }
+    }
+
+    // MARK: 打开
+
+    /// 仅首次：接进注册表、接回上次留下的会话（SSH 与本机两边），都没有就按窗口身份开第一个标签。
+    private func open() async {
+        guard let windowID else {
+            // 系统恢复的窗口（值要过几十毫秒才到，我们请求打开的窗口第一次就有值）。关掉：会话由保持进程接回。
+            dismiss()
+            return
+        }
+        guard !didOpen else { return }
+        didOpen = true
+        // 终端里 ⌘ 点的路径 / 程序请求预览的文件开在终端区，按那个终端的主机读。
+        workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
+        workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
+        model.attach(registry: registry, windowID: windowID.id)
+        let held = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
+        if !held.isEmpty {
+            workspace.adoptHeldSessions(held, knownServerIDs: Set(profiles.map(\.id)))
+            workspace.reattachHeldSessions(held, profiles: profiles, modelContainer: modelContext.container)
+        }
+        LocalShellRestorer.shared.adoptPending(windowID: windowID.id, into: model.local)
+        // 按标签数，不按会话数：接回的可能只有一个 Code 标签页（里面的会话这时可能还没接回）。
+        guard model.isEmpty else { return }
+        if let serverID = windowID.serverID {
+            openTab(serverID: serverID)
+        } else {
+            model.local.addTab(id: windowID.firstPaneID ?? UUID(), directory: windowID.directory)
+        }
+    }
+
+    /// 开一个连 `serverID` 的新标签并切回终端模式。主机已被删除则忽略。
     private func openTab(serverID: UUID) {
         guard let profile = profiles.first(where: { $0.id == serverID }) else { return }
         workspace.openServer(profileID: profile.id, title: profile.name)
         mode = .terminal
     }
 
-    /// ⌘W：终端模式按「Code 标签页右边的会话 → 关活动标签 → 最后一个标签关窗口」
-    /// （`WorkspaceModel.handleTerminalWindowCloseShortcut`）；Agent 模式关窗口。
+    /// ⌘T、「＋」点一下：和当前标签同一种——SSH 标签连同一台主机，本机标签开本机 shell（主目录）。
+    private func newTabLikeActive() {
+        if model.activeKind == .ssh, let server = currentServer {
+            openTab(serverID: server.id)
+        } else {
+            model.local.addTab()
+        }
+    }
+
+    /// 「＋」菜单里的 Code / 命令面板：当前标签是哪边就开哪边的 Code 标签页。
+    private func openCodeTab() {
+        mode = .terminal
+        if model.activeKind == .ssh, let server = currentServer {
+            let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { names[$0] ?? server.name }
+        } else {
+            model.local.openCodeTabFromActivePane()
+        }
+    }
+
+    /// ⌘W：Agent 模式关窗口；终端模式见 `TerminalWindowModel.handleCloseShortcut`。
     @MainActor
     private func handleCloseShortcut(window: NSWindow) {
-        guard mode == .terminal else {
+        guard mode == .terminal || model.activeKind != .ssh else {
             window.performClose(nil)
             return
         }
-        workspace.handleTerminalWindowCloseShortcut(window: window) { window.performClose(nil) }
+        model.handleCloseShortcut(window: window) { window.performClose(nil) }
     }
 
-    /// ⌘K 命令面板：终端布局相关命令（对齐设计稿 terminal.jsx 的命令面板）。
+    // MARK: 命令面板
+
+    /// ⌘K 命令面板：终端布局相关命令（对齐设计稿 terminal.jsx 的命令面板）+ 主机列表。
     @MainActor
-    private func terminalCommandItems(server: ServerProfile) -> [CommandPaletteItem] {
-        let single = workspace.terminalTabs.paneCount <= 1
-        return [
+    private func terminalCommandItems() -> [CommandPaletteItem] {
+        let single = model.paneCount <= 1
+        var items = [
             CommandPaletteItem(id: "term.splitH", kind: .command,
                                title: String(localized: "向右分屏"), detail: "", hint: "⌘D", group: nil) {
                 mode = .terminal
-                workspace.splitActivePane(direction: .horizontal)
+                model.splitActivePane(direction: .horizontal)
             },
             CommandPaletteItem(id: "term.splitV", kind: .command,
                                title: String(localized: "向下分屏"), detail: "", hint: "⇧⌘D", group: nil) {
                 mode = .terminal
-                workspace.splitActivePane(direction: .vertical)
+                model.splitActivePane(direction: .vertical)
             },
             CommandPaletteItem(id: "term.closePane", kind: .command,
                                title: String(localized: "关闭当前终端标签页"),
                                detail: single ? String(localized: "仅一个窗格") : "", hint: "⌘W", group: nil) {
-                workspace.requestCloseActiveTerminalTab()
+                if let window = NSApp.keyWindow { model.handleCloseShortcut(window: window) { window.performClose(nil) } }
             },
             CommandPaletteItem(id: "term.newTab", kind: .command,
                                title: String(localized: "新建终端标签页"), detail: "", hint: "⌘T", group: nil) {
-                workspace.openServer(profileID: server.id, title: server.name)
-                mode = .terminal
+                newTabLikeActive()
             },
-            CommandPaletteItem(id: "term.agent", kind: .command,
-                               title: String(localized: "切换到 Agent 模式"), detail: String(localized: "用自然语言操作"),
-                               hint: "", group: nil) {
-                mode = .agent
+            CommandPaletteItem(id: "term.local", kind: .command,
+                               title: String(localized: "新建本机终端"), detail: "", hint: "", group: nil) {
+                model.local.addTab()
             },
             CommandPaletteItem(id: "term.code", kind: .command,
                                title: CodeTabButton.title,
                                detail: String(localized: "查看这台主机上编码工具的历史会话"),
                                hint: "", group: nil) {
-                mode = .terminal
-                let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-                workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { names[$0] ?? server.name }
+                openCodeTab()
             },
-        ] + hostCommandItems()
+        ]
+        if activeServer != nil {
+            items.append(CommandPaletteItem(
+                id: "term.agent", kind: .command,
+                title: String(localized: "切换到 Agent 模式"), detail: String(localized: "用自然语言操作"),
+                hint: "", group: nil) {
+                    mode = .agent
+                })
+        }
+        return items + hostCommandItems()
     }
 
     /// 命令面板里的主机：选中即在本窗口开一个连它的新标签。
@@ -272,6 +329,85 @@ struct TerminalWindowView: View {
                     hint: String(localized: "新标签页", comment: "命令面板提示：在新标签页中打开这台主机"), group: profile.group) {
                         openTab(serverID: id)
                     }
+            }
+    }
+}
+
+/// 窗口外壳的接线（自绘标题栏、⌘W、窗口位置、关窗确认、路由登记、窗口标题）。单独成 modifier：窗口 body 贴着类型检查上限。
+private struct TerminalWindowChromeBindings: ViewModifier {
+    let model: TerminalWindowModel
+    let windowID: TerminalWindowID?
+    let server: ServerProfile?
+    let fallbackStripID: UUID
+    let onCloseShortcut: @MainActor (NSWindow) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
+            .background(TerminalWindowTitleBinding(model: model, server: server))
+            .background(WorkspaceCloseShortcutInstaller { window in onCloseShortcut(window) })
+            .background(HeldWindowTrackerBinding(tracker: model.ssh.windowTracker))
+            .background(HeldWindowTrackerBinding(tracker: model.local.windowTracker))
+            // 关窗前先存文件标签里改了没存的（自动保存还没到点的那一秒也算），再问还有程序在跑的终端。
+            .background(EditorWindowCloseGuardInstaller(models: { [model.ssh.filePreviewModel, model.local.filePreviewModel] }))
+            .background(TerminalWindowCloseGuardInstaller(sessions: { model.sessions }))
+            .background(HostWindowProbe { [weak model] window in model?.hostWindow = window })
+            // 登记成「新开本机终端」的落点：手机、命令行、菜单新开的本机 shell 作为新标签送进来。
+            .background(LocalShellWindowRouterBinding(windowID: windowID?.id, model: model.local))
+    }
+}
+
+/// 窗口标题跟着当前标签走（Dock 菜单、「窗口」菜单里分得清）：SSH 标签「主机 · 分组 — 终端」，本机标签
+/// 「shell 标题 — 本机终端」。单独成视图：`shellTitle` 可能高频变化，只让这里跟着重算。
+struct TerminalWindowTitleBinding: View {
+    let model: TerminalWindowModel
+    let server: ServerProfile?
+
+    var body: some View {
+        WindowTitleBinding(title: title)
+    }
+
+    private var title: String {
+        if model.activeKind == .local {
+            guard let pane = model.local.active else { return ServerChromeTitle.localShellWindowTitle(tabTitle: nil) }
+            let tabTitle = pane.codeTab != nil ? pane.defaultTitle
+                : pane.session.shellTitle.map(TerminalArea.clippedTabTitle) ?? pane.defaultTitle
+            return ServerChromeTitle.localShellWindowTitle(tabTitle: tabTitle)
+        }
+        // 还没有标签（刚开、接回中）时只写窗口类型「终端」。
+        return ServerChromeTitle.terminalWindowTitle(serverName: server?.name ?? "", groupName: server?.group)
+    }
+}
+
+/// 全局 CommandGroup 的通知（⌘S、⌘T、⌘D、⇧⌘D）广播到所有窗口，只让前台窗口响应。
+private struct TerminalWindowCommandHandlers: ViewModifier {
+    let model: TerminalWindowModel
+    let isKey: Bool
+    let newTab: () -> Void
+    let split: (SplitDirection) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            // ⌘S：文件标签（⌘ 点的路径、程序请求预览的文件）。编辑器聚焦时通知里带着正在编辑的文档。
+            .onReceive(NotificationCenter.default.publisher(for: .savePreviewBuffer)) { note in
+                guard isKey else { return }
+                let requested = note.userInfo?[SavePreviewBufferKey.bufferID] as? UUID
+                for preview in [model.ssh.filePreviewModel, model.local.filePreviewModel] {
+                    guard let id = requested ?? (preview === model.ssh.filePreviewModel
+                        ? model.ssh.activeTerminalFileBufferID : model.local.activeFileBufferID),
+                          preview.owns(id) else { continue }
+                    Task { await preview.saveInteractively(id) }
+                    return
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .newTerminalTab)) { _ in
+                if isKey { newTab() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneHorizontal)) { _ in
+                if isKey { split(.horizontal) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneVertical)) { _ in
+                if isKey { split(.vertical) }
             }
     }
 }

@@ -4,16 +4,6 @@ import UDesignKit
 import UPaneGroups
 import UPaneTree
 
-/// 本机终端窗口的身份。一个窗口一棵分屏树，每个标签一个 shell；手机远控「新建终端」优先把标签加进
-/// 最近活跃的本机终端窗口（见 `LocalShellWindowRouter`），没有才开新窗口。
-nonisolated struct LocalShellWindowID: Codable, Hashable, Sendable, Identifiable {
-    let id: UUID
-    /// 第一个标签的会话 id。手机远控开窗口时预先定好，好按它等会话登记；为 nil 时窗口自己开一个。
-    var firstPaneID: UUID?
-    /// 第一个标签的工作目录，nil = 主目录。
-    var directory: String?
-}
-
 /// 存在 holder 里的会话归属：App 重启后据此把标签放回原来的窗口、原来的位置。holder 只当它是不透明的数据。
 ///
 /// 会跨版本读：加的字段一律可选。旧版写的没有 `layout`，按 `ordinal` 排成一组；旧版读到新版写的也照样解得开
@@ -233,10 +223,12 @@ final class LocalShellWindowModel {
     /// 按会话 id 找 shell（含 Code 标签页里跑着的）。
     func pane(_ id: UUID) -> LocalShellPane? { panes.first { $0.id == id } }
 
+    /// `tabStrip`：和别的标签模型共用的标签条（终端窗口里 SSH 与本机标签混排，`TerminalWindowModel`）。
     init(fileProvider: @escaping @MainActor () -> any SFTPProviding = { RemoteMacFileProvider.localShellAgent() },
          startShell: @escaping @MainActor (LocalShellPane) -> Void = { pane in
         Task { await pane.start() }
-    }) {
+    },
+         tabStrip: TerminalTabStrip? = nil) {
         self.startShell = startShell
         self.fileProvider = fileProvider
         // 文档都是游离的（`openDetached`），不进最近打开：给一份用完即弃的记录文件。
@@ -244,6 +236,7 @@ final class LocalShellWindowModel {
             .appendingPathComponent("uTerm-local-files-\(UUID().uuidString)", isDirectory: true)
         filePreviewModel = FilePreviewModel(recentsStore: RecentFilesStore(rootDirectory: recents, fileName: "recents.json"),
                                             sftpProvider: { nil })
+        if let tabStrip { tabs.share(tabStrip) }
         tabs.onPaneRemoved = { [weak self] removed, remaining in
             removed.payload.dispose()
             // 最后一个引用这份文档的标签关掉时放掉它（克隆出来的标签共用同一个）。
@@ -416,6 +409,15 @@ final class LocalShellWindowModel {
                 records[id].map { makeRestoredCodeTab($0, runs: codeRuns[id] ?? [], ordinals: ordinals) }
             })
         if applied { windowTracker.restore(layout?.window) }
+        onHeldSessionsAdopted?(layout)
+    }
+
+    /// 接回了上次留下的会话（终端窗口按布局里整条标签条的先后把 SSH 与本机标签排回去）。
+    @ObservationIgnored var onHeldSessionsAdopted: ((HeldSessionLayout?) -> Void)?
+
+    /// 整个窗口标签条的先后，跟布局一起写进保持进程（`HeldSessionLayout.windowOrder`）。
+    func setHeldWindowOrder(_ order: @escaping @MainActor () -> [UUID]?) {
+        layoutWriter?.windowOrder = order
     }
 
     /// 存进布局的 Code 标签页（`HeldSessionLayout.codeTabs`）。
@@ -423,8 +425,10 @@ final class LocalShellWindowModel {
         tabs.panes.compactMap { tab in tab.payload.codeTab?.record(id: tab.payload.id) }
     }
 
+    /// 和 SSH 标签共用标签条、当前的是 SSH 标签时不报（由那一边报）。
     func syncFocus() {
         guard let registrar else { return }
+        guard tabs.activeTab != nil || tabs.strip.activeID == nil else { return }
         registrar.registry.setFocusedSession(focusedSessionID, inWindow: registrar.windowID)
     }
 
@@ -759,162 +763,19 @@ extension OpenWindowAction {
     }
 }
 
-/// 窗口标题跟着活动标签走，多个本机终端窗口在 Dock 菜单里才分得清。单独成视图：`shellTitle`
-/// 可能高频变化，只让这里跟着重算，不牵动整个窗口的 body。
-struct LocalShellWindowTitleBinding: View {
-    let model: LocalShellWindowModel
-
-    var body: some View {
-        WindowTitleBinding(title: ServerChromeTitle.localShellWindowTitle(tabTitle: activeTabTitle))
-    }
-
-    private var activeTabTitle: String? {
-        guard let pane = model.active else { return nil }
-        if pane.codeTab != nil { return pane.defaultTitle }
-        return pane.session.shellTitle.map(TerminalArea.clippedTabTitle) ?? pane.defaultTitle
-    }
-}
-
+/// 本机终端窗口现在就是终端窗口（`TerminalWindowView`）：本机 shell 标签和 SSH 标签混在一条标签条上。
+/// 这个名字留给界面画廊与测试注入现成的本机模型。
 struct LocalShellWindowView: View {
     let windowID: LocalShellWindowID?
-
-    @State private var model = LocalShellWindowModel()
-    /// 标签条的身份。系统恢复的空窗口（`windowID` 为 nil，马上就关）用一个临时的。
-    @State private var fallbackStripID = UUID()
-    @Environment(TerminalSessionRegistry.self) private var registry
-    @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.dismiss) private var dismiss
-    /// 界面画廊注入的现成模型（标签、假后端都已接好）：不登记、不接回会话、不开新标签、关时不释放。
-    private let isCatalog: Bool
+    let catalogModel: LocalShellWindowModel?
 
     init(windowID: LocalShellWindowID?, catalogModel: LocalShellWindowModel? = nil) {
         self.windowID = windowID
-        isCatalog = catalogModel != nil
-        if let catalogModel { _model = State(initialValue: catalogModel) }
+        self.catalogModel = catalogModel
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            tabBar
-            LocalShellTerminalArea(model: model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .udCard()
-                .padding(.horizontal, UD.Layout.cardInset)
-                .padding(.bottom, UD.Layout.cardInset)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.pageBg)
-        .uPaneSharedDragState(TerminalTabDrag.state)
-        .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-        .background(LocalShellWindowTitleBinding(model: model))
-        .background(LocalShellWindowRouterBinding(windowID: windowID?.id, model: model))
-        .background(HeldWindowTrackerBinding(tracker: model.windowTracker))
-        .background(WorkspaceCloseShortcutInstaller { window in
-            model.handleCloseShortcut(window: window) { window.performClose(nil) }
-        })
-        // 关窗前先存文件标签里改了没存的（自动保存还没到点的那一秒也算）。
-        .background(EditorWindowCloseGuardInstaller(models: { [model.filePreviewModel] }))
-        .background(TerminalWindowCloseGuardInstaller(sessions: { model.panes.map(\.session) }))
-        .frame(minWidth: 560, minHeight: 360)
-        .task {
-            // 这是系统恢复的窗口（值要过几十毫秒才到，我们请求打开的窗口第一次就有值）。关掉：会话由
-            // `LocalShellRestorer` 接回。要在这里就决定，等值到了再关的话，已经接上的会话会随窗口一起结束。
-            guard let windowID else {
-                dismiss()
-                return
-            }
-            guard !isCatalog else { return }
-            // 凭条与关闭入口都存进别处（model 自己 / 注册表），只弱引用 model，免得互相持有。
-            let windowModel = model
-            model.attach(TerminalSessionRegistrar(
-                registry: registry, windowID: windowID.id, windowKind: TerminalWindowKind.terminal,
-                customTitle: { [weak windowModel] paneID in
-                    windowModel?.pane(paneID)?.defaultTitle
-                }))
-            // 手机远控「同时关闭 Mac 上的终端」走这里。
-            registry.setCloser(forWindow: windowID.id) { [weak windowModel] paneID in
-                windowModel?.close(paneID) ?? false
-            }
-            // 点系统通知回到标签走这里。
-            registry.setRevealer(forWindow: windowID.id) { [weak windowModel] paneID in
-                windowModel?.reveal(paneID) ?? false
-            }
-            // 手机远控按 Mac 上的标签顺序排标签：取写进 holder 的同一份布局。
-            registry.setTabOrder(forWindow: windowID.id) { [weak windowModel] in
-                windowModel?.tabs.paneOrder(id: LocalShellWindowModel.heldSessionID) ?? []
-            }
-            // 手机远控上亲手排过 Mac 的标签：这个窗口跟着排。
-            registry.setArranger(forWindow: windowID.id) { [weak windowModel] order in
-                windowModel?.tabs.arrangeTabs(by: order, id: LocalShellWindowModel.heldSessionID)
-            }
-            // 手机远控把这个窗口的 Code 标签页镜像成设备上的 Code 标签页（63 号消息）。
-            registry.setCodeTabs(forWindow: windowID.id) { [weak windowModel] in
-                windowModel?.remoteCodeTabs() ?? []
-            }
-            registry.setKeyWindow(windowID: windowID.id, isKey: controlActiveState == .key)
-            LocalShellRestorer.shared.adoptPending(windowID: windowID.id, into: model)
-            // 按标签页数，不按 shell 数：接回的可能只有一个 Code 标签页（里面的会话这时可能还没接回）。
-            if model.tabs.isEmpty {
-                model.addTab(id: windowID.firstPaneID ?? UUID(), directory: windowID.directory)
-            }
-        }
-        .onChange(of: controlActiveState) { _, state in
-            guard let windowID else { return }
-            registry.setKeyWindow(windowID: windowID.id, isKey: state == .key)
-            if state == .key { LocalShellWindowRouter.shared.markActive(windowID: windowID.id) }
-        }
-        // 最后一个标签关掉（Mac 上点 ×，或手机远控连 Mac 上的一起关）就关窗口。
-        .onChange(of: model.tabs.isEmpty) { _, empty in
-            if empty, !isCatalog { dismiss() }
-        }
-        .onChange(of: model.focusedSessionID) { _, _ in model.syncFocus() }
-        // 全局 CommandGroup 的通知广播到所有窗口，只让前台窗口响应。
-        // ⌘S：文件标签。编辑器聚焦时通知里带着正在编辑的文档。
-        .onReceive(NotificationCenter.default.publisher(for: .savePreviewBuffer)) { note in
-            guard controlActiveState == .key else { return }
-            let requested = note.userInfo?[SavePreviewBufferKey.bufferID] as? UUID
-            guard let id = requested ?? model.activeFileBufferID, model.filePreviewModel.owns(id) else { return }
-            Task { await model.filePreviewModel.saveInteractively(id) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .newTerminalTab)) { _ in
-            if controlActiveState == .key { model.addTab() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneHorizontal)) { _ in
-            if controlActiveState == .key { model.splitActivePane(direction: .horizontal) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneVertical)) { _ in
-            if controlActiveState == .key { model.splitActivePane(direction: .vertical) }
-        }
-        .onDisappear {
-            guard !isCatalog else { return }
-            model.disposeAll()
-            if let windowID { registry.forgetWindow(windowID.id) }
-        }
-    }
-
-    // MARK: - 标题栏 = 标签条
-
-    private var tabBar: some View {
-        TerminalWindowTabBar(
-            windowID: windowID?.id ?? fallbackStripID,
-            tabs: model.tabs,
-            descriptor: { LocalShellTerminalArea.descriptor(for: $0.payload) },
-            onRequestCloseTab: { model.requestCloseTab($0) },
-            newTab: { LocalShellNewTabButton(model: model) },
-            trailing: {
-                WSIconButton(systemName: "rectangle.split.2x1", help: String(localized: "向右分屏")) {
-                    model.splitActivePane(direction: .horizontal)
-                }
-            },
-            tabMenu: { tabID in
-                if let pane = model.tabs.tab(tabID)?.groups.activeTab?.payload {
-                    TerminalTabContextMenu(
-                        title: pane.isTerminal ? pane.session.shellTitle ?? pane.defaultTitle : pane.defaultTitle,
-                        directory: pane.isTerminal ? pane.workingDirectory : nil,
-                        onOpenClaudeHistory: pane.isTerminal ? { model.showCodeTab(for: pane) } : nil,
-                        onClose: { model.requestCloseTab(tabID) })
-                }
-            })
+        TerminalWindowView(windowID: windowID, catalogLocal: catalogModel)
     }
 }
 
@@ -1076,7 +937,7 @@ private struct LocalShellPaneView: View {
 }
 
 /// 把窗口登记进 `LocalShellWindowRouter`（拿到 NSWindow 才能带到前台）。同 `TerminalWindowRouterBinding`。
-private struct LocalShellWindowRouterBinding: NSViewRepresentable {
+struct LocalShellWindowRouterBinding: NSViewRepresentable {
     let windowID: UUID?
     let model: LocalShellWindowModel
 

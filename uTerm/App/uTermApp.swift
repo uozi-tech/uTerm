@@ -547,8 +547,8 @@ struct uTermApp: App {
         .windowStyle(.hiddenTitleBar)
         .routesNewWindowToWelcome()
 
-        // 纯终端独立窗口 —— 每个绑定一台服务器的「终端 ⇄ Agent」窗口，可多实例。
-        // 复用 WorkspaceModel 的多标签 + 分屏 + Agent，但不含 SFTP 侧栏 / 预览区。
+        // 终端窗口 —— SSH 标签与本机 shell 标签混在标题栏的一条标签条上（同浏览器），标签里可分屏，可多实例。
+        // SSH 标签复用 WorkspaceModel 的会话 + Agent，但不含 SFTP 侧栏 / 预览区；本机 shell 由不带沙盒的辅助进程起。
         WindowGroup(for: TerminalWindowID.self) { $termID in
             TerminalWindowView(windowID: termID)
                 .modifier(AppAppearanceSync(preference: currentAppearance))
@@ -564,22 +564,9 @@ struct uTermApp: App {
         .windowStyle(.hiddenTitleBar)
         // 默认尺寸足够容纳 Agent 空状态（分组示例）不出现滚动；用户可自由缩放。
         .defaultSize(width: 1000, height: 720)
-        .routesNewWindowToWelcome()
-
-        // 本机终端窗口 —— 一个窗口一个登录 shell（由不带沙盒的辅助进程起），手机远控「新建终端」开的就是它。
-        WindowGroup(for: LocalShellWindowID.self) { $shellID in
-            LocalShellWindowView(windowID: shellID)
-                .modifier(AppAppearanceSync(preference: currentAppearance))
-                .modifier(LocaleOverride(locale: currentLocale))
-                .modifier(TitlebarDragRegion())
-                .appLockGate(lockModel)
-                .environment(terminalRegistry)
-                .bootstrapsAppServices(bootstrapAppServices)
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 860, height: 560)
-        // 不用系统的窗口恢复：会话的真值在 holder 里，由 `LocalShellRestorer` 接回。系统恢复的窗口里值可能是空的，
-        // 还原出来是没有标签的空窗口，每崩溃一次多一个；已关闭的会话也会被它按旧 id 新开一个 shell。
+        // 不用系统的窗口恢复：会话的真值在 holder 里，由 `SSHSessionRestorer` / `LocalShellRestorer` 接回（两边按同一个
+        // 窗口 id 开窗口，落到同一个窗口里）。系统恢复的窗口里值可能是空的，还原出来是没有标签的空窗口；已关闭的会话也会
+        // 被它按旧 id 新开。
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 

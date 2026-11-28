@@ -121,7 +121,7 @@ final class CodeTabRunExitTests: XCTestCase {
         let model = localModel()
         let window = setup.fullWindowAndKeys
             ? window(LocalShellWindowView(windowID: LocalShellWindowID(id: UUID()), catalogModel: model)
-                .environment(TerminalSessionRegistry()))
+                .terminalWindowTestEnvironment())
             : window(LocalShellTerminalArea(model: model))
         defer {
             model.disposeAll()
@@ -439,7 +439,7 @@ final class CodeTabRunExitTests: XCTestCase {
             run: LocalShellPane, directory: String) {
         let model = localModel()
         let window = window(LocalShellWindowView(windowID: LocalShellWindowID(id: UUID()), catalogModel: model)
-            .environment(TerminalSessionRegistry()))
+            .terminalWindowTestEnvironment())
         let directory = ClaudeProjectPath.normalized(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         let shellID = model.addTab(directory: directory)
         let codeID = model.openCodeTab(directory: directory)

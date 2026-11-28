@@ -432,6 +432,8 @@
 				Features/Terminal/Views/TerminalAgentView.swift,
 				Features/Terminal/Views/TerminalFindBar.swift,
 				Features/Terminal/Views/TerminalWindowView.swift,
+				Features/Terminal/Window/TerminalWindowModel.swift,
+				Features/Terminal/Window/TerminalWindowTitleBar.swift,
 				Features/Terminal/Views/TrueColorOfferBanner.swift,
 				Features/Tweaks/MockServerFactory.swift,
 				Features/Tweaks/TweaksModel.swift,
