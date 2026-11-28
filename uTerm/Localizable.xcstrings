@@ -2213,6 +2213,93 @@
         }
       }
     },
+    "%@ · 无法连接" : {
+      "comment" : "远程 Mac 占位标签的提示",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Can't Connect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 接続できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 연결할 수 없음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 無法連線"
+          }
+        }
+      }
+    },
+    "%@ · 正在连接" : {
+      "comment" : "远程 Mac 占位标签的提示",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Connecting"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 接続中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 연결 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 正在連線"
+          }
+        }
+      }
+    },
+    "%@ · 等待在那台 Mac 上输入数字" : {
+      "comment" : "远程 Mac 占位标签的提示：配对中",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Waiting for the code to be entered on that Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · その Mac で数字が入力されるのを待っています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 해당 Mac에서 숫자 입력을 기다리는 중"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 等待在那台 Mac 上輸入數字"
+          }
+        }
+      }
+    },
     "%@ / %@（%@%%）" : {
       "comment" : "用量明细：上下文 / 窗口（百分比）",
       "localizations" : {
@@ -30835,6 +30922,7 @@
       }
     },
     "向右分屏：在这台 Mac 上新开一个终端放在旁边" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -34452,6 +34540,7 @@
       }
     },
     "在这台 Mac 上新建终端" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -34480,6 +34569,7 @@
       }
     },
     "在这台 Mac 上新建终端 · 按住打开 Code 标签页" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -52079,6 +52169,34 @@
         }
       }
     },
+    "新建标签页（⌘T）· 按住选择主机或本机终端" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Tab (⌘T) · Hold to choose a host or a local terminal"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規タブ（⌘T）· 長押しでホストまたはローカルターミナルを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 탭(⌘T) · 길게 눌러 호스트 또는 로컬 터미널 선택"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增分頁（⌘T）· 按住以選擇主機或本機終端機"
+          }
+        }
+      }
+    },
     "新建窗口" : {
       "localizations" : {
         "en" : {
@@ -52220,6 +52338,7 @@
       }
     },
     "新建终端标签页（⌘T）· 按住选择其他主机" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -67967,6 +68086,34 @@
         }
       }
     },
+    "移到新窗口" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to New Window"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規ウインドウに移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로운 윈도우로 이동"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到新視窗"
+          }
+        }
+      }
+    },
     "移动" : {
       "comment" : "操作名，接在「…失败：原因」前",
       "localizations" : {
@@ -82012,6 +82159,7 @@
       }
     },
     "远程 Mac" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -85131,6 +85279,7 @@
       }
     },
     "那台 Mac 上的 uTerm 版本太旧，不能新建终端" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -85801,6 +85950,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "配對時間"
+          }
+        }
+      }
+    },
+    "配对的 Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paired Macs"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングした Mac"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링된 Mac"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配對的 Mac"
           }
         }
       }
