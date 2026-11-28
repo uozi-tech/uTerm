@@ -229,7 +229,7 @@ final class AgentHistoryModel {
     /// 装转接的那一趟（每个列表只装一次；同时来的几次都等它装完，之后拼的命令才确定带 `--settings`）。
     @ObservationIgnored private var statusLineInstall: Task<Void, Never>?
 
-    /// 侧栏底部的账号额度：每种工具一行，取最新的一份。Codex 取列表读到的记录里最后一次记下的（`metadata.rateLimits`），
+    /// 侧栏底部的账号额度：每种工具一行，取最新的一份；正在看的会话那种工具排第一（`currentSessionTool`），其余按工具顺序。Codex 取列表读到的记录里最后一次记下的（`metadata.rateLimits`），
     /// Claude Code、Antigravity 取状态栏转接存下的。取的是这种工具最后一次记下的，之后没再用过：过了重置时间的时间窗
     /// 按用了 0 算（`didReset`），不藏起来。时间窗最紧的在前（`AgentRateLimits.tightestFirst`）。
     func accountLimits(now: Date = Date()) -> [AgentAccountLimits] {
@@ -253,7 +253,9 @@ final class AgentHistoryModel {
             guard let limits = snapshot.rateLimits else { continue }
             latest[tool] = (limits, snapshot.at)
         }
-        return AgentHistoryTool.allCases.compactMap { tool in
+        let current = currentSessionTool
+        let tools = AgentHistoryTool.allCases.filter { $0 == current } + AgentHistoryTool.allCases.filter { $0 != current }
+        return tools.compactMap { tool in
             guard let entry = latest[tool], !entry.limits.windows.isEmpty else { return nil }
             let windows = entry.limits.windows.map { window -> AgentRateLimits.Window in
                 guard let resets = window.resetsAt, resets <= now else { return window }
@@ -316,6 +318,14 @@ final class AgentHistoryModel {
             return nil
         }
         return (file.tool, contextUsage.usage, contextUsage.at)
+    }
+
+    /// 正在看的会话是哪种工具的（开着的记录，或 `contextSessionPath`）；没在看时为 nil。额度优先放这种工具的。
+    var currentSessionTool: AgentHistoryTool? {
+        if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
+            return transcript.file.tool
+        }
+        return contextSessionPath.flatMap { file(at: $0) }?.tool
     }
 
     /// 侧栏底部、Duo 那一列显示的上下文：看着的会话的记录开着就用它的，否则用单独读到的。

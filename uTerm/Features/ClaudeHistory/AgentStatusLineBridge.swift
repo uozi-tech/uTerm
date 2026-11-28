@@ -270,6 +270,14 @@ nonisolated struct AgentAccountLimits: Equatable, Sendable {
     /// 窄的地方只显示一个：最接近 100% 的那个时间窗（`windows` 已按最紧的在前排好）。
     var headline: AgentRateLimits.Window? { windows.first }
 
+    /// 几种工具只能放一个时放哪个：正在看的会话那种工具有额度就放它的，否则放几种里用得最多的那个时间窗。
+    static func headline(of rows: [AgentAccountLimits], preferring tool: AgentHistoryTool?)
+        -> (row: AgentAccountLimits, window: AgentRateLimits.Window)? {
+        if let row = rows.first(where: { $0.tool == tool }), let window = row.headline { return (row, window) }
+        return rows.compactMap { row in row.headline.map { (row: row, window: $0) } }
+            .max { $0.window.usedPercent < $1.window.usedPercent }
+    }
+
     /// 悬停摘要放的：最紧的三个（Claude 的 5 小时、每周、只管 Fable 的每周；Antigravity 的 Gemini 5 小时、每周、第三方），
     /// 按时间窗从短到长排（5 小时在前），同样长的主池在前、细分模型在后。
     var compact: [AgentRateLimits.Window] {
