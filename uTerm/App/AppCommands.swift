@@ -16,6 +16,13 @@ struct NewWelcomeWindowCommands: Commands {
                 openWindow.newLocalShellAskingFirst()
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
+
+            Divider()
+            // 控制台在本机终端窗口的 Code 标签页里（侧栏顶上一组）。
+            Button("打开控制台") {
+                LocalShellWindowRouter.shared.showConsole { openWindow(value: $0) }
+            }
+            .keyboardShortcut("k", modifiers: [.command, .option])
         }
     }
 }

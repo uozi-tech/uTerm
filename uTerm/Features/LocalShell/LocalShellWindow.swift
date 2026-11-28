@@ -69,6 +69,9 @@ final class LocalShellPane: Identifiable {
     /// 文件标签：⌘ 点的 Markdown、程序请求预览的文件，在终端旁边打开、能改、自动保存（同 SSH 终端窗口的文件标签）。
     /// 不是 shell；文档归窗口的 `FilePreviewModel`，最后一个引用它的标签关掉时由窗口放掉。
     let fileBuffer: FileBuffer?
+    /// 会话放在 holder 的哪个命名空间。缺省是本机终端的那个（重启时 `LocalShellRestorer` 接回）；控制台
+    ///（`ConsoleRuntime`）用自己的，免得被当成普通标签开进窗口。
+    let namespace: String
 
     /// `cd` 没有事件可等，只能隔一阵问一次。只是一次系统调用，开销可以忽略；短暂路过的目录也不会被记进最近列表。
     private static let directoryPollInterval: Duration = .seconds(3)
@@ -84,11 +87,12 @@ final class LocalShellPane: Identifiable {
     var isTerminal: Bool { codeTab == nil && fileBuffer == nil }
 
     init(id: UUID = UUID(), ordinal: Int = 1, directory: String? = nil, codeTab: CodeTabModel? = nil,
-         fileBuffer: FileBuffer? = nil) {
+         fileBuffer: FileBuffer? = nil, namespace: String = LocalShellNamespace.current) {
         self.id = id
         self.ordinal = ordinal
         self.codeTab = codeTab
         self.fileBuffer = fileBuffer
+        self.namespace = namespace
         workingDirectory = directory
         session.onConnectionStateChange = { [weak self] state in
             self?.syncRegistration(state)
@@ -105,7 +109,7 @@ final class LocalShellPane: Identifiable {
         guard isTerminal, session.connectionState != .connected, session.connectionState != .connecting else { return }
         await session.close()
         let size = session.currentProcessSize
-        let backend = LocalShellBackend(client: LocalShellService.shared.client, sessionID: id,
+        let backend = LocalShellBackend(client: LocalShellService.shared.client, namespace: namespace, sessionID: id,
                                         directory: workingDirectory, columns: Int(size.cols), rows: Int(size.rows),
                                         ownsResponsibility: LocalShellNetworkPolicy.keepsLANConnections())
         await session.connect(using: backend)
@@ -666,6 +670,42 @@ final class LocalShellWindowRouter {
         activationOrder.append(windowID)
     }
 
+    /// 「打开控制台」（⌥⌘K）：控制台在这台 Mac 的 Code 标签页里（侧栏顶上一组）。切到 Code 标签页（有 Code 标签页的窗口
+    /// 优先，都没有就在最近活跃的窗口里开），选中 `consoleID`（缺省第一个控制台）。一个本机终端窗口都没有时开一个，
+    /// 等它搭起来，开出 Code 标签页后关掉它起的那个 shell，窗口里只留 Code 标签页（同设备请 Mac 开 Code 标签页）。
+    func showConsole(_ consoleID: UUID? = nil, openWindow: @escaping (LocalShellWindowID) -> Void) {
+        let target = consoleID ?? ConsoleProfileStore.shared.profiles.first?.id
+        let ordered = activationOrder.reversed().compactMap { entries[$0] }
+        if let entry = ordered.first(where: { $0.model?.hasCodeTab == true }) ?? ordered.first(where: { $0.model != nil }),
+           let model = entry.model {
+            show(target, in: model, window: entry.window)
+            return
+        }
+        let paneID = UUID()
+        openWindow(LocalShellWindowID(id: UUID(), firstPaneID: paneID, directory: nil))
+        Task { @MainActor in
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while ContinuousClock.now < deadline {
+                if let model = self.model(containing: paneID) {
+                    self.show(target, in: model, window: nil)
+                    if model.hasCodeTab, model.groups.locateTab(paneID) != nil { model.close(paneID) }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    private func show(_ consoleID: UUID?, in model: LocalShellWindowModel, window: NSWindow?) {
+        let tabID = model.hasCodeTab ? model.focusCodeTab(directory: nil) : model.openCodeTab(directory: nil)
+        if let consoleID, let tabID, let code = model.groups.tab(tabID)?.payload.codeTab { code.selectConsole(consoleID) }
+        if let window {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     /// 新开一个本机 shell：有本机终端窗口就加一个标签进去，没有才开窗口。返回预先定好的会话 id。
     @discardableResult
     func openShell(directory: String? = nil, openWindow: (LocalShellWindowID) -> Void) -> UUID {
@@ -918,7 +958,8 @@ struct LocalShellTerminalArea: View {
                 return AnyView(LocalShellPaneView(pane: pane, background: background) { _ = code.end(pane.id) })
             },
             onMoveToTab: { runID in model.moveCodeRunToTab(runID, fromCodeTab: tabID) },
-            onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } })
+            onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } },
+            consoles: .live)
     }
 
     /// 在每个 chip 自己的 body 里求值：`shellTitle` 可能高频变化，只让这一枚标签跟着重算。

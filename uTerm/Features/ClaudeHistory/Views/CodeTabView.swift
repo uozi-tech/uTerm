@@ -24,6 +24,8 @@ struct CodeTabView: View {
     var onMoveToTab: ((UUID) -> Void)? = nil
     /// 「结束会话」：宿主先问前台程序（`TerminalCloseGuard.requestEndSession`），再结束。nil = 不出这个按钮。
     var onEndRun: ((UUID) -> Void)? = nil
+    /// 侧栏顶上的「控制台」一组（只有本机的 Code 标签页给）。
+    var consoles: CodeTabConsoles? = nil
 
     var body: some View {
         content
@@ -46,7 +48,7 @@ struct CodeTabView: View {
                 }
             case .ready(let history):
                 CodeTabBrowser(code: code, history: history, terminal: terminal, onMoveToTab: onMoveToTab,
-                               onEndRun: onEndRun)
+                               onEndRun: onEndRun, consoles: consoles)
             }
         } else {
             RemoteMacProgressView(text: String(localized: "正在连接…"))
@@ -64,6 +66,7 @@ private struct CodeTabBrowser: View {
     let terminal: (any CodeTabTerminal, _ ended: Bool) -> AnyView
     let onMoveToTab: ((UUID) -> Void)?
     let onEndRun: ((UUID) -> Void)?
+    let consoles: CodeTabConsoles?
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -106,6 +109,8 @@ private struct CodeTabBrowser: View {
             code.historySelectionChanged()
             code.sidebarOverlayShown = false
         }
+        // 控制台自己的会话不在历史列表里重复出现（控制台在侧栏顶上单独一组）。
+        .onChange(of: consoles?.sessionIDs ?? [], initial: true) { _, ids in history.hiddenSessionIDs = ids }
     }
 
     /// 实时跟随只在看得见记录时查：右边是终端、侧栏占满了、标签页切走了、App 进了后台都停。
@@ -147,7 +152,8 @@ private struct CodeTabBrowser: View {
                     moveToTab: onMoveToTab)
             }),
             onCollapse: onCollapse,
-            onResume: { code.resume($0) })
+            onResume: { code.resume($0) },
+            topSection: consoles.map { AnyView(ConsoleCodeSidebarSection(consoles: $0, code: code)) })
     }
 
     // MARK: 右边
@@ -161,6 +167,14 @@ private struct CodeTabBrowser: View {
             // 看着一个仍在跑的会话的记录：不另加一条，记录标题行上「继续这个会话」换成「返回终端」。
             AgentHistoryTranscriptStack(history: history, onResume: { file in code.resume(file) },
                                         isRunning: { code.run(for: $0.path) != nil })
+        case .console(let id):
+            if let consoles, let profile = consoles.store.profile(id), let hub = consoles.runtime.hub(for: id) {
+                ConsoleDetailView(profile: profile, hub: hub, store: consoles.store, runtime: consoles.runtime,
+                                  onRemoved: { code.consoleRemoved(id) })
+                    .id(id)
+            } else {
+                CodeTabNewSessionPage(code: code, history: history)
+            }
         case .terminal(let id):
             if let run = code.runs.first(where: { $0.id == id }) {
                 VStack(spacing: 0) {

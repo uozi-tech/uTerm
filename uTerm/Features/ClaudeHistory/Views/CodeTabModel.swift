@@ -101,6 +101,8 @@ final class CodeTabModel {
         case transcript
         /// 一个跑着的会话的终端。
         case terminal(UUID)
+        /// 一个控制台（本机 Code 标签页侧栏顶上那一组，`CodeTabConsoles`）：聊天、计划卡片，终端可在右侧打开。
+        case console(UUID)
     }
 
     /// 主机名（标签页标题用）。
@@ -116,6 +118,8 @@ final class CodeTabModel {
     private(set) var runs: [Run] = []
     /// 选中的是一个还没对上记录的新会话（它在列表里没有行）。选中有记录的会话走 `AgentHistoryModel.selectedFile`。
     private(set) var selectedRunID: UUID?
+    /// 选中的控制台（只有本机的 Code 标签页有控制台）。选了别的会话、点了「＋」就清掉。
+    private(set) var selectedConsoleID: UUID?
     /// 要列表定位到哪个目录（标签页右键「历史会话…」）。
     private(set) var reveal: AgentHistoryReveal?
     /// 拖过的列表宽度。
@@ -208,6 +212,7 @@ final class CodeTabModel {
     // MARK: 右边显示什么
 
     var detail: Detail {
+        if let selectedConsoleID { return .console(selectedConsoleID) }
         if let selectedRunID, let run = runs.first(where: { $0.id == selectedRunID }) {
             let showsRecord = run.showsTranscript && run.path != nil && history?.selectedFile?.path == run.path
             return showsRecord ? .transcript : .terminal(run.id)
@@ -219,6 +224,7 @@ final class CodeTabModel {
 
     /// 右边那个会话对应的跑着的终端（看终端或者切到了记录都算）。
     var displayedRun: Run? {
+        if selectedConsoleID != nil { return nil }
         if let selectedRunID { return runs.first { $0.id == selectedRunID } }
         guard let path = history?.selectedFile?.path else { return nil }
         return runs.first { $0.path == path }
@@ -253,6 +259,7 @@ final class CodeTabModel {
     func selectRun(_ id: UUID) {
         guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
         restoredSelection = nil
+        selectedConsoleID = nil
         runs[index].showsTranscript = false
         if let file = history?.file(at: runs[index].path) {
             selectedRunID = nil
@@ -264,10 +271,26 @@ final class CodeTabModel {
         }
     }
 
+    /// 侧栏顶上「控制台」那一组里点了一个：右边换成它的聊天。列表的选中清掉（之后点回原来那一行也算一次换选中），
+    /// 跑着的会话不受影响。窄的时候盖着的侧栏收回去。
+    func selectConsole(_ id: UUID) {
+        restoredSelection = nil
+        selectedRunID = nil
+        history?.select(nil)
+        selectedConsoleID = id
+        sidebarOverlayShown = false
+    }
+
+    /// 控制台被删了：正看着它就回到起始页。
+    func consoleRemoved(_ id: UUID) {
+        if selectedConsoleID == id { selectedConsoleID = nil }
+    }
+
     /// 列表的选中变了（用户点了列表里的一行）：不再看那个没对上记录的新会话。
     func historySelectionChanged() {
         guard history?.selectedFile != nil else { return }
         selectedRunID = nil
+        selectedConsoleID = nil
         restoredSelection = nil
     }
 
@@ -301,6 +324,7 @@ final class CodeTabModel {
         if let index = runs.firstIndex(where: { $0.path == file.path }) {
             runs[index].showsTranscript = false
             selectedRunID = nil
+            selectedConsoleID = nil
             history.select(file)
             return runs[index]
         }
@@ -361,6 +385,7 @@ final class CodeTabModel {
     func showNewSessionPage() {
         restoredSelection = nil
         selectedRunID = nil
+        selectedConsoleID = nil
         history?.select(nil)
         sidebarOverlayShown = false
     }
@@ -403,6 +428,7 @@ final class CodeTabModel {
     private func start(_ command: String, tool: AgentHistoryTool, directory: String, path: String?,
                        title: String?, key: AgentHistoryPinKey?, resumesRecord: Bool) -> Run? {
         guard !isClosed, let terminal = makeTerminal(directory) else { return nil }
+        selectedConsoleID = nil
         terminal.runCodeCommand(command)
         let run = Run(terminal: terminal, tool: tool, directory: directory, startedAt: Date(), path: path,
                       knownPaths: Set(history?.files.map(\.path) ?? []), title: title, key: key, command: command,

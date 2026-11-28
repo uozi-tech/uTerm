@@ -168,6 +168,8 @@ struct AgentHistorySessionList: View {
     var onCollapse: (() -> Void)? = nil
     /// 继续一个会话（行的右键菜单里那一项）；nil = 菜单里不出。
     var onResume: ((AgentHistorySessionFile) -> Void)? = nil
+    /// 列表上面另挂的一块（本机 Code 标签页的「控制台」一组）。搜索时不显示。
+    var topSection: AnyView? = nil
 
     @AppStorage(DefaultsKey.agentHistoryGrouping) private var groupingRaw = AgentHistoryGrouping.default.rawValue
     @AppStorage(DefaultsKey.agentHistoryShownTools) private var shownToolsRaw = ""
@@ -199,6 +201,7 @@ struct AgentHistorySessionList: View {
         VStack(spacing: 0) {
             header
             if showsHeaderDivider { Rectangle().fill(UD.border).frame(height: 1) }
+            if let topSection, history.search == nil { topSection }
             // 搜索结果盖在列表上，列表一直挂着：清空搜索后选中的会话、滚动位置都还在。
             ZStack {
                 content
@@ -1093,9 +1096,10 @@ struct AgentNewMessagesPill: View {
 /// 解析过的进缓存，回收后再出现不重解析。
 struct AgentTranscriptMarkdown: View {
     let text: String
+    var style: MarkdownStyle = .chat
 
     var body: some View {
-        MarkdownBlocks(document: MarkdownDocumentCache.transcript.document(for: text), style: .chat)
+        MarkdownBlocks(document: MarkdownDocumentCache.transcript.document(for: text), style: style)
     }
 }
 

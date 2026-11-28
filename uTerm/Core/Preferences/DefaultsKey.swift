@@ -164,6 +164,8 @@ nonisolated enum DefaultsKey {
     static let mobileTerminalKeyboardLanguage = "mobile.terminal.keyboardLanguage"
     /// iOS：终端状态上灵动岛和锁屏（`TerminalActivityCenter`，Bool，缺省开）。只存本机。
     static let mobileLiveActivity = "mobile.liveActivity"
+    /// macOS：控制台列表（`ConsoleProfileStore`，JSON）。只存本机：目录与 Claude Code 都是这台 Mac 上的。
+    static let consoleProfiles = "console.profiles"
 
     /// macOS SFTP 浏览器的排序 / 过滤偏好。
     /// 待接线：`FileBrowserModel.PrefKey` 仍写着同值的字面量（该文件本轮不动）。

@@ -52,4 +52,14 @@ struct MarkdownStyle {
         blockSpacing: 8,
         lineSpacing: 3,
         usesChatCodeBlock: true)
+
+    /// 控制台的聊天（工作流的报告、计划）：一段常常很长，比侧栏里的 Agent 对话读得久，字大一号、行距与段距放宽。
+    /// 正文字号由外面的 `.font` 给（`ConsoleMarkdown`），这里管间距。
+    static let console: MarkdownStyle = {
+        var style = MarkdownStyle.chat
+        style.baseFontSize = 14
+        style.blockSpacing = 12
+        style.lineSpacing = 5.5
+        return style
+    }()
 }

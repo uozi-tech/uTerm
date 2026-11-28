@@ -94,7 +94,8 @@ struct RemoteDesktopWindowPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    // iOS 26 把它画成玻璃胶囊：字用正文色，不染强调色（蓝字落在深灰玻璃上发闷）。
+                    Button("取消") { dismiss() }.tint(M.text)
                 }
             }
             .refreshable { await load() }

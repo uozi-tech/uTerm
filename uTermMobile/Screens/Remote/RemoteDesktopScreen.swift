@@ -804,7 +804,8 @@ struct RemoteDesktopScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { enteringPassword = false }
+                    // 同 `RemoteDesktopWindowPicker`：玻璃胶囊里的「取消」用正文色，不染强调色。
+                    Button("取消") { enteringPassword = false }.tint(M.text)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(passwordSheetAuthPrompt != nil ? "填入" : passwordSheetSavesOnly ? "保存" : "解锁") {

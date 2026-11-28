@@ -124,6 +124,18 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
     /// 那台设备给这台 Mac 开放了哪些目录（整台 Mac，还是几个共享文件夹）。
     case macShares = "mac-shares"
 
+    // 控制台聊天（`console.sock`，不是 `control.sock`）：Claude Code 拉起的桥接进程与 uTerm 的聊天窗口之间。
+    // 只在控制台的 socket 上服务（`ConsoleChatService`），`control.sock` 上一律回 `invalid_request`。
+    // 设计见 `docs/console-runtime.md`，载荷见 `ConsoleWire.swift`。
+    /// 桥接自报家门。
+    case consoleHello = "console-hello"
+    /// 长轮询：等聊天窗口发来的事件。
+    case consolePoll = "console-poll"
+    /// 投一条东西到聊天窗口（回复、提醒、计划卡片、权限确认……），附件随请求交 fd。
+    case consolePost = "console-post"
+    /// 取一个附件，写进随请求交来的 fd。
+    case consoleFetch = "console-fetch"
+
     /// 需要主开关 `control.enabled`。只有 `ping` 不需要 —— 否则客户端连开关状态都问不到。
     public var requiresEnabled: Bool {
         self != .ping
@@ -150,7 +162,8 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .relayCheck, .relayInstallCommand,
              .disconnect,
              .macs, .macLs, .macStat, .macCat, .macGet, .macRead, .macGrep, .macFind, .macTree,
-             .macHash, .macDu, .macDf, .macReadlink, .macXattr, .macWaitChange, .macShares:
+             .macHash, .macDu, .macDf, .macReadlink, .macXattr, .macWaitChange, .macShares,
+             .consoleHello, .consolePoll, .consolePost, .consoleFetch:
             return false
         }
     }
@@ -189,6 +202,8 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macReadlink, .macTouch,
              .macXattr, .macWaitChange, .macShares:
             return .mac
+        case .consoleHello, .consolePoll, .consolePost, .consoleFetch:
+            return .console
         }
     }
 }
@@ -203,6 +218,8 @@ nonisolated public enum ControlActionGroup: String, Codable, Sendable, CaseItera
     case relay
     case misc
     case mac
+    /// 控制台聊天。只在 `console.sock` 上服务。
+    case console
 }
 
 // MARK: - 请求
@@ -255,6 +272,8 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
     public var mac: ControlMacArguments?
     /// `forward-add`：新规则的类型与两头地址。
     public var forward: ControlForwardSpec?
+    /// `console-*`：控制台聊天的载荷。
+    public var console: ConsoleWireRequest?
 
     public init(
         id: String? = nil,
@@ -361,6 +380,8 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
     /// `mac-*`：远程 Mac 这一组动作专有的结果（搜索命中、目录树、哈希……）。列目录、属性、读文件、
     /// 传输、跑命令仍然放在 `entries` / `stat` / `file` / `transfer` / `result` 里，和 SSH 主机的同名动作一个形状。
     public var mac: ControlMacPayload?
+    /// `console-*`：控制台聊天的结果。
+    public var console: ConsoleWireResponse?
 
     public init(
         id: String? = nil,
@@ -1097,6 +1118,7 @@ nonisolated public enum ControlProtocol {
     /// `terminal-wait` —— 一等就是几分钟，不能占着 `run` / `ping` 的名额。
     public static func occupiesLongLivedSlot(_ action: ControlAction) -> Bool {
         isTransfer(action) || action == .terminalWait || action == .macWaitChange || action == .macRun
+            || action == .consolePoll || action == .consoleFetch || action == .consolePost
     }
 
     /// Debug 与 Release 共用一个沙盒容器，socket 文件名分开；CLI 默认只找 Release 的。
@@ -1105,6 +1127,20 @@ nonisolated public enum ControlProtocol {
     #else
     public static let socketFilename = "control.sock"
     #endif
+
+    /// 控制台聊天的 socket（`ConsoleChatService`）。和 `control.sock` 放在一起、同样的回退规则，Debug 与 Release 分开。
+    #if DEBUG
+    public static let consoleSocketFilename = "console-dev.sock"
+    #else
+    public static let consoleSocketFilename = "console.sock"
+    #endif
+
+    public static var consoleSocketURL: URL {
+        let temporary = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let primary = applicationSupportDirectory.appending(path: consoleSocketFilename).standardizedFileURL
+        if fitsInSunPath(primary) { return primary }
+        return temporary.appending(path: consoleSocketFilename).standardizedFileURL
+    }
 
     /// uTerm 监听的位置。沙盒里 `NSTemporaryDirectory()` 就是容器的 `Data/tmp/`。
     public static var socketURL: URL {

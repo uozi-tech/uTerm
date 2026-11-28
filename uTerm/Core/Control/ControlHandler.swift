@@ -142,6 +142,11 @@ final class ControlHandler {
                 return try await handleMac(request, deps)
             case .misc:
                 return try await handleMisc(request, deps)
+            case .console:
+                // 控制台聊天只在 `console.sock` 上服务（`ConsoleChatService`），命令行接口不接。
+                throw ControlFailure(
+                    code: .invalid_request,
+                    message: String(localized: "\(request.action.rawValue) 只在控制台的 socket 上可用，不在命令行接口上"))
             }
         } catch let failure as ControlFailure {
             return .failure(

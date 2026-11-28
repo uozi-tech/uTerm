@@ -87,7 +87,7 @@ help::
 	@printf '%s\n' '  make test-relay-e2e                    Run end-to-end tests through a real uterm-relay'
 	@printf '%s\n' '  make test-weak-network                 Run the remote weak-network matrix, write docs/remote-weak-network-baseline.md'
 	@printf '%s\n' '  make relay-dist                        Build uterm-relay for linux amd64/arm64 into build/relay'
-	@printf '%s\n' '  make check-cli                         Self-test scripts/utermctl (no Xcode, no uTerm)'
+	@printf '%s\n' '  make check-cli                         Self-test scripts/utermctl and the console bridge (no Xcode, no uTerm)'
 	@printf '%s\n' '  make check-skills                      Run the bundled skills / utermctl tests'
 	@printf '%s\n' '  make check-cloudkit-schema             Diff @Model against the deployed CloudKit schema'
 	@printf '%s\n' '  make sync-strings                      Build both targets, merge new strings into Localizable.xcstrings'
@@ -318,6 +318,7 @@ check-translations:
 check-cli:
 	python3 scripts/utermctl --help >/dev/null
 	python3 scripts/utermctl-selftest.py
+	python3 scripts/uterm-console-bridge-selftest.py
 
 # 技能构建产物闸：app 包内 Resources/Skills/ 下的文档（SKILL.md 与 references）与两份 utermctl 必须与仓库文件
 # 逐字节一致（构建阶段「Copy utermctl CLI and Skills」没漏、没坏），外加安装 / 自动对齐的

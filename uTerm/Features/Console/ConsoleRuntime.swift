@@ -1,0 +1,274 @@
+import Foundation
+import Observation
+import OSLog
+
+/// 控制台的运行时：每个控制台一个常驻的 `claude`，跑在 holder 持有的本机 shell 里（App 重启、更新都不断），
+/// 带着 uTerm 的聊天桥接（channel MCP 服务），聊天窗口经 `console.sock` 和它收发。
+///
+/// - **起**：写一份只登记桥接的 MCP 配置（`~/.claude/channels/uterm/<id>/mcp.json`，真实主目录，entitlements 里
+///   `/.claude/` 有读写例外），开一个本机 shell，敲 `claude --mcp-config … --dangerously-load-development-channels …`。
+///   Claude Code 第一次加载开发中的 channel 会在终端里弹确认，要用户自己点（App 不替用户答安全确认）。
+/// - **持有**：会话在 holder 的独立命名空间里（`consoleNamespace`），本机终端的恢复（`LocalShellRestorer`）看不到它们，
+///   不会把控制台开成普通标签；holder 里存 `ConsoleSessionAttributes`，重启后按它接回、认出是哪个控制台。
+/// - **结束**：Claude 退出由跟踪命令的结束标记认出（同 Code 标签页，`codeCommandHasEnded`），聊天里记一条，
+///   界面给「重新启动」。
+@MainActor
+@Observable
+final class ConsoleRuntime {
+    static let shared = ConsoleRuntime()
+
+    enum State: Equatable {
+        case stopped
+        case starting
+        /// Claude 在跑。`program` 是 OSC 7501 报的状态（在忙、等确认……），没报过为 nil。
+        case running
+        /// Claude 退出了（shell 还在，终端留着最后的画面）。
+        case ended
+        case failed(String)
+    }
+
+    /// 一个跑着（或刚结束）的控制台。
+    final class Instance {
+        let profileID: UUID
+        let pane: LocalShellPane
+        let startedAt: Date
+        var watcher: Task<Void, Never>?
+
+        init(profileID: UUID, pane: LocalShellPane, startedAt: Date) {
+            self.profileID = profileID
+            self.pane = pane
+            self.startedAt = startedAt
+        }
+    }
+
+    private(set) var instances: [UUID: Instance] = [:]
+    private(set) var failures: [UUID: String] = [:]
+    private(set) var starting: Set<UUID> = []
+    @ObservationIgnored private var hubs: [UUID: ConsoleChatHub] = [:]
+    @ObservationIgnored private var didRestore = false
+    @ObservationIgnored private let store: ConsoleProfileStore
+    @ObservationIgnored private let makeHub: (UUID) -> ConsoleChatHub
+    private static let logger = Logger(subsystem: "com.uozi.uTerm", category: "ConsoleRuntime")
+
+    /// `makeHub`：界面画廊换成写临时目录的聊天，不碰 App 容器里真的记录。
+    init(store: ConsoleProfileStore = .shared, makeHub: @escaping (UUID) -> ConsoleChatHub = { ConsoleChatHub(consoleID: $0) }) {
+        self.store = store
+        self.makeHub = makeHub
+    }
+
+    /// holder 的命名空间：本机终端那个加后缀。Debug 构建各自分开（同 `LocalShellNamespace`）。
+    nonisolated static var consoleNamespace: String { LocalShellNamespace.current + "-console" }
+
+    // MARK: - 查询
+
+    func hub(for id: UUID) -> ConsoleChatHub? {
+        if let hub = hubs[id] { return hub }
+        guard store.profile(id) != nil else { return nil }
+        let hub = makeHub(id)
+        hubs[id] = hub
+        return hub
+    }
+
+    func instance(for id: UUID) -> Instance? { instances[id] }
+
+    func state(for id: UUID) -> State {
+        if starting.contains(id) { return .starting }
+        if let failure = failures[id] { return .failed(failure) }
+        guard let instance = instances[id] else { return .stopped }
+        switch instance.pane.session.connectionState {
+        case .idle, .connecting:
+            return .starting
+        case .failed(let message):
+            return .failed(message)
+        case .disconnected:
+            return .ended
+        case .connected:
+            return instance.pane.session.codeCommandHasEnded ? .ended : .running
+        }
+    }
+
+    // MARK: - 起停
+
+    /// 起一个控制台。已经在跑就什么都不做；上次结束了的先收掉再起。
+    func start(_ profileID: UUID) async {
+        guard let profile = store.profile(profileID), !starting.contains(profileID) else { return }
+        if instances[profileID] != nil, state(for: profileID) == .running { return }
+        starting.insert(profileID)
+        failures[profileID] = nil
+        defer { starting.remove(profileID) }
+        stopInstance(profileID)
+
+        ConsoleChatService.shared.startIfNeeded()
+        if let error = ConsoleChatService.shared.startupError {
+            failures[profileID] = error
+            return
+        }
+        let command: String
+        do {
+            command = try prepareLaunch(profile)
+        } catch {
+            failures[profileID] = error.localizedDescription
+            return
+        }
+
+        let pane = LocalShellPane(ordinal: 1, directory: profile.directory, namespace: Self.consoleNamespace)
+        let instance = Instance(profileID: profileID, pane: pane, startedAt: Date())
+        instances[profileID] = instance
+        await pane.start()
+        guard pane.session.connectionState == .connected else {
+            if case .failed(let message) = pane.session.connectionState { failures[profileID] = message }
+            return
+        }
+        pane.session.startCodeCommand(command)
+        await writeAttributes(instance)
+        hub(for: profileID)?.note(String(localized: "控制台已启动：\(profile.name)", comment: "控制台聊天里的系统提示"))
+        watch(instance)
+    }
+
+    /// 结束控制台：连 shell 一起结束（holder 里的会话也收掉）。
+    func stop(_ profileID: UUID) {
+        guard instances[profileID] != nil else { return }
+        stopInstance(profileID)
+        hub(for: profileID)?.note(String(localized: "控制台已停止", comment: "控制台聊天里的系统提示"))
+    }
+
+    func restart(_ profileID: UUID) async {
+        stopInstance(profileID)
+        await start(profileID)
+    }
+
+    /// 删掉控制台：先停，再删聊天记录和 MCP 配置。
+    func remove(_ profileID: UUID) {
+        stopInstance(profileID)
+        hubs.removeValue(forKey: profileID)
+        ConsoleChatStorage(consoleID: profileID).removeAll()
+        try? FileManager.default.removeItem(at: Self.channelDirectory(for: profileID))
+        store.remove(profileID)
+    }
+
+    private func stopInstance(_ profileID: UUID) {
+        guard let instance = instances.removeValue(forKey: profileID) else { return }
+        instance.watcher?.cancel()
+        instance.pane.dispose()
+    }
+
+    // MARK: - 重启后接回
+
+    /// App 启动时调一次：holder 里还活着的控制台按归属接回，已经退出的收掉。
+    func restoreIfNeeded() {
+        guard !didRestore, !BackgroundLaunchMode.isRunningInTestHost else { return }
+        didRestore = true
+        ConsoleChatService.shared.startIfNeeded()
+        Task { await restore() }
+    }
+
+    private func restore() async {
+        let client = LocalShellService.shared.client
+        let namespace = Self.consoleNamespace
+        guard let ids = try? await client.listSessions(namespace: namespace) else { return }
+        for id in ids {
+            guard let reply = await HolderProbe.hello(id, client: client, namespace: namespace) else { continue }
+            let attributes = try? JSONDecoder().decode(ConsoleSessionAttributes.self, from: Data(reply.attributes))
+            guard reply.exitStatus == nil, let attributes, store.profile(attributes.console) != nil,
+                  instances[attributes.console] == nil else {
+                await HolderProbe.terminate(id, client: client, namespace: namespace)
+                continue
+            }
+            let profile = store.profile(attributes.console)
+            let pane = LocalShellPane(id: id, ordinal: 1, directory: profile?.directory, namespace: namespace)
+            let instance = Instance(profileID: attributes.console, pane: pane, startedAt: attributes.startedAt)
+            instances[attributes.console] = instance
+            await pane.start()
+            pane.session.restoreCodeCommand(marker: attributes.marker, startedAt: attributes.startedAt)
+            watch(instance)
+        }
+    }
+
+    // MARK: - 内部
+
+    /// 写 MCP 配置、拼命令。失败给能显示给用户的原因。
+    private func prepareLaunch(_ profile: ConsoleProfile) throws -> String {
+        guard let bridge = Bundle.main.url(forResource: "uterm-console-bridge", withExtension: nil)?.path,
+              FileManager.default.isExecutableFile(atPath: bridge) else {
+            throw ConsoleLaunchError(String(localized: "App 包里缺少聊天桥接（uterm-console-bridge），请重新安装 uTerm"))
+        }
+        let directory = Self.channelDirectory(for: profile.id)
+        let config = directory.appending(path: "mcp.json")
+        let inbox = directory.appending(path: "inbox", directoryHint: .isDirectory)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = ConsoleLaunchCommand.mcpConfig(bridgePath: bridge, consoleID: profile.id,
+                                                       socketPath: ConsoleChatService.shared.socketURL.path,
+                                                       inboxPath: inbox.path)
+            try data.write(to: config, options: .atomic)
+        } catch {
+            throw ConsoleLaunchError(String(localized: "写不进 MCP 配置（\(config.path)）：\(error.localizedDescription)"))
+        }
+        switch ConsoleLaunchCommand.make(profile: profile, mcpConfigPath: config.path, bridgePath: bridge) {
+        case .success(let command):
+            return command
+        case .failure(let failure):
+            throw ConsoleLaunchError(failure.message)
+        }
+    }
+
+    /// `~/.claude/channels/uterm/<id>/`：MCP 配置与桥接收附件的目录（同官方 channel 插件放状态的位置）。
+    nonisolated static func channelDirectory(for id: UUID) -> URL {
+        SkillTarget.realHomeDirectoryURL
+            .appending(path: ".claude/channels/uterm", directoryHint: .isDirectory)
+            .appending(path: id.uuidString.lowercased(), directoryHint: .isDirectory)
+    }
+
+    private func writeAttributes(_ instance: Instance) async {
+        guard let backend = instance.pane.session.backend as? LocalShellBackend else { return }
+        let attributes = ConsoleSessionAttributes(console: instance.profileID, startedAt: instance.startedAt,
+                                                  marker: instance.pane.session.codeCommandMarker)
+        guard let data = try? JSONEncoder().encode(attributes) else { return }
+        await backend.setAttributes(data)
+    }
+
+    /// 看着 Claude 什么时候退出，退出了在聊天里记一条（只记一次）。
+    private func watch(_ instance: Instance) {
+        instance.watcher?.cancel()
+        instance.watcher = Task { [weak self, weak instance] in
+            var noted = false
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let instance, self.instances[instance.profileID] === instance else { return }
+                let ended = self.state(for: instance.profileID) == .ended
+                if ended, !noted {
+                    noted = true
+                    self.hub(for: instance.profileID)?.note(
+                        String(localized: "Claude 已退出。可以在控制台里重新启动。", comment: "控制台聊天里的系统提示"))
+                } else if !ended {
+                    noted = false
+                }
+            }
+        }
+    }
+}
+
+/// 存进 holder 的归属：这个会话属于哪个控制台、什么时候起的、跟踪命令的编号（重启后照旧认出 Claude 退出）。
+nonisolated struct ConsoleSessionAttributes: Codable, Equatable, Sendable {
+    var console: UUID
+    var startedAt: Date
+    var marker: String?
+}
+
+nonisolated struct ConsoleLaunchError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+extension ConsoleLaunchCommand.Failure {
+    var message: String {
+        switch self {
+        case .directory: String(localized: "工作目录必须是绝对路径，且不能含换行等控制字符")
+        case .configPath: String(localized: "MCP 配置的路径不合规矩")
+        case .startPrompt: String(localized: "开场白只能是一行，不能以「-」开头")
+        case .model: String(localized: "模型名只能含字母、数字和 -._[]")
+        case .tooLong: String(localized: "启动命令太长（上限 4096 字节），请缩短开场白")
+        }
+    }
+}

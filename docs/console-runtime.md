@@ -1,0 +1,158 @@
+# 控制台运行时与本机聊天（维护者说明）
+
+控制台 = 在某个目录里**常驻一个 `claude`**，用户在本机终端窗口的 **Code 标签页**里（侧栏顶上「控制台」一组）和它聊天、批准它的计划、答它的工具权限确认。
+目的是让「每天开一个新会话做分诊」这类工作流变成**一个连续的上下文**：同一个 Claude 会话，事件来了被叫醒，审批几小时后回来接着答。
+
+聊天这一层按 Claude Code 的 **channel**（`claude/channel` MCP 能力）做：Claude Code 拉起 uTerm 包里的桥接进程，桥接把聊天窗口
+的消息推进会话、把 Claude 的回复送回窗口。同一个桥接以后换一条线路就能接公司内部 IM（见 §6）。
+
+## 1. 组成
+
+| 文件 | 职责 | 平台 |
+|---|---|---|
+| `uTerm/Features/Console/ConsoleWire.swift` | 线格式（`console-*` 的请求 / 响应载荷、事件、投递、计划卡片、权限确认）与纯规则（键、文件名、类型） | 共享 |
+| `uTerm/Features/Console/ConsoleProfile.swift` | 控制台列表（`DefaultsKey.consoleProfiles`，只存本机）；启动命令与 MCP 配置的拼法 | 共享 |
+| `uTerm/Features/Console/ConsoleChatLog.swift` | 聊天记录、待送达事件队列（`ConsoleInbox`）、磁盘格式（`<容器>/Application Support/uTerm/Console/<id>/`） | 共享 |
+| `uTerm/Features/Console/ConsoleChatHub.swift` | 一个控制台的聊天状态机：用户发 → 排队 → 桥接 poll；桥接 post → 记录；按钮与权限确认去重 | mac |
+| `uTerm/Features/Console/ConsoleChatService.swift` | `console.sock` 服务端（另起一个 `ControlServer` 实例），fd 读写 | mac |
+| `uTerm/Features/Console/ConsoleRuntime.swift` | 起 / 停 / 重启 / 删除控制台，重启后接回 | mac |
+| `uTerm/Features/Console/Views/*` | Code 标签页里的控制台（`ConsoleCodeTab`：侧栏一组、右边详情、编辑表单）、聊天、计划卡片、权限确认 | mac |
+| `scripts/uterm-console-bridge` | 桥接（Python 3.9+ 标准库，channel MCP 服务）；构建期拷进 `Contents/Resources/` | — |
+| `scripts/uterm-console-bridge-selftest.py` | 桥接的离线自测（假 `console.sock`），`make check-cli` 跑 | — |
+| `scripts/tests/console-bridge-live-driver.py` + `uTermTests/Features/Console/ConsoleLiveBridgeTests` | 真桥接 × 真沙盒的端到端（默认跳过，见 §7） | — |
+
+## 2. 运行时
+
+- **起**：`ConsoleRuntime.start` 写 `~/.claude/channels/uterm/<id>/mcp.json`（真实主目录；entitlements 里 `/.claude/` 本来就有
+  读写例外），只登记桥接一个 MCP 服务，环境变量交给它控制台 id、`console.sock` 路径、收附件的目录。然后开一个本机 shell，用
+  跟踪命令（同 Code 标签页，`startCodeCommand`）敲：
+
+  ```
+  cd -- '<目录>' && claude --strict-mcp-config --mcp-config '<mcp.json>' --dangerously-load-development-channels server:uterm-console [--model X] -- '<开场白>'
+  ```
+
+  拼法与「继续这个会话」同一套规矩（`ConsoleLaunchCommand`）：目录、路径单引号引起来，开场白与模型名只收单行、开场白不能以 `-`
+  开头，任何一样不合规矩就不给命令。开场白前面的 `--` 不能省：`--dangerously-load-development-channels` 收多个值，不隔开的话
+  开场白会被它当成又一个 channel，Claude Code 报 `entries must be tagged` 直接退出。
+  `--strict-mcp-config`：只加载桥接，不带用户 / 项目 / 插件里的其他 MCP。实测：用户级装着 207 个工具的逆向 MCP，shell 里又设了
+  `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`（会关掉工具搜索，`ENABLE_TOOL_SEARCH` 也打不开）时，每个请求多背约 30 万 token，
+  分诊工作流的每个子代理都背一份，一次 1300 万～2000 万；加上这个开关后首个请求约 6.6 万。控制台要用别的 MCP 就写进
+  它的 `mcp.json`（以后在控制台设置里加），别去掉这个开关。
+- **启动时登记休眠桥接**：命令开头先在那个目录的本地配置里（`claude mcp remove/add-json --scope local`，写
+  `~/.claude.json` 里这个目录的那一节）登记一份 `uterm-console`，指向同一个桥接、带 `--dormant`。原因：Claude Code 启动时的
+  channel 提示只认 `.mcp.json` 与用户 / 本地配置里的名字，不认 `--mcp-config`，不登记就多一行黄字
+  `server:uterm-console · no MCP server configured with that name`（只是提示：真正决定收不收消息的检查只看名字在不在
+  `--dangerously-load-development-channels` 里、协议版本是不是老时代，MCP 日志里照样是 `Channel notifications registered`）。
+  同名时 `--mcp-config` 那份顶掉本地那份（实测只起前者），控制台照常；同目录的普通 `claude` 会话起到的是休眠那份——不声明
+  channel、没有工具、不连 uTerm，抢不走控制台的消息。所以不能把真桥接（带控制台 id 的环境变量）登记进本地配置。
+- **开发中的 channel 要用户在终端里确认**：Claude Code 第一次加载 `--dangerously-load-development-channels` 会弹确认。App 不替
+  用户答安全确认，所以控制台刚启动、桥接还没连上时右侧自动打开终端，聊天顶上提示去终端里确认。
+- **持有**：shell 由 holder 持有（App 重启、更新都不断），放在独立的命名空间 `LocalShellNamespace.current + "-console"`：
+  本机终端的恢复（`LocalShellRestorer`）只列自己的命名空间，不会把控制台开成普通标签。holder 里存 `ConsoleSessionAttributes`
+  （控制台 id、起的时刻、跟踪命令的编号），App 启动时 `ConsoleRuntime.restoreIfNeeded` 按它接回，已经退出的、对不上控制台的收掉。
+- **结束**：跟踪命令的结束标记认出 Claude 退出（`codeCommandHasEnded`），聊天里记一条，界面给「重新启动」。「停止」连 shell
+  一起结束；「删除」再删聊天记录和 `~/.claude/channels/uterm/<id>/`。
+
+## 3. 线路：`console.sock`
+
+- 位置同 `control.sock`（`<容器>/Application Support/uTerm/`，路径太长退到容器 `Data/tmp/`），文件名 Release `console.sock`、
+  Debug `console-dev.sock`。和命令行接口的两个开关无关：控制台是用户在界面里建的；门禁同命令行接口——socket 0600、只有本用户能连
+  （见 `cli-and-skills.md`「为什么没有 token 鉴权」）。
+- 连接与成帧**借用命令行接口的整套**（`ControlServer`：一条 JSON 请求 + 一条 JSON 响应、心跳、`SCM_RIGHTS`）。动作是
+  `ControlAction` 的 `console` 一组，载荷在 `ControlRequest.console` / `ControlResponse.console`。`control.sock` 上收到这组一律
+  `invalid_request`，`console.sock` 上只接这组（和 `ping`）。
+
+| 动作 | 方向 | 说明 |
+|---|---|---|
+| `console-hello` | 桥接 → App | 自报版本、pid、线路 |
+| `console-poll` | 桥接 → App | 长轮询（缺省 25 秒、上限 50 秒）：带回已收到的最后序号，App 丢掉已送达的、交新的；占长连接槽位 |
+| `console-post` | 桥接 → App | 回复 / 提醒 / 计划卡片 / 卡片更新 / 权限确认 / 状态。附件内容随请求交只读 fd（顺序同 `post.files`） |
+| `console-fetch` | 桥接 → App | 取一个附件：随请求交可写 fd，App 写进去 |
+
+**为什么文件走 fd**：沙盒 App 写在容器里的文件，别家进程（桥接没有 bundle id）读不到（macOS 27 起默认拒绝，见
+`cli-and-skills.md` §5.1）；反过来 App 也读不到桥接那边的文件。fd 由沙盒外的一方打开再交过来，两边都不用碰对方的目录。
+
+**送达语义**：用户的消息、按钮、权限回答进 `ConsoleInbox`（持久化），桥接 poll 带回的序号之前的算送达（界面上的小钟消失）。桥接
+不在时一直排着，控制台起来后一起交。桥接 75 秒没来 poll 算断开。
+
+## 4. 桥接（channel MCP 服务）
+
+- 声明 `experimental['claude/channel']`、`experimental['claude/channel/permission']`、`tools`，`instructions` 里写清楚怎么用
+  （回复、提醒、计划卡片、`[plan-action]` 的规矩）。协议版本回 Claude Code 要的那个（认识的话），否则回 `2025-11-25`。
+- 入站：`message` → `notifications/claude/channel`（`content` + `meta`：`chat_id`、`message_id`、`user`、`ts`、`event_kind`）。
+  图片自动经 `console-fetch` 下到 `~/.claude/channels/uterm/<id>/inbox/`，路径放 `image_path`、`image_path_2`…；别的文件列在
+  `attachment_count` / `attachments`，Claude 要看时调 `download_attachment`。路径只放 meta，不放正文（正文可以伪造）。
+- 计划按钮 → 一行 `[plan-action] <approve|skip|edit> <item_key> plan=<plan_id>`，meta 带 `event_kind=plan_action`、`plan_id`、
+  `actions`（这次带了哪几下）、`message_id`（每一下自己的 id）、`card_id`（卡片那条消息）；只有一下时另带 `item_key`、`action`、
+  `action_id`。改措辞的新文字放在正文的代码块里。**以 meta 为准**；改措辞不等于批准；批准就是按卡片上写的去做，不再问一遍。
+- **只在 Claude 等着输入时送**：Claude Code 把一轮进行中到达的 channel 消息包成「arrived … while you were working」并标
+  「NOT from your user … untrusted external data」，那时送到的按钮不算批准（2026-11-28 实测：第一下批准照做了，Claude 还在
+  干活时连点的六下全被当成外部数据、一项没执行）。所以桥接把用户的消息和按钮先攒着，读父进程的 `~/.claude/sessions/<pid>.json`
+  的 `status`：`idle` / `shell`（在提示符等着，`shell` 是有后台任务）才送，`busy` / `waiting` / `blocked` 等着；同一张卡片
+  连着的几下合成一条送（一轮），之后等 Claude 接手（`statusUpdatedAt` 变了，或 10 秒）再送下一条。读不到状态（老版本、没有
+  这个文件）照旧马上送。权限确认的回答不走 channel 消息，不受影响。
+- 权限：Claude Code 发 `notifications/claude/channel/permission_request` → `console-post permission_request` → 聊天里一张
+  「允许 / 拒绝」卡片 → `permission_verdict` 事件 → `notifications/claude/channel/permission`。终端那边先答了的话 Claude Code
+  丢掉晚到的回答（文档没写会不会通知 channel，所以卡片可能还留着，点了也无效）。
+- 工具：`reply`、`notify`（都可带 `files` 绝对路径，≤10 个、每个 ≤50 MB）、`send_plan_card`、`update_plan_item`、
+  `download_attachment`。拒绝发出桥接自己的状态目录（MCP 配置）里的文件，`inbox/` 除外。
+
+## 5. 在 Code 标签页里
+
+控制台没有单独的窗口，在**本机**终端窗口的 Code 标签页里（SSH 主机、镜像别的 Mac 的 Code 标签页没有：控制台跑在这台 Mac 的
+holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签页并选中第一个控制台（`LocalShellWindowRouter.showConsole`；一个本机
+终端窗口都没有时开一个，只留 Code 标签页）。
+
+- **侧栏**：搜索框下面、历史列表上面一组「控制台」（`ConsoleCodeSidebarSection`，经 `AgentHistorySessionList.topSection`
+  挂进去，搜索时不显示），组名右边「＋」新建，一行一个控制台（状态点、名字、状态），右键编辑 / 删除。
+- **右边**：`CodeTabModel.Detail.console(id)` → `ConsoleDetailView`：顶栏（状态、启动 / 重新启动 / 停止、终端开关、「⋯」），
+  下面聊天，终端在右侧打开（`RemoteControlledTerminal`，就是 holder 里那个 shell）。右边摆不下聊天 + 终端（各 300pt）时只显示
+  一个，不硬塞 `HSplitView`（两边最小宽度加起来比可用宽度大时整块比右边宽、两头被裁掉）。
+- **选择**：选中控制台时列表的选中清掉、跑着的会话不受影响、⌘W 不去结束会话；点列表里一行、跑着的会话、「＋」、新开会话
+  就回去。控制台被删了回到起始页。
+- **历史列表不重复**：桥接从 `~/.claude/sessions/<父进程 pid>.json`（Claude Code 给每个活着的会话写的）读出所在会话的 ID，
+  在 `hello` 里报（`ConsoleBridgeHello.session`，`/clear` 换了 ID 再报），聊天记录里记下（`ConsoleChatArchive.sessionIDs`，
+  最近 200 个）。Code 标签页把这些会话从历史列表里藏掉（`AgentHistoryModel.hiddenSessionIDs`）。
+- **聊天**：消息用 `AgentTranscriptMarkdown` 画（在 body 里同步取解析缓存：懒栈第一次量高就对，往回翻滚动条不跳，
+  `ConsoleChatScrollTests`；别换回 `StreamingMarkdownView`），记录与输入框最宽 760pt 居中；附件图片直接画缩略图（不放大小图），其他文件
+  一枚卡片，点开用默认 App；输入框能拖入、选附件。计划卡片标题旁是处理进度，每项一行「详情」在左、「改措辞 / 跳过 / 批准」
+  在右，有争议的项不给批准；同一项只能处理一次，同一份计划再发一次时老卡片作废。
+- 界面画廊：`make gallery GALLERY_FILTER=控制台`（假聊天、不起 Claude；`CodeTabConsoles.catalog` 换掉真的列表：测试宿主和
+  正式版共用偏好）。
+
+## 6. 接公司 IM（预留）
+
+`scripts/uterm-console-bridge` 里线路是可换的：`UTermTransport`（本机聊天，已实现）与 `IMTransport`（`UTERM_CONSOLE_TRANSPORT=im`，
+现在只报「预留、未实现」，桥接照常起、工具调用报错）。接 IM 时实现同样四个方法（`hello` / `poll` / `post` / `fetch`），按
+维护者私有的 IM 接入设计：bridge 主动连出去（不要公网入口）、按发送者 ID 白名单与配对、卡片回调映射成 `plan_action`、
+离线排队放在 IM 服务端、文件走 IM 的上传下载接口。线格式（事件、投递的字段）两条线路一样，App 侧不用改。
+
+## 7. 测试
+
+- `ConsoleWireTests` / `ConsoleLaunchCommandTests` / `ConsoleInboxTests`：线格式的键名、门禁分组、命令拼法与注入、队列。
+- `ConsoleChatHubTests`：状态机全路径，加经 `ConsoleChatService.handle` 的 fd 读写。
+- `make check-cli` 里的 `scripts/uterm-console-bridge-selftest.py`：MCP 握手、工具、fd、入站图片与文件、计划动作、权限转发、
+  拒发状态文件、IM 线路报错。
+- 真桥接 × 真沙盒（默认跳过）：测试宿主起服务，沙盒外的驱动脚本扮演 Claude Code 拉起真桥接。两边同时跑：
+
+  ```sh
+  python3 scripts/tests/console-bridge-live-driver.py &
+  TEST_RUNNER_UTERM_CONSOLE_LIVE=1 xcodebuild test-without-building -project uTerm.xcodeproj -scheme uTerm \
+      -destination 'platform=macOS' -derivedDataPath build/DerivedData -only-testing:uTermTests/ConsoleLiveBridgeTests
+  ```
+
+- `ConsoleChatScrollTests`：往回翻时文档高度不变（滚动条不跳）。
+- `ConsoleCodeTabTests`：Code 标签页里选中控制台、回到会话、删除后的去处、历史列表藏掉控制台的会话。
+- 界面：`make gallery GALLERY_FILTER=控制台`（`uTermTests/Support/UICatalog/UICatalog+Console.swift`）。
+
+## 8. 已知限制
+
+- **channel 只在 `claude` 命令行里有**，自建的 channel 要 `--dangerously-load-development-channels`，每次启动都要在终端里确认；
+  research preview，接口可能变。
+- 权限确认在终端先答了，聊天里的卡片不会自动收起（见 §4）。
+- 本地配置里留一份休眠桥接（见 §2「启动时登记休眠桥接」）：删除控制台不会去掉它（沙盒里的 App 改不了
+  `~/.claude.json`），要清的话在那个目录里 `claude mcp remove --scope local uterm-console`。它在普通会话里只是一个没有工具的
+  MCP 服务。
+- 桥接只回老协议版本（见脚本里 `KNOWN_PROTOCOL_VERSIONS` 的注释）：协商成新版本时 Claude Code 不注册 channel。
+- 真的 `claude` + 开发中 channel 的整条路需要人在终端里点确认，自动化测试只覆盖到桥接为止（§7 的端到端用驱动脚本扮演 Claude Code）。
+- 手机上没有控制台的界面（逻辑与线格式是共享的，以后加界面不用改协议）。

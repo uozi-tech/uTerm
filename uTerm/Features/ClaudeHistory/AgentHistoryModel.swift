@@ -128,8 +128,12 @@ final class AgentHistoryModel {
     var visibleFiles: [AgentHistorySessionFile] {
         files.prefix(resolvedCount).filter {
             (metadata[$0.path]?.isListed ?? false) && !AgentHistoryContinuation.isSuperseded($0, in: files, metadata: metadata)
+                && !hiddenSessionIDs.contains($0.sessionID)
         }
     }
+
+    /// 不在列表里出的会话（按会话 ID）：Mac 的 Code 标签页把控制台自己的会话藏起来（控制台在侧栏顶上单独一组）。
+    var hiddenSessionIDs: Set<String> = []
 
     /// 列表最上面「置顶」一组的行（按用户排的顺序；已经按「显示」筛过，还没读到信息的、找不到的不在里面）。
     /// 置顶的那份后来接着在另一份记录里往下聊了：这一行换成最新那一份。
@@ -138,7 +142,7 @@ final class AgentHistoryModel {
         var seen: Set<String> = []
         return AgentHistoryPinning.resolved(pins.keys, in: files, metadata: metadata)
             .map { latestPart(of: $0) ?? $0 }
-            .filter { seen.insert($0.path).inserted }
+            .filter { !hiddenSessionIDs.contains($0.sessionID) && seen.insert($0.path).inserted }
     }
 
     /// 这份记录后来接着在哪一份里往下聊（顺着走到最新那一份）；没有为 nil。

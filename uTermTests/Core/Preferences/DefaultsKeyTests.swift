@@ -99,6 +99,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.mobileRestorableTerminalTabs, "mobile.restorableTerminalTabs"),
         (DefaultsKey.mobileTerminalKeyboardLanguage, "mobile.terminal.keyboardLanguage"),
         (DefaultsKey.mobileLiveActivity, "mobile.liveActivity"),
+        (DefaultsKey.consoleProfiles, "console.profiles"),
         (DefaultsKey.fileBrowserSortKey, "fileBrowser.sortKey"),
         (DefaultsKey.fileBrowserSortAscending, "fileBrowser.sortAscending"),
         (DefaultsKey.fileBrowserFoldersFirst, "fileBrowser.foldersFirst"),

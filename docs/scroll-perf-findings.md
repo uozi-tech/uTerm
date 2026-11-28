@@ -1841,6 +1841,13 @@ false），把「新建一行」的账又抬回来 —— 实测 200 步滚动�
   改前偏移会被一下拽走一万多点（3496 → 14992），画面整屏换掉。改法同 Mac：`MTranscriptMarkdown` 在 body 里同步取
   `MarkdownDocumentCache.transcript`（缓存挪到了两端共享的 `StreamingMarkdownRenderer.swift`，两端用同一份）。
 
+- **控制台聊天同病**（2026-11-28 用户报：Code 标签页里控制台的聊天滚动时滚动条跳变）：`Console/Views/ConsoleChatView.swift`、
+  `ConsoleCardViews.swift` 的 Claude 回复、计划卡片说明与草稿用的是 `StreamingMarkdownView`（`onAppear` 才解析）。
+  `ConsoleChatScrollTests`（60 轮长回复，760×620，打开停在底部，往回翻 12 拨）：改前打开时文档 15373pt、往回翻中改高 6 次
+  到 28565pt；改后打开就是 28316pt、改高 0 次。改法同上：换成 `AgentTranscriptMarkdown`。**懒栈里的 Markdown 一律用
+  `AgentTranscriptMarkdown`（或同样在 body 里同步取 `MarkdownDocumentCache` 的写法），别用 `StreamingMarkdownView`**——
+  后者只适合正在流式输出、不在懒栈里的那一条。
+
 ## uTermMobile（iOS 端，2026-09-08）
 
 桌面这一整轮做完之后顺手扫的 iOS 端。**这一段和上面所有段的性质不一样**：

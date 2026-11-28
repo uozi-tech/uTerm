@@ -408,12 +408,19 @@ private struct MDImageLink: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    /// 正文、行内代码里的文件路径也做成链接（`MarkdownAutolink`）。点了交给 `openURL`，地址是 `uterm-path:`，
+    /// 由打开它的一方解析、打开（控制台的聊天，见 `ConsoleChatView`）。默认只认网址。
+    @Entry var markdownPathLinks = false
+}
+
 /// inline 子节点 → AttributedString → Text。
 private struct MDInlineView: View {
     /// 一整个块的子节点，或段落按图片切开后的一段（`MarkdownParagraphLayout`，两头空白去掉）。
     let nodes: [Markup]
     let style: MarkdownStyle
     private let trimsEnds: Bool
+    @Environment(\.markdownPathLinks) private var pathLinks
 
     init(node: Markup, style: MarkdownStyle) {
         nodes = Array(node.children)
@@ -442,7 +449,12 @@ private struct MDInlineView: View {
         for child in children {
             switch child {
             case let t as MarkdownText:
-                result.append(AttributedString(t.string))
+                // 没包成 Markdown 链接的网址（与路径，见 `markdownPathLinks`）也能点。
+                for segment in MarkdownAutolink.segments(in: t.string, paths: pathLinks) {
+                    var a = AttributedString(segment.text)
+                    if let url = segment.link?.url { a.link = url; a.foregroundColor = style.accent }
+                    result.append(a)
+                }
             case let s as Strong:
                 var a = attributed(s); a.inlinePresentationIntent = .stronglyEmphasized; result.append(a)
             case let e as Emphasis:
@@ -452,6 +464,9 @@ private struct MDInlineView: View {
                 a.font = .system(.body, design: .monospaced)
                 a.backgroundColor = style.inlineCodeBackground
                 a.foregroundColor = style.textPrimary
+                if let url = MarkdownAutolink.inlineCode(c.code, paths: pathLinks)?.url {
+                    a.link = url; a.foregroundColor = style.accent
+                }
                 result.append(a)
             case let link as MarkdownLink:
                 var a = attributed(link)

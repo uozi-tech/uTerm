@@ -1,0 +1,357 @@
+import Foundation
+
+// 控制台聊天的线格式：桥接进程（`scripts/uterm-console-bridge`，Claude Code 经 stdio 拉起的 channel MCP 服务）
+// 与 uTerm 之间经 `console.sock` 收发。连接与成帧借用命令行接口的那一套（`ControlServer`：一条 JSON 请求 +
+// 一条 JSON 响应，`SCM_RIGHTS` 交 fd），动作是 `ControlAction` 的 `console-*` 一组，载荷放在
+// `ControlRequest.console` / `ControlResponse.console` 里。设计见 `docs/console-runtime.md`。
+//
+// 线格式只加不改：桥接脚本随 App 包一起升级，但 Claude Code 里正在跑的那一份是旧的，要等控制台重启才换。
+// 新字段一律可选，新的事件 / 投递种类旧桥接不认时照样能解开（`kind` 是字符串，不是枚举）。
+
+/// `console-*` 请求的载荷。
+nonisolated public struct ConsoleWireRequest: Codable, Sendable, Equatable {
+    /// 控制台 id（`ConsoleProfile.id`，UUID 字符串）。桥接从环境变量 `UTERM_CONSOLE_ID` 拿到。
+    public var console: String
+    /// `console-hello`：桥接自报家门。
+    public var hello: ConsoleBridgeHello?
+    /// `console-poll`：已经收到的最后一个事件序号（第一次为 0）。服务端据此丢掉已送达的事件。
+    public var cursor: Int64?
+    /// `console-poll`：最多等多少秒（缺省 `ConsoleWire.defaultPollSeconds`）。
+    public var waitSeconds: Double?
+    /// `console-post`：桥接投给聊天窗口的一条东西。附件的内容随请求经 `SCM_RIGHTS` 交 fd，顺序与
+    /// `post.files` 一致。
+    public var post: ConsolePost?
+    /// `console-fetch`：要取的附件 id。随请求交一个可写的 fd，服务端把内容写进去。
+    public var attachment: String?
+
+    public init(console: String, hello: ConsoleBridgeHello? = nil, cursor: Int64? = nil, waitSeconds: Double? = nil,
+                post: ConsolePost? = nil, attachment: String? = nil) {
+        self.console = console
+        self.hello = hello
+        self.cursor = cursor
+        self.waitSeconds = waitSeconds
+        self.post = post
+        self.attachment = attachment
+    }
+}
+
+/// `console-*` 响应的载荷。
+nonisolated public struct ConsoleWireResponse: Codable, Sendable, Equatable {
+    /// `console-hello`：控制台的显示名。
+    public var name: String?
+    /// `console-poll`：新事件（序号递增）。等到时限都没有就是空数组。
+    public var events: [ConsoleEvent]?
+    /// `console-poll`：下一次带回来的序号。
+    public var cursor: Int64?
+    /// `console-fetch`：写进 fd 的那个附件。
+    public var attachment: ConsoleAttachmentInfo?
+
+    public init(name: String? = nil, events: [ConsoleEvent]? = nil, cursor: Int64? = nil,
+                attachment: ConsoleAttachmentInfo? = nil) {
+        self.name = name
+        self.events = events
+        self.cursor = cursor
+        self.attachment = attachment
+    }
+}
+
+nonisolated public struct ConsoleBridgeHello: Codable, Sendable, Equatable {
+    /// 桥接脚本的版本（`BRIDGE_VERSION`）。
+    public var version: String
+    public var pid: Int32?
+    /// 这一份桥接和聊天对面走的线路：`uterm`（本机聊天窗口）或 `im`（公司 IM，预留）。
+    public var transport: String?
+    /// 桥接所在那个 Claude Code 会话的 ID（桥接从 `~/.claude/sessions/<父进程 pid>.json` 读）。Code 标签页的历史列表
+    /// 据此把控制台自己的会话藏起来，不和控制台重复。会话里 `/clear` 换了 ID 时桥接会再发一次 hello。
+    public var session: String?
+
+    public init(version: String, pid: Int32? = nil, transport: String? = nil, session: String? = nil) {
+        self.version = version
+        self.pid = pid
+        self.transport = transport
+        self.session = session
+    }
+}
+
+/// 一个附件的公开信息。`id` 只在这个控制台里有意义；内容经 `console-fetch` 取。
+nonisolated public struct ConsoleAttachmentInfo: Codable, Sendable, Equatable, Hashable {
+    public var id: String
+    /// 用户给的文件名。展示和落盘前都要过 `ConsoleWire.safeName`。
+    public var name: String
+    public var mime: String
+    public var size: Int64
+    /// `image` / `file`（以后可能有 `audio` / `video`）。
+    public var kind: String
+
+    public init(id: String, name: String, mime: String, size: Int64, kind: String) {
+        self.id = id
+        self.name = name
+        self.mime = mime
+        self.size = size
+        self.kind = kind
+    }
+
+    public var isImage: Bool { kind == ConsoleWire.AttachmentKind.image }
+}
+
+/// 聊天窗口 → Claude 的一个事件。
+nonisolated public struct ConsoleEvent: Codable, Sendable, Equatable {
+    public var seq: Int64
+    /// `ConsoleWire.EventKind`：`message` / `plan_action` / `permission_verdict`。
+    public var kind: String
+    /// 事件对应的聊天条目 id（回复时 `replyTo` 填它）。
+    public var messageID: String?
+    public var text: String?
+    public var attachments: [ConsoleAttachmentInfo]?
+    /// `plan_action`：哪份计划、哪一项、什么动作（`approve` / `skip` / `edit`），按钮的一次性 id。
+    public var planID: String?
+    public var itemKey: String?
+    public var action: String?
+    public var actionID: String?
+    /// `permission_verdict`：Claude Code 给的请求号，`allow` / `deny`。
+    public var requestID: String?
+    public var behavior: String?
+    /// ISO 8601。
+    public var sentAt: String?
+
+    public init(seq: Int64, kind: String, messageID: String? = nil, text: String? = nil,
+                attachments: [ConsoleAttachmentInfo]? = nil, planID: String? = nil, itemKey: String? = nil,
+                action: String? = nil, actionID: String? = nil, requestID: String? = nil, behavior: String? = nil,
+                sentAt: String? = nil) {
+        self.seq = seq
+        self.kind = kind
+        self.messageID = messageID
+        self.text = text
+        self.attachments = attachments
+        self.planID = planID
+        self.itemKey = itemKey
+        self.action = action
+        self.actionID = actionID
+        self.requestID = requestID
+        self.behavior = behavior
+        self.sentAt = sentAt
+    }
+}
+
+/// Claude → 聊天窗口的一条投递。
+nonisolated public struct ConsolePost: Codable, Sendable, Equatable {
+    /// `ConsoleWire.PostKind`：`reply` / `notify` / `plan_card` / `card_update` / `permission_request` /
+    /// `permission_resolved` / `status`。
+    public var kind: String
+    public var text: String?
+    /// `reply`：回的是哪条消息（`ConsoleEvent.messageID`）。
+    public var replyTo: String?
+    /// 随请求交来的 fd 依次对应的文件名与类型。
+    public var files: [ConsoleOutgoingFile]?
+    public var plan: ConsolePlanCard?
+    public var update: ConsoleCardUpdate?
+    public var permission: ConsolePermissionRequest?
+    /// `status`：`ready` / `busy` / `idle` 等，只用来在界面上显示。
+    public var status: String?
+
+    public init(kind: String, text: String? = nil, replyTo: String? = nil, files: [ConsoleOutgoingFile]? = nil,
+                plan: ConsolePlanCard? = nil, update: ConsoleCardUpdate? = nil,
+                permission: ConsolePermissionRequest? = nil, status: String? = nil) {
+        self.kind = kind
+        self.text = text
+        self.replyTo = replyTo
+        self.files = files
+        self.plan = plan
+        self.update = update
+        self.permission = permission
+        self.status = status
+    }
+}
+
+nonisolated public struct ConsoleOutgoingFile: Codable, Sendable, Equatable {
+    public var name: String
+    public var mime: String?
+
+    public init(name: String, mime: String? = nil) {
+        self.name = name
+        self.mime = mime
+    }
+}
+
+/// 一份待批准的计划。每一项一行，带「批准 / 跳过 / 改措辞」。
+nonisolated public struct ConsolePlanCard: Codable, Sendable, Equatable {
+    public var planID: String
+    public var title: String
+    public var items: [ConsolePlanItem]
+
+    public init(planID: String, title: String, items: [ConsolePlanItem]) {
+        self.planID = planID
+        self.title = title
+        self.items = items
+    }
+}
+
+nonisolated public struct ConsolePlanItem: Codable, Sendable, Equatable, Identifiable {
+    /// 这一项的稳定键（工作流自己记状态用的那个），如 `pr#123`、`issue#120`。
+    public var key: String
+    public var summary: String
+    /// 证据、风险等补充说明（Markdown）。
+    public var detail: String?
+    /// 要发出去的英文草稿（Markdown）。「改措辞」改的就是它。
+    public var draft: String?
+    /// 验证有争议：卡片上不给「批准」。
+    public var contested: Bool?
+
+    public var id: String { key }
+
+    public init(key: String, summary: String, detail: String? = nil, draft: String? = nil, contested: Bool? = nil) {
+        self.key = key
+        self.summary = summary
+        self.detail = detail
+        self.draft = draft
+        self.contested = contested
+    }
+}
+
+nonisolated public struct ConsoleCardUpdate: Codable, Sendable, Equatable {
+    public var planID: String
+    public var itemKey: String
+    /// `ConsoleWire.ItemStatus`。
+    public var status: String
+    public var note: String?
+    /// 改过措辞后的新草稿。
+    public var draft: String?
+
+    public init(planID: String, itemKey: String, status: String, note: String? = nil, draft: String? = nil) {
+        self.planID = planID
+        self.itemKey = itemKey
+        self.status = status
+        self.note = note
+        self.draft = draft
+    }
+}
+
+/// Claude Code 的工具权限确认（channel 的 permission relay）。
+nonisolated public struct ConsolePermissionRequest: Codable, Sendable, Equatable {
+    /// 五个小写字母（不含 l），由 Claude Code 生成。
+    public var requestID: String
+    public var toolName: String
+    public var description: String
+    public var inputPreview: String?
+
+    public init(requestID: String, toolName: String, description: String, inputPreview: String? = nil) {
+        self.requestID = requestID
+        self.toolName = toolName
+        self.description = description
+        self.inputPreview = inputPreview
+    }
+}
+
+nonisolated public enum ConsoleWire {
+    /// 桥接最多等这么久就回一次（空事件也回），之后马上再问。比服务端的静默预算短得多。
+    public static let defaultPollSeconds: Double = 25
+    public static let maxPollSeconds: Double = 50
+    /// 单个附件上限（两个方向一样）。
+    public static let maxAttachmentBytes: Int64 = 50 * 1024 * 1024
+    /// 一次投递最多带几个文件。
+    public static let maxFilesPerPost = 10
+    /// 一条消息最长多少字符（再长截断；Claude Code 自己对 channel 内容也有上限）。
+    public static let maxTextLength = 60_000
+
+    public enum EventKind {
+        public static let message = "message"
+        public static let planAction = "plan_action"
+        public static let permissionVerdict = "permission_verdict"
+    }
+
+    public enum PostKind {
+        public static let reply = "reply"
+        public static let notify = "notify"
+        public static let planCard = "plan_card"
+        public static let cardUpdate = "card_update"
+        public static let permissionRequest = "permission_request"
+        /// 终端那边先答了、或者请求作废：卡片收起。
+        public static let permissionResolved = "permission_resolved"
+        public static let status = "status"
+    }
+
+    public enum PlanAction: String, CaseIterable, Sendable {
+        case approve
+        case skip
+        case edit
+    }
+
+    public enum ItemStatus {
+        public static let pending = "pending"
+        public static let approved = "approved"
+        public static let skipped = "skipped"
+        public static let executed = "executed"
+        public static let failed = "failed"
+        public static let expired = "expired"
+    }
+
+    public enum AttachmentKind {
+        public static let image = "image"
+        public static let file = "file"
+    }
+
+    /// Claude Code 的 permission request id：五个 a–z（不含 l）。
+    public static func isPermissionRequestID(_ value: String) -> Bool {
+        value.unicodeScalars.count == 5
+            && value.unicodeScalars.allSatisfy { (97...122).contains($0.value) && $0.value != 108 }
+    }
+
+    /// 计划项的键：只收看得懂的字符，按钮的载荷和 Claude 收到的文字都由它拼，不能带空白或控制字符。
+    public static func isPlanItemKey(_ value: String) -> Bool {
+        guard !value.isEmpty, value.count <= 200 else { return false }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "#:-_./@"))
+        return value.unicodeScalars.allSatisfy { $0.isASCII && allowed.contains($0) }
+    }
+
+    /// 文件名里会被当成标记的字符换掉（同官方 channel 插件的 `safeName`），去掉路径部分，空的给个缺省名。
+    public static func safeName(_ name: String, fallback: String = "file") -> String {
+        let base = (name as NSString).lastPathComponent
+        var out = String(base.unicodeScalars.map { scalar -> Character in
+            if scalar.value < 0x20 || scalar.value == 0x7F || "<>[]\\;/:\"".unicodeScalars.contains(scalar) {
+                return "_"
+            }
+            return Character(scalar)
+        })
+        out = out.trimmingCharacters(in: .whitespaces)
+        if out.isEmpty || out == "." || out == ".." { out = fallback }
+        // 按 UTF-8 字节截（APFS 文件名上限 255 字节，前面还要加 `<id>-`）：一个汉字三个字节，按字符数截会超。
+        if out.utf8.count > 180 {
+            let ext = String((out as NSString).pathExtension.prefix(16))
+            var stem = (out as NSString).deletingPathExtension
+            while stem.utf8.count > (ext.isEmpty ? 180 : 179 - ext.utf8.count) { stem.removeLast() }
+            out = ext.isEmpty ? stem : "\(stem).\(ext)"
+        }
+        return out
+    }
+
+    /// 按扩展名猜类型；猜不出是 `application/octet-stream`。
+    public static func mimeType(forName name: String) -> String {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "png": "image/png"
+        case "jpg", "jpeg": "image/jpeg"
+        case "gif": "image/gif"
+        case "webp": "image/webp"
+        case "heic": "image/heic"
+        case "pdf": "application/pdf"
+        case "txt", "log": "text/plain"
+        case "md", "markdown": "text/markdown"
+        case "json": "application/json"
+        case "html", "htm": "text/html"
+        case "csv": "text/csv"
+        case "diff", "patch": "text/x-diff"
+        case "zip": "application/zip"
+        case "mp3": "audio/mpeg"
+        case "m4a": "audio/mp4"
+        case "mp4": "video/mp4"
+        case "mov": "video/quicktime"
+        default: "application/octet-stream"
+        }
+    }
+
+    /// 图片才在聊天里直接画、才由桥接自动下载给 Claude 看。SVG 不算（能带脚本）。
+    public static func attachmentKind(forMime mime: String) -> String {
+        let lowered = mime.lowercased()
+        let images = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic"]
+        return images.contains(lowered) ? AttachmentKind.image : AttachmentKind.file
+    }
+}

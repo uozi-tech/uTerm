@@ -188,6 +188,10 @@ extension UICatalog {
         var pinDrag: (session: String, target: AgentHistoryPinDrop)?
         /// Code 标签页「新会话」的目录；nil = 照默认（项目 shop-api），`.some(nil)` = 不知道。
         var directory: String?? = nil
+        /// 本机 Code 标签页侧栏顶上的控制台（假的，见 `UICatalog+Console`）；nil = 一个控制台都没有。
+        var consoles: ConsoleCatalogFixture? = nil
+        /// 右边显示这个控制台（`consoles` 里的 id）。
+        var showsConsole: UUID?
     }
 
     /// SSH 终端窗口：一个终端标签页 + 一个 Code 标签页（前台）。
@@ -230,6 +234,8 @@ extension UICatalog {
             pane.session.attentionSink = { _ in }
             await pane.session.connect(using: MockBackend())
         }
+        let consoles = try setup.consoles ?? ConsoleCatalogFixture(empty: true)
+        CodeTabConsoles.catalog = consoles.consoles
         let codeID = model.openCodeTab(directory: UICatalogCodeMode.localShop)
         guard let code = model.groups.tab(codeID)?.payload.codeTab else { throw CancellationError() }
         var fixtures = setup.fixtures
@@ -238,12 +244,15 @@ extension UICatalog {
         // 本机最近待过的目录换成假的（真的那份是这台 Mac 上的路径）。
         code.recentDirectories = { [UICatalogCodeMode.localHome + "/notes", UICatalogCodeMode.localHome + "/Downloads"] }
         let terminals = await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
+        if let console = setup.showsConsole { code.selectConsole(console) }
         let view = s.wrap(LocalShellWindowView(windowID: LocalShellWindowID(id: UUID()), catalogModel: model))
         return UICatalogRender(view, after: { _ in
             await feed(terminals)
         }, cleanup: {
             AgentHistoryPinDragModel.catalogPreset = nil
             AgentHistoryRowActionsCatalog.hover = .none
+            CodeTabConsoles.catalog = nil
+            consoles.cleanup()
             model.disposeAll()
         })
     }

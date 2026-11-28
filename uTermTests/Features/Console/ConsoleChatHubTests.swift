@@ -1,0 +1,298 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import uTerm
+
+/// 聊天的状态机：用户发、桥接取、Claude 回、卡片与权限确认的去重，加上经 `ConsoleChatService` 的整条路（含 fd）。
+@MainActor
+final class ConsoleChatHubTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUp() async throws {
+        directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appending(path: "console-hub-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func makeHub(now: @escaping () -> Date = Date.init) -> ConsoleChatHub {
+        ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory), now: now)
+    }
+
+    // MARK: 控制台自己的 Claude 会话
+
+    /// 桥接在 hello 里报所在的 Claude Code 会话：记一次（重复的不记），存盘后还在，`/clear` 换的新 ID 接在后面；
+    /// 老的 chat.json 没有这个键也读得出来。Code 标签页靠它把控制台自己的会话从历史列表里藏掉。
+    func testHelloRecordsTheClaudeSessionsAndKeepsThem() throws {
+        let hub = makeHub()
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        XCTAssertEqual(hub.sessionIDs, [], "还没读到会话：不记")
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "s1"))
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: " s1 "))
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "s2"))
+        XCTAssertEqual(hub.sessionIDs, ["s1", "s2"])
+        XCTAssertEqual(hub.items.filter { $0.kind == .status }.count, 1, "再报一次 hello 不重复记「已连上」")
+        hub.saveNow()
+        XCTAssertEqual(makeHub().sessionIDs, ["s1", "s2"], "重开之后还在")
+
+        let legacy = try JSONEncoder().encode(ConsoleChatArchive())
+        XCTAssertFalse(String(decoding: legacy, as: UTF8.self).contains("sessionIDs"))
+        XCTAssertNil(try JSONDecoder().decode(ConsoleChatArchive.self, from: Data(#"{"items":[],"inbox":{"pending":[],"nextSeq":1}}"#.utf8)).sessionIDs)
+    }
+
+    // MARK: 用户 → Claude
+
+    func testSentMessageIsPolledAndMarkedDelivered() async throws {
+        let hub = makeHub()
+        try hub.send(text: "  hello  ", files: [("shot.png", Data([0x89, 0x50]))])
+        let first = await hub.poll(cursor: 0, waitSeconds: 0)
+        XCTAssertEqual(first.events.count, 1)
+        let event = try XCTUnwrap(first.events.first)
+        XCTAssertEqual(event.kind, ConsoleWire.EventKind.message)
+        XCTAssertEqual(event.text, "hello")
+        XCTAssertEqual(event.attachments?.first?.kind, ConsoleWire.AttachmentKind.image)
+        XCTAssertEqual(hub.items.first?.delivered, false, "取走之前算没送达")
+
+        let second = await hub.poll(cursor: first.cursor, waitSeconds: 0)
+        XCTAssertEqual(second.events, [])
+        XCTAssertEqual(hub.items.first?.delivered, true)
+        XCTAssertEqual(hub.undeliveredCount, 0)
+    }
+
+    func testEmptyMessagesAreNotSent() async throws {
+        let hub = makeHub()
+        try hub.send(text: "   ", files: [])
+        XCTAssertTrue(hub.items.isEmpty)
+        let result = await hub.poll(cursor: 0, waitSeconds: 0)
+        XCTAssertEqual(result.events, [])
+    }
+
+    /// 挂着的 poll 在用户发消息时马上回，不等到时限。
+    func testWaitingPollWakesOnSend() async throws {
+        let hub = makeHub()
+        let started = Date()
+        async let result = hub.poll(cursor: 0, waitSeconds: 20)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(hub.isBridgeConnected, "挂着 poll 就算连着")
+        try hub.send(text: "ping", files: [])
+        let events = await result.events
+        XCTAssertEqual(events.map(\.text), ["ping"])
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    func testPollTimesOutWithNoEvents() async {
+        let hub = makeHub()
+        let result = await hub.poll(cursor: 0, waitSeconds: 0.2)
+        XCTAssertEqual(result.events, [])
+        XCTAssertEqual(result.cursor, 0)
+    }
+
+    func testBridgeCountsAsDisconnectedAfterSilence() {
+        var clock = Date()
+        let hub = makeHub(now: { clock })
+        XCTAssertFalse(hub.isBridgeConnected)
+        hub.hello(ConsoleBridgeHello(version: "1"))
+        XCTAssertTrue(hub.isBridgeConnected)
+        clock = clock.addingTimeInterval(ConsoleChatHub.bridgeTimeout + 1)
+        XCTAssertFalse(hub.isBridgeConnected)
+    }
+
+    // MARK: 计划卡片
+
+    private func postPlan(_ hub: ConsoleChatHub, id: String = "plan-1") throws -> ConsoleChatItem {
+        let plan = ConsolePlanCard(planID: id, title: "Triage", items: [
+            ConsolePlanItem(key: "pr#123", summary: "merge", draft: "Thanks!"),
+            ConsolePlanItem(key: "ghsa:GHSA-x", summary: "publish", contested: true),
+            ConsolePlanItem(key: "bad key", summary: "dropped"),
+        ])
+        return try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan), files: []))
+    }
+
+    func testPlanCardDropsUnsafeKeys() throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        XCTAssertEqual(card.plan?.items.map(\.key), ["pr#123", "ghsa:GHSA-x"])
+    }
+
+    func testApproveSendsOnePlanActionAndLocksTheItem() async throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        hub.planAction(itemID: card.id, key: "pr#123", action: .approve)
+        hub.planAction(itemID: card.id, key: "pr#123", action: .approve)
+        hub.planAction(itemID: card.id, key: "pr#123", action: .skip)
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.count, 1, "同一项只能处理一次")
+        XCTAssertEqual(events.first?.planID, "plan-1")
+        XCTAssertEqual(events.first?.itemKey, "pr#123")
+        XCTAssertEqual(events.first?.action, "approve")
+        XCTAssertNotNil(events.first?.actionID)
+        XCTAssertEqual(hub.items.last?.itemStates?["pr#123"]?.status, ConsoleWire.ItemStatus.approved)
+    }
+
+    func testContestedItemsCannotBeApprovedButCanBeSkipped() async throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        hub.planAction(itemID: card.id, key: "ghsa:GHSA-x", action: .approve)
+        var events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events, [])
+        hub.planAction(itemID: card.id, key: "ghsa:GHSA-x", action: .skip)
+        events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.action), ["skip"])
+    }
+
+    /// 改措辞不算批准：这一项还是待批，草稿换成新的，之后照样能批准。
+    func testEditKeepsTheItemPending() async throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        hub.planAction(itemID: card.id, key: "pr#123", action: .edit, editedDraft: "  ")
+        hub.planAction(itemID: card.id, key: "pr#123", action: .edit, editedDraft: "Thank you!")
+        XCTAssertEqual(hub.items.last?.itemStates?["pr#123"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.pending, draft: "Thank you!"))
+        hub.planAction(itemID: card.id, key: "pr#123", action: .approve)
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.action), ["edit", "approve"])
+        XCTAssertEqual(events.first?.text, "Thank you!")
+    }
+
+    /// 同一份计划再发一次：老卡片上没处理的项作废，按钮不再能点。
+    func testResentPlanExpiresTheOldCard() async throws {
+        let hub = makeHub()
+        let old = try postPlan(hub)
+        _ = try postPlan(hub)
+        XCTAssertEqual(hub.items.first(where: { $0.id == old.id })?.itemStates?["pr#123"]?.status,
+                       ConsoleWire.ItemStatus.expired)
+        hub.planAction(itemID: old.id, key: "pr#123", action: .approve)
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events, [])
+    }
+
+    func testCardUpdateShowsTheOutcome() throws {
+        let hub = makeHub()
+        _ = try postPlan(hub)
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "pr#123", status: ConsoleWire.ItemStatus.executed, note: "merged abc1234def")),
+                     files: [])
+        XCTAssertEqual(hub.items.last?.itemStates?["pr#123"]?.status, ConsoleWire.ItemStatus.executed)
+        XCTAssertEqual(hub.items.last?.itemStates?["pr#123"]?.note, "merged abc1234def")
+    }
+
+    // MARK: 权限确认
+
+    func testPermissionVerdictIsSentOnce() async throws {
+        let hub = makeHub()
+        let request = ConsolePermissionRequest(requestID: "abcde", toolName: "Bash", description: "run gh",
+                                               inputPreview: "gh pr merge")
+        let item = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest,
+                                                          permission: request), files: []))
+        hub.answerPermission(itemID: item.id, allow: true)
+        hub.answerPermission(itemID: item.id, allow: false)
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.requestID), ["abcde"])
+        XCTAssertEqual(events.map(\.behavior), ["allow"])
+    }
+
+    func testMalformedPermissionRequestsAreIgnored() throws {
+        let hub = makeHub()
+        let bad = ConsolePermissionRequest(requestID: "ABC", toolName: "Bash", description: "x")
+        XCTAssertNil(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest, permission: bad), files: []))
+        XCTAssertNil(try hub.post(ConsolePost(kind: "from-the-future"), files: []), "不认识的种类忽略，不报错")
+    }
+
+    // MARK: 持久化
+
+    func testHistoryAndQueuedEventsSurviveARestart() async throws {
+        let id = UUID()
+        let storage = ConsoleChatStorage(directory: directory)
+        let hub = ConsoleChatHub(consoleID: id, storage: storage)
+        try hub.send(text: "queued", files: [("a.txt", Data("abc".utf8))])
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "**hi**"), files: [("b.log", nil, Data("log".utf8))])
+        hub.saveNow()
+
+        let reopened = ConsoleChatHub(consoleID: id, storage: storage)
+        XCTAssertEqual(reopened.items.map(\.text), ["queued", "**hi**"])
+        XCTAssertEqual(reopened.undeliveredCount, 1)
+        let attachment = try XCTUnwrap(reopened.items.first?.attachments.first)
+        XCTAssertEqual(try Data(contentsOf: reopened.url(for: attachment)), Data("abc".utf8))
+        let events = await reopened.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.text), ["queued"])
+    }
+
+    func testOversizedAttachmentsAreRefused() {
+        let hub = makeHub()
+        let big = Data(count: Int(ConsoleWire.maxAttachmentBytes) + 1)
+        XCTAssertThrowsError(try hub.send(text: "x", files: [("big.bin", big)])) { error in
+            XCTAssertEqual(error as? ConsoleAttachmentError, .tooLarge)
+        }
+        XCTAssertTrue(hub.items.isEmpty)
+    }
+
+    // MARK: 经服务端（含 fd）
+
+    private func service(for hub: ConsoleChatHub) -> ConsoleChatService {
+        let service = ConsoleChatService()
+        service.hubLookup = { $0 == hub.consoleID ? hub : nil }
+        service.nameLookup = { _ in "demo" }
+        return service
+    }
+
+    private func request(_ action: ControlAction, _ payload: ConsoleWireRequest) -> ControlRequest {
+        var request = ControlRequest(action: action)
+        request.console = payload
+        return request
+    }
+
+    private func tempFile(_ contents: Data) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "f-\(UUID().uuidString.prefix(6))")
+        try contents.write(to: url)
+        return url
+    }
+
+    func testPostWithPassedFilesStoresThem() async throws {
+        let hub = makeHub()
+        let service = service(for: hub)
+        let file = try tempFile(Data("report body".utf8))
+        let fd = open(file.path, O_RDONLY)
+        let post = ConsolePost(kind: ConsoleWire.PostKind.reply, text: "done",
+                               files: [ConsoleOutgoingFile(name: "report.txt")])
+        let response = await ControlRequestContext.$current.withValue(ControlRequestContext(fileDescriptors: [fd])) {
+            await service.handle(request(.consolePost, ConsoleWireRequest(console: hub.consoleID.uuidString, post: post)))
+        }
+        XCTAssertTrue(response.ok, response.message)
+        let attachment = try XCTUnwrap(hub.items.last?.attachments.first)
+        XCTAssertEqual(attachment.info.name, "report.txt")
+        XCTAssertEqual(try Data(contentsOf: hub.url(for: attachment)), Data("report body".utf8))
+    }
+
+    func testFetchWritesTheAttachmentIntoThePassedFD() async throws {
+        let hub = makeHub()
+        try hub.send(text: "", files: [("shot.png", Data([1, 2, 3]))])
+        let id = try XCTUnwrap(hub.items.first?.attachments.first?.info.id)
+        let target = try tempFile(Data())
+        let fd = open(target.path, O_WRONLY | O_TRUNC)
+        let response = await ControlRequestContext.$current.withValue(ControlRequestContext(fileDescriptors: [fd])) {
+            await service(for: hub).handle(request(.consoleFetch,
+                                                   ConsoleWireRequest(console: hub.consoleID.uuidString, attachment: id)))
+        }
+        XCTAssertTrue(response.ok, response.message)
+        XCTAssertEqual(response.console?.attachment?.name, "shot.png")
+        XCTAssertEqual(try Data(contentsOf: target), Data([1, 2, 3]))
+    }
+
+    func testUnknownConsoleAndForeignActionsAreRejected() async {
+        let hub = makeHub()
+        let service = service(for: hub)
+        let unknown = await service.handle(request(.consoleHello, ConsoleWireRequest(console: UUID().uuidString)))
+        XCTAssertFalse(unknown.ok)
+        XCTAssertEqual(unknown.code, ControlErrorCode.invalid_request.rawValue)
+        let foreign = await service.handle(ControlRequest(action: .hosts))
+        XCTAssertFalse(foreign.ok, "控制台的 socket 不接命令行接口的动作")
+        let hello = await service.handle(request(.consoleHello, ConsoleWireRequest(
+            console: hub.consoleID.uuidString, hello: ConsoleBridgeHello(version: "1", transport: "uterm"))))
+        XCTAssertTrue(hello.ok)
+        XCTAssertEqual(hello.console?.name, "demo")
+        XCTAssertEqual(hub.bridge?.transport, "uterm")
+    }
+}

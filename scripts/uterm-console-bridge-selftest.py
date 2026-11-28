@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Offline self-test for scripts/uterm-console-bridge (run by `make check-console-bridge`).
+
+Starts a fake console.sock (same wire shape as ConsoleChatService: one JSON
+request line per connection, SCM_RIGHTS for file contents), drives the bridge's
+MCP stdio side with in-memory streams, and checks:
+
+* initialize advertises the channel + permission capabilities and instructions;
+* tools/list matches the tool names the console skill relies on;
+* reply / notify upload file contents through passed fds;
+* inbound messages become notifications/claude/channel, images are fetched into
+  the inbox and exposed as image_path, other files listed in meta;
+* plan actions become "[plan-action] <verb> <key> plan=<id>" with meta;
+* permission requests are relayed, verdicts come back as channel/permission;
+* the bridge refuses to send its own state files and relative paths;
+* the reserved IM transport fails tool calls cleanly.
+"""
+
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BRIDGE_PATH = os.path.join(HERE, "uterm-console-bridge")
+CONSOLE_ID = "6F1C2A2E-0000-4000-8000-000000000001"
+
+
+def load_bridge():
+    loader = importlib.machinery.SourceFileLoader("uterm_console_bridge", BRIDGE_PATH)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class FakeConsole:
+    """console.sock stand-in. Records every request; serves scripted events."""
+
+    def __init__(self, path, attachments):
+        self.path = path
+        self.attachments = attachments  # id -> (name, mime, bytes)
+        self.requests = []
+        self.posts = []
+        self.events = []
+        self.cursor_seen = []
+        self.lock = threading.Lock()
+        self.event_ready = threading.Event()
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(path)
+        self.sock.listen(16)
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def push(self, event):
+        with self.lock:
+            event = dict(event, seq=len(self.events) + 1)
+            self.events.append(event)
+        self.event_ready.set()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def handle(self, conn):
+        data, fds = b"", []
+        while True:
+            msg, received, _flags, _addr = socket.recv_fds(conn, 65536, 16)
+            fds.extend(received)
+            if not msg:
+                break
+            data += msg
+        request = json.loads(data.decode())
+        payload = request.get("console") or {}
+        action = request["action"]
+        with self.lock:
+            self.requests.append(action)
+        result = {}
+        if action == "console-hello":
+            result = {"name": "demo", "cursor": 0}
+        elif action == "console-poll":
+            cursor = payload.get("cursor", 0)
+            self.cursor_seen.append(cursor)
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                with self.lock:
+                    pending = [e for e in self.events if e["seq"] > cursor]
+                if pending:
+                    break
+                self.event_ready.wait(0.05)
+                self.event_ready.clear()
+            result = {"events": pending, "cursor": pending[-1]["seq"] if pending else cursor}
+        elif action == "console-post":
+            post = payload["post"]
+            contents = []
+            for fd in fds:
+                with os.fdopen(fd, "rb") as handle:
+                    contents.append(handle.read())
+            fds = []
+            with self.lock:
+                self.posts.append((post, contents))
+        elif action == "console-fetch":
+            name, mime, blob = self.attachments[payload["attachment"]]
+            fd = fds.pop(0)
+            os.write(fd, blob)
+            os.close(fd)
+            result = {"attachment": {"id": payload["attachment"], "name": name, "mime": mime,
+                                     "size": len(blob), "kind": "image" if mime.startswith("image/") else "file"}}
+        for fd in fds:
+            os.close(fd)
+        response = {"ok": True, "code": "ok", "message": "ok", "console": result}
+        conn.sendall(b"\n" + json.dumps(response).encode() + b"\n")
+        conn.close()
+
+    def close(self):
+        self.sock.close()
+
+
+class Harness:
+    def __init__(self, bridge_module, transport, inbox):
+        self.out = io.StringIO()
+        self.bridge = bridge_module.Bridge(transport, inbox, out=self.out)
+        self.consumed = 0
+
+    def call(self, message):
+        self.bridge.handle(message)
+
+    def messages(self):
+        lines = [l for l in self.out.getvalue().split("\n") if l.strip()]
+        return [json.loads(l) for l in lines]
+
+    def wait_for(self, predicate, timeout=5):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for message in self.messages():
+                if predicate(message):
+                    return message
+            time.sleep(0.02)
+        raise AssertionError("timed out waiting for a bridge message")
+
+    def result(self, msg_id):
+        return self.wait_for(lambda m: m.get("id") == msg_id)
+
+
+failures = []
+
+
+def check(condition, label):
+    if condition:
+        print("ok   %s" % label)
+    else:
+        print("FAIL %s" % label)
+        failures.append(label)
+
+
+def main():
+    bridge_module = load_bridge()
+    tmp = tempfile.mkdtemp(prefix="ucb-")
+    sock_path = os.path.join(tmp, "c.sock")
+    state_dir = os.path.join(tmp, "state")
+    inbox = os.path.join(state_dir, "inbox")
+    os.makedirs(state_dir)
+    secret = os.path.join(state_dir, "mcp.json")
+    with open(secret, "w") as handle:
+        handle.write("{}")
+    png = b"\x89PNG\r\n\x1a\nfake"
+    fake = FakeConsole(sock_path, {"img1": ("shot.png", "image/png", png),
+                                   "doc1": ("log.txt", "text/plain", b"hello log")})
+    transport = bridge_module.UTermTransport(sock_path, CONSOLE_ID)
+    h = Harness(bridge_module, transport, inbox)
+
+    # initialize
+    h.call({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}}})
+    init = h.result(1)["result"]
+    check(init["capabilities"]["experimental"] == {"claude/channel": {}, "claude/channel/permission": {}},
+          "initialize declares channel + permission relay")
+    check("tools" in init["capabilities"], "initialize declares tools")
+    check(init["protocolVersion"] == "2025-06-18", "echoes a known protocol version")
+    check("[plan-action]" in init["instructions"], "instructions explain plan actions")
+    h.call({"jsonrpc": "2.0", "id": 9, "method": "initialize", "params": {"protocolVersion": "2099-01-01"}})
+    check(h.result(9)["result"]["protocolVersion"] == bridge_module.FALLBACK_PROTOCOL_VERSION,
+          "unknown protocol version falls back")
+
+    h.call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    names = [t["name"] for t in h.result(2)["result"]["tools"]]
+    check(names == ["reply", "notify", "send_plan_card", "update_plan_item", "download_attachment"], "tool names")
+
+    # start polling
+    h.call({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    deadline = time.time() + 3
+    while "console-hello" not in fake.requests and time.time() < deadline:
+        time.sleep(0.02)
+    check("console-hello" in fake.requests, "hello on start")
+
+    # reply with a file
+    attachment = os.path.join(tmp, "report.txt")
+    with open(attachment, "w") as handle:
+        handle.write("report body")
+    h.call({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "reply", "arguments": {"text": "**done**", "files": [attachment], "reply_to": "m1"}}})
+    r3 = h.result(3)["result"]
+    check(not r3["isError"], "reply succeeds")
+    post, contents = fake.posts[-1]
+    check(post["kind"] == "reply" and post["text"] == "**done**" and post["replyTo"] == "m1", "reply post shape")
+    check(post["files"] == [{"name": "report.txt"}] and contents == [b"report body"], "reply file passed as fd")
+
+    # refuses own state and relative paths
+    h.call({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": {"name": "reply", "arguments": {"text": "x", "files": [secret]}}})
+    check(h.result(4)["result"]["isError"], "refuses to send the bridge state file")
+    h.call({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": {"name": "notify", "arguments": {"text": "x", "files": ["relative.txt"]}}})
+    check(h.result(5)["result"]["isError"], "refuses relative paths")
+
+    # plan card + update
+    h.call({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "send_plan_card", "arguments": {
+        "plan_id": "20261127T1500Z", "title": "Triage", "items": [
+            {"key": "pr#123", "summary": "merge", "draft": "Thanks!", "contested": False},
+            {"key": "ghsa:GHSA-xxxx-xxxx-xxxx", "summary": "publish", "contested": True}]}}})
+    check(not h.result(6)["result"]["isError"], "plan card sent")
+    plan = fake.posts[-1][0]
+    check(plan["kind"] == "plan_card" and plan["plan"]["planID"] == "20261127T1500Z"
+          and len(plan["plan"]["items"]) == 2 and plan["plan"]["items"][1]["contested"] is True
+          and "contested" not in plan["plan"]["items"][0], "plan card shape")
+    h.call({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "update_plan_item", "arguments": {
+        "plan_id": "20261127T1500Z", "item_key": "pr#123", "status": "executed", "note": "merged"}}})
+    check(fake.posts[-1][0] == {"kind": "card_update", "update": {
+        "planID": "20261127T1500Z", "itemKey": "pr#123", "status": "executed", "note": "merged"}}, "card update shape")
+
+    # permission request relay
+    h.call({"jsonrpc": "2.0", "method": "notifications/claude/channel/permission_request", "params": {
+        "request_id": "abcde", "tool_name": "Bash", "description": "run gh", "input_preview": "gh pr merge"}})
+    check(fake.posts[-1][0] == {"kind": "permission_request", "permission": {
+        "requestID": "abcde", "toolName": "Bash", "description": "run gh", "inputPreview": "gh pr merge"}},
+        "permission request relayed")
+
+    # inbound: message with image + file
+    fake.push({"kind": "message", "messageID": "m2", "text": "look", "sentAt": "2026-11-27T10:00:00Z",
+               "attachments": [{"id": "img1", "name": "shot.png", "mime": "image/png", "size": len(png), "kind": "image"},
+                               {"id": "doc1", "name": "log.txt", "mime": "text/plain", "size": 9, "kind": "file"}]})
+    note = h.wait_for(lambda m: m.get("method") == "notifications/claude/channel"
+                      and m["params"]["meta"].get("message_id") == "m2")
+    meta = note["params"]["meta"]
+    check(note["params"]["content"] == "look", "message content")
+    check(meta["chat_id"] == CONSOLE_ID and meta["event_kind"] == "message", "message meta")
+    check(os.path.isfile(meta.get("image_path", "")) and open(meta["image_path"], "rb").read() == png,
+          "image fetched into the inbox")
+    check(meta["image_path"].startswith(inbox), "image saved under the inbox")
+    check(meta.get("attachment_count") == "1" and "id doc1" in meta.get("attachments", ""), "file listed in meta")
+    check(all(k.replace("_", "").isalnum() for k in meta), "meta keys are letters/digits/underscore")
+
+    # download_attachment
+    h.call({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": {"name": "download_attachment", "arguments": {"attachment_id": "doc1"}}})
+    path = h.result(8)["result"]["content"][0]["text"]
+    check(os.path.isfile(path) and open(path, "rb").read() == b"hello log" and path.endswith("log.txt"),
+          "download_attachment writes the file")
+    h.call({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": {"name": "download_attachment", "arguments": {"attachment_id": "../x"}}})
+    check(h.result(10)["result"]["isError"], "rejects odd attachment ids")
+
+    # inbound: plan action (edit) and verdict
+    fake.push({"kind": "plan_action", "messageID": "card1", "planID": "20261127T1500Z", "itemKey": "pr#123",
+               "action": "edit", "actionID": "a1b2", "text": "New ```text```"})
+    act = h.wait_for(lambda m: m.get("method") == "notifications/claude/channel"
+                     and m["params"]["meta"].get("event_kind") == "plan_action")
+    check(act["params"]["content"].startswith("[plan-action] edit pr#123 plan=20261127T1500Z"), "plan action text")
+    check("```\nNew '''text'''\n```" in act["params"]["content"], "edited wording fenced without breaking the fence")
+    check(act["params"]["meta"]["item_key"] == "pr#123" and act["params"]["meta"]["action"] == "edit",
+          "plan action meta")
+    fake.push({"kind": "permission_verdict", "requestID": "abcde", "behavior": "allow"})
+    verdict = h.wait_for(lambda m: m.get("method") == "notifications/claude/channel/permission")
+    check(verdict["params"] == {"request_id": "abcde", "behavior": "allow"}, "verdict relayed")
+    check(max(fake.cursor_seen) >= 2, "cursor advances")
+
+    # unknown method with id
+    h.call({"jsonrpc": "2.0", "id": 11, "method": "resources/list"})
+    check(h.result(11).get("error", {}).get("code") == -32601, "unknown method errors")
+
+    # reserved IM transport
+    im = Harness(bridge_module, bridge_module.IMTransport(), inbox)
+    im.call({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "reply", "arguments": {"text": "x"}}})
+    res = im.result(1)["result"]
+    check(res["isError"] and "reserved" in res["content"][0]["text"], "IM transport reports it is reserved")
+
+    # dormant copy (the console directory's local-scope entry, run by ordinary sessions)
+    dormant = Harness(bridge_module, None, "")
+    dormant.bridge.dormant = True
+    dormant.call({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+    init = dormant.result(1)["result"]
+    check("experimental" not in init["capabilities"] and "instructions" not in init, "dormant declares no channel")
+    dormant.call({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    check(not dormant.bridge.started, "dormant does not poll uTerm")
+    dormant.call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    check(dormant.result(2)["result"]["tools"] == [], "dormant lists no tools")
+    dormant.call({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "reply", "arguments": {"text": "x"}}})
+    check(dormant.result(3)["result"]["isError"], "dormant refuses tool calls")
+
+    # held until Claude is waiting at the prompt (presses mid-turn would be marked untrusted)
+    held = Harness(bridge_module, None, inbox)
+    state = {"status": "busy", "statusUpdatedAt": 1000}
+    held.bridge.session_record = lambda: dict(state)
+
+    def channel_notes():
+        return [m for m in held.messages() if m.get("method") == "notifications/claude/channel"]
+
+    def press(action, key, action_id):
+        return {"kind": "plan_action", "messageID": "card-1", "planID": "P1", "itemKey": key, "action": action,
+                "actionID": action_id, "sentAt": "2026-11-28T04:15:08Z"}
+
+    held.bridge.deliver(press("approve", "issue#2150", "a1"))
+    held.bridge.deliver(press("skip", "issue#2145", "a2"))
+    held.bridge.deliver({"kind": "message", "messageID": "m9", "text": "also check 2123", "sentAt": "x"})
+    check(channel_notes() == [] and len(held.bridge.held) == 3, "nothing delivered while Claude is busy")
+    state["status"] = "idle"
+    held.bridge.flush_held()
+    notes = channel_notes()
+    check(len(notes) == 1, "presses in a row go out as one turn")
+    meta = notes[0]["params"]["meta"]
+    check(notes[0]["params"]["content"].splitlines() == [
+        "[plan-action] approve issue#2150 plan=P1", "[plan-action] skip issue#2145 plan=P1"], "one line per press")
+    check(meta["event_kind"] == "plan_action" and meta["plan_id"] == "P1"
+          and meta["actions"] == "approve issue#2150, skip issue#2145", "batch meta lists the presses")
+    check(meta["message_id"] == "a1" and meta["card_id"] == "card-1" and "item_key" not in meta,
+          "each delivery has its own message_id, the card goes in card_id")
+    held.bridge.flush_held()
+    check(len(channel_notes()) == 1, "next one waits until Claude has taken the last delivery")
+    state["status"] = "busy"
+    state["statusUpdatedAt"] = int(time.time() * 1000) + 5
+    held.bridge.flush_held()
+    check(len(channel_notes()) == 1, "still waiting while Claude works on it")
+    state["status"] = "shell"
+    held.bridge.flush_held()
+    notes = channel_notes()
+    check(len(notes) == 2 and notes[1]["params"]["content"] == "also check 2123"
+          and notes[1]["params"]["meta"]["message_id"] == "m9", "then the typed message, as its own turn")
+    held.bridge.session_record = lambda: None
+    held.bridge.deliver(press("approve", "pr#2123", "a3"))
+    notes = channel_notes()
+    check(len(notes) == 3 and notes[2]["params"]["meta"]["item_key"] == "pr#2123"
+          and notes[2]["params"]["meta"]["action"] == "approve", "unknown status delivers at once (single press keeps item_key)")
+
+    # the Claude Code session that started the bridge (~/.claude/sessions/<parent pid>.json)
+    sessions = os.path.join(tmp, "sessions")
+    os.makedirs(sessions)
+    with open(os.path.join(sessions, "4242.json"), "w") as handle:
+        json.dump({"pid": 4242, "sessionId": "76fd5f39-e134-4613-bdd0-c2504d4bc7d4", "cwd": "/x"}, handle)
+    with open(os.path.join(sessions, "4343.json"), "w") as handle:
+        json.dump({"pid": 1, "sessionId": "other"}, handle)
+    with open(os.path.join(sessions, "4444.json"), "w") as handle:
+        handle.write("{not json")
+    check(bridge_module.claude_session_id(sessions, 4242) == "76fd5f39-e134-4613-bdd0-c2504d4bc7d4",
+          "session id from the parent's session file")
+    check(bridge_module.claude_session_id(sessions, 4343) is None, "session file of another pid is ignored")
+    check(bridge_module.claude_session_id(sessions, 4444) is None, "broken session file is ignored")
+    check(bridge_module.claude_session_id(sessions, 4545) is None, "missing session file is ignored")
+
+    check(bridge_module.safe_name("../a<b>[c];d.png") == "a_b__c__d.png", "safe_name")
+    long_name = bridge_module.safe_name("长" * 400 + ".png")
+    check(len(long_name.encode("utf-8")) <= 180 and long_name.endswith(".png"), "safe_name truncates by bytes")
+
+    fake.close()
+    h.bridge.stopping.set()
+    if failures:
+        print("\n%d failure(s)" % len(failures))
+        sys.exit(1)
+    print("\nall bridge checks passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,525 @@
+import AppKit
+import SwiftUI
+import UDesignKit
+import UniformTypeIdentifiers
+
+/// 控制台的聊天：上面是记录（消息、计划卡片、权限确认），下面是输入框（能带附件）。
+struct ConsoleChatView: View {
+    let hub: ConsoleChatHub
+    let isRunning: Bool
+    let onShowTerminal: () -> Void
+    /// 控制台的工作目录：消息里的相对路径按它解析（`ConsoleLinkOpener`）。
+    var directory: String? = nil
+
+    @State private var draft = ""
+    @State private var pendingFiles: [URL] = []
+    @State private var sendError: String?
+    @State private var isDropTargeted = false
+    /// 停在底部：新来的跟到底。用户往上翻了就是 false。
+    @State private var followsTail = true
+    /// 视口底边离内容底部还有多少点（`onScrollGeometryChange` 报的）。
+    @State private var bottomGap: CGFloat = 0
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var tailScroll = TailScrollCoalescer()
+    @FocusState private var composerFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            banner
+            transcript
+            composer
+        }
+        // 消息里的网址、文件路径都能点：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
+        .environment(\.markdownPathLinks, true)
+        .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory) })
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            addDropped(providers)
+            return true
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(UD.accent, lineWidth: 2).padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    // MARK: 顶部提示
+
+    @ViewBuilder private var banner: some View {
+        if isRunning, !hub.isBridgeConnected {
+            ConsoleBanner(
+                systemImage: "hourglass",
+                text: String(localized: "正在等 Claude 连上聊天。第一次启动时终端里会问是否加载开发中的 channel，请在终端里确认。",
+                             comment: "控制台：桥接还没连上"),
+                actionTitle: String(localized: "显示终端"), action: onShowTerminal)
+        } else if !isRunning, hub.undeliveredCount > 0 {
+            ConsoleBanner(
+                systemImage: "tray.full",
+                text: String(localized: "\(hub.undeliveredCount) 条消息排队中，控制台启动后交给 Claude",
+                             comment: "控制台：桥接不在时排着的消息"),
+                actionTitle: nil, action: {})
+        }
+    }
+
+    // MARK: 记录
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if hub.items.isEmpty {
+                        emptyState
+                    }
+                    ForEach(hub.items) { item in
+                        ConsoleChatRow(item: item, hub: hub).id(item.id)
+                    }
+                    // 跟到底时滚到这里。底部留白就是它本身：锚点下面再垫 padding，`scrollTo(_, anchor: .bottom)`
+                    // 就永远差这一截（同 `AgentTranscriptMessages`）。
+                    Color.clear.frame(height: 4).id(Self.bottomID)
+                }
+                .frame(maxWidth: Self.columnWidth)
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .frame(maxWidth: .infinity)
+            }
+            // 打开（选中这个控制台）时第一次排版就停在最后一条，不从顶上滚下来；内容不满一屏时从顶上排起。
+            .scrollPosition($scrollPosition)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.top, for: .alignment)
+            // 用户自己滚了：停下来时在底部就继续跟，往上翻着就不跟（同 Code 标签页的对话记录）。
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .tracking || phase == .interacting {
+                    followsTail = false
+                    tailScroll.cancel()
+                } else if phase == .idle {
+                    followsTail = AgentScrollPolicy.isNearBottom(visibleMaxY: context.geometry.visibleRect.maxY,
+                                                                 contentHeight: context.geometry.contentSize.height)
+                }
+            }
+            // 跟着的时候内容变高（卡片状态更新、图片）把底边挤出去了：补滚。
+            .onScrollGeometryChange(for: AgentScrollPolicy.TailGeometry.self) { geometry in
+                AgentScrollPolicy.TailGeometry(contentHeight: geometry.contentSize.height,
+                                               containerHeight: geometry.containerSize.height,
+                                               visibleMaxY: geometry.visibleRect.maxY)
+            } action: { old, new in
+                if followsTail, AgentScrollPolicy.needsRepin(from: old, to: new) { pinToBottom(proxy) }
+            }
+            // 离底部还有多远（精确值；`isNearBottom` 带几十点的容差，判断「落准了没有」不能用它）。
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentSize.height - geometry.visibleRect.maxY).rounded()
+            } action: { _, gap in
+                bottomGap = gap
+            }
+            // 来了新的一条：停在底部（或者是自己刚发的）就跟到底，往上翻着不动。
+            .onChange(of: hub.items.last?.id) { _, _ in
+                if hub.items.last?.role == .user { followsTail = true }
+                if followsTail { pinToBottom(proxy) }
+            }
+            .onDisappear { tailScroll.cancel() }
+        }
+    }
+
+    /// 滚到底。从上面很远的地方一步跳过去落不准（懒栈没排过的行先按估的高算，排了再修，`docs/scroll-perf-findings.md`
+    /// 的 P10）：落下后不在底部就再滚，最多三次。
+    private func pinToBottom(_ proxy: ScrollViewProxy, attempts: Int = 3) {
+        tailScroll.schedule {
+            // 滚到内容的底边（不是滚到底部那个标记的 id：从很远的地方跳过去时，懒栈按估的行高算那个标记的位置，
+            // 实测每次都差 50pt、再滚也一样）。
+            scrollPosition.scrollTo(edge: .bottom)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                if followsTail, bottomGap > 1, attempts > 1 { pinToBottom(proxy, attempts: attempts - 1) }
+            }
+        }
+    }
+
+    private static let bottomID = "console-chat-bottom"
+    /// 记录与输入框的最大宽度：窗口再宽，一行也不拉得太长。
+    static let columnWidth: CGFloat = 760
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 28)).foregroundStyle(UD.text4)
+            Text("在这里和控制台里的 Claude 对话").font(UD.body).foregroundStyle(UD.text2)
+            Text("计划、提醒和需要你确认的操作也会出现在这里。可以拖入图片或文件。")
+                .font(UD.caption).foregroundStyle(UD.text3).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
+    // MARK: 输入
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let sendError {
+                Text(sendError).font(UD.caption).foregroundStyle(UD.danger)
+            }
+            UDAgentComposer(
+                text: $draft,
+                placeholder: String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"),
+                minLines: 2,
+                fontSize: ConsoleMarkdown.fontSize,
+                canSend: canSend,
+                focus: $composerFocused,
+                onSend: send,
+                accessory: {
+                    if !pendingFiles.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(pendingFiles, id: \.self) { url in
+                                    ConsolePendingFileChip(url: url) { pendingFiles.removeAll { $0 == url } }
+                                }
+                            }
+                        }
+                    }
+                },
+                toolbar: {
+                    Button(action: pickFiles) {
+                        Image(systemName: "paperclip")
+                    }
+                    .buttonStyle(UDComposerGhostIconStyle())
+                    .help(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
+                })
+            // 输入框里 ⌘V：剪贴板上是文件或图片时变成附件（输入框本身只会粘文字）。
+            .modifier(ConsolePasteAttachments(isActive: composerFocused) { add($0) })
+        }
+        .frame(maxWidth: Self.columnWidth + 8)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingFiles.isEmpty
+    }
+
+    private func send() {
+        guard canSend else { return }
+        var files: [(name: String, data: Data)] = []
+        for url in pendingFiles.prefix(ConsoleWire.maxFilesPerPost) {
+            guard let data = try? Data(contentsOf: url) else {
+                sendError = String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败")
+                return
+            }
+            files.append((url.lastPathComponent, data))
+        }
+        do {
+            try hub.send(text: draft, files: files)
+            draft = ""
+            pendingFiles = []
+            sendError = nil
+        } catch ConsoleAttachmentError.tooLarge {
+            sendError = String(localized: "附件太大（上限 \(Int(ConsoleWire.maxAttachmentBytes / 1024 / 1024)) MB）")
+        } catch {
+            sendError = error.localizedDescription
+        }
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        guard panel.runModal() == .OK else { return }
+        add(panel.urls)
+    }
+
+    private func addDropped(_ providers: [NSItemProvider]) {
+        for provider in providers {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in add([url]) }
+            }
+        }
+    }
+
+    private func add(_ urls: [URL]) {
+        for url in urls where !pendingFiles.contains(url) && pendingFiles.count < ConsoleWire.maxFilesPerPost {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
+            pendingFiles.append(url)
+        }
+    }
+}
+
+/// 聊天里点了链接：网址交给系统；文件路径（`MarkdownAutolink` 的 `uterm-path:`）按控制台的目录解析成绝对路径，
+/// 经本机终端的辅助程序交给系统打开（App 带沙盒，自己打不开用户的文件；同终端里 ⌘ 点路径，`LocalPathOpening`）。
+/// 相对路径只按控制台的目录解析：Claude 说的是别的目录下的文件时打不开（找不到就不做什么）。
+@MainActor
+enum ConsoleLinkOpener {
+    enum Outcome: Equatable {
+        /// 网址：交给系统。
+        case system
+        /// 文件路径，解析好的绝对路径：交给本机打开。
+        case open(String)
+        /// 路径解析不出来（相对路径但没有目录等）：不做什么。
+        case ignored
+    }
+
+    static func outcome(for url: URL, directory: String?) -> Outcome {
+        guard let raw = MarkdownAutolink.path(from: url) else { return .system }
+        guard let path = TerminalLinkPath.resolve(raw, workingDirectory: directory, home: LocalShellWorkspaces.home) else {
+            return .ignored
+        }
+        return .open(path)
+    }
+
+    static func open(_ url: URL, directory: String?) -> OpenURLAction.Result {
+        switch outcome(for: url, directory: directory) {
+        case .system: return .systemAction
+        case .ignored: return .discarded
+        case .open(let path):
+            Task { _ = await LocalShellService.shared.client.openLocalPath(path) }
+            return .handled
+        }
+    }
+}
+
+/// 控制台里的 Markdown（Claude 的回复、卡片的说明与草稿）：比侧栏的 Agent 对话字大一号、行距段距放宽
+///（`MarkdownStyle.console`）。在 body 里同步取解析结果（`AgentTranscriptMarkdown`），懒栈第一次量高就对。
+struct ConsoleMarkdown: View {
+    let text: String
+    var size: CGFloat = ConsoleMarkdown.fontSize
+
+    static let fontSize: CGFloat = 14
+
+    var body: some View {
+        AgentTranscriptMarkdown(text: text, style: .console)
+            .font(.system(size: size))
+    }
+}
+
+/// 剪贴板上能当附件的东西：在 Finder 里拷贝的文件，或者截图之类只有图片数据的（存成临时的 PNG）。
+/// 只有文字时为 nil，照常粘进输入框。
+enum ConsolePasteboard {
+    static func attachments(from pasteboard: NSPasteboard,
+                            directory: URL = FileManager.default.temporaryDirectory.appending(path: "console-paste"))
+        -> [URL]? {
+        let files = (pasteboard.readObjects(forClasses: [NSURL.self],
+                                            options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        if !files.isEmpty { return files }
+        guard let image = NSImage(pasteboard: pasteboard), let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)
+            .dateTimeSeparator(.space).timeSeparator(.omitted).dateSeparator(.dash))
+        let url = directory.appending(path: "image-\(stamp)-\(UUID().uuidString.prefix(4)).png")
+        guard (try? png.write(to: url)) != nil else { return nil }
+        return [url]
+    }
+}
+
+/// 输入框有焦点时截住 ⌘V：剪贴板上有文件 / 图片就交给 `onFiles`、不往输入框里粘；只有文字照常。
+/// SwiftUI 的 `TextField` 自己处理粘贴（`onPasteCommand` 收不到），所以用本窗口的按键监听。
+private struct ConsolePasteAttachments: ViewModifier {
+    let isActive: Bool
+    let onFiles: ([URL]) -> Void
+    @State private var monitor = Monitor()
+
+    final class Monitor {
+        var token: Any?
+        var isActive = false
+        var onFiles: ([URL]) -> Void = { _ in }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                monitor.onFiles = onFiles
+                guard monitor.token == nil else { return }
+                let box = monitor
+                box.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard box.isActive,
+                          event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                          event.charactersIgnoringModifiers?.lowercased() == "v",
+                          let files = ConsolePasteboard.attachments(from: .general) else { return event }
+                    box.onFiles(files)
+                    return nil
+                }
+            }
+            .onChange(of: isActive, initial: true) { _, active in monitor.isActive = active }
+            .onDisappear {
+                if let token = monitor.token { NSEvent.removeMonitor(token) }
+                monitor.token = nil
+            }
+    }
+}
+
+/// 聊天上方的一行提示。
+private struct ConsoleBanner: View {
+    let systemImage: String
+    let text: String
+    let actionTitle: String?
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage).foregroundStyle(UD.text3)
+            Text(text).font(UD.caption).foregroundStyle(UD.text2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let actionTitle {
+                UDButton(title: actionTitle, style: .secondary, height: 24, action: action)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(UD.fillSoft)
+    }
+}
+
+/// 输入框上待发的附件。
+private struct ConsolePendingFileChip: View {
+    let url: URL
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: url.lastPathComponent))
+                  == ConsoleWire.AttachmentKind.image ? "photo" : "doc")
+                .font(.system(size: 10))
+            Text(url.lastPathComponent).font(UD.caption).lineLimit(1).truncationMode(.middle)
+            Button(action: onRemove) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                .buttonStyle(.plain)
+                .help(String(localized: "移除附件"))
+        }
+        .foregroundStyle(UD.text2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(UD.fillMed, in: Capsule())
+        .frame(maxWidth: 220)
+    }
+}
+
+// MARK: - 一条记录
+
+struct ConsoleChatRow: View {
+    let item: ConsoleChatItem
+    let hub: ConsoleChatHub
+
+    var body: some View {
+        switch item.kind {
+        case .status:
+            HStack(spacing: 10) {
+                Rectangle().fill(UD.border).frame(height: 1)
+                HStack(spacing: 6) {
+                    Text(item.text)
+                    Text(item.date, style: .time).foregroundStyle(UD.text4)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(UD.text3)
+                .lineLimit(1)
+                .fixedSize()
+                Rectangle().fill(UD.border).frame(height: 1)
+            }
+            .padding(.vertical, 2)
+        case .plan:
+            ConsolePlanCardView(item: item, hub: hub)
+        case .permission:
+            ConsolePermissionView(item: item, hub: hub)
+        case .message, .notify:
+            if item.role == .user {
+                userBubble
+            } else {
+                claudeMessage
+            }
+        }
+    }
+
+    private var userBubble: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 80)
+            VStack(alignment: .trailing, spacing: 6) {
+                if !item.text.isEmpty {
+                    Text(item.text)
+                        .font(.system(size: ConsoleMarkdown.fontSize))
+                        .lineSpacing(4)
+                        .foregroundStyle(UD.text)
+                        .textSelection(.enabled)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 14)
+                        .background(UD.accentTint)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .trailing)
+                HStack(spacing: 4) {
+                    if item.delivered == false {
+                        Image(systemName: "clock").font(.system(size: 9.5))
+                            .help(String(localized: "还没交给 Claude", comment: "控制台聊天：消息排队中"))
+                    }
+                    Text(item.date, style: .time)
+                }
+                .font(.system(size: 10.5))
+                .foregroundStyle(UD.text4)
+            }
+        }
+    }
+
+    private var claudeMessage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: item.kind == .notify ? "bell" : "sparkles").font(.system(size: 10))
+                Text(item.kind == .notify ? String(localized: "Claude 提醒", comment: "控制台聊天：主动提醒的标签")
+                                          : String(localized: "Claude", comment: "控制台聊天：回复者"))
+                    .font(UD.caption)
+                Text(item.date, style: .time).font(UD.caption).foregroundStyle(UD.text4)
+            }
+            .foregroundStyle(UD.text3)
+            if !item.text.isEmpty {
+                ConsoleMarkdown(text: item.text)
+                    .textSelection(.enabled)
+            }
+            ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 附件：图片直接画缩略图，其他文件一枚卡片。点开用默认 App 打开。
+struct ConsoleAttachmentsView: View {
+    let attachments: [ConsoleStoredAttachment]
+    let hub: ConsoleChatHub
+    let alignment: HorizontalAlignment
+
+    var body: some View {
+        if !attachments.isEmpty {
+            VStack(alignment: alignment, spacing: 6) {
+                ForEach(attachments) { attachment in
+                    let url = hub.url(for: attachment)
+                    Group {
+                        if attachment.info.isImage, let image = NSImage(contentsOf: url) {
+                            // 不放大小图：上限 280 × 220，小于它就按原尺寸。
+                            Image(nsImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: min(280, image.size.width), maxHeight: min(220, image.size.height))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))
+                        } else {
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc").font(.system(size: 16)).foregroundStyle(UD.text3)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(attachment.info.name).font(UD.body).lineLimit(1).truncationMode(.middle)
+                                    Text(ByteCountFormatter.string(fromByteCount: attachment.info.size, countStyle: .file))
+                                        .font(UD.caption).foregroundStyle(UD.text3)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: 280, alignment: .leading)
+                            .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { NSWorkspace.shared.open(url) }
+                    .contextMenu {
+                        Button("打开") { NSWorkspace.shared.open(url) }
+                        Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    }
+                    .help(attachment.info.name)
+                }
+            }
+        }
+    }
+}

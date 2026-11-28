@@ -311,6 +311,10 @@ struct uTermApp: App {
             LocalShellRestorer.shared.restoreIfNeeded()
             SSHSessionRestorer.shared.restoreIfNeeded()
         }
+        // 控制台：holder 里还活着的 Claude 接回来，聊天的 socket 起好，桥接连得上（不开窗口）。
+        if !ConsoleProfileStore.shared.profiles.isEmpty {
+            ConsoleRuntime.shared.restoreIfNeeded()
+        }
         let context = modelContainer.mainContext
         let lock = lockModel
         // 不走 showGUI：它在没有窗口时会多开一个欢迎窗口。
