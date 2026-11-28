@@ -233,7 +233,8 @@ struct MPromptGridSection: View {
 
     private func cap(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(mono ? M.mono(13, weight: .medium) : M.sans(13, weight: .medium))
+            // 键帽和系统键盘一样不随「文字大小」变：格子定宽定高，放大了只剩省略号。
+            .font(mono ? M.mono(13, weight: .medium, scales: false) : M.sans(13, weight: .medium, scales: false))
             .foregroundStyle(M.text)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -327,7 +328,8 @@ struct MKeyCap: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(M.mono(13, weight: .medium))
+            // 键帽和系统键盘一样不随「文字大小」变（见 `M.mono` 的 `scales`）。
+            .font(M.mono(13, weight: .medium, scales: false))
             .foregroundStyle(active ? accent : M.text)
             .lineLimit(1)
             .padding(.horizontal, fill ? 4 : 10)

@@ -39,6 +39,8 @@ final class StyleGalleryTests: XCTestCase {
     ]
 
     private var outputDir: URL!
+    /// `UTERM_STYLE_SHOTS_DYNAMIC_TYPE=xxxLarge` 之类：按这一档「文字大小」截（文件名带上档位），核大字号下的排版。
+    private var dynamicType: (size: DynamicTypeSize, name: String)?
 
     // async 版 setUp 跑在主 actor 上；同步版是 nonisolated，写不了 outputDir。
     override func setUp() async throws {
@@ -48,6 +50,16 @@ final class StyleGalleryTests: XCTestCase {
         }
         outputDir = URL(fileURLWithPath: dir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        if let name = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DYNAMIC_TYPE"], !name.isEmpty {
+            let size = try XCTUnwrap(DynamicTypeSize.allCases.first { "\($0)" == name }, "不认识的档位：\(name)")
+            dynamicType = (size, name)
+            AppTextScale.shared.dynamicTypeSize = size
+        }
+    }
+
+    override func tearDown() async throws {
+        AppTextScale.shared.dynamicTypeSize = .large
+        try await super.tearDown()
     }
 
     // MARK: - 挂载与截图
@@ -65,6 +77,7 @@ final class StyleGalleryTests: XCTestCase {
                 .environment(\.colorScheme, style == .dark ? .dark : .light)
                 .environment(\.horizontalSizeClass, device.hSize)
                 .environment(\.mAccent, M.accent)
+                .environment(\.dynamicTypeSize, dynamicType?.size ?? .large)
                 .tint(M.accent)
                 .frame(width: device.size.width, height: device.size.height)
             let (window, host) = MobileProbeWindow.make(size: device.size, rootView: root)
@@ -81,7 +94,7 @@ final class StyleGalleryTests: XCTestCase {
                 host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
             }
             let file = outputDir.appendingPathComponent(
-                "\(name)-\(device.name)-\(style == .dark ? "dark" : "light").png")
+                "\(name)-\(device.name)-\(style == .dark ? "dark" : "light")\(dynamicType.map { "-\($0.name)" } ?? "").png")
             try png.write(to: file)
             written += 1
             MobileProbeWindow.close(window)

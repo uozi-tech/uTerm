@@ -102,11 +102,33 @@ enum M {
     nonisolated static let cardMinColumnWidth: CGFloat = 300
 
     // 等宽字体：用系统等宽（避免打包 JetBrains Mono 字体资源）。
-    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .monospaced)
+    //
+    // 两个都跟着系统「文字大小」（Dynamic Type）缩放（`AppTextScale`）：给的是默认档（「大」）下的字号，
+    // 默认档下与原来的定死字号逐点相同。定尺寸的格子（按键条的键帽这种，和系统键盘一样不随字号变）传 `scales: false`。
+    // 终端的字号是另一个设置，不走这里。
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular, scales: Bool = true) -> Font {
+        scales ? .scaledSystem(size: size, weight: weight, design: .monospaced)
+            : .system(size: size, weight: weight, design: .monospaced)
     }
-    static func sans(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight)
+    static func sans(_ size: CGFloat, weight: Font.Weight = .regular, scales: Bool = true) -> Font {
+        scales ? .scaledSystem(size: size, weight: weight) : .system(size: size, weight: weight)
+    }
+}
+
+extension View {
+    /// 根视图上挂一次：把环境里的「文字大小」交给 `AppTextScale`（`M.sans` / `M.mono` 和两端共用的样式按它缩放）。
+    func mTracksDynamicType() -> some View {
+        modifier(MDynamicTypeTracker())
+    }
+}
+
+private struct MDynamicTypeTracker: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        content.onChange(of: dynamicTypeSize, initial: true) { _, size in
+            AppTextScale.shared.dynamicTypeSize = size
+        }
     }
 }
 

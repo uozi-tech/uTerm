@@ -187,12 +187,13 @@ nonisolated struct AgentTranscriptStyle: Sendable {
 
     var detailIndent: CGFloat { iconWidth + lineSpacing }
 
+    /// 手机上跟着「文字大小」缩放（`Font.scaledSystem`），Mac 上同 `.system(size:)`。
     func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size + textBump, weight: weight)
+        .scaledSystem(size: size + textBump, weight: weight)
     }
 
     func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        UD.mono(size + textBump, weight: weight)
+        .scaledSystem(size: size + textBump, weight: weight, design: .monospaced)
     }
 
     #if os(macOS)
