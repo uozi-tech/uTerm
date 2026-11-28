@@ -5,6 +5,12 @@ import UIKit
 ///
 /// 每条路都强制只走自己，不看「只走公网」（那是正式连接的开发者选项，在 设置 › 远程控制）。
 /// 入口：设置 › 远程控制 › 网络诊断；主机页「我的 Mac」那一行的长按菜单（带上那台 Mac）。
+/// 网络诊断页往下推的两页。这一页既被设置栈推进来、也挂在「我的 Mac」诊断 sheet 自己的栈里，目的地登记在本页上。
+enum NetworkDiagnosticsRoute: Hashable {
+    case connectHistory
+    case pathHistory
+}
+
 struct RemoteNetworkDiagnosticsScreen: View {
     /// 从某台 Mac 的长按菜单进来时预选它。
     var preferredMacID: String?
@@ -42,6 +48,12 @@ struct RemoteNetworkDiagnosticsScreen: View {
         .background(M.canvas)
         .navigationTitle("网络诊断")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: NetworkDiagnosticsRoute.self) { route in
+            switch route {
+            case .connectHistory: RemoteConnectHistoryScreen()
+            case .pathHistory: RemotePathHistoryScreen(log: model.log, onCleared: model.reloadHistory)
+            }
+        }
         .task {
             directory.startBrowsing()
             relayName = directory.relayServerName()
@@ -187,15 +199,11 @@ struct RemoteNetworkDiagnosticsScreen: View {
 
     private var historyGroup: some View {
         MInsetGroup {
-            NavigationLink {
-                RemoteConnectHistoryScreen()
-            } label: {
+            NavigationLink(value: NetworkDiagnosticsRoute.connectHistory) {
                 MInsetRow(icon: "network", label: String(localized: "最近的连接"), sub: String(localized: "每次连接 Mac 每一步的耗时与结果"), chevron: true)
             }
             .buttonStyle(MRowStyle())
-            NavigationLink {
-                RemotePathHistoryScreen(log: model.log, onCleared: model.reloadHistory)
-            } label: {
+            NavigationLink(value: NetworkDiagnosticsRoute.pathHistory) {
                 MInsetRow(icon: "clock", label: String(localized: "历史记录"),
                           value: model.historyCount == 0 ? String(localized: "无", comment: "历史记录：没有记录") : String(localized: "\(model.historyCount) 条"),
                           chevron: true, last: true)

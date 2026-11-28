@@ -15,13 +15,13 @@ struct SettingsSecuritySection: View {
                       sub: String(localized: "回到 uTerm 时需验证身份"),
                       trailing: MSwitch(String(localized: "\(biometry.title) 解锁"),
                                         on: Bindable(appLock).isOnSwitch))
-            NavigationLink { KeysScreen() } label: {
+            NavigationLink(value: SettingsRoute.keys) {
                 MInsetRow(icon: "key", label: String(localized: "SSH 密钥"), value: "\(counts.keys)", chevron: true)
             }.buttonStyle(MRowStyle())
-            NavigationLink { GroupsScreen() } label: {
+            NavigationLink(value: SettingsRoute.groups) {
                 MInsetRow(icon: "tag", label: String(localized: "主机分组"), value: "\(counts.groups)", chevron: true)
             }.buttonStyle(MRowStyle())
-            NavigationLink { FingerprintsView() } label: {
+            NavigationLink(value: SettingsRoute.fingerprints) {
                 MInsetRow(icon: "shield", label: String(localized: "已知主机指纹"), value: "\(counts.knownHosts)", chevron: true)
             }.buttonStyle(MRowStyle())
             // 移动端没有端口转发的管理页（转发是 macOS 端的能力），这一行只报数。

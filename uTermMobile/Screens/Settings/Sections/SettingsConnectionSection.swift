@@ -12,7 +12,7 @@ struct SettingsConnectionSection: View {
 
     var body: some View {
         MInsetGroup(header: String(localized: "连接")) {
-            NavigationLink { ConnectionSettingsScreen() } label: {
+            NavigationLink(value: SettingsRoute.connection) {
                 MInsetRow(icon: "network", label: String(localized: "连接", comment: "设置项：SSH 连接"), sub: summary, chevron: true, last: true)
             }.buttonStyle(MRowStyle())
         }

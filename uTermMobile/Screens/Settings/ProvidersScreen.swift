@@ -6,6 +6,11 @@ import SwiftData
 /// 增删排序与校验走共享的 `ProviderManagement`，两端同一份逻辑。
 ///
 /// 从 Agent 输入区「管理模型服务…」以 sheet 打开时传 `showsDone: true`，自带一层导航栈。
+/// 模型服务列表往下推的页。这一页既挂在设置的栈里、也自带一层栈（sheet），所以目的地登记在本页上。
+enum ProvidersRoute: Hashable {
+    case edit(AIProvider)
+}
+
 struct ProvidersScreen: View {
     var showsDone = false
 
@@ -56,6 +61,12 @@ struct ProvidersScreen: View {
             Text(verbatim: message)
         }
         .onAppear { AgentModelDirectory.refresh(providers) }
+        // 挂在 List 外面：懒加载容器里的 navigationDestination 只在那一行建出来时才登记。
+        .navigationDestination(for: ProvidersRoute.self) { route in
+            switch route {
+            case .edit(let provider): ProviderEditScreen(provider: provider)
+            }
+        }
     }
 
     private func remove(_ provider: AIProvider) {
@@ -70,7 +81,7 @@ struct ProvidersScreen: View {
         List {
             Section {
                 ForEach(providers) { provider in
-                    NavigationLink { ProviderEditScreen(provider: provider) } label: {
+                    NavigationLink(value: ProvidersRoute.edit(provider)) {
                         ProviderListRow(provider: provider)
                     }
                     .listRowBackground(M.card)

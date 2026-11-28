@@ -2,6 +2,11 @@ import UDesignKit
 import SwiftUI
 import SwiftData
 
+/// 分组列表往下推的详情。目的地登记在 `GroupsScreen` 本页（它被设置栈推进来，不是栈根）。
+enum GroupsRoute: Hashable {
+    case detail(ServerGroup)
+}
+
 /// 分组管理（真实 `ServerGroup`）。列表 + 新建；点进详情管理成员 / 颜色 / 改名 / 删除。
 struct GroupsScreen: View {
     @Environment(\.modelContext) private var context
@@ -27,7 +32,7 @@ struct GroupsScreen: View {
                     VStack(spacing: 0) {
                         MInsetGroup {
                             ForEach(Array(groups.enumerated()), id: \.element.persistentModelID) { idx, g in
-                                NavigationLink { GroupDetailView(group: g) } label: {
+                                NavigationLink(value: GroupsRoute.detail(g)) {
                                     MInsetRow(label: g.name, value: String(localized: "\(counts[g.name] ?? 0) 台"), chevron: true,
                                               last: idx == groups.count - 1,
                                               trailing: Circle().fill(g.color).frame(width: 14, height: 14)
@@ -47,6 +52,11 @@ struct GroupsScreen: View {
         }
         .background(M.canvas)
         .navigationTitle("分组")
+        .navigationDestination(for: GroupsRoute.self) { route in
+            switch route {
+            case .detail(let group): GroupDetailView(group: group)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

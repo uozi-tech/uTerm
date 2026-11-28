@@ -2,15 +2,26 @@ import UDesignKit
 import SwiftUI
 import SwiftData
 
+/// 命令标签栈里往下推的页。
+enum CommandsRoute: Hashable {
+    case detail(QuickCommand)
+}
+
 /// 快捷命令列表（真实 `QuickCommand`）。展示等效命令 / AI 介入徽标 / 关联主机数；可新增、编辑、删除。
 struct CommandsScreen: View {
     @Environment(\.modelContext) private var context
     @Environment(\.mAccent) private var accent
     @Query(sort: [SortDescriptor(\QuickCommand.sortOrder)]) private var commands: [QuickCommand]
     @State private var creating = false
+    @State private var path: NavigationPath
+
+    /// `path` 只给测试用：开出来就停在某条命令的详情上。
+    init(path: NavigationPath = NavigationPath()) {
+        _path = State(initialValue: path)
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             // 与「主机 / 终端 / 文件 / 设置」四个标签同一套大标题页头（MScreen）：此前这里是系统
             // 内联导航栏 + 「快捷命令」小标题，五个标签里唯独它换了一种页头。
             MScreen(title: String(localized: "命令", comment: "快捷命令标签页标题"),
@@ -25,13 +36,19 @@ struct CommandsScreen: View {
                 } else {
                     MCardGrid {
                         ForEach(commands) { cmd in
-                            NavigationLink { QuickCommandDetailView(cmd: cmd) } label: {
+                            NavigationLink(value: CommandsRoute.detail(cmd)) {
                                 CommandCard(cmd: cmd)
                             }.buttonStyle(MPressStyle())
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
+                }
+            }
+            // 登记在栈根（MScreen）上，不放进 MCardGrid 的懒加载网格里。
+            .navigationDestination(for: CommandsRoute.self) { route in
+                switch route {
+                case .detail(let cmd): QuickCommandDetailView(cmd: cmd)
                 }
             }
             .sheet(isPresented: $creating) { CommandFormSheet(cmd: nil).mSheetContentMargins() }

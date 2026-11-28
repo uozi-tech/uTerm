@@ -113,6 +113,8 @@ struct PermissionGrid: View {
         }
         .background(M.canvas)
         .safeAreaInset(edge: .top, spacing: 0) { MSheetNavHeader(title: String(localized: "权限", comment: "文件权限")) }
+        // 整栈隐藏导航栏，这个标题不显示；只给导航项一个页名（`MobileNavigationRouteTests` 靠它认出推进来的是哪一页）。
+        .navigationTitle(String(localized: "权限", comment: "文件权限"))
         .toolbarVisibility(.hidden, for: .navigationBar)   // 整栈隐藏系统栏：下钻全程 top inset 恒定
     }
 }
@@ -141,6 +143,8 @@ struct FileInfoView: View {
         }
         .background(M.canvas)
         .safeAreaInset(edge: .top, spacing: 0) { MSheetNavHeader(title: String(localized: "简介", comment: "文件简介")) }
+        // 整栈隐藏导航栏，这个标题不显示；只给导航项一个页名（`MobileNavigationRouteTests` 靠它认出推进来的是哪一页）。
+        .navigationTitle(String(localized: "简介", comment: "文件简介"))
         .toolbarVisibility(.hidden, for: .navigationBar)   // 整栈隐藏系统栏：下钻全程 top inset 恒定
     }
 }
@@ -163,6 +167,12 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 // MARK: - 文件操作单（设计稿 FileActionSheet · 长按上下文菜单）
 
+/// 操作单里往下推的两页。目的地登记在单子自己那层栈的根上（闭包里拿 `entry` / `onChmod`，路由不带它们）。
+enum FileActionRoute: Hashable {
+    case permissions
+    case info
+}
+
 struct FileActionSheet: View {
     let entry: RemoteEntry
     let fullPath: String
@@ -174,6 +184,23 @@ struct FileActionSheet: View {
     var onChmod: (UInt32) -> Void
     var onDelete: () -> Void
     @Environment(\.mAccent) private var accent
+    @State private var path: [FileActionRoute]
+
+    /// `path` 只给测试用：开出来就停在某个下钻页上。
+    init(entry: RemoteEntry, fullPath: String,
+         onEnter: @escaping () -> Void, onCopyPath: @escaping () -> Void, onRename: @escaping () -> Void,
+         onDownload: @escaping () -> Void, onChmod: @escaping (UInt32) -> Void, onDelete: @escaping () -> Void,
+         path: [FileActionRoute] = []) {
+        self.entry = entry
+        self.fullPath = fullPath
+        self.onEnter = onEnter
+        self.onCopyPath = onCopyPath
+        self.onRename = onRename
+        self.onDownload = onDownload
+        self.onChmod = onChmod
+        self.onDelete = onDelete
+        _path = State(initialValue: path)
+    }
 
     private var isFolder: Bool { entry.isDirectory }
     private var subtitle: String { "\(entry.sizeOrKindText) · \(entry.octalText)" }
@@ -181,7 +208,7 @@ struct FileActionSheet: View {
     var body: some View {
         // 权限 / 简介在本单内**下钻 + 返回**，不再各开新抽屉（复用导航返回）。
         // 固定 detent（非按内容贴合）→ 推进时不改抽屉高度、无抖动。
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header.padding(.bottom, 8)
@@ -189,10 +216,10 @@ struct FileActionSheet: View {
                     actionRow("download", String(localized: "下载", comment: "下载文件"), action: onDownload)
                     actionRow("copy", String(localized: "拷贝路径"), action: onCopyPath)
                     actionRow("edit", String(localized: "重命名"), action: onRename)
-                    NavigationLink { PermissionGrid(entry: entry, onApply: onChmod) } label: {
+                    NavigationLink(value: FileActionRoute.permissions) {
                         actionLabel("lock", String(localized: "权限…"), chevron: true)
                     }.buttonStyle(MRowStyle())
-                    NavigationLink { FileInfoView(entry: entry, fullPath: fullPath) } label: {
+                    NavigationLink(value: FileActionRoute.info) {
                         actionLabel("info", String(localized: "简介", comment: "文件简介"), chevron: true)
                     }.buttonStyle(MRowStyle())
                     Rectangle().fill(M.divider).frame(height: 1).padding(.vertical, 8)
@@ -203,6 +230,12 @@ struct FileActionSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             .background(M.canvas)
             .toolbarVisibility(.hidden, for: .navigationBar)   // 根（动作单）自绘头部；整栈同一隐藏 API → 下钻无栏过渡
+            .navigationDestination(for: FileActionRoute.self) { route in
+                switch route {
+                case .permissions: PermissionGrid(entry: entry, onApply: onChmod)
+                case .info: FileInfoView(entry: entry, fullPath: fullPath)
+                }
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

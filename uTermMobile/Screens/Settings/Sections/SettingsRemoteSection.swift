@@ -11,11 +11,11 @@ struct SettingsRemoteSection: View {
     var body: some View {
         MInsetGroup(header: String(localized: "远程控制"),
                     footer: String(localized: "「只走公网」打开后，即使 Mac 就在同一个局域网里，连接也经中继或打洞，用来在家里复现外出时的情况。切换后立即断开现有连接，并按新设置重新连接。网络诊断不受它影响。")) {
-            NavigationLink { RemoteMyDevicesScreen() } label: {
+            NavigationLink(value: SettingsRoute.myDevices) {
                 MInsetRow(icon: "iphone", label: String(localized: "我的设备"), chevron: true)
             }
             .buttonStyle(MRowStyle())
-            NavigationLink { RemoteNetworkDiagnosticsScreen() } label: {
+            NavigationLink(value: SettingsRoute.networkDiagnostics) {
                 MInsetRow(icon: "globe", label: String(localized: "网络诊断"), chevron: true)
             }
             .buttonStyle(MRowStyle())
