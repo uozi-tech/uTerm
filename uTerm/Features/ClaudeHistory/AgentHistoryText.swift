@@ -605,7 +605,7 @@ enum AgentHistoryText {
         return String(localized: "\(base) · \(scopeName)", comment: "额度时间窗的名字加上它只管的模型名，如「每周 · Fable」")
     }
 
-    /// 侧栏底部一项的悬停文字：「Claude Code · 每周 · 已用 91% · 11月30日 13:00 重置」。
+    /// 侧栏底部一项的悬停文字：「Claude Code · 每周 · 已用 91% · 1天5小时后重置 · 11月30日 13:00」。
     static func rateLimitHelp(_ window: AgentRateLimits.Window, tool: AgentHistoryTool) -> String {
         var parts = [tool.displayName, rateLimitWindow(window), rateLimitUsed(window.usedPercent)]
         if window.didReset {
@@ -664,9 +664,16 @@ enum AgentHistoryText {
         String(localized: "已用 \(String(Int(percent.rounded())))%", comment: "用量明细：额度用了百分之几")
     }
 
-    /// 「11月21日 13:00 重置」。
-    static func rateLimitResets(_ date: Date) -> String {
-        String(localized: "\(date.formatted(.dateTime.month().day().hour().minute())) 重置", comment: "用量明细：额度几时重置")
+    /// 「4天22小时后重置 · 12月4日 22:00」：先说还有多久（只取最大的两级，不足一分钟算一分钟），再说几时。
+    /// 已经过了重置时间（两次重读之间）写「已重置」。
+    static func rateLimitResets(_ date: Date, now: Date = Date()) -> String {
+        let seconds = date.timeIntervalSince(now)
+        guard seconds > 0 else { return rateLimitDidReset }
+        let remaining = Duration.seconds(max(60, Int64(seconds)))
+            .formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2,
+                              fractionalPart: .hide(rounded: .down)))
+        return String(localized: "\(remaining)后重置 · \(date.formatted(.dateTime.month().day().hour().minute()))",
+                      comment: "用量明细：额度还有多久重置（如「4天22小时」）· 几时重置（如「12月4日 22:00」）")
     }
 
     static func rateLimitPlan(_ plan: String) -> String {
