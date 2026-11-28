@@ -88,7 +88,7 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         XCTAssertEqual(Set(started), [shell, inCode], "两个终端都开始接入，各接一次")
         XCTAssertEqual(started.count, 2)
         XCTAssertEqual(model.active?.id, shell, "Code 标签页开在后台")
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [shell, try XCTUnwrap(model.codePane?.id)], "排在 Mac 上它的位置（shell 之后）")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [shell, try XCTUnwrap(model.codePane?.id)], "排在 Mac 上它的位置（shell 之后）")
         XCTAssertEqual(model.layout, [[shell, macTab]], "顺序里 Code 标签页是 Mac 上它的 id")
 
         // 同一份再推一次：什么都不动。
@@ -105,13 +105,13 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         let model = makeModel(client)
         model.takeOver()
         let codeID = try XCTUnwrap(model.codePane?.id)
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [codeID, a, b], "slot 0：排在最前")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [codeID, a, b], "slot 0：排在最前")
         XCTAssertEqual(model.active?.id, a, "前台还是第一个终端")
 
         // Mac 上把 Code 标签页挪到 a 之后。
         mac(client, sessions: [a, b], codeTabs: [codeTab(macTab, runs: [], slot: 1)])
         follow(model, client)
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [a, codeID, b])
+        XCTAssertEqual(model.tabs.panes.map(\.id), [a, codeID, b])
     }
 
     func testFollowAddsUpdatesAndRemovesRuns() throws {
@@ -228,7 +228,7 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         XCTAssertEqual(code.remote?.opensForMirror, false)
         XCTAssertEqual(code.runs.map(\.id), [a])
         XCTAssertEqual(loose(model), [shell])
-        XCTAssertEqual(model.groups.allTabs.map(\.id), [id, shell], "排到 Mac 上它的位置")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [id, shell], "排到 Mac 上它的位置")
 
         mac(client, sessions: [shell], codeTabs: [])
         follow(model, client)
@@ -248,8 +248,9 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         let before = model.layout
         XCTAssertEqual(before, [[a, macTab, b]])
 
-        model.groups.reorderTab(b, before: a)
-        model.groups.reorderTab(codeID, before: b)
+        let tab = { (pane: UUID) in try XCTUnwrap(model.tabs.tabID(ofPane: pane)) }
+        model.tabs.moveTab(try tab(b), to: .before(try tab(a)))
+        model.tabs.moveTab(try tab(codeID), to: .before(try tab(b)))
         XCTAssertEqual(model.layout, [[macTab, b, a]])
         XCTAssertEqual(model.macOrderPushes(from: before), [[b, a]])
     }

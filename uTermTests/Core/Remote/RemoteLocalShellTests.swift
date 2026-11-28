@@ -317,4 +317,64 @@ final class RemoteLocalShellTests: XCTestCase {
         XCTAssertFalse(model.isPreparingFirstShell)
         model.disposeAll()
     }
+    /// 分屏：在那台 Mac 上新开一个终端，放在当前这一格旁边（同一个标签里）；那台 Mac 的会话列表先到、已经把它开成了
+    /// 单独的标签时，并过来，不留两个。
+    func test_mac_window_split_opens_a_shell_next_to_the_active_pane() async throws {
+        let registry = TerminalSessionRegistry()
+        let existing = TerminalSession()
+        await existing.connect(using: MockBackend())
+        let existingID = UUID()
+        registry.register(TerminalSessionEntry(id: existingID, serverID: RemoteConstants.localShellServerID,
+                                               serverName: LocalShellIdentity.serverName,
+                                               windowKind: TerminalWindowKind.terminal, title: "zsh",
+                                               connectedAt: Date()), session: existing)
+        var shells: [TerminalSession] = []
+        /// 置上时：新会话在回话之前先出现在列表里、窗口先跟进（列表比回话先到）。
+        var listArrivesFirst: (@MainActor (UUID) async -> Void)?
+        let opener = RemoteLocalShellOpener { _ in
+            let shell = TerminalSession()
+            await shell.connect(using: MockBackend())
+            shells.append(shell)
+            let id = UUID()
+            registry.register(TerminalSessionEntry(id: id, serverID: RemoteConstants.localShellServerID,
+                                                   serverName: LocalShellIdentity.serverName,
+                                                   windowKind: TerminalWindowKind.terminal, title: "zsh",
+                                                   connectedAt: Date()), session: shell)
+            await listArrivesFirst?(id)
+            return .success(id)
+        }
+        let (server, client) = try await pairedClient(registry: registry, opener: opener)
+        defer { server.stop(); existing.dispose(); shells.forEach { $0.dispose() }; client.disconnect() }
+        _ = await waitUntil { client.listedSessionIDs != nil }
+
+        let model = RemoteMacWindowModel(client: client) { _ in }
+        defer { model.disposeAll() }
+        model.takeOver()
+        XCTAssertEqual(model.panes.map(\.id), [existingID])
+
+        let right = try await model.splitActivePane(direction: .horizontal)
+        XCTAssertEqual(model.tabs.tabs.count, 1, "开在同一个标签里")
+        XCTAssertEqual(model.panes.map(\.id), [existingID, right], "放在右边")
+        XCTAssertEqual(model.active?.id, right)
+
+        // 列表跟上之后不再另开一个标签。
+        _ = await waitUntil { client.listedSessionIDs?.contains(right) == true }
+        model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
+        XCTAssertEqual(model.tabs.tabs.count, 1)
+        XCTAssertEqual(Set(model.panes.map(\.id)), [existingID, right])
+
+        // 列表先到：新会话已经被开成了单独的标签，分屏把它并过来。
+        var openedSeparately = false
+        listArrivesFirst = { id in
+            _ = await self.waitUntil { client.listedSessionIDs?.contains(id) == true }
+            model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
+            openedSeparately = model.tabs.tabs.count == 2
+        }
+        model.tabs.activatePane(existingID)
+        let below = try await model.splitActivePane(direction: .vertical)
+        XCTAssertTrue(openedSeparately, "回话之前列表已经把它开成了单独的标签")
+        XCTAssertEqual(model.tabs.tabs.count, 1, "只有一个标签")
+        XCTAssertEqual(model.tabs.tabID(ofPane: below), model.tabs.tabID(ofPane: existingID))
+        XCTAssertEqual(Set(model.panes.map(\.id)), [existingID, right, below])
+    }
 }

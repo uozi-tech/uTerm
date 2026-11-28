@@ -263,21 +263,33 @@ final class RemoteTabOrderTests: XCTestCase {
         XCTAssertEqual(model.panes.map(\.id), [b, c, a])
         XCTAssertEqual(model.active?.id, b, "正看着的标签不被切走")
 
-        // 拆出另一组（a 在右边那组，正看着它）之后：两组各排各的，各组的前台和活动组都不变。
-        let first = model.groups.groupIDs[0]
-        model.groups.moveTab(a, toGroup: first, zone: .trailing)
-        XCTAssertEqual(model.active?.id, a)
-        let leftFront = model.groups.groups[first]?.activeTab?.id
-        client.receiveSessions([info(a, order: 0), info(c, order: 1), info(b, order: 2)])
-        model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
-        XCTAssertEqual(model.groups.groups[first]?.tabs.map(\.id), [c, b])
-        XCTAssertEqual(model.groups.groups[first]?.activeTab?.id, leftFront)
-        XCTAssertEqual(model.active?.id, a, "活动组还是右边那组")
-
         // 老 Mac 不发排位：不动。
         client.receiveSessions([info(b, order: nil), info(c, order: nil), info(a, order: nil)])
         model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
-        XCTAssertEqual(model.groups.groups[first]?.tabs.map(\.id), [c, b])
+        XCTAssertEqual(model.panes.map(\.id), [b, c, a])
+    }
+
+    /// 标签里分了屏：照那台 Mac 的顺序排时，每个标签按它里面最靠前的那个会话算，分屏不拆，正看着的那一格不变。
+    func test_mac_controller_window_arranges_split_tabs_as_a_whole() throws {
+        let a = UUID(), b = UUID(), c = UUID()
+        let client = RemoteMacClient(macName: "远程 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        client.receiveSessions([info(a, order: 0), info(b, order: 1), info(c, order: 2)])
+        let model = RemoteMacWindowModel(client: client) { _ in }
+        defer { model.disposeAll() }
+        model.takeOver()
+
+        // a 并进 b 的标签（分屏），正看着 a。
+        let tabA = try XCTUnwrap(model.tabs.tabID(ofPane: a))
+        let bGroup = try XCTUnwrap(model.tabs.locate(b)?.groupID)
+        XCTAssertTrue(model.tabs.mergeTab(tabA, intoGroup: bGroup, zone: .trailing))
+        model.tabs.activatePane(a)
+        XCTAssertEqual(model.tabs.tabs.count, 2)
+
+        model.arrange(by: [c, a, b])
+        XCTAssertEqual(model.panes.map(\.id), [c, b, a], "b、a 那个标签按 a 的名次排在 c 后面，里面的分屏不动")
+        XCTAssertEqual(model.active?.id, a, "正看着的那一格不被切走")
+        XCTAssertEqual(model.tabs.tabs.count, 2)
     }
 
     /// 同手机：用户在这扇窗口里亲手拖过标签，之后 Mac 推来的顺序不再覆盖；新开、关掉的照常跟。
@@ -292,7 +304,7 @@ final class RemoteTabOrderTests: XCTestCase {
         XCTAssertFalse(model.isArrangedByHand)
 
         // 把 c 拖到最前。
-        model.groups.reorderTab(c, before: a)
+        model.tabs.moveTab(try XCTUnwrap(model.tabs.tabID(ofPane: c)), to: .before(try XCTUnwrap(model.tabs.tabID(ofPane: a))))
         XCTAssertEqual(model.panes.map(\.id), [c, a, b])
 
         client.receiveSessions([info(a, order: 0), info(b, order: 1), info(c, order: 2), info(d, order: 3)])

@@ -31,7 +31,7 @@ struct RemoteMacPendingCodeRuns {
 extension RemoteMacWindowModel {
     /// 这扇窗口的 Code 标签页（至多一个）。
     var codePane: RemoteTerminalPane? {
-        groups.allTabs.lazy.map(\.payload).first { $0.codeTab != nil }
+        tabs.panes.lazy.map(\.payload).first { $0.codeTab != nil }
     }
 
     /// 能不能在这扇窗口里开 Code 标签页（标签条按钮、右键「历史会话…」）。不能的照旧开独立的历史会话窗口。
@@ -59,19 +59,19 @@ extension RemoteMacWindowModel {
 
     // MARK: 打开
 
-    /// 标签条上的 Code 按钮、终端标签右键「历史会话…」：已经有就切过去，没有就开一个（开在活动组、放到前台），
+    /// 「＋」菜单里的 Code、终端标签右键「历史会话…」：已经有就切过去，没有就开一个新标签、放到前台，
     /// 那台 Mac 有 Code 标签页就接上它。用户关过的镜像也重新接上（用户就是想看它）。返回 Code 标签页的 id。
     @discardableResult
     func openCodeTab() -> UUID {
-        if let pane = codePane, let at = groups.locateTab(pane.id) {
-            groups.activateTab(groupID: at.groupID, index: at.index)
+        if let pane = codePane {
+            tabs.activatePane(pane.id)
             return pane.id
         }
         // 用户先前拖过的标签先记下来（同 `openNewShell`），再开。
         layoutChanged()
         closedCodeTabs = []
         let pane = makeCodePane(opensForMirror: false)
-        groups.openTab { UPaneTab(id: pane.id, payload: pane) }
+        openTab(UPaneTab(id: pane.id, payload: pane), activate: true)
         if let sessions = client.listedSessionIDs {
             let pending = beginCodeTabMirror(listed: Set(sessions))
             finishCodeTabMirror(pending)
@@ -120,8 +120,8 @@ extension RemoteMacWindowModel {
         let existing = codePane
         guard let info = tabs.mirrored(), !closedCodeTabs.contains(info.id) else {
             if let existing, let code = existing.codeTab, let remote = code.remote, remote.macTabID != nil {
-                if remote.opensForMirror, tabs.mirrored() == nil, let at = groups.locateTab(existing.id) {
-                    groups.closeTab(groupID: at.groupID, index: at.index)
+                if remote.opensForMirror, tabs.mirrored() == nil, self.tabs.pane(existing.id) != nil {
+                    self.tabs.closePane(existing.id)
                 } else {
                     code.stopMirroring()
                 }
@@ -135,7 +135,7 @@ extension RemoteMacWindowModel {
             isNew = false
         } else {
             let pane = makeCodePane(opensForMirror: true)
-            openInBackground(pane)
+            openTab(UPaneTab(id: pane.id, payload: pane), activate: false)
             code = pane.codeTab!
             isNew = true
         }
@@ -161,15 +161,6 @@ extension RemoteMacWindowModel {
         if pending.adoptsSelection { pending.code.adoptMacSelection(of: pending.info) }
     }
 
-    /// 开在活动组末尾，不抢前台（窗口里还没有标签时它就是前台）。
-    private func openInBackground(_ pane: RemoteTerminalPane) {
-        let previous = groups.activeTab?.id
-        groups.openTab { UPaneTab(id: pane.id, payload: pane) }
-        if let previous, let at = groups.locateTab(previous) {
-            groups.activateTab(groupID: at.groupID, index: at.index)
-        }
-    }
-
     // MARK: 移到新标签页
 
     /// Code 标签页里一个会话的「移到新标签页」：请那台 Mac 挪成它那边的普通终端标签，它推来新的 Code 标签页之后这边拿掉
@@ -180,9 +171,9 @@ extension RemoteMacWindowModel {
 
     /// 把接着那台 Mac 上这个会话的终端标签放到前台；还没开出来就等它开出来时放（`open`）。
     func bringToFront(_ session: UUID) {
-        if let at = groups.locateTab(session) {
+        if tabs.pane(session) != nil {
             frontOnOpen = nil
-            groups.activateTab(groupID: at.groupID, index: at.index)
+            tabs.activatePane(session)
         } else {
             frontOnOpen = session
         }
