@@ -170,15 +170,20 @@ struct RemoteMacPaneContent: View {
         }
     }
 
+    /// Code 标签页右边的终端面板。具体类型（不包 `AnyView`），同本机终端窗口的 `codeTabTerminal`。
+    @ViewBuilder
+    private func codeTabTerminal(_ terminal: any CodeTabTerminal, background: SwiftUI.Color) -> some View {
+        if let pane = terminal as? RemoteTerminalPane {
+            RemoteTerminalPaneView(pane: pane, background: background)
+        }
+    }
+
     /// Code 标签页：读那台 Mac 上的记录（经远控链路的文件通道），右边的终端接着它上面那个会话。
     private func codeTab(_ code: CodeTabModel) -> some View {
         CodeTabView(
             code: code,
             makeConnection: { model.makeCodeConnection(for: code) },
-            terminal: { terminal, _ in
-                guard let pane = terminal as? RemoteTerminalPane else { return AnyView(EmptyView()) }
-                return AnyView(RemoteTerminalPaneView(pane: pane, background: background))
-            },
+            terminal: { terminal, _ in codeTabTerminal(terminal, background: background) },
             onMoveToTab: model.supportsCodeTabActions ? { runID in model.moveCodeRunToTab(runID) } : nil,
             onEndRun: { runID in
                 TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? RemoteTerminalPane)?.session }

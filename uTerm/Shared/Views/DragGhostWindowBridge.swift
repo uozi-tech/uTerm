@@ -54,7 +54,8 @@ struct DragGhostWindowBridge<Preview: DragGhostPreview, Content: View>: NSViewRe
         private weak var view: NSView?
         private var preview: Preview?
         private var panel: NSPanel?
-        private var hostingView: NSHostingView<AnyView>?
+        /// 根视图类型就是调用方的 `Content`，不用 `AnyView` 擦类型。
+        private var hostingView: NSHostingView<Content>?
         private var pollTask: Task<Void, Never>?
         private var shadowPadding: CGFloat = 0
         private var content: ((Preview) -> Content)?
@@ -90,7 +91,8 @@ struct DragGhostWindowBridge<Preview: DragGhostPreview, Content: View>: NSViewRe
         }
 
         private func ensurePanel(for preview: Preview) {
-            guard panel == nil else { return }
+            // `content` 由 `updateNSView` 先于 `update(preview:)` 交来；还没有就不建面板。
+            guard panel == nil, let content else { return }
             let panel = NSPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
                 styleMask: [.borderless, .nonactivatingPanel],
@@ -116,7 +118,7 @@ struct DragGhostWindowBridge<Preview: DragGhostPreview, Content: View>: NSViewRe
                 width: max(preview.ghostSize.width, 1) + shadowPadding * 2,
                 height: max(preview.ghostSize.height, 1) + shadowPadding * 2
             )
-            let hostingView = NSHostingView(rootView: rootView(for: preview))
+            let hostingView = NSHostingView(rootView: content(preview))
             hostingView.wantsLayer = true
             hostingView.layer?.backgroundColor = NSColor.clear.cgColor
             hostingView.frame = NSRect(origin: .zero, size: panelSize)
@@ -183,11 +185,5 @@ struct DragGhostWindowBridge<Preview: DragGhostPreview, Content: View>: NSViewRe
             MainActor.assumeIsolated {
                 closePanel()
             }
-        }
-
-        private func rootView(for preview: Preview) -> AnyView {
-            guard let content else { return AnyView(EmptyView()) }
-            return AnyView(content(preview))
-        }
-    }
+        }    }
 }

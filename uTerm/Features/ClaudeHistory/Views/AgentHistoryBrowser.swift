@@ -158,20 +158,35 @@ struct AgentHistoryTranscriptStack: View {
 // MARK: - 会话列表
 
 /// 会话列表：顶上搜索框、「＋」新会话、分组菜单、刷新；下面按分组列（组可以折起来），搜索时换成搜索结果。
-struct AgentHistorySessionList: View {
+struct AgentHistorySessionList<TopSection: View>: View {
     let history: AgentHistoryModel
-    var newSession: AgentHistoryNewSession? = nil
-    var reveal: AgentHistoryReveal? = nil
+    var newSession: AgentHistoryNewSession?
+    var reveal: AgentHistoryReveal?
     /// Code 标签页里跑着的会话：在它那份记录平常的那一行上（没有记录的在最顶上），行上是它此刻的状态。
-    var running: AgentHistoryRunning? = nil
+    var running: AgentHistoryRunning?
     /// 收起侧栏（Code 标签页，放在菜单里）；nil = 菜单里不出这一项。
-    var onCollapse: (() -> Void)? = nil
+    var onCollapse: (() -> Void)?
     /// 继续一个会话（行的右键菜单里那一项）；nil = 菜单里不出。
-    var onResume: ((AgentHistorySessionFile) -> Void)? = nil
-    /// 列表上面另挂的一块（本机 Code 标签页的「控制台」一组）。搜索时不显示。
-    var topSection: AnyView? = nil
+    var onResume: ((AgentHistorySessionFile) -> Void)?
+    /// 列表上面另挂的一块（本机 Code 标签页的「控制台」一组）。搜索时不显示。泛型槽，不用 `AnyView` 擦类型；
+    /// 没有这一块的调用处走下面 `TopSection == EmptyView` 的 init。
+    let topSection: TopSection
     /// 「≡」菜单里的「新建控制台…」（本机 Code 标签页）；nil = 不出。
-    var onNewConsole: (() -> Void)? = nil
+    var onNewConsole: (() -> Void)?
+
+    init(history: AgentHistoryModel, newSession: AgentHistoryNewSession? = nil, reveal: AgentHistoryReveal? = nil,
+         running: AgentHistoryRunning? = nil, onCollapse: (() -> Void)? = nil,
+         onResume: ((AgentHistorySessionFile) -> Void)? = nil,
+         @ViewBuilder topSection: () -> TopSection, onNewConsole: (() -> Void)? = nil) {
+        self.history = history
+        self.newSession = newSession
+        self.reveal = reveal
+        self.running = running
+        self.onCollapse = onCollapse
+        self.onResume = onResume
+        self.topSection = topSection()
+        self.onNewConsole = onNewConsole
+    }
 
     @AppStorage(DefaultsKey.agentHistoryGrouping) private var groupingRaw = AgentHistoryGrouping.default.rawValue
     @AppStorage(DefaultsKey.agentHistoryShownTools) private var shownToolsRaw = ""
@@ -201,7 +216,7 @@ struct AgentHistorySessionList: View {
         VStack(spacing: 0) {
             header
             if showsHeaderDivider { Rectangle().fill(UD.border).frame(height: 1) }
-            if let topSection, history.search == nil { topSection }
+            if history.search == nil { topSection }
             // 搜索结果盖在列表上，列表一直挂着：清空搜索后选中的会话、滚动位置都还在。
             ZStack {
                 content
@@ -237,7 +252,7 @@ struct AgentHistorySessionList: View {
                 if let newSession { newSessionButton(newSession) }
                 optionsMenu
             }
-            .frame(height: Self.controlRowHeight)
+            .frame(height: AgentHistorySessionListMetrics.controlRowHeight)
             if let problem = history.searchProblem {
                 Text(AgentHistoryText.searchProblem(problem))
                     .font(.system(size: 11))
@@ -245,15 +260,9 @@ struct AgentHistorySessionList: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, Self.headerVerticalPadding)
-        .frame(minHeight: Self.headerHeight)
+        .padding(.vertical, AgentHistorySessionListMetrics.headerVerticalPadding)
+        .frame(minHeight: AgentHistorySessionListMetrics.headerHeight)
     }
-
-    /// 顶上那一行控件的高度（搜索框的高度）。
-    static let controlRowHeight: CGFloat = 32
-    static let headerVerticalPadding: CGFloat = 6
-    /// 列表顶部那一行的高度（不算分隔线）。Code 标签页右边跑着的会话顶上那一条与它等高，中间的竖线上下贯通。
-    static let headerHeight: CGFloat = controlRowHeight + headerVerticalPadding * 2
 
     /// 「＋」：Code 标签页里叫出右边的起始页（在那里选目录、选工具）；独立的历史窗口里能新开的工具不止一种时先选工具，
     /// 只有一种就直接开。
@@ -1269,4 +1278,23 @@ extension EnvironmentValues {
     /// 会话列表、对话记录顶上那一行下面画不画横线。Code 标签页里不画（侧栏与右边的标题行连成一片）；
     /// 独立的历史会话窗口照旧画。
     @Entry var agentHistoryHeaderDivider = true
+}
+
+/// 会话列表顶部的尺寸。单独放：列表是泛型（`TopSection`），泛型类型里不能有静态存储属性，外面也不用写泛型参数。
+enum AgentHistorySessionListMetrics {
+    /// 顶上那一行控件的高度（搜索框的高度）。
+    static let controlRowHeight: CGFloat = 32
+    static let headerVerticalPadding: CGFloat = 6
+    /// 列表顶部那一行的高度（不算分隔线）。Code 标签页右边跑着的会话顶上那一条与它等高，中间的竖线上下贯通。
+    static let headerHeight: CGFloat = controlRowHeight + headerVerticalPadding * 2
+}
+
+extension AgentHistorySessionList where TopSection == EmptyView {
+    /// 列表上面不另挂东西（独立的历史窗口、测试）。
+    init(history: AgentHistoryModel, newSession: AgentHistoryNewSession? = nil, reveal: AgentHistoryReveal? = nil,
+         running: AgentHistoryRunning? = nil, onCollapse: (() -> Void)? = nil,
+         onResume: ((AgentHistorySessionFile) -> Void)? = nil, onNewConsole: (() -> Void)? = nil) {
+        self.init(history: history, newSession: newSession, reveal: reveal, running: running, onCollapse: onCollapse,
+                  onResume: onResume, topSection: { EmptyView() }, onNewConsole: onNewConsole)
+    }
 }

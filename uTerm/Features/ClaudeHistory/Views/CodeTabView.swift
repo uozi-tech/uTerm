@@ -165,8 +165,10 @@ private struct CodeTabBrowser<Terminal: View>: View {
             onCollapse: onCollapse,
             onResume: { code.resume($0) },
             // 有控制台才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
-            topSection: consoles.flatMap { consoles in
-                consoles.store.profiles.isEmpty ? nil : AnyView(ConsoleCodeSidebarSection(consoles: consoles, code: code))
+            topSection: {
+                if let consoles, !consoles.store.profiles.isEmpty {
+                    ConsoleCodeSidebarSection(consoles: consoles, code: code)
+                }
             },
             onNewConsole: consoles == nil ? nil : { code.newConsole() })
     }
@@ -220,7 +222,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
             }
             .padding(.leading, 12)
             .padding(.trailing, 8)
-            .frame(height: AgentHistorySessionList.headerHeight)
+            .frame(height: AgentHistorySessionListMetrics.headerHeight)
         }
     }
 
@@ -313,7 +315,7 @@ private struct CodeTabRail: View {
             .iconButtonHover(cornerRadius: 6)
             .help(String(localized: "展开侧栏", comment: "Code 标签页：展开左边的会话列表"))
             .accessibilityLabel(Text("展开侧栏", comment: "Code 标签页：展开左边的会话列表"))
-            .frame(height: AgentHistorySessionList.headerHeight)
+            .frame(height: AgentHistorySessionListMetrics.headerHeight)
             if runningCount > 0 {
                 Button(action: expand) {
                     VStack(spacing: 3) {

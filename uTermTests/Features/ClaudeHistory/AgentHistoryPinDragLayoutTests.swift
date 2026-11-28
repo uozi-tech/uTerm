@@ -97,7 +97,7 @@ final class AgentHistoryPinDragLayoutTests: XCTestCase {
         let dragging = try await snapshot(dragging: true)
         XCTAssertGreaterThan(differingRows(still, dragging, from: 0), 0, "拖动中出那条落点")
         // 落点盖在搜索框下面那一截上（30pt 高）；再往下的列表一像素不动（以前整列往下推一行）。
-        let below = AgentHistorySessionList.headerHeight + 2 + 6 + 34
+        let below = AgentHistorySessionListMetrics.headerHeight + 2 + 6 + 34
         XCTAssertEqual(differingRows(still, dragging, from: below), 0, "落点出现时下面的列表不动")
     }
 

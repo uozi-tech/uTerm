@@ -246,7 +246,7 @@ struct ConsoleDetailView: View {
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 6)
-        .frame(minHeight: AgentHistorySessionList.headerHeight)
+        .frame(minHeight: AgentHistorySessionListMetrics.headerHeight)
     }
 
     @ViewBuilder private var terminal: some View {
