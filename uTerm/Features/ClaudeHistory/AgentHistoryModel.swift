@@ -879,12 +879,8 @@ final class AgentHistoryModel {
         }
     }
 
-    /// 后面还有没展示的已读记录，或者还有未读/待提交元数据的记录。
-    var hasMore: Bool {
-        if listSnapshot.allEligibleOrdered.count > displayLimit { return true }
-        if !pendingMetadata.isEmpty { return true }
-        return files.contains { metadata[$0.path] == nil && !failed.contains($0.path) }
-    }
+    /// 后面还有没展示的已读记录，或者还有未读/待提交元数据的记录（由 `listSnapshot` 预计算并参与 `@Observable` 通知）。
+    var hasMore: Bool { listSnapshot.hasMore }
 
     /// 再往后展开一批：若本地已索引行充足则 0ms 立即展开，不足则触发增量读取。列表滚到底时调。
     ///
@@ -1016,6 +1012,7 @@ final class AgentHistoryModel {
         metadataCommitTask?.cancel()
         metadataCommitTask = nil
         guard !pendingMetadata.isEmpty else {
+            rebuildListSnapshot()
             fill()
             return
         }
@@ -1047,6 +1044,8 @@ final class AgentHistoryModel {
             hiddenSessionIDs: hiddenSessionIDs,
             liveSessions: liveSessions,
             displayLimit: displayLimit,
+            hasPendingMetadata: !pendingMetadata.isEmpty,
+            failedPaths: failed,
             activity: lastActivity(of:))
         if next != listSnapshot {
             listSnapshot = next

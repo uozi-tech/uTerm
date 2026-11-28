@@ -621,8 +621,8 @@ struct AgentRateLimitBar: View {
 /// 列表底部：滚到底露出来就再读一批；读完了说一句隐藏了几份；某种工具的记录读不出来（别的照常列着）。
 struct AgentHistoryListFooter: View {
     let history: AgentHistoryModel
-    /// 已经列出的份数：变了它就是一个新视图，格子高、读完一批它还露着时也会接着读（上一批没读够时 `loadMore`
-    /// 自己不起作用，不会一露出来就一路读下去）。
+    /// 已经列出的份数：变了（且底部仍露着）就重新调一次 `loadMore`，格子高、读完一批它还露着时也会接着读
+    ///（上一批没读够时 `loadMore` 自己不起作用，不会一露出来就一路读下去）。
     let listedCount: Int
 
     var body: some View {
@@ -635,8 +635,9 @@ struct AgentHistoryListFooter: View {
                     .foregroundStyle(UD.text4)
             }
             .padding(style.footerPadding)
-            .id(listedCount)
-            .onAppear { history.loadMore() }
+            // 用 `.task(id: listedCount)` 而非 `.id(listedCount).onAppear`：`.onAppear` 挂在 `.id` 外层时，
+            // 冷启动前几行在视口里触发过一次（被节流）后，涨到满一页时不会再触发，高窗口或滚到底会一直卡在转圈。
+            .task(id: listedCount) { history.loadMore() }
         } else if history.hiddenCount > 0 {
             Text(AgentHistoryText.hiddenNote(history.hiddenCount))
                 .font(.system(size: style.noteSize))

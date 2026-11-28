@@ -118,6 +118,8 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
     let hiddenCount: Int
     /// 从 `files` 开头连续已读到元数据的前缀长度（诊断与兼容只读属性）。
     let resolvedPrefixCount: Int
+    /// 后面还有没展示的已读记录，或者还有未读/待提交元数据的记录（放进快照参与 `@Observable` 通知，并免去视图每帧 $O(N)$ 扫 `files`）。
+    let hasMore: Bool
     /// $O(1)$ 续聊、路径与 ID 索引。
     let continuation: AgentHistoryContinuationIndex
 
@@ -127,6 +129,7 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
         hostRunStatuses = [:]
         hiddenCount = 0
         resolvedPrefixCount = 0
+        hasMore = false
         continuation = .empty
     }
 
@@ -135,18 +138,22 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
          hiddenSessionIDs: Set<String>,
          liveSessions: [AgentLiveSession],
          displayLimit: Int,
+         hasPendingMetadata: Bool = false,
+         failedPaths: Set<String> = [],
          activity: (AgentHistorySessionFile) -> Date) {
         let continuation = AgentHistoryContinuationIndex(files: files, metadata: metadata)
 
         var prefixCount = 0
         var prefixOpen = true
         var hidden = 0
+        var hasUnread = false
         var eligible: [(file: AgentHistorySessionFile, date: Date, index: Int)] = []
         eligible.reserveCapacity(files.count)
 
         for (index, file) in files.enumerated() {
             guard let info = metadata[file.path] else {
                 prefixOpen = false
+                if !failedPaths.contains(file.path) { hasUnread = true }
                 continue
             }
             if prefixOpen { prefixCount += 1 }
@@ -171,6 +178,7 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
         self.hostRunStatuses = hostStatuses
         self.hiddenCount = hidden
         self.resolvedPrefixCount = prefixCount
+        self.hasMore = orderedAll.count > displayLimit || hasPendingMetadata || hasUnread
         self.continuation = continuation
     }
 
