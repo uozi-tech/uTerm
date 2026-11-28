@@ -18,7 +18,7 @@ nonisolated enum RemoteLegacyDevices {
     /// 它的存储本来就是内存里的（`RemoteLocalState`），这里再明说一次，免得以后有人换了默认存储。
     static func retireLocalLeftovers() {
         guard !RemoteLocalState.isIsolated else { return }
-        DispatchQueue.global(qos: .utility).async {
+        Task.detached(priority: .utility) {
             retire(synced: RemoteLocalState.syncedStorage(service: service), secrets: RemoteLocalState.secrets)
         }
     }

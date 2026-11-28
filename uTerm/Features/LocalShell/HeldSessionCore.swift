@@ -66,7 +66,8 @@ actor HeldSessionCore {
             connection.send(HolderFrame(.hello))
             connection.send(HolderFrame(.attach))
             // holder 卡死不能把窗口一直挂在「正在启动」。超过之后连接关掉，走上面的失败路径。
-            DispatchQueue.global().asyncAfter(deadline: .now() + 15) { [weak connection, weak receiver] in
+            Task { [weak connection, weak receiver] in
+                try? await Task.sleep(for: .seconds(15))
                 guard receiver?.isReplayPending == true else { return }
                 connection?.close()
             }

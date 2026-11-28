@@ -184,7 +184,8 @@ nonisolated enum HolderProbe {
         connection.close()
     }
 
-    private static func exchangeHello(_ connection: HolderConnection) async -> HolderHelloReply? {
+    /// 发 hello 等回复；holder 不回话 3 秒后、或连接断了就给 nil。（internal 给测试用）
+    static func exchangeHello(_ connection: HolderConnection) async -> HolderHelloReply? {
         await withCheckedContinuation { continuation in
             let once = HolderHelloOnce(continuation)
             connection.onFrame = { frame in
@@ -193,7 +194,10 @@ nonisolated enum HolderProbe {
             connection.onClosed = { once.finish(nil) }
             connection.start()
             connection.send(HolderFrame(.hello))
-            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { once.finish(nil) }
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                once.finish(nil)
+            }
         }
     }
 }

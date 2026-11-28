@@ -131,7 +131,7 @@ nonisolated enum RemoteLegacyRoster {
     /// 启动时调：同步钥匙串的删除可能要等 iCloud，放到后台线程。
     static func withdrawLocalDevice() {
         let id = RemoteLocalDevice.id()
-        DispatchQueue.global(qos: .utility).async { withdraw(id: id) }
+        Task.detached(priority: .utility) { withdraw(id: id) }
     }
 }
 

@@ -120,7 +120,10 @@ nonisolated final class RemoteGroupRelayNetworkControl: RemoteGroupRelayControl,
     func close() {
         outbox.finish()
         let connection = connection
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.drainTimeout) { connection.close() }
+        Task {
+            try? await Task.sleep(for: .seconds(Self.drainTimeout))
+            connection.close()
+        }
     }
 
     private func finish() {
