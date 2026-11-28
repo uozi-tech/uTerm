@@ -42132,6 +42132,7 @@
       }
     },
     "带上 Claude Code 的 Remote Control：要你决定时经 Claude App 推送到手机（需要登录 claude.ai 账号）。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -48913,6 +48914,7 @@
       }
     },
     "推送到手机" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

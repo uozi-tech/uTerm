@@ -30,7 +30,7 @@ extension UICatalog {
                            size: CGSize(width: 480, height: 640)) { stage in
                 let s = try stage.session()
                 let profile = ConsoleProfile(name: "nginx-ui", directory: "/Users/demo/Workspace/nginxui/console",
-                                             startPrompt: "--resume", model: "opus", remoteControl: true)
+                                             startPrompt: "--resume", model: "opus")
                 return UICatalogRender(s.wrap(ConsoleProfileEditor(profile: profile, isNew: false) { _ in }))
             },
             // 一个控制台都没有：只有一行「控制台 ＋」。

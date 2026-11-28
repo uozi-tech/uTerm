@@ -12,18 +12,12 @@ nonisolated struct ConsoleProfile: Codable, Equatable, Hashable, Identifiable, S
     var startPrompt: String
     /// `--model` 的值；空着用 Claude Code 自己的缺省。
     var model: String?
-    /// 带上 Claude Code 的 Remote Control（`--remote-control <名字>`）：Claude 要你决定时能经 Claude App 推到手机上
-    ///（`PushNotification`，Anthropic 的推送；uTerm 自己没有推送）。老数据没有这个键，算关。
-    var remoteControl: Bool?
-
-    init(id: UUID = UUID(), name: String, directory: String, startPrompt: String = "", model: String? = nil,
-         remoteControl: Bool? = nil) {
+    init(id: UUID = UUID(), name: String, directory: String, startPrompt: String = "", model: String? = nil) {
         self.id = id
         self.name = name
         self.directory = directory
         self.startPrompt = startPrompt
         self.model = model
-        self.remoteControl = remoteControl
     }
 
     /// 新建时给的缺省名：目录的最后一段。
@@ -73,11 +67,6 @@ nonisolated enum ConsoleLaunchCommand {
         if let model = profile.model?.trimmingCharacters(in: .whitespaces), !model.isEmpty {
             guard isModelName(model) else { return .failure(.model) }
             command += " --model \(model)"
-        }
-        if profile.remoteControl == true {
-            // 名字一定带上：`--remote-control` 的名字可省，省了的话后面的参数会被它当成名字。
-            let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            command += " --remote-control " + (quotedArgument(name.isEmpty ? "uTerm" : name) ?? "'uTerm'")
         }
         let prompt = profile.startPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !prompt.isEmpty {

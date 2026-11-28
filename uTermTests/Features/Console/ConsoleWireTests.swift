@@ -140,14 +140,11 @@ final class ConsoleLaunchCommandTests: XCTestCase {
                        .failure(.configPath))
     }
 
-    func testRemoteControlAddsANamedFlag() throws {
-        var profile = ConsoleProfile(name: "nginx-ui's", directory: "/a", startPrompt: "/triage", remoteControl: true)
-        let command = try ConsoleLaunchCommand.make(profile: profile, mcpConfigPath: config).get()
-        XCTAssertTrue(command.contains(" --remote-control 'nginx-ui'\\''s' -- '/triage'"), "名字带上、引起来，开场白还在 -- 后面")
-        profile.remoteControl = nil
-        XCTAssertFalse(try ConsoleLaunchCommand.make(profile: profile, mcpConfigPath: config).get().contains("--remote-control"))
-        let old = try JSONDecoder().decode(ConsoleProfile.self, from: Data(#"{"id":"\#(UUID())","name":"x","directory":"/a","startPrompt":""}"#.utf8))
-        XCTAssertNil(old.remoteControl, "老数据没有这个键：算关")
+    /// 老版本存过 `remoteControl`（带 Claude Code 的 `--remote-control`）的控制台照样解得开，启动命令里不再带它。
+    func testOldRemoteControlKeyIsIgnored() throws {
+        let old = try JSONDecoder().decode(ConsoleProfile.self, from: Data(
+            #"{"id":"\#(UUID())","name":"x","directory":"/a","startPrompt":"/triage","remoteControl":true}"#.utf8))
+        XCTAssertFalse(try ConsoleLaunchCommand.make(profile: old, mcpConfigPath: config).get().contains("--remote-control"))
     }
 
     func testPromptIsQuotedAndOptional() throws {
