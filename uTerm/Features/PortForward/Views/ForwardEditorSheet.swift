@@ -249,11 +249,8 @@ struct ForwardEditorSheet: View {
                         .foregroundStyle(UD.text3)
                 }
                 Spacer(minLength: 0)
-                // `UDToggle` 自己没有读屏标签和开关状态。
-                UDToggle($autostart)
-                    .accessibilityLabel(Text("连接时自动启动"))
-                    .accessibilityValue(Text(autostart ? "已开启" : "已关闭"))
-                    .accessibilityAddTraits(.isToggle)
+                // 开关状态由 `UDToggle` 自己报（读屏里是系统开关）；不在设置行里，名字在这里给。
+                UDToggle($autostart, label: Text("连接时自动启动"))
             }
 
             commandPreview
