@@ -444,9 +444,16 @@ struct ConsoleChatRow: View {
                 }
                 ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .trailing)
                 HStack(spacing: 4) {
-                    if item.delivered == false {
-                        Image(systemName: "clock").font(.system(size: 9.5))
-                            .help(String(localized: "还没交给 Claude", comment: "控制台聊天：消息排队中"))
+                    if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                        HStack(spacing: 3) {
+                            Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
+                            if delivery.showsText { Text(delivery.text) }
+                        }
+                        .foregroundStyle(delivery.tone == .warning ? UD.warning : UD.text4)
+                        .help(delivery.text)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(delivery.text)
+                        Text(verbatim: "·")
                     }
                     Text(item.date, style: .time)
                 }

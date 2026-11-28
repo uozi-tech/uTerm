@@ -306,9 +306,15 @@ private struct MobileConsoleItemView: View {
                 }
                 MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
                 HStack(spacing: 4) {
-                    if item.delivered == false {
-                        Image(systemName: "clock").font(.system(size: 10))
-                            .accessibilityLabel(Text("还没交给 Claude", comment: "控制台聊天：消息排队中"))
+                    if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                        HStack(spacing: 3) {
+                            Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
+                            if delivery.showsText { Text(delivery.text) }
+                        }
+                        .foregroundStyle(delivery.tone == .warning ? M.warning : M.text4)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(delivery.text)
+                        Text(verbatim: "·")
                     }
                     Text(item.date, style: .time)
                 }
@@ -489,11 +495,11 @@ private struct MobileConsolePlanCard: View {
                 }
                 ForEach(plan.items) { planItem in
                     Rectangle().fill(M.divider).frame(height: 1)
-                    MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key]) { action in
+                    MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key]) { action, option in
                         if action == .edit {
                             editing = planItem
                         } else {
-                            Task { await chat.planAction(item: item, key: planItem.key, action: action) }
+                            Task { await chat.planAction(item: item, key: planItem.key, action: action, option: option) }
                         }
                     }
                     .padding(14)
@@ -514,7 +520,8 @@ private struct MobileConsolePlanCard: View {
 private struct MobileConsolePlanItemRow: View {
     let planItem: ConsolePlanItem
     let state: ConsoleItemState?
-    let onAction: (ConsoleWire.PlanAction) -> Void
+    /// 按了什么；`choose` 带选项 id。
+    let onAction: (ConsoleWire.PlanAction, String?) -> Void
     @State private var expanded = false
 
     private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
@@ -531,16 +538,27 @@ private struct MobileConsolePlanItemRow: View {
                     .padding(.vertical, 1)
                     .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 Spacer(minLength: 4)
-                let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true)
+                let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true, choice: planItem.isChoice)
                 Text(badge.title)
                     .font(M.sans(11.5, weight: .medium)).foregroundStyle(badge.tone.mColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(badge.tone.mColor.opacity(0.12), in: Capsule())
+                    .background(badge.tone.mColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             Text(verbatim: planItem.summary)
                 .font(M.sans(15)).lineSpacing(3).foregroundStyle(M.text)
                 .fixedSize(horizontal: false, vertical: true)
+            if let chosen = planItem.option(state?.option) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(M.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ConsoleCopy.chosen(chosen.label)).font(M.sans(14, weight: .medium)).foregroundStyle(M.text)
+                        if let detail = chosen.detail {
+                            Text(verbatim: detail).font(M.sans(13)).foregroundStyle(M.text3)
+                        }
+                    }
+                }
+            }
             if let note = state?.note, !note.isEmpty {
                 AgentTranscriptMarkdown(text: note).foregroundStyle(M.text2)
             }
@@ -570,27 +588,85 @@ private struct MobileConsolePlanItemRow: View {
                     }
                 }
             }
+            if isPending, let options = planItem.options, !options.isEmpty {
+                MobileConsolePlanOptions(options: options, enabled: planItem.contested != true) { onAction(.choose, $0) }
+            }
             if isPending {
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     if draft != nil {
                         MBtn(title: String(localized: "改措辞", comment: "计划卡片：修改要发出的草稿"), kind: .secondary,
-                             height: M.minTarget) { onAction(.edit) }
+                             height: M.minTarget) { onAction(.edit, nil) }
                             .fixedSize()
                     }
                     MBtn(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), kind: .secondary, height: M.minTarget) {
-                        onAction(.skip)
+                        onAction(.skip, nil)
                     }
                     .fixedSize()
-                    if planItem.contested != true {
+                    if planItem.contested != true, !planItem.isChoice {
                         MBtn(title: String(localized: "批准", comment: "计划卡片：批准这一项"), height: M.minTarget) {
-                            onAction(.approve)
+                            onAction(.approve, nil)
                         }
                         .fixedSize()
                     }
                 }
             }
         }
+    }
+}
+
+/// 一项的选项（同 Mac 的 `ConsolePlanOptions`）：一个选项一行整宽的按钮，标题下面一行说这样做会怎样；Claude 建议的
+/// 那个是强调色、带「建议」。按下就是带着这个选项批准（同「批准」，不再二次确认）。有争议时按不了。
+private struct MobileConsolePlanOptions: View {
+    let options: [ConsolePlanOption]
+    let enabled: Bool
+    let onChoose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(options) { option in
+                Button { onChoose(option.id) } label: { label(option) }
+                    .buttonStyle(MPressStyle())
+            }
+            if !enabled {
+                Text(ConsoleCopy.contestedChoice).font(M.sans(13)).foregroundStyle(M.text3)
+            }
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.5)
+    }
+
+    private func label(_ option: ConsolePlanOption) -> some View {
+        let recommended = option.recommended == true
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(verbatim: option.label).font(M.sans(15, weight: .semibold))
+                        .foregroundStyle(recommended ? M.accent : M.text)
+                    if recommended {
+                        Text(ConsoleCopy.recommended)
+                            .font(M.sans(11, weight: .medium)).foregroundStyle(M.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(M.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                }
+                if let detail = option.detail, !detail.isEmpty {
+                    Text(verbatim: detail).font(M.sans(13)).foregroundStyle(M.text3)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 6)
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(M.text4)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: M.minTarget, alignment: .leading)
+        .background(recommended ? M.accent.opacity(0.12) : M.fillFaint, in: shape)
+        .overlay(shape.strokeBorder(recommended ? M.accent.opacity(0.45) : .clear))
+        .contentShape(shape)
     }
 }
 

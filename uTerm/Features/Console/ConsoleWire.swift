@@ -103,10 +103,12 @@ nonisolated public struct ConsoleEvent: Codable, Sendable, Equatable {
     public var messageID: String?
     public var text: String?
     public var attachments: [ConsoleAttachmentInfo]?
-    /// `plan_action`：哪份计划、哪一项、什么动作（`approve` / `skip` / `edit`），按钮的一次性 id。
+    /// `plan_action`：哪份计划、哪一项、什么动作（`approve` / `skip` / `edit` / `choose`），按钮的一次性 id。
     public var planID: String?
     public var itemKey: String?
     public var action: String?
+    /// `choose`：按的是哪个选项（`ConsolePlanOption.id`）。
+    public var option: String?
     public var actionID: String?
     /// `permission_verdict`：Claude Code 给的请求号，`allow` / `deny`。
     public var requestID: String?
@@ -116,8 +118,8 @@ nonisolated public struct ConsoleEvent: Codable, Sendable, Equatable {
 
     public init(seq: Int64, kind: String, messageID: String? = nil, text: String? = nil,
                 attachments: [ConsoleAttachmentInfo]? = nil, planID: String? = nil, itemKey: String? = nil,
-                action: String? = nil, actionID: String? = nil, requestID: String? = nil, behavior: String? = nil,
-                sentAt: String? = nil) {
+                action: String? = nil, option: String? = nil, actionID: String? = nil, requestID: String? = nil,
+                behavior: String? = nil, sentAt: String? = nil) {
         self.seq = seq
         self.kind = kind
         self.messageID = messageID
@@ -126,6 +128,7 @@ nonisolated public struct ConsoleEvent: Codable, Sendable, Equatable {
         self.planID = planID
         self.itemKey = itemKey
         self.action = action
+        self.option = option
         self.actionID = actionID
         self.requestID = requestID
         self.behavior = behavior
@@ -148,10 +151,12 @@ nonisolated public struct ConsolePost: Codable, Sendable, Equatable {
     public var permission: ConsolePermissionRequest?
     /// `status`：`ready` / `busy` / `idle` 等，只用来在界面上显示。
     public var status: String?
+    /// `receipt`：用户的哪几条消息到了哪一步（桥接 2 起）。
+    public var receipt: ConsoleReceipt?
 
     public init(kind: String, text: String? = nil, replyTo: String? = nil, files: [ConsoleOutgoingFile]? = nil,
                 plan: ConsolePlanCard? = nil, update: ConsoleCardUpdate? = nil,
-                permission: ConsolePermissionRequest? = nil, status: String? = nil) {
+                permission: ConsolePermissionRequest? = nil, status: String? = nil, receipt: ConsoleReceipt? = nil) {
         self.kind = kind
         self.text = text
         self.replyTo = replyTo
@@ -160,6 +165,19 @@ nonisolated public struct ConsolePost: Codable, Sendable, Equatable {
         self.update = update
         self.permission = permission
         self.status = status
+        self.receipt = receipt
+    }
+}
+
+/// 已读回执：Claude 正忙、消息在桥接那里排着（`queued`），或者已经交给 Claude（`read`）。
+nonisolated public struct ConsoleReceipt: Codable, Sendable, Equatable {
+    public var messageIDs: [String]
+    /// `ConsoleWire.Receipt`。
+    public var state: String
+
+    public init(messageIDs: [String], state: String) {
+        self.messageIDs = messageIDs
+        self.state = state
     }
 }
 
@@ -173,7 +191,7 @@ nonisolated public struct ConsoleOutgoingFile: Codable, Sendable, Equatable {
     }
 }
 
-/// 一份待批准的计划。每一项一行，带「批准 / 跳过 / 改措辞」。
+/// 一份待批准的计划。每一项一行，带「批准 / 跳过 / 改措辞」；要在几样里选一样的项带选项按钮（`options`）。
 nonisolated public struct ConsolePlanCard: Codable, Sendable, Equatable {
     public var planID: String
     public var title: String
@@ -194,17 +212,68 @@ nonisolated public struct ConsolePlanItem: Codable, Sendable, Equatable, Identif
     public var detail: String?
     /// 要发出去的英文草稿（Markdown）。「改措辞」改的就是它。
     public var draft: String?
-    /// 验证有争议：卡片上不给「批准」。
+    /// 要在几样里选一样（2…`ConsoleWire.maxPlanOptions` 个）：每个选项一个按钮，代替「批准」。没有就是普通的一项
+    /// （批准 = 做，跳过 = 不做）。
+    public var options: [ConsolePlanOption]?
+    /// 验证有争议：卡片上不给「批准」（有选项时选项按钮不能按）。
     public var contested: Bool?
 
     public var id: String { key }
 
-    public init(key: String, summary: String, detail: String? = nil, draft: String? = nil, contested: Bool? = nil) {
+    public init(key: String, summary: String, detail: String? = nil, draft: String? = nil,
+                options: [ConsolePlanOption]? = nil, contested: Bool? = nil) {
         self.key = key
         self.summary = summary
         self.detail = detail
         self.draft = draft
+        self.options = options
         self.contested = contested
+    }
+
+    /// 要选一样的项。
+    public var isChoice: Bool { options?.isEmpty == false }
+
+    public func option(_ id: String?) -> ConsolePlanOption? {
+        guard let id else { return nil }
+        return options?.first { $0.id == id }
+    }
+
+    /// 收下桥接发来的卡片时整理选项：标题去掉首尾空白，id 不合规、重复、标题空的丢掉。剩下的不足两个、
+    /// 或者本来就超过上限时，这一项按有争议处理（不能选，也不会当成普通的一项被直接批准）。
+    public func normalizingOptions() -> ConsolePlanItem {
+        guard let options else { return self }
+        var seen: Set<String> = []
+        let kept = options.compactMap { option -> ConsolePlanOption? in
+            var option = option
+            option.label = String(option.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                .prefix(ConsoleWire.maxPlanOptionLabel))
+            guard ConsoleWire.isPlanItemKey(option.id), !option.label.isEmpty, seen.insert(option.id).inserted else {
+                return nil
+            }
+            return option
+        }
+        var item = self
+        item.options = Array(kept.prefix(ConsoleWire.maxPlanOptions))
+        if kept.count != options.count || !(2...ConsoleWire.maxPlanOptions).contains(kept.count) {
+            item.contested = true
+        }
+        return item
+    }
+}
+
+/// 一项里的一个选项：按钮上是 `label`，下面一行 `detail`（这样做会怎样），`recommended` 的那个画成主按钮。
+nonisolated public struct ConsolePlanOption: Codable, Sendable, Equatable, Identifiable {
+    /// 稳定 id（规则同计划项的键），按下时随事件交给 Claude。
+    public var id: String
+    public var label: String
+    public var detail: String?
+    public var recommended: Bool?
+
+    public init(id: String, label: String, detail: String? = nil, recommended: Bool? = nil) {
+        self.id = id
+        self.label = label
+        self.detail = detail
+        self.recommended = recommended
     }
 }
 
@@ -216,13 +285,17 @@ nonisolated public struct ConsoleCardUpdate: Codable, Sendable, Equatable {
     public var note: String?
     /// 改过措辞后的新草稿。
     public var draft: String?
+    /// 选了哪个选项（维护者打字回答时由 Claude 补上；卡片上没有的不认）。
+    public var option: String?
 
-    public init(planID: String, itemKey: String, status: String, note: String? = nil, draft: String? = nil) {
+    public init(planID: String, itemKey: String, status: String, note: String? = nil, draft: String? = nil,
+                option: String? = nil) {
         self.planID = planID
         self.itemKey = itemKey
         self.status = status
         self.note = note
         self.draft = draft
+        self.option = option
     }
 }
 
@@ -252,6 +325,9 @@ nonisolated public enum ConsoleWire {
     public static let maxFilesPerPost = 10
     /// 一条消息最长多少字符（再长截断；Claude Code 自己对 channel 内容也有上限）。
     public static let maxTextLength = 60_000
+    /// 一项最多几个选项（桥接的 `MAX_PLAN_OPTIONS`）；选项按钮上的标题最长多少字符（`MAX_OPTION_LABEL`）。
+    public static let maxPlanOptions = 4
+    public static let maxPlanOptionLabel = 40
 
     public enum EventKind {
         public static let message = "message"
@@ -268,12 +344,23 @@ nonisolated public enum ConsoleWire {
         /// 终端那边先答了、或者请求作废：卡片收起。
         public static let permissionResolved = "permission_resolved"
         public static let status = "status"
+        /// 已读回执（`ConsolePost.receipt`）。
+        public static let receipt = "receipt"
+    }
+
+    public enum Receipt {
+        /// Claude 正忙，桥接攒着这条，等这一轮做完再交给它。
+        public static let queued = "queued"
+        /// 交给 Claude 了。
+        public static let read = "read"
     }
 
     public enum PlanAction: String, CaseIterable, Sendable {
         case approve
         case skip
         case edit
+        /// 带选项的项按下某个选项（`ConsoleEvent.option`）：等于带着这个选项批准。
+        case choose
     }
 
     public enum ItemStatus {

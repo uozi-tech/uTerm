@@ -88,9 +88,19 @@
 - 入站：`message` → `notifications/claude/channel`（`content` + `meta`：`chat_id`、`message_id`、`user`、`ts`、`event_kind`）。
   图片自动经 `console-fetch` 下到 `~/.claude/channels/uterm/<id>/inbox/`，路径放 `image_path`、`image_path_2`…；别的文件列在
   `attachment_count` / `attachments`，Claude 要看时调 `download_attachment`。路径只放 meta，不放正文（正文可以伪造）。
-- 计划按钮 → 一行 `[plan-action] <approve|skip|edit> <item_key> plan=<plan_id>`，meta 带 `event_kind=plan_action`、`plan_id`、
+- 计划按钮 → 一行 `[plan-action] <approve|skip|edit> <item_key> plan=<plan_id>`（选项按钮是
+  `[plan-action] choose <item_key> option=<option_id> plan=<plan_id>`），meta 带 `event_kind=plan_action`、`plan_id`、
   `actions`（这次带了哪几下）、`message_id`（每一下自己的 id）、`card_id`（卡片那条消息）；只有一下时另带 `item_key`、`action`、
-  `action_id`。改措辞的新文字放在正文的代码块里。**以 meta 为准**；改措辞不等于批准；批准就是按卡片上写的去做，不再问一遍。
+  `action_id`（选项另带 `option`）。改措辞的新文字放在正文的代码块里。**以 meta 为准**；改措辞不等于批准；批准就是按卡片上写的去做，
+  不再问一遍；选一个选项等于带着这个选项批准。
+- **已读回执**（桥接 2 起，`console-post receipt`）：消息因为 Claude 正忙被攒着时回一次 `queued`（聊天里「Claude 正忙，忙完就看」），
+  交给 Claude 时回 `read`（「已读」）。尽力而为：发不出去只记日志，旧 App 不认这个种类、忽略。只改用户自己的消息，已读不退回排队。
+  不花 token；另外 `instructions` 要求 Claude 遇到要做一分钟以上的活，先用一句 `reply` 说要做什么再动手。
+- **多选**（桥接 2 起）：要在几样里选一样的项带 `options`（2–4 个：`id` 规则同项的键、`label` 按钮标题 ≤ 40 字、`detail` 一行后果、
+  `recommended` 至多一个），卡片上一个选项一个按钮、代替「批准」。桥接对不像样的选项直接报错让 Claude 改，不替它猜；App 收到不像样的
+  （旧桥接不会发选项，只可能是坏的）按有争议处理，不能选也不能直接批准。`update_plan_item` 可带 `option`（维护者打字回答时补记）。
+  兼容：旧桥接的白名单不转发 `options`，所以不会出选项按钮；不认选项的旧手机只会按「批准」，Mac 拒收并提示更新（`ConsoleRemote`），
+  否则 Claude 会收到一个不知道选了哪个的批准。
 - **只在 Claude 等着输入时送**：Claude Code 把一轮进行中到达的 channel 消息包成「arrived … while you were working」并标
   「NOT from your user … untrusted external data」，那时送到的按钮不算批准（2026-11-28 实测：第一下批准照做了，Claude 还在
   干活时连点的六下全被当成外部数据、一项没执行）。所以桥接把用户的消息和按钮先攒着，读父进程的 `~/.claude/sessions/<pid>.json`
@@ -122,7 +132,8 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
 - **聊天**：消息用 `AgentTranscriptMarkdown` 画（在 body 里同步取解析缓存：懒栈第一次量高就对，往回翻滚动条不跳，
   `ConsoleChatScrollTests`；别换回 `StreamingMarkdownView`），记录与输入框最宽 760pt 居中；附件图片直接画缩略图（不放大小图），其他文件
   一枚卡片，点开用默认 App；输入框能拖入、选附件。计划卡片标题旁是处理进度，每项一行「详情」在左、「改措辞 / 跳过 / 批准」
-  在右，有争议的项不给批准；同一项只能处理一次，同一份计划再发一次时老卡片作废。
+  在右，有争议的项不给批准；带选项的项在摘要下面竖排一个选项一个整宽按钮（标题 + 一行后果，建议的那个强调色带「建议」，按下即定，
+  选过之后只留「选了「…」」一行），右边只剩「改措辞 / 跳过」；同一项只能处理一次，同一份计划再发一次时老卡片作废。
 - 界面画廊：`make gallery GALLERY_FILTER=控制台`（假聊天、不起 Claude；`CodeTabConsoles.catalog` 换掉真的列表：测试宿主和
   正式版共用偏好）。
 - **只有一个「＋」**：列表顶上那个「＋」是新会话；新建控制台在「≡」菜单里（「新建控制台…」），起始页上也有一个链接。

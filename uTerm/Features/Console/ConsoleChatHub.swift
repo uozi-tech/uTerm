@@ -150,13 +150,27 @@ final class ConsoleChatHub {
         changed()
     }
 
-    /// 点了计划卡片上的按钮。`edit` 带新措辞。卡片已经过期、这一项已经处理过的不再发。
-    func planAction(itemID: String, key: String, action: ConsoleWire.PlanAction, editedDraft: String? = nil) {
+    /// 某张卡片上的某一项。
+    func planItem(itemID: String, key: String) -> ConsolePlanItem? {
+        items.first { $0.id == itemID }?.plan?.items.first { $0.key == key }
+    }
+
+    /// 点了计划卡片上的按钮。`edit` 带新措辞，`choose` 带选项。卡片已经过期、这一项已经处理过的不再发。
+    /// 带选项的项只能按选项（不能直接批准），没有选项的项不能「选」。
+    func planAction(itemID: String, key: String, action: ConsoleWire.PlanAction, option: String? = nil,
+                    editedDraft: String? = nil) {
         guard let index = items.firstIndex(where: { $0.id == itemID }), let plan = items[index].plan,
-              plan.items.contains(where: { $0.key == key }), ConsoleWire.isPlanItemKey(key) else { return }
+              let planItem = plan.items.first(where: { $0.key == key }), ConsoleWire.isPlanItemKey(key) else { return }
         let current = items[index].itemStates?[key]?.status ?? ConsoleWire.ItemStatus.pending
         guard current == ConsoleWire.ItemStatus.pending else { return }
-        if action == .approve, plan.items.first(where: { $0.key == key })?.contested == true { return }
+        switch action {
+        case .approve:
+            guard planItem.contested != true, !planItem.isChoice else { return }
+        case .choose:
+            guard planItem.contested != true, planItem.option(option) != nil else { return }
+        case .skip, .edit:
+            break
+        }
         var draft: String?
         if action == .edit {
             draft = editedDraft?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -165,16 +179,19 @@ final class ConsoleChatHub {
         var states = items[index].itemStates ?? [:]
         switch action {
         case .approve: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.approved)
+        case .choose: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.approved, option: option)
         case .skip: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.skipped)
         // 改措辞不等于批准：这一项照样待批，只是草稿换了。
         case .edit: states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.pending, draft: draft)
         }
+        let chosen = action == .choose ? option : nil
         items[index].itemStates = states
         let actionID = String(UUID().uuidString.lowercased().prefix(16))
         let sentAt = ControlProtocol.iso8601(now())
         inbox.enqueue { seq in
             ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.planAction, messageID: itemID, text: draft,
-                         planID: plan.planID, itemKey: key, action: action.rawValue, actionID: actionID, sentAt: sentAt)
+                         planID: plan.planID, itemKey: key, action: action.rawValue, option: chosen, actionID: actionID,
+                         sentAt: sentAt)
         }
         changed()
     }
@@ -257,7 +274,7 @@ final class ConsoleChatHub {
             return item
         case ConsoleWire.PostKind.planCard:
             guard var plan = post.plan, !plan.items.isEmpty else { return nil }
-            plan.items = plan.items.filter { ConsoleWire.isPlanItemKey($0.key) }
+            plan.items = plan.items.filter { ConsoleWire.isPlanItemKey($0.key) }.map { $0.normalizingOptions() }
             // 同一份计划再发一次（Claude 改了内容）：老卡片作废，新卡片接着。
             for index in items.indices where items[index].plan?.planID == plan.planID {
                 var states = items[index].itemStates ?? [:]
@@ -275,8 +292,11 @@ final class ConsoleChatHub {
                   let index = items.lastIndex(where: { $0.plan?.planID == update.planID }) else { return nil }
             var states = items[index].itemStates ?? [:]
             let previous = states[update.itemKey]
+            // 选项只认卡片上有的；没给就留着按下时记的那个。
+            let planItem = items[index].plan?.items.first { $0.key == update.itemKey }
+            let option = planItem?.option(update.option)?.id ?? previous?.option
             states[update.itemKey] = ConsoleItemState(status: update.status, note: update.note,
-                                                      draft: update.draft ?? previous?.draft)
+                                                      draft: update.draft ?? previous?.draft, option: option)
             items[index].itemStates = states
             changed()
             return items[index]
@@ -296,10 +316,27 @@ final class ConsoleChatHub {
         case ConsoleWire.PostKind.status:
             claudeStatus = post.status
             return nil
+        case ConsoleWire.PostKind.receipt:
+            applyReceipt(post.receipt)
+            return nil
         default:
             // 新版桥接的新种类：旧 App 不认，忽略，不报错（线格式只加不改）。
             return nil
         }
+    }
+
+    /// 已读回执：只改用户自己的消息；已读不退回排队；不认识的状态不收。
+    private func applyReceipt(_ receipt: ConsoleReceipt?) {
+        guard let receipt, [ConsoleWire.Receipt.queued, ConsoleWire.Receipt.read].contains(receipt.state) else { return }
+        let ids = Set(receipt.messageIDs)
+        var touched = false
+        for index in items.indices where items[index].role == .user && ids.contains(items[index].id) {
+            if items[index].receipt == ConsoleWire.Receipt.read || items[index].receipt == receipt.state { continue }
+            items[index].receipt = receipt.state
+            items[index].delivered = true
+            touched = true
+        }
+        if touched { changed() }
     }
 
     /// 取一个附件的内容（`console-fetch`）。

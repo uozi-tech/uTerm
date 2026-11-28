@@ -10755,6 +10755,35 @@
         }
       }
     },
+    "Claude 正忙，忙完就看" : {
+      "comment" : "控制台聊天：消息排着，等 Claude 这一轮做完",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is busy, will read it next"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude は作業中、終わったら読みます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 작업 중입니다. 끝나면 읽습니다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 正忙，忙完就看"
+          }
+        }
+      }
+    },
     "Claude 请求权限" : {
       "comment" : "控制台：工具权限确认的标题",
       "localizations" : {
@@ -41537,6 +41566,35 @@
         }
       }
     },
+    "已读" : {
+      "comment" : "控制台聊天：消息已经交给 Claude",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既読"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "읽음"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已讀"
+          }
+        }
+      }
+    },
     "已跳过" : {
       "comment" : "工具调用状态",
       "localizations" : {
@@ -41759,6 +41817,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已連線中繼"
+          }
+        }
+      }
+    },
+    "已选定，待执行" : {
+      "comment" : "计划项状态：选了一个选项、Claude 还没做",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chosen, not done yet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択済み・実行待ち"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택됨, 실행 대기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已選定，待執行"
           }
         }
       }
@@ -42837,6 +42924,35 @@
         }
       }
     },
+    "建议" : {
+      "comment" : "计划卡片：Claude 建议的那个选项上的标记",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recommended"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "おすすめ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추천"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建議"
+          }
+        }
+      }
+    },
     "建议执行：%@" : {
       "localizations" : {
         "en" : {
@@ -43821,6 +43937,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "待確認"
+          }
+        }
+      }
+    },
+    "待选择" : {
+      "comment" : "计划项状态：等你在几个选项里选一个",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose one"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択待ち"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택 대기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待選擇"
           }
         }
       }
@@ -78913,6 +79058,35 @@
         }
       }
     },
+    "这一项要在几个选项里选一个。把这台设备上的 uTerm 更新到最新版后再选，或者在 Mac 上选。" : {
+      "comment" : "控制台：旧版手机对要选的计划项按了批准",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This item needs one of several options. Update uTerm on this device to the latest version and choose again, or choose on the Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この項目はいくつかの選択肢から 1 つを選ぶ必要があります。このデバイスの uTerm を最新版に更新してから選ぶか、Mac で選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 항목은 여러 옵션 중 하나를 골라야 합니다. 이 기기의 uTerm을 최신 버전으로 업데이트한 뒤 다시 선택하거나 Mac에서 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這一項要在幾個選項裡選一個。把這台裝置上的 uTerm 更新到最新版後再選，或者在 Mac 上選。"
+          }
+        }
+      }
+    },
     "这不是 uTerm 的邀请链接。" : {
       "localizations" : {
         "en" : {
@@ -84054,6 +84228,35 @@
         }
       }
     },
+    "选了「%@」" : {
+      "comment" : "计划卡片：选过的选项",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chose “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 선택함"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選了「%@」"
+          }
+        }
+      }
+    },
     "选择" : {
       "comment" : "新会话：选好目录后确认的按钮",
       "localizations" : {
@@ -88050,6 +88253,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "驗證已取消"
+          }
+        }
+      }
+    },
+    "验证有争议，先在聊天里说清楚再选。" : {
+      "comment" : "计划卡片：有争议的项，选项按钮不能按",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verification is contested. Settle it in the chat before choosing."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検証に異論があります。チャットで確認してから選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검증에 이견이 있습니다. 채팅에서 먼저 정리한 뒤 선택하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證有爭議，先在聊天裡說清楚再選。"
           }
         }
       }

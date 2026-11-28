@@ -29,8 +29,10 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     var attachments: [ConsoleStoredAttachment]
     /// Claude 的回复对的是哪条消息。
     var replyTo: String?
-    /// 用户的消息：桥接已经取走（Claude 收到了）。
+    /// 用户的消息：桥接已经取走。
     var delivered: Bool?
+    /// 用户的消息：桥接回的已读回执（`ConsoleWire.Receipt`；Claude 正忙排着 / 已经交给 Claude）。旧桥接不回，为 nil。
+    var receipt: String?
     var plan: ConsolePlanCard?
     /// 计划卡片每一项的状态，按 `ConsolePlanItem.key`。
     var itemStates: [String: ConsoleItemState]?
@@ -65,11 +67,14 @@ nonisolated struct ConsoleItemState: Codable, Equatable, Sendable {
     var note: String?
     /// 改过措辞后的草稿；nil 用卡片上原来的。
     var draft: String?
+    /// 带选项的项选了哪个（`ConsolePlanOption.id`）。
+    var option: String?
 
-    init(status: String, note: String? = nil, draft: String? = nil) {
+    init(status: String, note: String? = nil, draft: String? = nil, option: String? = nil) {
         self.status = status
         self.note = note
         self.draft = draft
+        self.option = option
     }
 }
 

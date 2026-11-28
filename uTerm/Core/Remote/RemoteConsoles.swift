@@ -69,7 +69,8 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         case history
         /// 发一条消息（`text`，可带 `files`）。
         case send
-        /// 按计划卡片上的按钮（`item` 卡片那条记录的 id、`key` 哪一项、`planAction` approve / skip / edit、`draft` 改的措辞）。
+        /// 按计划卡片上的按钮（`item` 卡片那条记录的 id、`key` 哪一项、`planAction` approve / skip / edit / choose、
+        /// `draft` 改的措辞、`option` 选的选项）。
         case planAction
         /// 答工具权限确认（`item` 那条记录的 id、`allow`）。
         case permission
@@ -91,6 +92,8 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
     var key: String?
     var planAction: String?
     var draft: String?
+    /// `choose`：选的是哪个选项。
+    var option: String?
     var allow: Bool?
     var attachment: String?
 
@@ -102,7 +105,7 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
 
     init(requestID: UUID = UUID(), action: Action, console: UUID, since: Int64? = nil, text: String? = nil,
          files: [File]? = nil, item: String? = nil, key: String? = nil, planAction: String? = nil,
-         draft: String? = nil, allow: Bool? = nil, attachment: String? = nil) {
+         draft: String? = nil, option: String? = nil, allow: Bool? = nil, attachment: String? = nil) {
         self.requestID = requestID
         self.action = action.rawValue
         self.console = console
@@ -113,6 +116,7 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         self.key = key
         self.planAction = planAction
         self.draft = draft
+        self.option = option
         self.allow = allow
         self.attachment = attachment
     }

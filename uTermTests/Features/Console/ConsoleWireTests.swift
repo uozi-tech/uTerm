@@ -39,6 +39,29 @@ final class ConsoleWireTests: XCTestCase {
         XCTAssertEqual(Set(event.keys), ["seq", "kind", "messageID", "planID", "itemKey", "action", "actionID"])
     }
 
+    /// 多选：桥接发来的卡片里每项的 `options`（`id` / `label` / `detail` / `recommended`）、`card_update` 的 `option`
+    /// 都解得开；按下的选项在事件的 `option` 里。
+    func testPlanOptionsUseTheKeysOfTheBridge() throws {
+        let post = Data("""
+        {"kind": "plan_card", "plan": {"planID": "p", "title": "t", "items": [{"key": "probe_config", "summary": "s",
+          "options": [{"id": "hide", "label": "隐藏", "detail": "只读看不到", "recommended": true},
+                      {"id": "keep", "label": "保持"}]}]},
+         "update": {"planID": "p", "itemKey": "probe_config", "status": "approved", "option": "keep"}}
+        """.utf8)
+        let decoded = try JSONDecoder().decode(ConsolePost.self, from: post)
+        XCTAssertEqual(decoded.plan?.items.first?.options, [
+            ConsolePlanOption(id: "hide", label: "隐藏", detail: "只读看不到", recommended: true),
+            ConsolePlanOption(id: "keep", label: "保持"),
+        ])
+        XCTAssertEqual(decoded.update?.option, "keep")
+
+        let event = ConsoleEvent(seq: 3, kind: ConsoleWire.EventKind.planAction, messageID: "m", planID: "p",
+                                 itemKey: "probe_config", action: "choose", option: "hide", actionID: "a")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(event)) as? [String: Any])
+        XCTAssertEqual(object["option"] as? String, "hide")
+        XCTAssertEqual(ConsoleWire.PlanAction(rawValue: "choose"), .choose)
+    }
+
     func testConsoleActionsAreTheirOwnGroupAndLongLived() {
         let actions: [ControlAction] = [.consoleHello, .consolePoll, .consolePost, .consoleFetch]
         XCTAssertEqual(actions.map(\.rawValue), ["console-hello", "console-poll", "console-post", "console-fetch"])
