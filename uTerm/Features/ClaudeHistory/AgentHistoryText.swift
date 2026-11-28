@@ -588,12 +588,21 @@ enum AgentHistoryText {
 
     static var usageRateLimits: String { String(localized: "账号额度", comment: "用量明细：订阅的用量额度（Codex 记录里有）") }
 
+    /// 额度只管某组模型时，把约定的简写换成人话（Antigravity 的 `3p` →「第三方」）；其余模型名照原样（`Gemini`、`Fable`）。
+    static func rateLimitScope(_ scope: String) -> String {
+        if scope.caseInsensitiveCompare("3p") == .orderedSame {
+            return String(localized: "第三方", comment: "Antigravity 账号额度：第三方模型（Claude / GPT 等）的额度，对应状态栏里的 3p")
+        }
+        return scope
+    }
+
     /// 额度的时间窗：每周、5 小时……
-    /// 时间窗的名字；只管某个模型的带上模型名：「每周 · Fable」。
+    /// 时间窗的名字；只管某个模型的带上模型名：「每周 · Fable」「5 小时 · Gemini」「每周 · 第三方」。
     static func rateLimitWindow(_ window: AgentRateLimits.Window) -> String {
         let base = (window.windowMinutes == nil ? window.label : nil) ?? rateLimitWindow(minutes: window.windowMinutes)
         guard let scope = window.scope else { return base }
-        return String(localized: "\(base) · \(scope)", comment: "额度时间窗的名字加上它只管的模型名，如「每周 · Fable」")
+        let scopeName = rateLimitScope(scope)
+        return String(localized: "\(base) · \(scopeName)", comment: "额度时间窗的名字加上它只管的模型名，如「每周 · Fable」")
     }
 
     /// 侧栏底部一项的悬停文字：「Claude Code · 每周 · 已用 91% · 11月30日 13:00 重置」。
@@ -623,9 +632,18 @@ enum AgentHistoryText {
         return parts.joined(separator: " · ")
     }
 
-    /// 窄处（侧栏底部那一行、Duo 那一列）的名字：只管某个模型的只写模型名（「Fable」），悬停再写全。
+    /// 窄处（侧栏底部那一行、Duo 那一列）的名字：
+    /// - 全部模型或本家主池（Claude 全部、Antigravity 的 Gemini）：写时间窗（「5 小时」「每周」）；
+    /// - 细分模型的每周额度（Fable、3p-weekly）：只写模型组（「Fable」「第三方」），悬停 / 点开再写全；
+    /// - 细分模型的非每周额度（如 3p-5h、claude-5h）：写全（「5 小时 · 第三方」），避免与同组每周重名。
     static func rateLimitShortName(_ window: AgentRateLimits.Window) -> String {
-        window.scope ?? rateLimitWindow(window)
+        guard window.isSecondaryScope, let scope = window.scope else {
+            return (window.windowMinutes == nil ? window.label : nil) ?? rateLimitWindow(minutes: window.windowMinutes)
+        }
+        if window.windowMinutes == nil || window.windowMinutes == 7 * 24 * 60 {
+            return rateLimitScope(scope)
+        }
+        return rateLimitWindow(window)
     }
 
     /// 过了重置时间、之后没再用过的时间窗。

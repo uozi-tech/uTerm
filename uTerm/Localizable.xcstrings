@@ -69362,6 +69362,35 @@
         }
       }
     },
+    "第三方" : {
+      "comment" : "Antigravity 账号额度：第三方模型（Claude / GPT 等）的额度，对应状态栏里的 3p",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3rd-party"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サードパーティ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서드파티"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第三方"
+          }
+        }
+      }
+    },
     "等 Mac 上确认配对" : {
       "localizations" : {
         "en" : {

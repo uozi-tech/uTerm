@@ -141,18 +141,77 @@ final class AgentStatusLineBridgeTests: XCTestCase {
         XCTAssertNil(snapshot.contextWindow)
     }
 
-    /// Antigravity 状态栏：每个 bucket 一个时间窗，剩几成换算成用了几成，bucket 名当名字；关掉的、只给剩余数量的不算。
+    /// Antigravity 状态栏：每个 bucket 解析出时间窗长度与模型组（`gemini-5h`、`gemini-weekly`、`3p-weekly`、`claude-5h`），
+    /// 剩几成换算成用了几成；认不出时间窗后缀的照原样当名字；关掉的、只给剩余数量的不算。
     func testAntigravitySnapshot() throws {
-        let json = #"{"conversation_id":"c-1","plan_tier":"pro","quota":{"gemini-weekly":{"remaining_fraction":0.9378,"reset_time":"2026-11-30T00:00:00Z","reset_in_seconds":100},"claude-5h":{"remaining_fraction":0.25,"reset_time":"2026-11-26T15:00:00Z"},"off":{"remaining_fraction":1,"disabled":true},"credits":{"remaining_amount":12}}}"#
+        let json = #"{"conversation_id":"c-1","plan_tier":"pro","quota":{"3p-weekly":{"remaining_fraction":0.5,"reset_time":"2026-12-03T00:00:00Z"},"3p-5h":{"remaining_fraction":0.8,"reset_time":"2026-11-28T21:00:00Z"},"gemini-5h":{"remaining_fraction":0.87,"reset_time":"2026-11-28T21:00:00Z"},"gemini-weekly":{"remaining_fraction":0.9378,"reset_time":"2026-11-30T00:00:00Z","reset_in_seconds":100},"claude-5h":{"remaining_fraction":0.25,"reset_time":"2026-11-26T15:00:00Z"},"gpt-weekly":{"remaining_fraction":0.9},"custom_extra":{"remaining_fraction":0.95},"off":{"remaining_fraction":1,"disabled":true},"credits":{"remaining_amount":12}}}"#
         let snapshot = try XCTUnwrap(AgentStatusLineSnapshot.parse(Data(json.utf8), at: nil))
         XCTAssertEqual(snapshot.sessionID, "c-1")
         let limits = try XCTUnwrap(snapshot.rateLimits)
         XCTAssertEqual(limits.plan, "pro")
-        XCTAssertEqual(limits.windows.map(\.label), ["claude-5h", "gemini-weekly"])
-        XCTAssertEqual(limits.windows[0].usedPercent, 75, accuracy: 1e-9)
-        XCTAssertEqual(limits.windows[1].usedPercent, 6.22, accuracy: 1e-9)
-        XCTAssertEqual(limits.windows[1].resetsAt, ClaudeTimestamp.parse("2026-11-30T00:00:00Z"))
-        XCTAssertEqual(AgentHistoryText.rateLimitWindow(limits.windows[1]), "gemini-weekly")
+        let byName = Dictionary(uniqueKeysWithValues: limits.windows.map { (AgentHistoryText.rateLimitWindow($0), $0) })
+
+        let gemini5h = try XCTUnwrap(byName["5 小时 · Gemini"])
+        XCTAssertEqual(gemini5h.windowMinutes, 300)
+        XCTAssertEqual(gemini5h.scope, "Gemini")
+        XCTAssertFalse(gemini5h.isSecondaryScope)
+        XCTAssertEqual(gemini5h.usedPercent, 13, accuracy: 1e-9)
+        XCTAssertEqual(AgentHistoryText.rateLimitShortName(gemini5h), "5 小时")
+
+        let geminiWeekly = try XCTUnwrap(byName["每周 · Gemini"])
+        XCTAssertEqual(geminiWeekly.windowMinutes, 10080)
+        XCTAssertEqual(geminiWeekly.scope, "Gemini")
+        XCTAssertFalse(geminiWeekly.isSecondaryScope)
+        XCTAssertEqual(geminiWeekly.usedPercent, 6.22, accuracy: 1e-9)
+        XCTAssertEqual(geminiWeekly.resetsAt, ClaudeTimestamp.parse("2026-11-30T00:00:00Z"))
+        XCTAssertEqual(AgentHistoryText.rateLimitShortName(geminiWeekly), "每周")
+
+        let thirdPartyWeekly = try XCTUnwrap(byName["每周 · 第三方"])
+        XCTAssertEqual(thirdPartyWeekly.windowMinutes, 10080)
+        XCTAssertEqual(thirdPartyWeekly.scope, "3p")
+        XCTAssertTrue(thirdPartyWeekly.isSecondaryScope)
+        XCTAssertEqual(thirdPartyWeekly.usedPercent, 50, accuracy: 1e-9)
+        XCTAssertEqual(AgentHistoryText.rateLimitShortName(thirdPartyWeekly), "第三方")
+
+        let thirdParty5h = try XCTUnwrap(byName["5 小时 · 第三方"])
+        XCTAssertEqual(thirdParty5h.windowMinutes, 300)
+        XCTAssertEqual(AgentHistoryText.rateLimitShortName(thirdParty5h), "5 小时 · 第三方")
+
+        let claude5h = try XCTUnwrap(byName["5 小时 · Claude"])
+        XCTAssertEqual(claude5h.usedPercent, 75, accuracy: 1e-9)
+        XCTAssertEqual(AgentHistoryText.rateLimitShortName(claude5h), "5 小时 · Claude")
+
+        let gptWeekly = try XCTUnwrap(byName["每周 · GPT"])
+        XCTAssertEqual(AgentHistoryText.rateLimitShortName(gptWeekly), "GPT")
+
+        let custom = try XCTUnwrap(byName["custom_extra"])
+        XCTAssertNil(custom.windowMinutes)
+        XCTAssertNil(custom.scope)
+        XCTAssertEqual(AgentHistoryText.rateLimitShortName(custom), "custom_extra")
+        XCTAssertEqual(limits.windows.count, 7, "disabled 与只给 remaining_amount 的跳过")
+    }
+
+    /// Antigravity 拆出窗长之后：进度变黄预警、主池平手优先、compact 阅读顺序、Mac 悬停摘要都按本地化名字工作。
+    func testAntigravityOrderingPaceWarningAndSummary() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let weekSeconds = Double(7 * 24 * 60 * 60)
+        let resetsEarlyInWeek = now.addingTimeInterval(weekSeconds * 0.8)
+        let thirdParty = AgentStatusLineSnapshot.antigravityWindow(key: "3p-weekly", used: 50, resetsAt: resetsEarlyInWeek)
+        let gemini5h = AgentStatusLineSnapshot.antigravityWindow(key: "gemini-5h", used: 13, resetsAt: nil)
+        let geminiWeekly = AgentStatusLineSnapshot.antigravityWindow(key: "gemini-weekly", used: 11, resetsAt: nil)
+        XCTAssertEqual(AgentUsageLevel.of(thirdParty, now: now), .warning, "有窗长后才算得出消耗速度预警")
+
+        let row = AgentAccountLimits(tool: .antigravity, limits: AgentRateLimits(primary: nil, secondary: nil, plan: nil),
+                                     windows: AgentRateLimits.tightestFirst([thirdParty, gemini5h, geminiWeekly]), at: nil)
+        XCTAssertEqual(row.headline.map(AgentHistoryText.rateLimitShortName), "第三方")
+        XCTAssertEqual(row.compact.map(AgentHistoryText.rateLimitShortName), ["5 小时", "每周", "第三方"])
+
+        // 同样用量、同样窗长：主池 Gemini 排在第三方之前，不受 JSON 键字母序（3p < gemini）影响。
+        let tied = AgentRateLimits.tightestFirst([
+            AgentStatusLineSnapshot.antigravityWindow(key: "3p-weekly", used: 0, resetsAt: nil),
+            AgentStatusLineSnapshot.antigravityWindow(key: "gemini-weekly", used: 0, resetsAt: nil),
+        ])
+        XCTAssertEqual(tied.map(AgentHistoryText.rateLimitWindow), ["每周 · Gemini", "每周 · 第三方"])
     }
 }
 
