@@ -29,6 +29,8 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     var lastActivity: Date?
     /// 最近一件要用户注意的事（Claude 的提醒、新的计划卡片、权限确认）。`seq` 变了 = 来了新的一件，设备据此发本地通知。
     var attention: Attention?
+    /// 正在跑的桥接不是 Mac 上当前 uTerm 包里的那一份（升级过 uTerm，但控制台还没重启）。旧 Mac 不发，为 nil。
+    var bridgeOutdated: Bool? = nil
 
     nonisolated struct Attention: Codable, Equatable, Sendable {
         /// 那一条记录的版本号（单调增）。

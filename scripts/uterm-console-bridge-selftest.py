@@ -16,6 +16,7 @@ MCP stdio side with in-memory streams, and checks:
 * the reserved IM transport fails tool calls cleanly.
 """
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -47,6 +48,7 @@ class FakeConsole:
         self.path = path
         self.attachments = attachments  # id -> (name, mime, bytes)
         self.requests = []
+        self.hellos = []
         self.posts = []
         self.events = []
         self.cursor_seen = []
@@ -87,6 +89,8 @@ class FakeConsole:
             self.requests.append(action)
         result = {}
         if action == "console-hello":
+            with self.lock:
+                self.hellos.append(payload.get("hello") or {})
             result = {"name": "demo", "cursor": 0}
         elif action == "console-poll":
             cursor = payload.get("cursor", 0)
@@ -202,6 +206,9 @@ def main():
     while "console-hello" not in fake.requests and time.time() < deadline:
         time.sleep(0.02)
     check("console-hello" in fake.requests, "hello on start")
+    expected_digest = hashlib.sha256(open(BRIDGE_PATH, "rb").read()).hexdigest()[:16]
+    check(bridge_module.BRIDGE_DIGEST == expected_digest and len(expected_digest) == 16, "script digest matches file")
+    check(fake.hellos and fake.hellos[-1].get("digest") == expected_digest, "hello carries script digest")
 
     # reply with a file
     attachment = os.path.join(tmp, "report.txt")
@@ -419,6 +426,43 @@ def main():
     notes = channel_notes()
     check(len(notes) == 3 and notes[2]["params"]["meta"]["item_key"] == "pr#2123"
           and notes[2]["params"]["meta"]["action"] == "approve", "unknown status delivers at once (single press keeps item_key)")
+
+    # multiple presses returned in the same poll while Claude is idle still go out as one batch
+    batch_recorder = Recorder()
+    batched = Harness(bridge_module, batch_recorder, inbox)
+    batch_state = {"status": "idle", "statusUpdatedAt": 1000}
+    batched.bridge.session_record = lambda: dict(batch_state)
+    batched.bridge.deliver_batch([
+        press("approve", "pr#2161", "b1"),
+        press("approve", "pr#2162", "b2"),
+        {"kind": "message", "messageID": "m10", "text": "after batch", "sentAt": "x"},
+    ])
+    batch_notes = [m for m in batched.messages() if m.get("method") == "notifications/claude/channel"]
+    batch_receipts = [p["receipt"] for p in batch_recorder.posts if p.get("kind") == "receipt"]
+    check(len(batch_notes) == 1
+          and batch_notes[0]["params"]["meta"]["actions"] == "approve pr#2161, approve pr#2162"
+          and batch_notes[0]["params"]["meta"]["message_id"] == "b1",
+          "same-poll plan actions while idle are batched into one turn")
+    check(batch_receipts == [{"messageIDs": ["m10"], "state": "queued"}],
+          "trailing message in the same poll gets queued receipt while batch runs")
+
+    # leading invalid action in a batch must not poison meta or delivered_at
+    bad_first = Harness(bridge_module, Recorder(), inbox)
+    bad_first.bridge.session_record = lambda: {"status": "idle", "statusUpdatedAt": 1000}
+    bad_first.bridge.deliver_batch([
+        {"kind": "plan_action", "messageID": "card-1", "planID": "P1", "itemKey": "k",
+         "action": "choose", "option": "bad option", "actionID": "bad1"},
+    ])
+    check(bad_first.bridge.delivered_at is None, "all-invalid plan action batch does not set delivered_at")
+    bad_first.bridge.deliver_batch([
+        {"kind": "plan_action", "messageID": "card-1", "planID": "P1", "itemKey": "k",
+         "action": "choose", "option": "bad option", "actionID": "bad2"},
+        press("approve", "pr#9", "ok1"),
+    ])
+    bf_notes = [m for m in bad_first.messages() if m.get("method") == "notifications/claude/channel"]
+    check(len(bf_notes) == 1 and bf_notes[0]["params"]["meta"]["message_id"] == "ok1"
+          and bf_notes[0]["params"]["meta"]["action_id"] == "ok1",
+          "meta uses the first valid delivered action when earlier ones were dropped")
 
     # the Claude Code session that started the bridge (~/.claude/sessions/<parent pid>.json)
     sessions = os.path.join(tmp, "sessions")

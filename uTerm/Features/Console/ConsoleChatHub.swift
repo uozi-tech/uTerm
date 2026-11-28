@@ -41,14 +41,18 @@ final class ConsoleChatHub {
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var saveScheduled = false
     @ObservationIgnored private let now: () -> Date
+    /// 当前 App 包里自带的桥接脚本摘要（前 16 位 SHA-256 十六进制）。nil 表示不检查（如无资源文件或测试关闭）。
+    @ObservationIgnored private let expectedBridgeDigest: String?
 
     /// 多久没有 poll 算断开。比 `ConsoleWire.maxPollSeconds` 长一截：桥接回完一次马上再问，中间只隔几毫秒。
     nonisolated static let bridgeTimeout: TimeInterval = 75
 
-    init(consoleID: UUID, storage: ConsoleChatStorage? = nil, now: @escaping () -> Date = Date.init) {
+    init(consoleID: UUID, storage: ConsoleChatStorage? = nil, now: @escaping () -> Date = Date.init,
+         expectedBridgeDigest: String? = ConsoleRuntime.bundledBridgeDigest) {
         self.consoleID = consoleID
         self.storage = storage ?? ConsoleChatStorage(consoleID: consoleID)
         self.now = now
+        self.expectedBridgeDigest = expectedBridgeDigest
         let archive = self.storage.load()
         let start = Int64((now().timeIntervalSince1970 * 1000).rounded())
         baseRevision = start
@@ -126,6 +130,13 @@ final class ConsoleChatHub {
         if waitingPolls > 0 { return true }
         guard let lastBridgeContact else { return false }
         return now().timeIntervalSince(lastBridgeContact) < Self.bridgeTimeout
+    }
+
+    /// 正在跑的桥接不是当前 App 包里的那一份（App 升级过，但 holder 里的 Claude 还在跑旧脚本）。
+    /// 还没连上、或包里读不到脚本时不报。
+    var isBridgeOutdated: Bool {
+        guard isBridgeConnected, let bridge, let expected = expectedBridgeDigest else { return false }
+        return bridge.digest != expected
     }
 
     /// 还没被 Claude 取走的消息数（桥接不在时排着的）。

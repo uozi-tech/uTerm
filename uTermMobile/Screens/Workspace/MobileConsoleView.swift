@@ -139,6 +139,13 @@ struct MobileConsoleView: View {
             MobileConsoleBanner(icon: "hourglass", tint: M.warning,
                                 text: String(localized: "正在等 Claude 连上聊天。第一次启动时要在 Mac 的终端里确认加载开发中的 channel。",
                                              comment: "iOS 控制台：桥接还没连上"))
+        case .running where info.bridgeOutdated == true:
+            MobileConsoleBanner(icon: "arrow.triangle.2.circlepath", tint: M.warning,
+                                text: String(localized: "Mac 上的 uTerm 已更新，这个控制台还在运行旧版桥接。重新启动后生效，或在 Mac 的终端里用 /mcp 重连以保留对话。",
+                                             comment: "iOS 控制台：Mac 升级后正在跑的桥接脚本还是旧的"),
+                                actionTitle: String(localized: "重新启动", comment: "控制台：重新启动 Claude")) {
+                Task { await chat.restart() }
+            }
         default:
             EmptyView()
         }

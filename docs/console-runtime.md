@@ -70,7 +70,7 @@
 
 | 动作 | 方向 | 说明 |
 |---|---|---|
-| `console-hello` | 桥接 → App | 自报版本、pid、线路 |
+| `console-hello` | 桥接 → App | 自报版本、pid、线路、启动时脚本内容摘要（`digest`：SHA-256 前 16 位十六进制，App 据此发现跑着的还是旧桥接） |
 | `console-poll` | 桥接 → App | 长轮询（缺省 25 秒、上限 50 秒）：带回已收到的最后序号，App 丢掉已送达的、交新的；占长连接槽位 |
 | `console-post` | 桥接 → App | 回复 / 提醒 / 计划卡片 / 卡片更新 / 权限确认 / 状态。附件内容随请求交只读 fd（顺序同 `post.files`） |
 | `console-fetch` | 桥接 → App | 取一个附件：随请求交可写 fd，App 写进去 |
@@ -105,8 +105,11 @@
   「NOT from your user … untrusted external data」，那时送到的按钮不算批准（2026-11-28 实测：第一下批准照做了，Claude 还在
   干活时连点的六下全被当成外部数据、一项没执行）。所以桥接把用户的消息和按钮先攒着，读父进程的 `~/.claude/sessions/<pid>.json`
   的 `status`：`idle` / `shell`（在提示符等着，`shell` 是有后台任务）才送，`busy` / `waiting` / `blocked` 等着；同一张卡片
-  连着的几下合成一条送（一轮），之后等 Claude 接手（`statusUpdatedAt` 变了，或 10 秒）再送下一条。读不到状态（老版本、没有
+  连着的几下（含同一次 poll 带回的多条）合成一条送（一轮），之后等 Claude 接手（`statusUpdatedAt` 变了，或 10 秒）再送下一条。读不到状态（老版本、没有
   这个文件）照旧马上送。权限确认的回答不走 channel 消息，不受影响。
+- **旧桥接提示**：控制台跑在 holder 里，升级 App 不会重启正在跑的 Claude 与桥接。桥接在模块加载时把自身脚本的 SHA-256 前 16 位
+  放进 `console-hello` 的 `digest`，App 与包内 `uterm-console-bridge` 的摘要比对（`ConsoleChatHub.isBridgeOutdated`）；
+  不一致（或旧桥接没报）时，Mac 和 iOS 的聊天顶上都会提示重连（终端 `/mcp` 保对话）或重启控制台。
 - 权限：Claude Code 发 `notifications/claude/channel/permission_request` → `console-post permission_request` → 聊天里一张
   「允许 / 拒绝」卡片 → `permission_verdict` 事件 → `notifications/claude/channel/permission`。终端那边先答了的话 Claude Code
   丢掉晚到的回答（文档没写会不会通知 channel，所以卡片可能还留着，点了也无效）。

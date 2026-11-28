@@ -23,6 +23,13 @@ final class ConsoleWireTests: XCTestCase {
             #"{"action":"console-poll","console":{"console":"x","cursor":3,"waitSeconds":25}}"#.utf8))
         XCTAssertEqual(poll.console?.cursor, 3)
         XCTAssertEqual(poll.console?.waitSeconds, 25)
+
+        let hello = try ControlProtocol.decodeRequest(Data(
+            #"{"action":"console-hello","console":{"console":"x","hello":{"version":"2","pid":42,"transport":"uterm","digest":"0123456789abcdef"}}}"#.utf8))
+        XCTAssertEqual(hello.console?.hello?.digest, "0123456789abcdef")
+        let legacyHello = try ControlProtocol.decodeRequest(Data(
+            #"{"action":"console-hello","console":{"console":"x","hello":{"version":"1","transport":"uterm"}}}"#.utf8))
+        XCTAssertNil(legacyHello.console?.hello?.digest)
     }
 
     /// 响应的键名就是桥接读的那些（`events` / `cursor` / `attachment`，事件里 `messageID` 等）。

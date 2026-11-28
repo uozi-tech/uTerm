@@ -8,6 +8,8 @@ struct ConsoleChatView: View {
     let hub: ConsoleChatHub
     let isRunning: Bool
     let onShowTerminal: () -> Void
+    /// 桥接过期横幅上的「重新启动」。
+    var onRestart: (() -> Void)? = nil
     /// 控制台的工作目录：消息里的相对路径按它解析（`ConsoleLinkOpener`）。
     var directory: String? = nil
 
@@ -53,6 +55,14 @@ struct ConsoleChatView: View {
                 text: String(localized: "正在等 Claude 连上聊天。第一次启动时终端里会问是否加载开发中的 channel，请在终端里确认。",
                              comment: "控制台：桥接还没连上"),
                 actionTitle: String(localized: "显示终端"), action: onShowTerminal)
+        } else if isRunning, hub.isBridgeOutdated {
+            ConsoleBanner(
+                systemImage: "arrow.triangle.2.circlepath",
+                tint: UD.warning,
+                text: String(localized: "桥接已更新，这个控制台还在运行旧版。重新启动控制台生效，或在终端里用 /mcp 重连以保留对话。",
+                             comment: "控制台：App 升级后正在跑的桥接脚本还是旧的"),
+                actionTitle: onRestart == nil ? nil : String(localized: "重新启动"),
+                action: { onRestart?() })
         } else if !isRunning, hub.undeliveredCount > 0 {
             ConsoleBanner(
                 systemImage: "tray.full",
@@ -350,13 +360,14 @@ private struct ConsolePasteAttachments: ViewModifier {
 /// 聊天上方的一行提示。
 private struct ConsoleBanner: View {
     let systemImage: String
+    var tint: Color = UD.text3
     let text: String
     let actionTitle: String?
     let action: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: systemImage).foregroundStyle(UD.text3)
+            Image(systemName: systemImage).foregroundStyle(tint)
             Text(text).font(UD.caption).foregroundStyle(UD.text2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let actionTitle {

@@ -104,6 +104,17 @@ final class RemoteConsoleTests: XCTestCase {
         info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
         XCTAssertEqual(info.waiting, 2)
         XCTAssertEqual(info.attention?.seq, seq, "卡片状态变了不算新的一件事（不再发一次通知）")
+        XCTAssertNil(info.bridgeOutdated, "没连桥接时不报过期")
+
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertEqual(info.bridgeOutdated, true, "跑着旧桥接：推给手机")
+        let roundTripped = try RemoteJSON.decode(RemoteConsoleInfo.self, from: RemoteJSON.encode(info))
+        XCTAssertEqual(roundTripped.bridgeOutdated, true)
+
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
+        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertNil(info.bridgeOutdated, "换上当前包里的桥接：不再报过期")
         XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: false), [], "没打开「允许打开本机终端」：不报")
     }
 

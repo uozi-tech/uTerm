@@ -12116,6 +12116,35 @@
         }
       }
     },
+    "Mac 上的 uTerm 已更新，这个控制台还在运行旧版桥接。重新启动后生效，或在 Mac 的终端里用 /mcp 重连以保留对话。" : {
+      "comment" : "iOS 控制台：Mac 升级后正在跑的桥接脚本还是旧的",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm on the Mac has been updated, and this console is still running an older bridge. Restart to apply it, or reconnect with /mcp in the Mac’s terminal to keep the conversation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac の uTerm が更新されましたが、このコンソールはまだ古いブリッジを実行しています。再起動して適用するか、Mac のターミナルで /mcp を使って再接続すると会話を維持できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac의 uTerm이 업데이트되었지만 이 콘솔은 아직 이전 브리지를 실행 중입니다. 다시 시작해 적용하거나, Mac의 터미널에서 /mcp로 다시 연결해 대화를 유지하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上的 uTerm 已更新，這個主控台還在執行舊版橋接。重新啟動後生效，或在 Mac 的終端機裡用 /mcp 重新連線以保留對話。"
+          }
+        }
+      }
+    },
     "Mac 上的 uTerm 正在重启，请稍后再试" : {
       "localizations" : {
         "en" : {
@@ -58912,6 +58941,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "根目錄 /"
+          }
+        }
+      }
+    },
+    "桥接已更新，这个控制台还在运行旧版。重新启动控制台生效，或在终端里用 /mcp 重连以保留对话。" : {
+      "comment" : "控制台：App 升级后正在跑的桥接脚本还是旧的",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The bridge has been updated, and this console is still running an older version. Restart the console to apply it, or reconnect with /mcp in the terminal to keep the conversation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブリッジが更新されましたが、このコンソールはまだ古いバージョンを実行しています。コンソールを再起動して適用するか、ターミナルで /mcp を使って再接続すると会話を維持できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "브리지가 업데이트되었지만 이 콘솔은 아직 이전 버전을 실행 중입니다. 콘솔을 다시 시작해 적용하거나, 터미널에서 /mcp로 다시 연결해 대화를 유지하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "橋接已更新，這個主控台還在執行舊版。重新啟動主控台即可生效，或在終端機裡用 /mcp 重新連線以保留對話。"
           }
         }
       }

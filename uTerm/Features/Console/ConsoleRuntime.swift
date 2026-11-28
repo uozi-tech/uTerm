@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import OSLog
@@ -58,6 +59,18 @@ final class ConsoleRuntime {
 
     /// holder 的命名空间：本机终端那个加后缀。Debug 构建各自分开（同 `LocalShellNamespace`）。
     nonisolated static var consoleNamespace: String { LocalShellNamespace.current + "-console" }
+
+    /// 当前 App 包里自带的 `uterm-console-bridge` 脚本内容摘要（SHA-256 前 16 位十六进制，同桥接的 `script_digest`）。
+    /// 进程生命周期内包内容不变，算一次缓存。
+    nonisolated static let bundledBridgeDigest: String? = {
+        guard let url = Bundle.main.url(forResource: "uterm-console-bridge", withExtension: nil),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return bridgeDigest(of: data)
+    }()
+
+    nonisolated static func bridgeDigest(of data: Data) -> String {
+        SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
 
     // MARK: - 查询
 

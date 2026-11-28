@@ -64,12 +64,17 @@ nonisolated public struct ConsoleBridgeHello: Codable, Sendable, Equatable {
     /// 桥接所在那个 Claude Code 会话的 ID（桥接从 `~/.claude/sessions/<父进程 pid>.json` 读）。Code 标签页的历史列表
     /// 据此把控制台自己的会话藏起来，不和控制台重复。会话里 `/clear` 换了 ID 时桥接会再发一次 hello。
     public var session: String?
+    /// 桥接进程启动时读进内存的脚本内容摘要（SHA-256 前 16 位十六进制）。App 拿它和包里自带的那份比，
+    /// 不一致（或旧桥接没报）说明 App 升级过、跑着的还是旧脚本。
+    public var digest: String?
 
-    public init(version: String, pid: Int32? = nil, transport: String? = nil, session: String? = nil) {
+    public init(version: String, pid: Int32? = nil, transport: String? = nil, session: String? = nil,
+                digest: String? = nil) {
         self.version = version
         self.pid = pid
         self.transport = transport
         self.session = session
+        self.digest = digest
     }
 }
 

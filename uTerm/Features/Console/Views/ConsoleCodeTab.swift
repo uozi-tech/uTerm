@@ -184,7 +184,7 @@ struct ConsoleDetailView: View {
 
     private var chat: some View {
         ConsoleChatView(hub: hub, isRunning: isRunning, onShowTerminal: { showsTerminal = true },
-                        directory: profile.directory)
+                        onRestart: { Task { await runtime.restart(profile.id) } }, directory: profile.directory)
     }
 
     private var header: some View {

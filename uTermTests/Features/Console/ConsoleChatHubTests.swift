@@ -127,6 +127,39 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertFalse(hub.isBridgeConnected)
     }
 
+    /// 正在跑的桥接不是当前 App 包里那一份（老桥接没报 digest，或摘要对不上）：连着时标过期，换上新桥接或断开后清掉。
+    func testBridgeOutdatedDetectsMissingAndMismatchedDigest() throws {
+        var clock = Date()
+        let expected = "0123456789abcdef"
+        let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
+                                 now: { clock }, expectedBridgeDigest: expected)
+        XCTAssertFalse(hub.isBridgeOutdated, "还没连上：不报过期")
+
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        XCTAssertTrue(hub.isBridgeOutdated, "没报 digest 的旧桥接：算过期")
+
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: "fedcba9876543210"))
+        XCTAssertTrue(hub.isBridgeOutdated, "摘要不一致（脚本改过但控制台没重启）：算过期")
+
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: expected))
+        XCTAssertFalse(hub.isBridgeOutdated, "摘要一致：不再报过期")
+
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        XCTAssertTrue(hub.isBridgeOutdated)
+        clock = clock.addingTimeInterval(ConsoleChatHub.bridgeTimeout + 1)
+        XCTAssertFalse(hub.isBridgeOutdated, "断开之后不报过期")
+
+        let unchecked = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
+                                       expectedBridgeDigest: nil)
+        unchecked.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        XCTAssertFalse(unchecked.isBridgeOutdated, "包里读不到脚本时不误报")
+
+        XCTAssertEqual(ConsoleRuntime.bridgeDigest(of: Data("abc".utf8)), "ba7816bf8f01cfea",
+                       "和桥接的 hashlib.sha256(...).hexdigest()[:16] 一致")
+        let bundled = try XCTUnwrap(ConsoleRuntime.bundledBridgeDigest)
+        XCTAssertEqual(bundled.count, 16)
+    }
+
     // MARK: 计划卡片
 
     private func postPlan(_ hub: ConsoleChatHub, id: String = "plan-1") throws -> ConsoleChatItem {

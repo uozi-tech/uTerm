@@ -72,7 +72,7 @@ final class ConsoleCatalogFixture {
 
     private func fill(_ hub: ConsoleChatHub) throws {
         hub.note("控制台已启动：acme-api")
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
         try hub.send(text: "今天有什么要我处理的？顺便看看这个报错截图。", files: [("error.png", Self.samplePNG)])
         try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: """
             截图里是 **1.4.2** 的旧问题，1.4.3 已经修了（`issue#96`）。

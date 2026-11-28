@@ -23,6 +23,7 @@ Python 3.9+ standard library only. stdout carries MCP JSON-RPC (one JSON
 object per line); diagnostics go to stderr.
 """
 
+import hashlib
 import json
 import os
 import socket
@@ -33,6 +34,23 @@ import time
 from datetime import datetime, timezone
 
 BRIDGE_VERSION = "2"
+
+
+def script_digest(path=None):
+    """SHA-256 prefix (16 lowercase hex chars) of the bridge script loaded into this process.
+
+    Computed once at import time so replacing the app bundle on disk cannot make an old
+    in-memory bridge report the new script's digest on reconnect.
+    """
+    path = path or os.path.abspath(__file__)
+    try:
+        with open(path, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+BRIDGE_DIGEST = script_digest()
 SERVER_NAME = "uterm-console"
 # 只认这几个「老」协议版本：Claude Code 把更新的版本算作 modern 时代，那个时代的连接没有主动推送的路，
 # channel 直接不注册（日志 "connection negotiated a modern protocol revision"）。别往这里加新版本。
@@ -351,6 +369,8 @@ class UTermTransport:
 
     def hello(self, session=None):
         hello = {"version": BRIDGE_VERSION, "pid": os.getpid(), "transport": self.name}
+        if BRIDGE_DIGEST:
+            hello["digest"] = BRIDGE_DIGEST
         if session:
             hello["session"] = session
         return self.request("console-hello", {"hello": hello})
@@ -677,8 +697,9 @@ class Bridge:
                     reported_session = session
                 wait = HOLD_POLL_SECONDS if self.held else POLL_SECONDS
                 result = self.transport.poll(cursor, wait)
-                for event in result.get("events") or []:
-                    self.deliver(event)
+                events = result.get("events") or []
+                if events:
+                    self.deliver_batch(events)
                 cursor = int(result.get("cursor", cursor))
                 self.flush_held()
                 backoff = 1.0
@@ -690,20 +711,30 @@ class Bridge:
                 backoff = min(backoff * 2, 15.0)
 
     def deliver(self, event):
-        kind = event.get("kind")
-        if kind in ("message", "plan_action"):
-            self.held.append(event)
-            self.flush_held()
-            # Still held: Claude is busy. Tell the chat once, so the maintainer knows it waits for this turn to end.
-            if kind == "message" and event in self.held and event.get("messageID"):
-                self.post_receipt([event["messageID"]], "queued")
-        elif kind == "permission_verdict":
-            request_id = event.get("requestID") or ""
-            behavior = event.get("behavior")
-            if behavior in ("allow", "deny") and request_id:
-                self.notify("notifications/claude/channel/permission",
-                            {"request_id": request_id, "behavior": behavior})
-        # Unknown kinds from a newer app are skipped.
+        self.deliver_batch([event])
+
+    def deliver_batch(self, events):
+        queued_messages = []
+        for event in events:
+            kind = event.get("kind")
+            if kind in ("message", "plan_action"):
+                self.held.append(event)
+                if kind == "message" and event.get("messageID"):
+                    queued_messages.append(event)
+            elif kind == "permission_verdict":
+                request_id = event.get("requestID") or ""
+                behavior = event.get("behavior")
+                if behavior in ("allow", "deny") and request_id:
+                    self.notify("notifications/claude/channel/permission",
+                                {"request_id": request_id, "behavior": behavior})
+            # Unknown kinds from a newer app are skipped.
+        self.flush_held()
+        # Still held: Claude is busy (or an earlier event in this poll just started a turn).
+        # Tell the chat once, so the maintainer knows it waits for this turn to end.
+        held_ids = {id(item) for item in self.held}
+        still_held = [event["messageID"] for event in queued_messages if id(event) in held_ids]
+        if still_held:
+            self.post_receipt(still_held, "queued")
 
     def base_meta(self, event):
         meta = {"chat_id": meta_value(self.transport_console_id()), "user": "maintainer",
@@ -785,10 +816,11 @@ class Bridge:
                 while (self.held and self.held[0].get("kind") == "plan_action"
                        and self.held[0].get("planID") == first.get("planID")):
                     batch.append(self.held.pop(0))
-                self.deliver_plan_actions(batch)
+                sent = self.deliver_plan_actions(batch)
             else:
                 self.deliver_message(first)
-            if self.session_record() is not None:
+                sent = True
+            if sent and self.session_record() is not None:
                 self.delivered_at = time.time()
 
     def deliver_plan_actions(self, events):
@@ -811,8 +843,8 @@ class Bridge:
             if action == "edit" and event.get("text"):
                 edits.append("New wording for %s:\n```\n%s\n```" % (key, event["text"].replace("```", "'''")))
         if not lines:
-            return
-        first = events[0]
+            return False
+        first = delivered[0]
         meta = self.base_meta(first)
         # Every press has its own id; the card's message id goes in card_id.
         meta.pop("message_id", None)
@@ -828,6 +860,7 @@ class Bridge:
                 meta["option"] = meta_value(only.get("option") or "")
         content = "\n".join(lines) + ("\n\n" + "\n\n".join(edits) if edits else "")
         self.notify("notifications/claude/channel", {"content": content, "meta": meta})
+        return True
 
     # -- main loop ---------------------------------------------------------
 
