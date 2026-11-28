@@ -39,6 +39,8 @@ final class ClaudeLiveSessionsTests: XCTestCase {
         XCTAssertTrue(sessions.allSatisfy { $0.tool == .claude && $0.directory == "/Users/a/proj" })
         XCTAssertEqual(sessions.first { $0.pid == 30511 }?.key.sessionID, "0944da93-5089-43e6-9797-1a5ae564fd41",
                        "会话 ID 不论大小写")
+        XCTAssertEqual(sessions.first { $0.pid == 30511 }?.startedAt, Date(timeIntervalSince1970: 1_795_698_458.761),
+                       "进程起来的时刻（毫秒）：Code 标签页里没定 ID 的新会话据此认出自己是哪个进程")
     }
 
     func testStatusWordsThatLookLikeWaiting() {
@@ -78,6 +80,26 @@ final class ClaudeLiveSessionsTests: XCTestCase {
         let sessions = try ClaudeLiveSessions.parse(output)
         XCTAssertEqual(sessions.count, 1)
         XCTAssertEqual(sessions.first?.state, .working)
+    }
+
+    /// 单次批量 `ps -o pid=,lstart= -p "$csv"` 段（`uterm-claude-live:ps`）：正确匹配每个 PID 的启动时间并过滤重用 PID。
+    func testParsesBatchedPSSectionAndFiltersReusedPIDs() throws {
+        let output = """
+        \(Self.begin)
+        \(ClaudeLiveSessions.psMarker)
+          30511 Thu Nov 26 13:07:37 2026
+             14 Fri Nov 27 02:11:08 2026
+             18 Fri Nov  6 13:07:37 2026
+        \(ClaudeLiveSessions.pidMarker) 30511
+        \(json(30511, "0944da93-5089-43e6-9797-1a5ae564fd41", status: "busy", procStart: "Thu Nov 26 13:07:37 2026"))
+        \(ClaudeLiveSessions.pidMarker) 14
+        \(json(14, "aaaaaaaa-0000-0000-0000-000000000014", status: "busy", procStart: "Thu Nov 26 13:07:37 2026"))
+        \(ClaudeLiveSessions.pidMarker) 18
+        \(json(18, "aaaaaaaa-0000-0000-0000-000000000018", status: "idle", procStart: "Fri Nov 6 13:07:38 2026"))
+        \(Self.end)
+        """
+        let sessions = try ClaudeLiveSessions.parse(output)
+        XCTAssertEqual(sessions.map(\.pid).sorted(), [18, 30511], "PID 14 启动时间对不上被剔除，其余两份命中批量 ps 表")
     }
 
     func testMissingDirectoryMeansNothingRunning() throws {

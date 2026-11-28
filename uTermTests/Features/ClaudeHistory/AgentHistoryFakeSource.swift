@@ -258,6 +258,12 @@ actor AgentHistoryFakeSource: AgentHistorySource {
         return "cd -- \(quoted) && " + (command ?? tool.rawValue)
     }
 
+    /// 同真的数据源：只有 Claude 收 `--session-id`；换了命令的（起真 shell 的用例）不带，照旧事后对记录。
+    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String? {
+        guard tool == .claude, command == nil, let plain = newSessionCommand(directory: directory) else { return nil }
+        return plain + " --session-id \(sessionID)"
+    }
+
     // MARK: 手写的条目
 
     static func turn(_ id: String, ask: String, answer: String, at date: Date) -> [AgentTranscriptItem] {

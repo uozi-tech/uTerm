@@ -104,10 +104,16 @@ actor AgentHistoryCompositeSource: AgentHistorySource {
     // MARK: 列表
 
     func projects() async throws -> [AgentHistoryProject] {
+        try await projects(waitsForAll: false)
+    }
+
+    /// 列项目。`waitsForAll == true`（侧栏已有缓存行可看、在后台静默重列时）跳过 `patience` 提前交卷，
+    /// 等所有工具齐了之后一次性合并，避免两波换血导致的列表跳动。
+    func projects(waitsForAll: Bool) async throws -> [AgentHistoryProject] {
         // 几种工具同时列，谁先列完谁先回来。每份结果带着它是哪种工具，按工具对号入座，不按回来的先后、也不靠排序还原：
         // build 1548–1556 实测装着的 Release 版里，Codex 那一格拿到的是别的工具列出来的项目（后面两格依次错开），
         // Claude Code 慢一步时它的项目也被当成 Codex 的，交给 Codex 去列，列出空的、不报错，侧栏整个空掉。
-        let results = await collectProjects()
+        let results = await collectProjects(waitsForAll: waitsForAll)
         var found: [AgentHistoryProject] = []
         var errors: [(AgentHistoryTool, any Error)] = []
         // 诊断：每种工具的数据源各回了几个项目、路径是不是在它自己的目录下（`.claude/`、`.codex/` 这类，只记对错）。
@@ -148,9 +154,9 @@ actor AgentHistoryCompositeSource: AgentHistorySource {
         case patienceOver
     }
 
-    /// 每种工具列项目（上一次没等完的接着等同一趟），等齐或者等够了（`patience`）就交出列完的那些，带着各自用了多久
-    /// （诊断：从这一次开始等算起）。没列完的记进 `pendingTools`。
-    private func collectProjects() async -> [AgentHistoryTool: (Result<[AgentHistoryProject], any Error>, Duration)] {
+    /// 每种工具列项目（上一次没等完的接着等同一趟），等齐或者等够了（`patience`，`waitsForAll` 时不等提前截断）
+    /// 就交出列完的那些，带着各自用了多久（诊断：从这一次开始等算起）。没列完的记进 `pendingTools`。
+    private func collectProjects(waitsForAll: Bool) async -> [AgentHistoryTool: (Result<[AgentHistoryProject], any Error>, Duration)] {
         let clock = ContinuousClock()
         let start = clock.now
         for source in sources where running[source.tool] == nil {
@@ -161,7 +167,7 @@ actor AgentHistoryCompositeSource: AgentHistorySource {
         for (tool, task) in waiting {
             Task { sink.yield(.done(tool, await task.result)) }
         }
-        if let patience {
+        if !waitsForAll, let patience {
             Task {
                 try? await Task.sleep(for: patience)
                 sink.yield(.patienceOver)
@@ -267,6 +273,10 @@ actor AgentHistoryCompositeSource: AgentHistorySource {
 
     nonisolated func newSessionCommand(directory: String) -> String? {
         sources[0].newSessionCommand(directory: directory)
+    }
+
+    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String? {
+        sources[0].newSessionCommand(directory: directory, sessionID: sessionID)
     }
 
     // MARK: 搜索

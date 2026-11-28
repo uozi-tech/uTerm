@@ -52,11 +52,12 @@ extension ClaudeHistoryTab {
     }
 
     /// 「＋」新会话：在这个标签页里起一个终端跑它。还没有记录，列表最顶上先放一行「新会话」占位。
-    func startNewInPlace(tool: AgentHistoryTool, command: String, directory: String,
+    /// `presetSessionID`：命令里已经定好的会话 ID（`AgentHistoryModel.newSessionLaunch`），认记录时按它认。
+    func startNewInPlace(tool: AgentHistoryTool, command: String, directory: String, presetSessionID: String? = nil,
                          container: ModelContainer, relay: HostKeyChallengeRelay) {
         restoredSelection = nil
         let run = runs.startNew(tool: tool, directory: directory, knownPaths: knownSessionPaths,
-                                terminal: runTerminalFactory(host))
+                                presetSessionID: presetSessionID, terminal: runTerminalFactory(host))
         launch(run, command: command, container: container, relay: relay)
         pollNewSessionsIfNeeded()
     }
@@ -229,7 +230,11 @@ extension ClaudeHistoryTab {
         let resumes = file.map { history.metadata[$0.path]?.isListed ?? true } ?? false
         let command: String
         let directory: String
-        if let stored = runStartCommands[id] {
+        var preset: String?
+        // 起的时候定了会话 ID 的新会话：换一个新 ID 再起（原样再打一次会撞上用过的那个）。
+        if !resumes, old.presetSessionID != nil, let fresh = history.newSessionLaunch(tool: old.tool, directory: old.directory) {
+            (command, directory, preset) = (fresh.command, old.directory, fresh.sessionID)
+        } else if let stored = runStartCommands[id] {
             command = stored
             directory = old.directory
         } else if resumes, let file, let plan = history.resumeCommand(for: file) {
@@ -241,7 +246,7 @@ extension ClaudeHistoryTab {
         }
         let run = runs.makeRun(tool: old.tool, directory: directory, sessionPath: resumes ? file?.path : nil,
                                sessionID: resumes ? file?.sessionID : nil, knownPaths: knownSessionPaths,
-                               terminal: runTerminalFactory(host))
+                               presetSessionID: preset, terminal: runTerminalFactory(host))
         guard let replaced = runs.replace(id, with: run) else { return }
         dispose(id, replaced)
         restoredSelection = nil
@@ -336,7 +341,8 @@ extension ClaudeHistoryTab {
         record.runs = included.map { run in
             CodeRunRecord(session: run.terminal.controller.hostSessionID, tool: run.tool, sessionID: run.sessionID,
                           directory: run.directory, startedAt: run.startedAt,
-                          showsTranscript: run.showsTerminal ? nil : true)
+                          showsTranscript: run.showsTerminal ? nil : true,
+                          presetSessionID: run.sessionID == nil ? run.presetSessionID : nil)
         }
         switch restoredSelection {
         case .run(let id, _):
@@ -370,6 +376,7 @@ extension ClaudeHistoryTab {
                   runs.run(for: term) == nil else { continue }
             let run = runs.restore(tool: tool, directory: saved.directory, startedAt: saved.startedAt,
                                    sessionID: saved.sessionID, showsTerminal: saved.showsTranscript != true,
+                                   presetSessionID: saved.sessionID == nil ? saved.presetSessionID : nil,
                                    terminal: term)
             start(term)
             watch(run.id)
@@ -492,35 +499,60 @@ extension ClaudeHistoryTab {
     /// 起新会话时列表里已经有的记录（认记录时不要它们，见 `CodeRunBoard.Run.knownPaths`）。
     var knownSessionPaths: Set<String> { Set(connection.history?.files.map(\.path) ?? []) }
 
-    /// 去主机上看新会话的记录写出来没有：只看对应工具最近的几个项目里、比 run 起来晚的那些（读它们的末尾拿工作目录），
-    /// 交给 `CodeRunBoard.reconcile` 认领。不碰列表本身（列表重读会闪），认下来后读一下标题（列表还没列出那份记录时，
-    /// 顶上那一行用它）。
+    /// 去主机上看新会话的记录写出来没有：
+    /// 1. 刷新主机 live 进程表（若允许跑命令），支持活进程认领与 `/clear` 自愈；
+    /// 2. 经 `AgentHistoryModel.refreshProjects(forDirectories:tools:)` 按等待目录定向列项目（不再截断为最近 4 个项目），
+    ///    连同已有列表记录汇总成候选集，交给 `CodeRunBoard.reconcile(_:live:)`；
+    /// 3. 认领成功后立即读标题并 `history.upsertSession(...)` 写回模型，让占位行无缝合入侧栏分组与记录视图。
     func matchNewSessions(includingEnded: Bool = false) async {
         guard let history = connection.history else { return }
-        let waiting = runs.runs.filter { $0.isNewSession && ($0.isRunning || includingEnded) }
+        let waiting = runs.runs.filter { $0.isNewSession && !$0.isMirrored && ($0.isRunning || includingEnded) }
         guard let earliest = waiting.map(\.startedAt).min() else { return }
-        let since = earliest.addingTimeInterval(-CodeRunBoard<TermTab>.matchSlack)
-        var candidates: [CodeRunBoard<TermTab>.Candidate] = []
-        var found: [String: (file: AgentHistorySessionFile, source: any AgentHistorySource)] = [:]
-        for tool in Set(waiting.map(\.tool)) {
-            guard let source = history.source(for: tool), let projects = try? await source.projects() else { continue }
-            let recent = projects.sorted(by: AgentHistoryProject.newestFirst).prefix(4)
-            for file in await source.allSessions(in: Array(recent)) where file.modifiedAt >= since {
-                let directory: String?
-                if let known = file.project.directory {
-                    directory = known
-                } else {
-                    directory = (try? await source.metadata(for: file))?.resumeDirectory
-                }
-                candidates.append(.init(path: file.path, sessionID: file.sessionID, tool: tool, directory: directory,
-                                        modifiedAt: file.modifiedAt))
-                found[file.path] = (file, source)
-                matchedFiles[file.path] = file
-            }
+        if history.allowsSearch {
+            _ = await history.refreshLiveSessions()
         }
-        for id in runs.reconcile(candidates) {
+        let targetDirs = Set(waiting.map(\.directory))
+        let targetTools = Set(waiting.map(\.tool))
+        let presetKeys = Set(waiting.compactMap { run in
+            run.presetSessionID.map { AgentLiveSession.Key(tool: run.tool, sessionID: $0.lowercased()) }
+        })
+        let liveKeys = Set(history.liveSessions.map(\.key))
+        let fresh = await history.refreshProjects(forDirectories: targetDirs, tools: targetTools)
+
+        let since = earliest.addingTimeInterval(-CodeRunBoard<TermTab>.matchSlack)
+        var byPath: [String: AgentHistorySessionFile] = [:]
+        for file in fresh + history.files where targetTools.contains(file.tool) {
+            if byPath[file.path] == nil { byPath[file.path] = file }
+        }
+
+        var candidates: [CodeRunBoard<TermTab>.Candidate] = []
+        var found: [String: (file: AgentHistorySessionFile, source: any AgentHistorySource, metadata: AgentHistorySessionMetadata?)] = [:]
+        for file in byPath.values {
+            let key = AgentLiveSession.Key(tool: file.tool, sessionID: file.sessionID.lowercased())
+            let isPresetOrLive = presetKeys.contains(key) || liveKeys.contains(key)
+            guard isPresetOrLive || file.modifiedAt >= since else { continue }
+            guard let source = history.source(for: file.tool) else { continue }
+            var info = history.metadata[file.path]
+            var directory = file.project.directory ?? info?.resumeDirectory ?? info?.lastDirectory
+            if directory == nil, !isPresetOrLive {
+                info = try? await source.metadata(for: file)
+                directory = info?.resumeDirectory ?? info?.lastDirectory
+            }
+            candidates.append(.init(path: file.path, sessionID: file.sessionID, tool: file.tool, directory: directory,
+                                    modifiedAt: file.modifiedAt))
+            found[file.path] = (file, source, info)
+            matchedFiles[file.path] = file
+        }
+        for id in runs.reconcile(candidates, live: history.liveSessions) {
             guard let path = runs.run(id: id)?.sessionPath, let hit = found[path] else { continue }
-            if let title = (try? await hit.source.metadata(for: hit.file))?.title { runTitles[id] = title }
+            let info: AgentHistorySessionMetadata?
+            if let existing = hit.metadata {
+                info = existing
+            } else {
+                info = try? await hit.source.metadata(for: hit.file)
+            }
+            if let title = info?.title { runTitles[id] = title }
+            history.upsertSession(hit.file, metadata: info)
         }
     }
 }

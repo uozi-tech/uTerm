@@ -62,6 +62,7 @@ final class CodeTabRunPlacementViewTests: XCTestCase {
                                       key: true, placement: .transparentOnScreen)
         let host = NSHostingView(rootView: AgentHistorySessionList(
             history: history, running: AgentHistoryRunning(rows: { runs }, onSelect: { _ in }))
+            .defaultAppStorage(defaults)
             .frame(width: 320, height: 700)
             .background(UD.card))
         host.frame = NSRect(x: 0, y: 0, width: 320, height: 700)

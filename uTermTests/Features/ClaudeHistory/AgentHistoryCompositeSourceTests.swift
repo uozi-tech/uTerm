@@ -370,6 +370,17 @@ final class AgentHistoryCompositeSourceTests: XCTestCase {
         XCTAssertNil(source.newSessionCommand(directory: "/tmp/a\nrm -rf ~"))
     }
 
+    /// 新会话带上定好的会话 ID（`--session-id`）：ID 只收 UUID 的形状，大写的改成小写（记录文件名是小写的）。
+    func testClaudeNewSessionCommandPresetsSessionID() {
+        let source = ClaudeHistorySource(provider: MockSFTP(), home: "/h")
+        let id = "0B7E5A1C-2D3F-4A5B-8C9D-0E1F2A3B4C5D"
+        XCTAssertEqual(source.newSessionCommand(directory: "/srv/shop", sessionID: id),
+                       "cd -- '/srv/shop' && claude --session-id \(id.lowercased())")
+        XCTAssertNil(source.newSessionCommand(directory: "/srv/shop", sessionID: "x; rm -rf ~"), "不是 UUID：不给命令")
+        XCTAssertNil(CodexHistorySource(provider: MockSFTP(), home: "/h")
+            .newSessionCommand(directory: "/srv/shop", sessionID: id), "Codex 收不了：照旧事后对记录")
+    }
+
     // MARK: 辅助
 
     /// 列表读完一批会话信息（假数据源立刻返回）。

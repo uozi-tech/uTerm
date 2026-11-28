@@ -190,7 +190,8 @@ final class CodeTabNewSessionTests: XCTestCase {
 
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, in: Self.infra))
         XCTAssertEqual(made.last?.directory, Self.infra, "在选的目录里起")
-        XCTAssertEqual(made.last?.command, "cd -- '\(Self.infra)' && claude")
+        let preset = try XCTUnwrap(run.presetSessionID, "Claude 起的时候就定好会话 ID")
+        XCTAssertEqual(made.last?.command, "cd -- '\(Self.infra)' && claude --session-id \(preset)")
         XCTAssertEqual(code.detail, .terminal(run.id), "之后同原来的新会话：右边换成它的终端")
         XCTAssertEqual(code.unlistedRuns(shown: Set(history.files.map(\.path))).map(\.id), [run.id],
                        "侧栏顶上出「新会话」那一行")

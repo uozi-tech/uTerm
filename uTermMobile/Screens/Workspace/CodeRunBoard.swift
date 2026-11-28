@@ -14,7 +14,8 @@ import Observation
 /// - 新会话（「＋」）一开始没有记录，`sessionPath` 为 nil，列表最顶上单独一行「新会话」（`unlistedRuns`）。
 ///   之后外面拿主机上的会话列表来 `reconcile`：同一种工具、工作目录相同、起的时候还不在列表里（`knownPaths`）、
 ///   修改时间不早于这个 run 起来之前 `matchSlack` 秒、还没被别的 run 认领的记录里，取修改时间最新的那份认下来
-///   （多个新会话按起来的先后依次认）。
+///   （多个新会话按起来的先后依次认）。起的时候就定好了会话 ID 的（`Run.presetSessionID`，Claude 的 `--session-id`）
+///   不猜：只认那个 ID 的记录，那份记录也不让别的新会话认走。
 ///   认下来之后它就是那份记录的 run（再「继续」那份记录回到它），顶上那一行拿掉，回到那份记录平常的那一行（置顶了在「置顶」，
 ///   否则在它那一组；不自动置顶）；
 ///   对不上的一直留着占位（不丢），同一份记录不会被两个 run 认领（不重复）。
@@ -37,13 +38,16 @@ final class CodeRunBoard<Terminal: AnyObject> {
         var showsTerminal = true
         /// 程序退出的时刻（很快就退出、留着给人看的那种）；还在跑为 nil。
         var endedAt: Date?
-        let terminal: Terminal
+        var terminal: Terminal
         /// 起的时候列表里已经有的记录：新会话认记录时不要它们（同一个目录里别的终端也在跑同一种工具时，它们一直在写，
         /// 修改时间比这个 run 起来还晚）。重新打开后接回的不知道，为空。
         var knownPaths: Set<String> = []
         /// 镜像的是接管的那台 Mac 上 Code 标签页里的会话（`adoptMirrored`）：id 就是 Mac 上的会话 id，记录、结束都照 Mac 报的，
         /// 本机不去认记录、不看程序退出。
         var isMirrored = false
+        /// 新会话起的时候就定好的会话 ID（`AgentHistoryModel.newSessionLaunch`，小写）：认记录时按它认，不按目录与时间猜。
+        /// 收不了这个参数的工具、继续的会话、重新打开后接回的为 nil。
+        var presetSessionID: String?
 
         /// 还没对上记录的新会话。App 重新打开后接回的会话先只有会话 ID（`sessionID`），列表读出来之后再找回记录
         ///（`resolveRestored`），这期间不算新会话、不去认别的记录。
@@ -103,10 +107,12 @@ final class CodeRunBoard<Terminal: AnyObject> {
     /// App 被系统结束后重新打开：把记下来的会话放回来（终端由外面带着原来的会话 id 去接回）。对上了记录的先只有
     /// 会话 ID（`sessionID`），记录等列表读出来再找回（`resolveRestored`）。
     @discardableResult
+    /// `presetSessionID`：还没对上记录的新会话起的时候定好的会话 ID（归档里记着），接回后照旧按它认。
     func restore(tool: AgentHistoryTool, directory: String, startedAt: Date, sessionID: String?,
-                 showsTerminal: Bool, terminal: Terminal) -> Run {
+                 showsTerminal: Bool, presetSessionID: String? = nil, terminal: Terminal) -> Run {
         let run = Run(id: UUID(), tool: tool, directory: directory, startedAt: startedAt, sessionID: sessionID,
-                      showsTerminal: showsTerminal || sessionID == nil, terminal: terminal)
+                      showsTerminal: showsTerminal || sessionID == nil, terminal: terminal,
+                      presetSessionID: presetSessionID?.lowercased())
         runs.append(run)
         return run
     }
@@ -146,9 +152,9 @@ final class CodeRunBoard<Terminal: AnyObject> {
     /// 「＋」新会话：总是新起一个（还没有记录可对）。
     @discardableResult
     func startNew(tool: AgentHistoryTool, directory: String, now: Date = Date(), knownPaths: Set<String> = [],
-                  terminal: Terminal) -> Run {
+                  presetSessionID: String? = nil, terminal: Terminal) -> Run {
         let run = Run(id: UUID(), tool: tool, directory: directory, startedAt: now, terminal: terminal,
-                      knownPaths: knownPaths)
+                      knownPaths: knownPaths, presetSessionID: presetSessionID?.lowercased())
         runs.append(run)
         focusedID = run.id
         return run
@@ -259,36 +265,103 @@ final class CodeRunBoard<Terminal: AnyObject> {
         return old.terminal
     }
 
-    /// 新起一个 run（不放进来，交给 `replace`）。
-    func makeRun(tool: AgentHistoryTool, directory: String, sessionPath: String?, sessionID: String?,
-                 now: Date = Date(), knownPaths: Set<String> = [], terminal: Terminal) -> Run {
-        Run(id: UUID(), tool: tool, directory: directory, startedAt: now, sessionPath: sessionPath, sessionID: sessionID,
-            terminal: terminal, knownPaths: knownPaths)
+    /// 镜像的会话重新接上（在 Mac 上断开或被别的设备接管之后，重新接管这台 Mac）：把旧终端换成新的，
+    /// 保留它在列表里的位置、选中状态、记录与「终端 / 记录」那一面。返回被换掉的旧终端（外面去关）；不是镜像或找不到为 nil。
+    @discardableResult
+    func replaceMirroredTerminal(_ id: UUID, with terminal: Terminal) -> Terminal? {
+        guard let index = runs.firstIndex(where: { $0.id == id }), runs[index].isMirrored else { return nil }
+        let old = runs[index].terminal
+        runs[index].terminal = terminal
+        return old
     }
 
-    /// 让还没对上记录的新会话认领记录（规则见类型注释）。已结束、留着画面的也认（认上了有对话的，外面再把它收回记录）。
-    /// 返回这一轮认下来的 run。
+    /// 新起一个 run（不放进来，交给 `replace`）。
+    func makeRun(tool: AgentHistoryTool, directory: String, sessionPath: String?, sessionID: String?,
+                 now: Date = Date(), knownPaths: Set<String> = [], presetSessionID: String? = nil,
+                 terminal: Terminal) -> Run {
+        Run(id: UUID(), tool: tool, directory: directory, startedAt: now, sessionPath: sessionPath, sessionID: sessionID,
+            terminal: terminal, knownPaths: knownPaths, presetSessionID: presetSessionID?.lowercased())
+    }
+
+    /// 让还没对上记录的新会话认领记录（规则见 `CodeRunSessionMatcher`）。已结束、留着画面的也认
+    ///（认上了有对话的，外面再把它收回记录）。同时支持活进程认领与 `/clear` 自愈。返回这一轮认下来的 run。
     @discardableResult
-    func reconcile(_ candidates: [Candidate]) -> [UUID] {
-        var claimed = Set(runs.compactMap(\.sessionPath))
+    func reconcile(_ candidates: [Candidate], live: [AgentLiveSession] = []) -> [UUID] {
+        let waiting = runs.filter { $0.isNewSession && !$0.isMirrored }
+        guard !waiting.isEmpty else { return [] }
+        let pending = waiting.map { run in
+            CodeRunSessionMatcher.PendingRun(
+                id: run.id,
+                tool: run.tool,
+                directory: run.directory,
+                startedAt: run.startedAt,
+                isRunning: run.isRunning,
+                knownPaths: run.knownPaths,
+                presetSessionID: run.presetSessionID)
+        }
+        let matcherCandidates = candidates.map { candidate in
+            CodeRunSessionMatcher.Candidate(
+                path: candidate.path,
+                sessionID: candidate.sessionID,
+                tool: candidate.tool,
+                directories: candidate.directory.map { [$0] } ?? [],
+                claudeProjectID: nil,
+                modifiedAt: candidate.modifiedAt)
+        }
+        let claimedPaths = Set(runs.compactMap(\.sessionPath))
+        var claimedSessionIDs = Set(runs.compactMap { $0.sessionID?.lowercased() })
+        for path in claimedPaths {
+            claimedSessionIDs.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
+        }
+        let outcome = CodeRunSessionMatcher.reconcile(
+            pending: pending,
+            candidates: matcherCandidates,
+            live: live,
+            claimedPaths: claimedPaths,
+            claimedSessionIDs: claimedSessionIDs,
+            matchSlack: Self.matchSlack,
+            ambiguousPolicy: .matchOldestFirst)
+
+        for (id, adoptedID) in outcome.adoptedSessionIDs {
+            guard let index = runs.firstIndex(where: { $0.id == id }) else { continue }
+            runs[index].presetSessionID = adoptedID
+        }
+        let byPath = Dictionary(candidates.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var matched: [UUID] = []
-        for index in runs.indices where runs[index].isNewSession && !runs[index].isMirrored {
-            let run = runs[index]
-            let pick = candidates
-                .filter { candidate in
-                    candidate.tool == run.tool && !claimed.contains(candidate.path)
-                        && !run.knownPaths.contains(candidate.path)
-                        && candidate.modifiedAt >= run.startedAt.addingTimeInterval(-Self.matchSlack)
-                        && candidate.directory.map { Self.sameDirectory($0, run.directory) } == true
-                }
-                .max { $0.modifiedAt < $1.modifiedAt }
-            guard let pick else { continue }
+        for run in waiting {
+            guard let path = outcome.matchedPaths[run.id],
+                  let pick = byPath[path],
+                  let index = runs.firstIndex(where: { $0.id == run.id }) else { continue }
             runs[index].sessionPath = pick.path
             runs[index].sessionID = pick.sessionID
-            claimed.insert(pick.path)
             matched.append(run.id)
         }
         return matched
+    }
+
+    /// 没定会话 ID 的新会话从主机上正在运行的进程认出自己的会话 ID，记成 `presetSessionID`（与 Mac 一致）。
+    func adoptLiveSessions(_ live: [AgentLiveSession]) {
+        guard !live.isEmpty else { return }
+        let waiting = runs.filter { $0.isNewSession && $0.isRunning && !$0.isMirrored && $0.presetSessionID == nil }
+        guard !waiting.isEmpty else { return }
+        let pending = waiting.map { run in
+            CodeRunSessionMatcher.PendingRun(
+                id: run.id,
+                tool: run.tool,
+                directory: run.directory,
+                startedAt: run.startedAt,
+                isRunning: run.isRunning,
+                knownPaths: run.knownPaths,
+                presetSessionID: run.presetSessionID)
+        }
+        var claimed = Set(runs.compactMap { $0.presetSessionID?.lowercased() ?? $0.sessionID?.lowercased() })
+        for path in runs.compactMap(\.sessionPath) {
+            claimed.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
+        }
+        for (id, sessionID) in CodeRunSessionMatcher.adopt(pending: pending, live: live, claimedSessionIDs: claimed) {
+            guard let index = runs.firstIndex(where: { $0.id == id }) else { continue }
+            runs[index].presetSessionID = sessionID
+        }
     }
 
     #if DEBUG

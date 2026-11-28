@@ -287,10 +287,10 @@ struct ClaudeHistorySessionBody: View {
     /// 面板里点了「开始」：收起面板，在选的目录里起选的工具（直连主机在这个标签页里，配对的 Mac 在它的 Code 标签页里
     /// 或者开终端标签页）。
     private func startNewSession(_ tool: AgentHistoryTool, in directory: String, history: AgentHistoryModel) {
-        guard let command = history.newSessionCommand(tool: tool, directory: directory) else { return }
+        guard let launch = history.newSessionLaunch(tool: tool, directory: directory) else { return }
         tab.chooseNewSessionDirectory(directory)
         tab.newSessionDraft = nil
-        startNew(tool, command: command, directory: directory)
+        startNew(tool, command: launch.command, directory: directory, presetSessionID: launch.sessionID)
     }
 
     /// 直连主机：就在这个标签页里起终端；配对的 Mac 认得 `codeTabAction` 就请它在它的 Code 标签页里开
@@ -312,14 +312,15 @@ struct ClaudeHistorySessionBody: View {
         }
     }
 
-    private func startNew(_ tool: AgentHistoryTool, command: String, directory: String) {
+    /// `presetSessionID`：命令里定好的会话 ID（在这个标签页里跑的据此认记录；交给配对的 Mac 的由 Mac 自己定）。
+    private func startNew(_ tool: AgentHistoryTool, command: String, directory: String, presetSessionID: String? = nil) {
         if tab.runsOnMacCodeTab {
             let (workspace, store) = (workspace, store)
             CodeTabRuns(tab: tab, onFailure: onFailure).perform(failureTitle: String(localized: "无法继续这个会话")) {
                 try await tab.startOnMac(tool: tool, directory: directory, workspace: workspace, store: store)
             }
         } else if tab.runsInPlace, let relay {
-            tab.startNewInPlace(tool: tool, command: command, directory: directory,
+            tab.startNewInPlace(tool: tool, command: command, directory: directory, presetSessionID: presetSessionID,
                                 container: context.container, relay: relay)
         } else {
             onRun(command, directory)
@@ -709,21 +710,19 @@ private struct ClaudeHistoryList: View {
     private var content: some View {
         AgentHistoryListContent(history: history,
                                 hasRuns: !(code?.board.runs.isEmpty ?? true) || !(code?.tab.consoles.isEmpty ?? true)) {
-            list(history.visibleFiles, pinned: history.pinnedFiles)
+            list(history.listSnapshot)
         }
     }
 
-    private func list(_ files: [AgentHistorySessionFile], pinned: [AgentHistorySessionFile]) -> some View {
-        // 按最后活跃时间排（在干活的自然在上面，跑完了停在原处），再分组（同 Mac）。
-        let ordered = AgentHistoryListing.orderedByActivity(files, activity: history.lastActivity(of:))
-        let listed = AgentHistoryListing.groups(ordered, by: grouping, metadata: history.metadata, pinned: pinned,
-                                                date: history.lastActivity(of:))
+    private func list(_ snapshot: AgentHistoryListSnapshot) -> some View {
+        // 快照已按有效活跃时间排好序，分组结果由模型记忆化缓存（不在视图热路径重复 O(N) 排序与分组）。
+        let listed = history.groups(by: grouping)
         // 跑着的会话（含已结束、留着画面的）不另起一块：有记录的在那一行上（置顶或它那一组）；还没有记录行的（刚开的
         // 新会话）在它那一组的最上面，哪一组都对不上的才在最顶上，它那一组排在前面（同 Mac）。
         let placement = AgentHistoryRunPlacement(runs: code?.board.runs ?? [], path: \.sessionPath, directory: \.directory,
                                                  tool: \.tool, groups: listed)
         // 主机上在跑的会话（在别处开的也算）行右端标状态，两路合起来（同 Mac）。
-        let host = history.hostRunStatuses
+        let host = snapshot.hostRunStatuses
         let groups = AgentHistoryListing.liftingNewRuns(listed, placement: placement, status: {
             CodeRunStatus.of(isEnded: !$0.isRunning, report: $0.terminal.programReport)
         })
@@ -767,7 +766,7 @@ private struct ClaudeHistoryList: View {
                             }
                         }
                     }
-                    AgentHistoryListFooter(history: history, listedCount: files.count)
+                    AgentHistoryListFooter(history: history, listedCount: snapshot.visibleFiles.count)
                 }
                 .padding(8)
             }

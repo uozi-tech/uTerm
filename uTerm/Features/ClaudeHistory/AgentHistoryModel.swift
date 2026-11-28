@@ -61,8 +61,10 @@ final class AgentHistoryModel {
     /// 折起来的组（`AgentHistoryGroup.id`）。只在内存里。
     var collapsedGroups: Set<String> = []
     private(set) var metadata: [String: AgentHistorySessionMetadata] = [:]
-    /// `files` 从头数起，信息已经读到的有几份。列表只显示这一段。
-    private(set) var resolvedCount = 0
+    /// 预计算的侧栏列表不可变快照：排序、续聊过滤、主机运行状态都在数据提交时算好一次，视图 `body` 直接消费。
+    private(set) var listSnapshot: AgentHistoryListSnapshot = .empty
+    /// `files` 从头数起，信息已经连续读到的有几份（兼容诊断读取）。
+    var resolvedCount: Int { listSnapshot.resolvedPrefixCount }
     private(set) var selectedFile: AgentHistorySessionFile?
     /// 选中会话的主对话。
     private(set) var transcript: AgentTranscriptModel?
@@ -79,10 +81,17 @@ final class AgentHistoryModel {
     @ObservationIgnored private let lookahead = 12
     /// 一批要让列表多出几行（窗口再高一屏也放不下这么多）。
     @ObservationIgnored private let pageRows = 24
-    /// 读到列表有这么多行为止。
-    @ObservationIgnored private var targetRows = 0
+    /// 当前列表展示窗口上限（按有效活跃时间排好序后的前 `displayLimit` 行）。
+    @ObservationIgnored private var displayLimit = 24
+    /// 批次提交元数据：一次攒够这么多条或等一个极短窗口统一提交，避免每读完一条就重排整棵列表。
+    @ObservationIgnored private let metadataBatchSize = 8
+    @ObservationIgnored private let metadataBatchDelay: Duration = .milliseconds(50)
+    @ObservationIgnored private var pendingMetadata: [String: (metadata: AgentHistorySessionMetadata, key: AgentHistorySessionFile.CacheKey?)] = [:]
+    @ObservationIgnored private var metadataCommitTask: Task<Void, Never>?
     /// 每份信息是照哪个（路径、大小、修改时间）读的：刷新后文件变了就重读。
     @ObservationIgnored private var metadataKeys: [String: AgentHistorySessionFile.CacheKey] = [:]
+    /// `files` 的 $O(1)$ 路径查找表（每次 `files` 更新时同步重建）。
+    @ObservationIgnored private var fileByPath: [String: AgentHistorySessionFile] = [:]
     @ObservationIgnored private var queued: [AgentHistorySessionFile] = []
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var failed: Set<String> = []
@@ -91,9 +100,14 @@ final class AgentHistoryModel {
     @ObservationIgnored private var pendingTools: Set<AgentHistoryTool> = []
     @ObservationIgnored private var followsPendingTools = false
     @ObservationIgnored private var listGeneration = 0
-    /// 看过的会话里读到的最新时间、主机上看到它在干活的最后那一刻（按路径）：切到别的会话之后、跑完了之后，
-    /// 列表那一行还用它（侧栏按它排，`lastActivity(of:)`）。重新列一次就清掉（列出来的修改时间已经是新的）。
-    private var seenActivity: [String: Date] = [:]
+    /// 单调递增的实时活跃时间（按路径）：看过对话的最新消息时刻、主机上看到它在干活的最后那一刻。
+    /// 持久化到 SQLite 索引库，后台重列不清空（仅在记录元数据追上时裁剪）；刻意标为 `@ObservationIgnored`，
+    /// 只有导致排序或主机状态真正变化时才更新 `listSnapshot`，避免每 4 秒轮询重绘整条侧栏。
+    @ObservationIgnored private var liveActivityRecorded: [String: Date] = [:]
+    /// 分组结果记忆化缓存（视图 `body` 里复用，避免每次重绘重跑 `projectGroups` / `disambiguatedTitles`）。
+    @ObservationIgnored private var snapshotRevision = 0
+    @ObservationIgnored private var metadataRevision = 0
+    @ObservationIgnored private var cachedGroups: CachedGroups?
     /// 打开着的对话多久看一次文件末尾（测试换成不真睡的）。
     @ObservationIgnored let followTiming: AgentTranscriptFollowTiming
     /// 平台说对话现在看不看得见（`setTranscriptVisible`）。
@@ -105,6 +119,7 @@ final class AgentHistoryModel {
     let allowsSearch: Bool
 
     isolated deinit {
+        metadataCommitTask?.cancel()
         searchTask?.cancel()
         livePolling?.cancel()
     }
@@ -122,45 +137,78 @@ final class AgentHistoryModel {
         self.allowsSearch = allowsSearch
     }
 
-    /// 列表里显示的：已经读过的那一段里要列出来的。后台重列后排进这一段、还没读到信息的（新写出来的记录）先不显示，
-    /// 读到了再出来（见 `setScope`）。
-    /// 后来接着在另一份记录里往下聊了的不出（见 `AgentHistoryContinuation`）：同一个对话只有一行。
-    var visibleFiles: [AgentHistorySessionFile] {
-        files.prefix(resolvedCount).filter {
-            (metadata[$0.path]?.isListed ?? false) && !AgentHistoryContinuation.isSuperseded($0, in: files, metadata: metadata)
-                && !hiddenSessionIDs.contains($0.sessionID)
+    private struct CachedGroups {
+        let snapshotRevision: Int
+        let metadataRevision: Int
+        let grouping: AgentHistoryGrouping
+        let pinKeys: [AgentHistoryPinKey]
+        let hiddenSessionIDs: Set<String>
+        let dayStart: Date
+        let groups: [AgentHistoryGroup]
+    }
+
+    /// 列表里显示的：预计算快照里已按有效活跃时间降序排好、截断到 `displayLimit` 的行。
+    /// 不再受 `files[0]` 未读完的队头阻塞；后来接着在另一份记录里往下聊了的不出（见 `AgentHistoryContinuation`）。
+    var visibleFiles: [AgentHistorySessionFile] { listSnapshot.visibleFiles }
+
+    /// 不在列表里出的会话（按会话 ID）：Mac 的 Code 标签页把控制台自己的会话藏起来（控制台在侧栏顶上单独一组）。
+    var hiddenSessionIDs: Set<String> = [] {
+        didSet {
+            guard hiddenSessionIDs != oldValue else { return }
+            rebuildListSnapshot()
+            fill()
         }
     }
 
-    /// 不在列表里出的会话（按会话 ID）：Mac 的 Code 标签页把控制台自己的会话藏起来（控制台在侧栏顶上单独一组）。
-    var hiddenSessionIDs: Set<String> = []
-
-    /// 列表最上面「置顶」一组的行（按用户排的顺序；已经按「显示」筛过，还没读到信息的、找不到的不在里面）。
-    /// 置顶的那份后来接着在另一份记录里往下聊了：这一行换成最新那一份。
+    /// 列表最上面「置顶」一组的行（按用户排的顺序；$O(P)$ 查索引，已随续聊链换到最新一份、滤掉隐藏会话）。
     var pinnedFiles: [AgentHistorySessionFile] {
         guard let pins else { return [] }
-        var seen: Set<String> = []
-        return AgentHistoryPinning.resolved(pins.keys, in: files, metadata: metadata)
-            .map { latestPart(of: $0) ?? $0 }
-            .filter { !hiddenSessionIDs.contains($0.sessionID) && seen.insert($0.path).inserted }
+        return listSnapshot.pinnedFiles(for: pins.keys, metadata: metadata, hiddenSessionIDs: hiddenSessionIDs)
     }
 
-    /// 这份记录后来接着在哪一份里往下聊（顺着走到最新那一份）；没有为 nil。
+    /// 按指定分组方式返回列表分组（已带「置顶」组且已按有效活跃时间排好序），结果按快照与元数据版本记忆化缓存。
+    func groups(by grouping: AgentHistoryGrouping, now: Date = Date(),
+                calendar: Calendar = .current) -> [AgentHistoryGroup] {
+        let snapshot = listSnapshot
+        let pinKeys = pins?.keys ?? []
+        let hidden = hiddenSessionIDs
+        let dayStart = grouping == .date ? calendar.startOfDay(for: now) : .distantPast
+        if let cached = cachedGroups,
+           cached.snapshotRevision == snapshotRevision,
+           cached.metadataRevision == metadataRevision,
+           cached.grouping == grouping,
+           cached.pinKeys == pinKeys,
+           cached.hiddenSessionIDs == hidden,
+           cached.dayStart == dayStart {
+            return cached.groups
+        }
+        let pinned = snapshot.pinnedFiles(for: pinKeys, metadata: metadata, hiddenSessionIDs: hidden)
+        let groups = AgentHistoryListing.groups(
+            snapshot.visibleFiles, by: grouping, metadata: metadata, pinned: pinned,
+            date: lastActivity(of:), now: now, calendar: calendar)
+        cachedGroups = CachedGroups(
+            snapshotRevision: snapshotRevision, metadataRevision: metadataRevision,
+            grouping: grouping, pinKeys: pinKeys, hiddenSessionIDs: hidden,
+            dayStart: dayStart, groups: groups)
+        return groups
+    }
+
+    /// 这份记录后来接着在哪一份里往下聊（顺着走到最新那一份）；没有为 nil（$O(1)$）。
     func latestPart(of file: AgentHistorySessionFile) -> AgentHistorySessionFile? {
-        AgentHistoryContinuation.latest(of: file, in: files, metadata: metadata)
+        listSnapshot.continuation.latest(of: file)
     }
 
-    /// 记录顶上「看之前的 / 后来的那段」的入口。
+    /// 记录顶上「看之前的 / 后来的那段」的入口（$O(1)$）。
     func continuationLink(of file: AgentHistorySessionFile) -> AgentHistoryContinuation.Link? {
-        AgentHistoryContinuation.link(of: file, in: files, metadata: metadata)
+        listSnapshot.continuation.link(of: file)
     }
 
     /// 置顶的会话可能排在很后面（很久没动过）：不等列表翻到它，先把它们的信息读出来，「置顶」一组一打开就是齐的。
     /// 范围换了、筛选换了、置顶变了（别的窗口改的）时调。
     func readPinnedMetadata() {
         guard let pins, !pins.keys.isEmpty, !files.isEmpty else { return }
-        let wanted = Set(pins.keys)
-        let pinned = files.filter { wanted.contains(AgentHistoryPinKey($0)) && needsRead($0) }
+        let index = listSnapshot.continuation
+        let pinned = pins.keys.compactMap { index.file(for: $0) }.filter(needsRead)
         guard !pinned.isEmpty else { return }
         for file in pinned.reversed() where !inFlight.contains(file.path) && !failed.contains(file.path) {
             queued.removeAll { $0.path == file.path }
@@ -169,10 +217,8 @@ final class AgentHistoryModel {
         pump()
     }
 
-    /// 读过信息、不列出来的（桌面版等）有几个。
-    var hiddenCount: Int {
-        files.reduce(0) { $0 + ((metadata[$1.path]?.isListed == false) ? 1 : 0) }
-    }
+    /// 读过信息、不列出来的（桌面版等）有几个（$O(1)$）。
+    var hiddenCount: Int { listSnapshot.hiddenCount }
 
     // MARK: - 几种工具
 
@@ -362,13 +408,22 @@ final class AgentHistoryModel {
                 + "\(effectiveTools.map(\.rawValue).sorted().joined(separator: ","))）"
             AppLogger.notice(message, category: AgentHistoryLog.category)
         }
-        files = filtered
+        setFiles(filtered)
         queued.removeAll()
-        resolvedCount = 0
-        advanceResolved()
-        targetRows = max(targetRows, pageRows)
+        displayLimit = max(displayLimit, pageRows)
+        rebuildListSnapshot()
         readPinnedMetadata()
         fill()
+    }
+
+    private func setFiles(_ next: [AgentHistorySessionFile]) {
+        files = next
+        var index: [String: AgentHistorySessionFile] = [:]
+        index.reserveCapacity(next.count)
+        for file in next where index[file.path] == nil {
+            index[file.path] = file
+        }
+        fileByPath = index
     }
 
     /// 搜索时不参与的工具：范围里有它的会话，但它的记录没法在主机上搜。
@@ -425,21 +480,28 @@ final class AgentHistoryModel {
         availableTools = cached.availableTools
         metadata = cached.metadata
         metadataKeys = cached.metadataKeys
+        metadataRevision += 1
+        liveActivityRecorded = cached.liveActivity
         scope = .all
         listedFiles = cached.listedFiles
-        files = cached.listedFiles.filter(passesToolFilter)
+        setFiles(cached.listedFiles.filter(passesToolFilter))
+        displayLimit = max(pageRows, cached.shownRows)
         phase = .ready
-        resolvedCount = 0
-        advanceResolved()
-        targetRows = max(pageRows, cached.shownRows)
+        rebuildListSnapshot()
+        readPinnedMetadata()
     }
 
     /// 把这一份列表记进缓存（只记「全部项目」的）。列完、列表多出行、关掉时调。
+    /// 列表尚在加载元数据而可见行数为 0 时不覆盖旧缓存，避免重启落空。
     func storeInCache() {
         guard let cacheKey, scope == .all, phase == .ready else { return }
+        let shown = listSnapshot.visibleFiles.count
+        if shown == 0, !listedFiles.isEmpty, (!inFlight.isEmpty || !queued.isEmpty || !pendingMetadata.isEmpty) {
+            return
+        }
         AgentHistoryListCache.shared.store(cacheKey, AgentHistoryListCache.Entry(
             projects: projects, availableTools: availableTools, listedFiles: listedFiles, metadata: metadata,
-            metadataKeys: metadataKeys, shownRows: visibleFiles.count))
+            metadataKeys: metadataKeys, shownRows: shown, liveActivity: liveActivityRecorded))
     }
 
     /// 重新列项目与会话。读过的信息按缓存键复用（文件没变就不再读）。
@@ -456,11 +518,19 @@ final class AgentHistoryModel {
                 + "记录 \(filesBefore) → \(files.count)，显示 \(shownBefore) → \(visibleFiles.count)）"
             AppLogger.notice(message, category: AgentHistoryLog.category)
         }
+        let hasVisibleContent = !listSnapshot.visibleFiles.isEmpty
         if showsLoading || phase != .ready { phase = .loading }
         do {
-            let found = try await source.projects()
-            projects = found
             let composite = source as? AgentHistoryCompositeSource
+            // 侧栏已有缓存行可看、在后台静默重列时，跳过 patience 提前截断，等全部工具一次合入，消除两波跳动；
+            // 冷启动无缓存时照旧优先交出快的工具。
+            let found: [AgentHistoryProject]
+            if let composite, !showsLoading, hasVisibleContent {
+                found = try await composite.projects(waitsForAll: true)
+            } else {
+                found = try await source.projects()
+            }
+            projects = found
             toolFailures = await composite?.failures ?? [:]
             pendingTools = await composite?.pendingTools ?? []
             let present = Set(found.map(\.tool))
@@ -478,8 +548,13 @@ final class AgentHistoryModel {
                 // 列完的几种一个项目都没有，还有没列完的：接着显示「正在读取」，等它列完。
                 if !pendingTools.isEmpty { return }
                 phase = .empty
-                files = []
                 listedFiles = []
+                setFiles([])
+                queued.removeAll()
+                pendingMetadata.removeAll()
+                metadataCommitTask?.cancel()
+                metadataCommitTask = nil
+                rebuildListSnapshot()
                 if let query = search?.query { startSearch(query) }
                 return
             }
@@ -581,7 +656,7 @@ final class AgentHistoryModel {
             return
         }
         let shownBefore = visibleFiles.count
-        adopt(listed, shownBefore: previousScope.isSameRange(as: newScope) ? resolvedCount : 0)
+        adopt(listed, sameRange: previousScope.isSameRange(as: newScope))
         if shownBefore > 0, visibleFiles.isEmpty {
             let message = "历史会话：换上新列表后一行都不显示了（\(newScope == .all ? "全部" : "一个项目")，"
                 + "列到 \(listed.count) 份，筛完 \(files.count) 份，已读 \(resolvedCount)，"
@@ -621,8 +696,7 @@ final class AgentHistoryModel {
         guard generation == listGeneration, !isListing, !refreshed.isEmpty else { return }
         let kept = listedFiles.filter { !refreshed.contains(AgentHistoryProjectKey($0.project)) }
         let shownBefore = visibleFiles.count
-        adopt(kept + fresh, shownBefore: resolvedCount,
-              refreshed: Set(fresh.map(\.path)))
+        adopt(kept + fresh, sameRange: true, refreshed: Set(fresh.map(\.path)))
         if shownBefore > 0, visibleFiles.isEmpty {
             let message = "历史会话：重读 \(refreshed.count) 个项目后一行都不显示了（留着 \(kept.count) 份、新列 \(fresh.count) 份，"
                 + "筛完 \(files.count) 份，已读 \(resolvedCount)）"
@@ -630,37 +704,144 @@ final class AgentHistoryModel {
         }
     }
 
-    /// 换上新列出来的记录。`shownBefore`：原来显示到第几份（同一个范围重列时），0 = 从头显示。
-    /// `refreshed`：只重列了一部分时，刚列过的那些（只清它们记下的时间）；nil = 全部重列过。
-    private func adopt(_ listed: [AgentHistorySessionFile], shownBefore: Int, refreshed: Set<String>? = nil) {
-        // 换了范围就从头显示；同一个范围重列（后台刷新）时，已经显示着的行一行都不收：
-        // 数一数原来显示到第几份（都读过信息），新列表里数到同样多份读过的为止都算已经显示。中间新冒出来的（新写出的记录）
-        // 先不显示、读到信息再出来；文件变了的照旧显示上次读到的标题，后台重读（`needsRead`）。
-        // 先后只在这里定（数据源、合并、补回来的各给各的顺序）：同一刻的也有固定的先后，重列不换位置。
-        listedFiles = listed.sorted(by: AgentHistorySessionFile.newestFirst)
-        files = listedFiles.filter(passesToolFilter)
-        // 列表里的修改时间是刚列的了，之前记的不再需要（正开着的那份照样从对话里取）。
-        if let refreshed {
-            for path in refreshed { seenActivity[path] = nil }
-            failed.subtract(refreshed)
-        } else {
-            seenActivity.removeAll()
-            failed.removeAll()
-        }
-        resolvedCount = 0
-        if shownBefore > 0 {
-            var known = 0
-            while resolvedCount < files.count, known < shownBefore {
-                if metadata[files[resolvedCount].path] != nil { known += 1 }
-                resolvedCount += 1
+    /// 针对指定工作目录与工具定向刷新项目（不截断为前 4 个最新项目），返回刚列出的会话并合并进当前列表。
+    /// 供 Code 标签页等待新会话认领记录时调用：即使目标目录不是最近 4 个项目、或是首次使用的新目录也能立刻发现。
+    @discardableResult
+    func refreshProjects(forDirectories directories: Set<String>,
+                         tools: Set<AgentHistoryTool>) async -> [AgentHistorySessionFile] {
+        guard !tools.isEmpty else { return [] }
+        let generation = listGeneration
+        let normalizedDirs = Set(directories.map { ClaudeProjectPath.normalized($0) ?? $0 })
+        var claudeEncoded: Set<String> = []
+        for dir in normalizedDirs {
+            claudeEncoded.insert(ClaudeProjectPath.encode(dir))
+            if dir.hasPrefix("/private/") {
+                claudeEncoded.insert(ClaudeProjectPath.encode(String(dir.dropFirst("/private".count))))
+            } else if dir.hasPrefix("/var/") || dir.hasPrefix("/tmp/") || dir.hasPrefix("/etc/") {
+                claudeEncoded.insert(ClaudeProjectPath.encode("/private" + dir))
             }
         }
-        advanceResolved()
-        // 同一个范围里重列（后台）：接着读到原来要读到的行数。不能压回当时的行数：滚到底读下一批的途中赶上一次重列，
-        // 这一批就停在半路，底下的「正在读取」一直露着、不再叫 `loadMore`，转圈卡住（用户报的）。
-        targetRows = shownBefore > 0 ? max(pageRows, visibleFiles.count, targetRows) : pageRows
-        // 已经显示的那一段里没读过的、文件变了的，先读。
-        for file in files.prefix(resolvedCount).reversed() where needsRead(file) {
+
+        func matchingProjects(for tool: AgentHistoryTool, in pool: [AgentHistoryProject]) async -> [AgentHistoryProject] {
+            let mine = pool.filter { $0.tool == tool }
+            guard !mine.isEmpty else { return [] }
+            var matched: [AgentHistoryProjectKey: AgentHistoryProject] = [:]
+            for project in mine {
+                if let dir = project.directory.flatMap(ClaudeProjectPath.normalized), normalizedDirs.contains(dir) {
+                    matched[AgentHistoryProjectKey(project)] = project
+                } else if tool == .claude, claudeEncoded.contains(project.id) {
+                    matched[AgentHistoryProjectKey(project)] = project
+                }
+            }
+            if let part = source(for: tool) {
+                for dir in normalizedDirs {
+                    if let hit = await part.project(containing: dir, among: mine) {
+                        matched[AgentHistoryProjectKey(hit)] = hit
+                    }
+                }
+            }
+            return Array(matched.values)
+        }
+
+        var targets: [AgentHistoryProjectKey: AgentHistoryProject] = [:]
+        var discoveredProjects: [AgentHistoryProject] = []
+        for tool in tools {
+            var pool = projects.filter { $0.tool == tool }
+            if let part = source(for: tool), let latest = try? await part.projects() {
+                discoveredProjects += latest
+                pool = latest
+            }
+            var hits = await matchingProjects(for: tool, in: pool)
+            // 如按目录对不上（例如 Codex 某些旧项目目录未知、或符号链目录换算不同），退回该工具最近改过的几个项目。
+            if hits.isEmpty {
+                hits = Array(pool.sorted(by: AgentHistoryProject.newestFirst).prefix(4))
+            }
+            for project in hits {
+                targets[AgentHistoryProjectKey(project)] = project
+            }
+        }
+
+        if !discoveredProjects.isEmpty, generation == listGeneration {
+            var merged = Dictionary(projects.map { (AgentHistoryProjectKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+            for project in discoveredProjects { merged[AgentHistoryProjectKey(project)] = project }
+            projects = merged.values.sorted(by: AgentHistoryProject.newestFirst)
+        }
+
+        var fresh: [AgentHistorySessionFile] = []
+        var refreshed: Set<AgentHistoryProjectKey> = []
+        for (key, project) in targets {
+            guard let listed = try? await source.sessions(in: project) else { continue }
+            fresh += listed
+            refreshed.insert(key)
+        }
+        if generation == listGeneration, !isListing, !refreshed.isEmpty, phase == .ready, scope == .all {
+            let kept = listedFiles.filter { !refreshed.contains(AgentHistoryProjectKey($0.project)) }
+            adopt(kept + fresh, sameRange: true, refreshed: Set(fresh.map(\.path)))
+        }
+        return fresh
+    }
+
+    /// 将刚刚发现或认领到的单份会话记录立即写入列表与索引，无需等待整轮重列。
+    func upsertSession(_ file: AgentHistorySessionFile, metadata info: AgentHistorySessionMetadata? = nil) {
+        listedFiles.removeAll { $0.path == file.path }
+        listedFiles.append(file)
+        if !availableTools.contains(file.tool) {
+            let present = Set(availableTools).union([file.tool])
+            availableTools = AgentHistoryTool.allCases.filter { present.contains($0) }
+        }
+        if let info {
+            metadata[file.path] = info
+            metadataKeys[file.path] = file.cacheKey
+            pendingMetadata[file.path] = nil
+            failed.remove(file.path)
+            metadataRevision += 1
+        }
+        listedFiles.sort(by: effectiveNewestFirst)
+        setFiles(listedFiles.filter(passesToolFilter))
+        if phase == .empty { phase = .ready }
+        if info == nil, needsRead(file), !inFlight.contains(file.path) {
+            queued.removeAll { $0.path == file.path }
+            queued.insert(file, at: 0)
+            pump()
+        }
+        rebuildListSnapshot()
+        storeInCache()
+    }
+
+    /// 换上新列出来的记录。`sameRange`：是不是同一个范围的后台刷新（保留现有展示窗口行数）。
+    /// `refreshed`：只重列了一部分时，刚列过的那些；nil = 全部重列过。
+    private func adopt(_ listed: [AgentHistorySessionFile], sameRange: Bool, refreshed: Set<String>? = nil) {
+        // 清理已过时的在途待提交元数据；未过时的留着一起生效。
+        let incomingByPath = Dictionary(listed.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        for (path, pending) in pendingMetadata {
+            if let nextFile = incomingByPath[path], let key = pending.key, key == nextFile.cacheKey {
+                metadata[path] = pending.metadata
+                metadataKeys[path] = key
+                metadataRevision += 1
+            }
+        }
+        pendingMetadata.removeAll()
+        metadataCommitTask?.cancel()
+        metadataCommitTask = nil
+
+        if let refreshed {
+            failed.subtract(refreshed)
+        } else {
+            failed.removeAll()
+        }
+        // 不再清空 `liveActivityRecorded`：只在文件已消失或记录元数据时间戳追上时裁剪，避免后台重列把刚跑完的会话掉下去。
+        pruneLiveActivity(validPaths: Set(incomingByPath.keys))
+
+        listedFiles = listed.sorted(by: effectiveNewestFirst)
+        setFiles(listedFiles.filter(passesToolFilter))
+
+        // 同一个范围里重列（后台）：保留原来展示窗口上限，滚到底读下一批途中赶上重列不压回。
+        displayLimit = sameRange ? max(pageRows, displayLimit) : pageRows
+        rebuildListSnapshot()
+
+        // 展示窗口里没读过的、文件变了的优先排在队头读。
+        let prioritySlice = files.prefix(min(files.count, displayLimit))
+        for file in prioritySlice.reversed() where needsRead(file) {
             guard !inFlight.contains(file.path) else { continue }
             queued.removeAll { $0.path == file.path }
             queued.insert(file, at: 0)
@@ -672,45 +853,104 @@ final class AgentHistoryModel {
         if let selectedFile, file(at: selectedFile.path) == nil { select(nil) }
     }
 
-    /// 后面还有没读的记录（列表底下画「正在读取」），或者后台重列后排进已显示那一段的新记录还没读到。
-    var hasMore: Bool {
-        resolvedCount < files.count || files.prefix(resolvedCount).contains { metadata[$0.path] == nil }
+    /// 排序比较：优先用已知最后一条消息时间与实时活跃时间（大者），未知时退回文件修改时间；打平按 `newestFirst`。
+    private func effectiveSortActivity(of file: AgentHistorySessionFile) -> Date {
+        let base = metadata[file.path]?.lastActivity ?? pendingMetadata[file.path]?.metadata.lastActivity ?? file.modifiedAt
+        if let live = liveActivityRecorded[file.path], live > base { return live }
+        return base
     }
 
-    /// 再往后读一批：读到列表多出一批行，或者读完为止。列表滚到底时调。
-    ///
-    /// 上一批还没读够时不起作用：行是一份一份冒出来的，列表还短的时候底下那行一直露着、每多一行就又调一次，
-    /// 不挡的话目标跟着行数往上涨，一路读下去停不住。
-    func loadMore() {
-        let shown = visibleFiles.count
-        guard hasMore, shown >= targetRows else { return }
-        targetRows = shown + pageRows
-        fill()
+    private func effectiveNewestFirst(_ a: AgentHistorySessionFile, _ b: AgentHistorySessionFile) -> Bool {
+        let left = effectiveSortActivity(of: a)
+        let right = effectiveSortActivity(of: b)
+        if left != right { return left > right }
+        return AgentHistorySessionFile.newestFirst(a, b)
     }
 
-    private func advanceResolved() {
-        while resolvedCount < files.count, metadata[files[resolvedCount].path] != nil {
-            resolvedCount += 1
+    private func pruneLiveActivity(validPaths: Set<String>? = nil) {
+        for (path, recorded) in liveActivityRecorded {
+            if let validPaths, !validPaths.contains(path) {
+                liveActivityRecorded[path] = nil
+                continue
+            }
+            if let messageAt = metadata[path]?.lastActivity, messageAt >= recorded {
+                liveActivityRecorded[path] = nil
+            }
         }
     }
 
-    /// 行数还没到目标就接着读：已读那一段后面的 `lookahead` 份排上队。
+    /// 后面还有没展示的已读记录，或者还有未读/待提交元数据的记录。
+    var hasMore: Bool {
+        if listSnapshot.allEligibleOrdered.count > displayLimit { return true }
+        if !pendingMetadata.isEmpty { return true }
+        return files.contains { metadata[$0.path] == nil && !failed.contains($0.path) }
+    }
+
+    /// 再往后展开一批：若本地已索引行充足则 0ms 立即展开，不足则触发增量读取。列表滚到底时调。
+    ///
+    /// 不再用 `shown >= targetRows` 阻断（`hiddenSessionIDs` / `continuedIn` 会把行数缩少导致死锁），
+    /// 改为只在当前页确实仍在拉取元数据时节流。
+    func loadMore() {
+        guard hasMore else { return }
+        if listSnapshot.allEligibleOrdered.count < displayLimit {
+            if inFlight.isEmpty && queued.isEmpty && pendingMetadata.isEmpty {
+                fill()
+            }
+            return
+        }
+        displayLimit = listSnapshot.visibleFiles.count + pageRows
+        rebuildListSnapshot()
+        fill()
+        storeInCache()
+    }
+
+    /// 尚未提交的批次里，预计会新增多少条符合列出条件的行（防止 `fill` 过度排队）。
+    private func pendingEligibleCount() -> Int {
+        var count = 0
+        for (path, pending) in pendingMetadata where metadata[path] == nil && pending.metadata.isListed {
+            if let file = fileByPath[path], !hiddenSessionIDs.contains(file.sessionID) {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    /// 窗口内有未读/变更记录，或有效行数还没够 `displayLimit` 就接着排队读。
     private func fill() {
-        guard hasMore, visibleFiles.count < targetRows else { return }
-        for candidate in files[resolvedCount..<min(files.count, resolvedCount + lookahead)] {
-            enqueue(candidate)
+        guard !files.isEmpty else { return }
+        let haveEligible = listSnapshot.allEligibleOrdered.count + pendingEligibleCount()
+        let deficit = max(0, displayLimit - haveEligible)
+        let budget = deficit > 0
+            ? max(metadataConcurrency, min(lookahead, deficit + metadataConcurrency))
+            : lookahead
+
+        var active = queued.count + inFlight.count
+        let topWindow = min(files.count, displayLimit)
+        for file in files.prefix(topWindow) where needsRead(file) {
+            if active >= budget { break }
+            if enqueue(file) { active += 1 }
+        }
+        if deficit > 0, active < budget, topWindow < files.count {
+            for file in files[topWindow...] where needsRead(file) {
+                if active >= budget { break }
+                if enqueue(file) { active += 1 }
+            }
         }
         pump()
     }
 
-    private func enqueue(_ file: AgentHistorySessionFile) {
-        guard needsRead(file), !inFlight.contains(file.path), !queued.contains(where: { $0.path == file.path }) else { return }
+    @discardableResult
+    private func enqueue(_ file: AgentHistorySessionFile) -> Bool {
+        guard needsRead(file), !inFlight.contains(file.path),
+              !queued.contains(where: { $0.path == file.path }) else { return false }
         queued.append(file)
+        return true
     }
 
     /// 这一份的信息还没读过，或者读的是文件变之前的样子（大小、修改时间不一样了）。读失败过的这一趟不再读。
     private func needsRead(_ file: AgentHistorySessionFile) -> Bool {
-        metadataKeys[file.path] != file.cacheKey && !failed.contains(file.path)
+        if let pending = pendingMetadata[file.path], pending.key == file.cacheKey { return false }
+        return metadataKeys[file.path] != file.cacheKey && !failed.contains(file.path)
     }
 
     private func pump() {
@@ -726,33 +966,94 @@ final class AgentHistoryModel {
 
     private func finished(_ file: AgentHistorySessionFile, _ result: AgentHistorySessionMetadata?) {
         inFlight.remove(file.path)
-        // 读的时候文件又变了（中途刷新过）：这份信息是旧的，丢掉重读。
+        // 读的时候文件又变了（例如活跃会话持续追加）：如果完全没有旧元数据，先用刚读到的作临时展示（不更新 metadataKeys），
+        // 再重排入队，避免活跃文件一直变化导致列表长期空白。
         if let current = self.file(at: file.path), current.cacheKey != file.cacheKey {
+            if let result, metadata[file.path] == nil, pendingMetadata[file.path] == nil {
+                pendingMetadata[file.path] = (result, nil)
+                scheduleMetadataCommit()
+            }
             enqueue(current)
             pump()
             fill()
             return
         }
         if let result {
-            metadataKeys[file.path] = file.cacheKey
-            metadata[file.path] = result
-        } else if metadata[file.path] != nil {
+            failed.remove(file.path)
+            pendingMetadata[file.path] = (result, file.cacheKey)
+        } else if metadata[file.path] != nil || pendingMetadata[file.path] != nil {
             // 读过、这次重读失败（辅助程序一时连不上、断线）：留着上次读到的（标题不退回「（无标题）」），
             // 这一趟不再读，下次重列时再读（`failed` 在重列时清掉，`metadataKeys` 没跟上文件，还会再读）。
             failed.insert(file.path)
         } else {
-            metadataKeys[file.path] = file.cacheKey
             // 读不了的（文件刚被删、没权限）照样列着，标题显示文件名。不反复重试。
             failed.insert(file.path)
-            metadata[file.path] = AgentHistorySessionMetadata(title: nil, isListed: true, lastDirectory: nil,
-                                                              resumeDirectory: file.project.directory,
-                                                              gitBranch: nil, lastActivity: nil)
+            let fallback = AgentHistorySessionMetadata(title: nil, isListed: true, lastDirectory: nil,
+                                                       resumeDirectory: file.project.directory,
+                                                       gitBranch: nil, lastActivity: nil)
+            pendingMetadata[file.path] = (fallback, file.cacheKey)
         }
-        let before = resolvedCount
-        advanceResolved()
         pump()
+        if pendingMetadata.count >= metadataBatchSize || (queued.isEmpty && inFlight.isEmpty) {
+            commitPendingMetadata()
+        } else {
+            scheduleMetadataCommit()
+            fill()
+        }
+    }
+
+    private func scheduleMetadataCommit() {
+        guard metadataCommitTask == nil, !pendingMetadata.isEmpty else { return }
+        let delay = metadataBatchDelay
+        metadataCommitTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.commitPendingMetadata()
+        }
+    }
+
+    private func commitPendingMetadata() {
+        metadataCommitTask?.cancel()
+        metadataCommitTask = nil
+        guard !pendingMetadata.isEmpty else {
+            fill()
+            return
+        }
+        let batch = pendingMetadata
+        pendingMetadata = [:]
+        var changed = false
+        for (path, entry) in batch {
+            if metadata[path] != entry.metadata {
+                metadata[path] = entry.metadata
+                changed = true
+            }
+            if let key = entry.key {
+                metadataKeys[path] = key
+            }
+        }
+        pruneLiveActivity()
+        if changed { metadataRevision += 1 }
+        rebuildListSnapshot()
         fill()
-        if resolvedCount != before || (queued.isEmpty && inFlight.isEmpty) { storeInCache() }
+        if !listSnapshot.visibleFiles.isEmpty || (queued.isEmpty && inFlight.isEmpty) {
+            storeInCache()
+        }
+    }
+
+    private func rebuildListSnapshot() {
+        let next = AgentHistoryListSnapshot(
+            files: files,
+            metadata: metadata,
+            hiddenSessionIDs: hiddenSessionIDs,
+            liveSessions: liveSessions,
+            displayLimit: displayLimit,
+            activity: lastActivity(of:))
+        if next != listSnapshot {
+            listSnapshot = next
+            snapshotRevision += 1
+        } else if cachedGroups?.metadataRevision != metadataRevision {
+            cachedGroups = nil
+        }
     }
 
     // MARK: - 删除
@@ -769,7 +1070,7 @@ final class AgentHistoryModel {
         guard let part = source(for: file.tool), part.supportsDelete else { throw AgentHistoryDeleteError.unsupported }
         var parts: [AgentHistorySessionFile] = []
         var current = file
-        while let previous = AgentHistoryContinuation.previous(of: current, in: files, metadata: metadata),
+        while let previous = listSnapshot.continuation.previous(of: current),
               !parts.contains(where: { $0.path == previous.path }) {
             parts.append(previous)
             current = previous
@@ -793,6 +1094,8 @@ final class AgentHistoryModel {
         guard let part = source(for: file.tool), part.supportsRename else { throw AgentHistoryDeleteError.renameUnsupported }
         try await part.rename(file, to: trimmed)
         metadata[file.path]?.title = trimmed
+        metadataRevision += 1
+        rebuildListSnapshot()
         storeInCache()
     }
 
@@ -801,35 +1104,39 @@ final class AgentHistoryModel {
         let path = file.path
         if selectedFile?.path == path { select(nil) }
         listedFiles.removeAll { $0.path == path }
-        if let index = files.firstIndex(where: { $0.path == path }) {
-            files.remove(at: index)
-            if index < resolvedCount { resolvedCount -= 1 }
-        }
+        setFiles(files.filter { $0.path != path })
         metadata[path] = nil
         metadataKeys[path] = nil
-        seenActivity[path] = nil
+        pendingMetadata[path] = nil
+        liveActivityRecorded[path] = nil
         queued.removeAll { $0.path == path }
         failed.remove(path)
         search?.sessions.removeAll { $0.file.path == path }
+        metadataRevision += 1
+        rebuildListSnapshot()
         // 同一个会话（工具 + ID）别处还有一份记录（回退过的 Codex 线程）就还留着置顶。
         let key = AgentHistoryPinKey(file)
         if let pins, pins.isPinned(key), self.file(for: key) == nil { pins.unpin(key) }
-        advanceResolved()
         fill()
         storeInCache()
     }
 
-    /// 列表（`files`）里这一份记录；没列到（还没重列、被「显示」筛掉）或 `path` 为 nil 时为 nil。
+    /// 列表（`files`）里这一份记录；没列到（还没重列、被「显示」筛掉）或 `path` 为 nil 时为 nil（$O(1)$）。
     /// 选中的会话必须在 `files` 里：重列、改「显示」时不在里面的选中会被取消（`setShownTools`、`adopt`）。
     func file(at path: String?) -> AgentHistorySessionFile? {
         guard let path else { return nil }
-        return files.first { $0.path == path }
+        return fileByPath[path]
     }
 
-    /// 列表里对上这个键（工具 + 会话 ID）的记录；同一个键有好几份时取第一份（列表新的在前）。
+    /// 列表里对上这个键（工具 + 会话 ID）的记录；同一个键有好几份时取第一份（$O(1)$）。
     func file(for key: AgentHistoryPinKey?) -> AgentHistorySessionFile? {
         guard let key else { return nil }
-        return files.first { AgentHistoryPinKey($0) == key }
+        return listSnapshot.continuation.file(for: key)
+    }
+
+    /// 按工具 + 会话 ID（不分大小写）$O(1)$ 查列表里的记录。
+    func file(tool: AgentHistoryTool, sessionID: String) -> AgentHistorySessionFile? {
+        listSnapshot.continuation.file(tool: tool, sessionID: sessionID)
     }
 
     func select(_ file: AgentHistorySessionFile?) {
@@ -838,9 +1145,9 @@ final class AgentHistoryModel {
     }
 
     /// 列表里这个会话那一行该用的更新的时间：正开着的取对话已加载内容里最新那条的（实时跟随时跟着变），看过又切走的
-    /// 取切走时记下的。不比列表里记的（`recordedActivity`）新就是 nil。
+    /// 或主机上看到它在干活的取记下的。不比列表里记的（`recordedActivity`）新就是 nil。
     func liveActivity(of file: AgentHistorySessionFile) -> Date? {
-        var latest = seenActivity[file.path]
+        var latest = liveActivityRecorded[file.path]
         if selectedFile?.path == file.path, let open = transcript?.lastActivity, latest.map({ open > $0 }) ?? true {
             latest = open
         }
@@ -855,17 +1162,27 @@ final class AgentHistoryModel {
         metadata[file.path]?.lastActivity ?? file.modifiedAt
     }
 
-    /// 侧栏排序、按日期分组、行上写的时间都用它（`AgentHistoryListing.orderedByActivity`）：
-    /// 最后一条消息的时间（`recordedActivity`）与 `liveActivity` 取新的。
+    /// 侧栏排序、按日期分组、行上写的时间都用它：最后一条消息的时间（`recordedActivity`）与 `liveActivity` 取新的。
     func lastActivity(of file: AgentHistorySessionFile) -> Date {
         liveActivity(of: file) ?? recordedActivity(of: file)
+    }
+
+    /// 记录一次实时活跃时间（只增不减），仅当确实影响列表排序或可见集合时更新快照。
+    private func recordLiveActivity(_ date: Date, for path: String) {
+        if liveActivityRecorded[path].map({ date > $0 }) ?? true {
+            liveActivityRecorded[path] = date
+            rebuildListSnapshot()
+        }
     }
 
     /// 要换掉正开着的对话了：记下在它里面读到的最新时间。
     private func rememberActivity() {
         guard let transcript, let seen = transcript.lastActivity else { return }
         let path = transcript.file.path
-        seenActivity[path] = max(seen, seenActivity[path] ?? seen)
+        if liveActivityRecorded[path].map({ seen > $0 }) ?? true {
+            liveActivityRecorded[path] = seen
+            rebuildListSnapshot()
+        }
     }
 
     /// 打开一份对话：`hit` 为 nil 从末尾打开，否则从命中那一行打开并高亮它。
@@ -881,6 +1198,9 @@ final class AgentHistoryModel {
         let pager = hit.map { source.transcript(for: file, around: $0.anchor) } ?? source.transcript(for: file)
         let model = AgentTranscriptModel(file: file, pager: pager, source: source, target: .session(file),
                                          followTiming: followTiming, opensAt: hit?.itemID)
+        model.onActivity = { [weak self] date in
+            self?.recordLiveActivity(date, for: file.path)
+        }
         transcript = model
         applyStatusLineWindow()
         updateFollowing()
@@ -892,6 +1212,8 @@ final class AgentHistoryModel {
         if metadata[session.file.path] == nil {
             metadata[session.file.path] = session.metadata
             metadataKeys[session.file.path] = session.file.cacheKey
+            metadataRevision += 1
+            rebuildListSnapshot()
         }
         if selectedFile?.path == session.file.path, let transcript, transcript.items.contains(where: { $0.id == hit.itemID }) {
             if !subagentStack.isEmpty {
@@ -1070,30 +1392,40 @@ final class AgentHistoryModel {
     @ObservationIgnored var liveTiming = AgentHistoryLiveTiming.standard
     @ObservationIgnored private var livePolling: Task<Void, Never>?
 
-    /// 记录路径 → 主机上那个会话此刻的状态。列表与本设备 Code 标签页里的状态合起来用（`CodeRunStatus.merging`），
-    /// 在干活的还记下最后活跃时间（`noteWorkingSessions`）。
-    var hostRunStatuses: [String: CodeRunStatus] {
-        AgentHistoryLiveRuns.statuses(liveSessions, files: files, metadata: metadata)
-    }
+    /// 记录路径 → 主机上那个会话此刻的状态（直接从预计算快照读取，$O(1)$）。
+    var hostRunStatuses: [String: CodeRunStatus] { listSnapshot.hostRunStatuses }
 
-    /// 读一次。读到了返回 true（没变就不动 `liveSessions`，列表不重画）；读不到留着上一次的，返回 false。
+    /// 读一次。读到了返回 true（没变且顺序未变时不动 `listSnapshot`，列表不重画）；读不到留着上一次的，返回 false。
     /// `now`：这一趟读到的时刻（测试给定）。
     @discardableResult
     func refreshLiveSessions(now: Date = Date()) async -> Bool {
         guard let found = try? await source.liveSessions() else { return false }
         let ordered = AgentLiveSession.ordered(found)
-        if ordered != liveSessions { liveSessions = ordered }
-        noteWorkingSessions(at: now)
+        let liveChanged = ordered != liveSessions
+        if liveChanged { liveSessions = ordered }
+        let statuses = AgentHistoryLiveRuns.statuses(ordered, index: listSnapshot.continuation)
+        let activityChanged = noteWorkingSessions(at: now, statuses: statuses)
+        if liveChanged || activityChanged {
+            let previous = listSnapshot
+            rebuildListSnapshot()
+            if listSnapshot != previous { storeInCache() }
+        }
         return true
     }
 
-    /// 主机上正在干活的会话：最后活跃时间记成这一刻。记录的修改时间要等下一次重列才新，不记的话在跑的会话排不上去；
+    /// 主机上正在干活的会话：最后活跃时间记成这一刻（只增不减）。记录的修改时间要等下一次重列才新，不记的话在跑的会话排不上去；
     /// 跑完了（停在输入框、等人、退出）不再更新，行停在最后一次看到它干活的位置，不往下跳。
-    private func noteWorkingSessions(at now: Date) {
-        for (path, status) in hostRunStatuses {
+    @discardableResult
+    private func noteWorkingSessions(at now: Date, statuses: [String: CodeRunStatus]) -> Bool {
+        var changed = false
+        for (path, status) in statuses {
             guard case .program(let record) = status, record.state == .working else { continue }
-            if seenActivity[path].map({ $0 < now }) ?? true { seenActivity[path] = now }
+            if liveActivityRecorded[path].map({ $0 < now }) ?? true {
+                liveActivityRecorded[path] = now
+                changed = true
+            }
         }
+        return changed
     }
 
     /// 平台告诉它列表现在露没露着：Mac 是侧栏摆着（收成窄轨、切走了标签页、App 进了后台都不算），iOS 是标签在前台、
@@ -1178,6 +1510,16 @@ final class AgentHistoryModel {
     /// 在 `directory` 里新开一个某种工具的会话要敲的命令；那种工具不在终端里用、或者目录不合法为 nil。
     func newSessionCommand(tool: AgentHistoryTool, directory: String) -> String? {
         source(for: tool)?.newSessionCommand(directory: directory)
+    }
+
+    /// 新开一个会话：命令行收得了会话 ID 的工具（Claude Code 的 `--session-id`）先定好 ID，带着它起；
+    /// 收不了的退回普通的新会话命令，`sessionID` 为 nil（事后再去对记录）。
+    func newSessionLaunch(tool: AgentHistoryTool, directory: String) -> (command: String, sessionID: String?)? {
+        let sessionID = UUID().uuidString.lowercased()
+        if let command = source(for: tool)?.newSessionCommand(directory: directory, sessionID: sessionID) {
+            return (command, sessionID)
+        }
+        return newSessionCommand(tool: tool, directory: directory).map { ($0, nil) }
     }
 
     /// 「＋」新会话能选的工具：这台主机上有记录的（一种都没有就是建了数据源的那几种），能在终端里新开的。
@@ -1274,6 +1616,8 @@ final class AgentTranscriptModel {
     @ObservationIgnored private var contentEpoch = 0
     /// 界面报的：用户是不是停在底部（跟着新内容走）。
     @ObservationIgnored private(set) var followsTail = true
+    /// 读到更新的活动时间戳时通知外层列表（单调更新 `liveActivityRecorded`）。
+    @ObservationIgnored var onActivity: ((Date) -> Void)?
 
     /// `opensAt`：从这一条（搜索命中）所在的行打开，`pager` 也要是从那一行读的（`transcript(for:around:)`）。
     init(file: AgentHistorySessionFile, pager: any AgentTranscriptPaging, source: (any AgentHistorySource)? = nil,
@@ -1397,7 +1741,10 @@ final class AgentTranscriptModel {
     private func noteActivity(_ new: [AgentTranscriptItem], arrivedNow: Bool) {
         guard !new.isEmpty else { return }
         guard let candidate = new.compactMap(\.timestamp).max() ?? (arrivedNow ? followTiming.date() : nil) else { return }
-        if lastActivity.map({ candidate > $0 }) ?? true { lastActivity = candidate }
+        if lastActivity.map({ candidate > $0 }) ?? true {
+            lastActivity = candidate
+            onActivity?(candidate)
+        }
     }
 
     /// 高亮这一条并让界面滚过去（它已经读进来了）。

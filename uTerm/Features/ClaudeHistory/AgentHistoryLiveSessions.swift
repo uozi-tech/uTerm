@@ -25,6 +25,9 @@ nonisolated struct AgentLiveSession: Hashable, Sendable {
     /// 它的工作目录；没写为 nil。
     let directory: String?
     let state: State
+    /// 进程起来的时刻（Claude Code 记的 `startedAt`，主机的钟）；没写为 nil。Code 标签页里没定会话 ID 的新会话据此认出
+    /// 自己是哪个进程（`CodeTabModel.adoptLiveSessions`）。
+    var startedAt: Date? = nil
 
     /// 侧栏里按什么画、怎么排（规则同 Code 标签页里的会话，见 `CodeRunStatus`）：正在干活 = 运行中（灰色呼吸灯），
     /// 空闲不标，等人处理 = 黄点，没报 = 同还没报过状态的会话（不标，排在停在输入框的那一档）。
@@ -61,16 +64,17 @@ nonisolated enum AgentHistoryLiveRuns {
     static func statuses(_ live: [AgentLiveSession], files: [AgentHistorySessionFile],
                          metadata: [String: AgentHistorySessionMetadata]) -> [String: CodeRunStatus] {
         guard !live.isEmpty else { return [:] }
-        let wanted = Set(live.map(\.key))
-        var byKey: [AgentLiveSession.Key: AgentHistorySessionFile] = [:]
-        for file in files {
-            let key = AgentLiveSession.Key(tool: file.tool, sessionID: file.sessionID.lowercased())
-            if wanted.contains(key), byKey[key] == nil { byKey[key] = file }
-        }
+        return statuses(live, index: AgentHistoryContinuationIndex(files: files, metadata: metadata))
+    }
+
+    /// 复用已构建好的 $O(1)$ 索引，以 $O(L)$ 把主机 live 会话映射到列表路径。
+    static func statuses(_ live: [AgentLiveSession], index: AgentHistoryContinuationIndex) -> [String: CodeRunStatus] {
+        guard !live.isEmpty else { return [:] }
         var result: [String: CodeRunStatus] = [:]
+        result.reserveCapacity(live.count)
         for session in live {
-            guard let file = byKey[session.key] else { continue }
-            let target = AgentHistoryContinuation.latest(of: file, in: files, metadata: metadata) ?? file
+            guard let file = index.byLowerKey[session.key] else { continue }
+            let target = index.latest(of: file) ?? file
             result[target.path] = CodeRunStatus.merging(result[target.path], host: session.runStatus)
         }
         return result

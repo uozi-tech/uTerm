@@ -209,21 +209,35 @@ struct AgentHistorySessionRow: View {
     var renaming: AgentHistoryRenaming? = nil
 
     var body: some View {
-        let activity = history.liveActivity(of: file)
         let rename = renaming?.state(of: file, in: history)
         let title: String = if case .saving(let title) = rename { title } else {
             AgentHistoryText.sessionTitle(file, metadata: metadata)
         }
         let editor: AgentHistoryTitleEditor? = if case .editing(let editor) = rename { editor } else { nil }
-        // 悬停提示与读屏里的「几分钟前」到点重算（数据没变也会过时），同各处的时间（`AgentSessionTimeText`）。
-        TimelineView(AgentSessionTimeSchedule(interval: AgentSessionTimeText.refreshInterval)) { _ in
-            AgentHistoryTitleRow(title: title, tool: showsTool ? file.tool : nil, isSelected: isSelected,
-                                 indicator: AgentHistoryRunIndicator(status()),
-                                 detail: AgentHistoryText.sessionSubtitle(file, metadata: metadata, showsProject: true,
-                                                                          activity: activity),
-                                 editor: editor)
-                .help(Text(verbatim: AgentHistoryText.sessionRowHelp(file, metadata: metadata, activity: activity)))
-        }
+        let indicator = AgentHistoryRunIndicator(status())
+        AgentHistoryTitleRow(title: title, tool: showsTool ? file.tool : nil, isSelected: isSelected,
+                             indicator: indicator, editor: editor)
+            .modifier(AgentHistoryRowTimeMeta(history: history, file: file, metadata: metadata, indicator: indicator))
+    }
+}
+
+/// 只订阅共享 `AgentSessionTimeClock` 的轻量叶子修饰：刷新悬停提示与无障碍里的「几分钟前」，不触发行主体的布局重算。
+private struct AgentHistoryRowTimeMeta: ViewModifier {
+    let history: AgentHistoryModel
+    let file: AgentHistorySessionFile
+    let metadata: AgentHistorySessionMetadata?
+    let indicator: AgentHistoryRunIndicator
+
+    func body(content: Content) -> some View {
+        let _ = AgentSessionTimeClock.shared.tick
+        let activity = history.liveActivity(of: file)
+        let detail = AgentHistoryText.sessionSubtitle(file, metadata: metadata, showsProject: true, activity: activity)
+        let value = [indicator.label, detail].compactMap { $0 }.joined(separator: " · ")
+        content
+            .accessibilityValue(Text(verbatim: value))
+            .help(Text(verbatim: AgentHistoryText.sessionRowHelp(file, metadata: metadata, activity: activity)))
+            .onAppear { AgentSessionTimeClock.shared.acquire() }
+            .onDisappear { AgentSessionTimeClock.shared.release() }
     }
 }
 
