@@ -6725,6 +6725,7 @@
       }
     },
     "%lld 个分组 · %lld 个标签页" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6954,6 +6955,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 個檔案已存在，要取代嗎？"
+          }
+        }
+      }
+    },
+    "%lld 个标签页 · %lld 个窗格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabs: %1$lld · Panes: %2$lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld 個のタブ · %2$lld 個のペイン"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭 %1$lld개 · 패널 %2$lld개"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld 個分頁 · %2$lld 個窗格"
           }
         }
       }
@@ -19801,6 +19830,7 @@
       }
     },
     "仅一个分组" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -19824,6 +19854,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "僅一個群組"
+          }
+        }
+      }
+    },
+    "仅一个窗格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only one pane"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペインは 1 つのみ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "패널이 하나뿐임"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅一個窗格"
           }
         }
       }
@@ -30772,6 +30830,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "向右分割"
+          }
+        }
+      }
+    },
+    "向右分屏：在这台 Mac 上新开一个终端放在旁边" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Right: open a new terminal on this Mac next to this one"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右に分割：この Mac で新しいターミナルを開いて隣に置きます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽으로 분할: 이 Mac에서 새 터미널을 열어 옆에 둡니다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向右分割：在這台 Mac 上新開一個終端機放在旁邊"
           }
         }
       }
