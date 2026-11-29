@@ -49,6 +49,8 @@ final class ConsoleChatHub {
     @ObservationIgnored private let expectedBridgeDigest: String?
     /// 多久没来算断开（测试换成短的）。
     @ObservationIgnored private let contactTimeout: TimeInterval
+    /// 往这个控制台的终端里敲 `/compact <留下什么>`（`ConsoleRuntime` 接上）。返回是否有终端可敲。
+    @ObservationIgnored var typeCompact: ((String) -> Bool)?
 
     /// 多久没有 poll 算断开。比 `ConsoleWire.maxPollSeconds` 长一截：桥接回完一次马上再问，中间只隔几毫秒。
     nonisolated static let bridgeTimeout: TimeInterval = 75
@@ -377,6 +379,18 @@ final class ConsoleChatHub {
         case ConsoleWire.PostKind.receipt:
             applyReceipt(post.receipt)
             return nil
+        case ConsoleWire.PostKind.compact:
+            guard let keep = ConsoleWire.compactInstructions(post.text) else { return nil }
+            let typed = typeCompact?(keep) ?? false
+            let text = typed
+                ? String(localized: "Claude 在压缩上下文（已在终端里执行 /compact）",
+                         comment: "控制台聊天：Claude 自己要求压缩上下文，App 替它在终端里敲了 /compact")
+                : String(localized: "Claude 想压缩上下文，但控制台的终端不在，没有执行",
+                         comment: "控制台聊天：Claude 要求压缩上下文，但这个控制台没有在跑的终端")
+            let item = ConsoleChatItem(role: .system, kind: .status, text: text)
+            items.append(item)
+            changed()
+            return item
         default:
             // 新版桥接的新种类：旧 App 不认，忽略，不报错（线格式只加不改）。
             return nil

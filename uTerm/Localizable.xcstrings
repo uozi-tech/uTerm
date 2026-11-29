@@ -4147,7 +4147,6 @@
     },
     "%@ 重置" : {
       "comment" : "用量明细：额度几时重置",
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10843,6 +10842,35 @@
         }
       }
     },
+    "Claude 在压缩上下文（已在终端里执行 /compact）" : {
+      "comment" : "控制台聊天：Claude 自己要求压缩上下文，App 替它在终端里敲了 /compact",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is compacting its context (ran /compact in the terminal)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude がコンテキストを圧縮しています（ターミナルで /compact を実行しました）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 컨텍스트를 압축하는 중입니다(터미널에서 /compact 실행)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 正在壓縮上下文（已在終端機裡執行 /compact）"
+          }
+        }
+      }
+    },
     "Claude 已连上聊天" : {
       "comment" : "控制台聊天：桥接进程连上了",
       "localizations" : {
@@ -10955,6 +10983,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 已結束。訊息會排著，重新啟動後交給 Claude。"
+          }
+        }
+      }
+    },
+    "Claude 想压缩上下文，但控制台的终端不在，没有执行" : {
+      "comment" : "控制台聊天：Claude 要求压缩上下文，但这个控制台没有在跑的终端",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude asked to compact its context, but the console's terminal isn't running, so nothing was done"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude がコンテキストの圧縮を求めましたが、コンソールのターミナルが動いていないため実行しませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 컨텍스트 압축을 요청했지만 콘솔의 터미널이 실행 중이 아니어서 실행하지 않았습니다"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 想壓縮上下文，但主控台的終端機不在，沒有執行"
           }
         }
       }
