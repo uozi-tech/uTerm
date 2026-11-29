@@ -5,13 +5,11 @@ import UPaneGroups
 /// 终端窗口的标题栏：红绿灯右边一条标签条（SSH、本机、配对的 Mac 的标签混排），后面是「＋」，右端是 `trailing`
 ///（端口转发、Agent 跟着当前 SSH 标签走，文件、屏幕跟着当前 Mac 的标签走，分屏）。
 ///
-/// 「＋」点一下和当前标签同一种（同一台主机 / 本机 shell / 同一台 Mac），按住出菜单：本机终端（主目录、最近的工作区）、
-/// Code 标签页、全部主机、配对的 Mac。
+/// 「＋」点一下出菜单（`TerminalNewTabMenu`）；⌘T 是和当前标签同一种（同一台主机 / 本机 shell / 同一台 Mac）。
 struct TerminalWindowTitleBar<Trailing: View>: View {
     let model: TerminalWindowModel
     let windowID: UUID
     let profiles: [ServerProfile]
-    let newTab: () -> Void
     let openServer: (UUID) -> Void
     let openCodeTab: () -> Void
     /// 「移到新窗口」、拖出窗口外松手：把标签拖出成新窗口（`TerminalTabHub`）。
@@ -73,17 +71,19 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
     }
 
     private var newTabMenu: some View {
-        TerminalNewTabMenu(model: model, profiles: profiles, pairedMacs: pairedMacs, newTab: newTab,
+        TerminalNewTabMenu(model: model, profiles: profiles, pairedMacs: pairedMacs,
                            openServer: openServer, openCodeTab: openCodeTab, openMac: openMac)
     }
 }
 
-/// 标题栏的「＋」：点一下 = 和当前标签同一台机器开新标签，按住出菜单（本机目录、Code 标签页、主机、配对的 Mac）。
+/// 标题栏的「＋」：点一下出菜单（⌘T 仍是和当前标签同一台机器开新标签）。
+///
+/// 菜单从上到下：本机终端、最近的工作区（子菜单）、Code 标签页；主机（多了按分组收进子菜单，见
+/// `TerminalNewTabMenuLayout`）；配对的 Mac。
 private struct TerminalNewTabMenu: View {
     let model: TerminalWindowModel
     let profiles: [ServerProfile]
     let pairedMacs: [RemoteMacDirectory.Mac]
-    let newTab: () -> Void
     let openServer: (UUID) -> Void
     let openCodeTab: () -> Void
     let openMac: (String) -> Void
@@ -93,36 +93,55 @@ private struct TerminalNewTabMenu: View {
     var body: some View {
         let open = LocalShellWindowRouter.shared.openDirectories
         let recent = LocalShellWorkspaces.shared.recent
+        let layout = TerminalNewTabMenuLayout(hosts: profiles.map(TerminalNewTabMenuLayout.Host.init))
+        let byID = Dictionary(profiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         Menu {
-            Section("本机") {
-                Button("主目录") { model.local.addTab() }
-                ForEach(directories, id: \.self) { directory in
-                    Button(RemoteLocalWorkspaces.displayPath(directory, home: LocalShellWorkspaces.home)) {
-                        model.local.addTab(directory: directory)
+            Button { model.local.addTab() } label: {
+                Label("本机终端", systemImage: "laptopcomputer")
+            }
+            if !directories.isEmpty {
+                Menu {
+                    ForEach(directories, id: \.self) { directory in
+                        Button(RemoteLocalWorkspaces.displayPath(directory, home: LocalShellWorkspaces.home)) {
+                            model.local.addTab(directory: directory)
+                        }
                     }
+                } label: {
+                    Label("最近的工作区", systemImage: "clock")
                 }
             }
             Button(action: openCodeTab) {
                 Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
             }
-            Section("在新标签页中打开") {
-                ForEach(hostChoices) { profile in
-                    Button(profile.name) { openServer(profile.id) }
+            if !layout.topLevel.isEmpty || !layout.groups.isEmpty {
+                Section("主机") {
+                    ForEach(layout.topLevel, id: \.self) { id in
+                        if let profile = byID[id] { hostButton(profile) }
+                    }
+                    ForEach(layout.groups, id: \.name) { group in
+                        Menu {
+                            ForEach(group.hostIDs, id: \.self) { id in
+                                if let profile = byID[id] { hostButton(profile) }
+                            }
+                        } label: {
+                            Label(group.name ?? String(localized: "未分组"), systemImage: "folder")
+                        }
+                    }
                 }
             }
             if !pairedMacs.isEmpty {
                 Section("配对的 Mac") {
                     ForEach(pairedMacs) { mac in
-                        Button(mac.name) { openMac(mac.id) }
+                        Button { openMac(mac.id) } label: {
+                            Label(mac.name, systemImage: "desktopcomputer")
+                        }
                     }
                 }
             }
         } label: {
             Image(systemName: "plus")
-        } primaryAction: {
-            newTab()
         }
-        .terminalNewTabMenuStyle(help: "新建标签页（⌘T）· 按住选择主机或本机终端")
+        .terminalNewTabMenuStyle(help: "新建标签页")
         .task(id: open + recent) {
             let listed = await LocalShellWorkspaces.shared.listOffMain(open: open)
             guard !Task.isCancelled else { return }
@@ -130,14 +149,10 @@ private struct TerminalNewTabMenu: View {
         }
     }
 
-    /// 「＋」菜单里能开终端的主机：去掉「仅 SFTP」，置顶在前，其余按名称。
-    private var hostChoices: [ServerProfile] {
-        profiles
-            .filter { !$0.sftpOnly }
-            .sorted { lhs, rhs in
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
+    private func hostButton(_ profile: ServerProfile) -> some View {
+        Button { openServer(profile.id) } label: {
+            Label(profile.name, systemImage: profile.isPinned ? "pin" : "server.rack")
+        }
     }
 }
 

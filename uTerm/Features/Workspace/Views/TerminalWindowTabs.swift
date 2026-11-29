@@ -61,6 +61,8 @@ struct TerminalWindowTabBar<NewTab: View, Trailing: View, TabMenu: View>: View {
                 activeTabID: strip.activeID,
                 dragType: .utermTabID,
                 height: height,
+                // 标题栏里：活动标签画成内容卡色，按在标签上不拖窗口（`UPaneGroupStyle.inTitleBar`）。
+                inTitleBar: placement == .titleBar,
                 descriptor: descriptor,
                 onActivate: { strip.activeID = $0 },
                 onRequestClose: onRequestCloseTab,

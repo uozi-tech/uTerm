@@ -34352,6 +34352,7 @@
       }
     },
     "在新标签页中打开" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -52717,6 +52718,7 @@
       }
     },
     "新建标签页（⌘T）· 按住选择主机或本机终端" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

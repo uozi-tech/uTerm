@@ -163,7 +163,6 @@ struct TerminalWindowView: View {
             model: model,
             windowID: windowID?.id ?? fallbackStripID,
             profiles: profiles,
-            newTab: { newTabLikeActive() },
             openServer: { openTab(serverID: $0) },
             openCodeTab: { openCodeTab() },
             tearOff: { tabID, point in tearOff(tabID, at: point) },
