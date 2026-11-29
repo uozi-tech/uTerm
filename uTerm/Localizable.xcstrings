@@ -14015,6 +14015,41 @@
         }
       }
     },
+    "remote.mac.scanButton" : {
+      "comment" : "主机页「我的 Mac」组头右侧的扫码配对按钮，地方小，用短词",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリング"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "扫码配对"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "掃碼配對"
+          }
+        }
+      }
+    },
     "Replace" : {
       "extractionState" : "stale",
       "localizations" : {

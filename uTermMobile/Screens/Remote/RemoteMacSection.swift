@@ -161,11 +161,15 @@ struct RemoteMacSection: View {
     /// 扫码页里另有「附近的其他 Mac」，列同一局域网里不在这个账户里的 Mac。
     private var scanButton: some View {
         Button { scanning = true } label: {
-            Label("扫码配对", systemImage: "qrcode.viewfinder")
+            // 组头右侧地方小，英日韩用短词（Pair）；和 Mac 设置里的「扫码配对」不是一个键，那边是设置名，要和别处引用它的句子对得上。
+            Label(String(localized: "remote.mac.scanButton", defaultValue: "扫码配对",
+                         comment: "主机页「我的 Mac」组头右侧的扫码配对按钮，地方小，用短词"),
+                  systemImage: "qrcode.viewfinder")
                 .font(M.sans(13, weight: .medium))
                 .foregroundStyle(accent)
         }
         .buttonStyle(.borderless)
+        .accessibilityLabel(Text("扫码配对"))
     }
 
     /// 局域网里在就不写（最常见、不用提醒），否则写走哪条路（`RemoteMacDirectory.Mac.reachabilityLabel`）。
