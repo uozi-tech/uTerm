@@ -4147,6 +4147,7 @@
     },
     "%@ 重置" : {
       "comment" : "用量明细：额度几时重置",
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -8920,6 +8921,7 @@
       }
     },
     "•" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11703,6 +11705,7 @@
       }
     },
     "Mac 上也会开出这个终端，断开后它还在。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13144,6 +13147,7 @@
       }
     },
     "Mac 不用开 SSH。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -65973,6 +65977,7 @@
       }
     },
     "点一个就接管全部终端，Mac 上新开、关闭的也会同步过来。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

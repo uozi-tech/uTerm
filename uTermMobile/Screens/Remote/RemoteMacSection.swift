@@ -274,7 +274,6 @@ struct RemoteMacSheet: View {
             .font(M.sans(12))
             .foregroundStyle(M.text3)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
         }
     }
 
@@ -321,16 +320,9 @@ struct RemoteMacSheet: View {
     // List 而不是 MInsetGroup：swipeActions 只在 List 里生效。
     private var sessions: some View {
         List {
-            // 走哪条路、延迟多少跟着列表一起滚，不钉在顶上。
-            if client.path != nil {
-                pathBadge
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-            // 说明只留行里看不出来的；版本过旧时行里已写「需要更新 Mac 上的 uTerm」，不再重复。
-            section(String(localized: "这台 Mac"),
-                    footer: client.supportsLocalShell ? String(localized: "Mac 上也会开出这个终端，断开后它还在。") : nil) {
+            // 版本过旧时行里写「需要更新 Mac 上的 uTerm」。走哪条路、延迟多少放在第一组的组头上面，跟着列表一起滚、不钉在顶上：
+            // 单独占一行的话，列表顶上的留白加一整行再加组间距，空出一大块（2026-11-29 用户反馈）。
+            section(String(localized: "这台 Mac"), badge: true) {
                 if client.supportsLocalShell {
                     MInsetRow(icon: "term", label: openingShell ? String(localized: "正在打开…") : String(localized: "新建终端"),
                               sub: String(localized: "Mac 本机的 shell"), chevron: !openingShell, last: true) {
@@ -344,8 +336,7 @@ struct RemoteMacSheet: View {
                     MInsetRow(icon: "term", iconColor: M.text3, label: String(localized: "新建终端"), sub: String(localized: "需要更新 Mac 上的 uTerm"), last: true)
                 }
             }
-            section(String(localized: "屏幕", comment: "Mac 面板分组：远程桌面"),
-                    footer: nil) {
+            section(String(localized: "屏幕", comment: "Mac 面板分组：远程桌面")) {
                 if client.supportsDesktop {
                     // 分隔线交给 List（`last: true` 关掉行自带的）。
                     MInsetRow(icon: "display", label: String(localized: "查看并控制屏幕"), sub: String(localized: "像触控板一样操作"),
@@ -362,7 +353,7 @@ struct RemoteMacSheet: View {
                     MInsetRow(icon: "display", iconColor: M.text3, label: String(localized: "查看并控制屏幕"), sub: String(localized: "需要更新 Mac 上的 uTerm"), last: true)
                 }
             }
-            section(String(localized: "文件", comment: "Mac 面板分组：浏览文件"), footer: client.supportsFiles ? String(localized: "Mac 不用开 SSH。") : nil) {
+            section(String(localized: "文件", comment: "Mac 面板分组：浏览文件")) {
                 if client.supportsFiles {
                     MInsetRow(icon: "folder", label: String(localized: "浏览文件"), sub: String(localized: "Mac 上的文件"), chevron: true, last: true) {
                         openFiles()
@@ -371,8 +362,7 @@ struct RemoteMacSheet: View {
                     MInsetRow(icon: "folder", iconColor: M.text3, label: String(localized: "浏览文件"), sub: String(localized: "需要更新 Mac 上的 uTerm"), last: true)
                 }
             }
-            section(String(localized: "Mac 上的终端"),
-                    footer: String(localized: "点一个就接管全部终端，Mac 上新开、关闭的也会同步过来。")) {
+            section(String(localized: "Mac 上的终端")) {
                 if client.sessions.isEmpty {
                     MInsetRow(icon: "term", label: String(localized: "Mac 上没有已连接的终端"), sub: String(localized: "在 Mac 上打开一个终端后会出现在这里"), last: true)
                 } else {
@@ -407,7 +397,7 @@ struct RemoteMacSheet: View {
                     }
                 }
             }
-            section(nil, footer: nil) {
+            section(nil) {
                 MInsetRow(icon: "x", label: String(localized: "忘记这台 Mac"), danger: true, last: true) {
                     endTakeover()
                     if let onForget { onForget() } else { client.forget() }
@@ -419,15 +409,17 @@ struct RemoteMacSheet: View {
         .animation(.default, value: client.sessions.map(\.id))
     }
 
-    private func section(_ header: String?, footer: String?, @ViewBuilder rows: () -> some View) -> some View {
+    /// `badge`：组头上面先放一行走哪条路、延迟多少（`pathBadge`，只放在第一组）。
+    private func section(_ header: String?, badge: Bool = false, @ViewBuilder rows: () -> some View) -> some View {
         Section {
             rows()
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(M.card)
         } header: {
-            if let header { Text(header) }
-        } footer: {
-            if let footer { Text(footer) }
+            VStack(alignment: .leading, spacing: 8) {
+                if badge { pathBadge.textCase(nil) }
+                if let header { Text(header) }
+            }
         }
     }
 
