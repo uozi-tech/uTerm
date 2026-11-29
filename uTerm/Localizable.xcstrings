@@ -4147,6 +4147,7 @@
     },
     "%@ 重置" : {
       "comment" : "用量明细：额度几时重置",
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11702,6 +11703,34 @@
         }
       }
     },
+    "Mac 上也会开出这个终端，断开后它还在。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The terminal also opens on the Mac and stays there after you disconnect."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上にもこのターミナルが開き、接続を解除しても残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac에서도 이 터미널이 열리며, 연결을 해제해도 그대로 남습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上也會開出這個終端機，中斷連線後它仍在。"
+          }
+        }
+      }
+    },
     "Mac 上关闭了「允许传输声音」" : {
       "localizations" : {
         "en" : {
@@ -12433,6 +12462,7 @@
       }
     },
     "Mac 上的 uTerm 版本过旧，不支持浏览文件。将其更新到最新版本后即可使用。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12461,6 +12491,7 @@
       }
     },
     "Mac 上的 uTerm 版本过旧，不支持远程桌面。将其更新到最新版本后即可使用。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12489,6 +12520,7 @@
       }
     },
     "Mac 上的 uTerm 版本过旧，无法新建终端。将其更新到最新版本后即可使用。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13108,6 +13140,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mac 不在這個區域網路裡"
+          }
+        }
+      }
+    },
+    "Mac 不用开 SSH。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No SSH needed on the Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac で SSH を有効にする必要はありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac에서 SSH를 켤 필요가 없습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 不用開啟 SSH。"
           }
         }
       }
@@ -20573,6 +20633,7 @@
       }
     },
     "从主目录开始浏览这台 Mac 上的文件，可以上传、下载、改名和删除。Mac 不用打开 SSH。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -23058,7 +23119,36 @@
         }
       }
     },
+    "像触控板一样操作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use it like a trackpad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トラックパッドのように操作"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "트랙패드처럼 조작"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "像觸控式軌跡板一樣操作"
+          }
+        }
+      }
+    },
     "像触控板一样操作 Mac 的鼠标与键盘" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -29915,7 +30005,36 @@
         }
       }
     },
+    "只看一个窗口" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show just one window"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 つのウインドウだけを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 하나만 보기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只看一個視窗"
+          }
+        }
+      }
+    },
     "只看一个窗口，并调成适合这里的大小" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -33567,6 +33686,7 @@
       }
     },
     "在 Mac 上打开你的登录 shell，并在 Mac 上弹出对应的终端窗口；断开后终端仍留在 Mac 上，可以接着用。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -65736,7 +65856,36 @@
         }
       }
     },
+    "点一个就接管全部终端，Mac 上新开、关闭的也会同步过来。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap one to take over all terminals. Terminals opened or closed on the Mac follow along."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 つをタップするとすべてのターミナルを引き継ぎます。Mac で開いたり閉じたりしたものも同期されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "하나를 탭하면 모든 터미널을 넘겨받습니다. Mac에서 새로 열거나 닫은 터미널도 함께 동기화됩니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一個就接管所有終端機，Mac 上新開、關閉的也會同步過來。"
+          }
+        }
+      }
+    },
     "点任意一个都会接管这台 Mac 上的全部终端，各开一个标签页，之后 Mac 上新开或关闭终端，手机上的标签页也跟着变，直到点「断开全部终端」。接管期间它们按这台手机的尺寸运行，Mac 上的窗格会标出「正在接管」，断开后恢复。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

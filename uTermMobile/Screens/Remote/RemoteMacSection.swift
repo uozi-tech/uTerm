@@ -261,7 +261,6 @@ struct RemoteMacSheet: View {
             }
         case .connected:
             sessions
-                .safeAreaInset(edge: .top, spacing: 0) { pathBadge }
         }
     }
 
@@ -322,10 +321,16 @@ struct RemoteMacSheet: View {
     // List 而不是 MInsetGroup：swipeActions 只在 List 里生效。
     private var sessions: some View {
         List {
+            // 走哪条路、延迟多少跟着列表一起滚，不钉在顶上。
+            if client.path != nil {
+                pathBadge
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            // 说明只留行里看不出来的；版本过旧时行里已写「需要更新 Mac 上的 uTerm」，不再重复。
             section(String(localized: "这台 Mac"),
-                    footer: client.supportsLocalShell
-                        ? String(localized: "在 Mac 上打开你的登录 shell，并在 Mac 上弹出对应的终端窗口；断开后终端仍留在 Mac 上，可以接着用。")
-                        : String(localized: "Mac 上的 uTerm 版本过旧，无法新建终端。将其更新到最新版本后即可使用。")) {
+                    footer: client.supportsLocalShell ? String(localized: "Mac 上也会开出这个终端，断开后它还在。") : nil) {
                 if client.supportsLocalShell {
                     MInsetRow(icon: "term", label: openingShell ? String(localized: "正在打开…") : String(localized: "新建终端"),
                               sub: String(localized: "Mac 本机的 shell"), chevron: !openingShell, last: true) {
@@ -340,15 +345,15 @@ struct RemoteMacSheet: View {
                 }
             }
             section(String(localized: "屏幕", comment: "Mac 面板分组：远程桌面"),
-                    footer: client.supportsDesktop ? nil : String(localized: "Mac 上的 uTerm 版本过旧，不支持远程桌面。将其更新到最新版本后即可使用。")) {
+                    footer: nil) {
                 if client.supportsDesktop {
                     // 分隔线交给 List（`last: true` 关掉行自带的）。
-                    MInsetRow(icon: "display", label: String(localized: "查看并控制屏幕"), sub: String(localized: "像触控板一样操作 Mac 的鼠标与键盘"),
+                    MInsetRow(icon: "display", label: String(localized: "查看并控制屏幕"), sub: String(localized: "像触控板一样操作"),
                               chevron: true, last: true) {
                         openDesktop()
                     }
                     if client.supportsDesktopWindows {
-                        MInsetRow(icon: "window", label: String(localized: "窗口模式"), sub: String(localized: "只看一个窗口，并调成适合这里的大小"),
+                        MInsetRow(icon: "window", label: String(localized: "窗口模式"), sub: String(localized: "只看一个窗口"),
                                   chevron: true, last: true) {
                             choosingWindow = true
                         }
@@ -357,9 +362,7 @@ struct RemoteMacSheet: View {
                     MInsetRow(icon: "display", iconColor: M.text3, label: String(localized: "查看并控制屏幕"), sub: String(localized: "需要更新 Mac 上的 uTerm"), last: true)
                 }
             }
-            section(String(localized: "文件", comment: "Mac 面板分组：浏览文件"), footer: client.supportsFiles
-                        ? String(localized: "从主目录开始浏览这台 Mac 上的文件，可以上传、下载、改名和删除。Mac 不用打开 SSH。")
-                        : String(localized: "Mac 上的 uTerm 版本过旧，不支持浏览文件。将其更新到最新版本后即可使用。")) {
+            section(String(localized: "文件", comment: "Mac 面板分组：浏览文件"), footer: client.supportsFiles ? String(localized: "Mac 不用开 SSH。") : nil) {
                 if client.supportsFiles {
                     MInsetRow(icon: "folder", label: String(localized: "浏览文件"), sub: String(localized: "Mac 上的文件"), chevron: true, last: true) {
                         openFiles()
@@ -369,7 +372,7 @@ struct RemoteMacSheet: View {
                 }
             }
             section(String(localized: "Mac 上的终端"),
-                    footer: String(localized: "点任意一个都会接管这台 Mac 上的全部终端，各开一个标签页，之后 Mac 上新开或关闭终端，手机上的标签页也跟着变，直到点「断开全部终端」。接管期间它们按这台手机的尺寸运行，Mac 上的窗格会标出「正在接管」，断开后恢复。")) {
+                    footer: String(localized: "点一个就接管全部终端，Mac 上新开、关闭的也会同步过来。")) {
                 if client.sessions.isEmpty {
                     MInsetRow(icon: "term", label: String(localized: "Mac 上没有已连接的终端"), sub: String(localized: "在 Mac 上打开一个终端后会出现在这里"), last: true)
                 } else {
