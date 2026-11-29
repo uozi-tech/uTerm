@@ -50,10 +50,12 @@ struct WorkspaceScreen: View {
         return column.edge == .leading ? -column.width + inward : column.width - inward
     }
 
-    /// 把已经挪到和状态栏时间对齐的东西挪回这一列的正中（`sideControlsOffset` 的反方向那一截）。
+    /// 额度那一块在整块（已按 `sideControlsOffset` 对齐时间）之上还要挪多少，落到 `sideLimitsCenter`。
     private func sideColumnCentering(_ column: (edge: HorizontalEdge, width: CGFloat, statusBottom: CGFloat)) -> CGFloat {
-        let inward = (chrome.statusColumnControlCenter ?? column.width / 2) - column.width / 2
-        return column.edge == .leading ? -inward : inward
+        let controls = chrome.statusColumnControlCenter ?? column.width / 2
+        let limits = chrome.sideLimitsCenter ?? column.width / 2
+        // 两个中心都从那一侧的屏幕边量；offset 的正方向是往右。
+        return column.edge == .leading ? limits - controls : controls - limits
     }
 
     var body: some View {
@@ -77,8 +79,8 @@ struct WorkspaceScreen: View {
                         onAgent: { toggleAgent(in: workspace.focusedPane) })
                     // 聚焦格前台是 Code 标签页：账号额度放在这一列（列表底部就不再列）。
                     if let history = focusedFrontHistory {
-                        // 整块挪到和状态栏里的时间对齐（下面的 offset），额度这一块再挪回来、在这一列的宽度里居中：
-                        // 那一列在左边时（反过来横握）时间贴着屏幕边，跟着它圆环就贴边了（实机反馈）。
+                        // 整块挪到和状态栏里的时间对齐（下面的 offset），额度这一块再挪到 sideLimitsCenter：
+                        // 右边一列跟着时间，左边一列在列宽里居中（两次实机反馈，见 MChromeGeometry.sideLimitsCenter）。
                         WorkspaceSideAccountLimits(history: history, width: column.width)
                             .offset(x: sideColumnCentering(column))
                     }

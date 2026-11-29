@@ -135,6 +135,17 @@ nonisolated extension MChromeGeometry {
         return distance > 0 && distance < column.width ? distance : fallback
     }
 
+    /// 侧列里账号额度那一块的横向中心，离那一侧屏幕边多远。没有侧列时为 nil。
+    ///
+    /// 右边一列（Duo 展开横握）跟着状态栏里的时间（`statusColumnControlCenter`）：按列宽居中，圆环看着比上面的
+    /// 时间、信号偏外约 6pt（2026-11-29 实机反馈）。左边一列（Duo 合上横握）按列宽居中：跟着时间圆环就贴着屏幕边了
+    /// （更早的实机反馈）。按钮不在此列，一律跟时间。
+    var sideLimitsCenter: CGFloat? {
+        guard let column = sideColumn else { return nil }
+        if column.edge == .trailing, let center = statusColumnControlCenter { return center }
+        return column.width / 2
+    }
+
     /// 状态栏占侧边一整列、顶边没有安全区（Duo 外屏竖握 / 横握、Duo 展开横屏）。
     ///
     /// iOS 27.1 起听系统的 `verticalBarEdge`：普通 iPhone / iPad 报「无」。转屏后它会比安全区晚一拍
