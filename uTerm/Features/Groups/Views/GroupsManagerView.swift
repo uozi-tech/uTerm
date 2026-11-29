@@ -244,7 +244,7 @@ struct GroupsManagerView: View {
         } else if selection == .ungrouped {
             UngroupedDetailView(members: profiles.filter { ($0.group ?? "").isEmpty })
         } else {
-            Text("从左侧选择一个分组")
+            Text("选择一个分组")
                 .font(UD.body)
                 .foregroundStyle(UD.text4)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

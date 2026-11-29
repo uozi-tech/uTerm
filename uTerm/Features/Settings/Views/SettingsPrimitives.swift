@@ -35,6 +35,8 @@ extension View {
         padding(.leading, SettingsMetrics.nestedIndent)
             .overlay(alignment: .topLeading) {
                 Image(systemName: "arrow.turn.down.right")
+                    // 「↳」指向右边的子项：从右到左的界面语言下子项在左边，跟着镜像。
+                    .flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(UD.text4)
                     .frame(width: SettingsMetrics.nestedIndent, height: 18)

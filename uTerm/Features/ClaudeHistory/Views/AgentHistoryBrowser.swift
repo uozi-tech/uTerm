@@ -1041,7 +1041,7 @@ struct AgentTranscriptPane: View {
         HStack(alignment: .center, spacing: 10) {
             if let onBack {
                 Button(action: onBack) {
-                    Image(systemName: "chevron.left")
+                    Image(systemName: "chevron.backward")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
@@ -1112,6 +1112,7 @@ struct AgentSubagentEntry: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.turn.down.right")
+                    .flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(UD.accent)
                 Text(AgentHistoryText.subagentEntry)
@@ -1124,7 +1125,7 @@ struct AgentSubagentEntry: View {
                         .foregroundStyle(UD.text4)
                         .lineLimit(1)
                 }
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(UD.text4)
             }

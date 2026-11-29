@@ -232,9 +232,9 @@ enum AgentHistoryText {
     /// 没选会话时右边的说明。
     static func selectSessionDetail(tools: [AgentHistoryTool]) -> String {
         guard tools.count > 1 else {
-            return String(localized: "左边列的是在命令行里用 \((tools.first ?? .claude).displayName) 的会话，内容只读。")
+            return String(localized: "这里列的是在命令行里用 \((tools.first ?? .claude).displayName) 的会话，内容只读。")
         }
-        return String(localized: "左边列的是在命令行里用 \(toolList(tools)) 的会话，内容只读。")
+        return String(localized: "这里列的是在命令行里用 \(toolList(tools)) 的会话，内容只读。")
     }
 
     /// 几种工具的名字连成一串（产品名不翻译）。

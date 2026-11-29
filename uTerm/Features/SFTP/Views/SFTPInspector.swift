@@ -33,7 +33,7 @@ struct SFTPInspector: View {
             VStack(spacing: 6) {
                 Text("未选择文件").font(.system(size: 14, weight: .medium))
                     .foregroundStyle(UD.text2)
-                Text("在左侧选择文件或文件夹，\n查看详情与可用操作。")
+                Text("选择文件或文件夹，\n查看详情与可用操作。")
                     .font(.system(size: 12.5)).multilineTextAlignment(.center)
                     .foregroundStyle(UD.text4).lineSpacing(3)
             }
@@ -137,7 +137,7 @@ struct SFTPInspector: View {
             if item.isDirectory { onOpenFolder(item) } else { onOpen(item) }
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: item.isDirectory ? "arrow.right" : RemoteFileAction.open.systemImage)
+                Image(systemName: item.isDirectory ? "arrow.forward" : RemoteFileAction.open.systemImage)
                     .font(.system(size: 12, weight: .medium))
                 Text(item.isDirectory ? String(localized: "进入") : RemoteFileAction.open.title)
                     .font(.system(size: 13, weight: .medium))

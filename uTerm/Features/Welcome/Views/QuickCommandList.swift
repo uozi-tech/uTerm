@@ -255,7 +255,7 @@ struct QuickCommandRow: View {
                     QCServersBadge(count: serverCount, firstName: firstServerName)
                 }
 
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(UD.text3)
                     .opacity(hover || selected ? 0.9 : 0)

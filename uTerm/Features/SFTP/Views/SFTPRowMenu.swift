@@ -43,7 +43,7 @@ struct SFTPRowMenu: View {
             Button {
                 actions.onActivate(entry)
             } label: {
-                Label("进入", systemImage: "arrow.right.circle")
+                Label("进入", systemImage: "arrow.forward.circle")
             }
         } else {
             fileActions

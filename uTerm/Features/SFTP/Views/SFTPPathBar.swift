@@ -45,8 +45,8 @@ struct SFTPPathBar: View {
         HStack(spacing: 10) {
             if part != .trailing {
                 HStack(spacing: 2) {
-                    navArrow("chevron.left", enabled: canBack, label: String(localized: "后退", comment: "浏览历史"), action: onBack)
-                    navArrow("chevron.right", enabled: canFwd, label: String(localized: "前进", comment: "浏览历史"), action: onFwd)
+                    navArrow("chevron.backward", enabled: canBack, label: String(localized: "后退", comment: "浏览历史"), action: onBack)
+                    navArrow("chevron.forward", enabled: canFwd, label: String(localized: "前进", comment: "浏览历史"), action: onFwd)
                 }
 
                 breadcrumbs
@@ -96,7 +96,7 @@ struct SFTPPathBar: View {
             HStack(spacing: 2) {
                 ForEach(Array(crumbs.enumerated()), id: \.offset) { i, c in
                     if i > 0 {
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.forward")
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(UD.text4)
                     }

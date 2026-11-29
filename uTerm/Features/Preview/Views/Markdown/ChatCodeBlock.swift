@@ -109,5 +109,7 @@ private struct ChatCodeBody: View {
             .padding(10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // 代码永远从左往右排：从右到左的界面语言下也左起、横向滚动从行首开始（顶栏照常跟界面镜像）。
+        .environment(\.layoutDirection, .leftToRight)
     }
 }

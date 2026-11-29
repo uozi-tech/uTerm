@@ -190,6 +190,8 @@ struct MarkdownCodeBlockView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // 代码永远从左往右排：从右到左的界面语言下也左起（顶栏照常跟界面镜像）。
+                .environment(\.layoutDirection, .leftToRight)
         }
         .background { shape.fill(style.codeBlockBackground) }
         .clipShape(shape)

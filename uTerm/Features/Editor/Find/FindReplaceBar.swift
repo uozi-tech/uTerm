@@ -13,7 +13,7 @@ struct FindReplaceBar: View {
                 Button {
                     controller.isReplaceShown.toggle()
                 } label: {
-                    Image(systemName: controller.isReplaceShown ? "chevron.down" : "chevron.right")
+                    Image(systemName: controller.isReplaceShown ? "chevron.down" : "chevron.forward")
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.udPlain)

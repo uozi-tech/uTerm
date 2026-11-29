@@ -54,7 +54,7 @@ struct EmptyBody: View {
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(UD.text3)
             }
-            Text("从左侧选择文件预览")
+            Text("选择一个文件来预览")
                 .font(.callout)
                 .foregroundStyle(UD.text2)
         }

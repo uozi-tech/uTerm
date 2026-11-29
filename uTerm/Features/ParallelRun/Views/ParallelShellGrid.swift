@@ -208,6 +208,8 @@ struct ParTermLinesView: View {
             }
         }
         .font(.system(size: 11.5, design: .monospaced))
+        // 终端输出：从右到左的界面语言下也按终端的方向排，`$` 在命令前、列对齐不乱。
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     @ViewBuilder
