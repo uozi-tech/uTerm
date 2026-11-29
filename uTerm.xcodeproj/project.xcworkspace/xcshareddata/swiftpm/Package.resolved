@@ -198,8 +198,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/uozi-tech/uAppKit.git",
       "state" : {
-        "revision" : "268f4f2f4161be85371274625366900998680082",
-        "version" : "2.2.2"
+        "revision" : "3c1a976358dc9269899bb2ab90a00aecd19e1967",
+        "version" : "2.2.3"
       }
     }
   ],
