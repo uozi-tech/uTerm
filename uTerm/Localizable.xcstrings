@@ -64398,6 +64398,35 @@
         }
       }
     },
+    "没能从 Mac 取到这个文件。" : {
+      "comment" : "控制台：手机上打开 Markdown 附件失败",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't get this file from the Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルを Mac から取得できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac에서 이 파일을 가져오지 못했습니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒能從 Mac 取得這個檔案。"
+          }
+        }
+      }
+    },
     "没能删除这个会话" : {
       "comment" : "历史会话：删除失败的提示标题",
       "localizations" : {

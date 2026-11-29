@@ -18,6 +18,7 @@ struct MarkdownBody: View {
 
     @AppStorage(DefaultsKey.markdownViewMode) private var storedMode = MarkdownViewMode.preview.rawValue
     @State private var jump: MarkdownJump?
+    @Environment(\.previewPaneClose) private var close
 
     private var mode: Binding<MarkdownViewMode> {
         Binding(get: { MarkdownViewMode.stored(storedMode) }, set: { storedMode = $0.rawValue })
@@ -35,6 +36,9 @@ struct MarkdownBody: View {
                     (value: MarkdownViewMode.preview, label: String(localized: "预览")),
                     (value: MarkdownViewMode.source, label: String(localized: "编辑")),
                 ])
+                if let close {
+                    PreviewPaneCloseButton(action: close.action)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

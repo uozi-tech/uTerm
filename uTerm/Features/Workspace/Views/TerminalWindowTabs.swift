@@ -111,6 +111,8 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
     let background: SwiftUI.Color
     @ViewBuilder let content: (UPaneTab<Payload>, Bool) -> Content
     let onRequestClose: (UPaneTab<Payload>) -> Void
+    /// 画不画活动格的那圈强调色：拿这个标签里的所有窗格判断。缺省一直画。
+    var showsActiveGroupRing: ([Payload]) -> Bool = { _ in true }
     /// 别处拖进来的东西（预览区的文件标签）落到某一格的投放区。
     var foreignDropTypes: [UTType] = []
     var onForeignDrop: (_ providers: [NSItemProvider], _ groupID: UUID, _ zone: UPaneGroups.PaneDropZone) -> Bool = {
@@ -125,7 +127,7 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
                 dragType: .utermTabID,
                 stripHeight: 0,
                 showsSplitButton: false,
-                showsActiveGroupRing: true,
+                showsActiveGroupRing: showsActiveGroupRing(tab.groups.allTabs.map(\.payload)),
                 descriptor: { _ in UPaneTabDescriptor(title: "") },
                 content: content,
                 emptyGroup: { _ in background },

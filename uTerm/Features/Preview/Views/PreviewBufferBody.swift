@@ -12,6 +12,7 @@ struct PreviewBufferBody: View {
     /// 编辑器焦点请求（透传给 CodeBody → CodeEditorView 消费）。
     var focusRequest: EditorFocusRequest? = nil
     let onLoadMarkdownImage: MarkdownBufferImageLoader
+    @Environment(\.previewPaneClose) private var close
 
     var body: some View {
         Group {
@@ -33,6 +34,22 @@ struct PreviewBufferBody: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Markdown 的关闭在它自己的顶栏里；别的（代码、图片、出错页）没有顶栏，浮在右上角。
+        .overlay(alignment: .topTrailing) {
+            if let close, !showsHeader {
+                PreviewPaneCloseButton(action: close.action).padding(6)
+            }
+        }
+    }
+
+    private var showsHeader: Bool {
+        switch buffer.state {
+        case .loaded, .saving:
+            if case .markdown = buffer.kind { return true }
+            return false
+        default:
+            return false
+        }
     }
 
     @ViewBuilder
@@ -184,5 +201,27 @@ private struct PreviewUnavailableBody: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: EditorTheme.background))
+    }
+}
+
+
+/// 文件开成一格（本机终端窗口里开在旁边的文件，组标签条是藏着的）时，所在的窗口交来的「关掉这一格」。
+/// 没有交（预览区的文件标签自己有标签条上的关闭）时为 nil，不画关闭按钮。
+struct PreviewPaneClose {
+    let action: @MainActor () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var previewPaneClose: PreviewPaneClose? = nil
+}
+
+/// 关掉这一格文件的 ×。
+struct PreviewPaneCloseButton: View {
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        UDIconButton(systemImage: "xmark", size: 22, action: action)
+            .help(String(localized: "关闭"))
+            .accessibilityLabel(Text("关闭"))
     }
 }

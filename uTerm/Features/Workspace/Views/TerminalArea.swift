@@ -42,12 +42,17 @@ struct TerminalArea: View {
                             profiles: profilesByID, profileCount: profileCount, background: background)
                 } else {
                     paneView(tab.payload, profiles: profilesByID, profileCount: profileCount, background: background)
+                        // 开在终端旁边的文件：组标签条藏着，这一格自己带关闭（`PreviewPaneClose`）。
+                        .environment(\.previewPaneClose, tab.payload.fileBuffer == nil ? nil
+                            : PreviewPaneClose { workspace.requestCloseTerminalTab(tab.id) })
                 }
             },
             onRequestClose: { tab in
                 // 组件只发「请求关闭」，真关由 app 做：前台还有程序在跑时先确认。会话的释放走模型的 `onPaneRemoved`。
                 workspace.requestCloseTerminalTab(tab.id)
             },
+            // 只在几个终端并排时画「哪一格在接收输入」的那圈：有 Code 标签页或文件的分屏不画。
+            showsActiveGroupRing: { panes in panes.allSatisfy { $0.codeTab == nil && $0.fileBuffer == nil } },
             // 预览标签拖进终端区的某一格 —— 组件不认识的载荷转给 app。
             foreignDropTypes: [.utermFileBufferID],
             onForeignDrop: { providers, groupID, zone in

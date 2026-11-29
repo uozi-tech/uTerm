@@ -362,7 +362,7 @@ private struct MobileConsoleItemView: View {
 
 // MARK: - 附件
 
-/// 图片按需从 Mac 取来画缩略图（点开看大图），别的文件一枚卡片。
+/// 图片按需从 Mac 取来画缩略图（点开看大图），别的文件一枚卡片；Markdown 的卡片点开在 uTerm 里整屏看（`ConsoleFileOpening`）。
 private struct MobileConsoleAttachments: View {
     let attachments: [ConsoleStoredAttachment]
     let chat: ConsoleRemoteChat
@@ -374,6 +374,8 @@ private struct MobileConsoleAttachments: View {
                 ForEach(attachments) { attachment in
                     if attachment.info.isImage {
                         MobileConsoleImage(info: attachment.info, chat: chat)
+                    } else if ConsoleFileOpening.isMarkdown(attachment.info.name) {
+                        MobileConsoleDocumentChip(info: attachment.info, chat: chat)
                     } else {
                         MobileConsoleFileChip(name: attachment.info.name, size: attachment.info.size)
                     }
@@ -447,6 +449,100 @@ private struct MobileConsoleImageViewer: View {
                         ShareLink(item: Image(uiImage: image), preview: SharePreview(name, image: Image(uiImage: image)))
                     }
                 }
+        }
+    }
+}
+
+/// Markdown 附件的卡片：点开整屏看（`MobileConsoleDocumentViewer`）。
+private struct MobileConsoleDocumentChip: View {
+    let info: ConsoleAttachmentInfo
+    let chat: ConsoleRemoteChat
+    @State private var viewing = false
+
+    var body: some View {
+        Button { viewing = true } label: {
+            MobileConsoleFileChip(name: info.name, size: info.size).contentShape(Rectangle())
+        }
+        .buttonStyle(MPressStyle())
+        .accessibilityLabel(Text(verbatim: info.name))
+        .fullScreenCover(isPresented: $viewing) {
+            MobileConsoleDocumentViewer(info: info, chat: chat)
+        }
+    }
+}
+
+/// Markdown 附件整屏看：打开时从 Mac 取（`ConsoleRemoteChat.attachment`，取过的有缓存），排成 Markdown；
+/// 右上角能分享给别的 App（存成同名的临时文件）。
+struct MobileConsoleDocumentViewer: View {
+    let info: ConsoleAttachmentInfo
+    let chat: ConsoleRemoteChat
+    @State private var phase: Phase = .loading
+    @Environment(\.dismiss) private var dismiss
+
+    enum Phase {
+        case loading
+        case loaded(text: String, file: URL?)
+        case failed
+    }
+
+    var body: some View {
+        NavigationStack {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(M.surface)
+                .navigationTitle(Text(verbatim: info.name))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "完成")) { dismiss() }
+                    }
+                    if case .loaded(_, let file?) = phase {
+                        ToolbarItem(placement: .primaryAction) { ShareLink(item: file) }
+                    }
+                }
+        }
+        .task(id: info.id) { await load() }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch phase {
+        case .loading:
+            ProgressView()
+        case .failed:
+            MEmptyState(icon: "warn", title: String(localized: "无法预览"),
+                        message: String(localized: "没能从 Mac 取到这个文件。", comment: "控制台：手机上打开 Markdown 附件失败"),
+                        actionTitle: String(localized: "关闭"), action: { dismiss() })
+        case .loaded(let text, _):
+            ScrollView {
+                MStreamingMarkdown(text: text, isStreaming: false)
+                    .textSelection(.enabled)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func load() async {
+        guard case .loading = phase else { return }
+        guard let data = await chat.attachment(info) else {
+            phase = .failed
+            return
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        phase = .loaded(text: text, file: Self.shareFile(data, name: info.name))
+    }
+
+    /// 分享用的临时文件（同名，别的 App 看到的就是这个名字）。写不了就不给分享。
+    private static func shareFile(_ data: Data, name: String) -> URL? {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "console-share/\(UUID().uuidString)", directoryHint: .isDirectory)
+        let url = directory.appending(path: ConsoleWire.safeName(name))
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: url)
+            return url
+        } catch {
+            return nil
         }
     }
 }
@@ -589,8 +685,12 @@ private struct MobileConsolePlanItemRow: View {
                         Text("详情")
                     }
                     .font(M.sans(13)).foregroundStyle(M.text3)
-                    .frame(minHeight: M.minTarget)
+                    // 点的范围上下各多 12pt（凑够 `M.minTarget`），但不占排版的高度：它常是一项的最后一行，
+                    // 撑到 44pt 就在卡片里留下一大截空白（2026-11-29 用户报）。
+                    .padding(.vertical, 12)
+                    .padding(.trailing, 24)
                     .contentShape(Rectangle())
+                    .padding(.vertical, -12)
                 }
                 .buttonStyle(.plain)
             }

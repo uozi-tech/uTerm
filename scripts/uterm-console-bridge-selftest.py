@@ -427,6 +427,66 @@ def main():
     check(len(notes) == 3 and notes[2]["params"]["meta"]["item_key"] == "pr#2123"
           and notes[2]["params"]["meta"]["action"] == "approve", "unknown status delivers at once (single press keeps item_key)")
 
+    # "busy" only because background subagents run: the main turn has ended, so presses go out
+    # (2026-11-29: two choices sat held behind a review subagent while Claude waited at the prompt)
+    bg = Harness(bridge_module, Recorder(), inbox)
+    bg_state = {"status": "busy", "statusUpdatedAt": 1000, "sessionId": "S1"}
+    bg.bridge.session_record = lambda: dict(bg_state)
+    bg_turn = {"ended": None}
+    bg.bridge.turn_ended_at = lambda session: bg_turn["ended"] if session == "S1" else None
+
+    def bg_notes():
+        return [m for m in bg.messages() if m.get("method") == "notifications/claude/channel"]
+    bg.bridge.deliver(press("approve", "ssl-engine", "c1"))
+    check(bg_notes() == [] and len(bg.bridge.held) == 1, "busy mid-turn: held")
+    bg_turn["ended"] = time.time() - 30
+    bg.bridge.flush_held()
+    check(len(bg_notes()) == 1, "busy with the main turn ended (background subagents only): delivered")
+    bg.bridge.deliver(press("skip", "master-process", "c2"))
+    check(len(bg_notes()) == 1, "next one waits: the turn that ended before the delivery is not a pickup")
+    bg_turn["ended"] = time.time() + 1
+    bg.bridge.flush_held()
+    check(len(bg_notes()) == 2, "delivered once a later turn has ended")
+    bg_state["status"] = "waiting"
+    bg.bridge.deliver(press("skip", "x", "c3"))
+    check(len(bg_notes()) == 2, "waiting / blocked (a prompt on screen) still holds")
+
+    # reading the main loop's transcript tail
+    projects = os.path.join(tmp, "projects", "-srv-console")
+    os.makedirs(projects)
+    transcript = os.path.join(projects, "S2.jsonl")
+
+    def write_transcript(rows):
+        with open(transcript, "w") as handle:
+            for row in rows:
+                handle.write(json.dumps(row) + "\n")
+    ended = bridge_module.main_turn_ended_at
+    projects_dir = os.path.dirname(projects)
+    write_transcript([
+        {"type": "user", "message": {"content": "go"}, "timestamp": "2026-11-29T02:20:00Z"},
+        {"type": "assistant", "message": {"stop_reason": "end_turn"}, "timestamp": "2026-11-29T02:22:28.282Z"},
+        {"type": "system", "subtype": "turn_duration", "timestamp": "2026-11-29T02:22:28.293Z"},
+        {"type": "data-flow-records"},
+        {"type": "user", "isSidechain": True, "message": {"content": []}, "timestamp": "2026-11-29T02:25:00Z"},
+    ])
+    check(abs((ended("S2", projects_dir) or 0) - 1795918948.293) < 0.01,
+          "turn_duration ends the turn; bookkeeping rows and subagent rows are skipped")
+    write_transcript([
+        {"type": "assistant", "message": {"stop_reason": "end_turn"}, "timestamp": "2026-11-29T02:22:28Z"},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "next"}]}, "timestamp": "2026-11-29T02:23:00Z"},
+    ])
+    check(ended("S2", projects_dir) is None, "a user record after it: a turn is running")
+    write_transcript([
+        {"type": "assistant", "message": {"stop_reason": "tool_use"}, "timestamp": "2026-11-29T02:23:01Z"},
+    ])
+    check(ended("S2", projects_dir) is None, "waiting on a tool: mid-turn")
+    write_transcript([
+        {"type": "assistant", "message": {"stop_reason": "end_turn"}, "timestamp": "2026-11-29T02:30:00Z"},
+    ])
+    check(ended("S2", projects_dir) is not None, "end_turn alone ends the turn")
+    check(ended("missing", projects_dir) is None and ended("../S2", projects_dir) is None and ended(None, projects_dir) is None,
+          "unknown or odd session ids: not ended")
+
     # multiple presses returned in the same poll while Claude is idle still go out as one batch
     batch_recorder = Recorder()
     batched = Harness(bridge_module, batch_recorder, inbox)

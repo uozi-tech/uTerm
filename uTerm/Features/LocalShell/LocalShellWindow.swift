@@ -825,11 +825,15 @@ struct LocalShellTerminalArea: View {
                         try await model.filePreviewModel.loadMarkdownImage(source: source, referencedBy: buffer)
                     })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // 组标签条藏着，这一格自己带关闭（改过没存的先存，同 ⌘W）。
+                    .environment(\.previewPaneClose, PreviewPaneClose { model.requestClose(tab.id) })
                 } else {
                     LocalShellPaneView(pane: tab.payload, background: background) { model.close(tab.id) }
                 }
             },
             onRequestClose: { tab in model.requestClose(tab.id) },
+            // 只在几个终端并排时画「哪一格在接收输入」的那圈：有 Code 标签页或文件的分屏不画（2026-11-29 用户报）。
+            showsActiveGroupRing: { panes in panes.allSatisfy { $0.codeTab == nil && $0.fileBuffer == nil } },
             placeholder: { background })
     }
 
