@@ -266,7 +266,7 @@ struct DesignKitGallery: View {
     private var overlaysSection: some View {
         Section(title: "浮层 · Overlays", subtitle: "下拉 / 会话 / 指标卡 / 菜单栏") {
             HStack(alignment: .top, spacing: 28) {
-                UDSessionsDropdown()
+                UDSessionsDropdown(sessions: .sample)
                 VStack(spacing: 22) {
                     UDMenu(width: 184, head: "模型", items: [
                         UDMenuItem(label: "claude-sonnet", dotColor: UD.accent, active: true),
@@ -327,7 +327,7 @@ struct DesignKitGallery: View {
                 .frame(width: 300)
             }
             Group(label: "遥测状态栏 StatusBar") {
-                UDStatusBar()
+                UDStatusBar(leading: UDStatusBar.sampleLeading, trailing: UDStatusBar.sampleTrailing)
                     .frame(width: 760)
                     .clipShape(RoundedRectangle(cornerRadius: UD.Radius.md))
                     .overlay { RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(UD.border) }
