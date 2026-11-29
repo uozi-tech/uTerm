@@ -59,4 +59,26 @@ final class ConsoleLinkTests: XCTestCase {
         XCTAssertEqual(ConsoleLinkOpener.outcome(for: try XCTUnwrap(MarkdownAutolink.path("a/b.go").url), directory: nil),
                        .ignored, "相对路径没有目录可依：不做什么")
     }
+
+    /// 2026-11-29 用户报：Claude 发来的 Markdown 附件（`ghsa-7r99-plan.md`）点开交给了别的 App，应该在 uTerm 里打开。
+    /// 窗口接了「开在旁边」（本机终端窗口的 Code 标签页）时 Markdown 开在 uTerm 里；别的文件、没有窗口可开时照旧交给系统。
+    func testMarkdownOpensInsideUTermWhenTheWindowCanShowIt() throws {
+        let plan = URL(fileURLWithPath: "/tmp/console/files/ghsa-7r99-plan.md")
+        XCTAssertEqual(ConsoleFileOpening.target(for: plan, opensInApp: true), .inApp(plan.path))
+        XCTAssertEqual(ConsoleFileOpening.target(for: plan, opensInApp: false), .system(plan), "没有窗口可开：交给系统")
+        let log = URL(fileURLWithPath: "/tmp/console/files/server.log")
+        XCTAssertEqual(ConsoleFileOpening.target(for: log, opensInApp: true), .system(log), "不是 Markdown：交给系统")
+        let upper = URL(fileURLWithPath: "/tmp/console/files/README.MD")
+        XCTAssertEqual(ConsoleFileOpening.target(for: upper, opensInApp: true), .inApp(upper.path), "扩展名不分大小写")
+
+        // 消息里的路径链接同一条规矩。
+        let link = try XCTUnwrap(MarkdownAutolink.path("docs/plan.md").url)
+        XCTAssertEqual(ConsoleLinkOpener.outcome(for: link, directory: "/srv/nginx-ui", opensInApp: true),
+                       .inApp("/srv/nginx-ui/docs/plan.md"))
+        XCTAssertEqual(ConsoleLinkOpener.outcome(for: link, directory: "/srv/nginx-ui", opensInApp: false),
+                       .open("/srv/nginx-ui/docs/plan.md"))
+        let code = try XCTUnwrap(MarkdownAutolink.path("internal/cert/issue.go").url)
+        XCTAssertEqual(ConsoleLinkOpener.outcome(for: code, directory: "/srv/nginx-ui", opensInApp: true),
+                       .open("/srv/nginx-ui/internal/cert/issue.go"))
+    }
 }

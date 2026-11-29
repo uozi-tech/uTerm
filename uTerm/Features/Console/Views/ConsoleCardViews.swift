@@ -166,8 +166,9 @@ private struct ConsolePlanItemRow: View {
     }
 }
 
-/// 一项的选项：一个选项一个按钮，竖着排（标题下面一行说这样做会怎样，读完就能按）；Claude 建议的那个画成强调色、
-/// 带「建议」。按下就是带着这个选项批准，不再二次确认（同「批准」按钮）。有争议时按不了。
+/// 一项的选项：一个选项一个按钮，竖着排（标题下面一行说这样做会怎样，读完就能按）。几个按钮画成一样的，Claude 建议的
+/// 那个只多一枚「建议」：画成强调色像是已经选中了，按下去倒像「再点一次才算选」（2026-11-29 用户报）。
+/// 按下就是带着这个选项批准，不再二次确认（同「批准」按钮）。有争议时按不了。
 private struct ConsolePlanOptions: View {
     let options: [ConsolePlanOption]
     let enabled: Bool
@@ -200,8 +201,7 @@ private struct ConsolePlanOptionButton: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(option.label).font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(recommended ? UD.accent : UD.text)
+                        Text(option.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(UD.text)
                         if recommended {
                             Text(ConsoleCopy.recommended)
                                 .font(.system(size: 10, weight: .medium))
@@ -226,7 +226,7 @@ private struct ConsolePlanOptionButton: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(recommended ? UD.accent.opacity(0.45) : .clear))
+                .strokeBorder(hovering && isEnabled ? UD.accent.opacity(0.45) : .clear))
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -235,10 +235,7 @@ private struct ConsolePlanOptionButton: View {
         .pointerStyle(isEnabled ? .link : nil)
     }
 
-    private var background: Color {
-        if recommended { return hovering && isEnabled ? UD.accent.opacity(0.22) : UD.accentSoft }
-        return hovering && isEnabled ? UD.fillSoft : UD.fillFaint
-    }
+    private var background: Color { hovering && isEnabled ? UD.fillSoft : UD.fillFaint }
 }
 
 /// 一项的状态。

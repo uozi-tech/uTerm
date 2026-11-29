@@ -28,6 +28,7 @@ struct ConsoleChatView: View {
     /// 滚完再核一次在不在底部的那一拍；用户自己滚、视图卸下时一起取消。
     @State private var pinRetry: Task<Void, Never>?
     @FocusState private var composerFocused: Bool
+    @Environment(\.consoleOpenFile) private var openFile
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +38,7 @@ struct ConsoleChatView: View {
         }
         // 消息里的网址、文件路径都能点：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.markdownPathLinks, true)
-        .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory) })
+        .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             addDropped(providers)
             return true
@@ -272,6 +273,37 @@ struct ConsoleChatView: View {
     }
 }
 
+/// 控制台里的文件开在 uTerm 里（Markdown，同终端里 ⌘ 点 Markdown 的规矩，`TerminalSession.openTerminalLink`）：
+/// 所在的窗口接了「开在旁边」（本机终端窗口的 Code 标签页，`LocalShellWindowModel.openFile`）时由它开，
+/// 别的文件、没有窗口可开时交给系统。
+nonisolated enum ConsoleFileOpening {
+    enum Target: Equatable {
+        /// 在 uTerm 里开在旁边，绝对路径。
+        case inApp(String)
+        /// 交给系统（默认 App）。
+        case system(URL)
+    }
+
+    static func opensInApp(path: String, available: Bool) -> Bool {
+        available && TerminalFilePreviewKind.of(path: path) == .markdown
+    }
+
+    /// 附件（存在本机的文件）点开时去哪儿。
+    static func target(for url: URL, opensInApp available: Bool) -> Target {
+        opensInApp(path: url.path, available: available) ? .inApp(url.path) : .system(url)
+    }
+}
+
+/// 窗口交给控制台的「在 uTerm 里打开这个文件」（`EnvironmentValues.consoleOpenFile`）。
+struct ConsoleFileOpener {
+    let open: @MainActor (String) -> Void
+}
+
+extension EnvironmentValues {
+    /// 没有窗口接（画廊等）时为 nil：文件一律交给系统。
+    @Entry var consoleOpenFile: ConsoleFileOpener? = nil
+}
+
 /// 聊天里点了链接：网址交给系统；文件路径（`MarkdownAutolink` 的 `uterm-path:`）按控制台的目录解析成绝对路径，
 /// 经本机终端的辅助程序交给系统打开（App 带沙盒，自己打不开用户的文件；同终端里 ⌘ 点路径，`LocalPathOpening`）。
 /// 相对路径只按控制台的目录解析：Claude 说的是别的目录下的文件时打不开（找不到就不做什么）。
@@ -280,24 +312,29 @@ enum ConsoleLinkOpener {
     enum Outcome: Equatable {
         /// 网址：交给系统。
         case system
+        /// Markdown，解析好的绝对路径：在 uTerm 里开在旁边（`ConsoleFileOpening`）。
+        case inApp(String)
         /// 文件路径，解析好的绝对路径：交给本机打开。
         case open(String)
         /// 路径解析不出来（相对路径但没有目录等）：不做什么。
         case ignored
     }
 
-    static func outcome(for url: URL, directory: String?) -> Outcome {
+    static func outcome(for url: URL, directory: String?, opensInApp: Bool = false) -> Outcome {
         guard let raw = MarkdownAutolink.path(from: url) else { return .system }
         guard let path = TerminalLinkPath.resolve(raw, workingDirectory: directory, home: LocalShellWorkspaces.home) else {
             return .ignored
         }
-        return .open(path)
+        return ConsoleFileOpening.opensInApp(path: path, available: opensInApp) ? .inApp(path) : .open(path)
     }
 
-    static func open(_ url: URL, directory: String?) -> OpenURLAction.Result {
-        switch outcome(for: url, directory: directory) {
+    static func open(_ url: URL, directory: String?, inApp: ConsoleFileOpener?) -> OpenURLAction.Result {
+        switch outcome(for: url, directory: directory, opensInApp: inApp != nil) {
         case .system: return .systemAction
         case .ignored: return .discarded
+        case .inApp(let path):
+            inApp?.open(path)
+            return .handled
         case .open(let path):
             Task { _ = await LocalShellService.shared.client.openLocalPath(path) }
             return .handled
@@ -516,11 +553,12 @@ struct ConsoleChatRow: View {
     }
 }
 
-/// 附件：图片直接画缩略图，其他文件一枚卡片。点开用默认 App 打开。
+/// 附件：图片直接画缩略图，其他文件一枚卡片。点开 Markdown 在 uTerm 里开在旁边，别的用默认 App 打开（`ConsoleFileOpening`）。
 struct ConsoleAttachmentsView: View {
     let attachments: [ConsoleStoredAttachment]
     let hub: ConsoleChatHub
     let alignment: HorizontalAlignment
+    @Environment(\.consoleOpenFile) private var openFile
 
     var body: some View {
         if !attachments.isEmpty {
@@ -535,14 +573,24 @@ struct ConsoleAttachmentsView: View {
                         }
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { NSWorkspace.shared.open(url) }
+                    .onTapGesture { open(url) }
                     .contextMenu {
-                        Button("打开") { NSWorkspace.shared.open(url) }
+                        Button("打开") { open(url) }
+                        if case .inApp = ConsoleFileOpening.target(for: url, opensInApp: openFile != nil) {
+                            Button("用默认 App 打开") { NSWorkspace.shared.open(url) }
+                        }
                         Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
                     .help(attachment.info.name)
                 }
             }
+        }
+    }
+
+    private func open(_ url: URL) {
+        switch ConsoleFileOpening.target(for: url, opensInApp: openFile != nil) {
+        case .inApp(let path): openFile?.open(path)
+        case .system(let url): NSWorkspace.shared.open(url)
         }
     }
 

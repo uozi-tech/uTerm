@@ -633,8 +633,9 @@ private struct MobileConsolePlanItemRow: View {
     }
 }
 
-/// 一项的选项（同 Mac 的 `ConsolePlanOptions`）：一个选项一行整宽的按钮，标题下面一行说这样做会怎样；Claude 建议的
-/// 那个是强调色、带「建议」。按下就是带着这个选项批准（同「批准」，不再二次确认）。有争议时按不了。
+/// 一项的选项（同 Mac 的 `ConsolePlanOptions`）：一个选项一行整宽的按钮，标题下面一行说这样做会怎样。几个按钮画成
+/// 一样的，Claude 建议的那个只多一枚「建议」（画成强调色像是已经选中了）。按下就是带着这个选项批准（同「批准」，
+/// 不再二次确认）。有争议时按不了。
 private struct MobileConsolePlanOptions: View {
     let options: [ConsolePlanOption]
     let enabled: Bool
@@ -660,8 +661,7 @@ private struct MobileConsolePlanOptions: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(verbatim: option.label).font(M.sans(15, weight: .semibold))
-                        .foregroundStyle(recommended ? M.accent : M.text)
+                    Text(verbatim: option.label).font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)
                     if recommended {
                         Text(ConsoleCopy.recommended)
                             .font(M.sans(11, weight: .medium)).foregroundStyle(M.accent)
@@ -682,8 +682,7 @@ private struct MobileConsolePlanOptions: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: M.minTarget, alignment: .leading)
-        .background(recommended ? M.accent.opacity(0.12) : M.fillFaint, in: shape)
-        .overlay(shape.strokeBorder(recommended ? M.accent.opacity(0.45) : .clear))
+        .background(M.fillFaint, in: shape)
         .contentShape(shape)
     }
 }
