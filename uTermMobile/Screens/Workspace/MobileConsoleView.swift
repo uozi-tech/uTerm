@@ -23,7 +23,8 @@ struct MobileConsoleView: View {
 
     @Environment(\.codeExpandList) private var expandList
     @Environment(\.modelContext) private var context
-    @Environment(HostKeyChallengeRelay.self) private var relay
+    /// 可选：画廊、版式用例里单独挂这一页时没有（同 `ClaudeHistorySessionBody`），那时开不了终端。
+    @Environment(HostKeyChallengeRelay.self) private var relay: HostKeyChallengeRelay?
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var composerFocused: Bool
     /// 这一屏底边的安全区（Home 指示条那一截；弹键盘时是键盘的高度）。输入框按它摆（`composerBottomPadding`）。
@@ -96,7 +97,7 @@ struct MobileConsoleView: View {
     /// 打开（或重新接入）控制台的终端，先收起聊天的键盘。
     private func openTerminal() {
         composerFocused = false
-        guard let term = tab.openConsoleTerminal() else { return }
+        guard let relay, let term = tab.openConsoleTerminal() else { return }
         term.controller.start(profile: term.host, container: context.container, relay: relay)
     }
 
