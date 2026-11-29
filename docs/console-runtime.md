@@ -156,7 +156,12 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   同一个入口办。门禁是「允许打开本机终端」，没打开时列表是空的、请求回错误。远控进程里只转发：列表经 XPC 的
   `RemoteHostAgentSessions.consoles` 交过去，请求经 `RemoteHostAppRequest.consoleRequest` 转回 App 办。
 - **iOS**：配对的 Mac 的 Code 标签页列表最顶上一组「控制台」（列表读出来之前也在），点一个在详情里看聊天、批卡片、答权限、
-  起停、发文字和照片 / 文件（照片转 JPEG、长边 2048）。终端在 Mac 上看。看着的控制台算「在看」，别的来了要你处理的事发本地
+  起停、发文字和照片 / 文件（照片转 JPEG、长边 2048）。顶栏的「终端」换掉聊天、接入 Mac 上那个 shell：列表里每个在跑的控制台带着
+  它的会话 id（`RemoteConsoleInfo.terminal`），设备照接管普通终端的办法接（`ClaudeHistoryTab.openConsoleTerminal`，
+  `TermTab(remote:)`），Mac 那边它不在 `TerminalSessionRegistry` 里（不进会话列表，接管全部终端时不带走），接入时由
+  `RemoteRegistrySessions.consoleTerminal` 按 id 找（`ConsoleRemote.terminalSession`，同列表的门禁）。接着的时候 Mac 上那个终端
+  钉成手机的尺寸，关掉「终端」、换控制台、回到列表就断开。Claude 还没连上聊天时提示条上有「打开终端」（第一次启动要在终端里确认
+  开发中的 channel）。这之前的 Mac 不报 `terminal`，没有这个开关。看着的控制台算「在看」，别的来了要你处理的事发本地
   通知（`MobileConsoleNotifier`：同一条记录的版本号变大不算新的，第一次见到的从现在算起；点了打开那台 Mac 的 Code 标签页、选中它）。
   iOS 的通知 delegate 仍只有 `TerminalNotificationRouter` 一个，控制台的通知在前台也出横幅。
 - **离开 App 也要提醒**：uTerm 没有推送（要服务器上放团队的 APNs 钥匙，中继是用户自建的），iOS 被挂起后就收不到，回来连上时只补
@@ -201,5 +206,5 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   MCP 服务。
 - 桥接只回老协议版本（见脚本里 `KNOWN_PROTOCOL_VERSIONS` 的注释）：协商成新版本时 Claude Code 不注册 channel。
 - 真的 `claude` + 开发中 channel 的整条路需要人在终端里点确认，自动化测试只覆盖到桥接为止（§7 的端到端用驱动脚本扮演 Claude Code）。
-- 手机上只看聊天，不镜像控制台的终端；更早的记录（超过一页）在 Mac 上看。
+- 手机上更早的记录（超过一页）在 Mac 上看。
 - 手机的通知只在和 Mac 连着时有（见 §5a）；Mac 控制 Mac 的窗口里还没有控制台的界面（`ConsoleRemoteChat` 是共享的，加界面不用改协议）。

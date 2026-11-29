@@ -1,4 +1,5 @@
 import PhotosUI
+import SwiftData
 import SwiftUI
 import UDesignKit
 import UIKit
@@ -6,7 +7,8 @@ import UniformTypeIdentifiers
 
 /// Code 标签页详情里的一个控制台（配对的 Mac 上常驻的 Claude Code）：顶栏（返回、名字与状态、起停）、聊天、输入区。
 /// 聊天里的计划卡片能批准 / 跳过 / 改措辞，权限确认能允许 / 拒绝，同 Mac 的控制台；都经远控链路交给 Mac 办，
-/// 状态以 Mac 推回来的为准（`ConsoleRemoteChat`）。终端在 Mac 上看，这里不镜像。
+/// 状态以 Mac 推回来的为准（`ConsoleRemoteChat`）。顶栏的「终端」接入 Mac 上那个 shell（同接管普通终端），换掉聊天显示；
+/// Mac 没报 shell（没在跑、旧版本）时没有这个开关。
 struct MobileConsoleView: View {
     let tab: ClaudeHistoryTab
     let consoleID: UUID
@@ -14,8 +16,14 @@ struct MobileConsoleView: View {
     let showsBack: Bool
     /// 露着、标签在前台：才跟 Mac 同步、才算「在看」（不发这个控制台的通知）。
     let isActive: Bool
+    /// 聚焦格的前台（分屏时只有这一格的终端弹键盘）。
+    var isFocused = true
+    /// 用户点了终端（分屏时据此把焦点切到它所在的格）。
+    var onInteract: (() -> Void)? = nil
 
     @Environment(\.codeExpandList) private var expandList
+    @Environment(\.modelContext) private var context
+    @Environment(HostKeyChallengeRelay.self) private var relay
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var composerFocused: Bool
     /// 这一屏底边的安全区（Home 指示条那一截；弹键盘时是键盘的高度）。输入框按它摆（`composerBottomPadding`）。
@@ -39,7 +47,14 @@ struct MobileConsoleView: View {
             header
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
-            if let info {
+            if let info, let terminal = tab.shownConsoleTerminal {
+                TerminalSessionBody(tab: terminal, isActive: isActive, isFocused: isFocused && isActive,
+                                    onInteract: onInteract,
+                                    onClose: { tab.closeConsoleTerminal() },
+                                    offersReconnect: info.terminal != nil,
+                                    onRetry: { openTerminal() })
+                    .id(terminal.id)
+            } else if let info {
                 banner(info)
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
@@ -71,7 +86,21 @@ struct MobileConsoleView: View {
             MobileConsoleNotifier.shared.setVisible(consoleID, visible)
         }
         .onDisappear { MobileConsoleNotifier.shared.setVisible(consoleID, false) }
+        // Mac 那边换了 shell（重新启动）：开着终端就接新的；shell 没了（停止）就收掉，回到聊天。
+        .onChange(of: info?.terminal) { _, session in
+            guard let current = tab.consoleTerminal, current.console == consoleID, current.session != session else { return }
+            if session == nil { tab.closeConsoleTerminal() } else { openTerminal() }
+        }
     }
+
+    /// 打开（或重新接入）控制台的终端，先收起聊天的键盘。
+    private func openTerminal() {
+        composerFocused = false
+        guard let term = tab.openConsoleTerminal() else { return }
+        term.controller.start(profile: term.host, container: context.container, relay: relay)
+    }
+
+    private var terminalOpen: Bool { tab.shownConsoleTerminal != nil }
 
     // MARK: 顶栏
 
@@ -108,9 +137,24 @@ struct MobileConsoleView: View {
             .padding(.leading, showsBack || expandList != nil ? 0 : 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             if chat.pending > 0 { ProgressView().padding(.trailing, 4) }
+            if info?.terminal != nil { terminalToggle }
             if info != nil { controls }
         }
         .frame(minHeight: 52)
+    }
+
+    /// 在聊天与 Mac 上那个 shell 之间切换。
+    private var terminalToggle: some View {
+        Button {
+            if terminalOpen { tab.closeConsoleTerminal() } else { openTerminal() }
+        } label: {
+            MIcon(name: terminalOpen ? "chat" : "term", size: 16, color: M.text2)
+                .frame(width: M.minTarget, height: M.minTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MPressStyle())
+        .accessibilityLabel(terminalOpen ? Text("回到聊天", comment: "iOS 控制台顶栏：从终端切回聊天")
+                                         : Text("终端", comment: "iOS 控制台顶栏：看 Mac 上控制台的终端"))
     }
 
     private var controls: some View {
@@ -147,6 +191,13 @@ struct MobileConsoleView: View {
                                 actionTitle: state == .stopped ? String(localized: "启动", comment: "控制台：启动 Claude")
                                     : String(localized: "重新启动", comment: "控制台：重新启动 Claude")) {
                 Task { await chat.start() }
+            }
+        case .running where !info.connected && info.terminal != nil:
+            MobileConsoleBanner(icon: "hourglass", tint: M.warning,
+                                text: String(localized: "正在等 Claude 连上聊天。第一次启动时要在终端里确认加载开发中的 channel。",
+                                             comment: "iOS 控制台：桥接还没连上，能在手机上打开终端"),
+                                actionTitle: String(localized: "打开终端", comment: "iOS 控制台：打开 Mac 上控制台的终端")) {
+                openTerminal()
             }
         case .running where !info.connected:
             MobileConsoleBanner(icon: "hourglass", tint: M.warning,

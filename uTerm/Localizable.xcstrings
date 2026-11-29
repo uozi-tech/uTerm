@@ -32817,6 +32817,35 @@
         }
       }
     },
+    "回到聊天" : {
+      "comment" : "iOS 控制台顶栏：从终端切回聊天",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Chat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットに戻る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅으로 돌아가기"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到聊天"
+          }
+        }
+      }
+    },
     "回到记录" : {
       "localizations" : {
         "en" : {
@@ -46638,6 +46667,7 @@
       }
     },
     "打开终端" : {
+      "comment" : "iOS 控制台：打开 Mac 上控制台的终端",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -62024,6 +62054,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在等 Claude 連上聊天。第一次啟動時要在 Mac 的終端機裡確認載入開發中的 channel。"
+          }
+        }
+      }
+    },
+    "正在等 Claude 连上聊天。第一次启动时要在终端里确认加载开发中的 channel。" : {
+      "comment" : "iOS 控制台：桥接还没连上，能在手机上打开终端",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for Claude to connect to the chat. On first launch, confirm loading the development channel in the terminal."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude がチャットに接続するのを待っています。初回起動時はターミナルで開発中の channel の読み込みを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 채팅에 연결되기를 기다리는 중입니다. 처음 시작할 때 터미널에서 개발 중인 channel 로드를 확인하세요."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等 Claude 連上聊天。第一次啟動時要在終端機裡確認載入開發中的 channel。"
           }
         }
       }

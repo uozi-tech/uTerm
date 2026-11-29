@@ -30,6 +30,7 @@ enum MGlyph {
         case "import":     return "square.and.arrow.down"
         case "edit":       return "pencil"
         case "term":       return "terminal"
+        case "chat":       return "bubble.left.and.bubble.right"
         case "server":     return "server.rack"
         case "lock":       return "lock.fill"
         case "faceid":     return "faceid"

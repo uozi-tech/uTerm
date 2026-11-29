@@ -88,9 +88,15 @@ final class ClaudeHistoryTab: Identifiable {
     var pendingMacFocus: UUID?
     @ObservationIgnored var pendingMacFocusExpiry: Task<Void, Never>?
     /// 详情看着配对的 Mac 上的哪个控制台（`ClaudeHistoryTab+Consoles`）；nil = 没在看。看控制台时不看记录、不看跑着的会话。
-    var selectedConsoleID: UUID?
+    /// 换了、放下了就收掉露着的那个控制台的终端（回到记录、返回列表、点了跑着的会话……都经这里）。
+    var selectedConsoleID: UUID? {
+        didSet { if consoleTerminal != nil, consoleTerminal?.console != selectedConsoleID { closeConsoleTerminal() } }
+    }
     /// 看过的控制台的聊天（同步状态留着，切回来不用重取）。
     @ObservationIgnored var consoleChats: [UUID: ConsoleRemoteChat] = [:]
+    /// 看着的控制台露出来的终端（Mac 上那个 shell 的镜像，`ClaudeHistoryTab+Consoles`）：只在打开「终端」时有，
+    /// 关掉、换控制台、Mac 那边换了 shell 就收掉（接着就会把 Mac 上的终端钉成手机的尺寸）。
+    var consoleTerminal: (console: UUID, session: UUID, term: TermTab)?
 
     init(host: ServerProfile, connection: AgentHistoryConnection, remoteMac: RemoteMacClient? = nil) {
         self.host = host
@@ -204,6 +210,7 @@ final class ClaudeHistoryTab: Identifiable {
 
     func close() {
         closeAllRuns()
+        closeConsoleTerminal()
         consoleChats.removeAll()
         connection.close()
     }
@@ -455,7 +462,7 @@ struct ClaudeHistoryBrowser: View {
                 // 配对的 Mac 上的控制台：盖在最上面（看控制台时没有选中的记录、跑着的会话）。
                 if let id = code.tab.selectedConsoleID, let chat = code.tab.consoleChat(id) {
                     MobileConsoleView(tab: code.tab, consoleID: id, chat: chat, showsBack: showsBack,
-                                      isActive: isActive && visible)
+                                      isActive: isActive && visible, isFocused: code.isFocused, onInteract: code.onInteract)
                         .id(id)
                 }
             }

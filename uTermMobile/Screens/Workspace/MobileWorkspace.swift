@@ -225,7 +225,10 @@ final class MobileWorkspace {
             for tab in tabs(in: pane) {
                 switch tab {
                 case .terminal(let term): result.append((term, pane.id))
-                case .history(let code): result += code.runTerminals.map { ($0, pane.id) }
+                case .history(let code):
+                    result += code.runTerminals.map { ($0, pane.id) }
+                    // 控制台的终端也要算：换键盘归属时它得交出键盘。
+                    if let console = code.consoleTerminal?.term { result.append((console, pane.id)) }
                 case .files, .preview: break
                 }
             }

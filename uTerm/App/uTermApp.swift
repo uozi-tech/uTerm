@@ -178,6 +178,9 @@ struct uTermApp: App {
             RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
                 ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
             }
+            RemoteRegistrySessions.consoleTerminal = { [weak remoteSettings] id in
+                ConsoleRemote.terminalSession(id, allowed: remoteSettings?.isLocalShellEnabled ?? false)
+            }
             remoteServer.fileAccess = .live(settings: remoteSettings)
             remoteMacs.fileSharing = { [remoteFileSharing] macID in remoteFileSharing.access(for: macID) }
             remoteMacs.onForget = { [remoteFileSharing] macID in remoteFileSharing.removeAll(for: macID) }

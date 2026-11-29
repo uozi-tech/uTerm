@@ -17,6 +17,7 @@ final class RemoteConsoleTests: XCTestCase {
 
     override func tearDown() async throws {
         RemoteRegistrySessions.consoleCatalog = nil
+        RemoteRegistrySessions.consoleTerminal = nil
         UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
     }
@@ -183,6 +184,45 @@ final class RemoteConsoleTests: XCTestCase {
         _ = await waitUntil { !history.hasMore && !history.isListing && history.visibleFiles.count == 2 }
         history.hiddenSessionIDs = consoles.sessionIDs
         XCTAssertEqual(history.visibleFiles.map(\.sessionID), ["mine"], "控制台的会话不在列表里重复")
+    }
+
+    /// 设备在控制台里看终端：控制台的 shell 不在会话列表里（接管全部终端时不带走），按列表里报的 `terminal` 照样接得进去；
+    /// 门禁关了（钩子回 nil）就接不进。这之前的 Mac 不发这个键，设备上解出来是 nil、不出「终端」开关。
+    func test_console_terminal_attaches_outside_the_session_list() async throws {
+        let legacy = #"{"id":"\#(UUID().uuidString)","name":"a","directory":"/","state":"running","connected":true,"revision":1,"waiting":0}"#
+        XCTAssertNil(try JSONDecoder().decode(RemoteConsoleInfo.self, from: Data(legacy.utf8)).terminal)
+
+        let session = TerminalSession()
+        await session.connect(using: MockBackend())
+        let shell = UUID()
+        var allowed = true
+        RemoteRegistrySessions.consoleTerminal = { id in allowed && id == shell ? session : nil }
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false)
+        server.start()
+        defer {
+            server.stop()
+            session.dispose()
+        }
+        _ = await waitUntil { server.port != nil }
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        let connecting = Task { await client.connect() }
+        _ = await waitUntil { !server.pairingRequests.isEmpty }
+        server.approvePairing(try XCTUnwrap(server.pairingRequests.first?.id))
+        await connecting.value
+        XCTAssertTrue(server.sessionInfos().isEmpty, "控制台的 shell 不进会话列表")
+
+        let sink = RemoteChannelSink(onOutput: { _ in }, onClosed: { _, _ in })
+        _ = try await client.attach(sessionID: shell, size: RemoteGridSize(cols: 80, rows: 24), sink: sink)
+
+        allowed = false
+        do {
+            _ = try await client.attach(sessionID: shell, size: RemoteGridSize(cols: 80, rows: 24), sink: sink)
+            XCTFail("门禁关了不该接得进")
+        } catch {}
     }
 
     /// 真的客户端对真的服务端：设备收到列表、取聊天、发消息、按卡片、答权限；没打开门禁时请求被拒、连接不断。

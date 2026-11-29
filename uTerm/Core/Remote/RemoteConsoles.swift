@@ -34,6 +34,10 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     /// 控制台用过的 Claude Code 会话（`ConsoleChatHub.sessionIDs`，`/clear` 一次多一个）：设备的 Code 标签页据此把它们从
     /// 历史列表里藏掉，不和最顶上的控制台重复（同 Mac 的 `AgentHistoryModel.hiddenSessionIDs`）。这之前的 Mac 不发，为 nil。
     var sessionIDs: [String]?
+    /// 控制台那个 shell 在远控里的会话 id：设备拿它像接管普通终端一样接入（`RemoteRegistrySessions.consoleTerminal`），
+    /// 在控制台里看终端（第一次启动要在终端里确认加载开发中的 channel）。它不在会话列表里，接管全部终端时不会被带走。
+    /// 没在跑、shell 没连上时为 nil；这之前的 Mac 不发，设备上就没有「终端」开关。
+    var terminal: UUID? = nil
 
     nonisolated struct Attention: Codable, Equatable, Sendable {
         /// 那一条记录的版本号（单调增）。

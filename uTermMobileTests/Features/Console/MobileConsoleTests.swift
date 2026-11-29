@@ -77,6 +77,46 @@ final class MobileConsoleTests: XCTestCase {
         XCTAssertEqual(relaunched.pendingOpen?.console, console)
     }
 
+    /// 控制台的终端：Mac 报了 shell 才开得出来，像接管普通终端一样接它；露着时键盘归它。换控制台、回到列表都收掉，
+    /// Mac 换了 shell（重新启动）旧的不再露。
+    func test_console_terminal_follows_the_selected_console() throws {
+        let mac = client()
+        mac.adoptFeaturesForTesting([RemoteFeature.consoles])
+        let console = UUID()
+        let other = UUID()
+        var running = info(console, seq: 1, item: "a")
+        mac.receiveConsoles(.init(consoles: [running, info(other, seq: 1, item: "b")]))
+        let tab = ClaudeHistoryTab(pairedMac: mac)
+        tab.selectConsole(console)
+        XCTAssertNil(tab.openConsoleTerminal(), "Mac 没报 shell（没在跑、旧版本）")
+
+        let shell = UUID()
+        running.terminal = shell
+        mac.receiveConsoles(.init(consoles: [running, info(other, seq: 1, item: "b")]))
+        let term = try XCTUnwrap(tab.openConsoleTerminal())
+        XCTAssertEqual(term.remote?.sessionID, shell)
+        XCTAssertTrue(term.remote?.client === mac)
+        XCTAssertTrue(tab.shownConsoleTerminal === term)
+        XCTAssertTrue(tab.keyboardTerminal === term, "露着时键盘归它")
+        XCTAssertNil(tab.openConsoleTerminal(), "已经开着同一个，不再开")
+
+        tab.selectConsole(other)
+        XCTAssertNil(tab.consoleTerminal, "换了控制台就收掉")
+        XCTAssertNil(tab.keyboardTerminal)
+
+        tab.selectConsole(console)
+        XCTAssertNotNil(tab.openConsoleTerminal())
+        tab.backToList()
+        XCTAssertNil(tab.consoleTerminal, "回到列表也收掉")
+
+        tab.selectConsole(console)
+        XCTAssertNotNil(tab.openConsoleTerminal())
+        running.terminal = UUID()
+        mac.receiveConsoles(.init(consoles: [running, info(other, seq: 1, item: "b")]))
+        XCTAssertNil(tab.shownConsoleTerminal, "Mac 换了 shell：旧的不再露")
+        XCTAssertNotNil(tab.openConsoleTerminal(), "接新的那个")
+    }
+
     /// 看控制台时不看记录、不看跑着的会话；点回记录、返回列表都把控制台放下。聊天模型留着（切回来不重取）。
     func test_console_selection_is_exclusive_with_records() {
         let tab = ClaudeHistoryTab(pairedMac: client())

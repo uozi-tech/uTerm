@@ -19,8 +19,24 @@ enum ConsoleRemote {
                                      waiting: hub?.waitingCount ?? 0, lastActivity: hub?.items.last?.date,
                                      attention: hub?.attention,
                                      bridgeOutdated: hub?.isBridgeOutdated == true ? true : nil,
-                                     sessionIDs: hub?.sessionIDs)
+                                     sessionIDs: hub?.sessionIDs,
+                                     terminal: attachableTerminal(of: profile.id, runtime: runtime)?.id)
         }
+    }
+
+    /// 设备能接入的那个 shell：控制台在跑（含 Claude 已退出、shell 还在）且连着。
+    private static func attachableTerminal(of profileID: UUID, runtime: ConsoleRuntime) -> LocalShellPane? {
+        guard let pane = runtime.instance(for: profileID)?.pane, pane.session.connectionState == .connected else { return nil }
+        return pane
+    }
+
+    /// 设备按 `RemoteConsoleInfo.terminal` 接入时找会话本体（`RemoteRegistrySessions.consoleTerminal`）。门禁同列表。
+    static func terminalSession(_ id: UUID, runtime: ConsoleRuntime = .shared, allowed: Bool) -> TerminalSession? {
+        guard allowed else { return nil }
+        for profileID in runtime.instances.keys {
+            if let pane = attachableTerminal(of: profileID, runtime: runtime), pane.id == id { return pane.session }
+        }
+        return nil
     }
 
     static func stateName(_ state: ConsoleRuntime.State) -> RemoteConsoleState {

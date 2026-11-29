@@ -21,6 +21,8 @@ extension ClaudeHistoryTab {
 
     /// 详情此刻露出来、可以打字的终端：在看终端、连接中页已经撤下。键盘归它。
     var keyboardTerminal: TermTab? {
+        // 看着控制台：只有打开了它的终端才有（聊天的输入框自己管焦点）。
+        if selectedConsoleID != nil { return shownConsoleTerminal }
         guard let run = runs.focused, run.showsTerminal, run.isRunning, runCovers[run.id] == nil else { return nil }
         return run.terminal
     }

@@ -52,12 +52,17 @@ final class RemoteRegistrySessions: RemoteHostSessions {
     /// （测试宿主）为 nil，不发 66。
     static var consoleCatalog: (@MainActor () -> [RemoteConsoleInfo])?
 
+    /// 控制台的 shell（`RemoteConsoleInfo.terminal`）：不在 `registry` 里（不进会话列表，接管全部终端时不带走），
+    /// 设备在控制台里看终端时按 id 在这里找。App 启动时接上（`ConsoleRemote.terminalSession`，同列表的门禁）。
+    static var consoleTerminal: (@MainActor (UUID) -> TerminalSession?)?
+
     func consoles() -> [RemoteConsoleInfo]? {
         Self.consoleCatalog?()
     }
 
     func attach(_ request: RemoteHostAttachRequest) async -> Result<any RemoteHostTerminalAttachment, RemoteHostAttachError> {
-        guard let session = registry.session(for: request.sessionID), session.connectionState == .connected else {
+        guard let session = registry.session(for: request.sessionID) ?? Self.consoleTerminal?(request.sessionID),
+              session.connectionState == .connected else {
             return .failure(.unavailable)
         }
         let attachment = RegistryAttachment(owner: self, sessionID: request.sessionID, session: session)

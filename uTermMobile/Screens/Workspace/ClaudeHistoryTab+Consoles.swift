@@ -33,6 +33,41 @@ extension ClaudeHistoryTab {
         selectedConsoleID = nil
     }
 
+    // MARK: 终端
+
+    /// 看着的控制台的终端，此刻打开着、还对得上 Mac 报的那个 shell 才算。
+    var shownConsoleTerminal: TermTab? {
+        guard let current = consoleTerminal, current.console == selectedConsoleID,
+              selectedConsole?.terminal == current.session else { return nil }
+        return current.term
+    }
+
+    /// 打开看着的控制台的终端：像接管普通终端一样接入 Mac 上那个 shell（它不在会话列表里，接管全部终端时不带走）。
+    /// 返回新建的终端（由界面去连，要模型容器与主机密钥的确认）；已经开着同一个就 nil。Mac 没报 shell 也是 nil。
+    func openConsoleTerminal() -> TermTab? {
+        guard let remoteMac, let console = selectedConsoleID, let session = selectedConsole?.terminal else { return nil }
+        if let current = consoleTerminal, current.console == console, current.session == session {
+            switch current.term.controller.state {
+            case .disconnected, .failed: break
+            case .idle, .connecting, .connected: return nil
+            }
+        }
+        closeConsoleTerminal()
+        let term = TermTab(host: remoteMac.tabHost(for: session), remote: MRemoteSource(client: remoteMac, sessionID: session))
+        consoleTerminal = (console, session, term)
+        return term
+    }
+
+    /// 收掉控制台的终端：断开接入，Mac 上那个 shell 回到自己的尺寸，接着跑。
+    func closeConsoleTerminal() {
+        guard let current = consoleTerminal else { return }
+        consoleTerminal = nil
+        current.term.controller.resignKeyboard()
+        current.term.controller.close()
+        current.term.agent.dispose()
+        current.term.agentTasks.cancelAll()
+    }
+
     /// 那个控制台的聊天（第一次看时建，之后留着：切回来不重取）。
     func consoleChat(_ id: UUID) -> ConsoleRemoteChat? {
         if let chat = consoleChats[id] { return chat }
