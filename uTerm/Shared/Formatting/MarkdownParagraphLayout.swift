@@ -22,6 +22,13 @@ nonisolated enum MarkdownParagraphLayout {
         paragraph.children.contains { !linkedImages(in: $0).isEmpty }
     }
 
+    /// 整段只是一张图（或只包着一张图的链接）：那张图；否则 nil。
+    static func loneImage(_ paragraph: Paragraph) -> LinkedImage? {
+        guard hasImages(paragraph), case .images(let images)? = segments(paragraph).first,
+              images.count == 1, segments(paragraph).count == 1 else { return nil }
+        return images[0]
+    }
+
     static func segments(_ paragraph: Paragraph) -> [Segment] {
         var segments: [Segment] = []
         var text: [Markup] = []

@@ -262,7 +262,7 @@ struct FilePreviewSessionBody: View {
                 MStreamingMarkdown(text: text, isStreaming: false)
                     .textSelection(.enabled)
                     .padding(16)
-                    .environment(\.mMarkdownImageLoader, MMarkdownImageLoader { [controller] source in
+                    .environment(\.markdownImageLoader, { [controller] source in
                         try await controller.markdownImage(source)
                     })
             }

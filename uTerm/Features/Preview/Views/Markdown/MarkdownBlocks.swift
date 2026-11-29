@@ -1,11 +1,12 @@
-import UDesignKit
-// uTerm/Views/Markdown/MarkdownBlocks.swift
 import SwiftUI
-import AppKit
 import Markdown
 
-/// Markdown 渲染内核：把已解析的 Document 渲染成纵向 block 列表（无内层 ScrollView，
-/// 滚动由调用方负责）。颜色/字号全部来自 `MarkdownStyle`。
+/// Markdown 渲染内核（两端共用）：把已解析的 Document 渲染成纵向 block 列表（无内层 ScrollView，滚动由调用方负责）。
+/// 颜色、字号、间距全部来自 `MarkdownStyle`。
+///
+/// 只有两样按平台各写：代码块（`MarkdownCodeBlockView`：Mac 带高亮、用 AppKit 拷贝；iOS 纯等宽、用 UIKit 拷贝）
+/// 和图片（`MarkdownImageBlockView`：Mac 读字节再解码成 `NSImage`，iOS 的读图者直接给 `UIImage`），
+/// Mac 在 `MarkdownBlocks+Mac.swift`，iOS 在 `MAgentMarkdown.swift`。读图者的类型（`MarkdownImageLoader`）也各是各的。
 struct MarkdownBlocks: View {
     let document: Markdown.Document
     let style: MarkdownStyle
@@ -25,16 +26,30 @@ struct MarkdownBlocks: View {
         let shown = maxBlocks > 0 && maxBlocks < all.count ? maxBlocks : all.count
         VStack(alignment: .leading, spacing: style.blockSpacing) {
             ForEach(Array(all.prefix(shown).enumerated()), id: \.offset) { index, block in
-                MDBlockView(block: block, style: style,
-                            imageLoader: imageLoader,
-                            isStreaming: isStreaming)
+                MDBlockView(block: block, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
                     .id(MarkdownBlockAnchor(index: index))
             }
             if shown < all.count, let moreBlocks {
-                MarkdownMoreBlocksButton(shown: shown, total: all.count, limit: moreBlocks)
+                MarkdownMoreBlocksButton(shown: shown, total: all.count, style: style, limit: moreBlocks)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 记录里的一段 Markdown（Code 标签页的记录、控制台的聊天）：第一次排版就是解析好的样子。
+///
+/// 不用流式的那个（`StreamingMarkdownView` / iOS 的 `MStreamingMarkdown`）：它在 `onAppear` 里才解析，没出现过的行懒栈
+/// 都按空文档量高（几乎是 0），整份对话量出来只有实际的几分之一（120 条：4957 vs 22751pt）。往回翻时一行行出现、
+/// 一行行长到真实高度，内容高度在滚动中一次变几百上千点，视口里的内容跟着往前跳、或者整屏换到别处
+/// （`ClaudeTranscriptScrollProbeTests`）。记录里的文字是落定的，这里在 body 里同步取解析结果，第一次量高就是对的；
+/// 解析过的进缓存（两端共用一份），回收后再出现不重解析。
+struct AgentTranscriptMarkdown: View {
+    let text: String
+    var style: MarkdownStyle = .transcript
+
+    var body: some View {
+        MarkdownBlocks(document: MarkdownDocumentCache.transcript.document(for: text), style: style)
     }
 }
 
@@ -42,6 +57,7 @@ struct MarkdownBlocks: View {
 private struct MarkdownMoreBlocksButton: View {
     let shown: Int
     let total: Int
+    let style: MarkdownStyle
     @Binding var limit: Int?
 
     var body: some View {
@@ -57,13 +73,13 @@ private struct MarkdownMoreBlocksButton: View {
                     Text("继续渲染（还有 \(remaining) 块）")
                         .font(.system(size: 11))
                 }
-                .foregroundStyle(UD.text3)
+                .foregroundStyle(style.textMuted)
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background { Capsule().fill(UD.fillSoft) }
+                .background { Capsule().fill(style.bgRaised) }
                 .contentShape(Capsule())
             }
-            .buttonStyle(.udPlain)
+            .buttonStyle(.plain)
             .accessibilityLabel("继续渲染，还有 \(remaining) 块未渲染")
             Spacer(minLength: 0)
         }
@@ -76,6 +92,8 @@ private struct MDBlockView: View {
     let style: MarkdownStyle
     var imageLoader: MarkdownImageLoader?
     var isStreaming: Bool = false
+    /// 列表符号的字体：样式没钉正文字体时跟外面给的（同 `MDInlineView.inheritedFont`）。
+    @Environment(\.font) private var inheritedFont
 
     /// 不包 `AnyView`：类型擦除每次都要动态比对、流式时块的类型一变就整块拆了重建。外面包一层 `VStack`，
     /// 每块是一个视图，不是裸 `switch`。
@@ -84,12 +102,15 @@ private struct MDBlockView: View {
             switch block {
             case let h as Heading:        headingView(h)
             case let p as Paragraph:      paragraphView(p)
-            case let cb as CodeBlock:     codeBlockView(cb)
+            case let cb as CodeBlock:
+                MarkdownCodeBlockView(code: cb.code, language: cb.language, isStreaming: isStreaming, style: style)
             case let ul as UnorderedList: listView(items: Array(ul.listItems), ordered: false)
             case let ol as OrderedList:   listView(items: Array(ol.listItems), ordered: true)
             case let bq as BlockQuote:    blockQuoteView(bq)
             case let tbl as MarkdownTable: tableView(tbl)
-            case is ThematicBreak:        Rectangle().fill(style.border).frame(height: 1).padding(.vertical, 4)
+            case is ThematicBreak:
+                // 分隔线上下各让出一截：它分开的是两节，贴着上下文就像下划线。
+                Rectangle().fill(style.divider).frame(height: 1).padding(.vertical, style.blockSpacing / 2)
             default:                      EmptyView()
             }
         }
@@ -97,16 +118,17 @@ private struct MDBlockView: View {
 
     @ViewBuilder
     private func headingView(_ h: Heading) -> some View {
-        let sizes: [CGFloat] = [22, 18, 16, 14, 13, 12]
-        MDInlineView(node: h, style: style)
-            .font(.system(size: sizes[min(h.level - 1, 5)], weight: .semibold))
+        let size = style.headingSizes[min(h.level - 1, style.headingSizes.count - 1)]
+        // 字号交给 MDInlineView 自己设：它里面可能钉着正文字号，外面再套 `.font` 会被里面的盖掉。iOS 上跟着「文字大小」缩放。
+        MDInlineView(node: h, style: style, font: .scaledSystem(size: size, weight: .semibold))
             .foregroundStyle(style.textPrimary)
-            .padding(.top, h.level <= 2 ? 8 : 4)
+            .padding(.top, h.level <= 2 ? style.headingTopSpacing.major : style.headingTopSpacing.minor)
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// 文档预览（有读图的人）：段落在图片处切开，规则两端共用（`MarkdownParagraphLayout`）——前后的文字照原顺序留着，
-    /// 挨着的几张图排一行，包着链接的图点了打开链接。聊天（没有读图的人）照旧：只有整段一张图时画图片卡。
+    /// 有读图的人（文档预览）：段落在图片处切开，规则两端共用（`MarkdownParagraphLayout`）——前后的文字照原顺序留着，
+    /// 挨着的几张图排一行，包着链接的图点了打开链接。聊天（没有读图的人）照旧：只有整段一张图时画图片卡（Mac），
+    /// 图片按替代文字内联。
     @ViewBuilder
     private func paragraphView(_ p: Paragraph) -> some View {
         if imageLoader != nil, MarkdownParagraphLayout.hasImages(p) {
@@ -116,53 +138,47 @@ private struct MDBlockView: View {
                     case .text(let nodes):
                         MDInlineView(nodes: nodes, style: style)
                     case .images(let images) where images.count == 1:
-                        MDImageBlockView(image: images[0].image, style: style, imageLoader: imageLoader,
-                                         link: images[0].destination)
+                        MarkdownImageBlockView(image: images[0].image, style: style, imageLoader: imageLoader,
+                                               link: images[0].destination)
                     case .images(let images):
                         FlowLayout(spacing: 8) {
                             ForEach(Array(images.enumerated()), id: \.offset) { _, item in
-                                MDImageBlockView(image: item.image, style: style, imageLoader: imageLoader,
-                                                 link: item.destination, maxWidthInRow: 320)
+                                MarkdownImageBlockView(image: item.image, style: style, imageLoader: imageLoader,
+                                                       link: item.destination, maxWidthInRow: MarkdownImageLayout.maxWidthInRow)
                             }
                         }
                     }
                 }
             }
-        } else if let image = imageOnly(in: p) {
-            MDImageBlockView(image: image, style: style, imageLoader: imageLoader)
+        } else if let lone = loneImageCard(p) {
+            MarkdownImageBlockView(image: lone.image, style: style, imageLoader: imageLoader, link: lone.destination)
         } else {
             MDInlineView(node: p, style: style)
         }
     }
 
-    @ViewBuilder
-    private func codeBlockView(_ cb: CodeBlock) -> some View {
-        if style.usesChatCodeBlock {
-            ChatCodeBlock(code: cb.code, language: cb.language,
-                          isStreaming: isStreaming, style: style)
-        } else {
-            Text(cb.code.trimmingCharacters(in: .newlines))
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(style.textSecondary)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(style.codeBlockBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-        }
+    /// 没有读图的人时，整段只有一张图：Mac 也画成图片卡（卡上写「图片预览不可用」），iOS 照旧按替代文字内联。
+    /// 判断放在这里、不在 body 里套 `#if`：每个段落多一层条件视图，5 万块的文档会把 SwiftUI 的属性图撑爆
+    /// （`MarkdownPreviewCostTests.testExtremeDocumentCost`）。
+    private func loneImageCard(_ p: Paragraph) -> MarkdownParagraphLayout.LinkedImage? {
+        #if os(macOS)
+        MarkdownParagraphLayout.loneImage(p)
+        #else
+        nil
+        #endif
     }
 
     @ViewBuilder
     private func listView(items: [ListItem], ordered: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: style.listItemSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(ordered ? "\(idx + 1)." : "•")
+                    Text(verbatim: ordered ? "\(idx + 1)." : "•")
+                        .font(style.bodyFont ?? inheritedFont)
                         .foregroundStyle(style.textMuted)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: style.listItemSpacing) {
                         ForEach(Array(item.blockChildren.enumerated()), id: \.offset) { _, child in
-                            MDBlockView(block: child, style: style,
-                                        imageLoader: imageLoader,
-                                        isStreaming: isStreaming)
+                            MDBlockView(block: child, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
                         }
                     }
                 }
@@ -175,11 +191,9 @@ private struct MDBlockView: View {
     private func blockQuoteView(_ bq: BlockQuote) -> some View {
         HStack(spacing: 0) {
             Rectangle().fill(style.border).frame(width: 3)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: style.blockSpacing) {
                 ForEach(Array(bq.blockChildren.enumerated()), id: \.offset) { _, c in
-                    MDBlockView(block: c, style: style,
-                                imageLoader: imageLoader,
-                                isStreaming: isStreaming)
+                    MDBlockView(block: c, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
                 }
             }
             .padding(.leading, 10)
@@ -196,7 +210,7 @@ private struct MDBlockView: View {
                 }
             }
             .padding(.vertical, 4).padding(.horizontal, 6)
-            .background(style.bgRaised)
+            .background(style.tableHeaderBackground)
 
             ForEach(Array(tbl.body.rows.enumerated()), id: \.offset) { _, row in
                 HStack {
@@ -205,159 +219,18 @@ private struct MDBlockView: View {
                     }
                 }
                 .padding(.vertical, 4).padding(.horizontal, 6)
-                .overlay(alignment: .top) { Rectangle().fill(style.border).frame(height: 0.5) }
+                .overlay(alignment: .top) { Rectangle().fill(style.divider).frame(height: 0.5) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { RoundedRectangle(cornerRadius: 5).stroke(style.border, lineWidth: 0.5) }
-    }
-
-    private func imageOnly(in node: Markup) -> MarkdownImage? {
-        let children = Array(node.children)
-        guard children.count == 1 else { return nil }
-        if let image = children[0] as? MarkdownImage {
-            return image
-        }
-        if children[0] is MarkdownLink {
-            return imageOnly(in: children[0])
-        }
-        return nil
-    }
-}
-
-private struct MDImageBlockView: View {
-    let image: MarkdownImage
-    let style: MarkdownStyle
-    var imageLoader: MarkdownImageLoader?
-    /// 包着这张图的链接：点图打开（只认网址，见 `MDImageLink`）。
-    var link: String? = nil
-    /// 和别的图排在一行时限的宽度（行布局按理想尺寸排）；nil = 单独一张，铺满可用宽度为止。
-    var maxWidthInRow: CGFloat? = nil
-
-    @State private var phase: Phase = .idle
-
-    var body: some View {
-        // Alt text is preserved for accessibility instead of rendered as a
-        // visible gray caption (see MarkdownImageCaptionTests).
-        content
-            .accessibilityLabel(accessibilityLabel)
-            .frame(maxWidth: maxWidthInRow == nil ? .infinity : nil, alignment: .leading)
-            .modifier(MDImageLink(link: link))
-            .task(id: source) {
-                await load()
-            }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch phase {
-        case .idle, .loading:
-            if maxWidthInRow == nil {
-                loadingView
-            } else {
-                ProgressView().controlSize(.small).frame(width: 44, height: 44)
-            }
-        case .loaded(let image):
-            MDLoadedImageView(image: image, style: style, maxWidthInRow: maxWidthInRow)
-        case .failed(let message):
-            if maxWidthInRow == nil {
-                failureView(message)
-            } else {
-                // 一行里的小图（多半是徽章）读不到：只留图标和替代文字，原因在悬停提示里。
-                Label(accessibilityLabel, systemImage: "photo")
-                    .font(UD.caption)
-                    .foregroundStyle(style.textMuted)
-                    .help(message)
-            }
-        }
-    }
-
-    private var loadingView: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(style.bgRaised)
-            .frame(maxWidth: .infinity, minHeight: 120)
-            .overlay {
-                VStack(spacing: 8) {
-                    UDIndeterminateBar()
-                        .frame(width: 120)
-                    Text("正在加载图片…")
-                        .font(UD.caption)
-                        .foregroundStyle(style.textMuted)
-                }
-            }
-    }
-
-    private func failureView(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "photo.badge.exclamationmark")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(style.textMuted)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(message)
-                    .font(UD.caption)
-                    .foregroundStyle(style.textSecondary)
-                Text(source)
-                    .font(UD.mono(10.5))
-                    .foregroundStyle(style.textMuted)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(style.bgRaised)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5) }
-    }
-
-    private var source: String {
-        image.source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    }
-
-    private var altText: String {
-        plainText(in: image)
-    }
-
-    /// 无障碍标签：优先用图片的 alt 文本，缺失时回落到图片地址。
-    private var accessibilityLabel: String {
-        altText.isEmpty ? source : altText
-    }
-
-    @MainActor
-    private func load() async {
-        guard !source.isEmpty else {
-            phase = .failed(String(localized: "图片地址为空"))
-            return
-        }
-        guard let imageLoader else {
-            phase = .failed(String(localized: "图片预览不可用"))
-            return
-        }
-
-        phase = .loading
-        do {
-            let data = try await imageLoader(source)
-            guard let loaded = await MarkdownImageDecoder.decode(data) else {
-                phase = .failed(String(localized: "无法解码图片"))
-                return
-            }
-            phase = .loaded(loaded)
-        } catch {
-            phase = .failed(String(localized: "图片加载失败：\(FriendlyError.describe(error))"))
-        }
-    }
-
-    private enum Phase {
-        case idle
-        case loading
-        case loaded(NSImage)
-        case failed(String)
+        .background { RoundedRectangle(cornerRadius: style.cornerRadius).stroke(style.border, lineWidth: 0.5) }
     }
 }
 
 struct MarkdownImageLayout {
     nonisolated static let maxPreviewHeight: CGFloat = 520
+    /// 和别的图排在一行时限的宽度（行布局按理想尺寸排，不限的话大图会撑出去）。
+    nonisolated static let maxWidthInRow: CGFloat = 320
 
     nonisolated static func displaySize(intrinsic: CGSize,
                                         availableWidth: CGFloat,
@@ -384,28 +257,10 @@ struct MarkdownImageLayout {
     }
 }
 
-private struct MDLoadedImageView: View {
-    let image: NSImage
-    let style: MarkdownStyle
-    var maxWidthInRow: CGFloat? = nil
-
-    var body: some View {
-        MDFittedImageLayout(intrinsic: image.size, maxWidth: maxWidthInRow) {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-        }
-        .background(style.bgRaised)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).stroke(style.border, lineWidth: 0.5) }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// 图框就是缩小后的图：不放大，宽不超过给的宽度（排在一行里时再不超过 `maxWidth`），高不超过
 /// `MarkdownImageLayout.maxPreviewHeight`，按比例算出确切的宽高。不能用 `frame(maxWidth:maxHeight:)`：
 /// 按高度缩小的图，框仍占着整个可用宽度，底色和描边露在图的右边。
-private struct MDFittedImageLayout: Layout {
+struct MDFittedImageLayout: Layout {
     let intrinsic: CGSize
     let maxWidth: CGFloat?
 
@@ -423,7 +278,7 @@ private struct MDFittedImageLayout: Layout {
 
 /// 图外面包着网址链接：整张图可点，点了交给系统打开（同正文里的链接）。只认网址（`TerminalLink`）——
 /// 文档是主机上的，里面的链接谁都能写。
-private struct MDImageLink: ViewModifier {
+struct MDImageLink: ViewModifier {
     let link: String?
     @Environment(\.openURL) private var openURL
 
@@ -436,8 +291,10 @@ private struct MDImageLink: ViewModifier {
         if let url {
             Button { openURL(url) } label: { content }
                 .buttonStyle(.plain)
+                #if os(macOS)
                 .pointerStyle(.link)
                 .help(url.absoluteString)
+                #endif
                 .accessibilityAddTraits(.isLink)
         } else {
             content
@@ -456,28 +313,39 @@ private struct MDInlineView: View {
     /// 一整个块的子节点，或段落按图片切开后的一段（`MarkdownParagraphLayout`，两头空白去掉）。
     let nodes: [Markup]
     let style: MarkdownStyle
+    /// 这段的字体（标题）；nil 用正文的（`style.bodyFont`，再 nil 就跟外面给的 `.font`）。
+    private let font: Font?
     private let trimsEnds: Bool
     @Environment(\.markdownPathLinks) private var pathLinks
+    /// 外面给的字体（控制台、预览各自设字号）。样式没钉正文字体时用它：`.font(nil)` 不是「跟外面的」，是清回默认。
+    /// 不用条件视图只在有字体时套 `.font`：每段多一层，大文档会把属性图撑爆（见 `loneImageCard`）。
+    @Environment(\.font) private var inheritedFont
 
-    init(node: Markup, style: MarkdownStyle) {
+    init(node: Markup, style: MarkdownStyle, font: Font? = nil) {
         nodes = Array(node.children)
         self.style = style
+        self.font = font
         trimsEnds = false
     }
 
     init(nodes: [Markup], style: MarkdownStyle) {
         self.nodes = nodes
         self.style = style
+        font = nil
         trimsEnds = true
     }
 
     var body: some View {
         let content = trimsEnds ? MarkdownParagraphLayout.trimmed(attributed(nodes)) : attributed(nodes)
         let hasLinks = MarkdownLinkText.hasLinks(content)
-        // 有链接时链接那几段带标记、悬停换手形光标（`MarkdownLinkPointer`）；没有就是普通的一个 `Text`。
+        // 有链接时链接那几段带标记、悬停换手形光标（`MarkdownLinkPointer`，只 Mac）；没有就是普通的一个 `Text`。
         (hasLinks ? MarkdownLinkText.text(content) : Text(content))
+            .font(font ?? style.bodyFont ?? inheritedFont)
             .foregroundStyle(style.bodyColor)
             .lineSpacing(style.lineSpacing)
+            #if os(iOS)
+            .fixedSize(horizontal: false, vertical: true)
+            #endif
             .markdownLinkPointer(hasLinks)
     }
 
@@ -502,7 +370,7 @@ private struct MDInlineView: View {
                 var a = attributed(e); a.inlinePresentationIntent = .emphasized; result.append(a)
             case let c as InlineCode:
                 var a = AttributedString(c.code)
-                a.font = .system(.body, design: .monospaced)
+                a.font = style.inlineCodeFont
                 a.backgroundColor = style.inlineCodeBackground
                 a.foregroundColor = style.textPrimary
                 if let url = MarkdownAutolink.inlineCode(c.code, paths: pathLinks)?.url {
@@ -512,7 +380,8 @@ private struct MDInlineView: View {
             case let link as MarkdownLink:
                 var a = attributed(link)
                 // 只放行网址（`TerminalLink`）：文档来自主机、回复来自模型，`file:///Applications/…` 点一下就会在
-                // 本机打开 App，`x-apple…:`、自定义 scheme 会拉起别的 App。别的链接照常显示文字，不可点。
+                // 本机打开 App，`x-apple…:`、`tel:`、`shortcuts:`、自定义 scheme 会拉起别的 App 或跑捷径。
+                // 别的链接照常显示文字，不可点。
                 if let dest = link.destination, case .web(let url) = TerminalLink.classify(dest) {
                     a.link = url; a.foregroundColor = style.accent
                 }
@@ -529,18 +398,6 @@ private struct MDInlineView: View {
         }
         return result
     }
-}
-
-private func plainText(in node: Markup) -> String {
-    var result = ""
-    for child in node.children {
-        if let text = child as? MarkdownText {
-            result += text.string
-        } else {
-            result += plainText(in: child)
-        }
-    }
-    return result
 }
 
 private typealias MarkdownText = Markdown.Text

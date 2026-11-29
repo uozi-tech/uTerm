@@ -18,6 +18,8 @@ nonisolated enum MarkdownAutolink: Equatable {
 
     /// 一段正文切成「文字 / 链接」交替的几段。`paths` = 也认路径。
     static func segments(in text: String, paths: Bool) -> [(text: String, link: MarkdownAutolink?)] {
+        // 不认路径时只认 `http(s)://`：没有 `://` 的整段直接是文字，不逐字切词（长回复里绝大多数段落走这里）。
+        if !paths, !text.contains("://") { return [(text, nil)] }
         var result: [(String, MarkdownAutolink?)] = []
         var plain = ""
         var token = ""
