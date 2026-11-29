@@ -87,26 +87,50 @@ struct AgentTranscriptTitleBlock: View {
     let transcript: AgentTranscriptModel
     let metadata: AgentHistorySessionMetadata?
 
+    /// 标题和「正在更新」「上下文」放得下一行就一行；放不下时标题独占第一行，两个标记挪到第二行开头、跟着目录与时间：
+    /// 标记是定宽的，挤在一行里标题会被压得只剩一两个字（iPhone 竖屏、英文界面，2026-11-29 用户反馈）。
     var body: some View {
-        let style = AgentTranscriptStyle.platform
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(transcript.subagent.map(AgentHistoryText.subagentTitle) ?? AgentHistoryText.transcriptTitle(metadata))
-                    .font(.scaledSystem(size: style.titleSize, weight: .semibold))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1)
-                if transcript.isUpdating { AgentUpdatingBadge() }
-                if let reading = transcript.latestUsage {
-                    AgentTranscriptUsageBadge(usage: reading.usage, at: reading.at)
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    title.fixedSize(horizontal: true, vertical: false)
+                    badges
+                }
+                detail
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                title
+                HStack(spacing: 6) {
+                    badges
+                    detail
                 }
             }
-            AgentTranscriptDetailText(transcript: transcript, metadata: metadata)
-                .font(style.font(11))
-                .foregroundStyle(UD.text3)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
         }
+    }
+
+    private var title: some View {
+        Text(transcript.subagent.map(AgentHistoryText.subagentTitle) ?? AgentHistoryText.transcriptTitle(metadata))
+            .font(.scaledSystem(size: AgentTranscriptStyle.platform.titleSize, weight: .semibold))
+            .foregroundStyle(UD.text)
+            .lineLimit(1)
+    }
+
+    @ViewBuilder private var badges: some View {
+        if transcript.isUpdating { AgentUpdatingBadge() }
+        if let reading = transcript.latestUsage {
+            AgentTranscriptUsageBadge(usage: reading.usage, at: reading.at)
+        }
+    }
+
+    private var detail: some View {
+        AgentTranscriptDetailText(transcript: transcript, metadata: metadata)
+            .font(AgentTranscriptStyle.platform.font(11))
+            .foregroundStyle(UD.text3)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+            // 理想宽度不算它：整行路径 · 分支 · 时间常常三百来点，算进去哪一种都放不下。放下之后自己截断。
+            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 }
 
