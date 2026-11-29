@@ -83,4 +83,15 @@ final class ConsoleCodeTabTests: XCTestCase {
         XCTAssertEqual(history.visibleFiles.map(\.sessionID), ["a"], "控制台自己的会话在侧栏顶上，不在历史里再出一次")
         XCTAssertNotNil(history.files.first { $0.sessionID == "console-1" }, "只是不列出来，记录还在")
     }
+
+    /// 顶栏的操作按状态摆：启动中和运行中是同一排图标（重新启动的位置转圈、停止灰掉），不换成一个带字的「正在启动…」按钮。
+    /// 2026-11-29 用户报：点了重新启动，顶栏一闪而过一个按钮（运行中 → 启动中 → 运行中，两排按钮来回换）。
+    func testRestartingKeepsTheRunningControlsInPlace() {
+        typealias P = ConsoleStatePresentation
+        XCTAssertEqual(P.headerActions(.running), .running(busy: false))
+        XCTAssertEqual(P.headerActions(.starting), .running(busy: true), "启动中不换按钮，只在原位转圈")
+        XCTAssertEqual(P.headerActions(.stopped), .start(restart: false))
+        XCTAssertEqual(P.headerActions(.ended), .start(restart: true))
+        XCTAssertEqual(P.headerActions(.failed("x")), .start(restart: true))
+    }
 }

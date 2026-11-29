@@ -110,6 +110,24 @@ enum ConsoleStatePresentation {
     static func color(_ state: ConsoleRuntime.State, connected: Bool) -> Color {
         ConsoleCopy.stateTone(ConsoleRemote.stateName(state), connected: connected).color
     }
+
+    /// 顶栏右边的操作。
+    enum HeaderActions: Equatable {
+        /// 一个带字的「启动」/「重新启动」按钮（没在跑、Claude 退出了、启动失败）。
+        case start(restart: Bool)
+        /// 只放图标的「重新启动」「停止」。`busy` = 正在启动：重新启动的位置转圈、停止灰掉。启动中也用这一排，
+        /// 重新启动时（运行中 → 启动中 → 运行中）顶栏不会换掉按钮再换回来、一闪而过。
+        case running(busy: Bool)
+    }
+
+    static func headerActions(_ state: ConsoleRuntime.State) -> HeaderActions {
+        switch state {
+        case .stopped: .start(restart: false)
+        case .ended, .failed: .start(restart: true)
+        case .starting: .running(busy: true)
+        case .running: .running(busy: false)
+        }
+    }
 }
 
 extension ConsoleCopy.Tone {
@@ -205,21 +223,28 @@ struct ConsoleDetailView: View {
                 }
             }
             Spacer(minLength: 8)
-            switch state {
-            case .stopped, .ended, .failed:
-                UDButton(title: state == .stopped ? String(localized: "启动") : String(localized: "重新启动"),
+            switch ConsoleStatePresentation.headerActions(state) {
+            case .start(let restart):
+                UDButton(title: restart ? String(localized: "重新启动") : String(localized: "启动"),
                          systemImage: "play.fill", height: 26) {
                     Task { await runtime.start(profile.id) }
                 }
-            case .starting:
-                UDButton(title: String(localized: "正在启动…"), height: 26, isLoading: true) {}
-                    .disabled(true)
-            case .running:
-                // 跑着时这两个是次要操作，和右边的终端开关、「⋯」一样只放图标，名字在悬停提示里。
-                iconButton("arrow.clockwise", help: String(localized: "重新启动")) {
-                    Task { await runtime.restart(profile.id) }
+            case .running(let busy):
+                // 跑着时这两个是次要操作，和右边的终端开关、「⋯」一样只放图标，名字在悬停提示里。启动中同一排：
+                // 重新启动的位置转圈，停止先灰掉（起到一半停不干净）。
+                if busy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 26, height: 26)
+                        .help(String(localized: "正在启动…"))
+                        .accessibilityLabel(Text("正在启动…"))
+                } else {
+                    iconButton("arrow.clockwise", help: String(localized: "重新启动")) {
+                        Task { await runtime.restart(profile.id) }
+                    }
                 }
                 iconButton("stop.fill", help: String(localized: "停止")) { runtime.stop(profile.id) }
+                    .disabled(busy)
             }
             iconButton(showsTerminal ? "terminal.fill" : "terminal",
                        help: showsTerminal ? String(localized: "隐藏终端") : String(localized: "显示终端")) {
