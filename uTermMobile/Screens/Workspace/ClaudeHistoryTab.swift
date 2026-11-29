@@ -398,13 +398,12 @@ struct ClaudeHistoryBrowser: View {
     }
 
     private func layout(size: CGSize) -> some View {
-        let canSideBySide = size.width >= Self.sideBySideMinWidth
-        // 收起了列表：同窄屏一样只露详情，只是详情顶上的按钮是「展开列表」而不是「返回」（选中的不丢）。
-        let collapsed = canSideBySide && listCollapsed.wrappedValue && detailActive
-        let wide = canSideBySide && !collapsed
-        let showsList = wide || !detailActive
-        let showsDetail = wide || detailActive
-        let detailX: CGFloat = wide ? Self.listWidth + 1 : 0
+        let frames = CodeBrowserLayout(size: size, listWidth: Self.listWidth, sideBySideMinWidth: Self.sideBySideMinWidth,
+                                       listCollapsed: listCollapsed.wrappedValue, detailActive: detailActive)
+        let collapsed = frames.collapsed
+        let wide = frames.wide
+        let showsList = frames.showsList
+        let showsDetail = frames.showsDetail
         var collapse: (() -> Void)?
         if wide && detailActive { collapse = { setListCollapsed(true) } }
         // 动作换成这一次的（不是可观察的属性，换了不引起重画）；交出去的对象不变。
@@ -415,8 +414,8 @@ struct ClaudeHistoryBrowser: View {
                               onResume: canResume ? onResume : nil, onCollapse: collapse)
                 // 主机上在跑的会话、别的设备删掉 / 新起的会话：列表在屏上（窄屏上没被详情盖住）、标签在前台时才去看。
                 .modifier(AgentHistoryListVisibility(history: history, active: isActive && showsList))
-                .frame(width: wide ? Self.listWidth : size.width, height: size.height)
-                .offset(x: showsList ? 0 : -100_000)
+                .frame(width: frames.listWidth, height: size.height)
+                .offset(x: frames.listX)
                 .allowsHitTesting(showsList)
                 .accessibilityHidden(!showsList)
             // 列表一直滚到屏幕底边（Home 指示条下面），分隔线跟着画到底，不停在安全区上沿（2026-11-29 用户报）。
@@ -424,14 +423,16 @@ struct ClaudeHistoryBrowser: View {
                 .frame(width: 1)
                 .frame(maxHeight: .infinity)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .offset(x: wide ? Self.listWidth : -100_000)
+                .offset(x: frames.dividerX)
             detail(showsBack: !wide, visible: showsDetail)
                 .environment(\.codeExpandList, expand)
-                .frame(width: max(size.width - detailX, 0), height: size.height)
-                .offset(x: showsDetail ? detailX : -100_000)
+                .frame(width: frames.detailWidth, height: size.height)
+                .offset(x: frames.detailX)
                 .allowsHitTesting(showsDetail)
                 .accessibilityHidden(!showsDetail)
         }
+        // 收起的列表停在左边紧挨着：只裁左右（分屏时别画进旁边那一格），上下不裁（列表、分隔线画到 Home 指示条下面）。
+        .clipShape(HorizontalClip())
     }
 
     private func setListCollapsed(_ value: Bool) {
@@ -1288,4 +1289,47 @@ final class CodeExpandListAction {
 extension EnvironmentValues {
     /// Code 标签页并排时列表收起来了：详情顶上的按钮用它重新展开。没收起为 nil。
     @Entry var codeExpandList: CodeExpandListAction? = nil
+}
+
+
+/// Code 标签页列表与详情的位置（纯算，`CodeBrowserLayoutTests` 核）。
+///
+/// 并排放得下时，收起的列表停在左边屏外紧挨着详情（-列表宽 - 1），列表宽度恒为列表宽、不随收起变宽：收起 / 展开是动画，
+/// 列表和详情一起平移，中间不露缝。以前收起时把列表扔到 -100_000，动画里它一帧都看不见——收起时列表当场没了、详情过几帧
+/// 才铺满；展开时详情先往右挪出一片空白，列表最后一帧才出现（2026-11-29 用户 Duo 录屏「侧边栏折叠时闪烁」）。
+/// 窄屏（放不下并排）照旧：不露的那一层扔到很远（窄屏的切换不做平移动画）。
+nonisolated struct CodeBrowserLayout: Equatable {
+    static let offscreen: CGFloat = -100_000
+
+    let collapsed: Bool
+    let wide: Bool
+    let showsList: Bool
+    let showsDetail: Bool
+    let listX: CGFloat
+    let listWidth: CGFloat
+    let dividerX: CGFloat
+    let detailX: CGFloat
+    let detailWidth: CGFloat
+
+    init(size: CGSize, listWidth list: CGFloat, sideBySideMinWidth: CGFloat, listCollapsed: Bool, detailActive: Bool) {
+        let canSideBySide = size.width >= sideBySideMinWidth
+        // 收起了列表：同窄屏一样只露详情，只是详情顶上的按钮是「展开列表」而不是「返回」（选中的不丢）。
+        collapsed = canSideBySide && listCollapsed && detailActive
+        wide = canSideBySide && !collapsed
+        showsList = wide || !detailActive
+        showsDetail = wide || detailActive
+        listWidth = canSideBySide ? list : size.width
+        listX = showsList ? 0 : (canSideBySide ? -(list + 1) : Self.offscreen)
+        dividerX = wide ? list : (canSideBySide ? -1 : Self.offscreen)
+        let detailLeft: CGFloat = wide ? list + 1 : 0
+        detailX = showsDetail ? detailLeft : Self.offscreen
+        detailWidth = max(size.width - detailLeft, 0)
+    }
+}
+
+/// 只裁左右、上下放开的裁剪形状（path 可以大过视图，SwiftUI 不和视图边界求交）。
+nonisolated private struct HorizontalClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY - 10_000, width: rect.width, height: rect.height + 20_000))
+    }
 }
