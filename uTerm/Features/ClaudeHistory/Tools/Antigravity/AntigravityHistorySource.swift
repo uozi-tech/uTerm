@@ -137,6 +137,9 @@ actor AntigravityHistorySource: AgentHistorySource {
             let infos = (try? await index.conversations(root: rootPath, provider: provider)) ?? [:]
             for entry in entries where (entry.isDirectory || entry.isSymlink) && Self.isConversationName(entry.name) {
                 let info = infos[entry.name]
+                // 派生的子代理会话（browser / research 等，`parent_conversation_id` 非空）没有 AI 标题与用户输入，
+                // 同 Claude Code / Codex 不作为顶层会话列进侧栏（避免冒出永远无标题的「（无标题）xxxxxxxx」）。
+                if info?.parentID != nil { continue }
                 found.append(Conversation(id: entry.name, root: rootPath, origin: root.origin,
                                           modifiedAt: info?.lastModified ?? entry.modifiedAt, info: info))
                 if root.origin == .cli { cliIDs.insert(entry.name.lowercased()) }
@@ -173,7 +176,10 @@ actor AntigravityHistorySource: AgentHistorySource {
     }
 
     func sessions(in project: AgentHistoryProject) async throws -> [AgentHistorySessionFile] {
-        let all = try await currentConversations()
+        // 局部刷新项目时（例如 Code 标签页每 10 秒 `refreshRunRecords`）不走 `projects()`，
+        // 这里重读一次 `conversation_summaries.db`，让刚生成的标题与最新修改时间立刻可见。
+        let all = try await listConversations()
+        conversations = all
         let listing = await files(for: all.filter { $0.projectID == project.id }.map { ($0, project) })
         if let error = listing.error { throw error }
         return listing.files
@@ -254,8 +260,11 @@ actor AntigravityHistorySource: AgentHistorySource {
             size = UInt64(max(0, stat.size))
             modified = stat.mtime
         }
+        // 摘要库里写入新标题时会推进 `last_modified_time`（即使 `transcript_full.jsonl` 没再追加）：
+        // 取两者中较新的时刻放进 `modifiedAt`（进而进入 `cacheKey`），让侧栏能立刻察觉并刷新标题。
+        let effectiveModified = [modified, conversation.info?.lastModified].compactMap { $0 }.max() ?? .distantPast
         return AgentHistorySessionFile(sessionID: conversation.id, project: project, path: path,
-                                       size: size ?? 0, modifiedAt: modified ?? .distantPast)
+                                       size: size ?? 0, modifiedAt: effectiveModified)
     }
 
     /// 记录文件 → 它的会话目录（`…/brain/<ID>`）。
@@ -268,17 +277,34 @@ actor AntigravityHistorySource: AgentHistorySource {
     // MARK: 列表一行
 
     func metadata(for file: AgentHistorySessionFile) async throws -> AgentHistorySessionMetadata {
-        if let cached = cache[file.cacheKey] { return cached }
         let conversation = Self.conversationDirectory(ofTranscript: file.path).flatMap { directory in
             conversations?.first { $0.directory == directory }
         }
+        let summaryTitle = conversation?.info?.title.flatMap { $0.isEmpty ? nil : $0 }
+        let workspace = conversation?.info?.workspace ?? file.project.directory
+        if var cached = cache[file.cacheKey] {
+            var updated = false
+            if let summaryTitle, cached.title != summaryTitle {
+                cached.title = summaryTitle
+                updated = true
+            } else if cached.title == nil, let conversation, let annotated = await annotationTitle(of: conversation) {
+                cached.title = annotated
+                updated = true
+            }
+            if let workspace, cached.resumeDirectory != workspace {
+                cached.lastDirectory = workspace
+                cached.resumeDirectory = workspace
+                updated = true
+            }
+            if updated { cache[file.cacheKey] = cached }
+            return cached
+        }
         let scan = try await Self.scan(file: file, provider: provider)
-        var title = conversation?.info?.title
+        var title = summaryTitle
         if title == nil, let conversation {
             title = await annotationTitle(of: conversation)
         }
         title = title ?? scan.firstUserText.map { ClaudeSessionScan.singleLine($0) }
-        let workspace = conversation?.info?.workspace ?? file.project.directory
         let metadata = AgentHistorySessionMetadata(
             title: title.flatMap { $0.isEmpty ? nil : $0 },
             // 整份都读过了却没有一句对话的不列：点开也什么都没有。
@@ -335,8 +361,8 @@ actor AntigravityHistorySource: AgentHistorySource {
 
     // MARK: 子会话
 
-    // 派生的会话（`parent_conversation_id`）在 `brain/` 里也是一个普通的会话目录，记录里没有哪次调用派出了它，
-    // 对不上调用就挂不到对话里。所以照常列成一个会话，这里不报子代理。
+    // 派生的子代理会话（`parent_conversation_id` 非空，如 browser / research）在 `listConversations()` 中已从顶层列表过滤掉；
+    // 这里暂不把它们反挂回父会话的某次调用，直接返回空。
 
     func subagents(of target: AgentTranscriptTarget) async throws -> [AgentSubagentFile] { [] }
 

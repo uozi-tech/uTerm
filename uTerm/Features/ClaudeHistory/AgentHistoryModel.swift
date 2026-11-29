@@ -840,6 +840,11 @@ final class AgentHistoryModel {
 
         if let refreshed {
             failed.subtract(refreshed)
+            // Antigravity 的标题存在外部 SQLite 摘要库而非 transcript 文件里：局部刷新项目时放开它们的
+            // `metadataKeys`，让 `AntigravityHistorySource.metadata(for:)` 直接叠上最新摘要标题（未改 transcript 时不重读文件）。
+            for path in refreshed where incomingByPath[path]?.tool == .antigravity {
+                metadataKeys[path] = nil
+            }
         } else {
             failed.removeAll()
         }

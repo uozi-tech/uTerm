@@ -272,4 +272,68 @@ final class AntigravityHistorySourceTests: XCTestCase {
         XCTAssertEqual(source.tool, .antigravity)
         XCTAssertTrue(source.supportsSearch)
     }
+
+    /// 派生的子代理会话（`parent_conversation_id` 非空，如 browser / research）没有标题与用户输入，
+    /// 不应作为顶层会话冒出在侧栏列表里（避免一直显示「（无标题）xxxxxxxx」）。
+    func testSubagentConversationsAreExcludedFromTopLevelListing() async throws {
+        let index = FakeAntigravityIndex(byRoot: [F.appRoot: [
+            F.sessionID(1): AntigravityConversationInfo(title: "GitHub 机器人账号配置咨询", workspace: F.workspace),
+            F.sessionID(2): AntigravityConversationInfo(title: nil, workspace: F.workspace, parentID: F.sessionID(1)),
+        ]])
+        let subagentData = F.file([F.systemMessage(0, "Run E2E verification"), F.planner(1, content: "Done")])
+        let sftp = await F.host([
+            S(index: 1, data: F.file(F.conversation("主会话")), age: 20),
+            S(index: 2, data: subagentData, age: 5),
+        ])
+        let source = AntigravityHistorySource(provider: sftp, index: index)
+        let projects = try await source.projects()
+        let sessions = await source.allSessions(in: projects)
+        XCTAssertEqual(sessions.map(\.sessionID), [F.sessionID(1)], "子代理不出现在顶层会话列表")
+    }
+
+    /// 摘要库后来才写入 AI 标题（`transcript_full.jsonl` 未变）时，局部刷新 `sessions(in:)` 必须重读摘要库并立刻更新标题。
+    func testSummaryTitleUpdateRefreshesOnProjectReloadEvenWhenTranscriptUnchanged() async throws {
+        actor MutableAntigravityIndex: AntigravityConversationIndex {
+            var byRoot: [String: [String: AntigravityConversationInfo]]
+            init(_ byRoot: [String: [String: AntigravityConversationInfo]]) { self.byRoot = byRoot }
+            func set(_ byRoot: [String: [String: AntigravityConversationInfo]]) { self.byRoot = byRoot }
+            func conversations(root: String, provider: any SFTPProviding) async throws -> [String: AntigravityConversationInfo] {
+                byRoot[root] ?? [:]
+            }
+        }
+        let sftp = await F.host([S(index: 1, data: F.file(F.conversation("第一句提问")), age: 60)])
+        let index = MutableAntigravityIndex([F.appRoot: [
+            F.sessionID(1): AntigravityConversationInfo(title: nil, workspace: F.workspace),
+        ]])
+        let source = AntigravityHistorySource(provider: sftp, index: index)
+        let projects = try await source.projects()
+        let demo = try XCTUnwrap(projects.first { $0.directory == F.workspace })
+
+        let firstList = try await source.sessions(in: demo)
+        let firstFile = try XCTUnwrap(firstList.first)
+        let before = try await source.metadata(for: firstFile)
+        XCTAssertEqual(before.title, "第一句提问", "摘要库还没出标题前先用首句")
+
+        // 模拟几秒后 Antigravity 写入摘要标题与更新时间，而 transcript_full.jsonl 本身未变。
+        let later = firstFile.modifiedAt.addingTimeInterval(30)
+        await index.set([F.appRoot: [
+            F.sessionID(1): AntigravityConversationInfo(title: "AI 生成的新标题", workspace: F.workspace, lastModified: later),
+        ]])
+        let refreshedList = try await source.sessions(in: demo)
+        let refreshedFile = try XCTUnwrap(refreshedList.first)
+        XCTAssertGreaterThan(refreshedFile.modifiedAt, firstFile.modifiedAt, "摘要库时间推进要反映到 cacheKey")
+        let after = try await source.metadata(for: refreshedFile)
+        XCTAssertEqual(after.title, "AI 生成的新标题", "不需等 transcript 追加就能立刻换上摘要库标题")
+
+        // 即使摘要库在同一秒改了标题（cacheKey 未变），再读 metadata 也应直接叠上最新标题而不重读 transcript。
+        await index.set([F.appRoot: [
+            F.sessionID(1): AntigravityConversationInfo(title: "二次更新的标题", workspace: F.workspace, lastModified: later),
+        ]])
+        _ = try await source.sessions(in: demo)
+        await sftp.clearRangeReads()
+        let overlaid = try await source.metadata(for: refreshedFile)
+        XCTAssertEqual(overlaid.title, "二次更新的标题")
+        let transcriptReads = await sftp.rangeReads.filter { $0.path.hasSuffix(".jsonl") }.count
+        XCTAssertEqual(transcriptReads, 0, "叠加新摘要标题不重读 transcript")
+    }
 }
