@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XCTest
 @testable import uTerm
 
 /// 控制台在本机终端窗口的 Code 标签页里：侧栏顶上「控制台」一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
@@ -11,6 +12,13 @@ extension UICatalog {
         return [
             UICatalogEntry("控制台/聊天", source: src, symbol: "ConsoleDetailView", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture()
+                return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
+                                                                 showsConsole: fixture.selected))
+            },
+            // 计划卡片和权限确认之后又来了一串消息，卡片被顶到视口上面：顶部出「待你处理 ↑」。
+            UICatalogEntry("控制台/聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
+                           symbol: "ConsolePendingCards", size: size) { stage in
+                let fixture = try ConsoleCatalogFixture(trailingReplies: 8)
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
@@ -33,6 +41,17 @@ extension UICatalog {
                                              startPrompt: "--resume", model: "opus")
                 return UICatalogRender(s.wrap(ConsoleProfileEditor(profile: profile, isNew: false) { _ in }))
             },
+            // 输入框里带着两个待发的附件（一张图、一个文件）：缩略图一排在文字上面，文字从卡片左边开始。
+            UICatalogEntry("控制台/输入框_带附件", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
+                           symbol: "ConsolePendingAttachmentTile", size: CGSize(width: 760, height: 420)) { stage in
+                let s = try stage.session()
+                let fixture = try ConsoleCatalogFixture()
+                let hub = try XCTUnwrap(fixture.selected.flatMap { fixture.runtime.hub(for: $0) })
+                let files = try ConsoleCatalogFixture.pendingFiles()
+                return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
+                                                              catalogPendingFiles: files)),
+                                       cleanup: { fixture.cleanup() })
+            },
             // 一个控制台都没有：只有一行「控制台 ＋」。
             UICatalogEntry("控制台/空", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(selects: false))
@@ -51,7 +70,8 @@ final class ConsoleCatalogFixture {
     private let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         .appending(path: "ui-catalog-console-\(UUID().uuidString.prefix(6))", directoryHint: .isDirectory)
 
-    init(empty: Bool = false) throws {
+    /// `trailingReplies`：卡片后面再接几轮问答（把卡片顶到视口上面）。
+    init(empty: Bool = false, trailingReplies: Int = 0) throws {
         let defaults = UserDefaults(suiteName: suite)!
         store = ConsoleProfileStore(defaults: defaults)
         let base = directory
@@ -67,7 +87,14 @@ final class ConsoleCatalogFixture {
         store.upsert(acme)
         store.upsert(ConsoleProfile(name: "uTerm", directory: "/Users/demo/Workspace/uTerm"))
         selected = acme.id
-        try fill(runtime.hub(for: acme.id)!)
+        let hub = runtime.hub(for: acme.id)!
+        try fill(hub)
+        for index in 0 ..< trailingReplies {
+            try hub.send(text: "第 \(index + 1) 个 PR 的 CI 怎么样了？", files: [])
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply,
+                                     text: "CI 全绿，改动只涉及 `go.mod` 与 `go.sum`。还差你在上面的计划卡片里批准，批了我就合并。"),
+                         files: [])
+        }
     }
 
     private func fill(_ hub: ConsoleChatHub) throws {
@@ -114,6 +141,18 @@ final class ConsoleCatalogFixture {
     func cleanup() {
         UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// 输入框里待发的两个附件：一张截图、一个 Markdown 文件（写在临时目录里）。
+    static func pendingFiles() throws -> [URL] {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appending(path: "ui-catalog-console-pending", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let image = directory.appending(path: "image-2026-11-29-1758-A45F.png")
+        try samplePNG.write(to: image)
+        let notes = directory.appending(path: "release-notes-draft.md")
+        try Data("# Draft\n".utf8).write(to: notes)
+        return [image, notes]
     }
 
     /// 一张 160×100 的渐变图，当截图附件。

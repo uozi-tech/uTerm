@@ -12,6 +12,8 @@ struct ConsoleChatView: View {
     var onRestart: (() -> Void)? = nil
     /// 控制台的工作目录：消息里的相对路径按它解析（`ConsoleLinkOpener`）。
     var directory: String? = nil
+    /// 画廊 / 测试用：一出来输入框里就带着这些待发的附件。App 里恒为空。
+    var catalogPendingFiles: [URL] = []
 
     @State private var draft = ""
     @State private var pendingFiles: [URL] = []
@@ -29,6 +31,8 @@ struct ConsoleChatView: View {
     @State private var pinRetry: Task<Void, Never>?
     /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
     @State private var lastSeenID: String?
+    /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」。
+    @State private var visibleRows = ConsoleVisibleRows()
     @FocusState private var composerFocused: Bool
     @Environment(\.consoleOpenFile) private var openFile
 
@@ -44,6 +48,9 @@ struct ConsoleChatView: View {
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             addDropped(providers)
             return true
+        }
+        .onAppear {
+            if pendingFiles.isEmpty, !catalogPendingFiles.isEmpty { pendingFiles = catalogPendingFiles }
         }
         .overlay {
             if isDropTargeted {
@@ -90,6 +97,9 @@ struct ConsoleChatView: View {
                     }
                     ForEach(hub.items) { item in
                         ConsoleChatRow(item: item, hub: hub).id(item.id)
+                            .onScrollVisibilityChange(threshold: 0.2) { [visibleRows] visible in
+                                visibleRows.set(item.id, visible: visible)
+                            }
                     }
                     // 跟到底时滚到这里。底部留白就是它本身：锚点下面再垫 padding，`scrollTo(_, anchor: .bottom)`
                     // 就永远差这一截（同 `AgentTranscriptMessages`）。
@@ -139,15 +149,21 @@ struct ConsoleChatView: View {
                     pinToBottom(proxy)
                 }
             }
+            // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
+            .overlay(alignment: .top) {
+                ConsolePendingCardsJump(items: hub.items, rows: visibleRows) { jump(to: $0) }
+            }
             // 往上翻着时来了新的：底部给个「新消息 ↓」，点了回到底部、接着跟。
             .overlay(alignment: .bottom) {
                 let unseen = followsTail ? 0 : ConsoleUnseenMessages.count(in: hub.items, after: lastSeenID)
                 ZStack {
                     if unseen > 0 {
-                        ConsoleJumpToLatestButton {
+                        ConsoleJumpPill(systemImage: "arrow.down", action: {
                             followsTail = true
                             lastSeenID = hub.items.last?.id
                             pinToBottom(proxy)
+                        }) {
+                            Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
                         }
                         .padding(.bottom, 10)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -176,6 +192,19 @@ struct ConsoleChatView: View {
                 guard !Task.isCancelled else { return }
                 if followsTail, bottomGap > 1, attempts > 1 { pinToBottom(proxy, attempts: attempts - 1) }
             }
+        }
+    }
+
+    /// 跳到一张卡片，顶边对齐视口顶边。懒栈按估的行高排，远处跳过去可能落不准：落下后那张还不在视口里就再跳一次。
+    private func jump(to id: String) {
+        followsTail = false
+        tailScroll.cancel()
+        pinRetry?.cancel()
+        withAnimation(.easeOut(duration: 0.25)) { scrollPosition.scrollTo(id: id, anchor: .top) }
+        pinRetry = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, !visibleRows.ids.contains(id) else { return }
+            scrollPosition.scrollTo(id: id, anchor: .top)
         }
     }
 
@@ -209,18 +238,6 @@ struct ConsoleChatView: View {
                 canSend: canSend && !isSending,
                 focus: $composerFocused,
                 onSend: send,
-                accessory: {
-                    if !pendingFiles.isEmpty {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 6) {
-                                ForEach(pendingFiles, id: \.self) { url in
-                                    ConsolePendingFileChip(url: url) { pendingFiles.removeAll { $0 == url } }
-                                }
-                            }
-                        }
-                        .scrollIndicators(.hidden)
-                    }
-                },
                 toolbar: {
                     Button(action: pickFiles) {
                         Image(systemName: "paperclip")
@@ -228,6 +245,9 @@ struct ConsoleChatView: View {
                     .buttonStyle(UDComposerGhostIconStyle())
                     .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
                 })
+            // 待发的附件是卡片里、文字上面的一排缩略图（同 Claude / Codex 的桌面版）。原来是文字同一行的前缀，
+            // 一个附件就把文字挤到右边半截（2026-11-29 用户报）。
+            .attachmentTray(pendingFiles.isEmpty ? nil : pendingTray)
             // 输入框里 ⌘V：剪贴板上是文件或图片时变成附件（输入框本身只会粘文字）。
             .modifier(ConsolePasteAttachments(isActive: composerFocused) { add($0) })
         }
@@ -237,6 +257,17 @@ struct ConsoleChatView: View {
         .padding(.bottom, 20)
         .padding(.top, 4)
         .frame(maxWidth: .infinity)
+    }
+
+    private var pendingTray: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(pendingFiles, id: \.self) { url in
+                    ConsolePendingAttachmentTile(url: url) { pendingFiles.removeAll { $0 == url } }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
     }
 
     private var canSend: Bool {
@@ -417,27 +448,63 @@ private struct ConsolePasteAttachments: ViewModifier {
 }
 
 /// 往上翻着时来了新消息：聊天底部的「新消息 ↓」。
-private struct ConsoleJumpToLatestButton: View {
+/// 顶部的「↑ 待你处理：N」：视口上面还有等你处理的卡片时出现，点一下到最近的那张。只有它读看得见的行。
+private struct ConsolePendingCardsJump: View {
+    let items: [ConsoleChatItem]
+    let rows: ConsoleVisibleRows
+    let jump: (String) -> Void
+
+    var body: some View {
+        let above = ConsolePendingCards.above(in: items, visible: rows.ids)
+        ZStack {
+            if let nearest = above.first {
+                ConsoleJumpPill(systemImage: "arrow.up", trailingIcon: false, action: { jump(nearest) }) {
+                    Text("待你处理：\(above.count)", comment: "控制台聊天：视口上面还有几张没处理的卡片，点了跳过去")
+                }
+                .padding(.top, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: above.isEmpty)
+    }
+}
+
+/// 浮在聊天上的跳转胶囊（底部「新消息 ↓」、顶部「待你处理 ↑」）。白底、细描边、投影，同聊天软件的惯例；
+/// 深色下是抬升一层的面（`UD.overlay`），不是一块亮白。
+private struct ConsoleJumpPill<Label: View>: View {
+    let systemImage: String
+    /// 图标在文字后面（「新消息 ↓」）还是前面（「↑ 待你处理」）。
+    var trailingIcon = true
     let action: () -> Void
+    @ViewBuilder let label: () -> Label
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
-                Image(systemName: "arrow.down").font(.system(size: 10, weight: .semibold))
+                if !trailingIcon { icon }
+                label()
+                if trailingIcon { icon }
             }
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(UD.text)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(UD.accent.opacity(hovering ? 0.9 : 1), in: Capsule())
-            .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+            .background {
+                Capsule().fill(UD.overlay)
+                    .overlay { Capsule().fill(hovering ? UD.panelHover : .clear) }
+            }
+            .overlay { Capsule().strokeBorder(UD.border) }
+            .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .pointerStyle(.link)
+    }
+
+    private var icon: some View {
+        Image(systemName: systemImage).font(.system(size: 10, weight: .semibold)).foregroundStyle(UD.accent)
     }
 }
 
@@ -465,27 +532,77 @@ private struct ConsoleBanner: View {
     }
 }
 
-/// 输入框上待发的附件。
-private struct ConsolePendingFileChip: View {
+/// 输入框里待发的一个附件：一块方的缩略图。图片画图（铺满、裁成方的），别的文件画图标、文件名与扩展名。
+/// 悬停时右上角出移除钮。
+struct ConsolePendingAttachmentTile: View {
     let url: URL
     let onRemove: () -> Void
+    @State private var hovering = false
+
+    /// 边长。
+    static let side: CGFloat = 76
+
+    private var isImage: Bool {
+        ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: url.lastPathComponent)) == ConsoleWire.AttachmentKind.image
+    }
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: url.lastPathComponent))
-                  == ConsoleWire.AttachmentKind.image ? "photo" : "doc")
-                .font(.system(size: 10))
-            Text(url.lastPathComponent).font(UD.caption).lineLimit(1).truncationMode(.middle)
-            Button(action: onRemove) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                .buttonStyle(.plain)
-                .help(String(localized: "移除附件"))
-                .accessibilityLabel(Text("移除「\(url.lastPathComponent)」", comment: "控制台聊天：移除待发的附件"))
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        Group {
+            if isImage {
+                ConsoleAttachmentImage(url: url, fill: true) { fileFace }
+            } else {
+                fileFace
+            }
         }
-        .foregroundStyle(UD.text2)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(UD.fillMed, in: Capsule())
-        .frame(maxWidth: 220)
+        .frame(width: Self.side, height: Self.side)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(UD.border) }
+        .overlay(alignment: .topTrailing) {
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background { Circle().fill(.black.opacity(0.62)) }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(5)
+            .opacity(hovering ? 1 : 0)
+            .help(String(localized: "移除附件"))
+            .accessibilityLabel(Text("移除「\(url.lastPathComponent)」", comment: "控制台聊天：移除待发的附件"))
+        }
+        .contentShape(shape)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help(url.lastPathComponent)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: url.lastPathComponent))
+    }
+
+    /// 不是图片（或图片解不开）时：图标在上，文件名在下，最底下一行扩展名。
+    private var fileFace: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: isImage ? "photo" : "doc.text")
+                .font(.system(size: 15))
+                .foregroundStyle(UD.text3)
+            Spacer(minLength: 4)
+            Text(url.deletingPathExtension().lastPathComponent)
+                .font(.system(size: 10.5))
+                .foregroundStyle(UD.text)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            if !url.pathExtension.isEmpty {
+                Text(verbatim: url.pathExtension.uppercased())
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(UD.text4)
+                    .lineLimit(1)
+                    .padding(.top, 1)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -644,19 +761,28 @@ struct ConsoleAttachmentsView: View {
 /// 画 `placeholder`（文件卡片）。解过的按路径缓存，懒栈里的行回收再建时不再读盘。
 private struct ConsoleAttachmentImage<Placeholder: View>: View {
     let url: URL
+    /// 铺满调用方给的框、裁掉多出来的（输入框里的方形缩略图）；false 时按原比例、不放大小图。
+    var fill = false
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var decoded: ConsoleDecodedImage?
 
-    init(url: URL, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+    init(url: URL, fill: Bool = false, @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.url = url
+        self.fill = fill
         self.placeholder = placeholder
         _decoded = State(initialValue: ConsoleDecodedImage.cache.object(forKey: url as NSURL))
     }
 
     var body: some View {
         Group {
-            if let decoded {
+            if let decoded, fill {
+                Image(decorative: decoded.image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            } else if let decoded {
                 // 不放大小图：上限 280 × 220，小于它就按原尺寸。
                 Image(decorative: decoded.image, scale: 1)
                     .resizable()

@@ -266,6 +266,8 @@ struct MobileConsoleTranscript: View {
     @State private var pinning: Task<Void, Never>?
     /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
     @State private var lastSeenID: String?
+    /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」（`ConsolePendingCards`）。
+    @State private var visibleRows = ConsoleVisibleRows()
 
     /// 停下来时离底部这么近算「在底部」，接着跟。
     nonisolated static let followTolerance: CGFloat = 40
@@ -292,6 +294,9 @@ struct MobileConsoleTranscript: View {
                 }
                 ForEach(chat.items) { item in
                     MobileConsoleItemView(item: item, chat: chat)
+                        .onScrollVisibilityChange(threshold: 0.2) { [visibleRows] visible in
+                            visibleRows.set(item.id, visible: visible)
+                        }
                 }
             }
             .padding(.horizontal, 16)
@@ -336,29 +341,22 @@ struct MobileConsoleTranscript: View {
                 pinToBottom()
             }
         }
+        // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张（同 Mac）。
+        .overlay(alignment: .top) {
+            MobileConsolePendingCardsJump(items: chat.items, rows: visibleRows) { jump(to: $0) }
+        }
         // 往上翻着时来了新的：底部给个「新消息 ↓」，点了回到底部、接着跟（同 Mac）。
         .overlay(alignment: .bottom) {
             let unseen = followsTail ? 0 : ConsoleUnseenMessages.count(in: chat.items, after: lastSeenID)
             ZStack {
                 if unseen > 0 {
-                    Button {
+                    MobileConsoleJumpPill(systemImage: "arrow.down", action: {
                         followsTail = true
                         lastSeenID = chat.items.last?.id
                         pinToBottom()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
-                            Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold))
-                        }
-                        .font(M.sans(14, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 36)
-                        .background(M.accent, in: Capsule())
-                        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
-                        .contentShape(Capsule())
+                    }) {
+                        Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
                     }
-                    .buttonStyle(MPressStyle())
                     .padding(.bottom, 10)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -379,6 +377,18 @@ struct MobileConsoleTranscript: View {
         geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y - geometry.containerSize.height
     }
 
+    /// 跳到一张卡片，顶边对齐视口顶边。落下后那张还不在视口里（懒栈估的行高不准）就再跳一次。
+    private func jump(to id: String) {
+        followsTail = false
+        pinning?.cancel()
+        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: id, anchor: .top) }
+        pinning = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, !visibleRows.ids.contains(id) else { return }
+            position.scrollTo(id: id, anchor: .top)
+        }
+    }
+
     /// 滚到底。懒栈按估计的行高排，从远处一步跳过去常常差一截，排好之后再量：不在底部就再滚，直到落准或者用户接手。
     private func pinToBottom() {
         pinning?.cancel()
@@ -390,6 +400,59 @@ struct MobileConsoleTranscript: View {
                 if abs(bottomGap) <= 1 { return }
             }
         }
+    }
+}
+
+/// 顶部的「↑ 待你处理：N」（同 Mac 的 `ConsolePendingCardsJump`）。只有它读看得见的行。
+private struct MobileConsolePendingCardsJump: View {
+    let items: [ConsoleChatItem]
+    let rows: ConsoleVisibleRows
+    let jump: (String) -> Void
+
+    var body: some View {
+        let above = ConsolePendingCards.above(in: items, visible: rows.ids)
+        ZStack {
+            if let nearest = above.first {
+                MobileConsoleJumpPill(systemImage: "arrow.up", trailingIcon: false, action: { jump(nearest) }) {
+                    Text("待你处理：\(above.count)", comment: "控制台聊天：视口上面还有几张没处理的卡片，点了跳过去")
+                }
+                .padding(.top, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: above.isEmpty)
+    }
+}
+
+/// 浮在聊天上的跳转胶囊（底部「新消息 ↓」、顶部「待你处理 ↑」）：白底、细描边、投影，同聊天软件的惯例；
+/// 深色下是抬升一层的面（`M.overlay`）。
+private struct MobileConsoleJumpPill<Label: View>: View {
+    let systemImage: String
+    var trailingIcon = true
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if !trailingIcon { icon }
+                label()
+                if trailingIcon { icon }
+            }
+            .font(M.sans(14, weight: .medium))
+            .foregroundStyle(M.text)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 36)
+            .background(M.overlay, in: Capsule())
+            .overlay { Capsule().strokeBorder(M.border) }
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(MPressStyle())
+    }
+
+    private var icon: some View {
+        Image(systemName: systemImage).font(.system(size: 12, weight: .semibold)).foregroundStyle(M.accent)
     }
 }
 
@@ -655,7 +718,6 @@ struct MobileConsoleDocumentViewer: View {
 private struct MobileConsoleFileChip: View {
     let name: String
     let size: Int64
-    var onRemove: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -665,19 +727,10 @@ private struct MobileConsoleFileChip: View {
                 Text(verbatim: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                     .font(M.sans(11.5)).foregroundStyle(M.text4)
             }
-            if let onRemove {
-                Button(action: onRemove) {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(M.text4)
-                        .frame(width: M.minTarget, height: M.minTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(MPressStyle())
-                .accessibilityLabel(Text("移除附件"))
-            }
         }
         .padding(.leading, 10)
-        .padding(.trailing, onRemove == nil ? 12 : 0)
-        .padding(.vertical, onRemove == nil ? 8 : 0)
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(M.border))
     }
 }
@@ -1019,11 +1072,12 @@ struct MobileConsoleComposer: View {
                     .padding(.leading, 10)
             }
             VStack(alignment: .leading, spacing: 2) {
+                // 待发的附件：文字上面一排方的缩略图（同 Claude / Codex），不是一枚枚文件条。
                 if !files.isEmpty {
                     ScrollView(.horizontal) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             ForEach(files) { pending in
-                                MobileConsoleFileChip(name: pending.file.name, size: Int64(pending.file.data.count)) {
+                                MobileConsolePendingTile(pending: pending) {
                                     files.removeAll { $0.id == pending.id }
                                 }
                             }
@@ -1165,7 +1219,14 @@ struct MobileConsoleComposer: View {
             return
         }
         problem = nil
-        files.append(MobileConsolePendingFile(file: file))
+        let pending = MobileConsolePendingFile(file: file)
+        files.append(pending)
+        guard pending.isImage else { return }
+        Task {
+            guard let thumbnail = await MobileConsolePendingFile.thumbnail(file.data),
+                  let index = files.firstIndex(where: { $0.id == pending.id }) else { return }
+            files[index].thumbnail = thumbnail
+        }
     }
 
     private func tooLarge(_ name: String) -> String {
@@ -1175,9 +1236,86 @@ struct MobileConsoleComposer: View {
 }
 
 /// 输入区里待发的一个附件。线格式 `RemoteConsoleRequest.File` 没有 id，这里另给一个，删掉一个时别的不换身份。
-private struct MobileConsolePendingFile: Identifiable {
+struct MobileConsolePendingFile: Identifiable {
     let id = UUID()
     let file: RemoteConsoleRequest.File
+    /// 图片的缩略图，加进来之后在主线程外解好再填上；解好之前、不是图片时画文件块。
+    var thumbnail: UIImage?
+
+    var isImage: Bool {
+        ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: file.name)) == ConsoleWire.AttachmentKind.image
+    }
+
+    /// 缩到长边 240 像素（72pt 的方块，3 倍屏）。声明的像素太多的不解（`RemoteImageGuard`）。
+    @concurrent
+    nonisolated static func thumbnail(_ data: Data) async -> UIImage? {
+        RemoteImageGuard.decode(data, maxPixelSize: 240).map { UIImage(cgImage: $0) }
+    }
+}
+
+/// 输入区里待发的一个附件：一块方的缩略图。图片铺满裁方，别的文件画图标、文件名与扩展名；右上角一直有移除钮
+///（手机上没有悬停）。
+struct MobileConsolePendingTile: View {
+    let pending: MobileConsolePendingFile
+    let onRemove: () -> Void
+
+    /// 边长。
+    static let side: CGFloat = 72
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Group {
+            if let thumbnail = pending.thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: Self.side, height: Self.side)
+                    .clipped()
+            } else {
+                fileFace
+            }
+        }
+        .frame(width: Self.side, height: Self.side)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(M.border) }
+        .overlay(alignment: .topTrailing) {
+            // 画出来 20pt 的圆，能点的是 36pt 见方的右上角（再大就盖住整块了）。
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+                    .background { Circle().fill(.black.opacity(0.6)) }
+                    .padding(5)
+                    .frame(width: 36, height: 36, alignment: .topTrailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(MPressStyle())
+            .accessibilityLabel(Text("移除「\(pending.file.name)」", comment: "控制台聊天：移除待发的附件"))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: pending.file.name))
+    }
+
+    private var fileFace: some View {
+        let name = pending.file.name as NSString
+        return VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: pending.isImage ? "photo" : "doc")
+                .font(.system(size: 15)).foregroundStyle(M.text3)
+            Spacer(minLength: 4)
+            Text(verbatim: name.deletingPathExtension)
+                .font(M.sans(11)).foregroundStyle(M.text)
+                .lineLimit(2).truncationMode(.middle)
+            if !name.pathExtension.isEmpty {
+                Text(verbatim: name.pathExtension.uppercased())
+                    .font(M.sans(9.5, weight: .medium)).foregroundStyle(M.text4)
+                    .lineLimit(1)
+                    .padding(.top, 1)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
 }
 
 /// 读用户挑的文件：先看大小（超过上限就不读，免得把一整个视频读进内存），读在主线程外。

@@ -44582,6 +44582,35 @@
         }
       }
     },
+    "待你处理：%lld" : {
+      "comment" : "控制台聊天：视口上面还有几张没处理的卡片，点了跳过去",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs you: %lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応待ち：%lld"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "처리 대기: %lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待你處理：%lld"
+          }
+        }
+      }
+    },
     "待开通的 Mac" : {
       "localizations" : {
         "en" : {
