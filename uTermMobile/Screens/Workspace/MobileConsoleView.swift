@@ -18,10 +18,21 @@ struct MobileConsoleView: View {
     @Environment(\.codeExpandList) private var expandList
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var composerFocused: Bool
+    /// 这一屏底边的安全区（Home 指示条那一截；弹键盘时是键盘的高度）。输入框按它摆（`composerBottomPadding`）。
+    @State private var bottomSafeArea: CGFloat = 0
 
     private var info: RemoteConsoleInfo? { tab.selectedConsole }
     private var state: RemoteConsoleState { info.flatMap { RemoteConsoleState(rawValue: $0.state) } ?? .stopped }
     private var isRunning: Bool { state == .running || state == .starting }
+
+    /// 输入框底边（键盘没弹出时）离安全区下沿的距离：和 iOS 26 浮在底部的标签栏、信息的输入栏同一个位置，底边离屏幕底
+    /// `max(安全区 − 13, 8)`，压进 Home 指示条那一截、但离指示条还有一段（竖屏 34 → 21，横屏 Duo 实测 38 → 25）。
+    /// 原来是安全区再往上 8，横屏时离底边 46pt，显得太靠上（2026-11-29 用户报）。没有安全区（老机型、iPad 带键盘）照旧 8。
+    /// 弹键盘时安全区是键盘，不压进去（调用处按焦点给 8）。
+    nonisolated static func composerBottomPadding(safeArea: CGFloat) -> CGFloat {
+        guard safeArea > 0 else { return 8 }
+        return max(safeArea - 13, 8) - safeArea
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +48,8 @@ struct MobileConsoleView: View {
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         MobileConsoleComposer(chat: chat, focused: $composerFocused)
                             .padding(.horizontal, 10)
-                            .padding(.bottom, 8)
+                            .padding(.bottom, composerFocused ? 8
+                                     : Self.composerBottomPadding(safeArea: bottomSafeArea))
                     }
             } else {
                 AgentHistoryStateView(icon: .warning,
@@ -46,6 +58,7 @@ struct MobileConsoleView: View {
             }
         }
         .background(M.bg)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }
         .onChange(of: isActive) { _, active in
             if !active { composerFocused = false }
         }
@@ -179,7 +192,8 @@ private struct MobileConsoleBanner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(M.fillFaint)
+        // 用分隔线和聊天分开，不铺灰底（2026-11-29 用户定：控制台里少用灰底，用线分区）。
+        .overlay(alignment: .bottom) { Rectangle().fill(M.divider).frame(height: 1) }
     }
 }
 
@@ -198,6 +212,8 @@ struct MobileConsoleTranscript: View {
     /// 内容底边离可见区底边还有多远（0 = 在底部，扣掉了输入区与键盘垫的那一截）。
     @State private var bottomGap: CGFloat = 0
     @State private var pinning: Task<Void, Never>?
+    /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
+    @State private var lastSeenID: String?
 
     /// 停下来时离底部这么近算「在底部」，接着跟。
     nonisolated static let followTolerance: CGFloat = 40
@@ -250,6 +266,7 @@ struct MobileConsoleTranscript: View {
                 pinning?.cancel()
             case .idle:
                 followsTail = Self.gap(context.geometry) <= Self.followTolerance
+                if followsTail { lastSeenID = chat.items.last?.id }
             default:
                 break
             }
@@ -258,10 +275,44 @@ struct MobileConsoleTranscript: View {
         // 才收得掉，正常翻看记录收不掉；改为一拖动聊天记录就立即收起键盘。
         .scrollDismissesKeyboard(.immediately)
         .mKeepsScrollContentInSafeArea()
-        .onChange(of: chat.items.last?.id) { _, _ in
+        .onAppear { lastSeenID = chat.items.last?.id }
+        .onChange(of: chat.items.last?.id) { _, last in
             // 自己刚发的一条：不管翻到哪里都回到底部。
             if chat.items.last?.role == .user { followsTail = true }
-            if followsTail { pinToBottom() }
+            if followsTail {
+                lastSeenID = last
+                pinToBottom()
+            }
+        }
+        // 往上翻着时来了新的：底部给个「新消息 ↓」，点了回到底部、接着跟（同 Mac）。
+        .overlay(alignment: .bottom) {
+            let unseen = followsTail ? 0 : ConsoleUnseenMessages.count(in: chat.items, after: lastSeenID)
+            ZStack {
+                if unseen > 0 {
+                    Button {
+                        followsTail = true
+                        lastSeenID = chat.items.last?.id
+                        pinToBottom()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
+                            Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold))
+                        }
+                        .font(M.sans(14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(M.accent, in: Capsule())
+                        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(MPressStyle())
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            // 只给按钮的出现 / 消失加动画，别挂在整个滚动区上（会让贴底滚动也跟着动画，落不到底）。
+            .animation(.easeOut(duration: 0.15), value: unseen > 0)
         }
         .onDisappear { pinning?.cancel() }
     }
@@ -492,6 +543,8 @@ struct MobileConsoleDocumentViewer: View {
                 .background(M.surface)
                 .navigationTitle(Text(verbatim: info.name))
                 .navigationBarTitleDisplayMode(.inline)
+                // 横屏时 iOS 27 跟着手指把标题栏滑走，「完成」也跟着没了（2026-11-29 用户报）：钉住。
+                .modifier(MPinnedHeader(isPinned: true))
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(String(localized: "完成")) { dismiss() }
@@ -573,7 +626,7 @@ private struct MobileConsoleFileChip: View {
         .padding(.leading, 10)
         .padding(.trailing, onRemove == nil ? 12 : 0)
         .padding(.vertical, onRemove == nil ? 8 : 0)
-        .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(M.border))
     }
 }
 
@@ -599,7 +652,7 @@ private struct MobileConsolePlanCard: View {
                         .foregroundStyle(done == plan.items.count ? M.success : M.text3)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(M.fillFaint, in: Capsule())
+                        .overlay(Capsule().strokeBorder(M.border))
                 }
                 .padding(14)
                 if !item.text.isEmpty, item.text != plan.title {
@@ -648,9 +701,6 @@ private struct MobileConsolePlanItemRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: planItem.key)
                     .font(M.mono(11.5)).foregroundStyle(M.text3)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 Spacer(minLength: 4)
                 let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true, choice: planItem.isChoice)
                 Text(badge.title)
@@ -702,7 +752,7 @@ private struct MobileConsolePlanItemRow: View {
                         AgentTranscriptMarkdown(text: draft)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(M.border))
                     }
                 }
             }
@@ -782,7 +832,7 @@ private struct MobileConsolePlanOptions: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: M.minTarget, alignment: .leading)
-        .background(M.fillFaint, in: shape)
+        .overlay(shape.strokeBorder(M.border))
         .contentShape(shape)
     }
 }
@@ -866,7 +916,7 @@ private struct MobileConsolePermission: View {
                             .lineLimit(12)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(M.fillFaint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(M.border))
                     }
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)

@@ -152,4 +152,85 @@ final class ConsoleChatScrollTests: XCTestCase {
         XCTAssertGreaterThan(travelled, 1500, "没怎么翻动，量的不是滚动")
         XCTAssertEqual(changes, [], "往回翻时文档高度变了：没出现过的行第一次量高不对，滚动条会跳")
     }
+
+    /// 2026-11-29 用户报：新消息来了不滚到底。真实的一轮常是几条连着来（回复、计划卡片、提醒，几毫秒之内），
+    /// 也常是往上翻着看了一会儿、又滚回底部之后来的。两种都要跟到底。
+    func testFollowsABurstOfPostsAndAfterScrollingBackDown() async throws {
+        let hub = try makeHub()
+        let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+        host.frame = rect
+        let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        try? await Task.sleep(for: .milliseconds(600))
+        let scroll = try XCTUnwrap(host.firstScrollView())
+        func gap() -> CGFloat {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let document = scroll.documentView!
+            let visible = scroll.documentVisibleRect
+            return document.isFlipped ? document.bounds.height - visible.maxY : visible.minY
+        }
+        func settle() async { try? await Task.sleep(for: .milliseconds(700)); window.contentView?.layoutSubtreeIfNeeded() }
+        func card(_ index: Int) -> ConsolePlanCard {
+            ConsolePlanCard(planID: "P\(index)", title: "第 \(index) 轮：3 项待处理", items: (0 ..< 3).map { item in
+                ConsolePlanItem(key: "issue#\(2200 + item)", summary: "关闭：判为重复（第 \(item) 项）",
+                                detail: reply(item), draft: "感谢反馈，这个问题已在 #\(2100 + item) 修复。")
+            })
+        }
+        func burst(_ index: Int) throws {
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: reply(index)), files: [])
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: card(index)), files: [])
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.notify, text: "nginx-ui：3 项待批准"), files: [])
+        }
+        func stroke(_ delta: Int) async {
+            let events: [(Int, Int64)] = [(0, 1)] + Array(repeating: (delta, 2), count: 6) + [(0, 4)]
+            for (value, phase) in events {
+                scroll.scrollWheel(with: wheel(value, phase: phase))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+
+        try burst(90)
+        await settle()
+        XCTAssertLessThanOrEqual(gap(), 2, "几条连着来：跟到最后一条")
+
+        for _ in 0 ..< 3 { await stroke(60) }
+        await settle()
+        XCTAssertGreaterThan(gap(), 300, "往上翻了一段")
+        for _ in 0 ..< 8 { await stroke(-120) }
+        await settle()
+        XCTAssertLessThanOrEqual(gap(), 2, "又滚回了底部")
+        try burst(91)
+        await settle()
+        XCTAssertLessThanOrEqual(gap(), 2, "滚回底部之后来的：照样跟到底")
+    }
+
+    /// 窗口不在前面（在别的 App 里干活、窗口被挡住或收起来）时来的新消息：回到窗口时停在最后一条。
+    func testFollowsMessagesThatArriveWhileTheWindowIsHidden() async throws {
+        let hub = try makeHub()
+        let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+        host.frame = rect
+        let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        try? await Task.sleep(for: .milliseconds(600))
+        let scroll = try XCTUnwrap(host.firstScrollView())
+        func gap() -> CGFloat {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let document = scroll.documentView!
+            let visible = scroll.documentVisibleRect
+            return document.isFlipped ? document.bounds.height - visible.maxY : visible.minY
+        }
+        XCTAssertLessThanOrEqual(gap(), 2)
+
+        window.orderOut(nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        for index in 0 ..< 3 {
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: reply(80 + index)), files: [])
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .milliseconds(800))
+        XCTAssertLessThanOrEqual(gap(), 2, "窗口不在前面时来的三条：回来时停在最后一条")
+    }
 }

@@ -27,6 +27,8 @@ struct ConsoleChatView: View {
     @State private var tailScroll = TailScrollCoalescer()
     /// 滚完再核一次在不在底部的那一拍；用户自己滚、视图卸下时一起取消。
     @State private var pinRetry: Task<Void, Never>?
+    /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
+    @State private var lastSeenID: String?
     @FocusState private var composerFocused: Bool
     @Environment(\.consoleOpenFile) private var openFile
 
@@ -111,6 +113,7 @@ struct ConsoleChatView: View {
                 } else if phase == .idle {
                     followsTail = AgentScrollPolicy.isNearBottom(visibleMaxY: context.geometry.visibleRect.maxY,
                                                                  contentHeight: context.geometry.contentSize.height)
+                    if followsTail { lastSeenID = hub.items.last?.id }
                 }
             }
             // 跟着的时候内容变高（卡片状态更新、图片）把底边挤出去了：补滚。
@@ -128,9 +131,30 @@ struct ConsoleChatView: View {
                 bottomGap = gap
             }
             // 来了新的一条：停在底部（或者是自己刚发的）就跟到底，往上翻着不动。
-            .onChange(of: hub.items.last?.id) { _, _ in
+            .onAppear { lastSeenID = hub.items.last?.id }
+            .onChange(of: hub.items.last?.id) { _, last in
                 if hub.items.last?.role == .user { followsTail = true }
-                if followsTail { pinToBottom(proxy) }
+                if followsTail {
+                    lastSeenID = last
+                    pinToBottom(proxy)
+                }
+            }
+            // 往上翻着时来了新的：底部给个「新消息 ↓」，点了回到底部、接着跟。
+            .overlay(alignment: .bottom) {
+                let unseen = followsTail ? 0 : ConsoleUnseenMessages.count(in: hub.items, after: lastSeenID)
+                ZStack {
+                    if unseen > 0 {
+                        ConsoleJumpToLatestButton {
+                            followsTail = true
+                            lastSeenID = hub.items.last?.id
+                            pinToBottom(proxy)
+                        }
+                        .padding(.bottom, 10)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                // 只给按钮的出现 / 消失加动画，别挂在整个滚动区上（贴底滚动会跟着动画）。
+                .animation(.easeOut(duration: 0.15), value: unseen > 0)
             }
             .onDisappear {
                 tailScroll.cancel()
@@ -209,7 +233,8 @@ struct ConsoleChatView: View {
         }
         .frame(maxWidth: Self.columnWidth + 8)
         .padding(.horizontal, 14)
-        .padding(.bottom, 12)
+        // 离底边 20（Mac 窗口边距的惯例）：输入框的投影往下要 20 左右，原来 12 时底下被卡片边裁掉一截（2026-11-29 用户报）。
+        .padding(.bottom, 20)
         .padding(.top, 4)
         .frame(maxWidth: .infinity)
     }
@@ -391,6 +416,31 @@ private struct ConsolePasteAttachments: ViewModifier {
     }
 }
 
+/// 往上翻着时来了新消息：聊天底部的「新消息 ↓」。
+private struct ConsoleJumpToLatestButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
+                Image(systemName: "arrow.down").font(.system(size: 10, weight: .semibold))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(UD.accent.opacity(hovering ? 0.9 : 1), in: Capsule())
+            .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointerStyle(.link)
+    }
+}
+
 /// 聊天上方的一行提示。
 private struct ConsoleBanner: View {
     let systemImage: String
@@ -410,7 +460,8 @@ private struct ConsoleBanner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(UD.fillSoft)
+        // 用分隔线和聊天分开，不铺灰底（2026-11-29 用户定：控制台里少用灰底，用线分区）。
+        .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 }
 
@@ -585,7 +636,7 @@ struct ConsoleAttachmentsView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .frame(maxWidth: 280, alignment: .leading)
-        .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))
     }
 }
 

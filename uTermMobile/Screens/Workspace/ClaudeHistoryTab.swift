@@ -419,8 +419,11 @@ struct ClaudeHistoryBrowser: View {
                 .offset(x: showsList ? 0 : -100_000)
                 .allowsHitTesting(showsList)
                 .accessibilityHidden(!showsList)
+            // 列表一直滚到屏幕底边（Home 指示条下面），分隔线跟着画到底，不停在安全区上沿（2026-11-29 用户报）。
             Rectangle().fill(M.divider)
-                .frame(width: 1, height: size.height)
+                .frame(width: 1)
+                .frame(maxHeight: .infinity)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .offset(x: wide ? Self.listWidth : -100_000)
             detail(showsBack: !wide, visible: showsDetail)
                 .environment(\.codeExpandList, expand)

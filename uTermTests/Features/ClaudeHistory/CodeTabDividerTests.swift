@@ -121,7 +121,10 @@ final class CodeTabDividerTests: XCTestCase {
         }
         XCTAssertTrue(hot.isAccent(x: x, y: top) && hot.isAccent(x: x, y: bottom),
                       "accent 线应当和静息时的线一样从 y=\(top) 通到 y=\(bottom)")
-        XCTAssertFalse(hot.isAccent(x: x, y: top - 1) || hot.isAccent(x: x, y: bottom + 1),
-                       "accent 线不该伸出静息时的线的两端")
+        // 伸出去落在空的卡面上才算伸出：Code 标签页不用凹槽、铺满卡片之后（2026-11-29），线的两端顶到卡片的描边，
+        // accent 盖住描边那一个像素是对的（静息时那一像素是描边色，不是线色，量出来的两端就停在它前面）。
+        let spillsAbove = hot.isAccent(x: x, y: top - 1) && rest.color(x: x, y: top - 1) == card
+        let spillsBelow = hot.isAccent(x: x, y: bottom + 1) && rest.color(x: x, y: bottom + 1) == card
+        XCTAssertFalse(spillsAbove || spillsBelow, "accent 线不该伸出静息时的线的两端、画到卡面上")
     }
 }

@@ -63,7 +63,7 @@ struct ConsolePlanCardView: View {
             .foregroundStyle(done == plan.items.count ? UD.success : UD.text3)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
-            .background(UD.fillSoft, in: Capsule())
+            .overlay(Capsule().strokeBorder(UD.border))
     }
 }
 
@@ -83,9 +83,6 @@ private struct ConsolePlanItemRow: View {
                 Text(verbatim: planItem.key)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(UD.text3)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 Text(planItem.summary).font(.system(size: 14)).lineSpacing(3).foregroundStyle(UD.text).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -138,7 +135,7 @@ private struct ConsolePlanItemRow: View {
                             .textSelection(.enabled)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))
                     }
                 }
                 .padding(.leading, 14)
@@ -226,7 +223,7 @@ private struct ConsolePlanOptionButton: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(hovering && isEnabled ? UD.accent.opacity(0.45) : .clear))
+                .strokeBorder(hovering && isEnabled ? UD.accent.opacity(0.45) : UD.border))
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -235,7 +232,8 @@ private struct ConsolePlanOptionButton: View {
         .pointerStyle(isEnabled ? .link : nil)
     }
 
-    private var background: Color { hovering && isEnabled ? UD.fillSoft : UD.fillFaint }
+    /// 平时只有一圈线（控制台里少用灰底，用线分区）；悬停时才铺一层浅底。
+    private var background: Color { hovering && isEnabled ? UD.fillFaint : .clear }
 }
 
 /// 一项的状态。

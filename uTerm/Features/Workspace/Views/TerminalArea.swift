@@ -53,6 +53,8 @@ struct TerminalArea: View {
             },
             // 只在几个终端并排时画「哪一格在接收输入」的那圈：有 Code 标签页或文件的分屏不画。
             showsActiveGroupRing: { panes in panes.allSatisfy { $0.codeTab == nil && $0.fileBuffer == nil } },
+            // Code 标签页铺满卡片：侧栏的分隔线接到底边（同本机终端窗口）。
+            usesWells: { panes in panes.allSatisfy { $0.codeTab == nil } },
             // 预览标签拖进终端区的某一格 —— 组件不认识的载荷转给 app。
             foreignDropTypes: [.utermFileBufferID],
             onForeignDrop: { providers, groupID, zone in

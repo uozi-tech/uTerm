@@ -834,6 +834,8 @@ struct LocalShellTerminalArea: View {
             onRequestClose: { tab in model.requestClose(tab.id) },
             // 只在几个终端并排时画「哪一格在接收输入」的那圈：有 Code 标签页或文件的分屏不画（2026-11-29 用户报）。
             showsActiveGroupRing: { panes in panes.allSatisfy { $0.codeTab == nil && $0.fileBuffer == nil } },
+            // Code 标签页铺满卡片：侧栏的分隔线接到底边，输入框的投影不被凹槽的边裁掉（2026-11-29 用户报）。
+            usesWells: { panes in panes.allSatisfy { $0.codeTab == nil } },
             placeholder: { background })
     }
 

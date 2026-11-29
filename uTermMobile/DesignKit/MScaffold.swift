@@ -63,7 +63,8 @@ struct MScreen<Header: View, Content: View>: View {
 
 /// iOS 27 起系统会在手指上滑时把导航栏滑出屏幕、反向滑动再滑回来（Duo 真机录到：栏高 82→24，
 /// 标题移到屏幕外）。只有真实手势触发，程序设 `contentOffset` 不会，所以自动化用例看不到。
-private struct MPinnedHeader: ViewModifier {
+/// 别的整屏页（控制台的 Markdown 查看页）也用它钉住标题栏。
+struct MPinnedHeader: ViewModifier {
     var isPinned: Bool
 
     func body(content: Content) -> some View {

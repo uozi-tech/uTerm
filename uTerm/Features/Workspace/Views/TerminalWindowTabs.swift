@@ -113,6 +113,8 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
     let onRequestClose: (UPaneTab<Payload>) -> Void
     /// 画不画活动格的那圈强调色：拿这个标签里的所有窗格判断。缺省一直画。
     var showsActiveGroupRing: ([Payload]) -> Bool = { _ in true }
+    /// 用不用凹槽（窗格内容从卡片外缘往里缩一圈）：拿这个标签里的所有窗格判断。缺省都用。
+    var usesWells: ([Payload]) -> Bool = { _ in true }
     /// 别处拖进来的东西（预览区的文件标签）落到某一格的投放区。
     var foreignDropTypes: [UTType] = []
     var onForeignDrop: (_ providers: [NSItemProvider], _ groupID: UUID, _ zone: UPaneGroups.PaneDropZone) -> Bool = {
@@ -136,7 +138,7 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
                 onForeignDrop: onForeignDrop)
             .uPaneGroupTabStrip(.hidden)
             .uPaneGroupStyle(.card)
-            .uPaneGroupWells()
+            .uPaneGroupWells(usesWells(tab.groups.allTabs.map(\.payload)))
             .id(tab.id)
         } else {
             placeholder()

@@ -193,6 +193,44 @@ final class MobileConsoleScrollTests: XCTestCase {
             revision += 1
             items.append(ConsoleChatItem(id: "reply\(revision)", role: .claude, kind: .message, text: text))
         }
+
+        /// 真实的一轮：回复、计划卡片、提醒几毫秒之内连着来。
+        func claudePostsABurst(_ round: Int) {
+            revision += 1
+            items.append(ConsoleChatItem(id: "burst\(round)-reply", role: .claude, kind: .message,
+                                         text: String(repeating: "复审没通过，已经退回修复子代理继续改。", count: 8)))
+            let plan = ConsolePlanCard(planID: "B\(round)", title: "第 \(round) 轮：3 项待处理", items: (0 ..< 3).map {
+                ConsolePlanItem(key: "ghsa:fix-\(round)-\($0)", summary: "定修复范围：第 \($0) 项要不要一起改",
+                                detail: "复审发现的绕过，见附件。", options: [
+                                    ConsolePlanOption(id: "include", label: "本次一起修", detail: "受限指令，2FA 管理员可用",
+                                                      recommended: true),
+                                    ConsolePlanOption(id: "later", label: "以后单独修", detail: "本次只修模块目录"),
+                                ])
+            })
+            items.append(ConsoleChatItem(id: "burst\(round)-plan", role: .claude, kind: .plan, text: plan.title, plan: plan))
+            items.append(ConsoleChatItem(id: "burst\(round)-notify", role: .claude, kind: .notify, text: "nginx-ui：3 项待批准"))
+        }
+    }
+
+    /// 停在底部时 Mac 那边一下子来了几条（回复、计划卡片、提醒）：跟到最后一条（2026-11-29 用户报：手机上新消息来了不滚到底）。
+    func testFollowsABurstFromTheMac() async throws {
+        let mac = FakeMac(items(120))
+        let chat = ConsoleRemoteChat(consoleID: UUID()) { request in
+            try? await Task.sleep(for: .milliseconds(60))
+            return mac.perform(request)
+        }
+        await chat.sync()
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), rootView: AnyView(
+            Harness(chat: chat, composer: Composer())))
+        defer { window.isHidden = true }
+        _ = try await settledGap(window)
+        for round in 0 ..< 3 {
+            mac.claudePostsABurst(round)
+            chat.listed(revision: mac.revision)
+            let gap = try await settledGap(window)
+            print("[console-scroll-ios] burst \(round) gap \(gap)")
+            XCTAssertLessThanOrEqual(abs(gap), 2, "第 \(round) 轮几条连着来：停在最后一条")
+        }
     }
 
     /// 输入区的高度（弹键盘时输入区连同键盘一起顶上来，滚动区变矮）。
