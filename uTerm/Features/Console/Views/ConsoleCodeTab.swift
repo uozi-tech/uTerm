@@ -215,36 +215,50 @@ struct ConsoleDetailView: View {
                 UDButton(title: String(localized: "正在启动…"), height: 26, isLoading: true) {}
                     .disabled(true)
             case .running:
-                UDButton(title: String(localized: "重新启动"), style: .secondary, systemImage: "arrow.clockwise",
-                         height: 26) { Task { await runtime.restart(profile.id) } }
-                UDButton(title: String(localized: "停止"), style: .secondary, systemImage: "stop.fill", height: 26) {
-                    runtime.stop(profile.id)
+                // 跑着时这两个是次要操作，和右边的终端开关、「⋯」一样只放图标，名字在悬停提示里。
+                iconButton("arrow.clockwise", help: String(localized: "重新启动")) {
+                    Task { await runtime.restart(profile.id) }
                 }
+                iconButton("stop.fill", help: String(localized: "停止")) { runtime.stop(profile.id) }
             }
-            Button { showsTerminal.toggle() } label: {
-                Image(systemName: showsTerminal ? "terminal.fill" : "terminal")
+            iconButton(showsTerminal ? "terminal.fill" : "terminal",
+                       help: showsTerminal ? String(localized: "隐藏终端") : String(localized: "显示终端")) {
+                showsTerminal.toggle()
+            }
+            // uAppKit 的浮层菜单（`UDDropdown` + `UDMenu`），不用系统菜单。
+            UDDropdown(anchor: .trailing) { _ in
+                Image(systemName: "ellipsis")
                     .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
+                    .iconButtonHover(cornerRadius: 6)
+            } content: {
+                UDMenu(width: 168, maxHeight: nil, items: [
+                    UDMenuItem(label: String(localized: "编辑控制台…")) { editing = profile },
+                    UDMenuItem(label: String(localized: "清空聊天记录")) { hub.clearHistory() },
+                    .divider(),
+                    UDMenuItem(label: String(localized: "删除控制台…"), danger: true) { deleting = profile },
+                ])
             }
-            .buttonStyle(.udPlain)
-            .iconButtonHover(cornerRadius: 6)
-            .help(showsTerminal ? String(localized: "隐藏终端") : String(localized: "显示终端"))
-            Menu {
-                Button("编辑控制台…") { editing = profile }
-                Button("清空聊天记录") { hub.clearHistory() }
-                Divider()
-                Button("删除控制台…", role: .destructive) { deleting = profile }
-            } label: {
-                Image(systemName: "ellipsis")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 26, height: 26)
+            .fixedSize()
+            .help(String(localized: "更多"))
+            .accessibilityLabel(Text("更多"))
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 6)
         .frame(minHeight: AgentHistorySessionListMetrics.headerHeight)
+    }
+
+    private func iconButton(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.udPlain)
+        .iconButtonHover(cornerRadius: 6)
+        .help(help)
+        .accessibilityLabel(Text(help))
     }
 
     @ViewBuilder private var terminal: some View {
