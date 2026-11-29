@@ -49,7 +49,8 @@ final class MobileConsoleDocumentTests: XCTestCase {
         let recognized = await VisionTextProbe.lines(png, languageCorrection: false)
         let lines = try XCTUnwrap(recognized, "OCR 没跑完").map(\.text)
         XCTAssertTrue(lines.contains { $0.contains("Fix plan") }, "标题画出来了：\(lines)")
-        XCTAssertTrue(lines.contains { $0.contains("nginx module directory") }, "正文画出来了：\(lines)")
+        // 正文在窄屏（模拟器 iPhone 18 Pro）上会折成两行，OCR 也按行给：拼起来再找。
+        XCTAssertTrue(lines.joined(separator: " ").contains("nginx module directory"), "正文画出来了：\(lines)")
         XCTAssertFalse(lines.contains { $0.contains("# Fix") }, "是排好的 Markdown，不是原文：\(lines)")
     }
 }
