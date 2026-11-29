@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class AppLanguageTests: XCTestCase {
     func test_allCases_order() {
-        XCTAssertEqual(AppLanguage.allCases, [.system, .zhHans, .zhHant, .en, .ja, .ko])
+        XCTAssertEqual(AppLanguage.allCases, [.system, .zhHans, .zhHant, .en, .ja, .ko, .ar, .de, .fr, .es, .ptBR, .it, .ru, .uk, .pl, .nl, .sv, .tr, .vi])
     }
 
     func test_rawValues() {
@@ -14,6 +14,19 @@ final class AppLanguageTests: XCTestCase {
         XCTAssertEqual(AppLanguage.en.rawValue,     "en")
         XCTAssertEqual(AppLanguage.ja.rawValue,     "ja")
         XCTAssertEqual(AppLanguage.ko.rawValue,     "ko")
+        XCTAssertEqual(AppLanguage.ar.rawValue,     "ar")
+        XCTAssertEqual(AppLanguage.de.rawValue,     "de")
+        XCTAssertEqual(AppLanguage.fr.rawValue,     "fr")
+        XCTAssertEqual(AppLanguage.es.rawValue,     "es")
+        XCTAssertEqual(AppLanguage.ptBR.rawValue,   "pt-BR")
+        XCTAssertEqual(AppLanguage.it.rawValue,     "it")
+        XCTAssertEqual(AppLanguage.ru.rawValue,     "ru")
+        XCTAssertEqual(AppLanguage.uk.rawValue,     "uk")
+        XCTAssertEqual(AppLanguage.pl.rawValue,     "pl")
+        XCTAssertEqual(AppLanguage.nl.rawValue,     "nl")
+        XCTAssertEqual(AppLanguage.sv.rawValue,     "sv")
+        XCTAssertEqual(AppLanguage.tr.rawValue,     "tr")
+        XCTAssertEqual(AppLanguage.vi.rawValue,     "vi")
     }
 
     func test_init_unknown_returns_nil() {
@@ -28,6 +41,19 @@ final class AppLanguageTests: XCTestCase {
         XCTAssertEqual(AppLanguage.en.localizedLabel,     "English")
         XCTAssertEqual(AppLanguage.ja.localizedLabel,     "日本語")
         XCTAssertEqual(AppLanguage.ko.localizedLabel,     "한국어")
+        XCTAssertEqual(AppLanguage.ar.localizedLabel,     "العربية")
+        XCTAssertEqual(AppLanguage.de.localizedLabel,     "Deutsch")
+        XCTAssertEqual(AppLanguage.fr.localizedLabel,     "Français")
+        XCTAssertEqual(AppLanguage.es.localizedLabel,     "Español")
+        XCTAssertEqual(AppLanguage.ptBR.localizedLabel,   "Português (Brasil)")
+        XCTAssertEqual(AppLanguage.it.localizedLabel,     "Italiano")
+        XCTAssertEqual(AppLanguage.ru.localizedLabel,     "Русский")
+        XCTAssertEqual(AppLanguage.uk.localizedLabel,     "Українська")
+        XCTAssertEqual(AppLanguage.pl.localizedLabel,     "Polski")
+        XCTAssertEqual(AppLanguage.nl.localizedLabel,     "Nederlands")
+        XCTAssertEqual(AppLanguage.sv.localizedLabel,     "Svenska")
+        XCTAssertEqual(AppLanguage.tr.localizedLabel,     "Türkçe")
+        XCTAssertEqual(AppLanguage.vi.localizedLabel,     "Tiếng Việt")
         XCTAssertFalse(AppLanguage.system.localizedLabel.isEmpty)
     }
 

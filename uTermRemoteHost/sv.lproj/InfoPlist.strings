@@ -1,0 +1,6 @@
+"CFBundleName" = "uTerm Fjärrstyrning";
+"CFBundleDisplayName" = "uTerm Fjärrstyrning";
+"NSLocalNetworkUsageDescription" = "uTerm låter parkopplade telefoner och Mac-datorer på ditt lokala nätverk fjärrstyra terminaler och skärmen på den här Mac-datorn.";
+"NSDocumentsFolderUsageDescription" = "Parkopplade enheter läser och skriver filer på den här Mac-datorn på distans via uTerm.";
+"NSDesktopFolderUsageDescription" = "Parkopplade enheter läser och skriver filer på den här Mac-datorn på distans via uTerm.";
+"NSDownloadsFolderUsageDescription" = "Parkopplade enheter läser och skriver filer på den här Mac-datorn på distans via uTerm.";

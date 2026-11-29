@@ -1,0 +1,8 @@
+/* Name shown in System Settings (Privacy & Security > Accessibility, etc.) and the permission prompts.
+   See the zh-Hans file for why the name must be localized here. */
+"CFBundleName" = "uTerm Fernsteuerung";
+"CFBundleDisplayName" = "uTerm Fernsteuerung";
+"NSLocalNetworkUsageDescription" = "uTerm ermöglicht gekoppelten iPhones und Macs im lokalen Netzwerk die Fernsteuerung der Terminals und des Bildschirms dieses Mac.";
+"NSDocumentsFolderUsageDescription" = "Gekoppelte Geräte lesen und schreiben Dateien auf diesem Mac aus der Ferne über uTerm.";
+"NSDesktopFolderUsageDescription" = "Gekoppelte Geräte lesen und schreiben Dateien auf diesem Mac aus der Ferne über uTerm.";
+"NSDownloadsFolderUsageDescription" = "Gekoppelte Geräte lesen und schreiben Dateien auf diesem Mac aus der Ferne über uTerm.";

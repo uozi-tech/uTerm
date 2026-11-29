@@ -1,0 +1,10 @@
+/* Name shown in System Settings (Accessibility, Files and Folders, Local Network…) and the permission prompts;
+   see the comment in Config/uterm-holder-Info.plist. */
+"CFBundleName" = "طرفية uTerm";
+"CFBundleDisplayName" = "طرفية uTerm";
+"NSLocalNetworkUsageDescription" = "تتصل طرفيات uTerm بالأجهزة على شبكتك المحلية حتى تبقى الاتصالات قائمة عند إعادة تشغيل uTerm.";
+"NSDocumentsFolderUsageDescription" = "يريد برنامج يعمل داخل طرفية uTerm المحلية الوصول إلى مجلد المستندات.";
+"NSDesktopFolderUsageDescription" = "يريد برنامج يعمل داخل طرفية uTerm المحلية الوصول إلى مجلد سطح المكتب.";
+"NSDownloadsFolderUsageDescription" = "يريد برنامج يعمل داخل طرفية uTerm المحلية الوصول إلى مجلد التنزيلات.";
+"NSRemovableVolumesUsageDescription" = "يريد برنامج يعمل داخل طرفية uTerm المحلية الوصول إلى الملفات على الأقراص القابلة للإزالة.";
+"NSNetworkVolumesUsageDescription" = "يريد برنامج يعمل داخل طرفية uTerm المحلية الوصول إلى الملفات على أقراص الشبكة.";

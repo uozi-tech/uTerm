@@ -21,7 +21,8 @@ import os
 import re
 import sys
 
-TARGET_LANGS = ["en", "zh-Hant", "ja", "ko"]
+TARGET_LANGS = ["en", "zh-Hant", "ja", "ko", "ar", "de", "fr", "es", "pt-BR", "it", "ru", "uk", "pl", "nl", "sv", "tr", "vi"]
+PLURAL_LANGS = {"en", "ar", "de", "fr", "es", "pt-BR", "it", "ru", "uk", "pl", "nl", "sv", "tr"}
 PLURAL_FORMS = {"zero", "one", "two", "few", "many", "other"}
 SPEC = re.compile(r"%(?:(\d+)\$)?(lld|ld|d|@|lf|f|u|llu|lu|s|c)")
 DEFAULT_CATALOG = "uTerm/Localizable.xcstrings"
@@ -52,14 +53,15 @@ def validate(key, lang, value):
     """返回问题描述列表；空 = 合格。"""
     want = specs(key)
     if isinstance(value, dict):
-        if lang != "en":
-            return ["只有 en 用复数对象"]
+        if lang not in PLURAL_LANGS:
+            return [f"只有 {'/'.join(sorted(PLURAL_LANGS))} 用复数对象"]
         if set(value) - PLURAL_FORMS or "other" not in value:
             return [f"复数对象的键不对：{sorted(value)}"]
         problems = []
+        omittable = ("zero", "one", "two") if lang == "ar" else ("one",)
         for form, text in value.items():
             got = specs(text)
-            if got != want and not (form == "one" and want and len(want) == 1 and got == []):
+            if got != want and not (form in omittable and want and len(want) == 1 and got == []):
                 problems.append(f"{form} 的占位 {got} ≠ 原文 {want}")
             if stray_percent(text):
                 problems.append(f"{form} 里有多余的 %")

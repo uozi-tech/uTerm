@@ -1,0 +1,8 @@
+/* Name shown in System Settings (Privacy & Security > Accessibility, etc.) and the permission prompts.
+   See the zh-Hans file for why the name must be localized here. */
+"CFBundleName" = "Control remoto uTerm";
+"CFBundleDisplayName" = "Control remoto uTerm";
+"NSLocalNetworkUsageDescription" = "uTerm permite que los teléfonos y Mac vinculados en tu red local controlen de forma remota las terminales y la pantalla de este Mac.";
+"NSDocumentsFolderUsageDescription" = "Los dispositivos vinculados leen y escriben archivos en este Mac de forma remota mediante uTerm.";
+"NSDesktopFolderUsageDescription" = "Los dispositivos vinculados leen y escriben archivos en este Mac de forma remota mediante uTerm.";
+"NSDownloadsFolderUsageDescription" = "Los dispositivos vinculados leen y escriben archivos en este Mac de forma remota mediante uTerm.";

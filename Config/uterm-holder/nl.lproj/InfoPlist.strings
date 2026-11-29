@@ -1,0 +1,8 @@
+"CFBundleName" = "uTerm Terminal";
+"CFBundleDisplayName" = "uTerm Terminal";
+"NSLocalNetworkUsageDescription" = "Terminals van uTerm maken verbinding met apparaten op je lokale netwerk zodat verbindingen actief blijven wanneer uTerm opnieuw opstart.";
+"NSDocumentsFolderUsageDescription" = "Een programma in de lokale terminal van uTerm wil toegang tot je map Documenten.";
+"NSDesktopFolderUsageDescription" = "Een programma in de lokale terminal van uTerm wil toegang tot je map Bureaublad.";
+"NSDownloadsFolderUsageDescription" = "Een programma in de lokale terminal van uTerm wil toegang tot je map Downloads.";
+"NSRemovableVolumesUsageDescription" = "Een programma in de lokale terminal van uTerm wil toegang tot bestanden op verwisselbare volumes.";
+"NSNetworkVolumesUsageDescription" = "Een programma in de lokale terminal van uTerm wil toegang tot bestanden op netwerkvolumes.";

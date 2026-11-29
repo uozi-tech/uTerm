@@ -16,6 +16,19 @@ nonisolated enum AgentReplyLanguage {
         if id.hasPrefix("zh") { return "简体中文" }
         if id.hasPrefix("ja") { return "日本語" }
         if id.hasPrefix("ko") { return "한국어" }
+        if id.hasPrefix("ar") { return "العربية" }
+        if id.hasPrefix("de") { return "Deutsch" }
+        if id.hasPrefix("fr") { return "Français" }
+        if id.hasPrefix("es") { return "Español" }
+        if id.hasPrefix("pt") { return "Português (Brasil)" }
+        if id.hasPrefix("it") { return "Italiano" }
+        if id.hasPrefix("ru") { return "Русский" }
+        if id.hasPrefix("uk") { return "Українська" }
+        if id.hasPrefix("pl") { return "Polski" }
+        if id.hasPrefix("nl") { return "Nederlands" }
+        if id.hasPrefix("sv") { return "Svenska" }
+        if id.hasPrefix("tr") { return "Türkçe" }
+        if id.hasPrefix("vi") { return "Tiếng Việt" }
         if id.hasPrefix("en") { return "English" }
         return "English"
     }

@@ -33,6 +33,84 @@
             "state": "translated",
             "value": "uTerm은 로컬 네트워크에서 Mac을 찾아 설정을 동기화하고 Mac의 터미널과 화면을 원격으로 제어합니다."
           }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم uTerm الشبكة المحلية للعثور على جهاز Mac ومزامنة الإعدادات والتحكم عن بُعد في الطرفيات والشاشة على جهاز Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm nutzt das lokale Netzwerk, um deinen Mac zu finden, Einstellungen zu synchronisieren sowie Terminals und Bildschirm deines Mac fernzusteuern."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm usa la red local para encontrar tu Mac, sincronizar ajustes y controlar de forma remota las terminales y la pantalla de tu Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilise le réseau local pour trouver votre Mac, synchroniser les réglages et contrôler à distance les terminaux et l'écran de votre Mac."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O uTerm usa a rede local para encontrar seu Mac, sincronizar ajustes e controlar remotamente os terminais e a tela do seu Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilizza la rete locale per trovare il tuo Mac, sincronizzare le impostazioni e controllare da remoto i terminali e lo schermo del tuo Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm использует локальную сеть для поиска вашего Mac, синхронизации настроек и удалённого управления терминалами и экраном Mac."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm використовує локальну мережу для пошуку вашого Mac, синхронізації налаштувань та віддаленого керування терміналами й екраном Mac."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm korzysta z sieci lokalnej, aby znajdować Twojego Maca, synchronizować ustawienia oraz zdalnie sterować terminalami i ekranem Maca."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm gebruikt het lokale netwerk om je Mac te vinden, instellingen te synchroniseren en de terminals en het scherm van je Mac op afstand te bedienen."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm använder det lokala nätverket för att hitta din Mac, synkronisera inställningar och fjärrstyra terminaler och skärmen på din Mac."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm, Mac'inizi bulmak, ayarları eşzamanlamak ve Mac'inizdeki terminalleri ve ekranı uzaktan kontrol etmek için yerel ağı kullanır."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm sử dụng mạng cục bộ để tìm máy Mac của bạn, đồng bộ cài đặt và điều khiển từ xa terminal cũng như màn hình trên Mac."
+          }
         }
       }
     },
@@ -68,6 +146,84 @@
             "state": "translated",
             "value": "uTerm은 카메라로 Mac에 표시된 페어링 QR 코드를 스캔합니다."
           }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم uTerm الكاميرا لمسح رمز QR للاقتران المعروض على جهاز Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm verwendet die Kamera, um den auf deinem Mac angezeigten Kopplungs-QR-Code zu scannen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm usa la cámara para escanear el código QR de vinculación que se muestra en tu Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilise l'appareil photo pour scanner le code QR de jumelage affiché sur votre Mac."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O uTerm usa a câmera para escanear o código QR de pareamento exibido no seu Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilizza la fotocamera per scansionare il codice QR di abbinamento mostrato sul tuo Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm использует камеру для сканирования QR-кода сопряжения, отображаемого на вашем Mac."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm використовує камеру для сканування QR-коду сполучення, що відображається на вашому Mac."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm używa aparatu do skanowania kodu QR parowania wyświetlanego na Twoim Maku."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm gebruikt de camera om de koppelings-QR-code te scannen die op je Mac wordt weergegeven."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm använder kameran för att skanna parkopplings-QR-koden som visas på din Mac."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm, Mac'inizde gösterilen eşleştirme QR kodunu taramak için kamerayı kullanır."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm sử dụng camera để quét mã QR ghép đôi hiển thị trên máy Mac của bạn."
+          }
         }
       }
     },
@@ -102,6 +258,84 @@
           "stringUnit": {
             "state": "translated",
             "value": "uTerm은 Face ID로 앱을 잠금 해제하고, Mac을 원격으로 잠금 해제할 때 저장된 로그인 암호를 사용합니다."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم uTerm ميزة Face ID لفتح قفل التطبيق ولاستخدام كلمة مرور تسجيل الدخول المحفوظة عند فتح قفل Mac عن بُعد."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm verwendet Face ID, um die App zu entsperren und dein gespeichertes Anmeldepasswort beim Fernentsperren deines Mac zu nutzen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm usa Face ID para desbloquear la app y usar la contraseña de inicio de sesión guardada al desbloquear tu Mac de forma remota."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilise Face ID pour déverrouiller l'app et utiliser votre mot de passe enregistré lors du déverrouillage à distance de votre Mac."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O uTerm usa o Face ID para desbloquear o app e usar sua senha de login salva ao desbloquear seu Mac remotamente."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilizza Face ID per sbloccare l'app e usare la password di accesso salvata quando sblocchi il Mac da remoto."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm использует Face ID для разблокировки приложения и использования сохранённого пароля при удалённой разблокировке Mac."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm використовує Face ID для розблокування застосунку та використання збереженого пароля під час віддаленого розблокування Mac."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm używa Face ID do odblokowywania aplikacji i korzystania z zapisanego hasła podczas zdalnego odblokowywania Maca."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm gebruikt Face ID om de app te ontgrendelen en je opgeslagen inlogwachtwoord te gebruiken bij het op afstand ontgrendelen van je Mac."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm använder Face ID för att låsa upp appen och använda ditt sparade inloggningslösenord vid fjärrlåsupplåsning av din Mac."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm, uygulamanın kilidini açmak ve Mac'inizin kilidini uzaktan açarken kayıtlı giriş parolanızı kullanmak için Face ID kullanır."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm sử dụng Face ID để mở khóa ứng dụng và sử dụng mật khẩu đăng nhập đã lưu khi mở khóa Mac từ xa."
           }
         }
       }

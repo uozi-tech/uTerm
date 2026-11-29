@@ -1,0 +1,8 @@
+"CFBundleName" = "uTerm Terminal";
+"CFBundleDisplayName" = "uTerm Terminal";
+"NSLocalNetworkUsageDescription" = "uTerms terminaler ansluter till enheter på ditt lokala nätverk så att anslutningarna förblir aktiva när uTerm startas om.";
+"NSDocumentsFolderUsageDescription" = "Ett program som körs i uTerms lokala terminal vill komma åt mappen Dokument.";
+"NSDesktopFolderUsageDescription" = "Ett program som körs i uTerms lokala terminal vill komma åt mappen Skrivbord.";
+"NSDownloadsFolderUsageDescription" = "Ett program som körs i uTerms lokala terminal vill komma åt mappen Hämtade filer.";
+"NSRemovableVolumesUsageDescription" = "Ett program som körs i uTerms lokala terminal vill komma åt filer på flyttbara volymer.";
+"NSNetworkVolumesUsageDescription" = "Ett program som körs i uTerms lokala terminal vill komma åt filer på nätverksvolymer.";

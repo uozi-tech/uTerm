@@ -1,0 +1,8 @@
+"CFBundleName" = "Terminal uTerm";
+"CFBundleDisplayName" = "Terminal uTerm";
+"NSLocalNetworkUsageDescription" = "Terminale uTerm łączą się z urządzeniami w sieci lokalnej, aby połączenia pozostały aktywne po ponownym uruchomieniu uTerm.";
+"NSDocumentsFolderUsageDescription" = "Program uruchomiony w lokalnym terminalu uTerm chce uzyskać dostęp do folderu Dokumenty.";
+"NSDesktopFolderUsageDescription" = "Program uruchomiony w lokalnym terminalu uTerm chce uzyskać dostęp do folderu Biurko.";
+"NSDownloadsFolderUsageDescription" = "Program uruchomiony w lokalnym terminalu uTerm chce uzyskać dostęp do folderu Pobrane.";
+"NSRemovableVolumesUsageDescription" = "Program uruchomiony w lokalnym terminalu uTerm chce uzyskać dostęp do plików na woluminach wymiennych.";
+"NSNetworkVolumesUsageDescription" = "Program uruchomiony w lokalnym terminalu uTerm chce uzyskać dostęp do plików na woluminach sieciowych.";

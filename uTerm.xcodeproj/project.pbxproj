@@ -1315,6 +1315,19 @@
 				"zh-Hant",
 				ja,
 				ko,
+				ar,
+				de,
+				fr,
+				es,
+				"pt-BR",
+				it,
+				ru,
+				uk,
+				pl,
+				nl,
+				sv,
+				tr,
+				vi,
 			);
 			mainGroup = 85D6BEE62FBC4E7E00FC90D8;
 			minimizedProjectReferenceProxies = 1;
@@ -1432,6 +1445,19 @@
 				"$(SRCROOT)/Config/uterm-holder/zh-Hant.lproj/InfoPlist.strings",
 				"$(SRCROOT)/Config/uterm-holder/ja.lproj/InfoPlist.strings",
 				"$(SRCROOT)/Config/uterm-holder/ko.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/ar.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/de.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/fr.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/es.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/pt-BR.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/it.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/ru.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/uk.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/pl.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/nl.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/sv.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/tr.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Config/uterm-holder/vi.lproj/InfoPlist.strings",
 			);
 			name = "Copy Icon and Names";
 			outputFileListPaths = (
@@ -1446,7 +1472,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\n# holder 的源码在 uTermHolder/ 同步组里，那个组也编进主程序、iOS 与 uterm-ssh，资源放进去会被它们一起收走，\n# 所以图标与本地化名字放在 Config/uterm-holder/，在这里拷进包（签名在这一步之后）。\nsrc=\"${SRCROOT}/Config/uterm-holder\"\nres=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\n/bin/mkdir -p \"$res\"\n/bin/cp \"$src/AppIcon.icns\" \"$res/AppIcon.icns\"\nfor lang in zh-Hans zh-Hant en ja ko; do\n  /bin/mkdir -p \"$res/$lang.lproj\"\n  /bin/cp \"$src/$lang.lproj/InfoPlist.strings\" \"$res/$lang.lproj/InfoPlist.strings\"\ndone\n";
+			shellScript = "set -eu\n# holder 的源码在 uTermHolder/ 同步组里，那个组也编进主程序、iOS 与 uterm-ssh，资源放进去会被它们一起收走，\n# 所以图标与本地化名字放在 Config/uterm-holder/，在这里拷进包（签名在这一步之后）。\nsrc=\"${SRCROOT}/Config/uterm-holder\"\nres=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\n/bin/mkdir -p \"$res\"\n/bin/cp \"$src/AppIcon.icns\" \"$res/AppIcon.icns\"\nfor lang in zh-Hans zh-Hant en ja ko ar de fr es pt-BR it ru uk pl nl sv tr vi; do\n  /bin/mkdir -p \"$res/$lang.lproj\"\n  /bin/cp \"$src/$lang.lproj/InfoPlist.strings\" \"$res/$lang.lproj/InfoPlist.strings\"\ndone\n";
 		};
 		4C495645414354000000000B /* Set Build Number */ = {
 			isa = PBXShellScriptBuildPhase;

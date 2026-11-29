@@ -1,0 +1,6 @@
+"CFBundleName" = "Віддалене керування uTerm";
+"CFBundleDisplayName" = "Віддалене керування uTerm";
+"NSLocalNetworkUsageDescription" = "uTerm дозволяє сполученим телефонам і Mac у локальній мережі віддалено керувати терміналами та екраном цього Mac.";
+"NSDocumentsFolderUsageDescription" = "Сполучені пристрої віддалено читають і записують файли на цьому Mac через uTerm.";
+"NSDesktopFolderUsageDescription" = "Сполучені пристрої віддалено читають і записують файли на цьому Mac через uTerm.";
+"NSDownloadsFolderUsageDescription" = "Сполучені пристрої віддалено читають і записують файли на цьому Mac через uTerm.";

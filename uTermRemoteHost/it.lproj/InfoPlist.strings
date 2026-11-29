@@ -1,0 +1,6 @@
+"CFBundleName" = "Controllo remoto uTerm";
+"CFBundleDisplayName" = "Controllo remoto uTerm";
+"NSLocalNetworkUsageDescription" = "uTerm consente ai telefoni e Mac abbinati sulla rete locale di controllare da remoto i terminali e lo schermo di questo Mac.";
+"NSDocumentsFolderUsageDescription" = "I dispositivi abbinati leggono e scrivono file su questo Mac da remoto tramite uTerm.";
+"NSDesktopFolderUsageDescription" = "I dispositivi abbinati leggono e scrivono file su questo Mac da remoto tramite uTerm.";
+"NSDownloadsFolderUsageDescription" = "I dispositivi abbinati leggono e scrivono file su questo Mac da remoto tramite uTerm.";

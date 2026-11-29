@@ -1,0 +1,6 @@
+"CFBundleName" = "Zdalne sterowanie uTerm";
+"CFBundleDisplayName" = "Zdalne sterowanie uTerm";
+"NSLocalNetworkUsageDescription" = "uTerm umożliwia sparowanym telefonom i Macom w sieci lokalnej zdalne sterowanie terminalami i ekranem tego Maca.";
+"NSDocumentsFolderUsageDescription" = "Sparowane urządzenia zdalnie odczytują i zapisują pliki na tym Maku przez uTerm.";
+"NSDesktopFolderUsageDescription" = "Sparowane urządzenia zdalnie odczytują i zapisują pliki na tym Maku przez uTerm.";
+"NSDownloadsFolderUsageDescription" = "Sparowane urządzenia zdalnie odczytują i zapisują pliki na tym Maku przez uTerm.";

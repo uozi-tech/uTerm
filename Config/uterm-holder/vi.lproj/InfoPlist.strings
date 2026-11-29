@@ -1,0 +1,8 @@
+"CFBundleName" = "Terminal uTerm";
+"CFBundleDisplayName" = "Terminal uTerm";
+"NSLocalNetworkUsageDescription" = "Terminal của uTerm kết nối tới các máy trong mạng cục bộ để giữ kết nối khi uTerm khởi động lại.";
+"NSDocumentsFolderUsageDescription" = "Một chương trình đang chạy trong terminal cục bộ của uTerm muốn truy cập thư mục Tài liệu của bạn.";
+"NSDesktopFolderUsageDescription" = "Một chương trình đang chạy trong terminal cục bộ của uTerm muốn truy cập thư mục Màn hình nền của bạn.";
+"NSDownloadsFolderUsageDescription" = "Một chương trình đang chạy trong terminal cục bộ của uTerm muốn truy cập thư mục Tải về của bạn.";
+"NSRemovableVolumesUsageDescription" = "Một chương trình đang chạy trong terminal cục bộ của uTerm muốn truy cập tệp trên ổ đĩa rời.";
+"NSNetworkVolumesUsageDescription" = "Một chương trình đang chạy trong terminal cục bộ của uTerm muốn truy cập tệp trên ổ đĩa mạng.";
