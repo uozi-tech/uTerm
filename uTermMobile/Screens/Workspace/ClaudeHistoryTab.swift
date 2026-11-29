@@ -416,30 +416,15 @@ struct ClaudeHistoryBrowser: View {
         // 动作换成这一次的（不是可观察的属性，换了不引起重画）；交出去的对象不变。
         expandAction.run = { setListCollapsed(false) }
         let expand: CodeExpandListAction? = collapsed ? expandAction : nil
-        return ZStack(alignment: .topLeading) {
+        return CodeBrowserColumns(frames: frames, size: size) {
             ClaudeHistoryList(history: history, newSession: newSession, reveal: reveal, code: code,
                               onResume: canResume ? onResume : nil, onCollapse: collapse)
                 // 主机上在跑的会话、别的设备删掉 / 新起的会话：列表在屏上（窄屏上没被详情盖住）、标签在前台时才去看。
                 .modifier(AgentHistoryListVisibility(history: history, active: isActive && showsList))
-                .frame(width: frames.listWidth, height: size.height)
-                .offset(x: frames.listX)
-                .allowsHitTesting(showsList)
-                .accessibilityHidden(!showsList)
-            // 列表一直滚到屏幕底边（Home 指示条下面），分隔线跟着画到底，不停在安全区上沿（2026-11-29 用户报）。
-            Rectangle().fill(M.divider)
-                .frame(width: 1)
-                .frame(maxHeight: .infinity)
-                .ignoresSafeArea(.container, edges: .bottom)
-                .offset(x: frames.dividerX)
+        } detail: {
             detail(showsBack: !wide, visible: showsDetail)
                 .environment(\.codeExpandList, expand)
-                .frame(width: frames.detailWidth, height: size.height)
-                .offset(x: frames.detailX)
-                .allowsHitTesting(showsDetail)
-                .accessibilityHidden(!showsDetail)
         }
-        // 收起的列表停在左边紧挨着：只裁左右（分屏时别画进旁边那一格），上下不裁（列表、分隔线画到 Home 指示条下面）。
-        .clipShape(HorizontalClip())
     }
 
     private func setListCollapsed(_ value: Bool) {
@@ -1322,6 +1307,42 @@ nonisolated struct CodeBrowserLayout: Equatable {
 }
 
 /// 只裁左右、上下放开的裁剪形状（path 可以大过视图，SwiftUI 不和视图边界求交）。
+/// Code 标签页的两栏：列表、分隔线、详情按 `CodeBrowserLayout` 各自定宽、平移（收起 / 展开侧栏时一起滑）。
+///
+/// 外框钉成整个格子的大小再裁：`ZStack` 的大小只看最宽的那一层、不算平移，不钉的话它只有详情那么宽，
+/// 裁剪框就把挪到列表右边的详情裁掉右边一截（列表多宽就裁多宽）——控制台的字、终端的行都在中间被截断
+/// （2026-11-29 用户截图，`CodeBrowserColumnsTests`）。
+struct CodeBrowserColumns<ListContent: View, DetailContent: View>: View {
+    let frames: CodeBrowserLayout
+    let size: CGSize
+    @ViewBuilder let list: () -> ListContent
+    @ViewBuilder let detail: () -> DetailContent
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            list()
+                .frame(width: frames.listWidth, height: size.height)
+                .offset(x: frames.listX)
+                .allowsHitTesting(frames.showsList)
+                .accessibilityHidden(!frames.showsList)
+            // 列表一直滚到屏幕底边（Home 指示条下面），分隔线跟着画到底，不停在安全区上沿（2026-11-29 用户报）。
+            Rectangle().fill(M.divider)
+                .frame(width: 1)
+                .frame(maxHeight: .infinity)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .offset(x: frames.dividerX)
+            detail()
+                .frame(width: frames.detailWidth, height: size.height)
+                .offset(x: frames.detailX)
+                .allowsHitTesting(frames.showsDetail)
+                .accessibilityHidden(!frames.showsDetail)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // 收起的列表停在左边紧挨着：只裁左右（分屏时别画进旁边那一格），上下不裁（列表、分隔线画到 Home 指示条下面）。
+        .clipShape(HorizontalClip())
+    }
+}
+
 nonisolated private struct HorizontalClip: Shape {
     func path(in rect: CGRect) -> Path {
         Path(CGRect(x: rect.minX, y: rect.minY - 10_000, width: rect.width, height: rect.height + 20_000))
