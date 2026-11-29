@@ -4147,7 +4147,6 @@
     },
     "%@ 重置" : {
       "comment" : "用量明细：额度几时重置",
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
