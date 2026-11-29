@@ -137,9 +137,9 @@ actor AntigravityHistorySource: AgentHistorySource {
             let infos = (try? await index.conversations(root: rootPath, provider: provider)) ?? [:]
             for entry in entries where (entry.isDirectory || entry.isSymlink) && Self.isConversationName(entry.name) {
                 let info = infos[entry.name]
-                // 派生的子代理会话（browser / research 等，`parent_conversation_id` 非空）没有 AI 标题与用户输入，
-                // 同 Claude Code / Codex 不作为顶层会话列进侧栏（避免冒出永远无标题的「（无标题）xxxxxxxx」）。
-                if info?.parentID != nil { continue }
+                // 派生的子代理会话（`parent_conversation_id` / `agent_name` 非空或 `nesting_depth > 0`，
+                // 如 browser / research 及 `run_workflow` 派出的 `self`）同 Claude Code / Codex 不作为顶层会话列进侧栏。
+                if info?.isSubagent == true { continue }
                 found.append(Conversation(id: entry.name, root: rootPath, origin: root.origin,
                                           modifiedAt: info?.lastModified ?? entry.modifiedAt, info: info))
                 if root.origin == .cli { cliIDs.insert(entry.name.lowercased()) }
@@ -361,7 +361,7 @@ actor AntigravityHistorySource: AgentHistorySource {
 
     // MARK: 子会话
 
-    // 派生的子代理会话（`parent_conversation_id` 非空，如 browser / research）在 `listConversations()` 中已从顶层列表过滤掉；
+    // 派生的子代理会话（`isSubagent`，如 browser / research / `run_workflow` 的 `self`）在 `listConversations()` 中已从顶层列表过滤掉；
     // 这里暂不把它们反挂回父会话的某次调用，直接返回空。
 
     func subagents(of target: AgentTranscriptTarget) async throws -> [AgentSubagentFile] { [] }
