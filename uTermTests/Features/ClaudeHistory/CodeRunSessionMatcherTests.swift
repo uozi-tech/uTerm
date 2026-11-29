@@ -97,4 +97,55 @@ final class CodeRunSessionMatcherTests: XCTestCase {
                                                          ambiguousPolicy: .matchOldestFirst)
         XCTAssertEqual(iosOutcome.matchedPaths, [first.id: "/x1"], "iOS 策略：先开的先认领")
     }
+
+    /// 两个独立 Claude 进程共享同一 sessionID（例如先开终端 1，5 分钟后又开终端 2 并在里面 `/resume` 到同一会话）：
+    /// 已有 run1 1-to-1 扣掉自己的 PID 后，第二个独立 PID 仍可被 run2 认领并收敛到记录；
+    /// 但如果主机上只有一个该 sessionID 的进程（属于 run1），run2 绝不能误抢。
+    func testSiblingLiveProcessSharingSessionIDAdoptsAndConvergesWithoutStealingSinglePID() {
+        let sid = "6d42f3d6-f810-4a5d-83be-83fbaa51b9c5"
+        let path = "/p/\(sid).jsonl"
+        let existing = CodeRunSessionMatcher.ExistingRun(
+            tool: .claude, directory: "/srv/nginxui", startedAt: base, sessionID: sid)
+        let candidate = CodeRunSessionMatcher.Candidate(
+            path: path, sessionID: sid, tool: .claude, directories: ["/srv/nginxui"],
+            modifiedAt: base.addingTimeInterval(600))
+
+        // 1) 主机上只有 run1 自己的一个 PID（即使与 run2 时间差在 adoptWindow 内），run2 绝不能抢走。
+        let closePending = CodeRunSessionMatcher.PendingRun(
+            id: UUID(), tool: .claude, directory: "/srv/nginxui", startedAt: base.addingTimeInterval(10))
+        let singlePID = [
+            AgentLiveSession(tool: .claude, sessionID: sid, pid: 48897, directory: "/srv/nginxui",
+                             state: .idle, startedAt: base.addingTimeInterval(2)),
+        ]
+        let noSteal = CodeRunSessionMatcher.reconcile(
+            pending: [closePending], candidates: [candidate], live: singlePID,
+            claimedPaths: [path], claimedSessionIDs: [sid], existingRuns: [existing])
+        XCTAssertTrue(noSteal.adoptedSessionIDs.isEmpty, "单进程已归 run1，不能被新会话抢走")
+        XCTAssertTrue(noSteal.matchedPaths.isEmpty)
+
+        // 2) 5 分钟后另起终端 2 并在 Claude 里切到同一会话：主机上有第二个独立 PID（67582），run2 认领并收敛。
+        let secondPending = CodeRunSessionMatcher.PendingRun(
+            id: UUID(), tool: .claude, directory: "/srv/nginxui", startedAt: base.addingTimeInterval(323))
+        let bothPIDs = [
+            AgentLiveSession(tool: .claude, sessionID: sid, pid: 48897, directory: "/srv/nginxui",
+                             state: .idle, startedAt: base.addingTimeInterval(2)),
+            AgentLiveSession(tool: .claude, sessionID: sid, pid: 67582, directory: "/srv/nginxui",
+                             state: .working, startedAt: base.addingTimeInterval(324)),
+        ]
+        let converged = CodeRunSessionMatcher.reconcile(
+            pending: [secondPending], candidates: [candidate], live: bothPIDs,
+            claimedPaths: [path], claimedSessionIDs: [sid], existingRuns: [existing])
+        XCTAssertEqual(converged.adoptedSessionIDs, [secondPending.id: sid])
+        XCTAssertEqual(converged.matchedPaths, [secondPending.id: path])
+
+        // 3) 带 `--session-id` 起的终端 2 在 Claude 里敲 `/resume` 切到 run1 同一会话：同样能自愈并收敛。
+        let resumedPreset = CodeRunSessionMatcher.PendingRun(
+            id: UUID(), tool: .claude, directory: "/srv/nginxui", startedAt: base.addingTimeInterval(323),
+            presetSessionID: "unused-preset-id")
+        let healed = CodeRunSessionMatcher.reconcile(
+            pending: [resumedPreset], candidates: [candidate], live: bothPIDs,
+            claimedPaths: [path], claimedSessionIDs: [sid], existingRuns: [existing])
+        XCTAssertEqual(healed.adoptedSessionIDs, [resumedPreset.id: sid])
+        XCTAssertEqual(healed.matchedPaths, [resumedPreset.id: path])
+    }
 }

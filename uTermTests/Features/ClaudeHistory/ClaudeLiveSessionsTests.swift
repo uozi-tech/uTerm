@@ -73,13 +73,19 @@ final class ClaudeLiveSessionsTests: XCTestCase {
         XCTAssertEqual(try ClaudeLiveSessions.parse(output).map(\.pid).sorted(), [15, 16, 17, 18])
     }
 
-    func testSameSessionTwiceKeepsTheMoreUrgent() throws {
+    func testSameSessionTwiceKeepsEachPIDAndMergesStatusToTheMoreUrgent() throws {
         let id = "aaaaaaaa-0000-0000-0000-000000000001"
         let output = "\(Self.begin)\n" + entry(1, json(1, id, status: "idle")) + entry(2, json(2, id, status: "busy"))
             + entry(3, json(3, id.uppercased(), status: "idle")) + "\(Self.end)\n"
         let sessions = try ClaudeLiveSessions.parse(output)
-        XCTAssertEqual(sessions.count, 1)
-        XCTAssertEqual(sessions.first?.state, .working)
+        XCTAssertEqual(sessions.map(\.pid), [1, 2, 3],
+                       "同一会话在多个终端里分别跑着时必须保留每个 PID（及其 startedAt），供 CodeRunSessionMatcher 认领")
+        let project = AgentHistoryProject(id: "-Users-a-proj", path: "/fake/-Users-a-proj", modifiedAt: nil)
+        let file = AgentHistorySessionFile(sessionID: id, project: project, path: "/fake/\(id).jsonl", size: 1,
+                                           modifiedAt: Date())
+        let merged = AgentHistoryLiveRuns.statuses(sessions, files: [file], metadata: [:])
+        XCTAssertEqual(merged[file.path], .program(ProgramStatusRecord(state: .working, app: "claude-code")),
+                       "侧栏主机状态合并后仍取最要紧的那个（working）")
     }
 
     /// 单次批量 `ps -o pid=,lstart= -p "$csv"` 段（`uterm-claude-live:ps`）：正确匹配每个 PID 的启动时间并过滤重用 PID。

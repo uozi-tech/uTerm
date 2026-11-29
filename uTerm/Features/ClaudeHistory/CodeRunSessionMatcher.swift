@@ -51,6 +51,28 @@ nonisolated enum CodeRunSessionMatcher {
         }
     }
 
+    /// 已经对上会话 ID 的会话：用于在活进程表里按进程 1-to-1 扣掉它自己对应的 PID，
+    /// 让同会话 ID 的第二个独立进程（例如另开终端后在 Claude 里 `/resume` 进同一会话）仍能被认领。
+    struct ExistingRun: Sendable {
+        var tool: AgentHistoryTool
+        var directory: String
+        var startedAt: Date
+        var sessionID: String
+        var isRunning: Bool
+
+        init(tool: AgentHistoryTool,
+             directory: String,
+             startedAt: Date,
+             sessionID: String,
+             isRunning: Bool = true) {
+            self.tool = tool
+            self.directory = directory
+            self.startedAt = startedAt
+            self.sessionID = sessionID.lowercased()
+            self.isRunning = isRunning
+        }
+    }
+
     struct Candidate: Sendable {
         var path: String
         var sessionID: String
@@ -95,28 +117,108 @@ nonisolated enum CodeRunSessionMatcher {
     /// 单独执行活进程认领（不含记录匹配；与旧 `CodeTabModel.adopt` 保持语义一致）。
     static func adopt(pending: [PendingRun],
                       live: [AgentLiveSession],
-                      claimedSessionIDs: Set<String>) -> [UUID: String] {
+                      claimedSessionIDs: Set<String>,
+                      existingRuns: [ExistingRun] = []) -> [UUID: String] {
         guard !pending.isEmpty, !live.isEmpty else { return [:] }
-        var pairs: [(run: UUID, sessionID: String, gap: TimeInterval)] = []
+        var available = unclaimedLiveIndices(live: live, existingRuns: existingRuns, pending: pending,
+                                             claimedSessionIDs: claimedSessionIDs)
+        return adoptFromAvailable(pending: pending, live: live, availableIndices: &available)
+    }
+
+    private static func adoptFromAvailable(pending: [PendingRun],
+                                           live: [AgentLiveSession],
+                                           availableIndices: inout Set<Int>) -> [UUID: String] {
+        guard !availableIndices.isEmpty else { return [:] }
+        var pairs: [(run: UUID, liveIndex: Int, sessionID: String, gap: TimeInterval)] = []
         for run in pending where run.isRunning && run.presetSessionID == nil {
-            for session in live where session.tool == run.tool {
-                let sid = session.sessionID.lowercased()
-                guard let startedAt = session.startedAt, let directory = session.directory,
-                      sameDirectory(directory, run.directory),
-                      !claimedSessionIDs.contains(sid) else { continue }
+            for liveIndex in availableIndices {
+                let session = live[liveIndex]
+                guard session.tool == run.tool,
+                      let startedAt = session.startedAt, let directory = session.directory,
+                      sameDirectory(directory, run.directory) else { continue }
                 let gap = startedAt.timeIntervalSince(run.startedAt)
                 guard adoptWindow.contains(gap) else { continue }
-                pairs.append((run.id, sid, abs(gap)))
+                pairs.append((run.id, liveIndex, session.sessionID.lowercased(), abs(gap)))
             }
         }
         var result: [UUID: String] = [:]
-        var taken: Set<String> = []
-        for pair in pairs.sorted(by: { $0.gap < $1.gap })
-        where result[pair.run] == nil && !taken.contains(pair.sessionID) {
+        var takenIndices: Set<Int> = []
+        for pair in pairs.sorted(by: {
+            if $0.gap != $1.gap { return $0.gap < $1.gap }
+            return $0.liveIndex < $1.liveIndex
+        }) where result[pair.run] == nil && !takenIndices.contains(pair.liveIndex) {
             result[pair.run] = pair.sessionID
-            taken.insert(pair.sessionID)
+            takenIndices.insert(pair.liveIndex)
         }
+        availableIndices.subtract(takenIndices)
         return result
+    }
+
+    /// 扣掉已被运行中的已有会话或带有效 preset 的等待会话占用的活进程（按进程 1-to-1 配对，而不是把整条 `sessionID` 封死）。
+    /// 对没有对应 `ExistingRun` 的纯字符串 `claimedSessionIDs`（如旧调用方或单测）沿用旧语义整条屏蔽。
+    private static func unclaimedLiveIndices(live: [AgentLiveSession],
+                                             existingRuns: [ExistingRun],
+                                             pending: [PendingRun],
+                                             claimedSessionIDs: Set<String>) -> Set<Int> {
+        guard !live.isEmpty else { return [] }
+        let normalizedClaimed = Set(claimedSessionIDs.map { $0.lowercased() })
+        var accountedIDs = Set(existingRuns.map(\.sessionID))
+        for run in pending {
+            if let preset = run.presetSessionID { accountedIDs.insert(preset) }
+        }
+        let blockedIDs = normalizedClaimed.subtracting(accountedIDs)
+
+        struct Owner {
+            let tool: AgentHistoryTool
+            let directory: String
+            let startedAt: Date
+            let sessionID: String
+        }
+        var owners: [Owner] = []
+        for run in existingRuns where run.isRunning {
+            owners.append(Owner(tool: run.tool, directory: run.directory, startedAt: run.startedAt, sessionID: run.sessionID))
+        }
+        for run in pending where run.isRunning {
+            if let preset = run.presetSessionID {
+                owners.append(Owner(tool: run.tool, directory: run.directory, startedAt: run.startedAt, sessionID: preset))
+            }
+        }
+
+        var claimedIndices: Set<Int> = []
+        if !owners.isEmpty {
+            var pairs: [(owner: Int, liveIndex: Int, tier: Int, gap: TimeInterval)] = []
+            for (ownerIndex, owner) in owners.enumerated() {
+                for (liveIndex, session) in live.enumerated()
+                where session.tool == owner.tool && session.sessionID.lowercased() == owner.sessionID {
+                    if let startedAt = session.startedAt {
+                        let delta = startedAt.timeIntervalSince(owner.startedAt)
+                        let dirMatches = session.directory.map { sameDirectory($0, owner.directory) } ?? false
+                        let tier = (dirMatches && adoptWindow.contains(delta)) ? 0 : 1
+                        pairs.append((ownerIndex, liveIndex, tier, abs(delta)))
+                    } else {
+                        pairs.append((ownerIndex, liveIndex, 2, 0))
+                    }
+                }
+            }
+            var matchedOwners: Set<Int> = []
+            for pair in pairs.sorted(by: {
+                if $0.tier != $1.tier { return $0.tier < $1.tier }
+                if $0.gap != $1.gap { return $0.gap < $1.gap }
+                if $0.owner != $1.owner { return $0.owner < $1.owner }
+                return $0.liveIndex < $1.liveIndex
+            }) where !matchedOwners.contains(pair.owner) && !claimedIndices.contains(pair.liveIndex) {
+                matchedOwners.insert(pair.owner)
+                claimedIndices.insert(pair.liveIndex)
+            }
+        }
+
+        var available: Set<Int> = []
+        for (index, session) in live.enumerated() {
+            guard !claimedIndices.contains(index),
+                  !blockedIDs.contains(session.sessionID.lowercased()) else { continue }
+            available.insert(index)
+        }
+        return available
     }
 
     /// 完整三层认领：活进程认领 + `/clear` 自愈 + preset 精确认领 + 目录时间窗兜底。
@@ -125,6 +227,7 @@ nonisolated enum CodeRunSessionMatcher {
                           live: [AgentLiveSession] = [],
                           claimedPaths: Set<String> = [],
                           claimedSessionIDs: Set<String> = [],
+                          existingRuns: [ExistingRun] = [],
                           matchSlack: TimeInterval = 60,
                           ambiguousPolicy: AmbiguousDirectoryPolicy = .skipAmbiguous) -> Outcome {
         guard !pending.isEmpty else { return Outcome() }
@@ -140,61 +243,66 @@ nonisolated enum CodeRunSessionMatcher {
         let liveKeys = Set(live.map(\.key))
 
         var effectivePresets: [UUID: String] = [:]
-        var claimedIDs = Set(claimedSessionIDs.map { $0.lowercased() })
         for run in pending {
             if let preset = run.presetSessionID {
                 effectivePresets[run.id] = preset
-                claimedIDs.insert(preset)
             }
         }
 
-        // 1a. 没有 presetSessionID 的运行中新会话先从活进程认领自己的会话 ID。
+        // 1a. 没有 presetSessionID 的运行中新会话先从尚未被占用的活进程认领自己的会话 ID。
         if !live.isEmpty {
-            let adopted = adopt(pending: pending, live: live, claimedSessionIDs: claimedIDs)
+            var availableLive = unclaimedLiveIndices(live: live, existingRuns: existingRuns, pending: pending,
+                                                     claimedSessionIDs: claimedSessionIDs)
+            let adopted = adoptFromAvailable(pending: pending, live: live, availableIndices: &availableLive)
             for (id, sid) in adopted {
                 outcome.adoptedSessionIDs[id] = sid
                 effectivePresets[id] = sid
-                claimedIDs.insert(sid)
             }
 
             // 1b. `/clear` 或 `/resume` 自愈：原 preset ID 既没有落盘记录也不再处于存活进程中，
-            //     而同目录里有一个未占用的存活进程且启动时间与本 run 对得上，则切换到新的 sessionID。
-            var healPairs: [(run: UUID, sessionID: String, gap: TimeInterval)] = []
+            //     而同目录里有一个未占用的存活进程且启动时间与本 run 对得上，则切换到新的 sessionID
+            //     （即使新 sessionID 与另一条已有终端共享，只要它对应的是另一个独立的活进程也允许收敛）。
+            var healPairs: [(run: UUID, liveIndex: Int, sessionID: String, gap: TimeInterval)] = []
             for run in pending where run.isRunning {
                 guard let preset = effectivePresets[run.id] else { continue }
                 let presetKey = AgentLiveSession.Key(tool: run.tool, sessionID: preset)
-                let hasUnclaimedCandidate = candidatesByKey[presetKey]?.contains(where: { !claimedPaths.contains($0.path) }) == true
-                guard !hasUnclaimedCandidate, !liveKeys.contains(presetKey) else { continue }
-                for session in live where session.tool == run.tool {
+                let hasCandidate = !(candidatesByKey[presetKey]?.isEmpty ?? true)
+                guard !hasCandidate, !liveKeys.contains(presetKey) else { continue }
+                for liveIndex in availableLive {
+                    let session = live[liveIndex]
+                    guard session.tool == run.tool else { continue }
                     let sid = session.sessionID.lowercased()
-                    guard sid != preset, !claimedIDs.contains(sid),
+                    guard sid != preset,
                           let startedAt = session.startedAt, let directory = session.directory,
                           sameDirectory(directory, run.directory) else { continue }
                     let gap = startedAt.timeIntervalSince(run.startedAt)
                     guard adoptWindow.contains(gap) else { continue }
-                    healPairs.append((run.id, sid, abs(gap)))
+                    healPairs.append((run.id, liveIndex, sid, abs(gap)))
                 }
             }
             var healedRuns: Set<UUID> = []
-            var takenHealed: Set<String> = []
-            for pair in healPairs.sorted(by: { $0.gap < $1.gap })
-            where !healedRuns.contains(pair.run) && !takenHealed.contains(pair.sessionID) {
+            var takenHealedIndices: Set<Int> = []
+            for pair in healPairs.sorted(by: {
+                if $0.gap != $1.gap { return $0.gap < $1.gap }
+                return $0.liveIndex < $1.liveIndex
+            }) where !healedRuns.contains(pair.run) && !takenHealedIndices.contains(pair.liveIndex) {
                 healedRuns.insert(pair.run)
-                takenHealed.insert(pair.sessionID)
+                takenHealedIndices.insert(pair.liveIndex)
                 outcome.adoptedSessionIDs[pair.run] = pair.sessionID
                 effectivePresets[pair.run] = pair.sessionID
-                claimedIDs.insert(pair.sessionID)
             }
         }
 
-        // 2. Tier 1：带有效 presetSessionID 的 run 按 (tool, sessionID) O(1) 精确认领。
+        // 2. Tier 1：带有效 presetSessionID（含从独立活进程认领/自愈的）的 run 按 (tool, sessionID) O(1) 精确认领。
+        //    优先选尚未被占用的路径；若两个终端确实共享同一会话 ID，精确 ID 仍允许绑定到该记录而不永久卡在「新会话」。
         var takenPaths = claimedPaths
         var reservedKeys: Set<AgentLiveSession.Key> = []
         for run in pending {
             guard let preset = effectivePresets[run.id] else { continue }
             let key = AgentLiveSession.Key(tool: run.tool, sessionID: preset)
             reservedKeys.insert(key)
-            guard let pick = candidatesByKey[key]?.first(where: { !takenPaths.contains($0.path) }) else { continue }
+            guard let matches = candidatesByKey[key], !matches.isEmpty else { continue }
+            let pick = matches.first(where: { !takenPaths.contains($0.path) }) ?? matches[0]
             outcome.matchedPaths[run.id] = pick.path
             takenPaths.insert(pick.path)
         }

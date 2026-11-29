@@ -77,7 +77,10 @@ nonisolated enum ClaudeLiveSessions {
         }
         var psStarts: [Int: String] = [:]
         var readingPS = false
-        var found: [AgentLiveSession.Key: AgentLiveSession] = [:]
+        // 按进程号去重（不按 sessionID 合并）：同一份会话在两个终端里各自跑着一个 Claude 进程时，
+        // 必须保留各自的 `pid` 与 `startedAt`，`CodeRunSessionMatcher` 才能把两个终端分别对上自己的进程；
+        // 列表侧栏上的主机状态合并已在 `AgentHistoryLiveRuns.statuses` 里按记录路径取更要紧的那个。
+        var found: [Int: AgentLiveSession] = [:]
         var header: Substring?
         var content: [Substring] = []
 
@@ -85,9 +88,9 @@ nonisolated enum ClaudeLiveSessions {
             defer { content = [] }
             guard let header,
                   let session = session(header: header, json: content.joined(separator: "\n"), psStarts: psStarts) else { return }
-            if let known = found[session.key],
+            if let known = found[session.pid],
                CodeRunStatus.merging(known.runStatus, host: session.runStatus) == known.runStatus { return }
-            found[session.key] = session
+            found[session.pid] = session
         }
 
         for line in lines[(begin + 1)..<end] {

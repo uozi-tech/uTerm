@@ -118,16 +118,13 @@ final class CodeRunBoard<Terminal: AnyObject> {
     }
 
     /// 接回的会话按工具 + 会话 ID 找回记录。`find` 给出列表里那份记录的路径（找不到为 nil，留着下次再找）。
-    /// 已经被别的会话占着的记录不要（不重复）。返回这一轮找回来的。
+    /// 返回这一轮找回来的。
     @discardableResult
     func resolveRestored(_ find: (_ tool: AgentHistoryTool, _ sessionID: String) -> String?) -> [UUID] {
-        var claimed = Set(runs.compactMap(\.sessionPath))
         var resolved: [UUID] = []
         for index in runs.indices where runs[index].sessionPath == nil {
-            guard let sessionID = runs[index].sessionID, let path = find(runs[index].tool, sessionID),
-                  !claimed.contains(path) else { continue }
+            guard let sessionID = runs[index].sessionID, let path = find(runs[index].tool, sessionID) else { continue }
             runs[index].sessionPath = path
-            claimed.insert(path)
             resolved.append(runs[index].id)
         }
         return resolved
@@ -309,7 +306,8 @@ final class CodeRunBoard<Terminal: AnyObject> {
                 modifiedAt: candidate.modifiedAt)
         }
         let claimedPaths = Set(runs.compactMap(\.sessionPath))
-        var claimedSessionIDs = Set(runs.compactMap { $0.sessionID?.lowercased() })
+        let existingRuns = runs.filter { !$0.isNewSession || $0.isMirrored }.compactMap(Self.existingRun)
+        var claimedSessionIDs = Set(existingRuns.map(\.sessionID))
         for path in claimedPaths {
             claimedSessionIDs.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
         }
@@ -319,6 +317,7 @@ final class CodeRunBoard<Terminal: AnyObject> {
             live: live,
             claimedPaths: claimedPaths,
             claimedSessionIDs: claimedSessionIDs,
+            existingRuns: existingRuns,
             matchSlack: Self.matchSlack,
             ambiguousPolicy: .matchOldestFirst)
 
@@ -354,14 +353,29 @@ final class CodeRunBoard<Terminal: AnyObject> {
                 knownPaths: run.knownPaths,
                 presetSessionID: run.presetSessionID)
         }
+        let existingRuns = runs.filter { !$0.isNewSession || $0.isMirrored }.compactMap(Self.existingRun)
         var claimed = Set(runs.compactMap { $0.presetSessionID?.lowercased() ?? $0.sessionID?.lowercased() })
         for path in runs.compactMap(\.sessionPath) {
             claimed.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
         }
-        for (id, sessionID) in CodeRunSessionMatcher.adopt(pending: pending, live: live, claimedSessionIDs: claimed) {
+        for (id, sessionID) in CodeRunSessionMatcher.adopt(pending: pending, live: live, claimedSessionIDs: claimed,
+                                                           existingRuns: existingRuns) {
             guard let index = runs.firstIndex(where: { $0.id == id }) else { continue }
             runs[index].presetSessionID = sessionID
         }
+    }
+
+    private static func existingRun(_ run: Run) -> CodeRunSessionMatcher.ExistingRun? {
+        let sessionID = run.sessionID ?? run.presetSessionID ?? run.sessionPath.map {
+            (($0 as NSString).lastPathComponent as NSString).deletingPathExtension
+        }
+        guard let sessionID, !sessionID.isEmpty else { return nil }
+        return CodeRunSessionMatcher.ExistingRun(
+            tool: run.tool,
+            directory: run.directory,
+            startedAt: run.startedAt,
+            sessionID: sessionID,
+            isRunning: run.isRunning)
     }
 
     #if DEBUG

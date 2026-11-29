@@ -275,13 +275,13 @@ final class CodeTabModel {
     // MARK: 选择
 
     /// 点了侧栏里一个跑着的会话（它那份记录的那一行，或者顶上列表里没有行的那几个，见 `unlistedRuns`）：回到它的终端。
-    /// 有记录的选中那份记录（右边是它的终端），没有记录的新会话单独选中。
+    /// 主会话（列表行上那一条）选中那份记录（右边是它的终端）；没有记录行或与别的终端共享同一记录的副会话单独选中。
     func selectRun(_ id: UUID) {
         guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
         restoredSelection = nil
         selectedConsoleID = nil
         runs[index].showsTranscript = false
-        if let file = history?.file(at: runs[index].path) {
+        if let file = history?.file(at: runs[index].path), isPrimaryRun(id, forPath: file.path) {
             selectedRunID = nil
             history?.select(file)
         } else {
@@ -289,6 +289,12 @@ final class CodeTabModel {
             history?.select(nil)
             selectedRunID = id
         }
+    }
+
+    /// 同一条记录偶尔有两个终端在跑（例如另一个终端里 `/resume` 进了同一会话）：`AgentHistoryRunPlacement` 把排在前面的那条
+    /// 放在列表行上，后一条放在组顶。只有主会话用列表选中表达，副会话保留 `selectedRunID`，点哪条就进哪条终端。
+    private func isPrimaryRun(_ id: UUID, forPath path: String) -> Bool {
+        runs.first(where: { $0.path == path })?.id == id
     }
 
     /// 侧栏顶上「控制台」那一组里点了一个：右边换成它的聊天。列表的选中清掉（之后点回原来那一行也算一次换选中），
@@ -308,7 +314,15 @@ final class CodeTabModel {
 
     /// 列表的选中变了（用户点了列表里的一行）：不再看那个没对上记录的新会话。
     func historySelectionChanged() {
-        guard history?.selectedFile != nil else { return }
+        guard let selectedPath = history?.selectedFile?.path else { return }
+        // 共享同一记录的副会话切到「查看记录」时也会选中那份记录，保留 `selectedRunID` 以维持 `.transcript`。
+        if let selectedRunID,
+           let run = runs.first(where: { $0.id == selectedRunID }),
+           run.showsTranscript, run.path == selectedPath {
+            selectedConsoleID = nil
+            restoredSelection = nil
+            return
+        }
         selectedRunID = nil
         selectedConsoleID = nil
         restoredSelection = nil
@@ -326,6 +340,9 @@ final class CodeTabModel {
         selectRun(id)
         guard let index = runs.firstIndex(where: { $0.id == id }), canShowRecord(runs[index]) else { return }
         runs[index].showsTranscript = true
+        if selectedRunID == id, let file = history?.file(at: runs[index].path) {
+            history?.select(file)
+        }
     }
 
     func requestReveal(directory: String?) {
@@ -514,7 +531,7 @@ final class CodeTabModel {
         case .run(let id):
             guard let run = runs.first(where: { $0.id == id }) else { return selectFirstRunOrNothing() }
             if run.showsTranscript, let file = history.file(at: run.path) {
-                selectedRunID = nil
+                selectedRunID = isPrimaryRun(id, forPath: file.path) ? nil : id
                 history.select(file)
             } else {
                 // 看终端，或者看记录但记录没找到（只能看终端）。
@@ -540,9 +557,8 @@ final class CodeTabModel {
     func resolveRestoredRuns() {
         guard let history, runs.contains(where: { $0.path == nil && $0.key != nil }) else { return }
         let byKey = AgentHistoryPinKey.firstFiles(in: history.files)
-        let claimed = Set(runs.compactMap(\.path))
         for index in runs.indices where runs[index].path == nil && !runs[index].isMirrored {
-            guard let key = runs[index].key, let file = byKey[key], !claimed.contains(file.path) else { continue }
+            guard let key = runs[index].key, let file = byKey[key] else { continue }
             runs[index].path = file.path
         }
     }
@@ -777,6 +793,14 @@ final class CodeTabModel {
         // 右边正看着它：回到它的记录，并从末尾重新读到最新。没对上记录的新会话就回到空态，等下面重列之后再对。
         if revealsRecord, let path = run.path, history?.selectedFile?.path == path { history?.jumpToLatest() }
         if selectedRunID == run.id { selectedRunID = nil }
+        // 主会话结束且正看着同一记录的副会话时，副会话升格为主会话并同步到列表选中。
+        if let activeID = selectedRunID,
+           let active = runs.first(where: { $0.id == activeID }),
+           let file = history?.file(at: active.path),
+           isPrimaryRun(activeID, forPath: file.path) {
+            selectedRunID = nil
+            history?.select(file)
+        }
         // 重启后接回、列表还没读出来就结束了的（App 不在时程序已经退出）：要还原的选中改成它的记录。
         if case .run(run.id)? = restoredSelection { restoredSelection = run.key.map { .record($0) } }
         let pending = revealsRecord && run.path == nil ? run : nil
@@ -821,7 +845,8 @@ final class CodeTabModel {
         let pending = unmatched.map(Self.pendingRun)
         let candidates = history.files.map { CodeRunSessionMatcher.Candidate(file: $0, metadata: history.metadata[$0.path]) }
         let claimedPaths = Set(runs.compactMap(\.path))
-        var claimedSessionIDs = Set(runs.filter { !$0.isUnmatched }.compactMap { $0.presetSessionID ?? $0.key?.sessionID.lowercased() })
+        let existingRuns = runs.filter { !$0.isUnmatched }.compactMap(Self.existingRun)
+        var claimedSessionIDs = Set(existingRuns.map(\.sessionID))
         for path in claimedPaths {
             claimedSessionIDs.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
         }
@@ -831,6 +856,7 @@ final class CodeTabModel {
             live: history.liveSessions,
             claimedPaths: claimedPaths,
             claimedSessionIDs: claimedSessionIDs,
+            existingRuns: existingRuns,
             matchSlack: 60,
             ambiguousPolicy: .skipAmbiguous)
         for (id, adoptedID) in outcome.adoptedSessionIDs {
@@ -842,7 +868,7 @@ final class CodeTabModel {
             runs[index].path = path
             let file = history.file(at: path)
             runs[index].key = file.map { AgentHistoryPinKey($0) }
-            if selectedRunID == id, let file {
+            if selectedRunID == id, let file, isPrimaryRun(id, forPath: file.path) {
                 selectedRunID = nil
                 history.select(file)
             }
@@ -854,11 +880,13 @@ final class CodeTabModel {
     func adoptLiveSessions(_ live: [AgentLiveSession]) {
         let pending = runs.filter { $0.isUnmatched && $0.presetSessionID == nil && !$0.isEnded }
         guard !pending.isEmpty, !live.isEmpty else { return }
+        let existingRuns = runs.filter { !$0.isUnmatched }.compactMap(Self.existingRun)
         var claimed = Set(runs.compactMap { $0.presetSessionID ?? $0.key?.sessionID.lowercased() })
         for path in runs.compactMap(\.path) {
             claimed.insert(((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased())
         }
-        for (id, sessionID) in Self.adopt(pending, live: live, claimed: claimed) {
+        for (id, sessionID) in CodeRunSessionMatcher.adopt(pending: pending.map(Self.pendingRun), live: live,
+                                                           claimedSessionIDs: claimed, existingRuns: existingRuns) {
             guard let index = runs.firstIndex(where: { $0.id == id }) else { continue }
             runs[index].presetSessionID = sessionID
         }
@@ -868,6 +896,19 @@ final class CodeTabModel {
 
     static func adopt(_ pending: [Run], live: [AgentLiveSession], claimed: Set<String>) -> [UUID: String] {
         CodeRunSessionMatcher.adopt(pending: pending.map(pendingRun), live: live, claimedSessionIDs: claimed)
+    }
+
+    private static func existingRun(_ run: Run) -> CodeRunSessionMatcher.ExistingRun? {
+        let sessionID = run.key?.sessionID ?? run.presetSessionID ?? run.path.map {
+            (($0 as NSString).lastPathComponent as NSString).deletingPathExtension
+        }
+        guard let sessionID, !sessionID.isEmpty else { return nil }
+        return CodeRunSessionMatcher.ExistingRun(
+            tool: run.tool,
+            directory: run.directory,
+            startedAt: run.startedAt,
+            sessionID: sessionID,
+            isRunning: !run.isEnded)
     }
 
     /// Claude Code 上下文满了接着往下聊时另起一份新记录（旧的末尾记着接到了哪一份）：跑着的会话跟到最新那一份上，

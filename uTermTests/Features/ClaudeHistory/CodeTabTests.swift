@@ -922,4 +922,53 @@ extension CodeTabTests {
         XCTAssertEqual(history.visibleFiles.map(\.sessionID), ["new"], "侧栏只有一行")
         XCTAssertEqual(made.count, 1, "不另起终端")
     }
+
+    /// 两个终端跑着同一份 Claude 会话（例如先开终端 1 对上了记录，后来又开终端 2 并在里面 `/resume` 到同一会话）：
+    /// 终端 2 从自己的独立活进程认领到同一会话 ID 并收敛到记录，标题换成真实标题、不再永久显示「新会话」；
+    /// 两边都能各自点进自己的终端、互不抢焦点，查看记录与关闭主会话升格也正常。
+    func testSecondTerminalSharingSessionConvergesAndSelectsIndependently() async throws {
+        let sid = "6d42f3d6-f810-4a5d-83be-83fbaa51b9c5"
+        let (code, history, source) = await makeCode(sessions: [
+            session(sid, in: Self.shop, title: "审查邮件与页面访问问题", ago: 300),
+        ])
+        let record = try file(history, sid)
+        let first = try XCTUnwrap(code.resume(record))
+        let second = try XCTUnwrap(code.startNewSession(tool: .claude, command: "cd -- '\(Self.shop)' && claude",
+                                                        directory: Self.shop))
+        XCTAssertEqual(code.detail, .terminal(second.id))
+        XCTAssertEqual(code.title(of: second), AgentHistoryText.newSession)
+
+        await source.setLiveSessions([
+            AgentLiveSession(tool: .claude, sessionID: sid, pid: 48897, directory: Self.shop,
+                             state: .idle, startedAt: first.startedAt.addingTimeInterval(1)),
+            AgentLiveSession(tool: .claude, sessionID: sid, pid: 67582, directory: Self.shop,
+                             state: .working, startedAt: second.startedAt.addingTimeInterval(1)),
+        ])
+        await history.refreshLiveSessions()
+        code.matchNewSessions()
+
+        let converged = try XCTUnwrap(code.runs.first { $0.id == second.id })
+        XCTAssertEqual(converged.path, record.path, "第二个终端收敛到同一份记录，不再卡在 path == nil 触发全量重列")
+        XCTAssertEqual(converged.key, AgentHistoryPinKey(record))
+        XCTAssertEqual(code.title(of: converged), "审查邮件与页面访问问题", "标题换成真实会话标题，不再叫「新会话」")
+        XCTAssertEqual(code.detail, .terminal(second.id), "收敛时不把正在看的终端切走成主会话")
+
+        // 两个终端可以分别切回各自的终端，互不劫持。
+        code.selectRun(first.id)
+        XCTAssertEqual(code.detail, .terminal(first.id))
+        code.selectRun(second.id)
+        XCTAssertEqual(code.detail, .terminal(second.id))
+
+        // 副会话切到「查看记录」时正常展示记录，不退回主会话终端。
+        code.showRecord(of: second.id)
+        code.historySelectionChanged()
+        XCTAssertEqual(code.detail, .transcript)
+
+        // 主会话结束后，正在看着的副会话无缝升格为主会话。
+        code.selectRun(second.id)
+        XCTAssertEqual(code.detail, .terminal(second.id))
+        code.endSession(first.id)
+        XCTAssertEqual(code.detail, .terminal(second.id))
+        XCTAssertEqual(history.selectedFile?.path, record.path)
+    }
 }
