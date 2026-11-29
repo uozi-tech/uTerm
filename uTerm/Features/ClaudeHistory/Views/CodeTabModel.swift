@@ -120,7 +120,9 @@ final class CodeTabModel {
     /// 本机终端最近待过的目录（起始页的候选，接在记录的项目目录后面）。SSH 主机没有。
     @ObservationIgnored var recentDirectories: @MainActor () -> [String]
     private(set) var connection: AgentHistoryConnection?
-    private(set) var runs: [Run] = []
+    private(set) var runs: [Run] = [] {
+        didSet { syncActiveRunPaths() }
+    }
     /// 选中的是一个还没对上记录的新会话（它在列表里没有行）。选中有记录的会话走 `AgentHistoryModel.selectedFile`。
     private(set) var selectedRunID: UUID?
     /// 选中的控制台（只有本机的 Code 标签页有控制台）。选了别的会话、点了「＋」就清掉。
@@ -202,12 +204,22 @@ final class CodeTabModel {
         guard !isClosed else { return }
         if connection == nil { connection = make() }
         await connection?.open()
+        syncActiveRunPaths()
         applyRestoredState()
     }
 
     /// 测试、画廊直接放一份接好假数据的连接。
     func install(_ connection: AgentHistoryConnection) {
         self.connection = connection
+        syncActiveRunPaths()
+    }
+
+    /// 把已对上记录的跑着的会话路径同步给历史模型，超分页窗口时按真实活跃时间保底留在列表里。
+    private func syncActiveRunPaths() {
+        let paths = Set(runs.compactMap(\.path))
+        if history?.activeRunPaths != paths {
+            history?.activeRunPaths = paths
+        }
     }
 
     /// 关标签页：里面的终端一起结束，文件通道放掉。

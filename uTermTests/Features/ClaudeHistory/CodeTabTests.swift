@@ -971,4 +971,49 @@ extension CodeTabTests {
         XCTAssertEqual(code.detail, .terminal(second.id))
         XCTAssertEqual(history.selectedFile?.path, record.path)
     }
+
+    /// 排在第一页（24 行）之后的旧会话仍在跑时（例如重启接回或早上开着后来被新会话挤出第一页）：
+    /// `CodeTabModel` 自动把它的路径同步进 `history.activeRunPaths`，让侧栏优先读出元数据并按真实活跃时间保底纳入 `visibleFiles`，
+    /// 不落进 `unlistedRuns` / `leading` 抢第一行；结束会话后自动移出 `activeRunPaths`。
+    func testCodeTabModelSyncsActiveRunPathsForOldResumedRun() async throws {
+        let oldID = "2561f60d-15a5-4099-ba25-bc6a58d9009d"
+        var sessions = (0..<35).map { index in
+            session("s\(index)", in: Self.shop, title: "会话 \(index)", ago: TimeInterval(index * 60))
+        }
+        sessions.append(session(oldID, in: Self.shop, title: "terminal-window-chrome-tabs", ago: 8 * 3600))
+        let source = AgentHistoryFakeSource(tool: .claude, sessions: sessions)
+        let history = AgentHistoryModel(source: source, preferredDirectory: Self.shop, followsCurrentProject: false)
+        await history.start()
+        for _ in 0..<200 where history.visibleFiles.count < 24 { try? await Task.sleep(for: .milliseconds(5)) }
+
+        let oldFile = try file(history, oldID)
+        XCTAssertFalse(history.visibleFiles.contains { $0.path == oldFile.path }, "旧会话原本在第一页之外")
+
+        let terminal = FakeTerminal(directory: Self.shop)
+        let code = CodeTabModel(hostName: "prod-web-01", directory: Self.shop) { [unowned self] directory in
+            let next = FakeTerminal(directory: directory)
+            made.append(next)
+            return next
+        }
+        code.restore(CodeTabRecord(id: UUID(), runs: [
+            CodeRunRecord(session: terminal.id, tool: .claude, sessionID: oldID, directory: Self.shop,
+                          startedAt: Date().addingTimeInterval(-8 * 3600)),
+        ]), terminals: [terminal.id: terminal])
+        code.install(AgentHistoryConnection(history: history))
+        code.applyRestoredState()
+
+        let run = try XCTUnwrap(code.runs.first)
+        XCTAssertEqual(run.path, oldFile.path)
+        XCTAssertEqual(history.activeRunPaths, [oldFile.path], "CodeTabModel 同步跑着的会话路径到 history")
+        for _ in 0..<200 where !history.visibleFiles.contains(where: { $0.path == oldFile.path }) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(history.visibleFiles.first?.sessionID, "s0", "最新会话仍在第一")
+        XCTAssertEqual(history.visibleFiles.last?.path, oldFile.path, "旧运行会话按真实时间排在后面")
+        XCTAssertTrue(code.unlistedRuns(shown: Set(history.visibleFiles.map(\.path))).isEmpty,
+                      "已在可见列表里，不落入 unlistedRuns / leading")
+
+        code.endSession(run.id)
+        XCTAssertTrue(history.activeRunPaths.isEmpty, "结束会话后清理 activeRunPaths")
+    }
 }

@@ -6,7 +6,9 @@ import Foundation
 /// 不另起一块「正在运行」：列表里有它那份记录的，就在那份记录平常的位置——置顶了在「置顶」，否则在它那一组——
 /// 行上标它此刻的状态（`AgentHistoryRunIndicator`）。先后按最后活跃时间（`AgentHistoryListing.orderedByActivity`），
 /// 不按在不在跑另排：在干活的自然在上面，跑完了停在原处。
-/// 列表里没有它那份记录的（还没对上记录的新会话；对上了但还没列出来、被「显示」筛掉、还没翻到；结束了也没有记录的）：
+/// 列表里没有它那份记录的（还没对上记录的新会话；对上了但还没列出来、被「显示」筛掉、或记录为空；结束了也没有记录的；
+/// 已经对上列表里某份记录、只是活跃时间早于当前分页窗口的，由 `AgentHistoryModel.activeRunPaths` 按真实时间保底留在列表里，
+/// 不落到这里抢第一行）：
 /// 知道它该在哪一组的（按它的目录、工具，见 `AgentHistoryListing.groupID(forRunIn:tool:in:)`）放在那一组的最上面，
 /// 对上记录之后就是组里它那一行；哪一组都对不上的（在一个列表里还没有的目录里开的）放在列表最顶上。一个都不丢，也不重复。
 nonisolated struct AgentHistoryRunPlacement<Run> {

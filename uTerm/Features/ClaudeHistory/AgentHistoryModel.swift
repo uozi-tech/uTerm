@@ -161,6 +161,18 @@ final class AgentHistoryModel {
         }
     }
 
+    /// Code 标签页里跑着（含已结束留着画面）且已对上记录文件的路径：即使因活跃时间较早排在当前分页窗口（`displayLimit`）之后，
+    /// 也先于翻页读出元数据并在 `visibleFiles` 里按真实活跃时间保底保留，不让它掉进 `AgentHistoryRunPlacement.leading`
+    /// 强行排到分组第一行。
+    var activeRunPaths: Set<String> = [] {
+        didSet {
+            guard activeRunPaths != oldValue else { return }
+            rebuildListSnapshot()
+            readActiveRunMetadata()
+            fill()
+        }
+    }
+
     /// 列表最上面「置顶」一组的行（按用户排的顺序；$O(P)$ 查索引，已随续聊链换到最新一份、滤掉隐藏会话）。
     var pinnedFiles: [AgentHistorySessionFile] {
         guard let pins else { return [] }
@@ -212,6 +224,19 @@ final class AgentHistoryModel {
         let pinned = pins.keys.compactMap { index.file(for: $0) }.filter(needsRead)
         guard !pinned.isEmpty else { return }
         for file in pinned.reversed() where !inFlight.contains(file.path) && !failed.contains(file.path) {
+            queued.removeAll { $0.path == file.path }
+            queued.insert(file, at: 0)
+        }
+        pump()
+    }
+
+    /// 跑着的会话可能因很久没新消息排在分页窗口后面：不等翻到它，先把它的元数据读出来，按真实活跃时间留在列表里。
+    /// 范围换了、筛选换了、跑着的会话变了时调（同 `readPinnedMetadata`）。
+    private func readActiveRunMetadata() {
+        guard !activeRunPaths.isEmpty, !files.isEmpty else { return }
+        let targets = activeRunPaths.compactMap { fileByPath[$0] }.filter(needsRead)
+        guard !targets.isEmpty else { return }
+        for file in targets.reversed() where !inFlight.contains(file.path) && !failed.contains(file.path) {
             queued.removeAll { $0.path == file.path }
             queued.insert(file, at: 0)
         }
@@ -424,6 +449,7 @@ final class AgentHistoryModel {
         displayLimit = max(displayLimit, pageRows)
         rebuildListSnapshot()
         readPinnedMetadata()
+        readActiveRunMetadata()
         fill()
     }
 
@@ -500,13 +526,14 @@ final class AgentHistoryModel {
         phase = .ready
         rebuildListSnapshot()
         readPinnedMetadata()
+        readActiveRunMetadata()
     }
 
     /// 把这一份列表记进缓存（只记「全部项目」的）。列完、列表多出行、关掉时调。
     /// 列表尚在加载元数据而可见行数为 0 时不覆盖旧缓存，避免重启落空。
     func storeInCache() {
         guard let cacheKey, scope == .all, phase == .ready else { return }
-        let shown = listSnapshot.visibleFiles.count
+        let shown = min(displayLimit, listSnapshot.visibleFiles.count)
         if shown == 0, !listedFiles.isEmpty, (!inFlight.isEmpty || !queued.isEmpty || !pendingMetadata.isEmpty) {
             return
         }
@@ -866,6 +893,7 @@ final class AgentHistoryModel {
             queued.insert(file, at: 0)
         }
         readPinnedMetadata()
+        readActiveRunMetadata()
         pump()
         fill()
         storeInCache()
@@ -913,7 +941,7 @@ final class AgentHistoryModel {
             }
             return
         }
-        displayLimit = listSnapshot.visibleFiles.count + pageRows
+        displayLimit += pageRows
         rebuildListSnapshot()
         fill()
         storeInCache()
@@ -1061,6 +1089,7 @@ final class AgentHistoryModel {
             files: files,
             metadata: metadata,
             hiddenSessionIDs: hiddenSessionIDs,
+            activeRunPaths: activeRunPaths,
             liveSessions: liveSessions,
             displayLimit: displayLimit,
             hasPendingMetadata: !pendingMetadata.isEmpty,

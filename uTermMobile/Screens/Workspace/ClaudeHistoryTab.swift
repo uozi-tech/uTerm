@@ -402,6 +402,10 @@ struct ClaudeHistoryBrowser: View {
         .onChange(of: code?.tab.consoleSessionIDs ?? [], initial: true) { _, ids in
             history.hiddenSessionIDs = ids
         }
+        // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
+        .onChange(of: Set(code?.board.runs.compactMap(\.sessionPath) ?? []), initial: true) { _, paths in
+            history.activeRunPaths = paths
+        }
     }
 
     private func layout(size: CGSize) -> some View {

@@ -201,4 +201,104 @@ final class AgentHistoryIndexStoreTests: XCTestCase {
         XCTAssertTrue(pending.isEmpty, "暖缓存后台重列单波等齐全部工具")
         XCTAssertEqual(model.visibleFiles.map(\.sessionID), ["x2", "x1", "c1"])
     }
+
+    /// 排在当前分页窗口（24 行）之后的运行中会话：通过 `activeRunPaths` 优先读元数据并按真实活跃时间保底留在 `visibleFiles`，
+    /// 不落进 `AgentHistoryRunPlacement.leading` 强行提到「今天」第 1 位或把旧项目组顶到最前面；翻页时也不重复、不闪跳。
+    func testActiveRunBeyondDisplayLimitStaysInChronologicalOrderNotLeading() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 20, minute: 30)))
+
+        var sessions = (0..<40).map { index in
+            Session(id: "s\(index)", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop",
+                    title: "近期会话 \(index)", modifiedAt: now.addingTimeInterval(-TimeInterval(index * 60)))
+        }
+        sessions.append(Session(id: "morning-run", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop",
+                                title: "早上停住的会话", modifiedAt: now.addingTimeInterval(-8 * 3600)))
+        sessions.append(Session(id: "yesterday-run", projectID: ClaudeProjectPath.encode("/srv/other"), resumeDirectory: "/srv/other",
+                                title: "昨天的旧会话", modifiedAt: now.addingTimeInterval(-30 * 3600)))
+
+        let source = AgentHistoryFakeSource(tool: .claude, sessions: sessions)
+        let model = AgentHistoryModel(source: source, preferredDirectory: nil, followsCurrentProject: false)
+        await model.start()
+        await waitUntil { model.visibleFiles.count == 24 }
+
+        let newestPath = try XCTUnwrap(model.files.first { $0.sessionID == "s0" }?.path)
+        let morningPath = try XCTUnwrap(model.files.first { $0.sessionID == "morning-run" }?.path)
+        let yesterdayPath = try XCTUnwrap(model.files.first { $0.sessionID == "yesterday-run" }?.path)
+
+        // 模拟 Code 标签页里同时开着刚刚活跃的 s0，以及早上和昨天已空闲的旧会话。
+        model.activeRunPaths = [newestPath, morningPath, yesterdayPath]
+        await waitUntil {
+            model.visibleFiles.contains { $0.path == morningPath }
+                && model.visibleFiles.contains { $0.path == yesterdayPath }
+        }
+
+        XCTAssertEqual(model.visibleFiles.count, 26, "第一页 24 条 + 2 条窗口外的运行中会话")
+        XCTAssertEqual(model.visibleFiles.first?.sessionID, "s0", "最新活跃的会话保持在第 1 位")
+        XCTAssertEqual(model.visibleFiles.suffix(2).map(\.sessionID), ["morning-run", "yesterday-run"],
+                       "窗口外的运行中会话按真实活跃时间排在后面")
+
+        struct Run: Identifiable {
+            let id = UUID()
+            let path: String
+            let directory: String
+            let tool: AgentHistoryTool = .claude
+        }
+        let runs = [
+            Run(path: morningPath, directory: "/srv/shop"),
+            Run(path: yesterdayPath, directory: "/srv/other"),
+            Run(path: newestPath, directory: "/srv/shop"),
+        ]
+
+        // 按日期分组：morning-run 在「今天」末尾、yesterday-run 留在「昨天」，都不落进 leading 抢第一行。
+        let dateGroups = model.groups(by: .date, now: now, calendar: calendar)
+        let datePlacement = AgentHistoryRunPlacement(runs: runs, path: \.path, directory: \.directory,
+                                                     tool: \.tool, groups: dateGroups)
+        XCTAssertTrue(datePlacement.top.isEmpty)
+        XCTAssertTrue(datePlacement.leading.isEmpty)
+        XCTAssertEqual(Set(datePlacement.inList.keys), [newestPath, morningPath, yesterdayPath])
+        let todayGroup = try XCTUnwrap(dateGroups.first { $0.kind == .date(.today) })
+        let yesterdayGroup = try XCTUnwrap(dateGroups.first { $0.kind == .date(.yesterday) })
+        XCTAssertEqual(todayGroup.files.first?.sessionID, "s0")
+        XCTAssertEqual(todayGroup.files.last?.sessionID, "morning-run")
+        XCTAssertEqual(yesterdayGroup.files.map(\.sessionID), ["yesterday-run"])
+        let rows = AgentHistoryListing.rows(groups: dateGroups, placement: datePlacement, tool: \.tool,
+                                            collapsed: [], isMultiTool: false)
+        let todayFileIDs = rows.compactMap { row -> String? in
+            if case .file(let file, _, _) = row { return file.sessionID }
+            return nil
+        }
+        XCTAssertEqual(todayFileIDs.first, "s0", "拍平渲染时 s0 排在第一行，不被早上的旧会话压到第二")
+
+        // 按项目分组：yesterday-run 所在的旧项目 /srv/other 不会被 liftingNewRuns 抬到 /srv/shop 前面。
+        let projectGroups = model.groups(by: .project, now: now, calendar: calendar)
+        let projectPlacement = AgentHistoryRunPlacement(runs: runs, path: \.path, directory: \.directory,
+                                                        tool: \.tool, groups: projectGroups)
+        let lifted = AgentHistoryListing.liftingNewRuns(projectGroups, placement: projectPlacement, status: { _ in .unreported })
+        XCTAssertEqual(lifted.map(\.id), ["project:/srv/shop", "project:/srv/other"])
+
+        // 翻页加载剩余会话：中间会话插入到 morning-run 上面，总数 42 且不重复、最终 hasMore 归 false。
+        model.loadMore()
+        await waitUntil { model.visibleFiles.count == 42 && !model.hasMore }
+        XCTAssertEqual(model.visibleFiles.count, 42)
+        XCTAssertEqual(Set(model.visibleFiles.map(\.path)).count, 42, "翻页跨过保底行时不重复")
+        XCTAssertEqual(model.visibleFiles.suffix(2).map(\.sessionID), ["morning-run", "yesterday-run"])
+        XCTAssertFalse(model.hasMore)
+
+        // 恰好 25 条且第 25 条已通过 activeRunPaths 纳入可见列表时，hasMore 应为 false（避免卡在「正在读取…」）。
+        let exactSessions = (0..<25).map { index in
+            Session(id: "e\(index)", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop",
+                    title: "精确 \(index)", modifiedAt: now.addingTimeInterval(-TimeInterval(index * 60)))
+        }
+        let exactSource = AgentHistoryFakeSource(tool: .claude, sessions: exactSessions)
+        let exactModel = AgentHistoryModel(source: exactSource, preferredDirectory: nil, followsCurrentProject: false)
+        await exactModel.start()
+        await waitUntil { exactModel.visibleFiles.count == 24 }
+        let lastPath = try XCTUnwrap(exactModel.files.first { $0.sessionID == "e24" }?.path)
+        exactModel.activeRunPaths = [lastPath]
+        await waitUntil { exactModel.visibleFiles.count == 25 && !exactModel.hasMore }
+        XCTAssertEqual(exactModel.visibleFiles.count, 25)
+        XCTAssertFalse(exactModel.hasMore, "全部 25 条都已可见，不应再显示加载更多")
+    }
 }
