@@ -554,3 +554,14 @@ extension ShimmerLayer: UIViewRepresentable {
     }
 }
 #endif
+
+// MARK: - 展开箭头
+
+extension View {
+    /// 展开箭头的旋转，配 `chevron.forward` 用：收起时朝「前」（LTR 朝右、RTL 朝左），展开转 90° 朝下。
+    /// 不用按方向分支：`chevron.forward` 在 RTL 下自己镜像成朝左，`rotationEffect` 在 RTL 下也跟着镜像成逆时针，
+    /// 两边合起来正好朝下（2026-11-29 用 ImageRenderer 实测）。`chevron.right` 在 RTL 下**不**镜像，别用它。
+    func disclosureChevronRotation(_ expanded: Bool) -> some View {
+        rotationEffect(.degrees(expanded ? 90 : 0))
+    }
+}

@@ -38,4 +38,13 @@ final class PaneDropZoneTests: XCTestCase {
     func testZeroSizeBoundsReturnsNil() {
         XCTAssertNil(paneDropZone(at: .zero, in: .zero))
     }
+
+    func testRTLLeadingAndTrailingMirrorHorizontally() {
+        // RTL 下物理右边是 leading，物理左边是 trailing；上下与中心不变。
+        XCTAssertEqual(paneDropZone(at: CGPoint(x: 95, y: 50), in: bounds, layoutDirection: .rightToLeft), .leading)
+        XCTAssertEqual(paneDropZone(at: CGPoint(x: 5, y: 50), in: bounds, layoutDirection: .rightToLeft), .trailing)
+        XCTAssertEqual(paneDropZone(at: CGPoint(x: 50, y: 50), in: bounds, layoutDirection: .rightToLeft), .center)
+        XCTAssertEqual(paneDropZone(at: CGPoint(x: 50, y: 5), in: bounds, layoutDirection: .rightToLeft), .top)
+        XCTAssertEqual(paneDropZone(at: CGPoint(x: 50, y: 95), in: bounds, layoutDirection: .rightToLeft), .bottom)
+    }
 }

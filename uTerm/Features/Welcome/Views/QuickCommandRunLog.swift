@@ -101,10 +101,10 @@ struct QuickCommandLogEntry: View {
                 }
                 Spacer(minLength: 4)
                 if aiRecord != nil { aiRecordTag }
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(UD.text4)
-                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .disclosureChevronRotation(open)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)

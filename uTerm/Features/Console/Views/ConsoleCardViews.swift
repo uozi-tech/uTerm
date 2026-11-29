@@ -109,9 +109,9 @@ private struct ConsolePlanItemRow: View {
                     if hasDetail {
                         Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "chevron.right")
+                                Image(systemName: "chevron.forward")
                                     .font(.system(size: 9, weight: .semibold))
-                                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                                    .disclosureChevronRotation(expanded)
                                 Text("详情")
                             }
                             .font(UD.caption)
@@ -215,7 +215,7 @@ private struct ConsolePlanOptionButton: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                Image(systemName: "chevron.forward").font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(hovering ? UD.text2 : UD.text4)
             }
             .padding(.horizontal, 11)

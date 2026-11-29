@@ -246,10 +246,10 @@ struct ParallelAILane: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.easeOut(duration: 0.15)) { rawOpen.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(UD.text3)
-                        .rotationEffect(.degrees(rawOpen ? 90 : 0))
+                        .disclosureChevronRotation(rawOpen)
                     Image(systemName: "terminal").font(.system(size: 10)).foregroundStyle(UD.text3)
                     Text(rawOpen ? "收起原始命令与输出" : "查看原始命令与输出")
                         .font(.system(size: 11))
@@ -276,10 +276,10 @@ struct ParallelAILane: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.easeOut(duration: 0.15)) { stepsOpen.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(UD.text3)
-                        .rotationEffect(.degrees(stepsOpen ? 90 : 0))
+                        .disclosureChevronRotation(stepsOpen)
                     Text(stepsOpen ? "收起处理过程" : "查看处理过程 · \(state.steps.count) 步")
                         .font(.system(size: 11))
                         .foregroundStyle(UD.text3)

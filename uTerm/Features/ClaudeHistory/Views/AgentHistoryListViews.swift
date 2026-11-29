@@ -258,10 +258,10 @@ struct AgentHistoryGroupHeader: View {
         let mark = CodeRunGroupMark(runs())
         Button(action: toggle) {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.scaledSystem(size: style.headerChevronSize, weight: .semibold))
                     .foregroundStyle(UD.text4)
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .disclosureChevronRotation(!collapsed)
                     .frame(width: style.headerChevronSize + 2)
                 if style.headerShowsToolBadge, case .tool(let tool) = group.kind {
                     AgentHistoryToolBadge(tool: tool, size: 16)

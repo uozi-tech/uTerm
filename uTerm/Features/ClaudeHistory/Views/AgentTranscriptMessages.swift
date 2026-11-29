@@ -461,6 +461,8 @@ private struct AgentDisclosureLine<Detail: View>: View {
     var isExpandable = true
     /// 展开后摘要就在下面：标题行上不再重复（工具组的名字列表下面没有，照留）。
     var keepsSubtitleWhenOpen = false
+    /// 图标有方向（如「↳ 结果」）：从右到左的界面语言下跟着镜像。
+    var mirrorsIcon = false
     @Binding var isOpen: Bool
     @ViewBuilder let detail: () -> Detail
 
@@ -489,6 +491,7 @@ private struct AgentDisclosureLine<Detail: View>: View {
     private var header: some View {
         HStack(spacing: style.lineSpacing) {
             Image(systemName: systemImage)
+                .flipsForRightToLeftLayoutDirection(mirrorsIcon)
                 .font(style.font(11))
                 .foregroundStyle(UD.text3)
                 .frame(width: style.iconWidth)
@@ -513,10 +516,10 @@ private struct AgentDisclosureLine<Detail: View>: View {
                     .fixedSize()
             }
             if isExpandable {
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(style.font(9, weight: .semibold))
                     .foregroundStyle(UD.text4)
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .disclosureChevronRotation(isOpen)
                     .opacity(!style.revealsChevronOnHover || hovering || isOpen ? 1 : 0)
             }
             Spacer(minLength: 0)
@@ -583,7 +586,7 @@ private struct AgentToolLine: View {
                 }
             case .toolResult(let result):
                 AgentDisclosureLine(systemImage: "arrow.turn.down.right", title: String(localized: "结果"),
-                                    subtitle: result.content.firstLine, isError: result.isError, isOpen: isOpen) {
+                                    subtitle: result.content.firstLine, isError: result.isError, mirrorsIcon: true, isOpen: isOpen) {
                     AgentDetailCard { resultBody(result) }
                 }
             default:

@@ -35,6 +35,7 @@ struct SplitterHandle: View {
 
     @State private var dragStartFraction: Double?
     @State private var hovering = false
+    @Environment(\.layoutDirection) private var layoutDirection
 
     /// 命中区厚度：`.line` 7pt（线两侧各 3pt），`.gap` 就是 6pt 间隙本身。
     private var hitThickness: CGFloat {
@@ -66,7 +67,9 @@ struct SplitterHandle: View {
                             dragStartFraction = fraction
                         }
                         let start = dragStartFraction ?? fraction
-                        let rawDelta = orientation == .vertical ? value.translation.width : value.translation.height
+                        let horizontalDelta = layoutDirection == .rightToLeft
+                            ? -value.translation.width : value.translation.width
+                        let rawDelta = orientation == .vertical ? horizontalDelta : value.translation.height
                         let unclamped = start + Double(rawDelta) / Double(totalLength)
                         fraction = min(max(unclamped, minFraction), maxFraction)
                     }

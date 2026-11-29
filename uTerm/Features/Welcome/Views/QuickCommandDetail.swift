@@ -201,10 +201,10 @@ struct QuickCommandDetail: View {
             if !command.command.isEmpty {
                 Button { withAnimation(.easeOut(duration: 0.15)) { showEquivalent.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.forward")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(UD.text3)
-                            .rotationEffect(.degrees(showEquivalent ? 90 : 0))
+                            .disclosureChevronRotation(showEquivalent)
                         Text(showEquivalent ? "隐藏等效命令" : "查看等效命令")
                             .font(.system(size: 11))
                             .foregroundStyle(UD.text3)
@@ -255,6 +255,8 @@ struct QuickCommandDetail: View {
             .buttonStyle(.udPlain)
             .padding(8)
         }
+        // 命令按终端的方向排：从右到左的界面语言下 `$` 仍在命令前，拷贝按钮跟着留在右上角、不压命令开头。
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     // MARK: 元信息

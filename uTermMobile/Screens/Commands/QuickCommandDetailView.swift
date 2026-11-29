@@ -94,6 +94,8 @@ struct QuickCommandDetailView: View {
                     if !cmd.command.isEmpty {
                         Text("$ \(cmd.command)").font(M.mono(13)).foregroundStyle(M.text2)
                             .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+                            // 命令按终端的方向排：从右到左的界面语言下也左起、`$` 在前。
+                            .environment(\.layoutDirection, .leftToRight)
                             .background(M.cmdSurface)
                             // 卡片底部的嵌套块，与卡片同心（距边 13pt）
                             .clipShape(RoundedRectangle(cornerRadius: MRadius.inner(of: MRadius.list, inset: 13)))
@@ -105,6 +107,7 @@ struct QuickCommandDetailView: View {
             } else {
                 Text("$ \(cmd.command)").font(M.mono(13.5)).foregroundStyle(M.text)
                     .padding(13).frame(maxWidth: .infinity, alignment: .leading)
+                    .environment(\.layoutDirection, .leftToRight)
                     .background(M.cmdSurface)
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.list))
             }
@@ -315,7 +318,7 @@ private struct RunLogRow: View {
                         .background(M.aiAccent.opacity(0.15))
                         .clipShape(Capsule())
                     }
-                    MIcon(name: "chev", size: 13, color: M.text4, weight: .semibold).rotationEffect(.degrees(open ? 90 : 0))
+                    MIcon(name: "chev", size: 13, color: M.text4, weight: .semibold).disclosureChevronRotation(open)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 11).contentShape(Rectangle())
             }.buttonStyle(MRowStyle())
