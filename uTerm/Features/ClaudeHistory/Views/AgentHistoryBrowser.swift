@@ -200,6 +200,10 @@ struct AgentHistorySessionList<TopSection: View>: View {
     @State private var pendingDelete: AgentHistorySessionFile?
     /// 右键「重命名…」：那一行原地换成输入框（共用的 `AgentHistoryRenaming`）。
     @State private var renaming = AgentHistoryRenaming()
+    /// 整表一个 tracking area 的悬停跟踪器：取代逐行 `.hoverGated` / `.onHover`（见 `UAppKitBridge/RowHoverTracker.swift`）。
+    @State private var rowHover = RowHoverState()
+    /// 窗口内盖着浮层（命令面板等）时暂停容器级拖拽监视器，免得在浮层里拖到下面那一行。
+    @Environment(\.rowClicksSuspended) private var rowClicksSuspended
 
     /// 只有一种工具时没有「工具」这种分组：存的是它就按默认的来。
     private var grouping: AgentHistoryGrouping {
@@ -405,17 +409,27 @@ struct AgentHistorySessionList<TopSection: View>: View {
         let rows = AgentHistoryListing.rows(groups: groups, placement: placement, tool: \.tool,
                                             collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool,
                                             pinDropAnchor: pins != nil && pinned.isEmpty)
+        let rowLayout = AgentHistoryRowLayout(rows: rows)
         return GeometryReader { viewport in
-            let previewWidth = max(0, viewport.size.width - 12)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: AgentHistoryRowLayout.spacing) {
                         ForEach(rows) { item in
-                            listRow(item, placement: placement, host: host, pins: pins, pinned: pinned,
-                                    previewWidth: previewWidth)
+                            listRow(item, placement: placement, host: host, pins: pins, pinned: pinned)
                         }
                         AgentHistoryListFooter(history: history, listedCount: snapshot.visibleFiles.count)
                     }
+                    // 容器级单拖拽源（取代逐行 `.dragSource`）：整表一个透明层 + 一个本地事件监视器，
+                    // 与下方悬停跟踪器共用 `rowLayout`，挂在 `.padding(6)` 之前保证坐标原点对齐第 0 行。
+                    .modifier(AgentHistoryRowDragModifier(
+                        enabled: pins != nil && history.search == nil && !rowClicksSuspended,
+                        layout: rowLayout,
+                        history: history,
+                        pinDrag: pinDrag,
+                        canBegin: { renaming.editing?.path != $0.path }))
+                    // 容器级单悬停跟踪器（取代逐行 `.hoverGated` / `.onHover`）：挂在 `.scrollHoverGate()` 里面、
+                    // `.padding(6)` 之前，滚动期间零行级 hover 区域表扫描，停下后按光标补算一次。
+                    .rowHoverTracker(rowHover, geometry: rowLayout.hoverGeometry)
                     .padding(6)
                     // 落点在列表的空白处也认（列表短、往下拖出「置顶」时）。
                     .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
@@ -423,8 +437,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
                     .coordinateSpace(.named(AgentHistoryPinDragModel.space))
                     .modifier(AgentHistoryPinDropTarget(drag: pinDrag, pins: pins, pinned: pinned,
                                                         pinnedCollapsed: history.collapsedGroups.contains(AgentHistoryGroup.pinnedID)))
-                    // 滚动期间行的悬停（右端的「⋯」）不跟着指针一行行亮起又灭，停下后光标底下那一行再亮（同端口转发、
-                    // Agent 列表）。行里的悬停都走 `hoverGated`，闸门经环境传下去。
+                    // 滚动期间行的悬停（右端的「⋯」与悬停提示）不跟着指针一行行亮起又灭，停下后光标底下那一行再亮。
                     .scrollHoverGate()
                 }
                 // 展开 / 收起分组时内容高度在变，滚动条一会儿出现一会儿消失，看着像列表在跳；侧栏不显示滚动条（`.never`：接着鼠标时 `.hidden` 仍会显示常驻滚动条）。
@@ -451,8 +464,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
     /// 拍平后的一行。外面包一层 `VStack`：懒栈里每个元素是一个视图，不是裸 `switch`（裸的走慢路径）。
     private func listRow(_ item: AgentHistoryListRow<AgentHistoryRunRow>,
                          placement: AgentHistoryRunPlacement<AgentHistoryRunRow>, host: [String: CodeRunStatus],
-                         pins: AgentHistoryPins?, pinned: [AgentHistorySessionFile],
-                         previewWidth: CGFloat) -> some View {
+                         pins: AgentHistoryPins?, pinned: [AgentHistorySessionFile]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             switch item {
             case .run(let run, let showsTool):
@@ -473,21 +485,22 @@ struct AgentHistorySessionList<TopSection: View>: View {
                 .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: group.kind == .pinned ? .pinnedHeader : nil))
             case .file(let file, let inPinned, let showsTool):
                 row(file, inPinned: inPinned, showsTool: showsTool, pins: pins, pinned: pinned,
-                    run: placement.inList[file.path], host: host[file.path], previewWidth: previewWidth)
+                    run: placement.inList[file.path], host: host[file.path])
             }
         }
         // 落点那一条盖在下面的行上。
         .zIndex(item.isPinDropAnchor ? 1 : 0)
     }
 
-    /// 一行会话：点一下选中；Mac 上能拖进 / 拖出「置顶」，右键「置顶」/「取消置顶」（同一件事，菜单好找）。
+    /// 一行会话：点一下选中；Mac 上能拖进 / 拖出「置顶」（由列表容器级 `AgentHistoryRowDragModifier` 承接，带 12pt 死区），
+    /// 右键「置顶」/「取消置顶」（同一件事，菜单好找）。
     /// `run`：这份记录正在 Code 标签页里跑着——行上写它此刻的状态，点一下回到它的终端，右键是跑着的会话那几样操作
-    ///（含置顶），悬停出 ×。照样能拖进 / 拖出「置顶」。
+    ///（含置顶），悬停出「⋯」。照样能拖进 / 拖出「置顶」。
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
     @ViewBuilder
     private func row(_ file: AgentHistorySessionFile, inPinned: Bool, showsTool: Bool,
                      pins: AgentHistoryPins?, pinned: [AgentHistorySessionFile], run: AgentHistoryRunRow?,
-                     host: CodeRunStatus?, previewWidth: CGFloat) -> some View {
+                     host: CodeRunStatus?) -> some View {
         let key = AgentHistoryPinKey(file)
         let base = AgentHistorySessionRow(history: history, file: file, metadata: history.metadata[file.path],
                                           showsTool: showsTool,
@@ -498,21 +511,16 @@ struct AgentHistorySessionList<TopSection: View>: View {
                 if let run, let running { running.onSelect(run.id) } else { history.select(file) }
             }
         if let pins {
-            let isPinned = inPinned
-            base
-                .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, pinned: isPinned ? pinned : nil))
-                .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: isPinned ? .pinnedRow(key) : nil))
-                // 不用 `.onDrag`：它没有死区，点一下行时手一抖就起拖、冒出预览，这次点击也被吞掉（同标签页）。
-                // 正在改名的那一行不起拖（在输入框里拖着选字）。
-                .dragSource(deadZone: AgentHistoryPinDragModel.deadZone,
-                            canBegin: { renaming.editing?.path != file.path }, item: {
-                    pinDrag.begin(key)
-                    return AgentHistoryPinDragPayload.pasteboardItem()
-                }) {
-                    AgentHistorySessionRowPreview(history: history, file: file, showsTool: showsTool,
-                                                  width: previewWidth > 0 ? previewWidth : nil)
-                }
-                .modifier(rowMenu(file, pins: pins, run: run))
+            if inPinned {
+                base
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, pinned: pinned))
+                    .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: .pinnedRow(key)))
+                    .modifier(rowMenu(file, pins: pins, run: run))
+            } else {
+                base
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, pinned: nil))
+                    .modifier(rowMenu(file, pins: pins, run: run))
+            }
         } else {
             base.modifier(rowMenu(file, pins: nil, run: run))
         }
@@ -522,13 +530,16 @@ struct AgentHistorySessionList<TopSection: View>: View {
         AgentHistoryRowMenu(file: file, pins: pins, run: run, actions: running?.actions,
                             drag: pins == nil ? nil : pinDrag, history: history, onResume: onResume,
                             onDelete: { pendingDelete = $0 }, onRename: { renaming.start($0) },
-                            isSelected: history.selectedFile?.path == file.path || run?.isSelected == true)
+                            isSelected: history.selectedFile?.path == file.path || run?.isSelected == true,
+                            rowHover: rowHover)
     }
 
     /// 跑着、列表里没有它记录行的会话那一行（列表最顶上，或者它那一组的最上面）。
     private func unlistedRunRow(_ row: AgentHistoryRunRow, showsTool: Bool, pins: AgentHistoryPins?) -> some View {
         AgentHistoryUnlistedRunRow(row: row, showsTool: showsTool)
-            .modifier(AgentHistoryRunRowActions(row: row, file: nil, pins: pins, actions: running?.actions))
+            .modifier(AgentHistoryRunRowActions(row: row, file: nil, pins: pins, actions: running?.actions,
+                                                rowHover: rowHover, rowID: "run:" + row.id.uuidString,
+                                                helpText: { row.directory }))
             .onTapGesture { running?.onSelect(row.id) }
     }
 
@@ -574,7 +585,6 @@ private struct AgentHistoryUnlistedRunRow: View {
     var body: some View {
         AgentHistoryTitleRow(title: row.title, tool: showsTool ? row.tool : nil, isSelected: row.isSelected,
                              indicator: AgentHistoryRunIndicator(row.status.read()), detail: detail)
-        .help(Text(verbatim: row.directory))
     }
 
     private var detail: String {
@@ -593,16 +603,27 @@ struct AgentHistoryRunRowActions: ViewModifier {
     let actions: AgentHistoryRunActions?
     /// 这一行能拖动置顶时那个列表的拖动状态：拖起来的时候不出「⋯」。
     var drag: AgentHistoryPinDragModel? = nil
-    /// 这一行显示的名字（「拷贝会话名」）；没有记录的新会话为 nil 时拷的是行上的标题。
+    /// 供弹出菜单时懒查标题与 `canRename`；独立调用点可为 nil。
+    var history: AgentHistoryModel? = nil
+    /// 这一行显示的名字（「拷贝会话名」）；为 nil 时在菜单弹出时按 `history` / `row.title` 现算。
     var title: String? = nil
     /// 能改名时「重命名…」点了交给列表弹输入框；nil = 不出这一项。
     var onRename: ((AgentHistorySessionFile) -> Void)? = nil
+    /// 容器级悬停跟踪器；nil 时退回逐行 `.hoverGated`。
+    var rowHover: RowHoverState? = nil
+    /// 行在 `rowHover` 里的标识。
+    var rowID: String? = nil
+    /// 悬停提示文案（仅在悬停时求值并挂 `.help`）。
+    var helpText: (() -> String)? = nil
 
     func body(content: Content) -> some View {
         if let actions {
-            content.modifier(AgentHistoryRowActions(isSelected: row.isSelected, isLifted: isLifted, isRun: true) {
+            content.modifier(AgentHistoryRowActions(isSelected: row.isSelected, isLifted: isLifted, isRun: true,
+                                                    rowHover: rowHover, rowID: rowID, helpText: helpText) {
                 menu(actions)
             })
+        } else if let helpText {
+            content.modifier(AgentHistoryRowHoverHelp(rowHover: rowHover, rowID: rowID, helpText: helpText))
         } else {
             content
         }
@@ -613,13 +634,17 @@ struct AgentHistoryRunRowActions: ViewModifier {
         return drag.isLifted(AgentHistoryPinKey(file))
     }
 
-    /// 跑着的会话那几样放在共用的菜单前面（`AgentHistoryRowMenuContent`）。
+    /// 跑着的会话那几样放在共用的菜单前面（`AgentHistoryRowMenuContent`），只在菜单弹出时求值。
     private func menu(_ actions: AgentHistoryRunActions) -> some View {
+        let allowRename = onRename != nil && (file.flatMap { history?.canRename($0) } ?? true)
+        let resolvedTitle = title ?? file.map {
+            AgentHistoryText.sessionTitle($0, metadata: history?.metadata[$0.path])
+        } ?? row.title
         let items = AgentHistorySessionMenuItem.items(
             hasRecord: file != nil, canResume: false, canPin: pins != nil && file != nil,
             isPinned: file.map { pins?.isPinned($0) ?? false } ?? false, isRunning: true, canDelete: false,
-            canRename: onRename != nil)
-        return AgentHistoryRowMenuContent(items: items, file: file, title: title ?? row.title, pins: pins,
+            canRename: allowRename)
+        return AgentHistoryRowMenuContent(items: items, file: file, title: resolvedTitle, pins: pins,
                                           onRename: { onRename?($0) }, onEnd: { actions.end(row.id) }) {
             if row.canShowRecord {
                 if row.showsRecord {
@@ -635,14 +660,17 @@ struct AgentHistoryRunRowActions: ViewModifier {
     }
 }
 
-/// 列表里一行记录的菜单（右键与悬停的「⋯」）：在跑的（`run`）是跑着的会话那几样操作，否则是
+/// 列表里一行记录的菜单（右键与悬停的「⋯」）与悬停提示：在跑的（`run`）是跑着的会话那几样操作，否则是
 /// `AgentHistorySessionMenuItem` 那几项（继续、置顶、重命名、拷贝、删除）。
+///
+/// 菜单条目（`resumeCommand` / `isPinned` / `canDelete` / `canRename` / 标题）与 tooltip 文案全部延迟到
+/// 菜单弹出或实际悬停时求值，滚动构建行体时零计算开销。
 private struct AgentHistoryRowMenu: ViewModifier {
     let file: AgentHistorySessionFile
     let pins: AgentHistoryPins?
     let run: AgentHistoryRunRow?
     let actions: AgentHistoryRunActions?
-    /// 能拖动置顶时这个列表的拖动状态：这一行被拖起来时不出 ×。
+    /// 能拖动置顶时这个列表的拖动状态：这一行被拖起来时不出「⋯」。
     var drag: AgentHistoryPinDragModel? = nil
 
     let history: AgentHistoryModel
@@ -654,20 +682,26 @@ private struct AgentHistoryRowMenu: ViewModifier {
     var onRename: (AgentHistorySessionFile) -> Void = { _ in }
     /// 这一行选中着（悬停时「⋯」后面垫的底色跟它一样）。
     var isSelected = false
+    /// 容器级悬停跟踪器。
+    var rowHover: RowHoverState? = nil
 
     func body(content: Content) -> some View {
+        let help: () -> String = {
+            AgentHistoryText.sessionRowHelp(file, metadata: history.metadata[file.path],
+                                            activity: history.liveActivity(of: file))
+        }
         if let run, actions != nil {
             content.modifier(AgentHistoryRunRowActions(
                 row: run, file: file, pins: pins, actions: actions, drag: drag,
-                title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
-                onRename: history.canRename(file) ? onRename : nil))
+                history: history, onRename: onRename, rowHover: rowHover, rowID: file.path, helpText: help))
         } else {
-            let items = AgentHistorySessionMenuItem.items(
-                hasRecord: true, canResume: onResume != nil && history.resumeCommand(for: file) != nil,
-                canPin: pins != nil, isPinned: pins?.isPinned(file) ?? false, isRunning: false,
-                canDelete: history.canDelete(file), canRename: history.canRename(file))
             content.modifier(AgentHistoryRowActions(isSelected: isSelected,
-                                                    isLifted: drag?.isLifted(AgentHistoryPinKey(file)) ?? false) {
+                                                    isLifted: drag?.isLifted(AgentHistoryPinKey(file)) ?? false,
+                                                    rowHover: rowHover, rowID: file.path, helpText: help) {
+                let items = AgentHistorySessionMenuItem.items(
+                    hasRecord: true, canResume: onResume != nil && history.resumeCommand(for: file) != nil,
+                    canPin: pins != nil, isPinned: pins?.isPinned(file) ?? false, isRunning: false,
+                    canDelete: history.canDelete(file), canRename: history.canRename(file))
                 AgentHistoryRowMenuContent(items: items, file: file,
                                            title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
                                            pins: pins, onResume: onResume, onRename: onRename, onDelete: onDelete)
@@ -676,7 +710,8 @@ private struct AgentHistoryRowMenu: ViewModifier {
     }
 }
 
-/// 列表一行的操作（同 Claude Code Desktop）：右键弹菜单；鼠标悬在这一行上时右端出「⋯」，点它弹同一份菜单。
+/// 列表一行的操作（同 Claude Code Desktop）：右键弹菜单；鼠标悬在这一行上时右端出「⋯」，点它弹同一份菜单；
+/// 悬停提示同样按悬停门控（`help(whenHovering:)`），滚动期间整表零常驻 tooltip 区域。
 /// 跑着的和没在跑的会话、还没对上记录的新会话都一样。「⋯」盖在行上、不占位置：出现消失这一行的字不挪。
 /// 拖起来的那一行不出（这一行淡下去了，按钮和它后面不透明的垫底不淡，看着是一块方底）。
 struct AgentHistoryRowActions<Menu: View>: ViewModifier {
@@ -684,20 +719,48 @@ struct AgentHistoryRowActions<Menu: View>: ViewModifier {
     var isLifted = false
     /// 跑着的会话那一行（画廊与测试只把这种行摆成悬停时用）。
     var isRun = false
+    /// 容器级悬停跟踪器；nil 时 `.rowHover` 退回逐行 `.hoverGated`。
+    var rowHover: RowHoverState? = nil
+    /// 本行在 `rowHover` 里的标识。
+    var rowID: String? = nil
+    /// 悬停提示文案（仅在悬停时求值）。
+    var helpText: (() -> String)? = nil
     @ViewBuilder let menu: () -> Menu
 
     @State private var hovered = false
 
     func body(content: Content) -> some View {
-        let hovered = hovered || AgentHistoryRowActionsCatalog.hovers(isRun: isRun)
-        content
+        let isHovered = hovered || AgentHistoryRowActionsCatalog.hovers(isRun: isRun)
+        let withOverlay = content
             .overlay(alignment: .trailing) {
-                if hovered, !isLifted {
+                if isHovered, !isLifted {
                     AgentHistoryRowMoreButton(isSelected: isSelected, menu: menu)
                 }
             }
-            .hoverGated { self.hovered = $0 }
+            .help(whenHovering: isHovered && !isLifted, helpText?() ?? "")
             .agentHistoryRowMenu(menu)
+        if let rowID {
+            withOverlay.rowHover(rowHover, id: rowID) { self.hovered = $0 }
+        } else {
+            withOverlay.hoverGated { self.hovered = $0 }
+        }
+    }
+}
+
+/// 没有菜单操作但仍需悬停提示的行（例如独立预览里不带 `actions` 的未落盘运行中会话）。
+private struct AgentHistoryRowHoverHelp: ViewModifier {
+    let rowHover: RowHoverState?
+    let rowID: String?
+    let helpText: () -> String
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        let base = content.help(whenHovering: hovered, helpText())
+        if let rowID {
+            base.rowHover(rowHover, id: rowID) { hovered = $0 }
+        } else {
+            base.hoverGated { hovered = $0 }
+        }
     }
 }
 
@@ -744,6 +807,278 @@ struct AgentHistoryRowMoreButton<Items: View>: View {
             // 右边两个角同这一行选中底色的圆角（6）。
             let strip = UnevenRoundedRectangle(bottomTrailingRadius: 6, topTrailingRadius: 6)
             strip.fill(UD.card).overlay { strip.fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear) }
+        }
+    }
+}
+
+// MARK: - 行几何与容器级拖拽源
+
+/// 侧栏拍平列表在 Mac 上的定高行几何：悬停跟踪（`RowHoverTracker`）与容器级拖拽源
+/// （`AgentHistoryRowDragLayerView`）共用同一份坐标算术，行高改一次两层一起对。
+///
+/// Mac 上 `.run` / `.file` 定高 30pt，`.header` 定高 26pt + 顶部 4pt 内距 = 30pt，
+/// `.pinDropAnchor` 高度 0pt（前后仍各占 `LazyVStack` 的 2pt 间距），`AgentHistoryListFooter` 排在所有行之后不影响行偏移。
+struct AgentHistoryRowLayout {
+    static let spacing: CGFloat = 2
+    static let rowHeight: CGFloat = AgentHistoryListStyle.platform.rowMinHeight
+    static let headerHeight: CGFloat = AgentHistoryListStyle.platform.headerHeight + 4
+    static let anchorHeight: CGFloat = 0
+
+    let rows: [AgentHistoryListRow<AgentHistoryRunRow>]
+    let anchorIndex: Int?
+
+    init(rows: [AgentHistoryListRow<AgentHistoryRunRow>]) {
+        self.rows = rows
+        self.anchorIndex = rows.firstIndex(where: \.isPinDropAnchor)
+    }
+
+    /// 第 `index` 行在行容器自身坐标系（y 自顶部向下）里的纵坐标区间。
+    func yRange(at index: Int) -> ClosedRange<CGFloat> {
+        let stride = Self.rowHeight + Self.spacing
+        let minY: CGFloat
+        if let anchor = anchorIndex, index > anchor {
+            minY = CGFloat(anchor) * stride + Self.spacing + CGFloat(index - anchor - 1) * stride
+        } else {
+            minY = CGFloat(index) * stride
+        }
+        let h: CGFloat = rows[index].isPinDropAnchor ? Self.anchorHeight : Self.rowHeight
+        return minY...(minY + h)
+    }
+
+    /// 落点纵坐标 `y` 命中哪一行下标；落在容器外、行间距或零高锚点上返回 nil。
+    func index(atY y: CGFloat) -> Int? {
+        guard y >= 0, !rows.isEmpty else { return nil }
+        let stride = Self.rowHeight + Self.spacing
+        if let anchor = anchorIndex {
+            let anchorY = CGFloat(anchor) * stride
+            if y < anchorY {
+                let i = Int((y / stride).rounded(.down))
+                guard i >= 0, i < anchor, y - CGFloat(i) * stride < Self.rowHeight else { return nil }
+                return i
+            }
+            let afterAnchorStart = anchorY + Self.spacing
+            guard y >= afterAnchorStart else { return nil }
+            let offset = y - afterAnchorStart
+            let rel = Int((offset / stride).rounded(.down))
+            let i = anchor + 1 + rel
+            guard i < rows.count, offset - CGFloat(rel) * stride < Self.rowHeight else { return nil }
+            return i
+        } else {
+            let i = Int((y / stride).rounded(.down))
+            guard i >= 0, i < rows.count, y - CGFloat(i) * stride < Self.rowHeight else { return nil }
+            return i
+        }
+    }
+
+    /// 给 `RowHoverTracker` 用的几何闭包：只命中会话行与未落盘运行中行（组标题与落点锚不触发行悬停）。
+    var hoverGeometry: RowGeometry {
+        let layout = self
+        return RowGeometry { y, _ in
+            guard let i = layout.index(atY: y) else { return nil }
+            switch layout.rows[i] {
+            case .file, .run: return layout.rows[i].id
+            case .header, .pinDropAnchor: return nil
+            }
+        }
+    }
+
+    /// 落点纵坐标 `y` 命中的可拖动会话行（只有 `.file` 能拖进 / 拖出置顶）。
+    func draggableFile(atY y: CGFloat) -> (file: AgentHistorySessionFile, showsTool: Bool, yRange: ClosedRange<CGFloat>)? {
+        guard let i = index(atY: y) else { return nil }
+        guard case .file(let file, _, let showsTool) = rows[i] else { return nil }
+        return (file, showsTool, yRange(at: i))
+    }
+}
+
+/// 整表**一个**带位移死区的拖拽源：取代逐行 `.dragSource`。
+///
+/// 逐行 `.dragSource` 每滚动露出一行就常驻一个 `DragSourceProbeView` + 一个 `AppKitPlatformViewHost` +
+/// 一个 `NSEvent` 本地监视器（滚过 200 行后整棵树攒出上百个 NSView，帧尾 9~13ms）。
+/// 换成整表一个透明层（同 `RowClickLayerView` / `RowHoverTrackerView`）：
+/// - 整份列表恒为 1 个 NSView + 1 个本地事件监视器，与行数无关；
+/// - 拖过 `deadZone`（12pt）才起 `NSDraggingSession` 且此时才按需渲染 `AgentHistorySessionRowPreview`；
+/// - 命中测试完全透明（`hitTest` 返回 nil）、原样放行事件，不干扰点击、右键菜单与滚动。
+final class AgentHistoryRowDragLayerView: NSView, NSDraggingSource {
+    struct DragHit {
+        let file: AgentHistorySessionFile
+        let showsTool: Bool
+        let rowRect: CGRect
+    }
+
+    /// 死区阈值（默认 12pt，见 `AgentHistoryPinDragModel.deadZone`）。
+    var deadZone: CGFloat = AgentHistoryPinDragModel.deadZone
+    /// 列表隐藏（搜索覆盖）或窗口有浮层时关掉监视响应。
+    var isEnabled = true
+    /// 按落点纵坐标（容器坐标系，y 自顶向下）与容器宽度查命中的可拖行。
+    var hitTestRow: ((_ y: CGFloat, _ width: CGFloat) -> DragHit?)?
+    /// 按下时核对这一行此刻能不能起拖（例如正在原地重命名就不起拖）。
+    var canBegin: (AgentHistorySessionFile) -> Bool = { _ in true }
+    /// 跨过死区时创建载荷并标记 `pinDrag.begin`。
+    var makeItem: (AgentHistorySessionFile) -> NSPasteboardItem? = { _ in nil }
+    /// 跨过死区时懒渲染跟手预览卡片。
+    var makeImage: (_ hit: DragHit, _ scale: CGFloat) -> NSImage? = { _, _ in nil }
+
+    /// 进行中的拖拽会话保活引用，保证 `draggingSession(_:endedAt:operation:)` 一定送到。
+    static var inFlight: Set<AgentHistoryRowDragLayerView> = []
+
+    /// 单测替身：真实 `beginDraggingSession` 会卡在 AppKit 拖拽事件循环里。
+    var startSession: ((_ file: AgentHistorySessionFile, _ item: NSDraggingItem, _ event: NSEvent) -> Void)?
+
+    private struct PendingPress {
+        let hit: DragHit
+        let windowPoint: NSPoint
+    }
+
+    private var monitor: Any?
+    private var pending: PendingPress?
+
+    var isObserving: Bool { monitor != nil }
+
+    /// 与 SwiftUI / `RowHoverTrackerView` / `DropInfo` 同向：y 自顶部向下增长。
+    override var isFlipped: Bool { true }
+
+    /// 对命中测试完全透明。
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            removeMonitor()
+        } else if monitor == nil {
+            let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+            monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+                self?.observe(event)
+                return event
+            }
+        }
+    }
+
+    func removeMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        pending = nil
+    }
+
+    private func observe(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            pending = nil
+            guard isEnabled, event.window === window, !event.modifierFlags.contains(.control) else { return }
+            let local = convert(event.locationInWindow, from: nil)
+            guard bounds.intersection(visibleRect).contains(local),
+                  let hit = hitTestRow?(local.y, bounds.width),
+                  canBegin(hit.file) else { return }
+            pending = PendingPress(hit: hit, windowPoint: event.locationInWindow)
+        case .leftMouseDragged:
+            guard isEnabled, let press = pending, event.window === window else { return }
+            let now = event.locationInWindow
+            guard hypot(now.x - press.windowPoint.x, now.y - press.windowPoint.y) >= deadZone else { return }
+            pending = nil
+            beginDrag(hit: press.hit, with: event, pressedAt: press.windowPoint)
+        default:
+            pending = nil
+        }
+    }
+
+    private func beginDrag(hit: DragHit, with event: NSEvent, pressedAt start: NSPoint) {
+        guard let item = makeItem(hit.file) else { return }
+        let image = makeImage(hit, window?.backingScaleFactor ?? 2)
+        let size = image?.size ?? CGSize(width: 1, height: 1)
+        let from = convert(start, from: nil)
+        let to = convert(event.locationInWindow, from: nil)
+        let center = CGPoint(x: hit.rowRect.midX + to.x - from.x, y: hit.rowRect.midY + to.y - from.y)
+        let dragItem = NSDraggingItem(pasteboardWriter: item)
+        dragItem.setDraggingFrame(
+            CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                   width: size.width, height: size.height),
+            contents: image)
+        Self.inFlight.insert(self)
+        if let startSession {
+            Self.inFlight.remove(self)
+            startSession(hit.file, dragItem, event)
+        } else {
+            beginDraggingSession(with: [dragItem], event: event, source: self)
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : []
+    }
+
+    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                         operation: NSDragOperation) {
+        Self.inFlight.remove(self)
+    }
+}
+
+private struct AgentHistoryRowDragLayer: NSViewRepresentable {
+    let enabled: Bool
+    let layout: AgentHistoryRowLayout
+    let history: AgentHistoryModel
+    let pinDrag: AgentHistoryPinDragModel
+    let canBegin: (AgentHistorySessionFile) -> Bool
+
+    func makeNSView(context: Context) -> AgentHistoryRowDragLayerView {
+        let view = AgentHistoryRowDragLayerView()
+        configure(view, colorScheme: context.environment.colorScheme)
+        return view
+    }
+
+    func updateNSView(_ nsView: AgentHistoryRowDragLayerView, context: Context) {
+        configure(nsView, colorScheme: context.environment.colorScheme)
+    }
+
+    static func dismantleNSView(_ nsView: AgentHistoryRowDragLayerView, coordinator: ()) {
+        nsView.removeMonitor()
+    }
+
+    private func configure(_ view: AgentHistoryRowDragLayerView, colorScheme: ColorScheme) {
+        view.deadZone = AgentHistoryPinDragModel.deadZone
+        view.isEnabled = enabled
+        let layout = layout
+        let history = history
+        let pinDrag = pinDrag
+        view.hitTestRow = { y, width in
+            guard let hit = layout.draggableFile(atY: y) else { return nil }
+            let rect = CGRect(x: 0, y: hit.yRange.lowerBound,
+                              width: width, height: hit.yRange.upperBound - hit.yRange.lowerBound)
+            return AgentHistoryRowDragLayerView.DragHit(file: hit.file, showsTool: hit.showsTool, rowRect: rect)
+        }
+        view.canBegin = canBegin
+        view.makeItem = { file in
+            pinDrag.begin(AgentHistoryPinKey(file))
+            return AgentHistoryPinDragPayload.pasteboardItem()
+        }
+        view.makeImage = { hit, scale in
+            let preview = AgentHistorySessionRowPreview(
+                history: history, file: hit.file, showsTool: hit.showsTool,
+                width: hit.rowRect.width > 0 ? hit.rowRect.width : nil)
+                .environment(\.colorScheme, colorScheme)
+            let renderer = ImageRenderer(content: preview)
+            renderer.scale = scale
+            return renderer.nsImage
+        }
+    }
+}
+
+private struct AgentHistoryRowDragModifier: ViewModifier {
+    let enabled: Bool
+    let layout: AgentHistoryRowLayout
+    let history: AgentHistoryModel
+    let pinDrag: AgentHistoryPinDragModel
+    let canBegin: (AgentHistorySessionFile) -> Bool
+
+    func body(content: Content) -> some View {
+        if enabled || history.pins != nil {
+            content.background(
+                AgentHistoryRowDragLayer(enabled: enabled, layout: layout, history: history,
+                                         pinDrag: pinDrag, canBegin: canBegin)
+            )
+        } else {
+            content
         }
     }
 }
@@ -957,20 +1292,25 @@ private struct AgentHistoryPinDropStripSlot: View {
 }
 
 /// 一行在拖动置顶时的样子：被拖起来的淡下去；在「置顶」里的（`pinned` 不为 nil）落点在它上下沿时画插入线。
+/// 非置顶行不挂两条插入线 `.overlay`，减少绝大多数行的视图树节点。
 private struct AgentHistoryPinDragRowState: ViewModifier {
     let drag: AgentHistoryPinDragModel
     let key: AgentHistoryPinKey
     let pinned: [AgentHistorySessionFile]?
 
     func body(content: Content) -> some View {
-        content
-            .opacity(drag.isLifted(key) ? 0.4 : 1)
-            .overlay(alignment: .top) {
-                if let pinned, drag.indicator(before: key, pinned: pinned) { AgentHistoryPinInsertionLine().offset(y: -2) }
-            }
-            .overlay(alignment: .bottom) {
-                if let pinned, drag.indicatorAfter(key, pinned: pinned) { AgentHistoryPinInsertionLine().offset(y: 2) }
-            }
+        let dimmed = content.opacity(drag.isLifted(key) ? 0.4 : 1)
+        if let pinned {
+            dimmed
+                .overlay(alignment: .top) {
+                    if drag.indicator(before: key, pinned: pinned) { AgentHistoryPinInsertionLine().offset(y: -2) }
+                }
+                .overlay(alignment: .bottom) {
+                    if drag.indicatorAfter(key, pinned: pinned) { AgentHistoryPinInsertionLine().offset(y: 2) }
+                }
+        } else {
+            dimmed
+        }
     }
 }
 

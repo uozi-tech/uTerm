@@ -84,8 +84,10 @@ struct AgentHistoryRowBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background {
-                RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous)
-                    .fill(isSelected ? AgentHistoryRowBackground.selected : Color.clear)
+                if isSelected {
+                    RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous)
+                        .fill(AgentHistoryRowBackground.selected)
+                }
             }
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
@@ -113,20 +115,33 @@ struct AgentHistoryTitleRow<Trailing: View>: View {
 
     var body: some View {
         let style = AgentHistoryListStyle.platform
-        HStack(spacing: 8) {
-            if let tool { AgentHistoryToolBadge(tool: tool, size: style.toolBadgeSize) }
+        let row = HStack(spacing: 8) {
+            // 行内工具标记不单独挂 `.help`：Mac 上整行悬停提示已包含工具名，避免每行常驻两块 tooltip 区域。
+            if let tool { AgentHistoryToolBadge(tool: tool, size: style.toolBadgeSize, showsHelp: false) }
             if let editor {
                 AgentHistoryTitleField(editor: editor).id(editor.id)
             } else {
                 AgentHistoryRowTitle(title: title)
             }
-            AgentHistoryRunMark(indicator: indicator)
+            if indicator != .none {
+                AgentHistoryRunMark(indicator: indicator)
+            }
             trailing()
         }
         .padding(style.rowPadding)
+        #if os(macOS)
+        // Mac 上字号不随 Dynamic Type 缩放，锁定定高与容器级悬停 / 拖拽行几何保持同源。
+        .frame(height: style.rowMinHeight)
+        #else
         .frame(minHeight: style.rowMinHeight)
+        #endif
         .modifier(AgentHistoryRowBackground(isSelected: isSelected))
-        .accessibilityValue(Text(verbatim: [indicator.label, detail].compactMap { $0 }.joined(separator: " · ")))
+
+        if indicator.label != nil || detail != nil {
+            row.accessibilityValue(Text(verbatim: [indicator.label, detail].compactMap { $0 }.joined(separator: " · ")))
+        } else {
+            row
+        }
     }
 }
 
@@ -223,7 +238,11 @@ struct AgentHistorySessionRow: View {
     }
 }
 
-/// 只订阅共享 `AgentSessionTimeClock` 的轻量叶子修饰：刷新悬停提示与无障碍里的「几分钟前」，不触发行主体的布局重算。
+/// 只订阅共享 `AgentSessionTimeClock` 的轻量叶子修饰：刷新无障碍里的「几分钟前」，不触发行主体的布局重算。
+///
+/// Mac 的悬停提示不挂在这里（逐行常驻 `.help` 会让 `NSToolTipManager` 每帧重算整窗上百块 tooltip 区域，
+/// 并迫使每行在滚动时额外格式化第二遍 `sessionRowHelp`），改为在 `AgentHistoryRowActions` 里按悬停门控
+/// （`help(whenHovering:)`）懒生成；iOS 没有 tooltip。
 private struct AgentHistoryRowTimeMeta: ViewModifier {
     let history: AgentHistoryModel
     let file: AgentHistorySessionFile
@@ -237,7 +256,6 @@ private struct AgentHistoryRowTimeMeta: ViewModifier {
         let value = [indicator.label, detail].compactMap { $0 }.joined(separator: " · ")
         content
             .accessibilityValue(Text(verbatim: value))
-            .help(Text(verbatim: AgentHistoryText.sessionRowHelp(file, metadata: metadata, activity: activity)))
             .onAppear { AgentSessionTimeClock.shared.acquire() }
             .onDisappear { AgentSessionTimeClock.shared.release() }
     }
@@ -283,7 +301,12 @@ struct AgentHistoryGroupHeader: View {
                     .foregroundStyle(UD.text4)
             }
             .padding(.horizontal, style.headerPadding)
+            #if os(macOS)
+            // Mac 上定高与容器级悬停 / 拖拽行几何同源。
+            .frame(height: style.headerHeight)
+            #else
             .frame(minHeight: style.headerHeight)
+            #endif
             .contentShape(Rectangle())
         }
         .agentHistoryPressStyle()
