@@ -98,6 +98,38 @@ final class ConsoleRemoteChatTests: XCTestCase {
         XCTAssertEqual(chat.pending, 0)
     }
 
+    /// Claude 一直在出字（`/compact`）：Mac 每取一次都已经又变了、又推来新版本号。发消息只陪着取一轮就回来（输入框靠它清空），
+    /// 剩下的在后台接着取，最后还是取到最新。2026-11-29 用户截图：发了 `/compact`，聊天里有了、Mac 也已读，输入框一直没清。
+    func test_send_returns_after_one_sync_while_the_mac_keeps_changing() async {
+        var revision: Int64 = 1
+        var histories = 0
+        let busyRounds = 40
+        weak var weakChat: ConsoleRemoteChat?
+        let chat = ConsoleRemoteChat(consoleID: console) { request in
+            guard request.knownAction == .history else { return .done(request) }
+            histories += 1
+            if histories < busyRounds {
+                revision += 1
+                // 取的这一轮里 Mac 又变了：列表推来更新的版本号（回复到之前就到了）。
+                let next = revision + 1
+                Task { @MainActor in weakChat?.listed(revision: next) }
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+            return RemoteConsoleReply(requestID: request.requestID, revision: revision,
+                                      items: [self.item("m\(revision)", "第 \(revision) 条")], reset: true)
+        }
+        weakChat = chat
+
+        let sent = await chat.send(text: "/compact")
+        XCTAssertTrue(sent)
+        XCTAssertLessThanOrEqual(histories, 2, "发消息只陪着取一轮，不等 Mac 停下来（取了 \(histories) 轮才回来）")
+
+        for _ in 0..<200 where histories < busyRounds { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(histories, busyRounds, "后台接着取到 Mac 不再变为止")
+        XCTAssertEqual(chat.items.last?.text, "第 \(revision) 条", "最后取到的是最新的")
+    }
+
     /// 附件取过一次就留着。
     func test_attachment_is_fetched_once() async {
         var fetches = 0

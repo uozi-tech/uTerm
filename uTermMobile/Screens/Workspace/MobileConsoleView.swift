@@ -1050,6 +1050,8 @@ private struct MobileConsolePermission: View {
 struct MobileConsoleComposer: View {
     let chat: ConsoleRemoteChat
     var focused: FocusState<Bool>.Binding
+    /// 测试用：每变一次就走一遍和按发送键一样的 `send()`（合成触摸点不动 SwiftUI 的按钮）。App 里不传。
+    var sendSignal = 0
     @State private var text = ""
     @State private var files: [MobileConsolePendingFile] = []
     @State private var photos: [PhotosPickerItem] = []
@@ -1140,6 +1142,7 @@ struct MobileConsoleComposer: View {
             }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
+        .onChange(of: sendSignal) { _, _ in send() }
         .onChange(of: photos) { _, picked in
             guard !picked.isEmpty else { return }
             photos = []

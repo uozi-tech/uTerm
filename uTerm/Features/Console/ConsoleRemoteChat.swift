@@ -54,10 +54,14 @@ final class ConsoleRemoteChat {
     }
 
     /// 取变了的记录。同时只跑一次：跑着时又要取，跑完再取一次。
-    func sync() async {
+    func sync() async { await sync(waitsForQuiet: true) }
+
+    /// `waitsForQuiet: false`：只陪调用方取一轮，之后还要取（Mac 那边一直在变）就挪到后台接着取、先返回。
+    /// 发消息、按卡片走这条：Claude 一直在出字（`/compact` 这种）时 Mac 每次变都推新版本号，陪到底就要等它停下来，
+    /// 输入框一直清不掉、发送键一直灰着（2026-11-29 用户截图）。
+    private func sync(waitsForQuiet: Bool) async {
         guard !syncing else { resyncNeeded = true; return }
         syncing = true
-        defer { syncing = false }
         repeat {
             resyncNeeded = false
             do {
@@ -68,7 +72,9 @@ final class ConsoleRemoteChat {
                 self.error = error.localizedDescription
             }
             isLoading = false
-        } while resyncNeeded
+        } while resyncNeeded && waitsForQuiet
+        syncing = false
+        if resyncNeeded { Task { await sync() } }
     }
 
     /// 合进一次 `history` 回复（测试直接调）。
@@ -134,7 +140,7 @@ final class ConsoleRemoteChat {
         do {
             _ = try await perform(request)
             error = nil
-            await sync()
+            await sync(waitsForQuiet: false)
             return true
         } catch {
             self.error = error.localizedDescription
