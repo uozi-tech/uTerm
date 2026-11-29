@@ -189,7 +189,8 @@ struct MKeyBarSectionTitle: View {
     init(_ title: LocalizedStringKey) { self.title = title }
 
     var body: some View {
-        Text(title).font(M.sans(11, weight: .semibold)).foregroundStyle(M.text3)
+        // 面板定高、键帽不随字号变：标题到辅助功能档也不再变大，别占掉放键的地方。
+        Text(title).font(M.sans(11, weight: .semibold, upTo: M.barTextLimit)).foregroundStyle(M.text3)
     }
 }
 
@@ -303,7 +304,7 @@ struct MKeyBarEditPhrasesButton: View {
     var body: some View {
         Button(action: action) {
             Label("编辑短语…", systemImage: "square.and.pencil")
-                .font(M.sans(13, weight: .medium))
+                .font(M.sans(13, weight: .medium, upTo: M.barTextLimit))
                 .foregroundStyle(M.text2)
                 .frame(maxWidth: .infinity, minHeight: MKeyCapMetrics.height)
                 .contentShape(Rectangle())

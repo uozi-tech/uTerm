@@ -87,6 +87,8 @@ private struct MBottomPanelChrome<Panel: View>: View {
     /// 系统键盘（或外接键盘的快捷栏）露着。SwiftUI 的安全区分不出底部那一截是 Home 条还是键盘
     ///（忽略键盘区域的视图读到的底部安全区照样含键盘），只能听键盘的通知。
     @State private var keyboardShown = false
+    /// 面板内容自己的高度：外面的 ScrollView 最多这么高，放得下时就和内容一样高。
+    @State private var contentHeight: CGFloat?
 
     var body: some View {
         GeometryReader { proxy in
@@ -128,10 +130,16 @@ private struct MBottomPanelChrome<Panel: View>: View {
                 .frame(width: 36, height: 5)
                 .padding(.top, 8).padding(.bottom, 14)
                 .accessibilityHidden(true)
-            panel
-                .padding(.horizontal, MBottomPanelMetrics.contentInset)
-                // 卡片伸到 Home 条底下：内容让出 Home 条，再留 24pt 离开底部大圆角。键盘弹出时卡片停在键盘上沿，只留 24pt。
-                .padding(.bottom, 24 + max(0, bottomSafeArea - MBottomPanelMetrics.screenInset))
+            // 内容高过屏幕时（「文字大小」到辅助功能档、Duo 折叠横握）整块可滚动，不把上沿顶出屏幕；放得下时
+            // 内容多高面板多高、不滚。一直是同一个 ScrollView：按「放不放得下」在两种写法间换（`ViewThatFits`），
+            // 键盘一弹空间变小就换成另一棵，里面的输入框被重建、焦点丢掉（`CodeNewSessionPanelLookTests`）。
+            ScrollView {
+                panelBody(bottomSafeArea: bottomSafeArea)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // 量出来之前不限高（第一轮布局就量到，不会画出一帧满屏的卡片）。
+            .frame(maxHeight: contentHeight ?? .infinity)
         }
         .frame(maxWidth: MBottomPanelMetrics.maxWidth)
         .background {
@@ -150,6 +158,15 @@ private struct MBottomPanelChrome<Panel: View>: View {
                     }
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { drag = 0 }
                 })
+    }
+}
+
+private extension MBottomPanelChrome {
+    func panelBody(bottomSafeArea: CGFloat) -> some View {
+        panel
+            .padding(.horizontal, MBottomPanelMetrics.contentInset)
+            // 卡片伸到 Home 条底下：内容让出 Home 条，再留 24pt 离开底部大圆角。键盘弹出时卡片停在键盘上沿，只留 24pt。
+            .padding(.bottom, 24 + max(0, bottomSafeArea - MBottomPanelMetrics.screenInset))
     }
 }
 

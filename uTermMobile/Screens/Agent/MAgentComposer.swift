@@ -240,7 +240,8 @@ private struct MComposerChip<Content: View>: View {
         }
         .foregroundStyle(M.text2)
         .padding(.horizontal, 8)
-        .frame(height: 36)
+        .padding(.vertical, 4)
+        .frame(minHeight: 36)
         .contentShape(Rectangle())
     }
 }

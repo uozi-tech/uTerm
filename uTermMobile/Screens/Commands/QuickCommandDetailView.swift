@@ -71,7 +71,8 @@ struct QuickCommandDetailView: View {
             qcGlyph(size: 46)
             VStack(alignment: .leading, spacing: 7) {
                 Text(cmd.name).font(M.sans(19, weight: .bold)).tracking(-0.3).foregroundStyle(M.text)
-                HStack(spacing: 7) {
+                // 辅助功能档两枚徽标并排时字被挤成一字一行：改成上下放。
+                MAdaptiveStack(spacing: 7) {
                     serversBadge
                     if cmd.aiAssisted { aiBadge }
                 }
@@ -113,7 +114,7 @@ struct QuickCommandDetailView: View {
 
     private var targetsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+            MAdaptiveStack(spacing: 8) {
                 MSectionCap(text: String(localized: "目标主机 · \(n) 台"))
                 if n > 1 { Text("并行执行").font(M.sans(11)).foregroundStyle(M.success) }
             }

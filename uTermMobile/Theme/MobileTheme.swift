@@ -104,15 +104,21 @@ enum M {
     // 等宽字体：用系统等宽（避免打包 JetBrains Mono 字体资源）。
     //
     // 两个都跟着系统「文字大小」（Dynamic Type）缩放（`AppTextScale`）：给的是默认档（「大」）下的字号，
-    // 默认档下与原来的定死字号逐点相同。定尺寸的格子（按键条的键帽这种，和系统键盘一样不随字号变）传 `scales: false`。
+    // 默认档下与原来的定死字号逐点相同。定尺寸的格子（按键条的键帽这种，和系统键盘一样不随字号变）传 `scales: false`；
+    // 定高的栏（标签条、分段、工具栏）传 `upTo: M.barTextLimit`，到辅助功能档不再变大（系统的标签栏、工具栏也是这样），
+    // 那一处另挂 `.accessibilityShowsLargeContentViewer()`，长按看放大的字。
     // 终端的字号是另一个设置，不走这里。
-    static func mono(_ size: CGFloat, weight: Font.Weight = .regular, scales: Bool = true) -> Font {
-        scales ? .scaledSystem(size: size, weight: weight, design: .monospaced)
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular, scales: Bool = true,
+                     upTo limit: DynamicTypeSize = .accessibility5) -> Font {
+        scales ? .scaledSystem(size: size, weight: weight, design: .monospaced, upTo: limit)
             : .system(size: size, weight: weight, design: .monospaced)
     }
-    static func sans(_ size: CGFloat, weight: Font.Weight = .regular, scales: Bool = true) -> Font {
-        scales ? .scaledSystem(size: size, weight: weight) : .system(size: size, weight: weight)
+    static func sans(_ size: CGFloat, weight: Font.Weight = .regular, scales: Bool = true,
+                     upTo limit: DynamicTypeSize = .accessibility5) -> Font {
+        scales ? .scaledSystem(size: size, weight: weight, upTo: limit) : .system(size: size, weight: weight)
     }
+    /// 定高的栏里的字放大到哪一档为止：最大的非辅助功能档。
+    nonisolated static let barTextLimit: DynamicTypeSize = .xxxLarge
 }
 
 extension View {

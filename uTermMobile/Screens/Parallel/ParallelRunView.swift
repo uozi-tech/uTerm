@@ -266,7 +266,7 @@ struct ParallelRunView: View {
             Text(c.broadcastText).font(M.mono(13)).foregroundStyle(M.text2).lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12).frame(height: 40)
+        .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 40)
         .background(M.card)
         .clipShape(RoundedRectangle(cornerRadius: MRadius.list))
     }
@@ -597,7 +597,7 @@ struct ParallelRunView: View {
                                 Text("\(n)").font(M.mono(12)).opacity(0.8)
                             }
                             .foregroundStyle(on ? f.tint : M.text2)
-                            .padding(.horizontal, 12).frame(height: 30)
+                            .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 30)
                             // `button` 在画布（窄屏）与卡片（宽屏，芯片在总览卡里）上都成形。
                             .background(on ? f.tint.opacity(0.14) : M.button)
                             .clipShape(Capsule())
@@ -764,7 +764,7 @@ struct ParShellPane: View {
             Spacer(minLength: 6)
             status
         }
-        .padding(.horizontal, 12).frame(height: 36)
+        .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 36)
         // 失败的卡头铺淡红；其余与卡同底，只靠下面那条细线和输出分开。
         .background(failed ? M.danger.opacity(0.08) : .clear)
         .overlay(alignment: .bottom) { Rectangle().fill(M.divider).frame(height: 1) }
@@ -1020,7 +1020,7 @@ struct ParAILane: View {
                     .rotationEffect(.degrees(rotate ? 90 : 0))
                 Text(title).font(M.sans(12)).foregroundStyle(M.text2)
             }
-            .padding(.horizontal, 10).frame(height: 28)
+            .padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 28)
             .background(M.button)
             .clipShape(Capsule())
             .contentShape(Capsule())

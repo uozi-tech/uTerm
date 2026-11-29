@@ -98,7 +98,7 @@ struct PermissionGrid: View {
                                        checked: bits[idx]) { _ in bits[idx].toggle() }.frame(width: 64)
                             }
                         }
-                        .frame(height: 52)
+                        .padding(.vertical, 4).frame(minHeight: 52)   // 勾选格 44pt + 上下 4 = 默认档的 52pt
                         .overlay(alignment: .top) { if ci > 0 { Rectangle().fill(M.divider).frame(height: 1) } }
                     }
                 }

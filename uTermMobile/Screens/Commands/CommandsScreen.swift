@@ -60,12 +60,18 @@ struct CommandCard: View {
     let cmd: QuickCommand
     @Environment(\.mAccent) private var accent
     @Environment(\.mCardGridColumns) private var gridColumns
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+            // 辅助功能档：名字可以折行，「AI 介入」放到名字下面（并排时名字被挤得只剩「…」）。
+            let large = dynamicTypeSize.isAccessibilitySize
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
-                    Text(cmd.name).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text).lineLimit(1)
-                    if cmd.aiAssisted { MChip(text: String(localized: "AI 介入"), icon: "spark", tone: .accent) }
+                    MAdaptiveStack(spacing: 8) {
+                        Text(cmd.name).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text)
+                            .lineLimit(large ? 3 : 1)
+                        if cmd.aiAssisted { MChip(text: String(localized: "AI 介入"), icon: "spark", tone: .accent) }
+                    }
                     Spacer()
                     MIcon(name: "chev", size: 14, color: M.text4, weight: .semibold)
                 }
@@ -214,7 +220,7 @@ struct CommandFormSheet: View {
                     } label: {
                         Text(sel.allSelected ? "清空" : "全选")
                             .font(M.sans(12, weight: .medium)).foregroundStyle(M.text2)
-                            .padding(.horizontal, 10).frame(height: 26)
+                            .padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 26)
                             .background(M.fillFaint)
                             .clipShape(RoundedRectangle(cornerRadius: MRadius.sm, style: .continuous))
                     }.buttonStyle(MPressStyle())

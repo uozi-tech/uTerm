@@ -29,6 +29,8 @@ struct ParallelRunAccessoryTabInset: ViewModifier {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
                 if !store.parallelSessions.isEmpty {
                     ParallelRunAccessory()
+                        // 定高 48pt 的胶囊（同系统标签栏的附件）：字到辅助功能档不再变大。
+                        .dynamicTypeSize(...M.barTextLimit)
                         .frame(height: 48)
                         .background(.regularMaterial, in: Capsule())
                         .padding(.horizontal, 16)

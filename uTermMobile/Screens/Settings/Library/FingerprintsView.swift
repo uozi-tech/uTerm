@@ -38,7 +38,8 @@ struct FingerprintsView: View {
                               sub: "\(h.fingerprint) · \(h.keyTypeLabel)",
                               last: true,
                               trailing: Text(h.trustedDateText)
-                                  .font(M.mono(12)).foregroundStyle(M.text4))
+                                  .font(M.mono(12)).foregroundStyle(M.text4),
+                              trailingStacks: true)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(M.card)
                         // 只放图标不带文字；不用 role: .destructive——那会在确认之前就把行乐观地划走。

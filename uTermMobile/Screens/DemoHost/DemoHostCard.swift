@@ -15,7 +15,8 @@ struct DemoHostCard: View {
                     .background(accent.opacity(0.12))
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 7) {
+                    // 辅助功能档标题和角标并排时标题被挤成一字一行：改成上下放。
+                    MAdaptiveStack(spacing: 7) {
                         Text("体验主机").font(M.sans(16, weight: .semibold)).foregroundStyle(M.text)
                         MChip(text: String(localized: "不联网"), tone: .accent)
                     }

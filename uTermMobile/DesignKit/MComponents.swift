@@ -24,10 +24,12 @@ struct MBtn: View {
         Button(action: { if !disabled { action() } }) {
             HStack(spacing: 8) {
                 if let icon { MIcon(name: icon, size: 17, color: fg, weight: .semibold) }
-                Text(title).font(M.sans(16, weight: .semibold))
+                Text(title).font(M.sans(16, weight: .semibold)).multilineTextAlignment(.center)
             }
             .frame(maxWidth: full ? .infinity : nil)
-            .frame(height: height)
+            // 默认档下就是 `height` 高；字放大到放不下时跟着长高（辅助功能档），不裁字。
+            .padding(.vertical, 6)
+            .frame(minHeight: height)
             .padding(.horizontal, 18)
             .foregroundStyle(fg)
             .background(bg)
@@ -446,13 +448,17 @@ struct MInsetRow<Trailing: View>: View {
     var last: Bool
     /// 行尾的控件（开关、菜单、勾选……）。泛型槽，调用处不用包 `AnyView`；传 `AnyView?` 也照样能用。
     var trailing: Trailing?
+    /// 行尾是一段字（日期这类）而不是控件时打开：辅助功能档下和 `value` 一样挪到标题下面。
+    var trailingStacks: Bool
     var onTap: (() -> Void)?
 
     @Environment(\.mAccent) private var accent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(icon: String? = nil, iconColor: Color? = nil, label: String, sub: String? = nil, subMono: Bool = true,
          wraps: Bool = false, value: String? = nil, valueMono: Bool = false, chevron: Bool = false,
-         danger: Bool = false, last: Bool = false, trailing: Trailing?, onTap: (() -> Void)? = nil) {
+         danger: Bool = false, last: Bool = false, trailing: Trailing?, trailingStacks: Bool = false,
+         onTap: (() -> Void)? = nil) {
         self.icon = icon
         self.iconColor = iconColor
         self.label = label
@@ -465,10 +471,14 @@ struct MInsetRow<Trailing: View>: View {
         self.danger = danger
         self.last = last
         self.trailing = trailing
+        self.trailingStacks = trailingStacks
         self.onTap = onTap
     }
 
     var body: some View {
+        // 辅助功能档：标题与副标题不截断、折行，右侧的值挪到标题下面（同系统「设置」），一行里放不下两段大字。
+        let large = dynamicTypeSize.isAccessibilitySize
+        let wraps = wraps || large
         let row = HStack(spacing: 12) {
             if let icon {
                 let c = danger ? M.danger : (iconColor ?? accent)
@@ -488,13 +498,18 @@ struct MInsetRow<Trailing: View>: View {
                         .lineLimit(wraps ? 3 : 1)
                         .fixedSize(horizontal: false, vertical: wraps)
                 }
+                if large, let value {
+                    Text(value).font(valueMono ? M.mono(13) : M.sans(14))
+                        .foregroundStyle(M.text3).fixedSize(horizontal: false, vertical: true)
+                }
+                if large, trailingStacks, let trailing { trailing }
             }
             Spacer(minLength: 8)
-            if let value {
+            if !large, let value {
                 Text(value).font(valueMono ? M.mono(13) : M.sans(14))
                     .foregroundStyle(M.text3).lineLimit(1)
             }
-            if let trailing { trailing }
+            if !(large && trailingStacks), let trailing { trailing }
             if chevron { MIcon(name: "chev", size: 14, color: M.text4, weight: .semibold) }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
@@ -561,6 +576,24 @@ struct MField<Content: View>: View {
     }
 }
 
+// MARK: - 横排，辅助功能档改竖排
+
+/// 一排并列的按钮 / 字段：平时横排，「文字大小」到辅助功能档时改成竖排（字大了并排放不下，同系统的做法）。
+struct MAdaptiveStack<Content: View>: View {
+    var spacing: CGFloat = 10
+    /// 竖排时的对齐。
+    var verticalAlignment: HorizontalAlignment = .leading
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: verticalAlignment, spacing: spacing))
+            : AnyLayout(HStackLayout(spacing: spacing))
+        layout { content }
+    }
+}
+
 // MARK: - 可复制 mono 值
 
 struct MCopyField: View {
@@ -583,7 +616,7 @@ struct MCopyField: View {
                 Text(done ? "已拷贝" : "拷贝")
                     .font(M.sans(11.5))
                     .foregroundStyle(done ? M.success : M.text3)
-                    .padding(.horizontal, 10).frame(height: 26)
+                    .padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 26)
                     .background(M.panel)
                     .overlay { RoundedRectangle(cornerRadius: MRadius.xs).stroke(M.border, lineWidth: 1) }
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.xs))
@@ -605,6 +638,13 @@ struct MCopyField: View {
 
 // MARK: - 分段控件 Segmented
 
+/// 分段的字：段定高 30pt，到辅助功能档不再变大，长按看放大的字（同系统的分段控件）。
+enum MSegmentedFont {
+    static func font(active: Bool) -> Font {
+        M.sans(13, weight: active ? .semibold : .medium, upTo: M.barTextLimit)
+    }
+}
+
 struct MSegmented<T: Hashable>: View {
     var items: [(value: T, label: String)]
     @Binding var selection: T
@@ -616,7 +656,8 @@ struct MSegmented<T: Hashable>: View {
                 let active = item.value == selection
                 Button { withAnimation(.easeOut(duration: 0.15)) { selection = item.value } } label: {
                     Text(item.label)
-                        .font(M.sans(13, weight: active ? .semibold : .medium))
+                        .font(MSegmentedFont.font(active: active))
+                        .lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(active ? accent : M.text2)
                         .frame(maxWidth: .infinity).frame(height: 30)
                         .background(active ? accent.opacity(0.14) : .clear)
@@ -627,6 +668,7 @@ struct MSegmented<T: Hashable>: View {
                         .padding(.vertical, -7)
                 }
                 .buttonStyle(.plain)
+                .accessibilityShowsLargeContentViewer { Text(item.label) }
                 .accessibilityAddTraits(active ? [.isSelected] : [])
             }
         }
@@ -661,7 +703,8 @@ struct MSearchField: View {
                 .accessibilityLabel(Text("清除"))
             }
         }
-        .padding(.horizontal, 12).frame(height: 38)
+        // 默认档 38pt；字放大后跟着长高（辅助功能档），不裁字。
+        .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 38)
         .background(M.inputBg)
         .overlay { RoundedRectangle(cornerRadius: MRadius.md).stroke(focused ? accent : .clear, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: MRadius.md))

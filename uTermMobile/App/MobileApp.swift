@@ -76,10 +76,9 @@ struct MobileApp: App {
                 .environment(cloudKitSync)
                 .environment(subscriptions)
                 .mobileSubscriptionPaywall(subscriptions)
-                // 界面字号跟着系统「文字大小」走（`M.sans` / `M.mono`），到最大的非辅助功能档为止：
-                // 辅助功能档下标签条、按键条这些定高的栏放不下。限的这一层要包在同步那一层外面。
+                // 界面字号跟着系统「文字大小」走（`M.sans` / `M.mono`），辅助功能档也跟：内容页的行、按钮跟着长高、
+                // 并排的改上下放；标签条、分段、工具栏这些定高的栏在各自那里封顶（`M.barTextLimit`）。
                 .mTracksDynamicType()
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .task {
                     sharedPreferences.startForAppLaunch()
                     subscriptions.start()

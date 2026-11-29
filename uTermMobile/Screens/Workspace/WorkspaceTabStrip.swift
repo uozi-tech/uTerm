@@ -360,7 +360,8 @@ struct WorkspaceTabChip: View {
                       weight: activity == .active ? .semibold : .regular)
             }
             Text(tab.title)
-                .font(M.mono(12.5))
+                // 胶囊定高 30pt：字号到辅助功能档不再变大（同系统标签栏）。
+                .font(M.mono(12.5, upTo: M.barTextLimit))
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
                 // 长标题（shell 设的 OSC 标题常带整条路径）截断，别一枚标签占掉整条。

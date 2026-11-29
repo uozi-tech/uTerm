@@ -257,7 +257,8 @@ struct ConnectingCoverView: View {
         HStack(spacing: 7) {
             MIcon(name: isSftp ? "folder-tag" : "term", size: 14, color: accent)
             Text(isSftp ? "浏览文件" : (request.remote != nil ? "Mac 上的终端" : "终端会话"))
-                .font(M.sans(12.5)).foregroundStyle(M.text2)
+                // Duo 上它坐在状态栏那一行（定高）：字到辅助功能档不再变大。
+                .font(M.sans(12.5, upTo: M.barTextLimit)).foregroundStyle(M.text2)
         }
         .padding(.horizontal, 13).padding(.vertical, 6)
         // 卡片形态：白卡靠与 canvas 的填充差区分，不加投影（与下方阶段卡一致）。

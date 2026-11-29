@@ -326,7 +326,7 @@ struct GroupDetailView: View {
             } label: {
                 Text(tab == 0 ? "移出" : "添加").font(M.sans(12.5, weight: .medium))
                     .foregroundStyle(tab == 0 ? M.text2 : accent)
-                    .padding(.horizontal, 12).frame(height: 30)
+                    .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 30)
                     .background(tab == 0 ? M.fillMed : accent.opacity(0.14))
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
             }.buttonStyle(MPressStyle())

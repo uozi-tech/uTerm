@@ -7,6 +7,7 @@ struct HostSheet: View {
     var onConnect: () -> Void
     var onSFTP: () -> Void
     var onEdit: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var lastText: String { UTermFormat.relative(host.lastConnectedAt) }
 
@@ -19,14 +20,16 @@ struct HostSheet: View {
                            tint: groupColor,
                            reachability: HostReachabilityMonitor.shared.entry(for: host),
                            size: 40)
-                Text(host.name).font(M.sans(23, weight: .bold)).tracking(-0.4).foregroundStyle(M.text).lineLimit(1)
+                Text(host.name).font(M.sans(23, weight: .bold)).tracking(-0.4).foregroundStyle(M.text)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 Spacer(minLength: 6)
                 if let g = host.group, !g.isEmpty {
                     MGroupChip(g, tint: groupColor)
                 }
             }
             Text(host.endpointWithPort)
-                .font(M.mono(13.5)).foregroundStyle(M.text2).lineLimit(1).padding(.top, 5)
+                .font(M.mono(13.5)).foregroundStyle(M.text2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1).padding(.top, 5)
 
             metaGrid.padding(.top, 20)
 
@@ -51,10 +54,12 @@ struct HostSheet: View {
         ]
         // 用 Grid 而不是 LazyVGrid：懒加载容器的格子不跟父视图的滑入转场走，面板还在往上滑时
         // 这几格文字就先停在了终点（实机反馈「弹窗还没弹完字体就出来了」）。只有四格，不需要懒加载。
+        // 辅助功能档两列放不下（「SSH 密钥」只剩「SSH…」）：改成一列。
+        let columns = dynamicTypeSize.isAccessibilitySize ? 1 : 2
         return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 16) {
-            ForEach(0..<2, id: \.self) { row in
+            ForEach(0..<(items.count / columns), id: \.self) { row in
                 GridRow {
-                    ForEach(items[(row * 2)..<(row * 2 + 2)], id: \.0) { item in
+                    ForEach(items[(row * columns)..<(row * columns + columns)], id: \.0) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.0.uppercased()).font(M.sans(11)).tracking(0.4).foregroundStyle(M.text4)
                             Text(item.1).font(item.2 ? M.mono(15) : M.sans(15)).foregroundStyle(M.text)
@@ -72,7 +77,8 @@ struct HostSheet: View {
                 MIcon(name: icon, size: 18, color: M.text2)
                 Text(label).font(M.sans(13, weight: .medium)).foregroundStyle(M.text)
             }
-            .frame(maxWidth: .infinity).frame(height: 56)
+            // 默认档下就是 56pt；字放大后跟着长高，图标和字不叠在一起。
+            .frame(maxWidth: .infinity).padding(.vertical, 8).frame(minHeight: 56)
             .background(M.fillFaint)
             .clipShape(RoundedRectangle(cornerRadius: MRadius.lg))
         }.buttonStyle(MPressStyle())

@@ -9,7 +9,7 @@ import UIKit
 /// 为什么不直接用系统的：`Font.system(size:)` 是定死的；`Font.custom(_:size:relativeTo:)` 取不到字体时回落的
 /// 系统字体不带字重和光学尺寸（量过，字宽对不上）。所以字号自己按 `UIFontMetrics` 放大，档位记在这一份里：
 /// 根视图从环境同步（iOS 的 `mTracksDynamicType()`），视图在 body 里建字体时读了它，档位一变就跟着重画。
-/// 局部的 `.dynamicTypeSize(...)` 管不到这里，要限制上限就在根上一起限。
+/// 局部的 `.dynamicTypeSize(...)` 管不到这里：定高的栏（标签条、分段、工具栏）要封顶，就在建字体时传 `upTo:`。
 ///
 /// 两端共用的样式（Claude 历史、对话记录）也走它（`Font.scaledSystem`），它们的字号函数是 nonisolated 的，
 /// 所以这里不绑主线程：档位用锁护着，观察靠 `ObservationRegistrar`。
@@ -17,9 +17,13 @@ nonisolated final class AppTextScale: Observable, @unchecked Sendable {
     static let shared = AppTextScale()
 
     private let registrar = ObservationRegistrar()
+    private struct CacheKey: Hashable {
+        var size: CGFloat
+        var type: DynamicTypeSize
+    }
     private struct State {
         var size: DynamicTypeSize = .large
-        var cache: [CGFloat: CGFloat] = [:]
+        var cache: [CacheKey: CGFloat] = [:]
     }
     private let state = Mutex(State())
 
@@ -36,16 +40,18 @@ nonisolated final class AppTextScale: Observable, @unchecked Sendable {
         }
     }
 
-    /// 默认档（「大」）下是 `size` 的字号，在此刻的档位下有多大。
-    func scaled(_ size: CGFloat) -> CGFloat {
+    /// 默认档（「大」）下是 `size` 的字号，在此刻的档位下有多大；档位最多算到 `limit`
+    /// （定高的栏放不下辅助功能档时封顶，那一档往上不再变大）。
+    func scaled(_ size: CGFloat, upTo limit: DynamicTypeSize = .accessibility5) -> CGFloat {
         #if os(iOS)
-        let type = dynamicTypeSize
+        let type = min(dynamicTypeSize, limit)
         guard type != .large else { return size }
-        if let hit = state.withLock({ $0.size == type ? $0.cache[size] : nil }) { return hit }
+        let key = CacheKey(size: size, type: type)
+        if let hit = state.withLock({ $0.cache[key] }) { return hit }
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(type))
         let value = UIFontMetrics(forTextStyle: AppTextStyle.nearest(to: size))
             .scaledValue(for: size, compatibleWith: traits)
-        state.withLock { if $0.size == type { $0.cache[size] = value } }
+        state.withLock { $0.cache[key] = value }
         return value
         #else
         return size
@@ -71,8 +77,10 @@ nonisolated enum AppTextStyle {
 extension Font {
     /// 系统字体，字号跟着「文字大小」缩放（见 `AppTextScale`）；默认档与 `.system(size:weight:design:)` 逐点相同，
     /// Mac 上就是它。定尺寸的格子里的字（键帽、头像缩写、图标）别用。
+    /// `upTo` 是放大的上限档位（见 `AppTextScale.scaled(_:upTo:)`）。
     nonisolated static func scaledSystem(size: CGFloat, weight: Font.Weight = .regular,
-                                         design: Font.Design = .default) -> Font {
-        .system(size: AppTextScale.shared.scaled(size), weight: weight, design: design)
+                                         design: Font.Design = .default,
+                                         upTo limit: DynamicTypeSize = .accessibility5) -> Font {
+        .system(size: AppTextScale.shared.scaled(size, upTo: limit), weight: weight, design: design)
     }
 }

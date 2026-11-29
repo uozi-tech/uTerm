@@ -119,6 +119,7 @@ struct FilesSessionBody: View {
     private var footerBar: some View {
         HStack(spacing: 10) {
             Text("\(UFormat.count(controller.entries.count)) 项").font(M.mono(12.5)).foregroundStyle(M.text3)
+                .fixedSize()
             Spacer()
             // 提示只是锦上添花：一行放不下（窄屏、译文长）就不显示，别把底栏挤成好几行。
             ViewThatFits(in: .horizontal) {
@@ -178,7 +179,7 @@ struct FilesSessionBody: View {
             Text("..").font(M.sans(15)).foregroundStyle(M.text2)
             Spacer()
         }
-        .padding(.horizontal, 16).frame(height: 56)
+        .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 56)
         .overlay(alignment: .bottom) { MRowDivider(inset: 55) }
         .contentShape(Rectangle())
         .onTapGesture { controller.goUp() }
@@ -268,13 +269,17 @@ struct FilesSessionBody: View {
 /// 文件行（设计稿 `FileRow2`）：双色文件夹 / 白纸折角文档 + 角标，扁平行 + 底分隔线。
 struct SFTPRow: View {
     let entry: RemoteEntry
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        // 辅助功能档字大、一行放不下几个字：文件名可以折到三行（中间截断留住扩展名），行跟着长高。
+        let large = dynamicTypeSize.isAccessibilitySize
         HStack(spacing: 13) {
             RemoteFileIcon(kind: entry.kind, size: 26).frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name).font(M.sans(15)).foregroundStyle(M.text).lineLimit(1)
-                Text(subtitle).font(M.mono(11.5)).foregroundStyle(M.text4).lineLimit(1)
+                Text(entry.name).font(M.sans(15)).foregroundStyle(M.text)
+                    .lineLimit(large ? 3 : 1).truncationMode(large ? .middle : .tail)
+                Text(subtitle).font(M.mono(11.5)).foregroundStyle(M.text4).lineLimit(large ? 2 : 1)
             }
             Spacer(minLength: 6)
             if entry.isDirectory {
@@ -283,7 +288,8 @@ struct SFTPRow: View {
                 MIcon(name: "ellipsis", size: 18, color: M.text4)
             }
         }
-        .padding(.horizontal, 16).frame(height: 56)
+        // 默认档下就是 56pt；字放大后跟着长高，不和上下行叠在一起。
+        .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 56)
         .overlay(alignment: .bottom) { MRowDivider(inset: 55) }
     }
 

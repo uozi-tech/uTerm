@@ -31,7 +31,7 @@ struct KeysScreen: View {
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
-                        HStack(spacing: 10) {
+                        MAdaptiveStack(spacing: 10) {
                             MBtn(title: String(localized: "生成密钥"), icon: "plus", kind: .tinted, full: true, height: 44) { generating = true }
                             MBtn(title: String(localized: "导入密钥"), icon: "import", kind: .secondary, full: true, height: 44) { importing = true }
                         }

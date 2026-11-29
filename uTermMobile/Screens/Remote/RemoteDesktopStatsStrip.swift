@@ -32,18 +32,18 @@ struct RemoteDesktopStatsStrip: View {
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.label)
-                        .font(M.sans(compact ? 9 : 9.5))
+                        .font(M.sans(compact ? 9 : 9.5, upTo: M.barTextLimit))
                         .foregroundStyle(.white.opacity(0.5))
                     HStack(alignment: .firstTextBaseline, spacing: compact ? 1 : 2) {
                         Text(item.value)
-                            .font(M.mono(compact ? 11 : 12, weight: .medium))
+                            .font(M.mono(compact ? 11 : 12, weight: .medium, upTo: M.barTextLimit))
                             .foregroundStyle(Self.color(item.level))
                         Text(item.unit)
-                            .font(M.mono(compact ? 8.5 : 9.5))
+                            .font(M.mono(compact ? 8.5 : 9.5, upTo: M.barTextLimit))
                             .foregroundStyle(.white.opacity(0.5))
                         if detailed, let detail = item.detail {
                             Text(detail)
-                                .font(M.mono(9.5))
+                                .font(M.mono(9.5, upTo: M.barTextLimit))
                                 .foregroundStyle(.white.opacity(0.4))
                                 .padding(.leading, 3)
                         }

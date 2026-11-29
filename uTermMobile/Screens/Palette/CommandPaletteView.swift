@@ -6,6 +6,7 @@ import SwiftData
 struct CommandPaletteView: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.mAccent) private var accent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Query(sort: [SortDescriptor(\ServerProfile.sortOrder)]) private var hosts: [ServerProfile]
     @Query(sort: [SortDescriptor(\QuickCommand.sortOrder)]) private var commands: [QuickCommand]
@@ -136,19 +137,22 @@ struct CommandPaletteView: View {
     private func row(icon: String, title: String, detail: String, hint: String = "",
                      tinted: Bool = false, mono: Bool = false,
                      action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        // 辅助功能档：标题与说明可以折行，右侧的提示（「连接」）挪到说明下面，名字不被它挤成几个字。
+        let large = dynamicTypeSize.isAccessibilitySize
+        return Button(action: action) {
             HStack(spacing: 12) {
                 MIcon(name: icon, size: 16, color: tinted ? accent : M.text2)
                     .frame(width: 32, height: 32)
                     .background(tinted ? accent.opacity(0.14) : M.button)
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
                 VStack(alignment: .leading, spacing: 2) {
-                    highlight(title).font(M.sans(15)).foregroundStyle(M.text).lineLimit(1)
+                    highlight(title).font(M.sans(15)).foregroundStyle(M.text).lineLimit(large ? 3 : 1)
                     Text(detail).font(mono ? M.mono(12.5) : M.sans(12.5))
-                        .foregroundStyle(M.text3).lineLimit(1)
+                        .foregroundStyle(M.text3).lineLimit(large ? 2 : 1)
+                    if large, !hint.isEmpty { Text(hint).font(M.sans(12)).foregroundStyle(M.text3) }
                 }
                 Spacer(minLength: 6)
-                if !hint.isEmpty { Text(hint).font(M.sans(12)).foregroundStyle(M.text3) }
+                if !large, !hint.isEmpty { Text(hint).font(M.sans(12)).foregroundStyle(M.text3) }
                 MIcon(name: "chev", size: 13, color: M.text4, weight: .semibold)
             }
             .padding(.horizontal, 10).padding(.vertical, 9)

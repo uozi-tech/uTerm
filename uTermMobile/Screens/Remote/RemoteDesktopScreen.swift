@@ -419,16 +419,20 @@ struct RemoteDesktopScreen: View {
                 // 全屏远程桌面唯一的出口：读屏要念得出来。
                 .accessibilityLabel(Text("关闭"))
                 VStack(alignment: .leading, spacing: 1) {
+                    // 顶栏多高画面就少多高：字到辅助功能档不再变大（同系统工具栏），长按看放大的字。
                     Text(client.macName)
-                        .font(M.sans(13, weight: .semibold))
+                        .font(M.sans(13, weight: .semibold, upTo: M.barTextLimit))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text(statusLine)
-                        .font(M.sans(10.5))
+                        .font(M.sans(10.5, upTo: M.barTextLimit))
                         .foregroundStyle(.white.opacity(0.65))
                         .lineLimit(1)
                 }
                 .contentShape(Rectangle())
+                .accessibilityShowsLargeContentViewer {
+                    Text(verbatim: "\(client.macName)\n\(statusLine)")
+                }
                 .onTapGesture { showStats.toggle() }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
