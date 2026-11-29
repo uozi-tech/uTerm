@@ -167,8 +167,9 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   它的会话 id（`RemoteConsoleInfo.terminal`），设备照接管普通终端的办法接（`ClaudeHistoryTab.openConsoleTerminal`，
   `TermTab(remote:)`），Mac 那边它不在 `TerminalSessionRegistry` 里（不进会话列表，接管全部终端时不带走），接入时由
   `RemoteRegistrySessions.consoleTerminal` 按 id 找（`ConsoleRemote.terminalSession`，同列表的门禁）。接着的时候 Mac 上那个终端
-  钉成手机的尺寸，关掉「终端」、换控制台、回到列表就断开。Claude 还没连上聊天时提示条上有「打开终端」（第一次启动要在终端里确认
-  开发中的 channel）。这之前的 Mac 不报 `terminal`，没有这个开关。看着的控制台算「在看」，别的来了要你处理的事发本地
+  钉成手机的尺寸，关掉「终端」、换控制台、回到列表就断开。Claude 还没连上聊天时（刚启动、重新启动——包括提示条上的「更新桥接」）自动打开终端，
+  让你在终端里确认开发中的 channel，连上聊天后自动开的终端收掉、回到聊天（`ClaudeHistoryTab.followConsoleStartup`，
+  规则 `RemoteConsoleInfo.terminalAwaitingClaude`；你自己开着的终端不收）。关掉之后提示条上还有「打开终端」。这之前的 Mac 不报 `terminal`，没有这个开关。看着的控制台算「在看」，别的来了要你处理的事发本地
   通知（`MobileConsoleNotifier`：同一条记录的版本号变大不算新的，第一次见到的从现在算起；点了打开那台 Mac 的 Code 标签页、选中它）。
   iOS 的通知 delegate 仍只有 `TerminalNotificationRouter` 一个，控制台的通知在前台也出横幅。
 - **离开 App 也要提醒**：uTerm 没有推送（要服务器上放团队的 APNs 钥匙，中继是用户自建的），iOS 被挂起后就收不到，回来连上时只补

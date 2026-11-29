@@ -58,8 +58,25 @@ extension ClaudeHistoryTab {
         return term
     }
 
+    /// 跟着看着的控制台起来：刚启动 / 重新启动、Claude 还在终端里等确认加载开发中的 channel 时自动打开终端（不然聊天这边
+    /// 一直等、看着像点了没反应）；这样打开的，Claude 连上聊天后收掉、回到聊天。返回要去连的新终端，同 `openConsoleTerminal`。
+    func followConsoleStartup() -> TermTab? {
+        guard let info = selectedConsole else { return nil }
+        if let waiting = info.terminalAwaitingClaude {
+            let userOpened = consoleTerminal?.console == selectedConsoleID && consoleTerminalOpenedForStartup == nil
+            guard let term = openConsoleTerminal() else { return nil }
+            if !userOpened { consoleTerminalOpenedForStartup = waiting }
+            return term
+        }
+        if info.connected, let opened = consoleTerminalOpenedForStartup, consoleTerminal?.session == opened {
+            closeConsoleTerminal()
+        }
+        return nil
+    }
+
     /// 收掉控制台的终端：断开接入，Mac 上那个 shell 回到自己的尺寸，接着跑。
     func closeConsoleTerminal() {
+        consoleTerminalOpenedForStartup = nil
         guard let current = consoleTerminal else { return }
         consoleTerminal = nil
         current.term.controller.resignKeyboard()

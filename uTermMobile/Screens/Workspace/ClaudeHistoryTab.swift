@@ -97,6 +97,9 @@ final class ClaudeHistoryTab: Identifiable {
     /// 看着的控制台露出来的终端（Mac 上那个 shell 的镜像，`ClaudeHistoryTab+Consoles`）：只在打开「终端」时有，
     /// 关掉、换控制台、Mac 那边换了 shell 就收掉（接着就会把 Mac 上的终端钉成手机的尺寸）。
     var consoleTerminal: (console: UUID, session: UUID, term: TermTab)?
+    /// 控制台等着在终端里确认时自动打开的那个 shell（`followConsoleStartup`）：Claude 连上聊天后收掉它、回到聊天。
+    /// 用户自己开的终端不记，不替用户收掉。
+    @ObservationIgnored var consoleTerminalOpenedForStartup: UUID?
 
     init(host: ServerProfile, connection: AgentHistoryConnection, remoteMac: RemoteMacClient? = nil) {
         self.host = host
@@ -1066,6 +1069,7 @@ struct AgentSubagentEntry: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.turn.down.right")
+                    .flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(M.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(AgentHistoryText.subagentEntry)

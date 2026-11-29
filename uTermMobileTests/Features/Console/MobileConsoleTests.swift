@@ -117,6 +117,68 @@ final class MobileConsoleTests: XCTestCase {
         XCTAssertNotNil(tab.openConsoleTerminal(), "接新的那个")
     }
 
+    /// 手机上点了「重新启动」（比如提示条上的更新桥接）：Mac 上新起的 Claude 要在终端里确认加载开发中的 channel，聊天这边
+    /// 一直等不到它。这时自动打开终端（同 Mac 的控制台），确认完、Claude 连上聊天就回到聊天；用户自己开着的终端不收。
+    /// 2026-11-29 用户报：点了更新没反应，其实终端在等输入。
+    func test_console_terminal_opens_while_claude_waits_for_confirmation() throws {
+        let mac = client()
+        mac.adoptFeaturesForTesting([RemoteFeature.consoles])
+        let console = UUID()
+        var current = info(console, seq: 1, item: "a")
+        current.terminal = UUID()
+        current.bridgeOutdated = true
+        mac.receiveConsoles(.init(consoles: [current]))
+        let tab = ClaudeHistoryTab(pairedMac: mac)
+        tab.selectConsole(console)
+        XCTAssertNil(tab.followConsoleStartup(), "Claude 连着聊天：不开终端")
+        XCTAssertNil(tab.consoleTerminal)
+
+        // 重新启动：换了 shell，新的 Claude 还没连上（在终端里等确认）。
+        let restarted = UUID()
+        current.terminal = restarted
+        current.connected = false
+        current.bridgeOutdated = nil
+        current.state = "starting"
+        mac.receiveConsoles(.init(consoles: [current]))
+        XCTAssertEqual(current.terminalAwaitingClaude, restarted)
+        let term = try XCTUnwrap(tab.followConsoleStartup(), "等确认：自动打开终端")
+        XCTAssertEqual(term.remote?.sessionID, restarted)
+        XCTAssertTrue(tab.shownConsoleTerminal === term)
+        current.state = "running"
+        mac.receiveConsoles(.init(consoles: [current]))
+        XCTAssertNil(tab.followConsoleStartup(), "已经开着，不再开")
+        XCTAssertTrue(tab.shownConsoleTerminal === term)
+
+        // 在终端里确认了，Claude 连上聊天：自动开的终端收掉，回到聊天。
+        current.connected = true
+        mac.receiveConsoles(.init(consoles: [current]))
+        XCTAssertNil(current.terminalAwaitingClaude)
+        XCTAssertNil(tab.followConsoleStartup())
+        XCTAssertNil(tab.consoleTerminal, "连上了：回到聊天")
+
+        // 用户自己开着终端时重新启动：连上之后不替用户收掉。
+        XCTAssertNotNil(tab.openConsoleTerminal())
+        current.terminal = UUID()
+        current.connected = false
+        mac.receiveConsoles(.init(consoles: [current]))
+        XCTAssertNotNil(tab.followConsoleStartup(), "接新的 shell")
+        current.connected = true
+        mac.receiveConsoles(.init(consoles: [current]))
+        XCTAssertNil(tab.followConsoleStartup())
+        XCTAssertNotNil(tab.shownConsoleTerminal, "用户自己开的不收")
+
+        // 没在跑、旧 Mac 不报 shell：不开。
+        tab.closeConsoleTerminal()
+        current.connected = false
+        current.state = "ended"
+        mac.receiveConsoles(.init(consoles: [current]))
+        XCTAssertNil(current.terminalAwaitingClaude, "Claude 退出了不是在等确认")
+        current.state = "running"
+        current.terminal = nil
+        mac.receiveConsoles(.init(consoles: [current]))
+        XCTAssertNil(tab.followConsoleStartup())
+    }
+
     /// 看控制台时不看记录、不看跑着的会话；点回记录、返回列表都把控制台放下。聊天模型留着（切回来不重取）。
     func test_console_selection_is_exclusive_with_records() {
         let tab = ClaudeHistoryTab(pairedMac: client())
