@@ -99,9 +99,17 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         XCTAssertEqual(frame.width, restingSize.width, accuracy: 1, "画面宽度不变")
         XCTAssertEqual(frame.height, restingSize.height, accuracy: 1,
                        "弹出键盘画面不缩小（收着 \(restingSize)，弹着 \(frame.size)）")
-        XCTAssertLessThan(frame.minY, lifted.convert(lifted.bounds, to: window).minY - 50, "上面那截藏在画布外")
-        XCTAssertLessThanOrEqual(frame.maxY, keyboardTop - 20, "画面整块上移，下沿在键盘条上面（键盘上沿 \(keyboardTop)，画面 \(frame)）")
-        XCTAssertGreaterThan(frame.maxY, keyboardTop - 200, "下沿贴着键盘条，不是挪到别处（键盘上沿 \(keyboardTop)，画面 \(frame)）")
+        let canvas = lifted.convert(lifted.bounds, to: window)
+        XCTAssertLessThanOrEqual(frame.maxY, keyboardTop - 20, "画面下沿在键盘条上面（键盘上沿 \(keyboardTop)，画面 \(frame)）")
+        if frame.height > canvas.height + 1 {
+            // 放不下（Duo 横屏铺满）：底边贴着键盘条，上面那截藏在画布外。
+            XCTAssertEqual(frame.maxY, canvas.maxY, accuracy: 1, "下沿贴着键盘条（画布 \(canvas)，画面 \(frame)）")
+            XCTAssertLessThan(frame.minY, canvas.minY - 1, "上面那截藏在画布外")
+        } else {
+            // 放得下（竖屏 iPhone 看横屏的 Mac，上下本来就有黑边）：整块都在可见区里。
+            XCTAssertGreaterThanOrEqual(frame.minY, canvas.minY - 1, "放得下时不藏（画布 \(canvas)，画面 \(frame)）")
+            XCTAssertLessThanOrEqual(frame.maxY, canvas.maxY + 1, "放得下时不藏（画布 \(canvas)，画面 \(frame)）")
+        }
     }
 
     func testWholeScreenMovesUpInsteadOfShrinking() async throws {
