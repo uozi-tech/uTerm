@@ -24,9 +24,12 @@ final class PaneGhostCardTests: XCTestCase {
         XCTAssertGreaterThan(Double(srgb.redComponent), 0.5, "浅色背景不应是深色背景")
     }
 
-    /// 深色下取卡面色 #141414（VS Code Dark 终端底对齐 `UD.panel`）。
+    /// 深色下取卡面色（VS Code Dark 终端底对齐 `UD.panel`，见 `PanelColorReference`）。
     func test_darkMode_uses_dark_background() {
-        let bg = PaneGhostCard.terminalBackgroundColor(dark: true)
-        assertRGB(bg, 0x14, 0x14, 0x14)
+        let bg = PaneGhostCard.terminalBackgroundColor(dark: true).usingColorSpace(.sRGB)!
+        let panel = PanelColorReference.rgb(dark: true)
+        XCTAssertEqual(Double(bg.redComponent), panel.red, accuracy: 0.01)
+        XCTAssertEqual(Double(bg.greenComponent), panel.green, accuracy: 0.01)
+        XCTAssertEqual(Double(bg.blueComponent), panel.blue, accuracy: 0.01)
     }
 }

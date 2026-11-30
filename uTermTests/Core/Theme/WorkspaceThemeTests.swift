@@ -22,7 +22,8 @@ final class WorkspaceThemeTests: XCTestCase {
     }
 
     func test_panelNSColor_resolves_dark_and_light() {
-        XCTAssertTrue(near(srgb(WS.panelNSColor, .darkAqua), 20/255, 20/255, 20/255), "dark = #141414")
+        let panel = PanelColorReference.rgb(dark: true)
+        XCTAssertTrue(near(srgb(WS.panelNSColor, .darkAqua), panel.red, panel.green, panel.blue), "dark = UD.panel")
         XCTAssertTrue(near(srgb(WS.panelNSColor, .aqua), 1, 1, 1), "light = #FFFFFF")
     }
 

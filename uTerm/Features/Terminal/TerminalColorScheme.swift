@@ -117,9 +117,10 @@ nonisolated struct TerminalColorScheme: @unchecked Sendable {
 
     static let vscodeDark = TerminalColorScheme(
         displayName: "VS Code Dark",
-        // 暗夜终端底 = 卡面色 #141414（UD.panel）：终端坐在工作区内容卡的凹槽里，纯黑会成一块
+        // 暗夜终端底 = 卡面色 #1C1C1E（UD.panel）：终端坐在工作区内容卡的凹槽里，纯黑会成一块
         // 黑洞、四角还露出卡面色的圆角帽（实机反馈「终端背景不用纯黑」）。与日间「白终端 = 白卡」同理。
-        backgroundColor: rgb(0x141414),
+        // UD.panel 改了这里要跟着改（2026-11-17 面板从 #141414 调到 #1C1C1E 时漏了，终端比四周深一档）。
+        backgroundColor: rgb(0x1C1C1E),
         foregroundColor: rgb(0xD4D4D4),
         accentColor: rgb(0x569CD6),
         cursorColor: rgb(0xAEAFAD),

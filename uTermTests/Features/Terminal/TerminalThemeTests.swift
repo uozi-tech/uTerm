@@ -68,15 +68,16 @@ final class TerminalThemeTests: XCTestCase {
         XCTAssertNil(config["adjust-cell-height"], "行高不动")
     }
 
-    /// 终端底色 = 内容卡的卡面色：暗夜 #141414（`UD.panel`）、日间白卡白终端。终端坐在工作区内容卡的凹槽里，
+    /// 终端底色 = 内容卡的卡面色（`UD.panel`，见 `PanelColorReference`）、日间白卡白终端。终端坐在工作区内容卡的凹槽里，
     /// 底色和卡面不一样的话凹槽四角会露出另一种颜色。（原来这条核的是 `TerminalTheme.backgroundColor` 这个兜底常数，
     /// 它随旧引擎的宿主视图一起删了；现在只有配色方案里的这一个底色，直接写进 Ghostty 的配置。）
     func test_terminal_background_matches_workspace_sidebar_background() {
         let dark = uTerm.TerminalColorScheme.resolve(dark: true), light = uTerm.TerminalColorScheme.resolve(dark: false)
-        XCTAssertEqual(TerminalRGB(dark.backgroundColor).hex, "#141414")
-        XCTAssertEqual(entries(TerminalGhosttyConfig.colors(dark))["background"], ["#141414"])
-        XCTAssertEqual(TerminalRGB(light.backgroundColor).hex, "#FFFFFF")
-        XCTAssertEqual(entries(TerminalGhosttyConfig.colors(light))["background"], ["#FFFFFF"])
+        let panelDark = PanelColorReference.hex(dark: true), panelLight = PanelColorReference.hex(dark: false)
+        XCTAssertEqual(TerminalRGB(dark.backgroundColor).hex, panelDark, "暗夜终端底 = 面板色，不比四周深一档")
+        XCTAssertEqual(entries(TerminalGhosttyConfig.colors(dark))["background"], [panelDark])
+        XCTAssertEqual(TerminalRGB(light.backgroundColor).hex, panelLight)
+        XCTAssertEqual(entries(TerminalGhosttyConfig.colors(light))["background"], [panelLight])
     }
 
     /// 深浅两套配色各自写全：底色、前景、选区、16 色调色板、最低对比度；深浅的底色不同。
@@ -185,7 +186,9 @@ final class TerminalThemeTests: XCTestCase {
         XCTAssertTrue(dark.hasPrefix("\u{1b}]11;rgb:"), dark.debugDescription)
         XCTAssertTrue(light.hasPrefix("\u{1b}]11;rgb:"), light.debugDescription)
         XCTAssertNotEqual(dark, light, "深浅两种外观报的底色不同")
-        XCTAssertTrue(dark.contains("rgb:1414/1414/1414"), "深色底 #141414：\(dark.debugDescription)")
+        let panel = PanelColorReference.hex(dark: true).dropFirst().lowercased()
+        let (r, g, b) = (panel.prefix(2), panel.dropFirst(2).prefix(2), panel.suffix(2))
+        XCTAssertTrue(dark.contains("rgb:\(r)\(r)/\(g)\(g)/\(b)\(b)"), "深色底 = 面板色 #\(panel)：\(dark.debugDescription)")
         XCTAssertTrue(light.contains("rgb:ffff/ffff/ffff"), "浅色底 #FFFFFF：\(light.debugDescription)")
     }
 }

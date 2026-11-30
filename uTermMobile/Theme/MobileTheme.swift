@@ -14,11 +14,11 @@ enum M {
     static var overlay: Color { UD.overlay }
     static var overlayHi: Color { UD.overlayHi }
     /// 工作面：终端 / Agent / 文件浏览 / 命令面板 / 并行执行这类**整屏单面**的底色——
-    /// 暗夜 #141414（`UD.panel`，Ant container）/ 日间 #FFFFFF。屏内的标签条、键盘条、路径条、
+    /// 暗夜 #1C1C1E（`UD.panel`，Ant container）/ 日间 #FFFFFF。屏内的标签条、键盘条、路径条、
     /// 底栏都铺同一个面，区块之间只靠 1pt `divider` 分开（「线或底色差，二选一」，对齐 macOS
     /// v3.3 分区规则）；不要再给条子单独上 `overlay` / `panel` 色。
     static let surface = UD.panel
-    /// 真实终端的底色 = `surface`：暗夜 #141414 / 日间 #FFFFFF，与
+    /// 真实终端的底色 = `surface`：暗夜 #1C1C1E / 日间 #FFFFFF，与
     /// `TerminalColorScheme` 两套配色的 background 逐值一致（macOS 08f3b111 同改：纯黑终端在卡面里
     /// 成一块黑洞）。命令块 / Shell 网格用 `cmdSurface`。
     static let terminalBg = UD.panel
@@ -28,7 +28,7 @@ enum M {
     /// 屏幕画布：承载卡片的屏 / 滚动区 / 卡片式抽屉的底。暗夜与 `bg` 同值（视觉零变化）；
     /// 日间浅灰，让白卡浮起。整屏工作面（终端 / 文件浏览……）用 `surface`，别用它。
     static let canvas = UD.pageBg
-    /// 卡片面（Ant container）：暗夜 #141414 / 日间纯白，靠与 `canvas`（#000 / #F5F5F5）的
+    /// 卡片面（Ant container）：暗夜 #1C1C1E / 日间纯白，靠与 `canvas`（#000 / #F5F5F5）的
     /// 填充差区分，不加投影、不描边。旧值暗夜白 4.5%（≈#0B0B0B）在纯黑画布上几乎看不出卡片边界。
     /// chip / 键帽 / 次按钮等小控件仍用 fillFaint / `button`，别用它。
     static let card = UD.card

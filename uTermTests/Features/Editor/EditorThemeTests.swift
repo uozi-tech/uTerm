@@ -37,7 +37,8 @@ final class EditorThemeTests: XCTestCase {
 
     /// 背景：暗色跟工作区/侧栏基底一致，浅色保留 VS Code Light #FFFFFF。
     func test_editor_background_resolves_dark_and_light() {
-        XCTAssertTrue(near(sRGB(EditorTheme.background, .darkAqua), 0x14/255, 0x14/255, 0x14/255), "深 #141414 = 卡面色")
+        let panel = PanelColorReference.rgb(dark: true)
+        XCTAssertTrue(near(sRGB(EditorTheme.background, .darkAqua), panel.red, panel.green, panel.blue), "深 = 卡面色 UD.panel")
         XCTAssertTrue(near(sRGB(EditorTheme.background, .aqua), 1, 1, 1), "浅 #FFFFFF")
     }
 
