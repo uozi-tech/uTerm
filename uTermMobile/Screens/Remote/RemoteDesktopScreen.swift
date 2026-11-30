@@ -50,8 +50,7 @@ struct RemoteDesktopScreen: View {
     /// 只看一个窗口时工具栏默认收着，点角上的按钮才浮出来。
     @State private var windowBarShown = false
     /// 画布（顶栏下面那块）此刻的点尺寸：只看一个窗口时请 Mac 把窗口调成这么大。
-    @State private var canvasSize = CGSize.zero
-    /// 画面那一格（全局坐标）与窗口底边：键盘条、软键盘弹起时画布按它们算出的大小排（`RemoteDesktopKeyboardLift`）。
+    /// 画面那一格（全局坐标）与窗口底边：键盘条、软键盘弹起时画面按它们算出的高度适配（`RemoteDesktopKeyboardLift`）。
     @State private var canvasSlot = CGRect.zero
     @State private var windowBottom: CGFloat = 0
     @State private var refitTask: Task<Void, Never>?
@@ -128,46 +127,34 @@ struct RemoteDesktopScreen: View {
                     // 画面直接贴屏幕顶边，不随灵动岛活动缩高度；工具栏收成角上的小按钮，点开时浮在画面上（见 `windowBar`）。
                     Color.clear.frame(height: topInsets.windowTop)
                 } else {
-                    // 上移的画面从顶栏底下穿过：顶栏压在上面，点到的也是顶栏。
-                    topBar(width: barWidth).zIndex(1)
+                    topBar(width: barWidth)
                 }
-                // 画面那一格。键盘条、软键盘弹起时这一格变矮，画布却照旧按它们都收着时的大小排（这一格的上沿到窗口底边），
-                // 底边对齐这一格、上面多出来的那截裁掉：画面不缩小，整块往上挪（2026-11-30 user 定；原先画布跟着缩到
-                // 键盘上面，画面等比变小，只看一个窗口时还请 Mac 把窗口也缩小）。画布大小不变，窗口也就不重调。
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // 整列从屏幕顶边排起：这一格上沿离屏幕顶边多远，顶栏就多高。
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slot in
-                        canvasSlot = slot
-                        barRowHeight = max(0, slot.minY - barInsets.top)
-                        canvasMeasured = true
+                // 画面那一格。键盘条、软键盘弹起时这一格变矮，画面却照旧按它们都收着时的大小排（这一格的上沿到窗口底边，
+                // `fitHeight`）：不缩小，底边贴着键盘条、上面那截藏着，光标往上顶到边上时画面往下挪出来，同放大后
+                // （2026-11-30 user 定；原先画面等比缩到键盘上面，只看一个窗口时还请 Mac 把窗口也缩小）。
+                // 报给窗口重调的画布大小也按收着时算，弹键盘不再调 Mac 上的窗口。
+                ZStack {
+                    if let session {
+                        RemoteDesktopCanvas(session: session, keys: keys, keyboardVisible: $keyboardVisible,
+                                            onSystemPaste: { Task { await pasteClipboard() } }, fitToken: fitToken,
+                                            displaySize: session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) },
+                                            contentFraction: session.contentFraction, touchMode: touchMode,
+                                            keyboardTrackpad: RemoteKeyboardTrackpadMode(stored: keyboardTrackpadValue),
+                                            streamPixels: session.info.map { CGSize(width: $0.streamWidth, height: $0.streamHeight) },
+                                            fitHeight: fitHeight)
+                        overlay(session)
+                        lockOverlay(session)
+                        authPromptOverlay(session)
                     }
-                    .overlay(alignment: .bottom) {
-                        ZStack {
-                            if let session {
-                                RemoteDesktopCanvas(session: session, keys: keys, keyboardVisible: $keyboardVisible,
-                                                    onSystemPaste: { Task { await pasteClipboard() } }, fitToken: fitToken,
-                                                    displaySize: session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) },
-                                                    contentFraction: session.contentFraction, touchMode: touchMode,
-                                                    keyboardTrackpad: RemoteKeyboardTrackpadMode(stored: keyboardTrackpadValue),
-                                                    streamPixels: session.info.map { CGSize(width: $0.streamWidth, height: $0.streamHeight) },
-                                                    placement: canvasSlot)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .frame(height: RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom))
-                        .onGeometryChange(for: CGSize.self) { $0.size } action: { canvasSize = $0 }
-                    }
-                    .clipped()
-                    // 提示与按钮放在看得见的这一格里，不跟着画面挪出去。
-                    .overlay {
-                        if let session {
-                            overlay(session)
-                            lockOverlay(session)
-                            authPromptOverlay(session)
-                        }
-                    }
-                    .overlay(alignment: .top) { pasteToast }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 整列从屏幕顶边排起：这一格上沿离屏幕顶边多远，顶栏就多高。
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slot in
+                    canvasSlot = slot
+                    barRowHeight = max(0, slot.minY - barInsets.top)
+                    canvasMeasured = true
+                }
+                .overlay(alignment: .top) { pasteToast }
                 if keyBarShown, let session, session.canControl {
                     RemoteDesktopKeyBar(keys: keys, keyboardShown: $keyboardVisible, paste: pasteActions(session)) {
                         session.send($0)
@@ -404,6 +391,16 @@ struct RemoteDesktopScreen: View {
 
     /// 只看一个窗口时的工具栏：收着时是右上角一个小按钮；点开后整条浮在画面上沿（不占排版的地方，画布大小不变，
     /// Mac 上的窗口也就不用跟着重调）。
+    /// 画面按多高适配：键盘条、软键盘收着时就是这一格（nil）。
+    private var fitHeight: CGFloat? {
+        RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom)
+    }
+
+    /// 画布按多大算（窗口重调、窗口模式的初始大小）：键盘条、软键盘都收着时的那么大。
+    private var canvasSize: CGSize {
+        CGSize(width: canvasSlot.width, height: fitHeight ?? canvasSlot.height)
+    }
+
     @ViewBuilder private func windowBar(width barWidth: CGFloat) -> some View {
         if windowBarShown {
             // 底色不透明：半透明时下面亮的 Mac 画面透上来，整条发灰，按钮的浅色底和它混在一起分不出来
@@ -1225,10 +1222,10 @@ private struct RemoteDesktopHidesStatusBar: ViewModifier {
     }
 }
 
-/// 键盘条、软键盘弹起时画布怎么排：不缩小，按它们都收着时的大小排、底边贴着键盘条，整块往上挪。
+/// 键盘条、软键盘弹起时画面怎么排：不缩小，按它们都收着时的大小适配，底边贴着键盘条，上面那截藏着。
 nonisolated enum RemoteDesktopKeyboardLift {
-    /// 画布该排多高：画面那一格（`slot`，全局坐标）的上沿到窗口底边（含键盘底下那一截）。这一格本来就到底
-    /// （键盘条、软键盘都收着）时返回 nil，照这一格排；量出来之前也是 nil。
+    /// 画面按多高适配：画面那一格（`slot`，全局坐标）的上沿到窗口底边（含键盘底下那一截）。这一格本来就到底
+    /// （键盘条、软键盘都收着）时返回 nil，照这一格适配；量出来之前也是 nil。
     static func canvasHeight(slot: CGRect, windowBottom: CGFloat) -> CGFloat? {
         guard slot.height > 0 else { return nil }
         let full = windowBottom - slot.minY

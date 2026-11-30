@@ -39,9 +39,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var keyboardTrackpad: RemoteKeyboardTrackpadMode = .defaultValue
     /// 视频帧的像素尺寸（开流后才有）。画面接近一比一时按它排（`RemoteDesktopViewport.nativeSize`）。
     var streamPixels: CGSize?
-    /// 画布在屏幕上的那一格（全局坐标）。键盘弹起时画布大小不变、整块上移，系统不会因为只挪了位置就重新排版，
-    /// 而画面四角离屏幕圆角多远（`screenCorners`）跟着位置变：变了就请它重排一次。
-    var placement: CGRect = .zero
+    /// 画面按多高适配（nil = 就按画布）：键盘弹起时画布变矮、画面仍按收着时的高度排，见 `RemoteDesktopViewport.fitViewSize`。
+    var fitHeight: CGFloat?
 
     func makeUIView(context: Context) -> RemoteDesktopCanvasView {
         let view = RemoteDesktopCanvasView(session: session, keys: keys)
@@ -63,8 +62,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.updateStreamPixels(streamPixels)
         view.setTouchMode(touchMode)
         view.setKeyboardTrackpad(touchMode ? .caret : keyboardTrackpad)
-        if view.placement != placement {
-            view.placement = placement
+        if view.fitHeight != fitHeight {
+            view.fitHeight = fitHeight
             view.setNeedsLayout()
         }
     }
@@ -106,8 +105,10 @@ final class RemoteDesktopCanvasView: UIView {
     /// 见 `BackgroundExtensionProbeTests`），看真显示器留的黑边照旧是黑的；只有让开时空出的缝在它的范围里。
     /// iOS 26 之前没有，缝是黑的。
     private var extensionView: UIView?
-    /// 见 `RemoteDesktopCanvas.placement`。
-    var placement: CGRect = .zero
+    /// 见 `RemoteDesktopCanvas.fitHeight`。
+    var fitHeight: CGFloat?
+    /// 画面此刻画在哪（视图坐标，测试读）。
+    var pictureFrame: CGRect { viewport.displayedFrame }
     private let cursorLayer = CAShapeLayer()
     private let keyInput = RemoteKeyInputView()
     /// 量画布四角落在多大的屏幕圆角里（见 `screenCornerRadius`）。不画东西、不接触摸。
@@ -222,7 +223,7 @@ final class RemoteDesktopCanvasView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        viewport.viewSize = bounds.size
+        viewport.resize(to: bounds.size, fitting: fitHeight.map { CGSize(width: bounds.width, height: $0) })
         cornerProbe.frame = bounds
         viewport.corners = screenCorners()
         viewport.clamp()

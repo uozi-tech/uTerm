@@ -696,6 +696,12 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     /// 显示器的点尺寸（只用纵横比与相对大小）。
     var contentSize: CGSize
     var viewSize: CGSize
+    /// 按多大的视图适配（nil = 就按 `viewSize`）。手机弹出键盘时画布变矮，画面仍按键盘收着时的大小排、不缩小：
+    /// 高出可见区的那截和放大后一样，光标顶到边上时跟着挪出来（`ensureVisible`）。宽度总等于 `viewSize` 的。
+    /// 由 `resize(to:fitting:)` 设。
+    private(set) var fitViewSize: CGSize?
+    /// 定缩放、宽高比、一比一判断用的视图大小。
+    private var fitView: CGSize { fitViewSize ?? viewSize }
     /// 视图四个角各自落在多大的圆角里（视图点）：画布铺到了屏幕 / 窗口的圆角里时由视图量出来。
     var corners: RemoteDesktopCornerRadii = .square
     /// 画面的角在黑边里挪也躲不开圆角时怎么办。false（Mac 窗口）：四边留一圈窄边、切同心圆角。
@@ -716,8 +722,8 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     /// 这时按原生像素排（见 `nativeSize`）；否则 nil。
     var snappedSize: CGSize? {
         guard let native = nativeSize, native.width > 0, native.height > 0, contentSize.width > 0, contentSize.height > 0,
-              native.width <= viewSize.width + 0.01, native.height <= viewSize.height + 0.01 else { return nil }
-        let fit = min(viewSize.width / contentSize.width, viewSize.height / contentSize.height)
+              native.width <= fitView.width + 0.01, native.height <= fitView.height + 0.01 else { return nil }
+        let fit = min(fitView.width / contentSize.width, fitView.height / contentSize.height)
         guard abs(native.width / contentSize.width / fit - 1) <= Self.snapTolerance,
               abs(native.height / contentSize.height / fit - 1) <= Self.snapTolerance else { return nil }
         return native
@@ -745,8 +751,8 @@ nonisolated struct RemoteDesktopViewport: Equatable {
             return CGSize(width: contentSize.width, height: native.height * contentSize.width / native.width)
         }
         guard bleedsIntoCorners, contentSize.width > 0, contentSize.height > 0,
-              viewSize.width > 0, viewSize.height > 0 else { return contentSize }
-        let viewAspect = viewSize.width / viewSize.height
+              fitView.width > 0, fitView.height > 0 else { return contentSize }
+        let viewAspect = fitView.width / fitView.height
         let ratio = (contentSize.width / contentSize.height) / viewAspect
         guard ratio != 1, abs(ratio - 1) <= Self.stretchTolerance else { return contentSize }
         return CGSize(width: contentSize.width, height: contentSize.width / viewAspect)
@@ -754,7 +760,7 @@ nonisolated struct RemoteDesktopViewport: Equatable {
 
     /// 适配时四边留的窄边（见 `RemoteDesktopCornerFit.margin`）；贴边铺满的不留。
     private var fitMargin: CGFloat {
-        bleedsIntoCorners ? 0 : RemoteDesktopCornerFit.margin(content: contentSize, view: viewSize, corners: corners)
+        bleedsIntoCorners ? 0 : RemoteDesktopCornerFit.margin(content: contentSize, view: fitView, corners: corners)
     }
 
     /// 适配时每个显示器点占多少视图点：等比放进视图；画面的角会落进外圆角时四边留一圈窄边
@@ -762,7 +768,7 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     var fitScale: CGFloat {
         guard contentSize.width > 0, contentSize.height > 0 else { return 1 }
         if let native = snappedSize { return native.width / contentSize.width }
-        return RemoteDesktopCornerFit.scale(content: pictureSize, view: viewSize,
+        return RemoteDesktopCornerFit.scale(content: pictureSize, view: fitView,
                                             corners: bleedsIntoCorners ? .square : corners)
     }
 
@@ -904,10 +910,38 @@ nonisolated struct RemoteDesktopViewport: Equatable {
         clamp()
     }
 
+    /// 换视图大小。`fit`：按它适配（见 `fitViewSize`；不比 `size` 高、或宽度对不上时不用）。
+    /// 只是高度变了（键盘弹起 / 收起，宽度没变）时，可见区底边对着的那一点不动：画面底边仍贴着键盘条，
+    /// 放大着看的那一块也不跳。宽度变了（转屏）照常重新适配。
+    mutating func resize(to size: CGSize, fitting fit: CGSize?) {
+        let fit = fit.flatMap { abs($0.width - size.width) < 0.5 && $0.height > size.height + 0.5 ? $0 : nil }
+        guard size != viewSize || fit != fitViewSize else { return }
+        let keepsBottom = viewSize.height > 0 && abs(size.width - viewSize.width) < 0.5
+        let bottom = min(1, max(0, normalized(viewPoint: CGPoint(x: viewSize.width / 2, y: viewSize.height)).y))
+        viewSize = size
+        fitViewSize = fit
+        let height = pictureSize.height * scale
+        if keepsBottom, height > size.height {
+            center.y = bottom - size.height / 2 / height
+        } else if fit != nil, zoom == 1 {
+            // 第一次排版（或转屏）就是矮的：没有「原来的底边」可对，画面底边贴着键盘条。
+            alignBottom()
+        }
+        clamp()
+    }
+
+    /// 按收着时的高度适配、画面高出可见区时，让画面底边贴着可见区底边（键盘条上沿）。
+    private mutating func alignBottom() {
+        let height = pictureSize.height * scale
+        guard fitViewSize != nil, height > viewSize.height else { return }
+        center.y = 1 - viewSize.height / 2 / height
+    }
+
     /// 回到适配屏幕。
     mutating func reset() {
         zoom = 1
         center = CGPoint(x: 0.5, y: 0.5)
+        alignBottom()
     }
 
     /// 让某个归一化点留在可见区内（离边至少 `margin` 视图点）：放大后指针走到边上，画面跟着走。

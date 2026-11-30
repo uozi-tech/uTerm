@@ -3,11 +3,12 @@ import SwiftUI
 import XCTest
 @testable import uTermMobile
 
-/// 远程桌面弹出软键盘：画面不缩小，按原来的大小整块往上挪，下沿落在键盘（键盘条）上面。
+/// 远程桌面弹出软键盘：画面不缩小，按原来的大小整块往上挪，下沿落在键盘（键盘条）上面；顶边那截怎么挪出来见
+/// `RemoteDesktopViewportKeyboardTests`。
 ///
 /// 2026-11-30 user：「现在键盘展开的时候画面会变小，我现在想你不要变小。改为画面上移」。原来画布缩到键盘上面那一块，
 /// 画面跟着等比缩小；只看一个窗口时还请 Mac 把窗口缩到那块里。真机挂真的 `RemoteDesktopScreen`（画面是画廊用的一张图），
-/// 键盘收着、弹着各挂一次，比画布的大小和位置。外接键盘时系统不弹软键盘，跳过。
+/// 键盘收着、弹着各挂一次，比画面的大小和位置。外接键盘时系统不弹软键盘，跳过。
 @MainActor
 final class RemoteDesktopKeyboardLiftTests: XCTestCase {
     private var restore: (() -> Void)?
@@ -74,7 +75,7 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
 
     private func checkLifted(window windowID: UInt32?) async throws {
         let (_, resting) = try await mount(keyBar: false, window: windowID)
-        let restingSize = resting.bounds.size
+        let restingSize = resting.pictureFrame.size
         XCTAssertGreaterThan(restingSize.height, 100)
 
         let keyboardFrame = KeyboardFrame()
@@ -93,11 +94,12 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(600))
         window.layoutIfNeeded()
         let keyboardTop = window.convert(keyboard, from: window.screen.coordinateSpace).minY
-        let frame = lifted.convert(lifted.bounds, to: window)
+        let frame = lifted.convert(lifted.pictureFrame, to: window)
 
-        XCTAssertEqual(lifted.bounds.width, restingSize.width, accuracy: 1, "画面宽度不变")
-        XCTAssertEqual(lifted.bounds.height, restingSize.height, accuracy: 1,
-                       "弹出键盘画面不缩小（收着 \(restingSize)，弹着 \(lifted.bounds.size)）")
+        XCTAssertEqual(frame.width, restingSize.width, accuracy: 1, "画面宽度不变")
+        XCTAssertEqual(frame.height, restingSize.height, accuracy: 1,
+                       "弹出键盘画面不缩小（收着 \(restingSize)，弹着 \(frame.size)）")
+        XCTAssertLessThan(frame.minY, lifted.convert(lifted.bounds, to: window).minY - 50, "上面那截藏在画布外")
         XCTAssertLessThanOrEqual(frame.maxY, keyboardTop - 20, "画面整块上移，下沿在键盘条上面（键盘上沿 \(keyboardTop)，画面 \(frame)）")
         XCTAssertGreaterThan(frame.maxY, keyboardTop - 200, "下沿贴着键盘条，不是挪到别处（键盘上沿 \(keyboardTop)，画面 \(frame)）")
     }
