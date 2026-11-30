@@ -597,6 +597,50 @@ private struct MWindowCornerProbe: UIViewRepresentable {
     }
 }
 
+// MARK: - 贴着屏幕底边的一行底栏
+
+extension View {
+    /// 贴着屏幕底边的一行底栏（文件页底栏）的左右边距：平时 `base`，贴着屏幕下面两个圆角时再往里让，同键盘条两端的键
+    /// （`MKeyBarCornerClearance`）。加在那一行上（上下边距之前）。
+    func mBottomRowPadding(_ base: CGFloat) -> some View { modifier(MBottomRowPadding(base: base)) }
+
+    /// 底栏往下伸进 Home 条那一截，只留 `MKeyBarBottomInset.kept`，其余还给正文（同键盘条）。加在底色之后：
+    /// 底色自己铺到屏幕底边（`ignoresSafeAreaEdges`），这里只把报给外面的高度减掉。下面是键盘时一点都不收。
+    func mReclaimsBottomSafeArea() -> some View { modifier(MReclaimsBottomSafeArea()) }
+}
+
+private struct MBottomRowPadding: ViewModifier {
+    let base: CGFloat
+    @State private var rowFrame: CGRect = .zero
+    @State private var windowCorners = MWindowCorners()
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        let left = MKeyBarCornerClearance.padding(base: base, row: rowFrame, corners: windowCorners, edge: .left)
+        let right = MKeyBarCornerClearance.padding(base: base, row: rowFrame, corners: windowCorners, edge: .right)
+        let ltr = layoutDirection == .leftToRight
+        content
+            .padding(.leading, ltr ? left : right)
+            .padding(.trailing, ltr ? right : left)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rowFrame = $0 }
+            .background { MWindowCornerProbe { windowCorners = $0 } }
+    }
+}
+
+private struct MReclaimsBottomSafeArea: ViewModifier {
+    @State private var bottomSafeArea: CGFloat = 0
+    @State private var windowBottomSafeArea: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, -MKeyBarBottomInset.reclaimed(safeAreaBottom: bottomSafeArea,
+                                                            containerBottom: windowBottomSafeArea))
+            // 量的是收回之后、仍在安全区内的这一块（见 `MKeyBar` 同一处）。
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }
+            .background { MWindowBottomInsetProbe { windowBottomSafeArea = $0 } }
+    }
+}
+
 nonisolated enum MKeyBarBottomInset {
     static let kept: CGFloat = 10
 

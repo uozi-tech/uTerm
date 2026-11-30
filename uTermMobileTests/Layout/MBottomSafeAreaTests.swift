@@ -83,6 +83,48 @@ final class MBottomSafeAreaTests: XCTestCase {
         XCTAssertEqual(gap, 6, accuracy: 0.5, "安全区比要留的还小时照安全区留")
     }
 
+    // MARK: - 文件页底栏
+
+    private struct FilesFooterHarness: View {
+        let probe: Probe
+        var body: some View {
+            VStack(spacing: 0) {
+                Color.blue
+                FilesFooterBar(count: 38, onUpload: {}, onRowFrame: { probe.rowFrame = $0 })
+            }
+        }
+    }
+
+    /// 文件页底栏按钮那一行的下沿离窗口底边多远。
+    private func filesFooterBottomGap(bottomInset: CGFloat) async throws -> CGFloat {
+        defer { MobileProbeWindow.closeAll() }
+        let probe = Probe()
+        let size = CGSize(width: 600, height: 400)
+        let (window, hosting) = MobileProbeWindow.make(
+            size: size, placement: .visibleOnScreen, isolateHost: true,
+            rootView: FilesFooterHarness(probe: probe).environment(\.mAccent, M.accent))
+        hosting.safeAreaRegions = .container
+        hosting.additionalSafeAreaInsets.bottom = bottomInset - window.safeAreaInsets.bottom
+        hosting.view.setNeedsLayout()
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(hosting.view.safeAreaInsets.bottom, bottomInset, accuracy: 0.5, "没设上底部安全区")
+        XCTAssertGreaterThan(probe.rowFrame.height, 0, "没量到底栏")
+        return size.height - probe.rowFrame.maxY
+    }
+
+    /// 2026-11-30 Duo 截图：文件页底栏下面空着 Home 条那一整截（键盘条早就收回了，底栏没有）。
+    func testFilesFooterReclaimsMostOfTheHomeIndicatorInset() async throws {
+        let gap = try await filesFooterBottomGap(bottomInset: 34)
+        XCTAssertEqual(gap, FilesFooterBar.verticalPadding + MKeyBarBottomInset.kept, accuracy: 0.5,
+                       "底栏按钮下面只留边距 + \(MKeyBarBottomInset.kept)pt，实际 \(gap)pt")
+    }
+
+    func testFilesFooterKeepsTheSmallerInsetAsIs() async throws {
+        let gap = try await filesFooterBottomGap(bottomInset: 6)
+        XCTAssertEqual(gap, FilesFooterBar.verticalPadding + 6, accuracy: 0.5, "安全区比要留的还小时照安全区留")
+    }
+
     /// 真弹系统键盘：键盘条整个在键盘上面（实机反馈：键盘弹起时键盘条躲到了键盘后面）。
     /// 模拟器接着硬件键盘时不弹，跳过（到真机上跑）。
     func testKeyBarStaysAboveTheSoftwareKeyboard() async throws {

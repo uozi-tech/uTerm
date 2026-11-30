@@ -117,21 +117,7 @@ struct FilesSessionBody: View {
     }
 
     private var footerBar: some View {
-        HStack(spacing: 10) {
-            Text("\(UFormat.count(controller.entries.count)) 项").font(M.mono(12.5)).foregroundStyle(M.text3)
-                .fixedSize()
-            Spacer()
-            // 提示只是锦上添花：一行放不下（窄屏、译文长）就不显示，别把底栏挤成好几行。
-            ViewThatFits(in: .horizontal) {
-                Text("长按文件查看操作").font(M.sans(11.5)).foregroundStyle(M.text4).lineLimit(1)
-                Color.clear.frame(width: 0, height: 0)
-            }
-            MBtn(title: String(localized: "上传", comment: "上传文件"), icon: "upload", kind: .tinted, height: 36) { showImporter = true }
-                .fixedSize()
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
-        .overlay(alignment: .top) { Rectangle().fill(M.divider).frame(height: 1) }
+        FilesFooterBar(count: controller.entries.count) { showImporter = true }
     }
 
     // 路径面包屑（设计稿 SftpBody 顶部 `/ › home › user`），可点段跳转。
@@ -334,5 +320,37 @@ private struct FilesDeletionBanner: View {
         .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.list))
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// 文件页底栏：条目数、操作提示、上传。
+struct FilesFooterBar: View {
+    let count: Int
+    let onUpload: () -> Void
+    /// 测试读：按钮那一行（不含上下边距）在全局坐标里的位置。
+    var onRowFrame: ((CGRect) -> Void)? = nil
+
+    static let verticalPadding: CGFloat = 10
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("\(UFormat.count(count)) 项").font(M.mono(12.5)).foregroundStyle(M.text3)
+                .fixedSize()
+            Spacer()
+            // 提示只是锦上添花：一行放不下（窄屏、译文长）就不显示，别把底栏挤成好几行。
+            ViewThatFits(in: .horizontal) {
+                Text("长按文件查看操作").font(M.sans(11.5)).foregroundStyle(M.text4).lineLimit(1)
+                Color.clear.frame(width: 0, height: 0)
+            }
+            MBtn(title: String(localized: "上传", comment: "上传文件"), icon: "upload", kind: .tinted, height: 36, action: onUpload)
+                .fixedSize()
+        }
+        // 两端按屏幕下面的圆角让开，下面伸进 Home 条那一截（同键盘条；2026-11-30 Duo 截图：底栏下面空着一整截）。
+        .mBottomRowPadding(16)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onRowFrame?($0) }
+        .padding(.vertical, Self.verticalPadding)
+        .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
+        .overlay(alignment: .top) { Rectangle().fill(M.divider).frame(height: 1) }
+        .mReclaimsBottomSafeArea()
     }
 }
