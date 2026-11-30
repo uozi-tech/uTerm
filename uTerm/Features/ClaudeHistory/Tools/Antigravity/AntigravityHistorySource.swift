@@ -397,9 +397,53 @@ actor AntigravityHistorySource: AgentHistorySource {
         statusLine.installed(at: path)
     }
 
+    /// 状态栏转接存下的（uTerm 起的 `agy` 跑着时一直在写）与现读的（`AntigravityQuotaProbe`）按时间窗取更新的
+    /// （`merging`，同 Claude 的 `/usage` 缓存）。两份都旧过 `quotaProbeAfter` 时在后台现读一次，这一次先照旧返回，
+    /// 读到了下一次刷新就有。侧栏底部露着才会来问，所以只在有人看的时候起 `agy`。
     func statusLineSnapshot() async -> AgentStatusLineSnapshot? {
         guard let home = try? await homeDirectory() else { return nil }
-        return await AgentStatusLineBridge.readSnapshot(.antigravity, provider: provider, home: home)
+        let statusLine = await AgentStatusLineBridge.readSnapshot(.antigravity, provider: provider, home: home)
+        let probed = await AntigravityQuotaProbe.read(provider: provider, home: home)
+        let newest = [statusLine?.rateLimits == nil ? nil : statusLine?.at, probed?.at].compactMap { $0 }.max()
+        startQuotaProbeIfStale(newest: newest, home: home)
+        guard statusLine != nil || probed != nil else { return nil }
+        return (statusLine ?? AgentStatusLineSnapshot()).merging(usageCache: probed)
+    }
+
+    /// 额度读数旧过这么久就现读一次。
+    nonisolated static let quotaProbeAfter: TimeInterval = 5 * 60
+    /// 现读没读到（没登录、断线、超时）之后隔这么久再试。
+    nonisolated static let quotaProbeRetry: TimeInterval = 15 * 60
+
+    private var quotaProbe: Task<Void, Never>?
+    /// 上一次现读是什么时候开始的、之后多久内不再试。
+    private var quotaProbeHold: (since: Date, interval: TimeInterval)?
+    /// 这台主机上起不了 `agy`（没装、给不了伪终端）：不再试。
+    private var quotaProbeUnavailable = false
+
+    private func startQuotaProbeIfStale(newest: Date?, home: String, now: Date = Date()) {
+        guard quotaProbe == nil, !quotaProbeUnavailable, cliState.withLock({ $0.isInstalled }) else { return }
+        if let newest, now.timeIntervalSince(newest) < Self.quotaProbeAfter { return }
+        if let hold = quotaProbeHold, now.timeIntervalSince(hold.since) < hold.interval { return }
+        quotaProbeHold = (now, Self.quotaProbeAfter)
+        quotaProbe = Task { await self.runQuotaProbe(home: home) }
+    }
+
+    private func runQuotaProbe(home: String) async {
+        defer { quotaProbe = nil }
+        switch try? await AntigravityQuotaProbe.run(provider: provider, home: home) {
+        case .read?:
+            break
+        case .unavailable?:
+            quotaProbeUnavailable = true
+        case .noQuota?, nil:
+            quotaProbeHold = (Date(), Self.quotaProbeRetry)
+        }
+    }
+
+    /// 等正在进行的现读结束（测试用）。
+    func waitForQuotaProbe() async {
+        await quotaProbe?.value
     }
 }
 

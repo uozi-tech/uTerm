@@ -147,7 +147,7 @@ nonisolated enum AgentStatusLineBridge {
         })
     }
 
-    private static func createDirectories(_ directory: String, provider: any SFTPProviding) async throws {
+    static func createDirectories(_ directory: String, provider: any SFTPProviding) async throws {
         if (try? await provider.stat(directory)) != nil { return }
         var path = ""
         for component in directory.split(separator: "/") {
@@ -156,7 +156,7 @@ nonisolated enum AgentStatusLineBridge {
         }
     }
 
-    private static func writeIfChanged(_ path: String, _ data: Data, provider: any SFTPProviding) async throws {
+    static func writeIfChanged(_ path: String, _ data: Data, provider: any SFTPProviding) async throws {
         if let existing = try? await provider.download(remotePath: path, maximumBytes: 1 << 20), existing == data { return }
         try await provider.write(path, data: data)
     }
