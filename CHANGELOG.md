@@ -2,6 +2,38 @@
 
 每个发布版本面向用户的改动。macOS 版是 `uTerm`，iOS / iPadOS 版是 `uTermMobile`，两者版本号前两段一致、各自递增 patch。
 
+## uTerm 2.6.1 (build 1763) - 2026-11-30
+
+新功能
+- 界面新增 13 种语言：العربية、Deutsch、Français、Español、Português (Brasil)、Italiano、Русский、Українська、Polski、Nederlands、Svenska、Türkçe、Tiếng Việt，可在「设置 › 外观 › 语言」里选。阿拉伯语下整个界面从右往左排，终端、命令和代码仍从左往右。
+- 控制台：Claude 能自己压缩上下文，uTerm 等它这一轮做完，替它在终端里输入 `/compact`。
+
+改进
+- 控制台顶栏的「重新启动」「停止」只留图标，「⋯」菜单换成和别处一致的样式。
+- Code 侧栏的对话列表滚动更流畅。
+
+修复
+- 控制另一台 Mac 的控制台时，发出消息后输入框马上清空，Claude 一直在输出时也不再留着。
+- 重新启动控制台时，顶栏不再闪出一个「正在启动…」按钮。
+- 运行中的对话不再被挤到分组第一行。
+- Antigravity 派出的子代理对话不再出现在 Code 侧栏里。
+
+## uTermMobile 2.6.1 (build 1763) - 2026-11-30
+
+新功能
+- 界面新增 13 种语言：العربية、Deutsch、Français、Español、Português (Brasil)、Italiano、Русский、Українська、Polski、Nederlands、Svenska、Türkçe、Tiếng Việt，跟随系统里给 uTerm 设的语言。阿拉伯语下整个界面和手势方向从右往左，终端、命令和代码仍从左往右。
+- 控制台：Claude 能自己压缩上下文，Mac 上的 uTerm 替它在终端里输入 `/compact`（Mac 也要更新到 2.6.1）。
+
+改进
+- 控制台里的 Claude 要在 Mac 的终端里确认时，自动打开那个终端；Claude 连上聊天后再切回聊天。
+- 主机页「我的 Mac」的扫码配对按钮在英文、日文、韩文等语言下改用短词。
+- Code 侧栏的对话列表滚动更流畅。
+
+修复
+- 控制台发出消息后输入框马上清空；Claude 一直在输出（比如 `/compact`）时，文字不再留在输入框里、发送键也不再一直灰着。
+- 运行中的对话不再被挤到分组第一行。
+- Antigravity 派出的子代理对话不再出现在 Code 侧栏里。
+
 ## uTerm 2.6.0 (build 1746) - 2026-11-29
 
 新功能
