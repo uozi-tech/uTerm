@@ -10,7 +10,7 @@ AI 助手；手机或另一台 Mac 还能经局域网或自建中继远程控制
 
 - macOS 26 及以上（Apple 芯片）
 - iOS / iPadOS 18 及以上
-- 界面语言：简体中文、English、繁體中文、日本語、한국어（跟随系统；Mac 上可在「设置 › 外观 › 语言」单独指定）
+- 界面语言：简体中文、English、繁體中文、日本語、한국어、العربية、Deutsch、Français、Español、Português (Brasil)、Italiano、Русский、Українська、Polski、Nederlands、Svenska、Türkçe、Tiếng Việt（跟随系统；Mac 上可在「设置 › 外观 › 语言」单独指定）
 
 ## 从源码构建
 

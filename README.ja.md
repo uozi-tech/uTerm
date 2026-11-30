@@ -11,7 +11,7 @@ macOS と iOS / iPadOS のためのサーバ作業環境です。SSH ターミ�
 
 - macOS 26 以降（Apple シリコン）
 - iOS / iPadOS 18 以降
-- 表示言語：简体中文、English、繁體中文、日本語、한국어（システムの設定に従います。Mac では「設定 › 外観 › 言語」で個別に指定できます）
+- 表示言語：简体中文、English、繁體中文、日本語、한국어、العربية、Deutsch、Français、Español、Português (Brasil)、Italiano、Русский、Українська、Polski、Nederlands、Svenska、Türkçe、Tiếng Việt（システムの設定に従います。Mac では「設定 › 外観 › 言語」で個別に指定できます）
 
 ## ソースからビルドする
 

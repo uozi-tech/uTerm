@@ -11,7 +11,7 @@ integrated as a Swift package through [libghostty-spm](https://github.com/Lakr23
 
 - macOS 26 or later (Apple silicon)
 - iOS / iPadOS 18 or later
-- Interface languages: 简体中文, English, 繁體中文, 日本語, 한국어 (follows the system; on Mac you can pick one separately in Settings › Appearance › Language)
+- Interface languages: 简体中文, English, 繁體中文, 日本語, 한국어, العربية, Deutsch, Français, Español, Português (Brasil), Italiano, Русский, Українська, Polski, Nederlands, Svenska, Türkçe, Tiếng Việt (follows the system; on Mac you can pick one separately in Settings › Appearance › Language)
 
 ## Building from Source
 

@@ -10,7 +10,7 @@ AI 도우미를 제공하며, 휴대폰이나 다른 Mac에서 로컬 네트워�
 
 - macOS 26 이상(Apple 실리콘)
 - iOS / iPadOS 18 이상
-- 인터페이스 언어: 简体中文, English, 繁體中文, 日本語, 한국어(시스템 설정을 따르며, Mac에서는 ‘설정 › 모양 › 언어’에서 따로 지정할 수 있습니다)
+- 인터페이스 언어: 简体中文, English, 繁體中文, 日本語, 한국어, العربية, Deutsch, Français, Español, Português (Brasil), Italiano, Русский, Українська, Polski, Nederlands, Svenska, Türkçe, Tiếng Việt(시스템 설정을 따르며, Mac에서는 ‘설정 › 모양 › 언어’에서 따로 지정할 수 있습니다)
 
 ## 소스에서 빌드하기
 
