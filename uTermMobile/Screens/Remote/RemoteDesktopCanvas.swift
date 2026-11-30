@@ -39,6 +39,9 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var keyboardTrackpad: RemoteKeyboardTrackpadMode = .defaultValue
     /// 视频帧的像素尺寸（开流后才有）。画面接近一比一时按它排（`RemoteDesktopViewport.nativeSize`）。
     var streamPixels: CGSize?
+    /// 画布在屏幕上的那一格（全局坐标）。键盘弹起时画布大小不变、整块上移，系统不会因为只挪了位置就重新排版，
+    /// 而画面四角离屏幕圆角多远（`screenCorners`）跟着位置变：变了就请它重排一次。
+    var placement: CGRect = .zero
 
     func makeUIView(context: Context) -> RemoteDesktopCanvasView {
         let view = RemoteDesktopCanvasView(session: session, keys: keys)
@@ -60,6 +63,10 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.updateStreamPixels(streamPixels)
         view.setTouchMode(touchMode)
         view.setKeyboardTrackpad(touchMode ? .caret : keyboardTrackpad)
+        if view.placement != placement {
+            view.placement = placement
+            view.setNeedsLayout()
+        }
     }
 
     static func dismantleUIView(_ view: RemoteDesktopCanvasView, coordinator: ()) {
@@ -99,6 +106,8 @@ final class RemoteDesktopCanvasView: UIView {
     /// 见 `BackgroundExtensionProbeTests`），看真显示器留的黑边照旧是黑的；只有让开时空出的缝在它的范围里。
     /// iOS 26 之前没有，缝是黑的。
     private var extensionView: UIView?
+    /// 见 `RemoteDesktopCanvas.placement`。
+    var placement: CGRect = .zero
     private let cursorLayer = CAShapeLayer()
     private let keyInput = RemoteKeyInputView()
     /// 量画布四角落在多大的屏幕圆角里（见 `screenCornerRadius`）。不画东西、不接触摸。
