@@ -103,7 +103,9 @@ final class GhosttyScrollEdgeTests: XCTestCase {
             for (index, want) in [60, 120, 180].enumerated() where abs(v - want) <= 22 { return index }
             return nil
         }
-        if max(r, g, b) < 30 || min(r, g, b) > 238 { return -1 }
+        // 深色底 #1C1C1E（28, 28, 30）：上限取到行号色最暗那档的下沿（60 − 22 = 38）之下。原来是 < 30，
+        // 底色从 #141414 调成面板色后整片底色被认成混色（2026-12-01 全量里这组全红）。
+        if max(r, g, b) < 38 || min(r, g, b) > 238 { return -1 }
         guard let lr = level(r), let lg = level(g), let lb = level(b) else { return -2 }
         return lr + 3 * lg + 9 * lb
     }
