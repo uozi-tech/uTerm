@@ -99,6 +99,9 @@ final class RemoteHostConnection {
     /// 定时看屏上有没有验证框（开着桌面流、对端认得时才挂）与上次报出去的框。
     private var authPromptWatch: Task<Void, Never>?
     private var lastAuthPrompt: RemoteDesktopAuthPrompt?
+    /// 试过、发现不收密码的框（窗口号）：不再报给主控端。进程名认不出框里有没有密码框（沙盒里 AX 读不到），
+    /// 只有叫到前台、改用密码之后才知道。
+    private var nonPasswordAuthPrompts: Set<UInt32> = []
     /// 正在回应验证框（切前台、打字、等结果）：同时来的第二个请求直接拒掉。
     private var authPromptInFlight = false
     /// 光标形状的轮询（开流请求要了 `cursorImages` 才挂）与上次发出的形状。
@@ -1316,10 +1319,10 @@ extension RemoteHostConnection {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.authPromptPollInterval)
                 guard let self, let controller, !Task.isCancelled else { return }
-                let prompt = controller.isLocked ? nil : controller.currentAuthPrompt()
+                let prompt = self.reportableAuthPrompt(controller)
                 guard prompt != self.lastAuthPrompt else { continue }
                 if let prompt {
-                    AppLogger.info("远程桌面：Mac 上出现验证框（\(prompt.kind.rawValue)）", category: RemoteLog.category)
+                    AppLogger.notice("远程桌面：Mac 上出现验证框（\(prompt.kind.rawValue)）", category: RemoteLog.category)
                 }
                 self.sendScreenState()
             }
@@ -1328,10 +1331,18 @@ extension RemoteHostConnection {
 
     static let authPromptPollInterval: Duration = .milliseconds(500)
 
+    /// 要报给主控端的框：锁屏上不报（先解锁），试过不收密码的不报。
+    private func reportableAuthPrompt(_ controller: any RemoteScreenController) -> RemoteDesktopAuthPrompt? {
+        guard !controller.isLocked, let prompt = controller.currentAuthPrompt(),
+              !nonPasswordAuthPrompts.contains(prompt.id) else { return nil }
+        return prompt
+    }
+
     private func teardownScreenControl() {
         authPromptWatch?.cancel()
         authPromptWatch = nil
         lastAuthPrompt = nil
+        nonPasswordAuthPrompts.removeAll()
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         lockObservers.removeAll()
         if let controller = server.screenController {
@@ -1354,7 +1365,7 @@ extension RemoteHostConnection {
             unlockAvailable: server.desktopEnvironment.isUnlockEnabled() && (server.desktopViewer?.canControl ?? false))
         if peerSupportsAuthPrompt {
             // 锁屏上不会有这类框；即使有也先解锁。
-            state.authPrompt = state.locked ? nil : controller.currentAuthPrompt()
+            state.authPrompt = reportableAuthPrompt(controller)
             lastAuthPrompt = state.authPrompt
         }
         link.send(RemoteMessage(.desktopScreenState, channel: channel, payload: RemoteJSON.encode(state)))
@@ -1428,7 +1439,8 @@ extension RemoteHostConnection {
             let attempt = await controller.answerAuthPrompt(id: request.promptID, action: request.action,
                                                             password: password)
             authPromptInFlight = false
-            AppLogger.info("远程桌面：验证框回应结果 \(String(describing: attempt))", category: RemoteLog.category)
+            if attempt == .noPasswordField { nonPasswordAuthPrompts.insert(request.promptID) }
+            AppLogger.notice("远程桌面：验证框回应结果 \(String(describing: attempt))", category: RemoteLog.category)
             guard !isClosed, desktop?.channel == channel else { return }
             reply(Self.authPromptOutcome(attempt))
             sendScreenState()
@@ -1442,6 +1454,7 @@ extension RemoteHostConnection {
         case .cancelled: .cancelled
         case .gone: .gone
         case .notFocused: .notFocused
+        case .noPasswordField: .noPasswordField
         }
     }
 

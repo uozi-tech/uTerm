@@ -28,8 +28,11 @@ nonisolated enum RemoteAuthPromptAttempt: Equatable, Sendable {
     case cancelled
     /// 那个框已经不在了。
     case gone
-    /// 没能把框切到前台、或没找到获得焦点的密码框：没有输密码。
+    /// 没能把框切到前台、或中途焦点被抢走：没有输密码（或只输了一部分、没回车）。
     case notFocused
+    /// 框到了前台，但改用密码那一步之后它自己的密码框没有获得焦点：这个框不收密码
+    /// （只是个提示，比如「无法解锁磁盘」；或只认指纹）。没有输密码。
+    case noPasswordField
 }
 
 /// 在屏上找验证框。
@@ -67,15 +70,20 @@ nonisolated enum RemoteAuthPromptDetector {
 /// 回应验证框：切到前台、改用密码、填密码、确认；或者取消。密码来自主控端、走加密信道传来，只在内存里用一次，
 /// 不保存、不记日志。
 ///
-/// **任何一个按键发出去之前都核对**：框还是同一个、它的进程在前台、（打密码时）安全输入开着。框弹出来时常常不在
-/// 前台（探针实测），直接发键会打进当时的前台 App；中途 Mac 前的人点走了也一样。核对不过就停手、报 `notFocused`。
+/// **任何一个按键发出去之前都核对**：框还是同一个、它的进程在前台、（打密码时）安全输入开着**而且是这个框的进程开的**。
+/// 框弹出来时常常不在前台（探针实测），直接发键会打进当时的前台 App；中途 Mac 前的人点走了也一样。核对不过就停手。
+///
+/// 只看「安全输入开着」不够（2026-11-30 实测事故）：安全输入是全局的，1Password、终端的「安全键盘输入」等别的程序
+/// 开着它时，一个不收密码的 SecurityAgent 提示框（「无法解锁磁盘 Data」，只有「好」）也能过核对，密码被打进那个提示框、
+/// 回车把它点掉，还报成了「通过」。所以要核对开着安全输入的进程（`kCGSSessionSecureInputPID`）就是框的进程。
 nonisolated enum RemoteAuthPromptTypist {
     /// 系统能力，测试换成假的。在主线程上用：前台 App 靠主线程 run loop 上的通知更新。
     @MainActor
     struct Environment {
         var window: () -> RemoteAuthPromptWindow?
         var frontPID: () -> pid_t?
-        var secureInput: () -> Bool
+        /// 开着安全输入的进程；没开为 nil。密码框获得焦点时就是框自己的进程（SecurityAgent / coreautha 都实测过）。
+        var secureInputOwner: () -> pid_t?
         var click: (CGPoint) -> Void
         var key: (CGKeyCode, CGEventFlags) -> Void
         /// 打一个字符（Unicode 方式，不受键盘布局影响）。
@@ -102,7 +110,8 @@ nonisolated enum RemoteAuthPromptTypist {
         if action == .fill, password?.isEmpty ?? true { return .notFocused }
         func sameWindow() -> Bool { env.window()?.id == window.id }
         func inFront() -> Bool { sameWindow() && env.frontPID() == window.pid }
-        func readyForPassword() -> Bool { inFront() && env.secureInput() }
+        func passwordFocused() -> Bool { env.secureInputOwner() == window.pid }
+        func readyForPassword() -> Bool { inFront() && passwordFocused() }
         /// 每 100ms 看一次，最多等 `limit`。
         func wait(_ limit: Duration, until condition: () -> Bool) async -> Bool {
             var waited: Duration = .zero
@@ -130,7 +139,7 @@ nonisolated enum RemoteAuthPromptTypist {
         let password = password ?? ""
 
         // 2. 让密码框获得焦点。
-        if !env.secureInput() {
+        if !passwordFocused() {
             switch window.kind {
             case .localAuthentication:
                 // Touch ID 那一页：回车 = 默认按钮「使用密码…」，之后密码框自己获得焦点。
@@ -142,7 +151,8 @@ nonisolated enum RemoteAuthPromptTypist {
             _ = await wait(.milliseconds(1500)) { readyForPassword() || !sameWindow() }
         }
         guard sameWindow() else { return .gone }
-        guard readyForPassword() else { return .notFocused }
+        guard inFront() else { return .notFocused }
+        guard readyForPassword() else { return .noPasswordField }
 
         // 3. 清掉框里已有的字符，逐字打密码（每个字之前都核对一次），回车。
         env.key(keyA, .maskCommand)
@@ -171,7 +181,7 @@ extension RemoteAuthPromptTypist.Environment {
         return Self(
             window: { RemoteAuthPromptDetector.current() },
             frontPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
-            secureInput: { IsSecureEventInputEnabled() },
+            secureInputOwner: { RemoteSecureInput.owner() },
             click: { point in
                 let origin = CGEvent(source: nil)?.location
                 CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point,
@@ -210,6 +220,16 @@ extension RemoteAuthPromptTypist.Environment {
                 }
             },
             sleep: { try? await Task.sleep(for: $0) })
+    }
+}
+
+/// 开着安全输入的进程。
+nonisolated enum RemoteSecureInput {
+    static func owner() -> pid_t? {
+        guard IsSecureEventInputEnabled(),
+              let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              let pid = (session["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        return pid
     }
 }
 

@@ -347731,6 +347731,112 @@
         }
       }
     },
+    "那个框不收密码（可能只是个提示，或只认指纹），密码没有输入。请在画面上直接处理它。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تقبل نافذة الحوار هذه كلمة سر (قد تكون مجرد إشعار، أو تقبل Touch ID فقط)، لذلك لم يتم إدخال كلمة السر. تعامل معها مباشرةً على الشاشة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Dialog nimmt kein Passwort an (vielleicht nur ein Hinweis oder nur Touch ID), daher wurde kein Passwort eingegeben. Bearbeite ihn direkt auf dem Bildschirm."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That dialog doesn't take a password (it may just be a notice, or accept Touch ID only), so no password was entered. Handle it directly on screen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese cuadro no admite contraseña (puede ser solo un aviso o aceptar solo Touch ID), así que no se introdujo ninguna contraseña. Gestiónalo directamente en la pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette fenêtre n'accepte pas de mot de passe (simple avis, ou Touch ID uniquement) : aucun mot de passe n'a été saisi. Traitez-la directement à l'écran."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quella finestra non accetta password (forse è solo un avviso o accetta solo Touch ID), quindi non è stata inserita alcuna password. Gestiscila direttamente sullo schermo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "そのダイアログはパスワードを受け付けません（お知らせだけか、指紋のみの可能性があります）。パスワードは入力していません。画面上で直接操作してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그 창은 암호를 받지 않습니다(단순 알림이거나 지문만 허용할 수 있음). 암호를 입력하지 않았습니다. 화면에서 직접 처리하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dat venster accepteert geen wachtwoord (misschien alleen een melding, of alleen Touch ID), dus er is geen wachtwoord ingevoerd. Handel het direct op het scherm af."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To okno nie przyjmuje hasła (może to tylko komunikat albo akceptuje wyłącznie Touch ID), więc hasło nie zostało wpisane. Obsłuż je bezpośrednio na ekranie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Essa caixa não aceita senha (pode ser só um aviso ou aceitar apenas Touch ID), então nenhuma senha foi digitada. Resolva-a diretamente na tela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это окно не принимает пароль (возможно, это просто уведомление или оно принимает только Touch ID), поэтому пароль не введён. Обработайте его прямо на экране."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den rutan tar inte emot lösenord (kanske bara ett meddelande, eller endast Touch ID), så inget lösenord angavs. Hantera den direkt på skärmen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu pencere parola kabul etmiyor (yalnızca bir bildirim olabilir ya da yalnızca Touch ID kabul ediyor), bu yüzden parola girilmedi. Doğrudan ekranda halledin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це вікно не приймає пароль (можливо, це лише сповіщення або воно приймає тільки Touch ID), тому пароль не введено. Обробіть його безпосередньо на екрані."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hộp thoại đó không nhận mật khẩu (có thể chỉ là thông báo, hoặc chỉ chấp nhận Touch ID), nên mật khẩu chưa được nhập. Hãy xử lý trực tiếp trên màn hình."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那個視窗不接受密碼（可能只是提示，或只接受指紋），密碼沒有輸入。請直接在畫面上處理它。"
+          }
+        }
+      }
+    },
     "那个验证框已经关了。" : {
       "localizations" : {
         "ar" : {

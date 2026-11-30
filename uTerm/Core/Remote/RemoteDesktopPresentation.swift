@@ -257,6 +257,7 @@ extension RemoteDesktopAuthPromptResult.Outcome {
         case .rejected: return String(localized: "密码不对，那个验证框还在，请重试。")
         case .gone: return String(localized: "那个验证框已经关了。")
         case .notFocused: return String(localized: "没能把验证框切到前台，密码没有输入（免得打进别的 App）。可以在画面上点一下那个框再试。")
+        case .noPasswordField: return String(localized: "那个框不收密码（可能只是个提示，或只认指纹），密码没有输入。请在画面上直接处理它。")
         case .notAllowed: return String(localized: "Mac 当前不允许远程填写密码。")
         case .timedOut: return String(localized: "等不到结果，请看一下画面再试。")
         }

@@ -62,7 +62,12 @@ final class RemoteAuthPromptTests: XCTestCase {
 
         var window: RemoteAuthPromptWindow?
         var front: pid_t? = 99
+        /// 框自己的密码框获得了焦点（安全输入由框的进程开着）。
         var secure = false
+        /// 别的程序（1Password、终端的「安全键盘输入」）开着安全输入。
+        var foreignSecureInput = false
+        /// 框里有没有密码框。没有的是提示框：回车 = 默认按钮「好」，把框关掉。
+        var hasPasswordField = true
         var actions: [Action] = []
         /// 点框后它会不会到前台。
         var clickFocuses = true
@@ -84,12 +89,15 @@ final class RemoteAuthPromptTests: XCTestCase {
             RemoteAuthPromptTypist.Environment(
                 window: { self.window },
                 frontPID: { self.front },
-                secureInput: { self.secure },
+                secureInputOwner: {
+                    if self.secure, let window = self.window { return window.pid }
+                    return self.foreignSecureInput ? 555 : nil
+                },
                 click: { point in
                     self.actions.append(.click(point))
                     guard self.clickFocuses, let window = self.window, window.bounds.contains(point) else { return }
                     self.front = window.pid
-                    self.secure = self.focusLandsInPassword
+                    self.secure = self.hasPasswordField && self.focusLandsInPassword
                 },
                 key: { code, flags in
                     self.actions.append(.key(code, flags))
@@ -99,8 +107,13 @@ final class RemoteAuthPromptTests: XCTestCase {
                         self.window = nil
                         self.front = 99
                         self.secure = false
+                    case RemoteAuthPromptTypist.returnKey where !self.secure && !self.hasPasswordField:
+                        self.window = nil  // 提示框的「好」
+                        self.front = 99
                     case RemoteAuthPromptTypist.returnKey where !self.secure:
                         self.secure = true  // 「使用密码…」
+                    case RemoteAuthPromptTypist.tab where self.hasPasswordField:
+                        self.secure = true  // 用户名框 → 密码框
                     case RemoteAuthPromptTypist.returnKey:
                         if self.typed == self.rightPassword {
                             self.window = nil
@@ -157,6 +170,39 @@ final class RemoteAuthPromptTests: XCTestCase {
                                                           environment: system.environment)
         XCTAssertEqual(outcome, .notFocused)
         XCTAssertEqual(system.actions.count, 1, "只点了一下，没有任何按键：按键会落进当时的前台 App")
+    }
+
+    /// 2026-11-30 实测事故：屏上是 SecurityAgent 的「无法解锁磁盘」提示（只有「好」），1Password 之类开着安全输入。
+    /// 旧的核对只看「安全输入开着」，密码打进了提示框、回车把它点掉，还报成「通过」。
+    func test_never_types_into_a_prompt_without_password_field_while_another_app_holds_secure_input() async {
+        let system = FakeSystem(kind: .authorization)
+        system.hasPasswordField = false
+        system.foreignSecureInput = true
+        let outcome = await RemoteAuthPromptTypist.answer(promptID: 7, action: .fill, password: "hunter2",
+                                                          environment: system.environment)
+        XCTAssertEqual(outcome, .noPasswordField)
+        XCTAssertTrue(system.typedCharacters.isEmpty, "一个字都不打")
+        XCTAssertFalse(system.actions.contains(.key(RemoteAuthPromptTypist.returnKey, [])), "也不回车点掉提示框")
+        XCTAssertFalse(system.actions.contains(.key(RemoteAuthPromptTypist.keyA, .maskCommand)))
+        XCTAssertNotNil(system.window, "提示框留给用户自己处理")
+    }
+
+    func test_admin_prompt_with_focus_in_user_name_tabs_to_password() async {
+        let system = FakeSystem(kind: .authorization)
+        system.focusLandsInPassword = false
+        system.foreignSecureInput = true
+        let outcome = await RemoteAuthPromptTypist.answer(promptID: 7, action: .fill, password: "hunter2",
+                                                          environment: system.environment)
+        XCTAssertEqual(outcome, .accepted, "别的程序开着安全输入也不妨碍：认的是框自己的密码框")
+        let tab = system.actions.firstIndex(of: .key(RemoteAuthPromptTypist.tab, []))
+        let firstType = system.actions.firstIndex { if case .type = $0 { true } else { false } }
+        XCTAssertLessThan(tab ?? .max, firstType ?? .min)
+    }
+
+    func test_unknown_outcome_from_a_newer_mac_decodes_as_timed_out() throws {
+        let json = #"{"requestID":"6F9619FF-8B86-D011-B42D-00C04FC964FF","outcome":"somethingNew"}"#
+        let result = try RemoteJSON.decode(RemoteDesktopAuthPromptResult.self, from: Data(json.utf8))
+        XCTAssertEqual(result.outcome, .timedOut)
     }
 
     func test_stops_typing_when_focus_is_lost_midway() async {
@@ -265,6 +311,30 @@ final class RemoteAuthPromptTests: XCTestCase {
         XCTAssertEqual(outcome, .rejected)
         XCTAssertNotNil(outcome.failureMessage)
         XCTAssertNotNil(session.screen.authPrompt)
+    }
+
+    func test_prompt_without_password_field_is_no_longer_reported_end_to_end() async throws {
+        let mac = FakeDesktopMac()
+        mac.screen.locked = false
+        let prompt = RemoteDesktopAuthPrompt(id: 12, kind: .authorization)
+        mac.screen.authPrompt = prompt
+        mac.screen.authPromptAttempt = .noPasswordField
+        let (server, client, session) = try await connect(mac)
+        defer { session.stop(); client.disconnect(); server.stop() }
+        let reported = await waitUntil { session.screen.authPrompt == prompt }
+        XCTAssertTrue(reported)
+
+        let outcome = await session.answerAuthPrompt(prompt, action: .fill, password: "hunter2")
+        XCTAssertEqual(outcome, .noPasswordField)
+        XCTAssertNotNil(outcome.failureMessage)
+        let cleared = await waitUntil { session.screen.authPrompt == nil }
+        XCTAssertTrue(cleared, "框还在屏上，但不再当成要密码的框报")
+        XCTAssertEqual(session.authPromptBanner(macName: "测试 Mac"), .none)
+
+        let next = RemoteDesktopAuthPrompt(id: 13, kind: .localAuthentication)
+        mac.screen.authPrompt = next
+        let again = await waitUntil { session.screen.authPrompt == next }
+        XCTAssertTrue(again, "换了一个框照常报")
     }
 
     func test_setting_off_reports_prompt_but_refuses_to_fill() async throws {

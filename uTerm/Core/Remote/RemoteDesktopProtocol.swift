@@ -283,10 +283,19 @@ nonisolated struct RemoteDesktopAuthPromptResult: Codable, Equatable, Sendable {
         case gone
         /// 没能把框切到前台、或没找到密码输入框：密码没有输，免得打进别的 App。
         case notFocused
+        /// 框在前台，但它没有可填的密码框（只是个提示，或只认指纹）：密码没有输。Mac 之后不再报这个框。
+        /// 老主控端不认这个值，解不开结果、按超时处理。
+        case noPasswordField
         /// Mac 没开远程解锁，或没有「辅助功能」授权，或这台设备不是正在看屏幕的那台。
         case notAllowed
         /// 等不到结果。
         case timedOut
+
+        /// 以后的 Mac 加的新结果，老主控端按「等不到结果」显示，而不是整条结果解不开、干等到超时。
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Outcome(rawValue: raw) ?? .timedOut
+        }
     }
 
     var requestID: UUID

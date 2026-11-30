@@ -1031,3 +1031,17 @@ user 定：局域网里不是自己 iCloud 账户里的 Mac 不要自动发现�
 - 主控端：共用判定 `authPromptBanner` / `failureMessage`（`RemoteDesktopPresentation`）；Mac 窗口底部卡片（现输密码，不保存），iOS 底部卡片（有存过的解锁密码就用面容 ID / 触控 ID 取出，否则弹密码框，现输的顺手存进钥匙串）。都不盖住画面。
 - 验证：`RemoteAuthPromptTests`（13 个：找框、步骤与守卫、回环端到端）；把 `RemoteAuthPrompt.swift` 原样编进探针 App 在真实的框上跑：管理员授权框（不在前台时）输错 → `rejected`（authd `Evaluate denied`）、取消 → `cancelled`（osascript -128）；LocalAuthentication 框（前台是 Finder）输错 → `rejected`（coreauthd `PasscodeRejected`）、取消 → `cancelled`。
 - 没验的：输对密码的 `accepted`（要真密码）；帘幕开着时；经远控进程 + 真机的整条链路；苹果自家 App 发起的带 Touch ID 的 SecurityAgent 框。
+
+### 事故：密码打进了不收密码的提示框（2026-11-30）
+
+- 现象：远控时手机提示「Mac 在请求管理员授权」，填了登录密码，结果「通过」；其实屏上那个框不要密码。
+- 日志（`/usr/bin/log show --predicate 'process == "SecurityAgent"'`）：21:08 `APFSUserAgent` 要解锁一个没有用户的加密卷「Data」，
+  SecurityAgent 的 `DiskUnlock:prompt` 弹出「无法解锁，出了问题」的提示框（只有「好」），一直挂到 21:34 被远控的回车点掉。
+  SecurityAgent 进程里不只有授权框，按进程名认框会把这类提示也当成要密码的框；沙盒里 AX 读不到，事先分不出来。
+- 为什么能打进去：核对写的是 `IsSecureEventInputEnabled()`，它是**全局**的——1Password、终端的「安全键盘输入」等别的程序开着它时，
+  提示框也能过核对。⌘A、Delete、密码、回车全进了提示框，回车 = 「好」，框关了，4 秒内框没了就被报成 `accepted`。
+- 修法：核对**开着安全输入的进程**（`CGSessionCopyCurrentDictionary()` 的 `kCGSSessionSecureInputPID`）就是框的进程。实测
+  （本机 macOS 27.2）：管理员授权框聚焦在密码框时 = SecurityAgent 的 pid；LocalAuthentication 框回车改用密码后 = coreautha 的 pid；
+  沙盒外的命令行工具自己开安全输入时报的是它的负责进程（终端 App）。改用密码那一步之后框的进程没开安全输入，就报 `noPasswordField`
+  （新结果，老主控端解不开、按超时显示），什么都不打；Mac 记下这个窗口号，之后不再把它报成验证框。结果码以后加新值时老主控端按超时显示
+  （`Outcome.init(from:)` 兜底）。
