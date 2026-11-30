@@ -69,18 +69,24 @@ struct HostDetailPanel: View {
     /// 尾部图标复制完整 `user@host:port`；复制后图标短暂变「✓ 已复制」。
     private var endpointLine: some View {
         HStack(spacing: 0) {
-            EndpointCopyChip(text: profile.username, emphasized: false) {
-                copy(profile.username, field: "user")
+            // `user@host:port` 是一个地址，几段拼起来也要按原样从左往右排；从右到左的界面语言下
+            // 只有它和复制图标的相对位置跟着镜像。
+            HStack(spacing: 0) {
+                EndpointCopyChip(text: profile.username, emphasized: false) {
+                    copy(profile.username, field: "user")
+                }
+                Text("@")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(UD.text3)
+                EndpointCopyChip(text: profile.host, emphasized: true) {
+                    copy(profile.host, field: "host")
+                }
+                // U+200E 开头：只有冒号和数字、没有字母的一段，从右到左的界面语言下会排成「22:」。
+                Text(verbatim: "\u{200E}:\(String(profile.port))")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(UD.text3)
             }
-            Text("@")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(UD.text3)
-            EndpointCopyChip(text: profile.host, emphasized: true) {
-                copy(profile.host, field: "host")
-            }
-            Text(":\(String(profile.port))")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(UD.text3)
+            .environment(\.layoutDirection, .leftToRight)
             Spacer(minLength: 6)
             copyAllControl
         }

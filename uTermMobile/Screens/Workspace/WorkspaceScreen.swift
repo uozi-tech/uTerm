@@ -16,6 +16,7 @@ struct WorkspaceScreen: View {
     @Environment(RemoteMacDirectory.self) private var remoteMacs: RemoteMacDirectory?
     @Environment(\.modelContext) private var context
     @Environment(\.mAccent) private var accent
+    @Environment(\.layoutDirection) private var layoutDirection
     @Query(sort: [SortDescriptor(\ServerProfile.sortOrder)]) private var hosts: [ServerProfile]
 
     /// 新建会话抽屉要开的类型（「+」菜单选的）。
@@ -598,7 +599,8 @@ struct WorkspaceScreen: View {
                     // 标签条贴顶时会撑到状态行高度（Duo 竖屏，见 mAvoidsStatusBar），按较高的算。
                     let strip = max(WorkspaceTabStrip.height, chrome.statusRowHeight ?? 0)
                     return WorkspaceTabDragResolver.action(at: point, tabID: id, strips: stripFrames.strips,
-                                                           split: layout, in: workspace, stripHeight: strip)
+                                                           split: layout, in: workspace, stripHeight: strip,
+                                                           layoutDirection: layoutDirection)
                 },
                 onHover: { tabDrag.update($0, in: workspace, move: tabMoveAnimation) },
                 onDrop: { tabDrag.drop($0, in: workspace, move: tabMoveAnimation, land: tabLandAnimation) },
@@ -631,7 +633,9 @@ struct WorkspaceScreen: View {
             DragGesture(minimumDistance: 1, coordinateSpace: .named(WorkspaceTabStrip.coordinateSpace))
                 .onChanged { value in
                     dragging = true
-                    let position = horizontal ? value.location.x : value.location.y
+                    let position = horizontal
+                        ? (layoutDirection == .rightToLeft ? length - value.location.x : value.location.x)
+                        : value.location.y
                     workspace.splitFraction = min(max(position / max(length, 1), 0.25), 0.75)
                 }
                 .onEnded { _ in dragging = false })

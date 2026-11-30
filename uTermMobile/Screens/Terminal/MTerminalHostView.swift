@@ -51,7 +51,10 @@ struct MTerminalHostView: UIViewRepresentable {
         // 键盘默认展开：会话出现即聚焦，无需先点终端（仅激活态、非连接中页期间、已连上、用户没收起——
         // 失败重试成功后失败页换回本视图时走这里）。
         if isActive, autoFocus { DispatchQueue.main.async { controller.focusKeyboard() } }
-        return MTerminalContainerView(terminal: controller.terminal, fontSize: fontSize, isOnScreen: isOnScreen)
+        view.semanticContentAttribute = .forceLeftToRight
+        let container = MTerminalContainerView(terminal: controller.terminal, fontSize: fontSize, isOnScreen: isOnScreen)
+        container.semanticContentAttribute = .forceLeftToRight
+        return container
     }
 
     func updateUIView(_ container: MTerminalContainerView, context: Context) {

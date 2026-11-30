@@ -198,7 +198,7 @@ def main():
 
     h.call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = [t["name"] for t in h.result(2)["result"]["tools"]]
-    check(names == ["reply", "notify", "send_plan_card", "update_plan_item", "download_attachment"], "tool names")
+    check(names == ["reply", "notify", "send_plan_card", "update_plan_item", "compact", "download_attachment"], "tool names")
 
     # start polling
     h.call({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -450,6 +450,48 @@ def main():
     bg_state["status"] = "waiting"
     bg.bridge.deliver(press("skip", "x", "c3"))
     check(len(bg_notes()) == 2, "waiting / blocked (a prompt on screen) still holds")
+
+    # compact: Claude cannot run /compact itself; uTerm types it once the turn that asked has ended
+    comp_recorder = Recorder()
+    comp = Harness(bridge_module, comp_recorder, inbox)
+    comp_state = {"status": "busy", "statusUpdatedAt": int(time.time() * 1000) - 5000}
+    comp.bridge.session_record = lambda: dict(comp_state)
+
+    def compacts():
+        return [p for p in comp_recorder.posts if p.get("kind") == "compact"]
+    comp.call({"jsonrpc": "2.0", "id": 40, "method": "tools/list"})
+    check(any(t["name"] == "compact" for t in comp.result(40)["result"]["tools"]), "compact is listed")
+    comp.call({"jsonrpc": "2.0", "id": 41, "method": "tools/call",
+               "params": {"name": "compact", "arguments": {"keep": "  state.json 路径\n pending_plan\x1b[2J  "}}})
+    check(not comp.result(41)["result"]["isError"], "compact accepted")
+    check(comp.bridge.pending_compact[0] == "state.json 路径 pending_plan [2J", "keep folded to one printable line")
+    comp.bridge.flush_compact()
+    check(compacts() == [], "not typed mid-turn")
+    comp_state["status"] = "idle"
+    comp.bridge.flush_compact()
+    check(compacts() == [], "an idle status from before the request does not count")
+    comp.bridge.held.append({"kind": "message", "messageID": "m1", "text": "hi"})
+    comp_state["statusUpdatedAt"] = int(time.time() * 1000) + 1000
+    comp.bridge.flush_compact()
+    check(compacts() == [], "the maintainer's held message goes first")
+    comp.bridge.held.clear()
+    comp_state["status"] = "shell"
+    comp.bridge.flush_compact()
+    check(compacts() == [{"kind": "compact", "text": "state.json 路径 pending_plan [2J"}],
+          "typed once the turn has ended (shell = background task running is fine)")
+    comp.bridge.flush_compact()
+    check(len(compacts()) == 1 and comp.bridge.pending_compact is None, "typed once")
+    comp.call({"jsonrpc": "2.0", "id": 42, "method": "tools/call",
+               "params": {"name": "compact", "arguments": {"keep": "   "}}})
+    check(comp.result(42)["result"]["isError"], "empty keep is refused")
+    comp.call({"jsonrpc": "2.0", "id": 43, "method": "tools/call",
+               "params": {"name": "compact", "arguments": {"keep": "x" * 1001}}})
+    check(comp.result(43)["result"]["isError"], "overlong keep is refused")
+    comp.bridge.session_record = lambda: None
+    comp.call({"jsonrpc": "2.0", "id": 44, "method": "tools/call",
+               "params": {"name": "compact", "arguments": {"keep": "x"}}})
+    check(comp.result(44)["result"]["isError"] and comp.bridge.pending_compact is None,
+          "without a session status Claude is told to ask the maintainer")
 
     # reading the main loop's transcript tail
     projects = os.path.join(tmp, "projects", "-srv-console")

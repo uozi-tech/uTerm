@@ -60,23 +60,28 @@ enum WorkspaceTabDragResolver {
     @MainActor
     static func action(at point: CGPoint, tabID: UUID, strips: [UUID: MStripFrame],
                        split: WorkspaceSplitGeometry, in workspace: MobileWorkspace,
-                       stripHeight: CGFloat) -> MTabDragAction? {
+                       stripHeight: CGFloat,
+                       layoutDirection: LayoutDirection = .leftToRight) -> MTabDragAction? {
         guard let source = workspace.paneIndex(containing: tabID) else { return nil }
         for pane in workspace.panes {
             guard let strip = strips[pane.id],
                   strip.frame.insetBy(dx: 0, dy: -stripTolerance).contains(point) else { continue }
-            let index = insertionIndex(at: point.x, among: pane.tabIDs.filter { $0 != tabID }, chips: strip.chips)
+            let index = insertionIndex(at: point.x, among: pane.tabIDs.filter { $0 != tabID },
+                                       chips: strip.chips, layoutDirection: layoutDirection)
             return pane.id == workspace.panes[source].id ? .reorder(index: index) : .insert(paneID: pane.id, index: index)
         }
-        return split.target(at: point, tabID: tabID, in: workspace, stripHeight: stripHeight).map(MTabDragAction.split)
+        return split.target(at: point, tabID: tabID, in: workspace, stripHeight: stripHeight,
+                            layoutDirection: layoutDirection).map(MTabDragAction.split)
     }
 
-    /// 落在第几位：数一数中线在手指左边的标签（被拖的那个不算）。被拖的标签让位挪动只会把别的标签推离手指，
+    /// 落在第几位：数一数中线在手指前侧（LTR 为左、RTL 为右）的标签（被拖的那个不算）。被拖的标签让位挪动只会把别的标签推离手指，
     /// 所以位置不会来回跳。还没量到位置的标签按它在条上的先后算（排在已量到的后面）。
-    static func insertionIndex(at x: CGFloat, among ids: [UUID], chips: [UUID: CGRect]) -> Int {
+    static func insertionIndex(at x: CGFloat, among ids: [UUID], chips: [UUID: CGRect],
+                               layoutDirection: LayoutDirection = .leftToRight) -> Int {
         ids.reduce(0) { count, id in
             guard let frame = chips[id] else { return count }
-            return frame.midX < x ? count + 1 : count
+            let precedes = layoutDirection == .rightToLeft ? frame.midX > x : frame.midX < x
+            return precedes ? count + 1 : count
         }
     }
 }
@@ -215,13 +220,14 @@ struct WorkspaceSplitGeometry {
     /// - 否则落在哪一格就并进哪一格；就是它自己那一格则什么也不做。
     @MainActor
     func target(at point: CGPoint, tabID: UUID, in workspace: MobileWorkspace,
-                stripHeight: CGFloat) -> MDropTarget? {
+                stripHeight: CGFloat, layoutDirection: LayoutDirection = .leftToRight) -> MDropTarget? {
         guard let source = workspace.paneIndex(containing: tabID) else { return nil }
-        if workspace.canDock(tabID), let edge = nearestEdge(to: point, stripHeight: stripHeight),
+        let logicalPoint = layoutDirection == .rightToLeft ? CGPoint(x: size.width - point.x, y: point.y) : point
+        if workspace.canDock(tabID), let edge = nearestEdge(to: logicalPoint, stripHeight: stripHeight),
            !isAlready(paneAt: source, docked: edge, workspace: workspace) {
             return .edge(edge)
         }
-        guard let index = rects.firstIndex(where: { $0.contains(point) }), index != source,
+        guard let index = rects.firstIndex(where: { $0.contains(logicalPoint) }), index != source,
               index < workspace.panes.count else { return nil }
         return .pane(workspace.panes[index].id)
     }

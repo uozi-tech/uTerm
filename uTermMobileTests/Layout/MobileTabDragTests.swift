@@ -93,6 +93,30 @@ final class MobileTabDragTests: XCTestCase {
         }
     }
 
+    func testRTLReorderAndSplitEdgeMirrorHorizontally() {
+        let size = CGSize(width: 720, height: 900)
+        let (ws, ids) = workspace()
+        let pane = ws.panes[0].id
+        // RTL 下标签从右往左排：第 0 个在最右，第 3 个在最左。
+        var chips: [UUID: CGRect] = [:]
+        for (i, id) in ids.enumerated() {
+            let rightEdge = size.width - 48 - CGFloat(i) * 94
+            chips[id] = CGRect(x: rightEdge - 90, y: 7, width: 90, height: 30)
+        }
+        let strips = [pane: MStripFrame(frame: CGRect(x: 0, y: 0, width: size.width, height: 48), chips: chips)]
+        let layout = geometry(ws, size)
+        func action(_ x: CGFloat, _ y: CGFloat) -> MTabDragAction? {
+            WorkspaceTabDragResolver.action(at: CGPoint(x: x, y: y), tabID: ids[1], strips: strips, split: layout,
+                                            in: ws, stripHeight: 48, layoutDirection: .rightToLeft)
+        }
+        // 最右为第 0 位，最左为第 3 位。
+        XCTAssertEqual(action(size.width - 4, 24), .reorder(index: 0))
+        XCTAssertEqual(action(4, 24), .reorder(index: 3))
+        // 离开标签条：物理右边是 leading，物理左边是 trailing。
+        XCTAssertEqual(action(size.width - 4, 120), .split(.edge(.leading)))
+        XCTAssertEqual(action(4, 120), .split(.edge(.trailing)))
+    }
+
     /// 分屏时拖到另一格的标签条上：并进那一格、放到手指处；拖进那一格的正文：照旧并入。
     func testOtherPanesStripInsertsAtTheFinger() throws {
         let (ws, ids) = workspace()

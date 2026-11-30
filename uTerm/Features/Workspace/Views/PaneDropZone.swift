@@ -11,9 +11,11 @@ nonisolated enum PaneDropZone: String, Sendable, Hashable {
 
 /// 把窗格本地坐标系下的一个点归类到投放区。中心 50%×50% → `center`；
 /// 否则归到最近的边。`bounds` 宽或高为零时返回 nil。
-nonisolated func paneDropZone(at location: CGPoint, in bounds: CGRect) -> PaneDropZone? {
+nonisolated func paneDropZone(at location: CGPoint, in bounds: CGRect,
+                              layoutDirection: LayoutDirection = .leftToRight) -> PaneDropZone? {
     guard bounds.width > 0, bounds.height > 0 else { return nil }
-    let nx = (location.x - bounds.minX) / bounds.width
+    let rawNX = (location.x - bounds.minX) / bounds.width
+    let nx = layoutDirection == .rightToLeft ? 1 - rawNX : rawNX
     let ny = (location.y - bounds.minY) / bounds.height
     let edge = 0.25
     if nx >= edge && nx <= 1 - edge && ny >= edge && ny <= 1 - edge {

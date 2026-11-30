@@ -16,6 +16,7 @@ struct CodeEditorView: View {
             CodeEditorViewRepresentable(buffer: buffer, language: language,
                                         focusRequest: focusRequest,
                                         findController: $findController)
+                .environment(\.layoutDirection, .leftToRight)
                 .background(Color(nsColor: EditorTheme.background))
             if let fc = findController {
                 FindReplaceBar(controller: fc) {
@@ -93,6 +94,7 @@ private struct CodeEditorViewRepresentable: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.backgroundColor = EditorTheme.background
+        scrollView.userInterfaceLayoutDirection = .leftToRight
 
         let textView = EditorTextView(
             string: buffer.text,
@@ -107,6 +109,7 @@ private struct CodeEditorViewRepresentable: NSViewRepresentable {
             delegate: context.coordinator
         )
         textView.edgeInsets = HorizontalEdgeInsets(left: 12, right: 12)
+        textView.userInterfaceLayoutDirection = .leftToRight
         // 顶部 contentInset 会在文档 y=0 之上留一条谁都画不到的空带（selection / active-line /
         // gutter 全在文档坐标系里，y >= 0），全选时露成一条空白 padding；它还会让
         // TextView.visibleRect 把 minY 上移，visibleTextRange 因此漏掉顶部那条半可见行，

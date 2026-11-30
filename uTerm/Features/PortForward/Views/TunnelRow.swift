@@ -171,7 +171,9 @@ struct TunnelRow: View {
     }
 
     private var flow: Text {
-        let src = Text("\(rule.listenHost):\(String(rule.listenPort))").foregroundStyle(UD.text)
+        // 开头放一个 U+200E（从左到右标记）：整串常常只有数字、点、冒号和箭头、没有字母，
+        // 从右到左的界面语言下系统会按 RTL 排成「目标 → 源」、箭头反指（SwiftUI 的 layoutDirection 管不到这一层）。
+        let src = Text(verbatim: "\u{200E}\(rule.listenHost):\(String(rule.listenPort))").foregroundStyle(UD.text)
         if kind == .dynamic {
             return Text("\(src)\(Text(" · SOCKS5").foregroundStyle(UD.text4))")
         }
@@ -184,7 +186,7 @@ struct TunnelRow: View {
 
     /// 流向纯文本（用于 .help / 无障碍，去掉富文本着色）。
     private var flowPlain: String {
-        let src = "\(rule.listenHost):\(rule.listenPort)"
+        let src = "\u{200E}\(rule.listenHost):\(rule.listenPort)"
         if kind == .dynamic { return "\(src) · SOCKS5" }
         let arrow = kind.reverse ? " ← " : " → "
         let dst = "\(rule.destHost ?? "")\(rule.destPort > 0 ? ":\(rule.destPort)" : "")"

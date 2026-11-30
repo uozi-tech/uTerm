@@ -81,6 +81,8 @@ struct MarkdownCodeBlockView: View {
                 .foregroundStyle(style.textSecondary)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // 代码永远从左往右排，从右到左的界面语言下也左起。
+                .environment(\.layoutDirection, .leftToRight)
                 .background(style.codeBlockBackground)
                 .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius))
         }

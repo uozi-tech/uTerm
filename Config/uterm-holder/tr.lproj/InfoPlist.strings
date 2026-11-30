@@ -1,0 +1,8 @@
+"CFBundleName" = "uTerm Terminali";
+"CFBundleDisplayName" = "uTerm Terminali";
+"NSLocalNetworkUsageDescription" = "uTerm terminalleri, uTerm yeniden başlatıldığında bağlantıların kopmaması için yerel ağınızdaki makinelere bağlanır.";
+"NSDocumentsFolderUsageDescription" = "uTerm yerel terminalinde çalışan bir program Belgeler klasörünüze erişmek istiyor.";
+"NSDesktopFolderUsageDescription" = "uTerm yerel terminalinde çalışan bir program Masaüstü klasörünüze erişmek istiyor.";
+"NSDownloadsFolderUsageDescription" = "uTerm yerel terminalinde çalışan bir program İndirilenler klasörünüze erişmek istiyor.";
+"NSRemovableVolumesUsageDescription" = "uTerm yerel terminalinde çalışan bir program çıkarılabilir birimlerdeki dosyalara erişmek istiyor.";
+"NSNetworkVolumesUsageDescription" = "uTerm yerel terminalinde çalışan bir program ağ birimlerindeki dosyalara erişmek istiyor.";

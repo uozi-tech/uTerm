@@ -97,6 +97,9 @@ final class ClaudeHistoryTab: Identifiable {
     /// 看着的控制台露出来的终端（Mac 上那个 shell 的镜像，`ClaudeHistoryTab+Consoles`）：只在打开「终端」时有，
     /// 关掉、换控制台、Mac 那边换了 shell 就收掉（接着就会把 Mac 上的终端钉成手机的尺寸）。
     var consoleTerminal: (console: UUID, session: UUID, term: TermTab)?
+    /// 控制台等着在终端里确认时自动打开的那个 shell（`followConsoleStartup`）：Claude 连上聊天后收掉它、回到聊天。
+    /// 用户自己开的终端不记，不替用户收掉。
+    @ObservationIgnored var consoleTerminalOpenedForStartup: UUID?
 
     init(host: ServerProfile, connection: AgentHistoryConnection, remoteMac: RemoteMacClient? = nil) {
         self.host = host
@@ -401,6 +404,10 @@ struct ClaudeHistoryBrowser: View {
         // 控制台自己的会话（跑 Workflow 的那个）不在历史列表里重复出现：控制台在列表最顶上单独一组。
         .onChange(of: code?.tab.consoleSessionIDs ?? [], initial: true) { _, ids in
             history.hiddenSessionIDs = ids
+        }
+        // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
+        .onChange(of: Set(code?.board.runs.compactMap(\.sessionPath) ?? []), initial: true) { _, paths in
+            history.activeRunPaths = paths
         }
     }
 
@@ -847,9 +854,7 @@ private struct ClaudeHistoryList: View {
                 .buttonStyle(MPressStyle())
             }
         }
-        .modifier(ClaudeHistoryRowMenu(pins: history.pins, file: file, isRunning: run?.isRunning == true,
-                                       canDelete: history.canDelete(file), canRename: history.canRename(file),
-                                       title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
+        .modifier(ClaudeHistoryRowMenu(history: history, pins: history.pins, file: file, isRunning: run?.isRunning == true,
                                        onResume: onResume, onDelete: { pendingDelete = $0 },
                                        onRename: { renaming.start($0) }) {
             if let code, let run { code.tab.endRun(run.id) }
@@ -885,21 +890,23 @@ private struct ClaudeHistoryList: View {
 }
 
 /// 行的长按菜单：条目见共享的 `AgentHistorySessionMenuItem`，按钮是共享的 `AgentHistoryRowMenuContent`（同 Mac 的右键菜单）。
-/// 这里只把 iOS 列表手上的东西交过去。一项都没有时没有菜单。
+/// 菜单条目、标题与置顶态全部延迟到弹出菜单的闭包里再求值，滚动构建行体时零开销。一项都没有时没有菜单。
 struct ClaudeHistoryRowMenu: ViewModifier {
     typealias Item = AgentHistorySessionMenuItem
 
+    /// 供弹出菜单时懒查 `canDelete` / `canRename` / 标题；直接指定固定布尔值（测试等）时可为 nil。
+    var history: AgentHistoryModel? = nil
     /// nil = 这个列表不能置顶（没有主机标识）。
     let pins: AgentHistoryPins?
     /// nil = 没有记录的行（列表最顶上还没对上记录的新会话），不能置顶。
     let file: AgentHistorySessionFile?
     /// 在 Code 标签页里跑着（已结束的那一行上有「回到记录」「关闭」，不再出「结束会话」）。
     let isRunning: Bool
-    /// 能不能删这一份（它那种工具的数据源能删）。
+    /// 能不能删这一份（`history` 为 nil 时生效）。
     var canDelete = false
-    /// 能不能改名（它那种工具的数据源能改）。
+    /// 能不能改名（`history` 为 nil 时生效）。
     var canRename = false
-    /// 这一行显示的名字（「拷贝会话名」）。
+    /// 这一行显示的名字（`history` 为 nil 时生效）。
     var title: String? = nil
     /// 继续这个会话；nil = 不出这一项。
     var onResume: ((AgentHistorySessionFile) -> Void)? = nil
@@ -910,17 +917,26 @@ struct ClaudeHistoryRowMenu: ViewModifier {
     let onEnd: () -> Void
 
     func body(content: Content) -> some View {
-        let pinned = file.map { pins?.isPinned($0) ?? false } ?? false
-        let items = Item.items(hasRecord: file != nil, canResume: onResume != nil, canPin: pins != nil && file != nil,
-                               isPinned: pinned, isRunning: isRunning, canDelete: canDelete, canRename: canRename)
-        if items.isEmpty {
+        // 有记录的行至少包含「拷贝会话名」，不会为空；无记录的新会话只在运行中才有「结束会话」。
+        if file == nil && !isRunning {
             content
         } else {
             content.agentHistoryRowMenu {
-                AgentHistoryRowMenuContent(items: items, file: file, title: title ?? "", pins: pins, onResume: onResume,
-                                           onRename: onRename, onDelete: onDelete, onEnd: onEnd)
+                menuContent()
             }
         }
+    }
+
+    @ViewBuilder
+    private func menuContent() -> some View {
+        let pinned = file.map { pins?.isPinned($0) ?? false } ?? false
+        let allowDelete = file.flatMap { f in history?.canDelete(f) } ?? canDelete
+        let allowRename = file.flatMap { f in history?.canRename(f) } ?? canRename
+        let resolvedTitle = title ?? file.map { AgentHistoryText.sessionTitle($0, metadata: history?.metadata[$0.path]) } ?? ""
+        let items = Item.items(hasRecord: file != nil, canResume: onResume != nil, canPin: pins != nil && file != nil,
+                               isPinned: pinned, isRunning: isRunning, canDelete: allowDelete, canRename: allowRename)
+        AgentHistoryRowMenuContent(items: items, file: file, title: resolvedTitle, pins: pins, onResume: onResume,
+                                   onRename: onRename, onDelete: onDelete, onEnd: onEnd)
     }
 }
 
@@ -1062,6 +1078,7 @@ struct AgentSubagentEntry: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.turn.down.right")
+                    .flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(M.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(AgentHistoryText.subagentEntry)

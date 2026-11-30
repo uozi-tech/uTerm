@@ -42,6 +42,7 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
 
     func makeUIView(context: Context) -> RemoteDesktopCanvasView {
         let view = RemoteDesktopCanvasView(session: session, keys: keys)
+        view.semanticContentAttribute = .forceLeftToRight
         // 键盘可能在 SwiftUI 更新期间被收走（拆视图时 UIKit 卸第一响应者），不能当场写状态。
         view.onKeyboardDismissed = { DispatchQueue.main.async { keyboardVisible = false } }
         view.onSystemPaste = onSystemPaste

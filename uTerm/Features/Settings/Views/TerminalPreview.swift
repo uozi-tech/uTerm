@@ -51,6 +51,8 @@ struct TerminalPreview: View {
                 .strokeBorder(UD.border, lineWidth: 1)
         }
         .font(previewFont)
+        // 示意的是终端画面：从右到左的界面语言下也不镜像（真终端同样不镜像）。
+        .environment(\.layoutDirection, .leftToRight)
         // 整块作为单个示意元素：VoiceOver 不逐行念假终端输出。
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("终端外观实时预览")

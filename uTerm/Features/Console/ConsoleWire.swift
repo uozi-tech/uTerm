@@ -144,7 +144,7 @@ nonisolated public struct ConsoleEvent: Codable, Sendable, Equatable {
 /// Claude → 聊天窗口的一条投递。
 nonisolated public struct ConsolePost: Codable, Sendable, Equatable {
     /// `ConsoleWire.PostKind`：`reply` / `notify` / `plan_card` / `card_update` / `permission_request` /
-    /// `permission_resolved` / `status`。
+    /// `permission_resolved` / `status` / `receipt` / `compact`。
     public var kind: String
     public var text: String?
     /// `reply`：回的是哪条消息（`ConsoleEvent.messageID`）。
@@ -351,6 +351,9 @@ nonisolated public enum ConsoleWire {
         public static let status = "status"
         /// 已读回执（`ConsolePost.receipt`）。
         public static let receipt = "receipt"
+        /// Claude 要压缩上下文（桥接的 `compact` 工具，桥接 3 起）：`text` 是 `/compact` 后面那一行（摘要要留下什么）。
+        /// Claude 自己敲不了斜杠命令，桥接等它这一轮结束、停在提示符上才交来，App 往控制台的终端里敲。
+        public static let compact = "compact"
     }
 
     public enum Receipt {
@@ -386,6 +389,23 @@ nonisolated public enum ConsoleWire {
     public static func isPermissionRequestID(_ value: String) -> Bool {
         value.unicodeScalars.count == 5
             && value.unicodeScalars.allSatisfy { (97...122).contains($0.value) && $0.value != 108 }
+    }
+
+    /// `/compact` 后面那一行最长多少字（同桥接的 `MAX_COMPACT_KEEP`）。
+    public static let maxCompactInstructions = 1000
+
+    /// 要敲进终端的 `/compact` 说明：折成一行、去掉控制字符（ESC 之类敲进去就是按键）。空的、太长的不收。
+    /// 桥接已经这样处理过，这里再过一遍：敲进终端的东西不能只信对面。
+    public static func compactInstructions(_ value: String?) -> String? {
+        let printable = (value ?? "").unicodeScalars.map { scalar -> String in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: " "
+            default: String(scalar)
+            }
+        }.joined()
+        let line = printable.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !line.isEmpty, line.count <= maxCompactInstructions else { return nil }
+        return line
     }
 
     /// 计划项的键：只收看得懂的字符，按钮的载荷和 Claude 收到的文字都由它拼，不能带空白或控制字符。

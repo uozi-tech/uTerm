@@ -65,6 +65,7 @@ struct PaneView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .connected:
                 RemoteControlledTerminal(session: pane.session)
+                    .environment(\.layoutDirection, .leftToRight)
             case .failed(let message):
                 stateView(systemImage: "exclamationmark.triangle",
                           title: String(localized: "连接失败"), detail: message,

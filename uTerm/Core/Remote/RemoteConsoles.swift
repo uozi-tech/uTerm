@@ -51,6 +51,18 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     }
 }
 
+extension RemoteConsoleInfo {
+    /// 控制台刚启动（或重新启动）、Claude 还没连上聊天时那个 shell：Claude Code 每次加载开发中的 channel 都要在终端里确认，
+    /// 不确认聊天就一直等不到它。设备据此自动打开终端（同 Mac 上的控制台），连上之后回到聊天。Claude 退出了、没报 shell 时为 nil。
+    var terminalAwaitingClaude: UUID? {
+        guard let terminal, !connected else { return nil }
+        switch RemoteConsoleState(rawValue: state) {
+        case .starting, .running: return terminal
+        default: return nil
+        }
+    }
+}
+
 extension Sequence where Element == RemoteConsoleInfo {
     /// 这些控制台用过的全部 Claude Code 会话：Code 标签页的历史列表里不出（`AgentHistoryModel.hiddenSessionIDs`）。
     var sessionIDs: Set<String> { Set(flatMap { $0.sessionIDs ?? [] }) }

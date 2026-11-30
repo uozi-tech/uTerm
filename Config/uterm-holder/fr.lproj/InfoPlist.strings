@@ -1,0 +1,10 @@
+/* Name shown in System Settings (Accessibility, Files and Folders, Local Network…) and the permission prompts;
+   see the comment in Config/uterm-holder-Info.plist. */
+"CFBundleName" = "Terminal uTerm";
+"CFBundleDisplayName" = "Terminal uTerm";
+"NSLocalNetworkUsageDescription" = "Les terminaux d'uTerm se connectent aux machines de votre réseau local afin de maintenir les connexions lors du redémarrage d'uTerm.";
+"NSDocumentsFolderUsageDescription" = "Un programme exécuté dans le terminal local d'uTerm souhaite accéder à votre dossier Documents.";
+"NSDesktopFolderUsageDescription" = "Un programme exécuté dans le terminal local d'uTerm souhaite accéder à votre dossier Bureau.";
+"NSDownloadsFolderUsageDescription" = "Un programme exécuté dans le terminal local d'uTerm souhaite accéder à votre dossier Téléchargements.";
+"NSRemovableVolumesUsageDescription" = "Un programme exécuté dans le terminal local d'uTerm souhaite accéder aux fichiers sur des volumes amovibles.";
+"NSNetworkVolumesUsageDescription" = "Un programme exécuté dans le terminal local d'uTerm souhaite accéder aux fichiers sur des volumes réseau.";

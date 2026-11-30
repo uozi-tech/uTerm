@@ -1,0 +1,8 @@
+"CFBundleName" = "Термінал uTerm";
+"CFBundleDisplayName" = "Термінал uTerm";
+"NSLocalNetworkUsageDescription" = "Термінали uTerm підключаються до пристроїв у локальній мережі, щоб з'єднання зберігалися після перезапуску uTerm.";
+"NSDocumentsFolderUsageDescription" = "Програма в локальному терміналі uTerm запитує доступ до папки «Документи».";
+"NSDesktopFolderUsageDescription" = "Програма в локальному терміналі uTerm запитує доступ до папки «Робочий стіл».";
+"NSDownloadsFolderUsageDescription" = "Програма в локальному терміналі uTerm запитує доступ до папки «Викачування».";
+"NSRemovableVolumesUsageDescription" = "Програма в локальному терміналі uTerm запитує доступ до файлів на знімних томах.";
+"NSNetworkVolumesUsageDescription" = "Програма в локальному терміналі uTerm запитує доступ до файлів на мережевих томах.";

@@ -145,7 +145,9 @@ struct GlobalForwardRow: View {
 
     /// 内联等宽流向：`src → dst`（remote 用 `←`，dynamic 显示 `· SOCKS5`）。镜像 `TunnelRow.flow`。
     private var flow: Text {
-        let src = Text("\(rule.listenHost):\(String(rule.listenPort))").foregroundStyle(UD.text)
+        // 开头放一个 U+200E（从左到右标记）：整串常常只有数字、点、冒号和箭头、没有字母，
+        // 从右到左的界面语言下系统会按 RTL 排成「目标 → 源」、箭头反指（SwiftUI 的 layoutDirection 管不到这一层）。
+        let src = Text(verbatim: "\u{200E}\(rule.listenHost):\(String(rule.listenPort))").foregroundStyle(UD.text)
         if rule.kind == .dynamic {
             return Text("\(src)\(Text(" · SOCKS5").foregroundStyle(UD.text4))")
         }
@@ -160,7 +162,7 @@ struct GlobalForwardRow: View {
         if rule.kind == .dynamic { return "\(rule.listenHost):\(rule.listenPort) · SOCKS5" }
         let arrow = rule.kind.reverse ? " ← " : " → "
         let dst = "\(rule.destHost ?? "")\(rule.destPort > 0 ? ":\(rule.destPort)" : "")"
-        return "\(rule.listenHost):\(rule.listenPort)\(arrow)\(dst)"
+        return "\u{200E}\(rule.listenHost):\(rule.listenPort)\(arrow)\(dst)"
     }
 
     // MARK: - 流量

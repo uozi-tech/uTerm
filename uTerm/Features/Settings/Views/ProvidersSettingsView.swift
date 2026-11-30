@@ -113,7 +113,7 @@ struct ProvidersSettingsView: View {
                 SettingsEmptyRow(symbol: "sparkles",
                                  text: providers.isEmpty
                                     ? String(localized: "还没有模型服务。点左下角「添加服务」新增第一个。")
-                                    : String(localized: "从左侧选择一个模型服务"))
+                                    : String(localized: "选择一个模型服务"))
                     .frame(maxWidth: 320)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

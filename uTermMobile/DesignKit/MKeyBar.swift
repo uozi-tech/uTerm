@@ -73,6 +73,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) { row() }
                 }
+                .environment(\.layoutDirection, .leftToRight)
                 .scrollIndicators(.hidden)
                 .mKeepsScrollContentInSafeArea()
                 trailing().padding(.trailing, rowPadding.trailing)
@@ -210,6 +211,7 @@ struct MKeyGridSection<Key: Identifiable>: View {
                         .buttonStyle(MPressStyle())
                 }
             }
+            .environment(\.layoutDirection, .leftToRight)
         }
     }
 }

@@ -114,7 +114,14 @@
   「允许 / 拒绝」卡片 → `permission_verdict` 事件 → `notifications/claude/channel/permission`。终端那边先答了的话 Claude Code
   丢掉晚到的回答（文档没写会不会通知 channel，所以卡片可能还留着，点了也无效）。
 - 工具：`reply`、`notify`（都可带 `files` 绝对路径，≤10 个、每个 ≤50 MB）、`send_plan_card`、`update_plan_item`、
-  `download_attachment`。拒绝发出桥接自己的状态目录（MCP 配置）里的文件，`inbox/` 除外。
+  `compact`、`download_attachment`。拒绝发出桥接自己的状态目录（MCP 配置）里的文件，`inbox/` 除外。
+- **压缩上下文**（桥接 3 起，`compact` 工具 → `console-post compact`）：Claude Code 里模型自己敲不了 `/compact`，以前只能在
+  聊天里请维护者去终端敲（2026-11-29 实测：分诊控制台一轮做完就这么问）。现在 Claude 调 `compact`（`keep` = 摘要要留下什么，
+  一行，≤1000 字），桥接记下来，等这一轮结束、会话状态回到 `idle` / `shell`（状态的更新时刻要晚于请求，攒着的用户消息先送）
+  才交给 App；App 往控制台的终端里敲 `/compact <keep>`，停 0.5 秒再敲回车（`ConsoleRuntime.typeCompact`；实测 Claude Code
+  一次送和分开送都认，分开送不会被当成粘贴），聊天里记一条系统提示。读不到会话状态（老 Claude Code）时工具直接报错，让
+  Claude 照旧请维护者敲。`keep` 两头都折成一行、去掉控制字符（`ConsoleWire.compactInstructions`）：它是敲进终端的按键。
+  控制台没在跑时不敲，提示里照实说。
 
 ## 5. 在 Code 标签页里
 
@@ -160,8 +167,9 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   它的会话 id（`RemoteConsoleInfo.terminal`），设备照接管普通终端的办法接（`ClaudeHistoryTab.openConsoleTerminal`，
   `TermTab(remote:)`），Mac 那边它不在 `TerminalSessionRegistry` 里（不进会话列表，接管全部终端时不带走），接入时由
   `RemoteRegistrySessions.consoleTerminal` 按 id 找（`ConsoleRemote.terminalSession`，同列表的门禁）。接着的时候 Mac 上那个终端
-  钉成手机的尺寸，关掉「终端」、换控制台、回到列表就断开。Claude 还没连上聊天时提示条上有「打开终端」（第一次启动要在终端里确认
-  开发中的 channel）。这之前的 Mac 不报 `terminal`，没有这个开关。看着的控制台算「在看」，别的来了要你处理的事发本地
+  钉成手机的尺寸，关掉「终端」、换控制台、回到列表就断开。Claude 还没连上聊天时（刚启动、重新启动——包括提示条上的「更新桥接」）自动打开终端，
+  让你在终端里确认开发中的 channel，连上聊天后自动开的终端收掉、回到聊天（`ClaudeHistoryTab.followConsoleStartup`，
+  规则 `RemoteConsoleInfo.terminalAwaitingClaude`；你自己开着的终端不收）。关掉之后提示条上还有「打开终端」。这之前的 Mac 不报 `terminal`，没有这个开关。看着的控制台算「在看」，别的来了要你处理的事发本地
   通知（`MobileConsoleNotifier`：同一条记录的版本号变大不算新的，第一次见到的从现在算起；点了打开那台 Mac 的 Code 标签页、选中它）。
   iOS 的通知 delegate 仍只有 `TerminalNotificationRouter` 一个，控制台的通知在前台也出横幅。
 - **离开 App 也要提醒**：uTerm 没有推送（要服务器上放团队的 APNs 钥匙，中继是用户自建的），iOS 被挂起后就收不到，回来连上时只补
@@ -180,7 +188,7 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
 - `ConsoleWireTests` / `ConsoleLaunchCommandTests` / `ConsoleInboxTests`：线格式的键名、门禁分组、命令拼法与注入、队列。
 - `ConsoleChatHubTests`：状态机全路径，加经 `ConsoleChatService.handle` 的 fd 读写。
 - `make check-cli` 里的 `scripts/uterm-console-bridge-selftest.py`：MCP 握手、工具、fd、入站图片与文件、计划动作、权限转发、
-  拒发状态文件、IM 线路报错。
+  拒发状态文件、IM 线路报错、`compact` 等到这一轮结束才交。
 - 真桥接 × 真沙盒（默认跳过）：测试宿主起服务，沙盒外的驱动脚本扮演 Claude Code 拉起真桥接。两边同时跑：
 
   ```sh

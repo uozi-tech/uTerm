@@ -1,93 +1,161 @@
 {
-  "sourceLanguage" : "zh-Hans",
-  "strings" : {
-    "CFBundleDisplayName" : {
-      "comment" : "Bundle display name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "uTerm"
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "CFBundleDisplayName": {
+      "comment": "Bundle display name",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "uTerm"
           }
         }
       }
     },
-    "CFBundleName" : {
-      "comment" : "Bundle name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "uTerm"
+    "CFBundleName": {
+      "comment": "Bundle name",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "uTerm"
           }
         }
       }
     },
-    "NSHumanReadableCopyright" : {
-      "comment" : "Copyright (human-readable)",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : ""
+    "NSHumanReadableCopyright": {
+      "comment": "Copyright (human-readable)",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": ""
           }
         }
       }
     },
-    "NSLocalNetworkUsageDescription" : {
-      "comment" : "Privacy - Local Network Usage Description",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm uses the local network to sync settings between your Mac, iPhone, and iPad, and to let paired phones remotely control the terminals and screen on this Mac."
+    "NSLocalNetworkUsageDescription": {
+      "comment": "Privacy - Local Network Usage Description",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم uTerm الشبكة المحلية لمزامنة الإعدادات بين Mac وiPhone وiPad، وللسماح للهواتف المقترنة بالتحكم عن بُعد في الطرفيات والشاشة على جهاز Mac هذا."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm はローカルネットワークを使って Mac と iPhone、iPad の間で設定を同期し、ペアリング済みのスマートフォンからこの Mac のターミナルと画面をリモート操作できるようにします。"
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm nutzt das lokale Netzwerk, um Einstellungen zwischen Mac, iPhone und iPad zu synchronisieren und gekoppelten Geräten die Fernsteuerung der Terminals und des Bildschirms dieses Mac zu ermöglichen."
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm은 로컬 네트워크를 사용해 Mac과 iPhone, iPad 간에 설정을 동기화하고, 페어링된 휴대폰이 이 Mac의 터미널과 화면을 원격으로 제어할 수 있게 합니다."
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm usa la red local para sincronizar ajustes entre tu Mac, iPhone y iPad, y para permitir que los teléfonos vinculados controlen de forma remota las terminales y la pantalla de este Mac."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "uTerm 使用局域网在 Mac 与 iPhone、iPad 之间同步设置，并让配对过的手机远程控制这台 Mac 上的终端和屏幕。"
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilise le réseau local pour synchroniser les réglages entre votre Mac, iPhone et iPad, et permettre aux téléphones jumelés de contrôler à distance les terminaux et l'écran de ce Mac."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm 使用區域網路在 Mac 與 iPhone、iPad 之間同步設定，並讓配對過的手機遠端控制這台 Mac 上的終端機和螢幕。"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O uTerm usa a rede local para sincronizar ajustes entre seu Mac, iPhone e iPad, e permitir que telefones pareados controlem remotamente os terminais e a tela deste Mac."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm uses the local network to sync settings between your Mac, iPhone, and iPad, and to let paired phones remotely control the terminals and screen on this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm はローカルネットワークを使って Mac と iPhone、iPad の間で設定を同期し、ペアリング済みのスマートフォンからこの Mac のターミナルと画面をリモート操作できるようにします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm은 로컬 네트워크를 사용해 Mac과 iPhone, iPad 간에 설정을 동기화하고, 페어링된 휴대폰이 이 Mac의 터미널과 화면을 원격으로 제어할 수 있게 합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "uTerm 使用局域网在 Mac 与 iPhone、iPad 之间同步设置，并让配对过的手机远程控制这台 Mac 上的终端和屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm 使用區域網路在 Mac 與 iPhone、iPad 之間同步設定，並讓配對過的手機遠端控制這台 Mac 上的終端機和螢幕。"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm utilizza la rete locale per sincronizzare le impostazioni tra Mac, iPhone e iPad e per consentire ai telefoni abbinati di controllare da remoto i terminali e lo schermo di questo Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm использует локальную сеть для синхронизации настроек между Mac, iPhone и iPad, а также позволяет сопряжённым телефонам удалённо управлять терминалами и экраном этого Mac."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm використовує локальну мережу для синхронізації налаштувань між Mac, iPhone та iPad і дозволяє підключеним телефонам віддалено керувати терміналами та екраном цього Mac."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm korzysta z sieci lokalnej do synchronizacji ustawień między Makiem, iPhonem i iPadem oraz umożliwia sparowanym telefonom zdalne sterowanie terminalami i ekranem tego Maca."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm gebruikt het lokale netwerk om instellingen te synchroniseren tussen je Mac, iPhone en iPad, en om gekoppelde telefoons de terminals en het scherm van deze Mac op afstand te laten bedienen."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm använder det lokala nätverket för att synkronisera inställningar mellan din Mac, iPhone och iPad samt låta parkopplade telefoner fjärrstyra terminaler och skärmen på den här Mac-datorn."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm; Mac, iPhone ve iPad arasında ayarları eşzamanlamak ve eşleştirilmiş telefonların bu Mac'teki terminalleri ve ekranı uzaktan kontrol etmesini sağlamak için yerel ağı kullanır."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTerm sử dụng mạng cục bộ để đồng bộ cài đặt giữa Mac, iPhone và iPad, đồng thời cho phép điện thoại đã ghép đôi điều khiển từ xa terminal và màn hình trên máy Mac này."
           }
         }
       }
     },
-    "uTerm file buffer drag identifier" : {
-
-    },
-    "uTerm pane drag identifier" : {
-
-    },
-    "uTerm pinned session drag marker" : {
-
-    },
-    "uTerm remote file drag identifier" : {
-
-    },
-    "uTerm tab drag identifier" : {
-
-    }
+    "uTerm file buffer drag identifier": {},
+    "uTerm pane drag identifier": {},
+    "uTerm pinned session drag marker": {},
+    "uTerm remote file drag identifier": {},
+    "uTerm tab drag identifier": {}
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

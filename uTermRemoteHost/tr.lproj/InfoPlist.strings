@@ -1,0 +1,6 @@
+"CFBundleName" = "uTerm Uzaktan Kontrol";
+"CFBundleDisplayName" = "uTerm Uzaktan Kontrol";
+"NSLocalNetworkUsageDescription" = "uTerm, yerel ağınızdaki eşleştirilmiş telefonların ve Mac'lerin bu Mac'teki terminalleri ve ekranı uzaktan kontrol etmesini sağlar.";
+"NSDocumentsFolderUsageDescription" = "Eşleştirilmiş cihazlar bu Mac'teki dosyaları uTerm üzerinden uzaktan okur ve yazar.";
+"NSDesktopFolderUsageDescription" = "Eşleştirilmiş cihazlar bu Mac'teki dosyaları uTerm üzerinden uzaktan okur ve yazar.";
+"NSDownloadsFolderUsageDescription" = "Eşleştirilmiş cihazlar bu Mac'teki dosyaları uTerm üzerinden uzaktan okur ve yazar.";

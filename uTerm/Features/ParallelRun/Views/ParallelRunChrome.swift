@@ -159,15 +159,24 @@ struct ParallelBroadcastBar: View {
         HStack(spacing: 9) {
             if isIntent {
                 Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(tint)
+                Text(text)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(UD.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             } else {
                 QCParallelIcon(size: 13, color: tint)
-                Text("$").foregroundStyle(tint)
+                // 命令按终端的方向排：从右到左的界面语言下 `$` 仍在命令前。
+                HStack(spacing: 9) {
+                    Text("$").foregroundStyle(tint)
+                    Text(text)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .foregroundStyle(UD.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .environment(\.layoutDirection, .leftToRight)
             }
-            Text(text)
-                .font(isIntent ? .system(size: 12.5) : .system(size: 12.5, design: .monospaced))
-                .foregroundStyle(UD.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
             Spacer(minLength: 8)
             Text("广播至 \(total) 台").font(.system(size: 11)).foregroundStyle(UD.text4)
         }

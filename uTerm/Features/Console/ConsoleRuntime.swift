@@ -78,9 +78,31 @@ final class ConsoleRuntime {
         if let hub = hubs[id] { return hub }
         guard store.profile(id) != nil else { return nil }
         let hub = makeHub(id)
+        hub.typeCompact = { [weak self] keep in self?.typeCompact(keep, into: id) ?? false }
         hubs[id] = hub
         return hub
     }
+
+    /// Claude 要压缩上下文（桥接的 `compact` 工具）：往控制台的终端里敲 `/compact <留下什么>`。桥接只在 Claude 停在
+    /// 提示符上时交来。文字和回车分两次送、中间隔一会儿：一次送到时整段可能被当成粘贴，回车成了换行（实测 Claude Code
+    /// 两种都认，分开送更稳）。返回有没有终端可敲。
+    func typeCompact(_ keep: String, into id: UUID) -> Bool {
+        guard let instance = instances[id], state(for: id) == .running else { return false }
+        let session = instance.pane.session
+        Task {
+            do {
+                try await session.injectInput("/compact " + keep)
+                try await Task.sleep(for: Self.compactEnterDelay)
+                try await session.injectInput("\r")
+            } catch {
+                Self.logger.error("typing /compact failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return true
+    }
+
+    /// 敲完 `/compact …` 之后隔多久再按回车。
+    nonisolated static let compactEnterDelay: Duration = .milliseconds(500)
 
     func instance(for id: UUID) -> Instance? { instances[id] }
 

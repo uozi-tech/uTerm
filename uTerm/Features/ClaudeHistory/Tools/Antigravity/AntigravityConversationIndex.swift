@@ -7,14 +7,28 @@ nonisolated struct AntigravityConversationInfo: Equatable, Sendable {
     /// 第一个工作区的目录（`workspace_uris` 的第一个 `file://` 换成路径）；没有打开文件夹的会话为 nil。
     var workspace: String?
     var lastModified: Date?
-    /// 由哪个会话派出来的（`parent_conversation_id`）；顶层的为 nil。
+    /// 由哪个会话派出来的（`parent_conversation_id` 或 `conversation_parents`）；顶层的为 nil。
     var parentID: String?
+    /// 子代理角色名（`agent_name`，如 `self`、`research`、`browser`）；顶层用户会话为空（nil）。
+    /// Antigravity 经 `run_workflow` / `invoke_subagent` 派出的部分子代理 `parent_conversation_id` 与
+    /// `nesting_depth` 仍为空 / 0，靠这一列识别。
+    var agentName: String?
+    /// 嵌套层级（`nesting_depth`）；顶层为 0，子代理 > 0。
+    var nestingDepth: Int
 
-    init(title: String? = nil, workspace: String? = nil, lastModified: Date? = nil, parentID: String? = nil) {
+    /// 是由父会话或工作流派出的子代理会话，不应作为顶层会话列在侧栏。
+    var isSubagent: Bool {
+        parentID != nil || agentName != nil || nestingDepth > 0
+    }
+
+    init(title: String? = nil, workspace: String? = nil, lastModified: Date? = nil,
+         parentID: String? = nil, agentName: String? = nil, nestingDepth: Int = 0) {
         self.title = title
         self.workspace = workspace
         self.lastModified = lastModified
         self.parentID = parentID
+        self.agentName = agentName
+        self.nestingDepth = nestingDepth
     }
 
     /// `workspace_uris` 列的原文（`["file:///Users/a/proj","file:///…"]`，没有工作区时是空串或 `[]`）→ 第一个目录。
@@ -47,13 +61,16 @@ nonisolated struct AntigravityConversationInfo: Equatable, Sendable {
 ///
 /// 一份实现读 `<数据目录>/conversation_summaries.db`（只读：不能留下 `-shm` / `-wal`）：
 ///
-///     SELECT conversation_id, title, workspace_uris, last_modified_time, parent_conversation_id
+///     SELECT conversation_id, title, workspace_uris, last_modified_time,
+///            parent_conversation_id, agent_name, nesting_depth
 ///     FROM conversation_summaries
 ///
 /// - `title`：`NOT NULL DEFAULT ""`，空串当没有。
 /// - `workspace_uris`：`text NOT NULL`，交给 `AntigravityConversationInfo.workspace(fromURIsJSON:)`。
 /// - `last_modified_time`：`datetime`，存的是文本 `2026-11-20 10:00:00.123456+08:00`（Go 的写法，小数位数不定）。
 /// - `parent_conversation_id`：空串当没有；另有一张表 `conversation_parents(conversation_id, parent_id)` 记着同样的关系。
+/// - `agent_name`：子代理角色名（`self`、`research`、`browser` 等）；顶层用户会话为空串。
+/// - `nesting_depth`：嵌套深度（顶层为 0，子代理 > 0）。
 ///
 /// 读不出来（没有这个库、不是 SQLite、表结构变了）就抛错或返回空：数据源当作没有这份信息。
 nonisolated protocol AntigravityConversationIndex: Sendable {

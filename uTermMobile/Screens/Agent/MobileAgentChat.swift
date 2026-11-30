@@ -429,6 +429,7 @@ private struct MAgentQueueStrip: View {
         let sendsAtNextStep = item.delivery == .nextStep
         return HStack(spacing: 8) {
             Image(systemName: sendsAtNextStep ? "arrow.turn.down.right" : "clock")
+                .flipsForRightToLeftLayoutDirection(sendsAtNextStep)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(sendsAtNextStep ? accent : M.text4)
                 .frame(width: 16)

@@ -334,6 +334,37 @@ final class ConsoleChatHubTests: XCTestCase {
 
     // MARK: 权限确认
 
+    // MARK: 压缩上下文
+
+    /// Claude 自己敲不了 /compact（2026-11-29：它只能请维护者去终端敲）。桥接的 `compact` 工具交来一行说明，
+    /// 聊天把它交给终端去敲、记一条系统提示；说明里的控制字符（敲进终端就是按键）去掉、换行折成一行。
+    func testCompactIsTypedIntoTheTerminalAsOneSafeLine() async throws {
+        let hub = makeHub()
+        var typed: [String] = []
+        hub.typeCompact = { typed.append($0); return true }
+        let item = try XCTUnwrap(hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact,
+                                                      text: " 保留 state.json\n pending_plan\u{1b}[2J\u{7}  "), files: []))
+        XCTAssertEqual(typed, ["保留 state.json pending_plan [2J"])
+        XCTAssertEqual(item.role, .system)
+        XCTAssertEqual(item.kind, .status)
+        XCTAssertTrue(item.text.contains("/compact"))
+        let polled = await hub.poll(cursor: 0, waitSeconds: 0)
+        XCTAssertEqual(polled.events, [], "这是给终端的，不发回给 Claude")
+
+        XCTAssertNil(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact, text: " \n "), files: []), "空的不敲")
+        XCTAssertNil(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact,
+                                              text: String(repeating: "x", count: ConsoleWire.maxCompactInstructions + 1)),
+                                  files: []), "太长的不敲")
+        XCTAssertEqual(typed.count, 1)
+    }
+
+    /// 控制台没在跑（终端不在）：不敲，聊天里照实说没执行。
+    func testCompactWithoutATerminalSaysItWasNotRun() throws {
+        let hub = makeHub()
+        let item = try XCTUnwrap(hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact, text: "keep"), files: []))
+        XCTAssertFalse(item.text.contains("已在终端里执行"))
+    }
+
     func testPermissionVerdictIsSentOnce() async throws {
         let hub = makeHub()
         let request = ConsolePermissionRequest(requestID: "abcde", toolName: "Bash", description: "run gh",

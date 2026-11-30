@@ -273,22 +273,31 @@ final class AntigravityHistorySourceTests: XCTestCase {
         XCTAssertTrue(source.supportsSearch)
     }
 
-    /// 派生的子代理会话（`parent_conversation_id` 非空，如 browser / research）没有标题与用户输入，
-    /// 不应作为顶层会话冒出在侧栏列表里（避免一直显示「（无标题）xxxxxxxx」）。
+    /// 派生的子代理会话（`parent_conversation_id` / `agent_name` 非空或 `nesting_depth > 0`，
+    /// 如 browser / research 及 `run_workflow` 派出的 `self`）不应作为顶层会话冒出在侧栏列表里。
     func testSubagentConversationsAreExcludedFromTopLevelListing() async throws {
         let index = FakeAntigravityIndex(byRoot: [F.appRoot: [
-            F.sessionID(1): AntigravityConversationInfo(title: "GitHub 机器人账号配置咨询", workspace: F.workspace),
-            F.sessionID(2): AntigravityConversationInfo(title: nil, workspace: F.workspace, parentID: F.sessionID(1)),
+            F.sessionID(1): AntigravityConversationInfo(title: "iOS App 多语言翻译数量指南", workspace: F.workspace),
+            F.sessionID(2): AntigravityConversationInfo(title: nil, workspace: F.workspace, parentID: F.sessionID(1), agentName: "browser", nestingDepth: 1),
+            F.sessionID(3): AntigravityConversationInfo(title: nil, workspace: F.workspace, parentID: nil, agentName: "self", nestingDepth: 0),
+            F.sessionID(4): AntigravityConversationInfo(title: nil, workspace: F.workspace, parentID: nil, agentName: "research", nestingDepth: 0),
+            F.sessionID(5): AntigravityConversationInfo(title: nil, workspace: F.workspace, parentID: nil, agentName: nil, nestingDepth: 1),
+            F.sessionID(6): AntigravityConversationInfo(title: nil, workspace: F.workspace),
         ]])
         let subagentData = F.file([F.systemMessage(0, "Run E2E verification"), F.planner(1, content: "Done")])
         let sftp = await F.host([
             S(index: 1, data: F.file(F.conversation("主会话")), age: 20),
             S(index: 2, data: subagentData, age: 5),
+            S(index: 3, data: F.file(F.conversation("Translate all UI strings in chunk_01.json")), age: 4),
+            S(index: 4, data: F.file(F.conversation("Code review research task")), age: 3),
+            S(index: 5, data: F.file(F.conversation("Nested worker")), age: 2),
+            S(index: 6, data: F.file(F.conversation("无标题的顶层用户会话")), age: 10),
         ])
         let source = AntigravityHistorySource(provider: sftp, index: index)
         let projects = try await source.projects()
         let sessions = await source.allSessions(in: projects)
-        XCTAssertEqual(sessions.map(\.sessionID), [F.sessionID(1)], "子代理不出现在顶层会话列表")
+        XCTAssertEqual(sessions.map(\.sessionID), [F.sessionID(6), F.sessionID(1)],
+                       "所有子代理（含 run_workflow 的 self）均被排除，顶层用户会话保留")
     }
 
     /// 摘要库后来才写入 AI 标题（`transcript_full.jsonl` 未变）时，局部刷新 `sessions(in:)` 必须重读摘要库并立刻更新标题。

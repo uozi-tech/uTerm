@@ -262,8 +262,16 @@ struct ParallelRunView: View {
     private func commandChip(_ c: ParallelRunController) -> some View {
         HStack(spacing: 9) {
             MIcon(name: "parallel", size: 13, color: tint(c))
-            if !c.broadcastIsIntent { Text("$").font(M.mono(13)).foregroundStyle(tint(c)) }
-            Text(c.broadcastText).font(M.mono(13)).foregroundStyle(M.text2).lineLimit(1)
+            if c.broadcastIsIntent {
+                Text(c.broadcastText).font(M.mono(13)).foregroundStyle(M.text2).lineLimit(1)
+            } else {
+                // 命令按终端的方向排：从右到左的界面语言下 `$` 仍在命令前。
+                HStack(spacing: 9) {
+                    Text("$").font(M.mono(13)).foregroundStyle(tint(c))
+                    Text(c.broadcastText).font(M.mono(13)).foregroundStyle(M.text2).lineLimit(1)
+                }
+                .environment(\.layoutDirection, .leftToRight)
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 40)
@@ -816,6 +824,8 @@ struct ParShellPane: View {
                     Spacer(minLength: 0)
                 }
                 .font(M.mono(12.5))
+                // 终端输出：从右到左的界面语言下也按终端的方向排。
+                .environment(\.layoutDirection, .leftToRight)
             }
             if state.hostKeyUntrusted {
                 // 连接方式变弱了：窗格里只有一行「被拒绝」，补上为什么要小心（以前用过更安全的方式），图标是警告不是盾牌。
@@ -1017,7 +1027,7 @@ struct ParAILane: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 MIcon(name: icon, size: 11, color: M.text3, weight: .semibold)
-                    .rotationEffect(.degrees(rotate ? 90 : 0))
+                    .disclosureChevronRotation(rotate)
                 Text(title).font(M.sans(12)).foregroundStyle(M.text2)
             }
             .padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 28)

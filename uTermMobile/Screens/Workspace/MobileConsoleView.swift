@@ -87,6 +87,10 @@ struct MobileConsoleView: View {
             MobileConsoleNotifier.shared.setVisible(consoleID, visible)
         }
         .onDisappear { MobileConsoleNotifier.shared.setVisible(consoleID, false) }
+        .onChange(of: startupKey, initial: true) { _, key in
+            guard key != nil else { return }
+            connect(tab.followConsoleStartup())
+        }
         // Mac 那边换了 shell（重新启动）：开着终端就接新的；shell 没了（停止）就收掉，回到聊天。
         .onChange(of: info?.terminal) { _, session in
             guard let current = tab.consoleTerminal, current.console == consoleID, current.session != session else { return }
@@ -96,9 +100,24 @@ struct MobileConsoleView: View {
 
     /// 打开（或重新接入）控制台的终端，先收起聊天的键盘。
     private func openTerminal() {
+        connect(tab.openConsoleTerminal())
+    }
+
+    private func connect(_ term: TermTab?) {
+        guard let relay, let term else { return }
         composerFocused = false
-        guard let relay, let term = tab.openConsoleTerminal() else { return }
         term.controller.start(profile: term.host, container: context.container, relay: relay)
+    }
+
+    /// 露着时跟着控制台起来：Claude 在终端里等确认就打开终端，连上聊天再回来（`ClaudeHistoryTab.followConsoleStartup`）。
+    private var startupKey: StartupKey? {
+        guard isActive, scenePhase == .active, relay != nil, let info else { return nil }
+        return StartupKey(waiting: info.terminalAwaitingClaude, connected: info.connected)
+    }
+
+    private struct StartupKey: Equatable {
+        var waiting: UUID?
+        var connected: Bool
     }
 
     private var terminalOpen: Bool { tab.shownConsoleTerminal != nil }
@@ -834,9 +853,9 @@ private struct MobileConsolePlanItemRow: View {
             if hasDetail {
                 Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.forward")
                             .font(.system(size: 10, weight: .semibold))
-                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .disclosureChevronRotation(expanded)
                         Text("详情")
                     }
                     .font(M.sans(13)).foregroundStyle(M.text3)
@@ -932,7 +951,7 @@ private struct MobileConsolePlanOptions: View {
                 }
             }
             Spacer(minLength: 6)
-            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(M.text4)
+            Image(systemName: "chevron.forward").font(.system(size: 12, weight: .semibold)).foregroundStyle(M.text4)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)

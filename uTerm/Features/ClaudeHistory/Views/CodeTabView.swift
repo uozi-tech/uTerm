@@ -120,6 +120,8 @@ private struct CodeTabBrowser<Terminal: View>: View {
         }
         // 控制台自己的会话不在历史列表里重复出现（控制台在侧栏顶上单独一组）。
         .onChange(of: consoles?.sessionIDs ?? [], initial: true) { _, ids in history.hiddenSessionIDs = ids }
+        // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
+        .onChange(of: Set(code.runs.compactMap(\.path)), initial: true) { _, paths in history.activeRunPaths = paths }
         // 看着控制台时，侧栏底部的「上下文」是它此刻那个 Claude 会话的（同 iOS 看着跑着的会话的终端）。
         .modifier(ConsoleContextSync(code: code, history: history, consoles: consoles))
     }

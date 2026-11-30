@@ -1,0 +1,8 @@
+"CFBundleName" = "Terminale uTerm";
+"CFBundleDisplayName" = "Terminale uTerm";
+"NSLocalNetworkUsageDescription" = "I terminali di uTerm si connettono ai dispositivi sulla rete locale in modo che le connessioni restino attive al riavvio di uTerm.";
+"NSDocumentsFolderUsageDescription" = "Un programma in esecuzione nel terminale locale di uTerm desidera accedere alla cartella Documenti.";
+"NSDesktopFolderUsageDescription" = "Un programma in esecuzione nel terminale locale di uTerm desidera accedere alla cartella Scrivania.";
+"NSDownloadsFolderUsageDescription" = "Un programma in esecuzione nel terminale locale di uTerm desidera accedere alla cartella Download.";
+"NSRemovableVolumesUsageDescription" = "Un programma in esecuzione nel terminale locale di uTerm desidera accedere ai file su volumi rimovibili.";
+"NSNetworkVolumesUsageDescription" = "Un programma in esecuzione nel terminale locale di uTerm desidera accedere ai file su volumi di rete.";

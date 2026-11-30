@@ -1,0 +1,6 @@
+"CFBundleName" = "Điều khiển từ xa uTerm";
+"CFBundleDisplayName" = "Điều khiển từ xa uTerm";
+"NSLocalNetworkUsageDescription" = "uTerm cho phép điện thoại và máy Mac đã ghép đôi trong mạng cục bộ điều khiển từ xa terminal và màn hình trên máy Mac này.";
+"NSDocumentsFolderUsageDescription" = "Các thiết bị đã ghép đôi đọc và ghi tệp trên máy Mac này từ xa thông qua uTerm.";
+"NSDesktopFolderUsageDescription" = "Các thiết bị đã ghép đôi đọc và ghi tệp trên máy Mac này từ xa thông qua uTerm.";
+"NSDownloadsFolderUsageDescription" = "Các thiết bị đã ghép đôi đọc và ghi tệp trên máy Mac này từ xa thông qua uTerm.";

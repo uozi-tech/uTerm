@@ -1,0 +1,6 @@
+"CFBundleName" = "uTerm Bediening op afstand";
+"CFBundleDisplayName" = "uTerm Bediening op afstand";
+"NSLocalNetworkUsageDescription" = "uTerm laat gekoppelde telefoons en Macs op je lokale netwerk de terminals en het scherm van deze Mac op afstand bedienen.";
+"NSDocumentsFolderUsageDescription" = "Gekoppelde apparaten lezen en schrijven bestanden op deze Mac op afstand via uTerm.";
+"NSDesktopFolderUsageDescription" = "Gekoppelde apparaten lezen en schrijven bestanden op deze Mac op afstand via uTerm.";
+"NSDownloadsFolderUsageDescription" = "Gekoppelde apparaten lezen en schrijven bestanden op deze Mac op afstand via uTerm.";

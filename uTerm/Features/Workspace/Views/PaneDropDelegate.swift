@@ -7,6 +7,7 @@ struct PaneDropDelegate: DropDelegate {
     let dragState: PaneDragState
     /// 窗格本地坐标系下的尺寸（原点为 0,0）。
     let bounds: CGRect
+    var layoutDirection: LayoutDirection = .leftToRight
     /// 落点回调，参数为被拖拽窗格 id 与命中的投放区。
     let onDrop: @MainActor @Sendable (_ source: UUID, _ zone: PaneDropZone) -> Void
     /// 标签落点回调，参数为被拖拽标签 id 与命中的投放区。
@@ -42,7 +43,7 @@ struct PaneDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let zone = paneDropZone(at: info.location, in: bounds) ?? .center
+        let zone = paneDropZone(at: info.location, in: bounds, layoutDirection: layoutDirection) ?? .center
         let target = targetID
         let onDrop = onDrop
         // 立刻结束拖拽会话，让高亮在落点瞬间消失。end() 幂等。
@@ -86,7 +87,7 @@ struct PaneDropDelegate: DropDelegate {
     }
 
     private func updateHover(_ info: DropInfo) {
-        if let zone = paneDropZone(at: info.location, in: bounds) {
+        if let zone = paneDropZone(at: info.location, in: bounds, layoutDirection: layoutDirection) {
             dragState.hover = DragHoverTarget(paneID: targetID, zone: zone)
         }
     }

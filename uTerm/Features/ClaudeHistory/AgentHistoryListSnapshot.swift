@@ -136,6 +136,7 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
     init(files: [AgentHistorySessionFile],
          metadata: [String: AgentHistorySessionMetadata],
          hiddenSessionIDs: Set<String>,
+         activeRunPaths: Set<String> = [],
          liveSessions: [AgentLiveSession],
          displayLimit: Int,
          hasPendingMetadata: Bool = false,
@@ -170,7 +171,14 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
         }
 
         let orderedAll = eligible.map(\.file)
-        let visible = displayLimit > 0 ? Array(orderedAll.prefix(displayLimit)) : []
+        var visible = displayLimit > 0 ? Array(orderedAll.prefix(displayLimit)) : []
+        // 已对上记录的运行中会话若因活跃时间较早排在当前分页窗口之后，按原有降序保底纳入可见列表，
+        // 避免落进 `AgentHistoryRunPlacement.leading` 被误当成新会话强行提到分组（尤其是「今天」）最顶上。
+        if !activeRunPaths.isEmpty, displayLimit > 0, orderedAll.count > displayLimit {
+            let resolvedRuns = Set(activeRunPaths.map { continuation.latestByPath[$0]?.path ?? $0 })
+            let tailRuns = orderedAll[displayLimit...].filter { resolvedRuns.contains($0.path) }
+            if !tailRuns.isEmpty { visible.append(contentsOf: tailRuns) }
+        }
         let hostStatuses = AgentHistoryLiveRuns.statuses(liveSessions, index: continuation)
 
         self.allEligibleOrdered = orderedAll
@@ -178,7 +186,7 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
         self.hostRunStatuses = hostStatuses
         self.hiddenCount = hidden
         self.resolvedPrefixCount = prefixCount
-        self.hasMore = orderedAll.count > displayLimit || hasPendingMetadata || hasUnread
+        self.hasMore = visible.count < orderedAll.count || hasPendingMetadata || hasUnread
         self.continuation = continuation
     }
 

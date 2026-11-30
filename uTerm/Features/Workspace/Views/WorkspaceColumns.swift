@@ -90,6 +90,7 @@ struct ColumnResizer: View {
 
     @State private var startWidth: Double?
     @State private var hovering = false
+    @Environment(\.layoutDirection) private var layoutDirection
 
     /// 画廊 / 测试用：非 nil 时分隔条一律按这个悬停状态画（合成鼠标事件点不稳 SwiftUI 的悬停）。App 里恒为 nil。
     static var catalogHot: Bool?
@@ -130,7 +131,8 @@ struct ColumnResizer: View {
                             .onChanged { value in
                                 if startWidth == nil { startWidth = width }
                                 let base = startWidth ?? width
-                                let delta = Double(value.translation.width) * sign
+                                let rtlSign: Double = layoutDirection == .rightToLeft ? -1 : 1
+                                let delta = Double(value.translation.width) * sign * rtlSign
                                 width = min(range.upperBound, max(range.lowerBound, base + delta))
                             }
                             .onEnded { _ in

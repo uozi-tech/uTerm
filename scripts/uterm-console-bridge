@@ -33,7 +33,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-BRIDGE_VERSION = "2"
+BRIDGE_VERSION = "3"
 
 
 def script_digest(path=None):
@@ -137,6 +137,13 @@ They are delivered only when you are idle, as their own turn. Rules:
   instead, report it with `update_plan_item` (`option` = the chosen id).
 - After acting, call `update_plan_item` (status executed / failed / skipped, a
   short note, a link if any) so the card shows the outcome.
+
+Context: you cannot run /compact yourself, and the maintainer should not have to
+type it. When the conversation has grown long and nothing waits on the maintainer
+(no plan card pending), call `compact` with one line saying what the summary must
+keep, then end your turn. uTerm types `/compact <keep>` into this session's
+terminal once you are waiting at the prompt. Never ask the maintainer to run
+/compact.
 """
 
 TOOLS = [
@@ -233,6 +240,20 @@ TOOLS = [
         },
     },
     {
+        "name": "compact",
+        "description": "Compact this session's context: uTerm types /compact <keep> into this session's terminal "
+                       "once the current turn has ended. Call it as the last thing in a turn, then end the turn.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "keep": {"type": "string",
+                         "description": "One line: what the summary must keep (state file paths, pending "
+                                        "decisions, promises, background tasks still running)."},
+            },
+            "required": ["keep"],
+        },
+    },
+    {
         "name": "download_attachment",
         "description": "Download a non-image attachment from a chat message; returns the local path.",
         "inputSchema": {
@@ -281,6 +302,16 @@ def is_plan_key(value):
     """Same rules as ConsoleWire.isPlanItemKey: item keys and option ids end up in button payloads and in text."""
     allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#:-_./@")
     return isinstance(value, str) and 0 < len(value) <= 200 and all(c in allowed for c in value)
+
+
+def compact_keep(value):
+    """The /compact instructions: one line (it is typed into the terminal), no control characters."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in str(value or "")).split())
+    if not text:
+        raise BridgeError("keep must say what the summary has to keep")
+    if len(text) > MAX_COMPACT_KEEP:
+        raise BridgeError("keep is too long (max %d characters)" % MAX_COMPACT_KEEP)
+    return text
 
 
 def plan_options(key, options):
@@ -510,6 +541,8 @@ READY_STATUSES = ("idle", "shell")
 PICKUP_SECONDS = 10.0
 # How often to look at the status while something is held.
 HOLD_POLL_SECONDS = 1
+# /compact takes its instructions on the same input line.
+MAX_COMPACT_KEEP = 1000
 
 
 def make_transport():
@@ -533,6 +566,8 @@ class Bridge:
         # Messages and button presses held until Claude is waiting at the prompt.
         self.held = []
         self.delivered_at = None
+        # A /compact Claude asked for (`compact` tool): (keep, requested at), typed once its turn has ended.
+        self.pending_compact = None
         self.session_record = claude_session_record
         self.turn_ended_at = main_turn_ended_at
         self.transport = transport
@@ -614,6 +649,8 @@ class Bridge:
                 text = self.post_update(args)
             elif name == "download_attachment":
                 text = self.download(args.get("attachment_id", ""))
+            elif name == "compact":
+                text = self.request_compact(args)
             else:
                 raise BridgeError("unknown tool: %s" % name)
             self.tool_result(msg_id, text)
@@ -698,6 +735,45 @@ class Bridge:
         self.transport.post({"kind": "card_update", "update": update})
         return "updated"
 
+    def request_compact(self, args):
+        """Remember the request; `flush_compact` hands it to uTerm once Claude waits at the prompt.
+
+        Typing /compact mid-turn would queue it behind the running turn at best, so this needs the
+        session status; without it (an older Claude Code) Claude has to ask the maintainer instead.
+        """
+        keep = compact_keep(args.get("keep"))
+        if self.session_record() is None:
+            raise BridgeError("cannot tell when this session is idle (no session status); "
+                              "ask the maintainer to run /compact instead")
+        self.pending_compact = (keep, time.time())
+        return ("compaction requested: uTerm will type `/compact %s` into this session's terminal once this "
+                "turn ends. End the turn now and do not start other work in it." % keep)
+
+    def flush_compact(self):
+        """Hand a requested /compact to uTerm once the turn that asked for it has ended.
+
+        Messages and presses held for Claude go first (they are the maintainer's turns); the
+        compaction waits until Claude is back at the prompt after them.
+        """
+        if not self.pending_compact or self.held or self.transport is None:
+            return
+        keep, requested_at = self.pending_compact
+        record = self.session_record()
+        if not record or record.get("status") not in READY_STATUSES:
+            return
+        changed = record.get("statusUpdatedAt")
+        changed = changed / 1000.0 if isinstance(changed, (int, float)) else None
+        since = max(requested_at, self.delivered_at or 0)
+        if changed is None or changed <= since:
+            return  # still the status from before the request (or before the last delivery)
+        self.pending_compact = None
+        try:
+            self.transport.post({"kind": "compact", "text": keep})
+        except (BridgeError, OSError) as error:
+            log("could not hand /compact to uTerm: %s" % error)
+            return
+        self.delivered_at = time.time()
+
     def download(self, attachment_id, name=None):
         if not attachment_id or not all(c.isalnum() or c == "-" for c in attachment_id):
             raise BridgeError("invalid attachment id")
@@ -756,13 +832,14 @@ class Bridge:
                         log("connected (%s)" % self.transport.name)
                     greeted = True
                     reported_session = session
-                wait = HOLD_POLL_SECONDS if self.held else POLL_SECONDS
+                wait = HOLD_POLL_SECONDS if self.held or self.pending_compact else POLL_SECONDS
                 result = self.transport.poll(cursor, wait)
                 events = result.get("events") or []
                 if events:
                     self.deliver_batch(events)
                 cursor = int(result.get("cursor", cursor))
                 self.flush_held()
+                self.flush_compact()
                 backoff = 1.0
             except (BridgeError, OSError, ValueError) as error:
                 if greeted:
