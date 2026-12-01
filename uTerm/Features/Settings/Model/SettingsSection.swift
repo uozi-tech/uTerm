@@ -41,7 +41,7 @@ nonisolated enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .appearance:  return String(localized: "外观", comment: "设置分区")
         case .terminal:    return String(localized: "终端", comment: "设置分区")
         case .providers:   return String(localized: "模型服务")
-        case .connection:  return String(localized: "连接", comment: "设置分区")
+        case .connection:  return String(localized: "settings.connection", defaultValue: "连接", comment: "设置分区：SSH 连接（名词）")
         case .security:    return String(localized: "安全", comment: "设置分区")
         case .sync:        return String(localized: "同步", comment: "设置分区")
         case .remote:      return String(localized: "远程控制")

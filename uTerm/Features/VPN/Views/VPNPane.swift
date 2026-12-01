@@ -145,7 +145,6 @@ private struct VPNRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(vpn.name).font(.system(size: 13, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
                 Text(vpn.summary).font(.system(size: 11.5)).foregroundStyle(UD.text3).lineLimit(1)
-                    .truncationMode(.middle)
             }
             Spacer(minLength: 0)
             if hostCount > 0 {

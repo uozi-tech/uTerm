@@ -59,6 +59,16 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
 - `make archive` 带 `ARCHS=arm64`：工程里的 `ARCHS[sdk=macosx*]` 管不到包的 target，包自己链接成的 framework 会是双架构。
 - iOS 不用它，照旧静态链；远控进程 `uTermRemoteHost` 不能链它（不能链包内动态库），它也不用 SSH 栈。
 
+## 前置 IPSec VPN
+
+主机可选一个前置 VPN（`ServerProfile.vpnID` → `VPNProfile`）：连第一跳之前 uTerm 自己在用户态建 IPsec 隧道
+（uAppKit 的 `UIPSecKit`：IKEv2 / IKEv1、ESP、lwIP），只走 uTerm 的连接，不用系统 VPN。设计、协议覆盖、测试与合规见
+`docs/ipsec-prehop.md`。规矩：
+- 建连只经 `SSHClientFactory` 给第一跳挂 `VPNConnector.firstHop`，**别另写一条经隧道的建连**；凭据不全一律报错，绝不直连。
+- 一个进程一条隧道：Mac 上经 VPN 的终端不交给 `uterm-ssh`（`PaneModel`），别为了「活过重启」改回去，网关会按同一身份踢掉先建的那条。
+- 表单逻辑两端共用 `Features/VPN/VPNDraft`，视图各写；改协商相关的字段要让 `VPNDraft.changesNegotiation` 照顾到（它决定换不换隧道）。
+- iOS 的 lwIP 与 libjuice 同在一个静态链接里：lwIP 的函数名没有前缀，撞名时在 vendor 那边改名（见 `vendor/libjuice/UTERM-PATCHES.md`）。
+
 ## iOS / macOS 共享代码
 
 两端的逻辑**只写一份**：凡是 iOS 与 macOS 都要的状态、算法、数据操作、文案，放 `uTerm/` 下两端共享，

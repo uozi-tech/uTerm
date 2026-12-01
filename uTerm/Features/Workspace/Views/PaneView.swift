@@ -58,7 +58,9 @@ struct PaneView: View {
                 VStack(spacing: 10) {
                     UDIndeterminateBar()
                         .frame(width: 140)
-                    Text("正在连接…")
+                    // 经前置 VPN 的主机先说一句在连哪个 VPN（建隧道要多一两秒）。
+                    Text(profile.flatMap(VPNSnapshot.forHost).map { String(localized: "正在经 VPN「\($0.name)」连接…") }
+                         ?? String(localized: "正在连接…"))
                         .font(UD.caption)
                         .foregroundStyle(UD.text3)
                 }

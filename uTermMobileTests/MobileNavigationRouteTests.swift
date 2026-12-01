@@ -78,7 +78,8 @@ final class MobileNavigationRouteTests: XCTestCase {
         switch route {
         case .terminalPhrases:    String(localized: "键盘条短语")
         case .providers:          String(localized: "模型服务")
-        case .connection:         String(localized: "连接")
+        case .connection:         String(localized: "settings.connection", defaultValue: "连接")
+        case .vpns:               "VPN"
         case .keys:               String(localized: "SSH 密钥")
         case .groups:             String(localized: "分组")
         case .fingerprints:       String(localized: "已知主机指纹")

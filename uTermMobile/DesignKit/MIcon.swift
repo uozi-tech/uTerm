@@ -10,6 +10,7 @@ enum MGlyph {
         case "bolt":       return "bolt.fill"
         case "key":        return "key.fill"
         case "shield":     return "checkmark.shield"
+        case "vpn":        return "lock.shield"
         case "warn":       return "exclamationmark.triangle"
         case "folder-tag": return "folder"
         case "tag":        return "tag"

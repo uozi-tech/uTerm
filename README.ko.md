@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | **한국어**
 
-macOS와 iOS / iPadOS를 위한 서버 작업 도구입니다. SSH 터미널, SFTP 파일 탐색 및 편집, 포트 포워딩, 키 관리, 빠른 명령과 여러 호스트 병렬 실행,
+macOS와 iOS / iPadOS를 위한 서버 작업 도구입니다. SSH 터미널(점프 호스트나 uTerm이 직접 연결하는 IPSec VPN을 거쳐 내부망 호스트에도 접속), SFTP 파일 탐색 및 편집, 포트 포워딩, 키 관리, 빠른 명령과 여러 호스트 병렬 실행,
 AI 도우미를 제공하며, 휴대폰이나 다른 Mac에서 로컬 네트워크 또는 자체 구축 릴레이를 거쳐 이 Mac의 터미널과 화면을 원격 제어할 수도 있습니다. 터미널 엔진은 [Ghostty](https://ghostty.org)이며,
 [libghostty-spm](https://github.com/Lakr233/libghostty-spm)을 통해 Swift 패키지로 연결합니다(패치를 적용한 fork는 `vendor/libghostty-spm`에 있습니다).
 

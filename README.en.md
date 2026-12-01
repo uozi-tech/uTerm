@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English** | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-A server workbench for macOS and iOS / iPadOS: SSH terminal, SFTP file browsing and editing, port forwarding, key management,
+A server workbench for macOS and iOS / iPadOS: SSH terminal (reaching internal hosts through a jump host or an IPSec VPN that uTerm brings up itself), SFTP file browsing and editing, port forwarding, key management,
 Quick Commands and Parallel Run across hosts, and an AI assistant. Your phone or another Mac can also remotely control this Mac's
 terminals and screen over the local network or a self-hosted relay. The terminal engine is [Ghostty](https://ghostty.org),
 integrated as a Swift package through [libghostty-spm](https://github.com/Lakr233/libghostty-spm) (the patched fork lives in `vendor/libghostty-spm`).

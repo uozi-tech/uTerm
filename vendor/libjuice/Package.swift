@@ -32,6 +32,9 @@ let package = Package(
                 .define("USE_NETTLE", to: "0"),
                 // 不需要内置的 TURN 服务端。
                 .define("NO_SERVER"),
+                // 内部函数 `udp_sendto` 和 lwIP（uAppKit 的 UIPSecKit，前置 VPN 用）的公开函数同名；iOS 上两个都静态链进
+                // App，链接时重复定义。在这里改名，源码不动。
+                .define("udp_sendto", to: "juice_udp_sendto"),
                 // 上游代码，不在这里改，也别让它的警告混进工程的零警告。
                 .unsafeFlags(["-w"]),
             ]

@@ -310,10 +310,17 @@ struct ConnectingCoverView: View {
             } else if failureMessage != nil {
                 Text("连接失败").foregroundStyle(M.danger)
             } else {
-                Text(request.remote != nil ? "正在接入 Mac 上的终端…" : "正在建立安全连接…").foregroundStyle(M.text4)
+                Text(connectingText).foregroundStyle(M.text4)
             }
         }
         .font(M.sans(12.5))
+    }
+
+    /// 经前置 VPN 的主机先说一句在连哪个 VPN（建隧道要多一两秒）。
+    private var connectingText: String {
+        if request.remote != nil { return String(localized: "正在接入 Mac 上的终端…") }
+        if let vpn = VPNSnapshot.forHost(host) { return String(localized: "正在经 VPN「\(vpn.name)」建立安全连接…") }
+        return String(localized: "正在建立安全连接…")
     }
 
     // MARK: 底部

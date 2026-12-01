@@ -12,6 +12,9 @@
    它晚发多久，这一端就晚多久才能往外发数据。公网直连里手机先报连上、发路径确认，Mac 那头要等这个检查成功才
    回得出来（2026-11-16 Duo ↔ mini：「确认 87–134 ms」）。只在收到对端检查时发生，不会形成持续突发。
 
+`Package.swift` 里另把内部函数 `udp_sendto` 改名成 `juice_udp_sendto`（`-D` 宏，源码不动）：它和 lwIP（uAppKit
+的 UIPSecKit，前置 VPN）的公开函数同名，iOS 上两个都静态链进 App，链接时重复定义。升级后若上游给它改了名，这条可以删。
+
 ## 升级
 
 1. 从 Release 下载新版本 tar 包，记下 SHA-256，写进 `Package.swift` 头注释。

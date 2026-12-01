@@ -46,7 +46,7 @@ struct ConnectionSettingsScreen: View {
             .padding(.top, 12)
         }
         .background(M.canvas)
-        .navigationTitle("连接")
+        .navigationTitle(String(localized: "settings.connection", defaultValue: "连接", comment: "设置分区：SSH 连接（名词）"))
         .navigationBarTitleDisplayMode(.inline)
     }
 

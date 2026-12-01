@@ -11,6 +11,7 @@ enum SettingsRoute: Hashable, CaseIterable {
     case terminalPhrases
     case providers
     case connection
+    case vpns
     case keys
     case groups
     case fingerprints
@@ -22,6 +23,7 @@ enum SettingsRoute: Hashable, CaseIterable {
         case .terminalPhrases:    TerminalPhrasesScreen()
         case .providers:          ProvidersScreen()
         case .connection:         ConnectionSettingsScreen()
+        case .vpns:               VPNsScreen()
         case .keys:               KeysScreen()
         case .groups:             GroupsScreen()
         case .fingerprints:       FingerprintsView()

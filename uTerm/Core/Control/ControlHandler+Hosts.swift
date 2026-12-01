@@ -273,6 +273,7 @@ extension ControlHandler {
             authMethod: profile.authMethod.rawValue,
             group: (profile.group?.isEmpty == false) ? profile.group : nil,
             jumpHost: profile.jumpHost.map { $0.name.isEmpty ? $0.host : $0.name },
+            vpn: VPNSnapshot.forHost(profile)?.name,
             sftpOnly: profile.sftpOnly,
             pinned: profile.isPinned,
             lastConnectedAt: ControlProtocol.iso8601(profile.lastConnectedAt),

@@ -17,7 +17,7 @@ struct ConnectionSettingsView: View {
 
     var body: some View {
         SettingsScroll {
-            SettingsPageHeader(title: String(localized: "连接", comment: "设置分区"), subtitle: String(localized: "SSH 握手与文件传输"))
+            SettingsPageHeader(title: String(localized: "settings.connection", defaultValue: "连接", comment: "设置分区：SSH 连接（名词）"), subtitle: String(localized: "SSH 握手与文件传输"))
 
             SettingsGroup(title: String(localized: "SSH 连接"), footer: hostKeyPolicyBinding.wrappedValue.settingsHint) {
                 SettingsRow(label: String(localized: "连接超时"),

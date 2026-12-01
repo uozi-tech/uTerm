@@ -550,6 +550,8 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
     public var group: String?
     /// 跳板机的**名字**（不暴露它的完整档案）。
     public var jumpHost: String?
+    /// 前置 VPN 的**名字**（没设为 nil）。
+    public var vpn: String?
     public var sftpOnly: Bool
     public var pinned: Bool
     /// ISO8601。
@@ -568,6 +570,7 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
         authMethod: String,
         group: String? = nil,
         jumpHost: String? = nil,
+        vpn: String? = nil,
         sftpOnly: Bool,
         pinned: Bool,
         lastConnectedAt: String? = nil,
@@ -582,6 +585,7 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
         self.authMethod = authMethod
         self.group = group
         self.jumpHost = jumpHost
+        self.vpn = vpn
         self.sftpOnly = sftpOnly
         self.pinned = pinned
         self.lastConnectedAt = lastConnectedAt

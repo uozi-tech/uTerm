@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md) | **繁體中文** | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-macOS 與 iOS／iPadOS 上的伺服器工作台：SSH 終端機、SFTP 檔案瀏覽與編輯、連接埠轉送、金鑰管理、快速指令與多主機平行執行、
+macOS 與 iOS／iPadOS 上的伺服器工作台：SSH 終端機（可經跳板主機或 uTerm 自行建立的 IPSec VPN 連到內網主機）、SFTP 檔案瀏覽與編輯、連接埠轉送、金鑰管理、快速指令與多主機平行執行、
 AI 助理；手機或另一台 Mac 還能透過區域網路或自架中繼，遠端控制這台 Mac 的終端機與螢幕。終端機引擎是 [Ghostty](https://ghostty.org)，
 透過 [libghostty-spm](https://github.com/Lakr233/libghostty-spm) 以 Swift 套件接入（含補丁的 fork 位於 `vendor/libghostty-spm`）。
 

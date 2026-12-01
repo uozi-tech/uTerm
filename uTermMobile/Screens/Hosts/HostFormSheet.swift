@@ -11,6 +11,10 @@ struct HostFormSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mAccent) private var accent
     @Query(sort: [SortDescriptor(\SSHKey.createdAt, order: .reverse)]) private var keys: [SSHKey]
+    @Query(sort: [SortDescriptor(\VPNProfile.sortOrder), SortDescriptor(\VPNProfile.createdAt)])
+    private var vpns: [VPNProfile]
+    /// 中国区商店下载的不给 VPN 入口（`VPNAvailability`）。已经选了 VPN 的主机照样显示这一组，好让人改掉。
+    @State private var vpnAvailable = false
 
     /// 表单字段（校验与写回见 `HostDraft`）。新建默认密码认证。
     @State private var draft = HostDraft()
@@ -78,6 +82,8 @@ struct HostFormSheet: View {
                         }
                     }
 
+                    if vpnAvailable || draft.vpnID != nil { vpnGroup }
+
                     MInsetGroup(header: String(localized: "选项", comment: "主机表单分组")) {
                         formInput(String(localized: "分组", comment: "主机所属分组"), String(localized: "如 prod / dev（可空）"), $draft.group, autocap: .never, last: false)
                         HStack {
@@ -107,6 +113,7 @@ struct HostFormSheet: View {
             }
         }
         .onAppear(perform: load)
+        .task { vpnAvailable = await VPNAvailability.isAvailable() }
         .alert("保存失败", item: $saveError) { error in
             Button("好") {
                 saveError = nil
@@ -116,6 +123,28 @@ struct HostFormSheet: View {
         } message: { error in
             Text(error.localizedDescription)
         }
+    }
+
+    /// 「前置 VPN」：连这台主机之前先建的 IPSec 隧道（在「设置 › 连接 › VPN」里管理）。
+    private var vpnGroup: some View {
+        MInsetGroup(header: String(localized: "前置 VPN"),
+                    footer: vpns.isEmpty ? String(localized: "在「设置 › 连接 › VPN」里添加 VPN。") : nil) {
+            vpnRow(id: nil, label: String(localized: "不经 VPN"), sub: nil, last: vpns.isEmpty && draft.vpnID == nil)
+            ForEach(Array(vpns.enumerated()), id: \.element.id) { index, vpn in
+                vpnRow(id: vpn.id, label: vpn.name, sub: vpn.summary, last: index == vpns.count - 1)
+            }
+            if let id = draft.vpnID, !vpns.contains(where: { $0.id == id }) {
+                // 引用的 VPN 被删了（或还没从 iCloud 同步过来）：连接时当作没有。
+                vpnRow(id: id, label: String(localized: "所选的 VPN 不存在"), sub: nil, last: true)
+            }
+        }
+    }
+
+    private func vpnRow(id: UUID?, label: String, sub: String?, last: Bool) -> some View {
+        let selected = draft.vpnID == id
+        let check = selected ? MIcon(name: "check", size: 15, color: accent) : nil
+        return MInsetRow(label: label, sub: sub, last: last, trailing: check, onTap: { draft.vpnID = id })
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     /// 掩码 ⇄ 明文。`SecureField` 与 `TextField` 是两个不同的 UIKit 视图，换一个必然丢焦点
