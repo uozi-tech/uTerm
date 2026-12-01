@@ -1,10 +1,17 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import SwiftUI
 
 /// Markdown 正文里的链接（网址、控制台里可点的路径）悬停时换成手形光标（Mac）。
 ///
 /// 链接是 `Text` 里的一段（`AttributedString.link`），SwiftUI 不会为它换光标，也不告诉我们它画在哪里。所以把链接那几段
-/// 打上自定义标记（`MarkdownLinkMark`）拼成一个 `Text`，画的时候（`MarkdownLinkRenderer`）顺手记下带标记的那几段的位置，
-/// 悬停时落在其中才换光标。没有链接的段落照旧是一个普通的 `Text`，不挂这些。iOS 上只拼 `Text`，不跟踪悬停。
+/// 打上自定义标记（`MarkdownLinkMark`）拼成一个 `Text`，画的时候（`MarkdownLinkRenderer`）顺手记下带标记的那几段的位置。
+/// 鼠标进到这一段时，文字上面盖一层 `MarkdownLinkPointerView`，只在鼠标移到链接上时认领这一点，换成手形；点按、拖选、滚动照常落到文字上。
+/// 没有链接的段落照旧是一个普通的 `Text`，不挂这些。iOS 上只拼 `Text`。
+///
+/// 不能在文字外面挂 `pointerStyle`：可选中的文字（`.textSelection(.enabled)`）在最里层自带 I 形指针，SwiftUI 取最里层
+/// 那个，外面挂的不起作用。盖在上面的一层是另一支，命中它就用它的。
 nonisolated struct MarkdownLinkMark: TextAttribute {}
 
 enum MarkdownLinkText {
@@ -62,18 +69,23 @@ extension View {
 private struct MarkdownLinkPointer: ViewModifier {
     let enabled: Bool
     @State private var box = MarkdownLinkRects()
-    @State private var overLink = false
+    /// 鼠标在这一段里。盖的那层是一个 NSView，只在这时挂上：常挂着的话大文档会多出上万个（`MarkdownPreviewCostTests`）。
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
         #if os(macOS)
         if enabled {
             content
                 .textRenderer(MarkdownLinkRenderer(box: box))
-                .onContinuousHover { phase in
-                    let over: Bool = if case .active(let point) = phase { box.contains(point) } else { false }
-                    if over != overLink { overLink = over }
+                .overlay {
+                    if hovering {
+                        MarkdownLinkPointerLayer(box: box)
+                            .pointerStyle(.link)
+                            .accessibilityHidden(true)
+                    }
                 }
-                .pointerStyle(overLink ? .link : nil)
+                // 放在最外面：放在里层的话，盖上的那层认领了鼠标就算离开，会反复挂上、拿掉。
+                .onHover { hovering = $0 }
         } else {
             content
         }
@@ -82,3 +94,39 @@ private struct MarkdownLinkPointer: ViewModifier {
         #endif
     }
 }
+
+#if os(macOS)
+private struct MarkdownLinkPointerLayer: NSViewRepresentable {
+    let box: MarkdownLinkRects
+
+    func makeNSView(context: Context) -> MarkdownLinkPointerView { MarkdownLinkPointerView(box: box) }
+    func updateNSView(_ view: MarkdownLinkPointerView, context: Context) {}
+}
+
+/// 盖在文字上、只管换光标的一层：什么都不画，鼠标移动时落在链接上才算命中，别的事件一律让给下面的文字。
+final class MarkdownLinkPointerView: NSView {
+    /// 现在在处理的事件。测试里换成固定的。
+    static var eventType: () -> NSEvent.EventType? = { NSApp.currentEvent?.type }
+
+    private let box: MarkdownLinkRects
+
+    init(box: MarkdownLinkRects) {
+        self.box = box
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 和 `Text` 同一个坐标：原点在左上。
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        switch Self.eventType() {
+        case .mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate:
+            box.contains(convert(point, from: superview)) ? self : nil
+        default:
+            nil
+        }
+    }
+}
+#endif
