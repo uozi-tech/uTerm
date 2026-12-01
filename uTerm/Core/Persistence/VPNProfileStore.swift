@@ -19,7 +19,7 @@ struct VPNProfileStore {
 
     /// 用到这个 VPN 的主机。
     func hosts(using id: UUID) -> [ServerProfile] {
-        let descriptor = FetchDescriptor<ServerProfile>(predicate: #Predicate { $0.vpnID == id })
+        let descriptor = FetchDescriptor<ServerProfile>(predicate: #Predicate { $0.gatewayID == id })
         return (try? context.fetch(descriptor)) ?? []
     }
 

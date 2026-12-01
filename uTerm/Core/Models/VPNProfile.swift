@@ -42,12 +42,18 @@ nonisolated enum VPNKind: String, CaseIterable, Sendable {
 /// 一个前置 VPN：连某些主机之前先建的 IPsec 隧道（uTerm 自己跑的用户态隧道，只走 uTerm 的连接，不改系统网络）。
 ///
 /// 密钥不入库：共享密钥、密码、客户端证书（.p12）与它的密码按 `id` 存进 `KeychainStore`
-/// （`id/vpnSharedSecret` 等，见 `SecretKind`），经 iCloud 钥匙串同步。主机经 `ServerProfile.vpnID` 引用它
+/// （`id/gatewaySecret` 等，见 `SecretKind`），经 iCloud 钥匙串同步。主机经 `ServerProfile.vpnID` 引用它
 /// （外键，同 `keyID` 的做法），删 VPN 时由 `VPNProfileStore.delete` 清掉引用。
 ///
+/// **持久化名字刻意中性**（这个功能不往前摆）：SwiftData 的实体名取类名，所以模型类叫 `HostGateway`
+/// （CloudKit 里是 `CD_HostGateway`），主机上的外键存成 `gatewayID`，钥匙串条目的后缀是 `gateway…`；
+/// 代码里照旧用 `VPNProfile` / `vpnID`。这几个名字已经上了 CloudKit 之后**永远不改**。
+///
 /// CloudKit 约束：所有属性有默认值或可空，无 `@Attribute(.unique)`，不用 `@Relationship`。
+typealias VPNProfile = HostGateway
+
 @Model
-final class VPNProfile {
+final class HostGateway {
     var id: UUID = UUID()
     var name: String = ""
     /// `VPNKind` 的 rawValue。

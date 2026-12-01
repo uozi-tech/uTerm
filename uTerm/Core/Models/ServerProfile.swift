@@ -46,7 +46,14 @@ final class ServerProfile {
 
     /// 连这台主机（有跳板机时是连跳板机）之前先建的 VPN（`VPNProfile.id`）。外键，同 `keyID`；
     /// 引用的 VPN 不在了等同没有。CloudKit 安全：可空。
-    var vpnID: UUID?
+    /// 持久化名字刻意中性（CloudKit 里是 `CD_gatewayID`，见 `HostGateway`），代码里用 `vpnID`。
+    var gatewayID: UUID?
+
+    /// `gatewayID` 的代码名。查询（`#Predicate`）要写存储属性 `gatewayID`。
+    var vpnID: UUID? {
+        get { gatewayID }
+        set { gatewayID = newValue }
+    }
 
     init() {}
 

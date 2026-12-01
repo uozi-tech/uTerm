@@ -71,6 +71,8 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
 - **这个功能刻意不往前摆**（维护者定）：Mac 侧栏的「VPN」要有了 VPN 才出现，主机表单里「前置 VPN」排最后、默认收起成开关；
   iOS 主机表单里也排最后，加过 VPN 才出现，入口只在「设置 › 连接 › VPN」。**`CHANGELOG.md`、发布日志、README、官网、
   App Store 介绍、命令行表格与技能文档都不提它**（`--json` 里照样有 `vpn` 字段）。上面「原生多语言」那张同步表对它只管界面文案。
+- **持久化的名字也中性**：模型类叫 `HostGateway`（`typealias VPNProfile`，CloudKit 里是 `CD_HostGateway`），主机上的外键存成
+  `gatewayID`（代码里用计算属性 `vpnID`，`#Predicate` 里要写 `gatewayID`），钥匙串条目后缀 `gateway…`。上了 CloudKit 就永远不改。
 
 ## iOS / macOS 共享代码
 

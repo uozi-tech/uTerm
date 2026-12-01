@@ -46,6 +46,9 @@ IKEv1 第一阶段 AES-CBC-128/256 + SHA2-256 / SHA1，或 3DES + SHA1；DH 14 /
 - iOS 版在中国区商店下载的不提供 VPN（`VPNAvailability`）：不给入口，已同步过来的主机连接时报错。
 - 不往前摆：Mac 侧栏有了 VPN 才出现「VPN」，主机表单的「前置 VPN」排最后、默认收起成开关；iOS 主机表单里排最后、
   加过 VPN 才出现。更新日志、README、官网、商店介绍、命令行表格、技能文档都不提。
+- 持久化名字中性：`@Model` 类是 `HostGateway`（代码里 `typealias VPNProfile`），CloudKit 里是 `CD_HostGateway`；主机上的外键
+  存成 `gatewayID`（`CD_gatewayID`，代码用计算属性 `vpnID`）；钥匙串 account 后缀 `gatewaySecret` / `gatewayPassword` /
+  `gatewayCertificate` / `gatewayCertificatePassword`。界面文字与二进制里的类型名照样叫 VPN。
 - 局域网同步（快通道）暂不带 VPN 设置与主机的 `vpnID`，这两样只走 iCloud。
 
 ## 测试
