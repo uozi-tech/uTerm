@@ -389,7 +389,7 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         var serverName = ""
         var background: NSColor = WS.bgNSColor
 
-        /// 当前窗口上的通知观察者（换窗口时摘掉重挂，视图释放时摘掉）。
+        /// 当前窗口和它三个红绿灯上的通知观察者（换窗口时摘掉重挂，视图释放时摘掉）。
         /// 关窗时视图常常不经 `viewDidMoveToWindow(nil)` 就随窗口释放，不在 deinit 里摘，
         /// 每关一个窗口就在通知中心里留下 8 个观察者。`nonisolated(unsafe)`：只在主线程读写，deinit 里要摘。
         nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
@@ -438,10 +438,28 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         /// 复位到系统默认的 ~32px 居中，比 38px 自绘栏里的图标高约 3pt（实测截图差 6.5px@2x，
         /// user 反馈「红绿灯往下一点，与 icon 一致」）。只在 apply() 时居中一次挡不住这些复位，
         /// 所以在这些时机都再排一次居中（幂等，异步到 AppKit 那轮布局之后）。
+        ///
+        /// 窗口通知列不全：改窗口标题走 `-[NSTitledFrame _titleDidChange]` → `_updateButtonPositions`，
+        /// 当场把按钮放回默认位置，不发上面任何一个通知——终端窗口的标题跟着 shell 标题变
+        /// （`WindowTitleBinding`），红绿灯就一直比标签高 3pt（2026-12-01 user 截图）。所以另外盯着
+        /// 三个按钮自己的位置：谁把它挪开就挪回去。
         private func observeTitlebarRelayout() {
             windowObservers.forEach(NotificationCenter.default.removeObserver)
             windowObservers.removeAll()
             guard let window else { return }
+            for type in Self.trafficLightTypes {
+                guard let button = window.standardWindowButton(type) else { continue }
+                button.postsFrameChangedNotifications = true
+                // queue: nil = 在改位置的那一下同步回调（主线程）。
+                windowObservers.append(NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification, object: button, queue: nil
+                ) { [weak self, weak button] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let button else { return }
+                        self.trafficLightMoved(button)
+                    }
+                })
+            }
             let names: [Notification.Name] = [
                 NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                 NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
@@ -455,6 +473,25 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
                         Self.scheduleTrafficLightCentering(in: window)
                     }
                 }
+            }
+        }
+
+        /// 已经排了一次「回头把红绿灯挪回去」，还没跑。
+        private var recenterPending = false
+
+        /// 红绿灯的位置变了（我们自己挪的也会进来：那时已经在位，什么都不做）。
+        private func trafficLightMoved(_ button: NSView) {
+            // 全屏时按钮在系统的浮层里，位置和进出场动画归系统。
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            // 先当场挪回去。AppKit 自己摆按钮的那一下（`-[_NSThemeWidget setFrameOrigin:ignoreRentry:]`）
+            // 不认回调里再写的位置，这时排到这一轮 run loop 后面再挪（三个按钮合成一次，在上屏之前）。
+            guard !Self.centerTrafficLight(button), !recenterPending else { return }
+            recenterPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.recenterPending = false
+                guard let window = self.window else { return }
+                Self.centerTrafficLights(window)
             }
         }
 
@@ -473,20 +510,30 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             }
         }
 
+        private static let trafficLightTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+
         /// 把窗口红绿灯垂直居中到自绘标题栏高度。系统默认把它们按标准 ~32px 标题栏居中，
         /// 比 38px 自绘栏里居中的图标 / 文字高约 3px，造成「红绿灯与自绘元素不在一条线」
         /// （user 反馈）。这里按 38px 重设其 `frame.origin.y`（幂等）。
         private static func centerTrafficLights(_ window: NSWindow) {
-            for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                guard let button = window.standardWindowButton(type),
-                      let container = button.superview else { continue }
-                // 容错：superview 必须是标准标题栏视图（当前系统高约 32）。若不是（高度异常），
-                // 不动按钮——避免把红绿灯算到窗口中间/外面。
-                guard container.bounds.height < 60 else { continue }
-                // AppKit 左下原点：container 顶边贴窗口顶，从顶往下 height/2 处放按钮中心。
-                let y = container.bounds.height - selfDrawnTitleBarHeight / 2 - button.frame.height / 2
-                button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y))
+            for type in trafficLightTypes {
+                guard let button = window.standardWindowButton(type) else { continue }
+                centerTrafficLight(button)
             }
+        }
+
+        /// 返回按钮现在在不在位（不归我们管的按钮算在位）。
+        @discardableResult
+        private static func centerTrafficLight(_ button: NSView) -> Bool {
+            guard let container = button.superview else { return true }
+            // 容错：superview 必须是标准标题栏视图（当前系统高约 32）。若不是（高度异常），
+            // 不动按钮——避免把红绿灯算到窗口中间/外面。
+            guard container.bounds.height < 60 else { return true }
+            // AppKit 左下原点：container 顶边贴窗口顶，从顶往下 height/2 处放按钮中心。
+            let y = container.bounds.height - selfDrawnTitleBarHeight / 2 - button.frame.height / 2
+            guard abs(button.frame.origin.y - y) > 0.01 else { return true }
+            button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y))
+            return abs(button.frame.origin.y - y) <= 0.01
         }
 
         private static func deglass(_ view: NSView) {
