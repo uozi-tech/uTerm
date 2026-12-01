@@ -19,6 +19,8 @@ struct HostDraft {
     /// 跳板机开关 + 所选跳板机。只有 macOS 表单编辑它们；iOS 不碰，保存时也就不会改动主机的跳板机。
     var useJumpHost = false
     var jumpHostID: UUID?
+    /// 前置 VPN（`VPNProfile.id`，nil = 不经 VPN）。两端表单都编辑它。
+    var vpnID: UUID?
 
     /// 新建空表单。两端默认的认证方式不同（iOS 密码、macOS 私钥），由调用方给。
     init(auth: AuthMethod = .password) {
@@ -40,6 +42,7 @@ struct HostDraft {
             useJumpHost = true
             jumpHostID = jump.id
         }
+        vpnID = profile.vpnID
     }
 
     /// 用源主机预填、存为**新**主机（复制）：名字加「副本」后缀，避免与源同名混淆。
@@ -133,6 +136,7 @@ struct HostDraft {
         if effectiveJumpHostID != old?.effectiveJumpHostID {
             profile.jumpHost = Self.jumpHost(id: effectiveJumpHostID, excluding: profile.id, in: context)
         }
+        if vpnID != old?.vpnID || target == nil { profile.vpnID = vpnID }
         if !trimmedGroup.isEmpty {
             GroupStore(context: context).ensure(name: trimmedGroup)
         }

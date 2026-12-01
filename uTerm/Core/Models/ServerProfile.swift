@@ -44,6 +44,10 @@ final class ServerProfile {
     /// 嵌套的 `jumpHost?.jumpHost` 不暴露、不连接。
     var jumpHost: ServerProfile?
 
+    /// 连这台主机（有跳板机时是连跳板机）之前先建的 VPN（`VPNProfile.id`）。外键，同 `keyID`；
+    /// 引用的 VPN 不在了等同没有。CloudKit 安全：可空。
+    var vpnID: UUID?
+
     init() {}
 
     var authMethod: AuthMethod {

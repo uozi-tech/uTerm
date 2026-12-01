@@ -40,7 +40,8 @@ nonisolated struct HostEndpointKey: Hashable, Sendable {
     @MainActor
     init?(_ profile: ServerProfile) {
         let host = profile.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard profile.jumpHost == nil, !host.isEmpty, (1...65535).contains(profile.port) else { return nil }
+        // 经跳板机或前置 VPN 的主机，本机直接探测的结果不说明问题（地址只在那边可达）。
+        guard profile.jumpHost == nil, profile.vpnID == nil, !host.isEmpty, (1...65535).contains(profile.port) else { return nil }
         self.host = host.lowercased()
         self.port = profile.port
     }

@@ -30,9 +30,9 @@ let package = Package(
         .library(name: "USSHStack", type: .dynamic, targets: ["USSHStack"]),
     ],
     dependencies: [
-        // 与工程里 uAppKit 的版本要求一致（upToNextMinor 2.2.4）：2.0 起 SSH 栈换成 Apple swift-nio-ssh + USSHCore，
+        // 与工程里 uAppKit 的版本要求一致（upToNextMinor 2.3.0）：2.0 起 SSH 栈换成 Apple swift-nio-ssh + USSHCore，
         // 去掉了 Citadel product，是不兼容的协议层升级。
-        .package(url: "https://github.com/uozi-tech/uAppKit.git", .upToNextMinor(from: "2.2.4")),
+        .package(url: "https://github.com/uozi-tech/uAppKit.git", .upToNextMinor(from: "2.3.0")),
     ],
     targets: [
         .target(
@@ -40,6 +40,8 @@ let package = Package(
             dependencies: [
                 .product(name: "USSHKit", package: "uAppKit"),
                 .product(name: "USSHTestServer", package: "uAppKit"),
+                // IPsec 前置 VPN（用户态隧道 + lwIP），连主机前先建隧道用。
+                .product(name: "UIPSecKit", package: "uAppKit"),
             ]
         ),
     ]

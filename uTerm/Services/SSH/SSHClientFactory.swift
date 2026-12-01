@@ -181,7 +181,9 @@ nonisolated enum SSHClientFactory {
             host: profile.host,
             port: profile.port,
             username: target.username,
-            jumpHost: jumpHost
+            jumpHost: jumpHost,
+            // 前置 VPN：第一跳（有跳板机时是跳板机）的 TCP 经 uTerm 自己的 IPsec 隧道建。
+            firstHop: profile.vpn.map { VPNConnector.firstHop(for: $0) }
         )
 
         let timeline = ConnectTimeline.current

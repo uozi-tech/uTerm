@@ -1,5 +1,5 @@
 {
-  "originHash" : "44e0079fbd8f749250211c83eebe30b0a88766222a563e1ef0174719ca30586f",
+  "originHash" : "a3bda2234487bfa08c25687115a258020f2b3e9e6399fd15319c84022d41fe51",
   "pins" : [
     {
       "identity" : "bigint",
@@ -198,8 +198,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/uozi-tech/uAppKit.git",
       "state" : {
-        "revision" : "0648c98ca812e9eec36cfe98220642764bd38910",
-        "version" : "2.2.4"
+        "revision" : "34a86e2d59c965d4a2e64141685b77f0e95a2587",
+        "version" : "2.3.0"
       }
     }
   ],

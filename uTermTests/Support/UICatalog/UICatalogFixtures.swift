@@ -59,6 +59,23 @@ enum UICatalogFixtures {
             s.hosts[r.0] = p
         }
 
+        // 前置 VPN：机房的 IKEv2，k3s-lab 经它连。
+        let vpn = VPNProfile()
+        vpn.name = "机房 VPN"
+        vpn.kind = .ikev2Password
+        vpn.server = "vpn.example.com"
+        vpn.username = "deploy"
+        vpn.createdAt = now.addingTimeInterval(-86_400 * 30)
+        ctx.insert(vpn)
+        let office = VPNProfile()
+        office.name = "办公室"
+        office.kind = .ciscoIPSec
+        office.server = "198.51.100.7"
+        office.localIdentifier = "staff"
+        office.sortOrder = 1
+        ctx.insert(office)
+        s.host("k3s-lab").vpnID = vpn.id
+
         let rules: [(String, ForwardKind, Int, String?, Int, Bool)] = [
             ("pg", .local, 15432, "10.0.2.21", 5432, false),
             ("grafana", .local, 3000, "127.0.0.1", 3000, false),

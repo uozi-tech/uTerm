@@ -208,6 +208,8 @@ struct WelcomeSidebar: View {
     let onDropProfileToGroup: (_ profileID: UUID, _ groupName: String?) -> Void
     @Query private var groups: [ServerGroup]
     @Query private var quickCommands: [QuickCommand]
+    @Query private var vpnProfiles: [VPNProfile]
+    private var vpnCount: Int { vpnProfiles.count }
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openWindow) private var openWindow
     @State private var draggingGroupID: PersistentIdentifier?
@@ -338,6 +340,19 @@ struct WelcomeSidebar: View {
                     shortcutHint: WelcomeSidebarNav.shortcutHint(for: .remoteMacs, in: navEntries)
                 )
                 .padding(.horizontal, 8)
+                // 前置 VPN：主机经它连（主机表单里选），自己一组。
+                UDSidebarSectionHeader(String(localized: "网络", comment: "侧栏分区标题：前置 VPN"))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, Self.sectionGap)
+                UDSidebarRow(
+                    systemImage: "lock.shield",
+                    label: String(localized: "VPN"),
+                    count: vpnCount,
+                    selected: pane == .vpns,
+                    action: { pane = .vpns },
+                    shortcutHint: WelcomeSidebarNav.shortcutHint(for: .vpns, in: navEntries)
+                )
+                .padding(.horizontal, 8)
             }
             // 设计稿 Sidebar：padding 6 0 14 —— 顶部紧贴工具栏，分组靠 16pt 间距 + 小标题。
             .padding(.top, 6)
@@ -367,6 +382,7 @@ struct WelcomeSidebar: View {
         case .hosts: .section(filter.section)
         case .quickCommands: .quickCommands
         case .remoteMacs: .remoteMacs
+        case .vpns: .vpns
         }
     }
 
@@ -380,6 +396,8 @@ struct WelcomeSidebar: View {
             pane = .quickCommands
         case .remoteMacs:
             pane = .remoteMacs
+        case .vpns:
+            pane = .vpns
         }
     }
 

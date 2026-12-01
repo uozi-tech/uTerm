@@ -26,6 +26,8 @@ struct ServerFormView: View {
 
     @Query(sort: \ServerProfile.sortOrder) private var allProfiles: [ServerProfile]
     @Query(sort: \SSHKey.createdAt, order: .reverse) private var allKeys: [SSHKey]
+    @Query(sort: [SortDescriptor(\VPNProfile.sortOrder), SortDescriptor(\VPNProfile.createdAt)])
+    private var allVPNs: [VPNProfile]
 
     /// 表单字段（校验与写回见 `HostDraft`）。新建默认私钥认证。
     @State private var draft = HostDraft(auth: .privateKey)
@@ -34,6 +36,9 @@ struct ServerFormView: View {
 
     @State private var keyPickerOpen = false
     @State private var jumpPickerOpen = false
+    @State private var vpnPickerOpen = false
+    /// 在「前置 VPN」里点了「新建 VPN…」。
+    @State private var creatingVPN = false
     /// 主机字段是否已被用户编辑过——避免开屏即把必填项标红。
     @State private var hostTouched = false
 
@@ -119,6 +124,7 @@ struct ServerFormView: View {
                 groupSection
                 sftpSection
                 jumpSection
+                vpnSection
             }
             .padding(.horizontal, 22).padding(.vertical, 20)
         }
@@ -230,6 +236,31 @@ struct ServerFormView: View {
                         onPick: { draft.jumpHostID = $0; jumpPickerOpen = false })
                 }
             }
+        }
+    }
+
+    /// 「前置 VPN」：连这台主机（有跳板机时是连跳板机）之前先建的 IPsec 隧道。
+    private var vpnSection: some View {
+        DarkFormSection(title: String(localized: "前置 VPN")) {
+            DarkFormField(label: String(localized: "VPN"),
+                          hint: draft.useJumpHost ? String(localized: "先连 VPN，再经它连跳板机")
+                                                  : String(localized: "先连 VPN，再经它连这台主机")) {
+                VPNSelectorView(
+                    vpns: allVPNs, selectedID: draft.vpnID, open: $vpnPickerOpen,
+                    onPick: { draft.vpnID = $0; vpnPickerOpen = false },
+                    onCreate: {
+                        vpnPickerOpen = false
+                        creatingVPN = true
+                    })
+            }
+            if draft.vpnID != nil {
+                Text("经 VPN 的终端由 uTerm 自己持有连接，退出 uTerm 后不会保留。")
+                    .font(.system(size: 11.5)).foregroundStyle(UD.text4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .sheet(isPresented: $creatingVPN) {
+            VPNFormView(editing: nil) { draft.vpnID = $0.id }
         }
     }
 
@@ -362,7 +393,8 @@ struct ServerFormView: View {
             port: draft.portValue,
             jumpHost: jump.map {
                 SSHConnection.ProfileSnapshot.JumpHostSnapshot(host: $0.host, port: $0.port)
-            })
+            },
+            vpn: draft.vpnID.flatMap { VPNProfileStore(context: modelContext).profile(id: $0) }.map(VPNSnapshot.init))
 
         // 4. 连接 → 开一次性 exec 通道确认认证 + 通道可用 → 断开。
         let verifier = HostKeyVerifier(modelContainer: modelContext.container)

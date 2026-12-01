@@ -99,7 +99,9 @@ final class PaneModel: Identifiable {
         do {
             // 辅助程序出了问题也不能连不上服务器：退回到 App 进程内的连接，只是活不过重启。
             let endpoint = Self.endpointKey(profile)
-            let viaHelper = !Self.inProcessEndpoints.contains(endpoint)
+            // 经前置 VPN 的主机留在 App 进程内：隧道是本进程的（`uterm-ssh` 另起一条的话，网关会按同一身份
+            // 把先建的那条踢掉），代价是这个终端活不过 uTerm 重启。
+            let viaHelper = !Self.inProcessEndpoints.contains(endpoint) && profile.vpnID == nil
             if viaHelper, (try? await LocalShellService.shared.client.ping()) != nil {
                 let held = makeHeldBackend(profile: profile, modelContainer: modelContainer)
                 timeline.mark("backend")

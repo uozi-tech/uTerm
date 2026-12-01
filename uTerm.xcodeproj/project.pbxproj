@@ -34,6 +34,7 @@
 		5550414E45540000000011 /* UPaneTree in Frameworks */ = {isa = PBXBuildFile; productRef = 5550414E45540000000001 /* UPaneTree */; };
 		5550414E4750000000000011 /* UPaneGroups in Frameworks */ = {isa = PBXBuildFile; productRef = 5550414E4750000000000001 /* UPaneGroups */; };
 		555353484B49540000000012 /* USSHKit in Frameworks */ = {isa = PBXBuildFile; productRef = 555353484B49540000000002 /* USSHKit */; };
+		5549505345430000000000A2 /* UIPSecKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5549505345430000000000A1 /* UIPSecKit */; };
 		55535348535441434B000011 /* USSHStack in Frameworks */ = {isa = PBXBuildFile; productRef = 55535348535441434B000001 /* USSHStack */; };
 		55535348535441434B000012 /* USSHStack in Frameworks */ = {isa = PBXBuildFile; productRef = 55535348535441434B000002 /* USSHStack */; };
 		55535348535441434B000013 /* USSHStack in Embed Frameworks */ = {isa = PBXBuildFile; productRef = 55535348535441434B000001 /* USSHStack */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
@@ -439,6 +440,9 @@
 				Features/Tweaks/MockServerFactory.swift,
 				Features/Tweaks/TweaksModel.swift,
 				Features/Tweaks/TweaksWindow.swift,
+				Features/VPN/Views/VPNFormView.swift,
+				Features/VPN/Views/VPNPane.swift,
+				Features/VPN/Views/VPNSelectorView.swift,
 				Features/Welcome/QuickCommandInbox.swift,
 				Features/Welcome/QuickCommandRunner.swift,
 				Features/Welcome/Views/EmptyServersState.swift,
@@ -807,6 +811,7 @@
 			files = (
 				851030E33047167600A370DF /* UDesignKit in Frameworks */,
 				555353484B49540000000012 /* USSHKit in Frameworks */,
+				5549505345430000000000A2 /* UIPSecKit in Frameworks */,
 				4147454E544B495400000012 /* AgentKit in Frameworks */,
 				4A55494345000000000000A4 /* CJuice in Frameworks */,
 				4B43500000000000000000A4 /* CKCP in Frameworks */,
@@ -1020,6 +1025,7 @@
 			packageProductDependencies = (
 				5544455349474E0000000002 /* UDesignKit */,
 				555353484B49540000000002 /* USSHKit */,
+				5549505345430000000000A1 /* UIPSecKit */,
 				4147454E544B495400000002 /* AgentKit */,
 				4A55494345000000000000A2 /* CJuice */,
 				4B43500000000000000000A2 /* CKCP */,
@@ -2564,7 +2570,7 @@
 			repositoryURL = "https://github.com/uozi-tech/uAppKit.git";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 2.2.4;
+				minimumVersion = 2.3.0;
 			};
 		};
 		A50000000000000000000000 /* XCRemoteSwiftPackageReference "swift-asn1" */ = {
@@ -2782,6 +2788,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 5541504B0000000000000000 /* XCRemoteSwiftPackageReference "uAppKit" */;
 			productName = UPaneGroups;
+		};
+		5549505345430000000000A1 /* UIPSecKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5541504B0000000000000000 /* XCRemoteSwiftPackageReference "uAppKit" */;
+			productName = UIPSecKit;
 		};
 		555353484B49540000000002 /* USSHKit */ = {
 			isa = XCSwiftPackageProductDependency;

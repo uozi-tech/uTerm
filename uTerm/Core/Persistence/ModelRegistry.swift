@@ -11,6 +11,6 @@ enum ModelRegistry {
     nonisolated static let types: [any PersistentModel.Type] = [
         ServerProfile.self, KnownHost.self, AIProvider.self, SSHKey.self,
         ChatSession.self, ChatMessageRecord.self, ServerGroup.self,
-        ForwardingRule.self, QuickCommand.self, QuickCommandRun.self,
+        ForwardingRule.self, QuickCommand.self, QuickCommandRun.self, VPNProfile.self,
     ]
 }

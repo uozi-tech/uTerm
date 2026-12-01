@@ -7,6 +7,17 @@ enum SecretKind: String, Sendable {
     case passphrase
     /// 私钥文件的完整内容（PEM/OpenSSH 文本）。
     case privateKey
+    /// VPN 的共享密钥（Cisco 的组密码）。按 `VPNProfile.id` 存。
+    case vpnSharedSecret
+    /// VPN 的用户密码（EAP / XAuth）。
+    case vpnPassword
+    /// VPN 的客户端证书（.p12，Base64）。
+    case vpnCertificate
+    /// 客户端证书（.p12）的密码。
+    case vpnCertificatePassword
+
+    /// 一个 VPN 用得到的全部条目（删 VPN 时一并清掉）。
+    static let vpnKinds: [SecretKind] = [.vpnSharedSecret, .vpnPassword, .vpnCertificate, .vpnCertificatePassword]
 }
 
 enum KeychainError: Error {

@@ -254,10 +254,13 @@ nonisolated struct SharedSSHKey: Hashable, Sendable {
     let jumpHost: String?
     let credential: String
     let jumpCredential: String?
+    /// 经哪个 VPN（同一个内网地址在不同 VPN 后面是不同的机器）。
+    let vpn: String?
 
     init(profile: SSHConnection.ProfileSnapshot, auth: ResolvedAuth, jumpHostAuth: ResolvedAuth?) {
         host = profile.host
         port = profile.port
+        vpn = profile.vpn?.tunnelKey
         jumpHost = profile.jumpHost.map { "\($0.host):\($0.port)" }
         credential = Self.digest(auth)
         jumpCredential = jumpHostAuth.map(Self.digest)

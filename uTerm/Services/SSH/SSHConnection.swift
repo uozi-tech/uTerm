@@ -89,6 +89,8 @@ actor SSHConnection: TerminalImageReceiving, TerminalVideoReceiving, TerminalTru
         let host: String
         let port: Int
         let jumpHost: JumpHostSnapshot?
+        /// 前置 VPN（连第一跳之前先建的 IPsec 隧道）。
+        let vpn: VPNSnapshot?
 
         struct JumpHostSnapshot: Sendable {
             let host: String
@@ -102,14 +104,16 @@ actor SSHConnection: TerminalImageReceiving, TerminalVideoReceiving, TerminalTru
             self.jumpHost = profile.jumpHost.map {
                 JumpHostSnapshot(host: $0.host, port: $0.port)
             }
+            self.vpn = VPNSnapshot.forHost(profile)
         }
 
         /// 直接用标量字段构造快照。给「编辑表单测试连接」用 —— 此时用户尚未保存，
         /// 没有可摘取的 `ServerProfile`，需用表单当前输入的 host/port/跳板机直接建快照。
-        init(host: String, port: Int, jumpHost: JumpHostSnapshot?) {
+        init(host: String, port: Int, jumpHost: JumpHostSnapshot?, vpn: VPNSnapshot? = nil) {
             self.host = host
             self.port = port
             self.jumpHost = jumpHost
+            self.vpn = vpn
         }
     }
 

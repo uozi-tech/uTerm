@@ -4,11 +4,12 @@ import SwiftData
 import AppKit
 import UniformTypeIdentifiers
 
-/// Welcome 窗口的内容分区：主机列表、快捷命令库，或「我的 Mac」（去控制别的 Mac）。
+/// Welcome 窗口的内容分区：主机列表、快捷命令库、「我的 Mac」（去控制别的 Mac），或前置 VPN。
 nonisolated enum WelcomePane: Hashable, Sendable {
     case hosts
     case quickCommands
     case remoteMacs
+    case vpns
 }
 
 /// Welcome 窗口：服务器列表 + 增删改 + 连接入口。Spec 3 重写为 toolbar +
@@ -220,6 +221,8 @@ struct WelcomeView: View {
             QuickCommandList(hosts: displayProfiles, runner: quickCommandRunner)
         } else if pane == .remoteMacs {
             RemoteMacsPane()
+        } else if pane == .vpns {
+            VPNPane()
         } else if displayProfiles.isEmpty {
             EmptyServersState(onNewServer: { formRoute = .new })
         } else {

@@ -31,6 +31,23 @@ extension UICatalog {
                 return UICatalogRender(s.wrap(WelcomeView(startupBehaviorGate: StartupBehaviorGate(),
                                                           initialPane: .remoteMacs)))
             },
+            UICatalogEntry("欢迎页/VPN", source: "uTerm/Features/VPN/Views/VPNPane.swift",
+                           symbol: "VPNPane", size: size) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(WelcomeView(startupBehaviorGate: StartupBehaviorGate(),
+                                                          initialPane: .vpns)))
+            },
+            UICatalogEntry("欢迎页/VPN · 空", source: "uTerm/Features/VPN/Views/VPNPane.swift",
+                           symbol: "VPNPane", size: size) { stage in
+                let s = try stage.session(hosts: false)
+                return UICatalogRender(s.wrap(WelcomeView(startupBehaviorGate: StartupBehaviorGate(),
+                                                          initialPane: .vpns)))
+            },
+            UICatalogEntry("VPN 表单/新建", .sheet, source: "uTerm/Features/VPN/Views/VPNFormView.swift",
+                           symbol: "VPNFormView", size: CGSize(width: 620, height: 780)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(VPNFormView(editing: nil)))
+            },
             UICatalogEntry("主机表单/新建", .sheet, source: "uTerm/Features/Welcome/Views/ServerFormView.swift",
                            symbol: "ServerFormView", size: CGSize(width: 620, height: 760)) { stage in
                 let s = try stage.session()
