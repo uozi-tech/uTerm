@@ -100,7 +100,10 @@ struct TerminalWindowView: View {
         // 登记成「在终端中打开」的落点：别处打开主机时作为新标签送进来。
         .background {
             if let windowID {
-                TerminalWindowRouterBinding(windowID: windowID.id) { serverID in openTab(serverID: serverID) }
+                TerminalWindowRouterBinding(windowID: windowID.id) { request in
+                    guard !model.queueUntilReady(request) else { return }
+                    openTab(serverID: request.serverID, paneID: request.paneID)
+                }
             }
         }
         // 窗口里的配对的 Mac：各自跟着那台 Mac 走；标签都关了的拿掉；登记成「打开配对的 Mac」的落点。
@@ -230,6 +233,11 @@ struct TerminalWindowView: View {
         }
         guard !didOpen else { return }
         didOpen = true
+        await openFirstTabs(windowID)
+        for request in model.markReady() { openTab(serverID: request.serverID, paneID: request.paneID) }
+    }
+
+    private func openFirstTabs(_ windowID: TerminalWindowID) async {
         // 终端里 ⌘ 点的路径 / 程序请求预览的文件开在终端区，按那个终端的主机读。
         workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
         workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
@@ -246,7 +254,7 @@ struct TerminalWindowView: View {
         // 按标签数，不按会话数：接回的可能只有一个 Code 标签页（里面的会话这时可能还没接回）。
         guard model.isEmpty else { return }
         if let serverID = windowID.serverID {
-            openTab(serverID: serverID)
+            openTab(serverID: serverID, paneID: windowID.firstPaneID)
         } else if let macID = windowID.macID {
             openRemote(macID: macID)
         } else {
@@ -268,9 +276,9 @@ struct TerminalWindowView: View {
     }
 
     /// 开一个连 `serverID` 的新标签并切回终端模式。主机已被删除则忽略。
-    private func openTab(serverID: UUID) {
+    private func openTab(serverID: UUID, paneID: UUID? = nil) {
         guard let profile = profiles.first(where: { $0.id == serverID }) else { return }
-        workspace.openServer(profileID: profile.id, title: profile.name)
+        workspace.openServer(profileID: profile.id, title: profile.name, paneID: paneID)
         mode = .terminal
     }
 
@@ -494,7 +502,7 @@ private struct TerminalWindowCommandHandlers: ViewModifier {
 /// 好在送标签时把它带到前台），离开窗口时注销。
 private struct TerminalWindowRouterBinding: NSViewRepresentable {
     let windowID: UUID
-    let openTab: @MainActor (UUID) -> Void
+    let openTab: @MainActor (TerminalWindowRouter.Request) -> Void
 
     func makeNSView(context: Context) -> ProbeView {
         ProbeView(windowID: windowID, openTab: openTab)
@@ -507,9 +515,9 @@ private struct TerminalWindowRouterBinding: NSViewRepresentable {
 
     final class ProbeView: NSView {
         let windowID: UUID
-        var openTab: @MainActor (UUID) -> Void
+        var openTab: @MainActor (TerminalWindowRouter.Request) -> Void
 
-        init(windowID: UUID, openTab: @escaping @MainActor (UUID) -> Void) {
+        init(windowID: UUID, openTab: @escaping @MainActor (TerminalWindowRouter.Request) -> Void) {
             self.windowID = windowID
             self.openTab = openTab
             super.init(frame: .zero)
@@ -529,8 +537,8 @@ private struct TerminalWindowRouterBinding: NSViewRepresentable {
         /// 路由按 id 覆盖，不会重复。
         func registerIfNeeded() {
             guard let window else { return }
-            TerminalWindowRouter.shared.register(windowID: windowID, window: window) { [weak self] serverID in
-                self?.openTab(serverID)
+            TerminalWindowRouter.shared.register(windowID: windowID, window: window) { [weak self] request in
+                self?.openTab(request)
             }
         }
     }

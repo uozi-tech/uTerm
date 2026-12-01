@@ -161,8 +161,7 @@ struct SFTPWindowView: View {
     /// 终端窗口（只有终端 ⇄ Agent，无 SFTP 侧栏 / 预览）：有终端窗口就作为新标签送进去，
     /// 没有才新开一个。
     private func openTerminal(for server: ServerProfile) {
-        if TerminalWindowRouter.shared.openInExistingWindow(serverID: server.id) { return }
-        openWindow(value: TerminalWindowID(id: UUID(), serverID: server.id))
+        TerminalWindowRouter.shared.openTab(serverID: server.id) { openWindow(value: $0) }
     }
 
     // MARK: - 标签管理

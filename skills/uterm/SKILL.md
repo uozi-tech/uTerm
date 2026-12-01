@@ -211,7 +211,7 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 - **`run` 没有 stdin**：要输入的命令（`sudo` 要密码、`apt` 问 `[Y/n]`、安装向导、`read`）在
   `run` 里只会干等到静默超时。能加非交互开关就加（`-y`、`DEBIAN_FRONTEND=noninteractive`、
   `sudo -n` 在要密码时立刻失败）；绕不开就用 `terminal open -H <主机> -- <命令>`
-  （见 [references/terminal.md](references/terminal.md)）：命令在新窗口里跑，用户在窗口里
+  （见 [references/terminal.md](references/terminal.md)）：命令在新的终端标签里跑，用户在那里
   输密码、回答提示，你用 `terminal wait` 等退出码和输出。**不要**让用户把密码发到对话里。
 - **不要跑长驻命令**：`tail -f`、`top`、`watch`、交互式 shell、`vim` 一问一答的 IPC
   承载不了，只会把这条请求耗到超时。要实时看输出，请用户自己开终端窗口，或用

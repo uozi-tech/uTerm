@@ -35,6 +35,8 @@ final class LocalShellRestorer {
     private var openWindow: (@MainActor (UUID, UUID) -> Void)?
     private var didStart = false
     private var isDone = false
+    /// 清点完了，`pending` 里是全部要接回的窗口。
+    private var didTakeInventory = false
     private var pending: [UUID: PendingWindow] = [:]
     private var waiters: [CheckedContinuation<Void, Never>] = []
     /// 等开窗口入口装好的（`finished` 来得比 Scene 环境早，例如后台唤起时远控进程马上来要会话）。
@@ -79,6 +81,16 @@ final class LocalShellRestorer {
         await withCheckedContinuation { waiters.append($0) }
     }
 
+    /// 上次留下的会话都有窗口领走了（不等它们接完）。`timeout` 到了也返回。还没装入口时立刻返回。
+    func windowsOpened(timeout: Duration = .seconds(3)) async {
+        guard !isRunningWithoutRestoration else { return }
+        restoreIfNeeded()
+        let deadline = ContinuousClock.now + timeout
+        while !(didTakeInventory && pending.isEmpty), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     private func waitForInstall() async {
         let timeout = gateTimeout
         let timer = Task { [weak self] in
@@ -112,6 +124,7 @@ final class LocalShellRestorer {
                 }
             }
         }
+        didTakeInventory = true
         for (windowID, panes) in byWindow {
             let window = Self.pendingWindow(panes)
             pending[windowID] = window

@@ -112,6 +112,17 @@ final class SSHSessionRestorer {
         }
     }
 
+    /// 上次留下的会话都有窗口领走了（不等它们连上）。`timeout` 到了也返回。还没装入口时立刻返回。
+    func windowsOpened(timeout: Duration = .seconds(3)) async {
+        guard !BackgroundLaunchMode.isRunningInTestHost, openWindow != nil else { return }
+        restoreIfNeeded()
+        await takeInventory()
+        let deadline = ContinuousClock.now + timeout
+        while !pending.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     private func runInventory() async {
         let client = client
         let namespace = namespace

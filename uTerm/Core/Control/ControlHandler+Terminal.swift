@@ -91,56 +91,56 @@ extension ControlHandler {
             let profile = try resolveHost(needle)
             try requireExecCapable(profile, action: .terminalOpen)
             let command = try Self.windowCommand(request)
-            guard let open = deps.registry.openTerminalWindow else {
+            guard let open = deps.registry.openTerminal else {
                 throw ControlFailure(
                     code: .app_not_ready,
                     message: String(localized: "uTerm 还没接好开窗口的入口（主窗口尚未出现？）")
                 )
             }
-            guard let windowID = open(profile.id) else {
+            guard let paneID = await open(profile.id) else {
                 throw ControlFailure(
                     code: .operation_failed,
                     message: String(localized: "打开终端窗口失败")
                 )
             }
-            // `openWindow` 是同步返回的，但窗口 / 会话都还在异步搭：等注册表里
-            // 出现这个窗口的会话再回 id，等不到就如实说明（窗口确实已经开了）。
-            if let entry = await deps.registry.waitForSession(
-                inWindow: windowID, timeout: .seconds(terminalOpenWaitSeconds)) {
-                guard let command else {
-                    return .success(
+            // 标签 / 会话都还在异步搭：等注册表里出现这个会话再回 id，等不到就如实说明
+            //（标签确实已经开了，别让调用方再开一个）。
+            guard let entry = await deps.registry.waitForSession(
+                id: paneID, timeout: .seconds(terminalOpenWaitSeconds)) else {
+                if command != nil {
+                    return .failure(
                         id: request.id,
-                        message: String(localized: "已为「\(profile.name)」打开终端窗口"),
-                        terminals: [deps.registry.snapshot(of: entry)]
+                        code: .operation_failed,
+                        message: String(localized: "已为「\(profile.name)」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认），**命令没有执行**。连上后用 terminals 找到会话，请用户在这个标签页里跑；不要重复 terminal open，那会再开一个标签页。")
                     )
                 }
-                guard let session = deps.registry.session(for: entry.id) else {
-                    throw ControlFailure(
-                        code: .terminal_disconnected,
-                        message: String(localized: "窗口开了，但会话「\(entry.title)」随即不在了，命令没有执行")
-                    )
-                }
-                session.startTrackedRun(command)
-                let shortID = String(entry.id.uuidString.prefix(8))
                 return .success(
                     id: request.id,
-                    message: String(localized: "已为「\(profile.name)」打开终端窗口，命令会在连上后自动执行。需要输入（sudo 密码、确认提示）的话请用户在这个窗口里操作；用 `terminal wait -t \(shortID)` 等它结束、拿退出码和输出。"),
-                    terminals: [deps.registry.snapshot(of: entry)],
-                    run: session.trackedRunSnapshot(
-                        terminalID: entry.id, maxBytes: ControlProtocol.maxTerminalRunOutputBytes)
+                    message: String(localized: "已为「\(profile.name)」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认）。稍后用 terminals 再看一次，不要重复 terminal open。"),
+                    terminals: []
                 )
             }
-            if command != nil {
-                return .failure(
+            guard let command else {
+                return .success(
                     id: request.id,
-                    code: .operation_failed,
-                    message: String(localized: "已为「\(profile.name)」打开终端窗口 \(windowID.uuidString)，但 \(terminalOpenWaitSeconds) 秒内还没有会话注册上来（可能卡在首连或主机密钥确认），**命令没有执行**。等窗口连上后用 terminals 找到会话，再请用户在窗口里跑，或重新 terminal open。")
+                    message: String(localized: "已为「\(profile.name)」打开终端标签页"),
+                    terminals: [deps.registry.snapshot(of: entry)]
                 )
             }
+            guard let session = deps.registry.session(for: entry.id) else {
+                throw ControlFailure(
+                    code: .terminal_disconnected,
+                    message: String(localized: "窗口开了，但会话「\(entry.title)」随即不在了，命令没有执行")
+                )
+            }
+            session.startTrackedRun(command)
+            let shortID = String(entry.id.uuidString.prefix(8))
             return .success(
                 id: request.id,
-                message: String(localized: "已为「\(profile.name)」打开终端窗口 \(windowID.uuidString)，但 \(terminalOpenWaitSeconds) 秒内还没有会话注册上来（可能卡在首连或主机密钥确认）。稍后用 terminals 再看一次。"),
-                terminals: []
+                message: String(localized: "已为「\(profile.name)」打开终端标签页，命令会在连上后自动执行。需要输入（sudo 密码、确认提示）的话请用户在这个标签页里操作；用 `terminal wait -t \(shortID)` 等它结束、拿退出码和输出。"),
+                terminals: [deps.registry.snapshot(of: entry)],
+                run: session.trackedRunSnapshot(
+                    terminalID: entry.id, maxBytes: ControlProtocol.maxTerminalRunOutputBytes)
             )
 
         case .terminalWait:

@@ -81,19 +81,19 @@ final class TerminalSessionRegistry {
     /// 当前活着的会话，按注册顺序。
     private(set) var entries: [TerminalSessionEntry] = []
 
-    /// 开一个新终端窗口，返回**新窗口的 id**（`TerminalWindowID.id`），拿不到时 nil。
+    /// 给一台主机开一个终端标签：有终端窗口就加进去，没有才开窗口。返回**会话** id（预先定好的），拿不到时 nil。
     ///
     /// 由 app 在 Welcome 场景的 `.task` 里捕获 `openWindow` 后注入（`uTermApp` 里
     /// 既有的 `let open = openWindow` 写法同款）。`TerminalWindowID` 只能在 Scene
     /// 环境里开，所以注册表自己不能直接调。
     ///
-    /// - Note: 返回的是**窗口** id 而不是会话 id —— `openWindow` 返回时会话还没建。
-    ///   `terminal-open` 拿到窗口 id 后用 `waitForSession(inWindow:)` 等会话注册上来。
-    var openTerminalWindow: (@MainActor (UUID) -> UUID?)?
+    /// - Note: 返回时会话还没连上，调用方用 `waitForSession(id:)` 等它登记——窗口里可能已经有别的会话，不能按窗口等。
+    ///   异步：刚唤起 uTerm 时先等上次的终端窗口接回来，不然会多开一个窗口。
+    var openTerminal: (@MainActor (UUID) async -> UUID?)?
 
     /// 开一个本机终端（工作目录为参数，nil = 主目录）：有本机终端窗口就加一个标签进去，没有才开窗口。返回**会话** id（预先定好的），
     /// 调用方用 `waitForSession(id:)` 等它登记——窗口里可能已经有别的会话，不能按窗口等。
-    /// 注入方式与 `openTerminalWindow` 相同；手机远控的「新建本机终端」用它。
+    /// 注入方式与 `openTerminal` 相同；手机远控的「新建本机终端」用它。
     var openLocalShell: (@MainActor (String?) -> UUID?)?
 
     /// 会话本体的弱引用槽（读屏 / 注入要拿到它）。
@@ -439,7 +439,10 @@ final class TerminalSessionRegistry {
         )
     }
 
-    /// 等某条会话注册上来（本机终端用：会话 id 预先定好）。
+    /// 等某条会话注册上来（会话 id 预先定好）。
+    ///
+    /// 窗口、标签是异步搭的，会话要等连上才注册，所以只能轮询。全程在 MainActor 上，
+    /// `Task.sleep` 会让出 actor 给建连那条路。
     func waitForSession(
         id: UUID,
         timeout: Duration,
@@ -453,22 +456,6 @@ final class TerminalSessionRegistry {
         }
     }
 
-    /// 等某个窗口里的会话注册上来（`terminal-open` 用）。
-    ///
-    /// `openWindow` 返回时窗口还在异步搭建，会话要等 `PaneModel.connect` 成功才注册，
-    /// 所以只能轮询。全程在 MainActor 上，`Task.sleep` 会让出 actor 给建连那条路。
-    func waitForSession(
-        inWindow windowID: UUID,
-        timeout: Duration,
-        pollInterval: Duration = .milliseconds(100)
-    ) async -> TerminalSessionEntry? {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while true {
-            if let hit = entries.first(where: { $0.windowID == windowID }) { return hit }
-            guard ContinuousClock.now < deadline else { return nil }
-            do { try await Task.sleep(for: pollInterval) } catch { return nil }
-        }
-    }
 }
 
 // MARK: - 标签顺序

@@ -858,8 +858,12 @@ USSHCore 的服务端状态只有一种装法：`SFTPError.status(code:message:l
   终端 PTY 上一条 runaway 的输出（`yes`、`cat 大文件`）在按下 Ctrl-C 之后，还得先把已经在窗口里的这些吐完才停；
   端口转发通道同理，慢消费者那侧的内存峰值也高一些。纯粹是缓冲变大，没有行为变化。要单独给 PTY 调小得让
   NIOSSH 支持 per-channel 窗口，它现在把窗口钉死成连接级的包长 × 64。
-- **`terminal-open` 可能回空 `terminals`。** 开窗是同步返回的，会话是异步注册的：
-  6 秒内没等到就仍回 `ok` + 空数组 + 一句解释（窗口确实开了）。客户端此时打
+- **`terminal-open` 把标签送进已有的终端窗口**（`TerminalWindowRouter.openTab`，和界面上「在终端中打开」同一条路），没有
+  终端窗口才开一扇；窗口还在打开时再来的等它，所以同时给几台主机开终端也只有一扇。会话 id 预先定好，按 id 等它登记
+  （窗口里可能已经有别的会话，不能按窗口等）。刚唤起 uTerm 时先等上次的终端窗口接回来（`windowsOpened`）。露出界面用
+  `UTermLifecycleDelegate.revealForNewWindow`，不用 `showGUI`：后者在没有可见窗口时会多开一个欢迎窗口。
+- **`terminal-open` 可能回空 `terminals`。** 标签是马上开好的，会话要连上才登记：
+  6 秒内没等到就仍回 `ok` + 空数组 + 一句解释（标签确实开了）。客户端此时打
   `message` 而不是空表。
 - **`terminal_disconnected` 只剩竞态窗口。** 会话被关掉 / 断开后就不在 `terminals` 里，
   拿旧 id 去操作得到的是 `terminal_not_found`；`terminal_disconnected` 只在「列表之后、

@@ -589,9 +589,10 @@ final class WorkspaceModel {
     }
 
     /// 新开一个标签连指定服务器（排在当前标签后面）并切过去，返回窗格的标签 id（`TerminalTab.id`）。⌘T 同。
+    /// `paneID`：会话 id 预先定好（命令行按它等会话登记）。
     @discardableResult
-    func openServer(profileID: UUID, title: String) -> UUID {
-        let tab = TerminalTab(payload: makePane(serverProfileID: profileID, tabTitle: title))
+    func openServer(profileID: UUID, title: String, paneID: UUID? = nil) -> UUID {
+        let tab = TerminalTab(payload: makePane(id: paneID, serverProfileID: profileID, tabTitle: title))
         terminalTabs.openPane(tab)
         syncTerminalTitles()
         return tab.id

@@ -1,30 +1,38 @@
+import AppKit
+import SwiftData
+import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 「在终端中打开」的路由：没有终端窗口时交还调用方新开；有的话把主机送进最近活跃的那个。
-/// 路由是进程级单例，每个用例用新的窗口 id 并在结束时注销，互不串味。
+/// 「在终端中打开」与命令行 `terminal open` 的路由：有终端窗口就送进最近活跃的那个，没有才开窗口；窗口还在打开时
+/// 再来的等它，不另开一扇。
 @MainActor
 final class TerminalWindowRouterTests: XCTestCase {
-    private let router = TerminalWindowRouter.shared
-    private var registered: [UUID] = []
+    private var router = TerminalWindowRouter()
+    private var opened: [TerminalWindowID] = []
 
-    override func tearDown() async throws {
-        for id in registered { router.unregister(windowID: id) }
-        registered = []
-        try await super.tearDown()
+    override func setUp() async throws {
+        try await super.setUp()
+        router = TerminalWindowRouter()
+        opened = []
     }
 
-    /// 登记一个不带 NSWindow 的窗口，返回它的 id 与收到的主机列表的读取器。
-    private func registerWindow() -> (id: UUID, received: () -> [UUID]) {
-        let id = UUID()
-        var received: [UUID] = []
+    /// 登记一个不带 NSWindow 的窗口，返回它的 id 与收到的标签的读取器。
+    private func registerWindow(_ id: UUID = UUID()) -> (id: UUID, received: () -> [TerminalWindowRouter.Request]) {
+        var received: [TerminalWindowRouter.Request] = []
         router.register(windowID: id, window: nil) { received.append($0) }
-        registered.append(id)
         return (id, { received })
     }
 
-    func testNoWindowFallsBackToCaller() {
-        XCTAssertFalse(router.openInExistingWindow(serverID: UUID()))
+    private func open(_ serverID: UUID) -> UUID {
+        router.openTab(serverID: serverID) { opened.append($0) }
+    }
+
+    func testNoWindowOpensOneWithThatHostAndSession() {
+        let server = UUID()
+        let paneID = open(server)
+        XCTAssertEqual(opened.map(\.serverID), [server])
+        XCTAssertEqual(opened.map(\.firstPaneID), [paneID])
     }
 
     func testOpensTabInMostRecentlyActiveWindow() {
@@ -33,16 +41,17 @@ final class TerminalWindowRouterTests: XCTestCase {
         let server = UUID()
 
         // 新登记的窗口就是最近活跃的。
-        XCTAssertTrue(router.openInExistingWindow(serverID: server))
-        XCTAssertEqual(second.received(), [server])
+        let pane = open(server)
+        XCTAssertEqual(second.received(), [.init(serverID: server, paneID: pane)])
         XCTAssertEqual(first.received(), [])
 
         // 前一个窗口重新成为 key 后，落点跟着换。
         router.markActive(windowID: first.id)
         let other = UUID()
-        XCTAssertTrue(router.openInExistingWindow(serverID: other))
-        XCTAssertEqual(first.received(), [other])
-        XCTAssertEqual(second.received(), [server])
+        let otherPane = open(other)
+        XCTAssertEqual(first.received(), [.init(serverID: other, paneID: otherPane)])
+        XCTAssertEqual(second.received().count, 1)
+        XCTAssertTrue(opened.isEmpty, "有窗口就不开新的")
     }
 
     func testUnregisteredWindowIsNoLongerATarget() {
@@ -51,8 +60,8 @@ final class TerminalWindowRouterTests: XCTestCase {
         router.unregister(windowID: second.id)
 
         let server = UUID()
-        XCTAssertTrue(router.openInExistingWindow(serverID: server))
-        XCTAssertEqual(first.received(), [server])
+        _ = open(server)
+        XCTAssertEqual(first.received().map(\.serverID), [server])
         XCTAssertEqual(second.received(), [])
     }
 
@@ -61,7 +70,85 @@ final class TerminalWindowRouterTests: XCTestCase {
         router.markActive(windowID: UUID())
 
         let server = UUID()
-        XCTAssertTrue(router.openInExistingWindow(serverID: server))
-        XCTAssertEqual(known.received(), [server])
+        _ = open(server)
+        XCTAssertEqual(known.received().map(\.serverID), [server])
+    }
+
+    /// 命令行同时给几台主机开终端：只开一扇窗口，其余的等它登记了再送进去。
+    func testRequestsWhileWindowIsOpeningWaitForIt() throws {
+        let servers = [UUID(), UUID(), UUID()]
+        let panes = servers.map(open)
+        XCTAssertEqual(opened.count, 1)
+
+        let window = registerWindow(try XCTUnwrap(opened.first).id)
+        XCTAssertEqual(window.received(), [.init(serverID: servers[1], paneID: panes[1]),
+                                           .init(serverID: servers[2], paneID: panes[2])])
+        // 之后重复登记（视图更新）不再送一遍。
+        router.register(windowID: window.id, window: nil) { _ in XCTFail("不该再送") }
+    }
+
+    /// 窗口一直没开出来：过了时限另开一扇，不会永远等下去。
+    func testOpensAnotherWindowWhenTheFirstNeverAppears() {
+        router = TerminalWindowRouter(openingTimeout: .zero)
+        _ = open(UUID())
+        _ = open(UUID())
+        XCTAssertEqual(opened.count, 2)
+    }
+
+    /// 整扇窗口走一遍：连着开三台主机，一扇窗口、三个标签，会话 id 就是返回的那几个。窗口自己那台主机晚一点才查得到
+    ///（数据库还在载入），别的先送进来也不能顶掉它。
+    func testRealWindowOpensEveryRequestedHostOnce() async throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: Schema(ModelRegistry.types), configurations: config)
+        let profiles = (1...4).map { index in
+            let profile = ServerProfile()
+            profile.name = "host-\(index)"
+            profile.host = "127.0.0.1"
+            profile.port = 1
+            profile.username = "nobody"
+            return profile
+        }
+        let servers = profiles.map(\.id)
+        profiles.dropFirst().forEach(container.mainContext.insert)
+        try container.mainContext.save()
+        let router = TerminalWindowRouter.shared
+        var windows: [NSWindow] = []
+        func open(_ serverID: UUID) -> UUID {
+            router.openTab(serverID: serverID) { id in
+                opened.append(id)
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                                      styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = NSHostingView(rootView: TerminalWindowView(windowID: id)
+                    .terminalWindowTestEnvironment(container: container))
+                window.orderFront(nil)
+                windows.append(window)
+            }
+        }
+        defer {
+            for window in windows {
+                window.contentView = nil
+                window.close()
+            }
+        }
+
+        var panes = servers.prefix(3).map(open)
+        let windowID = try XCTUnwrap(opened.first).id
+        func tabs() -> [UUID] {
+            TerminalTabHub.shared.model(forWindow: windowID)?.ssh.terminalTabs.panes.map(\.payload.id) ?? []
+        }
+        // 窗口已经登记，第一台还查不到：别的先等着。
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(tabs(), [])
+        container.mainContext.insert(profiles[0])
+        try container.mainContext.save()
+        for _ in 0..<100 where tabs().count < 3 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(tabs(), panes)
+
+        // 窗口已经好了：直接进来。
+        panes.append(open(servers[3]))
+        XCTAssertEqual(tabs(), panes)
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertEqual(windows.count, 1)
     }
 }

@@ -463,11 +463,11 @@ TRANSLATIONS = {
         "結尾附加 Return",
         "末尾に Return を追加",
         "끝에 Return 추가"),
-    "给一台主机开一个新终端窗口；给了命令就在窗口里跑它（用户可在窗口里交互）": (
-        "Open a new terminal window for a host; given a command, run it there (the user can interact in the window)",
-        "為一台主機開啟新的終端機視窗；給了指令就在視窗裡執行（使用者可在視窗裡互動）",
-        "ホストの新しいターミナルウインドウを開く。コマンドを指定するとそのウインドウで実行（ユーザはウインドウで操作可能）",
-        "호스트의 새 터미널 윈도우 열기. 명령을 주면 그 윈도우에서 실행(사용자가 윈도우에서 상호작용 가능)"),
+    "给一台主机开一个新终端标签页；给了命令就在里面跑它（用户可在里面交互）": (
+        "Open a new terminal tab for a host; given a command, run it there (the user can interact with it)",
+        "為一台主機開啟新的終端機分頁；給了指令就在裡面執行（使用者可在裡面互動）",
+        "ホストの新しいターミナルタブを開く。コマンドを指定するとそのタブで実行（ユーザはタブで操作可能）",
+        "호스트의 새 터미널 탭 열기. 명령을 주면 그 탭에서 실행(사용자가 탭에서 상호작용 가능)"),
     "连上后在窗口里跑的整串命令（与 -- 之后的 argv 二选一）": (
         "Whole command to run in the window once connected (or give argv after --, not both)",
         "連線後在視窗裡執行的整串指令（與 -- 之後的 argv 二選一）",
@@ -1791,7 +1791,7 @@ def build_parser():
     p.add_argument("--enter", action="store_true", help=_("末尾追加回车"))
 
     p = terminal_sub.add_parser("open", parents=[shared],
-                                help=_("给一台主机开一个新终端窗口；给了命令就在窗口里跑它（用户可在窗口里交互）"))
+                                help=_("给一台主机开一个新终端标签页；给了命令就在里面跑它（用户可在里面交互）"))
     p.add_argument("--host", "-H", required=True, help=_("主机名或 UUID"))
     p.add_argument("--command", "-c", help=_("连上后在窗口里跑的整串命令（与 -- 之后的 argv 二选一）"))
     p.add_argument("argv", nargs="*", help=_("-- 之后的命令与参数"))

@@ -6,7 +6,8 @@ import Foundation
 /// 已有窗口（`TerminalWindowRouter`），新开本机终端同理（`LocalShellWindowRouter`）。下面几个可选字段只说明
 /// 窗口**第一次出现时**开什么标签：
 /// - `serverID`：连这台主机（字段名沿用旧版，旧数据照样能解）；
-/// - `firstPaneID` / `directory`：开一个本机 shell，会话 id 预先定好（手机、命令行按它等会话登记），开在这个目录；
+/// - `firstPaneID`：第一个标签的会话 id 预先定好（手机、命令行按它等会话登记），主机与本机 shell 都用；
+/// - `directory`：没有 `serverID` 时开一个本机 shell，开在这个目录；
 /// - `macID`：接管这台配对的 Mac 的终端（`RemoteMacDirectory.Mac.id`）。
 /// 都没有时窗口里只有接回来的会话。
 ///
@@ -18,9 +19,10 @@ nonisolated struct TerminalWindowID: Codable, Hashable, Sendable, Identifiable {
     var directory: String?
     var macID: String?
 
-    init(id: UUID, serverID: UUID) {
+    init(id: UUID, serverID: UUID, firstPaneID: UUID? = nil) {
         self.id = id
         self.serverID = serverID
+        self.firstPaneID = firstPaneID
     }
 
     init(id: UUID, firstPaneID: UUID? = nil, directory: String? = nil) {

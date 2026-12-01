@@ -74,14 +74,16 @@ final class RemoteRelayManager {
 
     private func openTerminal(profile: ServerProfile, registry: TerminalSessionRegistry?) {
         guard let interactive = RemoteRelayRelease.interactiveUpdateCommand else { return }
-        guard let registry, let open = registry.openTerminalWindow, let windowID = open(profile.id) else {
+        guard let registry, let open = registry.openTerminal else {
             updatePhase = .failed(String(localized: "这台主机的 sudo 需要密码，在终端里运行：\n\(interactive)"))
             return
         }
         updatePhase = .openedTerminal
+        let serverID = profile.id
         Task {
-            guard let entry = await registry.waitForSession(inWindow: windowID, timeout: .seconds(20)),
-                  let session = registry.session(for: entry.id) else { return }
+            guard let paneID = await open(serverID),
+                  await registry.waitForSession(id: paneID, timeout: .seconds(20)) != nil,
+                  let session = registry.session(for: paneID) else { return }
             session.startTrackedRun(interactive)
         }
     }

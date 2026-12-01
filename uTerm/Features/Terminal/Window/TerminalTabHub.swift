@@ -38,6 +38,8 @@ final class TerminalTabHub {
         placements[windowID] = nil
     }
 
+    func model(forWindow windowID: UUID) -> TerminalWindowModel? { windows[windowID]?.model }
+
     /// 哪个终端窗口里有这个标签。
     func window(containing tabID: UUID) -> TerminalWindowModel? {
         windows.values.lazy.compactMap(\.model).first { $0.strip.order.contains(tabID) }

@@ -227,20 +227,19 @@ final class TerminalSessionRegistryTests: XCTestCase {
 
     func testWaitForSessionReturnsWhenRegistered() async {
         let registry = TerminalSessionRegistry()
-        let window = UUID()
-        let entry = makeEntry(windowID: window)
+        let entry = makeEntry(windowID: UUID())
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(80))
             registry.register(entry)
         }
-        let hit = await registry.waitForSession(inWindow: window, timeout: .seconds(3))
+        let hit = await registry.waitForSession(id: entry.id, timeout: .seconds(3))
         XCTAssertEqual(hit?.id, entry.id)
     }
 
     func testWaitForSessionTimesOut() async {
         let registry = TerminalSessionRegistry()
         let hit = await registry.waitForSession(
-            inWindow: UUID(), timeout: .milliseconds(150), pollInterval: .milliseconds(30))
+            id: UUID(), timeout: .milliseconds(150), pollInterval: .milliseconds(30))
         XCTAssertNil(hit)
     }
 

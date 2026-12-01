@@ -202,14 +202,20 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
         case nothingToShow
     }
 
-    @discardableResult
-    static func showGUI(handlingReopen: Bool = false) -> GUIPresentation {
+    /// 把界面露出来，接着由调用方自己开窗口 / 送标签。和 `showGUI` 的区别：不挑窗口带到前台，一扇可见窗口都没有时
+    /// 也不开欢迎窗口——调用方马上要开的那扇就是。
+    static func revealForNewWindow() {
         hasShownGUI = true
         LocalShellRestorer.shared.restoreIfNeeded()
         SSHSessionRestorer.shared.restoreIfNeeded()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         backgroundedWindows.restore()
+    }
+
+    @discardableResult
+    static func showGUI(handlingReopen: Bool = false) -> GUIPresentation {
+        revealForNewWindow()
         if let window = ReopenWindowPicker.pick(frontToBack: NSApp.orderedWindows) {
             window.makeKeyAndOrderFront(nil)
         } else if let openWelcome {

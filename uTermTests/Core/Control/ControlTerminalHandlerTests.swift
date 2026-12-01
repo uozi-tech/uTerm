@@ -349,7 +349,7 @@ final class ControlTerminalHandlerTests: XCTestCase {
         let fixture = try makeFixture(mutations: false)
         let profile = insertProfile(fixture, name: "web")
         var opened = false
-        fixture.registry.openTerminalWindow = { _ in opened = true; return UUID() }
+        fixture.registry.openTerminal = { _ in opened = true; return UUID() }
         let response = await fixture.handler.handle(ControlRequest(
             action: .terminalOpen, host: profile.name))
         XCTAssertEqual(response.code, ControlErrorCode.mutations_disabled.rawValue)
@@ -360,7 +360,7 @@ final class ControlTerminalHandlerTests: XCTestCase {
         let fixture = try makeFixture()
         let profile = insertProfile(fixture, name: "files-only", sftpOnly: true)
         var opened = false
-        fixture.registry.openTerminalWindow = { _ in opened = true; return UUID() }
+        fixture.registry.openTerminal = { _ in opened = true; return UUID() }
         let response = await fixture.handler.handle(ControlRequest(
             action: .terminalOpen, host: profile.name))
         XCTAssertEqual(response.code, ControlErrorCode.host_sftp_only.rawValue)
@@ -388,8 +388,13 @@ final class ControlTerminalHandlerTests: XCTestCase {
         let profile = insertProfile(fixture, name: "web")
         let registry = fixture.registry
         let entryID = UUID()
-        registry.openTerminalWindow = { serverID in
-            let windowID = UUID()
+        // 标签送进一个已经有会话的窗口：回的是新会话，不是窗口里原来那个。
+        let windowID = UUID()
+        registry.register(TerminalSessionEntry(
+            id: UUID(), serverID: profile.id, serverName: "web",
+            windowID: windowID, windowKind: TerminalWindowKind.terminal,
+            title: "web", connectedAt: Date()))
+        registry.openTerminal = { serverID in
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(120))
                 registry.register(TerminalSessionEntry(
@@ -397,7 +402,7 @@ final class ControlTerminalHandlerTests: XCTestCase {
                     windowID: windowID, windowKind: TerminalWindowKind.terminal,
                     title: "web", connectedAt: Date()))
             }
-            return windowID
+            return entryID
         }
         let response = await fixture.handler.handle(ControlRequest(
             action: .terminalOpen, host: profile.name))
@@ -407,7 +412,7 @@ final class ControlTerminalHandlerTests: XCTestCase {
 
     func testTerminalOpenUnknownHost() async throws {
         let fixture = try makeFixture()
-        fixture.registry.openTerminalWindow = { _ in UUID() }
+        fixture.registry.openTerminal = { _ in UUID() }
         let response = await fixture.handler.handle(ControlRequest(
             action: .terminalOpen, host: "查无此机"))
         XCTAssertEqual(response.code, ControlErrorCode.host_not_found.rawValue)
@@ -425,13 +430,12 @@ final class ControlTerminalHandlerTests: XCTestCase {
         await session.connect(using: backend)
         let entryID = UUID()
         let registry = fixture.registry
-        registry.openTerminalWindow = { serverID in
-            let windowID = UUID()
+        registry.openTerminal = { serverID in
             registry.register(TerminalSessionEntry(
                 id: entryID, serverID: serverID, serverName: profile.name,
-                windowID: windowID, windowKind: TerminalWindowKind.terminal,
+                windowID: UUID(), windowKind: TerminalWindowKind.terminal,
                 title: profile.name, connectedAt: Date()), session: session)
-            return windowID
+            return entryID
         }
         return (session, backend, entryID)
     }

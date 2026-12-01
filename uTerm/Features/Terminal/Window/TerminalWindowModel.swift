@@ -31,6 +31,9 @@ final class TerminalWindowModel {
     @ObservationIgnored weak var hostWindow: NSWindow? {
         didSet { ssh.hostWindow = hostWindow }
     }
+    /// 窗口出现到第一批标签开好之前送进来的主机（`TerminalWindowRouter`）。先开的话，窗口会以为自己已经有标签、
+    /// 不再开它本来要开的那一个。nil = 已经开好，直接开。
+    @ObservationIgnored private var queuedRequests: [TerminalWindowRouter.Request]? = []
     /// 接回会话时见过的最新一份「整条标签条的先后」（`HeldSessionLayout.windowOrder`）。
     @ObservationIgnored private var heldWindowOrder: (revision: Double, order: [UUID])?
 
@@ -88,6 +91,21 @@ final class TerminalWindowModel {
         case .local: local.focusedSessionID
         case .remote, nil: nil
         }
+    }
+
+    // MARK: 第一批标签
+
+    /// 第一批标签还没开好时记下这个标签、返回 true；已经开好返回 false，调用方直接开。
+    func queueUntilReady(_ request: TerminalWindowRouter.Request) -> Bool {
+        guard queuedRequests != nil else { return false }
+        queuedRequests?.append(request)
+        return true
+    }
+
+    /// 第一批标签开好了：返回等着的那些，之后送来的直接开。
+    func markReady() -> [TerminalWindowRouter.Request] {
+        defer { queuedRequests = nil }
+        return queuedRequests ?? []
     }
 
     // MARK: 操作

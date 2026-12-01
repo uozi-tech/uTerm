@@ -161584,7 +161584,432 @@
         }
       }
     },
+    "已为「%@」打开终端标签页" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم فتح تبويب طرفية للمضيف «%@»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal-Tab für „%@“ geöffnet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opened a terminal tab for “%@”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abrió una pestaña de terminal para “%@”."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un onglet de terminal a été ouvert pour « %@ »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperta una scheda terminale per “%@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」のターミナルタブを開きました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’의 터미널 탭을 열었습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminaltabblad geopend voor “%@”."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwarto kartę terminala dla „%@”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aba de terminal aberta para “%@”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%@» открыта вкладка терминала."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppnade en terminalflik för ”%@”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” için bir terminal sekmesi açıldı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%@» відкрито вкладку термінала."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã mở thẻ Terminal cho “%@”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已為「%@」開啟終端機分頁"
+          }
+        }
+      }
+    },
+    "已为「%@」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认），**命令没有执行**。连上后用 terminals 找到会话，请用户在这个标签页里跑；不要重复 terminal open，那会再开一个标签页。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم فتح تبويب طرفية للمضيف «%@»، لكنه لم يتصل خلال بضع ثوانٍ (ربما تعثّر في الاتصال الأول أو تأكيد مفتاح المضيف)، و**لم يُنفَّذ الأمر**. بعد الاتصال، ابحث عن الجلسة عبر terminals واطلب من المستخدم تشغيله في ذلك التبويب؛ ولا تكرر terminal open لأنه يفتح تبويبًا آخر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal-Tab für „%@“ geöffnet, aber innerhalb weniger Sekunden nicht verbunden (evtl. hängt es bei der ersten Verbindung oder Host-Key-Bestätigung). **Der Befehl wurde nicht ausgeführt.** Suche nach dem Verbinden die Sitzung mit terminals und bitte den Nutzer, ihn in diesem Tab auszuführen. Führe terminal open nicht erneut aus, das öffnet einen weiteren Tab."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opened a terminal tab for “%@”, but it didn't connect within a few seconds (it may be stuck on the first connection or host key confirmation), and **the command wasn't run**. Once it connects, find the session with terminals and ask the user to run it in that tab; don't run terminal open again, as that opens another tab."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abrió una pestaña de terminal para “%@”, pero no se conectó en unos segundos (puede haberse detenido en la primera conexión o en la confirmación de la clave del host), y **el comando no se ejecutó**. Cuando se conecte, busca la sesión con terminals y pide al usuario que lo ejecute en esa pestaña; no repitas terminal open, porque abriría otra pestaña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onglet de terminal ouvert pour « %@ », mais la connexion n’a pas abouti en quelques secondes (connexion initiale ou confirmation de clé d’hôte peut-être bloquée), et **la commande n’a pas été exécutée**. Une fois la connexion établie, trouvez la session avec terminals et demandez à l’utilisateur de l’exécuter dans cet onglet ; ne relancez pas terminal open, cela ouvrirait un autre onglet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperta una scheda terminale per “%@”, ma non si è connessa entro pochi secondi (potrebbe essere bloccata alla prima connessione o alla conferma della chiave host) e **il comando non è stato eseguito**. Una volta connessa, trova la sessione con terminals e chiedi all'utente di eseguirlo in quella scheda; non ripetere terminal open, perché aprirebbe un'altra scheda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」のターミナルタブを開きましたが、数秒以内に接続できませんでした（初回接続またはホスト鍵の確認で止まっている可能性があります）。**コマンドは実行されていません**。接続されたら terminals でセッションを探し、ユーザにこのタブで実行してもらってください。terminal open を繰り返すとタブがもう 1 つ開くため、再実行しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’의 터미널 탭을 열었지만 몇 초 안에 연결되지 않았습니다(첫 연결 또는 호스트 키 확인에서 멈췄을 수 있음). **명령은 실행되지 않았습니다**. 연결되면 terminals로 세션을 찾아 사용자에게 이 탭에서 실행하도록 요청하십시오. terminal open을 다시 실행하면 탭이 하나 더 열리므로 반복하지 마십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminaltabblad geopend voor “%@”, maar er is binnen enkele seconden geen verbinding gemaakt (mogelijk blijft het hangen bij de eerste verbinding of de bevestiging van de hostsleutel), en **het commando is niet uitgevoerd**. Zodra de verbinding er is, zoek je de sessie met terminals en vraag je de gebruiker het in dat tabblad uit te voeren; herhaal terminal open niet, want dat opent nog een tabblad."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwarto kartę terminala dla „%@”, ale w ciągu kilku sekund nie udało się połączyć (mogło się zatrzymać przy pierwszym połączeniu lub potwierdzaniu klucza hosta) i **polecenie nie zostało uruchomione**. Po połączeniu znajdź sesję przez terminals i poproś użytkownika o uruchomienie polecenia w tej karcie; nie powtarzaj terminal open, bo otworzy to kolejną kartę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aba de terminal aberta para “%@”, mas ela não conectou em alguns segundos (pode estar parada na primeira conexão ou na confirmação da chave do host), e **o comando não foi executado**. Quando conectar, encontre a sessão com terminals e peça ao usuário para executá-lo nessa aba; não repita terminal open, pois isso abre outra aba."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%@» открыта вкладка терминала, но за несколько секунд подключиться не удалось (возможно, зависло на первом подключении или подтверждении ключа хоста), и **команда не выполнена**. После подключения найдите сессию через terminals и попросите пользователя выполнить команду в этой вкладке; не запускайте terminal open повторно — откроется ещё одна вкладка."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppnade en terminalflik för ”%@”, men den anslöt inte inom några sekunder (kan ha fastnat på första anslutningen eller värdnyckelbekräftelse), och **kommandot kördes inte**. När den har anslutit, hitta sessionen med terminals och be användaren köra det i den fliken; kör inte terminal open igen, det öppnar ännu en flik."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” için bir terminal sekmesi açıldı, ancak birkaç saniye içinde bağlanamadı (ilk bağlantıda veya sunucu anahtarı onayında takılmış olabilir) ve **komut çalıştırılmadı**. Bağlandığında terminals ile oturumu bulun ve kullanıcıdan bu sekmede çalıştırmasını isteyin; terminal open komutunu yinelemeyin, yeni bir sekme daha açar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%@» відкрито вкладку термінала, але за кілька секунд підключитися не вдалося (можливо, процес зупинився на першому підключенні або підтвердженні ключа хоста), і **команду не виконано**. Після підключення знайдіть сесію через terminals і попросіть користувача запустити команду в цій вкладці; не виконуйте terminal open повторно — відкриється ще одна вкладка."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã mở thẻ Terminal cho “%@”, nhưng chưa kết nối được trong vài giây (có thể đang kẹt ở kết nối lần đầu hoặc bước xác nhận khóa máy chủ), và **lệnh chưa được thực thi**. Khi kết nối xong, hãy dùng terminals để tìm phiên và nhờ người dùng chạy lệnh trong thẻ đó; đừng chạy lại terminal open vì sẽ mở thêm một thẻ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已為「%@」開啟終端機分頁，但幾秒內還沒連上（可能卡在首次連線或主機金鑰確認），**指令沒有執行**。連上後用 terminals 找到工作階段，請使用者在這個分頁裡執行；不要重複 terminal open，那會再開一個分頁。"
+          }
+        }
+      }
+    },
+    "已为「%@」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认）。稍后用 terminals 再看一次，不要重复 terminal open。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم فتح تبويب طرفية للمضيف «%@»، لكنه لم يتصل خلال بضع ثوانٍ (ربما تعثّر في الاتصال الأول أو تأكيد مفتاح المضيف). تحقق لاحقًا عبر terminals ولا تكرر terminal open."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal-Tab für „%@“ geöffnet, aber innerhalb weniger Sekunden nicht verbunden (evtl. hängt es bei der ersten Verbindung oder Host-Key-Bestätigung). Prüfe später erneut mit terminals und führe terminal open nicht noch einmal aus."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opened a terminal tab for “%@”, but it didn't connect within a few seconds (it may be stuck on the first connection or host key confirmation). Check again later with terminals; don't run terminal open again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abrió una pestaña de terminal para “%@”, pero no se conectó en unos segundos (puede haberse detenido en la primera conexión o en la confirmación de la clave del host). Vuelve a comprobarlo más tarde con terminals y no repitas terminal open."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onglet de terminal ouvert pour « %@ », mais la connexion n’a pas abouti en quelques secondes (connexion initiale ou confirmation de clé d’hôte peut-être bloquée). Vérifiez plus tard avec terminals et ne relancez pas terminal open."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperta una scheda terminale per “%@”, ma non si è connessa entro pochi secondi (potrebbe essere bloccata alla prima connessione o alla conferma della chiave host). Ricontrolla più tardi con terminals e non ripetere terminal open."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」のターミナルタブを開きましたが、数秒以内に接続できませんでした（初回接続またはホスト鍵の確認で止まっている可能性があります）。後で terminals をもう一度確認してください。terminal open は再実行しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’의 터미널 탭을 열었지만 몇 초 안에 연결되지 않았습니다(첫 연결 또는 호스트 키 확인에서 멈췄을 수 있음). 나중에 terminals로 다시 확인하고 terminal open을 반복하지 마십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminaltabblad geopend voor “%@”, maar er is binnen enkele seconden geen verbinding gemaakt (mogelijk blijft het hangen bij de eerste verbinding of de bevestiging van de hostsleutel). Controleer het later opnieuw met terminals en herhaal terminal open niet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwarto kartę terminala dla „%@”, ale w ciągu kilku sekund nie udało się połączyć (mogło się zatrzymać przy pierwszym połączeniu lub potwierdzaniu klucza hosta). Sprawdź później przez terminals i nie powtarzaj terminal open."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aba de terminal aberta para “%@”, mas ela não conectou em alguns segundos (pode estar parada na primeira conexão ou na confirmação da chave do host). Verifique mais tarde com terminals e não repita terminal open."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%@» открыта вкладка терминала, но за несколько секунд подключиться не удалось (возможно, зависло на первом подключении или подтверждении ключа хоста). Проверьте позже через terminals и не запускайте terminal open повторно."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppnade en terminalflik för ”%@”, men den anslöt inte inom några sekunder (kan ha fastnat på första anslutningen eller värdnyckelbekräftelse). Kontrollera igen senare med terminals och kör inte terminal open igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” için bir terminal sekmesi açıldı, ancak birkaç saniye içinde bağlanamadı (ilk bağlantıda veya sunucu anahtarı onayında takılmış olabilir). Daha sonra terminals ile yeniden bakın ve terminal open komutunu yinelemeyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%@» відкрито вкладку термінала, але за кілька секунд підключитися не вдалося (можливо, процес зупинився на першому підключенні або підтвердженні ключа хоста). Перевірте пізніше через terminals і не виконуйте terminal open повторно."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã mở thẻ Terminal cho “%@”, nhưng chưa kết nối được trong vài giây (có thể đang kẹt ở kết nối lần đầu hoặc bước xác nhận khóa máy chủ). Hãy kiểm tra lại sau bằng terminals và đừng chạy lại terminal open."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已為「%@」開啟終端機分頁，但幾秒內還沒連上（可能卡在首次連線或主機金鑰確認）。稍後用 terminals 再看一次，不要重複 terminal open。"
+          }
+        }
+      }
+    },
+    "已为「%@」打开终端标签页，命令会在连上后自动执行。需要输入（sudo 密码、确认提示）的话请用户在这个标签页里操作；用 `terminal wait -t %@` 等它结束、拿退出码和输出。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم فتح تبويب طرفية للمضيف «%1$@»، وسيُنفَّذ الأمر تلقائيًا بعد الاتصال. إذا تطلب الأمر إدخالًا (مثل كلمة مرور sudo أو رسالة تأكيد)، فاطلب من المستخدم التفاعل في ذلك التبويب؛ واستخدم `terminal wait -t %2$@` لانتظار انتهائه والحصول على رمز الخروج والمخرجات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal-Tab für „%1$@“ geöffnet; der Befehl wird nach dem Verbinden automatisch ausgeführt. Falls Eingaben nötig sind (sudo-Passwort, Bestätigung), bitte den Nutzer, sie in diesem Tab vorzunehmen. Mit `terminal wait -t %2$@` wartest du auf das Ende und erhältst Exit-Code sowie Ausgabe."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opened a terminal tab for “%1$@”; the command will run automatically once it connects. If it needs input (a sudo password, a confirmation prompt), ask the user to respond in that tab. Use `terminal wait -t %2$@` to wait for it to finish and get the exit code and output."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abrió una pestaña de terminal para “%1$@”; el comando se ejecutará automáticamente al conectarse. Si requiere entrada (una contraseña de sudo o una confirmación), pide al usuario que responda en esa pestaña; usa `terminal wait -t %2$@` para esperar a que termine y obtener el código de salida y la salida."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onglet de terminal ouvert pour « %1$@ » ; la commande s’exécutera automatiquement une fois la connexion établie. Si une saisie est requise (mot de passe sudo, confirmation), demandez à l’utilisateur de répondre dans cet onglet. Utilisez `terminal wait -t %2$@` pour attendre la fin et obtenir le code de sortie et la sortie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperta una scheda terminale per “%1$@”; il comando verrà eseguito automaticamente alla connessione. Se è richiesto un input (password sudo, richiesta di conferma), chiedi all'utente di rispondere in quella scheda. Usa `terminal wait -t %2$@` per attenderne il completamento e ottenere il codice di uscita e l'output."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」のターミナルタブを開きました。接続後にコマンドが自動で実行されます。入力（sudo のパスワード、確認プロンプト）が必要な場合は、ユーザにこのタブで操作してもらってください。`terminal wait -t %2$@` で終了を待ち、終了コードと出力を取得できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’의 터미널 탭을 열었습니다. 연결되면 명령이 자동으로 실행됩니다. 입력(sudo 암호, 확인 프롬프트)이 필요하면 사용자에게 이 탭에서 조작하도록 요청하십시오. `terminal wait -t %2$@`로 종료를 기다려 종료 코드와 출력을 받을 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminaltabblad geopend voor “%1$@”; het commando wordt automatisch uitgevoerd zodra de verbinding tot stand is gebracht. Als er invoer nodig is (een sudo-wachtwoord of een bevestigingsprompt), vraag de gebruiker dan om in dat tabblad te reageren. Gebruik `terminal wait -t %2$@` om te wachten tot het klaar is en de exitcode en uitvoer op te halen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwarto kartę terminala dla „%1$@”; polecenie uruchomi się automatycznie po połączeniu. Jeśli wymagane jest wprowadzenie danych (hasło sudo, potwierdzenie), poproś użytkownika o działanie w tej karcie; użyj `terminal wait -t %2$@`, aby poczekać na zakończenie i pobrać kod wyjścia oraz dane wyjściowe."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aba de terminal aberta para “%1$@”; o comando será executado automaticamente após a conexão. Se precisar de entrada (senha sudo, confirmação), peça ao usuário para responder nessa aba. Use `terminal wait -t %2$@` para aguardar a conclusão e obter o código de saída e a saída."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%1$@» открыта вкладка терминала; команда выполнится автоматически после подключения. Если потребуется ввод (пароль sudo, запрос подтверждения), попросите пользователя ответить в этой вкладке. Используйте `terminal wait -t %2$@`, чтобы дождаться завершения и получить код выхода и вывод."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppnade en terminalflik för ”%1$@”; kommandot körs automatiskt när anslutningen är upprättad. Om det kräver inmatning (ett sudo-lösenord eller en bekräftelsefråga), be användaren svara i den fliken. Använd `terminal wait -t %2$@` för att vänta tills det avslutas och hämta slutkod och utdata."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” için bir terminal sekmesi açıldı; bağlanınca komut otomatik olarak çalıştırılacak. Girdi (sudo parolası, onay istemi) gerekirse kullanıcıdan bu sekmede yanıtlamasını isteyin; tamamlanmasını beklemek, çıkış kodunu ve çıktıyı almak için `terminal wait -t %2$@` kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%1$@» відкрито вкладку термінала; команда виконається автоматично після підключення. Якщо знадобиться введення (пароль sudo, підтвердження), попросіть користувача відповісти в цій вкладці. Використайте `terminal wait -t %2$@`, щоб дочекатися завершення й отримати код виходу та вивід."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã mở thẻ Terminal cho “%1$@”; lệnh sẽ tự động chạy sau khi kết nối. Nếu cần nhập liệu (mật khẩu sudo, lời nhắc xác nhận), hãy nhờ người dùng thao tác trong thẻ đó. Dùng `terminal wait -t %2$@` để chờ hoàn tất và lấy mã thoát cùng đầu ra."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已為「%1$@」開啟終端機分頁，指令會在連上後自動執行。需要輸入（sudo 密碼、確認提示）的話請使用者在這個分頁裡操作；用 `terminal wait -t %2$@` 等它結束、取得結束代碼和輸出。"
+          }
+        }
+      }
+    },
     "已为「%@」打开终端窗口" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -161691,6 +162116,7 @@
       }
     },
     "已为「%@」打开终端窗口 %@，但 %lld 秒内还没有会话注册上来（可能卡在首连或主机密钥确认），**命令没有执行**。等窗口连上后用 terminals 找到会话，再请用户在窗口里跑，或重新 terminal open。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "variations" : {
@@ -162013,6 +162439,7 @@
       }
     },
     "已为「%@」打开终端窗口 %@，但 %lld 秒内还没有会话注册上来（可能卡在首连或主机密钥确认）。稍后用 terminals 再看一次。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "variations" : {
@@ -162335,6 +162762,7 @@
       }
     },
     "已为「%@」打开终端窗口，命令会在连上后自动执行。需要输入（sudo 密码、确认提示）的话请用户在这个窗口里操作；用 `terminal wait -t %@` 等它结束、拿退出码和输出。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

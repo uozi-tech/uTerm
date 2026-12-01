@@ -272,7 +272,7 @@ struct uTermApp: App {
 
     /// `terminal-open` 的开窗口入口：`TerminalWindowID` 只能在 Scene 环境里开，
     /// 所以把 App 层的 `openWindow` 捕成闭包塞进注册表（与 `WelcomeView.handleConfigDrop`
-    /// 里 `let open = openWindow` 同款写法）。返回的是**窗口** id，会话要等它自己注册上来。
+    /// 里 `let open = openWindow` 同款写法）。返回的是会话 id，会话要等它自己注册上来。
     @MainActor
     private func installTerminalWindowOpener() {
         let open = openWindow
@@ -285,24 +285,25 @@ struct uTermApp: App {
             UTermLifecycleDelegate.showGUI()
             open(id: SettingsWindow.id)
         }
-        terminalRegistry.openTerminalWindow = { serverID in
-            UTermLifecycleDelegate.showGUI()
-            let windowID = UUID()
-            open(value: TerminalWindowID(id: windowID, serverID: serverID))
-            return windowID
+        terminalRegistry.openTerminal = { serverID in
+            UTermLifecycleDelegate.revealForNewWindow()
+            // 刚唤起时上次的终端窗口正在接回：等它们出来，标签才有窗口可进。
+            await LocalShellRestorer.shared.windowsOpened()
+            await SSHSessionRestorer.shared.windowsOpened()
+            return TerminalWindowRouter.shared.openTab(serverID: serverID) { open(value: $0) }
         }
         terminalRegistry.openLocalShell = { directory in
-            UTermLifecycleDelegate.showGUI()
+            UTermLifecycleDelegate.revealForNewWindow()
             return open.newLocalShell(directory: directory)
         }
         // 点了控制台的通知：切到本机终端窗口的 Code 标签页、选中那个控制台。
         ConsoleNotifier.openConsole = { id in
-            UTermLifecycleDelegate.showGUI()
+            UTermLifecycleDelegate.revealForNewWindow()
             LocalShellWindowRouter.shared.showConsole(id) { open(value: $0) }
         }
         // 上次退出时留下的本机终端接回来。`open` 只能在 Scene 环境里拿到，所以在这里装；后台隐藏启动时等 GUI 打开。
         LocalShellRestorer.shared.install { windowID, firstPaneID in
-            UTermLifecycleDelegate.showGUI()
+            UTermLifecycleDelegate.revealForNewWindow()
             open(value: LocalShellWindowID(id: windowID, firstPaneID: firstPaneID))
         }
         let container = modelContainer
@@ -312,7 +313,7 @@ struct uTermApp: App {
                 return Set(profiles.map(\.id))
             },
             openWindow: { kind, windowID, serverID in
-                UTermLifecycleDelegate.showGUI()
+                UTermLifecycleDelegate.revealForNewWindow()
                 if kind == TerminalWindowKind.workspace {
                     open(value: WorkspaceWindowID(id: windowID, serverID: serverID))
                 } else {

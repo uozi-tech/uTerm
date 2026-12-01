@@ -465,8 +465,7 @@ struct WelcomeView: View {
     private func openTerminalWindow(_ profile: ServerProfile) {
         profile.lastConnectedAt = Date()
         saveContext()
-        if TerminalWindowRouter.shared.openInExistingWindow(serverID: profile.id) { return }
-        openWindow(value: TerminalWindowID(id: UUID(), serverID: profile.id))
+        TerminalWindowRouter.shared.openTab(serverID: profile.id) { openWindow(value: $0) }
     }
 
     private func handleContextAction(_ action: ServerList.ContextAction,

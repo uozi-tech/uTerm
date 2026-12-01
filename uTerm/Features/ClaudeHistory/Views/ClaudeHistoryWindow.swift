@@ -100,12 +100,13 @@ enum ClaudeHistoryResume {
         openWindow.openRemoteMac(macID)
     }
 
-    /// SSH 主机：新开一个终端窗口跑（这个窗口只剩系统恢复的旧窗口会走到，SSH 终端区用 Code 标签页）。
+    /// SSH 主机：新开一个终端标签跑（这个窗口只剩系统恢复的旧窗口会走到，SSH 终端区用 Code 标签页）。
     static func ssh(serverID: UUID, command: String, registry: TerminalSessionRegistry) {
-        guard let open = registry.openTerminalWindow, let windowID = open(serverID) else { return }
+        guard let open = registry.openTerminal else { return }
         Task {
-            guard let entry = await registry.waitForSession(inWindow: windowID, timeout: connectTimeout),
-                  let session = registry.session(for: entry.id) else { return }
+            guard let paneID = await open(serverID),
+                  await registry.waitForSession(id: paneID, timeout: connectTimeout) != nil,
+                  let session = registry.session(for: paneID) else { return }
             session.startTrackedRun(command, inSubshell: false)
         }
     }
