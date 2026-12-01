@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-macOS 与 iOS / iPadOS 上的服务器工作台：SSH 终端（可经跳板机或 uTerm 自己建的 IPSec VPN 连到内网主机）、SFTP 文件浏览与编辑、端口转发、密钥管理、快捷命令与多机并行执行、
+macOS 与 iOS / iPadOS 上的服务器工作台：SSH 终端、SFTP 文件浏览与编辑、端口转发、密钥管理、快捷命令与多机并行执行、
 AI 助手；手机或另一台 Mac 还能经局域网或自建中继远程控制这台 Mac 的终端与屏幕。终端引擎是 [Ghostty](https://ghostty.org)，
 经 [libghostty-spm](https://github.com/Lakr233/libghostty-spm) 以 Swift 包接入（带补丁的 fork 在 `vendor/libghostty-spm`）。
 

@@ -75,7 +75,8 @@ nonisolated enum WelcomeSidebarNav {
                         recentCount: Int,
                         showsGroupSection: Bool,
                         groupNames: [String],
-                        ungroupedCount: Int) -> [WelcomeNavTarget] {
+                        ungroupedCount: Int,
+                        showsVPNs: Bool = false) -> [WelcomeNavTarget] {
         var result: [WelcomeNavTarget] = []
         if pinnedCount > 0 { result.append(.section(.pinned)) }
         if recentCount > 0 { result.append(.section(.recent)) }
@@ -84,7 +85,8 @@ nonisolated enum WelcomeSidebarNav {
         if ungroupedCount > 0 { result.append(.section(.ungrouped)) }
         result.append(.quickCommands)
         result.append(.remoteMacs)
-        result.append(.vpns)
+        // 前置 VPN 不往前摆：还没有 VPN 时侧栏不出这一项（从主机表单的「前置 VPN」新建）。
+        if showsVPNs { result.append(.vpns) }
         return result
     }
 

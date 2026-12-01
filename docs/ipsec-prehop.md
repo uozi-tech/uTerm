@@ -44,6 +44,8 @@ IKEv1 第一阶段 AES-CBC-128/256 + SHA2-256 / SHA1，或 3DES + SHA1；DH 14 /
   不交给 `uterm-ssh`（保持进程）而留在 App 进程里，代价是活不过 uTerm 重启（`PaneModel`）。
 - 主机可达性探测（`HostReachability`）跳过经 VPN 的主机。
 - iOS 版在中国区商店下载的不提供 VPN（`VPNAvailability`）：不给入口，已同步过来的主机连接时报错。
+- 不往前摆：Mac 侧栏有了 VPN 才出现「VPN」，主机表单的「前置 VPN」排最后、默认收起成开关；iOS 主机表单里排最后、
+  加过 VPN 才出现。更新日志、README、官网、商店介绍、命令行表格、技能文档都不提。
 - 局域网同步（快通道）暂不带 VPN 设置与主机的 `vpnID`，这两样只走 iCloud。
 
 ## 测试

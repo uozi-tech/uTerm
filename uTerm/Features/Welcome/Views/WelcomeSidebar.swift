@@ -210,6 +210,8 @@ struct WelcomeSidebar: View {
     @Query private var quickCommands: [QuickCommand]
     @Query private var vpnProfiles: [VPNProfile]
     private var vpnCount: Int { vpnProfiles.count }
+    /// 有 VPN 才在侧栏出现；正开着 VPN 页（刚删光）时留着，免得当场消失。
+    private var showsVPNs: Bool { vpnCount > 0 || pane == .vpns }
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openWindow) private var openWindow
     @State private var draggingGroupID: PersistentIdentifier?
@@ -249,7 +251,8 @@ struct WelcomeSidebar: View {
             recentCount: recentCount,
             showsGroupSection: showGroupSection,
             groupNames: sortedGroups.map(\.name),
-            ungroupedCount: ungroupedCount
+            ungroupedCount: ungroupedCount,
+            showsVPNs: showsVPNs
         )
         ScrollView {
             VStack(alignment: .leading, spacing: 1) {
@@ -340,19 +343,21 @@ struct WelcomeSidebar: View {
                     shortcutHint: WelcomeSidebarNav.shortcutHint(for: .remoteMacs, in: navEntries)
                 )
                 .padding(.horizontal, 8)
-                // 前置 VPN：主机经它连（主机表单里选），自己一组。
-                UDSidebarSectionHeader(String(localized: "网络", comment: "侧栏分区标题：前置 VPN"))
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, Self.sectionGap)
-                UDSidebarRow(
-                    systemImage: "lock.shield",
-                    label: String(localized: "VPN"),
-                    count: vpnCount,
-                    selected: pane == .vpns,
-                    action: { pane = .vpns },
-                    shortcutHint: WelcomeSidebarNav.shortcutHint(for: .vpns, in: navEntries)
-                )
-                .padding(.horizontal, 8)
+                // 前置 VPN：主机经它连（主机表单里选），自己一组，排在最后；还没有 VPN 时不出现。
+                if showsVPNs {
+                    UDSidebarSectionHeader(String(localized: "网络", comment: "侧栏分区标题：前置 VPN"))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, Self.sectionGap)
+                    UDSidebarRow(
+                        systemImage: "lock.shield",
+                        label: String(localized: "VPN"),
+                        count: vpnCount,
+                        selected: pane == .vpns,
+                        action: { pane = .vpns },
+                        shortcutHint: WelcomeSidebarNav.shortcutHint(for: .vpns, in: navEntries)
+                    )
+                    .padding(.horizontal, 8)
+                }
             }
             // 设计稿 Sidebar：padding 6 0 14 —— 顶部紧贴工具栏，分组靠 16pt 间距 + 小标题。
             .padding(.top, 6)

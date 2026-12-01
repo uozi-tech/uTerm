@@ -3608,7 +3608,7 @@ def octal(value):
 
 
 TABLES = [
-    ("hosts", ["name", "host", "port", "username", "authMethod", "group", "jumpHost", "vpn",
+    ("hosts", ["name", "host", "port", "username", "authMethod", "group", "jumpHost",
                "sftpOnly", "cliConnected", "activeForwards", "id"]),
     ("rules", ["name", "serverName", "kind", "listenHost", "listenPort", "destHost",
                "destPort", "status", "autostart", "bytesIn", "bytesOut", "id"]),

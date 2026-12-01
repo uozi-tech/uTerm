@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-Hant.md) | **日本語** | [한국어](README.ko.md)
 
-macOS と iOS / iPadOS のためのサーバ作業環境です。SSH ターミナル（踏み台ホストや uTerm 自身が張る IPSec VPN を経由して内部ネットワークのホストにも接続）、SFTP によるファイルの閲覧と編集、ポートフォワーディング、鍵の管理、
+macOS と iOS / iPadOS のためのサーバ作業環境です。SSH ターミナル、SFTP によるファイルの閲覧と編集、ポートフォワーディング、鍵の管理、
 クイックコマンドと複数ホストでの並列実行、AI アシスタントを備え、スマートフォンや別の Mac から、ローカルネットワークまたはセルフホストのリレーを経由して、
 この Mac のターミナルと画面をリモート操作することもできます。ターミナルエンジンは [Ghostty](https://ghostty.org) で、
 [libghostty-spm](https://github.com/Lakr233/libghostty-spm) を通じて Swift パッケージとして組み込んでいます（パッチを当てた fork は `vendor/libghostty-spm` にあります）。

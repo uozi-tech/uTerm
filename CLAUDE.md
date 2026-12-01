@@ -68,6 +68,9 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
 - 一个进程一条隧道：Mac 上经 VPN 的终端不交给 `uterm-ssh`（`PaneModel`），别为了「活过重启」改回去，网关会按同一身份踢掉先建的那条。
 - 表单逻辑两端共用 `Features/VPN/VPNDraft`，视图各写；改协商相关的字段要让 `VPNDraft.changesNegotiation` 照顾到（它决定换不换隧道）。
 - iOS 的 lwIP 与 libjuice 同在一个静态链接里：lwIP 的函数名没有前缀，撞名时在 vendor 那边改名（见 `vendor/libjuice/UTERM-PATCHES.md`）。
+- **这个功能刻意不往前摆**（维护者定）：Mac 侧栏的「VPN」要有了 VPN 才出现，主机表单里「前置 VPN」排最后、默认收起成开关；
+  iOS 主机表单里也排最后，加过 VPN 才出现，入口只在「设置 › 连接 › VPN」。**`CHANGELOG.md`、发布日志、README、官网、
+  App Store 介绍、命令行表格与技能文档都不提它**（`--json` 里照样有 `vpn` 字段）。上面「原生多语言」那张同步表对它只管界面文案。
 
 ## iOS / macOS 共享代码
 

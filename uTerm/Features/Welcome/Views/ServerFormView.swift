@@ -39,6 +39,8 @@ struct ServerFormView: View {
     @State private var vpnPickerOpen = false
     /// 在「前置 VPN」里点了「新建 VPN…」。
     @State private var creatingVPN = false
+    /// 「前置 VPN」默认收起（这功能不往前摆）：主机已经选了 VPN，或者用户打开开关才展开。
+    @State private var vpnExpanded = false
     /// 主机字段是否已被用户编辑过——避免开屏即把必填项标红。
     @State private var hostTouched = false
 
@@ -240,27 +242,42 @@ struct ServerFormView: View {
     }
 
     /// 「前置 VPN」：连这台主机（有跳板机时是连跳板机）之前先建的 IPsec 隧道。
+    /// 放在表单最后、默认收起成一个开关；关掉开关即清掉所选的 VPN。
     private var vpnSection: some View {
-        DarkFormSection(title: String(localized: "前置 VPN")) {
-            DarkFormField(label: String(localized: "VPN"),
-                          hint: draft.useJumpHost ? String(localized: "先连 VPN，再经它连跳板机")
-                                                  : String(localized: "先连 VPN，再经它连这台主机")) {
-                VPNSelectorView(
-                    vpns: allVPNs, selectedID: draft.vpnID, open: $vpnPickerOpen,
-                    onPick: { draft.vpnID = $0; vpnPickerOpen = false },
-                    onCreate: {
-                        vpnPickerOpen = false
-                        creatingVPN = true
-                    })
-            }
-            if draft.vpnID != nil {
-                Text("经 VPN 的终端由 uTerm 自己持有连接，退出 uTerm 后不会保留。")
-                    .font(.system(size: 11.5)).foregroundStyle(UD.text4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        DarkFormSection(title: String(localized: "前置 VPN"), trailing: {
+            UDToggle(vpnEnabled)
+        }) {
+            if vpnEnabled.wrappedValue { vpnPicker }
         }
         .sheet(isPresented: $creatingVPN) {
             VPNFormView(editing: nil) { draft.vpnID = $0.id }
+        }
+    }
+
+    private var vpnEnabled: Binding<Bool> {
+        Binding(get: { draft.vpnID != nil || vpnExpanded },
+                set: { on in
+                    vpnExpanded = on
+                    if !on { draft.vpnID = nil }
+                })
+    }
+
+    @ViewBuilder private var vpnPicker: some View {
+        DarkFormField(label: String(localized: "VPN"),
+                      hint: draft.useJumpHost ? String(localized: "先连 VPN，再经它连跳板机")
+                                              : String(localized: "先连 VPN，再经它连这台主机")) {
+            VPNSelectorView(
+                vpns: allVPNs, selectedID: draft.vpnID, open: $vpnPickerOpen,
+                onPick: { draft.vpnID = $0; vpnPickerOpen = false },
+                onCreate: {
+                    vpnPickerOpen = false
+                    creatingVPN = true
+                })
+        }
+        if draft.vpnID != nil {
+            Text("经 VPN 的终端由 uTerm 自己持有连接，退出 uTerm 后不会保留。")
+                .font(.system(size: 11.5)).foregroundStyle(UD.text4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

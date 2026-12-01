@@ -90,7 +90,8 @@ final class WelcomeSidebarNavTests: XCTestCase {
             recentCount: 3,
             showsGroupSection: true,
             groupNames: ["阿里", "vps"],
-            ungroupedCount: 1
+            ungroupedCount: 1,
+            showsVPNs: true
         )
 
         XCTAssertEqual(entries, [
@@ -107,7 +108,7 @@ final class WelcomeSidebarNavTests: XCTestCase {
     }
 
     func testEmptyViewAndGroupSectionsCollapse() {
-        // 无置顶/最近/分组/未分组时，只剩「快捷命令」「我的 Mac」「VPN」三项（始终存在）。
+        // 无置顶/最近/分组/未分组时，只剩「快捷命令」「我的 Mac」两项（始终存在）。
         let entries = WelcomeSidebarNav.entries(
             pinnedCount: 0,
             recentCount: 0,
@@ -116,7 +117,17 @@ final class WelcomeSidebarNavTests: XCTestCase {
             ungroupedCount: 0
         )
 
-        XCTAssertEqual(entries, [.quickCommands, .remoteMacs, .vpns])
+        XCTAssertEqual(entries, [.quickCommands, .remoteMacs])
+    }
+
+    func testVPNEntryOnlyWhenShown() {
+        // 前置 VPN 不往前摆：还没有 VPN 时侧栏不出这一项，有了才排在最后。
+        let hidden = WelcomeSidebarNav.entries(pinnedCount: 1, recentCount: 0, showsGroupSection: false,
+                                               groupNames: [], ungroupedCount: 0)
+        XCTAssertFalse(hidden.contains(.vpns))
+        let shown = WelcomeSidebarNav.entries(pinnedCount: 1, recentCount: 0, showsGroupSection: false,
+                                              groupNames: [], ungroupedCount: 0, showsVPNs: true)
+        XCTAssertEqual(shown.last, .vpns)
     }
 
     func testShortcutHintNumbersFirstNineOnly() {
