@@ -1,4 +1,5 @@
 import SwiftUI
+import UDesignKit
 import AppKit
 
 /// 右键菜单行为集合：独立 SFTP 窗口与工作区侧栏共用同一套 `SFTPRowMenu`，靠这个
@@ -104,14 +105,45 @@ struct SFTPRowMenu: View {
     }
 }
 
-/// 文件列表空白处的右键菜单：在当前目录新建文件夹 / 新建文件。独立 SFTP 窗口与
-/// 工作区侧栏共用。用法：`.contextMenu { SFTPBackgroundMenu(onNewFolder:onNewFile:) }`。
+/// 文件列表空白处的右键菜单：在当前目录新建文件夹 / 新建文件、显示隐藏文件。独立 SFTP 窗口与
+/// 工作区侧栏共用。用法：`.contextMenu { SFTPBackgroundMenu(showHidden:onNewFolder:onNewFile:) }`。
 struct SFTPBackgroundMenu: View {
+    @Binding var showHidden: Bool
     let onNewFolder: () -> Void
     let onNewFile: () -> Void
 
     var body: some View {
         Button { onNewFolder() } label: { Label("新建文件夹", systemImage: "folder.badge.plus") }
         Button { onNewFile() } label: { Label("新建文件", systemImage: "doc.badge.plus") }
+        Divider()
+        Toggle("显示隐藏文件", isOn: $showHidden)
+    }
+}
+
+/// 目录里没有可显示的条目时的提示，独立 SFTP 窗口与工作区侧栏共用。
+/// 只是被「显示隐藏文件」滤空的目录不能说成空文件夹，并给出打开它的按钮。
+struct SFTPEmptyFolder: View {
+    let reason: RemoteListEmptyReason
+    @Binding var showHidden: Bool
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Group {
+                switch reason {
+                case .noEntries: Text("空文件夹")
+                case .onlyHidden: Text("这里只有隐藏文件")
+                case .noMatch(let query): Text("没有匹配「\(query)」的文件")
+                }
+            }
+            .font(.system(size: 13)).foregroundStyle(UD.text4)
+            .multilineTextAlignment(.center)
+            // 提示文字不拦右键 / 点空白，按钮照常能点。
+            .allowsHitTesting(false)
+            if reason == .onlyHidden {
+                UDButton(title: String(localized: "显示隐藏文件")) { showHidden = true }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

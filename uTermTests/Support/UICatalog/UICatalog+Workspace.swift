@@ -297,6 +297,15 @@ enum UICatalogFiles {
         ],
     ]
 
+    /// 停在只有点文件的家目录、且没打开「显示隐藏文件」的文件浏览器。
+    @MainActor static func onlyHiddenModel() async -> FileBrowserModel {
+        let sftp = MockSFTP(tree: ["/root": [dir(".ssh", 86_400 * 60), file(".bashrc", 3_771, 86_400 * 200)]])
+        let model = FileBrowserModel(testProvider: sftp, startPath: "/root",
+                                     sortOptions: RemoteEntrySortOptions(showHidden: false), resolvesOwnerNames: false)
+        await model.load("/root")
+        return model
+    }
+
     /// 「最近打开」里的文件（最后一个在最上面）。
     static let recents = [
         "/home/deploy/deploy.sh", "/home/deploy/docker-compose.yml",

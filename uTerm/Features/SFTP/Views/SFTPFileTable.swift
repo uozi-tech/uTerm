@@ -88,6 +88,9 @@ struct SFTPFileTable: View {
     let onDropRemoteItems: ([NSItemProvider], RemoteEntry) -> Bool
     let onDropRemoteItemsToParent: ([NSItemProvider]) -> Bool
     let query: String
+    /// 没有条目可显示的原因；nil = 有条目，或还没列出来。
+    let emptyReason: RemoteListEmptyReason?
+    @Binding var showHidden: Bool
     /// 行右键菜单行为（进入/下载 · 在工作区打开 · 权限设置 · 拷贝 · 删除…）。
     let rowActions: SFTPRowActions
     /// 空白处右键：在当前目录新建文件夹 / 新建文件。
@@ -118,20 +121,24 @@ struct SFTPFileTable: View {
                 header(widths)
                 Rectangle().fill(UD.border).frame(height: 1)
                 Group {
-                    if entries.isEmpty && !showParent {
-                        Text(query.isEmpty ? "空文件夹" : "没有匹配「\(query)」的文件")
-                            .font(.system(size: 13)).foregroundStyle(UD.text4)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
+                    if showParent || !entries.isEmpty {
                         list(widths)
+                    } else {
+                        Color.clear
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // 列表空白处（含空目录）右键：新建文件夹 / 新建文件。文件行 / `..` 行
+                // 盖在列表上：除了根目录都有 `..` 行，提示画在它下面的空白里。
+                .overlay {
+                    if let emptyReason {
+                        SFTPEmptyFolder(reason: emptyReason, showHidden: $showHidden)
+                    }
+                }
+                // 列表空白处（含空目录）右键：新建文件夹 / 新建文件 / 显示隐藏文件。文件行 / `..` 行
                 // 各有自己的 contextMenu（或不响应），右键命中行时由行菜单接管。
                 .contentShape(Rectangle())
                 .contextMenu {
-                    SFTPBackgroundMenu(onNewFolder: onNewFolder, onNewFile: onNewFile)
+                    SFTPBackgroundMenu(showHidden: $showHidden, onNewFolder: onNewFolder, onNewFile: onNewFile)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

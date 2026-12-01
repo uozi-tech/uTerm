@@ -32,6 +32,15 @@ nonisolated struct RemoteEntrySortOptions: Equatable, Sendable {
     }
 }
 
+/// 目录列表里没有东西可显示的原因。
+nonisolated enum RemoteListEmptyReason: Equatable, Sendable {
+    case noEntries
+    /// 有条目，但全是被滤掉的点文件。
+    case onlyHidden
+    /// 有条目，但没有名字匹配筛选词的。
+    case noMatch(String)
+}
+
 /// 目录列表排序。macOS `FileBrowserModel` 与 iOS `MobileSFTPController` 共用。
 nonisolated enum RemoteEntrySort {
     /// 按 `options` 过滤并排序。

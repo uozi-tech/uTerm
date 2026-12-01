@@ -170,8 +170,8 @@ struct FileBrowserContent: View {
             .popover(isPresented: $sortPopoverPresented, arrowEdge: .bottom) {
                 sortPopover
             }
-            .help("排序方式")
-            .accessibilityLabel("排序方式")
+            .help("排序、显示隐藏文件")
+            .accessibilityLabel("排序、显示隐藏文件")
             UDIconButton(systemImage: "arrow.clockwise") {
                 Task { await model.refresh() }
             }
@@ -204,6 +204,10 @@ struct FileBrowserContent: View {
             sortToggleRow(
                 label: String(localized: "文件夹优先"),
                 binding: Bindable(model).foldersFirst
+            )
+            sortToggleRow(
+                label: String(localized: "显示隐藏文件"),
+                binding: Bindable(model).showHidden
             )
         }
         .padding(12)
@@ -335,6 +339,12 @@ struct FileBrowserContent: View {
                 selectedID = nil
             }
         }
+        // 条目为空时的提示盖在列表上（`..` 行在它后面照常可点）；排在切目录盖层之前，加载中被盖住。
+        .overlay {
+            if let reason = model.emptyReason {
+                SFTPEmptyFolder(reason: reason, showHidden: Bindable(model).showHidden)
+            }
+        }
         // 切目录时：用不透明 UD.bg + 转圈整块盖住列表，挡住取新列表往返期间「上一个
         // 目录的残留行」。关键：盖层即时显示 / 即时移除、**刻意不加任何过渡动画** ——
         // 取新列表（entries）与 isNavigating 落回 false 在同一次同步更新里，盖层一撤就
@@ -350,11 +360,12 @@ struct FileBrowserContent: View {
                 }
             }
         }
-        // 列表空白处右键：在当前目录新建文件夹 / 新建文件（行 / `..` 各有自己的菜单
+        // 列表空白处右键：在当前目录新建文件夹 / 新建文件、显示隐藏文件（行 / `..` 各有自己的菜单
         // 或不响应，命中行时由行菜单接管）。
         .contentShape(Rectangle())
         .contextMenu {
             SFTPBackgroundMenu(
+                showHidden: Bindable(model).showHidden,
                 onNewFolder: { newFolderText = ""; newFolderPresented = true },
                 onNewFile: { newFileText = ""; newFilePresented = true })
         }

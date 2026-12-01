@@ -177,6 +177,7 @@ final class ClickSelectActivateTests: XCTestCase {
     private struct SFTPTableHarness: View {
         let entries: [RemoteEntry]
         let showParent: Bool
+        var emptyReason: RemoteListEmptyReason?
         let recorder: SFTPRecorder
         @State private var selectedID: RemoteEntry.ID?
 
@@ -194,6 +195,8 @@ final class ClickSelectActivateTests: XCTestCase {
                           onDropRemoteItems: { _, _ in false },
                           onDropRemoteItemsToParent: { _ in false },
                           query: "",
+                          emptyReason: emptyReason,
+                          showHidden: .constant(false),
                           rowActions: SFTPRowActions(currentPath: "/tmp",
                                                      onActivate: { _ in },
                                                      onDownload: { _ in },
@@ -234,6 +237,17 @@ final class ClickSelectActivateTests: XCTestCase {
         try mouseDown(host, layerY: SFTPFileTable.parentRowHeight / 2, clickCount: 2)
         XCTAssertEqual(recorder.wentUp, 1, "`..` 行第一下就返回上级，第二下不再重复")
         XCTAssertEqual(recorder.activated, [entries[2].name], "双击 `..` 不能打开条目")
+    }
+
+    /// 「这里只有隐藏文件」的提示盖在整张表上，不能挡住 `..` 行。
+    func testEmptyHintDoesNotBlockParentRow() throws {
+        defer { closeAllWindows() }
+        let recorder = SFTPRecorder()
+        let host = try mount(SFTPTableHarness(entries: [], showParent: true, emptyReason: .onlyHidden,
+                                              recorder: recorder),
+                             size: NSSize(width: 1200, height: 780))
+        try mouseDown(host, layerY: SFTPFileTable.parentRowHeight / 2, clickCount: 1)
+        XCTAssertEqual(recorder.wentUp, 1)
     }
 
     /// 「第二下只认第一下刚选中的那一行」。

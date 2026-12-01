@@ -573,6 +573,23 @@ final class FileBrowserModelTests: XCTestCase {
         XCTAssertEqual(Set(model.sortedEntries.map(\.name)), [".bashrc", "a.txt"])
     }
 
+    /// 只有点文件的目录（新机器的家目录）被滤空时不算空文件夹。
+    func testDirectoryWithOnlyDotfilesIsNotReportedEmpty() async {
+        let mock = MockSFTP(tree: ["/root": dir([(".bashrc", false), (".ssh", true)]), "/empty": dir([])])
+        let model = FileBrowserModel(testProvider: mock, startPath: "/root",
+                                     sortOptions: RemoteEntrySortOptions(showHidden: false))
+        XCTAssertNil(model.emptyReason, "还没列出来")
+        await model.refresh()
+        XCTAssertTrue(model.sortedEntries.isEmpty)
+        XCTAssertEqual(model.emptyReason, .onlyHidden)
+        model.showHidden = true
+        XCTAssertNil(model.emptyReason)
+        XCTAssertEqual(model.sortedEntries.map(\.name), [".ssh", ".bashrc"])
+        model.showHidden = false
+        await model.load("/empty")
+        XCTAssertEqual(model.emptyReason, .noEntries)
+    }
+
     func testEnqueueUploadCompletesAndForwardsToProvider() async {
         let mock = MockSFTP(tree: ["/home/user": dir([])])
         let model = FileBrowserModel(testProvider: mock, startPath: "/home/user")

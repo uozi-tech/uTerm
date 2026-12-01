@@ -2,6 +2,7 @@ import AgentKit
 import AppKit
 import SwiftData
 import SwiftUI
+import UDesignKit
 @testable import uTerm
 
 /// 独立的管理窗口：密钥、分组、已知主机、导入、端口转发、并行执行、授权引导。
@@ -24,6 +25,23 @@ extension UICatalog {
                 }
                 let view = s.wrap(SFTPWindowView(windowID: SFTPWindowID(id: UUID(), serverID: server.id), catalogTabs: tabs))
                 return UICatalogRender(view, cleanup: { tabs.forEach { $0.model.dispose() } })
+            },
+            // 家目录里只有点文件（新机器常见）：不说「空文件夹」，给打开「显示隐藏文件」的按钮。
+            UICatalogEntry("SFTP 窗口/只有隐藏文件", source: "uTerm/Features/SFTP/Views/SFTPRowMenu.swift",
+                           symbol: "SFTPEmptyFolder", size: CGSize(width: 1120, height: 720)) { stage in
+                let s = try stage.session()
+                let server = s.host("prod-web-01")
+                let model = await UICatalogFiles.onlyHiddenModel()
+                let view = s.wrap(SFTPWindowView(windowID: SFTPWindowID(id: UUID(), serverID: server.id),
+                                                 catalogTabs: [SFTPBrowserTab(model: model)]))
+                return UICatalogRender(view, cleanup: { model.dispose() })
+            },
+            UICatalogEntry("SFTP 窗口/侧栏只有隐藏文件", source: "uTerm/Features/SFTP/Views/SFTPRowMenu.swift",
+                           symbol: "SFTPEmptyFolder", size: CGSize(width: 248, height: 520)) { stage in
+                let s = try stage.session()
+                let model = await UICatalogFiles.onlyHiddenModel()
+                return UICatalogRender(s.wrap(FileBrowserContent(model: model).background(UD.bg)),
+                                       cleanup: { model.dispose() })
             },
             // 信任过的主机这次只肯用 SHA-1 时代的旧算法：连之前问（`LegacyAlgorithmGate`）。直连与跳板机各一张。
             UICatalogEntry("连接确认/连接方式变弱了", .sheet, source: "uTerm/Shared/Views/HostKeyPromptView.swift",

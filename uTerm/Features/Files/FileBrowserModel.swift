@@ -61,6 +61,11 @@ final class FileBrowserModel {
     /// LazyList 滚动 + hover 触发的重渲染下会反复重新过滤 + 排序 N 遍。只在 entries / 排序偏好
     /// 变化时重算一次。新列表的排序在并发线程池里做（上万条要几十万次本地化比较），不占主线程。
     private(set) var sortedEntries: [RemoteEntry] = []
+    /// 当前目录没有条目可显示的原因。nil = 有条目，或一个目录都还没列出来（远程 Mac 的窗口一打开就是浏览态）。
+    var emptyReason: RemoteListEmptyReason? {
+        guard didEverBrowse, sortedEntries.isEmpty else { return nil }
+        return entries.isEmpty ? .noEntries : .onlyHidden
+    }
 
     /// 排序偏好（macOS 全局共享，所有 server 一致，存 UserDefaults）。
     private enum PrefKey {

@@ -59,6 +59,11 @@ struct SFTPBrowserView: View {
         entryFilter.entry(id: selectedID, in: model.sortedEntries, query: query)
     }
 
+    private var emptyReason: RemoteListEmptyReason? {
+        guard visible.isEmpty else { return nil }
+        return model.emptyReason ?? (query.isEmpty ? nil : .noMatch(query))
+    }
+
     /// 路径栏。浏览态拆成两段各坐一栏（见 `SFTPPathBar.Part`），其余状态整条。
     private func pathBar(_ part: SFTPPathBar.Part) -> some View {
         SFTPPathBar(
@@ -261,6 +266,8 @@ struct SFTPBrowserView: View {
                         },
                         onDropRemoteItemsToParent: moveRemoteItemsToParent,
                         query: query,
+                        emptyReason: emptyReason,
+                        showHidden: Bindable(model).showHidden,
                         rowActions: rowActions,
                         onNewFolder: { newFolderText = ""; newFolderPresented = true },
                         onNewFile: { newFileText = ""; newFilePresented = true }
