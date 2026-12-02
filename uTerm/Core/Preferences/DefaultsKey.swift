@@ -66,8 +66,11 @@ nonisolated enum DefaultsKey {
     /// 历史会话列表「显示」里勾的工具（`AgentHistoryTool` 的原始值，逗号分隔；空串 = 全部）。只存本机。
     static let agentHistoryShownTools = "agentHistory.shownTools"
     /// 历史会话列表里置顶的会话：主机 → 有序的（工具 + 会话 ID、置顶时间），JSON（`AgentHistoryPins`）。
-    /// 不存标题、路径、对话内容。只存本机，不进同步。
+    /// 不存标题、路径、对话内容。不在 `SharedPreferencesSync` 的清单里：由 `AgentHistoryPinsSync` 按主机合并后
+    /// 经 iCloud KVS 同步（KVS 里用同一个键名），不走局域网。
     static let agentHistoryPinnedSessions = "agentHistory.pinnedSessions"
+    /// 上面每台主机的置顶最后一次改动的时间：主机 → 时间，JSON。同步按它逐台主机挑新的那份；全取消了也留着（别的设备据此删掉）。
+    static let agentHistoryPinnedSessionsModified = "agentHistory.pinnedSessionsModified"
     /// Code 标签页新开会话上一次用的编码工具（`AgentHistoryTool` 的原始值）。只存本机，不进同步。
     static let codeNewSessionTool = "code.newSessionTool"
     /// iOS 键盘条面板里的启动命令 / 提示词 / 斜杠命令（`TerminalPhrases` 的 JSON，空串 = 默认值）。

@@ -167,10 +167,12 @@ nonisolated enum AgentHistoryPinning {
     }
 }
 
-/// 一台主机上置顶的会话。存本机的 `UserDefaults`（`DefaultsKey.agentHistoryPinnedSessions`），**不进 iCloud / 局域网同步**：
-/// 会话 ID 是那台主机上的东西，别的设备上未必列得出来，也没必要让一台设备的置顶改另一台的。
+/// 一台主机上置顶的会话。存本机的 `UserDefaults`（`DefaultsKey.agentHistoryPinnedSessions`），由 `AgentHistoryPinsSync`
+/// 经 iCloud KVS 同步到同一 Apple ID 的别的设备（Mac 上置顶的，手机上看同一台主机也是置顶的；反过来一样）。
+/// 置顶按主机记，SSH 主机的 ID 与配对的 Mac 的设备 ID 两端一样；Mac 自己（`.local`）同步时换成它的设备 ID。
 ///
-/// 存的是「主机 → 有序的（工具 + 会话 ID、置顶时间）」，一个键里放全部主机（JSON）。列表暂时找不到的不删
+/// 存的是「主机 → 有序的（工具 + 会话 ID、置顶时间）」，一个键里放全部主机（JSON），另一个键记每台主机最后改动的时间
+/// （`DefaultsKey.agentHistoryPinnedSessionsModified`，同步按它挑新的）。列表暂时找不到的不删
 /// （一次没读出来不能把置顶清空）；每台主机至多 `AgentHistoryPinning.limit` 条。
 ///
 /// 同一台主机开着两个列表（两扇窗口）时，一边改了另一边跟着变：听 `UserDefaults.didChangeNotification` 重读。
@@ -234,7 +236,7 @@ final class AgentHistoryPins {
         guard next != entries else { return }
         entries = next
         keys = next.map(\.key)
-        Self.save(next, for: host, to: defaults)
+        Self.save(next, for: host, to: defaults, modifiedAt: now())
     }
 
     // MARK: 存储
@@ -243,7 +245,14 @@ final class AgentHistoryPins {
         decode(defaults.data(forKey: DefaultsKey.agentHistoryPinnedSessions))[host.stored] ?? []
     }
 
-    nonisolated static func save(_ entries: [AgentHistoryPinEntry], for host: AgentHistoryPinHost, to defaults: UserDefaults) {
+    /// 写一台主机的置顶，并记下这台主机改动的时间（同步按它挑新的；全取消了时间也留着）。
+    nonisolated static func save(_ entries: [AgentHistoryPinEntry], for host: AgentHistoryPinHost, to defaults: UserDefaults,
+                                 modifiedAt: Date = Date()) {
+        var modified = decodeModified(defaults.data(forKey: DefaultsKey.agentHistoryPinnedSessionsModified))
+        modified[host.stored] = modifiedAt
+        if let data = try? JSONEncoder().encode(modified) {
+            defaults.set(data, forKey: DefaultsKey.agentHistoryPinnedSessionsModified)
+        }
         var all = decode(defaults.data(forKey: DefaultsKey.agentHistoryPinnedSessions))
         all[host.stored] = entries.isEmpty ? nil : entries
         if all.isEmpty {
@@ -251,6 +260,12 @@ final class AgentHistoryPins {
         } else if let data = try? JSONEncoder().encode(all) {
             defaults.set(data, forKey: DefaultsKey.agentHistoryPinnedSessions)
         }
+    }
+
+    /// 每台主机最后改动的时间。坏掉的按空的算（那几台当作这个功能之前存下的，同步时和别的设备的合在一起）。
+    nonisolated static func decodeModified(_ data: Data?) -> [String: Date] {
+        guard let data, let raw = try? JSONDecoder().decode([String: Date].self, from: data) else { return [:] }
+        return raw
     }
 
     /// 坏掉的整份按空的算；某一条认不出（以后删掉的工具）只跳过那一条。

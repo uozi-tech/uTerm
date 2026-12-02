@@ -18,6 +18,7 @@ import SwiftData
 /// 5. 建 `AppLockModel`：读 `requireAuthAtLaunch`（缺键默认值两端相反，见 `AppLockPreference`）。
 /// 6. `preferences.startForAppLaunch()`：在第一个 scene body 求值前把 iCloud KVS 的标量偏好拉下来，
 ///    `AccentState` 这类只在初始化时读一次 UserDefaults 的服务才拿得到同步后的值。
+///    随后启动历史会话置顶的 KVS 同步（`AgentHistoryPinsSync`，按主机合并，和标量偏好分开）。
 ///
 /// `StartupMaintenance.run` 不在这里：两端时机与条件不同（mac 排在命令行接口等 mac 专属服务之后、且测试宿主
 /// 里不跑；iOS 紧跟第 6 步、测试宿主里也跑），各自入口保留原样。
@@ -63,6 +64,7 @@ enum AppBootstrap {
             authenticator: authenticator,
             requireAuthAtLaunch: AppLockPreference.isEnabled(in: defaults))
         core.preferences.startForAppLaunch()
+        AgentHistoryPinsSync.live.startForAppLaunch()
         return lock
     }
 }

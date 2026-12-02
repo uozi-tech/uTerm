@@ -48,6 +48,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.agentHistoryShownTools, "agentHistory.shownTools"),
         (DefaultsKey.codeNewSessionTool, "code.newSessionTool"),
         (DefaultsKey.agentHistoryPinnedSessions, "agentHistory.pinnedSessions"),
+        (DefaultsKey.agentHistoryPinnedSessionsModified, "agentHistory.pinnedSessionsModified"),
         (DefaultsKey.terminalKeyBarPhrases, "terminalKeyBar.phrases"),
         (DefaultsKey.controlEnabled, "control.enabled"),
         (DefaultsKey.controlAllowMutations, "control.allowMutations"),
