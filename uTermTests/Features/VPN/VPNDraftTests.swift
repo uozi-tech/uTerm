@@ -70,6 +70,21 @@ final class VPNDraftTests: XCTestCase {
         XCTAssertEqual(d.secrets, [.vpnCertificate: Data([1]).base64EncodedString(), .vpnCertificatePassword: "p12"])
     }
 
+    /// 用户名密码那种：共享密钥选填，填了就保存、服务器改用共享密钥证明自己（不再要服务器证书那一节）。
+    func testPasswordKindTakesOptionalGatewaySecret() {
+        var d = pskDraft()
+        d.kind = .ikev2Password
+        d.username = "alice"
+        d.password = "pw"
+        d.sharedSecret = ""
+        XCTAssertNil(d.missingField, "共享密钥是选填")
+        XCTAssertTrue(d.serverUsesCertificate)
+        XCTAssertEqual(d.secrets, [.vpnPassword: "pw"])
+        d.sharedSecret = "gw"
+        XCTAssertFalse(d.serverUsesCertificate)
+        XCTAssertEqual(d.secrets, [.vpnPassword: "pw", .vpnSharedSecret: "gw"])
+    }
+
     // MARK: 保存
 
     func testCreateNormalizesAndStoresSecret() throws {
@@ -123,6 +138,8 @@ final class VPNDraftTests: XCTestCase {
         eap.kind = .ikev2Password
         eap.username = "alice"
         eap.password = "pw"
+        // 用户名密码那种的共享密钥是选填（拨号网关用），表单里清空了就从钥匙串删掉。
+        eap.sharedSecret = ""
         try eap.save(original: original, to: saved, context: context, keychain: keychain)
 
         XCTAssertEqual(saved.kind, .ikev2Password)

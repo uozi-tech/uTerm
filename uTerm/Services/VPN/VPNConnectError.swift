@@ -10,6 +10,8 @@ nonisolated struct VPNConnectError: Error, LocalizedError, Sendable {
         case missingCredential(SecretKind)
         case keychain(String)
         case unresolvedServer(String)
+        /// 服务器域名被代理工具（Surge 等的增强模式）解析成了 198.18.x.x 的假地址。
+        case proxyFakeAddress(String)
         case unresolvedInTunnel(String)
         case certificateImport(IKEv2ClientIdentity.ImportError)
         case tunnel(IPSecError)
@@ -48,6 +50,8 @@ nonisolated struct VPNConnectError: Error, LocalizedError, Sendable {
             return message
         case .unresolvedServer(let host):
             return String(localized: "解析不了服务器地址 \(host)")
+        case .proxyFakeAddress(let host):
+            return String(localized: "\(host) 被代理工具（如 Surge 的增强模式）解析成了 198.18 开头的假地址，VPN 连不上：把它加进代理的直连规则，或者服务器地址直接填 IP")
         case .unresolvedInTunnel(let host):
             return String(localized: "在 VPN 里解析不了主机名 \(host)：VPN 没有提供 DNS，或者它的 DNS 不认识这个名字")
         case .certificateImport(let error):
@@ -71,6 +75,8 @@ nonisolated struct VPNConnectError: Error, LocalizedError, Sendable {
             return String(localized: "服务器拒绝了登录：检查共享密钥、组名、用户名密码或证书")
         case .eapFailed:
             return String(localized: "用户名或密码不对")
+        case .eapPasswordExpired:
+            return String(localized: "密码已过期，改了密码再连")
         case .peerAuthenticationFailed:
             return String(localized: "服务器的身份验证没有通过：共享密钥和服务器上的不一致，或者连到的不是你要的服务器")
         case .peerIdentityMismatch(let expected, let actual):

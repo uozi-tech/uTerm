@@ -60,7 +60,16 @@ nonisolated enum VPNConnector {
             switch vpn.kind {
             case .ikev2Password:
                 guard !vpn.username.isEmpty else { throw VPNConnectError(vpnName: vpn.name, reason: .missingUsername) }
-                authentication = .eapMSCHAPv2(username: vpn.username, password: try secret(.vpnPassword))
+                // 选填的共享密钥：拨号网关（FortiGate 等）用它证明自己，没填就要服务器出示证书。
+                let gatewaySecret: String?
+                do {
+                    gatewaySecret = try keychain.load(profileID: vpn.id, kind: .vpnSharedSecret)
+                } catch {
+                    throw VPNConnectError(vpnName: vpn.name, reason: .keychain(FriendlyError.describe(error)))
+                }
+                authentication = .eapMSCHAPv2(
+                    username: vpn.username, password: try secret(.vpnPassword),
+                    serverSharedSecret: gatewaySecret.flatMap { $0.isEmpty ? nil : Array($0.utf8) })
                 localID = localID ?? IKEv2Identification(text: vpn.username)
             case .ikev2Certificate:
                 guard let data = Data(base64Encoded: try secret(.vpnCertificate)) else {
@@ -124,8 +133,19 @@ nonisolated enum VPNConnector {
             guard let chosen = addresses.first(where: { $0.protocol == .inet }) ?? addresses.first else {
                 throw VPNConnectError(vpnName: vpn.name, reason: .unresolvedServer(host))
             }
+            if isProxyFakeAddress(chosen) {
+                throw VPNConnectError(vpnName: vpn.name, reason: .proxyFakeAddress(host))
+            }
             return chosen
         }.value
+    }
+
+    /// 198.18.0.0/15：Surge 等代理工具「增强模式」给域名的假地址（这一段本是测试用的保留地址），
+    /// IKE 发过去永远没有回应。
+    nonisolated static func isProxyFakeAddress(_ address: SocketAddress) -> Bool {
+        guard case .v4(let v4) = address else { return false }
+        let value = UInt32(bigEndian: v4.address.sin_addr.s_addr)
+        return value & 0xFFFE_0000 == 0xC612_0000
     }
 
     static func hex(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02x", $0) }.joined() }

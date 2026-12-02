@@ -23,7 +23,7 @@ uTerm 自己在用户态建一条 IPsec 隧道，SSH 的第一跳 TCP 走这条�
 | 种类 | 协议 | 认证 |
 |---|---|---|
 | IKEv2 · 共享密钥 | IKEv2（RFC 7296） | PSK |
-| IKEv2 · 用户名和密码 | IKEv2 + EAP-MSCHAPv2 | 用户名密码；服务器出示证书（系统信任 / 导入的根证书 / 确认过的指纹） |
+| IKEv2 · 用户名和密码 | IKEv2 + EAP-MSCHAPv2 | 用户名密码；服务器出示证书（系统信任 / 导入的根证书 / 确认过的指纹），或者填了选填的共享密钥时网关用它证明自己（FortiGate / FortiClient 那种拨号网关） |
 | IKEv2 · 证书 | IKEv2 | 客户端证书（.p12，RSA / ECDSA，RFC 7427 签名）；服务器同上 |
 | Cisco IPSec | IKEv1：有组名走 Aggressive Mode（ID = KEY_ID 组名），没有走 Main Mode | 组密码，可加 XAuth；Mode Config 取地址与 DNS |
 
@@ -43,6 +43,9 @@ IKEv1 第一阶段 AES-CBC-128/256 + SHA2-256 / SHA1，或 3DES + SHA1；DH 14 /
 - **一个进程一条隧道**：同一个 VPN 身份在网关上只能有一个 SA（strongSwan `uniqueids`），所以 Mac 上经 VPN 的终端
   不交给 `uterm-ssh`（保持进程）而留在 App 进程里，代价是活不过 uTerm 重启（`PaneModel`）。
 - 主机可达性探测（`HostReachability`）跳过经 VPN 的主机。
+- 服务器域名解析到 198.18.0.0/15（Surge 等代理「增强模式」的假地址）时直接报错，IKE 发过去不会有回应。
+- EAP-MSCHAPv2：先核过网关 Success 里的 `S=` 才接受 EAP-Success；`E=648` 报「密码已过期」，其余按用户名或密码不对。
+  不发 INITIAL_CONTACT（拨号网关上会踢掉同一账号的其他会话，比如用户本机的 FortiClient）。
 - iOS 版在中国区商店下载的不提供 VPN（`VPNAvailability`）：不给入口，已同步过来的主机连接时报错。
 - 不往前摆：Mac 侧栏有了 VPN 才出现「VPN」，主机表单的「前置 VPN」排最后、默认收起成开关；iOS 主机表单里排最后、
   加过 VPN 才出现。更新日志、README、官网、商店介绍、命令行表格、技能文档都不提。

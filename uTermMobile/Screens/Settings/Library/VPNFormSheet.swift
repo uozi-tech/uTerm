@@ -55,7 +55,7 @@ struct VPNFormSheet: View {
 
                     credentialGroup
 
-                    if draft.kind.serverUsesCertificate { trustGroup }
+                    if draft.serverUsesCertificate { trustGroup }
 
                     testGroup
 
@@ -134,6 +134,8 @@ struct VPNFormSheet: View {
             case .ikev2Password:
                 input(String(localized: "用户名"), "alice", $draft.username)
                 secure(String(localized: "密码"), $draft.password)
+                secure(String(localized: "共享密钥"), $draft.sharedSecret,
+                       placeholder: String(localized: "可选（如 FortiGate）"))
                 input(String(localized: "本机标识"), String(localized: "可选，默认用用户名"), $draft.localIdentifier, last: true)
             case .ikev2Certificate:
                 MInsetRow(label: String(localized: "客户端证书"),
@@ -224,12 +226,13 @@ struct VPNFormSheet: View {
         }
     }
 
-    private func secure(_ label: String, _ binding: Binding<String>, last: Bool = false) -> some View {
+    private func secure(_ label: String, _ binding: Binding<String>, placeholder: String = "••••••••",
+                        last: Bool = false) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Text(label).font(M.sans(15)).foregroundStyle(M.text)
                     .fixedSize(horizontal: true, vertical: false)
-                SecureField("••••••••", text: binding)
+                SecureField(placeholder, text: binding)
                     .font(M.mono(14)).multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }

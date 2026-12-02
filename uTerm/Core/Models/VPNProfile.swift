@@ -5,7 +5,7 @@ import SwiftData
 nonisolated enum VPNKind: String, CaseIterable, Sendable {
     /// IKEv2 + 预共享密钥。
     case ikev2SharedSecret = "ikev2-psk"
-    /// IKEv2 + 用户名密码（EAP-MSCHAPv2），服务器用证书证明自己。
+    /// IKEv2 + 用户名密码（EAP-MSCHAPv2）。服务器用证书证明自己；填了共享密钥则用它（FortiGate 等拨号网关）。
     case ikev2Password = "ikev2-eap"
     /// IKEv2 + 客户端证书（.p12）。
     case ikev2Certificate = "ikev2-cert"
@@ -25,7 +25,7 @@ nonisolated enum VPNKind: String, CaseIterable, Sendable {
     var detail: String {
         switch self {
         case .ikev2SharedSecret: String(localized: "本机和服务器用同一个密钥认证")
-        case .ikev2Password: String(localized: "用户名和密码登录（EAP-MSCHAPv2），服务器出示证书")
+        case .ikev2Password: String(localized: "用户名和密码登录（EAP-MSCHAPv2），服务器出示证书或用共享密钥")
         case .ikev2Certificate: String(localized: "用客户端证书（.p12）登录，服务器出示证书")
         case .ciscoIPSec: String(localized: "IKEv1：组名和组密码，可加用户名密码（XAuth）")
         }
@@ -33,10 +33,9 @@ nonisolated enum VPNKind: String, CaseIterable, Sendable {
 
     /// 要不要用户名密码（EAP 一定要，Cisco 的 XAuth 可选）。
     var usesUsername: Bool { self == .ikev2Password || self == .ciscoIPSec }
-    var usesSharedSecret: Bool { self == .ikev2SharedSecret || self == .ciscoIPSec }
+    /// 用得到共享密钥（用户名密码那种是选填：网关用共享密钥证明自己时填）。
+    var usesSharedSecret: Bool { self != .ikev2Certificate }
     var usesCertificate: Bool { self == .ikev2Certificate }
-    /// 服务器用证书证明自己（可导入 CA、要核对证书上的名字）。
-    var serverUsesCertificate: Bool { self == .ikev2Password || self == .ikev2Certificate }
 }
 
 /// 一个前置 VPN：连某些主机之前先建的 IPsec 隧道（uTerm 自己跑的用户态隧道，只走 uTerm 的连接，不改系统网络）。

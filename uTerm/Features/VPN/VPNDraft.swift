@@ -83,6 +83,11 @@ struct VPNDraft: Equatable {
 
     var isValid: Bool { missingField == nil }
 
+    /// 服务器用证书证明自己（可导入 CA、要核对证书上的名字）。用户名密码那种填了共享密钥就改用共享密钥。
+    var serverUsesCertificate: Bool {
+        kind == .ikev2Certificate || (kind == .ikev2Password && sharedSecret.isEmpty)
+    }
+
     /// 除名字外有没有改过（改过的话旧隧道作废，下次按新设置建）。
     func changesNegotiation(comparedTo other: VPNDraft?) -> Bool {
         guard let other else { return true }

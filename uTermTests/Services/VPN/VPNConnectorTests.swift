@@ -1,4 +1,5 @@
 import XCTest
+import NIOCore
 import UIPSecKit
 @testable import uTerm
 
@@ -108,11 +109,30 @@ final class VPNConnectorTests: XCTestCase {
         guard case .ikev2(let ikev2) = configuration else { return XCTFail("应走 IKEv2") }
         XCTAssertEqual(ikev2.localID, IKEv2Identification(text: "alice@example.com"))
         XCTAssertEqual(ikev2.serverName, "192.0.2.1")
-        guard case .eapMSCHAPv2(let username, let password) = ikev2.authentication else {
+        guard case .eapMSCHAPv2(let username, let password, let gatewaySecret) = ikev2.authentication else {
             return XCTFail("应走 EAP-MSCHAPv2")
         }
         XCTAssertEqual(username, "alice@example.com")
         XCTAssertEqual(password, "pw")
+        XCTAssertNil(gatewaySecret, "没填共享密钥：服务器要出示证书")
+    }
+
+    /// 拨号网关（FortiGate 等）：用户名密码 + 选填的共享密钥，网关用这个共享密钥证明自己。
+    func testEAPCarriesOptionalGatewaySecret() async throws {
+        let configuration = try await VPNConnector.configuration(
+            for: vpn(.ikev2Password, username: "alice"),
+            keychain: StubKeychain(values: [.vpnPassword: "pw", .vpnSharedSecret: "gw"]))
+        guard case .ikev2(let ikev2) = configuration,
+              case .eapMSCHAPv2(_, _, let gatewaySecret) = ikev2.authentication else { return XCTFail("应走 EAP") }
+        XCTAssertEqual(gatewaySecret, Array("gw".utf8))
+    }
+
+    /// Surge 等代理的增强模式把域名解析到 198.18.0.0/15：认出来报错，别等 IKE 超时。
+    func testProxyFakeAddressIsRecognized() throws {
+        XCTAssertTrue(VPNConnector.isProxyFakeAddress(try SocketAddress(ipAddress: "198.18.0.7", port: 500)))
+        XCTAssertTrue(VPNConnector.isProxyFakeAddress(try SocketAddress(ipAddress: "198.19.255.1", port: 500)))
+        XCTAssertFalse(VPNConnector.isProxyFakeAddress(try SocketAddress(ipAddress: "198.20.0.1", port: 500)))
+        XCTAssertFalse(VPNConnector.isProxyFakeAddress(try SocketAddress(ipAddress: "203.0.113.5", port: 500)))
     }
 
     func testPinnedFingerprintsAreCarried() async throws {

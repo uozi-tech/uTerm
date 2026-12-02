@@ -41,7 +41,7 @@ struct VPNFormView: View {
                     kindSection
                     serverSection
                     credentialSection
-                    if draft.kind.serverUsesCertificate { serverTrustSection }
+                    if draft.serverUsesCertificate { serverTrustSection }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 20)
             }
@@ -126,7 +126,7 @@ struct VPNFormView: View {
             }
             if draft.kind != .ciscoIPSec {
                 DarkFormField(label: String(localized: "服务器标识"),
-                              hint: draft.kind.serverUsesCertificate ? String(localized: "可选，默认核对服务器地址")
+                              hint: draft.serverUsesCertificate ? String(localized: "可选，默认核对服务器地址")
                                                                      : String(localized: "可选")) {
                     UDTextField(placeholder: "vpn.example.com", text: $draft.remoteIdentifier, monospaced: true)
                 }
@@ -144,6 +144,8 @@ struct VPNFormView: View {
             case .ikev2Password:
                 usernameField(hint: nil)
                 passwordField
+                sharedSecretField(label: String(localized: "共享密钥"),
+                                  hint: String(localized: "可选，服务器用共享密钥证明自己时填（如 FortiGate）"))
                 localIdentifierField(hint: String(localized: "可选，默认用用户名"))
             case .ikev2Certificate:
                 clientCertificateField
@@ -187,8 +189,8 @@ struct VPNFormView: View {
 
     // MARK: - 字段
 
-    private func sharedSecretField(label: String) -> some View {
-        DarkFormField(label: label, hint: String(localized: "仅保存在系统钥匙串")) {
+    private func sharedSecretField(label: String, hint: String = String(localized: "仅保存在系统钥匙串")) -> some View {
+        DarkFormField(label: label, hint: hint) {
             UDTextField(placeholder: "••••••••", text: $draft.sharedSecret, isSecure: true, revealable: true)
         }
     }
