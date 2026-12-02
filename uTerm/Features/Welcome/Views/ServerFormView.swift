@@ -36,7 +36,6 @@ struct ServerFormView: View {
 
     @State private var keyPickerOpen = false
     @State private var jumpPickerOpen = false
-    @State private var vpnPickerOpen = false
     /// 在「前置 VPN」里点了「新建 VPN…」。
     @State private var creatingVPN = false
     /// 「前置 VPN」默认收起（这功能不往前摆）：主机已经选了 VPN，或者用户打开开关才展开。
@@ -258,7 +257,8 @@ struct ServerFormView: View {
         Binding(get: { draft.vpnID != nil || vpnExpanded },
                 set: { on in
                     vpnExpanded = on
-                    if !on { draft.vpnID = nil }
+                    // 打开时直接选上第一个 VPN（多数人只有一个）；还没有 VPN 时下拉里只有「新建 VPN…」。
+                    draft.vpnID = on ? (draft.vpnID ?? allVPNs.first?.id) : nil
                 })
     }
 
@@ -266,13 +266,9 @@ struct ServerFormView: View {
         DarkFormField(label: String(localized: "VPN"),
                       hint: draft.useJumpHost ? String(localized: "先连 VPN，再经它连跳板机")
                                               : String(localized: "先连 VPN，再经它连这台主机")) {
-            VPNSelectorView(
-                vpns: allVPNs, selectedID: draft.vpnID, open: $vpnPickerOpen,
-                onPick: { draft.vpnID = $0; vpnPickerOpen = false },
-                onCreate: {
-                    vpnPickerOpen = false
-                    creatingVPN = true
-                })
+            VPNSelectorView(vpns: allVPNs, selectedID: draft.vpnID,
+                            onPick: { draft.vpnID = $0 },
+                            onCreate: { creatingVPN = true })
         }
         if draft.vpnID != nil {
             Text("经 VPN 的终端由 uTerm 自己持有连接，退出 uTerm 后不会保留。")
