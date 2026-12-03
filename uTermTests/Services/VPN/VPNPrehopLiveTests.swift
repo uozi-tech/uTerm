@@ -161,4 +161,16 @@ final class VPNPrehopLiveTests: XCTestCase {
         while !tunnel.isClosed, Date() < deadline { try await Task.sleep(for: .milliseconds(500)) }
         XCTAssertTrue(tunnel.isClosed, "最后一条连接断开后隧道应自己断开")
     }
+
+    /// 主机列表的在线圆点：经 VPN 的主机经隧道握手（隧道没建就先建）。内网 sshd 的 22 口在线，没人听的口离线。
+    func testReachabilityProbeGoesThroughTunnel() async throws {
+        VPNConnector.keychainOverride.withLock { $0 = Secrets(values: [.vpnSharedSecret: "uipsec-test-secret"]) }
+        let vpn = VPNSnapshot(name: "psk", kind: .ikev2SharedSecret, server: server,
+                              remoteIdentifier: "vpn.test", localIdentifier: "client@test")
+        let open = await HostReachabilityMonitor.tcpProbe(HostEndpointKey(host: "172.30.0.10", port: 22, vpn: vpn))
+        XCTAssertTrue(open, "内网 sshd 经隧道应握得上")
+        let closed = await HostReachabilityMonitor.tcpProbe(HostEndpointKey(host: "172.30.0.10", port: 2222, vpn: vpn))
+        XCTAssertFalse(closed, "没人听的口应判离线")
+        // 不断言「本机直连握不上」：开着 Surge 等 TUN 代理时，任何地址的 TCP 握手都会先被代理接下。
+    }
 }

@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import uTerm
 
@@ -142,6 +143,37 @@ final class HostReachabilityTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(30))
         XCTAssertEqual(monitor.entry(for: a).status, .unknown)
         t.cancel()
+    }
+
+    /// 经前置 VPN 的主机：端点带上那个 VPN，经隧道探（用户报过：VPN 主机一直没有在线圆点）；
+    /// 同一个地址直连与经 VPN 是两个端点；引用的 VPN 不存在、或还经跳板机时不探。
+    func testVPNHostIsProbedThroughItsTunnel() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let context = ModelContext(try ModelContainer(for: Schema(ModelRegistry.types), configurations: config))
+        let vpn = VPNProfile()
+        vpn.name = "机房"
+        vpn.server = "vpn.example.com"
+        context.insert(vpn)
+        let host = ServerProfile()
+        host.host = "192.168.100.11"
+        host.port = 22
+        host.vpnID = vpn.id
+        context.insert(host)
+        try context.save()
+
+        let key = try XCTUnwrap(HostEndpointKey(host))
+        XCTAssertEqual(key.host, "192.168.100.11")
+        XCTAssertEqual(key.vpn?.id, vpn.id)
+        XCTAssertNotEqual(key, HostEndpointKey(host: "192.168.100.11", port: 22), "直连与经 VPN 不共用结果")
+
+        host.vpnID = UUID()
+        XCTAssertNil(HostEndpointKey(host), "引用的 VPN 不存在：不探")
+
+        host.vpnID = vpn.id
+        let jump = ServerProfile()
+        context.insert(jump)
+        host.jumpHost = jump
+        XCTAssertNil(HostEndpointKey(host), "还经跳板机：不探")
     }
 
     func testMonogram() {

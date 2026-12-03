@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import USSHKit
 
 /// 主机列表头像角标用的「服务器在线吗」：对 `host:port` 做一次裸 TCP 握手，握上即在线。
 ///
@@ -14,6 +15,8 @@ import Observation
 /// - **不登录、不发 SSH 标识**：只证明端口开着，不碰认证，也就不会累计认证失败。
 /// - **按端点去重**：多个主机指向同一 `host:port` 共用一个结果、一次探测。
 /// - **走跳板机的主机不探**：内网地址从本机直连没有意义，角标保持「未知」。
+/// - **经前置 VPN 的主机经隧道探**：握手走那条 VPN 的隧道（没建就先建，探完空闲 30 秒自己断开，
+///   同 `VPNConnector.idleTimeout`）。所以列表开着时，可见的 VPN 主机每 5 分钟会让 uTerm 登录一次网关。
 /// - **每行只观察自己的那一格**：状态挂在每个端点自己的 `@Observable` 对象上，
 ///   一台主机状态变了只让那一行重求 body，不会让整屏可见行一起失效。
 @MainActor
@@ -35,20 +38,27 @@ final class HostReachabilityEntry {
 nonisolated struct HostEndpointKey: Hashable, Sendable {
     let host: String
     let port: Int
+    /// 经这个前置 VPN 的隧道探（nil = 本机直接探）。同一个地址经不同 VPN 是不同的端点。
+    let vpn: VPNSnapshot?
 
-    /// 走跳板机、或地址为空 → nil（不探）。
+    /// 走跳板机、地址为空、或引用的 VPN 不存在（删了 / 还没从 iCloud 同步过来）→ nil（不探）。
     @MainActor
     init?(_ profile: ServerProfile) {
         let host = profile.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 经跳板机或前置 VPN 的主机，本机直接探测的结果不说明问题（地址只在那边可达）。
-        guard profile.jumpHost == nil, profile.vpnID == nil, !host.isEmpty, (1...65535).contains(profile.port) else { return nil }
-        self.host = host.lowercased()
-        self.port = profile.port
+        // 经跳板机的主机，本机直接探测的结果不说明问题（地址只在跳板机那边可达）。
+        guard profile.jumpHost == nil, !host.isEmpty, (1...65535).contains(profile.port) else { return nil }
+        var vpn: VPNSnapshot?
+        if profile.vpnID != nil {
+            guard let snapshot = VPNSnapshot.forHost(profile) else { return nil }
+            vpn = snapshot
+        }
+        self.init(host: host.lowercased(), port: profile.port, vpn: vpn)
     }
 
-    init(host: String, port: Int) {
+    init(host: String, port: Int, vpn: VPNSnapshot? = nil) {
         self.host = host
         self.port = port
+        self.vpn = vpn
     }
 }
 
@@ -59,9 +69,19 @@ final class HostReachabilityMonitor {
     /// 正式进程用的实例。XCTest 宿主里不发真实握手（列表探针 / 快照用例会挂几十上百行假主机）。
     static let shared = HostReachabilityMonitor(probe: TestHostEnvironment.isActive ? nil : tcpProbe)
 
-    /// 裸 TCP 握手，4 秒内握上即在线。不发 SSH 标识、不登录。
+    /// 裸 TCP 握手，4 秒内握上即在线。不发 SSH 标识、不登录。经 VPN 的主机经隧道握手（建隧道另算时间）。
     nonisolated static func tcpProbe(_ key: HostEndpointKey) async -> Bool {
-        await ConnectProbe.tcpConnect(host: key.host, port: key.port, timeout: .seconds(4)) != nil
+        guard let vpn = key.vpn else {
+            return await ConnectProbe.tcpConnect(host: key.host, port: key.port, timeout: .seconds(4)) != nil
+        }
+        do {
+            let fd = try await VPNConnector.firstHop(for: vpn).dialer.dial(host: key.host, port: key.port,
+                                                                           timeout: .seconds(4))
+            close(fd)
+            return true
+        } catch {
+            return false
+        }
     }
 
     let refreshInterval: Duration
@@ -80,7 +100,10 @@ final class HostReachabilityMonitor {
          staleAfter: TimeInterval = 120,
          maxConcurrent: Int = 6,
          now: @escaping () -> Date = Date.init,
-         allowsProbe: @escaping (HostEndpointKey) -> Bool = { LocalNetworkUse.allowsBackgroundProbe(host: $0.host) }) {
+         allowsProbe: @escaping (HostEndpointKey) -> Bool = {
+             // 经 VPN 时本机连的是 VPN 服务器，局域网授权看它而不是隧道里的内网地址。
+             LocalNetworkUse.allowsBackgroundProbe(host: $0.vpn?.server ?? $0.host)
+         }) {
         self.probe = probe
         self.allowsProbe = allowsProbe
         self.refreshInterval = refreshInterval
@@ -97,7 +120,7 @@ final class HostReachabilityMonitor {
         return entry
     }
 
-    /// 某主机当前的在线状态格；跳板机主机 / 空地址返回 nil。
+    /// 某主机当前的在线状态格；跳板机主机 / 空地址 / 引用的 VPN 不存在返回 nil。
     func entry(for profile: ServerProfile) -> HostReachabilityEntry? {
         HostEndpointKey(profile).map(entry(for:))
     }
