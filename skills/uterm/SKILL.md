@@ -105,6 +105,9 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 `awk` 能写文件），假的「只读模式」比没有更糟。所以哪怕只是想看看磁盘水位，也需要
 用户把第二个开关打开。碰到 `mutations_disabled` 就直说，不要试图用别的动作绕过去。
 
+`run --sudo` 在第二个开关之外还要**按主机**的授权：用户在 uTerm 里编辑那台主机、打开「命令行自动 sudo」。
+这个授权只在这台 Mac 上、不随 iCloud 同步，命令行没有能打开它的动作（见下文「用 sudo 跑」）。
+
 ## 主机怎么指定
 
 `-H/--host` 收主机档案的**名字**或 **UUID**。先列出来照抄，别猜：
@@ -123,6 +126,7 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
   终端注入对它一律返回 `host_sftp_only`。这是用户的定性，不要劝他改，也不要绕。
 - `jumpHost` 非空说明要经跳板机，首连更慢。
 - `cliConnected: true` 说明命令行这边已经握着连接，下一条命令会快。
+- `cliSudo: true` 说明用户允许命令行对这台主机 `run --sudo`；`false` 时别加 `--sudo`。
 - `group` 是用户自己的分组名（如「生产」「测试」），在挑主机时比名字更能说明风险。
 
 ## 跑命令
@@ -208,14 +212,44 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
   `truncated: true`。要看大量输出，正确做法是在远端就过滤（`grep` / `tail -n` / `awk`），
   而不是把上限调到最大再本地筛。带 `\r` 刷新的进度条（`apt`、`docker pull`、`curl`）
   一行能塞进几千个字节，管道里加 `| tr '\r' '\n' | tail -n 50` 再看。
-- **`run` 没有 stdin**：要输入的命令（`sudo` 要密码、`apt` 问 `[Y/n]`、安装向导、`read`）在
-  `run` 里只会干等到静默超时。能加非交互开关就加（`-y`、`DEBIAN_FRONTEND=noninteractive`、
-  `sudo -n` 在要密码时立刻失败）；绕不开就用 `terminal open -H <主机> -- <命令>`
+- **`run` 没有 stdin**：要输入的命令（`apt` 问 `[Y/n]`、安装向导、`read`）在
+  `run` 里只会干等到静默超时。能加非交互开关就加（`-y`、`DEBIAN_FRONTEND=noninteractive`）。
+  要 sudo 密码的，主机打开了「命令行自动 sudo」（`hosts` 里 `cliSudo: true`）就用 `run --sudo`
+  （见「用 sudo 跑」）；没打开、或者是别的要人回答的提示，用 `terminal open -H <主机> -- <命令>`
   （见 [references/terminal.md](references/terminal.md)）：命令在新的终端标签里跑，用户在那里
   输密码、回答提示，你用 `terminal wait` 等退出码和输出。**不要**让用户把密码发到对话里。
 - **不要跑长驻命令**：`tail -f`、`top`、`watch`、交互式 shell、`vim` 一问一答的 IPC
   承载不了，只会把这条请求耗到超时。要实时看输出，请用户自己开终端窗口，或用
   `terminal read` 读屏轮询。
+
+## 用 sudo 跑
+
+要 root 的命令加 `--sudo`（写在 `--` 之前），`run`、`run-many`、`quick-run` 都收：
+
+```sh
+"$UTERMCTL" run -H prod-web --sudo -- systemctl restart nginx
+"$UTERMCTL" run-many -H web1 -H web2 --sudo -c 'apt-get -y install htop'
+"$UTERMCTL" quick-run 重启服务 --sudo
+```
+
+- **密码不经过你**：uTerm 从钥匙串取，只经 SSH 通道的标准输入送给 `sudo -S`，不进命令行（远端 `ps`
+  看不见）、不进响应。用哪个：用户在主机编辑里另填的「sudo 密码」优先；没填时密码登录的主机用登录密码；
+  都没有就跑 `sudo -n`，只有免密 sudo（或登录用户本来就是 root）能过。**不要**自己拼 `echo … | sudo -S`、
+  也不要让用户把密码发到对话里。
+- 命令本身照常写，**不要再自己加 `sudo`**：uTerm 会包成 `sudo … -- /bin/sh -c '<命令>'`，管道、`;`、
+  重定向都在 root 的 shell 里跑。命令读不到标准输入（是 `/dev/null`）。
+- 结果里 `sudo: true`；`exitCode` 仍是命令自己的退出码。
+- 失败几种：
+  - `sudo_not_enabled`：这台主机没打开「命令行自动 sudo」。请用户在 uTerm 里编辑这台主机打开；用户不想开，
+    就退回 `terminal open -H <主机> -- sudo <命令>`，让他在窗口里自己输密码（见
+    [references/terminal.md](references/terminal.md)）。不要反复重试，也不要劝他「为了方便」打开。
+  - `sudo_password_unavailable`：sudo 要密码但 uTerm 里没有能用的（没存、钥匙串读不出、密码里有换行）。
+    请用户在主机编辑里填「sudo 密码」。
+  - `sudo_password_rejected`：主机拒绝了保存的密码。uTerm 一看到 sudo 第二次要密码就终止进程组，命令**没有**跑。
+    不要重试（每次都算一次失败的 sudo，可能被锁）；请用户核对那台主机的 sudo 密码。
+- 超时与平时一样按静默判，但以 sudo 起的进程属于 root：TERM 先到 sudo，由 sudo 转给命令；命令无视
+  信号时可能还在跑，`killed: true` 也只说明信号发出去了。
+- `run-many` 里有一台没打开授权，**整批拒绝**（一台都不跑）；密码读不出、被拒只算那一台失败。
 
 ## 主机密钥
 
@@ -320,6 +354,9 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 | `host_key_changed` | 主机密钥变了（或信任库里有冲突记录）—— 命令行不给覆盖，回 uTerm 界面处理 |
 | `connect_failed` | 建连失败（消息是 SSH 原话，可能是网络或跳板机） |
 | `auth_failed` | 认证失败 —— 用户存的凭据不对，只能他自己改 |
+| `sudo_not_enabled` | `--sudo`：这台主机没在 uTerm 里打开「命令行自动 sudo」—— 请用户打开，或退回 `terminal open` |
+| `sudo_password_unavailable` | `--sudo`：sudo 要密码，uTerm 里没有能用的 —— 请用户在主机编辑里填「sudo 密码」 |
+| `sudo_password_rejected` | `--sudo`：主机拒绝了保存的密码，命令没跑 —— 不要重试，请用户核对 |
 | `weak_algorithms` | 信任过的主机这次只肯用 SHA-1 时代的旧连接方式 —— 请用户在 uTerm 里连一次并确认，不要重试（见「主机密钥」） |
 | `command_timeout` | 静默超时或撞上总时长上限（看 `timeoutReason`）；`killed: false` 时**命令可能还在远端继续跑** |
 | `run_partial_failure` | `run-many` / `quick-run`：有成有败，逐台看 `results` |
@@ -339,8 +376,8 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 | `0` | 成功 |
 | `1` | 其它：`operation_failed`、`invalid_request`、`port_in_use`、`rule_exists`、`file_exists`、`checksum_mismatch` 等 |
 | `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、本地文件读写失败、客户端自己的前置检查没过 |
-| `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` |
+| `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable` |
 | `4` | 找不到 / 有歧义（`*_not_found` / `*_ambiguous`） |
-| `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败，以及 `run_failed` 的全军覆没 |
+| `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败 / `sudo_password_rejected`，以及 `run_failed` 的全军覆没 |
 | `6` | 超时：`command_timeout` / `handler_timeout` / `client_timeout` |
 | `7` | 多主机部分失败（`run_partial_failure`） |

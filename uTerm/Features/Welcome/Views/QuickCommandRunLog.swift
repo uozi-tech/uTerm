@@ -160,16 +160,29 @@ struct QuickCommandLogEntry: View {
     private func serverResultRow(_ result: QuickCommandServerResult) -> some View {
         HStack(spacing: 8) {
             Circle().fill(result.ok ? UD.success : UD.danger).frame(width: 5, height: 5)
-            Text(result.serverName)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(UD.text)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Text(result.serverName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(UD.text)
+                    .lineLimit(1)
+                if result.sudo == true { sudoTag }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(resultDetail(result))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(result.ok ? UD.text4 : UD.danger)
                 .lineLimit(1)
         }
+    }
+
+    /// 这台是命令行用 sudo 跑的（`quick-run --sudo`）。命令名不翻译。
+    private var sudoTag: some View {
+        Text(verbatim: "sudo")
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(UD.text3)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(UD.text4.opacity(0.15)) }
     }
 
     private func resultDetail(_ result: QuickCommandServerResult) -> String {

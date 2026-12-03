@@ -238,6 +238,9 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
     public var args: [String]?
     /// `run*` 的**静默**超时：连续这么多秒没有任何输出才判定卡住并终止。
     public var timeoutSeconds: Int?
+    /// `run` / `run-many` / `quick-run`：用 sudo 跑。密码由 uTerm 从钥匙串取、只经 exec 通道的标准输入送出，
+    /// 调用方拿不到；每台主机要在界面里打开「命令行自动 sudo」（`CLISudoGrants`）。
+    public var sudo: Bool?
     /// `run*` 的总时长上限（兜底，防 `tail -f` 这类永不静默的命令一直占着名额）。
     public var maxDurationSeconds: Int?
     public var maxLines: Int?
@@ -283,6 +286,7 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
         command: String? = nil,
         args: [String]? = nil,
         timeoutSeconds: Int? = nil,
+        sudo: Bool? = nil,
         maxDurationSeconds: Int? = nil,
         maxLines: Int? = nil,
         maxBytes: Int? = nil,
@@ -309,6 +313,7 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
         self.command = command
         self.args = args
         self.timeoutSeconds = timeoutSeconds
+        self.sudo = sudo
         self.maxDurationSeconds = maxDurationSeconds
         self.maxLines = maxLines
         self.maxBytes = maxBytes
@@ -560,6 +565,8 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
     public var cliConnected: Bool
     /// `ForwardingCoordinator.activeCount(forServer:)`。
     public var activeForwards: Int
+    /// 这台 Mac 上允许命令行对它 `run --sudo`（界面里的「命令行自动 sudo」）。
+    public var cliSudo: Bool?
 
     public init(
         id: String,
@@ -575,7 +582,8 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
         pinned: Bool,
         lastConnectedAt: String? = nil,
         cliConnected: Bool,
-        activeForwards: Int
+        activeForwards: Int,
+        cliSudo: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -591,6 +599,7 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
         self.lastConnectedAt = lastConnectedAt
         self.cliConnected = cliConnected
         self.activeForwards = activeForwards
+        self.cliSudo = cliSudo
     }
 }
 
@@ -619,6 +628,8 @@ nonisolated public struct ControlRunResult: Codable, Sendable, Equatable {
     /// 该主机的主机密钥状态。只在 `host_key_unknown` / `host_key_changed` 时非 nil ——
     /// `run-many` 的顶层只能挑一台报，逐条带上模型才知道到底是哪几台要 `trust`。
     public var hostKey: ControlHostKeyInfo?
+    /// 这条是用 sudo 跑的（`run --sudo`）。没用 sudo 时不出现。
+    public var sudo: Bool?
 
     public init(
         host: String,
@@ -632,7 +643,8 @@ nonisolated public struct ControlRunResult: Codable, Sendable, Equatable {
         killed: Bool? = nil,
         errorCode: String? = nil,
         errorMessage: String? = nil,
-        hostKey: ControlHostKeyInfo? = nil
+        hostKey: ControlHostKeyInfo? = nil,
+        sudo: Bool? = nil
     ) {
         self.host = host
         self.hostID = hostID
@@ -646,6 +658,7 @@ nonisolated public struct ControlRunResult: Codable, Sendable, Equatable {
         self.errorCode = errorCode
         self.errorMessage = errorMessage
         self.hostKey = hostKey
+        self.sudo = sudo
     }
 }
 
@@ -997,6 +1010,14 @@ nonisolated public enum ControlErrorCode: String, Codable, Sendable, CaseIterabl
     case run_partial_failure
     /// `run-many` / `quick-run`：**一台都没成功**。
     case run_failed
+
+    // 自动 sudo（`run --sudo`）
+    /// 这台主机没有在界面里打开「命令行自动 sudo」。命令行没有打开它的动作。
+    case sudo_not_enabled
+    /// sudo 要密码，但 uTerm 里没有能用的（没存、读不出、含换行）。
+    case sudo_password_unavailable
+    /// 主机拒绝了保存的 sudo 密码，命令没有跑。
+    case sudo_password_rejected
 
     // 文件
     case file_not_found

@@ -141,6 +141,21 @@ UTERM_CONTROL_SOCKET="$HOME/Library/Containers/com.uozi.uTerm/Data/Library/Appli
 门禁矩阵的真值源是 `ControlProtocolTests.testGatingMatrixMatchesTheSpec` ——
 新增动作要同时改那张表，否则测试红。
 
+### `--sudo`（`run` / `run-many` / `quick-run`）
+
+在上面三层之外，再要求主机在本机的授权 `control.sudoHosts`（`CLISudoGrants`，存在
+`UserDefaults`，不进 `ServerProfile`、不经 iCloud 同步：「这台 Mac 替我输 sudo 密码」只对本机有效）。
+没授权回 `sudo_not_enabled`；`run-many` 里有一台没授权就整批不跑。实现在 `ControlSudo`：
+密码只作为 exec 通道 stdin 的一行，`sudo -S -k -p '<一次性标记>'`，内层 `exec </dev/null`；
+标记出现第二次判 `sudo_password_rejected`；标记、sudo-rs 包的 `[sudo: <标记>] Password: ` 外壳与
+密码原文在裁剪之前抹掉。
+
+实测（2026-12-03，Debug 构建 1786 经 Developer ID 导出，awm：Ubuntu 26.04.1、sudo-rs 0.2.13，
+密码登录主机用登录密码）：未授权时单机与 `run-many` 都回 `sudo_not_enabled`；授权后 `id -u` 为 0、
+`SUDO_USER` 为登录用户、`cat` 读不到任何输入、退出码原样透传、stderr 一并收回；跑完后不带 `-S`
+的 `sudo -n` 仍要密码（`-k` 不留时间戳）。实测发现 sudo-rs 会给 `-p` 的提示加外壳，已在 `scrub`
+里去掉并复验。**没在真机上测**：密码错误（只有单测）、传统 sudo、密钥登录主机单独填的 sudo 密码。
+
 ### 不做的（明确拒绝，不留后门）
 
 - 导出私钥 / 密码 / 口令：协议里根本没有这些字段。

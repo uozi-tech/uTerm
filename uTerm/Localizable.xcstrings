@@ -65171,6 +65171,112 @@
         }
       }
     },
+    "sudo 密码" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كلمة مرور sudo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo-Passwort"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo Password"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contraseña de sudo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mot de passe sudo"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password di sudo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo パスワード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo 비밀번호"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo-wachtwoord"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hasło sudo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senha do sudo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль sudo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo-lösenord"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo Parolası"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль sudo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mật khẩu sudo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo 密碼"
+          }
+        }
+      }
+    },
     "tab.hosts" : {
       "comment" : "底部标签与主机页标题（复数：Hosts）",
       "localizations" : {
@@ -82743,6 +82849,112 @@
         }
       }
     },
+    "主机「%@」保存的 sudo 密码里有换行，sudo 只读一行，没法自动输入。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحتوي كلمة مرور sudo المحفوظة للمضيف «%@» على فاصل أسطر. لا يقرأ sudo إلا سطرًا واحدًا، لذا لا يمكن إدخالها تلقائيًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das für Host „%@“ gespeicherte sudo-Passwort enthält einen Zeilenumbruch. sudo liest nur eine Zeile, daher kann es nicht automatisch eingegeben werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sudo password saved for host “%@” contains a line break. sudo reads only one line, so it can't be typed automatically."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La contraseña de sudo guardada para el host “%@” contiene un salto de línea. sudo solo lee una línea, así que no se puede escribir automáticamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le mot de passe sudo enregistré pour l’hôte « %@ » contient un saut de ligne. sudo ne lit qu’une ligne, il ne peut donc pas être saisi automatiquement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La password di sudo salvata per l’host “%@” contiene un a capo. sudo legge una sola riga, quindi non può essere inserita automaticamente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト「%@」に保存された sudo パスワードに改行が含まれています。sudo は 1 行しか読まないため、自動入力できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 ‘%@’에 저장된 sudo 비밀번호에 줄바꿈이 있습니다. sudo는 한 줄만 읽으므로 자동으로 입력할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het sudo-wachtwoord dat voor host “%@” is bewaard bevat een regeleinde. sudo leest maar één regel, dus het kan niet automatisch worden ingevuld."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hasło sudo zapisane dla hosta „%@” zawiera znak nowej linii. sudo czyta tylko jedną linię, więc nie da się go wpisać automatycznie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A senha do sudo salva para o host “%@” contém uma quebra de linha. O sudo lê só uma linha, então ela não pode ser digitada automaticamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранённый для хоста «%@» пароль sudo содержит перевод строки. sudo читает только одну строку, поэтому ввести его автоматически нельзя."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sudo-lösenordet som sparats för värden ”%@” innehåller en radbrytning. sudo läser bara en rad, så det kan inte fyllas i automatiskt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” sunucusu için kayıtlı sudo parolası satır sonu içeriyor. sudo yalnızca tek satır okuduğundan otomatik girilemez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Збережений для хоста «%@» пароль sudo містить перенесення рядка. sudo читає лише один рядок, тож ввести його автоматично неможливо."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mật khẩu sudo lưu cho máy chủ “%@” có ký tự xuống dòng. sudo chỉ đọc một dòng nên không thể tự động nhập."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機「%@」儲存的 sudo 密碼裡有換行，sudo 只讀一行，沒辦法自動輸入。"
+          }
+        }
+      }
+    },
     "主机「%@」在信任库里有 %lld 条互相冲突的记录，请到 uTerm 界面里处理" : {
       "localizations" : {
         "ar" : {
@@ -83065,6 +83277,218 @@
         }
       }
     },
+    "主机「%@」拒绝了 uTerm 保存的 sudo 密码，命令没有执行。请让用户在 uTerm 里编辑这台主机，核对「sudo 密码」（没填时用的是登录密码）。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رفض المضيف «%@» كلمة مرور sudo المحفوظة في uTerm، ولم يُشغَّل الأمر. اطلب من المستخدم تعديل هذا المضيف في uTerm والتحقق من «كلمة مرور sudo» (تُستخدم كلمة مرور تسجيل الدخول إذا كانت فارغة)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host „%@“ hat das in uTerm gespeicherte sudo-Passwort abgelehnt; der Befehl wurde nicht ausgeführt. Bitte den Benutzer, diesen Host in uTerm zu bearbeiten und „sudo-Passwort“ zu prüfen (ist es leer, wird das Anmeldepasswort verwendet)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” rejected the sudo password saved in uTerm; the command was not run. Ask the user to edit this host in uTerm and check “sudo Password” (the login password is used when it's blank)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El host “%@” rechazó la contraseña de sudo guardada en uTerm; el comando no se ejecutó. Pide al usuario que edite este host en uTerm y revise “Contraseña de sudo” (si está en blanco se usa la contraseña de inicio de sesión)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’hôte « %@ » a refusé le mot de passe sudo enregistré dans uTerm ; la commande n’a pas été exécutée. Demandez à l’utilisateur de modifier cet hôte dans uTerm et de vérifier « Mot de passe sudo » (vide, c’est le mot de passe de connexion qui est utilisé)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’host “%@” ha rifiutato la password di sudo salvata in uTerm; il comando non è stato eseguito. Chiedi all’utente di modificare questo host in uTerm e controllare “Password di sudo” (se vuota si usa la password di accesso)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト「%@」は uTerm に保存された sudo パスワードを拒否しました。コマンドは実行されていません。ユーザに uTerm でこのホストを編集してもらい、「sudo パスワード」を確認してもらってください（空欄の場合はログインパスワードが使われます）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 ‘%@’이(가) uTerm에 저장된 sudo 비밀번호를 거부해 명령이 실행되지 않았습니다. 사용자가 uTerm에서 이 호스트를 편집해 ‘sudo 비밀번호’를 확인하도록 하십시오(비어 있으면 로그인 비밀번호를 사용합니다)."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” heeft het in uTerm bewaarde sudo-wachtwoord geweigerd; de opdracht is niet uitgevoerd. Vraag de gebruiker deze host in uTerm te bewerken en “sudo-wachtwoord” te controleren (leeg betekent dat het inlogwachtwoord wordt gebruikt)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host „%@” odrzucił hasło sudo zapisane w uTerm; polecenie nie zostało uruchomione. Poproś użytkownika o edycję tego hosta w uTerm i sprawdzenie „Hasło sudo” (gdy jest puste, używane jest hasło logowania)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O host “%@” rejeitou a senha do sudo salva no uTerm; o comando não foi executado. Peça ao usuário para editar este host no uTerm e conferir “Senha do sudo” (em branco, usa-se a senha de login)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%@» отклонил пароль sudo, сохранённый в uTerm; команда не выполнена. Попросите пользователя изменить этот хост в uTerm и проверить «Пароль sudo» (если поле пустое, используется пароль входа)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Värden ”%@” avvisade sudo-lösenordet som sparats i uTerm; kommandot kördes inte. Be användaren redigera den här värden i uTerm och kontrollera ”sudo-lösenord” (om det är tomt används inloggningslösenordet)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” sunucusu uTerm’de kayıtlı sudo parolasını reddetti; komut çalıştırılmadı. Kullanıcıdan bu sunucuyu uTerm’de düzenleyip “sudo Parolası”nı kontrol etmesini isteyin (boşsa giriş parolası kullanılır)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%@» відхилив пароль sudo, збережений в uTerm; команду не виконано. Попросіть користувача змінити цей хост в uTerm і перевірити «Пароль sudo» (якщо поле порожнє, використовується пароль входу)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ “%@” đã từ chối mật khẩu sudo lưu trong uTerm; lệnh chưa được chạy. Hãy yêu cầu người dùng sửa máy chủ này trong uTerm và kiểm tra “Mật khẩu sudo” (nếu để trống thì dùng mật khẩu đăng nhập)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機「%@」拒絕了 uTerm 儲存的 sudo 密碼，指令沒有執行。請讓使用者在 uTerm 裡編輯這台主機，核對「sudo 密碼」（沒填時用的是登入密碼）。"
+          }
+        }
+      }
+    },
+    "主机「%@」没有允许命令行自动 sudo。请让用户在 uTerm 里编辑这台主机，打开「命令行自动 sudo」；或者改用 `utermctl terminal open -H %@ -- sudo …`，让用户在终端里自己输密码。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يسمح المضيف «%1$@» بـ sudo التلقائي من سطر الأوامر. اطلب من المستخدم تعديل هذا المضيف في uTerm وتشغيل «sudo التلقائي من سطر الأوامر»، أو استخدم بدلًا من ذلك `utermctl terminal open -H %2$@ -- sudo …` ليكتب المستخدم كلمة المرور في الطرفية بنفسه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host „%1$@“ erlaubt kein automatisches sudo per Befehlszeile. Bitte den Benutzer, diesen Host in uTerm zu bearbeiten und „Automatisches sudo per Befehlszeile“ einzuschalten, oder verwende stattdessen `utermctl terminal open -H %2$@ -- sudo …`, damit der Benutzer das Passwort selbst im Terminal eingibt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%1$@” doesn't allow command-line sudo. Ask the user to edit this host in uTerm and turn on “Command-Line sudo”, or use `utermctl terminal open -H %2$@ -- sudo …` instead so the user types the password in the terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El host “%1$@” no permite sudo automático desde la línea de comandos. Pide al usuario que edite este host en uTerm y active “sudo automático desde la línea de comandos”, o usa en su lugar `utermctl terminal open -H %2$@ -- sudo …` para que el usuario escriba la contraseña en el terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’hôte « %1$@ » n’autorise pas sudo automatique en ligne de commande. Demandez à l’utilisateur de modifier cet hôte dans uTerm et d’activer « sudo automatique en ligne de commande », ou utilisez plutôt `utermctl terminal open -H %2$@ -- sudo …` pour que l’utilisateur saisisse lui-même le mot de passe dans le terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’host “%1$@” non consente sudo automatico da riga di comando. Chiedi all’utente di modificare questo host in uTerm e attivare “sudo automatico da riga di comando”, oppure usa `utermctl terminal open -H %2$@ -- sudo …` così che l’utente inserisca la password nel terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト「%1$@」ではコマンドラインの自動 sudo が許可されていません。ユーザに uTerm でこのホストを編集して「コマンドラインの自動 sudo」をオンにしてもらうか、代わりに `utermctl terminal open -H %2$@ -- sudo …` を使い、ユーザにターミナルでパスワードを入力してもらってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 ‘%1$@’은(는) 명령줄 자동 sudo를 허용하지 않습니다. 사용자가 uTerm에서 이 호스트를 편집해 ‘명령줄 자동 sudo’를 켜도록 하거나, 대신 `utermctl terminal open -H %2$@ -- sudo …`를 사용해 사용자가 터미널에서 직접 비밀번호를 입력하게 하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%1$@” staat automatische sudo via opdrachtregel niet toe. Vraag de gebruiker deze host in uTerm te bewerken en “Automatische sudo via opdrachtregel” aan te zetten, of gebruik in plaats daarvan `utermctl terminal open -H %2$@ -- sudo …` zodat de gebruiker het wachtwoord zelf in de terminal typt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host „%1$@” nie zezwala na automatyczne sudo z wiersza poleceń. Poproś użytkownika o edycję tego hosta w uTerm i włączenie „Automatyczne sudo z wiersza poleceń” albo użyj zamiast tego `utermctl terminal open -H %2$@ -- sudo …`, aby użytkownik sam wpisał hasło w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O host “%1$@” não permite sudo automático pela linha de comando. Peça ao usuário para editar este host no uTerm e ativar “sudo automático pela linha de comando”, ou use `utermctl terminal open -H %2$@ -- sudo …` para que o usuário digite a senha no terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%1$@» не разрешает автоматический sudo из командной строки. Попросите пользователя изменить этот хост в uTerm и включить «Автоматический sudo из командной строки» или вместо этого используйте `utermctl terminal open -H %2$@ -- sudo …`, чтобы пользователь сам ввёл пароль в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Värden ”%1$@” tillåter inte automatisk sudo från kommandoraden. Be användaren redigera den här värden i uTerm och slå på ”Automatisk sudo från kommandoraden”, eller använd i stället `utermctl terminal open -H %2$@ -- sudo …` så att användaren själv skriver lösenordet i terminalen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” sunucusu komut satırından otomatik sudo’ya izin vermiyor. Kullanıcıdan bu sunucuyu uTerm’de düzenleyip “Komut Satırından Otomatik sudo”yu açmasını isteyin ya da bunun yerine `utermctl terminal open -H %2$@ -- sudo …` kullanarak parolayı kullanıcının terminalde kendisinin girmesini sağlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%1$@» не дозволяє автоматичний sudo з командного рядка. Попросіть користувача змінити цей хост в uTerm і ввімкнути «Автоматичний sudo з командного рядка» або натомість використайте `utermctl terminal open -H %2$@ -- sudo …`, щоб користувач сам ввів пароль у терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ “%1$@” không cho phép sudo tự động từ dòng lệnh. Hãy yêu cầu người dùng sửa máy chủ này trong uTerm và bật “sudo tự động từ dòng lệnh”, hoặc dùng `utermctl terminal open -H %2$@ -- sudo …` để người dùng tự nhập mật khẩu trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機「%1$@」沒有允許命令列自動 sudo。請讓使用者在 uTerm 裡編輯這台主機，開啟「命令列自動 sudo」；或者改用 `utermctl terminal open -H %2$@ -- sudo …`，讓使用者在終端機裡自己輸入密碼。"
+          }
+        }
+      }
+    },
     "主机「%@」的 SFTP 通道已满（%lld 条全在传输中），等待 %lld 秒仍未排到，请稍后重试。" : {
       "localizations" : {
         "ar" : {
@@ -83167,6 +83591,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主機「%1$@」的 SFTP 通道已滿（%2$lld 條全在傳輸中），等待 %3$lld 秒仍未排到，請稍後重試。"
+          }
+        }
+      }
+    },
+    "主机「%@」的 sudo 需要密码，但 uTerm 里没有可用的。请让用户在 uTerm 里编辑这台主机，填写「sudo 密码」。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج sudo على المضيف «%@» إلى كلمة مرور، لكن لا توجد في uTerm كلمة مرور صالحة للاستخدام. اطلب من المستخدم تعديل هذا المضيف في uTerm وتعبئة «كلمة مرور sudo»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo auf Host „%@“ benötigt ein Passwort, aber uTerm hat keines, das es verwenden kann. Bitte den Benutzer, diesen Host in uTerm zu bearbeiten und „sudo-Passwort“ auszufüllen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo on host “%@” needs a password, but uTerm has none it can use. Ask the user to edit this host in uTerm and fill in “sudo Password”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo en el host “%@” necesita una contraseña, pero uTerm no tiene ninguna que pueda usar. Pide al usuario que edite este host en uTerm y rellene “Contraseña de sudo”."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo sur l’hôte « %@ » demande un mot de passe, mais uTerm n’en a aucun d’utilisable. Demandez à l’utilisateur de modifier cet hôte dans uTerm et de remplir « Mot de passe sudo »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo sull’host “%@” richiede una password, ma uTerm non ne ha una utilizzabile. Chiedi all’utente di modificare questo host in uTerm e compilare “Password di sudo”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト「%@」の sudo にはパスワードが必要ですが、uTerm に使えるものがありません。ユーザに uTerm でこのホストを編集して「sudo パスワード」を入力してもらってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 ‘%@’의 sudo에 비밀번호가 필요하지만 uTerm에 사용할 수 있는 비밀번호가 없습니다. 사용자가 uTerm에서 이 호스트를 편집해 ‘sudo 비밀번호’를 입력하도록 하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo op host “%@” vraagt om een wachtwoord, maar uTerm heeft er geen dat het kan gebruiken. Vraag de gebruiker deze host in uTerm te bewerken en “sudo-wachtwoord” in te vullen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo na hoście „%@” wymaga hasła, ale uTerm nie ma żadnego, którego mógłby użyć. Poproś użytkownika o edycję tego hosta w uTerm i wpisanie „Hasło sudo”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O sudo no host “%@” precisa de senha, mas o uTerm não tem nenhuma que possa usar. Peça ao usuário para editar este host no uTerm e preencher “Senha do sudo”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo на хосте «%@» требует пароль, но в uTerm нет подходящего. Попросите пользователя изменить этот хост в uTerm и заполнить «Пароль sudo»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo på värden ”%@” kräver ett lösenord, men uTerm har inget som kan användas. Be användaren redigera den här värden i uTerm och fylla i ”sudo-lösenord”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” sunucusundaki sudo parola istiyor, ancak uTerm’de kullanılabilecek bir parola yok. Kullanıcıdan bu sunucuyu uTerm’de düzenleyip “sudo Parolası”nı doldurmasını isteyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo на хості «%@» потребує пароль, але в uTerm немає придатного. Попросіть користувача змінити цей хост в uTerm і заповнити «Пароль sudo»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo trên máy chủ “%@” cần mật khẩu, nhưng uTerm không có mật khẩu nào dùng được. Hãy yêu cầu người dùng sửa máy chủ này trong uTerm và điền “Mật khẩu sudo”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機「%@」的 sudo 需要密碼，但 uTerm 裡沒有可用的。請讓使用者在 uTerm 裡編輯這台主機，填寫「sudo 密碼」。"
           }
         }
       }
@@ -99244,6 +99774,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許傳輸聲音"
+          }
+        }
+      }
+    },
+    "允许命令行（utermctl run --sudo）在这台主机上用 sudo 执行命令，密码由 uTerm 自动输入，不会交给调用方。只对这台 Mac 生效。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسمح لسطر الأوامر (utermctl run --sudo) بتشغيل الأوامر باستخدام sudo على هذا المضيف. يُدخل uTerm كلمة المرور بنفسه ولا يسلّمها أبدًا للجهة المستدعية. ينطبق على هذا الـ Mac فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaubt der Befehlszeile (utermctl run --sudo), auf diesem Host Befehle mit sudo auszuführen. uTerm gibt das Passwort selbst ein und gibt es nie an den Aufrufer weiter. Gilt nur für diesen Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lets the command line (utermctl run --sudo) run commands with sudo on this host. uTerm types the password itself and never hands it to the caller. Applies to this Mac only."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que la línea de comandos (utermctl run --sudo) ejecute comandos con sudo en este host. uTerm escribe la contraseña por sí mismo y nunca se la entrega a quien llama. Solo se aplica a este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet à la ligne de commande (utermctl run --sudo) d’exécuter des commandes avec sudo sur cet hôte. uTerm saisit lui-même le mot de passe et ne le transmet jamais à l’appelant. S’applique uniquement à ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente alla riga di comando (utermctl run --sudo) di eseguire comandi con sudo su questo host. uTerm inserisce da sé la password e non la passa mai al chiamante. Vale solo per questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドライン（utermctl run --sudo）がこのホストで sudo を使ってコマンドを実行できるようにします。パスワードは uTerm が自動で入力し、呼び出し側には渡しません。この Mac でのみ有効です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령줄(utermctl run --sudo)이 이 호스트에서 sudo로 명령을 실행할 수 있게 합니다. 비밀번호는 uTerm이 직접 입력하며 호출한 쪽에는 전달하지 않습니다. 이 Mac에서만 적용됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laat de opdrachtregel (utermctl run --sudo) opdrachten met sudo uitvoeren op deze host. uTerm vult het wachtwoord zelf in en geeft het nooit aan de aanroeper. Geldt alleen voor deze Mac."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozwala wierszowi poleceń (utermctl run --sudo) uruchamiać polecenia przez sudo na tym hoście. uTerm sam wpisuje hasło i nigdy nie przekazuje go wywołującemu. Dotyczy tylko tego Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que a linha de comando (utermctl run --sudo) execute comandos com sudo neste host. O uTerm digita a senha sozinho e nunca a entrega a quem chamou. Vale só para este Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешает командной строке (utermctl run --sudo) выполнять команды через sudo на этом хосте. uTerm сам вводит пароль и никогда не передаёт его вызывающей стороне. Действует только на этом Mac."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Låter kommandoraden (utermctl run --sudo) köra kommandon med sudo på den här värden. uTerm fyller i lösenordet själv och lämnar det aldrig till anroparen. Gäller bara den här Macen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut satırının (utermctl run --sudo) bu sunucuda sudo ile komut çalıştırmasına izin verir. Parolayı uTerm kendisi girer ve çağırana asla vermez. Yalnızca bu Mac için geçerlidir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволяє командному рядку (utermctl run --sudo) виконувати команди через sudo на цьому хості. uTerm сам вводить пароль і ніколи не передає його стороні, що викликає. Діє лише на цьому Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép dòng lệnh (utermctl run --sudo) chạy lệnh bằng sudo trên máy chủ này. uTerm tự nhập mật khẩu và không bao giờ giao nó cho bên gọi. Chỉ áp dụng cho máy Mac này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許命令列（utermctl run --sudo）在這台主機上用 sudo 執行指令，密碼由 uTerm 自動輸入，不會交給呼叫方。只對這台 Mac 生效。"
           }
         }
       }
@@ -129681,6 +130317,218 @@
         }
       }
     },
+    "可选，留空则只能用于免密 sudo" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختياري. إذا تُرك فارغًا فلن يعمل إلا sudo بدون كلمة مرور."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional. Wenn leer, funktioniert nur sudo ohne Passwort."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional. If blank, only passwordless sudo works."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Si se deja en blanco, solo funciona sudo sin contraseña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facultatif. Si vide, seul sudo sans mot de passe fonctionne."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facoltativo. Se vuoto, funziona solo sudo senza password."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任意。空欄ならパスワード不要の sudo でしか使えません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택 사항. 비워 두면 비밀번호 없는 sudo에만 쓸 수 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optioneel. Als dit leeg is, werkt alleen sudo zonder wachtwoord."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcjonalne. Jeśli puste, zadziała tylko sudo bez hasła."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Em branco, só funciona sudo sem senha."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необязательно. Если пусто, сработает только sudo без пароля."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valfritt. Om tomt fungerar bara sudo utan lösenord."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İsteğe bağlı. Boş bırakılırsa yalnızca parolasız sudo çalışır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необов’язково. Якщо порожньо, працюватиме лише sudo без пароля."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tùy chọn. Nếu để trống, chỉ dùng được sudo không cần mật khẩu."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選填，留空則只能用於免密 sudo"
+          }
+        }
+      }
+    },
+    "可选，留空则用登录密码" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختياري. اتركه فارغًا لاستخدام كلمة مرور تسجيل الدخول."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional. Leer lassen, um das Anmeldepasswort zu verwenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional. Leave blank to use the login password."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Déjalo en blanco para usar la contraseña de inicio de sesión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facultatif. Laissez vide pour utiliser le mot de passe de connexion."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facoltativo. Lascia vuoto per usare la password di accesso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任意。空欄ならログインパスワードを使います"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택 사항. 비워 두면 로그인 비밀번호를 사용합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optioneel. Laat leeg om het inlogwachtwoord te gebruiken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcjonalne. Zostaw puste, aby użyć hasła logowania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Deixe em branco para usar a senha de login."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необязательно. Оставьте пустым, чтобы использовать пароль входа."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valfritt. Lämna tomt för att använda inloggningslösenordet."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İsteğe bağlı. Giriş parolasını kullanmak için boş bırakın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необов’язково. Залиште порожнім, щоб використати пароль входу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tùy chọn. Để trống để dùng mật khẩu đăng nhập."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選填，留空則用登入密碼"
+          }
+        }
+      }
+    },
     "可选，留空走 Main Mode" : {
       "localizations" : {
         "ar" : {
@@ -137589,6 +138437,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "命令列介面沒有啟用：AI 工具無法連線 uTerm。"
+          }
+        }
+      }
+    },
+    "命令行自动 sudo" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo التلقائي من سطر الأوامر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisches sudo per Befehlszeile"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command-Line sudo"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automático desde la línea de comandos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automatique en ligne de commande"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automatico da riga di comando"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドラインの自動 sudo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령줄 자동 sudo"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische sudo via opdrachtregel"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatyczne sudo z wiersza poleceń"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automático pela linha de comando"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматический sudo из командной строки"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk sudo från kommandoraden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut Satırından Otomatik sudo"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматичний sudo з командного рядка"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo tự động từ dòng lệnh"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令列自動 sudo"
           }
         }
       }
@@ -323526,6 +324480,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "讀取 %1$@:%2$@ 失敗：%3$@"
+          }
+        }
+      }
+    },
+    "读取主机「%@」的 sudo 密码失败：%@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّرت قراءة كلمة مرور sudo للمضيف «%1$@»: %2$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das sudo-Passwort von Host „%1$@“ konnte nicht gelesen werden: %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read the sudo password of host “%1$@”: %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer la contraseña de sudo del host “%1$@”: %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire le mot de passe sudo de l’hôte « %1$@ » : %2$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile leggere la password di sudo dell’host “%1$@”: %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト「%1$@」の sudo パスワードを読み取れませんでした：%2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 ‘%1$@’의 sudo 비밀번호를 읽지 못했습니다: %2$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan het sudo-wachtwoord van host “%1$@” niet lezen: %2$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się odczytać hasła sudo hosta „%1$@”: %2$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler a senha do sudo do host “%1$@”: %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать пароль sudo хоста «%1$@»: %2$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunde inte läsa sudo-lösenordet för värden ”%1$@”: %2$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” sunucusunun sudo parolası okunamadı: %2$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося прочитати пароль sudo хоста «%1$@»: %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không đọc được mật khẩu sudo của máy chủ “%1$@”: %2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讀取主機「%1$@」的 sudo 密碼失敗：%2$@"
           }
         }
       }

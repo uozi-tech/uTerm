@@ -79,6 +79,9 @@ nonisolated enum DefaultsKey {
     static let controlEnabled = "control.enabled"
     static let controlAllowMutations = "control.allowMutations"
     static let controlLinkToLocalBin = "control.linkToLocalBin"
+    /// 允许命令行 `run --sudo` 的主机（`ServerProfile.id` 的字符串数组）。只存本机、不进同步：
+    /// 「这台 Mac 上的命令行可以替我输 sudo 密码」是按设备给的授权，不该经 iCloud 带到别的设备。
+    static let controlSudoHosts = "control.sudoHosts"
 
     static let backgroundLaunchAtLogin = "background.launchAtLogin"
     static let backgroundAllowOnDemandLaunch = "background.allowOnDemandLaunch"

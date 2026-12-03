@@ -187,6 +187,16 @@ actor ControlConnectionPool: ControlConnectionPooling {
                     await self?.endExec(hostID)
                     throw error
                 }
+            },
+            execStreamWithInput: { [weak self] command, stdin, onOutput in
+                await self?.beginExec(hostID)
+                do {
+                    try await channel.execStreaming(command, stdin: stdin, onOutput: onOutput)
+                    await self?.endExec(hostID)
+                } catch {
+                    await self?.endExec(hostID)
+                    throw error
+                }
             }
         )
     }

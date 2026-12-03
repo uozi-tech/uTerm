@@ -74,19 +74,19 @@ final class ServerProfileStoreTests: XCTestCase {
         let upstreamID = upstream.id
         defer {
             for id in [bastionID, upstreamID] {
-                for kind in [SecretKind.password, .passphrase, .privateKey] {
+                for kind in [SecretKind.password, .passphrase, .privateKey, .sudoPassword] {
                     try? keychain.delete(profileID: id, kind: kind)
                 }
             }
         }
-        for kind in [SecretKind.password, .passphrase, .privateKey] {
+        for kind in [SecretKind.password, .passphrase, .privateKey, .sudoPassword] {
             try keychain.save("secret-\(kind.rawValue)", profileID: bastionID, kind: kind)
         }
         try keychain.save("upstream-pw", profileID: upstreamID, kind: .password)
 
         ServerProfileStore(context: context).delete(bastion, keychain: keychain)
 
-        for kind in [SecretKind.password, .passphrase, .privateKey] {
+        for kind in [SecretKind.password, .passphrase, .privateKey, .sudoPassword] {
             XCTAssertNil(try keychain.load(profileID: bastionID, kind: kind), "\(kind) 应被删")
         }
         // 被删主机自己的跳板机是一台正常服务器：它与它的密码都要保留。

@@ -11,7 +11,7 @@ final class HostDraftTests: XCTestCase {
 
     override func tearDown() async throws {
         for id in touchedIDs {
-            for kind in [SecretKind.password, .passphrase, .privateKey] {
+            for kind in [SecretKind.password, .passphrase, .privateKey, .sudoPassword] {
                 try? keychain.delete(profileID: id, kind: kind)
             }
         }
@@ -114,6 +114,41 @@ final class HostDraftTests: XCTestCase {
         edited.password = "new-pw"
         try edited.save(original: original, to: host, context: context, keychain: keychain)
         XCTAssertEqual(try keychain.load(profileID: host.id, kind: .password), "new-pw")
+    }
+
+    // MARK: sudo 密码
+
+    func testSudoPasswordIsWrittenChangedAndClearedSeparately() throws {
+        let context = try makeContext()
+        let host = insertHost("web", in: context)
+        try context.save()
+        try keychain.save("login-pw", profileID: host.id, kind: .password)
+
+        let original = HostDraft(from: host, keychain: keychain)
+        XCTAssertEqual(original.sudoPassword, "", "没存过 sudo 密码时是空的")
+        var edited = original
+        edited.sudoPassword = "root-pw"
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
+        XCTAssertEqual(try keychain.load(profileID: host.id, kind: .sudoPassword), "root-pw")
+        XCTAssertEqual(try keychain.load(profileID: host.id, kind: .password), "login-pw", "登录密码不受影响")
+
+        let reopened = HostDraft(from: host, keychain: keychain)
+        XCTAssertEqual(reopened.sudoPassword, "root-pw")
+        var cleared = reopened
+        cleared.sudoPassword = ""
+        try cleared.save(original: reopened, to: host, context: context, keychain: keychain)
+        XCTAssertNil(try keychain.load(profileID: host.id, kind: .sudoPassword), "清空就删掉，回到用登录密码")
+    }
+
+    func testUntouchedSudoPasswordIsNotRewritten() throws {
+        let context = try makeContext()
+        let host = insertHost("web", in: context)
+        try context.save()
+        let original = HostDraft(from: host, keychain: keychain)
+        var edited = original
+        edited.name = "web-2"
+        try edited.save(original: original, to: host, context: context, keychain: keychain)
+        XCTAssertNil(try keychain.load(profileID: host.id, kind: .sudoPassword), "没碰 sudo 密码就不写钥匙串")
     }
 
     func testEditOfDeletedHostWritesNothing() throws {

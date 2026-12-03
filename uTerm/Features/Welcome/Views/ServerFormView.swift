@@ -42,6 +42,8 @@ struct ServerFormView: View {
     @State private var vpnExpanded = false
     /// 主机字段是否已被用户编辑过——避免开屏即把必填项标红。
     @State private var hostTouched = false
+    /// 「命令行自动 sudo」：本机的授权（`CLISudoGrants`），不在 `HostDraft` 里，因为它不随主机同步。
+    @State private var sudoGrant = false
 
     // MARK: 测试连接状态
     /// 是否有一次测试连接正在进行（驱动按钮文案与进度条）。
@@ -124,6 +126,7 @@ struct ServerFormView: View {
                 targetSection
                 groupSection
                 sftpSection
+                if !draft.sftpOnly { sudoSection }
                 jumpSection
                 vpnSection
             }
@@ -217,6 +220,27 @@ struct ServerFormView: View {
                 .background {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(UD.accent.opacity(0.11))
+                }
+            }
+        }
+    }
+
+    /// 「命令行自动 sudo」：允许 `utermctl run --sudo` 在这台主机上用 sudo 执行，密码由 uTerm 从钥匙串送给 sudo。
+    /// 授权只在这台 Mac 上（`CLISudoGrants`）；sudo 密码进钥匙串，没填时密码登录的主机用登录密码。
+    private var sudoSection: some View {
+        DarkFormSection(title: String(localized: "命令行自动 sudo"), trailing: {
+            UDToggle($sudoGrant)
+        }) {
+            if !sudoGrant {
+                Text("允许命令行（utermctl run --sudo）在这台主机上用 sudo 执行命令，密码由 uTerm 自动输入，不会交给调用方。只对这台 Mac 生效。")
+                    .font(.system(size: 11.5)).foregroundStyle(UD.text4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                DarkFormField(label: String(localized: "sudo 密码"),
+                              hint: draft.auth == .password ? String(localized: "可选，留空则用登录密码")
+                                                           : String(localized: "可选，留空则只能用于免密 sudo")) {
+                    UDTextField(placeholder: "••••••••", text: $draft.sudoPassword,
+                                isSecure: true, revealable: true)
                 }
             }
         }
@@ -467,6 +491,7 @@ struct ServerFormView: View {
         if let editing {
             draft = HostDraft(from: editing, keychain: keychain)
             original = draft
+            sudoGrant = CLISudoGrants.standard.allows(editing.id)
         } else if let duplicating {
             draft = HostDraft(duplicating: duplicating, keychain: keychain)
         }
@@ -474,10 +499,18 @@ struct ServerFormView: View {
 
     private func save() {
         do {
-            try draft.save(original: original, to: editing, context: modelContext, keychain: keychain)
+            let saved = try draft.save(original: original, to: editing, context: modelContext, keychain: keychain)
+            if let saved { applySudoGrant(to: saved.id) }
             dismiss()
         } catch {
+            // 主机已存下、只是钥匙串没写上：授权照样落下，和主机的其余改动一致。
+            if error.profileWasSaved, let id = editing?.id { applySudoGrant(to: id) }
             saveError = error
         }
+    }
+
+    /// 仅 SFTP 的主机不能执行命令，授权一并收回。
+    private func applySudoGrant(to hostID: UUID) {
+        CLISudoGrants.standard.set(sudoGrant && !draft.sftpOnly, for: hostID)
     }
 }

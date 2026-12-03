@@ -263,6 +263,11 @@ TRANSLATIONS = {
         "覆寫目標主機，可重複",
         "対象ホストを上書き（複数指定可）",
         "대상 호스트 재지정, 여러 번 지정 가능"),
+    "用 sudo 执行：密码由 uTerm 从钥匙串自动输入，调用方拿不到（这台主机要先在 uTerm 里打开「命令行自动 sudo」）": (
+        "Run with sudo: uTerm types the password from the keychain and the caller never sees it (turn on “Command-Line sudo” for the host in uTerm first)",
+        "用 sudo 執行：密碼由 uTerm 從鑰匙圈自動輸入，呼叫方拿不到（這台主機要先在 uTerm 裡開啟「命令列自動 sudo」）",
+        "sudo で実行：パスワードは uTerm がキーチェーンから自動入力し、呼び出し側には渡りません（先に uTerm でこのホストの「コマンドラインの自動 sudo」をオンにしてください）",
+        "sudo로 실행: 비밀번호는 uTerm이 키체인에서 자동으로 입력하며 호출한 쪽에는 전달되지 않습니다(먼저 uTerm에서 이 호스트의 ‘명령줄 자동 sudo’를 켜세요)"),
     "静默超时（秒），同 run": (
         "Idle timeout in seconds, as in run",
         "靜默逾時（秒），同 run",
@@ -1695,6 +1700,7 @@ def build_parser():
                        help=_("总时长上限（秒）：不管有没有输出，跑满就终止；默认 3600，封顶 21600"))
         p.add_argument("--max-lines", type=int, help=_("输出行数上限，默认 200"))
         p.add_argument("--max-bytes", type=int, help=_("输出字节上限，默认 16000，封顶 1 MiB"))
+        p.add_argument("--sudo", action="store_true", help=_("用 sudo 执行：密码由 uTerm 从钥匙串自动输入，调用方拿不到（这台主机要先在 uTerm 里打开「命令行自动 sudo」）"))
         p.add_argument("argv", nargs="*", help=_("-- 之后的命令与参数（原样拼成一条命令）"))
         return p
 
@@ -1707,6 +1713,7 @@ def build_parser():
     p.add_argument("--host", "-H", action="append", help=_("覆盖目标主机，可重复"))
     p.add_argument("--timeout", type=int, help=_("静默超时（秒），同 run"))
     p.add_argument("--max-duration", type=int, help=_("总时长上限（秒），同 run"))
+    p.add_argument("--sudo", action="store_true", help=_("用 sudo 执行：密码由 uTerm 从钥匙串自动输入，调用方拿不到（这台主机要先在 uTerm 里打开「命令行自动 sudo」）"))
 
     # --- sftp ---
     sftp = sub.add_parser("sftp", parents=[shared], help=_("远程文件操作"))
@@ -2132,6 +2139,8 @@ def make_request(args):
 
     if getattr(args, "enter", False):
         request["enter"] = True
+    if action in ("run", "run-many", "quick-run") and getattr(args, "sudo", False):
+        request["sudo"] = True
     if action == "relay-import" and getattr(args, "replace", False):
         request["force"] = True
     if action == "relay-install-command":
@@ -2414,11 +2423,13 @@ def exit_code_for(response):
                 "server_busy", "local_read_failed", "local_write_failed",
                 "local_failure"):
         return EXIT_LOCAL
-    if code in ("control_disabled", "mutations_disabled", "host_sftp_only", "rule_protected"):
+    if code in ("control_disabled", "mutations_disabled", "host_sftp_only", "rule_protected",
+                "sudo_not_enabled", "sudo_password_unavailable"):
         return EXIT_GATED
     if code.endswith("_not_found") or code.endswith("_ambiguous"):
         return EXIT_NOT_FOUND
-    if (code in ("connect_failed", "auth_failed", "weak_algorithms", "forward_failed", "relay_unreachable")
+    if (code in ("connect_failed", "auth_failed", "weak_algorithms", "forward_failed", "relay_unreachable",
+                 "sudo_password_rejected")
             or code.startswith("host_key_") or code.endswith("_refused")):
         return EXIT_REMOTE
     if code in ("command_timeout", "handler_timeout", "client_timeout"):
@@ -2450,6 +2461,7 @@ def exit_code_for(response):
 # uTerm 里确认），以及本地磁盘 / 本地文件问题（重试改变不了事实）。
 PERMANENT_CODES = frozenset([
     "control_disabled", "mutations_disabled", "host_sftp_only",
+    "sudo_not_enabled", "sudo_password_unavailable", "sudo_password_rejected",
     "invalid_request", "not_implemented", "file_exists", "file_too_large",
     "permission_denied", "is_directory", "auth_failed", "weak_algorithms", "request_too_large",
     "local_read_failed", "local_write_failed", "local_failure",
@@ -3609,7 +3621,7 @@ def octal(value):
 
 TABLES = [
     ("hosts", ["name", "host", "port", "username", "authMethod", "group", "jumpHost",
-               "sftpOnly", "cliConnected", "activeForwards", "id"]),
+               "sftpOnly", "cliSudo", "cliConnected", "activeForwards", "id"]),
     ("rules", ["name", "serverName", "kind", "listenHost", "listenPort", "destHost",
                "destPort", "status", "autostart", "bytesIn", "bytesOut", "id"]),
     ("terminals", ["title", "serverName", "windowKind", "isKeyWindowFocused",
@@ -3708,6 +3720,8 @@ def run_output(response):
     blocks = []
     for item in results:
         head = "── %s" % item.get("host", "?")
+        if item.get("sudo"):
+            head += "  sudo"
         if item.get("exitCode") is not None:
             head += "  exit=%s" % item["exitCode"]
         head += "  %sms" % item.get("durationMs", 0)

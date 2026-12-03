@@ -55,4 +55,31 @@ public final class ControlSettings {
     }
 
     public var socketPath: String { ControlProtocol.socketURL.path }
+
+    /// 哪些主机允许命令行自动 sudo。与两个开关同一份 `UserDefaults`。
+    var sudoGrants: CLISudoGrants { CLISudoGrants(defaults: defaults) }
+}
+
+/// 按主机给的「命令行自动 sudo」授权（`run --sudo`）。
+///
+/// 存在本机 `UserDefaults`，不放进 `ServerProfile`：那样会经 CloudKit 同步，iCloud 那头改一个字段就能让这台 Mac
+/// 的命令行替人输 sudo 密码。只在主机编辑表单里打开，命令行没有改它的动作。
+nonisolated struct CLISudoGrants {
+    let defaults: UserDefaults
+
+    static var standard: CLISudoGrants { CLISudoGrants(defaults: .standard) }
+
+    func allows(_ hostID: UUID) -> Bool {
+        ids.contains(hostID.uuidString)
+    }
+
+    func set(_ allowed: Bool, for hostID: UUID) {
+        var current = ids
+        if allowed { current.insert(hostID.uuidString) } else { current.remove(hostID.uuidString) }
+        defaults.set(current.sorted(), forKey: DefaultsKey.controlSudoHosts)
+    }
+
+    private var ids: Set<String> {
+        Set(defaults.stringArray(forKey: DefaultsKey.controlSudoHosts) ?? [])
+    }
 }

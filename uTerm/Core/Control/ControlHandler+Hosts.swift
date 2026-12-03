@@ -278,7 +278,8 @@ extension ControlHandler {
             pinned: profile.isPinned,
             lastConnectedAt: ControlProtocol.iso8601(profile.lastConnectedAt),
             cliConnected: held.contains(profile.id),
-            activeForwards: deps.forwardingCoordinator.activeCount(forServer: profile.id)
+            activeForwards: deps.forwardingCoordinator.activeCount(forServer: profile.id),
+            cliSudo: deps.settings.sudoGrants.allows(profile.id)
         )
     }
 

@@ -190,6 +190,12 @@ nonisolated protocol ControlExecChannel: Sendable {
     func exec(_ command: String) async throws -> String
     /// 流式 exec：每到一块输出回调一次，命令结束才返回（`run` 的静默看门狗靠它）。
     func execStreaming(_ command: String, onOutput: @escaping @Sendable (Data) -> Void) async throws
+    /// 同上，先把 `stdin` 写进远端命令的标准输入并发 EOF（`run --sudo` 送密码）。
+    func execStreaming(
+        _ command: String,
+        stdin: Data?,
+        onOutput: @escaping @Sendable (Data) -> Void
+    ) async throws
     func close() async
 }
 
@@ -197,6 +203,15 @@ extension ControlExecChannel {
     /// 只会整段返回的通道（测试替身）：跑完一次性交付。
     func execStreaming(_ command: String, onOutput: @escaping @Sendable (Data) -> Void) async throws {
         onOutput(Data(try await exec(command).utf8))
+    }
+
+    /// 测试替身没有标准输入：照常跑、丢掉 `stdin`。
+    func execStreaming(
+        _ command: String,
+        stdin: Data?,
+        onOutput: @escaping @Sendable (Data) -> Void
+    ) async throws {
+        try await execStreaming(command, onOutput: onOutput)
     }
 }
 

@@ -59,6 +59,31 @@ nonisolated struct ConnectedClient: Sendable {
         }
     }
 
+    /// 带标准输入的流式 exec：先把 `stdin` 写完、发 EOF，再和 `execStreaming` 一样边收边交输出。
+    ///
+    /// `run --sudo` 靠它把密码交给 `sudo -S`：放进命令行的话，远端任何人 `ps` 都看得见。写完就发 EOF，
+    /// 远端读完这几字节再读只会读到结尾，不会卡在等输入上。
+    func execStreaming(
+        _ command: String,
+        stdin: Data,
+        onOutput: @Sendable (Data) -> Void
+    ) async throws {
+        try await target.withExec(command) { output, handle in
+            try await handle.write(stdin)
+            try await handle.sendEOF()
+            for try await chunk in output {
+                switch chunk {
+                case .stdout(let buffer), .stderr(let buffer):
+                    onOutput(Data(buffer.readableBytesView))
+                }
+            }
+            let status = await handle.exitStatus()
+            guard status.isSuccess else {
+                throw SSHCommandError.nonZeroExit(status, output: ByteBuffer())
+            }
+        }
+    }
+
     func openDirectTCPIP(
         host: String,
         port: Int

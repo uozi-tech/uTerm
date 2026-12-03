@@ -195,6 +195,7 @@
 				Core/Control/ControlRequestContext.swift,
 				Core/Control/ControlServer.swift,
 				Core/Control/ControlSettings.swift,
+				Core/Control/ControlSudo.swift,
 				Core/Control/HostResolver.swift,
 				Core/Control/ParallelTransfer.swift,
 				Core/Models/HighlightedText.swift,

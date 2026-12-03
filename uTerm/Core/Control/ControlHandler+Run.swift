@@ -43,6 +43,11 @@ extension ControlHandler {
         try requireExecCapable(profile, action: .run)
         let command = try Self.commandText(request)
         let limits = Self.limits(request)
+        var sudo: ControlSudo.Mode?
+        if request.sudo == true {
+            try requireSudoGrant(profile, deps)
+            sudo = try sudoMode(for: profile).get()
+        }
 
         let spec: HostConnectionSpec
         do {
@@ -52,7 +57,7 @@ extension ControlHandler {
         }
 
         let outcome = await Self.execute(
-            target: RunTarget(spec: spec, name: profile.name),
+            target: RunTarget(spec: spec, name: profile.name, sudo: sudo),
             command: command,
             limits: limits,
             pool: deps.pool
@@ -106,7 +111,7 @@ extension ControlHandler {
         let limits = Self.limits(request)
         // 主机解析失败**整条拒绝**，不做部分执行 —— 名字打错时半数机器已经跑了命令
         // 是最难收拾的局面。认证解析失败则只算该台失败（那是连接问题，不是指错机器）。
-        let prepared = try prepareTargets(needles, action: .runMany, deps)
+        let prepared = try prepareTargets(needles, action: .runMany, sudo: request.sudo == true, deps)
 
         let results = await Self.runAll(
             prepared.targets, command: command, limits: limits, pool: deps.pool)
@@ -192,11 +197,12 @@ extension ControlHandler {
         let overrides = Self.hostNeedles(request)
         let prepared: [PreparedTarget]
         let merged: Int
+        let sudo = request.sudo == true
         if overrides.isEmpty {
-            prepared = preparedTargets(forServerIDs: command.serverIDs, action: .quickRun, deps)
+            prepared = preparedTargets(forServerIDs: command.serverIDs, action: .quickRun, sudo: sudo, deps)
             merged = command.serverIDs.count - prepared.count
         } else {
-            let resolved = try prepareTargets(overrides, action: .quickRun, deps)
+            let resolved = try prepareTargets(overrides, action: .quickRun, sudo: sudo, deps)
             prepared = resolved.targets
             merged = resolved.merged
         }
@@ -227,7 +233,8 @@ extension ControlHandler {
                 endpoint: endpoints[UUID(uuidString: result.hostID) ?? UUID()] ?? "",
                 exitCode: result.exitCode,
                 durationMs: result.durationMs,
-                ok: result.errorCode == nil && result.exitCode == 0
+                ok: result.errorCode == nil && result.exitCode == 0,
+                sudo: result.sudo
             )
         }
         QuickCommandStore(context: deps.modelContainer.mainContext)
@@ -314,6 +321,8 @@ extension ControlHandler {
     nonisolated struct RunTarget: Sendable {
         let spec: HostConnectionSpec
         let name: String
+        /// 非 nil = `run --sudo`，以及这台主机拿什么回答 sudo 的提示。
+        var sudo: ControlSudo.Mode? = nil
     }
 
     /// 按名字 / UUID 逐个解析。**任一主机解析失败整条拒绝**（不部分执行）；
@@ -324,25 +333,29 @@ extension ControlHandler {
     ///   大小写变体都会解析到同一台；不去重的话同一条命令在同一台机器上跑两遍，
     ///   而且 `quick-run` 的端点字典会因重复键直接 trap。
     /// - **只 fetch + 排序一次 `ServerProfile`**，再把候选喂给 `resolveHost(_:in:_:)`。
+    ///
+    /// `sudo` 时没打开「命令行自动 sudo」的主机和仅 SFTP 一样**整条拒绝**：不能在一半机器上用 sudo 跑了才发现另一半不行。
     private func prepareTargets(
         _ needles: [String],
         action: ControlAction,
+        sudo: Bool = false,
         _ deps: Dependencies
     ) throws(ControlFailure) -> (targets: [PreparedTarget], merged: Int) {
         let profiles = sortedProfiles(deps)
-        var prepared: [PreparedTarget] = []
+        var resolved: [ServerProfile] = []
         var seen = Set<UUID>()
         var merged = 0
         for needle in needles {
             let profile = try resolveHost(needle, in: profiles, deps)
             try requireExecCapable(profile, action: action)
+            if sudo { try requireSudoGrant(profile, deps) }
             guard seen.insert(profile.id).inserted else {
                 merged += 1
                 continue
             }
-            prepared.append(preparedTarget(profile, deps))
+            resolved.append(profile)
         }
-        return (prepared, merged)
+        return (resolved.map { preparedTarget($0, sudo: sudo, deps) }, merged)
     }
 
     /// 快捷命令自带的绑定：档案已删 / 仅 SFTP 的主机各自记一条失败，不拖垮整批
@@ -350,6 +363,7 @@ extension ControlHandler {
     private func preparedTargets(
         forServerIDs ids: [UUID],
         action: ControlAction,
+        sudo: Bool = false,
         _ deps: Dependencies
     ) -> [PreparedTarget] {
         let profiles = sortedProfiles(deps)
@@ -375,18 +389,33 @@ extension ControlHandler {
                     failure: (.host_sftp_only, String(localized: "主机「\(profile.name)」被标记为仅 SFTP，不允许执行命令"))
                 )
             }
-            return preparedTarget(profile, deps)
+            return preparedTarget(profile, sudo: sudo, deps)
         }
     }
 
-    private func preparedTarget(_ profile: ServerProfile, _ deps: Dependencies) -> PreparedTarget {
+    private func preparedTarget(_ profile: ServerProfile, sudo: Bool = false, _ deps: Dependencies) -> PreparedTarget {
+        var mode: ControlSudo.Mode?
+        if sudo {
+            do throws(ControlFailure) {
+                try requireSudoGrant(profile, deps)
+                mode = try sudoMode(for: profile).get()
+            } catch {
+                return PreparedTarget(
+                    hostID: profile.id,
+                    hostName: profile.name,
+                    endpoint: Self.endpoint(profile),
+                    target: nil,
+                    failure: (error.code, error.message)
+                )
+            }
+        }
         do {
             let spec = try HostConnectionSpec.resolve(profile: profile, container: deps.modelContainer)
             return PreparedTarget(
                 hostID: profile.id,
                 hostName: profile.name,
                 endpoint: Self.endpoint(profile),
-                target: RunTarget(spec: spec, name: profile.name),
+                target: RunTarget(spec: spec, name: profile.name, sudo: mode),
                 failure: nil
             )
         } catch let error as ControlConnectError {
@@ -406,6 +435,46 @@ extension ControlHandler {
                 failure: (.auth_failed, FriendlyError.describe(error))
             )
         }
+    }
+
+    // MARK: - sudo
+
+    /// 主机级授权：「命令行自动 sudo」只能在主机编辑表单里打开，命令行没有动作能改它。
+    func requireSudoGrant(_ profile: ServerProfile, _ deps: Dependencies) throws(ControlFailure) {
+        guard !deps.settings.sudoGrants.allows(profile.id) else { return }
+        throw ControlFailure(
+            code: .sudo_not_enabled,
+            message: String(localized: "主机「\(profile.name)」没有允许命令行自动 sudo。请让用户在 uTerm 里编辑这台主机，打开「命令行自动 sudo」；或者改用 `utermctl terminal open -H \(profile.name) -- sudo …`，让用户在终端里自己输密码。")
+        )
+    }
+
+    /// 拿什么回答 sudo 的提示：单独存的 sudo 密码优先，没有时密码登录的主机用登录密码，都没有就只试免密 sudo。
+    func sudoMode(for profile: ServerProfile) -> Result<ControlSudo.Mode, ControlFailure> {
+        let keychain: any KeychainReading = HostConnectionSpec.keychainOverride ?? KeychainStore()
+        let password: String?
+        do {
+            let saved = try keychain.load(profileID: profile.id, kind: .sudoPassword)
+            if let saved, !saved.isEmpty {
+                password = saved
+            } else if profile.authMethod == .password {
+                password = try keychain.load(profileID: profile.id, kind: .password)
+            } else {
+                password = nil
+            }
+        } catch {
+            return .failure(ControlFailure(
+                code: .sudo_password_unavailable,
+                message: String(localized: "读取主机「\(profile.name)」的 sudo 密码失败：\(FriendlyError.describe(error))")
+            ))
+        }
+        guard let password, !password.isEmpty else { return .success(.passwordless) }
+        guard ControlSudo.isUsablePassword(password) else {
+            return .failure(ControlFailure(
+                code: .sudo_password_unavailable,
+                message: String(localized: "主机「\(profile.name)」保存的 sudo 密码里有换行，sudo 只读一行，没法自动输入。")
+            ))
+        }
+        return .success(.password(password))
     }
 
     private func quickCommands(_ deps: Dependencies) -> [QuickCommand] {
@@ -485,19 +554,51 @@ extension ControlHandler {
             )
         }
 
-        let outcome = await SupervisedExec.run(command, on: executor, limits: limits.supervised)
+        let plan = target.sudo.map { ControlSudo.plan(command, mode: $0) }
+        let watch = plan?.marker.map(ControlSudo.PromptWatch.init(marker:))
+        var abortWhen: (@Sendable (Data) -> Bool)?
+        if let watch { abortWhen = { data in watch.observe(data) } }
+        var redact: (@Sendable (String) -> String)?
+        if let plan { redact = { text in ControlSudo.scrub(text, plan: plan) } }
+        let outcome = await SupervisedExec.run(
+            plan?.command ?? command,
+            on: executor,
+            limits: limits.supervised,
+            stdin: plan?.stdin,
+            abortWhen: abortWhen,
+            redact: redact
+        )
         let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+        let sudoFlag: Bool? = plan == nil ? nil : true
 
         switch outcome {
         case .completed(let result):
+            var run = ControlRunResult(
+                host: target.name,
+                hostID: target.spec.id.uuidString,
+                output: result.output,
+                exitCode: result.exitCode,
+                truncated: result.truncated,
+                durationMs: elapsed,
+                sudo: sudoFlag
+            )
+            if let plan {
+                classifySudo(&run, plan: plan, promptsSeen: watch?.promptsSeen ?? 0)
+            }
+            return RunOutcome(result: run, connectError: nil)
+        case .stalled(let stalled) where stalled.reason == .aborted:
+            // 只有 sudo 的看门狗会要求中止：sudo 第二次要密码，说明送过去的那个被拒了。
             return RunOutcome(
                 result: ControlRunResult(
                     host: target.name,
                     hostID: target.spec.id.uuidString,
-                    output: result.output,
-                    exitCode: result.exitCode,
-                    truncated: result.truncated,
-                    durationMs: elapsed
+                    output: stalled.partial.output,
+                    truncated: stalled.partial.truncated,
+                    durationMs: elapsed,
+                    killed: stalled.kill == .signalled,
+                    errorCode: ControlErrorCode.sudo_password_rejected.rawValue,
+                    errorMessage: sudoRejectedMessage(target.name),
+                    sudo: sudoFlag
                 ),
                 connectError: nil
             )
@@ -514,7 +615,8 @@ extension ControlHandler {
                     timeoutReason: stalled.reason.rawValue,
                     killed: stalled.kill == .signalled,
                     errorCode: ControlErrorCode.command_timeout.rawValue,
-                    errorMessage: timeoutMessage(stalled, limits: limits)
+                    errorMessage: timeoutMessage(stalled, limits: limits),
+                    sudo: sudoFlag
                 ),
                 connectError: nil
             )
@@ -549,11 +651,39 @@ extension ControlHandler {
                     output: "",
                     durationMs: elapsed,
                     errorCode: ControlErrorCode.operation_failed.rawValue,
-                    errorMessage: String(localized: "在「\(target.name)」上执行失败：\(failure.rawText)")
+                    errorMessage: String(localized: "在「\(target.name)」上执行失败：\(failure.rawText)"),
+                    sudo: sudoFlag
                 ),
                 connectError: nil
             )
         }
+    }
+
+    /// sudo 跑完之后再看一眼：是 sudo 自己没让进（密码被拒 / 要密码却没有），还是命令跑了、退出码是它自己的。
+    private nonisolated static func classifySudo(
+        _ run: inout ControlRunResult,
+        plan: ControlSudo.Plan,
+        promptsSeen: Int
+    ) {
+        switch plan.mode {
+        case .password:
+            guard ControlSudo.passwordRejected(promptsSeen: promptsSeen, output: run.output, exitCode: run.exitCode)
+            else { return }
+            run.errorCode = ControlErrorCode.sudo_password_rejected.rawValue
+            run.errorMessage = sudoRejectedMessage(run.host)
+        case .passwordless:
+            guard ControlSudo.requiresPassword(output: run.output, exitCode: run.exitCode) else { return }
+            run.errorCode = ControlErrorCode.sudo_password_unavailable.rawValue
+            run.errorMessage = sudoNoPasswordMessage(run.host)
+        }
+    }
+
+    private nonisolated static func sudoRejectedMessage(_ host: String) -> String {
+        String(localized: "主机「\(host)」拒绝了 uTerm 保存的 sudo 密码，命令没有执行。请让用户在 uTerm 里编辑这台主机，核对「sudo 密码」（没填时用的是登录密码）。")
+    }
+
+    private nonisolated static func sudoNoPasswordMessage(_ host: String) -> String {
+        String(localized: "主机「\(host)」的 sudo 需要密码，但 uTerm 里没有可用的。请让用户在 uTerm 里编辑这台主机，填写「sudo 密码」。")
     }
 
     nonisolated static func timeoutMessage(_ stalled: SupervisedExec.Stalled, limits: RunLimits) -> String {

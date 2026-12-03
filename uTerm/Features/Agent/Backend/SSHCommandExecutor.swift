@@ -16,13 +16,19 @@ nonisolated struct SSHCommandExecutor: CommandExecutor {
     /// 流式 exec：每到一块输出就回调一次，命令结束（EOF）才返回。nil = 底层只会整段
     /// 返回（测试替身、Agent），`runStreaming` 退回 `exec` 并在结束时一次性交付。
     private let execStream: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)?
+    /// 带标准输入的流式 exec（CLI 的 `run --sudo` 送密码）。nil = 底层送不了标准输入。
+    private let execStreamWithInput: (@Sendable (String, Data, @escaping @Sendable (Data) -> Void) async throws -> Void)?
 
     init(maxLines: Int = 200, maxBytes: Int = 16_000,
          exec: @escaping @Sendable (String) async throws -> String,
-         execStream: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil) {
+         execStream: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil,
+         execStreamWithInput: (@Sendable (String, Data, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil) {
         self.maxLines = maxLines; self.maxBytes = maxBytes
-        self.exec = exec; self.execStream = execStream
+        self.exec = exec; self.execStream = execStream; self.execStreamWithInput = execStreamWithInput
     }
+
+    /// 能不能把标准输入送给远端命令。送不了时 `runStreaming(_:stdin:onOutput:)` 抛错而不是悄悄丢掉输入。
+    var acceptsInput: Bool { execStreamWithInput != nil }
 
     func run(_ command: String) async throws -> CommandResult {
         // 合并 stderr，永远 exit 0，末行打印真实退出码哨兵。
@@ -58,6 +64,23 @@ nonisolated struct SSHCommandExecutor: CommandExecutor {
             onOutput(Data(try await exec(wrapped).utf8))
         }
     }
+
+    /// 同上，先把 `stdin` 写进远端命令的标准输入并发 EOF。`stdin` 为 nil 时等同 `runStreaming(_:onOutput:)`。
+    func runStreaming(
+        _ wrapped: String,
+        stdin: Data?,
+        onOutput: @escaping @Sendable (Data) -> Void
+    ) async throws {
+        guard let stdin else {
+            try await runStreaming(wrapped, onOutput: onOutput)
+            return
+        }
+        guard let execStreamWithInput else { throw InputUnsupported() }
+        try await execStreamWithInput(wrapped, stdin, onOutput)
+    }
+
+    /// 底层通道送不了标准输入（只有测试替身和 Agent 的一次性执行器会这样）。
+    struct InputUnsupported: Error {}
 
     /// 不包装、整段返回地跑一条命令（杀进程组这类辅助命令用）。
     func runRaw(_ command: String) async throws -> String {

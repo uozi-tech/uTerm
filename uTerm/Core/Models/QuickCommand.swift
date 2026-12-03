@@ -168,6 +168,8 @@ nonisolated struct QuickCommandServerResult: Codable, Sendable, Identifiable, Eq
     var durationMs: Int
     /// 是否成功（退出码 == 0）。
     var ok: Bool
+    /// 用 sudo 跑的（命令行 `quick-run --sudo`）。旧记录与不用 sudo 的为 nil。
+    var sudo: Bool? = nil
 
     var id: UUID { serverID }
 }

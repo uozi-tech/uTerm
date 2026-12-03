@@ -590,6 +590,18 @@ def exercise(server, root, rejecting):
     run_cli(server, ["run", "-H", "prod-web", "-c", "make", "--max-duration", "7200"])
     equal(last(server)["maxDurationSeconds"], 7200, "maxDurationSeconds")
     check("timeoutSeconds" not in last(server), "没给 --timeout 就不带，用服务端默认")
+    check("sudo" not in last(server), "没给 --sudo 就不带")
+
+    run_cli(server, ["run", "-H", "prod-web", "--sudo", "--", "systemctl", "restart", "nginx"])
+    equal(last(server)["sudo"], True, "run --sudo")
+    equal(last(server)["command"], "systemctl restart nginx", "--sudo 不进命令本身")
+    run_cli(server, ["run", "-H", "prod-web", "--", "sudo", "--sudo"])
+    check("sudo" not in last(server), "-- 之后的 --sudo 是命令的参数")
+    equal(last(server)["command"], "sudo --sudo", "-- 之后原样")
+    run_cli(server, ["run-many", "-H", "a", "-H", "b", "--sudo", "-c", "id"])
+    equal(last(server)["sudo"], True, "run-many --sudo")
+    run_cli(server, ["quick-run", "磁盘水位", "--sudo"])
+    equal(last(server)["sudo"], True, "quick-run --sudo")
 
     print("配对过的 Mac（macs / mac …）")
     proc = run_cli(server, ["macs", "--format", "table"])
@@ -893,6 +905,7 @@ def exercise(server, root, rejecting):
         ("terminal_ambiguous", 4), ("file_not_found", 4),
         ("connect_failed", 5), ("auth_failed", 5), ("host_key_unknown", 5),
         ("host_key_changed", 5), ("weak_algorithms", 5), ("forward_failed", 5),
+        ("sudo_not_enabled", 3), ("sudo_password_unavailable", 3), ("sudo_password_rejected", 5),
         ("command_timeout", 6), ("handler_timeout", 6), ("client_timeout", 6),
         ("operation_failed", 1), ("not_implemented", 1), ("invalid_request", 1),
     ]

@@ -14,6 +14,8 @@ struct HostDraft {
     var group = ""
     var auth: AuthMethod
     var password = ""
+    /// 命令行 `run --sudo` 回答 sudo 提示用的密码，单独存在钥匙串里。只有 macOS 表单编辑它；空 = 密码登录的主机用登录密码。
+    var sudoPassword = ""
     var keyID: UUID?
     var sftpOnly = false
     /// 跳板机开关 + 所选跳板机。只有 macOS 表单编辑它们；iOS 不碰，保存时也就不会改动主机的跳板机。
@@ -38,6 +40,7 @@ struct HostDraft {
         keyID = profile.keyID
         sftpOnly = profile.sftpOnly
         password = (try? keychain.load(profileID: profile.id, kind: .password)) ?? ""
+        sudoPassword = (try? keychain.load(profileID: profile.id, kind: .sudoPassword)) ?? ""
         if let jump = profile.jumpHost {
             useJumpHost = true
             jumpHostID = jump.id
@@ -166,6 +169,18 @@ struct HostDraft {
             // 私钥正文由密钥库承载；切过来时清掉这台主机可能存在的旧密码。删不掉不影响用私钥连接，不报。
             if old?.auth != .privateKey {
                 try? keychain.delete(profileID: profile.id, kind: .password)
+            }
+        }
+        // sudo 密码：改过才动钥匙串，清空就删掉（之后密码登录的主机回到用登录密码）。
+        if sudoPassword != (old?.sudoPassword ?? "") {
+            do {
+                if sudoPassword.isEmpty {
+                    try keychain.delete(profileID: profile.id, kind: .sudoPassword)
+                } else {
+                    try keychain.save(sudoPassword, profileID: profile.id, kind: .sudoPassword)
+                }
+            } catch {
+                throw HostDraftSaveError.password(error.localizedDescription)
             }
         }
         return profile

@@ -7,6 +7,9 @@ enum SecretKind: String, Sendable {
     case passphrase
     /// 私钥文件的完整内容（PEM/OpenSSH 文本）。
     case privateKey
+    /// 命令行 `run --sudo` 回答 sudo 提示用的密码（按 `ServerProfile.id` 存）。没存时密码登录的主机用登录密码。
+    /// rawValue 进钥匙串 account，刻意中性，永远不改。
+    case sudoPassword = "elevation"
     // VPN 的四种条目按 `VPNProfile.id` 存。rawValue 进钥匙串 account，刻意中性（见 `HostGateway`），永远不改。
     /// VPN 的共享密钥（Cisco 的组密码）。
     case vpnSharedSecret = "gatewaySecret"

@@ -36,6 +36,8 @@ nonisolated enum SupervisedExec {
         case maxDuration = "max_duration"
         /// 调用方的任务被取消。
         case cancelled
+        /// 调用方给的 `abortWhen` 在输出里看到了要停的信号（`run --sudo` 的密码被拒）。
+        case aborted
     }
 
     enum KillOutcome: Sendable, Equatable {
@@ -61,7 +63,7 @@ nonisolated enum SupervisedExec {
                 cause = String(localized: "连续 \(String(Int(limits.idle.components.seconds))) 秒没有任何输出，判定卡住")
             case .maxDuration:
                 cause = String(localized: "运行满 \(String(Int(limits.maxDuration.components.seconds))) 秒总时长上限")
-            case .cancelled:
+            case .cancelled, .aborted:
                 return kill == .signalled ? String(localized: "已取消，已终止远端进程组。")
                     : String(localized: "已取消；命令可能仍在远端运行。")
             }
@@ -112,11 +114,18 @@ nonisolated enum SupervisedExec {
     }
 
     /// - `tick`：看门狗的检查间隔。缺省 `min(1 s, idle / 4)`；测试可以调小。
+    /// - `stdin`：写进远端命令标准输入的字节（写完发 EOF）。nil = 不写。
+    /// - `abortWhen`：每块输出到达时调用一次（同一条流上串行），返回 true 就像超时一样终止远端进程组，
+    ///   结果是 `.stalled`、原因 `.aborted`。
+    /// - `redact`：在**裁剪之前**改写整段输出（抹掉不能交出去的东西）。裁剪之后再抹，被截在边界上的半截就漏了。
     static func run(
         _ command: String,
         on executor: SSHCommandExecutor,
         limits: Limits,
-        tick: Duration? = nil
+        tick: Duration? = nil,
+        stdin: Data? = nil,
+        abortWhen: (@Sendable (Data) -> Bool)? = nil,
+        redact: (@Sendable (String) -> String)? = nil
     ) async -> Outcome {
         let clock = ContinuousClock()
         let start = clock.now
@@ -129,7 +138,10 @@ nonisolated enum SupervisedExec {
         // 后台，等远端进程组被杀、channel 收到 EOF 后自己结束。
         _ = Task<Void, Never> {
             do {
-                try await executor.runStreaming(wrapped) { collector.append($0) }
+                try await executor.runStreaming(wrapped, stdin: stdin) { data in
+                    collector.append(data)
+                    if let abortWhen, abortWhen(data) { collector.requestAbort() }
+                }
                 collector.finish(nil)
             } catch {
                 collector.finish(BoundedExecFailure(error))
@@ -141,27 +153,29 @@ nonisolated enum SupervisedExec {
             IOActivity.touch()
             if let finish = await collector.waitForFinish(upTo: interval) {
                 if let failure = finish.failure { return .failed(failure) }
-                return .completed(collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes))
+                return .completed(collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact))
             }
             let now = clock.now
             let reason: StopReason
             if Task.isCancelled {
                 // 取消方要的是马上停：终止放到后台（宽限 + KILL 最长十几秒），不陪着等。
-                let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes)
+                let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact)
                 guard let pid = collector.pid else {
                     return .stalled(Stalled(reason: .cancelled, partial: partial, kill: .noPID))
                 }
                 Task.detached { _ = await killProcessGroup(pid, on: executor) }
                 return .stalled(Stalled(reason: .cancelled, partial: partial, kill: .signalled))
             }
-            if now - start >= limits.maxDuration {
+            if collector.abortRequested {
+                reason = .aborted
+            } else if now - start >= limits.maxDuration {
                 reason = .maxDuration
             } else if now - collector.lastActivity >= limits.idle {
                 reason = .idle
             } else {
                 continue
             }
-            let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes)
+            let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact)
             let kill: KillOutcome
             if let pid = collector.pid {
                 kill = await killProcessGroup(pid, on: executor)
@@ -221,6 +235,7 @@ nonisolated final class OutputCollector: @unchecked Sendable {
     private var pidSettled = false
     private var lastActivityAt: ContinuousClock.Instant
     private var finished: Finish?
+    private var aborted = false
     private var waiter: (generation: UInt64, continuation: CheckedContinuation<Void, Never>)?
     private var waitGeneration: UInt64 = 0
     private var firedGeneration: UInt64 = 0
@@ -256,6 +271,20 @@ nonisolated final class OutputCollector: @unchecked Sendable {
         }
     }
 
+    var abortRequested: Bool {
+        lock.withLock { aborted }
+    }
+
+    /// 要求看门狗马上停：叫醒正在等的 `waitForFinish`，看门狗随后终止远端进程组。
+    func requestAbort() {
+        let resume: CheckedContinuation<Void, Never>? = lock.withLock {
+            aborted = true
+            defer { waiter = nil }
+            return waiter?.continuation
+        }
+        resume?.resume()
+    }
+
     func finish(_ failure: BoundedExecFailure?) {
         let resume: CheckedContinuation<Void, Never>? = lock.withLock {
             finished = Finish(failure: failure)
@@ -278,7 +307,7 @@ nonisolated final class OutputCollector: @unchecked Sendable {
         }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let ready: Bool = lock.withLock {
-                if finished != nil || firedGeneration >= generation { return true }
+                if finished != nil || aborted || firedGeneration >= generation { return true }
                 waiter = (generation, continuation)
                 return false
             }
@@ -298,8 +327,8 @@ nonisolated final class OutputCollector: @unchecked Sendable {
         resume?.resume()
     }
 
-    /// 组装结果：剥掉 pid 行；溢出时正文取头部、退出码哨兵从尾部补回来。
-    func result(maxLines: Int, maxBytes: Int) -> CommandResult {
+    /// 组装结果：剥掉 pid 行；溢出时正文取头部、退出码哨兵从尾部补回来；`redact` 在裁剪之前改写正文。
+    func result(maxLines: Int, maxBytes: Int, redact: (@Sendable (String) -> String)? = nil) -> CommandResult {
         let (headData, tailData, overflow) = lock.withLock { (head, tail, overflowed) }
         var raw = String(decoding: headData, as: UTF8.self)
         if raw.hasPrefix(SSHCommandExecutor.pidMarker + ":") {
@@ -309,6 +338,7 @@ nonisolated final class OutputCollector: @unchecked Sendable {
                 raw = ""
             }
         }
+        if let redact { raw = redact(raw) }
         if overflow {
             let tailText = String(decoding: tailData, as: UTF8.self)
             if let range = tailText.range(of: "\(SSHCommandExecutor.sentinel):", options: .backwards) {

@@ -74,6 +74,15 @@ actor ReusableSSHConnection {
         _ command: String,
         onOutput: @escaping @Sendable (Data) -> Void
     ) async throws {
+        try await execStreaming(command, stdin: nil, onOutput: onOutput)
+    }
+
+    /// 同上，先把 `stdin` 送进远端命令的标准输入并发 EOF（nil = 不写，和上面一样）。
+    func execStreaming(
+        _ command: String,
+        stdin: Data?,
+        onOutput: @escaping @Sendable (Data) -> Void
+    ) async throws {
         let delivered = DeliveryFlag()
         let forward: @Sendable (Data) -> Void = { data in
             delivered.mark()
@@ -81,13 +90,26 @@ actor ReusableSSHConnection {
         }
         let c = try await ensureConnected()
         do {
-            try await c.execStreaming(command, onOutput: forward)
+            try await Self.stream(command, stdin: stdin, on: c, forward)
         } catch {
             guard !closed, !delivered.isSet, SSHTransportFailure.isTransportFailure(error) else {
                 throw error
             }
             await dropClient()
-            try await ensureConnected().execStreaming(command, onOutput: forward)
+            try await Self.stream(command, stdin: stdin, on: ensureConnected(), forward)
+        }
+    }
+
+    private static func stream(
+        _ command: String,
+        stdin: Data?,
+        on client: ConnectedClient,
+        _ onOutput: @escaping @Sendable (Data) -> Void
+    ) async throws {
+        if let stdin {
+            try await client.execStreaming(command, stdin: stdin, onOutput: onOutput)
+        } else {
+            try await client.execStreaming(command, onOutput: onOutput)
         }
     }
 
