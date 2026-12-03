@@ -25,4 +25,4 @@
 ## 合规
 
 - MPL-2.0：改动这个目录下的文件要以同样许可公开这些文件（现在改了 `src/agent.c`，见「本地补丁」）；链接进 App 不影响其余代码。发版的第三方声明要列上它。
-- 密码学：只用 SHA-1 / SHA-256 / HMAC 做 STUN 消息认证（ICE 连通性检查），不加密任何数据，`ITSAppUsesNonExemptEncryption = NO` 的依据不变。业务数据的加密仍由 CryptoKit 负责。
+- 密码学：只用 SHA-1 / SHA-256 / HMAC 做 STUN 消息认证（ICE 连通性检查），不加密任何数据，不影响出口合规的判断（`ITSAppUsesNonExemptEncryption` 2026-12-03 起因自研 IPsec 改为 `YES`）。业务数据的加密仍由 CryptoKit 负责。

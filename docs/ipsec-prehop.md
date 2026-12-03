@@ -63,7 +63,7 @@ IKEv1 第一阶段 AES-CBC-128/256 + SHA2-256 / SHA1，或 3DES + SHA1；DH 14 /
 
 ## 合规
 
-- 自研 IPsec 是加密功能：iOS 的 `ITSAppUsesNonExemptEncryption` 要改成 `YES`，在 App Store Connect 重答出口合规问卷，
+- 自研 IPsec 是加密功能：iOS 的 `ITSAppUsesNonExemptEncryption` 已改成 `YES`（2026-12-03），App Store Connect 要重答出口合规问卷，
   每年提交自分类报告（由维护者办）。
 - App Store 审核指南 5.4 要求 VPN App 用 NEVPNManager：这里不提供设备级 VPN，只承载 uTerm 自己的 SSH 连接，审核备注里要写清楚。
 - lwIP 是 BSD 许可，声明在 uAppKit 的 `THIRD_PARTY_NOTICES.md`。
