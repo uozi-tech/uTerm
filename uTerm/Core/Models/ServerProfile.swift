@@ -57,6 +57,27 @@ final class ServerProfile {
 
     init() {}
 
+    /// 把 `source` 的全部存储属性抄过来（`id` 也抄）。合并同一个 `id` 的重复条目用
+    /// （`ServerProfileStore.mergeDuplicateIDs`）。**加存储属性要在这里一起抄**，
+    /// `ServerProfileStoreTests.testCopyContentCoversEveryStoredProperty` 钉着字段表。
+    func copyContent(from source: ServerProfile) {
+        id = source.id
+        name = source.name
+        host = source.host
+        port = source.port
+        username = source.username
+        authMethodRaw = source.authMethodRaw
+        keyID = source.keyID
+        createdAt = source.createdAt
+        sortOrder = source.sortOrder
+        group = source.group
+        isPinned = source.isPinned
+        lastConnectedAt = source.lastConnectedAt
+        sftpOnly = source.sftpOnly
+        jumpHost = source.jumpHost
+        gatewayID = source.gatewayID
+    }
+
     var authMethod: AuthMethod {
         get { AuthMethod(rawValue: authMethodRaw) ?? .password }
         set { authMethodRaw = newValue.rawValue }
@@ -96,4 +117,14 @@ extension ServerProfile {
 
     /// `用户名@主机:端口`。端口用 `String(port)`，避免进 `Text` 时按本地化加千分位（`2,222`）。
     var endpointWithPort: String { "\(username)@\(host):\(String(port))" }
+}
+
+extension Array where Element == ServerProfile {
+    /// 同一个 `id` 只留第一条。列表按 `id` 认行，同一个 `id` 出现两次时 SwiftUI 把第二格画成空白；
+    /// 数据上的重复由启动时的 `ServerProfileStore.mergeDuplicateIDs` 合并，这里兜住合并之前（运行中刚导入）的那段。
+    func uniquedByID() -> [ServerProfile] {
+        var seen = Set<UUID>()
+        seen.reserveCapacity(count)
+        return filter { seen.insert($0.id).inserted }
+    }
 }

@@ -16,7 +16,10 @@ struct HostsScreen: View {
     /// 可选：决定有主机时还显不显示体验卡。单独挂主机页的探针 / 画廊不注入它。
     @Environment(SubscriptionStore.self) private var subscriptions: SubscriptionStore?
 
-    @Query(sort: [SortDescriptor(\ServerProfile.sortOrder)]) private var hosts: [ServerProfile]
+    @Query(sort: [SortDescriptor(\ServerProfile.sortOrder)]) private var storedHosts: [ServerProfile]
+    /// 同一个 `id` 只留一条：同步刚导入的重复主机在下次启动合并（`ServerProfileStore.mergeDuplicateIDs`）之前
+    /// 不显示成两张一样的卡片。
+    private var hosts: [ServerProfile] { storedHosts.uniquedByID() }
     @Query(sort: [SortDescriptor(\ServerGroup.sortOrder)]) private var groups: [ServerGroup]
 
     @State private var filter: HostFilter = .all

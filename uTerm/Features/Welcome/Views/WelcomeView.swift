@@ -71,11 +71,12 @@ struct WelcomeView: View {
 
     /// Tweaks 调试覆盖后的显示数据源（DEBUG）。Release 恒等于真实 `allProfiles`，
     /// 不引入任何行为变化。
+    /// 同一个 `id` 只留一条（`uniquedByID`）：同步刚导入的重复主机在下次启动合并之前不会把列表撑出空行。
     private var displayProfiles: [ServerProfile] {
         #if DEBUG
-        TweaksModel.shared.resolvedProfiles(real: allProfiles)
+        TweaksModel.shared.resolvedProfiles(real: allProfiles.uniquedByID())
         #else
-        allProfiles
+        allProfiles.uniquedByID()
         #endif
     }
 
