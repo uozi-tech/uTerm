@@ -300,7 +300,7 @@ uTerm 是**沙盒 + Developer ID** 分发（[uTerm.entitlements](../uTerm/uTerm.
 - 被控期间 Mac 上常驻明显的指示（菜单栏图标与浮层「正在被 ××的 iPhone 控制」），一键断开。
 - 手机端开始远控前复用现有应用锁（Face ID）。
 - 凭据不出 Mac：手机只拿到终端字节和画面，协议里没有任何导出密码、私钥的字段（与 CLI 同一原则）。
-- 出口合规：QUIC/TLS 与 CryptoKit 都是系统密码学，不影响出口合规的判断（2026-12-03 起因自研 IPsec 已改为 `YES`，见 Info.plist 注释）。
+- 出口合规：QUIC/TLS 与 CryptoKit 都是系统密码学，`ITSAppUsesNonExemptEncryption = NO` 不受影响（依据见 Info.plist 注释）。
 
 ## 6. 分期与验证门槛
 
