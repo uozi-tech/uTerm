@@ -78,6 +78,21 @@ final class LocalShellFileTabTests: XCTestCase {
         XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 1)
     }
 
+    /// 用户报的：Claude Code 在仓库根目录跑、计划写在 `.claude/worktrees/<名字>/` 里，⌘ 点回复里的相对路径
+    /// 按当前目录拼出来不存在。到 worktree 里找到了就开那一份。
+    func testMissingPathOpensTheCopyInAClaudeWorktree() async throws {
+        await mock.setTree(["/Users/me/repo/.claude/worktrees": [
+            RemoteEntry(name: "custody-nodes", posixPermissions: 0o040755, size: nil, modifiedAt: nil),
+        ]])
+        let inWorktree = "/Users/me/repo/.claude/worktrees/custody-nodes/docs/plans/custody-nodes.md"
+        await mock.setFile(inWorktree, data: Data("# Custody".utf8), mtime: Date(timeIntervalSince1970: 1_000))
+        let model = makeModel()
+        let shell = model.addTab()
+        await model.openFile("/Users/me/repo/docs/plans/custody-nodes.md", besidePane: shell)
+        XCTAssertEqual(fileTabs(model).map { $0.payload.fileBuffer?.remotePath }, [inWorktree])
+        XCTAssertEqual(fileTabs(model).first?.payload.fileBuffer?.text, "# Custody")
+    }
+
     func testOpeningAnOpenFileAgainReloadsIt() async throws {
         let model = makeModel()
         let shell = model.addTab()

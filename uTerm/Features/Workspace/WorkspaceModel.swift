@@ -544,7 +544,8 @@ final class WorkspaceModel {
     /// 终端区里开文件，见 `terminalRequestedPreview`。
     func openInTerminalArea(_ path: String, serverID: UUID, besidePane paneID: UUID?) async {
         guard let sftp = await fileProvider(for: serverID) else { return }
-        guard let stat = try? await sftp.stat(path), TerminalLinkTarget.isOpenableFile(stat) else { return }
+        // 不存在时到 Claude Code 的 worktree 里找（回复里的相对路径常是相对那个 worktree 的）。
+        guard let path = await TerminalLinkWorktree.locate(path, provider: sftp) else { return }
         let sourceTabID = paneID.flatMap { id in terminalTabs.panes.first { $0.payload.id == id }?.id }
 
         // 已经开着：切过去并重读（程序刚改过它）。

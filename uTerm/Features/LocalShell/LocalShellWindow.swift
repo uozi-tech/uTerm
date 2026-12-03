@@ -592,10 +592,11 @@ final class LocalShellWindowModel {
 
     /// 终端旁边打开一个本机文件（同 SSH 终端窗口的 `WorkspaceModel.openInTerminalArea`）：在发起的那个窗格所在的标签里
     /// 往右分出一格；那个标签里已经有一格临时打开的文件就顶替它；焦点留在发起的终端上。已经开着就带到前台并重读
-    ///（程序刚改过它）。不是普通文件（目录、不存在）不开。
+    ///（程序刚改过它）。不是普通文件（目录、不存在，worktree 里也没有）不开。
     func openFile(_ path: String, besidePane paneID: UUID?) async {
         let provider = fileProvider()
-        guard let stat = try? await provider.stat(path), TerminalLinkTarget.isOpenableFile(stat) else { return }
+        // 不存在时到 Claude Code 的 worktree 里找（回复里的相对路径常是相对那个 worktree 的）。
+        guard let path = await TerminalLinkWorktree.locate(path, provider: provider) else { return }
         // Code 标签页里跑着的 shell 不在标签里：按它所在的 Code 标签页摆。
         let paneID = paneID.map { id in tabs.pane(id) == nil ? codeTab(running: id)?.tab.id ?? id : id }
 
