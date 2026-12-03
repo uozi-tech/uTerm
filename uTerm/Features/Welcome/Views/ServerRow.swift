@@ -6,6 +6,46 @@ import SwiftUI
 enum ServerRowLayout {
     /// Welcome 主列表行内容到选中/焦点背景边界的四周内边距。
     nonisolated static let contentPadding: CGFloat = UD.Space.xl
+    /// 分组标签最宽占多少：组名再长也在这里截断，不去挤名称。
+    nonisolated static let groupChipMaxWidth: CGFloat = 120
+}
+
+/// 行尾放哪些东西，按列表列的宽度分档。
+///
+/// 行尾的「上次连接」和分组标签都不让压缩（压了就是「2…」和竖排的标签），列窄的时候整项拿掉，
+/// 把宽度留给名称和地址：先拿掉分组标签（头像的底色已经是分组色），再拿掉时间。拿掉的两项在右边的详情栏里都有。
+nonisolated enum ServerRowDensity: Equatable, Sendable {
+    /// 名称 + 上次连接 + 分组标签。
+    case full
+    /// 名称 + 上次连接。
+    case noGroup
+    /// 只有名称和地址。
+    case nameOnly
+
+    /// 行内固定开销（两侧内距 32 + 头像 30 + 间距）之外给名称留 120pt 左右时，两档各要的列宽。
+    static let fullMinWidth: CGFloat = 330
+    static let noGroupMinWidth: CGFloat = 260
+
+    static func fitting(listWidth: CGFloat) -> ServerRowDensity {
+        if listWidth >= fullMinWidth { return .full }
+        if listWidth >= noGroupMinWidth { return .noGroup }
+        return .nameOnly
+    }
+
+    var showsLastConnected: Bool { self != .nameOnly }
+    var showsGroup: Bool { self == .full }
+}
+
+extension UDGroupChip {
+    /// 单行、按自己的宽度占位（最宽 `maxWidth`，超出截断）。
+    ///
+    /// 不加的话标签在窄处会被 `HStack` 压到一个字宽、逐字换行竖着排，行高跟着变；主机列表的点击与悬停
+    /// 是按「每行一样高」换算行号的（`UniformRowHit`），行高一乱，点到的就不是看到的那一行。
+    func singleLine(maxWidth: CGFloat = ServerRowLayout.groupChipMaxWidth) -> some View {
+        lineLimit(1)
+            .frame(maxWidth: maxWidth)
+            .fixedSize()
+    }
 }
 
 /// Welcome 主列表的单行（设计稿 Variant A · HostRow）。
@@ -30,17 +70,19 @@ enum ServerRowLayout {
 /// 3. **别在行体里现建 `Formatter`**。相对时间走 `UTermFormat.relative`（纯函数，不经 formatter）。
 /// 4. **行体不读 `ServerProfile`**，只读 `ServerRowInfo`（见那里）。
 ///
-/// 按「字段值 + 搜索词 + 选中 + 组色」判等（闭包不比），列表重算时没变的行不重算。
+/// 按「字段值 + 搜索词 + 选中 + 组色 + 密度」判等（闭包不比），列表重算时没变的行不重算。
 struct ServerRow: View, Equatable {
     static func == (lhs: ServerRow, rhs: ServerRow) -> Bool {
         lhs.info == rhs.info && lhs.query == rhs.query && lhs.isSelected == rhs.isSelected
-            && lhs.groupColor == rhs.groupColor && lhs.rowHover === rhs.rowHover
+            && lhs.groupColor == rhs.groupColor && lhs.density == rhs.density && lhs.rowHover === rhs.rowHover
     }
 
     let info: ServerRowInfo
     let query: String
     let isSelected: Bool
     let groupColor: Color?
+    /// 行尾显示哪些项，由 `ServerList` 按列宽定（见 `ServerRowDensity`）。
+    let density: ServerRowDensity
     let onTap: () -> Void
     let onDoubleTap: () -> Void
     /// 整表一个 tracking area 的悬停跟踪器状态（`ServerList` 持有）。nil 时本行
@@ -50,11 +92,13 @@ struct ServerRow: View, Equatable {
     @State private var hover = false
 
     init(profile: ServerProfile, query: String, isSelected: Bool, groupColor: Color?,
+         density: ServerRowDensity = .full,
          onTap: @escaping () -> Void, onDoubleTap: @escaping () -> Void, rowHover: RowHoverState? = nil) {
         info = ServerRowInfo(profile)
         self.query = query
         self.isSelected = isSelected
         self.groupColor = groupColor
+        self.density = density
         self.onTap = onTap
         self.onDoubleTap = onDoubleTap
         self.rowHover = rowHover
@@ -90,12 +134,18 @@ struct ServerRow: View, Equatable {
 
             Spacer(minLength: 6)
 
-            Text(UTermFormat.relative(info.lastConnectedAt))
-                .font(.system(size: 11))
-                .foregroundStyle(UD.text3)
-                .lineLimit(1)
+            // 行尾两项都按自己的宽度占位、不参与压缩：列窄时整项不显示（`density`），被截的只会是名称和地址。
+            if density.showsLastConnected {
+                Text(UTermFormat.relative(info.lastConnectedAt))
+                    .font(.system(size: 11))
+                    .foregroundStyle(UD.text3)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
-            UDGroupChip(groupLabel, tint: groupColor)
+            if density.showsGroup {
+                UDGroupChip(groupLabel, tint: groupColor).singleLine()
+            }
         }
         .padding(ServerRowLayout.contentPadding)
         .frame(maxWidth: .infinity, alignment: .leading)

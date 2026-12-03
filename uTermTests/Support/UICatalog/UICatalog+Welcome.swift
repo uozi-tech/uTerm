@@ -15,6 +15,13 @@ extension UICatalog {
                 return UICatalogRender(s.wrap(WelcomeView(startupBehaviorGate: StartupBehaviorGate(),
                                                           initialSelection: s.host("prod-web-01").id)))
             },
+            // 窗口拉到最窄（720）：详情栏让到 264，行尾的时间和分组标签不显示，两枚次操作上下叠。
+            UICatalogEntry("欢迎页/主机 · 最窄", source: src, symbol: "WelcomeView",
+                           size: CGSize(width: 720, height: 560)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(WelcomeView(startupBehaviorGate: StartupBehaviorGate(),
+                                                          initialSelection: s.host("prod-web-01").id)))
+            },
             UICatalogEntry("欢迎页/主机 · 空态", source: "uTerm/Features/Welcome/Views/EmptyServersState.swift",
                            symbol: "EmptyServersState", size: size) { stage in
                 let s = try stage.session(hosts: false)

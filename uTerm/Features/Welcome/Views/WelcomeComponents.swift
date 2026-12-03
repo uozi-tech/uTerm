@@ -85,6 +85,59 @@ struct DetailActionButton: View {
     }
 }
 
+/// 详情面板里并排的几枚次操作按钮：每枚按自己的宽度都放得进等分的一格时并排（等宽），否则上下叠。
+///
+/// 不用 `ViewThatFits`：它要把两种排法各建一份，按钮上的 `.keyboardShortcut` 就挂了两遍。
+struct DetailActionPair: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 9
+    /// 并排时文字到按钮边至少留这么多（按钮自己不带横向内距）。
+    var minimumSideInset: CGFloat = 4
+
+    private func columnWidth(_ total: CGFloat, count: Int) -> CGFloat {
+        (total - horizontalSpacing * CGFloat(count - 1)) / CGFloat(count)
+    }
+
+    private func fitsSideBySide(_ subviews: Subviews, width: CGFloat) -> Bool {
+        let column = columnWidth(width, count: subviews.count)
+        return subviews.allSatisfy { $0.sizeThatFits(.unspecified).width + minimumSideInset * 2 <= column }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+        let rowHeight = ideals.map(\.height).max() ?? 0
+        guard let width = proposal.width, width.isFinite else {
+            let widest = ideals.map(\.width).max() ?? 0
+            let count = CGFloat(subviews.count)
+            return CGSize(width: widest * count + horizontalSpacing * (count - 1), height: rowHeight)
+        }
+        if fitsSideBySide(subviews, width: width) { return CGSize(width: width, height: rowHeight) }
+        let stacked = ideals.map(\.height).reduce(0, +) + verticalSpacing * CGFloat(subviews.count - 1)
+        return CGSize(width: width, height: stacked)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        if fitsSideBySide(subviews, width: bounds.width) {
+            let column = columnWidth(bounds.width, count: subviews.count)
+            for (index, subview) in subviews.enumerated() {
+                let x = bounds.minX + (column + horizontalSpacing) * CGFloat(index)
+                subview.place(at: CGPoint(x: x, y: bounds.minY),
+                              proposal: ProposedViewSize(width: column, height: bounds.height))
+            }
+        } else {
+            var y = bounds.minY
+            for subview in subviews {
+                let height = subview.sizeThatFits(.unspecified).height
+                subview.place(at: CGPoint(x: bounds.minX, y: y),
+                              proposal: ProposedViewSize(width: bounds.width, height: height))
+                y += height + verticalSpacing
+            }
+        }
+    }
+}
+
 /// 详情面板里的一格元信息：小号标签 + 一行值（主机详情、「我的 Mac」详情共用）。
 struct DetailMetaCell: View {
     let label: String

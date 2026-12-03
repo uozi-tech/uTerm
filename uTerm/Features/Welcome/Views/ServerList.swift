@@ -81,6 +81,20 @@ enum ServerListLayout {
     /// Welcome 主列表行贴齐列表列边界；行自身负责内容内距。
     nonisolated static let contentPadding: CGFloat = 0
     nonisolated static let rowSpacing: CGFloat = 0
+
+    /// 详情栏的宽度：够宽时 320，窗口窄时让到 264。
+    nonisolated static let detailIdealWidth: CGFloat = 320
+    nonisolated static let detailMinWidth: CGFloat = 264
+    /// 列表列放得下整行（名称 + 上次连接 + 分组标签）的宽度。详情栏要等列表列有了这么宽才开始变宽。
+    nonisolated static let listComfortWidth: CGFloat = 340
+
+    /// 「列表 | 详情」两栏一共 `available` 宽时详情栏占多少。
+    ///
+    /// 窗口从窄到宽：先是详情栏停在最小宽度、多出来的都给列表；列表够 `listComfortWidth` 之后详情栏长到 320；
+    /// 再往后又都给列表。欢迎窗口最窄 720（侧栏 224 之后剩 496）时是 232 | 264，而不是以前的 176 | 320。
+    nonisolated static func detailWidth(available: CGFloat) -> CGFloat {
+        min(detailIdealWidth, max(detailMinWidth, available - listComfortWidth))
+    }
 }
 
 /// 服务器列表（设计稿 Variant A）：左侧主机行 + 右侧滑入的详情面板。
@@ -133,15 +147,22 @@ struct ServerList: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            listColumn
-            if let selected = selectedProfile {
-                HostDetailPanel(profile: selected,
-                                groupColor: ServerGroupTint.color(for: selected.group, colors: groupColors),
-                                onConnect: { onOpen(selected) },
-                                onOpenTerminal: { onContextAction(.openTerminalWindow, selected) },
-                                onBrowseSFTP: { onContextAction(.openSFTP, selected) })
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+        // 两栏的宽度和行的密度都由这一栏的总宽算出来（`ServerListLayout.detailWidth` / `ServerRowDensity`），
+        // 不让 `HStack` 自己去压：它压的是行尾的时间和分组标签。
+        GeometryReader { geometry in
+            let detailWidth = ServerListLayout.detailWidth(available: geometry.size.width)
+            let listWidth = geometry.size.width - (selectedProfile == nil ? 0 : detailWidth)
+            HStack(spacing: 0) {
+                listColumn(density: .fitting(listWidth: listWidth))
+                if let selected = selectedProfile {
+                    HostDetailPanel(profile: selected,
+                                    groupColor: ServerGroupTint.color(for: selected.group, colors: groupColors),
+                                    width: detailWidth,
+                                    onConnect: { onOpen(selected) },
+                                    onOpenTerminal: { onContextAction(.openTerminalWindow, selected) },
+                                    onBrowseSFTP: { onContextAction(.openSFTP, selected) })
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: selectedProfile != nil)
@@ -152,7 +173,7 @@ struct ServerList: View {
     }
 
     @ViewBuilder
-    private var listColumn: some View {
+    private func listColumn(density: ServerRowDensity) -> some View {
         if profiles.isEmpty {
             noMatchState
         } else {
@@ -164,6 +185,7 @@ struct ServerList: View {
                                       query: query,
                                       isSelected: selectedID == profile.id,
                                       groupColor: ServerGroupTint.color(for: profile.group, colors: groupColors),
+                                      density: density,
                                       onTap: { selectedID = profile.id },
                                       onDoubleTap: {
                                           selectedID = profile.id

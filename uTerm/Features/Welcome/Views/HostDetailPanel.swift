@@ -19,6 +19,8 @@ import AppKit
 struct HostDetailPanel: View {
     let profile: ServerProfile
     var groupColor: Color? = nil
+    /// 栏宽，由 `ServerList` 按窗口宽度给（264–320，见 `ServerListLayout.detailWidth`）。
+    var width: CGFloat = ServerListLayout.detailIdealWidth
     let onConnect: () -> Void
     let onOpenTerminal: () -> Void
     let onBrowseSFTP: () -> Void
@@ -39,7 +41,7 @@ struct HostDetailPanel: View {
             actionButtons
         }
         .padding(EdgeInsets(top: 22, leading: 20, bottom: 16, trailing: 20))
-        .frame(width: 320)
+        .frame(width: width)
         .frame(maxHeight: .infinity)
         // 分区方案 v3.3：与左侧列表同为卡面色，靠 1pt 竖线分开（分隔线两侧同底色）。
         // 曾做成 panelHi 抬升块 + 6pt 间隙，「白卡里套灰卡」，用户要求返工。
@@ -60,7 +62,7 @@ struct HostDetailPanel: View {
             if profile.sftpOnly {
                 SftpOnlyBadge()
             } else {
-                UDGroupChip(groupLabel, tint: groupColor)
+                UDGroupChip(groupLabel, tint: groupColor).singleLine()
             }
         }
     }
@@ -85,6 +87,8 @@ struct HostDetailPanel: View {
                 Text(verbatim: "\u{200E}:\(String(profile.port))")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(UD.text3)
+                    .lineLimit(1)
+                    .fixedSize()   // 地址长时截的是用户名 / 主机两段，端口不折行
             }
             .environment(\.layoutDirection, .leftToRight)
             Spacer(minLength: 6)
@@ -170,7 +174,8 @@ struct HostDetailPanel: View {
         } else {
             VStack(spacing: 9) {
                 openWorkspaceButton
-                HStack(spacing: 8) {
+                // 并排放得下就并排；栏窄或译文长（英文的「Open in Terminal」）放不下时上下叠，不截字。
+                DetailActionPair {
                     openTerminalButton
                     browseSFTPButton
                 }
