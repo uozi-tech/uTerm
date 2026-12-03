@@ -105,7 +105,7 @@ uTerm 的终端引擎只有这一套：画面由 GhosttyKit（完整的 libghost
 | `Package.swift` | 见「manifest 改动」 |
 | `ENGINE.lock` | 两个二进制的清单：引擎版本串、zip 文件名、sha256 |
 | `BinaryTarget/` | `GhosttyKit.xcframework`、`ghostty-vt.xcframework` 解在这里，**不进版本库**（`.gitignore`），由 `make engine` 放进来 |
-| `Patches/ghostty/` | 我们加的引擎补丁 `0024`、`0025`、`0026`（接在上游的 `0001`–`0023` 后面） |
+| `Patches/ghostty/` | 我们加的引擎补丁 `0024`–`0027`（接在上游的 `0001`–`0023` 后面） |
 | `Scripts/prelink-vt.sh` | vt 的预链接：每个 slice 并成一个 `.o`、只导出 `ghostty_*` |
 | `BUILD.md` | 怎么从上游 tag 编出这两个二进制 |
 
@@ -117,9 +117,9 @@ uTerm 的终端引擎只有这一套：画面由 GhosttyKit（完整的 libghost
 二进制不进版本库（GhosttyKit 解开 197 MB，vt 14 MB）。`ENGINE.lock` 记着要哪两份：
 
 ```
-engine_version=ghostty-56de3f0f+p0026/snapshot-1
-ghosttykit_zip=GhosttyKit-56de3f0f-0026.xcframework.zip     sha256 d7069f72…2c65
-ghosttyvt_zip=ghostty-vt-56de3f0f-0026.xcframework.zip      sha256 0af2799f…e3e1
+engine_version=ghostty-56de3f0f+p0027/snapshot-1
+ghosttykit_zip=GhosttyKit-56de3f0f-0027.xcframework.zip     sha256 6ea778d5…09e2
+ghosttyvt_zip=ghostty-vt-56de3f0f-0027.xcframework.zip      sha256 b7ff6a7a…2c41
 ```
 
 `make engine`（`scripts/fetch-ghostty-engine.sh`）按它从本地目录取 zip、校验 sha256、解到 `BinaryTarget/`，旁边各留一个
@@ -160,8 +160,8 @@ Ghostty 提交 + 引擎补丁的最大编号 + 快照格式的修订号。远控
 
 ## 引擎补丁（`Patches/ghostty/`）
 
-上游 `Patches/ghostty/` 里的 `0001`–`0023` 原样用。我们加的三个（`0024`、`0025`、`0026`）接在后面，放进上游检出的同一个目录后 `build.sh` 会自动打上。
-这三个文件和编出现在这份二进制时用的逐字节相同，不要改（改了就对不上 `ENGINE.lock` 记的那份产物）。
+上游 `Patches/ghostty/` 里的 `0001`–`0023` 原样用。我们加的四个（`0024`–`0027`）接在后面，放进上游检出的同一个目录后 `build.sh` 会自动打上。
+这四个文件和编出现在这份二进制时用的逐字节相同，不要改（改了就对不上 `ENGINE.lock` 记的那份产物）。
 
 写我们自己的补丁要注意：上游的 `.sh` 补丁靠「自己加的那段文字原样还在」判断打没打过（`Script/support/anchored_edit.py`），
 `build.sh` 每个平台都把整个补丁栈再跑一遍。我们的补丁只要改到上游某个补丁加的文字里面，它下一遍就认不出自己、把那段再插一次
@@ -314,9 +314,21 @@ SSH（本机容器）进程内 2.9、经 `uterm-ssh` 4.8、经主机上的保持
 
 回归用例同 0025 那七组（34 个，1 个本来就跳过，其余全过）。
 
+### 0027 已有下划线的链接悬停时不改画成双线
+
+`0027-uterm-single-underline-on-link-hover.patch`，2026-12-03 加。文件：`src/renderer/generic.zig`（`rebuildCells` 里给链接定下划线那一段）。
+切在 Ghostty `56de3f0f` 上，`0001`–`0026` 都不碰这几行。
+
+上游的规则：指着的链接（按住 ⌘ 认出来的路径、网址，OSC 8 链接）没有下划线就画一条，**已经有一条的改画成两条**，好和不悬停时区分。
+Claude Code 输出的链接自己带下划线（SGR 4），按住 ⌘ 指上去就变成双下划线，user 看着像画重了（2026-12-03 报）。
+补丁改成：没有下划线的照旧加一条；已经有下划线的（单线、双线、波浪线等）保持原样。悬停靠手形指针和底部的地址提示看出来。
+只改渲染，快照格式没变（p0026 记进 `sameSnapshotFormat`）。
+
+回归用例：`GhosttyLinkHoverTests.testHoveringAnUnderlinedLinkKeepsASingleUnderline`（读真的 surface 画出来的像素，数链接格子里横跨整格的线）。
+
 ## GhosttyVt（libghostty-vt）
 
-- 和 GhosttyKit 同一棵打过 `0001`–`0026` 的源码树编出来（上游的 0022 给 `src/terminal/PageList.zig` 加了视口移动计数，
+- 和 GhosttyKit 同一棵打过 `0001`–`0027` 的源码树编出来（上游的 0022 给 `src/terminal/PageList.zig` 加了视口移动计数，
   所以 vt 也必须带上它；0023 只改 shader 和渲染器，0024 只改 surface 和渲染器）。
 - 三个 slice：`ios-arm64`、`ios-arm64-simulator`（只有 arm64，Intel Mac 上的模拟器链不了）、`macos-arm64_x86_64`。
 - 每个 slice 预链接成一个 `.o`（`Scripts/prelink-vt.sh`），只导出 209 个 `ghostty_*`，Zig 打包进来的 ubsan、memset、simdutf、
