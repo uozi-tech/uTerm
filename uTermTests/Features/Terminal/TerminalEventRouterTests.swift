@@ -74,4 +74,42 @@ final class TerminalEventRouterTests: XCTestCase {
         feed(shadow, "\u{1B}]133;A\u{07}")
         XCTAssertNil(router.tracker.display)
     }
+
+    /// 接了输入通道：查询在喂字节的那条线程上当场排进去（不等主线程，排在后面那些由 surface 答的查询前面），
+    /// 主线程上不再经 `sendToProgram` 答第二遍。
+    func testQueryIsAnsweredOnTheFeedingThreadThroughTheInputSink() async throws {
+        let (router, shadow, out) = make()
+        let sink = TerminalInputSink()
+        let (stream, continuation) = AsyncStream.makeStream(of: TerminalInputSink.Input.self)
+        sink.attach(continuation)
+        router.answerQueries(through: sink)
+
+        await Task.detached { shadow.feed(Data("\u{1B}]7501;?\u{1B}\\".utf8), asHistory: false) }.value
+        // 主线程这时还没轮到影子的事件：应答已经在队列里了。
+        continuation.finish()
+        var queued: [Data] = []
+        for await input in stream { if case .data(let data) = input { queued.append(data) } }
+        XCTAssertEqual(queued, [Data(ProgramStatusTracker.queryReply)])
+
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(out.sent.isEmpty, "已经当场答过，主线程上又答了一遍")
+        withExtendedLifetime(router) {}
+    }
+
+    /// 绑着远控镜像的输入通道不当场答（程序在被控的那台 Mac 上，由那边答），主线程上也照旧不答。
+    func testMirrorInputSinkDoesNotAnswerQueries() async throws {
+        let (router, shadow, out) = make(mirror: true)
+        let sink = TerminalInputSink()
+        let (stream, continuation) = AsyncStream.makeStream(of: TerminalInputSink.Input.self)
+        sink.attach(continuation, mirrorsRemoteGrid: true)
+        router.answerQueries(through: sink)
+
+        feed(shadow, "\u{1B}]7501;?\u{07}")
+        continuation.finish()
+        var queued: [Data] = []
+        for await input in stream { if case .data(let data) = input { queued.append(data) } }
+        XCTAssertTrue(queued.isEmpty)
+        XCTAssertTrue(out.sent.isEmpty)
+        withExtendedLifetime(router) {}
+    }
 }

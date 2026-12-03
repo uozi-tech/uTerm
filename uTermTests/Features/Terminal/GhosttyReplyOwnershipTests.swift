@@ -195,4 +195,32 @@ final class GhosttyReplyOwnershipTests: XCTestCase {
               + "没人答的 \(never.count) 个：\(never.prefix(10).map(printable))，泵 \(rig.session.outputPump.currentStats)")
         XCTAssertTrue(never.isEmpty, "这些查询没人答：\(never.prefix(10).map(printable))（共 \(never.count) 个）")
     }
+
+    /// Claude Code 启动时探测终端：`OSC 7501 ; ?` 后面跟一个 DA1 当兜底，DA1 的回答先到就认定终端不支持程序状态，
+    /// 整个会话都不再报（2.1.335 里记作 `probe: no reply to OSC 7501`）。uTerm 认不出 Agent，本机终端里 ⌘V 贴图就没反应。
+    /// surface 在 IO 线程上答 DA1、不经主线程（`directInput`），7501 的回答原来要先回主线程，主线程一忙就排到 DA1 后面。
+    /// 这里让主线程忙一阵（真实场景里是 SwiftUI 布局、别的窗格在画），看两个回答写给程序的先后。
+    func testProgramStatusQueryIsAnsweredBeforeTheDeviceAttributesQueryBehindIt() async throws {
+        await rig.feed("")
+        let before = await rig.backend.writtenData.count
+        await rig.backend.emitOutput(Data("\u{1B}]7501;?\u{1B}\\\u{1B}[c".utf8))
+        Self.blockMainThread(seconds: 0.3)
+
+        let statusReply = Array("\u{1B}]7501;".utf8)
+        let deviceAttributes = Array("\u{1B}[?62".utf8)
+        var bytes: [UInt8] = []
+        let answered = await rig.waitUntil(3) {
+            bytes = await self.rig.backend.writtenData.dropFirst(before).flatMap { [UInt8]($0) }
+            return bytes.firstRange(of: statusReply) != nil && bytes.firstRange(of: deviceAttributes) != nil
+        }
+        let printable = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\u{1B}", with: "ESC")
+        XCTAssertTrue(answered, "两个查询没都答：\(printable)")
+        guard let status = bytes.firstRange(of: statusReply), let device = bytes.firstRange(of: deviceAttributes) else { return }
+        XCTAssertLessThan(status.lowerBound, device.lowerBound, "7501 的回答排在 DA1 后面，Claude Code 会当终端不支持：\(printable)")
+    }
+
+    /// 同步占住主线程（测试是 `@MainActor` 的）：排进主队列的事这段时间都轮不到。
+    private static func blockMainThread(seconds: TimeInterval) {
+        Thread.sleep(forTimeInterval: seconds)
+    }
 }

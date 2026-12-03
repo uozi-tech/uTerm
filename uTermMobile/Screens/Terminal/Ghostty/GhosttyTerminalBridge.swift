@@ -187,6 +187,8 @@ final class GhosttyTerminalBridge {
             return true
         }
         link.onSurfaceInputSent = { [weak self] in self?.inputLog?.append($0) }
+        // OSC 7501 查询在喂字节的线程上当场答，排在 surface 答的 DA1 前面（见 `TerminalEventRouter`）。
+        link.events.answerQueries(through: input.direct)
         link.onShadowReply = { [weak self] in self?.userInput($0) }
         // 程序写剪贴板（OSC 52）：以影子为准。影子从快照还原时不解析字节、喂历史时不调，都不会再写。
         link.onClipboardWrite = { [weak self] in self?.pasteboard.string = $0 }

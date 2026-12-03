@@ -14,6 +14,7 @@ extension TerminalSession {
         events.onReport = { [weak self] in self?.checkTrueColorIfNeeded() }
         events.onStatusChanged = { [weak self] in self?.publishProgramStatus() }
         events.onEvent = { [weak self] in self?.handleShadowEvent($0) }
+        events.answerQueries(through: inputChannel.direct)
         events.install(on: shadow)
     }
 

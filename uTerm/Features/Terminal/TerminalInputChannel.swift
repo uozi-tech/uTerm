@@ -41,7 +41,7 @@ final class TerminalInputChannel {
     func bind(to backend: any TerminalBackend, sendingLatestSize: Bool) {
         unbind()
         let (inputs, continuation) = AsyncStream.makeStream(of: TerminalInputSink.Input.self)
-        direct.attach(continuation)
+        direct.attach(continuation, mirrorsRemoteGrid: backend.mirrorsRemoteGrid)
         boundBackend = backend
         Task.detached(priority: .userInitiated) {
             for await input in inputs {
@@ -136,6 +136,8 @@ nonisolated final class TerminalInputSink: @unchecked Sendable {
 
     private let lock = NSLock()
     private var continuation: AsyncStream<Input>.Continuation?
+    /// 绑着的后端是远控镜像（`TerminalBackend.mirrorsRemoteGrid`）：程序在被控的那台 Mac 上，查询由那边答。
+    private var mirrorsRemoteGrid = false
 
     var isAttached: Bool { lock.withLock { continuation != nil } }
 
@@ -154,10 +156,22 @@ nonisolated final class TerminalInputSink: @unchecked Sendable {
         }
     }
 
-    func attach(_ next: AsyncStream<Input>.Continuation) {
+    /// OSC 7501 查询的应答（`TerminalEventRouter.answerQueries(through:)`）：在影子解析到查询的那条线程上当场排进来，
+    /// 排在同一段输出里后面那些查询的应答前面——surface 答的那些在 IO 线程上直接进这条队列，不等主线程。
+    /// 没绑定、绑着的是远控镜像时不排，返回 false。
+    func answerProgramStatusQuery(_ reply: Data) -> Bool {
+        lock.withLock {
+            guard let continuation, !mirrorsRemoteGrid else { return false }
+            if case .enqueued = continuation.yield(.data(reply)) { return true }
+            return false
+        }
+    }
+
+    func attach(_ next: AsyncStream<Input>.Continuation, mirrorsRemoteGrid mirrors: Bool = false) {
         let previous = lock.withLock {
             let previous = continuation
             continuation = next
+            mirrorsRemoteGrid = mirrors
             return previous
         }
         previous?.finish()
@@ -167,6 +181,7 @@ nonisolated final class TerminalInputSink: @unchecked Sendable {
         let previous = lock.withLock {
             let previous = continuation
             continuation = nil
+            mirrorsRemoteGrid = false
             return previous
         }
         previous?.finish()

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 回到主线程做一件事（两端共用）：已经在主线程上就当场做——主线程上喂的字节（测试直接喂、`clearOutput`）要当场看到
 /// 结果；否则排进主队列。主队列是 FIFO：同一条线程先后排进去的事（击键、终端应答、影子的事件）到主线程上也是这个先后，
@@ -26,6 +27,10 @@ nonisolated enum TerminalMainHop {
 ///   一遍，应答就成了那边程序收到的多余输入、通知会在两台机器上各弹一次。所以状态、查询、提示符、通知一律不处理；
 ///   标题、响铃、未知 OSC 照常交给平台。
 /// - 查询的应答用 uTerm 自己那条最短的（`ProgramStatusTracker.queryReply`，缺省即全部支持），不用引擎拟的那条。
+/// - **查询当场答**（平台接了 `answerQueries(through:)` 时）：在喂字节的那条线程上、解析到查询时就排进输入通道，不回主线程。
+///   程序常在查询后面跟一个 DA1 当兜底（Claude Code 启动时的探测），DA1 归 surface 答，在 IO 线程上直接进输入通道；
+///   7501 的回答要是先回主线程，主线程一忙就排到 DA1 后面，Claude Code 认定终端不支持程序状态、整个会话不再报
+///   （uTerm 认不出 Agent，本机终端里 ⌘V 贴图没反应）。影子先于 surface 吃到这段字节，当场答就一定在前面。
 @MainActor
 final class TerminalEventRouter {
     private(set) var tracker = ProgramStatusTracker()
@@ -46,16 +51,28 @@ final class TerminalEventRouter {
     var onStatusChanged: () -> Void = {}
     /// 不归这里管的实时事件：标题、通知（镜像时不给）、响铃、未知 OSC。
     var onEvent: (ShadowTerminal.Event) -> Void = { _ in }
+    /// 查询当场答走的输入通道（见类型注释）。没接时照旧回主线程经 `sendToProgram` 答。
+    private nonisolated let querySink = OSAllocatedUnfairLock<TerminalInputSink?>(initialState: nil)
+
+    /// 查询在喂字节的那条线程上当场排进 `sink`（和 `sendToProgram` 是同一条输入通道）。远控镜像由 `sink` 拒掉。
+    nonisolated func answerQueries(through sink: TerminalInputSink) {
+        querySink.withLock { $0 = sink }
+    }
 
     /// 接到影子终端上（替换它原来的事件出口）。
     nonisolated func install(on shadow: ShadowTerminal) {
-        shadow.setEventHandler { [weak self, journal] event, isHistory in
+        shadow.setEventHandler { [weak self, journal, querySink] event, isHistory in
             journal.receive(event)
-            TerminalMainHop.run { self?.route(event, isHistory: isHistory) }
+            var answered = false
+            if !isHistory, case .programStatusQuery = event, let sink = querySink.withLock({ $0 }) {
+                answered = sink.answerProgramStatusQuery(Data(ProgramStatusTracker.queryReply))
+            }
+            TerminalMainHop.run { self?.route(event, isHistory: isHistory, queryAnswered: answered) }
         }
     }
 
-    func route(_ event: ShadowTerminal.Event, isHistory: Bool) {
+    /// `queryAnswered`：这条查询已经在喂字节的线程上答过了。
+    func route(_ event: ShadowTerminal.Event, isHistory: Bool, queryAnswered: Bool = false) {
         if isHistory {
             switch event {
             case .programStatus(let message): _ = tracker.receive(message, isLooking: false)
@@ -69,7 +86,7 @@ final class TerminalEventRouter {
             guard !isMirror() else { return }
             apply(message)
         case .programStatusQuery:
-            guard !isMirror() else { return }
+            guard !isMirror(), !queryAnswered else { return }
             apply(.query)
         case .promptStarted:
             guard !isMirror() else { return }
