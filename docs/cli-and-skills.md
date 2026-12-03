@@ -16,6 +16,7 @@
 | `uTerm/Core/Control/ControlSettings.swift` | `isEnabled` / `allowMutations` / `startupError`；`observe(_:)` 起停服务端 | ✅ |
 | `uTerm/Core/Control/ControlHandler.swift` | 门禁 + 按 `action.group` 分发 | ✅ |
 | `uTerm/Core/Control/ControlHandler+Hosts.swift` | 主机组（`hosts` / `host-key` / `trust` / `disconnect`）+ **主机解析与建连失败响应的唯一入口** | ✅ |
+| `uTerm/Core/Control/ControlHandler+HostsAdd.swift` | 主机组的建档动作：`hosts-add`（经 `HostDraft.save` 新建主机）、`keys`（列密钥的公开元数据）+ 密钥解析 | ✅ |
 | `uTerm/Core/Control/ControlHandler+Run.swift` | 执行组（`run` / `run-many` / `quick-commands` / `quick-run`） | ✅ |
 | `uTerm/Core/Control/ControlHandler+SFTP.swift` | 文件组十个 `sftp-*` 动作 | ✅ |
 | `uTerm/Core/Control/ControlHandler+Forward.swift` | 转发组（`forward-list` / `-start` / `-stop` / `-add` / `-remove`） | ✅ |
@@ -128,7 +129,7 @@ UTERM_CONTROL_SOCKET="$HOME/Library/Containers/com.uozi.uTerm/Data/Library/Appli
    socket，客户端看到「文件不存在」。除 `ping` 外一切动作都需要它
    （`ControlAction.requiresEnabled`）。
 2. **改动开关** `control.allowMutations`（默认关）。管一切「会改远端、写本地信任库或
-   触发副作用」的动作（`ControlAction.requiresMutation`）：`trust` / `run` /
+   触发副作用」的动作（`ControlAction.requiresMutation`）：`trust` / `hosts-add` / `run` /
    `run-many` / `quick-run` / SFTP 六个写动作 / `forward-start|stop|add|remove` /
    `terminal-send|open`。
    **`run` 有意归在这里**：shell 命令无法可靠分类读写，假的只读开关比没有更糟。
@@ -166,6 +167,13 @@ UTERM_CONTROL_SOCKET="$HOME/Library/Containers/com.uozi.uTerm/Data/Library/Appli
   不自启；`forward-remove` 拒绝删开着自启的规则（`rule_protected`）；技能文档要求只删自己建的。
   校验与界面编辑器同一套（`ForwardRuleDraft` 对齐 `ForwardEditorSheet.valid`，同侧冲突走
   `PortConflictChecker`，本机侧跨主机比、服务器侧只比同一台主机）。
+  例外（2026-12-03 起）：`hosts-add` 新建主机。Agent 帮用户开好一台云主机、要接着在上面干活时，
+  原先只能停下来让用户去界面填表。边界：只新建，不改不删；协议里没有密码、私钥、口令字段——密码登录
+  的主机建好后由用户在界面里填密码，私钥登录只能引用密钥管理里已有的 `SSHKey`（名字 / UUID /
+  `SHA256:` 指纹，指纹先于名字，重名回 `key_ambiguous`）；前置连接与命令行自动 sudo 不开放；
+  同名（忽略大小写）回 `host_exists`，免得之后 `-H` 只能靠 UUID。写入走界面同一个 `HostDraft.save`
+  （校验、分组补建、`sortOrder`、CloudKit 同步都一样）。密钥列表（`keys`）只回公开元数据，只读。
+- 导入私钥：会让私钥正文经过命令行与模型的上下文，不做。密钥不在密钥管理里时请用户在界面里导入。
 - 长驻流（`tail -f`、交互式 shell）—— 一问一答的 IPC 承载不了。
 
 ### 主机密钥
@@ -818,6 +826,7 @@ utermctl disconnect [-H H]
 | `Core/Remote/RemoteFileServiceTests.swift` | 被控端文件服务，临时目录里真做：列目录 / 属性 / 分段读写 / 新建不覆盖 / 原子写与 `ifMatch` / 建删改名 / 权限 / 复制 / 链接 / 哈希 / 扩展属性；按行读与截断落在行尾、`grep`（正则、字面量、上下文、过滤、上限）、`find`、目录树、`.gitignore`；`edit` 唯一性、补丁（试打 / 打上 / 冲突不留 `.rej`）、等变化不被调用前的写入骗到；跑命令的退出码 / 静默超时杀进程 / 总时长上限 / 只留结尾；坏请求回错误、文本应答压缩 | ✅ 25 例（git 那条沙盒里跳过） |
 | `Core/Remote/RemoteMacFilesEndToEndTests.swift` | 真实链路（本机回环、真握手配对）上的 `RemoteMacFileProvider`：浏览与改动、5 MiB 上传下载逐字节一致、错误类别过链路不丢、被控端关开关即拒绝且不断开、老版本本地挡住、断链时在途请求失败；命令行 handler（假的 `ControlRemoteMacs`）：列 / 读 / 搜、写 / 改 / 跑命令 / 超时、第二个开关、fd 传输与续传区间、找不到 Mac；文件窗口模型（从主目录开始、共享 `FileBrowserModel` 的进目录 / 建 / 传 / 改名 / 删、被拒与老版本的说明） | ✅ 13 例 |
 | `Core/Remote/RemoteFilesHarnessTests.swift` | 两台 Mac 联调夹具（默认跳过，`TEST_RUNNER_UTERM_FILES_HARNESS_SERVE` / `…_CONNECT`） | 手动 |
+| `Core/Control/ControlHostsAddHandlerTests.swift` | `hosts-add` 的门禁、和表单一致的字段与分组补建、密码登录不写钥匙串、跳板机与仅 SFTP、同名（忽略大小写）拒绝、缺字段 / 坏地址 / 坏端口 / 认证方式与密钥不一致、密钥按 UUID / 指纹 / 名字解析与歧义；`keys` 只读、新建在前、使用数、线格式里没有私钥字段 | ✅ 14 例 |
 | `Core/Control/ControlForwardHandlerTests.swift` | 规则解析（`HostResolver` 语义）+ 歧义、`forward-list` 拼装、`stop` 幂等、`start` 端口预检（规则冲突 vs 知名端口）、挑战补记进池、`.inactive` 立刻收工 | ✅ 25 例 |
 | `Services/SSH/Forwarding/ForwardingCoordinatorRelayTests.swift` | 会话复用时审批走**当前** relay；teardown / 未知主机一律拒绝 | ✅ 3 例 |
 | `Core/Control/ControlTerminalHandlerTests.swift` | 终端四动作的门禁与语义（真 `TerminalSession` + 离屏 `TerminalView`）、超长空白尾巴仍读得回内容、断开 / 释放的会话退出 `terminals` | ✅ 25 例 |

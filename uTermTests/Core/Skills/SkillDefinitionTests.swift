@@ -230,7 +230,7 @@ final class SkillDefinitionTests: XCTestCase {
     func testDocumentedSubcommandsExistInTheClient() throws {
         let script = try XCTUnwrap(String(data: repositoryFileData("scripts/utermctl"), encoding: .utf8))
         let documented = [
-            "ping", "hosts", "host-key", "trust", "run", "run-many",
+            "ping", "hosts", "keys", "host-key", "trust", "run", "run-many",
             "quick-commands", "quick-run", "sftp", "forward", "terminals",
             "terminal", "disconnect", "relay", "macs", "mac",
         ]

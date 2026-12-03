@@ -23,6 +23,11 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
     case hostKey = "host-key"
     /// 按 fingerprint 钉住写入 `KnownHost`。fingerprint 不匹配当前挑战 → `host_key_mismatch`。
     case trust = "trust"
+    /// 新建一台主机档案（`ControlHostSpec`），和界面里「新建主机」走同一个 `HostDraft.save`。
+    /// 不收密码、不收私钥：密码登录的主机建好后由用户在界面里填密码，私钥登录只能引用密钥管理里已有的密钥。
+    case hostsAdd = "hosts-add"
+    /// 列出密钥管理里的密钥：名字、算法、指纹、公钥注释，**不含私钥与口令**。
+    case keys = "keys"
 
     // MARK: 执行
 
@@ -147,7 +152,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
     /// 不改变 CLI 的写操作授权边界。
     public var requiresMutation: Bool {
         switch self {
-        case .trust, .run, .runMany, .quickRun,
+        case .trust, .hostsAdd, .run, .runMany, .quickRun,
              .sftpPut, .sftpMkdir, .sftpRm, .sftpRmdir, .sftpMv, .sftpChmod,
              .forwardStart, .forwardStop, .forwardAdd, .forwardRemove,
              .terminalSend, .terminalOpen,
@@ -155,7 +160,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .macRun, .macPut, .macMkdir, .macRm, .macRmdir, .macMv, .macChmod,
              .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macTouch:
             return true
-        case .ping, .hosts, .hostKey, .quickCommands,
+        case .ping, .hosts, .hostKey, .keys, .quickCommands,
              .sftpLs, .sftpStat, .sftpCat, .sftpGet,
              .forwardList,
              .terminals, .terminalRead, .terminalWait,
@@ -182,7 +187,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
     /// 分发到 `ControlHandler` 的哪一组 extension。
     public var group: ControlActionGroup {
         switch self {
-        case .hosts, .hostKey, .trust:
+        case .hosts, .hostKey, .trust, .hostsAdd, .keys:
             return .hosts
         case .run, .runMany, .quickCommands, .quickRun:
             return .exec
@@ -275,6 +280,8 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
     public var mac: ControlMacArguments?
     /// `forward-add`：新规则的类型与两头地址。
     public var forward: ControlForwardSpec?
+    /// `hosts-add`：新主机的档案内容。
+    public var profile: ControlHostSpec?
     /// `console-*`：控制台聊天的载荷。
     public var console: ConsoleWireRequest?
 
@@ -304,7 +311,8 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
         fingerprint: String? = nil,
         name: String? = nil,
         waitSeconds: Double? = nil,
-        forward: ControlForwardSpec? = nil
+        forward: ControlForwardSpec? = nil,
+        profile: ControlHostSpec? = nil
     ) {
         self.id = id
         self.action = action
@@ -332,6 +340,41 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
         self.name = name
         self.waitSeconds = waitSeconds
         self.forward = forward
+        self.profile = profile
+    }
+}
+
+/// `hosts-add` 的档案内容。字段与界面里的「新建主机」表单一一对应，**没有密码、私钥、口令字段**：
+/// 凭据不经命令行进出。`key` 按名字 / UUID / `SHA256:` 指纹引用密钥管理里已有的一把密钥。
+/// 前置 VPN、命令行自动 sudo 不开放，留给用户在界面里定。
+nonisolated public struct ControlHostSpec: Codable, Sendable, Equatable {
+    public var name: String
+    /// 地址（域名或 IP）。
+    public var address: String
+    /// 缺省 22。
+    public var port: Int?
+    public var username: String
+    /// `password` / `privateKey`。缺省：给了 `key` 就是 `privateKey`，否则 `password`。
+    public var auth: String?
+    /// 密钥管理里的密钥：名字、UUID 或 `SHA256:` 指纹。只有私钥认证要。
+    public var key: String?
+    public var group: String?
+    /// 跳板机：已保存主机的名字或 UUID。
+    public var jumpHost: String?
+    public var sftpOnly: Bool?
+
+    public init(name: String, address: String, port: Int? = nil, username: String,
+                auth: String? = nil, key: String? = nil, group: String? = nil,
+                jumpHost: String? = nil, sftpOnly: Bool? = nil) {
+        self.name = name
+        self.address = address
+        self.port = port
+        self.username = username
+        self.auth = auth
+        self.key = key
+        self.group = group
+        self.jumpHost = jumpHost
+        self.sftpOnly = sftpOnly
     }
 }
 
@@ -367,6 +410,8 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
     public var message: String
     public var app: ControlAppInfo?
     public var hosts: [ControlHostSnapshot]?
+    /// `keys`：密钥管理里的密钥；`key_ambiguous` 时是候选。永远不含私钥与口令。
+    public var keys: [ControlKeySnapshot]?
     public var hostKey: ControlHostKeyInfo?
     public var result: ControlRunResult?
     public var results: [ControlRunResult]?
@@ -395,6 +440,7 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
         message: String,
         app: ControlAppInfo? = nil,
         hosts: [ControlHostSnapshot]? = nil,
+        keys: [ControlKeySnapshot]? = nil,
         hostKey: ControlHostKeyInfo? = nil,
         result: ControlRunResult? = nil,
         results: [ControlRunResult]? = nil,
@@ -416,6 +462,7 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
         self.message = message
         self.app = app
         self.hosts = hosts
+        self.keys = keys
         self.hostKey = hostKey
         self.result = result
         self.results = results
@@ -436,6 +483,7 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
         message: String,
         app: ControlAppInfo? = nil,
         hosts: [ControlHostSnapshot]? = nil,
+        keys: [ControlKeySnapshot]? = nil,
         hostKey: ControlHostKeyInfo? = nil,
         result: ControlRunResult? = nil,
         results: [ControlRunResult]? = nil,
@@ -457,6 +505,7 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
             message: message,
             app: app,
             hosts: hosts,
+            keys: keys,
             hostKey: hostKey,
             result: result,
             results: results,
@@ -479,6 +528,7 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
         message: String,
         app: ControlAppInfo? = nil,
         hosts: [ControlHostSnapshot]? = nil,
+        keys: [ControlKeySnapshot]? = nil,
         hostKey: ControlHostKeyInfo? = nil,
         results: [ControlRunResult]? = nil,
         terminals: [ControlTerminalSnapshot]? = nil,
@@ -491,6 +541,7 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
             message: message,
             app: app,
             hosts: hosts,
+            keys: keys,
             hostKey: hostKey,
             results: results,
             rules: rules,
@@ -600,6 +651,33 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
         self.cliConnected = cliConnected
         self.activeForwards = activeForwards
         self.cliSudo = cliSudo
+    }
+}
+
+/// 密钥管理里的一把密钥（`keys` / `key_ambiguous` 的候选）。只有公开的元数据，**没有私钥与口令**。
+nonisolated public struct ControlKeySnapshot: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    /// 算法与位数，如 `ed25519` / `rsa 4096`。
+    public var type: String
+    /// `SHA256:…`。
+    public var fingerprint: String
+    /// 公钥末尾的注释。
+    public var comment: String?
+    /// 导入时自带口令（连接时由 uTerm 从钥匙串取）。
+    public var hasPassphrase: Bool
+    /// 有几台已保存的主机在用它。
+    public var hostCount: Int
+
+    public init(id: String, name: String, type: String, fingerprint: String,
+                comment: String? = nil, hasPassphrase: Bool, hostCount: Int) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.fingerprint = fingerprint
+        self.comment = comment
+        self.hasPassphrase = hasPassphrase
+        self.hostCount = hostCount
     }
 }
 
@@ -992,6 +1070,12 @@ nonisolated public enum ControlErrorCode: String, Codable, Sendable, CaseIterabl
     case host_not_found
     case host_ambiguous
     case host_sftp_only
+    /// `hosts-add`：已有同名主机（忽略大小写）。候选在 `hosts` 里。
+    case host_exists
+
+    // 密钥管理（`hosts-add --key`）
+    case key_not_found
+    case key_ambiguous
 
     // 主机密钥三态（响应里都带 fingerprint）
     case host_key_unknown

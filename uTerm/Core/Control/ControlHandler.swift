@@ -3,17 +3,24 @@ import SwiftData
 
 /// 一次动作失败的统一载体。抛给 `ControlHandler` 的分发层，由它翻成 `ControlResponse`。
 ///
-/// `hosts` 用于 `host_ambiguous` —— 把候选主机（带 UUID）一并回给 CLI，
-/// 技能文档教模型改用 UUID 重试。
+/// `hosts` 用于 `host_ambiguous` / `host_exists` —— 把候选主机（带 UUID）一并回给 CLI，
+/// 技能文档教模型改用 UUID 重试。`keys` 同理，给 `key_ambiguous`。
 nonisolated struct ControlFailure: Error, Sendable {
     let code: ControlErrorCode
     let message: String
     let hosts: [ControlHostSnapshot]?
+    let keys: [ControlKeySnapshot]?
 
-    init(code: ControlErrorCode, message: String, hosts: [ControlHostSnapshot]? = nil) {
+    init(
+        code: ControlErrorCode,
+        message: String,
+        hosts: [ControlHostSnapshot]? = nil,
+        keys: [ControlKeySnapshot]? = nil
+    ) {
         self.code = code
         self.message = message
         self.hosts = hosts
+        self.keys = keys
     }
 
     static func notImplemented(_ what: String) -> ControlFailure {
@@ -153,7 +160,8 @@ final class ControlHandler {
                 id: request.id,
                 code: failure.code,
                 message: failure.message,
-                hosts: await decorated(failure.hosts, deps)
+                hosts: await decorated(failure.hosts, deps),
+                keys: failure.keys
             )
         } catch {
             return .failure(

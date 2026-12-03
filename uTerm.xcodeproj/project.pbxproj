@@ -185,6 +185,7 @@
 				Core/Control/ControlHandler.swift,
 				"Core/Control/ControlHandler+Forward.swift",
 				"Core/Control/ControlHandler+Hosts.swift",
+				"Core/Control/ControlHandler+HostsAdd.swift",
 				"Core/Control/ControlHandler+Mac.swift",
 				"Core/Control/ControlHandler+Relay.swift",
 				"Core/Control/ControlHandler+Run.swift",

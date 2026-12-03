@@ -64,6 +64,10 @@ DEFAULT_PAYLOADS = {
                      "socket": "/tmp/x.sock", "controlEnabled": True,
                      "mutationsEnabled": False, "openHosts": ["prod-web"]}},
     "hosts": {"hosts": [HOST]},
+    "hosts-add": {"hosts": [HOST]},
+    "keys": {"keys": [{"id": "K-1", "name": "deploy", "type": "ed25519",
+                       "fingerprint": "SHA256:kkk", "comment": "me@laptop",
+                       "hasPassphrase": False, "hostCount": 2}]},
     "host-key": {"hostKey": {"host": "prod-web", "algorithm": "ssh-ed25519",
                              "fingerprint": "SHA256:abc", "status": "known",
                              "firstTrustedAt": "2026-01-01T00:00:00Z"}},
@@ -560,6 +564,28 @@ def exercise(server, root, rejecting):
 
     run_cli(server, ["hosts", "--format", "table"])
     equal(last(server)["action"], "hosts", "hosts action")
+    check("profile" not in last(server), "列主机不带 profile")
+
+    run_cli(server, ["hosts", "add", "-n", "umail-gcp", "-a", "34.92.238.35", "-u", "ubuntu",
+                     "-k", "SHA256:kkk", "-g", "prod", "-J", "bastion", "-p", "2222"])
+    equal(last(server)["action"], "hosts-add", "hosts add → hosts-add")
+    equal(last(server)["profile"], {"name": "umail-gcp", "address": "34.92.238.35", "username": "ubuntu",
+                                    "port": 2222, "key": "SHA256:kkk", "group": "prod",
+                                    "jumpHost": "bastion"}, "hosts-add 的档案内容")
+    check("host" not in last(server), "地址不走 host 字段（那是已保存主机的名字）")
+    run_cli(server, ["hosts", "add", "--name", "nas", "--address", "nas.local", "--user", "admin",
+                     "--auth", "password", "--sftp-only"])
+    equal(last(server)["profile"], {"name": "nas", "address": "nas.local", "username": "admin",
+                                    "auth": "password", "sftpOnly": True}, "密码登录 + 仅 SFTP")
+    before = len(server.requests)
+    run_cli(server, ["hosts", "add", "-n", "x", "-a", "h"], expect_exit=2)
+    run_cli(server, ["hosts", "add", "-n", "x", "-a", "h", "-u", "u", "--auth", "certificate"], expect_exit=2)
+    equal(len(server.requests), before, "缺用户名 / 认证方式不对的 add 不发请求")
+
+    run_cli(server, ["keys"])
+    equal(last(server)["action"], "keys", "keys action")
+    proc = run_cli(server, ["keys", "--format", "table"])
+    check("SHA256:kkk" in proc.stdout and "hostCount" in proc.stdout, "keys 表有指纹与使用数")
 
     run_cli(server, ["host-key", "-H", "prod-web"])
     equal(last(server)["host"], "prod-web", "host-key 带 host")
@@ -902,6 +928,7 @@ def exercise(server, root, rejecting):
     cases = [
         ("control_disabled", 3), ("mutations_disabled", 3), ("host_sftp_only", 3),
         ("host_not_found", 4), ("host_ambiguous", 4), ("rule_not_found", 4),
+        ("key_not_found", 4), ("key_ambiguous", 4), ("host_exists", 1),
         ("terminal_ambiguous", 4), ("file_not_found", 4),
         ("connect_failed", 5), ("auth_failed", 5), ("host_key_unknown", 5),
         ("host_key_changed", 5), ("weak_algorithms", 5), ("forward_failed", 5),

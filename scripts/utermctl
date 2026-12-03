@@ -168,6 +168,61 @@ TRANSLATIONS = {
         "透過正在執行的 uTerm 使用其已儲存的主機執行指令、讀寫檔案、啟停轉送",
         "起動中の uTerm に保存されたホストでコマンドの実行、ファイルの読み書き、転送の開始・停止を行います",
         "실행 중인 uTerm에 저장된 호스트로 명령 실행, 파일 읽기·쓰기, 포워딩 시작·중지"),
+    "新建一台主机（不收密码与私钥：密码在 uTerm 里填，私钥引用密钥管理里已有的）": (
+        "Create a host (no passwords or private keys here: enter the password in uTerm, or reference a key already in Key Manager)",
+        "新增一台主機（不收密碼與私密金鑰：密碼在 uTerm 裡填，私密金鑰引用金鑰管理裡已有的）",
+        "ホストを新規作成します（パスワードや秘密鍵は受け付けません。パスワードは uTerm で入力し、秘密鍵は鍵の管理にある既存の鍵を指定します）",
+        "호스트를 새로 만듭니다(암호와 개인 키는 받지 않습니다. 암호는 uTerm에서 입력하고, 개인 키는 키 관리에 있는 기존 키를 지정하세요)"),
+    "主机名（不能与已有主机重名）": (
+        "Host name (must not match an existing host)",
+        "主機名稱（不能與已有主機重名）",
+        "ホスト名（既存のホストと同じ名前は使えません）",
+        "호스트 이름(기존 호스트와 같은 이름은 쓸 수 없음)"),
+    "地址：域名或 IP": (
+        "Address: domain name or IP",
+        "位址：網域名稱或 IP",
+        "アドレス：ドメイン名または IP",
+        "주소: 도메인 이름 또는 IP"),
+    "端口，默认 22": (
+        "Port, 22 by default",
+        "連接埠，預設 22",
+        "ポート（既定は 22）",
+        "포트, 기본값 22"),
+    "登录用户名": (
+        "Login user name",
+        "登入使用者名稱",
+        "ログインユーザ名",
+        "로그인 사용자 이름"),
+    "认证方式；缺省时给了 --key 就是 privateKey，否则 password": (
+        "Authentication method; by default privateKey when --key is given, otherwise password",
+        "認證方式；預設時給了 --key 就是 privateKey，否則 password",
+        "認証方式。省略時は --key を指定すれば privateKey、それ以外は password",
+        "인증 방식. 생략하면 --key를 주었을 때 privateKey, 아니면 password"),
+    "密钥管理里的密钥：名字、UUID 或 SHA256: 指纹（`utermctl keys` 列出）": (
+        "A key in Key Manager: name, UUID, or SHA256: fingerprint (`utermctl keys` lists them)",
+        "金鑰管理裡的金鑰：名稱、UUID 或 SHA256: 指紋（`utermctl keys` 列出）",
+        "鍵の管理にある鍵：名前、UUID または SHA256: フィンガープリント（`utermctl keys` で一覧）",
+        "키 관리에 있는 키: 이름, UUID 또는 SHA256: 지문(`utermctl keys`로 목록 확인)"),
+    "分组名": (
+        "Group name",
+        "群組名稱",
+        "グループ名",
+        "그룹 이름"),
+    "跳板机：已保存主机的名字或 UUID": (
+        "Jump host: name or UUID of a saved host",
+        "跳板主機：已儲存主機的名稱或 UUID",
+        "踏み台ホスト：保存済みホストの名前または UUID",
+        "점프 호스트: 저장된 호스트의 이름 또는 UUID"),
+    "仅 SFTP：只传文件，不开终端、不执行命令": (
+        "SFTP only: transfer files only, no terminal and no commands",
+        "僅 SFTP：只傳檔案，不開終端機、不執行指令",
+        "SFTP のみ：ファイル転送だけで、ターミナルもコマンド実行も使いません",
+        "SFTP 전용: 파일 전송만 하고 터미널과 명령 실행은 쓰지 않음"),
+    "列出密钥管理里的密钥（不含私钥）": (
+        "List the keys in Key Manager (no private keys)",
+        "列出金鑰管理裡的金鑰（不含私密金鑰）",
+        "鍵の管理にある鍵を一覧表示（秘密鍵は含みません）",
+        "키 관리에 있는 키 목록(개인 키 제외)"),
     "主机名或 UUID": (
         "Host name or UUID",
         "主機名稱或 UUID",
@@ -1686,7 +1741,22 @@ def build_parser():
         return p
 
     add("ping", _("探活并报告版本与两个开关的状态"))
-    add("hosts", _("列出已保存的主机"))
+    hosts = add("hosts", _("列出已保存的主机"))
+    # `hosts` 不带子命令时照旧是列表；`hosts add` 新建一台。
+    hosts_sub = hosts.add_subparsers(dest="hosts_action")
+    p = hosts_sub.add_parser("add", parents=[shared],
+                             help=_("新建一台主机（不收密码与私钥：密码在 uTerm 里填，私钥引用密钥管理里已有的）"))
+    p.add_argument("--name", "-n", required=True, help=_("主机名（不能与已有主机重名）"))
+    p.add_argument("--address", "-a", required=True, help=_("地址：域名或 IP"))
+    p.add_argument("--port", "-p", type=int, help=_("端口，默认 22"))
+    p.add_argument("--user", "-u", required=True, help=_("登录用户名"))
+    p.add_argument("--auth", choices=("password", "privateKey"),
+                   help=_("认证方式；缺省时给了 --key 就是 privateKey，否则 password"))
+    p.add_argument("--key", "-k", help=_("密钥管理里的密钥：名字、UUID 或 SHA256: 指纹（`utermctl keys` 列出）"))
+    p.add_argument("--group", "-g", help=_("分组名"))
+    p.add_argument("--jump-host", "-J", help=_("跳板机：已保存主机的名字或 UUID"))
+    p.add_argument("--sftp-only", action="store_true", help=_("仅 SFTP：只传文件，不开终端、不执行命令"))
+    add("keys", _("列出密钥管理里的密钥（不含私钥）"))
     add("host-key", _("查一台主机在信任库里的记录"), host=True)
 
     p = add("trust", _("按指纹钉住一台主机的密钥"), host=True)
@@ -2059,9 +2129,22 @@ def forward_spec(args):
     return spec
 
 
+def host_spec(args):
+    spec = {"name": args.name, "address": args.address, "username": args.user}
+    if args.port is not None:
+        spec["port"] = args.port
+    for field, key in (("auth", "auth"), ("key", "key"), ("group", "group"), ("jump_host", "jumpHost")):
+        value = getattr(args, field, None)
+        if value:
+            spec[key] = value
+    if args.sftp_only:
+        spec["sftpOnly"] = True
+    return spec
+
+
 def resolved_action(args):
     """把 `sftp ls` / `forward list` / `terminal read` 拼成协议里的 kebab action。"""
-    for group in ("sftp", "forward", "terminal", "relay", "mac"):
+    for group in ("hosts", "sftp", "forward", "terminal", "relay", "mac"):
         leaf = getattr(args, group + "_action", None)
         if args.action == group and leaf:
             return "%s-%s" % (group, leaf)
@@ -2112,6 +2195,8 @@ def make_request(args):
     if action == "forward-add":
         request["name"] = args.name
         request["forward"] = forward_spec(args)
+    if action == "hosts-add":
+        request["profile"] = host_spec(args)
     if action == "quick-run":
         # 协议里 `name` 是按名字指定的显式入口，`command` 也接受「快捷命令的名字 / id」。
         # 两个都填，服务端读哪个都对。
@@ -3622,6 +3707,7 @@ def octal(value):
 TABLES = [
     ("hosts", ["name", "host", "port", "username", "authMethod", "group", "jumpHost",
                "sftpOnly", "cliSudo", "cliConnected", "activeForwards", "id"]),
+    ("keys", ["name", "type", "fingerprint", "comment", "hasPassphrase", "hostCount", "id"]),
     ("rules", ["name", "serverName", "kind", "listenHost", "listenPort", "destHost",
                "destPort", "status", "autostart", "bytesIn", "bytesOut", "id"]),
     ("terminals", ["title", "serverName", "windowKind", "isKeyWindowFocused",

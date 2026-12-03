@@ -1,6 +1,6 @@
 ---
 name: uterm
-description: 通过 uTerm（没开时客户端会按需在后台启动它）使用用户已保存的 SSH 主机：执行远程命令（单机 run、多机并行 run-many、快捷命令、按指纹信任主机密钥）；经 SFTP 读写远程文件（列目录、读文本、下载上传大文件并断点续传、建目录、删除、改名、改权限）；新建、启停、删除端口转发规则（-L / -R / SOCKS）并看状态流量；查看与读取用户开着的终端会话、往会话注入文本、开新终端窗口跑要人交互的命令（sudo 密码、[Y/n] 确认）并等结果；在已保存主机上部署 / 更新 uTerm 自建中继（uterm-relay，手机跨网络连 Mac 用）并导入、测通；经远控链路访问配对过的另一台 Mac（不用 SSH）：读写文件、按行读代码、grep / find / 目录树、上传下载与同步目录、打补丁、跑命令；反过来，在一台被远程控制着的 Mac 的终端里读写用户手边那台 Mac 共享出来的文件夹。当需要在服务器上跑命令、排查线上问题、传文件、打通到内网数据库或服务的隧道、知道用户终端上正在发生什么、或要读写用户另一台 Mac（包括正在远程控制这台 Mac 的那台）上的项目文件，而手头没有主机地址、密码或私钥时使用。
+description: 通过 uTerm（没开时客户端会按需在后台启动它）使用用户已保存的 SSH 主机，也能新建主机档案（私钥登录引用密钥管理里已有的密钥，密码由用户在 uTerm 里填）：执行远程命令（单机 run、多机并行 run-many、快捷命令、按指纹信任主机密钥）；经 SFTP 读写远程文件（列目录、读文本、下载上传大文件并断点续传、建目录、删除、改名、改权限）；新建、启停、删除端口转发规则（-L / -R / SOCKS）并看状态流量；查看与读取用户开着的终端会话、往会话注入文本、开新终端窗口跑要人交互的命令（sudo 密码、[Y/n] 确认）并等结果；在已保存主机上部署 / 更新 uTerm 自建中继（uterm-relay，手机跨网络连 Mac 用）并导入、测通；经远控链路访问配对过的另一台 Mac（不用 SSH）：读写文件、按行读代码、grep / find / 目录树、上传下载与同步目录、打补丁、跑命令；反过来，在一台被远程控制着的 Mac 的终端里读写用户手边那台 Mac 共享出来的文件夹。当需要在服务器上跑命令、排查线上问题、传文件、打通到内网数据库或服务的隧道、知道用户终端上正在发生什么、或要读写用户另一台 Mac（包括正在远程控制这台 Mac 的那台）上的项目文件，而手头没有主机地址、密码或私钥时使用。
 ---
 
 # 用 uTerm 操作远程主机
@@ -96,9 +96,9 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 | 开关 | 管什么 | 关着时的错误码 |
 |---|---|---|
 | 启用命令行接口 | 一切（关着时连 socket 都没有，见上一节） | `uterm_not_running`（途中被关是 `control_disabled`） |
-| 允许执行命令与写入 | `run` / `run-many` / `quick-run` / `trust` / SFTP 写 / 转发的增删与启停 / `terminal send` / `terminal open` / `relay import` / `mac run` 与 `mac` 的写操作 | `mutations_disabled` |
+| 允许执行命令与写入 | `run` / `run-many` / `quick-run` / `trust` / `hosts add` / SFTP 写 / 转发的增删与启停 / `terminal send` / `terminal open` / `relay import` / `mac run` 与 `mac` 的写操作 | `mutations_disabled` |
 
-只读的 `hosts` / `host-key` / `sftp ls|stat|cat|get` / `forward list` / `terminals` /
+只读的 `hosts` / `keys` / `host-key` / `sftp ls|stat|cat|get` / `forward list` / `terminals` /
 `terminal read|wait` / `relay check` / `relay install-command` / `macs` / `mac` 的读与搜索只要第一个开关。
 
 `run` **有意**归在第二个开关下：shell 命令无法可靠地分成读和写（`cat` 能读密钥、
@@ -128,6 +128,33 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 - `cliConnected: true` 说明命令行这边已经握着连接，下一条命令会快。
 - `cliSudo: true` 说明用户允许命令行对这台主机 `run --sudo`；`false` 时别加 `--sudo`。
 - `group` 是用户自己的分组名（如「生产」「测试」），在挑主机时比名字更能说明风险。
+
+## 新建主机
+
+用户要你「把这台服务器加进 uTerm」时用 `hosts add`。它和界面里「新建主机」走同一段保存逻辑
+（同一套校验、分组、排序，随 iCloud 同步到用户的其它设备）。**命令行不收密码、不收私钥**：
+
+```sh
+# 私钥登录：--key 引用「密钥管理」里已有的一把密钥（名字、UUID 或 SHA256: 指纹）
+"$UTERMCTL" keys --format table
+"$UTERMCTL" hosts add -n umail-gcp -a 34.92.238.35 -u ubuntu -k "SHA256:…" -g prod
+
+# 密码登录：只建档案，密码请用户在 uTerm 里编辑这台主机时填
+"$UTERMCTL" hosts add -n nas -a nas.local -u admin
+
+# 其它选项：-p 端口（默认 22）、-J 跳板机（已保存主机的名字或 UUID）、--sftp-only、
+# --auth password|privateKey（缺省：给了 --key 就是 privateKey）
+```
+
+- 成功时 `hosts[0]` 是新主机，`id` 就是之后 `-H` 用的 UUID。新主机还没信任过主机密钥，
+  第一条 `run` 照常回 `host_key_unknown`，按「主机密钥」一节让用户核对指纹再 `trust`。
+- `keys` 只回名字、算法、指纹、公钥注释、有几台主机在用，**没有私钥**。密钥常有重名
+  （同一把导入两次），用指纹或 UUID 指定最稳；名字匹配到多把回 `key_ambiguous` 并列出候选。
+- 要用的密钥不在密钥管理里（比如只在 `~/.ssh` 里）时，**不要**去读私钥文件，也没有导入私钥的
+  命令：请用户在 uTerm 的「密钥」里导入或生成一把，再用 `keys` 找到它。
+- 名字已被占用（忽略大小写）回 `host_exists`，`hosts` 里是撞名的那台。先确认它是不是就是要加的
+  那台，别换个相近的名字再建一台重复的。
+- 命令行只能**新建**，不能改、不能删主机，也不能设置前置连接、命令行自动 sudo 这类长期定性。
 
 ## 跑命令
 
@@ -327,7 +354,8 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
   SwiftData 存储、不要试图从任何响应里找密码。协议里根本没有导出凭据的字段，找不到
   是设计如此。
 - **不要改用户的主机档案 / 密钥 / 转发规则**。命令行只消费这些定性，改要用户在
-  界面里做。唯一的例外是转发规则的**新建**与**删除你自己建的**（见
+  界面里做。例外只有两个：用户要你加主机时 `hosts add` **新建**一台（不改、不删已有的），
+  以及转发规则的**新建**与**删除你自己建的**（见
   [references/forward.md](references/forward.md)）：用户已有的规则一条都不要删。
 - 生产主机上先只读（`systemctl status`、`journalctl -n`、`df -h`、`ps`），确认清楚
   再动。改之前留一手（备份文件、记下原值）。
@@ -348,6 +376,9 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 | `app_not_ready` | uTerm 还在启动，稍后重试 |
 | `host_not_found` | 没有这个名字/UUID 的主机 |
 | `host_ambiguous` | 名字匹配到多条，改用响应里列出的 `id` |
+| `host_exists` | `hosts add`：已有同名主机（忽略大小写），撞名的那台在 `hosts` 里 |
+| `key_not_found` | `hosts add --key`：密钥管理里没有这把密钥（`keys` 看有哪些） |
+| `key_ambiguous` | `hosts add --key`：匹配到多把密钥，改用响应 `keys` 里的 `id` 或指纹 |
 | `host_sftp_only` | 该主机被标记为仅 SFTP，不能执行命令或操作终端 |
 | `host_key_unknown` | 主机密钥没信任过 —— 拿 fingerprint 问用户，再 `trust` |
 | `host_key_mismatch` | `trust` 给的指纹与当前挑战不符 |
@@ -374,7 +405,7 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 | 退出码 | 含义 |
 |---|---|
 | `0` | 成功 |
-| `1` | 其它：`operation_failed`、`invalid_request`、`port_in_use`、`rule_exists`、`file_exists`、`checksum_mismatch` 等 |
+| `1` | 其它：`operation_failed`、`invalid_request`、`port_in_use`、`rule_exists`、`host_exists`、`file_exists`、`checksum_mismatch` 等 |
 | `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、本地文件读写失败、客户端自己的前置检查没过 |
 | `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable` |
 | `4` | 找不到 / 有歧义（`*_not_found` / `*_ambiguous`） |

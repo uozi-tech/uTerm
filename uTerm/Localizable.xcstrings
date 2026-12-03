@@ -6039,6 +6039,112 @@
         }
       }
     },
+    "「%@」匹配到不止一把密钥，改用响应里的 UUID 或指纹重试" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يطابق «%@» أكثر من مفتاح واحد. أعد المحاولة باستخدام UUID أو البصمة من الاستجابة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ passt auf mehr als einen Schlüssel. Versuche es erneut mit einer UUID oder einem Fingerabdruck aus der Antwort."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” matches more than one key. Retry with a UUID or fingerprint from the response."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” coincide con más de una clave. Vuelve a intentarlo con un UUID o una huella de la respuesta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » correspond à plusieurs clés. Réessayez avec l'UUID ou l'empreinte de la réponse."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” corrisponde a più di una chiave. Riprova con un UUID o un'impronta della risposta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」に一致する鍵が複数あります。レスポンス内の UUID またはフィンガープリントで再試行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’과(와) 일치하는 키가 여러 개입니다. 응답에 있는 UUID나 지문으로 다시 시도하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” komt overeen met meer dan één sleutel. Probeer opnieuw met een UUID of vingerafdruk uit het antwoord."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@” pasuje do więcej niż jednego klucza. Spróbuj ponownie z UUID lub odciskiem z odpowiedzi."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” corresponde a mais de uma chave. Tente de novo com um UUID ou uma impressão digital da resposta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» соответствует нескольким ключам. Повторите с UUID или отпечатком из ответа."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%@” matchar mer än en nyckel. Försök igen med ett UUID eller fingeravtryck från svaret."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” birden fazla anahtarla eşleşiyor. Yanıttaki UUID veya parmak iziyle yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» відповідає кільком ключам. Повторіть із UUID або відбитком із відповіді."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” khớp với nhiều hơn một khóa. Hãy thử lại bằng UUID hoặc dấu vân tay trong phản hồi."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」符合不只一把金鑰，改用回應裡的 UUID 或指紋重試"
+          }
+        }
+      }
+    },
     "「%@」匹配到多条会话：%@。请用完整 id。" : {
       "localizations" : {
         "ar" : {
@@ -52576,6 +52682,112 @@
         }
       }
     },
+    "hosts-add 缺少主机内容（名字、地址、用户名）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأمر hosts-add يفتقد بيانات المضيف (الاسم والعنوان واسم المستخدم)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bei hosts-add fehlt der Host (Name, Adresse, Benutzername)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add is missing the host (name, address, user name)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A hosts-add le falta el host (nombre, dirección, nombre de usuario)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'hôte (nom, adresse, nom d'utilisateur) est manquant pour hosts-add."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add manca l'host (nome, indirizzo, nome utente)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add にホストの内容（名前、アドレス、ユーザ名）がありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add에 호스트 내용(이름, 주소, 사용자 이름)이 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add mist de host (naam, adres, gebruikersnaam)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add wymaga hosta (nazwy, adresu, nazwy użytkownika)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add está sem o host (nome, endereço, nome de usuário)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В hosts-add не указан хост (имя, адрес, имя пользователя)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add saknar värd (namn, adress, användarnamn)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add için sunucu bilgisi (ad, adres, kullanıcı adı) eksik."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У hosts-add бракує хоста (імені, адреси, імені користувача)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add thiếu thông tin máy chủ (tên, địa chỉ, tên người dùng)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hosts-add 缺少主機內容（名稱、位址、使用者名稱）"
+          }
+        }
+      }
+    },
     "HTTP %@：%@" : {
       "localizations" : {
         "ar" : {
@@ -86453,6 +86665,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主機沒有確認寫入，請檢查登入 shell 和主目錄的寫入權限"
+          }
+        }
+      }
+    },
+    "主机没能保存" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر حفظ المضيف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Host konnte nicht gesichert werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The host couldn't be saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar el host."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d'enregistrer l'hôte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile salvare l'host."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストを保存できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트를 저장하지 못했습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De host kon niet worden bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się zapisać hosta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível salvar o host."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить хост."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Värden kunde inte sparas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucu kaydedilemedi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося зберегти хост."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không lưu được máy chủ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機沒能儲存"
           }
         }
       }
@@ -158065,6 +158383,112 @@
         }
       }
     },
+    "密码登录的主机不用 --key；要用密钥登录就去掉 --auth password" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المضيفات التي تسجّل الدخول بكلمة مرور لا تقبل --key. لتسجيل الدخول بمفتاح، احذف --auth password."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hosts mit Passwort-Anmeldung nehmen kein --key. Für die Anmeldung mit einem Schlüssel lass --auth password weg."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hosts that sign in with a password don't take --key. To sign in with a key, drop --auth password."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los hosts que inician sesión con contraseña no admiten --key. Para iniciar sesión con una clave, quita --auth password."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les hôtes qui se connectent par mot de passe n'acceptent pas --key. Pour vous connecter avec une clé, retirez --auth password."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli host che accedono con password non accettano --key. Per accedere con una chiave, togli --auth password."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスワードでログインするホストには --key は不要です。鍵でログインするなら --auth password を外してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호로 로그인하는 호스트에는 --key를 쓰지 않습니다. 키로 로그인하려면 --auth password를 빼세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hosts die met een wachtwoord inloggen nemen geen --key. Laat --auth password weg om met een sleutel in te loggen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hosty logujące się hasłem nie przyjmują --key. Aby logować się kluczem, usuń --auth password."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hosts que entram com senha não aceitam --key. Para entrar com uma chave, remova --auth password."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для хостов со входом по паролю --key не нужен. Чтобы входить по ключу, уберите --auth password."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Värdar som loggar in med lösenord tar inte --key. Ta bort --auth password för att logga in med en nyckel."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parolayla oturum açan sunucular --key almaz. Anahtarla oturum açmak için --auth password'ü kaldırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для хостів із входом за паролем --key не потрібен. Щоб входити за ключем, приберіть --auth password."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ đăng nhập bằng mật khẩu không dùng --key. Để đăng nhập bằng khóa, hãy bỏ --auth password."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密碼登入的主機不用 --key；要用金鑰登入就拿掉 --auth password"
+          }
+        }
+      }
+    },
     "密钥" : {
       "comment" : "工具栏按钮：打开密钥管理",
       "localizations" : {
@@ -159452,6 +159876,112 @@
         }
       }
     },
+    "密钥数：%lld" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدد المفاتيح: %lld"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüssel: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keys: %lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claves: %lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clés : %lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiavi: %lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鍵の数：%lld"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키 개수: %lld"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleutels: %lld"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klucze: %lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaves: %lld"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключей: %lld"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nycklar: %lld"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anahtar sayısı: %lld"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключів: %lld"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Số khóa: %lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "金鑰數：%lld"
+          }
+        }
+      }
+    },
     "密钥数据编码失败" : {
       "localizations" : {
         "ar" : {
@@ -159660,6 +160190,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "金鑰管理"
+          }
+        }
+      }
+    },
+    "密钥管理里没有「%@」（跑 `utermctl keys` 看有哪些）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يوجد «%@» في إدارة المفاتيح (شغّل `utermctl keys` لعرض المتاح)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In der Schlüsselverwaltung gibt es kein „%@“ (`utermctl keys` zeigt, was vorhanden ist)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key Manager has no “%@” (run `utermctl keys` to see what's there)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El gestor de claves no tiene “%@” (ejecuta `utermctl keys` para ver cuáles hay)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le gestionnaire de clés ne contient pas « %@ » (lancez `utermctl keys` pour voir ce qu'il y a)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Gestione chiavi non c'è “%@” (esegui `utermctl keys` per vedere quali ci sono)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鍵の管理に「%@」はありません（`utermctl keys` で一覧を確認できます）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키 관리에 ‘%@’이(가) 없습니다(`utermctl keys`로 목록을 확인하세요)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleutelbeheer heeft geen “%@” (voer `utermctl keys` uit om te zien wat er is)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W menedżerze kluczy nie ma „%@” (uruchom `utermctl keys`, aby zobaczyć listę)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Gerenciador de chaves não tem “%@” (rode `utermctl keys` para ver quais existem)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В управлении ключами нет «%@» (запустите `utermctl keys`, чтобы посмотреть список)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyckelhanteraren har ingen ”%@” (kör `utermctl keys` för att se vilka som finns)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anahtar Yöneticisi'nde “%@” yok (neler olduğunu görmek için `utermctl keys` çalıştırın)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У керуванні ключами немає «%@» (запустіть `utermctl keys`, щоб переглянути список)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quản lý khóa không có “%@” (chạy `utermctl keys` để xem có những gì)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "金鑰管理裡沒有「%@」（執行 `utermctl keys` 看有哪些）"
+          }
+        }
+      }
+    },
+    "密钥管理里还没有密钥（在 uTerm 的「密钥」里生成或导入一把后再试）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد مفاتيح في إدارة المفاتيح بعد (أنشئ مفتاحًا أو استورده من «المفاتيح» في uTerm ثم أعد المحاولة)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Schlüsselverwaltung enthält noch keine Schlüssel (erzeuge oder importiere einen unter „Schlüssel“ in uTerm und versuche es dann erneut)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key Manager has no keys yet (generate or import one under Keys in uTerm, then try again)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El gestor de claves aún no tiene claves (genera o importa una en «Claves» de uTerm y vuelve a intentarlo)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le gestionnaire de clés est encore vide (générez ou importez une clé dans « Clés » de uTerm, puis réessayez)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestione chiavi non contiene ancora chiavi (generane o importane una in “Chiavi” di uTerm, poi riprova)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鍵の管理にまだ鍵がありません（uTerm の「鍵」で生成または読み込んでから再試行してください）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키 관리에 아직 키가 없습니다(uTerm의 ‘키’에서 하나를 생성하거나 가져온 뒤 다시 시도하세요)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleutelbeheer heeft nog geen sleutels (maak of importeer er een onder Sleutels in uTerm en probeer het opnieuw)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menedżer kluczy nie ma jeszcze kluczy (wygeneruj lub zaimportuj klucz w sekcji „Klucze” w uTerm i spróbuj ponownie)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Gerenciador de chaves ainda não tem chaves (gere ou importe uma em “Chaves” no uTerm e tente de novo)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В управлении ключами пока нет ключей (создайте или импортируйте ключ в разделе «Ключи» uTerm и повторите)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyckelhanteraren har inga nycklar än (skapa eller importera en under Nycklar i uTerm och försök igen)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anahtar Yöneticisi'nde henüz anahtar yok (uTerm'deki Anahtarlar bölümünde bir tane oluşturup veya içe aktarıp yeniden deneyin)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У керуванні ключами ще немає ключів (створіть або імпортуйте ключ у розділі «Ключі» uTerm і повторіть)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quản lý khóa chưa có khóa nào (hãy tạo hoặc nhập một khóa trong mục Khóa của uTerm rồi thử lại)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "金鑰管理裡還沒有金鑰（在 uTerm 的「金鑰」裡產生或匯入一把後再試）"
           }
         }
       }
@@ -177321,6 +178063,218 @@
         }
       }
     },
+    "已新建主机「%@」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إنشاء المضيف «%@»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host „%@“ angelegt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Created host “%@”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se creó el host “%@”."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hôte « %@ » créé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” creato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト「%@」を作成しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 ‘%@’을(를) 만들었습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” aangemaakt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utworzono hosta „%@”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” criado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%@» создан."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Värden ”%@” har skapats."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” sunucusu oluşturuldu."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%@» створено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tạo máy chủ “%@”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已新增主機「%@」"
+          }
+        }
+      }
+    },
+    "已新建主机「%@」。它用密码登录，请在 uTerm 里编辑这台主机填上密码后再连接。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إنشاء المضيف «%@». يسجّل الدخول بكلمة مرور: عدّل هذا المضيف في uTerm وأدخل كلمة المرور قبل الاتصال."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host „%@“ angelegt. Er meldet sich mit einem Passwort an: Bearbeite den Host in uTerm und gib das Passwort ein, bevor du dich verbindest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Created host “%@”. It signs in with a password: edit this host in uTerm and enter the password before connecting."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se creó el host “%@”. Inicia sesión con contraseña: edita este host en uTerm e introduce la contraseña antes de conectarte."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hôte « %@ » créé. Il se connecte par mot de passe : modifiez cet hôte dans uTerm et saisissez le mot de passe avant de vous connecter."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” creato. Accede con una password: modifica questo host in uTerm e inserisci la password prima di connetterti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト「%@」を作成しました。パスワードでログインするホストなので、uTerm でこのホストを編集してパスワードを入力してから接続してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 ‘%@’을(를) 만들었습니다. 암호로 로그인하는 호스트이므로 uTerm에서 이 호스트를 편집해 암호를 입력한 뒤 연결하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” aangemaakt. Deze logt in met een wachtwoord: wijzig de host in uTerm en vul het wachtwoord in voordat je verbindt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utworzono hosta „%@”. Loguje się hasłem: edytuj tego hosta w uTerm i wpisz hasło przed połączeniem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host “%@” criado. Ele entra com senha: edite este host no uTerm e informe a senha antes de conectar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%@» создан. Он входит по паролю: отредактируйте этот хост в uTerm и введите пароль перед подключением."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Värden ”%@” har skapats. Den loggar in med lösenord: redigera värden i uTerm och ange lösenordet innan du ansluter."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” sunucusu oluşturuldu. Parolayla oturum açıyor: bağlanmadan önce uTerm'de bu sunucuyu düzenleyip parolayı girin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост «%@» створено. Він входить за паролем: відредагуйте цей хост в uTerm і введіть пароль перед підключенням."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tạo máy chủ “%@”. Máy chủ này đăng nhập bằng mật khẩu: hãy sửa máy chủ trong uTerm và nhập mật khẩu trước khi kết nối."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已新增主機「%@」。它用密碼登入，請在 uTerm 裡編輯這台主機填上密碼後再連線。"
+          }
+        }
+      }
+    },
     "已暂停，回到 uTerm 查看最新状态" : {
       "localizations" : {
         "ar" : {
@@ -178169,6 +179123,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已有同名群組"
+          }
+        }
+      }
+    },
+    "已有名为「%@」的主机，换一个名字再建" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوجد مضيف باسم «%@» بالفعل. اختر اسمًا آخر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es gibt bereits einen Host namens „%@“. Wähle einen anderen Namen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A host named “%@” already exists. Pick another name."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya existe un host llamado “%@”. Elige otro nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un hôte nommé « %@ » existe déjà. Choisissez un autre nom."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esiste già un host chiamato “%@”. Scegli un altro nome."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」という名前のホストがすでにあります。別の名前で作成してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’이라는 이름의 호스트가 이미 있습니다. 다른 이름으로 만드세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er bestaat al een host met de naam “%@”. Kies een andere naam."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host o nazwie „%@” już istnieje. Wybierz inną nazwę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já existe um host chamado “%@”. Escolha outro nome."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост с именем «%@» уже есть. Выберите другое имя."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det finns redan en värd som heter ”%@”. Välj ett annat namn."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” adlı bir sunucu zaten var. Başka bir ad seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост з назвою «%@» уже є. Виберіть іншу назву."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã có máy chủ tên “%@”. Hãy chọn tên khác."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已有名為「%@」的主機，換一個名稱再建"
           }
         }
       }
@@ -221027,6 +222087,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增主機…"
+          }
+        }
+      }
+    },
+    "新建主机要给齐名字、地址和用户名" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج المضيف الجديد إلى اسم وعنوان واسم مستخدم."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein neuer Host braucht Namen, Adresse und Benutzernamen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A new host needs a name, an address, and a user name."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un host nuevo necesita nombre, dirección y nombre de usuario."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un nouvel hôte nécessite un nom, une adresse et un nom d'utilisateur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un nuovo host richiede nome, indirizzo e nome utente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストの新規作成には名前、アドレス、ユーザ名がすべて必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 호스트에는 이름, 주소, 사용자 이름이 모두 필요합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een nieuwe host heeft een naam, adres en gebruikersnaam nodig."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nowy host wymaga nazwy, adresu i nazwy użytkownika."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um host novo precisa de nome, endereço e nome de usuário."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для нового хоста нужны имя, адрес и имя пользователя."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En ny värd behöver namn, adress och användarnamn."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni sunucu için ad, adres ve kullanıcı adı gerekir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для нового хоста потрібні назва, адреса та ім'я користувача."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ mới cần có tên, địa chỉ và tên người dùng."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增主機要給齊名稱、位址和使用者名稱"
           }
         }
       }
@@ -290524,6 +291690,112 @@
         }
       }
     },
+    "私钥登录要用 --key 指定密钥管理里的一把密钥（`utermctl keys` 列出可用的）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتطلب تسجيل الدخول بمفتاح أن تحدد بـ --key مفتاحًا من إدارة المفاتيح (`utermctl keys` يعرضها)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für die Anmeldung mit Schlüssel muss --key einen Schlüssel aus der Schlüsselverwaltung angeben (`utermctl keys` listet sie auf)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key sign-in needs --key to name a key in Key Manager (`utermctl keys` lists them)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para iniciar sesión con clave, indica con --key una clave del gestor de claves (`utermctl keys` las muestra)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion par clé nécessite --key pour désigner une clé du gestionnaire de clés (`utermctl keys` les liste)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'accesso con chiave richiede --key per indicare una chiave di Gestione chiavi (`utermctl keys` le elenca)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "秘密鍵でのログインには --key で鍵の管理にある鍵を指定してください（`utermctl keys` で一覧）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 키로 로그인하려면 --key로 키 관리에 있는 키를 지정하세요(`utermctl keys`로 목록 확인)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inloggen met een sleutel vereist --key met een sleutel uit Sleutelbeheer (`utermctl keys` toont ze)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logowanie kluczem wymaga wskazania w --key klucza z menedżera kluczy (`utermctl keys` je wyświetla)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para entrar com chave, indique com --key uma chave do Gerenciador de chaves (`utermctl keys` lista as disponíveis)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для входа по ключу укажите через --key ключ из управления ключами (`utermctl keys` покажет список)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inloggning med nyckel kräver att --key anger en nyckel i nyckelhanteraren (`utermctl keys` listar dem)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anahtarla oturum açmak için --key ile Anahtar Yöneticisi'ndeki bir anahtarı belirtin (`utermctl keys` listeler)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для входу за ключем вкажіть через --key ключ із керування ключами (`utermctl keys` покаже список)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đăng nhập bằng khóa cần --key chỉ định một khóa trong Quản lý khóa (`utermctl keys` liệt kê các khóa)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私密金鑰登入要用 --key 指定金鑰管理裡的一把金鑰（`utermctl keys` 列出可用的）"
+          }
+        }
+      }
+    },
     "私钥解析成功，但无法生成密钥库所需的公钥或指纹元数据。" : {
       "localizations" : {
         "ar" : {
@@ -317650,6 +318922,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "認證方式"
+          }
+        }
+      }
+    },
+    "认证方式只能是 password 或 privateKey，收到的是「%@」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجب أن تكون طريقة المصادقة password أو privateKey، وليس «%@»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anmeldemethode muss password oder privateKey sein, nicht „%@“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The authentication method must be password or privateKey, not “%@”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El método de autenticación debe ser password o privateKey, no “%@”."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La méthode d'authentification doit être password ou privateKey, pas « %@ »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il metodo di autenticazione deve essere password o privateKey, non “%@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認証方式は password か privateKey のどちらかです（受け取った値：「%@」）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인증 방식은 password 또는 privateKey만 쓸 수 있습니다. 받은 값: ‘%@’"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De authenticatiemethode moet password of privateKey zijn, niet “%@”."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metoda uwierzytelniania musi być password albo privateKey, a nie „%@”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O método de autenticação deve ser password ou privateKey, não “%@”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Способ аутентификации должен быть password или privateKey, а не «%@»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autentiseringsmetoden måste vara password eller privateKey, inte ”%@”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kimlik doğrulama yöntemi password ya da privateKey olmalı, “%@” değil."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спосіб автентифікації має бути password або privateKey, а не «%@»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phương thức xác thực phải là password hoặc privateKey, không phải “%@”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認證方式只能是 password 或 privateKey，收到的是「%@」"
           }
         }
       }

@@ -308,7 +308,8 @@ final class ControlProtocolTests: XCTestCase {
     /// 门禁矩阵的真值源。改动作分类必须同时改这里，否则测试红。
     func testGatingMatrixMatchesTheSpec() {
         let mutating: Set<ControlAction> = [
-            .trust, .run, .runMany, .quickRun,
+            // 新建主机档案会写库（并经 CloudKit 同步出去）；列密钥只读。
+            .trust, .hostsAdd, .run, .runMany, .quickRun,
             .sftpPut, .sftpMkdir, .sftpRm, .sftpRmdir, .sftpMv, .sftpChmod,
             .forwardStart, .forwardStop, .forwardAdd, .forwardRemove,
             .terminalSend, .terminalOpen,
@@ -372,6 +373,16 @@ final class ControlProtocolTests: XCTestCase {
     func testFileExistsIsPartOfTheErrorContract() {
         XCTAssertTrue(ControlErrorCode.allCases.contains(.file_exists))
         XCTAssertEqual(ControlErrorCode.file_exists.rawValue, "file_exists")
+    }
+
+    /// `hosts-add` / `keys` 的错误码（客户端按后缀把 `key_*` 映射成「找不到 / 歧义」那一档）。
+    func testHostsAddCodesArePartOfTheErrorContract() {
+        XCTAssertEqual(ControlErrorCode.host_exists.rawValue, "host_exists")
+        XCTAssertEqual(ControlErrorCode.key_not_found.rawValue, "key_not_found")
+        XCTAssertEqual(ControlErrorCode.key_ambiguous.rawValue, "key_ambiguous")
+        XCTAssertEqual(ControlAction.hostsAdd.group, .hosts)
+        XCTAssertEqual(ControlAction.keys.group, .hosts)
+        XCTAssertFalse(ControlAction.keys.requiresMutation)
     }
 
     func testLimitsAreOrdered() {

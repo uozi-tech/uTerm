@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 
 /// 主机组：`hosts` / `host-key` / `trust`（外加 misc 组的 `disconnect`，它也按主机走）。
+/// 建档的 `hosts-add` / `keys` 在 `ControlHandler+HostsAdd.swift`。
 ///
 /// 这个文件同时是**主机解析的唯一入口**：所有其它组要拿 `ServerProfile` 都得走
 /// `resolveHost(_:)`，从而共享同一套三级匹配与歧义规则，也共享 `sftpOnly` 硬规则。
@@ -18,6 +19,10 @@ extension ControlHandler {
             return try hostKeyResponse(request, deps)
         case .trust:
             return try await trustResponse(request, deps)
+        case .hostsAdd:
+            return try await hostsAddResponse(request, deps)
+        case .keys:
+            return keysResponse(request, deps)
         default:
             throw ControlFailure(
                 code: .invalid_request,
