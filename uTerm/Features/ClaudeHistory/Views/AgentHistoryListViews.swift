@@ -535,13 +535,15 @@ struct AgentHistoryRowMenuContent<Extras: View>: View {
             Button { if let file { onRename(file) } } label: {
                 Label(AgentHistoryText.renameSession, systemImage: "pencil")
             }
+        // 图标同标题行的「拷贝」菜单（`AgentTranscriptCopyItems`）：拷贝文字是两页纸，会话 ID 是 #。
+        // 别用 `textformat`：它跟着界面语言换字形，中文下画出来是「格式」两个字（`LocalizedSymbolLintTests`）。
         case .copyTitle:
             Button { AgentHistoryPasteboard.copy(title) } label: {
-                Label(AgentHistoryText.copySessionTitle, systemImage: "textformat")
+                Label(AgentHistoryText.copySessionTitle, systemImage: "doc.on.doc")
             }
         case .copySessionID:
             Button { if let file { AgentHistoryPasteboard.copy(file.sessionID) } } label: {
-                Label(AgentHistoryText.copySessionID, systemImage: "doc.on.doc")
+                Label(AgentHistoryText.copySessionID, systemImage: "number")
             }
         case .delete:
             Button(role: .destructive) { if let file { onDelete(file) } } label: {
