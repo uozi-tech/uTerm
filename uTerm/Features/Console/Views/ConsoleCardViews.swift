@@ -225,8 +225,7 @@ private struct ConsolePlanOptionButton: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(hovering && isEnabled ? UD.accent.opacity(0.45) : UD.border))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(UD.border))
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -235,7 +234,7 @@ private struct ConsolePlanOptionButton: View {
         .pointerStyle(isEnabled ? .link : nil)
     }
 
-    /// 平时只有一圈线（控制台里少用灰底，用线分区）；悬停时才铺一层浅底。
+    /// 平时只有一圈线（控制台里少用灰底，用线分区）；悬停时只铺一层浅底，线不变色（蓝线叠灰底不好看）。
     private var background: Color { hovering && isEnabled ? UD.fillFaint : .clear }
 }
 
