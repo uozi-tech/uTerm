@@ -53,6 +53,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.controlEnabled, "control.enabled"),
         (DefaultsKey.controlAllowMutations, "control.allowMutations"),
         (DefaultsKey.controlLinkToLocalBin, "control.linkToLocalBin"),
+        (DefaultsKey.controlSudoHosts, "control.sudoHosts"),
         (DefaultsKey.backgroundLaunchAtLogin, "background.launchAtLogin"),
         (DefaultsKey.backgroundAllowOnDemandLaunch, "background.allowOnDemandLaunch"),
         (DefaultsKey.remoteEnabled, "remote.enabled"),
