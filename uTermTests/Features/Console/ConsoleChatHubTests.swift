@@ -217,16 +217,123 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertEqual(events.first?.text, "Thank you!")
     }
 
-    /// 同一份计划再发一次：老卡片上没处理的项作废，按钮不再能点。
-    func testResentPlanExpiresTheOldCard() async throws {
+    /// 同一份计划再发一次：老卡片上没处理的项转到新卡片上，按钮不再能点。
+    func testResentPlanRetiresTheOldCard() async throws {
         let hub = makeHub()
         let old = try postPlan(hub)
         _ = try postPlan(hub)
         XCTAssertEqual(hub.items.first(where: { $0.id == old.id })?.itemStates?["pr#123"]?.status,
-                       ConsoleWire.ItemStatus.expired)
+                       ConsoleWire.ItemStatus.superseded)
         hub.planAction(itemID: old.id, key: "pr#123", action: .approve)
         let events = await hub.poll(cursor: 0, waitSeconds: 0).events
         XCTAssertEqual(events, [])
+    }
+
+    /// 用户报的（2026-12-04）：Claude 把一项挪到另一张卡片上（新的 plan_id、同一个键），老卡片上那一项一直「已批准，待执行」
+    /// 或者一直待批（p94g），分不清做没做。新卡片用了同一个键时，老卡片上还没结果的这一项转到新卡片；有结果的、别的项不动。
+    func testNewCardWithTheSameKeySupersedesOpenItemsOnOlderCards() throws {
+        let hub = makeHub()
+        let first = try postPlan(hub, id: "plan-1")
+        hub.planAction(itemID: first.id, key: "pr#123", action: .approve)
+        let second = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-2", title: "Follow-up", items: [ConsolePlanItem(key: "issue#7", summary: "reply", draft: "Hi")])),
+                                                files: []))
+        hub.planAction(itemID: second.id, key: "issue#7", action: .edit, editedDraft: "Hello")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "pr#123", status: ConsoleWire.ItemStatus.inProgress, note: "subagent")), files: [])
+
+        _ = try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-3", title: "Again", items: [
+                ConsolePlanItem(key: "pr#123", summary: "merge at new head"),
+                ConsolePlanItem(key: "issue#7", summary: "reply"),
+            ])), files: [])
+        let firstStates = try XCTUnwrap(hub.items.first { $0.id == first.id }?.itemStates)
+        XCTAssertEqual(firstStates["pr#123"]?.status, ConsoleWire.ItemStatus.superseded, "执行中的也转走")
+        XCTAssertEqual(firstStates["pr#123"]?.note, "subagent", "原来的说明留着")
+        XCTAssertNil(firstStates["ghsa:GHSA-x"], "新卡片上没有的项、又不是同一份计划：不动")
+        let secondState = try XCTUnwrap(hub.items.first { $0.id == second.id }?.itemStates?["issue#7"])
+        XCTAssertEqual(secondState.status, ConsoleWire.ItemStatus.superseded, "改过措辞、还待批的也转走")
+        XCTAssertEqual(secondState.draft, "Hello")
+        XCTAssertEqual(hub.waitingCount, 3, "只剩新卡片上的两项和老卡片上那项有争议的")
+    }
+
+    /// 同一份计划再发一次、新卡片里没有了的项：待批的作废（改过措辞的也算），批准过的不动（Claude 可能还在做）。
+    func testResentPlanExpiresPendingItemsItDropped() throws {
+        let hub = makeHub()
+        let old = try postPlan(hub, id: "plan-1")
+        hub.planAction(itemID: old.id, key: "pr#123", action: .edit, editedDraft: "Thanks a lot!")
+        _ = try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-1", title: "Triage", items: [ConsolePlanItem(key: "issue#9", summary: "new")])), files: [])
+        let states = try XCTUnwrap(hub.items.first { $0.id == old.id }?.itemStates)
+        XCTAssertEqual(states["pr#123"]?.status, ConsoleWire.ItemStatus.expired)
+        XCTAssertEqual(states["ghsa:GHSA-x"]?.status, ConsoleWire.ItemStatus.expired)
+
+        let approved = try postPlan(hub, id: "plan-4")
+        hub.planAction(itemID: approved.id, key: "pr#123", action: .approve)
+        _ = try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-4", title: "Triage", items: [ConsolePlanItem(key: "issue#9", summary: "new")])), files: [])
+        XCTAssertEqual(hub.items.first { $0.id == approved.id }?.itemStates?["pr#123"]?.status,
+                       ConsoleWire.ItemStatus.approved)
+    }
+
+    /// 改措辞没改（和原来一字不差）不发：那不是改措辞，像是在找「批准」（2026-12-03 #2178）。
+    func testEditWithUnchangedDraftIsIgnored() async throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        hub.planAction(itemID: card.id, key: "pr#123", action: .edit, editedDraft: " Thanks!\n")
+        XCTAssertNil(hub.items.last?.itemStates?["pr#123"])
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events, [])
+        XCTAssertTrue(ConsoleDraftEdit.isSubmittable("Thanks!!", current: "Thanks!"))
+        XCTAssertFalse(ConsoleDraftEdit.isSubmittable("  ", current: "Thanks!"))
+    }
+
+    /// 用户报的（2026-12-04）：有争议的项卡片上只有「改措辞 / 跳过」，没法批准，只能跳过。Claude 核实完了用
+    /// `card_update` 的 `contested: false` 解除，同一张卡片上「批准」回来、能批准。
+    func testCardUpdateClearsContestedSoTheItemCanBeApproved() async throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        hub.planAction(itemID: card.id, key: "ghsa:GHSA-x", action: .approve)
+        var events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events, [], "有争议：不能批准")
+
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "ghsa:GHSA-x", status: ConsoleWire.ItemStatus.pending, note: "re-verified",
+            draft: "Accepted as Low 3.3", contested: false)), files: [])
+        let item = try XCTUnwrap(hub.planItem(itemID: card.id, key: "ghsa:GHSA-x"))
+        XCTAssertNil(item.contested)
+        XCTAssertEqual(hub.items.last?.itemStates?["ghsa:GHSA-x"]?.draft, "Accepted as Low 3.3")
+        hub.planAction(itemID: card.id, key: "ghsa:GHSA-x", action: .approve)
+        events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.action), ["approve"])
+
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "pr#123", status: ConsoleWire.ItemStatus.pending, contested: true)), files: [])
+        XCTAssertEqual(hub.planItem(itemID: card.id, key: "pr#123")?.contested, true, "也能标上")
+    }
+
+    /// 对不上卡片的 `card_update` 报错、什么都不改（以前不吭声，Claude 以为改上了）。
+    func testCardUpdateRejectsUnknownPlanItemOrStatus() throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        let before = hub.items
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-x", itemKey: "pr#123", status: ConsoleWire.ItemStatus.executed)), files: [])) { error in
+            XCTAssertEqual(error as? ConsoleCardUpdateError, .unknownPlan("plan-x"))
+        }
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "pr#999", status: ConsoleWire.ItemStatus.executed)), files: [])) { error in
+            guard case .unknownItem("pr#999", planID: "plan-1", keys: let keys) = error as? ConsoleCardUpdateError else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertEqual(keys, ["pr#123", "ghsa:GHSA-x"])
+        }
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "pr#123", status: "done")), files: [])) { error in
+            XCTAssertEqual(error as? ConsoleCardUpdateError, .unknownStatus("done"))
+        }
+        XCTAssertEqual(hub.items, before)
+        XCTAssertEqual(hub.itemStatus(itemID: card.id, key: "pr#123"), ConsoleWire.ItemStatus.pending)
     }
 
     func testCardUpdateShowsTheOutcome() throws {
@@ -464,6 +571,18 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertTrue(response.ok, response.message)
         XCTAssertEqual(response.console?.attachment?.name, "shot.png")
         XCTAssertEqual(try Data(contentsOf: target), Data([1, 2, 3]))
+    }
+
+    /// 对不上卡片的 `card_update` 经服务端回失败，桥接据此报错给 Claude（不再回「updated」）。
+    func testRefusedCardUpdateIsAFailureResponse() async throws {
+        let hub = makeHub()
+        _ = try postPlan(hub)
+        let post = ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-x", itemKey: "pr#123", status: ConsoleWire.ItemStatus.executed))
+        let response = await service(for: hub).handle(request(.consolePost,
+                                                             ConsoleWireRequest(console: hub.consoleID.uuidString, post: post)))
+        XCTAssertFalse(response.ok)
+        XCTAssertTrue(response.message.contains("plan-x"), response.message)
     }
 
     func testUnknownConsoleAndForeignActionsAreRejected() async {

@@ -147,6 +147,21 @@ final class RemoteConsoleTests: XCTestCase {
         XCTAssertEqual(events.map(\.option), ["keep"])
     }
 
+    /// 旧手机不认「执行中」「已转到新卡片」，照出按钮：按了 Mac 回错误（以前不吭声、什么都没发生）。
+    func test_buttons_on_items_no_longer_pending_are_refused() async throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "P1", title: "1 项", items: [ConsolePlanItem(key: "pr#1", summary: "merge")])), files: []))
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "P1", itemKey: "pr#1", status: ConsoleWire.ItemStatus.inProgress)), files: [])
+        let reply = await ConsoleRemote.perform(RemoteConsoleRequest(action: .planAction, console: profile.id, item: card.id,
+                                                                     key: "pr#1", planAction: "skip"),
+                                                store: store, runtime: runtime, allowed: true)
+        XCTAssertNotNil(reply.error)
+        XCTAssertEqual(hub.itemStatus(itemID: card.id, key: "pr#1"), ConsoleWire.ItemStatus.inProgress)
+    }
+
     /// 用户报的：控制台的 Claude 会话（跑 Workflow 的那个）Mac 的 Code 标签页里藏着，iPhone 上却在历史列表里多出一行、
     /// 和顶上的控制台重复——设备不知道哪些会话是控制台的。列表里每个控制台带上它用过的会话 ID。
     func test_catalog_carries_the_console_session_ids() throws {

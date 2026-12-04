@@ -233,8 +233,9 @@ final class ConsoleChatHub {
         }
         var draft: String?
         if action == .edit {
-            draft = editedDraft?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let draft, !draft.isEmpty else { return }
+            let current = items[index].itemStates?[key]?.draft ?? planItem.draft ?? ""
+            guard let edited = editedDraft, ConsoleDraftEdit.isSubmittable(edited, current: current) else { return }
+            draft = edited.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         var states = items[index].itemStates ?? [:]
         switch action {
@@ -335,29 +336,36 @@ final class ConsoleChatHub {
         case ConsoleWire.PostKind.planCard:
             guard var plan = post.plan, !plan.items.isEmpty else { return nil }
             plan.items = plan.items.filter { ConsoleWire.isPlanItemKey($0.key) }.map { $0.normalizingOptions() }
-            // 同一份计划再发一次（Claude 改了内容）：老卡片作废，新卡片接着。
-            for index in items.indices where items[index].plan?.planID == plan.planID {
-                var states = items[index].itemStates ?? [:]
-                for planItem in items[index].plan?.items ?? [] where states[planItem.key] == nil {
-                    states[planItem.key] = ConsoleItemState(status: ConsoleWire.ItemStatus.expired)
-                }
-                items[index].itemStates = states
-            }
+            supersedeOlderCards(by: plan)
             let item = ConsoleChatItem(role: .claude, kind: .plan, text: post.text ?? plan.title, plan: plan, itemStates: [:])
             items.append(item)
             changed()
             return item
         case ConsoleWire.PostKind.cardUpdate:
-            guard let update = post.update,
-                  let index = items.lastIndex(where: { $0.plan?.planID == update.planID }) else { return nil }
+            // 对不上的一律报错：桥接把错误交给 Claude。以前不吭声，Claude 以为改上了（2026-12-03 填错 plan_id，
+            // 那一项在卡片上一直「已批准，待执行」）。
+            guard let update = post.update else { throw ConsoleCardUpdateError.unknownPlan("") }
+            guard let index = items.lastIndex(where: { $0.plan?.planID == update.planID }),
+                  let plan = items[index].plan else { throw ConsoleCardUpdateError.unknownPlan(update.planID) }
+            guard let itemIndex = plan.items.firstIndex(where: { $0.key == update.itemKey }) else {
+                throw ConsoleCardUpdateError.unknownItem(update.itemKey, planID: update.planID,
+                                                         keys: plan.items.map(\.key))
+            }
+            guard ConsoleWire.ItemStatus.all.contains(update.status) else {
+                throw ConsoleCardUpdateError.unknownStatus(update.status)
+            }
             var states = items[index].itemStates ?? [:]
             let previous = states[update.itemKey]
             // 选项只认卡片上有的；没给就留着按下时记的那个。
-            let planItem = items[index].plan?.items.first { $0.key == update.itemKey }
-            let option = planItem?.option(update.option)?.id ?? previous?.option
+            let option = plan.items[itemIndex].option(update.option)?.id ?? previous?.option
             states[update.itemKey] = ConsoleItemState(status: update.status, note: update.note,
                                                       draft: update.draft ?? previous?.draft, option: option)
-            items[index].itemStates = states
+            var item = items[index]
+            item.itemStates = states
+            if let contested = update.contested {
+                item.plan?.items[itemIndex].contested = contested ? true : nil
+            }
+            items[index] = item
             changed()
             return items[index]
         case ConsoleWire.PostKind.permissionRequest:
@@ -395,6 +403,44 @@ final class ConsoleChatHub {
             // 新版桥接的新种类：旧 App 不认，忽略，不报错（线格式只加不改）。
             return nil
         }
+    }
+
+    /// 新来一张卡片，老卡片上还没结果的项让位：
+    /// - 新卡片用了同一个键的（Claude 把这件事挪到了新卡片上，或者重发）→ `superseded`，老卡片上的按钮收掉、批准不再算数；
+    /// - 同一份计划（`planID` 相同）再发一次、新卡片里没有了的待批项 → `expired`。批准过的不动：Claude 可能还在做。
+    /// 以前只看「同一份计划、一下都没按过的项」：换了 `planID` 的新卡片不管老卡片，老卡片上的「已批准，待执行」、
+    /// 改过措辞的待批项一直挂着，分不清做没做（2026-12-04 用户报）。
+    private func supersedeOlderCards(by plan: ConsolePlanCard) {
+        let keys = Set(plan.items.map(\.key))
+        for index in items.indices {
+            guard let old = items[index].plan else { continue }
+            var states = items[index].itemStates ?? [:]
+            var touched = false
+            for planItem in old.items {
+                let previous = states[planItem.key]
+                let status = previous?.status ?? ConsoleWire.ItemStatus.pending
+                guard ConsoleWire.ItemStatus.isOpen(status) else { continue }
+                let next: String
+                if keys.contains(planItem.key) {
+                    next = ConsoleWire.ItemStatus.superseded
+                } else if old.planID == plan.planID, status == ConsoleWire.ItemStatus.pending {
+                    next = ConsoleWire.ItemStatus.expired
+                } else {
+                    continue
+                }
+                states[planItem.key] = ConsoleItemState(status: next, note: previous?.note, draft: previous?.draft,
+                                                        option: previous?.option)
+                touched = true
+            }
+            if touched { items[index].itemStates = states }
+        }
+    }
+
+    /// 某张卡片上某一项现在的状态。卡片或项不存在时 nil。
+    func itemStatus(itemID: String, key: String) -> String? {
+        guard let item = items.first(where: { $0.id == itemID }),
+              item.plan?.items.contains(where: { $0.key == key }) == true else { return nil }
+        return item.itemStates?[key]?.status ?? ConsoleWire.ItemStatus.pending
     }
 
     /// 已读回执：只改用户自己的消息；已读不退回排队；不认识的状态不收。
@@ -518,6 +564,26 @@ nonisolated enum ConsoleAttachmentImport {
             return try storage.store(data, name: name, mime: nil)
         } catch ConsoleAttachmentError.tooLarge {
             throw Failure(name: name, reason: .tooLarge)
+        }
+    }
+}
+
+/// `card_update` 对不上卡片。说明是给 Claude 看的（经桥接变成工具调用的错误），所以用英文、不进文案目录。
+nonisolated enum ConsoleCardUpdateError: LocalizedError, Equatable {
+    case unknownPlan(String)
+    case unknownItem(String, planID: String, keys: [String])
+    case unknownStatus(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unknownPlan(let planID):
+            "no plan card with plan_id \"\(planID)\" in this chat; nothing was updated. "
+                + "Use the plan_id of the card the item is on."
+        case .unknownItem(let key, let planID, let keys):
+            "plan \"\(planID)\" has no item \"\(key)\" (its items: \(keys.joined(separator: ", "))); nothing was updated."
+        case .unknownStatus(let status):
+            "unknown status \"\(status)\"; use one of "
+                + ConsoleWire.ItemStatus.all.sorted().joined(separator: ", ") + ". Nothing was updated."
         }
     }
 }

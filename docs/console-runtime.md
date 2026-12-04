@@ -110,6 +110,15 @@
 - **旧桥接提示**：控制台跑在 holder 里，升级 App 不会重启正在跑的 Claude 与桥接。桥接在模块加载时把自身脚本的 SHA-256 前 16 位
   放进 `console-hello` 的 `digest`，App 与包内 `uterm-console-bridge` 的摘要比对（`ConsoleChatHub.isBridgeOutdated`）；
   不一致（或旧桥接没报）时，Mac 和 iOS 的聊天顶上都会提示重连（终端 `/mcp` 保对话）或重启控制台。
+- **有争议与收尾**（桥接 4 起）：`contested: true` 的项卡片上没有「批准」（带选项的选项按钮按不了），只剩「改措辞 / 跳过」，
+  按钮上面一行说为什么。以前这一项一旦标上就只能被跳过（2026-12-04 用户报：不知道到底执行了没有；控制台的 Claude 也承认
+  9v3f 那次「跳过」多半只是没有别的按钮可按）。现在 Claude 核实清楚后用 `update_plan_item` 的 `contested: false` 解除，同一张
+  卡片上的按钮回来；改措辞跟原文一字不差的不收（#2178 原样交过一次）。状态多了两种：`in_progress`（执行中：交给子代理、等 CI）
+  和 `superseded`（已转到新卡片）。新卡片用了同一个键时，老卡片上这一项还没结果的（待批、已批准、执行中）由 App 自动改成
+  `superseded`；同一份计划再发一次、新卡片里没有了的待批项照旧 `expired`，批准过的不动（`ConsoleChatHub.supersedeOlderCards`）。
+  `card_update` 的 plan_id、键、状态对不上时回失败、什么都不改，桥接把错误交给 Claude（以前一律回「updated」，2026-12-03 填错
+  plan_id 的那一项一直挂着「已批准，待执行」）。说明里要求每个批准过的项都落到执行 / 失败 / 跳过之一。旧版手机不认新状态、
+  会照出按钮，按了 Mac 回错误（`ConsoleRemote`）。
 - 权限：Claude Code 发 `notifications/claude/channel/permission_request` → `console-post permission_request` → 聊天里一张
   「允许 / 拒绝」卡片 → `permission_verdict` 事件 → `notifications/claude/channel/permission`。终端那边先答了的话 Claude Code
   丢掉晚到的回答（文档没写会不会通知 channel，所以卡片可能还留着，点了也无效）。
@@ -142,7 +151,7 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
 - **聊天**：消息用 `AgentTranscriptMarkdown` 画（在 body 里同步取解析缓存：懒栈第一次量高就对，往回翻滚动条不跳，
   `ConsoleChatScrollTests`；别换回 `StreamingMarkdownView`），记录与输入框最宽 760pt 居中；附件图片直接画缩略图（不放大小图），其他文件
   一枚卡片，点开用默认 App；输入框能拖入、选附件。计划卡片标题旁是处理进度，每项一行「详情」在左、「改措辞 / 跳过 / 批准」
-  在右，有争议的项不给批准；带选项的项在摘要下面竖排一个选项一个整宽按钮（标题 + 一行后果，建议的那个强调色带「建议」，按下即定，
+  在右，有争议的项不给批准（下面一行说明，Claude 解除后批准回来）；带选项的项在摘要下面竖排一个选项一个整宽按钮（标题 + 一行后果，建议的那个强调色带「建议」，按下即定，
   选过之后只留「选了「…」」一行），右边只剩「改措辞 / 跳过」；同一项只能处理一次，同一份计划再发一次时老卡片作废。
 - 界面画廊：`make gallery GALLERY_FILTER=控制台`（假聊天、不起 Claude；`CodeTabConsoles.catalog` 换掉真的列表：测试宿主和
   正式版共用偏好）。

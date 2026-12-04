@@ -817,7 +817,7 @@ private struct MobileConsolePlanItemRow: View {
 
     private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
     private var draft: String? { state?.draft ?? planItem.draft }
-    private var isPending: Bool { status == ConsoleWire.ItemStatus.pending }
+    private var isPending: Bool { ConsoleCopy.isPending(status) }
     private var hasDetail: Bool { planItem.detail != nil || draft != nil }
 
     var body: some View {
@@ -882,6 +882,9 @@ private struct MobileConsolePlanItemRow: View {
             }
             if isPending, let options = planItem.options, !options.isEmpty {
                 MobileConsolePlanOptions(options: options, enabled: planItem.contested != true) { onAction(.choose, $0) }
+            } else if isPending, planItem.contested == true {
+                Text(ConsoleCopy.contestedItem).font(M.sans(13)).foregroundStyle(M.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if isPending {
                 HStack(spacing: 8) {
@@ -965,6 +968,8 @@ private struct MobileConsolePlanOptions: View {
 private struct MobileConsoleDraftEditor: View {
     let planItem: ConsolePlanItem
     let onSubmit: (String) -> Void
+    /// 打开时的草稿（没改就不让交）。
+    private let current: String
     /// 打开时是当前的草稿；只在这里初始化一次。
     @State private var text: String
     @Environment(\.dismiss) private var dismiss
@@ -972,6 +977,7 @@ private struct MobileConsoleDraftEditor: View {
     init(planItem: ConsolePlanItem, current: String, onSubmit: @escaping (String) -> Void) {
         self.planItem = planItem
         self.onSubmit = onSubmit
+        self.current = current
         _text = State(initialValue: current)
     }
 
@@ -999,7 +1005,7 @@ private struct MobileConsoleDraftEditor: View {
                         onSubmit(text)
                         dismiss()
                     }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!ConsoleDraftEdit.isSubmittable(text, current: current))
                 }
             }
         }

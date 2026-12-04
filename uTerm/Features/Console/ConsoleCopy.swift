@@ -34,15 +34,31 @@ nonisolated enum ConsoleCopy {
         case ConsoleWire.ItemStatus.approved where choice:
             (String(localized: "已选定，待执行", comment: "计划项状态：选了一个选项、Claude 还没做"), .accent)
         case ConsoleWire.ItemStatus.approved: (String(localized: "已批准，待执行", comment: "计划项状态"), .accent)
+        case ConsoleWire.ItemStatus.inProgress:
+            (String(localized: "执行中", comment: "计划项状态：批准过，Claude 正在做（交给了子代理、在等 CI）"), .accent)
         case ConsoleWire.ItemStatus.skipped: (String(localized: "已跳过", comment: "计划项状态"), .secondary)
         case ConsoleWire.ItemStatus.executed: (String(localized: "已执行", comment: "计划项状态"), .success)
         case ConsoleWire.ItemStatus.failed: (String(localized: "执行失败", comment: "计划项状态"), .danger)
         case ConsoleWire.ItemStatus.expired: (String(localized: "已过期", comment: "计划项状态"), .muted)
-        default:
+        case ConsoleWire.ItemStatus.superseded:
+            (String(localized: "已转到新卡片", comment: "计划项状态：这一项挪到了后来的一张计划卡片上，这张上的不再算数"), .muted)
+        case ConsoleWire.ItemStatus.pending:
             contested ? (String(localized: "有争议", comment: "计划项状态：验证有争议，不能直接批准"), .warning)
                 : choice ? (String(localized: "待选择", comment: "计划项状态：等你在几个选项里选一个"), .neutral)
                 : (String(localized: "待批准", comment: "计划项状态"), .neutral)
+        default:
+            // 以后的版本加的状态：照原样显示，不当成待批（不然又出按钮）。
+            (status, .secondary)
         }
+    }
+
+    /// 一项是不是还在等你处理（卡片上出按钮）。
+    static func isPending(_ status: String) -> Bool { status == ConsoleWire.ItemStatus.pending }
+
+    /// 有争议、没有选项的项，按钮上面那一行：为什么没有「批准」、接下来会怎样。
+    static var contestedItem: String {
+        String(localized: "验证有争议，暂时不能批准。Claude 核实清楚后会解除，「批准」就会出现；你也可以在聊天里说明，或者改措辞、跳过。",
+               comment: "计划卡片：有争议的项（没有选项）上的说明")
     }
 
     /// 用户消息下面时间旁的那一点状态。nil = 不显示（Claude 的消息；旧桥接只知道取没取走、取走了就不显示）。
@@ -71,7 +87,8 @@ nonisolated enum ConsoleCopy {
 
     /// 带选项的项有争议时，选项下面那一行。
     static var contestedChoice: String {
-        String(localized: "验证有争议，先在聊天里说清楚再选。", comment: "计划卡片：有争议的项，选项按钮不能按")
+        String(localized: "验证有争议，暂时不能选。Claude 核实清楚后会解除；你也可以在聊天里说明，或者跳过。",
+               comment: "计划卡片：有争议的项，选项按钮不能按")
     }
 
     /// 权限确认答过之后那一行（`ConsoleChatItem.verdict`）。
@@ -87,5 +104,15 @@ nonisolated enum ConsoleCopy {
     static func handledCount(_ plan: ConsolePlanCard, states: [String: ConsoleItemState]?) -> Int {
         plan.items.filter { (states?[$0.key]?.status ?? ConsoleWire.ItemStatus.pending) != ConsoleWire.ItemStatus.pending }
             .count
+    }
+}
+
+/// 改措辞的规矩（两端的编辑框共用）。
+nonisolated enum ConsoleDraftEdit {
+    /// 能不能交给 Claude：空的不交；和原来一字不差（只差首尾空白）的也不交——那不是改措辞，像是在找「批准」
+    ///（2026-12-03 #2178：有争议的项没有批准按钮，原样交了一次）。
+    static func isSubmittable(_ text: String, current: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != current.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

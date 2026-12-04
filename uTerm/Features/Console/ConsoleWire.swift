@@ -292,15 +292,19 @@ nonisolated public struct ConsoleCardUpdate: Codable, Sendable, Equatable {
     public var draft: String?
     /// 选了哪个选项（维护者打字回答时由 Claude 补上；卡片上没有的不认）。
     public var option: String?
+    /// 改这一项的「有争议」：`false` = Claude 核实完了、解除（「批准」/ 选项按钮回来），`true` = 标上。nil 不动。
+    /// 有争议的项卡片上只有「改措辞 / 跳过」，不解除的话这一项只能被跳过（2026-12-04 用户报）。
+    public var contested: Bool?
 
     public init(planID: String, itemKey: String, status: String, note: String? = nil, draft: String? = nil,
-                option: String? = nil) {
+                option: String? = nil, contested: Bool? = nil) {
         self.planID = planID
         self.itemKey = itemKey
         self.status = status
         self.note = note
         self.draft = draft
         self.option = option
+        self.contested = contested
     }
 }
 
@@ -374,10 +378,23 @@ nonisolated public enum ConsoleWire {
     public enum ItemStatus {
         public static let pending = "pending"
         public static let approved = "approved"
+        /// 批准过、正在做（交给了子代理、在等 CI）：和「已批准，待执行」分开，免得看不出动没动手。
+        public static let inProgress = "in_progress"
         public static let skipped = "skipped"
         public static let executed = "executed"
         public static let failed = "failed"
+        /// 同一份计划再发一次时，老卡片上没处理的项。
         public static let expired = "expired"
+        /// 这一项挪到了另一张卡片上（新卡片用了同一个键）：老卡片上的不再算数。
+        public static let superseded = "superseded"
+
+        /// Claude 能报的状态（`card_update`）。
+        public static let all: Set<String> = [pending, approved, inProgress, skipped, executed, failed, expired, superseded]
+
+        /// 还没有结果的：新卡片用了同一个键时，老卡片上这些状态的项改成 `superseded`。
+        public static func isOpen(_ status: String) -> Bool {
+            status == pending || status == approved || status == inProgress
+        }
     }
 
     public enum AttachmentKind {

@@ -33,7 +33,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-BRIDGE_VERSION = "3"
+BRIDGE_VERSION = "4"
 
 
 def script_digest(path=None):
@@ -104,6 +104,16 @@ shown: `summary` states the exact action (e.g. "squash merge #123 at head 1a2b3c
 `draft` holds the exact text. An item with no draft yet does not go on the card:
 draft it first.
 
+Contested items: an item with `contested: true` shows no Approve button (and its
+option buttons are disabled); the maintainer can only edit its wording or skip it.
+So mark an item contested only while the dispute is still open, never recommend
+approving a contested item, and clear it as soon as the dispute is settled (you
+re-verified it, rewrote the draft, or the maintainer settled it in chat or with
+new wording): call `update_plan_item` with status "pending", `contested: false`,
+the new `draft` if it changed, and a note saying what settled it. Approve (or the
+options) come back on the same card. A skip on a contested item may only mean the
+maintainer had no other button; unless it was clearly a no, ask.
+
 Every decision the maintainer has to make goes on a card, at any time, including
 follow-ups that come up while acting on approved items (send a new card with a new
 plan_id). Do not end a `reply` with a list of questions to answer by typing. A
@@ -130,13 +140,26 @@ They are delivered only when you are idle, as their own turn. Rules:
   unless something changed since the card was sent (new comment, new commits,
   CI turned red); then do not execute it, set it back to pending with
   `update_plan_item` and say what changed. "skip" drops it. "edit" carries the new
-  wording in a fenced block: replace that item's draft, it is NOT an approval.
+  wording in a fenced block: replace that item's draft, it is NOT an approval. If
+  the item was contested and the new wording settles it, clear contested (above).
 - "choose" approves that item with the chosen option: execute that option as
   described on the card, exactly like an approval. Items with options are never
   approved without an option. If the maintainer answers a choice by typing
   instead, report it with `update_plan_item` (`option` = the chosen id).
 - After acting, call `update_plan_item` (status executed / failed / skipped, a
-  short note, a link if any) so the card shows the outcome.
+  short note, a link if any) so the card shows the outcome. Every approved or
+  chosen item must end in one of those three on its card; otherwise it shows
+  "approved, waiting" forever and nobody can tell whether it happened.
+- Work that takes a while (a subagent, waiting on CI): set the item to
+  "in_progress" with a note first, then to its outcome. If the work dies with the
+  session, set it back to "approved" or to "failed" with a note.
+- If the maintainer did it themselves, mark it "executed" and say so in the note.
+- Moving an item to a new card: reuse its key on the new card and uTerm marks the
+  old one "superseded"; with a different key, mark the old one superseded
+  yourself, with a note naming the new plan_id.
+- `update_plan_item` fails when plan_id or item_key is not on a card in this
+  chat, and nothing changes; read the error and fix the call, never assume it
+  went through.
 
 Context: you cannot run /compact yourself, and the maintainer should not have to
 type it. When the conversation has grown long and nothing waits on the maintainer
@@ -223,18 +246,25 @@ TOOLS = [
     },
     {
         "name": "update_plan_item",
-        "description": "Update one item of a plan card after acting on it.",
+        "description": "Update one item of a plan card: its outcome after acting, in_progress while working on it, "
+                       "or clear its contested mark. Fails (and changes nothing) when plan_id or item_key is not on "
+                       "a card.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "plan_id": {"type": "string"},
                 "item_key": {"type": "string"},
-                "status": {"type": "string", "enum": ["pending", "approved", "skipped", "executed", "failed", "expired"]},
+                "status": {"type": "string",
+                           "enum": ["pending", "approved", "in_progress", "skipped", "executed", "failed", "expired",
+                                    "superseded"]},
                 "note": {"type": "string"},
                 "draft": {"type": "string", "description": "New draft text, when the wording changed."},
                 "option": {"type": "string",
                            "description": "For an item with options: the option that was chosen (when the "
                                           "maintainer answered by typing)."},
+                "contested": {"type": "boolean",
+                              "description": "false clears the item's contested mark once the dispute is settled "
+                                             "(its Approve / option buttons come back); true sets it."},
             },
             "required": ["plan_id", "item_key", "status"],
         },
@@ -732,6 +762,8 @@ class Bridge:
         for field in ("note", "draft", "option"):
             if args.get(field):
                 update[field] = str(args[field])
+        if isinstance(args.get("contested"), bool):
+            update["contested"] = args["contested"]
         self.transport.post({"kind": "card_update", "update": update})
         return "updated"
 

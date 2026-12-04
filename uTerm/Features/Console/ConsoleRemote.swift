@@ -82,6 +82,11 @@ enum ConsoleRemote {
                   let planAction = request.planAction.flatMap(ConsoleWire.PlanAction.init(rawValue:)) else {
                 return .failure(request, String(localized: "这个按钮的信息不全"))
             }
+            // 旧版设备不认后来加的状态（「执行中」「已转到新卡片」），当成待批照出按钮：告诉它这一项已经不用处理。
+            guard let status = hub.itemStatus(itemID: item, key: key), ConsoleCopy.isPending(status) else {
+                return .failure(request, String(localized: "这一项已经处理过了，或者已转到新的卡片上。把这台设备上的 uTerm 更新到最新版后看得更清楚。",
+                                                comment: "控制台：设备按了一项已经不在待处理的计划项"))
+            }
             // 不认选项的旧版只会按「批准」：要选的项不收，告诉它去更新（不然 Claude 收到一个不知道选了哪个的批准）。
             if planAction == .approve, hub.planItem(itemID: item, key: key)?.isChoice == true {
                 return .failure(request, String(localized: "这一项要在几个选项里选一个。把这台设备上的 uTerm 更新到最新版后再选，或者在 Mac 上选。",

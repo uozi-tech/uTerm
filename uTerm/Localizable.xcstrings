@@ -181256,6 +181256,113 @@
         }
       }
     },
+    "已转到新卡片" : {
+      "comment" : "计划项状态：这一项挪到了后来的一张计划卡片上，这张上的不再算数",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نُقل إلى بطاقة جديدة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In neue Karte verschoben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved to a new card"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movido a una tarjeta nueva"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplacé vers une nouvelle carte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spostato in una nuova scheda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいカードに移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 카드로 이동됨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verplaatst naar een nieuwe kaart"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przeniesiono na nową kartę"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movido para um novo cartão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перенесено в новую карточку"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flyttad till ett nytt kort"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni karta taşındı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перенесено в нову картку"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã chuyển sang thẻ mới"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已轉到新卡片"
+          }
+        }
+      }
+    },
     "已输入新 Key" : {
       "localizations" : {
         "ar" : {
@@ -199999,6 +200106,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行「%@」：執行後讓 AI 讀取輸出、自動診斷並續接下一步。"
+          }
+        }
+      }
+    },
+    "执行中" : {
+      "comment" : "计划项状态：批准过，Claude 正在做（交给了子代理、在等 CI）",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قيد التنفيذ"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Arbeit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In progress"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En curso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En cours"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In corso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bezig"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W toku"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em andamento"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выполняется"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pågår"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sürüyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виконується"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang thực hiện"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行中"
           }
         }
       }
@@ -338719,6 +338933,113 @@
         }
       }
     },
+    "这一项已经处理过了，或者已转到新的卡片上。把这台设备上的 uTerm 更新到最新版后看得更清楚。" : {
+      "comment" : "控制台：设备按了一项已经不在待处理的计划项",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تمت معالجة هذا العنصر بالفعل أو نُقل إلى بطاقة جديدة. حدّث uTerm على هذا الجهاز إلى أحدث إصدار لترى حالته الحالية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Punkt wurde bereits bearbeitet oder in eine neue Karte verschoben. Aktualisiere uTerm auf diesem Gerät auf die neueste Version, um den aktuellen Stand zu sehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This item has already been handled or moved to a new card. Update uTerm on this device to the latest version to see its current state."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este elemento ya se gestionó o se movió a una tarjeta nueva. Actualiza uTerm en este dispositivo a la última versión para ver su estado actual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet élément a déjà été traité ou déplacé vers une nouvelle carte. Mettez à jour uTerm sur cet appareil vers la dernière version pour voir son état actuel."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa voce è già stata gestita o spostata in una nuova scheda. Aggiorna uTerm su questo dispositivo all'ultima versione per vederne lo stato attuale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この項目は処理済みか、新しいカードに移動しています。このデバイスの uTerm を最新版に更新すると現在の状態が表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 항목은 이미 처리되었거나 새 카드로 이동되었습니다. 이 기기의 uTerm을 최신 버전으로 업데이트하면 현재 상태를 볼 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit item is al afgehandeld of naar een nieuwe kaart verplaatst. Werk uTerm op dit apparaat bij naar de nieuwste versie om de huidige status te zien."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten element został już obsłużony lub przeniesiony na nową kartę. Zaktualizuj uTerm na tym urządzeniu do najnowszej wersji, aby zobaczyć jego bieżący stan."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este item já foi tratado ou movido para um novo cartão. Atualize o uTerm neste dispositivo para a versão mais recente para ver o estado atual."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот пункт уже обработан или перенесён в новую карточку. Обновите uTerm на этом устройстве до последней версии, чтобы видеть его текущее состояние."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här objektet har redan hanterats eller flyttats till ett nytt kort. Uppdatera uTerm på den här enheten till den senaste versionen för att se dess aktuella status."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu öğe zaten işlendi veya yeni bir karta taşındı. Güncel durumunu görmek için bu aygıttaki uTerm'i en son sürüme güncelleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей пункт уже оброблено або перенесено в нову картку. Оновіть uTerm на цьому пристрої до останньої версії, щоб бачити його поточний стан."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục này đã được xử lý hoặc đã chuyển sang thẻ mới. Hãy cập nhật uTerm trên thiết bị này lên phiên bản mới nhất để xem trạng thái hiện tại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這一項已經處理過了，或者已轉到新的卡片上。把這台裝置上的 uTerm 更新到最新版後看得更清楚。"
+          }
+        }
+      }
+    },
     "这一项要在几个选项里选一个。把这台设备上的 uTerm 更新到最新版后再选，或者在 Mac 上选。" : {
       "comment" : "控制台：旧版手机对要选的计划项按了批准",
       "localizations" : {
@@ -377286,109 +377607,216 @@
         }
       }
     },
-    "验证有争议，先在聊天里说清楚再选。" : {
-      "comment" : "计划卡片：有争议的项，选项按钮不能按",
+    "验证有争议，暂时不能批准。Claude 核实清楚后会解除，「批准」就会出现；你也可以在聊天里说明，或者改措辞、跳过。" : {
+      "comment" : "计划卡片：有争议的项（没有选项）上的说明",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "التحقق محل خلاف. وضّح الأمر في المحادثة قبل الاختيار."
+            "value" : "التحقق محل خلاف، لذا لا يمكن الموافقة بعد. بعد أن يتحقق Claude يُزال الخلاف ويظهر «موافقة». يمكنك أيضًا التوضيح في المحادثة أو تعديل الصياغة أو التخطي."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Überprüfung ist strittig. Kläre das zuerst im Chat, bevor du auswählst."
+            "value" : "Die Überprüfung ist strittig, daher kann noch nicht genehmigt werden. Sobald Claude es geprüft hat, wird die Markierung aufgehoben und „Genehmigen“ erscheint. Du kannst es auch im Chat erklären, die Formulierung bearbeiten oder überspringen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verification is contested. Settle it in the chat before choosing."
+            "value" : "Verification is contested, so this can't be approved yet. Once Claude has checked it, the flag is cleared and “Approve” appears. You can also explain in the chat, edit the wording, or skip it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La verificación está en disputa. Acláralo primero en el chat antes de elegir."
+            "value" : "La verificación está en disputa, así que aún no se puede aprobar. Cuando Claude lo compruebe, se quitará la marca y aparecerá «Aprobar». También puedes explicarlo en el chat, editar la redacción u omitirlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La vérification est contestée. Réglez la question dans la discussion avant de choisir."
+            "value" : "La vérification est contestée : impossible d’approuver pour l’instant. Une fois que Claude aura vérifié, la mention sera levée et « Approuver » apparaîtra. Vous pouvez aussi vous expliquer dans la discussion, modifier la formulation ou ignorer."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La verifica è contestata. Chiariscila prima nella chat prima di scegliere."
+            "value" : "La verifica è contestata, quindi non si può ancora approvare. Quando Claude avrà controllato, il segnale verrà rimosso e comparirà «Approva». Puoi anche spiegare nella chat, modificare il testo o saltare."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "検証に異論があります。チャットで確認してから選んでください。"
+            "value" : "検証に異論があるため、まだ承認できません。Claude が確認し終えると解除され、「承認」が表示されます。チャットで説明するか、文面を編集する、またはスキップすることもできます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "검증에 이견이 있습니다. 채팅에서 먼저 정리한 뒤 선택하세요."
+            "value" : "검증에 이견이 있어 아직 승인할 수 없습니다. Claude가 확인을 마치면 해제되고 ‘승인’이 나타납니다. 채팅에서 설명하거나 문구를 수정하거나 건너뛸 수도 있습니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verificatie is betwist. Bespreek het eerst in de chat voordat je kiest."
+            "value" : "Verificatie is betwist, dus goedkeuren kan nog niet. Zodra Claude het heeft gecontroleerd, verdwijnt de markering en verschijnt ‘Goedkeuren’. Je kunt het ook in de chat toelichten, de tekst aanpassen of overslaan."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Weryfikacja jest sporna. Rozstrzygnij to na czacie przed dokonaniem wyboru."
+            "value" : "Weryfikacja jest sporna, więc nie można jeszcze zatwierdzić. Gdy Claude to sprawdzi, oznaczenie zniknie i pojawi się „Zatwierdź”. Możesz też wyjaśnić to na czacie, poprawić sformułowanie lub pominąć."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A verificação está contestada. Resolva no chat antes de escolher."
+            "value" : "A verificação está contestada, então ainda não dá para aprovar. Quando o Claude verificar, a marcação sai e “Aprovar” aparece. Você também pode explicar no chat, editar o texto ou pular."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Проверка оспаривается. Уточните детали в чате перед выбором."
+            "value" : "Проверка оспаривается, поэтому одобрить пока нельзя. Когда Claude всё проверит, отметка снимется и появится «Одобрить». Можно также объяснить в чате, изменить текст или пропустить."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verifieringen är ifrågasatt. Lös det i chatten innan du väljer."
+            "value" : "Verifieringen är ifrågasatt, så det går inte att godkänna än. När Claude har kontrollerat det tas markeringen bort och ”Godkänn” visas. Du kan också förklara i chatten, ändra formuleringen eller hoppa över."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doğrulama tartışmalı. Seçim yapmadan önce sohbette netleştirin."
+            "value" : "Doğrulama tartışmalı, bu yüzden henüz onaylanamaz. Claude kontrol edince işaret kalkar ve “Onayla” görünür. Ayrıca sohbette açıklayabilir, ifadeyi düzenleyebilir veya atlayabilirsiniz."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Перевірку оскаржено. Спочатку узгодьте це в чаті, перш ніж вибирати."
+            "value" : "Перевірку оскаржено, тому схвалити поки не можна. Коли Claude усе перевірить, позначку буде знято й з’явиться «Схвалити». Також можна пояснити в чаті, змінити формулювання або пропустити."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Xác minh đang có mâu thuẫn. Hãy trao đổi rõ trong phần trò chuyện trước khi chọn."
+            "value" : "Xác minh đang có mâu thuẫn nên chưa thể phê duyệt. Khi Claude kiểm tra xong, đánh dấu sẽ được gỡ và nút “Phê duyệt” sẽ xuất hiện. Bạn cũng có thể giải thích trong phần trò chuyện, sửa diễn đạt hoặc bỏ qua."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "驗證有爭議，先在聊天裡說清楚再選。"
+            "value" : "驗證有爭議，暫時不能批准。Claude 核實清楚後會解除，「批准」就會出現；你也可以在聊天裡說明，或者改措辭、略過。"
+          }
+        }
+      }
+    },
+    "验证有争议，暂时不能选。Claude 核实清楚后会解除；你也可以在聊天里说明，或者跳过。" : {
+      "comment" : "计划卡片：有争议的项，选项按钮不能按",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التحقق محل خلاف، لذا لا يمكن الاختيار بعد. بعد أن يتحقق Claude يُزال الخلاف. يمكنك أيضًا التوضيح في المحادثة أو التخطي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Überprüfung ist strittig, daher kannst du noch nicht auswählen. Sobald Claude es geprüft hat, wird die Markierung aufgehoben. Du kannst es auch im Chat erklären oder überspringen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verification is contested, so you can't choose yet. Once Claude has checked it, the flag is cleared. You can also explain in the chat, or skip it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La verificación está en disputa, así que aún no puedes elegir. Cuando Claude lo compruebe, se quitará la marca. También puedes explicarlo en el chat u omitirlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La vérification est contestée : impossible de choisir pour l’instant. Une fois que Claude aura vérifié, la mention sera levée. Vous pouvez aussi vous expliquer dans la discussion ou ignorer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La verifica è contestata, quindi non puoi ancora scegliere. Quando Claude avrà controllato, il segnale verrà rimosso. Puoi anche spiegare nella chat o saltare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検証に異論があるため、まだ選べません。Claude が確認し終えると解除されます。チャットで説明するか、スキップすることもできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검증에 이견이 있어 아직 선택할 수 없습니다. Claude가 확인을 마치면 해제됩니다. 채팅에서 설명하거나 건너뛸 수도 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificatie is betwist, dus kiezen kan nog niet. Zodra Claude het heeft gecontroleerd, verdwijnt de markering. Je kunt het ook in de chat toelichten of overslaan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weryfikacja jest sporna, więc nie możesz jeszcze wybrać. Gdy Claude to sprawdzi, oznaczenie zniknie. Możesz też wyjaśnić to na czacie lub pominąć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A verificação está contestada, então ainda não dá para escolher. Quando o Claude verificar, a marcação sai. Você também pode explicar no chat ou pular."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверка оспаривается, поэтому выбрать пока нельзя. Когда Claude всё проверит, отметка снимется. Можно также объяснить в чате или пропустить."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifieringen är ifrågasatt, så du kan inte välja än. När Claude har kontrollerat det tas markeringen bort. Du kan också förklara i chatten eller hoppa över."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doğrulama tartışmalı, bu yüzden henüz seçim yapılamaz. Claude kontrol edince işaret kalkar. Ayrıca sohbette açıklayabilir veya atlayabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірку оскаржено, тому вибрати поки не можна. Коли Claude усе перевірить, позначку буде знято. Також можна пояснити в чаті або пропустити."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xác minh đang có mâu thuẫn nên chưa thể chọn. Khi Claude kiểm tra xong, đánh dấu sẽ được gỡ. Bạn cũng có thể giải thích trong phần trò chuyện hoặc bỏ qua."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證有爭議，暫時不能選。Claude 核實清楚後會解除；你也可以在聊天裡說明，或者略過。"
           }
         }
       }

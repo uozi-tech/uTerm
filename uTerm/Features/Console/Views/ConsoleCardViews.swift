@@ -100,6 +100,9 @@ private struct ConsolePlanItemRow: View {
             }
             if isPending, let options = planItem.options, !options.isEmpty {
                 ConsolePlanOptions(options: options, enabled: planItem.contested != true) { onAction(.choose, $0) }
+            } else if isPending, planItem.contested == true {
+                Text(ConsoleCopy.contestedItem).font(UD.caption).foregroundStyle(UD.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let note = state?.note, !note.isEmpty {
                 ConsoleMarkdown(text: note, size: 12.5).foregroundStyle(UD.text2).textSelection(.enabled)
@@ -144,7 +147,7 @@ private struct ConsolePlanItemRow: View {
     }
 
     private var hasDetail: Bool { planItem.detail != nil || draft != nil }
-    private var isPending: Bool { status == ConsoleWire.ItemStatus.pending }
+    private var isPending: Bool { ConsoleCopy.isPending(status) }
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 6) {
@@ -285,7 +288,7 @@ private struct ConsoleDraftEditor: View {
                     onSubmit(text)
                     dismiss()
                 }
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!ConsoleDraftEdit.isSubmittable(text, current: current))
             }
         }
         .padding(18)

@@ -106,6 +106,13 @@ class FakeConsole:
             result = {"events": pending, "cursor": pending[-1]["seq"] if pending else cursor}
         elif action == "console-post":
             post = payload["post"]
+            if post.get("kind") == "card_update" and (post.get("update") or {}).get("planID") == "no-such-plan":
+                # The app refuses an update for a card it does not have.
+                conn.sendall(b"\n" + json.dumps({"ok": False, "code": "operation_failed",
+                                                  "message": "no plan card with plan_id \"no-such-plan\""}).encode()
+                             + b"\n")
+                conn.close()
+                return
             contents = []
             for fd in fds:
                 with os.fdopen(fd, "rb") as handle:
@@ -274,6 +281,24 @@ def main():
     h.call({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "update_plan_item", "arguments": {
         "plan_id": "P2", "item_key": "probe_config", "status": "approved", "option": "keep"}}})
     check(fake.posts[-1][0]["update"].get("option") == "keep", "card update carries the chosen option")
+    # contested can be cleared (or set); other values for it are not forwarded
+    check("contested" in tools["update_plan_item"]["inputSchema"]["properties"]
+          and "in_progress" in tools["update_plan_item"]["inputSchema"]["properties"]["status"]["enum"]
+          and "superseded" in tools["update_plan_item"]["inputSchema"]["properties"]["status"]["enum"],
+          "update schema offers contested, in_progress and superseded")
+    h.call({"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "update_plan_item", "arguments": {
+        "plan_id": "20261127T1500Z", "item_key": "ghsa:GHSA-xxxx-xxxx-xxxx", "status": "pending", "contested": False,
+        "note": "re-verified"}}})
+    check(not h.result(14)["result"]["isError"]
+          and fake.posts[-1][0]["update"].get("contested") is False, "card update clears contested")
+    h.call({"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "update_plan_item", "arguments": {
+        "plan_id": "20261127T1500Z", "item_key": "pr#123", "status": "in_progress", "contested": "no"}}})
+    check("contested" not in fake.posts[-1][0]["update"], "a non-boolean contested is not forwarded")
+    # an update the app refuses comes back to Claude as an error, not as "updated"
+    h.call({"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "update_plan_item", "arguments": {
+        "plan_id": "no-such-plan", "item_key": "pr#123", "status": "executed"}}})
+    refused = h.result(16)["result"]
+    check(refused["isError"] and "no-such-plan" in refused["content"][0]["text"], "refused card update is an error")
 
     # permission request relay
     h.call({"jsonrpc": "2.0", "method": "notifications/claude/channel/permission_request", "params": {
