@@ -26,7 +26,7 @@ struct MobileRootView: View {
     var body: some View {
         @Bindable var store = store
         ZStack {
-            MobileTabShell()
+            MobileTabShellLayer()
             // 会话工作区：终端 / 文件标签与分屏，全屏盖住标签栏。常驻挂载（收起时移到屏外），
             // 这样会话、滚动位置与各格的视图状态都不随收起丢失；连接请求也随时有人消费。
             WorkspaceLayer()
@@ -175,6 +175,178 @@ struct MobileTabShell: View {
         case .commands: CommandsScreen()
         case .settings: SettingsScreen()
         }
+    }
+}
+
+// MARK: - 标签页层
+
+/// 三个标签页放在自己的宿主里。工作区全屏展开、滑完停稳之后它们被整个盖住：定住，不跟着系统的 scene 变化重排、重画；
+/// 一收起就放开（先于滑出），露出来的是此刻的布局。
+///
+/// 系统改一次 scene（转向、换深浅色；离开 App 拍切换器快照时连着做好几遍），窗口里每一层都跟着重排一遍，被盖住的也一样。
+/// 主机页的卡片是一次全排的，100 台主机一遍要几百毫秒，而这时一个像素也看不见。实机（iPhone Duo，2026-12-04 整机
+/// Time Profiler）：每一遍主线程约 1.5 秒，连着五到八遍，其间切回来界面完全不动（`ScenePassProbeTests`）。
+///
+/// 为什么要自己的宿主、在 UIKit 这一层定：标签页是 UIKit 的标签控制器，每一页各有宿主，外观与尺寸类别经 trait 直接传进去，
+/// 它自己又往安全区里伸——SwiftUI 那一层定尺寸、钉环境（`mFreezesWhenCovered`）都管不到。视图一直在窗口上、
+/// 界面的图照常更新（数据变化、`onChange`、里面发起的弹层都照常），只是不收系统这三样变化：尺寸、trait、安全区。
+/// 没有选「被盖住时把视图从窗口上摘下来」：那样开销是 0，但摘下期间 `onChange` 不触发、里面发不起弹层
+/// （400 行文字的一层量过：留在窗口里定住，换一次外观 6 ms、变一次尺寸 2 ms；不定住是约 200 ms 与 90 ms）。
+struct MobileTabShellLayer: View {
+    @Environment(MobileStore.self) private var store
+    @State private var covered = false
+
+    var body: some View {
+        MobileTabShellHost(covered: covered)
+            // 整屏：标签页在自己的宿主里按窗口算安全区与键盘，外层不再替它让一次（同工作区层）。
+            .ignoresSafeArea()
+            .onChange(of: store.showWorkspace) { _, shown in
+                if !shown { covered = false }
+            }
+            .task(id: store.showWorkspace) {
+                guard store.showWorkspace else { return }
+                try? await Task.sleep(for: WorkspaceLayer.slideSettle)
+                guard !Task.isCancelled, store.showWorkspace else { return }
+                covered = true
+            }
+    }
+}
+
+/// 外层的环境整份交给里面（`\.self`），同 `WorkspaceSlideHost`。被盖住期间新的环境先记着，露出来再给。
+private struct MobileTabShellHost: UIViewControllerRepresentable {
+    let covered: Bool
+
+    func makeUIViewController(context: Context) -> MobileTabShellController {
+        MobileTabShellController(rootView: MobileTabShellRoot(environment: context.environment))
+    }
+
+    func updateUIViewController(_ controller: MobileTabShellController, context: Context) {
+        controller.update(rootView: MobileTabShellRoot(environment: context.environment), covered: covered)
+    }
+}
+
+/// 宿主里的根视图：三个标签页 + 外层整份环境。
+struct MobileTabShellRoot: View {
+    let environment: EnvironmentValues
+
+    var body: some View {
+        MobileTabShell()
+            .environment(\.self, environment)
+    }
+}
+
+final class MobileTabShellController: UIViewController {
+    private let hosting: Hosting
+    private(set) var covered = false
+    /// 被盖住期间外层交来的最新根视图。
+    private var pending: MobileTabShellRoot?
+    /// 被盖住那一刻里面看到的安全区。
+    private var heldInsets: UIEdgeInsets?
+    /// 这一轮布局里补了几次安全区。补一次系统会再报一次变化、再进来一次；两边都要往里挪这种补不平的情况下
+    /// 不让它来回无止境。
+    private var safeAreaFixes = 0
+
+    /// 安全区一变就告诉外面（被盖住时要当场补回去）。
+    private final class Hosting: UIHostingController<MobileTabShellRoot> {
+        var onSafeAreaChange: (() -> Void)?
+
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
+            onSafeAreaChange?()
+        }
+    }
+
+    init(rootView: MobileTabShellRoot) {
+        hosting = Hosting(rootView: rootView)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        hosting.view.backgroundColor = .clear
+        addChild(hosting)
+        hosting.view.frame = view.bounds
+        hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(hosting.view)
+        hosting.didMove(toParent: self)
+        hosting.onSafeAreaChange = { [weak self] in self?.holdSafeArea() }
+    }
+
+    func update(rootView: MobileTabShellRoot, covered: Bool) {
+        // 还没上窗口（没排过）时没有可定住的东西：当作没被盖住，等下一次更新。
+        let covered = covered && viewIfLoaded?.window != nil
+        if covered != self.covered {
+            self.covered = covered
+            covered ? freeze() : thaw()
+        }
+        if covered {
+            pending = rootView
+        } else {
+            hosting.rootView = rootView
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        safeAreaFixes = 0
+        holdSafeArea()
+    }
+
+    /// 定住：尺寸不再跟容器，外观与尺寸类别钉在此刻，安全区记下。
+    private func freeze() {
+        hosting.view.autoresizingMask = []
+        let traits = hosting.traitCollection
+        hosting.traitOverrides.userInterfaceStyle = traits.userInterfaceStyle
+        hosting.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
+        hosting.traitOverrides.verticalSizeClass = traits.verticalSizeClass
+        hosting.traitOverrides.userInterfaceLevel = traits.userInterfaceLevel
+        hosting.traitOverrides.activeAppearance = traits.activeAppearance
+        heldInsets = hosting.view.safeAreaInsets
+    }
+
+    /// 放开：回到容器的尺寸、系统此刻的外观与安全区，补上期间外层交来的环境。
+    private func thaw() {
+        heldInsets = nil
+        hosting.traitOverrides.remove(UITraitUserInterfaceStyle.self)
+        hosting.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+        hosting.traitOverrides.remove(UITraitVerticalSizeClass.self)
+        hosting.traitOverrides.remove(UITraitUserInterfaceLevel.self)
+        hosting.traitOverrides.remove(UITraitActiveAppearance.self)
+        hosting.additionalSafeAreaInsets = .zero
+        hosting.view.frame = view.bounds
+        hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if let pending {
+            hosting.rootView = pending
+            self.pending = nil
+        }
+    }
+
+    /// 被盖住时窗口转了向，里面按老位置算出来的安全区会变：补回被盖住那一刻的值。
+    /// 小了的那一边用附加安全区补上；大了的那一边附加安全区减不掉（不能为负），把视图从那一边挪开（反正看不见）。
+    private func holdSafeArea() {
+        guard covered, let held = heldInsets, safeAreaFixes < 4 else { return }
+        let now = hosting.view.safeAreaInsets
+        var extra = hosting.additionalSafeAreaInsets
+        var origin = hosting.view.frame.origin
+        func settle(_ extra: inout CGFloat, _ held: CGFloat, _ now: CGFloat, shift: (CGFloat) -> Void) {
+            let missing = held - now
+            guard abs(missing) > 0.5 else { return }
+            let wanted = extra + missing
+            extra = max(0, wanted)
+            if wanted < 0 { shift(-wanted) }
+        }
+        settle(&extra.top, held.top, now.top) { origin.y += $0 }
+        settle(&extra.left, held.left, now.left) { origin.x += $0 }
+        settle(&extra.bottom, held.bottom, now.bottom) { origin.y -= $0 }
+        settle(&extra.right, held.right, now.right) { origin.x -= $0 }
+        guard extra != hosting.additionalSafeAreaInsets || origin != hosting.view.frame.origin else { return }
+        safeAreaFixes += 1
+        hosting.additionalSafeAreaInsets = extra
+        hosting.view.frame.origin = origin
     }
 }
 

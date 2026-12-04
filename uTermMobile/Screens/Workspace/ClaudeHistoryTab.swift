@@ -457,6 +457,8 @@ struct ClaudeHistoryBrowser: View {
     private func detail(showsBack: Bool, visible: Bool) -> some View {
         ZStack {
             record(showsBack: showsBack)
+                // 压在终端下面看不见：定住，不跟着系统的 scene 变化重排（末尾一百多行是整段排的，见 `MCoveredFreeze`）。
+                .mFreezesWhenCovered(terminalShown)
                 .opacity(terminalShown ? 0 : 1)
                 .allowsHitTesting(!terminalShown)
                 .accessibilityHidden(terminalShown)
@@ -494,6 +496,8 @@ struct ClaudeHistoryBrowser: View {
                                          onBackToTerminal: level.subagent == nil ? backToTerminal(for: level.file) : nil,
                                          continuation: level.subagent == nil ? history.continuationLink(of: level.file) : nil,
                                          onOpenPart: { history.select($0) })
+                        // 被里面那一层盖住的：同上，定住。
+                        .mFreezesWhenCovered(!isTop)
                         .opacity(isTop ? 1 : 0)
                         .allowsHitTesting(isTop)
                         .accessibilityHidden(!isTop)
