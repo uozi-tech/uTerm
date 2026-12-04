@@ -11,6 +11,10 @@ UTERM_ICLOUD_CONTAINER = iCloud.$(UTERM_BUNDLE_ID)
 // 同步会静默失败：fork 改成 Development，CloudKit 会按模型自动建 schema。
 UTERM_ICLOUD_ENVIRONMENT = Production
 
+// 编出来的文案（.strings / .stringsdict）用二进制 plist。iOS 工程默认就是 binary，macOS 默认 UTF-16 的 XML：
+// 18 种语言一份 11.5 MB，二进制 7 MB。
+STRINGS_FILE_OUTPUT_ENCODING = binary
+
 // 维护者配置（团队号、Sparkle 更新源、中继发布地址）：internal/ 是维护者私有的，没有时跳过。
 #include? "../internal/Config/Internal.xcconfig"
 // 贡献者本地覆盖（团队号、bundle id 前缀等），已 gitignore；从 Local.xcconfig.example 复制。

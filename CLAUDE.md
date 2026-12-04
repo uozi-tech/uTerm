@@ -449,7 +449,12 @@ title——编译器不抽，所以调用处要包 `String(localized:)`，见下
   会话（终端）session / 工作階段 / セッション / 세션，对话（AI）conversation / 對話 / 会話 / 대화；句中「」引用的设置名必须和那个设置自己的译名一致。
 - **界面语言**：mac 的「设置 › 外观 › 语言」（`AppLanguage`）写本进程的 `AppleLanguages`，重启生效；iOS 用系统设置里的 App 语言。
 - **别的进程**：远控进程（`uTermRemoteHost`）与 `uTermShellAgent.xpc` 也带这份目录（pbxproj 里各有一条只含
-  `Localizable.xcstrings` 的例外；shell agent 为此加了 Resources 阶段）。裸可执行文件 `uterm-ssh` 没有 bundle，
+  `Localizable.xcstrings` 的例外；shell agent 为此加了 Resources 阶段），但**包里只留它们自己用到的那几百条**：
+  各自的 `Subset Strings` 脚本阶段（`scripts/subset-strings.py`，自测 `scripts/subset-strings.test.sh`）在 Resources
+  之后按本 target 的 `.stringsdata` 从目录取子集、换掉 Xcode 编出的全量（全量一份 7 MB，四处各放一份时包有 108 MB）。
+  所以这两个 target 的 `SWIFT_EMIT_LOC_STRINGS` 必须开着（关了脚本报错），它们的代码里也**不能按变量取文案**
+  （`String(localized: String.LocalizationValue(变量))`、`LocalizedStringKey(变量)`：编译器抽不出键，子集里就没有，
+  界面上显示中文原文）。新加带文案目录的辅助进程照这个做。裸可执行文件 `uterm-ssh` 没有 bundle，
   `uTermSSH/SSHHelperBundle` 往上找外层的 `uTerm.app` 取文案。uAppKit 的每个 target 自带 `Localizable.xcstrings`，
   包里的文字必须 `bundle: .module`。
 - **Info.plist 文案**：主程序 `uTerm/InfoPlist.xcstrings`（对 iOS 排除）、iOS `uTermMobile/InfoPlist.xcstrings`、

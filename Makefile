@@ -275,6 +275,9 @@ test-mobile: engine holder
 STRINGS_CATALOG := uTerm/Localizable.xcstrings
 SYNC_STRINGS_TOOL := $(BUILD_DIR)/tools/sync-strings
 STRINGSDATA_MAC := $(DERIVED_DATA)/Build/Intermediates.noindex/uTerm.build/$(TEST_CONFIGURATION)/uTerm.build/Objects-normal
+# 只编进辅助进程的源码（uTermShellAgent/ShellAgentServer.swift 等）里的文案主程序的构建抽不到，它们各自的也要给。
+STRINGSDATA_MAC_HELPERS := $(foreach t,uTermRemoteHost uTermShellAgent,$(DERIVED_DATA)/Build/Intermediates.noindex/uTerm.build/$(TEST_CONFIGURATION)/$(t).build/Objects-normal)
+STRINGSDATA_ARGS = $(foreach d,$(STRINGSDATA_MAC) $(STRINGSDATA_MAC_HELPERS) $(STRINGSDATA_MOBILE),--stringsdata-dir "$(d)")
 STRINGSDATA_MOBILE := $(DERIVED_DATA)/Build/Intermediates.noindex/uTerm.build/$(TEST_CONFIGURATION)-iphonesimulator/$(MOBILE_SCHEME).build/Objects-normal
 
 $(SYNC_STRINGS_TOOL): scripts/sync-strings.swift
@@ -299,19 +302,18 @@ sync-strings-build: engine holder
 		ARCHS=arm64
 
 sync-strings: sync-strings-build $(SYNC_STRINGS_TOOL)
-	"$(SYNC_STRINGS_TOOL)" --catalog "$(STRINGS_CATALOG)" \
-		--stringsdata-dir "$(STRINGSDATA_MAC)" --stringsdata-dir "$(STRINGSDATA_MOBILE)"
+	"$(SYNC_STRINGS_TOOL)" --catalog "$(STRINGS_CATALOG)" $(STRINGSDATA_ARGS)
 
 # 只核不写：目录落后于代码时非零退出（给 CI / 发版前自检用）。
 check-strings: sync-strings-build $(SYNC_STRINGS_TOOL)
-	"$(SYNC_STRINGS_TOOL)" --catalog "$(STRINGS_CATALOG)" --check \
-		--stringsdata-dir "$(STRINGSDATA_MAC)" --stringsdata-dir "$(STRINGSDATA_MOBILE)"
+	"$(SYNC_STRINGS_TOOL)" --catalog "$(STRINGS_CATALOG)" --check $(STRINGSDATA_ARGS)
 
 # 目录里每个要翻译的键都带齐 en / zh-Hant / ja / ko，格式占位与原文一致（scripts/translations.py，
 # 自测 scripts/translations.test.sh）。不用编译；新键先 `make sync-strings` 进目录，再按脚本说明翻译、merge。
 check-translations:
 	python3 -I scripts/translations.py check --catalog "$(STRINGS_CATALOG)"
 	bash scripts/translations.test.sh
+	bash scripts/subset-strings.test.sh
 
 # 命令行客户端的离线自测：起一个假的 Unix socket 服务端，把每个子命令跑一遍
 # （请求编码 / 输出格式化 / 退出码映射）。不需要 Xcode，也不需要 uTerm 在跑。
