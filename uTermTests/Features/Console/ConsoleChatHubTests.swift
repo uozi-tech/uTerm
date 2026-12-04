@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Observation
 import XCTest
 @testable import uTerm
 
@@ -214,6 +215,60 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertTrue(hub.isBridgeConnected)
         clock = clock.addingTimeInterval(ConsoleChatHub.bridgeTimeout + 1)
         XCTAssertFalse(hub.isBridgeConnected)
+    }
+
+    /// 2026-12-04 用户报：手机上点控制台的「重新启动」，新的 Claude 在终端里等确认，手机却不跳到终端。
+    /// 原因在 Mac 这头：旧桥接跟着 shell 一起没了，但「连着」只按最近一次联系算（75 秒内都算），重启后这段时间里
+    /// 报给手机的仍是「Claude 已连上聊天」，手机就不开终端（`RemoteConsoleInfo.terminalAwaitingClaude`）。
+    /// 控制台的 shell 被收掉时当场算断开，之后要新的桥接 hello 才再算连上。
+    func testBridgeCountsAsDisconnectedAsSoonAsTheConsoleShellEnds() async throws {
+        let expected = "0123456789abcdef"
+        let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
+                                 expectedBridgeDigest: expected)
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        let hanging = Task { await hub.poll(cursor: 0, waitSeconds: 20) }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(hub.isBridgeConnected)
+        XCTAssertTrue(hub.isBridgeOutdated)
+
+        let changed = expectation(description: "读 isBridgeConnected 的收到变化")
+        withObservationTracking {
+            _ = hub.isBridgeConnected
+        } onChange: {
+            changed.fulfill()
+        }
+        hub.bridgeEnded()
+        XCTAssertFalse(hub.isBridgeConnected, "shell 收掉了：不等 75 秒")
+        XCTAssertFalse(hub.isBridgeOutdated, "「还在运行旧版桥接」的提示也跟着收掉")
+        await fulfillment(of: [changed], timeout: 1)
+
+        // 旧桥接挂着的那次 poll 回来、它死之前又问了一次、又投了一条：都不算重新连上。
+        hanging.cancel()
+        _ = await hanging.value
+        XCTAssertFalse(hub.isBridgeConnected, "旧 poll 回来不算")
+        _ = await hub.poll(cursor: 0, waitSeconds: 0)
+        XCTAssertFalse(hub.isBridgeConnected, "没 hello 过的 poll 不算")
+        let stray = Task { await hub.poll(cursor: 0, waitSeconds: 20) }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(hub.isBridgeConnected, "挂着的也不算")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "还在说"), files: [])
+        XCTAssertFalse(hub.isBridgeConnected)
+        let notes = hub.items.filter { $0.kind == .status }.count
+
+        // 新起的 Claude 确认完、桥接 hello：连上了，聊天里记一条。
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: expected))
+        XCTAssertTrue(hub.isBridgeConnected)
+        XCTAssertEqual(hub.items.filter { $0.kind == .status }.count, notes + 1, "重新连上要记「已连上聊天」")
+        let next = Task { await hub.poll(cursor: 0, waitSeconds: 20) }
+        try await Task.sleep(for: .milliseconds(100))
+        // 重启前挂着的 poll 这时才回来：不能把新桥接挂着的那一次也减掉。
+        stray.cancel()
+        _ = await stray.value
+        XCTAssertEqual(hub.waitingPolls, 1)
+        XCTAssertTrue(hub.isBridgeConnected)
+        next.cancel()
+        _ = await next.value
+        XCTAssertEqual(hub.waitingPolls, 0)
     }
 
     /// 正在跑的桥接不是当前 App 包里那一份（老桥接没报 digest，或摘要对不上）：连着时标过期，换上新桥接或断开后清掉。

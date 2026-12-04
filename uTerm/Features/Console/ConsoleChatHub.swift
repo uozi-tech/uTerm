@@ -35,6 +35,10 @@ final class ConsoleChatHub {
     @ObservationIgnored private var contactExpiry: Task<Void, Never>?
     /// 正挂着等事件的 poll 个数。挂着就是连着。
     private(set) var waitingPolls = 0
+    /// 控制台的 shell 被收掉之后（`bridgeEnded`）：新的桥接 hello 之前，来的 poll / post 都不算连上。
+    @ObservationIgnored private var awaitsBridgeHello = false
+    /// `bridgeEnded` 每次加一：之前挂着的 poll 回来时对不上，不动 `waitingPolls`、不算联系。
+    @ObservationIgnored private var bridgeEpoch = 0
     /// Claude 自报的状态（`status` 投递），只显示用。
     private(set) var claudeStatus: String?
 
@@ -146,6 +150,7 @@ final class ConsoleChatHub {
 
     /// 桥接来过（hello、poll、post）：记下时刻，到 `contactTimeout` 再看一次。
     private func noteBridgeContact() {
+        guard !awaitsBridgeHello else { return }
         lastBridgeContact = now()
         if !isWithinContactWindow { isWithinContactWindow = true }
         contactExpiry?.cancel()
@@ -155,6 +160,20 @@ final class ConsoleChatHub {
             guard !Task.isCancelled, let self else { return }
             self.isWithinContactWindow = false
         }
+    }
+
+    /// 控制台的 shell 被收掉了（停止、重新启动）：跑在里面的桥接跟着没了，当场算断开，不等 `contactTimeout`。
+    /// 不然重新启动后的这段时间里状态一直是「Claude 已连上聊天」，新起的 Claude 在终端里等确认，手机上的控制台却
+    /// 据此不开终端（`RemoteConsoleInfo.terminalAwaitingClaude`，2026-12-04 用户报），「还在运行旧版桥接」也收不掉。
+    /// 之后要新的桥接 hello 才再算连上：旧桥接挂着的 poll 回来、它死之前又问了一次都不算。
+    func bridgeEnded() {
+        bridgeEpoch += 1
+        awaitsBridgeHello = true
+        contactExpiry?.cancel()
+        contactExpiry = nil
+        if waitingPolls != 0 { waitingPolls = 0 }
+        if lastBridgeContact != nil { lastBridgeContact = nil }
+        if isWithinContactWindow { isWithinContactWindow = false }
     }
 
     /// 正在跑的桥接不是当前 App 包里的那一份（App 升级过，但 holder 里的 Claude 还在跑旧脚本）。
@@ -351,6 +370,7 @@ final class ConsoleChatHub {
     func hello(_ hello: ConsoleBridgeHello) {
         let wasConnected = isBridgeConnected
         bridge = hello
+        awaitsBridgeHello = false
         noteBridgeContact()
         if let session = hello.session?.trimmingCharacters(in: .whitespaces), !session.isEmpty,
            !sessionIDs.contains(session) {
@@ -372,10 +392,15 @@ final class ConsoleChatHub {
         acknowledge(through: cursor)
         var events = inbox.events(after: cursor)
         if events.isEmpty, waitSeconds > 0 {
-            waitingPolls += 1
+            // 挂着的这段时间里 shell 可能被收掉（`bridgeEnded`）：回来时对不上就不算，也不把新桥接挂着的那次减掉。
+            let epoch = bridgeEpoch
+            let counted = !awaitsBridgeHello
+            if counted { waitingPolls += 1 }
             await waitForEvent(seconds: min(waitSeconds, ConsoleWire.maxPollSeconds))
-            waitingPolls -= 1
-            noteBridgeContact()
+            if epoch == bridgeEpoch {
+                if counted { waitingPolls -= 1 }
+                noteBridgeContact()
+            }
             events = inbox.events(after: cursor)
         }
         if let last = events.last?.seq { servedThrough = max(servedThrough, last) }

@@ -119,6 +119,32 @@ final class RemoteConsoleTests: XCTestCase {
         XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: false), [], "没打开「允许打开本机终端」：不报")
     }
 
+    /// 2026-12-04 用户报：手机上点「重新启动」后不跳到终端。停止 / 重新启动把控制台的 shell 收掉时，报给设备的
+    /// 「Claude 连着聊天」要当场变成没连上（原来旧桥接最后一次联系后的 75 秒里一直报连着，手机据此不开终端）；
+    /// 新起的 Claude 的桥接 hello 之后才再报连着。
+    func test_catalog_reports_claude_disconnected_as_soon_as_the_console_shell_is_torn_down() throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        runtime.adoptInstanceForTesting(profile.id)
+        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        var info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertTrue(info.connected)
+        XCTAssertEqual(info.bridgeOutdated, true)
+
+        runtime.stop(profile.id)
+        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertFalse(info.connected, "shell 收掉了：旧桥接不再算连着")
+        XCTAssertNil(info.bridgeOutdated, "「还在运行旧版桥接」的提示也收掉")
+
+        // 重新启动后新的 shell 起来、Claude 还在终端里等确认：设备据此打开终端。
+        info.state = RemoteConsoleState.running.rawValue
+        info.terminal = UUID()
+        XCTAssertEqual(info.terminalAwaitingClaude, info.terminal)
+
+        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
+        XCTAssertTrue(try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first).connected)
+    }
+
     /// 多选的一项：设备带着选项按下去；还不认选项的旧手机只会发「批准」，Mac 不收、告诉它去更新（否则 Claude 收到一个
     /// 不知道选了哪个的批准）。
     func test_choices_go_through_and_old_clients_are_told_to_update() async throws {

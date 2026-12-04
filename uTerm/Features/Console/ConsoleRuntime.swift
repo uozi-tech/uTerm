@@ -185,6 +185,14 @@ final class ConsoleRuntime {
         guard let instance = instances.removeValue(forKey: profileID) else { return }
         instance.watcher?.cancel()
         instance.pane.dispose()
+        // 桥接跑在这个 shell 里的 Claude 下面，跟着没了：当场算断开（不等 75 秒没联系），设备与状态点马上看到。
+        hubs[profileID]?.bridgeEnded()
+    }
+
+    /// 测试用：当成这个控制台已经起了一个 shell（没连 holder、不起 Claude），之后的停止 / 重新启动照常走收掉的那条路。
+    func adoptInstanceForTesting(_ profileID: UUID) {
+        instances[profileID] = Instance(profileID: profileID, pane: LocalShellPane(namespace: Self.consoleNamespace),
+                                        startedAt: Date())
     }
 
     // MARK: - 重启后接回
