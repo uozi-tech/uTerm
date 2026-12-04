@@ -264,6 +264,43 @@ final class SFTPSessionServerIntegrationTests: XCTestCase {
         XCTAssertEqual(tail.count, 10, "越过 EOF 只是短读，不是错误")
     }
 
+    /// 读末尾（从末尾打开一份对话记录的第一步）：大小和最后一段一起回来，取属性与打开同时发、关闭不等应答。
+    /// 结果要和「先 stat 再 readRange」一样，之后这条会话照常能用。
+    func testReadTailReturnsTheLastBytesTogetherWithTheSize() async throws {
+        let path = "/home/test/tail.bin"
+        let source = payload(600_000)
+        try await session.writeRange(path, offset: 0, data: source, mode: .overwrite)
+
+        let tail = try await session.readTail(path, maxLength: 256 * 1024)
+        XCTAssertEqual(tail.size, 600_000)
+        XCTAssertEqual(tail.data, source.subdata(in: (600_000 - 256 * 1024)..<600_000))
+
+        // 文件比要的短：整份。
+        let whole = try await session.readTail(path, maxLength: 1_048_576)
+        XCTAssertEqual(whole.size, 600_000)
+        XCTAssertEqual(whole.data, source)
+
+        // 空文件：没有数据，大小是 0。
+        fs.put("/home/test/empty.jsonl", [])
+        let empty = try await session.readTail("/home/test/empty.jsonl", maxLength: 4_096)
+        XCTAssertEqual(empty.size, 0)
+        XCTAssertTrue(empty.data.isEmpty)
+
+        // 不存在：抛错，不卡住。
+        do {
+            _ = try await session.readTail("/home/test/missing.jsonl", maxLength: 4_096)
+            XCTFail("不存在的文件应该报错")
+        } catch {}
+
+        // 连着读很多次（关闭都没等应答）：句柄不攒着、应答不串，会话照常能用。
+        for _ in 0..<40 {
+            let again = try await session.readTail(path, maxLength: 1_000)
+            XCTAssertEqual(again.data, source.subdata(in: 599_000..<600_000))
+        }
+        let slice = try await session.readRange(path, offset: 0, length: 100)
+        XCTAssertEqual(slice, source.subdata(in: 0..<100))
+    }
+
 
     // MARK: - 上传的节奏（和终端共用连接）
 

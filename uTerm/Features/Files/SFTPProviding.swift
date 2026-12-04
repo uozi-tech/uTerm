@@ -133,6 +133,11 @@ protocol SFTPProviding: Actor {
     /// 不是错误。
     func readRange(_ path: String, offset: UInt64, length: Int) async throws -> Data
 
+    /// 读 `path` 末尾至多 `maxLength` 字节，连同读的那一刻的文件大小：`data` 是 `[size - data.count, size)`。
+    /// 从末尾看一份文件（对话记录的第一页）第一步就是它。缺省是 `stat` 再 `readRange`；SFTP 上那是四次往返
+    /// （取属性、打开、读、关闭），`SFTPSession` 并成两次。
+    func readTail(_ path: String, maxLength: Int) async throws -> (data: Data, size: UInt64)
+
     /// 获取远程文件元信息（size + mtime）。文件不存在时抛错。
     func stat(_ path: String) async throws -> RemoteStat
 
@@ -230,6 +235,14 @@ extension SFTPProviding {
         if base.count < end { base.append(Data(count: end - base.count)) }
         if !data.isEmpty { base.replaceSubrange(start..<end, with: data) }
         try await write(path, data: base)
+    }
+
+    /// 通用回退：先取大小再读那一段。
+    func readTail(_ path: String, maxLength: Int) async throws -> (data: Data, size: UInt64) {
+        let size = UInt64(max(0, try await stat(path).size))
+        let length = Int(min(UInt64(max(0, maxLength)), size))
+        guard length > 0 else { return (Data(), size) }
+        return (try await readRange(path, offset: size - UInt64(length), length: length), size)
     }
 
     /// 通用回退：整文件读回后切片。真实实现覆盖成单次区间读。

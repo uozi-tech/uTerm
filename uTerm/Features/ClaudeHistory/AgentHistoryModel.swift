@@ -70,6 +70,19 @@ final class AgentHistoryModel {
     private(set) var transcript: AgentTranscriptModel?
     /// 从主对话一层层点进去的子代理记录，最里面的在最后。
     private(set) var subagentStack: [AgentTranscriptModel] = []
+    /// 最近看过又切走的几份主对话（从末尾打开、第一页已经读到的），最近切走的在最后。切回来接着用：不重读、右边不出
+    /// 「读取中」（实测本机切一次 50–75 ms，其中读第一页 15–30 ms；SSH 上是至少四次往返）。切走期间文件里新写的由
+    /// 实时跟随接上，文件被换掉的它会整份重读。只在内存里，子代理那几层不留。
+    @ObservationIgnored private var recentTranscripts: [RecentTranscript] = []
+
+    /// 鼠标在这一行上按下了、还没松手时先读着的那一份（`prefetch`）；一次只有一份。
+    @ObservationIgnored private var prefetched: AgentTranscriptModel?
+
+    private struct RecentTranscript {
+        let model: AgentTranscriptModel
+        /// 切走那一刻列表里记的文件大小：切回来时大出一页以上（切走期间写了很多）就不接着用，从末尾重读。
+        let size: UInt64
+    }
     /// 这台主机上置顶的会话；nil = 这个列表不能置顶（没有主机标识）。换了就把置顶的记录先读出来。
     var pins: AgentHistoryPins? {
         didSet { readPinnedMetadata() }
@@ -1169,6 +1182,8 @@ final class AgentHistoryModel {
         metadataKeys[path] = nil
         pendingMetadata[path] = nil
         liveActivityRecorded[path] = nil
+        recentTranscripts.removeAll { $0.model.file.path == path }
+        if prefetched?.file.path == path { prefetched = nil }
         queued.removeAll { $0.path == path }
         failed.remove(path)
         search?.sessions.removeAll { $0.file.path == path }
@@ -1250,22 +1265,74 @@ final class AgentHistoryModel {
         rememberActivity()
         selectedFile = file
         stopFollowingAll()
+        keepCurrentTranscript(replacedBy: file)
         subagentStack = []
+        // 按下时先读着的那份：选的就是它（从末尾打开）才用，选了别的就不要了。
+        let pressed = hit == nil && prefetched?.file.path == file?.path ? prefetched : nil
+        prefetched = nil
         guard let file else {
             transcript = nil
             return
         }
-        let pager = hit.map { source.transcript(for: file, around: $0.anchor) } ?? source.transcript(for: file)
-        let model = AgentTranscriptModel(file: file, pager: pager, source: source, target: .session(file),
-                                         followTiming: followTiming, opensAt: hit?.itemID)
+        if hit == nil, let kept = takeRecentTranscript(for: file) {
+            kept.prepareForReopen()
+            transcript = kept
+            applyStatusLineWindow()
+            updateFollowing()
+            return
+        }
+        let model = pressed ?? AgentTranscriptModel(
+            file: file,
+            pager: hit.map { source.transcript(for: file, around: $0.anchor) } ?? source.transcript(for: file),
+            source: source, target: .session(file), followTiming: followTiming, opensAt: hit?.itemID)
         model.onActivity = { [weak self] date in
             self?.recordLiveActivity(date, for: file.path)
         }
+        // 先读着的那份第一页可能已经回来了：它读到的时间这时才记（没选它就不动列表）。
+        if let seen = model.lastActivity { recordLiveActivity(seen, for: file.path) }
         transcript = model
         applyStatusLineWindow()
         updateFollowing()
+        if pressed == nil { Task { await model.loadEarlier() } }
+    }
+
+    /// 鼠标在这一行上按下了、还没松手（Mac 的侧栏，点按在松手时才算数）：先把它的第一页读着。松手选中它时接着用
+    /// 这一份，按下到松手那一百来毫秒不白等；没选它（拖去置顶、松在别处、选了别的）就丢掉。已经开着、留着的不读。
+    func prefetch(_ file: AgentHistorySessionFile) {
+        let path = file.path
+        guard path != selectedFile?.path, prefetched?.file.path != path,
+              !recentTranscripts.contains(where: { $0.model.file.path == path }) else { return }
+        let model = AgentTranscriptModel(file: file, pager: source.transcript(for: file), source: source,
+                                         target: .session(file), followTiming: followTiming)
+        prefetched = model
         Task { await model.loadEarlier() }
     }
+
+    /// 按下时先读着的是哪一份（测试看）。
+    var prefetchedPath: String? { prefetched?.file.path }
+
+    /// 要换掉正开着的主对话了：值得留的留下（`recentTranscripts`）。换成同一份记录的另一种开法（从命中处打开、
+    /// 「跳到最新」）时不留：那是要重读。
+    private func keepCurrentTranscript(replacedBy next: AgentHistorySessionFile?) {
+        guard let transcript, transcript.canBeKept, transcript.file.path != next?.path else { return }
+        let path = transcript.file.path
+        recentTranscripts.removeAll { $0.model.file.path == path }
+        recentTranscripts.append(RecentTranscript(model: transcript, size: file(at: path)?.size ?? transcript.file.size))
+        if recentTranscripts.count > AgentTranscriptLimits.keptTranscripts {
+            recentTranscripts.removeFirst(recentTranscripts.count - AgentTranscriptLimits.keptTranscripts)
+        }
+    }
+
+    /// 留着的这一份对话，拿出来接着用；没留过、或者切走之后文件长了一页以上的为 nil（后者连同留着的一起丢掉）。
+    private func takeRecentTranscript(for file: AgentHistorySessionFile) -> AgentTranscriptModel? {
+        guard let index = recentTranscripts.firstIndex(where: { $0.model.file.path == file.path }) else { return nil }
+        let kept = recentTranscripts.remove(at: index)
+        guard file.size <= kept.size + UInt64(AgentTranscriptLimits.pageBytes) else { return nil }
+        return kept.model
+    }
+
+    /// 留着几份看过的对话（测试看）。
+    var recentTranscriptCount: Int { recentTranscripts.count }
 
     /// 点了一条命中：打开那份对话并停在那一条上。已经开着、那一条也已经读进来了就只是滚过去。
     func openHit(_ hit: AgentHistorySearchHit, in session: AgentHistorySearchSession) {
@@ -1290,6 +1357,13 @@ final class AgentHistoryModel {
     /// 从命中处打开的对话换回普通的从末尾打开（「跳到最新」）。
     func jumpToLatest() {
         guard let file = selectedFile else { return }
+        reopen(file)
+    }
+
+    /// 这一份重新从末尾读（会话刚跑完、「跳到最新」）：正开着的、留着的那份都不接着用。
+    func reopen(_ file: AgentHistorySessionFile) {
+        recentTranscripts.removeAll { $0.model.file.path == file.path }
+        prefetched = nil
         open(file, at: nil)
     }
 
@@ -1750,6 +1824,23 @@ final class AgentTranscriptModel {
 
     /// 已经加载的部分里最早的一条（往前加一页后滚回它）。
     var firstItemID: String? { items.first?.id }
+
+    /// 第一页已经回来了：有条目，或者整份读完了什么都没有。之前界面只有读取中 / 出错那一行。
+    var hasFirstPage: Bool { !items.isEmpty || reachedStart }
+
+    /// 切走之后值不值得留着（`AgentHistoryModel.recentTranscripts`）：从末尾打开的、第一页读到了、没出错、不太大。
+    /// 从搜索命中处打开的不留：它停在命中那里，切回来要的是从末尾看。
+    var canBeKept: Bool {
+        subagent == nil && !opensAtHit && hasFirstPage && errorMessage == nil
+            && items.count <= AgentTranscriptLimits.keptTranscriptItems
+    }
+
+    /// 切走又切回来：界面是新挂的、停在最后一条，从这里重新跟着末尾走；「正在更新」按此刻算。
+    func prepareForReopen() {
+        followsTail = true
+        if hasNewBelow { hasNewBelow = false }
+        refreshUpdating()
+    }
 
     /// 已经读到的最后一次用量（标题块显示上下文、Codex 的额度）。从命中处打开、还没读到末尾时是读到那里为止的。
     var latestUsage: (usage: AgentTurnUsage, at: Date?)? {

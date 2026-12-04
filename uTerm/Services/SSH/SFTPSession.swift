@@ -153,6 +153,30 @@ actor SFTPSession: SFTPProviding {
         }
     }
 
+    /// 取属性和打开同时发出去（同一条通道上的请求各有编号，应答不串），读完之后关闭不等应答：
+    /// 四次往返（取属性、打开、读、关闭）并成两次。延迟 50 ms 的链路上打开一份对话记录少等约 100 ms。
+    func readTail(_ path: String, maxLength: Int) async throws -> (data: Data, size: UInt64) {
+        let remote = sftpPath(path)
+        async let attributes = sftp.stat(remote)
+        let file = try await sftp.openFile(remote, flags: .read)
+        do {
+            let size = UInt64(max(0, Self.clampedSize(try await attributes.size)))
+            let length = Int(min(UInt64(max(0, maxLength)), size))
+            var data = Data()
+            if length > 0 {
+                let buffer = try await SFTPPipeline.read(
+                    USSHPipelineFile(file), offset: size - UInt64(length), length: length)
+                data = Data(buffer.readableBytesView)
+            }
+            // 只读句柄，关闭失败也没有要补救的；请求照样按先后发出去，服务端在处理之后的请求前就关掉它了。
+            Task { try? await file.close() }
+            return (data, size)
+        } catch {
+            try? await file.close()
+            throw error
+        }
+    }
+
     func openTransferHandle(_ path: String, writeMode: SFTPWriteMode?) async throws -> SFTPTransferHandle {
         let flags: SFTPOpenFlags
         switch writeMode {

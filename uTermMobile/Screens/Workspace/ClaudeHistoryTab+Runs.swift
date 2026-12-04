@@ -306,8 +306,9 @@ extension ClaudeHistoryTab {
             // 安静地重列（同 Mac 的 Code 标签页）：列表照旧显示着、列完再换；一时列不出来（断线）也不换成失败页。
             await history.reload(showsLoading: false)
             guard let file = history.file(at: reopen) else { return }
+            // 不用 `select(file)`：切回看过的会话会接着用留着的那份（`AgentHistoryModel.recentTranscripts`），这里要的是重读。
             history.select(nil)
-            history.select(file)
+            history.reopen(file)
         }
     }
 

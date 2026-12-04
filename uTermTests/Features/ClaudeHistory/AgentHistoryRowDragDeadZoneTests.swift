@@ -124,6 +124,7 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
         try sendMouse(.leftMouseDragged, window: window, at: NSPoint(x: headerStart.x, y: headerStart.y - 20))
         try sendMouse(.leftMouseUp, window: window, at: NSPoint(x: headerStart.x, y: headerStart.y - 20))
         XCTAssertEqual(started, [], "按在组标题上不能起拖")
+        XCTAssertNil(history.prefetchedPath)
 
         // ② 第 2 条会话 s1（y = 81，区间 66..96）：只动 8pt（< 12pt 死区）不起拖。
         let s1Start = layer.convert(NSPoint(x: 80, y: 81), to: nil)
@@ -131,6 +132,9 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
         try sendMouse(.leftMouseDragged, window: window, at: NSPoint(x: s1Start.x + 8, y: s1Start.y))
         try sendMouse(.leftMouseUp, window: window, at: NSPoint(x: s1Start.x + 8, y: s1Start.y))
         XCTAssertEqual(started, [], "移动 8pt 在 12pt 死区内，不能起拖")
+        // 按下那一刻（还不知道是点还是拖）列表就先读这一行的记录；按在组标题上的那一下不读。
+        XCTAssertEqual(history.prefetchedPath, history.visibleFiles.first { $0.sessionID == "s1" }?.path,
+                       "按在一行会话上要先读着它的记录")
 
         // ③ 同位置拖 16pt（>= 12pt 死区）：必须起拖且命中 s1。
         try sendMouse(.leftMouseDown, window: window, at: s1Start)

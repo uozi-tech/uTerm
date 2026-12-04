@@ -541,6 +541,8 @@ actor ClaudeTranscriptPager: AgentTranscriptPaging {
     /// 文件变短、整份重来时 +1：在途的读拿到的是旧文件的东西，丢掉。
     private var epoch = 0
     private let followBytes: Int
+    /// 从末尾打开时和文件大小一起读回来的最后一块（`readTail`）：第一页的第一块用它，不再读一次。
+    private var tailChunk: (offset: UInt64, data: Data)?
 
     /// 从哪一行打开；nil = 从末尾。文件被换掉、整份重来之后也变回从末尾。
     private var anchor: AgentTranscriptAnchor?
@@ -580,15 +582,23 @@ actor ClaudeTranscriptPager: AgentTranscriptPaging {
 
     func loadPrevious() async throws -> (items: [AgentTranscriptItem], reachedStart: Bool) {
         if scanner == nil {
-            let size = UInt64(max(0, try await provider.stat(path).size))
             if let anchor {
+                let size = UInt64(max(0, try await provider.stat(path).size))
                 // 那一行连同换行；文件比它短（被截过）就到文件末尾为止。
                 let end = min(size, anchor.lineOffset + UInt64(anchor.lineLength) + 1)
                 scanner = ClaudeReverseLineScanner(fileSize: end, maxLineBytes: maxLineBytes)
                 forward = ClaudeForwardLineScanner(position: end, maxLineBytes: maxLineBytes)
             } else {
-                scanner = ClaudeReverseLineScanner(fileSize: size, maxLineBytes: maxLineBytes)
-                if size == 0, forward == nil { forward = ClaudeForwardLineScanner(position: 0, maxLineBytes: maxLineBytes) }
+                // 大小和最后一块一起要：SSH 上少两次往返（`SFTPSession.readTail`）。
+                let tail = try await provider.readTail(path, maxLength: chunkBytes)
+                // 等的时候别的调用已经把读的位置定下了：照它的来。
+                if scanner == nil {
+                    scanner = ClaudeReverseLineScanner(fileSize: tail.size, maxLineBytes: maxLineBytes)
+                    tailChunk = tail.data.isEmpty ? nil : (tail.size - UInt64(tail.data.count), tail.data)
+                    if tail.size == 0, forward == nil {
+                        forward = ClaudeForwardLineScanner(position: 0, maxLineBytes: maxLineBytes)
+                    }
+                }
             }
         }
         // 在副本上读，整页读完才写回：中途出错（断线）下次从同一个位置重读，不会漏行。
@@ -600,7 +610,12 @@ actor ClaudeTranscriptPager: AgentTranscriptPaging {
         var count = 0
         var bytesRead = 0
         while count < pageItems, bytesRead < pageBytes, let range = scanner.nextRange(chunkSize: chunkBytes) {
-            let chunk = try await provider.readRange(path, offset: range.offset, length: range.length)
+            let chunk: Data
+            if let tailChunk, tailChunk.offset == range.offset, tailChunk.data.count == range.length {
+                chunk = tailChunk.data
+            } else {
+                chunk = try await provider.readRange(path, offset: range.offset, length: range.length)
+            }
             guard chunk.count == range.length else {
                 throw RemoteFileError(.failed, String(localized: "读取会话记录时文件变短了"))
             }
@@ -626,6 +641,7 @@ actor ClaudeTranscriptPager: AgentTranscriptPaging {
         // 读的时候发现文件变短、整份重来了：这一页是旧文件的。
         guard epoch == self.epoch else { return ([], false) }
         self.scanner = scanner
+        tailChunk = nil
         return (newestFirst.reversed().flatMap { $0 }, scanner.isAtStart)
     }
 
@@ -675,6 +691,7 @@ actor ClaudeTranscriptPager: AgentTranscriptPaging {
     private func restartFromEnd() {
         epoch += 1
         scanner = nil
+        tailChunk = nil
         forward = nil
         anchor = nil
         caughtUp = true

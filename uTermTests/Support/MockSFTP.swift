@@ -83,6 +83,7 @@ actor MockSFTP: SFTPProviding {
         listCalls.removeAll()
         rangeReads.removeAll()
         statCalls.removeAll()
+        tailReads.removeAll()
     }
 
     func holdList(_ path: String) { heldListPaths.insert(path) }
@@ -222,6 +223,17 @@ actor MockSFTP: SFTPProviding {
     }
 
     /// 用指定 mtime 写入测试文件，覆盖“同一秒、等长改写”这类仅靠 stat 无法识别的场景。
+    /// 每次 `readTail` 的路径（从末尾打开一份记录读了几次）。照样记进 `statCalls` 与 `rangeReads`（缺省实现就是这两步）。
+    private(set) var tailReads: [String] = []
+
+    func readTail(_ path: String, maxLength: Int) async throws -> (data: Data, size: UInt64) {
+        tailReads.append(path)
+        let size = UInt64(max(0, try await stat(path).size))
+        let length = Int(min(UInt64(max(0, maxLength)), size))
+        guard length > 0 else { return (Data(), size) }
+        return (try await readRange(path, offset: size - UInt64(length), length: length), size)
+    }
+
     func setFile(_ path: String, data: Data, mtime: Date) {
         blobStore[path.remoteKey] = (data, mtime)
     }
@@ -242,8 +254,16 @@ actor MockSFTP: SFTPProviding {
     /// 每次 `stat` 的路径（数「看了几次文件末尾」）。
     private(set) var statCalls: [String] = []
 
+    /// 这些路径的 `stat` 挂起，直到 `releaseStat(_:)`（读得慢的主机：对话的第一页迟迟不回来）。
+    private var heldStatPaths: Set<String> = []
+    func holdStat(_ path: String) { heldStatPaths.insert(path) }
+    func releaseStat(_ path: String) { heldStatPaths.remove(path) }
+
     func stat(_ path: String) async throws -> RemoteStat {
         statCalls.append(path)
+        while heldStatPaths.contains(path) {
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
         if let statError { throw statError }
         guard let entry = blobStore[path.remoteKey] else {
             throw NSError(domain: "MockSFTP", code: 2, userInfo: [

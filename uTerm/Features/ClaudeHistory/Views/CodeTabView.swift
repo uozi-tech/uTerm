@@ -69,6 +69,26 @@ private struct CodeTabBrowser<Terminal: View>: View {
     let consoles: CodeTabConsoles?
 
     @Environment(\.scenePhase) private var scenePhase
+    /// 右边上一次画的是什么；nil = 还没画过（刚打开时不垫任何东西）。
+    @State private var presentedDetail: CodeTabModel.Detail?
+    /// 等过头了的那份记录（见 `CodeTabDetailHold`）。
+    @State private var detailWaitedOut: ObjectIdentifier?
+
+    /// 右边此刻画什么：从终端、控制台、起始页点到一份记录，它的第一页还没读回来时接着画原来那一页。
+    private var shownDetail: CodeTabModel.Detail {
+        CodeTabDetailHold.shown(target: code.detail, presented: presentedDetail, transcript: history.transcript,
+                                waitedOut: detailWaitedOut, canStillDraw: canStillDraw)
+    }
+
+    /// 原来那一页还画得出来（终端、控制台还在）。
+    private func canStillDraw(_ detail: CodeTabModel.Detail) -> Bool {
+        switch detail {
+        case .empty: true
+        case .transcript: false
+        case .terminal(let id): code.runs.contains { $0.id == id }
+        case .console(let id): consoles?.store.profile(id) != nil && consoles?.runtime.hub(for: id) != nil
+        }
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -108,6 +128,12 @@ private struct CodeTabBrowser<Terminal: View>: View {
         .onChange(of: history.selectedFile?.path) { _, _ in
             code.historySelectionChanged()
             code.sidebarOverlayShown = false
+        }
+        .onChange(of: shownDetail, initial: true) { _, shown in presentedDetail = shown }
+        .task(id: history.transcript.map(ObjectIdentifier.init)) {
+            guard let transcript = history.transcript,
+                  (try? await Task.sleep(for: AgentHistoryTranscriptStack.holdLimit)) != nil else { return }
+            if !transcript.hasFirstPage { detailWaitedOut = ObjectIdentifier(transcript) }
         }
         .onChange(of: consoles != nil, initial: true) { _, has in code.allowsConsoles = has }
         .sheet(item: Bindable(code).consoleEditor) { profile in
@@ -178,7 +204,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
     // MARK: 右边
 
     @ViewBuilder private var detail: some View {
-        switch code.detail {
+        switch shownDetail {
         case .empty:
             // 什么都没选（刚打开、点了「＋」、跑着的会话结束了）：起始页。
             CodeTabNewSessionPage(code: code, history: history)
@@ -257,6 +283,21 @@ private struct CodeTabBrowser<Terminal: View>: View {
             items.append(UDMenuItem(label: AgentHistoryText.endSession, danger: true) { onEndRun(run.id) })
         }
         return items
+    }
+}
+
+/// Code 标签页右边要换成一份记录、它的第一页还没读回来时，接着画原来那一页（终端、控制台、起始页），不先换成
+/// 只有标题和「读取中」的一页再换成内容。记录之间互相切换由 `AgentHistoryTranscriptStack` 自己垫着。
+enum CodeTabDetailHold {
+    /// - Parameters:
+    ///   - presented: 上一次画的；nil = 还没画过。
+    ///   - canStillDraw: 原来那一页还画得出来（它的终端、控制台没被拿掉）。
+    static func shown(target: CodeTabModel.Detail, presented: CodeTabModel.Detail?, transcript: AgentTranscriptModel?,
+                      waitedOut: ObjectIdentifier?, canStillDraw: (CodeTabModel.Detail) -> Bool) -> CodeTabModel.Detail {
+        guard target == .transcript, let presented, presented != .transcript, let transcript,
+              AgentHistoryTranscriptStack.awaitsFirstPage(transcript, waitedOut: waitedOut),
+              canStillDraw(presented) else { return target }
+        return presented
     }
 }
 

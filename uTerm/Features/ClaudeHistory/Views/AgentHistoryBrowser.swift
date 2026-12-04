@@ -127,9 +127,48 @@ struct AgentHistoryTranscriptStack: View {
     /// 这个会话正在 Code 标签页里跑着：「继续这个会话」的位置换成「返回终端」（`onResume` 回到它的终端）。
     var isRunning: (AgentHistorySessionFile) -> Bool = { _ in false }
 
+    /// 上一次画出来的那几层。换了一份对话、新的第一页还没读回来时接着画它，不先换成「读取中」那一行再换成内容
+    ///（本机读第一页只要二三十毫秒，中间那一下看着就是闪）。
+    @State private var presented: [AgentTranscriptModel] = []
+    /// 等过头了的那一份：读得慢（SSH 主机、断线）就照常露出「读取中」，不一直停在旧的上面。
+    @State private var waitedOut: ObjectIdentifier?
+
+    /// 新的一份最多等这么久。
+    static var holdLimit: Duration { .milliseconds(150) }
+
     var body: some View {
-        if let transcript = history.transcript {
-            let levels = [transcript] + history.subagentStack
+        if let current = history.transcript {
+            let isHolding = Self.holds(presented: presented.first, current: current, waitedOut: waitedOut)
+            let levels = isHolding ? presented : [current] + history.subagentStack
+            stack(levels)
+                // 旧的那份只是垫着：不接点按（「继续这个会话」会开错会话）。
+                .allowsHitTesting(!isHolding)
+                .task(id: ObjectIdentifier(current)) {
+                    guard (try? await Task.sleep(for: Self.holdLimit)) != nil else { return }
+                    if isHolding, !current.hasFirstPage { waitedOut = ObjectIdentifier(current) }
+                }
+                .onChange(of: isHolding ? [] : levels.map(ObjectIdentifier.init), initial: true) { _, shown in
+                    if !shown.isEmpty { presented = levels }
+                }
+        } else {
+            // 没有选中的了：垫着的那份不留，之后再选一份时不拿它出来垫。
+            Color.clear.frame(width: 0, height: 0).onAppear { presented = [] }
+        }
+    }
+
+    /// 要不要接着画上一份：换了主对话、新的第一页还没回来也没出错、还没等过头。
+    static func holds(presented: AgentTranscriptModel?, current: AgentTranscriptModel, waitedOut: ObjectIdentifier?) -> Bool {
+        guard let presented, presented !== current else { return false }
+        return awaitsFirstPage(current, waitedOut: waitedOut)
+    }
+
+    /// 这一份还值得等：第一页没回来、没出错、还没等过头。Code 标签页从终端 / 控制台切到记录时也按它等（`CodeTabDetailHold`）。
+    static func awaitsFirstPage(_ transcript: AgentTranscriptModel, waitedOut: ObjectIdentifier?) -> Bool {
+        !transcript.hasFirstPage && transcript.errorMessage == nil && waitedOut != ObjectIdentifier(transcript)
+    }
+
+    @ViewBuilder private func stack(_ levels: [AgentTranscriptModel]) -> some View {
+        if let transcript = levels.first {
             let top = levels.last?.path
             ZStack {
                 ForEach(levels, id: \.path) { level in
@@ -426,7 +465,9 @@ struct AgentHistorySessionList<TopSection: View>: View {
                         layout: rowLayout,
                         history: history,
                         pinDrag: pinDrag,
-                        canBegin: { renaming.editing?.path != $0.path }))
+                        canBegin: { renaming.editing?.path != $0.path },
+                        // 跑着的会话那一行点了是回它的终端，不读记录。
+                        onPress: { file in if placement.inList[file.path] == nil { history.prefetch(file) } }))
                     // 容器级单悬停跟踪器（取代逐行 `.hoverGated` / `.onHover`）：挂在 `.scrollHoverGate()` 里面、
                     // `.padding(6)` 之前，滚动期间零行级 hover 区域表扫描，停下后按光标补算一次。
                     .rowHoverTracker(rowHover, geometry: rowLayout.hoverGeometry)
@@ -913,6 +954,8 @@ final class AgentHistoryRowDragLayerView: NSView, NSDraggingSource {
     var hitTestRow: ((_ y: CGFloat, _ width: CGFloat) -> DragHit?)?
     /// 按下时核对这一行此刻能不能起拖（例如正在原地重命名就不起拖）。
     var canBegin: (AgentHistorySessionFile) -> Bool = { _ in true }
+    /// 鼠标在一行会话上按下了（还没松手、也还不知道是点还是拖）：列表趁这会儿先读它的记录。
+    var onPress: (AgentHistorySessionFile) -> Void = { _ in }
     /// 跨过死区时创建载荷并标记 `pinDrag.begin`。
     var makeItem: (AgentHistorySessionFile) -> NSPasteboardItem? = { _ in nil }
     /// 跨过死区时懒渲染跟手预览卡片。
@@ -969,6 +1012,7 @@ final class AgentHistoryRowDragLayerView: NSView, NSDraggingSource {
                   let hit = hitTestRow?(local.y, bounds.width),
                   canBegin(hit.file) else { return }
             pending = PendingPress(hit: hit, windowPoint: event.locationInWindow)
+            if event.clickCount == 1 { onPress(hit.file) }
         case .leftMouseDragged:
             guard isEnabled, let press = pending, event.window === window else { return }
             let now = event.locationInWindow
@@ -1020,6 +1064,7 @@ private struct AgentHistoryRowDragLayer: NSViewRepresentable {
     let history: AgentHistoryModel
     let pinDrag: AgentHistoryPinDragModel
     let canBegin: (AgentHistorySessionFile) -> Bool
+    let onPress: (AgentHistorySessionFile) -> Void
 
     func makeNSView(context: Context) -> AgentHistoryRowDragLayerView {
         let view = AgentHistoryRowDragLayerView()
@@ -1048,6 +1093,7 @@ private struct AgentHistoryRowDragLayer: NSViewRepresentable {
             return AgentHistoryRowDragLayerView.DragHit(file: hit.file, showsTool: hit.showsTool, rowRect: rect)
         }
         view.canBegin = canBegin
+        view.onPress = onPress
         view.makeItem = { file in
             pinDrag.begin(AgentHistoryPinKey(file))
             return AgentHistoryPinDragPayload.pasteboardItem()
@@ -1070,12 +1116,13 @@ private struct AgentHistoryRowDragModifier: ViewModifier {
     let history: AgentHistoryModel
     let pinDrag: AgentHistoryPinDragModel
     let canBegin: (AgentHistorySessionFile) -> Bool
+    let onPress: (AgentHistorySessionFile) -> Void
 
     func body(content: Content) -> some View {
         if enabled || history.pins != nil {
             content.background(
                 AgentHistoryRowDragLayer(enabled: enabled, layout: layout, history: history,
-                                         pinDrag: pinDrag, canBegin: canBegin)
+                                         pinDrag: pinDrag, canBegin: canBegin, onPress: onPress)
             )
         } else {
             content
