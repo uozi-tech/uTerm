@@ -87,6 +87,7 @@ final class GhosttyTerminalBridge {
         view.onWindowChange = { [weak self] inWindow in self?.setOnScreen(inWindow) }
         view.search = link.search
         view.onFocusGained = { [weak self] in self?.owner?.acknowledgeProgramStatus() }
+        view.onCommandKeyDown = { [weak self] in self?.owner?.prefetchForegroundActivity() }
         view.onPasteImage = { [weak self] in self?.owner?.pasteImage($0) ?? false }
         view.onPasteVideo = { [weak self] in self?.owner?.pasteVideo($0) ?? false }
         view.onControlVImage = { [weak self] in self?.owner?.handleControlVImage($0) ?? false }
@@ -392,6 +393,8 @@ final class GhosttyTerminalBridge {
 /// uTerm 的 Ghostty 视图子类：焦点回到终端、只有图片的剪贴板（⌘V / ⌃V）、⌃↩、右键菜单，以及按键的去向（见 `TerminalKeyBindings`）。
 final class GhosttySurfaceView: AppTerminalView {
     var onFocusGained: (@MainActor () -> Void)?
+    /// 终端有焦点时按下 ⌘：接下来可能是 ⌘W，会话借这个时机先把关标签要问的探测发出去。
+    var onCommandKeyDown: (@MainActor () -> Void)?
     var onPasteImage: (@MainActor (TerminalImage) -> Bool)?
     var onControlVImage: (@MainActor (TerminalImage) -> Bool)?
     /// 剪贴板里是视频时的 ⌘V / ⌃V（见 `TerminalClipboardVideo`）。返回 false = 照常粘贴 / 发键。
@@ -531,6 +534,14 @@ final class GhosttySurfaceView: AppTerminalView {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        let isCommandKey = event.keyCode == UInt16(kVK_Command) || event.keyCode == UInt16(kVK_RightCommand)
+        if isCommandKey, event.modifierFlags.contains(.command), window?.firstResponder === self {
+            onCommandKeyDown?()
+        }
     }
 
     override func keyDown(with event: NSEvent) {

@@ -56,8 +56,13 @@ actor MockBackend: TerminalBackend {
     // MARK: - 前台探测（关标签确认路径）
 
     var foregroundActivityResult: TerminalActivity = .unknown
+    /// `foregroundActivity` 被问了几次（每次对应远端的一趟 `ps`）。
+    private(set) var foregroundActivityCalls = 0
     func setForegroundActivity(_ activity: TerminalActivity) { foregroundActivityResult = activity }
-    func foregroundActivity() async -> TerminalActivity { foregroundActivityResult }
+    func foregroundActivity() async -> TerminalActivity {
+        foregroundActivityCalls += 1
+        return foregroundActivityResult
+    }
 
     // MARK: - 存活探测（ConnectionWatchdog 路径）
 

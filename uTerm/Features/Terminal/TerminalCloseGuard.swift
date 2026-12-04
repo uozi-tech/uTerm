@@ -2,8 +2,25 @@ import AppKit
 import SwiftUI
 
 extension TerminalSession {
-    /// 关标签前问：前台还有没有程序在跑。没连上就没有程序可中断。
+    /// 关标签前问：前台还有没有程序在跑。没连上就没有程序可中断。按下 ⌘ 时已经探过、终端也没变的话直接用那次的结果。
     func foregroundActivity() async -> TerminalActivity {
+        guard connectionState == .connected, backend != nil else { return .idle }
+        return await activityPrefetch.activity(activityStamp, probe: probeForegroundActivity)
+    }
+
+    /// 可能马上要关这个标签（⌘ 刚按下）：先把 `foregroundActivity` 要问的那一趟发出去。
+    func prefetchForegroundActivity() {
+        guard connectionState == .connected, backend != nil else { return }
+        activityPrefetch.prefetch(activityStamp, probe: probeForegroundActivity)
+    }
+
+    private var activityStamp: TerminalActivityPrefetch.Stamp {
+        TerminalActivityPrefetch.Stamp(writes: inputChannel.direct.writeCount,
+                                       outputBytes: shadow.totalFedBytes,
+                                       connection: feedGeneration)
+    }
+
+    private func probeForegroundActivity() async -> TerminalActivity {
         await TerminalCloseProbe.foregroundActivity(connected: connectionState == .connected, backend: backend) {
             shadow.isOnAlternateScreen
         }

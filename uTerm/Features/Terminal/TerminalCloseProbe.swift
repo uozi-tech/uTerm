@@ -43,3 +43,52 @@ final class TerminalCloseProbe {
         return probed.resolved(alternateScreen: alternateScreen())
     }
 }
+
+/// 关标签前要问的「前台还有没有程序在跑」，提前探好（Mac 上 ⌘ 一按下就开始，见 `GhosttySurfaceView.onCommandKeyDown`）：
+/// 远程终端问一次要在服务器上另开通道跑 `ps`，几个往返，⌘W 时结果往往已经在了，不用再等。
+///
+/// 结果连同探测开始时终端的样子（`Stamp`）一起记下，之后终端不变就一直能用：前台换程序得有人往里写东西，
+/// 程序退出 shell 总要打印提示符，换了连接就更不是同一回事了。变了就作废、重新探。
+@MainActor
+final class TerminalActivityPrefetch {
+    struct Stamp: Equatable {
+        /// 往终端里写过几次（`TerminalInputSink.writeCount`）。
+        var writes: Int
+        /// 影子终端吃过的输出字节数。
+        var outputBytes: Int
+        /// 连接的代次（`TerminalOutputPump.generation`）。
+        var connection: Int
+    }
+
+    private var stamp: Stamp?
+    private var task: Task<TerminalActivity, Never>?
+    private var finished = true
+
+    init() {}
+
+    /// 提前探一次。这个样子已经探过（或正在探）就不再发；上一趟还在路上也不发——按 ⌘ 是人手的频率，
+    /// 输出不停的终端每按一次样子都变了，不限的话会在同一条连接上叠好几条探测通道。
+    func prefetch(_ stamp: Stamp, probe: @escaping @MainActor () async -> TerminalActivity) {
+        guard finished, stamp != self.stamp else { return }
+        start(stamp, probe: probe)
+    }
+
+    /// 这个样子的探测结果：提前探过就直接用（还在路上就等它），没有就现在探。
+    func activity(_ stamp: Stamp, probe: @escaping @MainActor () async -> TerminalActivity) async -> TerminalActivity {
+        if let task, stamp == self.stamp { return await task.value }
+        return await start(stamp, probe: probe).value
+    }
+
+    @discardableResult
+    private func start(_ stamp: Stamp, probe: @escaping @MainActor () async -> TerminalActivity) -> Task<TerminalActivity, Never> {
+        finished = false
+        let task = Task { @MainActor [weak self] in
+            let result = await probe()
+            if let self, self.stamp == stamp { self.finished = true }
+            return result
+        }
+        self.stamp = stamp
+        self.task = task
+        return task
+    }
+}

@@ -138,8 +138,18 @@ nonisolated final class TerminalInputSink: @unchecked Sendable {
     private var continuation: AsyncStream<Input>.Continuation?
     /// 绑着的后端是远控镜像（`TerminalBackend.mirrorsRemoteGrid`）：程序在被控的那台 Mac 上，查询由那边答。
     private var mirrorsRemoteGrid = false
+    private var dataWrites = 0
 
     var isAttached: Bool { lock.withLock { continuation != nil } }
+
+    /// 往终端里写过几次字节（键入、粘贴、应答、`countWrite` 记下的旁路写入）。只增不减，跨绑定累计。
+    /// 前台进程只会因为写进去的东西而换（见 `TerminalActivityPrefetch`）。
+    var writeCount: Int { lock.withLock { dataWrites } }
+
+    /// 记一次不经这条队列、直接交给后端的写入（命令行的 `terminal-send`，要等写入落地）。
+    func countWrite() {
+        lock.withLock { dataWrites += 1 }
+    }
 
     /// 排进一块输入。没绑定时丢弃。
     func write(_ data: Data) {
@@ -151,8 +161,9 @@ nonisolated final class TerminalInputSink: @unchecked Sendable {
     func yield(_ input: Input) -> Bool {
         lock.withLock {
             guard let continuation else { return false }
-            if case .enqueued = continuation.yield(input) { return true }
-            return false
+            guard case .enqueued = continuation.yield(input) else { return false }
+            if case .data = input { dataWrites += 1 }
+            return true
         }
     }
 
@@ -162,8 +173,9 @@ nonisolated final class TerminalInputSink: @unchecked Sendable {
     func answerProgramStatusQuery(_ reply: Data) -> Bool {
         lock.withLock {
             guard let continuation, !mirrorsRemoteGrid else { return false }
-            if case .enqueued = continuation.yield(.data(reply)) { return true }
-            return false
+            guard case .enqueued = continuation.yield(.data(reply)) else { return false }
+            dataWrites += 1
+            return true
         }
     }
 

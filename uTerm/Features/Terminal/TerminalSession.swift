@@ -22,6 +22,8 @@ final class TerminalSession: NSObject {
     @ObservationIgnored private(set) lazy var ghostty = GhosttyTerminalBridge(owner: self)
     /// 键盘 / 粘贴 / 远端输入与尺寸变化发往后端的有序通道（两端共用，见 `TerminalInputChannel`）。
     @ObservationIgnored let inputChannel = TerminalInputChannel()
+    /// 关标签前「前台还有没有程序在跑」的探测结果，按下 ⌘ 时提前探（见 `prefetchForegroundActivity`）。
+    @ObservationIgnored let activityPrefetch = TerminalActivityPrefetch()
     /// 当前绑定的代次：`connect` / `detach` / `dispose` / `close` 都会递增，旧绑定的在途结果据此作废。
     var feedGeneration: Int { outputPump.generation }
     /// 输出泵的 tap 要用、又得在主线程上换的那几样（检查点、钉尺寸时的跟光标）。
@@ -336,6 +338,7 @@ extension TerminalSession {
             throw TerminalInjectionError.disconnected
         }
         let payload = appendEnter ? text + "\r" : text
+        inputChannel.direct.countWrite()
         await backend.write(Data(payload.utf8))
     }
 }
