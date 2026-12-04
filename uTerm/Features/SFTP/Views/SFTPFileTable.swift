@@ -96,6 +96,10 @@ struct SFTPFileTable: View {
     /// 空白处右键：在当前目录新建文件夹 / 新建文件。
     let onNewFolder: () -> Void
     let onNewFile: () -> Void
+    /// 从 Finder 拖到表上的文件：上传（同落在表下面的空白处）。nil = 表上不收文件。
+    var onDropFiles: (([NSItemProvider]) -> Bool)? = nil
+    /// 文件悬在表上时点亮浏览器的「拖放上传」提示。
+    var uploadTargeted: Binding<Bool>? = nil
 
     @FocusState private var focused: Bool
     /// 整表一个 tracking area 的悬停跟踪器状态；行不再各装 `.onHover`
@@ -157,13 +161,15 @@ struct SFTPFileTable: View {
                 // 「目录行各挂一个 `.onDrop`」，每行因此常驻两个平台视图，
                 // LazyVStack 又不释放已实例化的行 —— 滚一遍就攒出上百个。
                 // 见 `RemoteRowDropTargeting` 的注释与那一轮 A/B 读数。
-                .appKitDrop(of: [.utermRemoteFile], delegate: RemoteRowDropDelegate(
+                .appKitDrop(of: RemoteRowDropDelegate.types, delegate: RemoteRowDropDelegate(
                     entries: entries,
                     showsParentRow: showParent,
                     parentRowHeight: Self.parentRowHeight,
                     rowHeight: Self.rowHeight,
                     onDropToEntry: onDropRemoteItems,
-                    onDropToParent: onDropRemoteItemsToParent))
+                    onDropToParent: onDropRemoteItemsToParent,
+                    onDropFiles: onDropFiles,
+                    isUploadTargeted: uploadTargeted))
                 // 整表一个透明点击层：第一下按下即选中（零等待）、第二下才打开。
                 // 行里不能挂 `onTapGesture(count: 2) + onTapGesture` —— SwiftUI 把
                 // 两者当互斥手势消歧，单击要等满系统双击间隔才发出（见

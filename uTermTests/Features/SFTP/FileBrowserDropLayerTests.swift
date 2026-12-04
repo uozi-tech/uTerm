@@ -55,7 +55,7 @@ final class FileBrowserDropLayerTests: XCTestCase {
     private func checkDrops(in window: NSWindow, host: NSView, model: FileBrowserModel, provider: MockSFTP,
                             parentRowHeight: CGFloat, rowHeight: CGFloat) async throws {
         T.assertNoSwiftUIDropTargets(in: host)
-        let rows = try XCTUnwrap(T.layers(accepting: [.utermRemoteFile], in: host).first, "整表一个移动的落点")
+        let rows = try XCTUnwrap(T.layers(accepting: RemoteRowDropDelegate.types, in: host).first, "整表一个落点")
         let upload = try XCTUnwrap(T.layers(accepting: [.fileURL], in: host).first, "整个浏览器一个上传的落点")
         let pkg = try XCTUnwrap(model.sortedEntries.firstIndex { $0.name == "pkg" })
         let notes = try XCTUnwrap(model.sortedEntries.firstIndex { $0.name == "notes.txt" })
@@ -93,8 +93,22 @@ final class FileBrowserDropLayerTests: XCTestCase {
                       "行下面的空白处由上传的落点接")
         XCTAssertEqual(T.drop(in: window, at: below, pasteboard: files),
                        .init(operation: .copy, accepted: true))
-        let queued = await T.wait { !model.transfers.isEmpty }
+        let queued = await T.wait { model.transfers.count == 1 }
         XCTAssertTrue(queued, "拖进来的文件进了传输队列")
+
+        // ⑤ Finder 拖文件落在行上（文件行、目录行都一样）：也上传到当前目录。以前表上只收远端条目，
+        // 行铺满视口时文件没处放。
+        for (index, label) in [(notes, "文件行"), (pkg, "目录行")] {
+            let onRow = rowPoint(rows, index: index, parentRowHeight: parentRowHeight, rowHeight: rowHeight)
+            let file = try localFile()
+            XCTAssertTrue(AppKitDropProbe.destination(in: window, at: onRow, pasteboard: file) === rows)
+            XCTAssertEqual(T.drop(in: window, at: onRow, pasteboard: file, expecting: rows),
+                           .init(operation: .copy, accepted: true), "\(label)上松手：上传")
+        }
+        let queuedFromRows = await T.wait { model.transfers.count == 3 }
+        XCTAssertTrue(queuedFromRows, "落在行上的文件也进了传输队列")
+        let renames = await provider.renames.count
+        XCTAssertEqual(renames, 2, "拖进来的文件不当远端条目移动")
     }
 
     func testSFTPWindowDropsThroughAppKitLayers() async throws {

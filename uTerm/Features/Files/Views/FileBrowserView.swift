@@ -274,7 +274,7 @@ struct FileBrowserContent: View {
                 // 挂在 padding 之后会整体偏移 2pt。以前是「目录行各挂一个
                 // `.onDrop`」，每行因此常驻两个平台视图；20000 条目滚一遍攒出
                 // 122 对 = 244 个 NSView，单帧 p95 越线（见 `RemoteRowDropTargeting`）。
-                .appKitDrop(of: [.utermRemoteFile], delegate: RemoteRowDropDelegate(
+                .appKitDrop(of: RemoteRowDropDelegate.types, delegate: RemoteRowDropDelegate(
                     entries: model.sortedEntries,
                     showsParentRow: model.currentPath != "/",
                     parentRowHeight: Self.rowHeight,
@@ -282,7 +282,9 @@ struct FileBrowserContent: View {
                     onDropToEntry: { providers, entry in
                         moveRemoteItems(providers, into: entry)
                     },
-                    onDropToParent: moveRemoteItemsToParent))
+                    onDropToParent: moveRemoteItemsToParent,
+                    onDropFiles: uploadDroppedFiles,
+                    isUploadTargeted: $isDropTargeted))
                 // 整列表一个透明点击层：第一下按下即选中（零等待）、第二下才进目录 /
                 // 打开。行里不能挂 `onTapGesture(count: 2) + onTapGesture` —— SwiftUI
                 // 要等满系统双击间隔才发单击（见 `ClickSelectActivate.swift`）。

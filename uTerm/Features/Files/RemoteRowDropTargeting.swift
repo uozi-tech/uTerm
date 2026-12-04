@@ -65,11 +65,17 @@ enum RemoteRowDropTargeting {
 }
 
 /// 整表一个的远端文件拖放目标。挂在承载行的 `LazyVStack` 上（`.padding` 之前，
-/// 否则落点坐标会带上内边距的偏移）。
+/// 否则落点坐标会带上内边距的偏移）。类型用 `types`。
 ///
-/// 只认 `.utermRemoteFile`；`validateDrop` / `dropUpdated` 按落点决定光标反馈，落在文件行上
+/// 远端条目（`.utermRemoteFile`）：`validateDrop` / `dropUpdated` 按落点决定光标反馈，落在文件行上
 /// 一律不接，与原先「只有目录行挂 `.onDrop`」的观感一致。
+///
+/// 从 Finder 拖进来的文件：给了 `onDropFiles` 就在整张表上都收，交给浏览器的上传（传到当前目录，
+/// 和落在表下面空白处一样）。以前这张表只收远端条目，系统按位置把拖动交给最靠前的落点、类型不对就拒，
+/// 行铺满视口时文件根本没处放（2026-12 换 AppKit 落点层时发现，SwiftUI 的 `.onDrop` 也是这样）。
 struct RemoteRowDropDelegate: AppKitDropDelegate {
+    static let types: [UTType] = [.utermRemoteFile, .fileURL]
+
     let entries: [RemoteEntry]
     let showsParentRow: Bool
     let parentRowHeight: CGFloat
@@ -78,16 +84,39 @@ struct RemoteRowDropDelegate: AppKitDropDelegate {
     let onDropToEntry: ([NSItemProvider], RemoteEntry) -> Bool
     /// 拖到 `..` 行上：移到上一级。
     let onDropToParent: ([NSItemProvider]) -> Bool
+    /// 从 Finder 拖进来的文件：上传。nil = 表上不收文件。
+    var onDropFiles: (([NSItemProvider]) -> Bool)? = nil
+    /// 文件悬在表上时点亮浏览器的「拖放上传」提示（就是外层上传落点的 `isTargeted`）。
+    var isUploadTargeted: Binding<Bool>? = nil
+
+    /// 从 Finder 拖进来的文件（不是本窗口拖出去的远端条目：那种带着文件承诺，没有文件 URL）。
+    private func isFileDrop(_ info: AppKitDropInfo) -> Bool {
+        onDropFiles != nil && !info.hasItemsConforming(to: [.utermRemoteFile])
+            && info.hasItemsConforming(to: [.fileURL])
+    }
 
     func validateDrop(info: AppKitDropInfo) -> Bool {
-        acceptedTarget(atY: info.location.y) != nil
+        isFileDrop(info) || acceptedTarget(atY: info.location.y) != nil
+    }
+
+    func dropEntered(info: AppKitDropInfo) {
+        if isFileDrop(info) { isUploadTargeted?.wrappedValue = true }
     }
 
     func dropUpdated(info: AppKitDropInfo) -> NSDragOperation? {
-        acceptedTarget(atY: info.location.y) == nil ? [] : .move
+        if isFileDrop(info) { return .copy }
+        return acceptedTarget(atY: info.location.y) == nil ? [] : .move
+    }
+
+    func dropExited(info: AppKitDropInfo) {
+        isUploadTargeted?.wrappedValue = false
     }
 
     func performDrop(info: AppKitDropInfo) -> Bool {
+        if isFileDrop(info), let onDropFiles {
+            isUploadTargeted?.wrappedValue = false
+            return onDropFiles(info.itemProviders(for: [.fileURL]))
+        }
         let providers = info.itemProviders(for: [.utermRemoteFile])
         guard !providers.isEmpty else { return false }
         return perform(providers, atY: info.location.y)

@@ -271,7 +271,9 @@ struct SFTPBrowserView: View {
                         showHidden: Bindable(model).showHidden,
                         rowActions: rowActions,
                         onNewFolder: { newFolderText = ""; newFolderPresented = true },
-                        onNewFile: { newFileText = ""; newFilePresented = true }
+                        onNewFile: { newFileText = ""; newFilePresented = true },
+                        onDropFiles: uploadDroppedFiles,
+                        uploadTargeted: $isDropTargeted
                     )
                 }
                 .frame(maxWidth: .infinity)
