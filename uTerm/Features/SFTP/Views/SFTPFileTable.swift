@@ -157,7 +157,7 @@ struct SFTPFileTable: View {
                 // 「目录行各挂一个 `.onDrop`」，每行因此常驻两个平台视图，
                 // LazyVStack 又不释放已实例化的行 —— 滚一遍就攒出上百个。
                 // 见 `RemoteRowDropTargeting` 的注释与那一轮 A/B 读数。
-                .onDrop(of: [.utermRemoteFile], delegate: RemoteRowDropDelegate(
+                .appKitDrop(of: [.utermRemoteFile], delegate: RemoteRowDropDelegate(
                     entries: entries,
                     showsParentRow: showParent,
                     parentRowHeight: Self.parentRowHeight,

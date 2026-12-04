@@ -1,3 +1,4 @@
+import UAppKitBridge
 import UDesignKit
 import SwiftUI
 import AppKit
@@ -124,7 +125,7 @@ struct KeyImportView: View {
                     .strokeBorder(UD.accent, lineWidth: 2)
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+        .appKitDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 guard let url else { return }

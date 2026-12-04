@@ -53,7 +53,7 @@ struct FileBrowserContent: View {
             }
             content
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: uploadDroppedFiles)
+        .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: uploadDroppedFiles)
         .overlay { uploadDropOverlay }
         .alert("操作失败", item: Binding(model.transientError, onDismiss: model.clearTransientError)) { _ in
             Button("好") { model.clearTransientError() }
@@ -274,7 +274,7 @@ struct FileBrowserContent: View {
                 // 挂在 padding 之后会整体偏移 2pt。以前是「目录行各挂一个
                 // `.onDrop`」，每行因此常驻两个平台视图；20000 条目滚一遍攒出
                 // 122 对 = 244 个 NSView，单帧 p95 越线（见 `RemoteRowDropTargeting`）。
-                .onDrop(of: [.utermRemoteFile], delegate: RemoteRowDropDelegate(
+                .appKitDrop(of: [.utermRemoteFile], delegate: RemoteRowDropDelegate(
                     entries: model.sortedEntries,
                     showsParentRow: model.currentPath != "/",
                     parentRowHeight: Self.rowHeight,

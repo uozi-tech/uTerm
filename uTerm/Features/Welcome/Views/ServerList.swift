@@ -41,7 +41,7 @@ nonisolated enum WelcomeDragPayload {
         return provider
     }
 
-    /// 落点上这次拖动按哪一种处理；nil = 不接。`conforms` 是 `DropInfo.hasItemsConforming(to:)`（同步、只看类型）。
+    /// 落点上这次拖动按哪一种处理；nil = 不接。`conforms` 是 `AppKitDropInfo.hasItemsConforming(to:)`（同步、只看类型）。
     /// 类型是主机但没有在拖的主机（或反过来）也不接：留着的 ID 不是这一次的。
     static func kind(conforms: ([UTType]) -> Bool, draggingHost: Bool, draggingGroup: Bool) -> Kind? {
         if conforms([.utermWelcomeHost]) { return draggingHost ? .host : nil }
@@ -360,7 +360,7 @@ private struct ServerRowDragModifier: ViewModifier {
             content
         } else if reorderEnabled {
             draggable(content)
-                .onDrop(of: [.utermWelcomeHost], delegate: ServerRowReorderDropDelegate(
+                .appKitDrop(of: [.utermWelcomeHost], delegate: ServerRowReorderDropDelegate(
                     targetID: profileID,
                     draggingProfileID: $draggingProfileID,
                     onMove: onMove
@@ -378,31 +378,31 @@ private struct ServerRowDragModifier: ViewModifier {
     }
 }
 
-private struct ServerRowReorderDropDelegate: DropDelegate {
+private struct ServerRowReorderDropDelegate: AppKitDropDelegate {
     let targetID: UUID
     @Binding var draggingProfileID: UUID?
     let onMove: (_ sourceID: UUID, _ targetID: UUID) -> Void
 
     /// 只接本列表正在进行的拖主机：载荷是主机类型、而且有在拖的那台（见 `WelcomeDragPayload.kind`）。
-    func validateDrop(info: DropInfo) -> Bool {
+    func validateDrop(info: AppKitDropInfo) -> Bool {
         isHostDrag(info)
     }
 
-    func dropEntered(info: DropInfo) {
+    func dropEntered(info: AppKitDropInfo) {
         guard isHostDrag(info), let sourceID = draggingProfileID, sourceID != targetID else { return }
         onMove(sourceID, targetID)
     }
 
-    private func isHostDrag(_ info: DropInfo) -> Bool {
+    private func isHostDrag(_ info: AppKitDropInfo) -> Bool {
         WelcomeDragPayload.kind(conforms: info.hasItemsConforming(to:),
                                 draggingHost: draggingProfileID != nil, draggingGroup: false) == .host
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+    func dropUpdated(info: AppKitDropInfo) -> NSDragOperation? {
+        .move
     }
 
-    func performDrop(info: DropInfo) -> Bool {
+    func performDrop(info: AppKitDropInfo) -> Bool {
         draggingProfileID = nil
         return true
     }

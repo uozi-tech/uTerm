@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UAppKitBridge
 import UDesignKit
 import UniformTypeIdentifiers
 
@@ -45,7 +46,7 @@ struct ConsoleChatView: View {
         // 消息里的网址、文件路径都能点：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.markdownPathLinks, true)
         .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+        .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             addDropped(providers)
             return true
         }

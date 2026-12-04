@@ -56,13 +56,13 @@ import UAppKitBridge
 /// 2. 只装一个（挂在行容器上），不是逐行装。
 final class RowClickLayerView: NSView {
     /// 左键按下且落在本视图可见范围内。参数是落点在本视图坐标系里的纵坐标
-    /// （原点在左上，与 `DropInfo.location` 同源）、本视图高度、以及
+    /// （原点在左上，与 `AppKitDropInfo.location` 同源）、本视图高度、以及
     /// `NSEvent.clickCount`。始终在主线程同步回调。
     var onClick: ((CGFloat, CGFloat, Int) -> Void)?
 
     private var monitor: Any?
 
-    /// 与 SwiftUI / `DropInfo` 同向：y 自顶部向下增长。
+    /// 与 SwiftUI / `AppKitDropInfo` 同向：y 自顶部向下增长。
     override var isFlipped: Bool { true }
 
     /// 对命中测试完全透明 —— 下面的内容照常拿到自己的点击、拖拽与右键。
@@ -132,7 +132,7 @@ private struct RowClickLayer: NSViewRepresentable {
 extension View {
     /// 给一个等高行容器装上「按下即选中、第二下即打开」的点击层。
     ///
-    /// 挂法与整表 `.onDrop(delegate:)` 完全一致 —— **挂在承载行的 `LazyVStack`
+    /// 挂法与整表 `.appKitDrop(of:delegate:)` 完全一致 —— **挂在承载行的 `LazyVStack`
     /// 上、`.padding` 之前**，否则落点坐标会带上内边距的偏移。
     ///
     /// - Parameters:

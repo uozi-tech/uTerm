@@ -1,3 +1,4 @@
+import UAppKitBridge
 import UDesignKit
 import SwiftUI
 import SwiftData
@@ -194,7 +195,7 @@ struct WelcomeView: View {
         .onChange(of: remoteMacs.pendingInvitation, initial: true) { _, invitation in
             if invitation != nil { pane = .remoteMacs }
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+        .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleConfigDrop(providers)
         }
         .overlay {

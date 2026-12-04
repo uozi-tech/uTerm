@@ -13,7 +13,9 @@ import UniformTypeIdentifiers
 /// 只把行内 `.onDrop` 摘掉，p95 8.22/8.25 → 6.69/6.66ms、超预算 3.5% → 0.0%、
 /// NSView 67 → 29。
 ///
-/// 换成整表一个 `DropDelegate` 之后，落在哪一行改由这里按**固定行高**算。
+/// 换成整表一个落点之后，落在哪一行改由这里按**固定行高**算。落点是 AppKit 的落点层
+/// （`.appKitDrop`，`UAppKitBridge`），不是 SwiftUI 的 `.onDrop`：后者收下之后要再过约 300ms 才结束拖动会话，
+/// 松手后跟着光标的那张卡片停在原地、列表也不重画。
 /// 行高是写死的常量（文件表 52 / `..` 46，侧栏两者都是 30），所以这是纯算术，
 /// 不需要几何回读。拖入契约（只有目录行与 `..` 行收货、文件行不收）由
 /// `dropUpdated` 逐点复核，光标反馈与逐行挂 `.onDrop` 时一致。
@@ -65,9 +67,9 @@ enum RemoteRowDropTargeting {
 /// 整表一个的远端文件拖放目标。挂在承载行的 `LazyVStack` 上（`.padding` 之前，
 /// 否则落点坐标会带上内边距的偏移）。
 ///
-/// 只认 `.utermRemoteFile`；`dropUpdated` 按落点决定光标反馈，落在文件行上
-/// 一律 `.forbidden`，与原先「只有目录行挂 `.onDrop`」的观感一致。
-struct RemoteRowDropDelegate: DropDelegate {
+/// 只认 `.utermRemoteFile`；`validateDrop` / `dropUpdated` 按落点决定光标反馈，落在文件行上
+/// 一律不接，与原先「只有目录行挂 `.onDrop`」的观感一致。
+struct RemoteRowDropDelegate: AppKitDropDelegate {
     let entries: [RemoteEntry]
     let showsParentRow: Bool
     let parentRowHeight: CGFloat
@@ -77,21 +79,21 @@ struct RemoteRowDropDelegate: DropDelegate {
     /// 拖到 `..` 行上：移到上一级。
     let onDropToParent: ([NSItemProvider]) -> Bool
 
-    func validateDrop(info: DropInfo) -> Bool {
+    func validateDrop(info: AppKitDropInfo) -> Bool {
         acceptedTarget(atY: info.location.y) != nil
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: acceptedTarget(atY: info.location.y) == nil ? .forbidden : .move)
+    func dropUpdated(info: AppKitDropInfo) -> NSDragOperation? {
+        acceptedTarget(atY: info.location.y) == nil ? [] : .move
     }
 
-    func performDrop(info: DropInfo) -> Bool {
+    func performDrop(info: AppKitDropInfo) -> Bool {
         let providers = info.itemProviders(for: [.utermRemoteFile])
         guard !providers.isEmpty else { return false }
         return perform(providers, atY: info.location.y)
     }
 
-    /// `performDrop` 的可测入口：`DropInfo` 造不出来，落点换算与分派留在这里。
+    /// `performDrop` 的可测入口：落点换算与分派留在这里。
     func perform(_ providers: [NSItemProvider], atY y: CGFloat) -> Bool {
         switch acceptedTarget(atY: y) {
         case .parent:

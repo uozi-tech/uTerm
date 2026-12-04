@@ -1,3 +1,4 @@
+import UAppKitBridge
 import UDesignKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -117,7 +118,7 @@ struct SFTPBrowserView: View {
         }
         // 浏览器整体是一张内容卡（卡外框由 SFTPWindowView 套），这里铺卡面色。
         .background(UD.panel)
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: uploadDroppedFiles)
+        .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: uploadDroppedFiles)
         .overlay { dropOverlay }
         .onChange(of: model.currentPath) { _, newPath in
             syncHistory(to: newPath)
