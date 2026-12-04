@@ -1261,6 +1261,10 @@ private struct AgentHistoryPinFrameProbe: ViewModifier {
 
 /// 整个列表一个落点：按位置算是进「置顶」（第几个）、拖出去（取消置顶）还是什么都不做。
 /// 只认这个列表自己起的拖动（`ownsCurrentDrag`）；文件、标签页、别的列表拖过来的都不接。
+///
+/// 落点是垫在列表背后的一层 AppKit 视图（`AgentHistoryPinDropLayerView`），不用 SwiftUI 的 `.onDrop`：
+/// `.onDrop` 收下之后要再过约 300ms 才让系统结束拖动会话，这段时间跟着光标的卡片停在原地、列表也不重画，
+/// 看着就是松手后迟迟没反应（用户录屏；2026-12 macOS 27.2 实测：`.onDrop` 303ms，AppKit 的落点 1ms）。
 private struct AgentHistoryPinDropTarget: ViewModifier {
     let drag: AgentHistoryPinDragModel
     let pins: AgentHistoryPins?
@@ -1269,59 +1273,102 @@ private struct AgentHistoryPinDropTarget: ViewModifier {
 
     func body(content: Content) -> some View {
         if let pins {
-            content.onDrop(of: [.utermAgentHistoryPin],
-                           delegate: Delegate(drag: drag, pins: pins, pinned: pinned, pinnedCollapsed: pinnedCollapsed))
+            content.background(AgentHistoryPinDropLayer(
+                handler: AgentHistoryPinDropHandler(drag: drag, pins: pins, pinned: pinned,
+                                                    pinnedCollapsed: pinnedCollapsed)))
         } else {
             content
         }
     }
+}
 
-    private struct Delegate: DropDelegate {
-        let drag: AgentHistoryPinDragModel
-        let pins: AgentHistoryPins
-        let pinned: [AgentHistorySessionFile]
-        let pinnedCollapsed: Bool
+/// 落点的判断：拖动悬在列表上的哪里、松手时改什么。位置是列表内容的坐标（`AgentHistoryPinDragModel.space`，y 向下）。
+@MainActor
+struct AgentHistoryPinDropHandler {
+    let drag: AgentHistoryPinDragModel
+    let pins: AgentHistoryPins
+    let pinned: [AgentHistorySessionFile]
+    let pinnedCollapsed: Bool
 
-        func validateDrop(info: DropInfo) -> Bool {
-            drag.ownsCurrentDrag && info.hasItemsConforming(to: [.utermAgentHistoryPin])
+    /// 悬在 `location`：记下落点，返回接不接。
+    @discardableResult
+    func update(at location: CGPoint) -> AgentHistoryPinDrop {
+        guard drag.ownsCurrentDrag else {
+            drag.setTarget(nil)
+            return .none
         }
+        let drop = drag.drop(at: location, pinned: pinned, pinnedCollapsed: pinnedCollapsed)
+        drag.setTarget(drop)
+        return drop
+    }
 
-        func dropEntered(info: DropInfo) { update(info) }
+    func exit() { drag.setTarget(nil) }
 
-        func dropUpdated(info: DropInfo) -> DropProposal? {
-            DropProposal(operation: update(info) == .none ? .forbidden : .move)
-        }
-
-        func dropExited(info: DropInfo) { drag.setTarget(nil) }
-
-        func performDrop(info: DropInfo) -> Bool {
-            guard drag.ownsCurrentDrag, let key = drag.dragging else { return false }
-            let drop = drag.drop(at: info.location, pinned: pinned, pinnedCollapsed: pinnedCollapsed)
-            drag.end()
-            switch drop {
-            case .pin(let index):
-                withAnimation(.easeOut(duration: 0.15)) {
-                    pins.place(key, at: index, visible: pinned.map(AgentHistoryPinKey.init))
-                }
-                return true
-            case .unpin:
-                withAnimation(.easeOut(duration: 0.15)) { pins.unpin(key) }
-                return true
-            case .none:
-                return false
+    /// 在 `location` 松手：改置顶。没改（不是这个列表起的、落在不改的地方）返回 false。
+    func perform(at location: CGPoint) -> Bool {
+        guard drag.ownsCurrentDrag, let key = drag.dragging else { return false }
+        let drop = drag.drop(at: location, pinned: pinned, pinnedCollapsed: pinnedCollapsed)
+        drag.end()
+        switch drop {
+        case .pin(let index):
+            withAnimation(.easeOut(duration: 0.15)) {
+                pins.place(key, at: index, visible: pinned.map(AgentHistoryPinKey.init))
             }
+            return true
+        case .unpin:
+            withAnimation(.easeOut(duration: 0.15)) { pins.unpin(key) }
+            return true
+        case .none:
+            return false
         }
+    }
+}
 
-        @discardableResult
-        private func update(_ info: DropInfo) -> AgentHistoryPinDrop {
-            guard drag.ownsCurrentDrag else {
-                drag.setTarget(nil)
-                return .none
-            }
-            let drop = drag.drop(at: info.location, pinned: pinned, pinnedCollapsed: pinnedCollapsed)
-            drag.setTarget(drop)
-            return drop
-        }
+private struct AgentHistoryPinDropLayer: NSViewRepresentable {
+    let handler: AgentHistoryPinDropHandler
+
+    func makeNSView(context: Context) -> AgentHistoryPinDropLayerView {
+        let view = AgentHistoryPinDropLayerView()
+        view.handler = handler
+        return view
+    }
+
+    func updateNSView(_ nsView: AgentHistoryPinDropLayerView, context: Context) {
+        nsView.handler = handler
+    }
+}
+
+/// 垫在列表背后、和列表内容一样大的落点。点击照常穿过（`hitTest` 返回 nil），拖放照样送到这里（系统找落点不看 `hitTest`）。
+final class AgentHistoryPinDropLayerView: NSView {
+    var handler: AgentHistoryPinDropHandler?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([NSPasteboard.PasteboardType(UTType.utermAgentHistoryPin.identifier)])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 与列表内容的坐标（`AgentHistoryPinDragModel.space`）同向：y 自顶部向下。
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private func location(_ info: any NSDraggingInfo) -> CGPoint { convert(info.draggingLocation, from: nil) }
+
+    private func proposal(_ info: any NSDraggingInfo) -> NSDragOperation {
+        guard let handler else { return [] }
+        return handler.update(at: location(info)) == .none ? [] : .move
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { proposal(sender) }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { proposal(sender) }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { handler?.exit() }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        handler?.perform(at: location(sender)) ?? false
     }
 }
 
