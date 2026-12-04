@@ -101,6 +101,20 @@ enum ConsoleRemote {
             }
             hub.answerPermission(itemID: item, allow: allow)
             return .done(request)
+        case .edit, .recall:
+            guard let item = request.item else {
+                return .failure(request, String(localized: "这条消息的信息不全", comment: "控制台：设备改 / 撤回消息，请求里缺了是哪一条"))
+            }
+            do {
+                if action == .edit {
+                    try hub.edit(messageID: item, text: request.text ?? "")
+                } else {
+                    try hub.recall(messageID: item)
+                }
+                return .done(request)
+            } catch {
+                return .failure(request, error.localizedDescription)
+            }
         case .start:
             await runtime.start(request.console)
             return .done(request)

@@ -39,6 +39,8 @@ final class ConsoleChatHub {
     private(set) var claudeStatus: String?
 
     @ObservationIgnored private var inbox: ConsoleInbox
+    /// poll 交出去过的最大序号：桥接确认之前就可能已经拿到了（`revise` 据此判断排着的消息桥接手上有没有）。
+    @ObservationIgnored private var servedThrough: Int64 = 0
     /// 这个控制台用过的 Claude Code 会话 ID（见 `ConsoleBridgeHello.session`）。Code 标签页的历史列表藏掉这些。
     private(set) var sessionIDs: [String] = []
     @ObservationIgnored private let storage: ConsoleChatStorage
@@ -270,6 +272,68 @@ final class ConsoleChatHub {
         changed()
     }
 
+    // MARK: - 改 / 撤回自己发过的消息
+
+    /// 这条消息还能不能改、撤回：用户自己的、没撤回过的；Claude 那边已经拿到了的，要桥接认 `message_revision`。
+    func canRevise(_ item: ConsoleChatItem) -> Bool {
+        revisionBlocker(for: item) == nil
+    }
+
+    /// 把自己发过的一条消息改成 `text`。改出来和原来一样、是空的不改。
+    func edit(messageID: String, text: String) throws {
+        try revise(messageID: messageID, text: Self.trimmedMessage(text))
+    }
+
+    /// 撤回自己发过的一条消息：文字换成占位、附件删掉。
+    func recall(messageID: String) throws {
+        try revise(messageID: messageID, text: nil)
+    }
+
+    private func revisionBlocker(for item: ConsoleChatItem) -> ConsoleMessageRevisionError? {
+        guard item.role == .user, item.kind == .message, item.recalled != true else { return .notRevisable }
+        if isTakenByBridge(item.id), !ConsoleWire.bridgeHandlesRevisions(bridge?.version) { return .bridgeTooOld }
+        return nil
+    }
+
+    /// 桥接手上有（或可能有）这条：确认收到了，或者 poll 已经交出去了。
+    private func isTakenByBridge(_ messageID: String) -> Bool {
+        guard let seq = inbox.seq(ofMessage: messageID) else { return true }
+        return seq <= servedThrough
+    }
+
+    /// 桥接还没拿到：在排队里当场改掉 / 拿掉，Claude 永远看不到原来的。已经拿到了：发 `message_revision`，
+    /// 桥接还攒着就改掉，交给 Claude 了就另外告诉它（见桥接的 `apply_revision`）。
+    private func revise(messageID: String, text: String?) throws {
+        guard let index = items.firstIndex(where: { $0.id == messageID }) else { throw ConsoleMessageRevisionError.notRevisable }
+        var item = items[index]
+        if let blocker = revisionBlocker(for: item) { throw blocker }
+        if let text, !ConsoleDraftEdit.isSubmittable(text, current: item.text) {
+            throw ConsoleMessageRevisionError.unchanged
+        }
+        let taken = isTakenByBridge(messageID)
+        inbox.revise(message: messageID, text: text)
+        if taken {
+            let sentAt = ControlProtocol.iso8601(now())
+            inbox.enqueue { seq in
+                ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.messageRevision, messageID: messageID, text: text,
+                             action: text == nil ? ConsoleWire.MessageRevision.recall : ConsoleWire.MessageRevision.edit,
+                             sentAt: sentAt)
+            }
+        }
+        if item.receipt == ConsoleWire.Receipt.read { item.revisedAfterRead = true }
+        if let text {
+            item.text = text
+            item.edited = true
+        } else {
+            for attachment in item.attachments { try? FileManager.default.removeItem(at: storage.url(for: attachment)) }
+            item.attachments = []
+            item.text = ConsoleCopy.recalledPlaceholder
+            item.recalled = true
+        }
+        items[index] = item
+        changed()
+    }
+
     /// 系统提示（控制台启动、退出）。不发给 Claude。
     func note(_ text: String) {
         items.append(ConsoleChatItem(role: .system, kind: .status, text: text))
@@ -314,6 +378,7 @@ final class ConsoleChatHub {
             noteBridgeContact()
             events = inbox.events(after: cursor)
         }
+        if let last = events.last?.seq { servedThrough = max(servedThrough, last) }
         return (events, events.last?.seq ?? cursor)
     }
 
@@ -564,6 +629,28 @@ nonisolated enum ConsoleAttachmentImport {
             return try storage.store(data, name: name, mime: nil)
         } catch ConsoleAttachmentError.tooLarge {
             throw Failure(name: name, reason: .tooLarge)
+        }
+    }
+}
+
+/// 改 / 撤回消息没做成（给人看的）。
+nonisolated enum ConsoleMessageRevisionError: LocalizedError, Equatable {
+    /// 不是自己的消息、已经撤回了、找不到了。
+    case notRevisable
+    /// 改出来和原来一样，或者是空的。
+    case unchanged
+    /// Claude 那边已经拿到了，但跑着的桥接是旧版，不认改 / 撤回。
+    case bridgeTooOld
+
+    var errorDescription: String? {
+        switch self {
+        case .notRevisable:
+            String(localized: "这条消息不能再改或撤回了", comment: "控制台聊天：改 / 撤回消息失败")
+        case .unchanged:
+            String(localized: "内容没有变", comment: "控制台聊天：改消息时没改动")
+        case .bridgeTooOld:
+            String(localized: "Claude 已经拿到这条消息，控制台里跑的还是旧版桥接，改不了。在控制台的终端里输入 /mcp 重连 uterm-console 后再试。",
+                   comment: "控制台聊天：桥接太旧，改 / 撤回不了已经交出去的消息")
         }
     }
 }

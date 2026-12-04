@@ -2406,6 +2406,113 @@
         }
       }
     },
+    "（已撤回）" : {
+      "comment" : "控制台聊天：撤回的消息在旧版设备上显示的文字",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(أُلغي الإرسال)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Widerrufen)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Unsent)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Envío anulado)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Envoi annulé)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Invio annullato)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（送信取り消し済み）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(전송 취소됨)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Ingetrokken)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Wysłanie cofnięte)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Envio cancelado)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Отправка отменена)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Sändning ångrad)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Gönderim geri alındı)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Надсилання скасовано)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Đã thu hồi)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（已收回）"
+          }
+        }
+      }
+    },
     "（无标题）" : {
       "localizations" : {
         "ar" : {
@@ -50115,6 +50222,113 @@
         }
       }
     },
+    "Claude 只看到改过的" : {
+      "comment" : "控制台聊天：已编辑的消息，改之前 Claude 还没看到",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رأى Claude النسخة المعدّلة فقط"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hat nur die bearbeitete Fassung gesehen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude only saw the edited version"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude solo vio la versión editada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude n’a vu que la version modifiée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ha visto solo la versione modificata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude が見たのは編集後の内容だけです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude는 편집된 내용만 봤습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude heeft alleen de bewerkte versie gezien"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude widział tylko poprawioną wersję"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude só viu a versão editada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude видел только изменённую версию"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude såg bara den redigerade versionen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude yalnızca düzenlenmiş hâlini gördü"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude бачив лише змінену версію"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude chỉ thấy bản đã sửa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 只看到編輯後的版本"
+          }
+        }
+      }
+    },
     "Claude 在压缩上下文（已在终端里执行 /compact）" : {
       "comment" : "控制台聊天：Claude 自己要求压缩上下文，App 替它在终端里敲了 /compact",
       "localizations" : {
@@ -50325,6 +50539,220 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 完成目前任務後查看"
+          }
+        }
+      }
+    },
+    "Claude 已经拿到这条消息，控制台里跑的还是旧版桥接，改不了。在控制台的终端里输入 /mcp 重连 uterm-console 后再试。" : {
+      "comment" : "控制台聊天：桥接太旧，改 / 撤回不了已经交出去的消息",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لدى Claude هذه الرسالة بالفعل، وما زالت وحدة التحكم تشغّل جسرًا أقدم، لذا لا يمكن تغييرها. أدخل /mcp في طرفية وحدة التحكم، وأعد توصيل uterm-console، ثم حاول مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hat diese Nachricht bereits, und diese Konsole nutzt noch eine ältere Bridge, daher lässt sie sich nicht ändern. Gib im Terminal der Konsole /mcp ein, verbinde uterm-console neu und versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude already has this message, and this console is still running an older bridge, so it can’t be changed. Enter /mcp in the console’s terminal, reconnect uterm-console, and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ya tiene este mensaje y esta consola sigue usando un puente antiguo, así que no se puede cambiar. Escribe /mcp en el terminal de la consola, vuelve a conectar uterm-console e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude a déjà ce message et cette console exécute encore un ancien pont : impossible de le modifier. Saisissez /mcp dans le terminal de la console, reconnectez uterm-console, puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ha già questo messaggio e questa console usa ancora un bridge vecchio, quindi non si può modificare. Digita /mcp nel terminale della console, ricollega uterm-console e riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude はすでにこのメッセージを受け取っており、コンソールはまだ古いブリッジを実行しているため変更できません。コンソールのターミナルで /mcp と入力して uterm-console を再接続してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 이미 이 메시지를 받았고 콘솔은 아직 이전 브리지를 실행 중이라 변경할 수 없습니다. 콘솔의 터미널에서 /mcp를 입력해 uterm-console을 다시 연결한 뒤 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude heeft dit bericht al en deze console gebruikt nog een oudere bridge, dus het kan niet worden gewijzigd. Typ /mcp in de terminal van de console, verbind uterm-console opnieuw en probeer het nog eens."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ma już tę wiadomość, a konsola wciąż używa starszego mostka, więc nie można jej zmienić. Wpisz /mcp w terminalu konsoli, połącz ponownie uterm-console i spróbuj jeszcze raz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude já recebeu esta mensagem e este console ainda usa uma ponte antiga, então ela não pode ser alterada. Digite /mcp no terminal do console, reconecte o uterm-console e tente de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude уже получил это сообщение, а консоль всё ещё использует старый мост, поэтому изменить его нельзя. Введите /mcp в терминале консоли, переподключите uterm-console и повторите попытку."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude har redan meddelandet och konsolen kör fortfarande en äldre brygga, så det går inte att ändra. Skriv /mcp i konsolens terminal, återanslut uterm-console och försök igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude bu mesajı zaten aldı ve konsol hâlâ eski bir köprü çalıştırıyor, bu yüzden değiştirilemez. Konsolun terminalinde /mcp yazın, uterm-console'u yeniden bağlayın ve tekrar deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude уже отримав це повідомлення, а консоль усе ще використовує старий міст, тому змінити його не можна. Введіть /mcp у терміналі консолі, перепідключіть uterm-console і спробуйте ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude đã nhận tin nhắn này và bảng điều khiển vẫn chạy cầu nối cũ nên không sửa được. Nhập /mcp trong terminal của bảng điều khiển, kết nối lại uterm-console rồi thử lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 已經拿到這則訊息，主控台裡執行的還是舊版橋接，無法修改。請在主控台的終端機裡輸入 /mcp 重新連接 uterm-console 後再試。"
+          }
+        }
+      }
+    },
+    "Claude 已经看过这条。改完会另外告诉它以新的为准，它已经做了的不会撤销。" : {
+      "comment" : "控制台聊天：改一条 Claude 已经看过的消息",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رأى Claude هذه الرسالة بالفعل. سيُبلَّغ بالاعتماد على النسخة الجديدة، لكن ما نفّذه بالفعل لن يُلغى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hat diese Nachricht bereits gesehen. Es wird angewiesen, die neue Fassung zu verwenden; was es bereits getan hat, wird nicht rückgängig gemacht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude has already seen this message. It will be told to use the new version; anything it has already done won’t be undone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ya vio este mensaje. Se le indicará que use la nueva versión; lo que ya haya hecho no se deshará."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude a déjà vu ce message. On lui indiquera de suivre la nouvelle version ; ce qu’il a déjà fait ne sera pas annulé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ha già visto questo messaggio. Verrà avvisato di usare la nuova versione; ciò che ha già fatto non sarà annullato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude はこのメッセージをすでに見ています。編集後、新しい内容に従うよう別途伝えますが、すでに行ったことは取り消されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 이미 이 메시지를 봤습니다. 편집하면 새 내용을 따르도록 따로 알리지만, 이미 한 작업은 되돌려지지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude heeft dit bericht al gezien. Het krijgt te horen dat de nieuwe versie geldt; wat het al heeft gedaan, wordt niet teruggedraaid."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude już widział tę wiadomość. Dostanie informację, że obowiązuje nowa wersja; tego, co już zrobił, nie da się cofnąć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude já viu esta mensagem. Ele será avisado para usar a nova versão; o que já fez não será desfeito."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude уже видел это сообщение. Ему сообщат, что действует новая версия; уже сделанное не отменится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude har redan sett meddelandet. Det får veta att den nya versionen gäller; det som redan gjorts ångras inte."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude bu mesajı zaten gördü. Yeni hâlinin geçerli olduğu bildirilecek; zaten yaptıkları geri alınmaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude уже бачив це повідомлення. Йому повідомлять, що чинна нова версія; уже зроблене не скасується."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude đã xem tin nhắn này. Claude sẽ được báo dùng bản mới; những gì đã làm sẽ không được hoàn tác."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 已經看過這則。編輯後會另外告訴它以新的為準，它已經做的不會撤銷。"
           }
         }
       }
@@ -50971,6 +51399,113 @@
         }
       }
     },
+    "Claude 看过原来的，已告诉它以改过的为准" : {
+      "comment" : "控制台聊天：已编辑的消息，改之前 Claude 已经看过",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رأى Claude النص الأصلي، وأُبلغ بالاعتماد على النسخة المعدّلة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hatte das Original gesehen und wurde angewiesen, die bearbeitete Fassung zu verwenden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude saw the original and was told to use the edited version"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude había visto el original y se le indicó que use la versión editada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude avait vu l’original ; on lui a indiqué de suivre la version modifiée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude aveva visto l’originale ed è stato avvisato di usare la versione modificata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude は元の内容を見ていたため、編集後の内容に従うよう伝えました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 원래 내용을 봤기 때문에 편집된 내용을 따르도록 알렸습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude had het origineel gezien en kreeg te horen dat de bewerkte versie geldt"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude widział oryginał i dostał informację, że obowiązuje poprawiona wersja"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude viu o original e foi avisado para usar a versão editada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude видел оригинал; ему сообщили, что действует изменённая версия"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hade sett originalet och fick veta att den redigerade versionen gäller"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude orijinali görmüştü; düzenlenmiş hâlinin geçerli olduğu bildirildi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude бачив оригінал; йому повідомили, що чинна змінена версія"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude đã xem bản gốc và đã được báo dùng bản đã sửa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 看過原本的，已告訴它以編輯後的為準"
+          }
+        }
+      }
+    },
     "Claude 请求权限" : {
       "comment" : "控制台：工具权限确认的标题",
       "localizations" : {
@@ -51074,6 +51609,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 請求權限"
+          }
+        }
+      }
+    },
+    "Claude 还没看到这条，交给它的会是改过的。" : {
+      "comment" : "控制台聊天：改一条 Claude 还没看到的消息",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يرَ Claude هذه الرسالة بعد، لذا سيتلقى النسخة المعدّلة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hat diese Nachricht noch nicht gesehen und erhält die bearbeitete Fassung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hasn’t seen this message yet, so it will get the edited version."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude aún no ha visto este mensaje, así que recibirá la versión editada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude n’a pas encore vu ce message : il recevra la version modifiée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude non ha ancora visto questo messaggio, quindi riceverà la versione modificata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude はまだこのメッセージを見ていないので、編集後の内容が届きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 아직 이 메시지를 보지 않았으므로 편집된 내용이 전달됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude heeft dit bericht nog niet gezien en krijgt de bewerkte versie."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude jeszcze nie widział tej wiadomości, więc dostanie poprawioną wersję."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude ainda não viu esta mensagem, então vai receber a versão editada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ещё не видел это сообщение и получит изменённую версию."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude har inte sett meddelandet än och får den redigerade versionen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude bu mesajı henüz görmedi, düzenlenmiş hâlini alacak."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ще не бачив це повідомлення й отримає змінену версію."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude chưa thấy tin nhắn này nên sẽ nhận bản đã sửa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 還沒看到這則，交給它的會是編輯後的版本。"
           }
         }
       }
@@ -94120,6 +94762,220 @@
         }
       }
     },
+    "你撤回了一条消息，Claude 没有看到。" : {
+      "comment" : "控制台聊天：撤回了一条 Claude 还没看到的消息",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ألغيت إرسال رسالة. لم يرها Claude."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast eine Nachricht widerrufen. Claude hat sie nicht gesehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You unsent a message. Claude didn’t see it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anulaste el envío de un mensaje. Claude no lo vio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avez annulé l’envoi d’un message. Claude ne l’a pas vu."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hai annullato l’invio di un messaggio. Claude non l’ha visto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージの送信を取り消しました。Claude は見ていません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 전송을 취소했습니다. Claude는 보지 못했습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je hebt een bericht ingetrokken. Claude heeft het niet gezien."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cofnięto wysłanie wiadomości. Claude jej nie widział."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você cancelou o envio de uma mensagem. O Claude não a viu."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы отменили отправку сообщения. Claude его не видел."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du ångrade sändningen av ett meddelande. Claude såg det inte."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir mesajın gönderimini geri aldınız. Claude görmedi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви скасували надсилання повідомлення. Claude його не бачив."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn đã thu hồi một tin nhắn. Claude chưa thấy tin nhắn này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你收回了一則訊息，Claude 沒有看到。"
+          }
+        }
+      }
+    },
+    "你撤回了一条消息。Claude 已经看过，已告诉它不用管。" : {
+      "comment" : "控制台聊天：撤回了一条 Claude 已经看过的消息",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ألغيت إرسال رسالة. كان Claude قد رآها، وأُبلغ بتجاهلها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast eine Nachricht widerrufen. Claude hatte sie schon gesehen und wurde angewiesen, sie zu ignorieren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You unsent a message. Claude had already seen it and was told to disregard it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anulaste el envío de un mensaje. Claude ya lo había visto y se le indicó que lo ignore."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avez annulé l’envoi d’un message. Claude l’avait déjà vu ; on lui a indiqué de l’ignorer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hai annullato l’invio di un messaggio. Claude l’aveva già visto ed è stato avvisato di ignorarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージの送信を取り消しました。Claude はすでに見ていたため、無視するよう伝えました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 전송을 취소했습니다. Claude가 이미 봤기 때문에 무시하도록 알렸습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je hebt een bericht ingetrokken. Claude had het al gezien en kreeg te horen het te negeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cofnięto wysłanie wiadomości. Claude już ją widział i dostał informację, by ją zignorować."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você cancelou o envio de uma mensagem. O Claude já a tinha visto e foi avisado para ignorá-la."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы отменили отправку сообщения. Claude уже его видел; ему сообщили, что его нужно игнорировать."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du ångrade sändningen av ett meddelande. Claude hade redan sett det och fick veta att bortse från det."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir mesajın gönderimini geri aldınız. Claude onu zaten görmüştü; dikkate almaması bildirildi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви скасували надсилання повідомлення. Claude уже його бачив; йому повідомили, що його слід ігнорувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn đã thu hồi một tin nhắn. Claude đã xem và đã được báo bỏ qua."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你收回了一則訊息。Claude 已經看過，已告訴它不用理會。"
+          }
+        }
+      }
+    },
     "你的 Mac 也将撤销其远程控制权限。" : {
       "localizations" : {
         "ar" : {
@@ -111587,6 +112443,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "內容太長，只顯示前 %1$lld 字（共 %2$lld 字）。"
+          }
+        }
+      }
+    },
+    "内容没有变" : {
+      "comment" : "控制台聊天：改消息时没改动",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتغير المحتوى"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nichts geändert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing changed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay cambios"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune modification"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna modifica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容が変わっていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경된 내용이 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niets gewijzigd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nic się nie zmieniło"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada foi alterado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ничего не изменилось"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inget har ändrats"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiçbir şey değişmedi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нічого не змінено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nội dung không thay đổi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內容沒有改變"
           }
         }
       }
@@ -180511,6 +181474,113 @@
         }
       }
     },
+    "已编辑" : {
+      "comment" : "控制台聊天：这条消息发出去以后改过",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "معدّلة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bearbeitet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edited"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifié"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modificato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "편집됨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bewerkt"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edytowano"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изменено"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redigerad"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Düzenlendi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Змінено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã sửa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已編輯"
+          }
+        }
+      }
+    },
     "已被 %@ 接管" : {
       "localizations" : {
         "ar" : {
@@ -213127,6 +214197,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜尋字詞裡不能有換行或控制字元"
+          }
+        }
+      }
+    },
+    "撤回" : {
+      "comment" : "控制台聊天：撤回自己发过的一条消息",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إلغاء الإرسال"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widerrufen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsend"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anular envío"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler l’envoi"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annulla invio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信取り消し"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전송 취소"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intrekken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cofnij wysłanie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar envio"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отменить отправку"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ångra sändning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gönderimi geri al"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скасувати надсилання"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thu hồi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收回"
           }
         }
       }
@@ -307987,6 +309164,113 @@
         }
       }
     },
+    "编辑消息" : {
+      "comment" : "控制台聊天：改消息的编辑框标题",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحرير الرسالة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nachricht bearbeiten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Message"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar mensaje"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifier le message"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifica messaggio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージを編集"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 편집"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bericht bewerken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edytuj wiadomość"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar mensagem"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изменить сообщение"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redigera meddelande"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesajı düzenle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Редагувати повідомлення"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sửa tin nhắn"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯訊息"
+          }
+        }
+      }
+    },
     "编辑短语…" : {
       "localizations" : {
         "ar" : {
@@ -349124,6 +350408,220 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這條指令和它的全部執行記錄都會刪除，此操作無法還原。"
+          }
+        }
+      }
+    },
+    "这条消息不能再改或撤回了" : {
+      "comment" : "控制台聊天：改 / 撤回消息失败",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يعد بالإمكان تحرير هذه الرسالة أو إلغاء إرسالها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Nachricht kann nicht mehr bearbeitet oder widerrufen werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This message can no longer be edited or unsent."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este mensaje ya no se puede editar ni anular."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce message ne peut plus être modifié ni son envoi annulé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo messaggio non può più essere modificato né annullato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このメッセージはもう編集・送信取り消しできません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 메시지는 더 이상 편집하거나 전송 취소할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit bericht kan niet meer worden bewerkt of ingetrokken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tej wiadomości nie można już edytować ani cofnąć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta mensagem não pode mais ser editada nem ter o envio cancelado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это сообщение больше нельзя изменить или отменить."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här meddelandet kan inte längre redigeras eller ångras."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu mesaj artık düzenlenemez veya geri alınamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це повідомлення більше не можна змінити чи скасувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tin nhắn này không thể sửa hoặc thu hồi nữa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這則訊息已無法再編輯或收回"
+          }
+        }
+      }
+    },
+    "这条消息的信息不全" : {
+      "comment" : "控制台：设备改 / 撤回消息，请求里缺了是哪一条",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الطلب لا يحدد الرسالة المقصودة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anfrage gibt nicht an, um welche Nachricht es geht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The request doesn’t say which message it’s for."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La solicitud no indica de qué mensaje se trata."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La demande n’indique pas de quel message il s’agit."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La richiesta non indica di quale messaggio si tratta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どのメッセージかの情報が足りません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "어떤 메시지인지 정보가 부족합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het verzoek vermeldt niet om welk bericht het gaat."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Żądanie nie wskazuje, której wiadomości dotyczy."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A solicitação não indica de qual mensagem se trata."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В запросе не указано, о каком сообщении речь."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begäran anger inte vilket meddelande det gäller."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstek hangi mesajla ilgili olduğunu belirtmiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У запиті не вказано, про яке повідомлення йдеться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yêu cầu không cho biết đó là tin nhắn nào."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這則訊息的資訊不完整"
           }
         }
       }

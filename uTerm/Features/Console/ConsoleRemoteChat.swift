@@ -118,6 +118,22 @@ final class ConsoleRemoteChat {
         await run(RemoteConsoleRequest(action: .permission, console: consoleID, item: item.id, allow: allow))
     }
 
+    /// 改自己发过的一条消息。Mac 那边做不成（旧版桥接、旧版 Mac）时 `error` 说原因。
+    @discardableResult
+    func edit(item: ConsoleChatItem, text: String) async -> Bool {
+        await run(RemoteConsoleRequest(action: .edit, console: consoleID, text: text, item: item.id))
+    }
+
+    @discardableResult
+    func recall(item: ConsoleChatItem) async -> Bool {
+        await run(RemoteConsoleRequest(action: .recall, console: consoleID, item: item.id))
+    }
+
+    /// 菜单里出不出「编辑」「撤回」：自己发的、没撤回过的消息。Mac 那边还要看桥接，做不成时报原因。
+    static func isRevisable(_ item: ConsoleChatItem) -> Bool {
+        item.role == .user && item.kind == .message && item.recalled != true
+    }
+
     func start() async { await run(RemoteConsoleRequest(action: .start, console: consoleID)) }
     func stop() async { await run(RemoteConsoleRequest(action: .stop, console: consoleID)) }
     func restart() async { await run(RemoteConsoleRequest(action: .restart, console: consoleID)) }

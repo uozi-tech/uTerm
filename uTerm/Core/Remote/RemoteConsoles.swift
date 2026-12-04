@@ -105,6 +105,10 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         case restart
         /// 取一个附件的内容（`attachment` 附件 id），回复的 `data` 是内容。
         case attachment
+        /// 改自己发过的一条消息（`item` 那条记录的 id、`text` 新的内容）。旧版 Mac 不认，回「更新 Mac」。
+        case edit
+        /// 撤回自己发过的一条消息（`item` 那条记录的 id）。
+        case recall
     }
 
     var requestID: UUID

@@ -199,6 +199,8 @@ def main():
     check("tools" in init["capabilities"], "initialize declares tools")
     check(init["protocolVersion"] == "2025-06-18", "echoes a known protocol version")
     check("[plan-action]" in init["instructions"], "instructions explain plan actions")
+    check("[message-recalled]" in init["instructions"] and "message_edit" in init["instructions"],
+          "instructions explain edited and recalled messages")
     h.call({"jsonrpc": "2.0", "id": 9, "method": "initialize", "params": {"protocolVersion": "2099-01-01"}})
     check(h.result(9)["result"]["protocolVersion"] == bridge_module.FALLBACK_PROTOCOL_VERSION,
           "unknown protocol version falls back")
@@ -475,6 +477,47 @@ def main():
     bg_state["status"] = "waiting"
     bg.bridge.deliver(press("skip", "x", "c3"))
     check(len(bg_notes()) == 2, "waiting / blocked (a prompt on screen) still holds")
+
+    # edited / recalled messages (bridge 5): changed in place while held, a notice once handed over
+    rev = Harness(bridge_module, Recorder(), inbox)
+    rev_state = {"status": "busy", "statusUpdatedAt": 1000}
+    rev.bridge.session_record = lambda: dict(rev_state)
+
+    def rev_notes():
+        return [m for m in rev.messages() if m.get("method") == "notifications/claude/channel"]
+
+    def revision(message_id, action, text=None):
+        event = {"kind": "message_revision", "messageID": message_id, "action": action, "sentAt": "y"}
+        if text is not None:
+            event["text"] = text
+        return event
+    rev.bridge.deliver_batch([{"kind": "message", "messageID": "e1", "text": "deploy to prod", "sentAt": "x"},
+                              revision("e1", "edit", "deploy to staging")])
+    rev.bridge.deliver({"kind": "message", "messageID": "r1", "text": "secret token abc", "sentAt": "x"})
+    rev.bridge.deliver(revision("r1", "recall"))
+    rev.bridge.deliver(revision("e1", "edit", "   "))
+    check([e.get("messageID") for e in rev.bridge.held] == ["e1"] and rev.bridge.held[0]["text"] == "deploy to staging",
+          "held message edited in place, recalled one dropped, blank edit ignored")
+    rev_state["status"] = "idle"
+    rev.bridge.flush_held()
+    check([n["params"]["content"] for n in rev_notes()] == ["deploy to staging"], "Claude only sees the final text")
+    rev.bridge.session_record = lambda: None
+    rev.bridge.held.append(revision("e1", "edit", "first"))
+    rev.bridge.apply_revision(revision("e1", "edit", "use ```fences``` too"))
+    check(len(rev.bridge.held) == 1 and rev.bridge.held[0]["text"] == "use ```fences``` too",
+          "a newer notice for the same message replaces the held one")
+    rev.bridge.flush_held()
+    edited = rev_notes()[-1]["params"]
+    check(edited["content"].startswith("[message-edited] message_id=e1\n")
+          and "```\nuse '''fences''' too\n```" in edited["content"], "edit notice carries the new text fenced")
+    check(edited["meta"]["event_kind"] == "message_edit" and edited["meta"]["message_id"] == "e1", "edit notice meta")
+    rev.bridge.deliver(revision("e1", "recall"))
+    recalled = rev_notes()[-1]["params"]
+    check(recalled["content"].startswith("[message-recalled] message_id=e1\n")
+          and recalled["meta"]["event_kind"] == "message_recall", "recall notice once handed over")
+    rev.bridge.deliver(revision("", "recall"))
+    rev.bridge.deliver(revision("x1", "delete"))
+    check(len(rev_notes()) == 3 and rev.bridge.held == [], "revisions without an id or with an unknown action are dropped")
 
     # compact: Claude cannot run /compact itself; uTerm types it once the turn that asked has ended
     comp_recorder = Recorder()

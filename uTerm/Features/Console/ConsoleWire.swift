@@ -102,7 +102,7 @@ nonisolated public struct ConsoleAttachmentInfo: Codable, Sendable, Equatable, H
 /// 聊天窗口 → Claude 的一个事件。
 nonisolated public struct ConsoleEvent: Codable, Sendable, Equatable {
     public var seq: Int64
-    /// `ConsoleWire.EventKind`：`message` / `plan_action` / `permission_verdict`。
+    /// `ConsoleWire.EventKind`：`message` / `plan_action` / `permission_verdict` / `message_revision`。
     public var kind: String
     /// 事件对应的聊天条目 id（回复时 `replyTo` 填它）。
     public var messageID: String?
@@ -342,6 +342,23 @@ nonisolated public enum ConsoleWire {
         public static let message = "message"
         public static let planAction = "plan_action"
         public static let permissionVerdict = "permission_verdict"
+        /// 用户改了或撤回了自己发过的一条消息（桥接 5 起）：`messageID` 那条，`action` 是 `MessageRevision`，
+        /// 改的时候 `text` 是新的。桥接还攒着那条就当场改掉 / 丢掉，已经交给 Claude 了就另外告诉它。
+        public static let messageRevision = "message_revision"
+    }
+
+    /// `message_revision` 的 `action`。
+    public enum MessageRevision {
+        public static let edit = "edit"
+        public static let recall = "recall"
+    }
+
+    /// 从这一版起桥接认 `message_revision`（旧桥接不认，跳过，被取走的消息就改不了）。
+    public static let firstBridgeWithRevisions = 5
+
+    public static func bridgeHandlesRevisions(_ version: String?) -> Bool {
+        guard let version, let number = Int(version.trimmingCharacters(in: .whitespaces)) else { return false }
+        return number >= firstBridgeWithRevisions
     }
 
     public enum PostKind {

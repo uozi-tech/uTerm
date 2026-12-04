@@ -89,6 +89,95 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertEqual(hub.items[1].receipt, ConsoleWire.Receipt.queued, "不认识的状态不收")
     }
 
+    // MARK: 改 / 撤回自己发过的消息
+
+    /// 桥接还没拿到：在排队里当场改掉 / 拿掉，Claude 永远看不到原来的；撤回的附件跟着删。
+    func testEditAndRecallBeforeTheBridgeTakesTheMessage() async throws {
+        let hub = makeHub()
+        try hub.send(text: "部署到 prod", files: [])
+        try hub.send(text: "token 是 abc", files: [("key.txt", Data("abc".utf8))])
+        let edited = try XCTUnwrap(hub.items.first), secret = try XCTUnwrap(hub.items.last)
+        let file = hub.url(for: try XCTUnwrap(secret.attachments.first))
+        XCTAssertTrue(hub.canRevise(edited))
+
+        try hub.edit(messageID: edited.id, text: "  部署到 staging  ")
+        try hub.recall(messageID: secret.id)
+        XCTAssertEqual(hub.items.first?.text, "部署到 staging")
+        XCTAssertEqual(hub.items.first?.edited, true)
+        XCTAssertNil(hub.items.first?.revisedAfterRead)
+        XCTAssertEqual(hub.items.last?.recalled, true)
+        XCTAssertEqual(hub.items.last?.text, ConsoleCopy.recalledPlaceholder, "旧版设备看到「已撤回」")
+        XCTAssertEqual(hub.items.last?.attachments, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "撤回的附件删掉")
+        XCTAssertFalse(hub.canRevise(try XCTUnwrap(hub.items.last)), "撤回过的不能再改")
+
+        let polled = await hub.poll(cursor: 0, waitSeconds: 0)
+        XCTAssertEqual(polled.events.map(\.kind), [ConsoleWire.EventKind.message])
+        XCTAssertEqual(polled.events.map(\.text), ["部署到 staging"], "交出去的只有改过的，撤回的不交")
+    }
+
+    /// 桥接已经拿到（poll 交出去了，确认之前也算）：发 `message_revision`，Claude 看过的记下来。
+    func testEditAndRecallAfterTheBridgeTookTheMessage() async throws {
+        let hub = makeHub()
+        hub.hello(ConsoleBridgeHello(version: "5", transport: "uterm"))
+        try hub.send(text: "先修 #12", files: [])
+        try hub.send(text: "再修 #13", files: [])
+        let first = try XCTUnwrap(hub.items.first { $0.text == "先修 #12" })
+        let second = try XCTUnwrap(hub.items.first { $0.text == "再修 #13" })
+        let taken = await hub.poll(cursor: 0, waitSeconds: 0)
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
+            messageIDs: [first.id], state: ConsoleWire.Receipt.read)), files: [])
+
+        try hub.edit(messageID: first.id, text: "先修 #14")
+        try hub.recall(messageID: second.id)
+        let next = await hub.poll(cursor: taken.cursor, waitSeconds: 0)
+        XCTAssertEqual(next.events.map(\.kind), [ConsoleWire.EventKind.messageRevision, ConsoleWire.EventKind.messageRevision])
+        XCTAssertEqual(next.events.map(\.messageID), [first.id, second.id])
+        XCTAssertEqual(next.events.map(\.action), [ConsoleWire.MessageRevision.edit, ConsoleWire.MessageRevision.recall])
+        XCTAssertEqual(next.events.map(\.text), ["先修 #14", nil])
+        XCTAssertEqual(hub.items.first { $0.id == first.id }?.revisedAfterRead, true, "Claude 看过原来的")
+        XCTAssertNil(hub.items.first { $0.id == second.id }?.revisedAfterRead, "还在桥接手上排着：Claude 没看过")
+    }
+
+    /// 旧桥接不认 `message_revision`：它拿到的消息改不了（菜单不出），还排在 App 里的照样能改。
+    func testOldBridgeCannotReviseWhatItAlreadyTook() async throws {
+        let hub = makeHub()
+        hub.hello(ConsoleBridgeHello(version: "4", transport: "uterm"))
+        try hub.send(text: "a", files: [])
+        let taken = try XCTUnwrap(hub.items.last)
+        _ = await hub.poll(cursor: 0, waitSeconds: 0)
+        try hub.send(text: "b", files: [])
+        let queued = try XCTUnwrap(hub.items.last)
+
+        XCTAssertFalse(hub.canRevise(taken))
+        XCTAssertThrowsError(try hub.edit(messageID: taken.id, text: "c")) {
+            XCTAssertEqual($0 as? ConsoleMessageRevisionError, .bridgeTooOld)
+        }
+        XCTAssertTrue(hub.canRevise(queued))
+        try hub.recall(messageID: queued.id)
+    }
+
+    /// 改出来一样 / 空的不改；Claude 的消息、系统提示不能改。
+    func testOnlyRealChangesToOwnMessagesAreAccepted() throws {
+        let hub = makeHub()
+        try hub.send(text: "hi", files: [])
+        let mine = try XCTUnwrap(hub.items.last)
+        XCTAssertThrowsError(try hub.edit(messageID: mine.id, text: " hi ")) {
+            XCTAssertEqual($0 as? ConsoleMessageRevisionError, .unchanged)
+        }
+        XCTAssertThrowsError(try hub.edit(messageID: mine.id, text: "  ")) {
+            XCTAssertEqual($0 as? ConsoleMessageRevisionError, .unchanged)
+        }
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "好"), files: [])
+        let reply = try XCTUnwrap(hub.items.last)
+        XCTAssertFalse(hub.canRevise(reply))
+        XCTAssertThrowsError(try hub.recall(messageID: reply.id)) {
+            XCTAssertEqual($0 as? ConsoleMessageRevisionError, .notRevisable)
+        }
+        XCTAssertThrowsError(try hub.recall(messageID: "nope"))
+        XCTAssertEqual(hub.items.first?.edited, nil)
+    }
+
     func testEmptyMessagesAreNotSent() async throws {
         let hub = makeHub()
         try hub.send(text: "   ", files: [])

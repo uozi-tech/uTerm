@@ -39,6 +39,12 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     var permission: ConsolePermissionRequest?
     /// 权限确认的结果：`allow` / `deny` / `resolved`（终端那边先答了或作废）。
     var verdict: String?
+    /// 用户的消息：发出去以后改过（`text` 是改过的）。
+    var edited: Bool?
+    /// 用户的消息：撤回了。`text` 换成「撤回了一条消息」（给不认这个字段的旧版设备看），附件删掉。
+    var recalled: Bool?
+    /// 改 / 撤回的时候 Claude 已经看过原来的（另外告诉了它）。
+    var revisedAfterRead: Bool?
 
     init(id: String = ConsoleChatItem.newID(), date: Date = Date(), role: Role, kind: Kind, text: String,
          attachments: [ConsoleStoredAttachment] = [], replyTo: String? = nil, delivered: Bool? = nil,
@@ -115,6 +121,22 @@ nonisolated struct ConsoleInbox: Codable, Equatable, Sendable {
     }
 
     func events(after cursor: Int64) -> [ConsoleEvent] { pending.filter { $0.seq > cursor } }
+
+    /// 还排着的那条消息的序号（桥接还没确认收到）。
+    func seq(ofMessage id: String) -> Int64? {
+        pending.first { $0.kind == ConsoleWire.EventKind.message && $0.messageID == id }?.seq
+    }
+
+    /// 改排着的那条消息：`text` 为 nil 是撤回（从队里拿掉）。
+    mutating func revise(message id: String, text: String?) {
+        guard let index = pending.firstIndex(where: { $0.kind == ConsoleWire.EventKind.message && $0.messageID == id })
+        else { return }
+        if let text {
+            pending[index].text = text
+        } else {
+            pending.remove(at: index)
+        }
+    }
 
     /// 桥接重启后从 0 开始问：序号比它大的都还在，照常交。桥接带回的序号比我们发过的还大
     ///（App 换了一份聊天记录）时当成 0。

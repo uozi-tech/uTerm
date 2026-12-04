@@ -61,6 +61,45 @@ nonisolated enum ConsoleCopy {
                comment: "计划卡片：有争议的项（没有选项）上的说明")
     }
 
+    // MARK: 改 / 撤回自己发过的消息
+
+    static var editMessage: String { String(localized: "编辑", comment: "控制台聊天：改自己发过的一条消息") }
+    static var recallMessage: String { String(localized: "撤回", comment: "控制台聊天：撤回自己发过的一条消息") }
+    static var editTitle: String { String(localized: "编辑消息", comment: "控制台聊天：改消息的编辑框标题") }
+    static var saveEdit: String { String(localized: "保存", comment: "控制台聊天：改消息的编辑框，确认改动") }
+
+    /// 编辑框下面那一行：Claude 会看到什么。
+    static func editHint(receipt: String?) -> String {
+        receipt == ConsoleWire.Receipt.read
+            ? String(localized: "Claude 已经看过这条。改完会另外告诉它以新的为准，它已经做了的不会撤销。",
+                     comment: "控制台聊天：改一条 Claude 已经看过的消息")
+            : String(localized: "Claude 还没看到这条，交给它的会是改过的。",
+                     comment: "控制台聊天：改一条 Claude 还没看到的消息")
+    }
+
+    /// 改过的消息时间旁的标记。
+    static var edited: String { String(localized: "已编辑", comment: "控制台聊天：这条消息发出去以后改过") }
+
+    /// 「已编辑」的提示：Claude 看到的是哪一份。
+    static func editedDetail(afterRead: Bool) -> String {
+        afterRead
+            ? String(localized: "Claude 看过原来的，已告诉它以改过的为准", comment: "控制台聊天：已编辑的消息，改之前 Claude 已经看过")
+            : String(localized: "Claude 只看到改过的", comment: "控制台聊天：已编辑的消息，改之前 Claude 还没看到")
+    }
+
+    /// 撤回的消息那一行。
+    static func recalled(afterRead: Bool) -> String {
+        afterRead
+            ? String(localized: "你撤回了一条消息。Claude 已经看过，已告诉它不用管。",
+                     comment: "控制台聊天：撤回了一条 Claude 已经看过的消息")
+            : String(localized: "你撤回了一条消息，Claude 没有看到。", comment: "控制台聊天：撤回了一条 Claude 还没看到的消息")
+    }
+
+    /// 撤回后存进记录的文字：只给不认「撤回」的旧版设备看（新版按 `recalled` 画 `recalled(afterRead:)`）。
+    static var recalledPlaceholder: String {
+        String(localized: "（已撤回）", comment: "控制台聊天：撤回的消息在旧版设备上显示的文字")
+    }
+
     /// 用户消息下面时间旁的那一点状态。nil = 不显示（Claude 的消息；旧桥接只知道取没取走、取走了就不显示）。
     /// `showsText` 为 false 时只画图标、文字作提示。
     static func delivery(delivered: Bool?, receipt: String?) -> (symbol: String, text: String, showsText: Bool, tone: Tone)? {

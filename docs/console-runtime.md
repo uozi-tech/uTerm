@@ -119,6 +119,19 @@
   `card_update` 的 plan_id、键、状态对不上时回失败、什么都不改，桥接把错误交给 Claude（以前一律回「updated」，2026-12-03 填错
   plan_id 的那一项一直挂着「已批准，待执行」）。说明里要求每个批准过的项都落到执行 / 失败 / 跳过之一。旧版手机不认新状态、
   会照出按钮，按了 Mac 回错误（`ConsoleRemote`）。
+- **改 / 撤回消息**（桥接 5 起，事件 `message_revision`：`messageID`、`action` = `edit` / `recall`、改的时候 `text`）：用户自己的
+  消息发出去以后能改、能撤回（Mac 悬停在时间旁出「编辑 / 撤回」，iOS 长按气泡）。分三种情况，**Claude 能不能看到原文只取决于
+  它有没有交到 Claude 手上**：
+  1. 还排在 App 里、桥接没拿到（`ConsoleInbox` 里、序号大于 poll 交出去过的 `servedThrough`）：App 当场改掉排队里的那条 / 拿掉，
+     不发别的事件，Claude 永远看不到原文。旧桥接也行。
+  2. 桥接拿到了、还攒着（Claude 正忙，回执 `queued`）：桥接的 `apply_revision` 当场改掉 / 丢掉攒着的那条，同样看不到原文。
+  3. 已经交给 Claude（回执 `read`）：桥接攒一条通知，下一轮送去，meta `event_kind=message_edit` / `message_recall`、
+     `message_id` = 原来那条；正文 `[message-edited] message_id=<id>` + 代码块里的新文字，或 `[message-recalled] message_id=<id>`。
+     同一条还没送出去的通知被更新的一条顶掉。`instructions` 要求 Claude 以新的为准 / 不再管，撤不了的已做之事用一句 `reply` 说明。
+     通知不打断 Claude 正在做的这一轮（同别的消息，见下一条），要马上停得在终端里按 Esc。
+  App 一侧（`ConsoleChatHub.edit` / `recall`）：改过的记 `edited`、撤回的记 `recalled`（文字换成「（已撤回）」给不认这个字段的旧版
+  设备看，附件文件删掉），第 3 种另记 `revisedAfterRead`，界面据此说 Claude 看没看过原文。桥接拿到了但版本 < 5（不认这个事件）时
+  菜单不出、硬做报 `bridgeTooOld`。设备经远控请求 `edit` / `recall`（旧版 Mac 回「不认识这个操作」）。只改文字，附件不能单独增删。
 - 权限：Claude Code 发 `notifications/claude/channel/permission_request` → `console-post permission_request` → 聊天里一张
   「允许 / 拒绝」卡片 → `permission_verdict` 事件 → `notifications/claude/channel/permission`。终端那边先答了的话 Claude Code
   丢掉晚到的回答（文档没写会不会通知 channel，所以卡片可能还留着，点了也无效）。
@@ -195,9 +208,9 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
 ## 7. 测试
 
 - `ConsoleWireTests` / `ConsoleLaunchCommandTests` / `ConsoleInboxTests`：线格式的键名、门禁分组、命令拼法与注入、队列。
-- `ConsoleChatHubTests`：状态机全路径，加经 `ConsoleChatService.handle` 的 fd 读写。
+- `ConsoleChatHubTests`：状态机全路径（含改 / 撤回的三种情况），加经 `ConsoleChatService.handle` 的 fd 读写。
 - `make check-cli` 里的 `scripts/uterm-console-bridge-selftest.py`：MCP 握手、工具、fd、入站图片与文件、计划动作、权限转发、
-  拒发状态文件、IM 线路报错、`compact` 等到这一轮结束才交。
+  拒发状态文件、IM 线路报错、`compact` 等到这一轮结束才交、改 / 撤回攒着的消息与已交出去的通知。
 - 真桥接 × 真沙盒（默认跳过）：测试宿主起服务，沙盒外的驱动脚本扮演 Claude Code 拉起真桥接。两边同时跑：
 
   ```sh

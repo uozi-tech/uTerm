@@ -495,35 +495,7 @@ private struct MobileConsoleItemView: View {
     }
 
     private var userBubble: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 6) {
-                if !item.text.isEmpty {
-                    Text(verbatim: item.text)
-                        .font(M.sans(16)).lineSpacing(3).foregroundStyle(M.text)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 14)
-                        .background(M.accent.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .agentTranscriptCopyMenu { item.text }
-                }
-                MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
-                HStack(spacing: 4) {
-                    if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
-                        HStack(spacing: 3) {
-                            Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
-                            if delivery.showsText { Text(delivery.text) }
-                        }
-                        .foregroundStyle(delivery.tone == .warning ? M.warning : M.text4)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(delivery.text)
-                        Text(verbatim: "·")
-                    }
-                    Text(item.date, style: .time)
-                }
-                .font(M.sans(11.5)).foregroundStyle(M.text4)
-            }
-        }
+        MobileConsoleUserMessage(item: item, chat: chat)
     }
 
     private var claudeMessage: some View {
@@ -542,6 +514,145 @@ private struct MobileConsoleItemView: View {
             MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 用户自己的一条消息：长按菜单里有拷贝、编辑、撤回。撤回了的只剩一行说明。
+private struct MobileConsoleUserMessage: View {
+    let item: ConsoleChatItem
+    let chat: ConsoleRemoteChat
+    @State private var editing = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 48)
+            if item.recalled == true {
+                HStack(spacing: 4) {
+                    Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true))
+                    Text(verbatim: "·")
+                    Text(item.date, style: .time)
+                }
+                .font(M.sans(12.5)).foregroundStyle(M.text4)
+                .multilineTextAlignment(.trailing)
+            } else {
+                bubble
+            }
+        }
+    }
+
+    private var bubble: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if !item.text.isEmpty {
+                Text(verbatim: item.text)
+                    .font(M.sans(16)).lineSpacing(3).foregroundStyle(M.text)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 14)
+                    .background(M.accent.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .mContextMenu(preview: RoundedRectangle(cornerRadius: 16, style: .continuous)) { menu }
+            }
+            MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
+            HStack(spacing: 4) {
+                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                    HStack(spacing: 3) {
+                        Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
+                        if delivery.showsText { Text(delivery.text) }
+                    }
+                    .foregroundStyle(delivery.tone == .warning ? M.warning : M.text4)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(delivery.text)
+                    Text(verbatim: "·")
+                }
+                if item.edited == true {
+                    Text(ConsoleCopy.edited)
+                        .accessibilityHint(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
+                    Text(verbatim: "·")
+                }
+                Text(item.date, style: .time)
+            }
+            .font(M.sans(11.5)).foregroundStyle(M.text4)
+            .modifier(MobileConsoleAttachmentOnlyMenu(enabled: item.text.isEmpty) { menu })
+        }
+        .sheet(isPresented: $editing) {
+            MobileConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
+                Task { await chat.edit(item: item, text: text) }
+            }
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        if !item.text.isEmpty {
+            Button { AgentHistoryPasteboard.copy(item.text) } label: {
+                Label("拷贝文字", systemImage: "doc.on.doc")
+            }
+        }
+        if ConsoleRemoteChat.isRevisable(item) {
+            Button { editing = true } label: {
+                Label(ConsoleCopy.editMessage, systemImage: "pencil")
+            }
+            Button(role: .destructive) { Task { await chat.recall(item: item) } } label: {
+                Label(ConsoleCopy.recallMessage, systemImage: "arrow.uturn.backward")
+            }
+        }
+    }
+}
+
+/// 只有附件、没有文字的消息：长按菜单挂在时间那一行。
+private struct MobileConsoleAttachmentOnlyMenu<Items: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let items: () -> Items
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.mContextMenu(preview: Capsule(), items: items)
+        } else {
+            content
+        }
+    }
+}
+
+/// 改自己发过的一条消息。
+private struct MobileConsoleMessageEditor: View {
+    let onSubmit: (String) -> Void
+    private let current: String
+    private let receipt: String?
+    @State private var text: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(current: String, receipt: String?, onSubmit: @escaping (String) -> Void) {
+        self.current = current
+        self.receipt = receipt
+        self.onSubmit = onSubmit
+        _text = State(initialValue: current)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                TextEditor(text: $text)
+                    .font(M.sans(16))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(M.inputBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text(ConsoleCopy.editHint(receipt: receipt))
+                    .font(M.sans(12.5)).foregroundStyle(M.text3)
+            }
+            .padding(16)
+            .navigationTitle(Text(ConsoleCopy.editTitle))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "取消")) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(ConsoleCopy.saveEdit) {
+                        onSubmit(text)
+                        dismiss()
+                    }
+                    .disabled(!ConsoleDraftEdit.isSubmittable(text, current: current))
+                }
+            }
+        }
     }
 }
 

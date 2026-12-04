@@ -162,6 +162,32 @@ final class RemoteConsoleTests: XCTestCase {
         XCTAssertEqual(hub.itemStatus(itemID: card.id, key: "pr#1"), ConsoleWire.ItemStatus.inProgress)
     }
 
+    /// 设备改 / 撤回自己发的消息：Mac 照办；做不成（旧桥接、不是自己的消息）回原因。
+    func test_devices_edit_and_recall_messages() async throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        try hub.send(text: "看一下 #1", files: [])
+        try hub.send(text: "看一下 #2", files: [])
+        let first = try XCTUnwrap(hub.items.first), second = try XCTUnwrap(hub.items.last)
+
+        let edited = await ConsoleRemote.perform(RemoteConsoleRequest(action: .edit, console: profile.id, text: "看一下 #3",
+                                                                      item: first.id),
+                                                 store: store, runtime: runtime, allowed: true)
+        XCTAssertNil(edited.error)
+        let recalled = await ConsoleRemote.perform(RemoteConsoleRequest(action: .recall, console: profile.id, item: second.id),
+                                                   store: store, runtime: runtime, allowed: true)
+        XCTAssertNil(recalled.error)
+        XCTAssertEqual(hub.items.map(\.text), ["看一下 #3", ConsoleCopy.recalledPlaceholder])
+        XCTAssertEqual(hub.items.map(\.recalled), [nil, true])
+
+        let again = await ConsoleRemote.perform(RemoteConsoleRequest(action: .recall, console: profile.id, item: second.id),
+                                                store: store, runtime: runtime, allowed: true)
+        XCTAssertEqual(again.error, ConsoleMessageRevisionError.notRevisable.errorDescription)
+        let missing = await ConsoleRemote.perform(RemoteConsoleRequest(action: .edit, console: profile.id, text: "x"),
+                                                  store: store, runtime: runtime, allowed: true)
+        XCTAssertNotNil(missing.error)
+    }
+
     /// 用户报的：控制台的 Claude 会话（跑 Workflow 的那个）Mac 的 Code 标签页里藏着，iPhone 上却在历史列表里多出一行、
     /// 和顶上的控制台重复——设备不知道哪些会话是控制台的。列表里每个控制台带上它用过的会话 ID。
     func test_catalog_carries_the_console_session_ids() throws {

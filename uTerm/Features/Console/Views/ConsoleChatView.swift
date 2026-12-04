@@ -645,39 +645,7 @@ struct ConsoleChatRow: View {
     }
 
     private var userBubble: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 80)
-            VStack(alignment: .trailing, spacing: 6) {
-                if !item.text.isEmpty {
-                    Text(item.text)
-                        .font(.system(size: ConsoleMarkdown.fontSize))
-                        .lineSpacing(4)
-                        .foregroundStyle(UD.text)
-                        .textSelection(.enabled)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 14)
-                        .background(UD.accentTint)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-                ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .trailing)
-                HStack(spacing: 4) {
-                    if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
-                        HStack(spacing: 3) {
-                            Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
-                            if delivery.showsText { Text(delivery.text) }
-                        }
-                        .foregroundStyle(delivery.tone == .warning ? UD.warning : UD.text4)
-                        .help(delivery.text)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(delivery.text)
-                        Text(verbatim: "·")
-                    }
-                    Text(item.date, style: .time)
-                }
-                .font(.system(size: 10.5))
-                .foregroundStyle(UD.text4)
-            }
-        }
+        ConsoleUserMessage(item: item, hub: hub)
     }
 
     private var claudeMessage: some View {
@@ -697,6 +665,122 @@ struct ConsoleChatRow: View {
             ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 用户自己的一条消息：悬停时时间旁出「编辑」「撤回」。撤回了的只剩一行说明。
+private struct ConsoleUserMessage: View {
+    let item: ConsoleChatItem
+    let hub: ConsoleChatHub
+    @State private var hovering = false
+    @State private var editing = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 80)
+            if item.recalled == true {
+                HStack(spacing: 4) {
+                    Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true))
+                    Text(verbatim: "·")
+                    Text(item.date, style: .time)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(UD.text3)
+            } else {
+                bubble
+            }
+        }
+    }
+
+    private var bubble: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if !item.text.isEmpty {
+                Text(item.text)
+                    .font(.system(size: ConsoleMarkdown.fontSize))
+                    .lineSpacing(4)
+                    .foregroundStyle(UD.text)
+                    .textSelection(.enabled)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 14)
+                    .background(UD.accentTint)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+            ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .trailing)
+            HStack(spacing: 4) {
+                if hub.canRevise(item) {
+                    // 悬停才显出来（不占读消息时的视线），但一直在：键盘、读屏也能用。
+                    HStack(spacing: 8) {
+                        Button(ConsoleCopy.editMessage) { editing = true }
+                        Button(ConsoleCopy.recallMessage) { try? hub.recall(messageID: item.id) }
+                    }
+                    .buttonStyle(.udPlain)
+                    .foregroundStyle(UD.text3)
+                    .opacity(hovering ? 1 : 0)
+                    .padding(.trailing, 4)
+                }
+                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                    HStack(spacing: 3) {
+                        Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
+                        if delivery.showsText { Text(delivery.text) }
+                    }
+                    .foregroundStyle(delivery.tone == .warning ? UD.warning : UD.text4)
+                    .help(delivery.text)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(delivery.text)
+                    Text(verbatim: "·")
+                }
+                if item.edited == true {
+                    Text(ConsoleCopy.edited)
+                        .help(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
+                    Text(verbatim: "·")
+                }
+                Text(item.date, style: .time)
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(UD.text4)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .sheet(isPresented: $editing) {
+            ConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
+                try? hub.edit(messageID: item.id, text: text)
+            }
+        }
+    }
+}
+
+/// 改自己发过的一条消息。
+private struct ConsoleMessageEditor: View {
+    let current: String
+    let receipt: String?
+    let onSubmit: (String) -> Void
+    @State private var text = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(ConsoleCopy.editTitle).font(.headline)
+            TextEditor(text: $text)
+                .font(.system(size: ConsoleMarkdown.fontSize))
+                .frame(minWidth: 520, minHeight: 200)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(UD.inputBg, in: RoundedRectangle(cornerRadius: 8))
+            Text(ConsoleCopy.editHint(receipt: receipt))
+                .font(UD.caption).foregroundStyle(UD.text3)
+            HStack {
+                Spacer()
+                UDButton(title: String(localized: "取消"), style: .secondary) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                UDButton(title: ConsoleCopy.saveEdit) {
+                    onSubmit(text)
+                    dismiss()
+                }
+                .disabled(!ConsoleDraftEdit.isSubmittable(text, current: current))
+            }
+        }
+        .padding(18)
+        .onAppear { text = current }
     }
 }
 
