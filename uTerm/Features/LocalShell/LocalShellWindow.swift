@@ -853,7 +853,7 @@ struct LocalShellTerminalArea: View {
             onMoveToTab: { runID in model.moveCodeRunToTab(runID, fromCodeTab: tabID) },
             onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } },
             consoles: .live)
-        // 控制台里点的 Markdown（附件、消息里的路径）开在这个 Code 标签页旁边（`ConsoleFileOpening`）。
+        // 控制台里点的 Markdown、图片（附件、消息里的路径）开在这个 Code 标签页旁边（`ConsoleFileOpening`）。
         .environment(\.consoleOpenFile, ConsoleFileOpener { path in Task { await model.openFile(path, besidePane: tabID) } })
     }
 

@@ -347,7 +347,7 @@ enum ConsoleLinkOpener {
     enum Outcome: Equatable {
         /// 网址：交给系统。
         case system
-        /// Markdown，解析好的绝对路径：在 uTerm 里开在旁边（`ConsoleFileOpening`）。
+        /// Markdown、图片，解析好的绝对路径：在 uTerm 里开在旁边（`ConsoleFileOpening`）。
         case inApp(String)
         /// 文件路径，解析好的绝对路径：交给本机打开。
         case open(String)
@@ -784,7 +784,7 @@ private struct ConsoleMessageEditor: View {
     }
 }
 
-/// 附件：图片直接画缩略图，其他文件一枚卡片。点开 Markdown 在 uTerm 里开在旁边，别的用默认 App 打开（`ConsoleFileOpening`）。
+/// 附件：图片直接画缩略图，其他文件一枚卡片。点开 Markdown、图片在 uTerm 里开在旁边，别的用默认 App 打开（`ConsoleFileOpening`）。
 struct ConsoleAttachmentsView: View {
     let attachments: [ConsoleStoredAttachment]
     let hub: ConsoleChatHub

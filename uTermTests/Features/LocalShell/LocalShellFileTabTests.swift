@@ -54,6 +54,29 @@ final class LocalShellFileTabTests: XCTestCase {
         XCTAssertEqual(fileTabs(model).map { $0.payload.fileBuffer?.remotePath }, ["/Users/me/repo/next.md"], "顶替上一个")
     }
 
+    /// 2026-12-04 用户报：控制台里的图片点开交给了系统的「预览」。图片附件走同一个「开在旁边」（`ConsoleFileOpening`），
+    /// 开出来的是预览区的图片（`ImageBody` 画 `imageData`），不是当文本读出来的一屏乱码。
+    func testAnImageOpensBesideTheTerminalAsAnImage() async throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 3, bitsPerSample: 8,
+                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let path = "/Users/me/Library/console/files/0a1b2c3d4e5f-settings-dark.png"
+        await mock.setFile(path, data: png, mtime: Date(timeIntervalSince1970: 1_000))
+        XCTAssertEqual(ConsoleFileOpening.target(for: URL(fileURLWithPath: path), opensInApp: true), .inApp(path))
+        let model = makeModel()
+        let shell = model.addTab()
+
+        await model.openFile(path, besidePane: shell)
+
+        let buffer = try XCTUnwrap(fileTabs(model).first?.payload.fileBuffer)
+        XCTAssertEqual(buffer.kind, .image)
+        XCTAssertEqual(buffer.imageData, png)
+        XCTAssertEqual(buffer.imageSize, CGSize(width: 4, height: 3))
+        XCTAssertEqual(buffer.text, "", "不当文本读")
+        XCTAssertEqual(model.active?.id, shell, "焦点留在发起的那一格上")
+    }
+
     func testFileTabsAreNotShellsAndStayOutOfTheHeldLayout() async throws {
         let model = makeModel()
         let shell = model.addTab()

@@ -81,4 +81,29 @@ final class ConsoleLinkTests: XCTestCase {
         XCTAssertEqual(ConsoleLinkOpener.outcome(for: code, directory: "/srv/nginx-ui", opensInApp: true),
                        .open("/srv/nginx-ui/internal/cert/issue.go"))
     }
+
+    /// 2026-12-04 用户报：控制台里的图片点开交给了系统的「预览」，应该用 uTerm 自己的图片预览（开在旁边，同 Markdown）。
+    func testImagesOpenInsideUTermWhenTheWindowCanShowThem() throws {
+        let shot = URL(fileURLWithPath: "/tmp/console/files/0a1b2c3d4e5f-settings-dark.png")
+        XCTAssertEqual(ConsoleFileOpening.target(for: shot, opensInApp: true), .inApp(shot.path))
+        XCTAssertEqual(ConsoleFileOpening.target(for: shot, opensInApp: false), .system(shot), "没有窗口可开：交给系统")
+        // 聊天里当图片画缩略图的几种（`ConsoleWire.attachmentKind`）都要能开在 uTerm 里。
+        for name in ["a.png", "a.jpg", "a.JPEG", "a.gif", "a.webp", "a.heic"] {
+            XCTAssertEqual(ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: name)),
+                           ConsoleWire.AttachmentKind.image, name)
+            let url = URL(fileURLWithPath: "/tmp/console/files/\(name)")
+            XCTAssertEqual(ConsoleFileOpening.target(for: url, opensInApp: true), .inApp(url.path), name)
+            // 开在旁边的预览区按图片解码，不当文本读。
+            XCTAssertEqual(LanguageDetector.kind(forPath: url.path), .image, name)
+        }
+        let pdf = URL(fileURLWithPath: "/tmp/console/files/report.pdf")
+        XCTAssertEqual(ConsoleFileOpening.target(for: pdf, opensInApp: true), .system(pdf), "预览区开不了的照旧交给系统")
+
+        // 消息里的路径链接同一条规矩。
+        let link = try XCTUnwrap(MarkdownAutolink.path("docs/shots/dns.png").url)
+        XCTAssertEqual(ConsoleLinkOpener.outcome(for: link, directory: "/srv/nginx-ui", opensInApp: true),
+                       .inApp("/srv/nginx-ui/docs/shots/dns.png"))
+        XCTAssertEqual(ConsoleLinkOpener.outcome(for: link, directory: "/srv/nginx-ui", opensInApp: false),
+                       .open("/srv/nginx-ui/docs/shots/dns.png"))
+    }
 }
