@@ -93,7 +93,7 @@
   `actions`（这次带了哪几下）、`message_id`（每一下自己的 id）、`card_id`（卡片那条消息）；只有一下时另带 `item_key`、`action`、
   `action_id`（选项另带 `option`）。改措辞的新文字放在正文的代码块里。**以 meta 为准**；改措辞不等于批准；批准就是按卡片上写的去做，
   不再问一遍；选一个选项等于带着这个选项批准。
-- **已读回执**（桥接 2 起，`console-post receipt`）：消息因为 Claude 正忙被攒着时回一次 `queued`（聊天里「Claude 正忙，忙完就看」），
+- **已读回执**（桥接 2 起，`console-post receipt`）：消息因为 Claude 正忙被攒着时回一次 `queued`（聊天里「Claude 完成当前任务后查看」），
   交给 Claude 时回 `read`（「已读」）。尽力而为：发不出去只记日志，旧 App 不认这个种类、忽略。只改用户自己的消息，已读不退回排队。
   不花 token；另外 `instructions` 要求 Claude 遇到要做一分钟以上的活，先用一句 `reply` 说要做什么再动手。
 - **多选**（桥接 2 起）：要在几样里选一样的项带 `options`（2–4 个：`id` 规则同项的键、`label` 按钮标题 ≤ 40 字、`detail` 一行后果、

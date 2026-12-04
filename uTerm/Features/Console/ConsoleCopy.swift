@@ -68,7 +68,7 @@ nonisolated enum ConsoleCopy {
         case ConsoleWire.Receipt.read:
             ("checkmark", String(localized: "已读", comment: "控制台聊天：消息已经交给 Claude"), true, .secondary)
         case ConsoleWire.Receipt.queued:
-            ("hourglass", String(localized: "Claude 正忙，忙完就看", comment: "控制台聊天：消息排着，等 Claude 这一轮做完"),
+            ("hourglass", String(localized: "Claude 完成当前任务后查看", comment: "控制台聊天：消息排着，等 Claude 这一轮做完"),
              true, .warning)
         default:
             delivered == false
