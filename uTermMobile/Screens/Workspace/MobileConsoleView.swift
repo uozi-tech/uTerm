@@ -27,7 +27,7 @@ struct MobileConsoleView: View {
     @Environment(HostKeyChallengeRelay.self) private var relay: HostKeyChallengeRelay?
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var composerFocused: Bool
-    /// 这一屏底边的安全区（Home 指示条那一截；弹键盘时是键盘的高度）。输入框按它摆（`composerBottomPadding`）。
+    /// 这一屏底边的安全区（Home 指示条那一截；弹键盘时是键盘的高度）。输入框按它摆（`MobileConsoleComposerDock`）。
     @State private var bottomSafeArea: CGFloat = 0
 
     private var info: RemoteConsoleInfo? { tab.selectedConsole }
@@ -37,7 +37,7 @@ struct MobileConsoleView: View {
     /// 输入框底边（键盘没弹出时）离安全区下沿的距离：和 iOS 26 浮在底部的标签栏、信息的输入栏同一个位置，底边离屏幕底
     /// `max(安全区 − 13, 8)`，压进 Home 指示条那一截、但离指示条还有一段（竖屏 34 → 21，横屏 Duo 实测 38 → 25）。
     /// 原来是安全区再往上 8，横屏时离底边 46pt，显得太靠上（2026-11-29 用户报）。没有安全区（老机型、iPad 带键盘）照旧 8。
-    /// 弹键盘时安全区是键盘，不压进去（调用处按焦点给 8）。
+    /// 弹键盘时安全区是键盘，不压进去（`MobileConsoleComposerDock` 看键盘给 8）。
     nonisolated static func composerBottomPadding(safeArea: CGFloat) -> CGFloat {
         guard safeArea > 0 else { return 8 }
         return max(safeArea - 13, 8) - safeArea
@@ -64,8 +64,7 @@ struct MobileConsoleView: View {
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         MobileConsoleComposer(chat: chat, focused: $composerFocused)
                             .padding(.horizontal, 10)
-                            .padding(.bottom, composerFocused ? 8
-                                     : Self.composerBottomPadding(safeArea: bottomSafeArea))
+                            .modifier(MobileConsoleComposerDock(bottomSafeArea: bottomSafeArea))
                     }
             } else {
                 AgentHistoryStateView(icon: .warning,
@@ -1183,6 +1182,34 @@ private struct MobileConsolePermission: View {
 
 /// 输入框、附件（照片、文件）、发送。附件每个最多 `RemoteConsoleLimits.attachmentBytes`；照片转成 JPEG 再发
 ///（HEIC 之类 Claude 不一定读得了），长边超过 2048 先缩。
+/// 输入框的底边距：键盘没弹时压进 Home 指示条那一截（`composerBottomPadding`），键盘占着底边时离键盘 8。
+/// 看的是键盘，不是焦点：焦点是当场变的，键盘晚一拍才动，按焦点切的话输入框会先自己跳 21pt、停一下再跟键盘上去
+/// （2026-12-04 用户报）。所以在键盘要动的那一刻换，带一段和键盘差不多的动画，两样一起走。
+struct MobileConsoleComposerDock: ViewModifier {
+    let bottomSafeArea: CGFloat
+    @State private var keyboardUp = false
+
+    /// 键盘的起落接近临界阻尼的弹簧（Duo 录屏逐帧量的：第 3–4 帧最快，之后每帧约 ×0.74）。
+    private static let keyboardAnimation = Animation.spring(response: 0.3, dampingFraction: 1)
+
+    /// 键盘（或者外接键盘时底下那条快捷栏）占着屏幕底边：这时安全区是它，不是 Home 指示条。
+    nonisolated static func keyboardTakesBottom(frame: CGRect, screenHeight: CGFloat) -> Bool {
+        screenHeight - frame.minY > 1
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, keyboardUp ? 8 : MobileConsoleView.composerBottomPadding(safeArea: bottomSafeArea))
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+                      let screen = note.object as? UIScreen else { return }
+                let up = Self.keyboardTakesBottom(frame: frame, screenHeight: screen.bounds.height)
+                guard up != keyboardUp else { return }
+                withAnimation(Self.keyboardAnimation) { keyboardUp = up }
+            }
+    }
+}
+
 struct MobileConsoleComposer: View {
     let chat: ConsoleRemoteChat
     var focused: FocusState<Bool>.Binding
