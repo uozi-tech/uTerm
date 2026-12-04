@@ -159,6 +159,13 @@ final class ControlSudoTests: XCTestCase {
         return String(command[start...].prefix { $0 != " " })
     }
 
+    /// 从包好的命令里取出开始哨兵：命令行里它被 `''` 断开（外层再转义成 `'\''`），去掉引号与反斜杠拼回去。
+    private nonisolated static func started(in command: String) -> String? {
+        guard let range = command.range(of: "echo __UTERM_") else { return nil }
+        let raw = command[range.upperBound...].prefix { $0.isHexDigit || "_'\\ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains($0) }
+        return "__UTERM_" + raw.filter { $0 != "'" && $0 != "\\" }
+    }
+
     /// 模拟远端：先报 pid，再按 `body` 吐输出，最后带上退出码哨兵。
     private nonisolated static func wire(_ body: String, exit: Int) -> [String] {
         ["\(SSHCommandExecutor.pidMarker):4242\n", body, "\n\(SSHCommandExecutor.sentinel):\(exit)\n"]
@@ -169,7 +176,11 @@ final class ControlSudoTests: XCTestCase {
     func testPasswordPlanSendsThePasswordOnlyOnStandardInput() {
         let plan = ControlSudo.plan("systemctl restart nginx", mode: .password("s3cr3t'pw"), marker: "__UTERM_SUDO_ab__")
         XCTAssertTrue(plan.command.hasPrefix("sudo -S -k -p __UTERM_SUDO_ab__ -- /bin/sh -c "), plan.command)
-        XCTAssertTrue(plan.command.contains("exec </dev/null\nsystemctl restart nginx"), plan.command)
+        XCTAssertTrue(plan.command.hasSuffix(ControlHandler.shellJoin(
+            ["/bin/sh", "-c", "exec </dev/null\n" + ControlSudo.announce(plan.started) + "systemctl restart nginx"])),
+            "sudo 放行后先打印开始哨兵、再跑命令：\(plan.command)")
+        XCTAssertFalse(plan.command.contains(plan.started), "命令行里拼不出完整的哨兵，echo 真的跑了才印得出来")
+        XCTAssertEqual(Self.started(in: plan.command), plan.started)
         XCTAssertFalse(plan.command.contains("s3cr3t"), "密码不能进命令行")
         XCTAssertEqual(plan.stdin, Data("s3cr3t'pw\n".utf8))
         XCTAssertEqual(plan.marker, "__UTERM_SUDO_ab__")
@@ -184,6 +195,10 @@ final class ControlSudoTests: XCTestCase {
 
     func testMarkersDifferEachTime() {
         XCTAssertNotEqual(ControlSudo.makeMarker(), ControlSudo.makeMarker())
+        let marker = ControlSudo.makeMarker()
+        let started = ControlSudo.makeStartedMarker()
+        XCTAssertFalse(started.contains(marker), "开始哨兵里不能含提示标记，否则会被数成一次提示")
+        XCTAssertFalse(marker.contains(started))
     }
 
     func testPasswordsWithLineBreaksAreNotUsable() {
@@ -196,12 +211,66 @@ final class ControlSudoTests: XCTestCase {
     // MARK: - 认出密码被拒、抹掉输出
 
     func testPromptWatchCountsAMarkerSplitAcrossChunks() {
-        let watch = ControlSudo.PromptWatch(marker: "__M__")
+        let watch = ControlSudo.PromptWatch(marker: "__M__", started: "__RUN__")
         XCTAssertFalse(watch.observe(Data("__M".utf8)))
         XCTAssertFalse(watch.observe(Data("__ok\n__".utf8)), "第一次提示（跨两块）")
         XCTAssertEqual(watch.promptsSeen, 1)
         XCTAssertTrue(watch.observe(Data("M__".utf8)), "第二次提示：该停了")
         XCTAssertEqual(watch.promptsSeen, 2)
+    }
+
+    func testMarkersAfterTheCommandStartedAreNotPrompts() {
+        let watch = ControlSudo.PromptWatch(marker: "__M__", started: "__RUN__")
+        XCTAssertFalse(watch.observe(Data("__M__".utf8)))
+        XCTAssertFalse(watch.observe(Data("__R".utf8)))
+        XCTAssertFalse(watch.observe(Data("UN__\nsudo -S -k -p __M__ -- /bin/sh".utf8)), "哨兵跨两块，之后的标记是 ps 的输出")
+        XCTAssertTrue(watch.commandStarted)
+        XCTAssertFalse(watch.observe(Data("__M____M____M__".utf8)))
+        XCTAssertEqual(watch.promptsSeen, 1)
+    }
+
+    func testAnnounceSplitsTheSentinel() {
+        XCTAssertEqual(ControlSudo.announce("__RUN__"), "echo __R''UN__\n")
+    }
+
+    /// 传统 sudo 认证通过、但 sudoers 不许跑 `/bin/sh` 时，会把整条命令行印出来。命令行里的哨兵是断开的，不算开始。
+    func testSudoEchoingTheCommandLineIsNotAStart() throws {
+        let plan = ControlSudo.plan("id", mode: .password("pw"))
+        let watch = ControlSudo.PromptWatch(plan: plan)
+        let marker = try XCTUnwrap(plan.marker)
+        let refusal = "\(marker)Sorry, user deploy is not allowed to execute '/bin/sh -c exec </dev/null\n"
+            + ControlSudo.announce(plan.started) + "id' as root on web.\n"
+        for byte in Data(refusal.utf8) { _ = watch.observe(Data([byte])) }
+        XCTAssertFalse(watch.commandStarted)
+        XCTAssertEqual(watch.promptsSeen, 1)
+    }
+
+    /// 真实长度的标记与哨兵、逐字节喂：提示一次、开始、之后 ps 列出的标记不算。
+    func testRealMarkersFedByteByByte() throws {
+        let plan = ControlSudo.plan("ps", mode: .password("pw"))
+        let watch = ControlSudo.PromptWatch(plan: plan)
+        let marker = try XCTUnwrap(plan.marker)
+        let stream = "[sudo: \(marker)] Password: \n\(plan.started)\n1 sudo -S -k -p \(marker) -- /bin/sh\n\(marker)"
+        var aborted = false
+        for byte in Data(stream.utf8) where watch.observe(Data([byte])) { aborted = true }
+        XCTAssertFalse(aborted)
+        XCTAssertTrue(watch.commandStarted)
+        XCTAssertEqual(watch.promptsSeen, 1)
+    }
+
+    func testMarkerBeforeTheSentinelInTheSameChunkStillCounts() {
+        let watch = ControlSudo.PromptWatch(marker: "__M__", started: "__RUN__")
+        XCTAssertFalse(watch.observe(Data("__M__\n__RUN__\n__M__".utf8)))
+        XCTAssertEqual(watch.promptsSeen, 1)
+        XCTAssertTrue(watch.commandStarted)
+    }
+
+    func testScrubRemovesTheStartedSentinel() {
+        let plan = ControlSudo.plan("id -u", mode: .password("hunter2"), marker: "__UTERM_SUDO_ab__",
+                                    started: "__UTERM_SUDO_RUN_cd__")
+        XCTAssertEqual(
+            ControlSudo.scrub("[sudo: __UTERM_SUDO_ab__] Password: \n__UTERM_SUDO_RUN_cd__\n0", plan: plan), "0")
+        XCTAssertEqual(ControlSudo.scrub("__UTERM_SUDO_RUN_cd__\r\n0", plan: plan), "0")
     }
 
     func testScrubRemovesPromptAndPassword() {
@@ -220,19 +289,28 @@ final class ControlSudoTests: XCTestCase {
     }
 
     func testRejectionNeedsASecondPromptOrSudosOwnWords() {
-        XCTAssertTrue(ControlSudo.passwordRejected(promptsSeen: 2, output: "", exitCode: nil))
+        XCTAssertTrue(ControlSudo.passwordRejected(promptsSeen: 2, commandStarted: false, output: "", exitCode: nil))
         XCTAssertTrue(ControlSudo.passwordRejected(
-            promptsSeen: 1, output: "sudo: 1 incorrect password attempt", exitCode: 1))
+            promptsSeen: 1, commandStarted: false, output: "sudo: 1 incorrect password attempt", exitCode: 1))
         XCTAssertFalse(ControlSudo.passwordRejected(
-            promptsSeen: 1, output: "curl: Authentication failed", exitCode: 1), "命令自己的认证失败不算")
-        XCTAssertFalse(ControlSudo.passwordRejected(promptsSeen: 1, output: "Sorry, try again.", exitCode: 0))
+            promptsSeen: 1, commandStarted: false, output: "curl: Authentication failed", exitCode: 1),
+            "命令自己的认证失败不算")
+        XCTAssertFalse(ControlSudo.passwordRejected(
+            promptsSeen: 1, commandStarted: false, output: "Sorry, try again.", exitCode: 0))
+        XCTAssertFalse(ControlSudo.passwordRejected(
+            promptsSeen: 1, commandStarted: true, output: "sudo: 1 incorrect password attempt", exitCode: 1),
+            "命令开始了说明 sudo 放行过，输出里的原话是命令自己的（比如它又跑了一次 sudo）")
     }
 
     func testPasswordRequiredIsRecognisedForBothSudos() {
-        XCTAssertTrue(ControlSudo.requiresPassword(output: "sudo: a password is required", exitCode: 1))
         XCTAssertTrue(ControlSudo.requiresPassword(
-            output: "sudo: interactive authentication is required", exitCode: 1))
-        XCTAssertFalse(ControlSudo.requiresPassword(output: "a password is required", exitCode: 0))
+            commandStarted: false, output: "sudo: a password is required", exitCode: 1))
+        XCTAssertTrue(ControlSudo.requiresPassword(
+            commandStarted: false, output: "sudo: interactive authentication is required", exitCode: 1))
+        XCTAssertFalse(ControlSudo.requiresPassword(
+            commandStarted: false, output: "a password is required", exitCode: 0))
+        XCTAssertFalse(ControlSudo.requiresPassword(
+            commandStarted: true, output: "sudo: a password is required", exitCode: 1))
     }
 
     // MARK: - 门禁
@@ -318,6 +396,47 @@ final class ControlSudoTests: XCTestCase {
         XCTAssertTrue(remote.killScripts.first?.contains("kill -TERM -4242") == true, "要终止 sudo 的进程组")
     }
 
+    /// 2026-12-04 awm：命令里有 `ps` / `pgrep -af`，把 sudo 自己的命令行（带着 `-p <标记>`）列了出来，
+    /// 认证通过、跑完的命令被报成了「主机拒绝了 sudo 密码，命令没有执行」。
+    func testProcessListingThatShowsThePromptMarkerIsNotARejection() async {
+        makeProfile("web")
+        remote.script = { exec in
+            let marker = Self.marker(in: exec.command) ?? "?"
+            let started = Self.started(in: exec.command) ?? "?"
+            let ps = "92277 sudo -S -k -p \(marker) -- /bin/sh -c exec </dev/null\n"
+                + ControlSudo.announce(started) + "pgrep -af sudo\n"
+            return (["\(SSHCommandExecutor.pidMarker):4242\n", "[sudo: \(marker)] Password: \n",
+                     "\(started)\n", ps, "\n\(SSHCommandExecutor.sentinel):0\n"], false)
+        }
+
+        let response = await handler.handle(
+            ControlRequest(action: .run, host: "web", command: "pgrep -af sudo", sudo: true))
+
+        XCTAssertTrue(response.ok, response.message)
+        XCTAssertNil(response.result?.errorCode)
+        XCTAssertEqual(response.result?.exitCode, 0)
+        let started = Self.started(in: remote.recorded.first?.command ?? "") ?? "?"
+        XCTAssertEqual(response.result?.output,
+                       "92277 sudo -S -k -p  -- /bin/sh -c exec </dev/null\n" + ControlSudo.announce(started)
+                       + "pgrep -af sudo",
+                       "ps 列出的命令行原样保留（只抹掉提示标记），不会被当成哨兵那一行删掉")
+        XCTAssertTrue(remote.killScripts.isEmpty, "命令正常结束，不该去杀进程组")
+    }
+
+    func testSudosWordsFromTheCommandItselfAreNotARejection() async {
+        makeProfile("web")
+        remote.script = { exec in
+            let marker = Self.marker(in: exec.command) ?? "?"
+            let started = Self.started(in: exec.command) ?? "?"
+            return (Self.wire("\(marker)\(started)\ngrep: Sorry, try again.", exit: 1), false)
+        }
+        let response = await handler.handle(
+            ControlRequest(action: .run, host: "web", command: "grep -r Sorry /var/log", sudo: true))
+        XCTAssertTrue(response.ok, response.message)
+        XCTAssertEqual(response.result?.exitCode, 1)
+        XCTAssertNil(response.result?.errorCode)
+    }
+
     func testRejectionAfterSudoGivesUpIsStillRecognised() async {
         makeProfile("web")
         remote.script = { exec in
@@ -356,6 +475,19 @@ final class ControlSudoTests: XCTestCase {
         remote.script = { _ in (Self.wire("sudo: interactive authentication is required", exit: 1), false) }
         let response = await handler.handle(ControlRequest(action: .run, host: "web", command: "id", sudo: true))
         XCTAssertEqual(response.code, ControlErrorCode.sudo_password_unavailable.rawValue)
+    }
+
+    func testPasswordlessCommandThatPrintsSudosWordsIsNotMistakenForSudo() async {
+        makeProfile("web", auth: .privateKey)
+        remote.script = { exec in
+            let started = Self.started(in: exec.command) ?? "?"
+            return (Self.wire("\(started)\nsudo: a password is required", exit: 1), false)
+        }
+        let response = await handler.handle(
+            ControlRequest(action: .run, host: "web", command: "sudo -n -u other id", sudo: true))
+        XCTAssertTrue(response.ok, response.message)
+        XCTAssertNil(response.result?.errorCode)
+        XCTAssertEqual(response.result?.output, "sudo: a password is required")
     }
 
     func testPasswordWithALineBreakIsRefusedWithoutRunning() async {

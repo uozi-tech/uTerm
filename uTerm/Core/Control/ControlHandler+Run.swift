@@ -555,7 +555,7 @@ extension ControlHandler {
         }
 
         let plan = target.sudo.map { ControlSudo.plan(command, mode: $0) }
-        let watch = plan?.marker.map(ControlSudo.PromptWatch.init(marker:))
+        let watch = plan.map(ControlSudo.PromptWatch.init(plan:))
         var abortWhen: (@Sendable (Data) -> Bool)?
         if let watch { abortWhen = { data in watch.observe(data) } }
         var redact: (@Sendable (String) -> String)?
@@ -583,11 +583,11 @@ extension ControlHandler {
                 sudo: sudoFlag
             )
             if let plan {
-                classifySudo(&run, plan: plan, promptsSeen: watch?.promptsSeen ?? 0)
+                classifySudo(&run, plan: plan, watch: watch)
             }
             return RunOutcome(result: run, connectError: nil)
         case .stalled(let stalled) where stalled.reason == .aborted:
-            // 只有 sudo 的看门狗会要求中止：sudo 第二次要密码，说明送过去的那个被拒了。
+            // 只有 sudo 的看门狗会要求中止：命令开始之前 sudo 第二次要密码，说明送过去的那个被拒了。
             return RunOutcome(
                 result: ControlRunResult(
                     host: target.name,
@@ -663,16 +663,20 @@ extension ControlHandler {
     private nonisolated static func classifySudo(
         _ run: inout ControlRunResult,
         plan: ControlSudo.Plan,
-        promptsSeen: Int
+        watch: ControlSudo.PromptWatch?
     ) {
+        let started = watch?.commandStarted ?? false
         switch plan.mode {
         case .password:
-            guard ControlSudo.passwordRejected(promptsSeen: promptsSeen, output: run.output, exitCode: run.exitCode)
+            guard ControlSudo.passwordRejected(
+                promptsSeen: watch?.promptsSeen ?? 0, commandStarted: started,
+                output: run.output, exitCode: run.exitCode)
             else { return }
             run.errorCode = ControlErrorCode.sudo_password_rejected.rawValue
             run.errorMessage = sudoRejectedMessage(run.host)
         case .passwordless:
-            guard ControlSudo.requiresPassword(output: run.output, exitCode: run.exitCode) else { return }
+            guard ControlSudo.requiresPassword(commandStarted: started, output: run.output, exitCode: run.exitCode)
+            else { return }
             run.errorCode = ControlErrorCode.sudo_password_unavailable.rawValue
             run.errorMessage = sudoNoPasswordMessage(run.host)
         }
