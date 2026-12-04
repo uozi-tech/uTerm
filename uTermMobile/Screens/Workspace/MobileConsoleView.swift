@@ -547,7 +547,7 @@ private struct MobileConsoleUserMessage: View {
                     .font(M.sans(16)).lineSpacing(3).foregroundStyle(M.text)
                     .padding(.vertical, 10)
                     .padding(.horizontal, 14)
-                    .background(M.accent.opacity(0.14))
+                    .background(M.fillSoft)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .mContextMenu(preview: RoundedRectangle(cornerRadius: 16, style: .continuous)) { menu }
             }

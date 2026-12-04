@@ -62,6 +62,7 @@ enum M {
     static var inputBg: Color { UD.inputBg }
     static var rowSelected: Color { UD.rowSelected }
     static var fillFaint: Color { UD.fillFaint }
+    static var fillSoft: Color { UD.fillSoft }
     static var fillMed: Color { UD.fillMed }
     /// 次按钮 / 键帽底（Ant button2：暗夜白 8% / 日间黑 4%），在 `surface` 与 `card` 上都成形。
     static let button = UD.button2

@@ -702,7 +702,7 @@ private struct ConsoleUserMessage: View {
                     .textSelection(.enabled)
                     .padding(.vertical, 10)
                     .padding(.horizontal, 14)
-                    .background(UD.accentTint)
+                    .background(UD.fillSoft)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
             ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .trailing)
