@@ -351,6 +351,22 @@ struct CodeTabRuns {
     var board: CodeRunBoard<TermTab> { tab.runs }
 }
 
+/// 把「上下文」指到详情看着的那个会话的记录：控制台是它此刻那个 Claude 会话（Mac 报的最后一个会话 ID，同 Mac 的 Code 标签页），
+/// 否则是露着的那个跑着的会话对上的记录。单独一层：找控制台的记录要读整张 `history.files`，列表一变只重算这一层。
+private struct CodeContextSync: ViewModifier {
+    let history: AgentHistoryModel
+    let runPath: String?
+    let consoleSession: String?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
+    }
+
+    private var path: String? {
+        consoleSession.flatMap(history.path(forSessionID:)) ?? runPath
+    }
+}
+
 /// 列表与详情。宽的格子（iPad、展开的 Duo 横屏）左边列表一直在、右边是详情；窄的先是列表，点一条进到详情，左上角返回列表。
 /// 详情是一份记录（只读），或者在 Code 标签页里继续着的会话的活终端（「终端 / 记录」切换）。
 /// 对话里点进子代理的记录再一层层往里进，左上角一层层返回。
@@ -397,10 +413,9 @@ struct ClaudeHistoryBrowser: View {
             history.setTranscriptVisible(visible)
         }
         .onDisappear { history.setTranscriptVisible(false) }
-        // 正露着一个跑着的会话的终端：侧栏底部、Duo 那一列的上下文跟着它（它的记录不一定开着，镜像 Mac 的就不开）。
-        .onChange(of: code?.board.focused?.sessionPath, initial: true) { _, path in
-            history.contextSessionPath = path
-        }
+        // 正露着一个跑着的会话的终端、一个控制台：侧栏底部、Duo 那一列的上下文跟着它（它的记录不一定开着，镜像 Mac 的就不开）。
+        .modifier(CodeContextSync(history: history, runPath: code?.board.focused?.sessionPath,
+                                  consoleSession: code?.tab.selectedConsole?.sessionIDs?.last))
         // 控制台自己的会话（跑 Workflow 的那个）不在历史列表里重复出现：控制台在列表最顶上单独一组。
         .onChange(of: code?.tab.consoleSessionIDs ?? [], initial: true) { _, ids in
             history.hiddenSessionIDs = ids

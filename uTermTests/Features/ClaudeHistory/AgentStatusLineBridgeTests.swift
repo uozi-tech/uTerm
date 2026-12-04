@@ -464,6 +464,61 @@ final class AgentContextUsageFocusTests: XCTestCase {
         XCTAssertNil(model.currentContextUsage)
     }
 
+    /// 实机「手机上和电脑上显示的上下文数值不一致」：Mac 右边是跑着的会话的终端时，它那份记录开着但看不见、不跟随，
+    /// 侧栏底部的上下文停在打开记录那一刻；手机镜像同一个会话、单独读记录末尾，是新的。重读用量时要把开着的记录读到最新。
+    func testOpenRecordThatIsNotFollowedStillReportsTheLatestContext() async throws {
+        let claude = AgentHistoryFakeSource(tool: .claude, sessions: [
+            .init(id: "s-run", projectID: "-p", resumeDirectory: "/p", title: "跑着的", modifiedAt: Date(),
+                  items: [AgentTranscriptItem(id: "a.0", kind: .assistantText("好")),
+                          AgentTranscriptItem(id: "a.1", kind: .usage(
+                              AgentTurnUsage(model: "claude-opus-5-5", contextTokens: 100_000, outputTokens: 10)))]),
+        ])
+        let model = AgentHistoryModel(source: claude, preferredDirectory: nil)
+        await model.start()
+        model.select(try XCTUnwrap(model.files.first))
+        let transcript = try XCTUnwrap(model.transcript)
+        for _ in 0..<200 where transcript.latestUsage == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.currentContextUsage?.contextTokens, 100_000)
+        XCTAssertFalse(transcript.isFollowing, "记录看不见（右边是终端）：不跟随")
+
+        // 会话接着跑，又回答了一次。
+        await claude.update("s-run") {
+            $0.items.append(AgentTranscriptItem(id: "b.0", kind: .assistantText("接着做")))
+            $0.items.append(AgentTranscriptItem(id: "b.1", kind: .usage(
+                AgentTurnUsage(model: "claude-opus-5-5", contextTokens: 540_000, outputTokens: 20))))
+        }
+        await model.refreshUsage()
+        XCTAssertEqual(model.currentContextUsage?.contextTokens, 540_000, "和单独读记录末尾的那一端是同一个数")
+        XCTAssertFalse(transcript.isFollowing, "只读这一次，不替它打开跟随")
+    }
+
+    /// 平台指了要看的会话、它的记录正好也开着（没在跟随）：同样读到最新。
+    func testFocusedSessionWhoseRecordIsOpenIsCaughtUpToo() async throws {
+        let claude = AgentHistoryFakeSource(tool: .claude, sessions: [
+            .init(id: "s-run", projectID: "-p", resumeDirectory: "/p", title: "跑着的", modifiedAt: Date(),
+                  items: [AgentTranscriptItem(id: "a.0", kind: .usage(
+                      AgentTurnUsage(model: "claude-opus-5-5", contextTokens: 100_000, outputTokens: 10)))]),
+        ])
+        let model = AgentHistoryModel(source: claude, preferredDirectory: nil)
+        await model.start()
+        let file = try XCTUnwrap(model.files.first)
+        model.select(file)
+        let transcript = try XCTUnwrap(model.transcript)
+        for _ in 0..<200 where transcript.latestUsage == nil { try await Task.sleep(for: .milliseconds(10)) }
+        model.contextSessionPath = file.path
+
+        await claude.update("s-run") {
+            $0.items.append(AgentTranscriptItem(id: "b.0", kind: .usage(
+                AgentTurnUsage(model: "claude-opus-5-5", contextTokens: 540_000, outputTokens: 20))))
+        }
+        // 指过来的那一下自己也读了一次（`contextSessionPath` 的 didSet），它还在读时这一次不重复读：像界面那样隔一会儿再调。
+        for _ in 0..<200 where model.currentContextUsage?.contextTokens != 540_000 {
+            await model.refreshUsage()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.currentContextUsage?.contextTokens, 540_000)
+    }
+
     /// 实机「有时获取不到、卡在那里，换个会话才出来」：会话刚开、记录里还没有用量时读了一次，之后要接着读（缺着时 5 秒一次），
     /// 写出用量之后的那次读到；不靠换会话。
     func testMissingContextIsRetriedUntilTheSessionWritesUsage() async throws {

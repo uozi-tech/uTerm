@@ -122,8 +122,8 @@ private struct CodeTabBrowser<Terminal: View>: View {
         .onChange(of: consoles?.sessionIDs ?? [], initial: true) { _, ids in history.hiddenSessionIDs = ids }
         // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
         .onChange(of: Set(code.runs.compactMap(\.path)), initial: true) { _, paths in history.activeRunPaths = paths }
-        // 看着控制台时，侧栏底部的「上下文」是它此刻那个 Claude 会话的（同 iOS 看着跑着的会话的终端）。
-        .modifier(ConsoleContextSync(code: code, history: history, consoles: consoles))
+        // 看着控制台、跑着的会话的终端时，侧栏底部的「上下文」是那个会话的（记录不一定开着；同 iOS）。
+        .modifier(CodeContextSync(code: code, history: history, consoles: consoles))
     }
 
     /// 实时跟随只在看得见记录时查：右边是终端、侧栏占满了、标签页切走了、App 进了后台都停。
@@ -340,9 +340,10 @@ private struct CodeTabRail: View {
     }
 }
 
-/// 看着控制台时把侧栏底部「上下文」指到它此刻那个 Claude 会话的记录（桥接报上来的最后一个会话 ID）。
+/// 把侧栏底部「上下文」指到右边看着的那个会话的记录：控制台是它此刻那个 Claude 会话（桥接报上来的最后一个会话 ID），
+/// 跑着的会话的终端是它对上的那份记录（列表里没选中它时记录没开着：同一份记录的第二个终端）。看记录时是开着的那份，不用指。
 /// 单独一层：找记录要读整张 `history.files`，放在这里列表一变只重算这一层，不连带整个 `CodeTabBrowser`。
-private struct ConsoleContextSync: ViewModifier {
+private struct CodeContextSync: ViewModifier {
     let code: CodeTabModel
     let history: AgentHistoryModel
     let consoles: CodeTabConsoles?
@@ -352,9 +353,13 @@ private struct ConsoleContextSync: ViewModifier {
     }
 
     private var path: String? {
-        guard case .console(let id) = code.detail, let session = consoles?.runtime.hub(for: id)?.sessionIDs.last else {
+        switch code.detail {
+        case .console(let id):
+            return consoles?.runtime.hub(for: id)?.sessionIDs.last.flatMap(history.path(forSessionID:))
+        case .terminal(let id):
+            return code.runs.first { $0.id == id }?.path
+        case .empty, .transcript:
             return nil
         }
-        return history.files.first { $0.sessionID == session }?.path
     }
 }

@@ -291,11 +291,12 @@ nonisolated enum AgentHistoryFakeError: Error, LocalizedError {
     }
 }
 
-/// 一页就读完的假对话。
+/// 一页就读完的假对话。读过之后记录又长了（`AgentHistoryFakeSource.update` 往后加了条目），`loadNewer` 读到新加的。
 actor AgentHistoryFakePager: AgentTranscriptPaging {
     let source: AgentHistoryFakeSource
     let path: String
-    private var done = false
+    /// 已经交出去几条；第一页还没读过为 nil。
+    private var delivered: Int?
 
     init(source: AgentHistoryFakeSource, path: String) {
         self.source = source
@@ -303,10 +304,17 @@ actor AgentHistoryFakePager: AgentTranscriptPaging {
     }
 
     func loadPrevious() async throws -> (items: [AgentTranscriptItem], reachedStart: Bool) {
-        guard !done else { return ([], true) }
-        done = true
-        return (await source.items(at: path), true)
+        guard delivered == nil else { return ([], true) }
+        let items = await source.items(at: path)
+        delivered = items.count
+        return (items, true)
     }
 
-    func loadNewer() async throws -> AgentTranscriptGrowth { .unchanged }
+    func loadNewer() async throws -> AgentTranscriptGrowth {
+        guard let delivered else { return .unchanged }
+        let items = await source.items(at: path)
+        guard items.count > delivered else { return .unchanged }
+        self.delivered = items.count
+        return .appended(Array(items[delivered...]), hasMore: false)
+    }
 }

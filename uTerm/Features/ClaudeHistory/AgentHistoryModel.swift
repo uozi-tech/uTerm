@@ -363,6 +363,11 @@ final class AgentHistoryModel {
         return contextUsage.usage
     }
 
+    /// 这个会话 ID 的记录在哪（控制台此刻那个 Claude 会话 → 它的记录，交给 `contextSessionPath`）；列表里还没有为 nil。
+    func path(forSessionID sessionID: String) -> String? {
+        files.first { $0.sessionID == sessionID }?.path
+    }
+
     /// 额度和上下文一起重读（露着它们的视图隔一会儿调一次，见 `agentUsageRefresh`）。
     func refreshUsage() async {
         await refreshStatusLines()
@@ -375,10 +380,18 @@ final class AgentHistoryModel {
         return currentContextUsage == nil
     }
 
-    /// 读 `contextSessionPath` 那个会话记录末尾的一页，取最后一次用量（窗口按状态栏记下的补上）。它的记录开着时不用读。
+    /// 读 `contextSessionPath` 那个会话记录末尾的一页，取最后一次用量（窗口按状态栏记下的补上）。
     /// 读不到不重试，由露着它的视图按 `AgentUsageRefresh.delay` 隔一会儿再调（会话在跑，一直在长）。
+    ///
+    /// 它的记录开着时用量取记录里的（`currentContextUsage`），不另读一份。但记录只在看得见时才跟着文件末尾走：Mac 右边是
+    /// 这个会话的终端、点进了子代理那一层时它不跟，数就停在打开记录那一刻，和单独读末尾的那一端对不上（实机「手机上和
+    /// 电脑上显示的上下文数值不一致」）。所以没在跟时这里替它读一次末尾。
     func refreshContextUsage() async {
-        guard let path = contextSessionPath, transcript?.file.path != path, let file = file(at: path) else { return }
+        if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
+            if !transcript.isFollowing { await transcript.catchUp() }
+            return
+        }
+        guard let path = contextSessionPath, let file = file(at: path) else { return }
         guard let page = try? await source.transcript(for: file).loadPrevious(), contextSessionPath == path else { return }
         for item in page.items.reversed() {
             guard case .usage(var usage) = item.kind else { continue }
@@ -1865,6 +1878,13 @@ final class AgentTranscriptModel {
     }
 
     var isFollowing: Bool { followTask != nil }
+
+    /// 没在跟随时把文件末尾新写的读进来（记录看不见、它的上下文却露着，见 `AgentHistoryModel.refreshContextUsage`）。
+    /// 一下子长了很多就接着读，最多 `rounds` 轮（每轮至多 `AgentTranscriptFollowLimits.bytesPerPoll`），没读完的下一次再读。
+    func catchUp(rounds: Int = 8) async {
+        var remaining = rounds
+        while remaining > 0, await followOnce() == .zero { remaining -= 1 }
+    }
 
     /// 看一次文件末尾，返回隔多久再看。末尾还没读过（第一页没回来）时什么都不做。测试与画廊直接调。
     @discardableResult
