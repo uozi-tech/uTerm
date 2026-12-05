@@ -181,7 +181,7 @@ struct MobileTabShell: View {
 // MARK: - 标签页层
 
 /// 三个标签页放在自己的宿主里。工作区全屏展开、滑完停稳之后它们被整个盖住：定住，不跟着系统的 scene 变化重排、重画；
-/// 一收起就放开（先于滑出），露出来的是此刻的布局。
+/// 一收起就放开（先于滑出），露出来的是此刻的布局。App 刚进后台的一小段时间也定住（见 `MFreezableHostController`）。
 ///
 /// 系统改一次 scene（转向、换深浅色；离开 App 拍切换器快照时连着做好几遍），窗口里每一层都跟着重排一遍，被盖住的也一样。
 /// 主机页的卡片是一次全排的，100 台主机一遍要几百毫秒，而这时一个像素也看不见。实机（iPhone Duo，2026-12-04 整机
@@ -235,120 +235,8 @@ struct MobileTabShellRoot: View {
     }
 }
 
-final class MobileTabShellController: UIViewController {
-    private let hosting: Hosting
-    private(set) var covered = false
-    /// 被盖住期间外层交来的最新根视图。
-    private var pending: MobileTabShellRoot?
-    /// 被盖住那一刻里面看到的安全区。
-    private var heldInsets: UIEdgeInsets?
-    /// 这一轮布局里补了几次安全区。补一次系统会再报一次变化、再进来一次；两边都要往里挪这种补不平的情况下
-    /// 不让它来回无止境。
-    private var safeAreaFixes = 0
-
-    /// 安全区一变就告诉外面（被盖住时要当场补回去）。
-    private final class Hosting: UIHostingController<MobileTabShellRoot> {
-        var onSafeAreaChange: (() -> Void)?
-
-        override func viewSafeAreaInsetsDidChange() {
-            super.viewSafeAreaInsetsDidChange()
-            onSafeAreaChange?()
-        }
-    }
-
-    init(rootView: MobileTabShellRoot) {
-        hosting = Hosting(rootView: rootView)
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-        hosting.view.backgroundColor = .clear
-        addChild(hosting)
-        hosting.view.frame = view.bounds
-        hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(hosting.view)
-        hosting.didMove(toParent: self)
-        hosting.onSafeAreaChange = { [weak self] in self?.holdSafeArea() }
-    }
-
-    func update(rootView: MobileTabShellRoot, covered: Bool) {
-        // 还没上窗口（没排过）时没有可定住的东西：当作没被盖住，等下一次更新。
-        let covered = covered && viewIfLoaded?.window != nil
-        if covered != self.covered {
-            self.covered = covered
-            covered ? freeze() : thaw()
-        }
-        if covered {
-            pending = rootView
-        } else {
-            hosting.rootView = rootView
-        }
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        safeAreaFixes = 0
-        holdSafeArea()
-    }
-
-    /// 定住：尺寸不再跟容器，外观与尺寸类别钉在此刻，安全区记下。
-    private func freeze() {
-        hosting.view.autoresizingMask = []
-        let traits = hosting.traitCollection
-        hosting.traitOverrides.userInterfaceStyle = traits.userInterfaceStyle
-        hosting.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
-        hosting.traitOverrides.verticalSizeClass = traits.verticalSizeClass
-        hosting.traitOverrides.userInterfaceLevel = traits.userInterfaceLevel
-        hosting.traitOverrides.activeAppearance = traits.activeAppearance
-        heldInsets = hosting.view.safeAreaInsets
-    }
-
-    /// 放开：回到容器的尺寸、系统此刻的外观与安全区，补上期间外层交来的环境。
-    private func thaw() {
-        heldInsets = nil
-        hosting.traitOverrides.remove(UITraitUserInterfaceStyle.self)
-        hosting.traitOverrides.remove(UITraitHorizontalSizeClass.self)
-        hosting.traitOverrides.remove(UITraitVerticalSizeClass.self)
-        hosting.traitOverrides.remove(UITraitUserInterfaceLevel.self)
-        hosting.traitOverrides.remove(UITraitActiveAppearance.self)
-        hosting.additionalSafeAreaInsets = .zero
-        hosting.view.frame = view.bounds
-        hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        if let pending {
-            hosting.rootView = pending
-            self.pending = nil
-        }
-    }
-
-    /// 被盖住时窗口转了向，里面按老位置算出来的安全区会变：补回被盖住那一刻的值。
-    /// 小了的那一边用附加安全区补上；大了的那一边附加安全区减不掉（不能为负），把视图从那一边挪开（反正看不见）。
-    private func holdSafeArea() {
-        guard covered, let held = heldInsets, safeAreaFixes < 4 else { return }
-        let now = hosting.view.safeAreaInsets
-        var extra = hosting.additionalSafeAreaInsets
-        var origin = hosting.view.frame.origin
-        func settle(_ extra: inout CGFloat, _ held: CGFloat, _ now: CGFloat, shift: (CGFloat) -> Void) {
-            let missing = held - now
-            guard abs(missing) > 0.5 else { return }
-            let wanted = extra + missing
-            extra = max(0, wanted)
-            if wanted < 0 { shift(-wanted) }
-        }
-        settle(&extra.top, held.top, now.top) { origin.y += $0 }
-        settle(&extra.left, held.left, now.left) { origin.x += $0 }
-        settle(&extra.bottom, held.bottom, now.bottom) { origin.y -= $0 }
-        settle(&extra.right, held.right, now.right) { origin.x -= $0 }
-        guard extra != hosting.additionalSafeAreaInsets || origin != hosting.view.frame.origin else { return }
-        safeAreaFixes += 1
-        hosting.additionalSafeAreaInsets = extra
-        hosting.view.frame.origin = origin
-    }
-}
+/// 定住 / 放开都在 `MFreezableHostController` 里。
+final class MobileTabShellController: MFreezableHostController<MobileTabShellRoot> {}
 
 // MARK: - 工作区层
 
@@ -389,7 +277,7 @@ private struct WorkspaceSlideHost: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: WorkspaceSlideController, context: Context) {
-        controller.hosting.rootView = WorkspaceSlideRoot(environment: context.environment)
+        controller.update(rootView: WorkspaceSlideRoot(environment: context.environment))
         controller.setVisible(visible)
     }
 }
@@ -407,28 +295,19 @@ struct WorkspaceSlideRoot: View {
 
 /// 宿主里的工作区只在呈现层上平移：模型层的位置始终贴着屏幕（收起 = 透明），安全区、键盘避让、
 /// 尺寸都不随滑动变，SwiftUI 里面也就不会因为滑动重新布局。
-final class WorkspaceSlideController: UIViewController {
-    let hosting: UIHostingController<WorkspaceSlideRoot>
+///
+/// App 刚进后台的一小段时间整个定住（`MFreezableHostController`）：系统拍快照时把窗口转向再转回来，
+/// 里面的终端、会话记录不跟着排两遍。
+final class WorkspaceSlideController: MFreezableHostController<WorkspaceSlideRoot> {
     private(set) var visible: Bool
 
     init(rootView: WorkspaceSlideRoot, visible: Bool) {
-        hosting = UIHostingController(rootView: rootView)
         self.visible = visible
-        super.init(nibName: nil, bundle: nil)
+        super.init(rootView: rootView)
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        hosting.view.backgroundColor = .clear
-        addChild(hosting)
-        hosting.view.frame = view.bounds
-        hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(hosting.view)
-        hosting.didMove(toParent: self)
         applyResting()
     }
 

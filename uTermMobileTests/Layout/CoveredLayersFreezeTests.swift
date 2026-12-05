@@ -49,12 +49,19 @@ final class CoveredLayersFreezeTests: XCTestCase {
         views(UIView.self, in: root).first { $0.next is UITabBarController }
     }
 
-    /// 工作区展开并停稳之后容器变了尺寸（系统转向）：底下的标签页不动；收起工作区，它跟上此刻的尺寸。
-    func testTabShellUnderExpandedWorkspaceIsNotResized() async throws {
-        defer { MobileProbeWindow.closeAll() }
+    private struct Shell {
+        let window: UIWindow
+        let host: UIViewController
+        let store: MobileStore
+        let stage: Stage
+    }
+
+    /// 两层外壳（标签页 + 工作区）挂上，工作区里开着一个终端标签页、先收着。
+    private func mountShell(_ size: CGSize) async throws -> Shell {
+        addTeardownBlock { @MainActor in MobileProbeWindow.closeAll() }
         let suite = "CoveredLayersFreezeTests.shell.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
         let container = try MobileFixtures.modelContainer(seed: .smoke)
         let profile = try XCTUnwrap(MobileFixtures.firstServer(in: container))
         let relay = HostKeyChallengeRelay()
@@ -63,11 +70,11 @@ final class CoveredLayersFreezeTests: XCTestCase {
         tab.controller.start(profile: profile, container: container, relay: relay)
         workspace.open(.terminal(tab))
         await MobileFakeTerminal.waitUntilConnected(tab.controller)
-        defer { tab.controller.close() }
+        addTeardownBlock { @MainActor in tab.controller.close() }
         let store = MobileStore()
         store.tab = .hosts
 
-        let stage = Stage(CGSize(width: 440, height: 900))
+        let stage = Stage(size)
         let (window, host) = MobileProbeWindow.make(size: CGSize(width: 1100, height: 1100), rootView: Sized(stage: stage, content:
             ZStack {
                 MobileTabShellLayer()
@@ -86,6 +93,13 @@ final class CoveredLayersFreezeTests: XCTestCase {
             .defaultAppStorage(defaults)
             .environment(\.mAccent, M.accent)))
         await settle(host)
+        return Shell(window: window, host: host, store: store, stage: stage)
+    }
+
+    /// 工作区展开并停稳之后容器变了尺寸（系统转向）：底下的标签页不动；收起工作区，它跟上此刻的尺寸。
+    func testTabShellUnderExpandedWorkspaceIsNotResized() async throws {
+        let mounted = try await mountShell(CGSize(width: 440, height: 900))
+        let (window, host, store, stage) = (mounted.window, mounted.host, mounted.store, mounted.stage)
         let shell = try XCTUnwrap(tabShellView(in: host.view), "找不到标签页外壳的视图")
         XCTAssertEqual(shell.bounds.width, 440, accuracy: 1)
 
@@ -132,6 +146,82 @@ final class CoveredLayersFreezeTests: XCTestCase {
         XCTAssertEqual(shell.bounds.size.width, 900, accuracy: 1, "收起工作区：露出来的是此刻的尺寸")
         XCTAssertEqual(shell.bounds.size.height, 440, accuracy: 1)
         XCTAssertEqual(Set(styles()), [flipped], "露出来的是此刻的外观")
+    }
+
+    /// App 刚进后台的一小段时间：系统为切换器拍快照，把窗口转向、换外观各做一遍再改回。人在工作区里时，
+    /// 工作区（连同里面的终端）和底下的标签页都不跟着排；系统改回去之后回前台，什么都没动过。
+    func testWorkspaceHoldsStillRightAfterBackgrounding() async throws {
+        let mounted = try await mountShell(CGSize(width: 440, height: 900))
+        let (window, host, store, stage) = (mounted.window, mounted.host, mounted.store, mounted.stage)
+        store.showWorkspace = true
+        await settle(host, WorkspaceLayer.slideSettle + .milliseconds(400))
+        let workspace = try XCTUnwrap(views(UIView.self, in: host.view).compactMap { $0.next as? WorkspaceSlideController }.first)
+        let tabs = try XCTUnwrap(views(UIView.self, in: host.view).compactMap { $0.next as? MobileTabShellController }.first)
+        let terminal = try XCTUnwrap(views(UIScrollView.self, in: host.view)
+            .first { String(describing: type(of: $0)).contains("TerminalScrollDriver") })
+        let portrait = terminal.bounds.size
+        stage.size = CGSize(width: 500, height: 900)
+        await settle(host)
+        XCTAssertEqual(terminal.bounds.width, portrait.width + 60, accuracy: 2, "在前台：终端跟着容器")
+
+        // 进后台，系统转向、换外观。
+        workspace.setBackgroundHold(true)
+        tabs.setBackgroundHold(true)
+        let held = terminal.bounds.size
+        let style = workspace.hosting.traitCollection.userInterfaceStyle
+        stage.size = CGSize(width: 900, height: 440)
+        window.overrideUserInterfaceStyle = style == .dark ? .light : .dark
+        await settle(host)
+        XCTAssertEqual(terminal.bounds.size.width, held.width, accuracy: 1, "刚进后台：终端不跟着转向重排")
+        XCTAssertEqual(terminal.bounds.size.height, held.height, accuracy: 1)
+        XCTAssertEqual(workspace.hosting.view.bounds.width, 500, accuracy: 1)
+        XCTAssertEqual(workspace.hosting.traitCollection.userInterfaceStyle, style, "也不跟着换外观")
+        // 系统改回去，然后回前台：和离开时一样。
+        stage.size = CGSize(width: 500, height: 900)
+        window.overrideUserInterfaceStyle = .unspecified
+        await settle(host)
+        workspace.setBackgroundHold(false)
+        tabs.setBackgroundHold(false)
+        await settle(host)
+        XCTAssertEqual(terminal.bounds.size.width, held.width, accuracy: 1, "回前台：尺寸没变过")
+        XCTAssertEqual(terminal.bounds.size.height, held.height, accuracy: 1)
+
+        // 后台期间真的转了向（人把手机转过来了）再回前台：跟上此刻的尺寸。
+        workspace.setBackgroundHold(true)
+        tabs.setBackgroundHold(true)
+        stage.size = CGSize(width: 900, height: 440)
+        await settle(host)
+        XCTAssertEqual(terminal.bounds.size.width, held.width, accuracy: 1)
+        workspace.setBackgroundHold(false)
+        tabs.setBackgroundHold(false)
+        await settle(host, .milliseconds(500))
+        XCTAssertEqual(workspace.hosting.view.bounds.width, 900, accuracy: 1, "回前台：工作区跟上此刻的尺寸")
+        XCTAssertEqual(terminal.bounds.size.width, held.width + 400, accuracy: 2, "终端也跟上")
+    }
+
+    /// 同上，人在主机页（工作区收着）：标签页这一层看得见，刚进后台时照样不跟着排，回前台跟上。
+    func testTabShellHoldsStillRightAfterBackgrounding() async throws {
+        let mounted = try await mountShell(CGSize(width: 440, height: 900))
+        let (host, stage) = (mounted.host, mounted.stage)
+        let shell = try XCTUnwrap(tabShellView(in: host.view), "找不到标签页外壳的视图")
+        let tabs = try XCTUnwrap(views(UIView.self, in: host.view).compactMap { $0.next as? MobileTabShellController }.first)
+        let workspace = try XCTUnwrap(views(UIView.self, in: host.view).compactMap { $0.next as? WorkspaceSlideController }.first)
+        XCTAssertEqual(shell.bounds.width, 440, accuracy: 1)
+
+        tabs.setBackgroundHold(true)
+        workspace.setBackgroundHold(true)
+        stage.size = CGSize(width: 900, height: 440)
+        await settle(host)
+        XCTAssertEqual(shell.bounds.width, 440, accuracy: 1, "刚进后台：标签页不跟着转向重排")
+        XCTAssertEqual(shell.bounds.height, 900, accuracy: 1)
+        XCTAssertEqual(workspace.hosting.view.bounds.width, 440, accuracy: 1, "收着的工作区也不排")
+
+        tabs.setBackgroundHold(false)
+        workspace.setBackgroundHold(false)
+        await settle(host, .milliseconds(500))
+        XCTAssertEqual(shell.bounds.width, 900, accuracy: 1, "回前台：跟上此刻的尺寸")
+        XCTAssertEqual(shell.bounds.height, 440, accuracy: 1)
+        XCTAssertEqual(workspace.hosting.view.bounds.width, 900, accuracy: 1)
     }
 
     /// Code 标签页里右边看着跑着的会话的终端，它的记录压在下面：容器变尺寸时记录不动；切回记录，它跟上。
