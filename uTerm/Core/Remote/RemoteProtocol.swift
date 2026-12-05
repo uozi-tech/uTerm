@@ -52,7 +52,7 @@ nonisolated enum RemoteConstants {
                                           RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                           RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
                                           RemoteFeature.codeTabHosts, RemoteFeature.consoles,
-                                          RemoteFeature.lanMediaDatagrams]
+                                          RemoteFeature.lanMediaDatagrams, RemoteFeature.computerUse]
     /// 文件服务的请求与应答都走这个通道。终端和桌面的通道号从 1 往上数，碰不到它；单独一个通道是为了让
     /// 链路排队（`RemoteLinkFlow`）把文件数据和按键、终端输出轮着发，传大文件时打字不卡。
     static let fileChannel: UInt32 = 0xFFFF_F11E
@@ -194,6 +194,9 @@ nonisolated enum RemoteFeature {
     /// 局域网 TCP 控制连接旁边的伴随 UDP 媒体通道：两端都声明时，`RemoteLink` 在握手完成后交换本机临时 UDP 端口（69）、
     /// 跑双向带认证探测，通了就把桌面视频与声音切到 UDP 数据报（启用长期参考帧 LTR、选择性重传与 ECN），不通静默退回 TCP。
     static let lanMediaDatagrams = "lan-media-datagrams"
+    /// 给程序用的屏幕操作（computer use，`docs/computer-use-bridge-plan.md`）：Mac 认得 70 / 72 / 74，回 71 / 73 / 74。
+    /// 主控端只对声明了的 Mac 发：老 Mac 收到 70 会断开整条连接。
+    static let computerUse = "computer-use"
 }
 
 /// 加密信道里的一条消息：`[u8 类型][u32 通道（大端）][负载]`。
@@ -389,6 +392,17 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// 两个方向（链路层，`RemoteLink` 自己收发，不交给上层）：本机局域网伴随 UDP 媒体通道绑定的端口（`[u16 大端]`）。
         /// 只在两端都声明 `lan-media-datagrams` 时发。
         case lanDatagramPort = 69
+        /// 主控端 → Mac：开一个给程序用的屏幕会话（通道 0）。负载 = `RemoteComputerUseOpenRequest`（JSON）。
+        /// 不开视频流、不碰人的远程桌面。只发给 `features` 带 `computer-use` 的 Mac。
+        case computerUseOpen = 70
+        /// Mac → 主控端：会话开好了（或没开成）（会话通道）。负载 = `RemoteComputerUseInfo`（JSON）。
+        case computerUseOpened = 71
+        /// 主控端 → Mac：截一张图或做一个动作（会话通道）。负载 = `RemoteComputerUseRequest`（JSON）。
+        case computerUseRequest = 72
+        /// Mac → 主控端：请求的结果（会话通道）。负载 = `RemoteComputerUseReplyFrame`（`[u32 JSON 长度][JSON][图片]`）。
+        case computerUseReply = 73
+        /// 两个方向：结束会话（会话通道）。负载 = `RemoteComputerUseClose`（JSON）。
+        case computerUseClose = 74
     }
 
     var kind: Kind
