@@ -10,6 +10,7 @@ UUID 指一台**用户已保存**的主机。
 """
 import argparse
 import array
+import base64
 import concurrent.futures
 import csv
 import datetime
@@ -24,6 +25,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -1488,6 +1490,256 @@ TRANSLATIONS = {
         "\n-- 讀取畫面已截斷",
         "\n-- 画面の読み取りを切り詰めました",
         "\n-- 화면 읽기가 잘렸습니다"),
+    "截一张图（第一次用要在 uTerm 里点「允许」）": (
+        "Take a screenshot (the first time, someone has to click “Allow” in uTerm)",
+        "擷取一張畫面（第一次使用要在 uTerm 裡點「允許」）",
+        "スクリーンショットを撮ります（初回は uTerm で「許可」をクリックする必要があります）",
+        "스크린샷을 찍습니다(처음에는 uTerm에서 '허용'을 클릭해야 합니다)"),
+    "列出那台 Mac 上的窗口（id、App、标题、大小）": (
+        "List the windows on that Mac (id, app, title, size)",
+        "列出那台 Mac 上的視窗（id、App、標題、大小）",
+        "その Mac のウインドウを一覧表示します（id、App、タイトル、サイズ）",
+        "그 Mac의 윈도우를 나열합니다(id, 앱, 제목, 크기)"),
+    "鼠标指针在哪": (
+        "Where the mouse pointer is",
+        "滑鼠指標在哪裡",
+        "マウスポインタの位置",
+        "마우스 포인터 위치"),
+    "点一下": (
+        "Click",
+        "點一下",
+        "クリックします",
+        "클릭합니다"),
+    "把鼠标挪过去": (
+        "Move the mouse there",
+        "把滑鼠移過去",
+        "マウスをそこへ移動します",
+        "마우스를 그곳으로 옮깁니다"),
+    "按住拖过一串点：X1 Y1 X2 Y2 [X3 Y3 …]": (
+        "Drag through a series of points: X1 Y1 X2 Y2 [X3 Y3 …]",
+        "按住拖過一串點：X1 Y1 X2 Y2 [X3 Y3 …]",
+        "一連の点をドラッグします：X1 Y1 X2 Y2 [X3 Y3 …]",
+        "여러 점을 따라 드래그합니다: X1 Y1 X2 Y2 [X3 Y3 …]"),
+    "在某处滚动": (
+        "Scroll at a point",
+        "在某處捲動",
+        "指定した位置でスクロールします",
+        "지정한 위치에서 스크롤합니다"),
+    "按键或组合键：return、cmd+shift+t、ctrl+c": (
+        "Press a key or combination: return, cmd+shift+t, ctrl+c",
+        "按鍵或組合鍵：return、cmd+shift+t、ctrl+c",
+        "キーまたは組み合わせを押します：return、cmd+shift+t、ctrl+c",
+        "키나 조합 키를 누릅니다: return, cmd+shift+t, ctrl+c"),
+    "输入一段文字（来自参数或 --stdin）": (
+        "Type some text (from the argument or --stdin)",
+        "輸入一段文字（來自參數或 --stdin）",
+        "テキストを入力します（引数または --stdin から）",
+        "텍스트를 입력합니다(인수 또는 --stdin에서)"),
+    "把一个窗口切到最前面": (
+        "Bring a window to the front",
+        "把一個視窗切到最前面",
+        "ウインドウを最前面に表示します",
+        "윈도우를 맨 앞으로 가져옵니다"),
+    "等一会儿（毫秒），可以顺带截图": (
+        "Wait a while (milliseconds), optionally taking a screenshot after",
+        "等一會兒（毫秒），可以順便擷取畫面",
+        "しばらく待ちます（ミリ秒）。続けてスクリーンショットも撮れます",
+        "잠시 기다립니다(밀리초). 이어서 스크린샷도 찍을 수 있습니다"),
+    "放掉到那台 Mac 的连接，并结束程序操作屏幕的授权": (
+        "Release the connection to that Mac and end the permission to operate its screen",
+        "放掉到那台 Mac 的連線，並結束程式操作螢幕的授權",
+        "その Mac への接続を解放し、画面操作の許可を終了します",
+        "그 Mac과의 연결을 해제하고 화면 조작 권한을 종료합니다"),
+    "只截这一块放大看（最近一次整屏截图的像素）；坐标基准不变": (
+        "Capture only this area to zoom in (pixels of the latest full screenshot); the coordinate basis stays the same",
+        "只擷取這一塊放大看（最近一次整個畫面截圖的像素）；座標基準不變",
+        "この範囲だけを拡大して撮ります（直近の全画面スクリーンショットのピクセル）。座標の基準は変わりません",
+        "이 영역만 확대해 찍습니다(가장 최근 전체 화면 스크린샷의 픽셀). 좌표 기준은 바뀌지 않습니다"),
+    "--region 用 0 到 1 的比例": (
+        "--region uses fractions from 0 to 1",
+        "--region 用 0 到 1 的比例",
+        "--region を 0〜1 の割合で指定します",
+        "--region을 0~1 비율로 지정합니다"),
+    "双击": (
+        "Double-click",
+        "按兩下",
+        "ダブルクリック",
+        "더블 클릭"),
+    "三击": (
+        "Triple-click",
+        "按三下",
+        "トリプルクリック",
+        "세 번 클릭"),
+    "按下鼠标键（不松开）": (
+        "Press the mouse button (without releasing)",
+        "按下滑鼠按鍵（不放開）",
+        "マウスボタンを押します（離しません）",
+        "마우스 버튼을 누릅니다(떼지 않음)"),
+    "松开鼠标键": (
+        "Release the mouse button",
+        "放開滑鼠按鍵",
+        "マウスボタンを離します",
+        "마우스 버튼을 뗍니다"),
+    "拖多久（毫秒），默认 300": (
+        "How long to drag (milliseconds), default 300",
+        "拖多久（毫秒），預設 300",
+        "ドラッグにかける時間（ミリ秒）。デフォルトは 300",
+        "드래그 시간(밀리초), 기본값 300"),
+    "滚几格，默认 3": (
+        "How many notches to scroll, default 3",
+        "捲動幾格，預設 3",
+        "スクロールする量（目盛り数）。デフォルトは 3",
+        "스크롤할 칸 수, 기본값 3"),
+    "按点滚，不按格": (
+        "Scroll by points instead of notches",
+        "按點捲動，不按格",
+        "目盛りではなくポイント単位でスクロールします",
+        "칸이 아니라 포인트 단위로 스크롤합니다"),
+    "连按几次": (
+        "How many times to press",
+        "連按幾次",
+        "押す回数",
+        "누를 횟수"),
+    "按住多久（毫秒）": (
+        "How long to hold (milliseconds)",
+        "按住多久（毫秒）",
+        "押し続ける時間（ミリ秒）",
+        "누르고 있을 시간(밀리초)"),
+    "从标准输入读要输入的文字": (
+        "Read the text to type from standard input",
+        "從標準輸入讀要輸入的文字",
+        "入力するテキストを標準入力から読みます",
+        "입력할 텍스트를 표준 입력에서 읽습니다"),
+    "-- 那台 Mac 前面有人在操作": (
+        "-- Someone is using that Mac",
+        "-- 那台 Mac 前面有人在操作",
+        "-- その Mac を誰かが操作しています",
+        "-- 누군가 그 Mac을 조작하고 있습니다"),
+    "-- 那台 Mac 停在锁屏界面上": (
+        "-- That Mac is on the lock screen",
+        "-- 那台 Mac 停在鎖定畫面上",
+        "-- その Mac はロック画面になっています",
+        "-- 그 Mac은 잠금 화면에 있습니다"),
+    "只操作这个窗口（`mac windows` 列出的 id）；不写是整块显示器": (
+        "Operate only this window (an id listed by `mac windows`); omit for the whole display",
+        "只操作這個視窗（`mac windows` 列出的 id）；不寫是整個顯示器",
+        "このウインドウだけを操作します（`mac windows` で一覧表示される id）。省略するとディスプレイ全体",
+        "이 윈도우만 조작합니다(`mac windows`가 나열하는 id). 생략하면 디스플레이 전체"),
+    "哪块显示器；不写是主显示器": (
+        "Which display; omit for the main display",
+        "哪個顯示器；不寫是主顯示器",
+        "どのディスプレイか。省略するとメインディスプレイ",
+        "어느 디스플레이인지. 생략하면 주 디스플레이"),
+    "授权面板上显示的程序自称（只作参考）；缺省取环境变量 UTERM_AGENT_NAME": (
+        "The program name shown on the permission panel (for reference only); defaults to the UTERM_AGENT_NAME environment variable",
+        "授權面板上顯示的程式自稱（僅供參考）；預設取環境變數 UTERM_AGENT_NAME",
+        "許可パネルに表示するプログラムの自称（参考用）。デフォルトは環境変数 UTERM_AGENT_NAME",
+        "권한 패널에 표시할 프로그램의 자칭 이름(참고용). 기본값은 환경 변수 UTERM_AGENT_NAME"),
+    "横坐标（最近一次截图的像素）": (
+        "X coordinate (pixels of the latest screenshot)",
+        "橫座標（最近一次截圖的像素）",
+        "X 座標（直近のスクリーンショットのピクセル）",
+        "X 좌표(가장 최근 스크린샷의 픽셀)"),
+    "纵坐标（最近一次截图的像素）": (
+        "Y coordinate (pixels of the latest screenshot)",
+        "縱座標（最近一次截圖的像素）",
+        "Y 座標（直近のスクリーンショットのピクセル）",
+        "Y 좌표(가장 최근 스크린샷의 픽셀)"),
+    "用右键": (
+        "Use the right button",
+        "用右鍵",
+        "右ボタンを使います",
+        "오른쪽 버튼을 사용합니다"),
+    "用中键": (
+        "Use the middle button",
+        "用中鍵",
+        "中ボタンを使います",
+        "가운데 버튼을 사용합니다"),
+    "同时按住的修饰键，逗号分隔：cmd,shift,option,control,fn": (
+        "Modifier keys to hold, comma-separated: cmd,shift,option,control,fn",
+        "同時按住的輔助鍵，逗號分隔：cmd,shift,option,control,fn",
+        "同時に押す修飾キー（カンマ区切り）：cmd,shift,option,control,fn",
+        "함께 누를 보조 키(쉼표로 구분): cmd,shift,option,control,fn"),
+    "drag 要成对给坐标，至少起点和终点两个点：X1 Y1 X2 Y2 [X3 Y3 …]": (
+        "drag needs coordinates in pairs, at least a start and an end point: X1 Y1 X2 Y2 [X3 Y3 …]",
+        "drag 要成對給座標，至少起點和終點兩個點：X1 Y1 X2 Y2 [X3 Y3 …]",
+        "drag には座標を対で、少なくとも始点と終点の 2 点を指定してください：X1 Y1 X2 Y2 [X3 Y3 …]",
+        "drag에는 좌표를 쌍으로, 최소한 시작점과 끝점 두 개를 주세요: X1 Y1 X2 Y2 [X3 Y3 …]"),
+    "坐标是 0 到 1 的比例，不是截图像素": (
+        "Coordinates are fractions from 0 to 1, not screenshot pixels",
+        "座標是 0 到 1 的比例，不是截圖像素",
+        "座標は 0〜1 の割合で、スクリーンショットのピクセルではありません",
+        "좌표는 0~1 비율이며 스크린샷 픽셀이 아닙니다"),
+    "做完顺带截一张图": (
+        "Take a screenshot when done",
+        "做完順便擷取一張畫面",
+        "終わったらスクリーンショットも撮ります",
+        "끝나면 스크린샷도 찍습니다"),
+    "做完等多久再回（毫秒），默认 250": (
+        "How long to wait before replying (milliseconds), default 250",
+        "做完等多久再回（毫秒），預設 250",
+        "終わってから返答までの待ち時間（ミリ秒）。デフォルトは 250",
+        "끝난 뒤 응답 전에 기다릴 시간(밀리초), 기본값 250"),
+    "截图写到这里；缺省写进临时目录的 uterm-screens/": (
+        "Write the screenshot here; defaults to uterm-screens/ in the temporary directory",
+        "截圖寫到這裡；預設寫進暫存目錄的 uterm-screens/",
+        "スクリーンショットの保存先。デフォルトは一時ディレクトリの uterm-screens/",
+        "스크린샷을 저장할 곳. 기본값은 임시 디렉터리의 uterm-screens/"),
+    "截图用 JPEG（默认 PNG，太大时自动换 JPEG）": (
+        "Use JPEG for screenshots (PNG by default; switches to JPEG automatically when too large)",
+        "截圖用 JPEG（預設 PNG，太大時自動換 JPEG）",
+        "スクリーンショットを JPEG にします（デフォルトは PNG。大きすぎると自動的に JPEG）",
+        "스크린샷을 JPEG로 저장합니다(기본값은 PNG, 너무 크면 자동으로 JPEG)"),
+    "截图长边的像素上限，默认 1456": (
+        "Maximum pixels on the screenshot's long edge, default 1456",
+        "截圖長邊的像素上限，預設 1456",
+        "スクリーンショットの長辺のピクセル上限。デフォルトは 1456",
+        "스크린샷 긴 변의 픽셀 상한, 기본값 1456"),
+    "截图里不画鼠标指针": (
+        "Leave the mouse pointer out of the screenshot",
+        "截圖裡不畫滑鼠指標",
+        "スクリーンショットにマウスポインタを描きません",
+        "스크린샷에 마우스 포인터를 그리지 않습니다"),
+    "不写文件，把图片原文（base64）放进 JSON": (
+        "Don't write a file; put the image data (base64) in the JSON",
+        "不寫檔案，把圖片原文（base64）放進 JSON",
+        "ファイルに書かず、画像データ（base64）を JSON に入れます",
+        "파일로 저장하지 않고 이미지 데이터(base64)를 JSON에 넣습니다"),
+    "等待你在这台 Mac 的 uTerm 里点「允许」，让程序操作那台 Mac 的屏幕（90 秒内）…": (
+        "Waiting for you to click “Allow” in uTerm on this Mac so the program can operate that Mac's screen (within 90 seconds)…",
+        "等待你在這台 Mac 的 uTerm 裡點「允許」，讓程式操作那台 Mac 的螢幕（90 秒內）…",
+        "この Mac の uTerm で「許可」をクリックして、プログラムがその Mac の画面を操作できるようにしてください（90 秒以内）…",
+        "이 Mac의 uTerm에서 '허용'을 클릭해 프로그램이 그 Mac의 화면을 조작하도록 해 주세요(90초 이내)…"),
+    "--region 要写成 X,Y,W,H（宽高大于 0），实得 {value}": (
+        "--region must be X,Y,W,H (width and height greater than 0); got {value}",
+        "--region 要寫成 X,Y,W,H（寬高大於 0），實得 {value}",
+        "--region は X,Y,W,H の形で指定してください（幅と高さは 0 より大きく）。指定値：{value}",
+        "--region은 X,Y,W,H 형식이어야 합니다(너비와 높이는 0보다 큼). 받은 값: {value}"),
+    "截图写不进本地文件：{error}": (
+        "Couldn't write the screenshot to a local file: {error}",
+        "截圖寫不進本機檔案：{error}",
+        "スクリーンショットをローカルファイルに書き込めません：{error}",
+        "스크린샷을 로컬 파일에 쓸 수 없습니다: {error}"),
+    "要输入的文字和 --stdin 只能给一个": (
+        "Give either the text to type or --stdin, not both",
+        "要輸入的文字和 --stdin 只能給一個",
+        "入力するテキストと --stdin はどちらか一方だけ指定してください",
+        "입력할 텍스트와 --stdin 중 하나만 주세요"),
+    "要输入的文字是空的": (
+        "The text to type is empty",
+        "要輸入的文字是空的",
+        "入力するテキストが空です",
+        "입력할 텍스트가 비어 있습니다"),
+    "缺少要输入的文字：写在参数里，或用 --stdin": (
+        "Missing the text to type: give it as an argument, or use --stdin",
+        "缺少要輸入的文字：寫在參數裡，或用 --stdin",
+        "入力するテキストがありません。引数で指定するか、--stdin を使ってください",
+        "입력할 텍스트가 없습니다. 인수로 주거나 --stdin을 사용하세요"),
+    "标准输入不是 UTF-8 文本": (
+        "Standard input isn't UTF-8 text",
+        "標準輸入不是 UTF-8 文字",
+        "標準入力が UTF-8 テキストではありません",
+        "표준 입력이 UTF-8 텍스트가 아닙니다"),
 }
 
 
@@ -2070,6 +2322,96 @@ def build_mac_parser(sub, shared):
     p.add_argument("--max-bytes", type=int, help=_("输出字节上限，默认 16000，封顶 1 MiB"))
     p.add_argument("argv", nargs="*", help=_("-- 之后的命令与参数"))
 
+    build_mac_screen_parser(mac_add)
+
+
+def build_mac_screen_parser(mac_add):
+    """屏幕（computer use）：截图、看窗口、点按、打字。每次会话第一次用时，坐在这台 Mac 前的人要在 uTerm 里点「允许」。"""
+
+    def screen_add(name, help_text, act=True, shots=True):
+        p = mac_add(name, help_text)
+        p.add_argument("--window", type=int, metavar="ID",
+                       help=_("只操作这个窗口（`mac windows` 列出的 id）；不写是整块显示器"))
+        p.add_argument("--display", type=int, metavar="ID", help=_("哪块显示器；不写是主显示器"))
+        p.add_argument("--agent", help=_("授权面板上显示的程序自称（只作参考）；缺省取环境变量 UTERM_AGENT_NAME"))
+        if act:
+            p.add_argument("--norm", action="store_true", help=_("坐标是 0 到 1 的比例，不是截图像素"))
+            p.add_argument("--shot", action="store_true", help=_("做完顺带截一张图"))
+            p.add_argument("--settle", type=int, metavar="MS", help=_("做完等多久再回（毫秒），默认 250"))
+        if shots:
+            p.add_argument("--out", metavar="FILE", help=_("截图写到这里；缺省写进临时目录的 uterm-screens/"))
+            p.add_argument("--jpeg", action="store_true", help=_("截图用 JPEG（默认 PNG，太大时自动换 JPEG）"))
+            p.add_argument("--max", type=int, metavar="PX", help=_("截图长边的像素上限，默认 1456"))
+            p.add_argument("--no-cursor", action="store_true", help=_("截图里不画鼠标指针"))
+            p.add_argument("--base64", action="store_true", help=_("不写文件，把图片原文（base64）放进 JSON"))
+        return p
+
+    def point(p):
+        p.add_argument("x", type=float, help=_("横坐标（最近一次截图的像素）"))
+        p.add_argument("y", type=float, help=_("纵坐标（最近一次截图的像素）"))
+
+    def button(p):
+        group = p.add_mutually_exclusive_group()
+        group.add_argument("--right", action="store_const", dest="button", const="right", help=_("用右键"))
+        group.add_argument("--middle", action="store_const", dest="button", const="middle", help=_("用中键"))
+
+    def modifiers(p):
+        p.add_argument("--mods", metavar="KEYS", help=_("同时按住的修饰键，逗号分隔：cmd,shift,option,control,fn"))
+
+    p = screen_add("screen", _("截一张图（第一次用要在 uTerm 里点「允许」）"), act=False)
+    p.add_argument("--region", metavar="X,Y,W,H",
+                   help=_("只截这一块放大看（最近一次整屏截图的像素）；坐标基准不变"))
+    p.add_argument("--norm", action="store_true", help=_("--region 用 0 到 1 的比例"))
+    screen_add("windows", _("列出那台 Mac 上的窗口（id、App、标题、大小）"), act=False, shots=False)
+    screen_add("cursor", _("鼠标指针在哪"), act=False, shots=False)
+
+    p = screen_add("click", _("点一下"))
+    point(p)
+    button(p)
+    clicks = p.add_mutually_exclusive_group()
+    clicks.add_argument("--double", action="store_const", dest="count", const=2, help=_("双击"))
+    clicks.add_argument("--triple", action="store_const", dest="count", const=3, help=_("三击"))
+    modifiers(p)
+
+    p = screen_add("move", _("把鼠标挪过去"))
+    point(p)
+    for name, help_text in (("down", _("按下鼠标键（不松开）")), ("up", _("松开鼠标键"))):
+        p = screen_add(name, help_text)
+        point(p)
+        button(p)
+
+    p = screen_add("drag", _("按住拖过一串点：X1 Y1 X2 Y2 [X3 Y3 …]"))
+    p.add_argument("points", nargs="+", type=float, metavar="X Y")
+    p.add_argument("--duration", type=int, metavar="MS", help=_("拖多久（毫秒），默认 300"))
+    button(p)
+    modifiers(p)
+
+    p = screen_add("scroll", _("在某处滚动"))
+    point(p)
+    direction = p.add_mutually_exclusive_group(required=True)
+    for name in ("up", "down", "left", "right"):
+        direction.add_argument("--" + name, action="store_const", dest="direction", const=name)
+    p.add_argument("amount", nargs="?", type=float, default=3, help=_("滚几格，默认 3"))
+    p.add_argument("--pixels", action="store_true", help=_("按点滚，不按格"))
+    modifiers(p)
+
+    p = screen_add("key", _("按键或组合键：return、cmd+shift+t、ctrl+c"))
+    p.add_argument("combo")
+    p.add_argument("--repeat", type=int, metavar="N", help=_("连按几次"))
+    p.add_argument("--hold", type=int, metavar="MS", help=_("按住多久（毫秒）"))
+
+    p = screen_add("type", _("输入一段文字（来自参数或 --stdin）"))
+    p.add_argument("text", nargs="?")
+    p.add_argument("--stdin", action="store_true", help=_("从标准输入读要输入的文字"))
+
+    p = screen_add("focus", _("把一个窗口切到最前面"))
+    p.add_argument("window_id", type=int, metavar="WINDOW_ID")
+
+    p = screen_add("wait", _("等一会儿（毫秒），可以顺带截图"))
+    p.add_argument("millis", type=int, metavar="MS")
+
+    mac_add("release", _("放掉到那台 Mac 的连接，并结束程序操作屏幕的授权"))
+
 
 def transfer_options(p, force_help):
     """`sftp get` / `sftp put` 共用的传输选项。
@@ -2392,6 +2734,13 @@ class ServerSilent(Exception):
     """uTerm 连续 `CLIENT_IDLE_TIMEOUT` 秒一个字节都没发（连心跳都没有）。"""
 
 
+def show_notice(notice):
+    """服务端处理途中的提示：只进 stderr，不混进 stdout 的 JSON。"""
+    if notice == "awaiting_approval":
+        sys.stderr.write(terminal_safe(_("等待你在这台 Mac 的 uTerm 里点「允许」，让程序操作那台 Mac 的屏幕（90 秒内）…")) + "\n")
+        sys.stderr.flush()
+
+
 def read_response(sock, on_progress=None):
     """读到 EOF，一行一行处理：空行是心跳，`{"event":"progress"}` 交给 `on_progress`，
     其余那一行是最终响应。读不到响应返回 None。
@@ -2414,6 +2763,8 @@ def read_response(sock, on_progress=None):
         if isinstance(body, dict) and body.get("event") == "progress":
             if on_progress is not None:
                 on_progress(body)
+        elif isinstance(body, dict) and body.get("event") == "notice":
+            show_notice(body.get("notice"))
         elif isinstance(body, dict):
             final[0] = body
 
@@ -2509,8 +2860,17 @@ def exit_code_for(response):
                 "local_failure"):
         return EXIT_LOCAL
     if code in ("control_disabled", "mutations_disabled", "host_sftp_only", "rule_protected",
-                "sudo_not_enabled", "sudo_password_unavailable"):
+                "sudo_not_enabled", "sudo_password_unavailable",
+                # 屏幕：人没允许 / 停掉了，那台 Mac 没开远程桌面或没有授权。
+                "authorization_denied", "grant_stopped", "stopped_on_mac",
+                "desktop_disabled", "screen_permission", "no_control"):
         return EXIT_GATED
+    if code == "window_gone":
+        return EXIT_NOT_FOUND
+    if code == "mac_too_old":
+        return EXIT_REMOTE
+    if code == "authorization_timeout":
+        return EXIT_TIMEOUT
     if code.endswith("_not_found") or code.endswith("_ambiguous"):
         return EXIT_NOT_FOUND
     if (code in ("connect_failed", "auth_failed", "weak_algorithms", "forward_failed", "relay_unreachable",
@@ -3306,6 +3666,167 @@ def make_mac_request(args):
     return request
 
 
+# ---------------------------------------------------------------------------
+# 屏幕（computer use）：`mac screen` / `mac click` / `mac type` …
+#
+# 坐标默认是这台 Mac 最近一次整屏截图的像素（uTerm 记着那张图有多大），`--norm` 改收 0…1。
+# 截图默认写成文件（临时目录的 uterm-screens/），JSON 里只给路径与宽高；`--base64` 才带原文。
+# 第一次用（或授权结束后再用）时 uTerm 弹面板等人点「允许」：期间服务端先回一行
+# `{"event":"notice","notice":"awaiting_approval"}`，这里在 stderr 提示一句。
+# ---------------------------------------------------------------------------
+
+ENV_AGENT = "UTERM_AGENT_NAME"
+SCREEN_LEAVES = frozenset(["screen", "windows", "cursor", "click", "move", "down", "up", "drag",
+                           "scroll", "key", "type", "focus", "wait", "release"])
+SCREEN_DIRECT = {"screen": "mac-screen", "windows": "mac-windows", "cursor": "mac-cursor",
+                 "release": "mac-release"}
+
+
+def is_screen_leaf(args):
+    return getattr(args, "action", None) == "mac" and getattr(args, "mac_action", None) in SCREEN_LEAVES
+
+
+def parse_region(text):
+    parts = [item.strip() for item in (text or "").split(",")]
+    try:
+        values = [float(item) for item in parts]
+    except ValueError:
+        values = []
+    if len(values) != 4 or values[2] <= 0 or values[3] <= 0:
+        fail(_("--region 要写成 X,Y,W,H（宽高大于 0），实得 {value}").format(value=text))
+    return values
+
+
+def make_screen_request(args):
+    leaf = args.mac_action
+    mac = mac_target(args)
+    request = {"id": str(uuid.uuid4()), "action": SCREEN_DIRECT.get(leaf, "mac-act"), "mac": mac}
+    if leaf == "release":
+        return request
+    agent = getattr(args, "agent", None) or os.environ.get(ENV_AGENT)
+    if agent:
+        mac["agent"] = agent
+    screen = {}
+    for field, key in (("window", "window"), ("display", "display"), ("max", "maxLongEdge"),
+                       ("settle", "settleMillis")):
+        value = getattr(args, field, None)
+        if value is not None:
+            screen[key] = value
+    for field, key in (("jpeg", "jpeg"), ("no_cursor", "noCursor"), ("norm", "norm"), ("shot", "shot")):
+        if getattr(args, field, False):
+            screen[key] = True
+    if getattr(args, "region", None):
+        screen["region"] = parse_region(args.region)
+    if screen:
+        mac["screen"] = screen
+    if leaf in SCREEN_DIRECT:
+        return request
+
+    act = {"kind": leaf}
+    if leaf in ("click", "move", "down", "up", "scroll"):
+        act["x"], act["y"] = args.x, args.y
+    if getattr(args, "button", None):
+        act["button"] = args.button
+    if getattr(args, "count", None):
+        act["count"] = args.count
+    if getattr(args, "mods", None):
+        act["modifiers"] = [item.strip() for item in args.mods.split(",") if item.strip()]
+    if leaf == "drag":
+        if len(args.points) < 4 or len(args.points) % 2:
+            fail(_("drag 要成对给坐标，至少起点和终点两个点：X1 Y1 X2 Y2 [X3 Y3 …]"))
+        act["path"] = [[args.points[i], args.points[i + 1]] for i in range(0, len(args.points), 2)]
+        if args.duration is not None:
+            act["millis"] = args.duration
+    elif leaf == "scroll":
+        act["direction"] = args.direction
+        act["amount"] = args.amount
+        if args.pixels:
+            act["pixels"] = True
+    elif leaf == "key":
+        act["combo"] = args.combo
+        if args.repeat is not None:
+            act["repeatCount"] = args.repeat
+        if args.hold is not None:
+            act["holdMillis"] = args.hold
+    elif leaf == "type":
+        if args.stdin and args.text is not None:
+            fail(_("要输入的文字和 --stdin 只能给一个"))
+        if args.stdin:
+            data = sys.stdin.buffer.read()
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                fail(_("标准输入不是 UTF-8 文本"))
+        elif args.text is not None:
+            text = args.text
+        else:
+            fail(_("缺少要输入的文字：写在参数里，或用 --stdin"))
+        if not text:
+            fail(_("要输入的文字是空的"))
+        act["text"] = text
+    elif leaf == "focus":
+        act["windowID"] = args.window_id
+    elif leaf == "wait":
+        act["millis"] = args.millis
+    mac["act"] = act
+    return request
+
+
+def screenshot_path(args, name, fmt):
+    """截图落在哪：`--out` 给了就用它，否则临时目录的 uterm-screens/<Mac>-<时间>.<格式>。"""
+    if getattr(args, "out", None):
+        return os.path.abspath(os.path.expanduser(args.out))
+    folder = os.path.join(tempfile.gettempdir(), "uterm-screens")
+    os.makedirs(folder, exist_ok=True)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in (name or "mac")).strip("-") or "mac"
+    stamp = time.strftime("%Y%m%d-%H%M%S") + "-%03d" % int((time.time() % 1) * 1000)
+    return os.path.join(folder, "%s-%s.%s" % (safe, stamp, "jpg" if fmt == "jpeg" else "png"))
+
+
+def save_screenshot(response, args):
+    """把响应里的截图写成文件，JSON 里换成路径（`--base64` 时原样保留，不写文件）。"""
+    mac = response.get("mac") if response.get("ok") else None
+    screen = (mac or {}).get("screen")
+    if not isinstance(screen, dict) or not screen.get("base64") or getattr(args, "base64", False):
+        return response
+    try:
+        data = base64.b64decode(screen["base64"])
+        path = screenshot_path(args, mac.get("name"), screen.get("format"))
+        with open(path, "wb") as handle:
+            handle.write(data)
+    except (OSError, ValueError, TypeError) as error:
+        return {"id": response.get("id"), "ok": False, "code": "local_write_failed",
+                "message": _("截图写不进本地文件：{error}").format(error=error)}
+    del screen["base64"]
+    screen["path"] = path
+    return response
+
+
+def screen_output(response, fmt, action):
+    """屏幕动作的人类可读输出；回 None 表示交给通用逻辑。"""
+    mac = response.get("mac") or {}
+    if action == "mac-windows":
+        header = ["id", "app", "title", "width", "height"]
+        rows = [[cell(item.get(c)) for c in header] for item in mac.get("windows") or []]
+        if not rows:
+            return response.get("message") or ""
+        return render_table(header, rows) if fmt == "table" else render_csv(header, rows)
+    lines = [response.get("message") or ""]
+    screen = mac.get("screen")
+    if isinstance(screen, dict):
+        size = "%s×%s" % (screen.get("width"), screen.get("height"))
+        if screen.get("path"):
+            lines.append("%s  %s" % (screen["path"], size))
+        else:
+            lines.append(size)
+    state = mac.get("screenState") or {}
+    if state.get("humanActive"):
+        lines.append(_("-- 那台 Mac 前面有人在操作"))
+    if state.get("locked"):
+        lines.append(_("-- 那台 Mac 停在锁屏界面上"))
+    return "\n".join(line for line in lines if line)
+
+
 def mac_call(args, action, mac=None, **fields):
     target = mac_target(args)
     target.update(mac or {})
@@ -3878,6 +4399,10 @@ def render(response, fmt, args):
     if fmt == "json":
         return as_json(response)
 
+    if action in ("mac-screen", "mac-windows", "mac-cursor", "mac-release") or (
+            action.startswith("mac-") and is_screen_leaf(args)):
+        return screen_output(response, fmt, action)
+
     if action == "macs" or action.startswith("mac-"):
         text = mac_output(response, fmt, action)
         if text is not None:
@@ -3951,6 +4476,10 @@ def main():
             response = {"id": None, "ok": False, "code": "local_failure",
                         "message": "%s: %s" % (type(raised).__name__, raised)}
         emit(render_transfer(response, fmt))
+        return exit_code_for(response)
+    if is_screen_leaf(args):
+        response = save_screenshot(send_request(make_screen_request(args)), args)
+        emit(render(response, fmt, args))
         return exit_code_for(response)
     request = make_mac_request(args) if action.startswith("mac-") else make_request(args)
     response = send_request(request)

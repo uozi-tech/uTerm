@@ -1,4 +1,4 @@
-# 另一台 Mac：读写文件、搜代码、跑命令（`macs` / `mac …`）
+# 另一台 Mac：读写文件、搜代码、跑命令、看和操作屏幕（`macs` / `mac …`）
 
 客户端怎么定位、探活怎么做、两个开关、错误码总表都在 `SKILL.md`，这里不重复。本文只讲
 「另一台 Mac」这一面。
@@ -212,6 +212,45 @@ git diff | "$UTERMCTL" mac patch -M studio ~/Workspace/app --dry-run
 - 这是一台有人在用的 Mac，不是服务器：别动用户的桌面环境（`killall Finder`、改系统
   设置、`open` 一堆窗口），长时间吃满 CPU 的任务先说一声。
 
+## 屏幕：截图、点按、打字（computer use）
+
+只对**这台 Mac 控制的 Mac**（`role: host`）有效。那台 Mac 上要打开「允许远程桌面」；要点按打字，
+那台 Mac 的「uTerm 远程控制」还要有「辅助功能」权限（没有就只能截图，`screenState.canControl: false`）。
+
+**每次会话由坐在这台 Mac 前的人点一次「允许」**：第一次截图或动作时 uTerm 弹面板问用户，客户端在 stderr
+打一行「等待你……点「允许」」，命令一直等着（最多 90 秒）。批了之后同一个程序接着用不再问，直到它退出、
+闲置 15 分钟、`mac release`，或有人在这台或那台 Mac 的提示条上点了「停止」。没有设置开关、没有
+「总是允许」，命令行也没有任何能代替这一下点击的参数 —— 被拒（`authorization_denied`）、超时
+（`authorization_timeout`）、被停掉（`grant_stopped` / `stopped_on_mac`）都**不要自动重试**，告诉用户。
+屏幕动作不受「允许执行命令与写入」管，只看这一道。
+
+```sh
+"$UTERMCTL" mac screen -M studio                    # 整屏截图，写进临时目录，打印路径与 宽×高
+"$UTERMCTL" mac click -M studio 412 230 --shot       # 点截图上的 (412, 230)，做完再截一张
+"$UTERMCTL" mac type -M studio 'hello world' --shot
+"$UTERMCTL" mac key -M studio cmd+s
+"$UTERMCTL" mac release -M studio                    # 用完放掉：结束授权、收起那台 Mac 上的提示条
+```
+
+循环写法：先 `mac screen` → 用 Read 看图 → 每个动作带 `--shot` 拿到新画面 → 再看图决定下一步。
+`--format json`（缺省）里 `mac.screen.path` 是图片文件，`mac.screen.width` / `height` 是它的像素尺寸。
+
+- **坐标是最近一次整屏截图的像素**（uTerm 记着那张图多大，换算到那台 Mac 的屏幕）。`--norm` 改收 0 到 1 的比例。
+  `mac screen --region X,Y,W,H` 只截一块放大看，**不改坐标基准**：之后的动作仍按整屏截图的像素写。
+- 截图缺省长边 1456 像素、PNG（太大自动换 JPEG），`--max` / `--jpeg` / `--no-cursor` 可调，`--out` 指定文件，
+  `--base64` 把原文放进 JSON 不写文件。
+- 动作：`click X Y [--right|--middle] [--double|--triple] [--mods cmd,shift]`、`move X Y`、`down X Y` / `up X Y`、
+  `drag X1 Y1 X2 Y2 [X3 Y3 …] [--duration MS]`、`scroll X Y --up|--down|--left|--right [N] [--pixels]`、
+  `key COMBO [--repeat N] [--hold MS]`（`return`、`escape`、`tab`、`cmd+shift+t`、`ctrl+c`、方向键 `left` …）、
+  `type TEXT` 或 `type --stdin`、`focus WINDOW_ID`、`wait MS`。都能带 `--shot`、`--settle MS`（做完等多久再回，默认 250）。
+- `--window ID`（`mac windows` 列出的 id）只截、只操作那个窗口；`--display ID` 选显示器。换了目标会重开会话（不用重新授权）。
+- `mac cursor` 回指针位置；`mac windows` 列窗口（id、App、标题、大小）。
+
+那台 Mac 前面有人在用时让人优先：人刚动过鼠标键盘（3 秒内）的动作回 `user_active`，等几秒再试；
+截图里 `screenState.humanActive: true` 也是这个意思。锁屏（`screen_locked`）、系统验证框（`auth_prompt`）、
+密码框开着安全输入时打字（`secure_input`）都**不替人做**，告诉用户自己处理。别动系统设置、别在用户
+没要求时开一堆窗口；用完 `mac release`。
+
 ## 哪些要第二个开关
 
 只读的 `macs` / `mac shares|ls|stat|cat|read|grep|find|tree|hash|du|df|get|readlink|
@@ -219,6 +258,9 @@ wait-change` 和 `xattr list|get` 只要「启用命令行接口」。
 
 `mac run|put|sync up|write|edit|patch|mkdir|rm|rmdir|trash|mv|cp|chmod|ln|touch` 和
 `xattr set|remove` 要「允许执行命令与写入」，没开回 `mutations_disabled`。
+
+屏幕动作（`mac screen|windows|cursor|click|move|down|up|drag|scroll|key|type|focus|wait|release`）
+不看第二个开关，只看上一节的「允许」。
 
 这两个开关是**这台** Mac 上的；那台 Mac 上还有它自己的一道：你控制的 Mac 是「允许打开本机终端」，
 正在控制这台 Mac 的设备是它共享了哪些文件夹、只读还是读写，见上文。
@@ -234,3 +276,14 @@ wait-change` 和 `xattr list|get` 只要「启用命令行接口」。
 | `invalid_request` | 参数不对：缺路径、坏的正则、文件不是文本 |
 | `command_timeout` | `mac run` 静默超时或撞上总时长上限，细节在 `results[0]` |
 | `operation_failed` | 其它失败，原因在 `message`：`--if-match` 对不上、`edit` 的原文没找到或不唯一、补丁打不上、目录非空、目录传输有文件没成 |
+| `authorization_denied` | 屏幕：用户在 uTerm 里点了「拒绝」。不要自动重试，先问用户 |
+| `authorization_timeout` | 屏幕：90 秒没人点「允许」（用户多半不在这台 Mac 前）。请用户回来再试 |
+| `grant_stopped` / `stopped_on_mac` | 屏幕：有人在这台 / 那台 Mac 的提示条上点了「停止」。不要自动重试，告诉用户；用户要你继续时再发命令会重新问 |
+| `mac_too_old` | 那台 Mac 上的 uTerm 太旧，不支持屏幕操作 |
+| `desktop_disabled` / `screen_permission` | 那台 Mac 没开「允许远程桌面」/ 没有屏幕录制权限 |
+| `no_control` | 那台 Mac 的「uTerm 远程控制」没有「辅助功能」权限：只能截图 |
+| `user_active` | 那台 Mac 前有人刚在操作，等几秒再试 |
+| `screen_locked` / `auth_prompt` / `secure_input` | 锁屏 / 系统验证框 / 密码框：不替人处理，请用户自己来 |
+| `window_gone` | `--window` 指的窗口不在了，`mac windows` 重新看 |
+| `invalid_key` | `key` 的按键名认不出（`message` 里列了认得的） |
+| `capture_failed` | 截图失败（原因在 `message`） |

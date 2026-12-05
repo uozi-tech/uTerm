@@ -18,7 +18,7 @@ uTerm 是 macOS 上的 SSH 终端。它在本机开了一个 Unix domain socket�
 | 新建 / 启停 / 删除 / 查看端口转发（`forward …`） | [references/forward.md](references/forward.md) |
 | 看用户开着的终端、读屏、注入文本、开窗口跑要人交互的命令（`terminals` / `terminal …`） | [references/terminal.md](references/terminal.md) |
 | 部署 / 更新 uTerm 中继、导入配置、测连通（`relay …`） | [references/relay.md](references/relay.md) |
-| 访问另一台 Mac：读写文件、搜代码、同步目录、跑命令（`macs` / `mac …`）。包括反过来 —— 你跑在被远程控制着的 Mac 的终端里，要读用户手边那台 Mac 共享出来的项目文件夹 | [references/mac.md](references/mac.md) |
+| 访问另一台 Mac：读写文件、搜代码、同步目录、跑命令、截屏并点按打字（`macs` / `mac …`，屏幕每次会话要用户在 uTerm 里点「允许」）。包括反过来 —— 你跑在被远程控制着的 Mac 的终端里，要读用户手边那台 Mac 共享出来的项目文件夹 | [references/mac.md](references/mac.md) |
 
 ## 先定位客户端
 
@@ -100,6 +100,7 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 
 只读的 `hosts` / `keys` / `host-key` / `sftp ls|stat|cat|get` / `forward list` / `terminals` /
 `terminal read|wait` / `relay check` / `relay install-command` / `macs` / `mac` 的读与搜索只要第一个开关。
+`mac` 的屏幕动作（`mac screen` / `mac click` …）不看第二个开关，另有一道：每次会话由用户在 uTerm 里点「允许」（见 `references/mac.md`）。
 
 `run` **有意**归在第二个开关下：shell 命令无法可靠地分成读和写（`cat` 能读密钥、
 `awk` 能写文件），假的「只读模式」比没有更糟。所以哪怕只是想看看磁盘水位，也需要
@@ -407,8 +408,8 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 | `0` | 成功 |
 | `1` | 其它：`operation_failed`、`invalid_request`、`port_in_use`、`rule_exists`、`host_exists`、`file_exists`、`checksum_mismatch` 等 |
 | `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、本地文件读写失败、客户端自己的前置检查没过 |
-| `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable` |
-| `4` | 找不到 / 有歧义（`*_not_found` / `*_ambiguous`） |
-| `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败 / `sudo_password_rejected`，以及 `run_failed` 的全军覆没 |
-| `6` | 超时：`command_timeout` / `handler_timeout` / `client_timeout` |
+| `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable`，以及屏幕的 `authorization_denied` / `grant_stopped` / `stopped_on_mac` / `desktop_disabled` / `screen_permission` / `no_control` |
+| `4` | 找不到 / 有歧义（`*_not_found` / `*_ambiguous`，屏幕的 `window_gone`） |
+| `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败 / `sudo_password_rejected` / `mac_too_old`，以及 `run_failed` 的全军覆没 |
+| `6` | 超时：`command_timeout` / `handler_timeout` / `client_timeout` / `authorization_timeout` |
 | `7` | 多主机部分失败（`run_partial_failure`） |

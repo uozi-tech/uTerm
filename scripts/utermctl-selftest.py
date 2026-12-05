@@ -117,6 +117,23 @@ DEFAULT_PAYLOADS = {
     "mac-shares": {"mac": {"name": "laptop", "role": "controller",
                            "roots": [{"path": "/Users/me/app", "writable": False},
                                      {"path": "/Users/me/notes", "writable": True}]}},
+    "mac-screen": {"mac": {"name": "studio", "role": "host",
+                           "screen": {"width": 2, "height": 1, "format": "png",
+                                      "base64": base64.b64encode(b"\x89PNG-fake").decode()},
+                           "screenState": {"width": 1512, "height": 982, "baseWidth": 1456,
+                                           "baseHeight": 945, "display": 1, "canControl": True,
+                                           "locked": False, "humanActive": False, "agent": "claude"}},
+                   "message": "「studio」的截图 2×1"},
+    "mac-act": {"mac": {"name": "studio", "role": "host",
+                        "screenState": {"width": 1512, "height": 982, "baseWidth": 1456,
+                                        "baseHeight": 945, "canControl": True, "humanActive": True}},
+                "message": "已在「studio」上完成 click"},
+    "mac-windows": {"mac": {"name": "studio", "windows": [
+        {"id": 42, "app": "TextEdit", "title": "未命名", "width": 800, "height": 600}]},
+        "message": "「studio」上有 1 个窗口"},
+    "mac-cursor": {"mac": {"name": "studio", "screenState": {"cursorX": 100, "cursorY": 200}},
+                   "message": "光标在 100, 200"},
+    "mac-release": {"message": "已放掉 1 台 Mac 的连接，屏幕授权已结束"},
     "sftp-mkdir": {}, "sftp-rm": {}, "sftp-rmdir": {}, "sftp-mv": {}, "sftp-chmod": {},
     "forward-list": {"rules": [{"id": "r-1", "serverID": HOST["id"],
                                 "serverName": "prod-web", "name": "pg", "kind": "local",
@@ -188,6 +205,8 @@ class FakeServer(object):
         self.heartbeats = 0
         # 下一次响应前先干等这么多秒、一个字节都不写（模拟 uTerm 卡死）。
         self.stall = 0
+        # 下一次响应前先写的整行（如 `{"event":"notice",…}`）。
+        self.preamble = []
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.bind(path)
         self.sock.listen(8)
@@ -208,6 +227,9 @@ class FakeServer(object):
                 self.requests.append(request)
                 heartbeats, self.heartbeats = self.heartbeats, 0
                 stall, self.stall = self.stall, 0
+                preamble, self.preamble = self.preamble, []
+                for line in preamble:
+                    conn.sendall(line.encode("utf-8") + b"\n")
                 for _ in range(heartbeats):
                     conn.sendall(b"\n")
                     time.sleep(0.05)
@@ -535,6 +557,7 @@ def main():
     transfers = TransferServer(os.path.join(root, "transfer.sock"))
     try:
         exercise(server, root, rejecting)
+        exercise_screen(server, root)
         exercise_transfers(transfers, root)
         exercise_on_demand_launch(root)
         exercise_socket_path_too_long()
@@ -1001,6 +1024,106 @@ def exercise(server, root, rejecting):
                    label="socket 残留")
     check(json.loads(proc.stdout)["code"] == "uterm_socket_stale", "本地判定 uterm_socket_stale")
 
+
+
+def exercise_screen(server, root):
+    """屏幕（computer use）：请求编码、截图落盘、等批复的提示、退出码。"""
+    print("")
+    print("屏幕")
+    out = os.path.join(root, "shot.png")
+    proc = run_cli(server, ["mac", "screen", "-M", "studio", "--out", out, "--max", "1024", "--jpeg",
+                            "--region", "10,20,300,200", "--agent", "claude"])
+    request = last(server)
+    equal(request["action"], "mac-screen", "mac screen → mac-screen")
+    equal(request["mac"]["target"], "studio", "目标 Mac")
+    equal(request["mac"]["agent"], "claude", "--agent 进 mac.agent")
+    equal(request["mac"]["screen"], {"maxLongEdge": 1024, "jpeg": True, "region": [10.0, 20.0, 300.0, 200.0]},
+          "截图选项进 mac.screen")
+    body = json.loads(proc.stdout)
+    equal(body["mac"]["screen"].get("path"), out, "JSON 里给截图路径")
+    check("base64" not in body["mac"]["screen"], "默认不把图片原文放进 JSON")
+    equal(read_bytes(out), b"\x89PNG-fake", "截图按原字节写进文件")
+
+    proc = run_cli(server, ["mac", "screen", "-M", "studio", "--base64"])
+    check(json.loads(proc.stdout)["mac"]["screen"].get("base64"), "--base64 保留原文")
+    proc = run_cli(server, ["mac", "screen", "-M", "studio", "--format", "table"])
+    lines = proc.stdout.strip().splitlines()
+    check(len(lines) >= 2 and lines[1].endswith("  2×1") and "uterm-screens" in lines[1],
+          "缺省写进临时目录的 uterm-screens/，打印路径与宽×高")
+    saved = lines[1].rsplit("  ", 1)[0] if len(lines) >= 2 else ""
+    if saved and os.path.exists(saved):
+        os.remove(saved)
+
+    env_saved = os.environ.get("UTERM_AGENT_NAME")
+    os.environ["UTERM_AGENT_NAME"] = "codex"
+    try:
+        run_cli(server, ["mac", "click", "-M", "studio", "100", "200.5", "--right", "--double",
+                         "--mods", "cmd, shift", "--shot", "--settle", "500"])
+    finally:
+        if env_saved is None:
+            os.environ.pop("UTERM_AGENT_NAME", None)
+        else:
+            os.environ["UTERM_AGENT_NAME"] = env_saved
+    request = last(server)
+    equal(request["action"], "mac-act", "click → mac-act")
+    equal(request["mac"]["agent"], "codex", "没写 --agent 取 UTERM_AGENT_NAME")
+    equal(request["mac"]["act"], {"kind": "click", "x": 100.0, "y": 200.5, "button": "right", "count": 2,
+                                  "modifiers": ["cmd", "shift"]}, "click 的动作字段")
+    equal(request["mac"]["screen"], {"settleMillis": 500, "shot": True}, "--shot / --settle")
+
+    run_cli(server, ["mac", "drag", "-M", "studio", "1", "2", "3", "4", "5", "6", "--duration", "800", "--norm"])
+    request = last(server)
+    equal(request["mac"]["act"], {"kind": "drag", "path": [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], "millis": 800},
+          "drag 的路径与时长")
+    equal(request["mac"]["screen"], {"norm": True}, "--norm")
+    run_cli(server, ["mac", "drag", "-M", "studio", "1", "2", "3"], expect_exit=2, label="drag 坐标不成对")
+
+    run_cli(server, ["mac", "scroll", "-M", "studio", "10", "20", "--down", "5", "--pixels"])
+    equal(last(server)["mac"]["act"], {"kind": "scroll", "x": 10.0, "y": 20.0, "direction": "down",
+                                       "amount": 5.0, "pixels": True}, "scroll 的方向与量")
+    run_cli(server, ["mac", "key", "-M", "studio", "cmd+shift+t", "--repeat", "2"])
+    equal(last(server)["mac"]["act"], {"kind": "key", "combo": "cmd+shift+t", "repeatCount": 2}, "key")
+    run_cli(server, ["mac", "key", "-M", "studio", "space", "--hold", "600"])
+    equal(last(server)["mac"]["act"], {"kind": "key", "combo": "space", "holdMillis": 600}, "key --hold")
+    run_cli(server, ["mac", "type", "-M", "studio", "你好 world"])
+    equal(last(server)["mac"]["act"], {"kind": "type", "text": "你好 world"}, "type 的文字")
+    env = dict(os.environ, UTERM_CONTROL_SOCKET=server.path)
+    env.pop("UTERM_SESSION_ID", None)
+    piped = subprocess.run([sys.executable, CLIENT, "mac", "type", "-M", "studio", "--stdin"],
+                           input="第一行\n第二行", env=env, capture_output=True, text=True)
+    equal(piped.returncode, 0, "type --stdin 退出码")
+    equal(last(server)["mac"]["act"]["text"], "第一行\n第二行", "type --stdin 原样读标准输入")
+    run_cli(server, ["mac", "focus", "-M", "studio", "42"])
+    equal(last(server)["mac"]["act"], {"kind": "focus", "windowID": 42}, "focus")
+    run_cli(server, ["mac", "wait", "-M", "studio", "1500", "--shot"])
+    equal(last(server)["mac"]["act"], {"kind": "wait", "millis": 1500}, "wait")
+    run_cli(server, ["mac", "move", "-M", "studio", "5", "6", "--window", "42"])
+    equal(last(server)["mac"]["screen"], {"window": 42}, "--window")
+    run_cli(server, ["mac", "down", "-M", "studio", "5", "6", "--middle"])
+    equal(last(server)["mac"]["act"], {"kind": "down", "x": 5.0, "y": 6.0, "button": "middle"}, "down --middle")
+
+    proc = run_cli(server, ["mac", "windows", "-M", "studio", "--format", "table"])
+    equal(last(server)["action"], "mac-windows", "mac windows → mac-windows")
+    check("TextEdit" in proc.stdout and "42" in proc.stdout, "windows 的表格")
+    run_cli(server, ["mac", "cursor", "-M", "studio"])
+    equal(last(server)["action"], "mac-cursor", "mac cursor → mac-cursor")
+    run_cli(server, ["mac", "release", "-M", "studio"])
+    equal(last(server), dict(last(server), action="mac-release", mac={"target": "studio"}),
+          "mac release 只带目标")
+
+    server.preamble = [json.dumps({"event": "notice", "notice": "awaiting_approval"})]
+    proc = run_cli(server, ["mac", "screen", "-M", "studio", "--base64"], label="等批复期间先收到提示")
+    check("允许" in proc.stderr, "等批复的提示打在 stderr")
+    equal(json.loads(proc.stdout)["ok"], True, "提示行之后照常解析结果，stdout 只有 JSON")
+
+    for code, expected in (("authorization_denied", 3), ("authorization_timeout", 6), ("grant_stopped", 3),
+                           ("stopped_on_mac", 3), ("desktop_disabled", 3), ("screen_permission", 3),
+                           ("no_control", 3), ("window_gone", 4), ("mac_too_old", 5), ("user_active", 1),
+                           ("screen_locked", 1), ("secure_input", 1), ("invalid_key", 1)):
+        server.override = {"ok": False, "code": code, "message": code}
+        proc = run_cli(server, ["mac", "click", "-M", "studio", "1", "2"], expect_exit=expected,
+                       label="%s → 退出码 %d" % (code, expected))
+        equal(json.loads(proc.stdout)["code"], code, "%s 原样是 JSON" % code)
 
 
 def make_local(root, name, size):

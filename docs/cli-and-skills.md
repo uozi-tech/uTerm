@@ -565,6 +565,36 @@ utermctl ── socket ──▶ ControlHandler+Mac ──▶ RemoteMacFileProvi
   （真链路上两三台主控设备同时连着一台被控端）；联调夹具 `test_share_folders_for_manual_check`
   （主控端，扮几台设备各共享一个文件夹）配 `UTERM_FILES_HARNESS_CLI=1` 的被控端夹具。
 
+### 屏幕：本机程序操作配对过的 Mac（computer use）
+
+`mac screen` / `mac click` / `mac type` …：本机的 AI 经 `utermctl` 截被控 Mac 的屏、点按打字。方案与取舍见
+`docs/computer-use-bridge-plan.md`，这里只记落地的形状。
+
+```
+utermctl ─▶ ControlHandler+MacScreen ─▶ ControlScreenGrants.authorize（每次会话一问，面板 ControlScreenGrantPanel）
+                │                          └▶ ControlMacScreens（每台 Mac 一个屏幕会话，记坐标基准）
+                ▼
+       RemoteMacClient.openComputerUse / performComputerUse ──69/71 ▶ 被控端 RemoteHostConnection
+                                                              ◀ 70/72 ─ RemoteComputerUseSession（采集 + 注入，指示条）
+```
+
+- **门禁只有一道**：`ControlScreenGrants`（内存里，键是被控 Mac 的设备 ID，绑定批准时的调用方进程 pid + 启动时刻）。
+  不受「允许执行命令与写入」管，没有设置开关、没有「总是允许」，命令行没有能代替点击的参数。调用方从
+  `LOCAL_PEERPID`（`ControlServer.peerPID`）往上找第一个不是 shell / `utermctl` / 脚本解释器的祖先进程
+  （`ControlScreenCallerResolver`）；`--agent` / `UTERM_AGENT_NAME` 只作面板上的「自称」。结束：调用方退出、
+  闲置 15 分钟、`mac-release`、两头指示条上的「停止」。等批复期间服务端往连接上写
+  `{"event":"notice","notice":"awaiting_approval"}`（`ControlRequestContext.postNotice`），客户端打到 stderr。
+- **坐标**：线上是 0…1 的归一化坐标（左上为原点）；像素只在主控端出现。`ControlMacScreens` 记每台 Mac 最近一次
+  **整屏**截图的像素尺寸，`mac-act` 的像素按它换算（`RemoteComputerUseGeometry`）；带 `region` 的截图不改基准。
+- **被控端**：动作在被控端展开成 `RemoteDesktopInput` 序列（`RemoteComputerUsePlanner`，两端共享、可测），用单独的
+  注入器（`mouseEventNumber` 从 `1 << 14` 起，不和人的远程桌面混成一组；这个字段只存 16 位）在自己的串行队列上注，和人的远程桌面
+  共用一把注入锁。人优先：远程桌面的输入（`RemoteHumanInputClock`）或本机鼠标被挪开（回复时比对指针）都让程序的
+  动作回 `user_active`、并松开程序按住的键。锁屏、系统验证框、安全输入（只拦打字）一律拒绝，不替人做。
+- **共存**：屏幕会话不是 `desktopViewer`，人的远程桌面照常；被控端的指示条每个程序会话一条
+  （`RemoteHostServer.agentViewers`，远控进程经 XPC 状态 `agentViewers` 镜像给 App）。
+- 用例：`RemoteComputerUseProtocolTests` / `GeometryTests` / `PlannerTests` / `SessionTests`、`ControlScreenGrantsTests`、
+  `RemoteComputerUseEndToEndTests`（真链路 + 假审批）、`RemoteComputerUseAgentStateTests`、`ControlServerTests` 里的 peerPID / 提示行。
+
 ## 5. 技能安装
 
 - **`~/.<tool>/skills/<slug>` 是一条直接指向 app 包内 `uTerm.app/Contents/Resources/Skills/<slug>`
