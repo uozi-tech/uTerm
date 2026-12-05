@@ -76,6 +76,18 @@ struct RemoteDesktopEnvironment {
     /// 系统声音的来源。nil = 这台 Mac 不送声音。
     var makeAudioSource: (@MainActor (_ display: RemoteDesktopDisplay) -> any RemoteAudioSource)? = nil
 
+    // 给程序用的屏幕会话（computer use，`RemoteComputerUseSession`）。缺省值让只测远程桌面的用例不用管它们。
+    /// 截一张图（显示器或窗口），按 `shot` 的尺寸与格式编好。nil = 这台 Mac 截不了，回 `capture_failed`。
+    var captureScreenshot: (@MainActor (_ target: RemoteDesktopDisplay, _ shot: RemoteComputerUseShot) async throws
+        -> RemoteComputerUseCapture)? = nil
+    /// 安全输入开着（密码框、终端的「安全键盘输入」）：这时不替程序打字。任何线程。
+    var secureInputActive: @Sendable () -> Bool = { false }
+    /// 屏上有系统验证框（SecurityAgent / coreautha）：这时不替程序点或打字。
+    var authPromptOnScreen: @MainActor () -> Bool = { false }
+    /// 程序用的注入器。nil = 用 `makeInjector(display, false)`（全局通道）。生产里另取一段按键编号，免得和人的
+    /// 远程桌面同时注入时被系统配错组。
+    var makeAgentInjector: (@MainActor (_ display: RemoteDesktopDisplay) -> any RemoteDesktopInputSink)? = nil
+
     /// 没接入设置时（测试里只测终端的那些用例）：桌面一律关闭。
     static let disabled = RemoteDesktopEnvironment(
         isEnabled: { false }, screenCaptureAuthorized: { false }, canPostEvents: { false }, display: { _ in nil },
@@ -137,7 +149,14 @@ struct RemoteDesktopEnvironment {
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },
             isScreenLocked: { RemoteScreenLock.isLocked() },
             isAudioEnabled: { settings.isDesktopAudioEnabled },
-            makeAudioSource: { display in ScreenCaptureAudioSource(displayID: display.id) })
+            makeAudioSource: { display in ScreenCaptureAudioSource(displayID: display.id) },
+            captureScreenshot: { target, shot in try await RemoteComputerUseCapture.capture(target, shot: shot) },
+            secureInputActive: { RemoteSecureInput.isEnabled() },
+            authPromptOnScreen: { RemoteAuthPromptDetector.current() != nil },
+            makeAgentInjector: { display in
+                RemoteEventInjector.live(display: display, independent: false,
+                                         mouseEventNumberBase: RemoteComputerUseSession.mouseEventNumberBase)
+            })
     }
 
     var supportsChroma444: Bool { makeStreamSource != nil }

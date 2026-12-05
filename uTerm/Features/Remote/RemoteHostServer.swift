@@ -66,6 +66,23 @@ final class RemoteHostServer {
     }
 
     private(set) var desktopViewer: DesktopViewer?
+
+    /// 正在操作这台 Mac 屏幕的程序（computer use）：每条连接至多一个，可以来自不同设备，和人的远程桌面
+    /// （`desktopViewer`）互不影响。
+    struct AgentViewer: Equatable {
+        let connection: UUID
+        let channel: UInt32
+        var deviceName: String
+        /// 主控端核过的调用方进程名（`claude`）。
+        let agentName: String
+        let canControl: Bool
+    }
+
+    private(set) var agentViewers: [AgentViewer] = []
+    /// 人最后一次操作这台 Mac 的时刻（远程桌面流上的输入、本机鼠标）：程序的输入让着人。
+    @ObservationIgnored let humanInput = RemoteHumanInputClock()
+    /// 程序注入的锁：同一时刻只有一个程序会话在注入（人的输入不等它）。
+    @ObservationIgnored let agentInjectionGate = NSLock()
     /// 在中继上的注册（打开公网接入且导入过配置时才有）。
     private(set) var relayLink: RemoteRelayHostLink?
     /// 远控服务跑在远控进程里时（App 侧）：经它转发操作，自己只镜像状态给界面与命令行（见 `applyAgentState`）。
@@ -720,6 +737,9 @@ final class RemoteHostServer {
         if desktopViewer.map({ connections[$0.connection]?.peerID == peerID }) == true {
             desktopViewer?.deviceName = renamed.displayName
         }
+        for index in agentViewers.indices where connections[agentViewers[index].connection]?.peerID == peerID {
+            agentViewers[index].deviceName = renamed.displayName
+        }
         refreshConnectedDevices()
     }
 
@@ -1003,7 +1023,9 @@ final class RemoteHostServer {
             options.insert(.idleSystemSleepDisabled)
             scheduleActivityRecheck(now: now)
         }
-        if desktopViewer != nil { options.formUnion([.idleSystemSleepDisabled, .idleDisplaySleepDisabled]) }
+        if desktopViewer != nil || !agentViewers.isEmpty {
+            options.formUnion([.idleSystemSleepDisabled, .idleDisplaySleepDisabled])
+        }
         guard options != activityOptions else { return }
         if let activity {
             ProcessInfo.processInfo.endActivity(activity)
@@ -1145,6 +1167,45 @@ final class RemoteHostServer {
         holder.stopDesktop(channel: viewer.channel, notify: true, reason: reason)
     }
 
+    // MARK: - 程序的屏幕会话（computer use）
+
+    func claimAgentViewer(connection: RemoteHostConnection, channel: UInt32, agentName: String, canControl: Bool) {
+        agentViewers.removeAll { $0.connection == connection.id }
+        agentViewers.append(AgentViewer(connection: connection.id, channel: channel, deviceName: connection.peerName,
+                                        agentName: agentName, canControl: canControl))
+        updateActivity()
+        onStateChange?()
+    }
+
+    func releaseAgentViewer(connection: RemoteHostConnection, channel: UInt32) {
+        let before = agentViewers.count
+        agentViewers.removeAll { $0.connection == connection.id && $0.channel == channel }
+        guard agentViewers.count != before else { return }
+        updateActivity()
+        onStateChange?()
+    }
+
+    /// 在 Mac 上结束一个程序会话（指示条上的「停止」）：主控端收到 `stoppedOnMac`，人的远程桌面不受影响。
+    func endComputerUse(connection: UUID, channel: UInt32) {
+        if let agent { return agent.post(.endComputerUseSession(connection: connection, channel: channel)) }
+        guard let holder = connections[connection] else {
+            agentViewers.removeAll { $0.connection == connection && $0.channel == channel }
+            updateActivity()
+            return
+        }
+        holder.stopComputerUse(channel: channel, reason: .stoppedOnMac, notify: true)
+    }
+
+    /// 结束全部程序会话（Mac 上关了「允许远程桌面」）。
+    func endComputerUse(reason: RemoteComputerUseClose.Reason = .stoppedOnMac) {
+        if let agent { return agent.post(.endComputerUse) }
+        for viewer in agentViewers {
+            connections[viewer.connection]?.stopComputerUse(channel: viewer.channel, reason: reason, notify: true)
+        }
+        agentViewers.removeAll()
+        updateActivity()
+    }
+
     /// 当前桌面流的发送端读数（探针用）。
     var desktopStats: RemoteDesktopStreamerStats? {
         guard let viewer = desktopViewer else { return nil }
@@ -1267,6 +1328,10 @@ extension RemoteHostServer {
             .init(connection: $0.connection, channel: $0.channel, deviceName: $0.deviceName, canControl: $0.canControl,
                   isControlling: $0.isControlling, hasAudio: $0.hasAudio)
         }
+        state.agentViewers = agentViewers.map {
+            .init(connection: $0.connection, channel: $0.channel, deviceName: $0.deviceName, agentName: $0.agentName,
+                  canControl: $0.canControl)
+        }
         state.relayState = relayLink.map { link in
             switch link.state {
             case .connecting: .connecting
@@ -1307,6 +1372,12 @@ extension RemoteHostServer {
                           isControlling: $0.isControlling, hasAudio: $0.hasAudio)
         }
         if desktopViewer != viewer { desktopViewer = viewer }
+        // 老的远控进程不报这一项（nil）：当作没有程序会话。
+        let agents = (state.agentViewers ?? []).map {
+            AgentViewer(connection: $0.connection, channel: $0.channel, deviceName: $0.deviceName, agentName: $0.agentName,
+                        canControl: $0.canControl)
+        }
+        if agentViewers != agents { agentViewers = agents }
         let relay: RemoteRelayHostLink.State? = state.relayState.map {
             switch $0 {
             case .connecting: .connecting
@@ -1346,6 +1417,7 @@ extension RemoteHostServer {
         pairingRequests = []
         pairingInvitation = nil
         desktopViewer = nil
+        agentViewers = []
         mirroredRelayState = nil
         mirroredControllers = []
         mirroredSessionControllers = [:]

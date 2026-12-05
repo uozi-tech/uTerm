@@ -224,6 +224,8 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
         case .reconnectRelay: server.reconnectRelay()
         case .endDesktop(let reason): server.endDesktop(reason: reason)
         case .endDesktopAudio(let reason): server.endDesktopAudio(reason: reason)
+        case .endComputerUse: server.endComputerUse()
+        case .endComputerUseSession(let connection, let channel): server.endComputerUse(connection: connection, channel: channel)
         case .desktopSettingsChanged: server.desktopSettingsChanged()
         case .performFile(let device, let payload, let requestID, let timeout):
             // 失败时 `data` 是 `RemoteFileError` 的 JSON：App 那头照原样抛出，命令行的重试规则（超时、断开才重试）不变。
@@ -320,7 +322,10 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             if settings.isEnabled { server.start() } else { server.stop() }
             server.updateInternetAccess(enabled: settings.isEnabled && settings.isInternetEnabled,
                                         keepAwake: settings.keepsAwakeForInternet)
-            if !settings.isDesktopEnabled { server.endDesktop(reason: String(localized: "Mac 上关闭了远程桌面")) }
+            if !settings.isDesktopEnabled {
+                server.endDesktop(reason: String(localized: "Mac 上关闭了远程桌面"))
+                server.endComputerUse()
+            }
             server.desktopSettingsChanged()
             if !settings.isDesktopAudioEnabled { server.endDesktopAudio(reason: String(localized: "Mac 上关闭了「允许传输声音」")) }
         }
@@ -384,6 +389,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             _ = server.pairingRequests
             _ = server.pairingInvitation
             _ = server.desktopViewer
+            _ = server.agentViewers
             _ = server.relayLink?.state
             _ = server.relayUpdates.runningVersion
         } onChange: { [weak self] in

@@ -3,6 +3,7 @@ import SwiftUI
 import UDesignKit
 
 /// 有手机在看 / 控制这台 Mac 的屏幕时，屏幕顶部正中常驻一条指示：「×× 正在查看 / 控制这台 Mac · 断开」。
+/// 有程序在操作屏幕（computer use）时另起一条：「××上的 claude 正在操作这台 Mac · 停止」，和人的那条并列。
 ///
 /// 做成独立的浮动 `NSPanel`（同 `RemotePairingPrompt` 的理由：uTerm 常以无窗口的后台模式运行）。
 /// 所有桌面空间、全屏 app 之上都可见，不抢焦点；点「断开」立即结束桌面流。
@@ -11,7 +12,12 @@ import UDesignKit
 final class RemoteDesktopIndicator {
     private let server: RemoteHostServer
     private var panel: NSPanel?
-    private var shown: RemoteHostServer.DesktopViewer?
+    private var shown: Shown?
+
+    private struct Shown: Equatable {
+        var viewer: RemoteHostServer.DesktopViewer?
+        var agents: [RemoteHostServer.AgentViewer]
+    }
 
     init(server: RemoteHostServer) {
         self.server = server
@@ -21,6 +27,7 @@ final class RemoteDesktopIndicator {
     private func observe() {
         withObservationTracking {
             _ = server.desktopViewer
+            _ = server.agentViewers
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -33,20 +40,23 @@ final class RemoteDesktopIndicator {
     }
 
     private func update() {
-        guard let viewer = server.desktopViewer else {
+        let current = Shown(viewer: server.desktopViewer, agents: server.agentViewers)
+        guard current.viewer != nil || !current.agents.isEmpty else {
             close()
             return
         }
-        guard viewer != shown else { return }
-        show(viewer)
+        guard current != shown else { return }
+        show(current)
     }
 
-    private func show(_ viewer: RemoteHostServer.DesktopViewer) {
-        shown = viewer
+    private func show(_ current: Shown) {
+        shown = current
         let server = self.server
-        let content = RemoteDesktopIndicatorView(viewer: viewer) {
+        let content = RemoteHostIndicatorView(viewer: current.viewer, agents: current.agents, onDisconnect: {
             server.endDesktop(reason: String(localized: "已在 Mac 上断开"))
-        }
+        }, onStopAgent: { agent in
+            server.endComputerUse(connection: agent.connection, channel: agent.channel)
+        })
         let hosting = NSHostingView(rootView: content)
         let size = hosting.fittingSize
         let panel = self.panel ?? Self.makePanel()
@@ -84,9 +94,67 @@ final class RemoteDesktopIndicator {
     }
 }
 
+/// 人的那条与程序的若干条叠在一起，阴影留白只算一次。
+struct RemoteHostIndicatorView: View {
+    let viewer: RemoteHostServer.DesktopViewer?
+    let agents: [RemoteHostServer.AgentViewer]
+    let onDisconnect: () -> Void
+    let onStopAgent: (RemoteHostServer.AgentViewer) -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let viewer {
+                RemoteDesktopIndicatorView(viewer: viewer, onDisconnect: onDisconnect, padsShadow: false)
+            }
+            ForEach(agents, id: \.channel) { agent in
+                RemoteAgentIndicatorView(agent: agent) { onStopAgent(agent) }
+            }
+        }
+        .padding(RemoteDesktopIndicatorView.shadowInsets)
+    }
+}
+
+/// 一条「×× 上的 claude 正在操作这台 Mac · 停止」。点「停止」只结束这个程序会话，人的远程桌面不受影响。
+struct RemoteAgentIndicatorView: View {
+    let agent: RemoteHostServer.AgentViewer
+    let onStop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "cursorarrow.motionlines")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background { Circle().fill(UD.danger) }
+            Text("「\(agent.deviceName)」上的 \(agent.agentName) 正在操作这台 Mac")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(UD.text)
+                .lineLimit(1)
+            Button("停止", action: onStop)
+                .buttonStyle(.udPlain)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(UD.danger)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background { Capsule().fill(UD.danger.opacity(0.12)) }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+        .background { Capsule().fill(UD.panel)
+            .shadow(color: .black.opacity(0.16), radius: RemoteDesktopIndicatorView.shadowRadius,
+                    y: RemoteDesktopIndicatorView.shadowOffset) }
+        .fixedSize()
+        .help(agent.canControl ? "程序可以截图、移动鼠标、点按与打字。点「停止」立即结束"
+                               : "程序只能截图，不能操作。点「停止」立即结束")
+    }
+}
+
 struct RemoteDesktopIndicatorView: View {
     let viewer: RemoteHostServer.DesktopViewer
     let onDisconnect: () -> Void
+    /// 单独显示时自带阴影留白；和程序的指示叠在一起时由外层统一留。
+    var padsShadow = true
 
     static let shadowRadius: CGFloat = 12
     static let shadowOffset: CGFloat = 4
@@ -128,7 +196,7 @@ struct RemoteDesktopIndicatorView: View {
         .background { Capsule().fill(UD.panel)
             .shadow(color: .black.opacity(0.16), radius: Self.shadowRadius, y: Self.shadowOffset) }
         .fixedSize()
-        .padding(Self.shadowInsets)
+        .padding(padsShadow ? Self.shadowInsets : EdgeInsets())
         .help(viewer.canControl ? "手机可以移动鼠标、点按与打字。点「断开」立即结束" : "手机只能查看，不能操作。点「断开」立即结束")
     }
 }

@@ -50,12 +50,16 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     private var scrollAnchor: CGPoint?
     private var momentumSuppressed = false
 
+    /// - Parameter mouseEventNumberBase: 按键编号从哪里往上数。给程序用的屏幕会话（computer use）和人的远程桌面各用
+    ///   一个注入器、可能同时在动：编号取不同的段，系统才不会把两边的按下 / 抬起配成一组。
     init(display: RemoteDesktopDisplay, windowTarget: RemoteWindowInputTarget? = nil,
          pressGuard: (@Sendable (CGPoint) -> Void)? = nil,
          currentCursor: @escaping @Sendable () -> CGPoint? = { nil },
          now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+         mouseEventNumberBase: Int64 = 0,
          hidPost: @escaping @Sendable (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
         bounds = display.bounds
+        mouseEventNumber = mouseEventNumberBase
         location = CGPoint(x: display.bounds.midX, y: display.bounds.midY)
         self.windowTarget = windowTarget
         self.pressGuard = windowTarget == nil ? pressGuard : nil
@@ -66,14 +70,17 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
 
     /// 生产用的那一个：只看一个窗口时，`independent` 决定走按进程投递还是全局通道加「先提到最前」。
     @MainActor
-    static func live(display: RemoteDesktopDisplay, independent: Bool) -> RemoteEventInjector {
-        guard let windowID = display.windowID else { return RemoteEventInjector(display: display) }
+    static func live(display: RemoteDesktopDisplay, independent: Bool,
+                     mouseEventNumberBase: Int64 = 0) -> RemoteEventInjector {
+        guard let windowID = display.windowID else {
+            return RemoteEventInjector(display: display, mouseEventNumberBase: mouseEventNumberBase)
+        }
         if independent, let target = RemoteWindowInputTarget.live(windowID: windowID, source: makeSource()) {
-            return RemoteEventInjector(display: display, windowTarget: target)
+            return RemoteEventInjector(display: display, windowTarget: target, mouseEventNumberBase: mouseEventNumberBase)
         }
         return RemoteEventInjector(display: display, pressGuard: { point in
             RemoteDesktopWindows.uncover(id: windowID, at: point)
-        })
+        }, mouseEventNumberBase: mouseEventNumberBase)
     }
 
     static func makeSource() -> CGEventSource? {

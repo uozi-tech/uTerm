@@ -187,6 +187,15 @@ nonisolated struct RemoteHostAgentState: Codable, Equatable, Sendable {
         var hasAudio: Bool
     }
 
+    /// 正在操作屏幕的程序（`RemoteHostServer.AgentViewer`）。
+    nonisolated struct AgentViewer: Codable, Equatable, Sendable {
+        var connection: UUID
+        var channel: UInt32
+        var deviceName: String
+        var agentName: String
+        var canControl: Bool
+    }
+
     nonisolated struct Controller: Codable, Equatable, Sendable {
         var deviceID: UUID
         var name: String
@@ -203,6 +212,8 @@ nonisolated struct RemoteHostAgentState: Codable, Equatable, Sendable {
     /// 正在出示的邀请（`RemotePairingInvitation.url`）。
     var pairingInvitation: String?
     var desktopViewer: DesktopViewer?
+    /// 可选：老的远控进程不发这个键，新的 App 解成 nil。
+    var agentViewers: [AgentViewer]?
     var relayState: RelayState?
     var relayRunningVersion: String?
     var controllers: [Controller] = []
@@ -243,6 +254,10 @@ nonisolated enum RemoteHostAgentCommand: Codable, Sendable {
     /// 设备组：组员被移除了，不拉黑地撤掉它（`RemoteHostServer.groupDropController`）。负载是
     /// `RemoteSiblingRevokeRequest` 的 JSON，回复的 `data` 是 `RemoteSiblingRevokeResult` 的 JSON。
     case groupDropController(Data)
+    /// 结束全部程序屏幕会话（Mac 上关了「允许远程桌面」）。不认这个操作的旧远控进程回 `ok: false`。
+    case endComputerUse
+    /// 结束一个程序屏幕会话（指示条上的「停止」）。
+    case endComputerUseSession(connection: UUID, channel: UInt32)
 }
 
 /// 远控进程此刻的系统授权（本进程内的结果，用户在系统设置里改了之后要重启远控进程才变）。

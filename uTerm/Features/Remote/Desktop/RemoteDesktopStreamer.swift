@@ -194,6 +194,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private let clipboard: (any RemoteDesktopClipboardSource)?
     private let onFirstInput: @Sendable () -> Void
     private let onSourceStopped: @Sendable (Error?) -> Void
+    /// 人每输入一下就记一笔：程序的屏幕会话（computer use）据此让着人。
+    private let humanInput: RemoteHumanInputClock?
 
     // 以下只在 link.queue 上。
     private var encoder: RemoteVideoEncoder?
@@ -329,6 +331,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
          video: (any RemoteVideoDatagramChannel)? = nil, source: any RemoteDesktopFrameSource,
          injector: (any RemoteDesktopInputSink)?, cursorLocation: (@Sendable () -> CGPoint?)?,
          clipboard: (any RemoteDesktopClipboardSource)? = nil,
+         humanInput: RemoteHumanInputClock? = nil,
          onFirstInput: @escaping @Sendable () -> Void, onSourceStopped: @escaping @Sendable (Error?) -> Void) {
         self.link = link
         self.channel = channel
@@ -349,6 +352,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.clipboard = clipboard
         self.onFirstInput = onFirstInput
         self.onSourceStopped = onSourceStopped
+        self.humanInput = humanInput
         let now = DispatchTime.now().uptimeNanoseconds
         rate = RemoteRateController(width: width, height: height, path: path, paced: video != nil,
                                     fullFrameRate: self.fullFrameRate, now: now)
@@ -448,6 +452,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             acknowledged(ack)
         case .desktopInput:
             guard let input = try? RemoteDesktopInput(decoding: message.payload), let injector else { return }
+            humanInput?.touch()
             if !sawInput {
                 sawInput = true
                 // 剪贴板的起点取在注入第一下之前：这一下本身可能就是 ⌘C。
@@ -460,6 +465,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             injector.inject(input)
         case .desktopPaste:
             guard let content = try? RemoteDesktopPaste(decoding: message.payload), let injector else { return }
+            humanInput?.touch()
             pasteWithoutEcho(injector) { $0.paste(content) }
         case .desktopPasteChunk:
             // 只能看时不攒：这些内容不会被用到，不能白占内存。

@@ -21,6 +21,8 @@ final class RemoteHostConnection {
     private var desktop: (channel: UInt32, streamer: RemoteDesktopStreamer)?
     /// 当前桌面流上的声音（手机打开了扬声器才有）。
     private var audio: RemoteAudioStreamer?
+    /// 程序的屏幕会话（computer use，同一连接最多一个）。和桌面流互不相干。
+    private var computerUse: RemoteComputerUseSession?
     /// 每开一次声音 +1，手机据此认出新的一条声音流（序号从头算）。
     /// 声音流号：开新声音流、声音中途换档都从这里取（换档在连接队列上，所以要加锁）。
     private let audioStreams = RemoteAudioStreamNumbers()
@@ -496,6 +498,16 @@ final class RemoteHostConnection {
             } else {
                 stopAudio(notify: nil)
             }
+        case .computerUseOpen:
+            guard server.localFeatures.contains(RemoteFeature.computerUse),
+                  let request = try? RemoteJSON.decode(RemoteComputerUseOpenRequest.self, from: message.payload) else { return }
+            Task { await openComputerUse(request) }
+        case .computerUseRequest:
+            guard let session = computerUse, session.channel == message.channel,
+                  let request = try? RemoteJSON.decode(RemoteComputerUseRequest.self, from: message.payload) else { return }
+            session.handle(request)
+        case .computerUseClose:
+            stopComputerUse(channel: message.channel, reason: .released, notify: false)
         case .desktopAck, .desktopInput, .desktopKeyframe, .desktopPaste, .desktopPasteChunk, .desktopVideoLost,
              .desktopPause, .desktopRegion, .desktopPasteFile:
             // 已在连接队列上交给发送端（`RemoteDesktopRoute`），不会走到这里。
@@ -505,7 +517,7 @@ final class RemoteHostConnection {
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
              .desktopWindowList, .desktopGeometry, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
-             .consoles, .consoleReply, .lanDatagramPort:
+             .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply:
             break
         }
     }
@@ -749,6 +761,9 @@ final class RemoteHostConnection {
         if let desktop {
             stopDesktop(channel: desktop.channel, notify: false)
         }
+        if let computerUse {
+            stopComputerUse(channel: computerUse.channel, reason: .targetGone, notify: false)
+        }
         windowRestoreTask?.cancel()
         windowRestoreTask = nil
         windowFrontTask?.cancel()
@@ -954,6 +969,7 @@ extension RemoteHostConnection {
             injector: injector,
             cursorLocation: pointerLocation,
             clipboard: canControl && peerTakesClipboard ? environment.clipboard : nil,
+            humanInput: server.humanInput,
             onFirstInput: { [weak self] in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -1215,6 +1231,80 @@ extension RemoteHostConnection {
         if notify {
             link.send(RemoteMessage(.closed, channel: channel, payload: Data(reason.utf8)))
         }
+    }
+}
+
+// MARK: - 程序的屏幕会话（computer use）
+
+extension RemoteHostConnection {
+    /// 开程序的屏幕会话：「允许远程桌面」→ 屏幕录制（必需）、辅助功能（决定能不能操作）→ 叫醒显示器 → 取目标
+    /// （窗口先提到最前）→ 登记指示条 → 回 70。不建编码器、不推流、不改窗口大小、不开帘幕、不碰人的远程桌面。
+    fileprivate func openComputerUse(_ request: RemoteComputerUseOpenRequest) async {
+        let channel = nextChannel
+        nextChannel &+= 1
+        let environment = server.desktopEnvironment
+        func reply(_ info: RemoteComputerUseInfo) {
+            link.send(RemoteMessage(.computerUseOpened, channel: channel, payload: RemoteJSON.encode(info)))
+        }
+        func reject(_ failure: RemoteComputerUseInfo.Failure, _ message: String) {
+            reply(RemoteComputerUseInfo(requestID: request.requestID, failure: failure, message: message))
+        }
+        guard environment.isEnabled() else {
+            return reject(.disabled, String(localized: "Mac 上没有打开远程桌面。在 Mac 的 uTerm 里打开「设置 › 远程控制」中的「允许远程桌面」。"))
+        }
+        async let screenAuthorized = environment.screenCaptureAuthorized()
+        async let postEventsAuthorized = environment.canPostEvents()
+        let (canCapture, canControl) = await (screenAuthorized, postEventsAuthorized)
+        guard !isClosed else { return }
+        guard canCapture else {
+            return reject(.screenPermission,
+                          String(localized: "Mac 上的 uTerm 还没有「屏幕录制」权限。在 Mac 的「设置 › 远程控制」里授权，并按提示重启 uTerm。"))
+        }
+        await environment.wakeDisplay(request.displayID ?? CGMainDisplayID())
+        guard !isClosed else { return }
+        guard var display = environment.display(request.displayID) ?? environment.display(nil) else {
+            return reject(.captureFailed, String(localized: "找不到 Mac 的显示器"))
+        }
+        var title: String?
+        if let windowID = request.windowID {
+            if canControl { await environment.raiseWindow(windowID) }
+            guard !isClosed else { return }
+            guard let window = environment.window(windowID) else {
+                return reject(.windowGone, String(localized: "找不到要操作的窗口，它可能已经关闭或挪到了别的桌面"))
+            }
+            display = window.display
+            title = window.title
+        }
+        if let current = computerUse {
+            stopComputerUse(channel: current.channel, reason: .released, notify: true)
+        }
+        let session = RemoteComputerUseSession(
+            channel: channel, agentName: request.agentName, deviceName: peerName, canControl: canControl, target: display,
+            targetTitle: title, link: link, environment: environment, humanInput: server.humanInput,
+            gate: server.agentInjectionGate)
+        session.onClose = { [weak self] _ in self?.computerUseEnded(channel: channel) }
+        computerUse = session
+        server.claimAgentViewer(connection: self, channel: channel, agentName: request.agentName, canControl: canControl)
+        reply(RemoteComputerUseInfo(
+            requestID: request.requestID, canControl: canControl,
+            controlNote: canControl ? nil : RemoteComputerUseSession.noControlMessage,
+            target: session.targetInfo,
+            displays: { let all = environment.listDisplays(); return all.isEmpty ? nil : all }()))
+        AppLogger.notice("远控：\(self.peerName) 上的 \(request.agentName) 开始操作这台 Mac 的屏幕"
+                         + "（\(display.windowID.map { "窗口 \($0)" } ?? "显示器 \(display.id)")，可操作 \(canControl)）",
+                         category: RemoteLog.category)
+    }
+
+    /// 结束程序的屏幕会话。`notify`：告诉主控端（Mac 上点了停止、换了新会话）。
+    func stopComputerUse(channel: UInt32, reason: RemoteComputerUseClose.Reason, notify: Bool) {
+        guard let session = computerUse, session.channel == channel else { return }
+        session.close(reason: reason, notify: notify)
+    }
+
+    private func computerUseEnded(channel: UInt32) {
+        guard computerUse?.channel == channel else { return }
+        computerUse = nil
+        server.releaseAgentViewer(connection: self, channel: channel)
     }
 }
 
