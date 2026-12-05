@@ -391,8 +391,11 @@ struct MobileConsoleTranscript: View {
         var bottomInset: CGFloat
     }
 
+    /// 内容底边离可见区底边多远。`containerSize` 是已经扣掉底部垫的那一截（输入区、键盘）之后的可见区，不能再把
+    /// `contentInsets.bottom` 加回来：加了的话在底部也算成垫的高度（真机 105pt），超过 `followTolerance`，用户滚过一次
+    /// 之后停下来永远判成「没在底部」，之后弹键盘、来新消息都不跟（2026-12-04 用户报，Duo 上量的）。
     private static func gap(_ geometry: ScrollGeometry) -> CGFloat {
-        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y - geometry.containerSize.height
+        geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
     }
 
     /// 跳到一张卡片，顶边对齐视口顶边。落下后那张还不在视口里（懒栈估的行高不准）就再跳一次。

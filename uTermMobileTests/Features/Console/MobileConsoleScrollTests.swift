@@ -326,6 +326,50 @@ final class MobileConsoleScrollTests: XCTestCase {
         XCTAssertGreaterThan(gap(scroll), 1000, "往上翻着：新消息来了不拽回底部")
     }
 
+    /// 2026-12-04 用户报（Duo 录屏）：弹出键盘，最后几条被输入框和键盘盖住。往上翻过、再翻回底部之后就不跟了：
+    /// 停下时算的「离底多远」把底部垫的那一截（输入区）多算了一遍，在底部也算成 105pt，超过容差，判成没在底部。
+    /// 这里用合成手指真的拖一遍（拖动相位、回弹都是 UIKit 的），翻回底部后把输入区顶高，最后一条要留在它上面。
+    func testFollowsAgainAfterScrollingUpAndBackToTheBottom() async throws {
+        let chat = chat(items(120), delay: .zero)
+        await chat.sync()
+        let composer = Composer()
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), placement: .visibleOnScreen,
+                                                 rootView: AnyView(Harness(chat: chat, composer: composer)))
+        defer { MobileProbeWindow.closeAll() }
+        _ = try await settledGap(window)
+        let scroll = try scrollView(in: window)
+        let finger = try SyntheticFinger(window: window)
+
+        try await drag(finger, from: CGPoint(x: 195, y: 200), by: 220)
+        try? await Task.sleep(for: .milliseconds(900))
+        XCTAssertGreaterThan(gap(scroll), 100, "往上翻了一截")
+        try await drag(finger, from: CGPoint(x: 195, y: 420), by: -340)
+        try? await Task.sleep(for: .milliseconds(1500))
+        XCTAssertLessThanOrEqual(abs(gap(scroll)), 2, "翻回底部（回弹之后停在最后一条）")
+
+        composer.height = 96 + 336
+        let up = try await settledGap(window)
+        print("[console-scroll-ios] back at bottom, keyboard up gap \(up)")
+        XCTAssertLessThanOrEqual(abs(up), 2, "翻回底部之后弹出键盘：最后一条留在键盘上面")
+
+        composer.height = 96
+        let down = try await settledGap(window)
+        XCTAssertLessThanOrEqual(abs(down), 2, "键盘收起：还在最后一条")
+    }
+
+    private func drag(_ finger: SyntheticFinger, from start: CGPoint, by dy: CGFloat) async throws {
+        try finger.down(at: start)
+        for step in 1 ... 12 {
+            try await Task.sleep(for: .milliseconds(12))
+            try finger.move(to: CGPoint(x: start.x, y: start.y + dy * CGFloat(step) / 12))
+        }
+        // 停一下再松手：不带惯性，停在哪里由回弹定。
+        try finger.hold()
+        try await Task.sleep(for: .milliseconds(120))
+        try finger.hold()
+        try finger.up()
+    }
+
     /// 在 Code 标签页里转屏：竖屏只有对话（窄），横屏列表与对话并排（宽过 700），对话的宽度跟着变。
     func testRotatingInTheCodeTabKeepsTheLastMessageInView() async throws {
         var portraitGap: CGFloat = .nan
