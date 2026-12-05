@@ -443,14 +443,10 @@ struct RemoteMacSheet: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Code 那一行：哪台主机、几个会话在跑、谁在接管（里面任一个被接管就写）。
+    /// Code 那一行：哪台主机、谁在接管（里面任一个被接管就写）。
+    /// 不写「几个会话正在运行」：Mac 只报程序退出没有（`endedAt`），停在输入框里的也算在跑，数出来比真在干活的多得多。
     private func codeSubtitle(_ info: RemoteCodeTabInfo, sessions: [RemoteSessionInfo]) -> String {
         var parts = [info.serverName]
-        let listed = Set(sessions.map(\.id))
-        let running = info.runs.filter { $0.endedAt == nil && listed.contains($0.session) }.count
-        if running > 0 {
-            parts.append(String(localized: "\(running) 个会话正在运行", comment: "Code 标签页收起的侧栏上：在跑的会话个数"))
-        }
         if let controller = sessions.lazy.compactMap(\.controlledBy).first {
             parts.append(String(localized: "\(controller) 正在接管"))
         }
