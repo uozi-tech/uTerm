@@ -107,7 +107,6 @@ struct TerminalSessionBody: View {
     var offersReconnect = true
     /// 失败页上的「重试」；nil = 同一个控制器重连。Code 标签页里的会话还要重新打一遍命令。
     var onRetry: (() -> Void)? = nil
-    @Environment(MobileStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
     /// 终端区域的底色（头部 / 键盘条之外的留白随终端底色）。日间白底、暗夜卡面色 #1C1C1E（即 `M.surface`）：
     /// 终端与上下的标签条、键盘条铺同一个面，只靠 hairline 分区。
@@ -165,13 +164,12 @@ struct TerminalSessionBody: View {
                 failedView(msg)
             } else {
                 VStack(spacing: 0) {
-                    // 连接中页期间不自动弹键盘（autoFocus=false）；中转页撤下后由终端屏重新聚焦。
                     // 字号随可用宽度自适应（窄屏更小、宽屏 / iPad / 分屏更大）。
                     GeometryReader { geo in
                         MTerminalHostView(controller: tab.controller,
                                           fontSize: adaptiveFontSize(width: geo.size.width),
                                           isActive: tab.mode == .terminal,
-                                          autoFocus: store.connecting == nil && isFocused,
+                                          autoFocus: isFocused,
                                           isOnScreen: isActive && tab.mode == .terminal,
                                           onInteract: onInteract)
                     }
@@ -197,7 +195,7 @@ struct TerminalSessionBody: View {
         }
     }
 
-    /// 终端顶上的一条状态：正在重连、已断开（可以点重新连接）、正在连接（没有连接中页盖着时，例如 App 重新打开后恢复的标签）。
+    /// 终端顶上的一条状态：正在重连、已断开（可以点重新连接）、正在连接。
     @ViewBuilder private var statusBanner: some View {
         let controller = tab.controller
         if let message = controller.attentionMessage {
@@ -206,7 +204,7 @@ struct TerminalSessionBody: View {
             MTerminalReconnectBanner(notice: controller.reconnectNotice, failure: controller.reconnectFailure)
         } else if offersReconnect, controller.canReconnect {
             MTerminalDisconnectedBanner { controller.restart() }
-        } else if controller.state == .connecting, store.connecting?.tabID != tab.id {
+        } else if controller.state == .connecting {
             MTerminalReconnectBanner(notice: "正在连接…")
         }
     }

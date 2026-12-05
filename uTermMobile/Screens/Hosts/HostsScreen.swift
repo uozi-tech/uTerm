@@ -27,7 +27,7 @@ struct HostsScreen: View {
     @State private var editing: ServerProfile?
     @State private var creating = false
     @State private var pendingDelete: ServerProfile?
-    /// 详情面板 / 新建表单收完之后要做的事（编辑页、连接中页）。在各自的 `onDismiss` 里执行，不按固定延时。
+    /// 详情面板 / 新建表单收完之后要做的事（编辑页、连接）。在各自的 `onDismiss` 里执行，不按固定延时。
     @State private var afterDismiss = MAfterDismiss()
     /// 工具栏「标签页 N」的 N（0 = 不显示）。由 `WorkspaceReturnTracker` 在工作区滑完之后才改，见那里。
     @State private var returnTabs = 0
@@ -132,8 +132,8 @@ struct HostsScreen: View {
                       })
         }
         .sheet(isPresented: $creating, onDismiss: runAfterDismiss) {
-            // 新建主机保存后自动连接（sftpOnly → 文件浏览，否则 → 终端），走连接中页。
-            // 等表单收完再呈现中转页覆盖层，避免与 sheet dismiss 同帧冲突。
+            // 新建主机保存后自动连接（sftpOnly → 文件浏览，否则 → 终端）。
+            // 等表单收完再展开工作区，避免与 sheet dismiss 同帧冲突。
             HostFormSheet(host: nil) { newHost in
                 afterDismiss.schedule {
                     store.requestConnect(newHost, kind: newHost.sftpOnly ? .sftp : .terminal)
@@ -181,10 +181,7 @@ struct HostsScreen: View {
     private func delete(_ host: ServerProfile) {
         // 先收掉这台主机开着的会话：标签强持着 `ServerProfile`，删掉以后再读它的属性会崩。
         if let workspace {
-            let closed = workspace.closeSessions(ofHost: host.persistentModelID)
-            if let req = store.connecting, let tabID = req.tabID, closed.contains(tabID) {
-                store.connecting = nil
-            }
+            workspace.closeSessions(ofHost: host.persistentModelID)
             if workspace.isEmpty { store.showWorkspace = false }
         }
         // 钥匙串 secrets / 端口转发规则 / 跳板机悬空引用一并清理（改前漏了后三者）。

@@ -90,7 +90,6 @@ final class CodeTabPairedMacRealTests: XCTestCase {
 
         try await waitUntil("Mac 上开的终端") { client.sessions.contains { $0.title == "zsh · \(self.chosen)" } }
         try await waitUntil("接管它") { workspace.terminalTabs.first?.controller.state == .connected }
-        store.finishConnect()
         let terminal = try XCTUnwrap(workspace.terminalTabs.first)
         try await waitUntil("命令打进去了（Mac 回显）") {
             terminal.controller.terminal.shadow.viewportText().contains("cd -- '\(self.chosen)' && claude")

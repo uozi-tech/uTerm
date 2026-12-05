@@ -34,7 +34,6 @@ final class RemoteFollowRealMacTests: XCTestCase {
 
         store.takeOver(client, focus: first)
         try await waitUntil { workspace.terminalTabs.first?.controller.state == .connected }
-        store.finishConnect()
         let front = try XCTUnwrap(workspace.activeTab?.id)
         // 远控标签上有 Mac 那边的字：快照与之后的字节经 `any TerminalBackend` 到了影子和画面
         // （`outputItems` 只写在协议扩展里时这里一片空白，只有一个光标）。

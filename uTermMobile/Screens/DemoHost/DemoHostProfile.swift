@@ -24,7 +24,7 @@ extension MobileTerminalTransportFactory {
     static let demo = MobileTerminalTransportFactory { _ in DemoTerminalBackend() }
 }
 
-/// 「打开体验主机」的请求，等工作区消费（不走连接中页：没有要等的连接）。
+/// 「打开体验主机」的请求，等工作区消费。
 struct MDemoRequest: Equatable {
     let kind: MConnectKind
     let token = UUID()

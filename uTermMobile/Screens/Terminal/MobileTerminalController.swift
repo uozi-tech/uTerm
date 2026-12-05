@@ -34,8 +34,7 @@ final class MobileTerminalController {
             }
         }
     }
-    /// 本会话是不是此刻唯一该拿键盘的那个（聚焦格的前台标签、终端模式、上面没有连接中页 /
-    /// 新建抽屉）。由工作区统一裁决、逐会话下发——每个标签只看自己的这一位。
+    /// 本会话是不是此刻唯一该拿键盘的那个（聚焦格的前台标签、终端模式、上面没有新建抽屉）。由工作区统一裁决、逐会话下发——每个标签只看自己的这一位。
     var ownsKeyboard = false {
         didSet { if !canTakeKeyboard { resignKeyboard() } }
     }
@@ -60,8 +59,7 @@ final class MobileTerminalController {
     /// 前台是在报告状态的程序（Claude Code / Codex），不是 shell（含空闲态，见 `ProgramStatusTracker.hasRecords`）。
     /// 键盘条按它决定面板里先放「启动」还是先放提示词。远控标签同样不用它，见 `TermTab.agentInForeground`。
     private(set) var agentInForeground = false
-    /// 曾经连上过：用于把随后的 `.disconnected` 归为「成功收尾」而非「仍在连接」，
-    /// 防止连接中页在「连上即断」时观测不到 `.connected` 而卡死。
+    /// 曾经连上过：随后的 `.disconnected` 是「连上后断开」（可以重新连接、Code 会话算程序退出），不是没连上。
     private(set) var hadConnected = false
     /// Ctrl 粘滞修饰是否已「上膛」：键盘条上点 ctrl 后亮起，下一个软键盘字符或键盘条上的键按住 Ctrl 发送
     ///（Ctrl+L / R / C / U、Ctrl+←……）。状态在终端视图里（GhosttyKit 原生的粘滞修饰：用完自动复位，连点两下锁定），
@@ -679,7 +677,7 @@ final class MobileTerminalController {
         }
     }
 
-    /// 失败 / 断开后在同一控制器 / 同一终端视图上重连（连接中页「重试」、断开提示上的「重新连接」）。
+    /// 失败 / 断开后在同一控制器 / 同一终端视图上重连（失败页「重试」、断开提示上的「重新连接」）。
     /// 终端视图仍挂着，新连接的输出接着喂给它。
     func restart() {
         guard canReconnect,

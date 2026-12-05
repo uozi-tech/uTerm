@@ -51,7 +51,7 @@ final class MobileSFTPController {
         .appendingPathComponent("sftp-downloads", isDirectory: true)
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
 
-    /// 记下首次建连参数，供失败后 `restart()`（连接中页「重试」）重连。
+    /// 记下首次建连参数，供失败后 `restart()`（失败页「重试」）重连。
     @ObservationIgnored private var lastProfile: ServerProfile?
     @ObservationIgnored private var lastContainer: ModelContainer?
     @ObservationIgnored private var lastRelay: HostKeyChallengeRelay?
@@ -215,7 +215,7 @@ final class MobileSFTPController {
         try? FileManager.default.removeItem(at: downloadRoot)
     }
 
-    /// 失败后重连（连接中页「重试」）；只有处于失败态时才生效。
+    /// 失败后重连（失败页「重试」）；只有处于失败态时才生效。
     func restart() {
         if remoteMac != nil {
             guard case .failed = state else { return }

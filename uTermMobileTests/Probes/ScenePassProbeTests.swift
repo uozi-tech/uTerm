@@ -221,7 +221,6 @@ final class ScenePassProbeTests: XCTestCase {
                 tab.resumeInPlace(file, command: plan.command, directory: plan.directory, container: container, relay: relay)
                 if let run = tab.runs.focused {
                     _ = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
-                    tab.finishCover(run.id)
                 }
                 print("[scene-pass] 记录压在终端下面：\(tab.runs.focused?.showsTerminal == true)")
             } else if parts.contains("run") {

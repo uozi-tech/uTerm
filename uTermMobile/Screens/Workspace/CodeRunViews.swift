@@ -1,10 +1,9 @@
 import UDesignKit
 import SwiftUI
 
-/// Code 标签页详情里一个跑着的会话：顶上一条标题行，下面是它的活终端（连接中时是格内的连接中页）。
+/// Code 标签页详情里一个跑着的会话：顶上一条标题行，下面是它的活终端（连接中 / 失败由终端自己显示）。
 ///
 /// 不在看它时整块移到屏外而不是透明：终端是 `UIViewRepresentable`，会无视 ZStack 顺序和透明度盖在别的 SwiftUI 上面。
-/// 连接中页也不能叠在终端上面（同一个原因）：连接中时终端移到屏外、连接中页占它的位置（同工作区的格内连接中页）。
 struct CodeRunPane: View {
     let code: CodeTabRuns
     let run: CodeRunBoard<TermTab>.Run
@@ -22,30 +21,17 @@ struct CodeRunPane: View {
     }
 
     var body: some View {
-        let cover = code.tab.runCovers[run.id]
         VStack(spacing: 0) {
             // 标题行下面不画横线（同 Mac 的 Code 标签页）。
             CodeRunHeader(code: code, run: run, showsBack: showsBack)
-            ZStack {
-                TerminalSessionBody(tab: run.terminal, isActive: isActive && cover == nil,
-                                    isFocused: code.isFocused && shown && cover == nil,
-                                    onInteract: code.onInteract,
-                                    // 镜像那台 Mac 的会话：连不上时的「关闭」只回到列表，不去结束 Mac 上的会话。
-                                    onClose: { run.isMirrored ? code.tab.backToList() : code.tab.endRun(run.id) },
-                                    offersReconnect: Self.offersReconnect(for: run),
-                                    onRetry: { code.tab.retryRun(run.id) })
-                    .id(run.terminal.id)
-                    .offset(x: cover == nil ? 0 : -100_000)
-                if let cover, shown {
-                    ConnectingCoverView(request: cover,
-                                        onFinish: { code.tab.finishCover(run.id) },
-                                        onCancel: { code.tab.endRun(run.id) },
-                                        onRetry: { code.tab.retryRun(run.id) },
-                                        fillsScreen: false)
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeOut(duration: 0.18), value: cover == nil)
+            TerminalSessionBody(tab: run.terminal, isActive: isActive,
+                                isFocused: code.isFocused && shown,
+                                onInteract: code.onInteract,
+                                // 镜像那台 Mac 的会话：连不上时的「关闭」只回到列表，不去结束 Mac 上的会话。
+                                onClose: { run.isMirrored ? code.tab.backToList() : code.tab.endRun(run.id) },
+                                offersReconnect: Self.offersReconnect(for: run),
+                                onRetry: { code.tab.retryRun(run.id) })
+                .id(run.terminal.id)
         }
         .offset(x: shown ? 0 : -100_000)
         .allowsHitTesting(shown)

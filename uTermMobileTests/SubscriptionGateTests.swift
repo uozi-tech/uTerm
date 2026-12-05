@@ -17,7 +17,6 @@ final class SubscriptionGateTests: XCTestCase {
         let store = MobileStore()
         store.subscription = subscriptions
         store.requestConnect(makeHost(), kind: .terminal)
-        XCTAssertNil(store.connecting)
         XCTAssertNil(store.openTarget)
         XCTAssertNotNil(subscriptions.paywallRequest)
     }
@@ -28,9 +27,9 @@ final class SubscriptionGateTests: XCTestCase {
         store.subscription = subscriptions
         let host = makeHost()
         store.requestConnect(host, kind: .sftp)
-        XCTAssertNil(store.connecting)
+        XCTAssertNil(store.openTarget)
         subscriptions.apply(.active(productID: SubscriptionStore.yearlyID, expires: nil))
-        XCTAssertEqual(store.connecting?.kind, .sftp)
+        XCTAssertEqual(store.openTarget?.kind, .sftp)
         XCTAssertTrue(store.showWorkspace)
     }
 
@@ -41,7 +40,7 @@ final class SubscriptionGateTests: XCTestCase {
         store.requestConnect(makeHost(), kind: .terminal)
         subscriptions.paywallDismissed()
         subscriptions.apply(.active(productID: SubscriptionStore.monthlyID, expires: nil))
-        XCTAssertNil(store.connecting)
+        XCTAssertNil(store.openTarget)
     }
 
     func testActiveAndUnknownAllow() {
@@ -50,7 +49,7 @@ final class SubscriptionGateTests: XCTestCase {
             let store = MobileStore()
             store.subscription = subscriptions
             store.requestConnect(makeHost(), kind: .terminal)
-            XCTAssertNotNil(store.connecting, "\(status)")
+            XCTAssertNotNil(store.openTarget, "\(status)")
             XCTAssertNil(subscriptions.paywallRequest)
         }
     }

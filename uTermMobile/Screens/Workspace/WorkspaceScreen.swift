@@ -6,8 +6,8 @@ import SwiftData
 /// 由根视图常驻挂载、全屏盖住标签栏（`store.showWorkspace` 控制展开 / 收起）；
 /// 「返回」只是收起回到主机列表，会话不断，主机页的「会话 N」再展开。
 ///
-/// 连接流程不变：主机列表 / 命令面板 / 「+」都走 `store.requestConnect`，连接中页盖在上面，
-/// 这里消费 `store.openTarget` 建会话、开标签，并把控制器回填给连接中页观察。
+/// 主机列表 / 命令面板 / 「+」都走 `store.requestConnect`，这里消费 `store.openTarget` 建会话、开标签。
+/// 没有中间的「连接中」页：标签当场出来，连接中 / 失败由标签自己显示。
 struct WorkspaceScreen: View {
     @Environment(\.mChrome) private var chrome
     @Environment(MobileStore.self) private var store
@@ -27,10 +27,10 @@ struct WorkspaceScreen: View {
     /// 标签条与标签的位置，拖动判定用。
     @State private var stripFrames = WorkspaceStripFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 新建抽屉里已选了主机、连接中页还没盖上来的那一小段（抽屉收完才发起连接）。
+    /// 新建抽屉里已选了主机、抽屉还没收完的那一小段（抽屉收完才发起连接）。
     /// 期间 UIKit 会把抽屉弹出前的第一响应者（旧标签的终端）恢复回来，必须算作「没人拥有键盘」。
     @State private var awaitingConnect = false
-    /// 新建抽屉收完之后要发起的连接：在抽屉的 `onDismiss` 里执行，不按固定延时（主线程忙时连接中页会被系统丢掉）。
+    /// 新建抽屉收完之后要发起的连接：在抽屉的 `onDismiss` 里执行，不按固定延时（主线程忙时会被系统丢掉）。
     @State private var afterNewTabSheet = MAfterDismiss()
     /// 关标签前的确认流程（弹窗挂在对应标签上，见 `WorkspaceTabChip`）。
     @State private var closeFlow = MTabCloseFlow()
@@ -61,7 +61,7 @@ struct WorkspaceScreen: View {
 
     var body: some View {
         ZStack {
-            // 只在连接请求刚到、标签还没开出来的一瞬为空（连接中页正盖着），什么也不画。
+            // 只在连接请求刚到、标签还没开出来的一瞬为空，什么也不画。
             if !(workspace.isEmpty && !workspace.isSplit) { panesView }
         }
         // 状态栏在侧边一列时（Duo 横握）额度放进那一列，Code 标签页的列表底部不再列。
@@ -120,11 +120,9 @@ struct WorkspaceScreen: View {
         // 见 `collapseKeyboardsOnLeave`）；新开的终端照旧弹，也等工作区滑进来、停稳了再聚焦：终端拿第一响应者
         // 要起键盘会话，主线程一次占几十到几百 ms，压在滑进来的头几拍上就掉帧。
         .onChange(of: store.showWorkspace) { _, visible in visibilityChanged(visible) }
-        // 连接中页盖上即收回所有键盘归属；撤下（连接完成）后再弹——建连期刻意不弹。
-        .onChange(of: store.connecting?.id) { _, _ in syncKeyboard() }
         .onChange(of: newKind) { _, _ in syncKeyboard() }
         .onChange(of: awaitingConnect) { _, _ in syncKeyboard() }
-        // 连接中页取消、断开整台 Mac：关掉并移除这些标签。
+        // 断开整台 Mac：关掉并移除这些标签。
         .onChange(of: store.teardownTabIDs) { _, ids in tearDown(ids) }
         // 主机被同步删掉（LAN 覆盖 / 别的设备经 CloudKit 删除）：收掉它的会话标签。
         // 本机在主机页删除时 HostsScreen 会先收，这里兜的是同步路径。
@@ -132,10 +130,7 @@ struct WorkspaceScreen: View {
             let orphaned = orphanedHosts(live: live)
             guard !orphaned.isEmpty else { return }
             for host in orphaned {
-                let closed = workspace.closeSessions(ofHost: host)
-                if let req = store.connecting, let tabID = req.tabID, closed.contains(tabID) {
-                    store.connecting = nil
-                }
+                workspace.closeSessions(ofHost: host)
             }
             syncKeyboard()
             if workspace.isEmpty { store.showWorkspace = false }
@@ -165,17 +160,9 @@ struct WorkspaceScreen: View {
         guard let target else { return }
         store.openTarget = nil
         guard let host = hosts.first(where: { $0.persistentModelID == target.hostID }),
-              !(target.kind == .terminal && host.sftpOnly) else {
-            // 找不到主机 / 仅 SFTP 却要终端：撤下正在等待绑定的连接中页，避免空转卡死。
-            if let req = store.connecting, req.tabID == nil, req.host.persistentModelID == target.hostID {
-                store.cancelConnect()
-            }
-            return
-        }
-        if !(store.connecting?.allowDuplicate ?? false),
-           let existing = workspace.existing(host: target.hostID, kind: target.kind) {
+              !(target.kind == .terminal && host.sftpOnly) else { return }
+        if !target.allowDuplicate, let existing = workspace.existing(host: target.hostID, kind: target.kind) {
             workspace.activate(existing.id)
-            bindConnecting(existing)   // 已有会话（多半已连）：让连接中页据其状态立即收尾
             return
         }
         let tab: MWorkTab
@@ -190,22 +177,13 @@ struct WorkspaceScreen: View {
             tab = .files(files)
         }
         workspace.open(tab, typing: target.command)
-        bindConnecting(tab)
     }
 
-    /// 接管 Mac：把它上面的全部终端开成标签并建连，连接中页跟踪放到前台的那个。
+    /// 接管 Mac：把它上面的全部终端开成标签并建连，`focus` 那个放到前台。
     private func consume(_ takeover: MRemoteTakeover?) {
         guard let takeover else { return }
         store.remoteTakeover = nil
-        let changes = workspace.takeOver(takeover)
-        apply(changes)
-        guard let req = store.connecting else { return }
-        let focus = MRemoteSource(client: takeover.client, sessionID: takeover.focus)
-        // 前台的可能是 Code 标签页里镜像着的会话：连接中页盖那个标签页、跟着那个会话的终端。
-        let front = workspace.remoteTerminal(focus)
-        req.tabID = front?.tabID
-        req.terminal = front?.term.controller
-        req.companionTabIDs = changes.opened.map(\.id).filter { id in id != front?.term.id && workspace.tab(id) != nil }
+        apply(workspace.takeOver(takeover))
     }
 
     /// 浏览一台 Mac 的文件：已有它的文件标签就带到前台，没有就开一个。文件走远控链路，和终端标签共用连接。
@@ -280,18 +258,6 @@ struct WorkspaceScreen: View {
         }
         // 最后一个会话没了就没有可看的了：收回主机列表。
         if workspace.isEmpty { store.showWorkspace = false }
-    }
-
-    /// 若此次开标签由连接中页发起，把控制器回填给请求，供连接中页观察真实状态并推进阶段。
-    private func bindConnecting(_ tab: MWorkTab) {
-        guard let req = store.connecting, req.kind == tab.kind, req.tabID == nil,
-              req.host.persistentModelID == tab.host.persistentModelID else { return }
-        req.tabID = tab.id
-        switch tab {
-        case .terminal(let t): req.terminal = t.controller
-        case .files(let f): req.sftp = f.controller
-        case .preview, .history: break
-        }
     }
 
     /// 终端里的程序请在旁边预览一个文件（`TerminalFilePreview`）：这台主机已有预览标签就换内容，没有就开一个，
@@ -418,7 +384,7 @@ struct WorkspaceScreen: View {
         closeTab(id)
     }
 
-    /// 连接中页取消、断开整台 Mac（`store.teardownTabIDs`）。
+    /// 断开整台 Mac（`store.teardownTabIDs`）。
     private func tearDown(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         close(ids) {
@@ -449,11 +415,10 @@ struct WorkspaceScreen: View {
     ///
     /// 改前当场摘下：标签一没，工作区那一拍要重算各格（Duo 实测 ~27 ms），摘下的视图（终端 surface、Code 列表）
     /// 又跟着收起的动画淡出、在动画末尾才拆（~63 ms），滑动的头尾各掉几帧，滑走的还是一块空白。现在标签照常显示、
-    /// 跟着整层滑出去，拆的时候已经没有东西在动了。正在建连的标签不等：它的连接中页要当场撤（见 `finishClosing`）。
+    /// 跟着整层滑出去，拆的时候已经没有东西在动了。
     private func close(_ ids: Set<UUID>, then body: @escaping () -> Void) {
         let emptiesWorkspace = workspace.tabs.allSatisfy { ids.contains($0.id) || workspace.closingTabIDs.contains($0.id) }
-        let connecting = store.connecting?.tabID.map(ids.contains) ?? false
-        guard store.showWorkspace, emptiesWorkspace, !connecting else { return body() }
+        guard store.showWorkspace, emptiesWorkspace else { return body() }
         workspace.closingTabIDs.formUnion(ids)
         store.showWorkspace = false
         Task {
@@ -463,13 +428,9 @@ struct WorkspaceScreen: View {
         }
     }
 
-    /// 标签已从工作区摘下：断连接，撤掉跟它绑定的连接中页，清理视图侧。
+    /// 标签已从工作区摘下：断连接，清理视图侧。
     private func finishClosing(_ tab: MWorkTab) {
         tab.shutdown()
-        // 分屏时连接中页只盖这一格，标签条仍可点：用户直接关掉正在建连的标签时，
-        // 那张连接中页随标签消失、再没人调 onFinish。不在这里撤掉请求的话，
-        // `requestConnect` 会吞掉之后所有连接、`keyboardOwner` 恒为 nil（谁都打不了字）。
-        if let req = store.connecting, req.tabID == tab.id { store.connecting = nil }
         dispose(tab)
     }
 
@@ -502,14 +463,13 @@ struct WorkspaceScreen: View {
 
     // MARK: - 键盘
 
-    /// 此刻该拿键盘的终端标签：聚焦格的前台标签、终端模式，且上面没有连接中页 / 新建抽屉。
-    /// 连接中页期间一个都没有——键盘窗口恒在最上，会盖住中转页的取消按钮。
+    /// 此刻该拿键盘的终端标签：聚焦格的前台标签、终端模式，且上面没有新建抽屉。
     private var keyboardOwner: TermTab? {
-        guard store.connecting == nil, store.showWorkspace, newKind == nil, !awaitingConnect, !pickingHistoryHost
+        guard store.showWorkspace, newKind == nil, !awaitingConnect, !pickingHistoryHost
         else { return nil }
         switch workspace.activeTab {
         case .terminal(let term): return term.mode == .terminal ? term : nil
-        // Code 标签页：详情露着某个会话的终端（连接中页已撤下）时键盘归它。
+        // Code 标签页：详情露着某个会话的终端时键盘归它。
         case .history(let code): return code.keyboardTerminal
         case .files, .preview, nil: return nil
         }
@@ -518,7 +478,7 @@ struct WorkspaceScreen: View {
     /// 键盘只归一个标签：先把归属逐会话下发（立即生效，丢了归属的终端当场收键盘、
     /// 也拒绝 UIKit 的自动恢复；键盘正在别的终端标签上时直接换主，不先收起，见 `handKeyboard`），
     /// 再在布局落定后让归属者聚焦——它没连上时 `focusKeyboard`
-    /// 什么也不做。没有归属者（文件浏览 / Agent / 连接中）就全局收起，否则击键会落到另一格。
+    /// 什么也不做。没有归属者（文件浏览 / Agent）就全局收起，否则击键会落到另一格。
     private func visibilityChanged(_ visible: Bool) {
         guard !visible else { return syncKeyboard(focusAfter: WorkspaceLayer.slideSettleSeconds) }
         // 收起：先滑、滑完再收键盘。当场收的话，终端交出键盘、键盘一走终端跟着变高重排重画，都压在滑出的
@@ -542,8 +502,8 @@ struct WorkspaceScreen: View {
         #endif
         Task {
             try? await Task.sleep(for: .seconds(focusAfter ?? 0.05))
-            // 连接中页 / 收起态不做全局收起：上面可能叠着要输入的弹层；终端已按归属各自收了。
-            guard store.connecting == nil, store.showWorkspace else { return }
+            // 收起态不做全局收起：上面可能叠着要输入的弹层；终端已按归属各自收了。
+            guard store.showWorkspace else { return }
             if let owner = keyboardOwner {
                 owner.controller.focusKeyboard()
             } else {
@@ -706,7 +666,7 @@ struct WorkspaceScreen: View {
                 let pane = workspace.paneIndex(containing: tab.id).map { workspace.panes[$0] }
                 let slot = pane.flatMap { slots[$0.id] }.map { proxy[$0] } ?? .zero
                 let front = pane?.activeID == tab.id
-                coveredTabBody(tab, front: front, focused: front && pane?.id == workspace.focusedPaneID)
+                tabBody(tab, front: front, focused: front && pane?.id == workspace.focusedPaneID)
                     .frame(width: slot.width, height: slot.height)
                     .contentShape(Rectangle())
                     // 点到格里任何地方都把焦点给它（终端的 UIKit 视图另由 onInteract 报告）。
@@ -721,34 +681,6 @@ struct WorkspaceScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-    }
-
-    /// 正在为这个标签建连、且连接中页只盖这个标签（分屏时在工作区里新开的）时，返回该请求。
-    private func paneCover(for tab: MWorkTab) -> MConnectRequest? {
-        guard let req = store.connecting, req.tabID == tab.id,
-              req.showsInPane(workspace, workspaceVisible: store.showWorkspace) else { return nil }
-        return req
-    }
-
-    /// 标签主体；建连中（格内连接中页）时主体移到屏外、连接中页顶上。
-    /// 不能把连接中页叠在终端上面：终端的 UIView 会无视 ZStack 顺序盖住上面的 SwiftUI
-    ///（见 TerminalSessionBody 的 Agent 层）。主体仍挂着，建连期 shell 首屏的字节照收。
-    @ViewBuilder
-    private func coveredTabBody(_ tab: MWorkTab, front: Bool, focused: Bool) -> some View {
-        let cover = paneCover(for: tab)
-        ZStack {
-            tabBody(tab, front: front, focused: focused && cover == nil)
-                .offset(x: cover == nil ? 0 : -100_000)
-            if let cover {
-                ConnectingCoverView(request: cover,
-                                    onFinish: { store.finishConnect() },
-                                    onCancel: { store.cancelConnect() },
-                                    onRetry: { store.retryConnect() },
-                                    fillsScreen: false)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.18), value: cover?.id)
     }
 
     @ViewBuilder
@@ -800,7 +732,7 @@ struct WorkspaceScreen: View {
                 MCardList {
                     if let macs {
                         MacTerminalRows(directory: macs) { client, sessionID in
-                            // 同主机行：等抽屉收起再盖连接中页。
+                            // 等抽屉收起再接管。
                             connectAfterSheet { store.takeOver(client, focus: sessionID) }
                         }
                     }
@@ -811,7 +743,7 @@ struct WorkspaceScreen: View {
                         }
                     } else {
                         ForEach(candidates) { host in
-                            // 新建会话也走连接中页（强制新开一个，即便已有同主机同类型的标签）。
+                            // 强制新开一个，即便已有同主机同类型的标签。
                             hostRow(host, kind: kind) {
                                 connectAfterSheet { store.requestConnect(host, kind: kind, allowDuplicate: true) }
                             }
@@ -837,7 +769,7 @@ struct WorkspaceScreen: View {
         action?()
     }
 
-    /// 收起新建抽屉，收完再发起连接（盖连接中页）。
+    /// 收起新建抽屉，收完再发起连接。
     private func connectAfterSheet(_ connect: @escaping () -> Void) {
         awaitingConnect = true
         afterNewTabSheet.schedule {
@@ -876,7 +808,7 @@ struct WorkspaceScreen: View {
 private struct ClaudeHistoryOverlays<Sheet: View>: ViewModifier {
     @Binding var picking: Bool
     @Binding var resumeError: CodeActionFailure?
-    /// 前台 Code 标签页此刻露着的终端：换了看的会话、在终端与记录之间切换、连接中页撤下时，键盘跟着换主。
+    /// 前台 Code 标签页此刻露着的终端：换了看的会话、在终端与记录之间切换时，键盘跟着换主。
     var codeKeyboardTerminal: UUID?
     /// 键盘归属要重新裁决（选主机抽屉开关、Code 标签页露着的终端变了）。
     var onPickingChanged: () -> Void

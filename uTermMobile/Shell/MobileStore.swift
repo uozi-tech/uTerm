@@ -23,10 +23,15 @@ enum MTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// 连接目标：终端会话 / SFTP 文件浏览。
+enum MConnectKind: Hashable { case terminal, sftp }
+
 /// 一次「在工作区打开主机」的请求。`token` 让同一台主机的连续请求也能被 `onChange` 看到。
 struct MOpenTarget: Equatable {
     let hostID: PersistentIdentifier
     let kind: MConnectKind
+    /// 总是新开一个会话（终端「+」新建、「继续这个会话」）：即便已有同主机同类型的标签。
+    var allowDuplicate = false
     /// 终端连上、行编辑器起来之后打进去的命令（「继续这个会话」）。
     var command: String? = nil
     let token = UUID()
@@ -106,12 +111,7 @@ final class MobileStore {
         return false
     }
 
-    // MARK: - 连接中页（设计稿 m-connect `ConnectingCover`）
-
-    /// 受保护连接请求：非空时根视图在所有标签之上呈现全屏「连接中」中转页。
-    /// 在选定主机与会话/文件浏览打开之间插入一个稳定等待态，防止误触 / 快速返回打断半开连接。
-    var connecting: MConnectRequest?
-    /// 要求工作区关掉并移除这些会话标签（取消连接、断开整台 Mac 时写入）。
+    /// 要求工作区关掉并移除这些会话标签（断开整台 Mac 时写入）。
     var teardownTabIDs: Set<UUID> = []
 
     /// 只把真正能下发的主机交给并行执行（剔除已删除 / 仅 SFTP、去重），一台都没有就不开。
@@ -149,22 +149,17 @@ final class MobileStore {
         parallelKeeper.runStarted(title: session.title)
     }
 
-    /// 所有「连接主机」入口都走这里：切到目标标签、记录来源、呈现连接中页。
-    /// 连接本体随之跑在目标屏（终端 / 文件）里，连接中页观察其真实状态推进阶段。
+    /// 所有「连接主机」入口都走这里：展开工作区，交给它开（或带出已有的）标签。
+    /// 没有中间的「连接中」页：标签当场出来，连接中 / 失败由标签自己显示（终端顶上的状态条、失败页）。
     /// `typing`：新开的终端连上、行编辑器起来之后打进这行命令（「继续这个会话」，配 `allowDuplicate`）。
     func requestConnect(_ host: ServerProfile, kind: MConnectKind, allowDuplicate: Bool = false,
                         typing command: String? = nil) {
-        guard connecting == nil else { return }   // 中转页已盖住下层，不应再有并发请求
         guard admits({ [weak self] in
             self?.requestConnect(host, kind: kind, allowDuplicate: allowDuplicate, typing: command)
         }) else { return }
-        // 仅 SFTP 主机无法开终端：自动改走文件浏览（否则连接中页会卡在无法绑定的连接态）。
+        // 仅 SFTP 主机无法开终端：自动改走文件浏览。
         let resolved: MConnectKind = (kind == .terminal && host.sftpOnly) ? .sftp : kind
-        let req = MConnectRequest(host: host, kind: resolved, origin: tab)
-        req.allowDuplicate = allowDuplicate
-        req.originInWorkspace = showWorkspace
-        connecting = req
-        openTarget = MOpenTarget(hostID: host.persistentModelID, kind: resolved,
+        openTarget = MOpenTarget(hostID: host.persistentModelID, kind: resolved, allowDuplicate: allowDuplicate,
                                  command: resolved == .terminal ? command : nil)
         showWorkspace = true
     }
@@ -175,31 +170,24 @@ final class MobileStore {
     /// 新终端（刚在 Mac 上开的本机 shell）。
     /// `typing`：`focus` 接上、行编辑器起来之后打进这行命令（「继续这个会话」）。
     func takeOver(_ client: RemoteMacClient, focus: UUID, typing command: String? = nil) {
-        guard connecting == nil else { return }
         guard admits({ [weak self] in self?.takeOver(client, focus: focus, typing: command) }) else { return }
         var sessionIDs = client.sessions.map(\.id)
         if !sessionIDs.contains(focus) { sessionIDs.append(focus) }
-        let req = MConnectRequest(host: client.tabHost(for: focus), kind: .terminal, origin: tab)
-        req.remote = MRemoteSource(client: client, sessionID: focus)
-        req.originInWorkspace = showWorkspace
-        connecting = req
         remoteTakeover = MRemoteTakeover(client: client, sessionIDs: sessionIDs, focus: focus,
                                          order: client.sessions.macTabOrder, focusCommand: command)
         showWorkspace = true
     }
     func openSFTP(_ host: ServerProfile) { requestConnect(host, kind: .sftp) }
 
-    /// 浏览一台 Mac 的文件：工作区里开（或带出已有的）它的文件标签。标签自己显示连接中 / 失败，不走连接中页。
+    /// 浏览一台 Mac 的文件：工作区里开（或带出已有的）它的文件标签。标签自己显示连接中 / 失败。
     func openRemoteFiles(_ client: RemoteMacClient) {
-        guard connecting == nil else { return }
         guard admits({ [weak self] in self?.openRemoteFiles(client) }) else { return }
         remoteFiles = MRemoteFilesRequest(client: client)
         showWorkspace = true
     }
 
-    /// 体验主机：模拟的 shell 与内存文件系统，没有要等的连接，不走连接中页，也不受订阅限制。
+    /// 体验主机：模拟的 shell 与内存文件系统，没有要等的连接，也不受订阅限制。
     func openDemo(_ kind: MConnectKind) {
-        guard connecting == nil else { return }
         demoRequest = MDemoRequest(kind: kind)
         showWorkspace = true
     }
@@ -215,23 +203,4 @@ final class MobileStore {
         }
         remoteDesktop = request
     }
-
-    /// 连接中页跑完（已连接）：撤下中转页，露出目标会话。
-    func finishConnect() { connecting = nil }
-
-    /// 长按取消 / 失败返回：关闭刚建立的会话并回到来源页。
-    func cancelConnect() {
-        guard let req = connecting else { return }
-        req.terminal?.close()
-        req.sftp?.close()
-        teardownTabIDs = Set(req.companionTabIDs + [req.tabID].compactMap { $0 })
-        openTarget = nil
-        remoteTakeover = nil
-        showWorkspace = req.originInWorkspace
-        tab = req.origin
-        connecting = nil
-    }
-
-    /// 失败后重试：在同一控制器上重连，保持中转页（继续观察重连状态）。
-    func retryConnect() { connecting?.restart() }
 }

@@ -111,7 +111,7 @@ final class MobileTerminalConnectFailureTests: XCTestCase {
 
     // MARK: - 第一次接入途中断了、重连失败
 
-    /// 会话留在主机上的后端第一次接入途中断开、重连被拒：`connect()` 带着原因失败，连接中页 / 失败页说
+    /// 会话留在主机上的后端第一次接入途中断开、重连被拒：`connect()` 带着原因失败，失败页说
     /// 「仍然连不上：…拒绝了连接」；点重试再失败也只说一遍「仍然连不上」。
     func testFirstAttachReconnectFailureSaysStillCannotConnectOnce() async throws {
         let refused = SSHConnection.SSHConnectionError.connectFailed("10.31.0.102:2298 拒绝了连接")

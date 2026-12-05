@@ -318,7 +318,7 @@ final class CodeTabRunsTests: XCTestCase {
         return file
     }
 
-    /// 继续：就在标签页里起终端，连上之后打进命令（后面接 `; exit`）；连接中页撤下之前键盘不归它。
+    /// 继续：就在标签页里起终端，连上之后打进命令（后面接 `; exit`）；没有连接中页，键盘当场归它。
     /// 点别的会话不打断，点回去回到它；「记录」切换不另开一层。
     func testResumeRunsInTheTabAndSwitchingKeepsItRunning() async throws {
         let (container, host) = try container()
@@ -326,8 +326,7 @@ final class CodeTabRunsTests: XCTestCase {
         let file = try resume(tab, model, tool: .codex, container: container)
         let run = try XCTUnwrap(tab.runs.focused)
         XCTAssertEqual(run.sessionPath, file.path)
-        XCTAssertNotNil(tab.runCovers[run.id], "连接中页在详情里")
-        XCTAssertNil(tab.keyboardTerminal, "连接中页盖着时键盘不归它")
+        XCTAssertTrue(tab.keyboardTerminal === run.terminal, "详情露着它的终端：键盘归它")
 
         let connected = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
         XCTAssertTrue(connected)
@@ -340,7 +339,6 @@ final class CodeTabRunsTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertTrue(written.hasSuffix(command), "打进命令：\(written.debugDescription)")
-        tab.finishCover(run.id)
         XCTAssertTrue(tab.keyboardTerminal === run.terminal)
 
         let other = try XCTUnwrap(model.visibleFiles.first { $0.tool == .claude })
@@ -657,7 +655,6 @@ final class CodeTabRunsTests: XCTestCase {
         let run = try XCTUnwrap(tab.runs.focused)
         _ = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
         _ = await MobileFakeTerminal.waitUntilConnected(shell.controller)
-        tab.finishCover(run.id)
 
         XCTAssertEqual(ws.allTerminals.map(\.term.id), [shell.id, run.terminal.id])
         XCTAssertTrue(ws.allTerminals.allSatisfy { $0.paneID == ws.panes[0].id })
@@ -739,7 +736,6 @@ final class CodeTabRunsTests: XCTestCase {
         let run = try XCTUnwrap(tab.runs.focused)
         let connected = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
         XCTAssertTrue(connected)
-        tab.finishCover(run.id)
         let foreground = await MobileFakeTerminal.waitUntil { run.terminal.controller.isForeground }
         XCTAssertTrue(foreground, "详情露着终端：终端算前台")
         XCTAssertNotNil(run.terminal.controller.terminal.view.window, "终端挂在窗口里")

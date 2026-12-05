@@ -183389,6 +183389,7 @@
       }
     },
     "已连接 · 正在打开会话…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -183495,6 +183496,7 @@
       }
     },
     "已连接 · 正在打开文件…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -262555,6 +262557,7 @@
       }
     },
     "正在建立安全连接…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -263509,6 +263512,7 @@
       }
     },
     "正在接入 Mac 上的终端…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -266057,6 +266061,7 @@
       }
     },
     "正在经 VPN「%@」建立安全连接…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -305123,6 +305128,7 @@
       }
     },
     "终端会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -306607,6 +306613,7 @@
       }
     },
     "经 %@ 接入" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -360648,6 +360655,7 @@
       }
     },
     "连接耗时较长，可返回重试" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

@@ -149,7 +149,7 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
     /// 还在跑的会话也就没人接了。
     static let firstAttachAttempts = 3
     /// 第一次接入途中断了之后，重连「可以再试」的失败（握手前被断开、超时、不可达……）最多试这么多次，
-    /// 到了就带着原因失败返回：这时界面停在连接中页，不能一直退避下去。
+    /// 到了就带着原因失败返回：这时界面还停在「正在连接」，不能一直退避下去。
     static let firstAttachReconnectAttempts = 4
 
     private static let initialReconnectDelay = Duration.milliseconds(500)
@@ -235,7 +235,7 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
             finishStreams()
             throw error
         }
-        // 握手期间被 close() 了（用户在连接中页点了返回）。
+        // 握手期间被 close() 了（用户关了正在连接的标签）。
         guard !isClosed else {
             await connected.close()
             throw SSHConnection.SSHConnectionError.alreadyClosed
@@ -334,7 +334,7 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
             reconnectingContinuation.yield(true)
             // 这一轮连上了却没接回就又断了：等一等再试，别原地打转。
             if !didAttachOnLastLink { await backOff() }
-            // 第一次接入还没完成：界面停在连接中页、还没有终端，也没有「重试」入口，不能像接上之后那样
+            // 第一次接入还没完成：界面停在「正在连接」、还没有失败页上的「重试」入口，不能像接上之后那样
             // 一直退避或停下等用户——那样 `connect()` 永远不返回，一直「正在连接」。
             let reconnected = hasAttached ? await reconnect() : await reconnectBeforeFirstAttach()
             guard let next = reconnected else { break }

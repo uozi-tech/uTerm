@@ -16,8 +16,7 @@ struct MTerminalHostView: UIViewRepresentable {
     /// 是否为当前激活视图（终端模式）。Agent 模式时终端被移出屏外，传 false → 主动 resign；
     /// 否则终端键盘会悬在 Agent 输入框上。
     var isActive: Bool = true
-    /// 是否允许会话出现即自动弹键盘。连接中页期间传 false——否则键盘会盖住中转页、
-    /// 并因软键盘安全区收缩把中转页内容顶上去（动画错乱）。中转页撤下后由终端屏重新聚焦。
+    /// 是否允许会话出现即自动弹键盘（不是聚焦格的标签时传 false）。
     var autoFocus: Bool = true
     /// 这片终端在不在屏上（所在格的前台标签、终端模式）。不在屏上时不跟尺寸、不画，见 `MTerminalContainerView`。
     var isOnScreen: Bool = true
@@ -48,7 +47,7 @@ struct MTerminalHostView: UIViewRepresentable {
         tap.delegate = context.coordinator
         view.addGestureRecognizer(tap)
         GhosttyTerminalBridge.applyCursorIfNeeded(cursorLook)
-        // 键盘默认展开：会话出现即聚焦，无需先点终端（仅激活态、非连接中页期间、已连上、用户没收起——
+        // 键盘默认展开：会话出现即聚焦，无需先点终端（仅激活态、允许自动聚焦、已连上、用户没收起——
         // 失败重试成功后失败页换回本视图时走这里）。
         if isActive, autoFocus { DispatchQueue.main.async { controller.focusKeyboard() } }
         view.semanticContentAttribute = .forceLeftToRight

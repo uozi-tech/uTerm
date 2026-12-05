@@ -41,34 +41,4 @@ final class MChromeProbeMergeTests: XCTestCase {
     func testFoldChangeIsAProbeChange() {
         XCTAssertNotEqual(probe(unfolded: true), probe(unfolded: false))
     }
-
-    // MARK: - 连接中页的 chip 进状态行
-
-    func testChipJoinsTheStatusRowOnAWideUnfoldedScreen() {
-        let chrome = portrait().merging(probe(unfolded: true))
-        XCTAssertEqual(ConnectingCoverView.chipStatusRow(chrome: chrome, fillsScreen: true), 82)
-    }
-
-    func testChipStaysOutWhenOnlyCoveringAPane() {
-        let chrome = portrait().merging(probe(unfolded: true))
-        XCTAssertNil(ConnectingCoverView.chipStatusRow(chrome: chrome, fillsScreen: false))
-    }
-
-    func testChipStaysOutInANarrowWindow() {
-        let chrome = portrait(width: 330).merging(probe(unfolded: true, topBarWidth: 280))
-        XCTAssertNotNil(chrome.statusRowHeight, "窗口窄但状态行还在，拦住它的是宽度")
-        XCTAssertNil(ConnectingCoverView.chipStatusRow(chrome: chrome, fillsScreen: true))
-    }
-
-    func testChipStaysOutWhenItWouldRunIntoTheStatusBar() {
-        // 屏幕中线 334.5，chip 半宽 64 + 间距 8：右沿 406.5，顶部横条只到 396。
-        let chrome = portrait().merging(probe(unfolded: true, topBarWidth: 380))
-        XCTAssertNotNil(chrome.statusRowHeight)
-        XCTAssertNil(ConnectingCoverView.chipStatusRow(chrome: chrome, fillsScreen: true))
-    }
-
-    func testChipStaysOutOnOtherDevices() {
-        let chrome = portrait().merging(probe(unfolded: false))
-        XCTAssertNil(ConnectingCoverView.chipStatusRow(chrome: chrome, fillsScreen: true))
-    }
 }

@@ -120,7 +120,7 @@ nonisolated enum SSHAuthResolver {
     }
 
     /// 新建连接用：字段快照在调用线程拍好，钥匙串那 3~5 次（有跳板机再翻倍）`SecItemCopyMatching`
-    /// 放到并发线程池里做，不和连接中页的入场动画抢主线程。跳板机凭据缺了报错，不能悄悄当作没有。
+    /// 放到并发线程池里做，不和界面的入场动画抢主线程。跳板机凭据缺了报错，不能悄悄当作没有。
     /// 规则本身见同名同步版。
     @concurrent static func resolveForConnect(
         _ profile: Lookup,

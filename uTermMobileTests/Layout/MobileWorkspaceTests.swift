@@ -176,6 +176,24 @@ final class MobileWorkspaceTests: XCTestCase {
         XCTAssertEqual(ws.tabs.count, 1, "标签由调用方关")
     }
 
+    /// 没有连接中页了（2026-12 用户：「干脆去掉这个中间页面吧」）：点主机直接交给工作区开标签，
+    /// 上一台还没连上时再点别的主机也照开，不再被挡着等前一个连完。
+    func testConnectGoesStraightToTheWorkspaceEvenWhileAnotherIsConnecting() throws {
+        let store = MobileStore()
+        let first = ServerProfile(), second = ServerProfile()
+        first.name = "first"
+        second.name = "second"
+
+        store.requestConnect(first, kind: .terminal)
+        let firstTarget = try XCTUnwrap(store.openTarget)
+        XCTAssertTrue(store.showWorkspace)
+
+        store.requestConnect(second, kind: .sftp, allowDuplicate: true)
+        let secondTarget = try XCTUnwrap(store.openTarget)
+        XCTAssertNotEqual(secondTarget.token, firstTarget.token, "前一个还在连时点的下一台被吞掉了")
+        XCTAssertEqual(secondTarget.kind, .sftp)
+    }
+
     func testStoreTakeOverIncludesFocusMissingFromTheList() throws {
         let store = MobileStore()
         let focus = UUID()
@@ -185,23 +203,7 @@ final class MobileWorkspaceTests: XCTestCase {
         let takeover = try XCTUnwrap(store.remoteTakeover)
         XCTAssertEqual(takeover.sessionIDs, [focus], "刚开的本机 shell 可能还没出现在列表里")
         XCTAssertEqual(takeover.focus, focus)
-        XCTAssertEqual(store.connecting?.remote?.sessionID, focus)
         XCTAssertTrue(store.showWorkspace)
-    }
-
-    func testCancellingTakeoverTearsDownEveryTabItOpened() throws {
-        let store = MobileStore()
-        store.takeOver(macClient(), focus: UUID())
-        let req = try XCTUnwrap(store.connecting)
-        let front = UUID(), other = UUID()
-        req.tabID = front
-        req.companionTabIDs = [other]
-
-        store.cancelConnect()
-
-        XCTAssertEqual(store.teardownTabIDs, [front, other])
-        XCTAssertNil(store.connecting)
-        XCTAssertNil(store.remoteTakeover)
     }
 
     // MARK: - 标签与分屏

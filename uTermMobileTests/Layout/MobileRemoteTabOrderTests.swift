@@ -123,7 +123,6 @@ final class MobileRemoteTabOrderTests: XCTestCase {
 
         let old = macClient()
         old.receiveSessions([info(b, order: nil)])
-        store.cancelConnect()
         store.takeOver(old, focus: b)
         XCTAssertNil(try XCTUnwrap(store.remoteTakeover).order)
     }

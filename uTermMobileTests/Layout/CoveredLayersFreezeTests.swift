@@ -272,7 +272,6 @@ final class CoveredLayersFreezeTests: XCTestCase {
         tab.resumeInPlace(file, command: plan.command, directory: plan.directory, container: container, relay: relay)
         let run = try XCTUnwrap(tab.runs.focused)
         _ = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
-        tab.finishCover(run.id)
         await settle(host, .milliseconds(600))
         let coveredWidth = recordWidth()
         XCTAssertEqual(coveredWidth, shownWidth - 100, accuracy: 2, "记录还挂着（同一个视图），停在被盖住那一刻的宽度")

@@ -19,11 +19,11 @@ extension ClaudeHistoryTab {
     /// 正在跑的终端（工作区算键盘、实时活动、归档、关前确认时要看）。
     var runTerminals: [TermTab] { runs.runs.map(\.terminal) }
 
-    /// 详情此刻露出来、可以打字的终端：在看终端、连接中页已经撤下。键盘归它。
+    /// 详情此刻露出来、可以打字的终端：在看终端。键盘归它。
     var keyboardTerminal: TermTab? {
         // 看着控制台：只有打开了它的终端才有（聊天的输入框自己管焦点）。
         if selectedConsoleID != nil { return shownConsoleTerminal }
-        guard let run = runs.focused, run.showsTerminal, run.isRunning, runCovers[run.id] == nil else { return nil }
+        guard let run = runs.focused, run.showsTerminal, run.isRunning else { return nil }
         return run.terminal
     }
 
@@ -70,9 +70,6 @@ extension ClaudeHistoryTab {
         runRelay = relay
         let term = run.terminal
         term.controller.start(profile: host, container: container, relay: relay)
-        let cover = MConnectRequest(host: host, kind: .terminal, origin: .hosts)
-        cover.terminal = term.controller
-        runCovers[run.id] = cover
         runStartCommands[run.id] = command
         // 程序退出 shell 跟着结束（见类型注释）。
         runCommands[run.id] = command + "; exit"
@@ -98,21 +95,12 @@ extension ClaudeHistoryTab {
         }
     }
 
-    // MARK: 连接中页
+    // MARK: 重试
 
-    /// 连上了（成功态演完）：撤下连接中页，露出终端。
-    func finishCover(_ id: UUID) {
-        runCovers[id] = nil
-    }
-
-    /// 连接中页（或终端的失败页）上的「重试」：同一个终端重连，重新打命令。
+    /// 终端失败页上的「重试」：同一个终端重连，重新打命令。
     func retryRun(_ id: UUID) {
         guard let term = runs.run(id: id)?.terminal else { return }
-        if let cover = runCovers[id] {
-            cover.restart()
-        } else {
-            term.controller.restart()
-        }
+        term.controller.restart()
         type(id)
     }
 
@@ -185,7 +173,6 @@ extension ClaudeHistoryTab {
     func runEnded(_ id: UUID) {
         guard let run = runs.run(id: id) else { return }
         let term = run.terminal
-        runCovers[id] = nil
         // App 重新打开后接回、列表还没读出来就结束了的：要还原的选中改成它的记录（列表读出来之后选上）。
         if case .run(id, _)? = restoredSelection {
             restoredSelection = run.sessionID.map { .record(AgentHistoryPinKey(tool: run.tool, sessionID: $0)) }
@@ -256,7 +243,7 @@ extension ClaudeHistoryTab {
         pollNewSessionsIfNeeded()
     }
 
-    /// 结束一个 run：已退出的「回到记录」、用户「结束会话」、连接中页上的「返回」。还在跑的连接一并关掉。
+    /// 结束一个 run：已退出的「回到记录」、用户「结束会话」、连不上时失败页上的「关闭」。还在跑的连接一并关掉。
     /// 镜像那台 Mac 的会话请 Mac 结束它（同手机上关远控标签时「同时关闭 Mac 上的终端」），这边等 Mac 推来新的 Code 标签页
     /// 再拿掉（`ClaudeHistoryTab+Mirror`）。
     func endRun(_ id: UUID) {
@@ -275,7 +262,7 @@ extension ClaudeHistoryTab {
     @discardableResult
     func moveRunToTab(_ id: UUID, in workspace: MobileWorkspace) -> TermTab? {
         // 镜像那台 Mac 的会话归 Mac 的 Code 标签页管，这边挪不走：请 Mac 挪（`moveMirroredRunToTab`）。
-        guard let run = runs.run(id: id), !run.isMirrored, runCovers[id] == nil else { return nil }
+        guard let run = runs.run(id: id), !run.isMirrored else { return nil }
         let term = run.terminal
         let pane = workspace.paneIndex(containing: self.id).map { workspace.panes[$0].id }
         runs.remove(id)
@@ -290,7 +277,6 @@ extension ClaudeHistoryTab {
         runTyping.removeValue(forKey: id)?.cancel()
         runCommands[id] = nil
         runStartCommands[id] = nil
-        runCovers[id] = nil
         runTitles[id] = nil
         term.controller.resignKeyboard()
         term.controller.close()

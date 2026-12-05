@@ -242,7 +242,6 @@ final class AppStoreScreenshotTests: XCTestCase {
             code.resumeInPlace(codex, command: plan.command, directory: plan.directory, container: container, relay: relay)
             for run in code.runs.runs {
                 _ = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
-                code.finishCover(run.id)
             }
             let login = try XCTUnwrap(model.visibleFiles.first { $0.sessionID == "c-login" })
             code.select(login)

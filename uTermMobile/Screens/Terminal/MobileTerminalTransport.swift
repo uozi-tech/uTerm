@@ -50,7 +50,7 @@ struct MobileTerminalTransportRequest {
 /// `.failed("认证材料解析失败：…")`。
 ///
 /// `async`：生产实现要读钥匙串（每次 3~5 次 `SecItemCopyMatching`，有跳板机再翻倍），
-/// 这段 IPC 放在并发线程池里做，不和连接中页的入场动画抢主线程。
+/// 这段 IPC 放在并发线程池里做，不和工作区的入场动画抢主线程。
 @MainActor
 struct MobileTerminalTransportFactory {
     let make: @MainActor (MobileTerminalTransportRequest) async throws -> any TerminalBackend

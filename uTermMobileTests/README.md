@@ -363,7 +363,7 @@ TerminalScreen().environment(store).environment(relay).environment(sessions)
 
 - **断线**：`await transport.simulateDrop()` → `exitStream` 送一个元素 → 控制器翻 `.disconnected`。
 - **重连**：给工厂**两条**脚本（第一条 `connectFailure` 非空）。第一条失败 → `.failed`
-  → `controller.restart()` → 工厂发第二条。走的是产品自己的重试路径（连接中页「重试」），
+  → `controller.restart()` → 工厂发第二条。走的是产品自己的重试路径（失败页「重试」），
   不是夹具造的。
 - **账本**：`await transport.ledger` 一次拿全（吐出行/字节、上行字节、resize 次数与
   最后尺寸、connect/close 次数）；`await transport.writtenText` 拿上行文本。

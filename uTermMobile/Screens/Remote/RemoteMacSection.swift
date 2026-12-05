@@ -498,7 +498,7 @@ struct RemoteMacSheet: View {
     private func takeOver(focus: UUID) {
         let client = self.client
         let store = self.store
-        // 等面板收起再开，避免连接中页与收起动画叠在一起。
+        // 等面板收起再开，避免工作区展开与收起动画叠在一起。
         afterDismiss { store.takeOver(client, focus: focus) }
         dismiss()
     }
@@ -527,7 +527,7 @@ struct RemoteMacSheet: View {
 }
 
 extension RemoteMacClient {
-    /// 远控标签的 `ServerProfile`（标题、连接中页的名字）：**不入库**的临时对象，只描述 Mac 上那个终端。
+    /// 远控标签的 `ServerProfile`（标题）：**不入库**的临时对象，只描述 Mac 上那个终端。
     /// 传输不读它的连接参数，所以不要求这台服务器已同步到手机；Mac 本机 shell 没有服务器，用这台 Mac 代表。
     /// 「最近连接」这类记账已按 `modelContext == nil` 跳过。
     /// 文件标签挂的临时主机：只用来显示名字，不入库。

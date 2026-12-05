@@ -42,8 +42,6 @@ final class ClaudeHistoryTab: Identifiable {
     // 在标签页里跑着的会话（`ClaudeHistoryTab+Runs`）。扩展里存不了属性，放在这里。
     /// 哪些会话正跑着活终端、详情看哪个（状态机，不沾界面）。
     let runs = CodeRunBoard<TermTab>()
-    /// 各个 run 的连接中页：连上（或失败后用户取消）就拿掉。详情里只盖这一块，不盖列表。
-    var runCovers: [UUID: MConnectRequest] = [:]
     /// 新会话对上记录之后读到的标题（继续的会话标题在 `history.metadata` 里）。
     var runTitles: [UUID: String] = [:]
     /// 建 run 的终端（测试换成接假传输的）。
@@ -184,7 +182,7 @@ final class ClaudeHistoryTab: Identifiable {
     }
 
     /// 在这台主机上新开一个终端标签页，连上、行编辑器起来之后打进 `command`（「继续这个会话」「＋新会话」）。
-    /// 直连主机走连接中页（同「新建终端」，主机密钥要确认也在那里）；配对的 Mac 先请它开一个本机终端（开在 `directory`），
+    /// 直连主机新开一个终端标签页（同「新建终端」）；配对的 Mac 先请它开一个本机终端（开在 `directory`），
     /// 再整台接管、把那个终端放到前台。开不成（那台 Mac 不能新建终端等）抛出来，由界面提示。
     func runInNewTerminal(_ command: String, directory: String, store: MobileStore) async throws {
         guard canResume else { return }

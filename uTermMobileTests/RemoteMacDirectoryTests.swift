@@ -194,8 +194,8 @@ final class RemoteMacDirectoryTests: XCTestCase {
         XCTAssertNil(host.modelContext)
     }
 
-    /// 工作区真的消费接管请求：全部终端开成标签、连接中页跟前台那个，取消时一个不留。
-    func testWorkspaceOpensEveryTerminalAndCancelClosesThemAll() async throws {
+    /// 工作区真的消费接管请求：全部终端开成标签，`focus` 那个在前台。
+    func testWorkspaceOpensEveryTerminalWithTheFocusInFront() async throws {
         let directory = try directory()
         let client = directory.client(for: try XCTUnwrap(directory.pairedMacs.first))
         let store = MobileStore()
@@ -212,18 +212,10 @@ final class RemoteMacDirectoryTests: XCTestCase {
         let ids = [UUID(), UUID(), UUID()]
         store.takeOver(client, focus: ids[1])
         store.remoteTakeover = MRemoteTakeover(client: client, sessionIDs: ids, focus: ids[1])
-        let request = try XCTUnwrap(store.connecting)
         try await waitUntil { workspace.tabs.count == 3 }
 
         XCTAssertEqual(workspace.activeTab?.terminal?.remote?.sessionID, ids[1])
-        XCTAssertEqual(request.tabID, workspace.activeTab?.id)
-        XCTAssertTrue(request.terminal === workspace.activeTab?.terminal?.controller)
-        XCTAssertEqual(request.companionTabIDs.count, 2)
-
-        store.cancelConnect()
-        try await waitUntil { workspace.isEmpty }
-        XCTAssertFalse(store.showWorkspace)
-        XCTAssertTrue(store.teardownTabIDs.isEmpty)
+        XCTAssertTrue(store.showWorkspace)
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

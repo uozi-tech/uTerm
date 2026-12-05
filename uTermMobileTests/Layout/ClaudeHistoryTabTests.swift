@@ -432,7 +432,7 @@ final class ClaudeHistoryTabTests: XCTestCase {
         try await tab.runInNewTerminal(plan.command, directory: plan.directory, store: store)
         XCTAssertEqual(store.openTarget?.kind, .terminal)
         XCTAssertEqual(store.openTarget?.command, plan.command)
-        XCTAssertEqual(store.connecting?.allowDuplicate, true, "总是新开一个终端标签页")
+        XCTAssertEqual(store.openTarget?.allowDuplicate, true, "总是新开一个终端标签页")
 
         XCTAssertEqual(model.newSessionTools(directory: tab.directory), [.claude, .codex, .antigravity], "不止一种：先选工具")
         let directory = try XCTUnwrap(tab.directory)

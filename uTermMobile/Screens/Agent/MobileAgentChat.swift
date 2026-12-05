@@ -520,7 +520,7 @@ private extension View {
 }
 
 /// Agent 的在途驱动 Task 集合（提交 / 批准 / 跳过）。`TermTab` 持有一份，会话关闭
-/// （`closeTab` / 连接中页取消）时先 `AssistantModel.dispose()`，再 `cancelAll()`，停止模型请求
+/// （`closeTab`）时先 `AssistantModel.dispose()`，再 `cancelAll()`，停止模型请求
 /// 和自动续轮。已经发往服务器的命令保留结果收尾，取消驱动任务不表示远端进程已停止。
 /// **只在显式关闭路径取消**（不挂 `onDisappear`——横屏切换 size class 重建外壳时视图会
 /// disappear，但会话仍存活）。

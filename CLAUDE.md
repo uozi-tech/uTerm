@@ -155,7 +155,7 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
 - **命名**：共享类型别用 SwiftUI / 系统已有的名字（如 `PreferenceKey`）——会在模块里遮住系统类型，iOS 侧编译失败，
   mac 侧可能还看不出来。
 - **还没合的**（两端规则本来就不同，合了会改行为）：终端的退出流监听与断开 / 重连状态机（mac 只把 `.connected`
-  翻成断开并持续监听；iOS 首个事件就停、配合连接中页）；CLI 的 `injectInput` 仍直接 `await backend.write`
+  翻成断开并持续监听；iOS 首个事件就停）；CLI 的 `injectInput` 仍直接 `await backend.write`
   （要等写入落地，不能进输入队列）；`StartupMaintenance.run` 两端时机不同，各留在入口。端口转发与 CLI 控制通道的
   钥匙串仍在主线程同步读（会话屏障要求同步创建）。
   终端换引擎之后：输出泵、影子终端、镜像快照、程序状态是两端同一份。还分开的是

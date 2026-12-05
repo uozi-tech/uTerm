@@ -220,7 +220,7 @@ final class MobileFixturesTerminalTests: XCTestCase {
     }
 
     /// 重连：第一条传输 `connect()` 抛错 → `.failed` → `restart()` → 第二条连上。
-    /// 走的是产品自己的重试路径（连接中页「重试」按钮），不是夹具自己造的。
+    /// 走的是产品自己的重试路径（失败页「重试」按钮），不是夹具自己造的。
     func testFailThenRestartReconnects() async throws {
         let (c, h, relay) = try host()
         let (controller, handles) = MobileFakeTerminal.controller(
