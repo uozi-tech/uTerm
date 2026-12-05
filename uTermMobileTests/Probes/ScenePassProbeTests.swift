@@ -16,6 +16,7 @@ import XCTest
 /// `run`（配 `code`：继续选中的会话，右边换成终端、记录压在下面；默认不带）、
 /// `agent`（配了模型服务：终端标签页里藏着的 Agent 对话带输入区；默认不带）。`UTERM_PASS_TERMINALS`：终端标签页开几个（默认 2）。
 /// `UTERM_PASS_HOLD=0`：关掉「后台期间不跟着系统翻外观」当对照。
+/// `UTERM_PASS_BGHOLD=1`（`testScenePassCost`）：两层外壳按「刚进后台」定住，量转向那几遍还剩多少。
 /// `UTERM_PASS_SEED`：主机页的数据规模（`smoke` / `realistic`，默认 `realistic`）。
 /// 默认跳过（测量门）：`TEST_RUNNER_UTERM_MEASURE=1` 打开，单独跑。
 ///
@@ -28,6 +29,15 @@ import XCTest
 /// Code 标签页不在屏上时定住之后，换外观 231–312 → 32–79 ms，转向 260–284 → 139–158 ms，挂载 1.8 → 1.1 秒。
 /// 真切后台（`testBackgroundingCost`，系统把外观翻过去再翻回来）：进后台后 8 秒里主线程 CPU 约 900 → 280–410 ms，
 /// 最长一次卡 510–598 → 170–203 ms；回前台后 5 秒 CPU 397–667 → 178–318 ms（空转对照约 280–470 ms / 8 秒）。
+///
+/// 第三轮（同一套、机器空）：两层外壳按「刚进后台」定住（`UTERM_PASS_BGHOLD=1`，`MFreezableHostController`）之后，
+/// 每一遍转向「最长一次连续忙」143–156 → 26–88 ms，之后 3 秒的主线程 CPU 261–464 → 105–294 ms。
+/// 实机（Duo，App 刚装好重开、标签页不多的轻状态）开和关都在 0.5 秒以内，分不出差别；标签页多的重状态没有对照读数。
+///
+/// `testQuietUpdateCost`：没人动界面时还在发生的事各要多少（另一个上下文存盘模拟 iCloud 导入、终端里的程序报状态）。
+/// 模拟器上单次都不贵：改一台主机约 +30 ms，每台主机原样再存一遍约 +130 ms，程序状态变一次约 +20–40 ms
+/// （空转对照约 115 ms / 3 秒）。实机离开 App 后 30–41 秒里断续忙的约 2.7 秒是很多次这类更新叠起来的
+/// （Mac 推来的程序状态、Code 标签页跟着记录、额度刷新、iCloud 导入叫醒主机页），没有单独一处大头。
 @MainActor
 final class ScenePassProbeTests: XCTestCase {
     private typealias F = MobileClaudeFixture
@@ -159,6 +169,8 @@ final class ScenePassProbeTests: XCTestCase {
         let window: UIWindow
         let host: Host
         let tag: String
+        let container: ModelContainer
+        let terminals: [TermTab]
         let restore: () -> Void
     }
 
@@ -257,7 +269,7 @@ final class ScenePassProbeTests: XCTestCase {
         try await Task.sleep(for: .seconds(3))
         window.endEditing(true)
         try await Task.sleep(for: .seconds(1))
-        return Mounted(scene: scene, window: window, host: host, tag: tag) {
+        return Mounted(scene: scene, window: window, host: host, tag: tag, container: container, terminals: terminals) {
             window.rootViewController = original
             window.overrideUserInterfaceStyle = originalStyle
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
@@ -295,7 +307,21 @@ final class ScenePassProbeTests: XCTestCase {
             ("再转横屏", { rotate(.landscapeRight) }),
             ("再转竖屏", { rotate(.portrait) }),
         ]
+        // `UTERM_PASS_BGHOLD=1`：当成刚进后台（`MFreezableHostController`），量两层外壳定住时每一遍还剩多少。
+        // 每一步前重新起算，免得量到一半到点放开。
+        let holdsInBackground = environment["UTERM_PASS_BGHOLD"] == "1"
+        func holdAsBackgrounded() {
+            guard holdsInBackground else { return }
+            var queue: [UIView] = [host.view]
+            while !queue.isEmpty {
+                let view = queue.removeFirst()
+                (view.next as? MobileTabShellController)?.setBackgroundHold(true)
+                (view.next as? WorkspaceSlideController)?.setBackgroundHold(true)
+                queue.append(contentsOf: view.subviews)
+            }
+        }
         for (name, trigger) in steps {
+            holdAsBackgrounded()
             let reading = await measure(trigger)
             print(String(format: "%@ %@：之后 3s 主线程 CPU %.0fms，最长一次连续忙 %.0fms，窗口 %.0f×%.0f", tag, name,
                          reading.cpuMS, reading.longestMS, window.bounds.width, window.bounds.height))
@@ -396,6 +422,106 @@ final class ScenePassProbeTests: XCTestCase {
         }
     }
 
+    /// 这一段里抄到的栈：我们自己的符号各出现在多少份里（一份栈里只算一次），取最多的那些；再把卡得最久的那一次从根列出来。
+    private static func printHotSpots(_ sampler: MainThreadStallSampler, tag: String, label: String) {
+        let samples = sampler.drain()
+        var counts: [String: Int] = [:]
+        for sample in samples {
+            for symbol in Set(sample.frames.map(MainThreadStallSampler.symbol)) where symbol.hasPrefix("uTermMobile.") {
+                counts[symbol, default: 0] += 1
+            }
+        }
+        print("\(tag) \(label)：抄到 \(samples.count) 份栈")
+        for (symbol, count) in counts.sorted(by: { $0.value > $1.value }).prefix(40) where !symbol.contains("entry_point") {
+            print("\(tag) 　\(count) \(symbol.prefix(210))")
+        }
+        // 卡得最久的那一次：从根往叶子列出来，看是谁起的头（系统的 scene 更新、我们自己改了状态……）。
+        if let worst = samples.max(by: { $0.busyMS < $1.busyMS }) {
+            print(String(format: "%@ %@：最长一次卡到 %.0fms 时的栈（根在前）", tag, label, worst.busyMS))
+            let names = worst.frames.reversed().map(MainThreadStallSampler.symbol)
+                .filter { !$0.hasPrefix("XCTestCore") && !$0.hasPrefix("libXCTest") }
+            for name in names.prefix(70) { print("\(tag) 　· \(name.prefix(170))") }
+        }
+    }
+
+    /// App 在后台（和前台）时界面上没人动、但还在发生的事，各要多少主线程、是谁在重算：
+    /// - iCloud 导入数据：SwiftData 把读过模型的视图叫醒。用另一个上下文存盘来模拟（改一台主机、每台主机原样再存一遍、
+    ///   存一条和界面无关的记录）；
+    /// - 开着的会话：终端里的程序报状态（OSC 7501）、改标题。
+    /// 实机（iPhone Duo，2026-12-05）离开 App 后的 30–41 秒里主线程断续忙了约 2.7 秒，就是这两类。
+    /// 开关：`UTERM_MEASURE=1` + `UTERM_PASS_UPDATES=1`。
+    func testQuietUpdateCost() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["UTERM_MEASURE"] == "1", environment["UTERM_PASS_UPDATES"] == "1" else {
+            throw XCTSkip("测量探针：设 UTERM_MEASURE=1、UTERM_PASS_UPDATES=1 才跑")
+        }
+        let mounted = try await mount(environment)
+        defer { mounted.restore() }
+        let (tag, container, terminals) = (mounted.tag, mounted.container, mounted.terminals)
+        let sampler = MainThreadStallSampler(threshold: 0.012, interval: 0.003)
+        sampler.start()
+        defer { sampler.stop() }
+
+        /// 在别的线程、别的上下文里改完存盘，等它存完。
+        func elsewhere(_ edit: @escaping @Sendable (ModelContext) throws -> Void) async {
+            await Task.detached {
+                let context = ModelContext(container)
+                do {
+                    try edit(context)
+                    try context.save()
+                } catch {
+                    print("[scene-pass] 另一个上下文存盘失败：\(error)")
+                }
+            }.value
+        }
+        /// 像后端输出一样喂给这个标签页的终端。
+        func feed(_ tab: TermTab?, _ sequence: String) {
+            tab?.controller.terminal.feed(Data(sequence.utf8))
+        }
+        func status(_ tab: TermTab?, _ state: String) { feed(tab, "\u{1b}]7501;state=\(state):app=claude-code\u{1b}\\") }
+        let steps: [(String, () async -> Void)] = [
+            ("什么都不做", {}),
+            ("改一台主机的上次连接时间", {
+                await elsewhere { context in
+                    let hosts = try context.fetch(FetchDescriptor<ServerProfile>(sortBy: [SortDescriptor(\.sortOrder)]))
+                    hosts.last?.lastConnectedAt = Date()
+                }
+            }),
+            ("每台主机原样再存一遍", {
+                await elsewhere { context in
+                    for host in try context.fetch(FetchDescriptor<ServerProfile>()) { host.name = host.name }
+                }
+            }),
+            ("存一条主机密钥记录（界面上没人看）", { await elsewhere { $0.insert(KnownHost()) } }),
+            ("不在屏上的终端标签页：程序开始工作", { status(terminals.last, "working") }),
+            ("不在屏上的终端标签页：程序做完了", { status(terminals.last, "done") }),
+            ("不在屏上的终端标签页：状态来回变 10 次", {
+                for round in 0 ..< 10 {
+                    status(terminals.last, round % 2 == 0 ? "working" : "idle")
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }),
+            ("不在屏上的终端标签页：改标题", { feed(terminals.last, "\u{1b}]2;claude — deploy\u{07}") }),
+            ("在屏上的终端标签页：程序开始工作", { status(terminals.first, "working") }),
+        ]
+        for (name, step) in steps {
+            _ = sampler.drain()
+            let cpu = ProbeMetrics.threadCPUSeconds()
+            let start = CACurrentMediaTime()
+            var last = start, longest = 0.0
+            await step()
+            while CACurrentMediaTime() - start < 3 {
+                try? await Task.sleep(for: .milliseconds(20))
+                let now = CACurrentMediaTime()
+                longest = max(longest, now - last - 0.02)
+                last = now
+            }
+            print(String(format: "%@ %@：之后 3s 主线程 CPU %.0fms，最长一次连续忙 %.0fms", tag, name,
+                         (ProbeMetrics.threadCPUSeconds() - cpu) * 1000, longest * 1000))
+            Self.printHotSpots(sampler, tag: tag, label: name)
+        }
+    }
+
     /// 真的把 App 切到后台再切回来，量系统那一串操作（拍切换器快照：换外观、转向，各做一遍再改回来）期间主线程忙了多久。
     ///
     /// 用例自己切不了后台，由外面的脚本切：打印 `[bg-pass] ready` 之后，脚本在模拟器上打开「设置」
@@ -457,27 +583,7 @@ final class ScenePassProbeTests: XCTestCase {
         let sampler = MainThreadStallSampler(threshold: 0.012, interval: 0.003)
         sampler.start()
         defer { sampler.stop() }
-        /// 这一段里抄到的栈：我们自己的符号各出现在多少份里（一份栈里只算一次），取最多的那些。
-        func hotSpots(_ label: String) {
-            let samples = sampler.drain()
-            var counts: [String: Int] = [:]
-            for sample in samples {
-                for symbol in Set(sample.frames.map(MainThreadStallSampler.symbol)) where symbol.hasPrefix("uTermMobile.") {
-                    counts[symbol, default: 0] += 1
-                }
-            }
-            print("\(tag) \(label)：抄到 \(samples.count) 份栈")
-            for (symbol, count) in counts.sorted(by: { $0.value > $1.value }).prefix(40) where !symbol.contains("entry_point") {
-                print("\(tag) 　\(count) \(symbol.prefix(210))")
-            }
-            // 卡得最久的那一次：从根往叶子列出来，看是谁起的头（系统的 scene 更新、我们自己改了状态……）。
-            if let worst = samples.max(by: { $0.busyMS < $1.busyMS }) {
-                print(String(format: "%@ %@：最长一次卡到 %.0fms 时的栈（根在前）", tag, label, worst.busyMS))
-                let names = worst.frames.reversed().map(MainThreadStallSampler.symbol)
-                    .filter { !$0.hasPrefix("XCTestCore") && !$0.hasPrefix("libXCTest") }
-                for name in names.prefix(70) { print("\(tag) 　· \(name.prefix(170))") }
-            }
-        }
+        func hotSpots(_ label: String) { Self.printHotSpots(sampler, tag: tag, label: label) }
         // 对照：什么都不做的 8 秒（心跳、抄栈线程、界面自己的定时器各占多少）。
         do {
             let (start, cpu) = (CACurrentMediaTime(), ProbeMetrics.threadCPUSeconds())
