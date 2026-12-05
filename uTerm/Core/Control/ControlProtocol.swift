@@ -129,6 +129,19 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
     /// 那台设备给这台 Mac 开放了哪些目录（整台 Mac，还是几个共享文件夹）。
     case macShares = "mac-shares"
 
+    // 远程 Mac 的屏幕（computer use）：每次会话由用户在 uTerm 里点一次「允许」（`ControlScreenGrants`），
+    // 不受「允许执行命令与写入」管。那台 Mac 要开着「允许远程桌面」。
+    /// 截一张图（`mac.screen` 带回尺寸与 base64）。
+    case macScreen = "mac-screen"
+    /// 那台 Mac 上此刻的窗口。
+    case macWindows = "mac-windows"
+    /// 光标位置。
+    case macCursor = "mac-cursor"
+    /// 点击 / 移动 / 拖动 / 滚动 / 按键 / 打字 / 切窗口 / 等一会儿（`mac.act`）。
+    case macAct = "mac-act"
+    /// 放掉命令行握着的连接，结束屏幕授权。
+    case macRelease = "mac-release"
+
     // 控制台聊天（`console.sock`，不是 `control.sock`）：Claude Code 拉起的桥接进程与 uTerm 的聊天窗口之间。
     // 只在控制台的 socket 上服务（`ConsoleChatService`），`control.sock` 上一律回 `invalid_request`。
     // 设计见 `docs/console-runtime.md`，载荷见 `ConsoleWire.swift`。
@@ -168,6 +181,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .disconnect,
              .macs, .macLs, .macStat, .macCat, .macGet, .macRead, .macGrep, .macFind, .macTree,
              .macHash, .macDu, .macDf, .macReadlink, .macXattr, .macWaitChange, .macShares,
+             .macScreen, .macWindows, .macCursor, .macAct, .macRelease,
              .consoleHello, .consolePoll, .consolePost, .consoleFetch:
             return false
         }
@@ -205,7 +219,8 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
         case .macs, .macRun, .macLs, .macStat, .macCat, .macGet, .macPut, .macMkdir, .macRm, .macRmdir,
              .macMv, .macChmod, .macRead, .macGrep, .macFind, .macTree, .macHash, .macDu, .macDf,
              .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macReadlink, .macTouch,
-             .macXattr, .macWaitChange, .macShares:
+             .macXattr, .macWaitChange, .macShares,
+             .macScreen, .macWindows, .macCursor, .macAct, .macRelease:
             return .mac
         case .consoleHello, .consolePoll, .consolePost, .consoleFetch:
             return .console
@@ -1141,6 +1156,34 @@ nonisolated public enum ControlErrorCode: String, Codable, Sendable, CaseIterabl
     /// `relay-install-command`：这个 uTerm 构建没有配置中继的发布地址（公开构建默认如此）。
     case relay_release_unavailable
 
+    // 远程 Mac 的屏幕（computer use）
+    /// 用户在 uTerm 里拒绝了这次屏幕操作。**不要自动重试**，先问用户。
+    case authorization_denied
+    /// 90 秒没人在 uTerm 里点「允许」。
+    case authorization_timeout
+    /// 那台 Mac 上的 uTerm 太旧，不认屏幕会话。
+    case mac_too_old
+    /// 那台 Mac 没打开「允许远程桌面」。
+    case desktop_disabled
+    /// 那台 Mac 上的 uTerm 没有屏幕录制授权。
+    case screen_permission
+    /// 那台 Mac 上的「uTerm 远程控制」没有辅助功能授权：只能截图。
+    case no_control
+    /// 那台 Mac 上有人点了指示条上的「停止」。**不要自动重试**，告诉用户。
+    case stopped_on_mac
+    /// 这台 Mac 上有人点了指示条上的「停止」。**不要自动重试**，告诉用户。
+    case grant_stopped
+    case screen_locked
+    /// 屏上有系统验证框（Touch ID / 密码）。
+    case auth_prompt
+    /// 安全输入开着（密码框）：不替程序打字。
+    case secure_input
+    /// 有人正在操作那台 Mac：等几秒再试。
+    case user_active
+    case window_gone
+    case invalid_key
+    case capture_failed
+
     // 服务端兜底
     case handler_timeout
     /// 并发客户端超过 `ControlServer.maxActiveClients`，连接在读请求前就被拒。
@@ -1352,6 +1395,12 @@ nonisolated public struct ControlProgressEvent: Codable, Sendable, Equatable {
     public var done: [ControlByteRange]
 }
 
+/// 处理途中给客户端的一句提示：`{"event":"notice","notice":"awaiting_approval"}`。客户端打到 stderr，不进 `--json` 的输出。
+nonisolated public struct ControlNoticeEvent: Codable, Sendable, Equatable {
+    public var event = "notice"
+    public var notice: String
+}
+
 // MARK: - 远程 Mac
 
 /// `mac-*` 动作的参数。全部可选；哪个动作用哪些见 `skills/uterm/references/mac.md`。
@@ -1384,10 +1433,114 @@ nonisolated public struct ControlMacArguments: Codable, Sendable, Equatable {
     /// 发命令的程序在哪个终端里（`UTERM_SESSION_ID`，uTerm 开本机终端时写进环境变量）。没给 `target` 时，
     /// 目标就是此刻接管着这个终端的那台设备；`macs` 也凭它标出「当前」的那台。
     public var session: String?
+    /// 屏幕动作：调用方自称的名字（`--agent` / `UTERM_AGENT_NAME`），只显示在授权面板上作参考。
+    public var agent: String?
+    /// 屏幕动作：操作哪块屏、截多大。
+    public var screen: ControlMacScreenArguments?
+    /// `mac-act`：做什么。
+    public var act: ControlMacScreenAction?
 
     public init(target: String? = nil) {
         self.target = target
     }
+}
+
+/// 屏幕动作共用的参数。
+nonisolated public struct ControlMacScreenArguments: Codable, Sendable, Equatable {
+    /// 只操作这个窗口（`mac windows` 里的 id）。不写 = 显示器。
+    public var window: UInt32?
+    /// 哪块显示器。不写 = 主显示器。
+    public var display: UInt32?
+    /// 截图的长边上限（像素），缺省 1456。
+    public var maxLongEdge: Int?
+    /// 只截这一块：截图像素 `[x, y, w, h]`（`norm` 时是 0…1）。坐标基准仍是整屏截图。
+    public var region: [Double]?
+    public var jpeg: Bool?
+    public var noCursor: Bool?
+    /// 坐标是 0…1 的归一化值，不是截图像素。
+    public var norm: Bool?
+    /// 动作做完顺带截一张。
+    public var shot: Bool?
+    /// 做完等多久再回（毫秒）。
+    public var settleMillis: Int?
+
+    public init() {}
+}
+
+/// `mac-act` 的动作。坐标缺省是最近一次整屏截图的像素（`norm` 时是 0…1）。
+nonisolated public struct ControlMacScreenAction: Codable, Sendable, Equatable {
+    /// `move` / `click` / `down` / `up` / `drag` / `scroll` / `key` / `type` / `focus` / `wait`。
+    public var kind: String
+    public var x: Double?
+    public var y: Double?
+    /// `drag` 的路径：`[[x, y], …]`，至少两个点。
+    public var path: [[Double]]?
+    /// `left` / `right` / `middle`。
+    public var button: String?
+    /// `click` 的次数：1 / 2 / 3。
+    public var count: Int?
+    public var modifiers: [String]?
+    /// `scroll`：`up` / `down` / `left` / `right`。
+    public var direction: String?
+    /// `scroll` 的格数（`pixels` 时是点）。
+    public var amount: Double?
+    public var pixels: Bool?
+    /// `key` 的组合键，如 `cmd+shift+t`、`return`。
+    public var combo: String?
+    public var repeatCount: Int?
+    /// `key` 按住多久（毫秒）。
+    public var holdMillis: Int?
+    public var text: String?
+    /// `focus` 的窗口。
+    public var windowID: UInt32?
+    /// `wait` 等多久、`drag` 拖多久（毫秒）。
+    public var millis: Int?
+
+    public init(kind: String) {
+        self.kind = kind
+    }
+}
+
+/// 截图的结果。图片默认由客户端写成文件，`--json` 里只给路径；`base64` 是原文。
+nonisolated public struct ControlMacScreenPayload: Codable, Sendable, Equatable {
+    public var width: Int
+    public var height: Int
+    /// `png` / `jpeg`。
+    public var format: String
+    public var base64: String
+    /// 截的是哪一块（截图基准的像素 `[x, y, w, h]`）；nil = 整个目标。
+    public var region: [Double]?
+}
+
+/// 屏幕动作的目标与状态（每个屏幕动作都带）。
+nonisolated public struct ControlMacScreenState: Codable, Sendable, Equatable {
+    /// 目标的点尺寸。
+    public var width: Double
+    public var height: Double
+    /// 坐标基准：最近一次整屏截图的像素尺寸。
+    public var baseWidth: Int
+    public var baseHeight: Int
+    public var window: UInt32?
+    public var windowTitle: String?
+    public var display: UInt32
+    /// 能不能操作（那台 Mac 有辅助功能授权）。
+    public var canControl: Bool
+    /// 光标在截图基准上的像素位置。
+    public var cursorX: Double?
+    public var cursorY: Double?
+    public var locked: Bool?
+    /// 有人正在操作那台 Mac。
+    public var humanActive: Bool?
+    /// 授权给了哪个程序（这台 Mac 上核过的进程名）。
+    public var agent: String?
+}
+
+nonisolated public struct ControlMacWindow: Codable, Sendable, Equatable {
+    public var id: UInt32
+    public var app: String
+    public var title: String
+    public var width: Double
+    public var height: Double
 }
 
 nonisolated public struct ControlMacSnapshot: Codable, Sendable, Equatable {
@@ -1462,6 +1615,12 @@ nonisolated public struct ControlMacPayload: Codable, Sendable, Equatable {
     public var names: [String]?
     public var truncated: Bool?
     public var timedOut: Bool?
+    /// 屏幕动作：截图。
+    public var screen: ControlMacScreenPayload?
+    /// 屏幕动作：目标与状态。
+    public var screenState: ControlMacScreenState?
+    /// `mac-windows`。
+    public var windows: [ControlMacWindow]?
 
     public init() {}
 }

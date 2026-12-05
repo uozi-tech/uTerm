@@ -1,0 +1,121 @@
+import AppKit
+import SwiftUI
+import UDesignKit
+
+/// 命令行里的程序第一次要看 / 操作某台配对过的 Mac 的屏幕时弹的面板：「允许 claude 查看并操作「工作室 Mac」的屏幕？」。
+/// 同 `RemoteDeviceGroupPrompt` 是独立的浮动面板（没开任何窗口也能弹），不激活 App。
+/// 状态都在 `ControlScreenGrants`（排队的请求只显示第一个），这里只管显示与转发点按。
+@MainActor
+final class ControlScreenGrantPanel {
+    private let grants: ControlScreenGrants
+    private var panel: NSPanel?
+    private var shown: UUID?
+
+    init(grants: ControlScreenGrants) {
+        self.grants = grants
+        observe()
+    }
+
+    private func observe() {
+        withObservationTracking {
+            _ = grants.pending
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.update()
+                    self?.observe()
+                }
+            }
+        }
+        update()
+    }
+
+    private func update() {
+        guard let request = grants.pending else {
+            close()
+            return
+        }
+        guard shown != request.id else { return }
+        close()
+        shown = request.id
+        let grants = self.grants
+        let hosting = NSHostingView(rootView: ControlScreenGrantView(request: request) { allow in
+            await grants.respond(request.id, allow: allow)
+        })
+        hosting.frame.size = hosting.fittingSize
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
+                            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.contentView = hosting
+        panel.center()
+        panel.orderFrontRegardless()
+        self.panel = panel
+    }
+
+    private func close() {
+        panel?.orderOut(nil)
+        panel = nil
+        shown = nil
+    }
+}
+
+struct ControlScreenGrantView: View {
+    let request: ControlScreenGrants.Request
+    let respond: (Bool) async -> Void
+    @State private var answered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "cursorarrow.motionlines")
+                    .font(.system(size: 22))
+                    .foregroundStyle(UD.accent)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("允许「\(request.caller.name)」查看并操作「\(request.macName)」的屏幕？")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(UD.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("它会截取那台 Mac 的屏幕、移动鼠标、点按与打字，直到它退出、闲置 15 分钟，或你点「停止」。那台 Mac 上会一直显示提示条。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(UD.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(callerLine)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(UD.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(false) }
+                UDButton(title: String(localized: "允许", comment: "允许程序操作远程 Mac 的屏幕"), style: .primary) { answer(true) }
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .background(UD.panel)
+    }
+
+    private var callerLine: String {
+        let base = String(localized: "发起的程序：\(request.caller.name)（进程 \(String(request.caller.pid))）")
+        guard let claimed = request.caller.claimedName, !claimed.isEmpty, claimed != request.caller.name else { return base }
+        return base + "\n" + String(localized: "它自称「\(claimed)」，仅供参考")
+    }
+
+    private func answer(_ allow: Bool) {
+        guard !answered else { return }
+        answered = true
+        // 解锁没过（应用锁）时请求还在：放开按钮，可以再点。
+        Task {
+            await respond(allow)
+            answered = false
+        }
+    }
+}

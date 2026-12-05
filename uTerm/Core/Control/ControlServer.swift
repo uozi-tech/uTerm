@@ -461,7 +461,7 @@ nonisolated final class ControlServer: @unchecked Sendable {
         let context: ControlRequestContext
         do {
             let (data, passed) = try readRequest(from: clientFD)
-            context = ControlRequestContext(fileDescriptors: passed)
+            context = ControlRequestContext(fileDescriptors: passed, peerPID: Self.peerPID(of: clientFD))
             do {
                 request = try ControlProtocol.decodeRequest(data)
             } catch {
@@ -733,6 +733,14 @@ nonisolated final class ControlServer: @unchecked Sendable {
 
     /// 一条请求最多随附几个 fd（现在只用得到 1 个：本地文件）。
     private static let maxPassedFDs = 2
+
+    /// 对端进程（`utermctl`）的 pid。屏幕授权按它往上找出真正发命令的程序（`ControlScreenGrants`）。
+    static func peerPID(of fd: Int32) -> Int32? {
+        var pid: pid_t = 0
+        var length = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0, pid > 0 else { return nil }
+        return pid
+    }
 
     /// 从 `recvmsg` 的控制缓冲里抠出 `SCM_RIGHTS` 的 fd。Darwin 的 `cmsghdr` 是 12 字节，
     /// `CMSG_DATA` 紧跟其后（4 字节对齐）。收到的 fd 一律设 `FD_CLOEXEC`。

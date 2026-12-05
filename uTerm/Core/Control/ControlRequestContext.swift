@@ -21,9 +21,21 @@ nonisolated final class ControlRequestContext: @unchecked Sendable {
     private var totalBytes: Int64?
     private var done: [ControlByteRange] = []
     private var dirty = false
+    private var notices: [String] = []
+    /// 发请求的那个进程（`utermctl`）的 pid：accept 后用 `LOCAL_PEERPID` 取到的。取不到为 nil。
+    let peerPID: Int32?
 
-    init(fileDescriptors: [Int32]) {
+    init(fileDescriptors: [Int32], peerPID: Int32? = nil) {
         self.fds = fileDescriptors
+        self.peerPID = peerPID
+    }
+
+    /// 处理途中给客户端的一句提示（`ControlNotice`，如「在等用户允许」）。下一拍随进度行写出去。
+    func postNotice(_ notice: String) {
+        lock.withLock {
+            guard !notices.contains(notice) else { return }
+            notices.append(notice)
+        }
     }
 
     /// 取走随请求交来的第一个 fd（所有权随之转移）。没有就是 nil。
@@ -59,6 +71,11 @@ nonisolated final class ControlRequestContext: @unchecked Sendable {
 
     /// 取走自上次以来的进度，编成一行（带结尾 `\n`）。没有新东西返回 nil。
     func drainProgress() -> Data? {
+        let notice: String? = lock.withLock { notices.isEmpty ? nil : notices.removeFirst() }
+        if let notice, var data = try? JSONEncoder().encode(ControlNoticeEvent(notice: notice)) {
+            data.append(UInt8(ascii: "\n"))
+            return data
+        }
         let event: ControlProgressEvent? = lock.withLock {
             guard dirty else { return nil }
             defer {

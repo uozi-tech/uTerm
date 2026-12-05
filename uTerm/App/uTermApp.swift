@@ -52,6 +52,8 @@ struct uTermApp: App {
     /// 配对审批面板。独立 NSPanel，无窗口的后台模式下也能弹。
     private let remotePairingPrompt: RemotePairingPrompt?
     private let remoteDesktopIndicator: RemoteDesktopIndicator?
+    /// 本机程序操作配对过的 Mac 的屏幕：授权面板与指示条。
+    private let controlScreenPanels: (ControlScreenGrantPanel, ControlScreenGrantIndicator)?
     @State private var lockModel: AppLockModel
     /// 启动行为每个 app 进程只消费一次；显式重开 Welcome 时不再重复恢复会话。
     private let startupBehaviorGate = StartupBehaviorGate()
@@ -99,7 +101,8 @@ struct uTermApp: App {
         NSApplication.shared.appearance = (AppearancePreference(rawValue: raw) ?? .system).nsAppearance
         // 启动引导第 5–6 步：应用锁（mac 缺键视作开，见 `AppLockPreference`）→ 拉共享偏好。
         // 锁屏遮罩与首次验证由各 Scene 上的 .appLockGate(lockModel) 驱动。
-        _lockModel = State(initialValue: AppBootstrap.finishCore(core))
+        let lock = AppBootstrap.finishCore(core)
+        _lockModel = State(initialValue: lock)
 
         // App.init runs before SwiftUI installs State storage. Bootstrap with local
         // references, then give the same instances to the scenes through State.
@@ -147,6 +150,14 @@ struct uTermApp: App {
         _deviceGroupService = State(initialValue: deviceGroup)
         deviceGroupPrompt = BackgroundLaunchMode.isRunningInTestHost ? nil : RemoteDeviceGroupPrompt(service: deviceGroup)
         remoteDesktopIndicator = showsRemotePanels ? RemoteDesktopIndicator(server: remoteServer) : nil
+        // 命令行里的程序要看 / 操作配对过的 Mac 的屏幕：每次一问的面板与「正在操作」指示条。点「允许」时 uTerm 锁着就先解锁。
+        let screenGrants = ControlScreenGrants()
+        screenGrants.confirmUnlocked = {
+            if !lock.isUnlocked { await lock.authenticate() }
+            return lock.isUnlocked
+        }
+        controlScreenPanels = BackgroundLaunchMode.isRunningInTestHost
+            ? nil : (ControlScreenGrantPanel(grants: screenGrants), ControlScreenGrantIndicator(grants: screenGrants))
 
         // IPC must exist even when no SwiftUI scene is visible. The opener is installed later,
         // because `openWindow` is a scene environment action; all headless operations are ready now.
@@ -164,7 +175,7 @@ struct uTermApp: App {
                 forwardingCoordinator: forwardingCoordinator,
                 registry: terminalRegistry,
                 relay: remoteServer,
-                macs: ControlMacSessions(directory: remoteMacs, host: remoteServer)
+                macs: ControlMacSessions(directory: remoteMacs, host: remoteServer, screenGrants: screenGrants)
             )
             LaunchForwardingBootstrap.start(
                 modelContainer: modelContainer,
@@ -207,7 +218,10 @@ struct uTermApp: App {
                 if settings.isEnabled { remoteServer.start() } else { remoteServer.stop() }
                 remoteServer.updateInternetAccess(enabled: settings.isEnabled && settings.isInternetEnabled,
                                                   keepAwake: settings.keepsAwakeForInternet)
-                if !settings.isDesktopEnabled { remoteServer.endDesktop(reason: String(localized: "Mac 上关闭了远程桌面")) }
+                if !settings.isDesktopEnabled {
+                    remoteServer.endDesktop(reason: String(localized: "Mac 上关闭了远程桌面"))
+                    remoteServer.endComputerUse()
+                }
                 remoteServer.desktopSettingsChanged()
                 if !settings.isDesktopAudioEnabled { remoteServer.endDesktopAudio(reason: String(localized: "Mac 上关闭了「允许传输声音」")) }
             }

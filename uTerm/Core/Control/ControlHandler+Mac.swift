@@ -13,6 +13,9 @@ extension ControlHandler {
         guard let macs = deps.macs else {
             throw ControlFailure(code: .app_not_ready, message: String(localized: "远程 Mac 的入口还没准备好，稍后重试"))
         }
+        if Self.screenActions.contains(request.action) {
+            return try await handleMacScreen(request, macs: macs)
+        }
         let arguments = request.mac ?? ControlMacArguments()
         let caller = arguments.session.flatMap(UUID.init(uuidString:))
         if request.action == .macs {

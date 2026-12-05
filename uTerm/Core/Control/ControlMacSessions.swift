@@ -14,6 +14,15 @@ protocol ControlRemoteMacs: AnyObject {
     func finished(_ session: ControlMacSession)
     /// 放掉命令行握着的连接。`needle` 为 nil 全放。回放掉了几条。
     func release(_ needle: String?) -> Int
+    /// 屏幕动作（`mac screen` / `mac click` …）的会话与授权。nil = 不提供（测试里不需要时）。
+    var screens: ControlMacScreens? { get }
+    /// `mac release`：结束屏幕授权、关掉屏幕会话，再放掉连接。回放掉了几条连接。
+    func releaseScreen(_ needle: String?) -> Int
+}
+
+extension ControlRemoteMacs {
+    var screens: ControlMacScreens? { nil }
+    func releaseScreen(_ needle: String?) -> Int { release(needle) }
 }
 
 nonisolated enum ControlMacRole {
@@ -57,9 +66,18 @@ final class ControlMacSessions: ControlRemoteMacs {
     /// 本机的远控服务端：此刻连着本机的主控设备从这里问。nil = 不提供反方向（测试里不需要时）。
     private weak var host: RemoteHostServer?
 
-    init(directory: RemoteMacDirectory, host: RemoteHostServer? = nil) {
+    /// 屏幕动作的授权（面板与指示条显示它）。
+    let screenGrants: ControlScreenGrants
+    private(set) var screens: ControlMacScreens?
+
+    init(directory: RemoteMacDirectory, host: RemoteHostServer? = nil, screenGrants: ControlScreenGrants = ControlScreenGrants()) {
         self.directory = directory
         self.host = host
+        self.screenGrants = screenGrants
+        screens = ControlMacScreens(grants: screenGrants, locate: { [weak self] needle, session throws(ControlFailure) in
+            guard let self else { throw ControlFailure(code: .app_not_ready, message: String(localized: "uTerm 正在退出")) }
+            return try await self.screenMac(needle, session: session)
+        }, finished: { [weak self] id in self?.finished(id: id) })
     }
 
     func snapshots(session: UUID?) -> [ControlMacSnapshot] {
@@ -91,13 +109,50 @@ final class ControlMacSessions: ControlRemoteMacs {
 
     func provider(for needle: String, session: UUID?) async throws(ControlFailure) -> ControlMacSession {
         prepare()
-        var mac: RemoteMacDirectory.Mac
+        let mac: RemoteMacDirectory.Mac
         switch try resolve(needle, session: session) {
         case .controller(let controller):
             return try controllerSession(controller)
         case .host(let found):
             mac = found
         }
+        let client = await hold(mac)
+        do {
+            return try await connected(client, mac: mac)
+        } catch {
+            held[mac.id]?.busy -= 1
+            throw error
+        }
+    }
+
+    /// 屏幕动作要的那台 Mac：只认配对过、由本机控制的 Mac，确保连上。用完调 `finished(id:)`。
+    private func screenMac(_ needle: String, session: UUID?) async throws(ControlFailure) -> ControlMacScreens.Located {
+        prepare()
+        guard case .host(let mac) = try resolve(needle, session: session) else {
+            throw ControlFailure(code: .invalid_request,
+                                 message: String(localized: "屏幕操作只对配对过、由这台 Mac 控制的 Mac 有效，正在控制这台 Mac 的设备不行"))
+        }
+        let client = await hold(mac)
+        await client.connect()
+        do {
+            try Self.checkConnected(client, mac: mac)
+        } catch {
+            held[mac.id]?.busy -= 1
+            throw error
+        }
+        return ControlMacScreens.Located(id: mac.id, name: mac.name, client: client)
+    }
+
+    private func finished(id: String) {
+        guard var entry = held[id] else { return }
+        entry.busy = max(0, entry.busy - 1)
+        entry.lastUsed = Date()
+        held[id] = entry
+    }
+
+    /// 握着到这台 Mac 的连接（没握着就从目录借一条），记一次在用。
+    private func hold(_ found: RemoteMacDirectory.Mac) async -> RemoteMacClient {
+        var mac = found
         // 刚开始浏览时局域网的结果还没回来：这台 Mac 又没有中继可走，就等一小会儿。
         if mac.endpoint == nil, mac.relay == nil, !mac.isOnRelay, directory.isBrowsing {
             for _ in 0..<15 {
@@ -120,12 +175,7 @@ final class ControlMacSessions: ControlRemoteMacs {
         }
         held[mac.id]?.lastUsed = Date()
         held[mac.id]?.busy += 1
-        do {
-            return try await connected(client, mac: mac)
-        } catch {
-            held[mac.id]?.busy -= 1
-            throw error
-        }
+        return client
     }
 
     func finished(_ session: ControlMacSession) {
@@ -137,6 +187,18 @@ final class ControlMacSessions: ControlRemoteMacs {
 
     private func connected(_ client: RemoteMacClient, mac: RemoteMacDirectory.Mac) async throws(ControlFailure) -> ControlMacSession {
         await client.connect()
+        try Self.checkConnected(client, mac: mac)
+        guard client.supportsFiles else {
+            throw ControlFailure(code: .operation_failed,
+                                 message: String(localized: "「\(mac.name)」上的 uTerm 版本太旧，不支持远程访问文件。把那台 Mac 上的 uTerm 更新到最新版"))
+        }
+        guard let session = held[mac.id]?.session else {
+            throw ControlFailure(code: .connect_failed, message: String(localized: "到「\(mac.name)」的连接刚被放掉，再试一次"))
+        }
+        return session
+    }
+
+    private static func checkConnected(_ client: RemoteMacClient, mac: RemoteMacDirectory.Mac) throws(ControlFailure) {
         switch client.state {
         case .connected:
             break
@@ -147,14 +209,6 @@ final class ControlMacSessions: ControlRemoteMacs {
         case .idle, .connecting:
             throw ControlFailure(code: .connect_failed, message: String(localized: "连不上「\(mac.name)」"))
         }
-        guard client.supportsFiles else {
-            throw ControlFailure(code: .operation_failed,
-                                 message: String(localized: "「\(mac.name)」上的 uTerm 版本太旧，不支持远程访问文件。把那台 Mac 上的 uTerm 更新到最新版"))
-        }
-        guard let session = held[mac.id]?.session else {
-            throw ControlFailure(code: .connect_failed, message: String(localized: "到「\(mac.name)」的连接刚被放掉，再试一次"))
-        }
-        return session
     }
 
     private enum Target {
@@ -300,6 +354,23 @@ final class ControlMacSessions: ControlRemoteMacs {
             directory.releaseClient(macID: id)
         }
         return ids.count
+    }
+
+    /// 屏幕动作的 `mac release`：结束屏幕授权、关掉屏幕会话，再放掉连接。回放掉了几台。
+    func releaseScreen(_ needle: String?) -> Int {
+        var macIDs: [String]
+        if let needle {
+            guard case .host(let mac)? = try? resolve(needle) else { return 0 }
+            macIDs = [mac.id]
+        } else {
+            macIDs = Array(Set(held.keys).union(screenGrants.grants.keys))
+        }
+        for id in macIDs {
+            screens?.close(macID: id)
+            screenGrants.end(id, reason: .released)
+        }
+        _ = release(needle)
+        return macIDs.count
     }
 
     private func startReaper() {
