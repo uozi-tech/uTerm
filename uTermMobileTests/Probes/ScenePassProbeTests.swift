@@ -13,7 +13,9 @@ import XCTest
 /// 这里挂和 App 一样的外壳（`MobileTabShell` + `WorkspaceLayer`）到宿主的主窗口上，做真的转向与外观切换，
 /// 量每一遍主线程用了多少 CPU、最长一次卡了多久。`UTERM_PASS_PARTS` 选挂哪几块（逗号分隔，默认全挂）：
 /// `tabs`（底下的三个标签页）、`workspace`（工作区）、`code`（Code 标签页 + 长记录）、`terminals`（两个终端标签）、
-/// `run`（配 `code`：继续选中的会话，右边换成终端、记录压在下面；默认不带）。
+/// `run`（配 `code`：继续选中的会话，右边换成终端、记录压在下面；默认不带）、
+/// `agent`（配了模型服务：终端标签页里藏着的 Agent 对话带输入区；默认不带）。`UTERM_PASS_TERMINALS`：终端标签页开几个（默认 2）。
+/// `UTERM_PASS_HOLD=0`：关掉「后台期间不跟着系统翻外观」当对照。
 /// `UTERM_PASS_SEED`：主机页的数据规模（`smoke` / `realistic`，默认 `realistic`）。
 /// 默认跳过（测量门）：`TEST_RUNNER_UTERM_MEASURE=1` 打开，单独跑。
 ///
@@ -21,12 +23,59 @@ import XCTest
 /// 每一遍「最长一次连续忙」：被盖住的层不定住时换外观 199–244 ms、转向 426–512 ms；
 /// 定住后（`MobileTabShellLayer` + `mFreezesWhenCovered`）换外观 57–75 ms、转向 93–141 ms。
 /// 只挂 `tabs,workspace,terminals`：换外观 103–160 → 3–15 ms，转向 158–272 → 19–26 ms。
+///
+/// 同一天第二轮（全挂 + `run` + `agent`、6 个终端标签页；量的时候机器不空，绝对值偏大）：Agent 对话第一次用才挂、
+/// Code 标签页不在屏上时定住之后，换外观 231–312 → 32–79 ms，转向 260–284 → 139–158 ms，挂载 1.8 → 1.1 秒。
+/// 真切后台（`testBackgroundingCost`，系统把外观翻过去再翻回来）：进后台后 8 秒里主线程 CPU 约 900 → 280–410 ms，
+/// 最长一次卡 510–598 → 170–203 ms；回前台后 5 秒 CPU 397–667 → 178–318 ms（空转对照约 280–470 ms / 8 秒）。
 @MainActor
 final class ScenePassProbeTests: XCTestCase {
     private typealias F = MobileClaudeFixture
 
     private final class Host: UIHostingController<AnyView> {
         override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
+    }
+
+    /// 和 App 的根一样：宿主的前后台进环境当 `scenePhase`（自己建的宿主控制器读不到 App 那一层的 `scenePhase`）；
+    /// `holdsAppearance` = 后台期间不跟着系统翻外观（`mPreferredColorScheme`，App 里一直开着，这里能关掉当对照）。
+    private struct AppRoot: ViewModifier {
+        let holdsAppearance: Bool
+        @State private var phase: ScenePhase = .active
+
+        /// 外壳里面看到的外观：每变一次打一行（后台期间不该变）。
+        private struct SchemeLog: View {
+            @Environment(\.colorScheme) private var scheme
+            @Environment(\.scenePhase) private var phase
+
+            var body: some View {
+                Color.clear.onChange(of: scheme) { _, value in
+                    print("[bg-pass] 外壳里面换外观 → \(value == .dark ? "深" : "浅")（\(phase)）")
+                }
+            }
+        }
+
+        func body(content: Content) -> some View {
+            Group {
+                if holdsAppearance {
+                    content.background(SchemeLog()).mPreferredColorScheme(nil)
+                } else {
+                    content.background(SchemeLog())
+                }
+            }
+            .environment(\.scenePhase, phase)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                phase = .background
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                phase = .inactive
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                phase = .active
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                phase = .inactive
+            }
+        }
     }
 
     private struct Shell: View {
@@ -104,17 +153,26 @@ final class ScenePassProbeTests: XCTestCase {
         return nil
     }
 
-    func testScenePassCost() async throws {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["UTERM_MEASURE"] == "1" else {
-            throw XCTSkip("测量探针：设 UTERM_MEASURE=1 才跑（会换掉宿主主窗口的根视图、真的转屏，单独跑）")
-        }
+    /// 挂好的外壳：宿主主窗口换上了和 App 一样的那一层层，用完调 `restore`。
+    private struct Mounted {
+        let scene: UIWindowScene
+        let window: UIWindow
+        let host: Host
+        let tag: String
+        let restore: () -> Void
+    }
+
+    private func mount(_ environment: [String: String]) async throws -> Mounted {
         let parts = Set((environment["UTERM_PASS_PARTS"] ?? "tabs,workspace,code,terminals").split(separator: ",").map(String.init))
         let seed: MobileFixtures.Seed = environment["UTERM_PASS_SEED"] == "smoke" ? .smoke : .realistic
         let suite = "ScenePassProbeTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let container = try MobileFixtures.modelContainer(seed: seed)
+        // `agent`：配了模型服务——每个终端标签页里藏着的 Agent 对话带着输入区（没配时只是一块空状态）。
+        if parts.contains("agent") {
+            container.mainContext.insert(MobileFakeAgent.provider())
+            try container.mainContext.save()
+        }
         let hosts = Array(try container.mainContext.fetch(
             FetchDescriptor<ServerProfile>(sortBy: [SortDescriptor(\.sortOrder)])).filter { !$0.sftpOnly }.prefix(3))
         let relay = HostKeyChallengeRelay()
@@ -128,7 +186,7 @@ final class ScenePassProbeTests: XCTestCase {
         if parts.contains("terminals") {
             let output = (0 ..< 200).map { "\u{1B}[32m•\u{1B}[0m 第 \($0) 行输出：go test ./internal/order/... ok 1.42s" }
                 .joined(separator: "\r\n")
-            for index in 0 ..< 2 {
+            for index in 0 ..< (Int(environment["UTERM_PASS_TERMINALS"] ?? "") ?? 2) {
                 let (tab, _) = MobileFakeTerminal.tab(host: hosts[index % hosts.count], .transcript(output))
                 tab.controller.start(profile: hosts[index % hosts.count], container: container, relay: relay)
                 workspace.open(.terminal(tab))
@@ -174,11 +232,6 @@ final class ScenePassProbeTests: XCTestCase {
         let window = try XCTUnwrap(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
         let original = window.rootViewController
         let originalStyle = window.overrideUserInterfaceStyle
-        defer {
-            window.rootViewController = original
-            window.overrideUserInterfaceStyle = originalStyle
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
-        }
         let mountStart = CACurrentMediaTime()
         let host = Host(rootView: AnyView(
             Shell(showsTabs: parts.contains("tabs"), showsWorkspace: parts.contains("workspace"))
@@ -193,7 +246,8 @@ final class ScenePassProbeTests: XCTestCase {
                 .defaultAppStorage(defaults)
                 .environment(\.mAccent, M.accent)
                 .tint(M.accent)
-                .mMeasuresChrome()))
+                .mMeasuresChrome()
+                .modifier(AppRoot(holdsAppearance: environment["UTERM_PASS_HOLD"] != "0"))))
         window.rootViewController = host
         host.view.layoutIfNeeded()
         CATransaction.flush()
@@ -203,6 +257,24 @@ final class ScenePassProbeTests: XCTestCase {
         try await Task.sleep(for: .seconds(3))
         window.endEditing(true)
         try await Task.sleep(for: .seconds(1))
+        return Mounted(scene: scene, window: window, host: host, tag: tag) {
+            window.rootViewController = original
+            window.overrideUserInterfaceStyle = originalStyle
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+            for tab in terminals { tab.controller.close() }
+            history?.close()
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
+
+    func testScenePassCost() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["UTERM_MEASURE"] == "1" else {
+            throw XCTSkip("测量探针：设 UTERM_MEASURE=1 才跑（会换掉宿主主窗口的根视图、真的转屏，单独跑）")
+        }
+        let mounted = try await mount(environment)
+        defer { mounted.restore() }
+        let (scene, window, host, tag) = (mounted.scene, mounted.window, mounted.host, mounted.tag)
 
         let sampler = MainThreadStallSampler(threshold: 0.03, interval: 0.003)
         sampler.start()
@@ -254,7 +326,184 @@ final class ScenePassProbeTests: XCTestCase {
         var leafMerged: [String: Int] = [:]
         for (address, count) in leaves { leafMerged[MainThreadStallSampler.symbol(address), default: 0] += count }
         for (symbol, count) in leafMerged.sorted(by: { $0.value > $1.value }).prefix(40) { print("\(tag) 叶子 \(count) \(symbol)") }
-        for tab in terminals { tab.controller.close() }
-        history?.close()
+    }
+
+    /// 贴在窗口上、跟着窗口变尺寸的一块透明视图：系统每把窗口转一次、换一次外观，记一笔。
+    /// 不能用 `isHidden`：藏起来的视图 UIKit 不给它更新 trait、也不排它。
+    private final class PassWitness: UIView {
+        private(set) var sizes = 0
+        private(set) var styles = 0
+        private var lastSize = CGSize.zero
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PassWitness, _: UITraitCollection) in
+                view.styles += 1
+                view.setNeedsLayout()
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if bounds.size != lastSize {
+                if lastSize != .zero { sizes += 1 }
+                lastSize = bounds.size
+            }
+        }
+    }
+
+    /// 进后台 / 回前台的时刻，和那一刻见证视图的计数。通知是在主线程上同步发的，那一刻就记下——
+    /// 系统那一串操作紧跟着就来，等用例自己的轮询醒过来再记就晚了。
+    private final class Marks: @unchecked Sendable {
+        var background: Double?
+        var foreground: Double?
+        var counts: (sizes: Int, styles: Int) = (0, 0)
+        /// 那一刻主线程已经用掉的 CPU（秒）。机器忙的时候「晚回来多久」会虚高，CPU 时间稳得多。
+        var cpu = 0.0
+    }
+
+    /// 主线程的心跳：每 5 ms 醒一次，晚回来多少记一笔（什么时候回来的、晚了多久）。
+    @MainActor
+    private final class Heartbeat {
+        private(set) var beats: [(time: Double, late: Double)] = []
+        private var task: Task<Void, Never>?
+
+        func start() {
+            task = Task { [weak self] in
+                var last = CACurrentMediaTime()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(5))
+                    let now = CACurrentMediaTime()
+                    let late = now - last - 0.005
+                    if late > 0.008 { self?.beats.append((now, late)) }
+                    last = now
+                }
+            }
+        }
+
+        func stop() { task?.cancel() }
+
+        /// `from` 之后 `seconds` 秒里主线程一共忙了多久、最长一次多久（ms）。跨着 `from` 的那一次整段算进来。
+        func busy(from: Double, seconds: Double) -> (totalMS: Double, longestMS: Double) {
+            let inside = beats.filter { $0.time > from && $0.time - $0.late < from + seconds }
+            return (inside.reduce(0) { $0 + $1.late } * 1000, (inside.map(\.late).max() ?? 0) * 1000)
+        }
+    }
+
+    /// 真的把 App 切到后台再切回来，量系统那一串操作（拍切换器快照：换外观、转向，各做一遍再改回来）期间主线程忙了多久。
+    ///
+    /// 用例自己切不了后台，由外面的脚本切：打印 `[bg-pass] ready` 之后，脚本在模拟器上打开「设置」
+    ///（`simctl launch <sim> com.apple.Preferences`），等用例打印 `[bg-pass] background-done` 再把 App 开回来。
+    /// 这些都在 `scripts/mobile-background-probe.sh <模拟器 UDID>` 里。测试会话里系统不挂起宿主，所以能一直量到系统做完。
+    /// 模拟器（iPhone 18 Pro Max，iOS 27.2）上系统做的是把外观翻过去再翻回来（2 次），不转向；实机 iPhone Duo 两样都做。
+    func testBackgroundingCost() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["UTERM_MEASURE"] == "1", environment["UTERM_PASS_BACKGROUND"] == "1" else {
+            throw XCTSkip("测量探针：设 UTERM_MEASURE=1、UTERM_PASS_BACKGROUND=1，并由外面的脚本切后台")
+        }
+        let mounted = try await mount(environment)
+        defer { mounted.restore() }
+        let (window, tag) = (mounted.window, mounted.tag.replacingOccurrences(of: "[scene-pass]", with: "[bg-pass]"))
+        let witness = PassWitness(frame: window.bounds)
+        window.addSubview(witness)
+        defer { witness.removeFromSuperview() }
+        witness.layoutIfNeeded()
+
+        let marks = Marks()
+        let center = NotificationCenter.default
+        let tokens = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated {
+                    marks.background = CACurrentMediaTime()
+                    marks.counts = (witness.sizes, witness.styles)
+                    marks.cpu = ProbeMetrics.threadCPUSeconds()
+                }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated {
+                    marks.foreground = CACurrentMediaTime()
+                    marks.counts = (witness.sizes, witness.styles)
+                    marks.cpu = ProbeMetrics.threadCPUSeconds()
+                }
+            },
+        ]
+        defer { tokens.forEach(center.removeObserver) }
+        let heartbeat = Heartbeat()
+        heartbeat.start()
+        defer { heartbeat.stop() }
+
+        /// 等到 `mark` 记下了时刻、并且过了 `seconds` 秒。
+        func wait(_ mark: @autoclosure () -> Double?, plus seconds: Double, timeout: Double = 120) async -> Double? {
+            let deadline = CACurrentMediaTime() + timeout
+            while CACurrentMediaTime() < deadline {
+                if let at = mark(), CACurrentMediaTime() > at + seconds { return at }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return nil
+        }
+        func report(_ label: String, round: Int, from: Double, seconds: Double) {
+            let reading = heartbeat.busy(from: from, seconds: seconds)
+            print(String(format: "%@ 第 %d 轮 %@之后 %.0fs：主线程 CPU %.0fms，忙 %.0fms（最长一次 %.0fms），窗口变尺寸 %d 次、换外观 %d 次",
+                         tag, round, label, seconds, (ProbeMetrics.threadCPUSeconds() - marks.cpu) * 1000,
+                         reading.totalMS, reading.longestMS,
+                         witness.sizes - marks.counts.sizes, witness.styles - marks.counts.styles))
+        }
+        let sampler = MainThreadStallSampler(threshold: 0.012, interval: 0.003)
+        sampler.start()
+        defer { sampler.stop() }
+        /// 这一段里抄到的栈：我们自己的符号各出现在多少份里（一份栈里只算一次），取最多的那些。
+        func hotSpots(_ label: String) {
+            let samples = sampler.drain()
+            var counts: [String: Int] = [:]
+            for sample in samples {
+                for symbol in Set(sample.frames.map(MainThreadStallSampler.symbol)) where symbol.hasPrefix("uTermMobile.") {
+                    counts[symbol, default: 0] += 1
+                }
+            }
+            print("\(tag) \(label)：抄到 \(samples.count) 份栈")
+            for (symbol, count) in counts.sorted(by: { $0.value > $1.value }).prefix(40) where !symbol.contains("entry_point") {
+                print("\(tag) 　\(count) \(symbol.prefix(210))")
+            }
+            // 卡得最久的那一次：从根往叶子列出来，看是谁起的头（系统的 scene 更新、我们自己改了状态……）。
+            if let worst = samples.max(by: { $0.busyMS < $1.busyMS }) {
+                print(String(format: "%@ %@：最长一次卡到 %.0fms 时的栈（根在前）", tag, label, worst.busyMS))
+                let names = worst.frames.reversed().map(MainThreadStallSampler.symbol)
+                    .filter { !$0.hasPrefix("XCTestCore") && !$0.hasPrefix("libXCTest") }
+                for name in names.prefix(70) { print("\(tag) 　· \(name.prefix(170))") }
+            }
+        }
+        // 对照：什么都不做的 8 秒（心跳、抄栈线程、界面自己的定时器各占多少）。
+        do {
+            let (start, cpu) = (CACurrentMediaTime(), ProbeMetrics.threadCPUSeconds())
+            try await Task.sleep(for: .seconds(8))
+            let idle = heartbeat.busy(from: start, seconds: 8)
+            print(String(format: "%@ 空转 8s：主线程 CPU %.0fms，忙 %.0fms（最长一次 %.0fms）", tag,
+                         (ProbeMetrics.threadCPUSeconds() - cpu) * 1000, idle.totalMS, idle.longestMS))
+        }
+        for round in 1 ... (Int(environment["UTERM_PASS_ROUNDS"] ?? "") ?? 2) {
+            _ = sampler.drain()
+            marks.background = nil
+            marks.foreground = nil
+            print("[bg-pass] ready \(round)")
+            guard let left = await wait(marks.background, plus: 8) else {
+                XCTFail("等了 120 秒 App 还没进后台（外面的脚本没切？）")
+                return
+            }
+            report("进后台", round: round, from: left, seconds: 8)
+            hotSpots("第 \(round) 轮进后台")
+            print("[bg-pass] background-done \(round)")
+            guard let back = await wait(marks.foreground, plus: 5) else {
+                XCTFail("等了 120 秒 App 还没回到前台")
+                return
+            }
+            report("回前台", round: round, from: back, seconds: 5)
+            hotSpots("第 \(round) 轮回前台")
+        }
     }
 }

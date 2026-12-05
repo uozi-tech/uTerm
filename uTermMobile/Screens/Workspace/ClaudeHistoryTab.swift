@@ -389,7 +389,6 @@ struct ClaudeHistoryBrowser: View {
     var code: CodeTabRuns? = nil
     let onResume: (AgentHistorySessionFile) -> Void
 
-    @Environment(\.scenePhase) private var scenePhase
     /// 「展开会话列表」交给详情的那一个对象：一直是同一个，环境按身份比较，父视图每次重算时读它的不跟着更新。
     @State private var expandAction = CodeExpandListAction()
 
@@ -409,10 +408,7 @@ struct ClaudeHistoryBrowser: View {
             layout(size: geo.size)
         }
         // 实时跟随只在看得见时查：标签不在前台、工作区收起、App 进了后台就停（省电），回来马上查一次。
-        .onChange(of: isActive && scenePhase != .background, initial: true) { _, visible in
-            history.setTranscriptVisible(visible)
-        }
-        .onDisappear { history.setTranscriptVisible(false) }
+        .modifier(CodeTranscriptVisibility(history: history, active: isActive))
         // 正露着一个跑着的会话的终端、一个控制台：侧栏底部、Duo 那一列的上下文跟着它（它的记录不一定开着，镜像 Mac 的就不开）。
         .modifier(CodeContextSync(history: history, runPath: code?.board.focused?.sessionPath,
                                   consoleSession: code?.tab.selectedConsole?.sessionIDs?.last))
@@ -443,6 +439,8 @@ struct ClaudeHistoryBrowser: View {
                               onResume: canResume ? onResume : nil, onCollapse: collapse)
                 // 主机上在跑的会话、别的设备删掉 / 新起的会话：列表在屏上（窄屏上没被详情盖住）、标签在前台时才去看。
                 .modifier(AgentHistoryListVisibility(history: history, active: isActive && showsList))
+                // 不在屏上（标签不在前台、工作区收起、窄屏上被详情换下去）：定住，见 `MCoveredFreeze`。
+                .mFreezesWhenCovered(!(isActive && showsList))
         } detail: {
             detail(showsBack: !wide, visible: showsDetail)
                 .environment(\.codeExpandList, expand)
@@ -457,8 +455,9 @@ struct ClaudeHistoryBrowser: View {
     private func detail(showsBack: Bool, visible: Bool) -> some View {
         ZStack {
             record(showsBack: showsBack)
-                // 压在终端下面看不见：定住，不跟着系统的 scene 变化重排（末尾一百多行是整段排的，见 `MCoveredFreeze`）。
-                .mFreezesWhenCovered(terminalShown)
+                // 压在终端下面，或者整层不在屏上（标签不在前台、工作区收起、窄屏上被列表换下去），看不见：定住，
+                // 不跟着系统的 scene 变化重排（末尾一百多行是整段排的，见 `MCoveredFreeze`）。
+                .mFreezesWhenCovered(terminalShown || !(isActive && visible))
                 .opacity(terminalShown ? 0 : 1)
                 .allowsHitTesting(!terminalShown)
                 .accessibilityHidden(terminalShown)
@@ -528,6 +527,25 @@ struct ClaudeHistoryBrowser: View {
         guard showsBack else { return nil }
         if let code { return { code.tab.backToList() } }
         return { history.select(nil) }
+    }
+}
+
+/// 告诉模型打开着的对话此刻看不看得见（`AgentHistoryModel.setTranscriptVisible`）。
+///
+/// 前后台在这里读，不在 `ClaudeHistoryBrowser` 的 `body` 里读：App 离开再回来一次前后台变四回，放在那里的话每一回
+/// 整个浏览器重算——列表每一行、记录末尾整段排的一百多行的 `body` 都跟着重跑，而变的只是这一个布尔值。
+private struct CodeTranscriptVisibility: ViewModifier {
+    let history: AgentHistoryModel
+    let active: Bool
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: active && scenePhase != .background, initial: true) { _, visible in
+                history.setTranscriptVisible(visible)
+            }
+            .onDisappear { history.setTranscriptVisible(false) }
     }
 }
 

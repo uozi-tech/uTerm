@@ -98,7 +98,8 @@ private struct MobileLaunchRoot: View {
     var body: some View {
         ZStack {
             MobileRootView()
-                .preferredColorScheme(appearance.colorScheme)
+                // 跟随系统时，后台期间停在离开那一刻的外观（系统拍切换器快照时会把外观翻过去再翻回来），见 `MAppearanceHold`。
+                .mPreferredColorScheme(appearance.colorScheme)
                 .tint(M.accent)
 
             if showSplash {

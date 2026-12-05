@@ -41,7 +41,7 @@ final class TerminalScreenProbeTests: XCTestCase {
     }
 
     /// 单会话主体：`TerminalSessionBody` 就是 `TerminalScreen` 里 `ForEach` 的那一片
-    ///（Agent 层 + 终端层 + 键盘条），单独挂它就是「一个会话的全部代价」。
+    ///（终端层 + 键盘条；Agent 层第一次切到 Agent 才挂上），单独挂它就是「一个会话的全部代价」。
     private func sessionBody(_ tab: TermTab, container: ModelContainer,
                              store: MobileStore) -> some View {
         TerminalSessionBody(tab: tab, isActive: true, onClose: {})
@@ -119,8 +119,8 @@ final class TerminalScreenProbeTests: XCTestCase {
     /// 1 / 4 / 8 个会话同时挂载：`UIView` 数、挂载耗时、切 tab 耗时。
     ///
     /// `WorkspaceScreen` 每一格是 `ZStack { ForEach(tabs) { TerminalSessionBody } }` ——
-    /// 每片 = 一个终端视图（`MGhosttyTerminalView`）+ 一个完整 `MobileAgentChat` + 一条键盘条，
-    /// **全部常驻**（非活动片只是 `opacity(0)` + 移出屏外）。这一条就是量它的账。
+    /// 每片 = 一个终端视图（`MGhosttyTerminalView`）+ 一条键盘条，**全部常驻**（非活动片只是 `opacity(0)` + 移出屏外）；
+    /// 用过 Agent 的片再加一个完整的 `MobileAgentChat`（2026-12-05 前是一开标签就挂，没用过也带着）。这一条就是量它的账。
     func testResidentSessionsScaling() async throws {
         defer { MobileProbeWindow.closeAll() }
         var rows: [(n: Int, mount: Double, views: Int, hitP50: Double,

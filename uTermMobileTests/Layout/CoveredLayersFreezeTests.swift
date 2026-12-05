@@ -208,4 +208,126 @@ final class CoveredLayersFreezeTests: XCTestCase {
         await settle(host, .milliseconds(600))
         XCTAssertEqual(recordWidth(), coveredWidth - 100, accuracy: 2, "露出来：跟上此刻的宽度")
     }
+
+    /// 终端标签页的 Agent 对话：第一次切到 Agent 才挂上（多数标签页从没用过它），之后常驻；切回终端后它藏在下面，
+    /// 容器变尺寸时不动，再切到 Agent 才跟上。
+    /// 实机录制里它是每一遍重排中排在最前面的我们自己的视图（`MAgentComposer` / `MobileAgentChat`）：
+    /// 每个终端标签页、Code 标签页里每个跑着的会话都挂着一份。
+    func testAgentChatIsMountedOnFirstUseAndFrozenWhileHidden() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let suite = "CoveredLayersFreezeTests.agent.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try MobileFixtures.modelContainer(seed: .smoke)
+        container.mainContext.insert(MobileFakeAgent.provider())
+        try container.mainContext.save()
+        let profile = try XCTUnwrap(MobileFixtures.firstServer(in: container))
+        let relay = HostKeyChallengeRelay()
+        let (tab, _) = MobileFakeTerminal.tab(host: profile, .transcript("ready\r\n"))
+        tab.controller.start(profile: profile, container: container, relay: relay)
+        await MobileFakeTerminal.waitUntilConnected(tab.controller)
+        defer { tab.controller.close() }
+        let store = MobileStore()
+        store.showWorkspace = true
+
+        let stage = Stage(CGSize(width: 440, height: 700))
+        let (_, host) = MobileProbeWindow.make(size: CGSize(width: 1100, height: 1100), rootView: Sized(stage: stage, content:
+            TerminalSessionBody(tab: tab, isActive: true, isFocused: false, onClose: {})
+                .environment(store)
+                .environment(relay)
+                .environment(MobileWorkspace())
+                .modelContainer(container)
+                .defaultAppStorage(defaults)
+                .environment(\.agentCommandExecutorFactory, .none)
+                .environment(\.mAccent, M.accent)))
+        await settle(host, .milliseconds(500))
+        // Agent 对话的消息列表：不是终端自己的滚动视图、又有一屏那么大的（键盘条的横向滚动条很矮）。
+        func isTerminal(_ view: UIView) -> Bool { String(describing: type(of: view)).contains("TerminalScrollDriver") }
+        func chatList() -> UIScrollView? {
+            views(UIScrollView.self, in: host.view).first { !isTerminal($0) && $0.bounds.height > 200 }
+        }
+        let terminal = try XCTUnwrap(views(UIScrollView.self, in: host.view).first(where: isTerminal))
+        XCTAssertNil(chatList(), "没用过 Agent：对话这一层不挂")
+
+        tab.mode = .agent
+        await settle(host, .milliseconds(500))
+        let chat = try XCTUnwrap(chatList(), "切到 Agent：对话挂上了")
+        XCTAssertEqual(chat.bounds.width, 440, accuracy: 1)
+        stage.size = CGSize(width: 500, height: 700)
+        await settle(host)
+        XCTAssertEqual(chat.bounds.width, 500, accuracy: 1, "看着 Agent：跟着容器")
+
+        // 切回终端：对话还挂着（滚动位置、展开的块都在），但不跟着容器重排。
+        tab.mode = .terminal
+        await settle(host, .milliseconds(500))
+        XCTAssertNotNil(chat.window, "切回终端：对话还挂着，是同一个视图")
+        stage.size = CGSize(width: 800, height: 400)
+        await settle(host)
+        XCTAssertEqual(chat.bounds.width, 500, accuracy: 1, "藏在终端下面：不跟着容器重排")
+        XCTAssertGreaterThan(terminal.bounds.width, 700, "看着的终端照常跟着容器")
+        stage.size = CGSize(width: 600, height: 700)
+        await settle(host)
+        XCTAssertEqual(chat.bounds.width, 500, accuracy: 1, "再变一次也不动")
+
+        tab.mode = .agent
+        await settle(host, .milliseconds(500))
+        XCTAssertNotNil(chat.window, "还是同一个视图")
+        XCTAssertEqual(chat.bounds.width, 600, accuracy: 1, "露出来：跟上此刻的宽度")
+    }
+
+    /// 工作区收起来了（人在主机页）：Code 标签页的列表与记录都看不见，容器变尺寸时不动；展开工作区，它们跟上。
+    /// 标签页不在前台时走的是同一个开关（`isActive`）。
+    func testCodeTabOffScreenIsNotResized() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let suite = "CoveredLayersFreezeTests.offscreen.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try MobileFixtures.modelContainer(seed: .smoke)
+        let profile = try XCTUnwrap(MobileFixtures.firstServer(in: container))
+        let relay = HostKeyChallengeRelay()
+        let workspace = MobileWorkspace()
+        let tab = workspace.openHistory(MobileAgentHistoryFixture.tab(host: profile, source: MobileAgentHistoryFixture.source()))
+        _ = await MobileFakeClaudeHistory.settle(tab)
+        let model = try XCTUnwrap(tab.connection.history)
+        let file = try XCTUnwrap(model.visibleFiles.first { $0.tool == .codex })
+        tab.select(file)
+        _ = await MobileFakeTerminal.waitUntil { model.transcript?.reachedStart == true }
+        defer { tab.close() }
+        let store = MobileStore()
+        store.showWorkspace = true
+
+        let stage = Stage(CGSize(width: 1000, height: 700))
+        let (_, host) = MobileProbeWindow.make(size: CGSize(width: 1100, height: 1100), rootView: Sized(stage: stage, content:
+            WorkspaceScreen()
+                .environment(store)
+                .environment(relay)
+                .environment(workspace)
+                .modelContainer(container)
+                .defaultAppStorage(defaults)
+                .environment(\.horizontalSizeClass, .regular)
+                .environment(\.mAccent, M.accent)))
+        await settle(host, .milliseconds(600))
+        // 面积最大的两个滚动视图：记录（右边，宽）和会话列表（左边 300pt 宽）。
+        func area(_ view: UIView) -> CGFloat { view.bounds.width * view.bounds.height }
+        let scrolls = views(UIScrollView.self, in: host.view).sorted { area($0) > area($1) }
+        let record = try XCTUnwrap(scrolls.first)
+        let list = try XCTUnwrap(scrolls.dropFirst().first { abs($0.bounds.width - 300) < 2 }, "找不到会话列表")
+        let shown = (record: record.bounds.size, list: list.bounds.size)
+
+        store.showWorkspace = false
+        await settle(host)
+        stage.size = CGSize(width: 900, height: 500)
+        await settle(host)
+        XCTAssertEqual(record.bounds.width, shown.record.width, accuracy: 1, "工作区收着：记录不跟着容器重排")
+        XCTAssertEqual(list.bounds.height, shown.list.height, accuracy: 1, "工作区收着：列表不跟着容器重排")
+        stage.size = CGSize(width: 800, height: 600)
+        await settle(host)
+        XCTAssertEqual(record.bounds.width, shown.record.width, accuracy: 1, "再变一次也不动")
+        XCTAssertEqual(list.bounds.height, shown.list.height, accuracy: 1)
+
+        store.showWorkspace = true
+        await settle(host, .milliseconds(500))
+        XCTAssertEqual(record.bounds.width, shown.record.width - 200, accuracy: 2, "展开：记录跟上此刻的宽度")
+        XCTAssertEqual(list.bounds.height, shown.list.height - 100, accuracy: 2, "展开：列表跟上此刻的高度")
+    }
 }

@@ -14,6 +14,9 @@ final class CoveredFreezeCostProbeTests: XCTestCase {
     final class Stage {
         var covered = false
         var width: CGFloat = 400
+        var phase: ScenePhase = .active
+        var accent: Color = .blue
+        var preferred: ColorScheme?
     }
 
     private struct Rows: View {
@@ -51,6 +54,9 @@ final class CoveredFreezeCostProbeTests: XCTestCase {
             }
             .frame(width: stage.width, height: 800)
             .frame(width: 900, height: 900, alignment: .topLeading)
+            .preferredColorScheme(stage.preferred)
+            .environment(\.scenePhase, stage.phase)
+            .environment(\.mAccent, stage.accent)
         }
     }
 
@@ -79,8 +85,21 @@ final class CoveredFreezeCostProbeTests: XCTestCase {
         let light = await cost(host) { window.overrideUserInterfaceStyle = .light }
         let narrow = await cost(host) { stage.width = 300 }
         let wide = await cost(host) { stage.width = 400 }
+        let background = await cost(host) { stage.phase = .background }
+        let active = await cost(host) { stage.phase = .active }
+        let accent = await cost(host) { stage.accent = .red }
+        let inactive = await cost(host) { host.traitOverrides.activeAppearance = .inactive }
+        let level = await cost(host) { host.traitOverrides.userInterfaceLevel = .elevated }
+        let pinSame = await cost(host) { stage.preferred = .light }
+        let unpin = await cost(host) { stage.preferred = nil }
+        let overrideSame = await cost(host) { host.overrideUserInterfaceStyle = .light }
+        let overrideOff = await cost(host) { host.overrideUserInterfaceStyle = .unspecified }
+        print(String(format: "[freeze-cost] %@：偏好从跟随改成当前外观 %.0fms，改回跟随 %.0fms；宿主控制器 override 成当前外观 %.0fms，取消 %.0fms",
+                     label, pinSame, unpin, overrideSame, overrideOff))
         print(String(format: "[freeze-cost] %@：空转 %.0fms，换深色 %.0fms，换浅色 %.0fms，变窄 %.0fms，变宽 %.0fms",
                      label, idle, dark, light, narrow, wide))
+        print(String(format: "[freeze-cost] %@：进后台(scenePhase) %.0fms，回前台 %.0fms，自定义键 %.0fms，activeAppearance %.0fms，userInterfaceLevel %.0fms",
+                     label, background, active, accent, inactive, level))
         MobileProbeWindow.close(window)
     }
 

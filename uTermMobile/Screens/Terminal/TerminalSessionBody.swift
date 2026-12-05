@@ -25,7 +25,11 @@ final class TermTab: Identifiable {
     /// Agent 在途驱动 Task 集：会话关闭时取消，停掉在途 LLM 流 / 工具循环（见 `MAgentTaskBag`）。
     let agentTasks = MAgentTaskBag()
     /// 当前是纯终端还是 Agent 模式。
-    var mode: MTerminalMode = .terminal
+    var mode: MTerminalMode = .terminal {
+        didSet { if mode == .agent { agentOpened = true } }
+    }
+    /// 切到过 Agent：对话那一层从这时起才挂上，之后常驻（见 `TerminalSessionBody`）。
+    private(set) var agentOpened = false
     /// `transportFactory` 默认真 SSH——生产侧一律用 `TermTab(host:)`，行为不变；
     /// 探针注入假传输，从而在不发起任何真实连接的前提下把整屏挂起来。
     /// `hostSessionID`：App 重新打开后恢复的标签带着上次的会话 id，凭它接回主机上还在跑的那个 shell。
@@ -116,15 +120,22 @@ struct TerminalSessionBody: View {
 
     var body: some View {
         ZStack {
-            // Agent 层（底）：始终挂载，保活对话 / 草稿 / 滚动位置。
+            // Agent 层（底）：第一次切到 Agent 才挂上，之后常驻，保活滚动位置、展开的块（对话与草稿在 `tab.agent` 里，
+            // 不靠视图）。多数终端标签页、Code 标签页里跑着的会话从没用过 Agent：一开标签就挂的话，每个都带着一份看不见的
+            // 输入区（菜单、输入框、玻璃卡片），系统每改一次 scene 都跟着重排（实机录制里排在最前面的就是它）。
             // isActive 仅在「激活标签 + Agent 模式」时为真——后台标签不在 .auto 档自动执行命令。
-            MobileAgentChat(model: tab.agent, host: tab.host, tasks: tab.agentTasks,
-                            isActive: isActive && tab.mode == .agent, serverContext: serverContext)
-                // 隐藏时也参与 ZStack 的尺寸：没配模型服务的空状态有固定高度，横屏键盘弹起后
-                // 比可用高度还高，会把整列撑出屏幕，标签条和键盘条都看不见。不让它向外要高度。
-                .frame(minHeight: 0, maxHeight: .infinity)
-                .opacity(tab.mode == .agent ? 1 : 0)
-                .allowsHitTesting(tab.mode == .agent)
+            if tab.agentOpened {
+                MobileAgentChat(model: tab.agent, host: tab.host, tasks: tab.agentTasks,
+                                isActive: isActive && tab.mode == .agent, serverContext: serverContext)
+                    // 切回终端（或这个标签页不在屏上）后它看不见：定住，不跟着转向、换外观、键盘起落重排
+                    //（见 `MCoveredFreeze`）。
+                    .mFreezesWhenCovered(!(isActive && tab.mode == .agent))
+                    // 隐藏时也参与 ZStack 的尺寸：没配模型服务的空状态有固定高度，横屏键盘弹起后
+                    // 比可用高度还高，会把整列撑出屏幕，标签条和键盘条都看不见。不让它向外要高度。
+                    .frame(minHeight: 0, maxHeight: .infinity)
+                    .opacity(tab.mode == .agent ? 1 : 0)
+                    .allowsHitTesting(tab.mode == .agent)
+            }
             // 终端层（顶）：终端是 UIViewRepresentable，其 UIView 会无视 ZStack 顺序盖在
             // 上层 SwiftUI（Agent）之上，且 `.opacity(0)` 不一定作用于该 UIView——只用透明度切会
             // 出现「Agent 模式仍显示终端、切不过去」。故终端层放最上，Agent 模式时把它**移出屏外**
