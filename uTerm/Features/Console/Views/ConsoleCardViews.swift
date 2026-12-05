@@ -91,10 +91,14 @@ private struct ConsolePlanItemRow: View {
             if let chosen = planItem.option(state?.option) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(UD.accent)
-                    Text(ConsoleCopy.chosen(chosen.label)).font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(UD.text)
-                    if let detail = chosen.detail {
-                        Text(detail).font(.system(size: 12)).foregroundStyle(UD.text3).lineLimit(2)
+                    // 说明另起一行、和「选了…」左对齐（同 iOS）：并排时说明挤在右边一窄列里折行。
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ConsoleCopy.chosen(chosen.label)).font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(UD.text)
+                        if let detail = chosen.detail {
+                            Text(detail).font(.system(size: 12)).foregroundStyle(UD.text3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
