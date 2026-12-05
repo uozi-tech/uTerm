@@ -436,6 +436,9 @@ actor ClaudeHistorySource: AgentHistorySource {
     /// 账号额度以 Claude Code 自己缓存的 `/usage` 为底（`ClaudeUsageCache`，时间窗全、有 Fable 这类只管某个模型的），
     /// 和状态栏转接存下的按时间窗取更新的（`merging`）；上下文窗口只有状态栏有。
     /// 状态栏的文件很小、每次都读；`~/.claude.json` 有几百 KB、Claude Code 自己也不常更新它，隔 `usageCacheMaxAge` 才重读。
+    ///
+    /// 缓存旧过 `usageProbeAfter` 时在后台现读一次（`ClaudeUsageProbe`：让 Claude Code 自己去取、写回缓存），这一次先照旧
+    /// 返回，读到了下一次刷新就有。侧栏底部露着才会来问，所以只在有人看的时候跑。取额度的接口限得很紧，隔得久。
     func statusLineSnapshot() async -> AgentStatusLineSnapshot? {
         guard let home = try? await homeDirectory() else { return nil }
         let statusLine = await AgentStatusLineBridge.readSnapshot(.claude, provider: provider, home: home,
@@ -448,12 +451,62 @@ actor ClaudeHistorySource: AgentHistorySource {
             // 读不到（断线）不记，下一次接着读。
             if cache != nil { usageCacheRead = (cache, Date()) }
         }
+        // 两处都没有额度 = 这台主机上没用订阅登录过 Claude Code（没用过、用的是 API Key）：不去现读。
+        if cache != nil || statusLine?.rateLimits != nil { startUsageProbeIfStale(cachedAt: cache?.at, home: home) }
         guard statusLine != nil || cache != nil else { return nil }
         return (statusLine ?? AgentStatusLineSnapshot()).merging(usageCache: cache)
     }
 
     static let usageCacheMaxAge: TimeInterval = 60
     private var usageCacheRead: (value: (limits: AgentRateLimits, at: Date?)?, at: Date)?
+
+    // MARK: 现读额度
+
+    /// 缓存的额度旧过这么久就现读一次。取额度的接口一小时里问到第 4 次就拒绝、之后近一小时都不给（连你自己敲的
+    /// `/usage` 也读不出，见 `ClaudeUsageProbe`），所以一小时最多一次；5 小时与每周的额度平时靠各会话的状态栏是新的。
+    nonisolated static let usageProbeAfter: TimeInterval = 60 * 60
+    /// 现读没跑完（断线、超时）、主机上刚有别的设备读过之后隔这么久再看。
+    nonisolated static let usageProbeRetry: TimeInterval = 15 * 60
+    /// 现读不了（找不到 `claude`、版本太旧），或者跑完了缓存却没更新（没用订阅登录、接口这会儿拒绝）之后隔这么久再试。
+    /// 不是从此不试：Claude Code 自己更新的那一分钟里它的文件不在（实测正好撞上过），之后也可能装上、登录上。
+    nonisolated static let usageProbeUnavailableRetry: TimeInterval = 60 * 60
+
+    private var usageProbe: Task<Void, Never>?
+    /// 上一次现读是什么时候开始的、之后多久内不再试。
+    private var usageProbeHold: (since: Date, interval: TimeInterval)?
+
+    private func startUsageProbeIfStale(cachedAt: Date?, home: String, now: Date = Date()) {
+        guard usageProbe == nil else { return }
+        if let cachedAt, now.timeIntervalSince(cachedAt) < Self.usageProbeAfter { return }
+        if let hold = usageProbeHold, now.timeIntervalSince(hold.since) < hold.interval { return }
+        usageProbeHold = (now, Self.usageProbeAfter)
+        usageProbe = Task { await self.runUsageProbe(home: home, cachedAt: cachedAt) }
+    }
+
+    private func runUsageProbe(home: String, cachedAt: Date?) async {
+        defer { usageProbe = nil }
+        switch try? await ClaudeUsageProbe.run(provider: provider, home: home) {
+        case .ran?:
+            // 马上读一遍缓存：下一次刷新就用新的；也看它到底更新了没有。和跑之前那份的时间比（都是主机的钟），
+            // 不和这边的钟比。没更新 = 这个账号现读不出额度，短时间内再跑也一样。
+            let cache = await ClaudeUsageCache.read(provider: provider, home: home)
+            if cache != nil { usageCacheRead = (cache, Date()) }
+            if let readAt = cache?.at, cachedAt.map({ readAt > $0 }) ?? true { return }
+            usageProbeHold = (Date(), Self.usageProbeUnavailableRetry)
+        case .unavailable?:
+            usageProbeHold = (Date(), Self.usageProbeUnavailableRetry)
+        case .failed?, .tooSoon?, nil:
+            usageProbeHold = (Date(), Self.usageProbeRetry)
+        }
+    }
+
+    /// 等正在进行的现读结束（测试用）。
+    func waitForUsageProbe() async {
+        await usageProbe?.value
+    }
+
+    /// 上一次现读之后要隔多久才再试（测试用）；没读过为 nil。
+    var usageProbeRetryInterval: TimeInterval? { usageProbeHold?.interval }
 
     // MARK: - 主机上正在运行的会话
 
