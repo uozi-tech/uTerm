@@ -93,8 +93,9 @@ final class MConnectRequest: Identifiable {
 /// 全屏「连接中」中转页。整页垂直三段：顶部胶囊 chip / 中部进度环与主机信息 / 底部失败操作或「返回」。
 /// 唯一动效是进度环的匀速旋转。
 ///
-/// 节奏按「别让人等动画」来：底色一出现就挡住误触，内容晚 `revealDelay` 才露面——这之前就连上的
-///（同主机复用连接约 60ms）直接进会话、不演成功态；露面后连上的只停 `successHold` 让对勾被看见。
+/// 节奏按「别让人等动画」来：一出现就挡住误触，但底色和内容都晚 `revealDelay` 才露面——这之前就连上的
+///（同主机复用连接约 60ms、点了已经连着的会话）直接进会话、看不到这一页；露面后连上的只停 `successHold`
+/// 让对勾被看见。露面前整页透明：要是底色先上，连得快的那一下就是一层底色淡入又淡出（实机「一闪而过的页面」）。
 struct ConnectingCoverView: View {
     let request: MConnectRequest
     /// 已连接、成功态停留片刻后撤下中转页、露出会话。
@@ -118,7 +119,7 @@ struct ConnectingCoverView: View {
     /// 已连接即闩锁（提交成功）：避免「连上即被服务器立刻断开」把状态翻回连接中导致卡死；
     /// 同时一旦提交即隐藏取消按钮，规避「已连上又被取消」竞态。
     @State private var finishing = false
-    /// 内容（chip / 进度环 / 文案）是否已露面。露面前只有底色，见类型注释。
+    /// 底色与内容是否已露面。露面前整页透明、只挡点按，见类型注释。
     @State private var revealed = false
     /// 连接耗时过长（~5s 仍未成功/失败）后露出「返回」逃生口：快速连接不显示，
     /// 保留「不可中途打断」的设计意图；卡在某一握手阶段（如认证）时给用户退路。
@@ -129,6 +130,8 @@ struct ConnectingCoverView: View {
     private var phase: MConnPhase { request.phase }
     /// 原始已连接信号（用于闩锁触发）。
     private var connectedNow: Bool { phase == .connected }
+    /// 整页（底色与内容）是否可见：露面之后，或在那之前就失败了。
+    private var shown: Bool { revealed || failureMessage != nil }
     /// 显示用成功态：内容露面后才连上的才演（露面前连上的直接进会话）。
     private var success: Bool { finishing && revealed }
     private var failureMessage: String? {
@@ -160,7 +163,7 @@ struct ConnectingCoverView: View {
     /// chip 半宽的保守估计（「SFTP 文件」/「终端会话」两种文案，实测约 110pt 宽）。
     private static let chipHalfWidth: CGFloat = 64
 
-    /// 内容露面前的等待：短于它的连接（复用连接）整页只闪一下底色。
+    /// 露面前的等待：短于它的连接（复用连接、已经连着的会话）看不到这一页。
     static let revealDelay: Duration = .milliseconds(150)
     /// 成功对勾的停留：够看清转绿，又不让人干等。
     static let successHold: Duration = .milliseconds(250)
@@ -168,7 +171,8 @@ struct ConnectingCoverView: View {
     var body: some View {
         let statusRow = chipStatusRow
         ZStack {
-            M.canvas.ignoresSafeArea()
+            // 露面前几乎全透明（不是 0：完全透明的视图不接点按），照样吸收落到下层的误触。
+            M.canvas.opacity(shown ? 1 : 0.001).ignoresSafeArea()
             // 主体（进度环 + 主机名）的位置只看容器大小，不看各阶段的内容：底部区（失败文案 + 按钮、「连接耗时较长」）
             // 出现、变长都往下长，不把主体顶上去（见 `ConnectingCoverLayout`）。
             ConnectingCoverLayout(bottomReserve: Self.bottomReserve + bottomPadding) {
@@ -191,7 +195,7 @@ struct ConnectingCoverView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, bottomPadding)
             }
-            .opacity(revealed || failureMessage != nil ? 1 : 0)
+            .opacity(shown ? 1 : 0)
             // Duo 展开竖屏：整条顶行都算安全区，chip 伸进去与状态栏同行（见 chipStatusRow）。
             .ignoresSafeArea(.container, edges: statusRow != nil ? .top : [])
             // 中转页对软键盘免疫：底层会话即便弹出键盘也不会顶起本页布局（防动画错乱）。
