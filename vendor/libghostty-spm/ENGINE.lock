@@ -9,13 +9,13 @@
 #      两端的 TerminalEngineLockTests 拦着）。
 
 # 引擎版本串：Ghostty 提交 + 引擎补丁的最大编号 + 快照格式的修订号。远控握手和 holder 检查点靠它判断是不是同一个引擎。
-engine_version=ghostty-56de3f0f+p0027/snapshot-1
+engine_version=ghostty-4344d66f+p0027/snapshot-1
 
 # 来源。fetch 脚本不读；build-ghostty-engine.sh 按它们现编：克隆这个 tag 并核对提交前缀、核对它的 Ghostty.ref 等于
 # ghostty_commit（写全 40 位），用这一版 Zig（没有就从 ziglang.org 下，按 zig_aarch64_macos_sha256 核）。
-libghostty_spm_tag=2.2.2026112401
-libghostty_spm_commit=df874b7f
-ghostty_commit=56de3f0f6786a3ff4f971d075a28f73409212983
+libghostty_spm_tag=2.2.2026113001
+libghostty_spm_commit=258187b3
+ghostty_commit=4344d66ff2b8c9d865bc648d5ae4f96abed3757a
 zig_version=0.17.1
 zig_aarch64_macos_sha256=75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
 
@@ -25,13 +25,14 @@ zig_aarch64_macos_sha256=75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1
 # 同一天加了我们的 0025（空闲后的第一帧当场画，只改渲染；p0024 记进 TerminalEngineVersion.sameSnapshotFormat）。
 # 2026-11-25 加了我们的 0026（按键的回显那一帧也当场画，只改渲染；p0025 同样记进 sameSnapshotFormat）。
 # 2026-12-03 加了我们的 0027（已有下划线的链接悬停时不改画成双线，只改渲染；p0026 记进 sameSnapshotFormat）。
-ghosttykit_zip=GhosttyKit-56de3f0f-0027.xcframework.zip
-ghosttykit_sha256=6ea778d5155696b1bd0a4d4e8bdfe04bdae9b44149ac3dbe4706d931fa5f09e2
+# 2026-12-04 换到上游 2.2.2026113001：补丁还是这 27 个，Ghostty 提交从 56de3f0f 换成 4344d66f，engine_version 换了、sameSnapshotFormat 清空。
+ghosttykit_zip=GhosttyKit-4344d66f-0027.xcframework.zip
+ghosttykit_sha256=3ec88ad13663a72d0f887fc063fc2d2302228a50d365f9b0a9c5637f3518acab
 ghosttykit_dir=GhosttyKit.xcframework
 
 # libghostty-vt（影子终端）。和 GhosttyKit 同一棵打过补丁的源码树编的，每个 slice 预链接、只导出 ghostty_*。
-ghosttyvt_zip=ghostty-vt-56de3f0f-0027.xcframework.zip
-ghosttyvt_sha256=b7ff6a7ae6f863f892b5f7db65b80f613d2bf8dfe0bff4294cc0ae29b3a42c41
+ghosttyvt_zip=ghostty-vt-4344d66f-0027.xcframework.zip
+ghosttyvt_sha256=034f0e16880d53c89cf2810edb0f34eef597424d19ba3aaaab00ee676eccc70e
 ghosttyvt_dir=ghostty-vt.xcframework
 
 # 不发布二进制（已定）：zip 只给维护者本机用（环境变量 UTERM_GHOSTTY_ARTIFACTS 指向的目录），脚本不联网下载。

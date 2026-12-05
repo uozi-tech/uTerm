@@ -1,9 +1,49 @@
 # uTerm 对 libghostty-spm 的 fork
 
-上游：`https://github.com/Lakr233/libghostty-spm`，基线 tag `2.2.2026112401`（revision `df874b7f`）。
-它钉的 Ghostty 提交（`Ghostty.ref`）是 `56de3f0f6786a3ff4f971d075a28f73409212983`（2026-11-23，版本串 `+56de3f0f6`），Zig 0.17.1。
+上游：`https://github.com/Lakr233/libghostty-spm`，基线 tag `2.2.2026113001`（revision `258187b3`）。
+它钉的 Ghostty 提交（`Ghostty.ref`）是 `4344d66ff2b8c9d865bc648d5ae4f96abed3757a`（2026-11-30，版本串 `+4344d66ff`），Zig 0.17.1
+（这一版 Ghostty 的最低要求降到了 0.17.0，我们照旧用 0.17.1）。
 
-上一个基线是 `2.2.2026112301`（`1f378020`，Ghostty `5ebe501a`）。2026-11-24 换到现在这个，上游这两个 tag 之间的变化：
+上一个基线是 `2.2.2026112401`（`df874b7f`，Ghostty `56de3f0f`）。2026-12-04 换到现在这个。上游这两个 tag 之间只有两个提交：
+`Ghostty.ref` 换成 `4344d66f`，`Package.swift` 换了二进制的地址与 checksum（我们的 manifest 用 `path:`，不用跟）。
+Swift 层、上游的 `0001`–`0023` 都没变，所以这次没有三方合并。我们的 `0024`–`0027` 只改 `src/renderer/generic.zig` 与
+`src/renderer/Thread.zig`，这一段 Ghostty 没动这两个文件，新树上原样打上。
+- Ghostty `56de3f0f..4344d66f` 112 个提交，和我们有关的：
+  - 快照恢复留着任意列上的待换行（`130288ff`）：原来只有光标在最后一列才留，程序设了左右边距（DECSLRM）时光标停在边距上等换行，
+    恢复后下一个字会写在光标那一格。只改了解码（`src/terminal/snapshot/screen.zig` 的光标与 `SavedCursor`），编码没变，
+    影子 → surface 的回放、远控快照、holder 检查点都走这段。
+  - IL / DL：搬行时留着软换行（`d7c36d2e`）、被挤出去的行清掉续行标记（`df293fe8`）、只搬一部分时留着 OSC 133 的提示符标记（`41b72544`）；
+    带样式的格子一次拷贝搬完（`aa7d1b66`）。`page.zig` 多了 `SemanticPrompt.combine` 和测试，行与格子的内存布局没变。
+  - 字宽：带肤色修饰符（U+1F3FB–U+1F3FF）的字形簇算两格（`a0e3e259`），CoreText / HarfBuzz 排版按 emoji 呈现（`7a1dbc21`）。
+    影子和 surface 同一棵树编，彼此一致；新旧引擎之间网格宽度会不一样，所以必须换版本串。
+  - 路径链接不带末尾的 `: . ; ! ?`（`ff61ef60`，`.` / `..` 路径段除外），影响悬停与点开路径。
+  - 判断鼠标修饰键变没变时不看 Caps Lock 和左右（`805b44a1`）。
+  - CF 释放线程退出时把队列里剩下的对象放掉（`c96dfdbb`，原来泄漏；iOS 隐藏 60 秒放掉 surface 会走到）；App 的消息按 surface ID 认、
+    没处理的消息内容释放掉、阻塞队列满了发送方一直等到有空位（`c77492ef` / `0f886fe0` / `264e630c`）。
+  - kitty 拖放多了拖出方（`src/terminal/kitty/dnd_drag.zig`），嵌入方式下没接；vt 的 C 层只多了一个 `.drag = null`。
+  - vt 头文件：`version.h` 1.0.2 → 1.0.3，`unicode.h` 只改注释（上面的肤色规则）。`include/ghostty.h` 没变，`ShadowTerminal.swift` 不用改。
+  - 其余是 GTK、OpenGL、Windows / MSVC、`+ssh` 装 terminfo、翻译、iTerm2 配色、CI，和嵌入的 Apple 平台无关。
+- **Ghostty 提交换了，版本串跟着换**（`ghostty-4344d66f+p0027/snapshot-1`），`sameSnapshotFormat` 清空：算协议变更。新旧引擎之间远控镜像改发回放流，
+  旧检查点走回放流（见「引擎版本串」）。快照修订号没加：编码没变，只是解码更宽松。
+- 出包：`make engine-build ENGINE_BUILD_ARGS='--platforms macos,ios,maccatalyst,visionos --pack … --no-install'`，四组平台连 vt 一共 18 分钟；
+  vt 每个 slice 仍导出 209 个 `ghostty_*`（`nm -gU` 数的；脚本打印的 215 是导出表行数，有重复）。
+- 验证（新二进制，zip 取自 `make engine`）：
+  - `make test-fast` 5633 条：并行 5435 过、2 条失败、193 条跳过，串行复核后剩 1 条 `DefaultsKeyTests.testEveryConstantIsPinned`
+    （main 的 `b619fa6c` 加了 `control.sudoHosts` 没钉值，和引擎无关）；另一条 `RemoteDesktopRecoveryTests.test_main_stream_recovers_quickly_after_early_loss_with_pressed_pacing`
+    串行过了。引擎这边的 `GhosttySpikeTests`、`TerminalSnapshotTests`、`TerminalMirrorSnapshotTests`、`ShadowTerminalReadingTests`、`TerminalContrastTests`、
+    `GhosttyFontRenderingTests`、`GhosttyMacScrollTests`、`GhosttyMacHostTests`、`TerminalEngineLockTests`、`HolderProtocolTests`、
+    `LocalShellHolderIntegrationTests`、`RemoteHostServerTests` 全过（`TerminalMirrorTapTests` 14 过、1 条按设计跳过）。
+  - `make test-mobile-fast`（模拟器）1001 条：并行 925 过、3 条失败，串行复核剩 1 条 `SubscriptionStoreKitTests.testLifetimeUnlocksWithoutExpiry`
+    （订阅，不经过引擎）；并行时失败的 `GhosttyScrollEdgeTests.testMainThreadStallDoesNotMoveTheViewport`、
+    `GhosttySystemScrollVelocityTests.testReleaseKeepsDirectionAndSpeed` 串行过了。`ShadowTerminalTests`、`GhosttyFontTests`、`GhosttyOpenLinkMenuTests`、
+    `GhosttyBackgroundTests`、`TerminalHiddenRenderingTests`、`TerminalEngineLockTests` 全过。
+  - iPhone Duo 真机：`GhosttyScrollEdgeTests`、`GhosttySystemScrollJitterTests`、`GhosttyCapturedMomentumTests`、`GhosttyScrollFeelTests`、
+    `GhosttySmoothScrollPixelTests`、`GhosttyOpenLinkMenuTests`、`GhosttyFontTests`、`ShadowTerminalTests` 共 46 条过，1 条按设计跳过，
+    `TerminalEngineLockTests` 在真机上读不到清单、跳过（模拟器上过了）。中途 `testWheelScrollKeepsTheMirrorInStep` 一次被系统杀掉、
+    一次用例自己报了真手指碰屏、读数作废，单独重跑过了。
+  - 没跑：上游 `zig build test-lib-vt`（出包脚本编完就删了源码树）。
+
+再上一个基线是 `2.2.2026112301`（`1f378020`，Ghostty `5ebe501a`）。2026-11-24 换到 `2.2.2026112401`，上游这两个 tag 之间的变化：
 - [#127](https://github.com/Lakr233/libghostty-spm/pull/127)：我们提的触控屏 Mac（macOS 27）滚动修复，只动 Mac：手指在屏上拖动时每次刷新滚一步
   （`Platform/Shared/TerminalTouchResampler.swift`，刷新后 3 ms、整像素、不逆着手指走）、松手速度取手指最后 25 ms 的位移
   （`NSPanGestureRecognizer.velocity(in:)` 在触控屏上是滞后的滑动平均，拖到停下再抬手会让画面又滑出去）、滑行跟着刷新走、
@@ -117,9 +157,9 @@ uTerm 的终端引擎只有这一套：画面由 GhosttyKit（完整的 libghost
 二进制不进版本库（GhosttyKit 解开 197 MB，vt 14 MB）。`ENGINE.lock` 记着要哪两份：
 
 ```
-engine_version=ghostty-56de3f0f+p0027/snapshot-1
-ghosttykit_zip=GhosttyKit-56de3f0f-0027.xcframework.zip     sha256 6ea778d5…09e2
-ghosttyvt_zip=ghostty-vt-56de3f0f-0027.xcframework.zip      sha256 b7ff6a7a…2c41
+engine_version=ghostty-4344d66f+p0027/snapshot-1
+ghosttykit_zip=GhosttyKit-4344d66f-0027.xcframework.zip     sha256 3ec88ad1…acab
+ghosttyvt_zip=ghostty-vt-4344d66f-0027.xcframework.zip      sha256 034f0e16…c70e
 ```
 
 `make engine`（`scripts/fetch-ghostty-engine.sh`）按它从本地目录取 zip、校验 sha256、解到 `BinaryTarget/`，旁边各留一个
@@ -152,7 +192,8 @@ Ghostty 提交 + 引擎补丁的最大编号 + 快照格式的修订号。远控
   远控照常镜像，旧版本存的 holder 检查点照常接回。`TerminalEngineLockTests.testSnapshotCompatibilityTableOnlyBridgesPatchLevels`
   核每一条只差补丁编号、走得到 `current`。0024 就是这样记的（2026-11-23，p0023 → p0024）。
   同一天换到上游 `2.2.2026112301` 时补丁只是换了编号和出处（上游的 0023 + 我们的 0024，内容就是原来的 0024 + 0023），版本串没动，表也不用加。
-  2026-11-24 换到 `2.2.2026112401` 时 Ghostty 提交换了，走的是下面那一条，这张表清空了。
+  2026-11-24 换到 `2.2.2026112401` 时 Ghostty 提交换了，走的是下面那一条，这张表清空了；之后 0025–0027 又记了三条，
+  2026-12-04 换到 `2.2.2026113001`（Ghostty `4344d66f`）再清空一次。
 - 快照格式可能变了（换 Ghostty 提交、动了 `src/terminal`、快照修订号加一）：不记表，表清空。新旧版本之间远控镜像改发回放流
   （`RemoteTerminalReplay`：设备按本机引擎重画；两端都要是认得 `terminal-replay` 的版本，否则接不上终端、提示两端更新到同一版本）；Mac 本机终端重启后二进制快照解不开，改用检查点里退出时另存的回放流（`TerminalCheckpointBlob`
   第 3 版，VT 字节、最近 2000 行回滚）重画那一屏；iOS 经主机上的保持进程接回同理（那边每张检查点都带回放流）。
@@ -337,7 +378,7 @@ Claude Code 输出的链接自己带下划线（SGR 4），按住 ⌘ 指上去�
   `ghostty_simd_codepoint_width`、`ghostty_simd_decode_utf8_until_control_seq`、`ghostty_simd_index_of`。常规链接不撞（两端的 App 都链过，
   各只留一份定义，两份实现来自同一棵树）；**加 `-all_load` 或 `-force_load` 就报 duplicate symbol**。工程里现在没有这两个参数。
 - 模块名 `GhosttyVt`，要链 libc++（`GhosttyKit` target 已经带了 `.linkedLibrary("c++")`，两者总是一起用）。
-- 这是 Ghostty `56de3f0f` 时的 vt C API（`cf5519b2` → `5ebe501a` 只有 `version.h` 变了，`5ebe501a` → `56de3f0f` 只有 `mouse/encoder.h` 变了，我们没用鼠标编码器），和官方 vt-1.0.0 的文档对不上：`ghostty_terminal_new` 只有 cols / rows，
+- 这是 Ghostty `4344d66f` 时的 vt C API（`cf5519b2` → `5ebe501a` 只有 `version.h` 变了，`5ebe501a` → `56de3f0f` 只有 `mouse/encoder.h` 变了，我们没用鼠标编码器；`56de3f0f` → `4344d66f` 只有 `version.h` 和 `unicode.h` 的注释变了），和官方 vt-1.0.0 的文档对不上：`ghostty_terminal_new` 只有 cols / rows，
   formatter 的选项一次传一个结构体，没有读当前画笔的接口。对着 `BinaryTarget/ghostty-vt.xcframework/*/Headers/ghostty/vt/` 写。
 - 测试 target 不依赖这个 product（给测试 target 加包依赖会让 Xcode 换成动态的 PackageFrameworks），经 `@testable import` 用 App 里的类型。
 
