@@ -404,8 +404,9 @@ final class MobileConsoleScrollTests: XCTestCase {
     }
 
     /// 控制台聊天滚动时立即收起键盘（输入框挂在 safeAreaInset 里，用 `.interactively` 必须拖过整块输入区再滑进键盘才能收），
-    /// 且聚焦输入框后 `@FocusState` 同步成 true（露出「收起键盘」按钮）、清掉焦点后立刻交出第一响应者。
-    func testConsoleTranscriptDismissesKeyboardOnDragAndExposesHideButton() async throws {
+    /// 且聚焦输入框后 `@FocusState` 同步成 true（点上方空白处收键盘的手势按它开关）、清掉焦点后立刻交出第一响应者。
+    /// 输入框里不放「收起键盘」按钮（2026-12-04 用户定：点上方空白处就收）。
+    func testConsoleTranscriptDismissesKeyboardOnDragAndFocusStateFollowsTheField() async throws {
         let gap = try await openFromCodeTab(width: 390, count: 40) { window, _ in
             let scroll = try self.visibleConsoleScroll(in: window)
             XCTAssertTrue([.onDrag, .onDragWithAccessory].contains(scroll.keyboardDismissMode),
@@ -426,7 +427,7 @@ final class MobileConsoleScrollTests: XCTestCase {
         XCTAssertTrue(textView.becomeFirstResponder(), "聚焦控制台输入框")
         try? await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(textView.isFirstResponder)
-        XCTAssertTrue(probe.observedFocused, "聚焦输入框后应同步 FocusState 以显示「收起键盘」按钮")
+        XCTAssertTrue(probe.observedFocused, "聚焦输入框后应同步 FocusState（点空白处收键盘靠它）")
 
         probe.dismissCount += 1
         try? await Task.sleep(for: .milliseconds(250))

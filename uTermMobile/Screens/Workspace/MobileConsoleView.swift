@@ -1272,18 +1272,6 @@ struct MobileConsoleComposer: View {
                 HStack(spacing: 2) {
                     attachMenu
                     Spacer(minLength: 4)
-                    if focused.wrappedValue {
-                        Button(action: dismissKeyboard) {
-                            Image(systemName: "keyboard.chevron.compact.down")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(M.text2)
-                                .frame(width: M.minTarget, height: M.minTarget)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(MPressStyle())
-                        .accessibilityLabel(Text("收起键盘"))
-                        .transition(.opacity)
-                    }
                     Button(action: send) {
                         // 画出来 34pt 的圆，能点的是 44pt（frame 要在 label 里面才算进点击区）。
                         Image(systemName: "arrow.up")
@@ -1298,7 +1286,6 @@ struct MobileConsoleComposer: View {
                     .disabled(!canSend)
                     .accessibilityLabel(Text("发送"))
                 }
-                .animation(.snappy(duration: 0.2), value: focused.wrappedValue)
                 .padding(.leading, 2).padding(.trailing, 3).padding(.bottom, 3)
             }
             .mComposerSurface(shape)
