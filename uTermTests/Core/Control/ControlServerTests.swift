@@ -162,6 +162,38 @@ final class ControlServerTests: XCTestCase {
         XCTAssertEqual(events.last?["totalBytes"] as? Int, 300)
     }
 
+    /// 屏幕授权按「谁发的请求」认人：handler 拿得到发请求那个进程（这里是测试宿主自己）的 pid。
+    func testHandlerSeesThePeerProcessID() async throws {
+        try await startServer { request in
+            .success(id: request.id, message: ControlRequestContext.current?.peerPID.map { String($0) } ?? "nil")
+        }
+        let payload = try await json(sendRaw(request("ping", id: "pid")))
+        XCTAssertEqual(payload["message"] as? String, String(getpid()))
+    }
+
+    func testPeerPIDOfASocketPair() {
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        defer { fds.forEach { Darwin.close($0) } }
+        XCTAssertEqual(ControlServer.peerPID(of: fds[0]), getpid())
+        XCTAssertNil(ControlServer.peerPID(of: -1), "不是 socket：取不到就是 nil，不猜")
+    }
+
+    /// 等用户允许时先到一行提示（`{"event":"notice"}`），最后一行仍是响应。
+    func testNoticeLinePrecedesTheResponse() async throws {
+        try await startServer(handlerIdleTimeout: 5) { request in
+            ControlRequestContext.current?.postNotice(ControlNotice.awaitingApproval)
+            try? await Task.sleep(for: .milliseconds(1200))
+            return .success(id: request.id, message: "done")
+        }
+        let text = try await sendRaw(request("mac-screen", id: "n"))
+        let objects = try text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }.map(json)
+        XCTAssertEqual(objects.first?["event"] as? String, "notice")
+        XCTAssertEqual(objects.first?["notice"] as? String, "awaiting_approval")
+        XCTAssertEqual(objects.filter { $0["event"] as? String == "notice" }.count, 1)
+        XCTAssertEqual(objects.last?["message"] as? String, "done")
+    }
+
     func testMalformedRequestIsRejected() async throws {
         try await startServer { request in .success(id: request.id, message: "不该走到这里") }
         // 灌垃圾：服务端必须自己答一条错误，而不是挂死或崩掉。

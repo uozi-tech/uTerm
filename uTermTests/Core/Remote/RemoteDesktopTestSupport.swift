@@ -772,7 +772,42 @@ final class FakeDesktopMac {
 
     var latestSource: SyntheticFrameSource? { sources.last }
 
+    // MARK: 程序的屏幕会话（computer use）
+
+    /// 安全输入开着（任何线程读）。
+    let secureInput = FlagBox()
+    /// 屏上有系统验证框。
+    var authPromptShown = false
+    /// 程序用的注入器（和人的远程桌面的 `injector` 分开，同生产）。
+    let agentInjector = RecordingInputSink()
+    /// 每次截图的目标与参数（按顺序）。
+    private(set) var captureRequests: [(target: RemoteDesktopDisplay, shot: RemoteComputerUseShot)] = []
+    /// 设了就让截图失败。
+    var captureFailure: RemoteComputerUseError?
+    /// 截图按 `shot` 算出尺寸，内容是一段带尺寸的假字节。
+    static func fakeImage(width: Int, height: Int) -> Data {
+        Data("fake-image \(width)x\(height)".utf8)
+    }
+
     func environment() -> RemoteDesktopEnvironment {
+        var environment = desktopEnvironment()
+        let secureInput = self.secureInput
+        environment.secureInputActive = { secureInput.value }
+        environment.authPromptOnScreen = { [weak self] in self?.authPromptShown ?? false }
+        environment.makeAgentInjector = { [weak self] _ in self?.agentInjector ?? RecordingInputSink() }
+        environment.captureScreenshot = { [weak self] target, shot in
+            guard let self else { throw RemoteComputerUseError(code: "capture_failed", message: "gone") }
+            self.captureRequests.append((target, shot))
+            if let failure = self.captureFailure { throw failure }
+            let size = RemoteComputerUseGeometry.imageSize(native: (target.pixelWidth, target.pixelHeight), shot: shot)
+            return RemoteComputerUseCapture(data: Self.fakeImage(width: size.width, height: size.height),
+                                            width: size.width, height: size.height, format: shot.format,
+                                            capturedAt: Date())
+        }
+        return environment
+    }
+
+    private func desktopEnvironment() -> RemoteDesktopEnvironment {
         let cursorBox = CursorBox(self.cursor)
         self.cursorBox = cursorBox
         return RemoteDesktopEnvironment(
@@ -892,6 +927,15 @@ final class FakeDesktopMac {
 
     func moveCursor(to point: CGPoint) {
         cursorBox?.value = point
+    }
+
+    final class FlagBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        var value: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return flag }
+            set { lock.lock(); flag = newValue; lock.unlock() }
+        }
     }
 
     final class CursorBox: @unchecked Sendable {
