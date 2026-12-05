@@ -402,7 +402,8 @@ actor AntigravityHistorySource: AgentHistorySource {
     /// 读到了下一次刷新就有。侧栏底部露着才会来问，所以只在有人看的时候起 `agy`。
     func statusLineSnapshot() async -> AgentStatusLineSnapshot? {
         guard let home = try? await homeDirectory() else { return nil }
-        let statusLine = await AgentStatusLineBridge.readSnapshot(.antigravity, provider: provider, home: home)
+        let statusLine = await AgentStatusLineBridge.readSnapshot(.antigravity, provider: provider, home: home,
+                                                                  cache: self.statusLine)
         let probed = await AntigravityQuotaProbe.read(provider: provider, home: home)
         let newest = [statusLine?.rateLimits == nil ? nil : statusLine?.at, probed?.at].compactMap { $0 }.max()
         startQuotaProbeIfStale(newest: newest, home: home)

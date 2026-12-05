@@ -680,7 +680,8 @@ enum AgentHistoryText {
         String(localized: "套餐：\(plan)", comment: "用量明细：订阅套餐（记录里的原名，不翻译）")
     }
 
-    /// 「截至 13:05」：用量是最后一次回答时的。
+    /// 「截至 13:05」：用量是最后一次回答时的；账号额度是没重置的时间窗里最新那份读数的时间（比它旧不少的那一行
+    /// 单独再写一次，`AgentAccountLimits.staleReadingTime`）。
     static func usageAsOf(_ date: Date) -> String {
         String(localized: "截至 \(date.formatted(.dateTime.month().day().hour().minute()))",
                comment: "用量明细：这是哪一次回答时的数")

@@ -438,7 +438,8 @@ actor ClaudeHistorySource: AgentHistorySource {
     /// 状态栏的文件很小、每次都读；`~/.claude.json` 有几百 KB、Claude Code 自己也不常更新它，隔 `usageCacheMaxAge` 才重读。
     func statusLineSnapshot() async -> AgentStatusLineSnapshot? {
         guard let home = try? await homeDirectory() else { return nil }
-        let statusLine = await AgentStatusLineBridge.readSnapshot(.claude, provider: provider, home: home)
+        let statusLine = await AgentStatusLineBridge.readSnapshot(.claude, provider: provider, home: home,
+                                                                  cache: self.statusLine)
         let cache: (limits: AgentRateLimits, at: Date?)?
         if let usageCacheRead, Date().timeIntervalSince(usageCacheRead.at) < Self.usageCacheMaxAge {
             cache = usageCacheRead.value

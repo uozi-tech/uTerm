@@ -277,6 +277,8 @@ private struct AgentUsageDetail: View {
 /// 额度的一个时间窗：名字、用了几成（一根条）、还有多久重置、几时重置。
 struct AgentRateLimitRow: View {
     let window: AgentRateLimits.Window
+    /// 这一行的读数比整份的「截至」旧不少时它自己的时间（`AgentAccountLimits.staleReadingTime`）；一样新不写。
+    var readAt: Date? = nil
 
     var body: some View {
         let style = AgentTranscriptStyle.platform
@@ -305,6 +307,11 @@ struct AgentRateLimitRow: View {
                         .font(style.font(10.5))
                         .foregroundStyle(UD.text3)
                 }
+            }
+            if let readAt {
+                Text(AgentHistoryText.usageAsOf(readAt))
+                    .font(style.font(10.5))
+                    .foregroundStyle(UD.text4)
             }
         }
     }
@@ -610,7 +617,7 @@ struct AgentAccountLimitsDetail: View {
                 .font(style.font(12, weight: .semibold))
                 .foregroundStyle(UD.text)
             ForEach(Array(row.windows.enumerated()), id: \.offset) { _, window in
-                AgentRateLimitRow(window: window)
+                AgentRateLimitRow(window: window, readAt: row.staleReadingTime(of: window))
             }
             if let plan = row.limits.plan {
                 Text(AgentHistoryText.rateLimitPlan(plan))

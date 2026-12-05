@@ -304,8 +304,12 @@ final class AgentHistoryModel {
                 reset.didReset = true
                 return reset
             }
+            // 「截至」只算还没重置的时间窗，取其中最新那份读数的时间：重置了的那一行说的是「到点了」，不是哪一次读到的数
+            // （实机：三个时间窗都已重置，下面却写着十七小时前的时间）。比它旧不少的那几行各写各的（`staleReadingTime`）。
+            let live = windows.filter { !$0.didReset }
+            let at = live.isEmpty ? nil : (live.compactMap(\.observedAt).max() ?? entry.at)
             return AgentAccountLimits(tool: tool, limits: entry.limits, windows: AgentRateLimits.tightestFirst(windows),
-                                      at: entry.at)
+                                      at: at)
         }
     }
 
@@ -410,7 +414,7 @@ final class AgentHistoryModel {
             guard case .usage(var usage) = item.kind else { continue }
             if usage.contextWindow == nil {
                 let snapshot = statusLines[file.tool]
-                usage.contextWindow = (snapshot?.sessionID == file.sessionID.lowercased() ? snapshot?.contextWindow : nil)
+                usage.contextWindow = snapshot?.contextWindow(forSession: file.sessionID)
                     ?? usage.model.flatMap { snapshot?.modelWindows[AgentStatusLineBridge.modelKey($0)] }
             }
             if contextUsage?.path != path || contextUsage?.usage != usage { contextUsage = (path, usage, item.timestamp) }
@@ -422,7 +426,7 @@ final class AgentHistoryModel {
     private func applyStatusLineWindow() {
         guard let transcript else { return }
         let snapshot = statusLines[transcript.file.tool]
-        let window = snapshot?.sessionID == transcript.file.sessionID.lowercased() ? snapshot?.contextWindow : nil
+        let window = snapshot?.contextWindow(forSession: transcript.file.sessionID)
         if transcript.knownContextWindow != window { transcript.knownContextWindow = window }
         let models = snapshot?.modelWindows ?? [:]
         if transcript.knownModelWindows != models { transcript.knownModelWindows = models }

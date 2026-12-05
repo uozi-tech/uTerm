@@ -67,11 +67,7 @@ nonisolated extension AgentStatusLineSnapshot {
         guard let usageCache else { return self }
         var windows = usageCache.limits.windows.map { $0.observed(at: usageCache.at) }
         for window in (rateLimits?.windows ?? []).map({ $0.observed(at: at) }) {
-            if let index = windows.firstIndex(where: { $0.isSameWindow(as: window) }) {
-                windows[index] = .fresher(windows[index], window)
-            } else {
-                windows.append(window)
-            }
+            AgentRateLimits.Window.merge(window, into: &windows)
         }
         var merged = self
         merged.rateLimits = AgentRateLimits(primary: nil, secondary: nil, plan: rateLimits?.plan, extra: windows)
@@ -93,11 +89,23 @@ nonisolated extension AgentRateLimits.Window {
         windowMinutes == other.windowMinutes && label == other.label && scope == other.scope
     }
 
-    /// 两份读数取更新的：重置时间差一分钟以上的是两个周期，取后一个周期的；同一个周期里用量只增不减，取用得多的。
+    /// 两份读数取更新的：重置时间差一分钟以上的是两个周期，取后一个周期的；同一个周期里用量只增不减，取用得多的；
+    /// 一样多取读数时间晚的那份（到那时候还是这个数）。不比读数的时间先后：状态栏文件的修改时间新不代表里面的额度新
+    /// （空闲的会话重画状态栏时写的还是它上一次回应带的）。
     static func fresher(_ a: Self, _ b: Self) -> Self {
         if let left = a.resetsAt, let right = b.resetsAt, abs(left.timeIntervalSince(right)) > 60 {
             return left > right ? a : b
         }
-        return b.usedPercent > a.usedPercent ? b : a
+        if a.usedPercent != b.usedPercent { return b.usedPercent > a.usedPercent ? b : a }
+        return (b.observedAt ?? .distantPast) > (a.observedAt ?? .distantPast) ? b : a
+    }
+
+    /// 把一份读数并进一组时间窗：已经有同一个时间窗的取更新的那份（`fresher`），没有的加在后面。
+    static func merge(_ window: Self, into windows: inout [Self]) {
+        if let index = windows.firstIndex(where: { $0.isSameWindow(as: window) }) {
+            windows[index] = fresher(windows[index], window)
+        } else {
+            windows.append(window)
+        }
     }
 }

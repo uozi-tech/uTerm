@@ -435,6 +435,193 @@ final class ClaudeUsageCacheTests: XCTestCase {
     }
 }
 
+/// 额度不回退：状态栏文件原来只有一格（`<工具>.last.json`），谁最后写算谁的。空闲的会话手里是它上一次回应带的旧额度，
+/// 它一重画状态栏就把别的会话刚写的新额度盖掉——数字往回掉，过了重置时间的还会被说成「已重置 0%」（实机「额度回退、
+/// 显示不正确」）。现在脚本另按会话各存一份（`<工具>.sessions/<会话>.json`），读的时候把每个会话的都合起来。
+@MainActor
+final class AgentStatusLineSessionsTests: XCTestCase {
+    private typealias B = AgentStatusLineBridge
+    private let home = "/home/user"
+    private var directory: String { B.directory(home: home) }
+
+    private func status(session: String, model: String = "claude-opus-5-5", window: Int = 1_000_000,
+                        fiveHour: (Double, Date), weekly: (Double, Date)) -> Data {
+        Data(#"{"session_id":"\#(session)","model":{"id":"\#(model)"},"context_window":{"context_window_size":\#(window)},"rate_limits":{"five_hour":{"used_percentage":\#(fiveHour.0),"resets_at":\#(Int(fiveHour.1.timeIntervalSince1970))},"seven_day":{"used_percentage":\#(weekly.0),"resets_at":\#(Int(weekly.1.timeIntervalSince1970))}}}"#.utf8)
+    }
+
+    /// 空闲会话 A 最后写（旧周期的每周 96%、同一个 5 小时周期里的 12%），在跑的会话 B 5 分钟前写的才是新的
+    /// （5 小时 40%、新一周 3%）：读到的是 40% 与新一周的 3%，不是 A 的。
+    func testAStaleSessionWritingLastCannotRollTheLimitsBack() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let fiveHourResets = now.addingTimeInterval(2 * 3600)
+        let lastWeek = now.addingTimeInterval(-3600), thisWeek = now.addingTimeInterval(7 * 86_400 - 3600)
+        let stale = status(session: "aaaa", fiveHour: (12, fiveHourResets), weekly: (96, lastWeek))
+        let fresh = status(session: "bbbb", window: 200_000, fiveHour: (40, fiveHourResets), weekly: (3, thisWeek))
+        let sessions = directory + "/claude.sessions"
+        let sftp = MockSFTP(tree: [sessions: [
+            ClaudeFixture.entry("aaaa.json", size: UInt64(stale.count), mtime: now),
+            ClaudeFixture.entry("bbbb.json", size: UInt64(fresh.count), mtime: now.addingTimeInterval(-300)),
+            // 写到一半留下的临时文件、别的东西：不读。
+            ClaudeFixture.entry("bbbb.json.4711", size: 0, mtime: now),
+        ]])
+        await sftp.setFile(sessions + "/aaaa.json", data: stale, mtime: now)
+        await sftp.setFile(sessions + "/bbbb.json", data: fresh, mtime: now.addingTimeInterval(-300))
+        await sftp.setFile(B.snapshotPath(.claude, home: home), data: stale, mtime: now)
+
+        let read = await B.readSnapshot(.claude, provider: sftp, home: home)
+        let windows = try XCTUnwrap(read?.rateLimits?.windows)
+        let fiveHour = try XCTUnwrap(windows.first { $0.windowMinutes == 300 })
+        let weekly = try XCTUnwrap(windows.first { $0.windowMinutes == 10080 })
+        XCTAssertEqual(fiveHour.usedPercent, 40, "同一个周期里用量只增不减：取用得多的那份")
+        XCTAssertEqual(weekly.usedPercent, 3, "旧周期的 96% 不盖掉新一周的读数")
+        XCTAssertEqual(weekly.resetsAt, Date(timeIntervalSince1970: thisWeek.timeIntervalSince1970.rounded(.down)))
+        XCTAssertEqual(fiveHour.observedAt, now.addingTimeInterval(-300), "读数的时间是它那个会话那份文件的")
+        // 会话各自的上下文窗口：同一个模型，A 是 1M、B 是 200k，各认各的。
+        XCTAssertEqual(read?.contextWindow(forSession: "AAAA"), 1_000_000)
+        XCTAssertEqual(read?.contextWindow(forSession: "bbbb"), 200_000)
+        XCTAssertNil(read?.contextWindow(forSession: "cccc"))
+    }
+
+    /// 没变过的会话文件不重读：同一个修改时间读到第二次才算定了（修改时间只到秒，同一秒里可能又写过），之后不再下载；
+    /// 文件变了重读。
+    func testUnchangedSessionFilesAreNotReadAgain() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let sessions = directory + "/claude.sessions"
+        let first = status(session: "aaaa", fiveHour: (12, now.addingTimeInterval(3600)), weekly: (30, now.addingTimeInterval(86_400)))
+        let sftp = MockSFTP(tree: [sessions: [ClaudeFixture.entry("aaaa.json", size: UInt64(first.count), mtime: now)]])
+        await sftp.setFile(sessions + "/aaaa.json", data: first, mtime: now)
+        let state = AgentStatusLineState()
+        func downloads() async -> Int { await sftp.downloadedPaths().filter { $0.hasSuffix("/aaaa.json") }.count }
+
+        _ = await B.readSnapshot(.claude, provider: sftp, home: home, cache: state)
+        _ = await B.readSnapshot(.claude, provider: sftp, home: home, cache: state)
+        let settledAfter = await downloads()
+        XCTAssertEqual(settledAfter, 2)
+        let third = await B.readSnapshot(.claude, provider: sftp, home: home, cache: state)
+        let afterThird = await downloads()
+        XCTAssertEqual(afterThird, 2, "定下来之后不再下载")
+        XCTAssertEqual(third?.rateLimits?.windows.map(\.usedPercent), [12, 30])
+
+        let second = status(session: "aaaa", fiveHour: (55, now.addingTimeInterval(3600)), weekly: (31, now.addingTimeInterval(86_400)))
+        await sftp.setTree([sessions: [ClaudeFixture.entry("aaaa.json", size: UInt64(second.count), mtime: now.addingTimeInterval(30))]])
+        await sftp.setFile(sessions + "/aaaa.json", data: second, mtime: now.addingTimeInterval(30))
+        let changed = await B.readSnapshot(.claude, provider: sftp, home: home, cache: state)
+        XCTAssertEqual(changed?.rateLimits?.windows.map(\.usedPercent), [55, 31])
+    }
+
+    /// 装的时候顺手清掉旧过 8 天的会话文件、脚本没改名成的临时文件；近的留着。
+    func testInstallPrunesOldSessionFiles() async throws {
+        let now = Date()
+        let sessions = directory + "/claude.sessions"
+        let sftp = MockSFTP(tree: [sessions: [
+            ClaudeFixture.entry("recent.json", size: 2, mtime: now.addingTimeInterval(-3600)),
+            ClaudeFixture.entry("old.json", size: 2, mtime: now.addingTimeInterval(-9 * 86_400)),
+            ClaudeFixture.entry("recent.json.4711", size: 0, mtime: now.addingTimeInterval(-2 * 3600)),
+            ClaudeFixture.entry("writing.json.4712", size: 0, mtime: now),
+        ]])
+        _ = try await B.install(.claude, provider: sftp, home: home)
+        let removed = await sftp.removedFiles
+        XCTAssertEqual(Set(removed.filter { $0.hasPrefix(sessions) }), [sessions + "/old.json", sessions + "/recent.json.4711"])
+    }
+
+    /// 明细里某一行的读数比整份的「截至」旧不少（只有 /usage 里才有的 Fable）：那一行单独写它的时间；差不多新的、已重置的不写。
+    func testRowsReadMuchEarlierCarryTheirOwnTime() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = now.addingTimeInterval(-5 * 3600)
+        let fresh = AgentRateLimits.Window(usedPercent: 15, windowMinutes: 10080, resetsAt: nil, observedAt: now)
+        let near = AgentRateLimits.Window(usedPercent: 5, windowMinutes: 300, resetsAt: nil, observedAt: now.addingTimeInterval(-60))
+        let fable = AgentRateLimits.Window(usedPercent: 29, windowMinutes: 10080, resetsAt: nil, scope: "Fable", observedAt: old)
+        var reset = fable
+        reset.didReset = true
+        let row = AgentAccountLimits(tool: .claude, limits: AgentRateLimits(primary: nil, secondary: nil, plan: nil),
+                                     windows: [fable, fresh, near, reset], at: now)
+        XCTAssertEqual(row.staleReadingTime(of: fable), old)
+        XCTAssertNil(row.staleReadingTime(of: fresh))
+        XCTAssertNil(row.staleReadingTime(of: near))
+        XCTAssertNil(row.staleReadingTime(of: reset))
+    }
+
+    /// 同一个周期、用得一样多的两份读数：取读数时间晚的那份（「截至」跟着在跑的会话走，不停在第一次读到的时候）。
+    func testEqualReadingsKeepTheLaterTime() {
+        let resets = Date(timeIntervalSince1970: 1_800_000_000)
+        let early = AgentRateLimits.Window(usedPercent: 15, windowMinutes: 10080, resetsAt: resets,
+                                           observedAt: resets.addingTimeInterval(-7200))
+        let late = AgentRateLimits.Window(usedPercent: 15, windowMinutes: 10080, resetsAt: resets,
+                                          observedAt: resets.addingTimeInterval(-60))
+        XCTAssertEqual(AgentRateLimits.Window.fresher(early, late).observedAt, late.observedAt)
+        XCTAssertEqual(AgentRateLimits.Window.fresher(late, early).observedAt, late.observedAt)
+    }
+
+    /// 脚本：每次状态栏刷新除了 `<工具>.last.json`（旧版本的 App 还读它），再按会话存一份；两个会话各有各的，互不覆盖。
+    func testTheScriptKeepsOneSnapshotPerSession() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("statusline-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appendingPathComponent("statusline.sh")
+        try Data(B.script.utf8).write(to: script)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = status(session: "0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b", fiveHour: (40, now), weekly: (3, now))
+        let second = status(session: "ffff0000-1c2d-4e5f-8a9b-0c1d2e3f4a5b", fiveHour: (12, now), weekly: (96, now))
+        for input in [first, second] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [script.path, "claude"]
+            process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+            let stdin = Pipe()
+            process.standardInput = stdin
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            try process.run()
+            stdin.fileHandleForWriting.write(input)
+            try stdin.fileHandleForWriting.close()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+        }
+        func parsed(_ name: String) throws -> AgentStatusLineSnapshot? {
+            AgentStatusLineSnapshot.parse(try Data(contentsOf: root.appendingPathComponent(name)), at: nil)
+        }
+        XCTAssertEqual(try parsed("claude.last.json")?.sessionID, "ffff0000-1c2d-4e5f-8a9b-0c1d2e3f4a5b")
+        let one = try parsed("claude.sessions/0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b.json")
+        let two = try parsed("claude.sessions/ffff0000-1c2d-4e5f-8a9b-0c1d2e3f4a5b.json")
+        XCTAssertEqual(one?.rateLimits?.windows.map(\.usedPercent), [40, 3])
+        XCTAssertEqual(two?.rateLimits?.windows.map(\.usedPercent), [12, 96])
+        let left = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("claude.sessions").path)
+        XCTAssertEqual(left.sorted(), ["0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b.json", "ffff0000-1c2d-4e5f-8a9b-0c1d2e3f4a5b.json"],
+                       "不留临时文件")
+    }
+
+    /// 「截至」只算还没重置的时间窗：全都过了重置时间时不写（实机：三个时间窗都「已重置」，下面却写着十七小时前的
+    /// 「截至 12月4日 下午4:14」）；有没重置的就写其中最新那份读数的时间。
+    func testAsOfIgnoresWindowsThatHaveReset() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = now.addingTimeInterval(-17 * 3600), recent = now.addingTimeInterval(-120)
+        func window(_ percent: Double, minutes: Int, resets: TimeInterval, at: Date, scope: String? = nil) -> AgentRateLimits.Window {
+            AgentRateLimits.Window(usedPercent: percent, windowMinutes: minutes, resetsAt: now.addingTimeInterval(resets),
+                                   scope: scope, observedAt: at)
+        }
+        let claude = AgentHistoryFakeSource(tool: .claude, sessions: [])
+        await claude.setStatusLine(AgentStatusLineSnapshot(rateLimits: AgentRateLimits(primary: nil, secondary: nil, plan: nil, extra: [
+            window(60, minutes: 300, resets: -3600, at: old),
+            window(96, minutes: 10080, resets: -600, at: old),
+            window(40, minutes: 10080, resets: -600, at: old, scope: "Fable"),
+        ]), at: old))
+        let model = AgentHistoryModel(source: claude, preferredDirectory: nil)
+        await model.prepareStatusLines()
+        var row = try XCTUnwrap(model.accountLimits(now: now).first)
+        XCTAssertEqual(row.windows.map(\.didReset), [true, true, true])
+        XCTAssertNil(row.at, "全都重置了：没有哪个数是那时候读的")
+
+        await claude.setStatusLine(AgentStatusLineSnapshot(rateLimits: AgentRateLimits(primary: nil, secondary: nil, plan: nil, extra: [
+            window(60, minutes: 300, resets: -3600, at: old),
+            window(15, minutes: 10080, resets: 86_400, at: recent),
+            window(29, minutes: 10080, resets: 86_400, at: now.addingTimeInterval(-3 * 3600), scope: "Fable"),
+        ]), at: old))
+        await model.refreshStatusLines()
+        row = try XCTUnwrap(model.accountLimits(now: now).first)
+        XCTAssertEqual(row.at, recent, "没重置的里面最新的那份")
+    }
+}
+
 /// 正露着一个跑着的会话、它的记录没开着（iOS 镜像 Mac 正跑着的会话）：上下文照样有，单独读它记录的末尾。
 @MainActor
 final class AgentContextUsageFocusTests: XCTestCase {
