@@ -13,9 +13,6 @@ struct HostFormSheet: View {
     @Query(sort: [SortDescriptor(\SSHKey.createdAt, order: .reverse)]) private var keys: [SSHKey]
     @Query(sort: [SortDescriptor(\VPNProfile.sortOrder), SortDescriptor(\VPNProfile.createdAt)])
     private var vpns: [VPNProfile]
-    /// 中国区商店下载的不给 VPN 入口（`VPNAvailability`）。已经选了 VPN 的主机照样显示这一组，好让人改掉。
-    /// 还没有 VPN 时也不显示（这功能不往前摆）。
-    @State private var vpnAvailable = false
 
     /// 表单字段（校验与写回见 `HostDraft`）。新建默认密码认证。
     @State private var draft = HostDraft()
@@ -97,7 +94,7 @@ struct HostFormSheet: View {
                     }
 
                     // 前置 VPN 不往前摆：放在最后，而且要先在「设置 › 连接 › VPN」里加过 VPN 才出现。
-                    if (vpnAvailable && !vpns.isEmpty) || draft.vpnID != nil { vpnGroup }
+                    if !vpns.isEmpty || draft.vpnID != nil { vpnGroup }
                 }
                 .padding(.top, 8).padding(.bottom, 40)
                 .mReadableColumn()
@@ -115,7 +112,6 @@ struct HostFormSheet: View {
             }
         }
         .onAppear(perform: load)
-        .task { vpnAvailable = await VPNAvailability.isAvailable() }
         .alert("保存失败", item: $saveError) { error in
             Button("好") {
                 saveError = nil

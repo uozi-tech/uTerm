@@ -26,7 +26,6 @@ nonisolated enum VPNConnector {
     static func configuration(for vpn: VPNSnapshot, keychain: any KeychainReading & Sendable = KeychainStore(),
                               approve: (@Sendable (IKEv2CertificateProblem) async -> Bool)? = nil)
         async throws -> IPSecConfiguration {
-        guard await VPNAvailability.isAvailable() else { throw VPNConnectError(vpnName: vpn.name, reason: .unavailable) }
         guard !vpn.server.isEmpty else { throw VPNConnectError(vpnName: vpn.name, reason: .missingServer) }
         func secret(_ kind: SecretKind) throws -> String {
             let value: String?

@@ -4,7 +4,6 @@ import UIPSecKit
 /// 建 VPN 失败。文案带 VPN 名字，经 SSH 层原样转述到连接失败页。
 nonisolated struct VPNConnectError: Error, LocalizedError, Sendable {
     enum Reason: Sendable {
-        case unavailable
         case missingServer
         case missingUsername
         case missingCredential(SecretKind)
@@ -33,8 +32,6 @@ nonisolated struct VPNConnectError: Error, LocalizedError, Sendable {
     /// 不带 VPN 名字的原因（VPN 设置页的「测试连接」直接显示它）。
     var detail: String {
         switch reason {
-        case .unavailable:
-            return String(localized: "这个地区的 uTerm 不提供 VPN 功能")
         case .missingServer:
             return String(localized: "没有填服务器地址")
         case .missingUsername:

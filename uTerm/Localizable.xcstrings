@@ -343212,6 +343212,7 @@
       }
     },
     "这个地区的 uTerm 不提供 VPN 功能" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

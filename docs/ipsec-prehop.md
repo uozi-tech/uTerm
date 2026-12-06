@@ -46,7 +46,6 @@ IKEv1 第一阶段 AES-CBC-128/256 + SHA2-256 / SHA1，或 3DES + SHA1；DH 14 /
 - 服务器域名解析到 198.18.0.0/15（Surge 等代理「增强模式」的假地址）时直接报错，IKE 发过去不会有回应。
 - EAP-MSCHAPv2：先核过网关 Success 里的 `S=` 才接受 EAP-Success；`E=648` 报「密码已过期」，其余按用户名或密码不对。
   不发 INITIAL_CONTACT（拨号网关上会踢掉同一账号的其他会话，比如用户本机的 FortiClient）。
-- iOS 版在中国区商店下载的不提供 VPN（`VPNAvailability`）：不给入口，已同步过来的主机连接时报错。
 - 不往前摆：Mac 侧栏有了 VPN 才出现「VPN」，主机表单的「前置 VPN」排最后、默认收起成开关；iOS 主机表单里排最后、
   加过 VPN 才出现。更新日志、README、官网、商店介绍、命令行表格、技能文档都不提。
 - 持久化名字中性：`@Model` 类是 `HostGateway`（代码里 `typealias VPNProfile`），CloudKit 里是 `CD_HostGateway`；主机上的外键
