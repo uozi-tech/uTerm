@@ -155,7 +155,7 @@ struct RemoteDesktopEnvironment {
             authPromptOnScreen: { RemoteAuthPromptDetector.current() != nil },
             makeAgentInjector: { display in
                 RemoteEventInjector.live(display: display, independent: false,
-                                         mouseEventNumberBase: RemoteComputerUseSession.mouseEventNumberBase)
+                                         numberBand: .computerUse)
             })
     }
 

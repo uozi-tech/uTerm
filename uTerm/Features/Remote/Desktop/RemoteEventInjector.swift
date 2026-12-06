@@ -2,6 +2,29 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+/// 合成鼠标点击用的 `mouseEventNumber` 编号段。
+///
+/// macOS 27 按这个号把按下和抬起配成一次点击，同时在动的几路注入（人的远程桌面、程序的屏幕会话、过系统验证框、
+/// 窗口模式激活后垫的那一下）号要错开，否则系统会把这一路的抬起配给那一路的按下。这个字段实际只存有符号 16 位
+/// （2026-12-06 实测：写 `1 << 16` 读回 0、写 `(1 << 29) + 1` 读回 1），所以把 16 位四等分，各占一段、段内到头回绕。
+nonisolated enum RemoteMouseEventNumber: Int64, CaseIterable, Sendable {
+    /// 人的远程桌面（`RemoteEventInjector` 的默认段）。
+    case desktop = 0
+    /// 程序的屏幕会话（computer use）。
+    case computerUse = 16_384
+    /// 窗口模式点进后台窗口之前，在窗口外垫的那一下（`RemoteWindowInputTarget`）。
+    case windowPrimer = -32_768
+    /// 过系统验证框时点框的标题区（`RemoteAuthPromptTypist`）。
+    case authPrompt = -16_384
+
+    static let bandSize: Int64 = 1 << 14
+
+    /// 本段第 `ordinal` 个号（从 1 数起）。落在 `rawValue + 1 … rawValue + bandSize - 1`，不用段首，到头回绕。
+    func number(_ ordinal: Int64) -> Int64 {
+        rawValue + 1 + (max(ordinal, 1) - 1) % (Self.bandSize - 1)
+    }
+}
+
 /// 把手机的输入合成成 `CGEvent` 投进系统（调研 §3.6 / §3.7）。
 ///
 /// 需要「辅助功能」授权（PostEvent 沿用 Accessibility 的授权）；没有授权时 `post` 静默无效，
@@ -35,8 +58,10 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     private let now: @Sendable () -> UInt64
     private var location: CGPoint
     private var pressed: Set<UInt8> = []
-    /// 当前这次按键的编号：每次按下加一，之后的拖动与抬起沿用。
-    private var mouseEventNumber: Int64 = 0
+    /// 按键编号取哪一段（`RemoteMouseEventNumber`）。
+    private let numberBand: RemoteMouseEventNumber
+    /// 这个注入器发过几次按下：当前这次按键的编号是 `numberBand.number(pressCount)`，之后的拖动与抬起沿用。
+    private var pressCount: Int64 = 0
     /// 当前这次按键的连点次数与修饰键：拖动事件也要带上，和按下一致。
     private var clickState: Int64 = 1
     private var pressedFlags: CGEventFlags = []
@@ -50,16 +75,16 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     private var scrollAnchor: CGPoint?
     private var momentumSuppressed = false
 
-    /// - Parameter mouseEventNumberBase: 按键编号从哪里往上数。给程序用的屏幕会话（computer use）和人的远程桌面各用
+    /// - Parameter numberBand: 按键编号取哪一段。给程序用的屏幕会话（computer use）和人的远程桌面各用
     ///   一个注入器、可能同时在动：编号取不同的段，系统才不会把两边的按下 / 抬起配成一组。
     init(display: RemoteDesktopDisplay, windowTarget: RemoteWindowInputTarget? = nil,
          pressGuard: (@Sendable (CGPoint) -> Void)? = nil,
          currentCursor: @escaping @Sendable () -> CGPoint? = { nil },
          now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
-         mouseEventNumberBase: Int64 = 0,
+         numberBand: RemoteMouseEventNumber = .desktop,
          hidPost: @escaping @Sendable (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
         bounds = display.bounds
-        mouseEventNumber = mouseEventNumberBase
+        self.numberBand = numberBand
         location = CGPoint(x: display.bounds.midX, y: display.bounds.midY)
         self.windowTarget = windowTarget
         self.pressGuard = windowTarget == nil ? pressGuard : nil
@@ -71,16 +96,16 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     /// 生产用的那一个：只看一个窗口时，`independent` 决定走按进程投递还是全局通道加「先提到最前」。
     @MainActor
     static func live(display: RemoteDesktopDisplay, independent: Bool,
-                     mouseEventNumberBase: Int64 = 0) -> RemoteEventInjector {
+                     numberBand: RemoteMouseEventNumber = .desktop) -> RemoteEventInjector {
         guard let windowID = display.windowID else {
-            return RemoteEventInjector(display: display, mouseEventNumberBase: mouseEventNumberBase)
+            return RemoteEventInjector(display: display, numberBand: numberBand)
         }
         if independent, let target = RemoteWindowInputTarget.live(windowID: windowID, source: makeSource()) {
-            return RemoteEventInjector(display: display, windowTarget: target, mouseEventNumberBase: mouseEventNumberBase)
+            return RemoteEventInjector(display: display, windowTarget: target, numberBand: numberBand)
         }
         return RemoteEventInjector(display: display, pressGuard: { point in
             RemoteDesktopWindows.uncover(id: windowID, at: point)
-        }, mouseEventNumberBase: mouseEventNumberBase)
+        }, numberBand: numberBand)
     }
 
     static func makeSource() -> CGEventSource? {
@@ -247,7 +272,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
             let flags = Self.flags(modifiers)
             if down {
                 // 另一个键已按着时（左键拖动中再按右键）不开新的一组：抬起要和最早那次按下配对。
-                if pressed.isEmpty { mouseEventNumber += 1 }
+                if pressed.isEmpty { pressCount += 1 }
                 pressed.insert(button.rawValue)
                 clickState = Int64(max(1, clicks))
                 pressedFlags = flags
@@ -266,7 +291,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     }
 
     private func stampPress(_ event: CGEvent?, flags: CGEventFlags) {
-        event?.setIntegerValueField(.mouseEventNumber, value: mouseEventNumber)
+        event?.setIntegerValueField(.mouseEventNumber, value: numberBand.number(pressCount))
         event?.setIntegerValueField(.mouseEventClickState, value: clickState)
         event?.flags = flags
     }

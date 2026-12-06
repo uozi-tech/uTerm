@@ -239,14 +239,14 @@ nonisolated enum RemoteSecureInput {
     }
 }
 
-/// 模拟点击用的 `mouseEventNumber`，取一段远离 `RemoteEventInjector`（从 0 往上数）的号。
+/// 模拟点击用的 `mouseEventNumber`，取 `RemoteMouseEventNumber.authPrompt` 段。
 nonisolated private final class RemoteAuthPromptMouseCounter: @unchecked Sendable {
     private let lock = NSLock()
-    private var value: Int64 = 1 << 30
+    private var count: Int64 = 0
 
     func next() -> Int64 {
         lock.lock(); defer { lock.unlock() }
-        value += 1
-        return value
+        count += 1
+        return RemoteMouseEventNumber.authPrompt.number(count)
     }
 }

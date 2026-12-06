@@ -105,7 +105,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     private var lastMousePoint: CGPoint?
     /// 这次按键是什么时候按下的。
     private var pressedAt: UInt64?
-    private var primerNumber: Int64 = 1 << 40
+    /// 垫过几下：编号取 `RemoteMouseEventNumber.windowPrimer` 段。
+    private var primerCount: Int64 = 0
     private var observers: [NSObjectProtocol] = []
 
     init(windowID: UInt32, pid: pid_t, isFront: Bool, source: CGEventSource?, hooks: Hooks) {
@@ -268,7 +269,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             post(activation)
         }
         // 「激活」之后的第一下按下会被当成「激活窗口的那一下」，不接受它的视图直接丢掉：先在窗口外面垫一下。
-        primerNumber += 1
+        primerCount += 1
+        let primerNumber = RemoteMouseEventNumber.windowPrimer.number(primerCount)
         let outside = CGPoint(x: main.bounds.minX + Self.primerPoint.x, y: main.bounds.minY + Self.primerPoint.y)
         for (type, pressure) in [(CGEventType.leftMouseDown, 1.0), (.leftMouseUp, 0.0)] {
             guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: outside,

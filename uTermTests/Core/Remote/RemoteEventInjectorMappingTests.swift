@@ -188,4 +188,38 @@ final class RemoteEventInjectorMappingTests: XCTestCase {
         injector.inject(.scroll(dx: 0, dy: -10, phase: .changed))
         XCTAssertEqual(box.posted.count, 2)
     }
+
+    // MARK: - 编号段
+
+    /// `mouseEventNumber` 实际只存有符号 16 位：各段的号写进事件再读回来必须原样，四段互不重叠。
+    /// 回归：过系统验证框（`1 << 30` 起）和窗口模式垫的那一下（`1 << 40` 起）写进去被截成 1、2、3…，和人的远程桌面撞号。
+    func testEveryNumberBandSurvivesTheEventFieldAndStaysDisjoint() throws {
+        let probe = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                                          mouseCursorPosition: .zero, mouseButton: .left))
+        var ranges: [ClosedRange<Int64>] = []
+        for band in RemoteMouseEventNumber.allCases {
+            var seen: [Int64] = []
+            for ordinal in [1, 2, RemoteMouseEventNumber.bandSize - 1, RemoteMouseEventNumber.bandSize, 1 << 20] {
+                let value = band.number(Int64(ordinal))
+                probe.setIntegerValueField(.mouseEventNumber, value: value)
+                XCTAssertEqual(probe.getIntegerValueField(.mouseEventNumber), value, "\(band) 第 \(ordinal) 个号被截断")
+                XCTAssertNotEqual(value, 0, "编号 0 等于没设")
+                seen.append(value)
+            }
+            XCTAssertEqual(band.number(RemoteMouseEventNumber.bandSize), band.number(1), "到头回绕到段首")
+            ranges.append(seen.min()!...seen.max()!)
+        }
+        for (i, a) in ranges.enumerated() {
+            for b in ranges[(i + 1)...] { XCTAssertFalse(a.overlaps(b), "\(a) 与 \(b) 重叠") }
+        }
+    }
+
+    func testDesktopInjectorNumbersStartAtOneInItsBand() throws {
+        let injector = makeInjector()
+        let first = try XCTUnwrap(injector.mouseEvent(for: button(down: true)))
+        _ = injector.mouseEvent(for: button(down: false))
+        let second = try XCTUnwrap(injector.mouseEvent(for: button(down: true)))
+        XCTAssertEqual(number(first), RemoteMouseEventNumber.desktop.number(1))
+        XCTAssertEqual(number(second), RemoteMouseEventNumber.desktop.number(2))
+    }
 }

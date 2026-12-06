@@ -195,7 +195,7 @@ final class RemoteComputerUsePlannerTests: XCTestCase {
                               sleep: @escaping @Sendable (Int) -> Void = { _ in }) -> RemoteComputerUseExecutor {
         let display = RemoteDesktopDisplay(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 500),
                                            pixelWidth: 2000, pixelHeight: 1000)
-        let injector = RemoteEventInjector(display: display, mouseEventNumberBase: RemoteComputerUseSession.mouseEventNumberBase,
+        let injector = RemoteEventInjector(display: display, numberBand: .computerUse,
                                            hidPost: { log.add($0) })
         return RemoteComputerUseExecutor(injector: injector, gate: NSLock(), humanInput: humanInput,
                                          secureInput: secure, sleep: sleep)
@@ -214,10 +214,7 @@ final class RemoteComputerUsePlannerTests: XCTestCase {
         XCTAssertEqual(buttons[0].number, buttons[1].number, "按下与抬起同号（macOS 27 成组）")
         XCTAssertEqual(buttons[2].number, buttons[3].number)
         XCTAssertNotEqual(buttons[0].number, buttons[2].number)
-        XCTAssertEqual(buttons.map(\.number), [RemoteComputerUseSession.mouseEventNumberBase + 1,
-                                                RemoteComputerUseSession.mouseEventNumberBase + 1,
-                                                RemoteComputerUseSession.mouseEventNumberBase + 2,
-                                                RemoteComputerUseSession.mouseEventNumberBase + 2],
+        XCTAssertEqual(buttons.map(\.number), [16_385, 16_385, 16_386, 16_386],
                        "程序的编号段和人的远程桌面分开，且写进事件后读回来不被截断（这个字段只存 16 位）")
     }
 

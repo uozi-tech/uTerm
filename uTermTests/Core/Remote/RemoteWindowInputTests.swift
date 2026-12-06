@@ -191,6 +191,8 @@ final class RemoteWindowInputTests: XCTestCase {
         XCTAssertEqual(recorder.local(events[1]), CGPoint(x: -1, y: -1))
         XCTAssertEqual(recorder.local(events[2]), CGPoint(x: -1, y: -1))
         XCTAssertEqual(events[1].getIntegerValueField(.mouseEventNumber), events[2].getIntegerValueField(.mouseEventNumber))
+        XCTAssertEqual(events[1].getIntegerValueField(.mouseEventNumber), RemoteMouseEventNumber.windowPrimer.number(1),
+                       "垫的那一下用自己的编号段，写进事件后不被截成和人的点击撞号的 1、2、3…")
         XCTAssertEqual(events[3].type, .mouseMoved)
         XCTAssertEqual(events[4].type, .leftMouseDown)
         XCTAssertEqual(recorder.local(events[4]), CGPoint(x: 250, y: 220))

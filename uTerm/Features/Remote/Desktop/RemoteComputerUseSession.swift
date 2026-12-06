@@ -202,9 +202,6 @@ nonisolated final class RemoteComputerUseExecutor: @unchecked Sendable {
 @MainActor
 final class RemoteComputerUseSession {
     static let idleLimit: Duration = .seconds(120)
-    /// 程序注入器的按键编号段，远离人的远程桌面（从 0 往上）。`mouseEventNumber` 这个字段实际只存有符号 16 位
-    /// （2026-12-06 实测：写 `1 << 16` 读回 0、写 `(1 << 29) + 1` 读回 1），段要取在 16 位以内。
-    nonisolated static let mouseEventNumberBase: Int64 = 1 << 14
     nonisolated static let humanPriorityNanos: UInt64 = 3_000_000_000
     /// 本机鼠标被挪开多远算有人动了（点）。
     nonisolated static let cursorDriftPoints: CGFloat = 4
