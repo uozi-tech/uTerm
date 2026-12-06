@@ -8,7 +8,8 @@ import Foundation
 /// 指纹在 Mac 的传感器和安全隔区里本地比对，转不过去；远控能做的是让框改用密码、把登录密码打进去，或取消它。
 /// 2026-11-20 探针实测（调研文档 §18）：两种框都收沙盒进程的模拟点击与按键；沙盒里 AX 读不到它们（-25204），
 /// 所以不靠按钮文字，按固定的交互来：点框的标题区让它到前台；LocalAuthentication 的框里回车 = 默认按钮「使用密码…」，
-/// 之后密码框自己获得焦点；SecurityAgent 的框一到前台焦点就在密码框里。
+/// 之后密码框自己获得焦点；SecurityAgent 的密码框到前台后焦点在密码框（或用户名框，Tab 过去），
+/// sudo 开了 `pam_tid` 时 SecurityAgent 先给触控 ID 页，回车 = 「使用密码…」。
 nonisolated struct RemoteAuthPromptWindow: Equatable, Sendable {
     var id: CGWindowID
     var pid: pid_t
@@ -145,8 +146,13 @@ nonisolated enum RemoteAuthPromptTypist {
                 // Touch ID 那一页：回车 = 默认按钮「使用密码…」，之后密码框自己获得焦点。
                 env.key(returnKey, [])
             case .authorization, .other:
-                // 焦点停在用户名框：Tab 到密码框。
+                // 「用户名 + 密码」的框焦点停在用户名框：Tab 到密码框。
                 env.key(tab, [])
+                _ = await wait(.seconds(1)) { readyForPassword() || !sameWindow() }
+                // 开了 `pam_tid` 的 sudo 弹的是 SecurityAgent 的触控 ID 页（只有「使用密码…」「取消」，Tab 没用），
+                // 回车 = 「使用密码…」，框长高、密码框获得焦点（2026-12-05 实测）。沙盒里分不出它和只有「好」的
+                // 提示框：后者被回车关掉（报 `gone`），但密码照旧要等框自己的密码框获得焦点才打。
+                if !readyForPassword(), inFront() { env.key(returnKey, []) }
             }
             _ = await wait(.milliseconds(1500)) { readyForPassword() || !sameWindow() }
         }

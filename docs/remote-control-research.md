@@ -1012,6 +1012,7 @@ user 定：局域网里不是自己 iCloud 账户里的 Mac 不要自动发现�
 | `do shell script … with administrator privileges`、第三方 App 调 `AuthorizationCopyRights`（例：`system.preferences.security`）、`sudo` | `SecurityAgent`（前台 bundle `com.apple.SecurityAgent`），layer 1000 | 用户名 + 密码框，**没有 Touch ID** | 模拟点击密码框 → SecurityAgent 变前台、安全输入打开 → Unicode 打字 + 回车 → authd `Evaluate denied`（确实校验了）。模拟点「不允许」/「取消」有效（osascript 收到 -128） |
 | `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` | `coreautha`（前台 bundle `com.apple.LocalAuthentication.UIAgent`），layer 1000 | 「使用触控 ID 或输入密码以继续」+「使用密码…」+「取消」 | 模拟点「使用密码…」→ coreauthd `Fallback authentication mechanism selected`，窗口变高、出现密码框且已聚焦（安全输入打开）→ 打字 + 回车 → coreauthd `PasscodeRejected`。框在前台时，回车 = 「使用密码…」（默认按钮）；Esc = 取消（`Canceled by user`） |
 | 终端里的 `sudo`（`pam_tid`） | 同 SecurityAgent 那一行 | 本次弹的是 SecurityAgent 密码框 | 点「取消」后 sudo 退到终端里的 `Password:`，手机在终端里输就行 |
+| 终端里的 `sudo`（`pam_tid`），2026-12-05 复测 | `SecurityAgent`，layer 1000，260×258，窗口名「未命名」 | **触控 ID 页**：指纹图标 +「使用密码…」「取消」，没有输入框 | Tab 无效；回车 = 「使用密码…」，框长到 321 高、安全输入归 SecurityAgent 的 pid。旧实现只按 Tab，用户连续几次报「那个框不收密码」；现在 Tab 不出密码框就回车一次（分不出只有「好」的提示框，那种会被关掉、报 `gone`，密码照旧不打） |
 
 结论与实现要点：
 

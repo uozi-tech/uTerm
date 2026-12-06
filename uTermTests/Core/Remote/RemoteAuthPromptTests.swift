@@ -73,6 +73,9 @@ final class RemoteAuthPromptTests: XCTestCase {
         var clickFocuses = true
         /// 框到前台时焦点是不是已在密码框（SecurityAgent 是；LocalAuthentication 的 Touch ID 页不是）。
         var focusLandsInPassword = true
+        /// Tab 能不能从用户名框到密码框。SecurityAgent 的触控 ID 页（sudo 开了 `pam_tid`）没有输入框，Tab 没用，
+        /// 回车 = 「使用密码…」。
+        var tabReachesPassword = true
         var rightPassword = "hunter2"
         /// 打到第几个字时有人在 Mac 上点走了（nil = 不会）。
         var stealFocusAfter: Int?
@@ -112,7 +115,7 @@ final class RemoteAuthPromptTests: XCTestCase {
                         self.front = 99
                     case RemoteAuthPromptTypist.returnKey where !self.secure:
                         self.secure = true  // 「使用密码…」
-                    case RemoteAuthPromptTypist.tab where self.hasPasswordField:
+                    case RemoteAuthPromptTypist.tab where self.hasPasswordField && self.tabReachesPassword:
                         self.secure = true  // 用户名框 → 密码框
                     case RemoteAuthPromptTypist.returnKey:
                         if self.typed == self.rightPassword {
@@ -180,11 +183,31 @@ final class RemoteAuthPromptTests: XCTestCase {
         system.foreignSecureInput = true
         let outcome = await RemoteAuthPromptTypist.answer(promptID: 7, action: .fill, password: "hunter2",
                                                           environment: system.environment)
-        XCTAssertEqual(outcome, .noPasswordField)
+        // 沙盒里分不出它和 sudo 的触控 ID 页：Tab 不出密码框就回车一次（触控 ID 页 = 「使用密码…」），
+        // 提示框因此被「好」关掉，但密码一个字都不能打。
+        XCTAssertEqual(outcome, .gone)
         XCTAssertTrue(system.typedCharacters.isEmpty, "一个字都不打")
-        XCTAssertFalse(system.actions.contains(.key(RemoteAuthPromptTypist.returnKey, [])), "也不回车点掉提示框")
         XCTAssertFalse(system.actions.contains(.key(RemoteAuthPromptTypist.keyA, .maskCommand)))
-        XCTAssertNotNil(system.window, "提示框留给用户自己处理")
+        XCTAssertEqual(system.actions.filter { $0 == .key(RemoteAuthPromptTypist.returnKey, []) }.count, 1,
+                       "只回车一次，不会再补一次去「确认」")
+    }
+
+    /// 2026-12-05 用户实测：sudo 开了 `pam_tid` 时弹的是 SecurityAgent 的触控 ID 页（「使用密码…」「取消」），
+    /// 旧逻辑只按 Tab，密码框出不来，连续几次都报「那个框不收密码」。
+    func test_sudo_touch_id_page_switches_to_password_with_return_after_tab() async {
+        let system = FakeSystem(kind: .authorization)
+        system.focusLandsInPassword = false
+        system.tabReachesPassword = false
+        system.foreignSecureInput = true
+        let outcome = await RemoteAuthPromptTypist.answer(promptID: 7, action: .fill, password: "hunter2",
+                                                          environment: system.environment)
+        XCTAssertEqual(outcome, .accepted)
+        XCTAssertEqual(system.typedCharacters, "hunter2")
+        let tab = system.actions.firstIndex(of: .key(RemoteAuthPromptTypist.tab, []))
+        let firstReturn = system.actions.firstIndex(of: .key(RemoteAuthPromptTypist.returnKey, []))
+        let firstType = system.actions.firstIndex { if case .type = $0 { true } else { false } }
+        XCTAssertLessThan(tab ?? .max, firstReturn ?? .min, "先试 Tab")
+        XCTAssertLessThan(firstReturn ?? .max, firstType ?? .min, "回车改用密码之后才打字")
     }
 
     func test_admin_prompt_with_focus_in_user_name_tabs_to_password() async {
