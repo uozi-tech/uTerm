@@ -8,7 +8,10 @@ import XCTest
 /// 底下垫一块和输入框一样高的区域（`safeAreaInset`），最后一条要露在它上面。
 @MainActor
 final class MobileConsoleScrollTests: XCTestCase {
-    private func items(_ count: Int) -> [ConsoleChatItem] {
+    private func items(_ count: Int) -> [ConsoleChatItem] { Self.mixedItems(count) }
+
+    /// 长 Markdown、计划卡片、自己发的短消息混排（懒栈按估的行高排，落点不准的那种记录）。
+    static func mixedItems(_ count: Int) -> [ConsoleChatItem] {
         (0 ..< count).map { index in
             let date = Date(timeIntervalSince1970: 1_795_000_000 + Double(index) * 60)
             if index % 9 == 4 {
@@ -355,6 +358,28 @@ final class MobileConsoleScrollTests: XCTestCase {
         composer.height = 96
         let down = try await settledGap(window)
         XCTAssertLessThanOrEqual(abs(down), 2, "键盘收起：还在最后一条")
+    }
+
+    /// 2026-12-05 用户报（Duo 录屏）：点上面收起键盘时记录被系统带着动画滚上去一截，动画停下的那一刻被当成「用户翻上去了」，
+    /// 之后再弹键盘就不跟底部，最后几条压在键盘下面。系统 / 程序带起来的滚动停下时不改「跟着底部」：这里用一次 UIKit 的
+    /// 动画滚动顶替键盘带的那段，停下之后把输入区顶高，最后一条要留在它上面。
+    func testAnAnimatedScrollThatStopsAwayFromTheBottomKeepsFollowing() async throws {
+        let chat = chat(items(120), delay: .zero)
+        await chat.sync()
+        let composer = Composer()
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), placement: .visibleOnScreen,
+                                                 rootView: AnyView(Harness(chat: chat, composer: composer)))
+        defer { MobileProbeWindow.closeAll() }
+        _ = try await settledGap(window)
+        let scroll = try scrollView(in: window)
+
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y - 120), animated: true)
+        try? await Task.sleep(for: .milliseconds(700))
+
+        composer.height = 96 + 336
+        let up = try await settledGap(window)
+        print("[console-scroll-ios] after animated scroll, keyboard up gap \(up)")
+        XCTAssertLessThanOrEqual(abs(up), 2, "动画滚动停在半路之后弹键盘：最后一条留在键盘上面")
     }
 
     private func drag(_ finger: SyntheticFinger, from start: CGPoint, by dy: CGFloat) async throws {

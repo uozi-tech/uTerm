@@ -274,6 +274,11 @@ private struct MobileConsoleBanner: View {
 ///
 /// 只在新消息来时跟一下不够（用户报的）：弹键盘、转屏不来新消息，却把视口挤矮或把行重新折过，底边就被挤出视口，
 /// 停在中间。所以盯的是「内容高、视口大小、底部垫的高度」，跟着的时候其中任何一个变了就补滚。
+///
+/// 键盘起落时不补滚（2026-12-05 用户报，Duo 录屏）：真机上系统让滚动位置跟着键盘一起动画，这时每 50ms 硬滚到底一次，
+/// 和系统的动画来回抢，记录上下抖好几下；动画停在被拽上去的位置时又被当成「用户翻上去了」，下次弹键盘就不跟了。
+/// 现在跟着的时候让滚动视图自己把底边钉住（尺寸变了按底部对齐，`.sizeChanges`），键盘动完再看一眼补滚；
+/// 「还跟不跟」只在用户自己拖过之后判，动画、程序滚动停下来不算。
 struct MobileConsoleTranscript: View {
     let chat: ConsoleRemoteChat
     @State private var position = ScrollPosition(edge: .bottom)
@@ -282,6 +287,11 @@ struct MobileConsoleTranscript: View {
     /// 内容底边离可见区底边还有多远（0 = 在底部，扣掉了输入区与键盘垫的那一截）。
     @State private var bottomGap: CGFloat = 0
     @State private var pinning: Task<Void, Never>?
+    /// 键盘在动（起落、换高度）：这段时间不补滚，动完补一次。
+    @State private var keyboardMoving = false
+    @State private var keyboardSettle: Task<Void, Never>?
+    /// 这一段滚动是用户的手（拖动、甩出去的减速）带起来的：停下时才据此判还跟不跟底部。
+    @State private var userScrolling = false
     /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
     @State private var lastSeenID: String?
     /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」（`ConsolePendingCards`）。
@@ -321,6 +331,9 @@ struct MobileConsoleTranscript: View {
             .padding(.vertical, 14)
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
+        // 跟着底部时，视口或内容的尺寸一变（键盘、转屏、图片取回来、懒栈量出真的行高）滚动视图自己按底边对齐，
+        // 同一帧里完成，不靠事后补滚。翻上去看旧的时候不钉（照默认按顶边），新消息来了不推着内容走。
+        .defaultScrollAnchor(followsTail ? .bottom : nil, for: .sizeChanges)
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             Self.gap(geometry)
@@ -332,19 +345,29 @@ struct MobileConsoleTranscript: View {
             Layout(contentHeight: geometry.contentSize.height, container: geometry.containerSize,
                    bottomInset: geometry.contentInsets.bottom)
         } action: { _, _ in
-            if followsTail { pinToBottom() }
+            if followsTail, !keyboardMoving { pinToBottom() }
         }
         .onScrollPhaseChange { _, phase, context in
             switch phase {
             case .tracking, .interacting:
                 followsTail = false
+                userScrolling = true
                 pinning?.cancel()
             case .idle:
+                // 只认用户拖完、甩完停下来的；键盘带着滚动位置动画、程序滚到底停下来时不改主意。
+                guard userScrolling else { return }
+                userScrolling = false
                 followsTail = Self.gap(context.geometry) <= Self.followTolerance
-                if followsTail { lastSeenID = chat.items.last?.id }
+                if followsTail {
+                    lastSeenID = chat.items.last?.id
+                    pinToBottom()
+                }
             default:
                 break
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            keyboardWillMove(duration: note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double)
         }
         // 输入框挂在 safeAreaInset 里（不是键盘的 inputAccessoryView），用 `.interactively` 必须拖过整块输入区再滑进键盘
         // 才收得掉，正常翻看记录收不掉；改为一拖动聊天记录就立即收起键盘。
@@ -382,7 +405,25 @@ struct MobileConsoleTranscript: View {
             // 只给按钮的出现 / 消失加动画，别挂在整个滚动区上（会让贴底滚动也跟着动画，落不到底）。
             .animation(.easeOut(duration: 0.15), value: unseen > 0)
         }
-        .onDisappear { pinning?.cancel() }
+        .onDisappear {
+            pinning?.cancel()
+            keyboardSettle?.cancel()
+        }
+    }
+
+    /// 键盘要动了：先别补滚（底边由 `.sizeChanges` 钉着），等它动完再看一眼。键盘连着动几次（候选栏出来、换输入法）
+    /// 从最后一次算起。
+    private func keyboardWillMove(duration: Double?) {
+        keyboardMoving = true
+        pinning?.cancel()
+        keyboardSettle?.cancel()
+        let wait = max(duration ?? 0.25, 0.25) + 0.1
+        keyboardSettle = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            keyboardMoving = false
+            if followsTail { pinToBottom() }
+        }
     }
 
     private struct Layout: Equatable {
@@ -415,7 +456,9 @@ struct MobileConsoleTranscript: View {
         pinning?.cancel()
         pinning = Task { @MainActor in
             for _ in 0 ..< 8 {
-                guard followsTail, !Task.isCancelled else { return }
+                guard followsTail, !keyboardMoving, !Task.isCancelled else { return }
+                // 已经在底部就不滚（滚动视图自己钉着底边，多滚一次只会和它抢）。
+                if abs(bottomGap) <= 1 { return }
                 position.scrollTo(edge: .bottom)
                 try? await Task.sleep(for: .milliseconds(50))
                 if abs(bottomGap) <= 1 { return }
@@ -1259,6 +1302,8 @@ struct MobileConsoleComposer: View {
                     .font(M.sans(16)).foregroundStyle(M.text)
                     .lineLimit(1...6)
                     .focused(focused)
+                    // 粘贴图片、文件（长按菜单、键盘上的「粘贴自截屏」、⌘V）变成附件；文字照常进输入框。
+                    .background { MobileConsolePasteHook { addPasted($0) } }
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                     .onKeyPress(.return, phases: .down) { press in
                         guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
@@ -1309,6 +1354,9 @@ struct MobileConsoleComposer: View {
 
     private var attachMenu: some View {
         MMenu {
+            Button { pasteFromClipboard() } label: {
+                Label(String(localized: "从剪贴板粘贴"), systemImage: "doc.on.clipboard")
+            }
             Button { pickingPhotos = true } label: {
                 Label(String(localized: "照片", comment: "控制台聊天：附加照片"), systemImage: "photo")
             }
@@ -1353,6 +1401,41 @@ struct MobileConsoleComposer: View {
                 continue
             }
             append(RemoteConsoleRequest.File(name: "IMG-\(String(UUID().uuidString.prefix(6))).jpg", data: jpeg))
+        }
+    }
+
+    /// 附件菜单「从剪贴板粘贴」：图片、在「文件」里拷贝的文件加成附件；只有文字就接到输入框里（同终端键盘条的粘贴）。
+    /// 只看类型决定走哪条，读内容时系统照常问「允许粘贴」。
+    private func pasteFromClipboard(_ board: UIPasteboard = .general) {
+        let attachments = board.itemProviders.filter { MobileConsolePaste.isAttachment($0.registeredTypeIdentifiers) }
+        if !attachments.isEmpty {
+            addPasted(attachments)
+        } else if board.hasStrings, let pasted = board.string, !pasted.isEmpty {
+            text += pasted
+            focused.wrappedValue = true
+        } else {
+            problem = String(localized: "剪贴板里没有可以粘贴的内容")
+        }
+    }
+
+    /// 粘贴进来的图片、文件（剪贴板或输入框的粘贴）加成待发的附件。
+    private func addPasted(_ providers: [NSItemProvider]) {
+        Task {
+            for provider in providers {
+                switch await MobileConsolePaste.read(provider, limit: RemoteConsoleLimits.attachmentBytes) {
+                case .success(.image(let jpeg)):
+                    append(RemoteConsoleRequest.File(name: "IMG-\(String(UUID().uuidString.prefix(6))).jpg", data: jpeg))
+                case .success(.file(let name, let data)):
+                    append(RemoteConsoleRequest.File(name: name, data: data))
+                case .failure(.unreadableImage):
+                    problem = String(localized: "有一张照片读不出来", comment: "控制台聊天：照片读取失败")
+                case .failure(.unreadableFile(let name)):
+                    problem = name.isEmpty ? String(localized: "无法读取这个文件")
+                        : String(localized: "读不出「\(name)」", comment: "控制台聊天：附件读取失败")
+                case .failure(.tooLarge(let name)):
+                    problem = tooLarge(name)
+                }
+            }
         }
     }
 
