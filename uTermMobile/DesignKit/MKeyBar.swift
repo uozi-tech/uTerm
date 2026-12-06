@@ -36,7 +36,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
 
     /// 两端固定键离这一行左右边沿的距离：平时 10pt，贴着屏幕下面两个圆角时再往里让。
     private var rowPadding: (leading: CGFloat, trailing: CGFloat) {
-        let base: CGFloat = 10
+        let base = MKeyBarCornerClearance.baseMargin
         let left = MKeyBarCornerClearance.padding(base: base, row: rowFrame, corners: windowCorners, edge: .left)
         let right = MKeyBarCornerClearance.padding(base: base, row: rowFrame, corners: windowCorners, edge: .right)
         return layoutDirection == .leftToRight ? (left, right) : (right, left)
@@ -98,8 +98,13 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
         .overlay(alignment: .top) { Rectangle().fill(M.divider).frame(height: 1) }
         // 往下伸进 Home 条那一截：报给外面的高度少这么多，正文就多这么多；键自己画在安全区里。
-        .padding(.bottom, softKeyboardUp ? 0 : -MKeyBarBottomInset.reclaimed(safeAreaBottom: bottomSafeArea,
-                                                                              containerBottom: windowBottomSafeArea))
+        // 伸多少以「两端的键不用额外让屏幕圆角」为限（`MKeyBarBottomInset.reclaimed(…cornerRadius:)`）：只看安全区与
+        // 窗口圆角，不看这一行自己的位置，不会来回牵动。圆角还没读到（晚一拍、iOS 26 以下）时照旧伸，两端由上面的
+        // `MKeyBarCornerClearance` 兜底让开。
+        .padding(.bottom, softKeyboardUp ? 0 : -MKeyBarBottomInset.reclaimed(
+            safeAreaBottom: bottomSafeArea, containerBottom: windowBottomSafeArea,
+            cornerRadius: max(windowCorners.bottomLeft, windowCorners.bottomRight),
+            sideMargin: MKeyBarCornerClearance.baseMargin))
         // 量的是收回之后、仍在安全区内的这一块：它的下沿贴着安全区边界，读到的就是整段安全区，不会和上面那行互相牵动。
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }
         // 不能拿 `.ignoresSafeArea(.keyboard)` 的视图量「不算键盘」的那份：它读到的照样含键盘（实机：键盘条躲到了
@@ -605,6 +610,8 @@ enum MKeyBarCornerClearance {
     /// 键帽可见那块的高度与圆角：行里的键在行高中竖直居中。
     static let capHeight = MKeyCapMetrics.height
     static let capRadius = MRadius.sm
+    /// 两端的键平时离行边沿的距离（也是键帽离屏幕圆弧至少要留的距离）。
+    static let baseMargin: CGFloat = 10
 
     /// 一端的键离行边沿要多远。`row` 与 `corners.size` 在同一个坐标系（窗口）。
     static func padding(base: CGFloat, row: CGRect, corners: MWindowCorners, edge: HorizontalEdgeSide) -> CGFloat {
@@ -632,6 +639,19 @@ enum MKeyBarCornerClearance {
         // 底边留得比 margin 还少：整个键挪出圆角那一段。
         guard allowed > dy else { return R - r }
         return R - r - (allowed * allowed - dy * dy).squareRoot()
+    }
+
+    /// `sideInset` 反过来：键帽离侧边只有 `side` 时，键帽下沿离屏幕底边至少多高，它的外角才离圆弧不少于 `margin`。
+    /// `side` 等于 `margin`（平时的边距）时就是 `R − r`：键帽的圆角整个落在屏幕圆角开始弯之上。没有圆角时为 0。
+    static func capBottomGap(forSideInset side: CGFloat, cornerRadius R: CGFloat, capRadius r: CGFloat,
+                             margin m: CGFloat) -> CGFloat {
+        guard R > 0 else { return 0 }
+        let allowed = R - r - m
+        // 离侧边已经超出整段圆角：贴着底边也碰不到圆弧。
+        let dx = R - r - side
+        guard allowed > 0, dx > 0 else { return dx > 0 ? R - r : 0 }
+        let dy = dx >= allowed ? 0 : (allowed * allowed - dx * dx).squareRoot()
+        return max(0, R - r - dy)
     }
 
     enum HorizontalEdgeSide { case left, right }
@@ -746,5 +766,24 @@ nonisolated enum MKeyBarBottomInset {
     static func reclaimed(safeAreaBottom: CGFloat, containerBottom: CGFloat) -> CGFloat {
         guard safeAreaBottom <= containerBottom + 0.5 else { return 0 }
         return max(safeAreaBottom - kept, 0)
+    }
+
+    /// 键盘条往下伸多少：在上面那条规则之内，再以「两端的键不用为屏幕圆角额外往里让」为限——键帽下沿离屏幕底边
+    /// 不低于 `MKeyBarCornerClearance.capBottomGap(forSideInset: sideMargin…)`，两端就只留平时的 `sideMargin`。
+    /// 伸到那里就不再伸；安全区本来就不够高时一点也不伸（两端仍由 `MKeyBarCornerClearance` 兜底让开）。
+    ///
+    /// 只看安全区、窗口圆角与常量，不看行自己的位置：收回量变了行跟着挪，但输入不变，不会来回牵动。
+    /// `cornerRadius` 为 0（没有圆角，或还没读到）时同上面那条规则。
+    @MainActor static func reclaimed(safeAreaBottom: CGFloat, containerBottom: CGFloat, cornerRadius: CGFloat,
+                          capRadius: CGFloat = MKeyBarCornerClearance.capRadius,
+                          hitInset: CGFloat = MKeyCapMetrics.verticalHitInset,
+                          sideMargin: CGFloat = MKeyBarCornerClearance.baseMargin) -> CGFloat {
+        let most = reclaimed(safeAreaBottom: safeAreaBottom, containerBottom: containerBottom)
+        guard most > 0 else { return 0 }
+        let capGap = MKeyBarCornerClearance.capBottomGap(forSideInset: sideMargin, cornerRadius: cornerRadius,
+                                                         capRadius: capRadius, margin: sideMargin)
+        // 行的下沿比键帽下沿低一个命中区外沿（`verticalHitInset`）。
+        let rowGap = max(kept, capGap - hitInset)
+        return min(most, max(0, safeAreaBottom - rowGap))
     }
 }

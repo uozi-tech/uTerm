@@ -111,13 +111,25 @@ nonisolated enum TerminalKeyBarLayout {
     static let arrowCellWidth: CGFloat = 33
     /// 窄的一档：Duo 外屏竖握扣掉侧列只剩约 382pt，按 33 排第四个方向键会被切掉一截。
     static let narrowArrowCellWidth: CGFloat = 30
-    /// 键盘条不到这么宽就用窄的一档。iPhone 竖屏 402pt、两端各留 10pt 时按 33 正好放下 esc、tab 与整块方向键；
-    /// 键盘收着、键盘条贴着屏幕底边时两端还要让屏幕圆角（`MKeyBarCornerClearance`），第一屏会短一截。
+    /// 键盘条不到这么宽就用窄的一档。402pt、两端各留 10pt 时按 33 正好放下 esc、tab 与整块方向键。键盘收着时键盘条
+    /// 只往下伸到两端不用让屏幕圆角为止（`MKeyBarBottomInset`）；屏幕圆角大过底部安全区的机型（iPhone 18 Pro：62 对 34）
+    /// 一点都伸不了也仍要多让 3pt，第四个方向键还差几点露全。
     static let narrowBarWidth: CGFloat = 400
 
-    /// `barWidth` 是整条键盘条的宽度；还没量到（0）时按宽的排。
+    /// 窄的一档（`barWidth` 是整条键盘条的宽度；还没量到（0）时按宽的排）。
+    static func isNarrow(barWidth: CGFloat) -> Bool { barWidth > 0 && barWidth < narrowBarWidth }
+
     static func arrowCellWidth(barWidth: CGFloat) -> CGFloat {
-        barWidth > 0 && barWidth < narrowBarWidth ? narrowArrowCellWidth : arrowCellWidth
+        isNarrow(barWidth: barWidth) ? narrowArrowCellWidth : arrowCellWidth
+    }
+
+    /// 常驻行第 `index` 组前面要不要多空一点（`MKeyBarGap`）。窄的一档里方向键块两侧不多空，整块方向键才放得下
+    ///（Duo 外屏竖握 382pt、键盘收着）。
+    @MainActor static func gapBeforeGroup(at index: Int, in row: [[TerminalKeyCatalog.RowItem]] = TerminalKeyCatalog.row,
+                               barWidth: CGFloat) -> Bool {
+        guard index > 0, index < row.count else { return false }
+        guard isNarrow(barWidth: barWidth) else { return true }
+        return row[index] != [.arrows] && row[index - 1] != [.arrows]
     }
 
     /// 回车固定在最右：系统键盘占着屏幕时不放（系统键盘自己有回车），键盘收着、外接键盘时放。
@@ -216,7 +228,7 @@ struct TerminalKeyBar: View {
 
     @ViewBuilder private var keyRow: some View {
         ForEach(Array(TerminalKeyCatalog.row.enumerated()), id: \.offset) { index, group in
-            if index > 0 { MKeyBarGap() }
+            if TerminalKeyBarLayout.gapBeforeGroup(at: index, barWidth: barWidth) { MKeyBarGap() }
             ForEach(group, id: \.self) { item in rowItem(item) }
         }
     }

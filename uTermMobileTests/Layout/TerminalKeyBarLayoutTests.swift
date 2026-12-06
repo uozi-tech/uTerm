@@ -51,6 +51,15 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
                        ["home", "end", "pgUp", "pgDn", "del", "ins", "⌫", "⇧Tab"])
     }
 
+    func testNarrowTierDropsTheGapsAroundTheArrows() {
+        let row = TerminalKeyCatalog.row
+        XCTAssertEqual((0..<row.count).map { TerminalKeyBarLayout.gapBeforeGroup(at: $0, barWidth: 402) },
+                       [false, true, true, true, true], "宽的一档：组间都多空一点")
+        XCTAssertEqual((0..<row.count).map { TerminalKeyBarLayout.gapBeforeGroup(at: $0, barWidth: 382) },
+                       [false, false, false, true, true], "窄的一档：方向键块两侧不多空")
+        XCTAssertTrue(TerminalKeyBarLayout.gapBeforeGroup(at: 1, barWidth: 0), "还没量到：按宽的排")
+    }
+
     func testArrowCellWidthTiers() {
         XCTAssertEqual(TerminalKeyBarLayout.arrowCellWidth(barWidth: 0), 33, "还没量到：按宽的排")
         XCTAssertEqual(TerminalKeyBarLayout.arrowCellWidth(barWidth: 402), 33, "iPhone 竖屏")
@@ -131,22 +140,29 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         /// 滚动区右边固定的键（回车、键盘钮）。
         var pinnedTrailing: [ClosedRange<CGFloat>]
         var cellWidth: CGFloat
+        /// 方向键块后面有没有多空的那一点（窄的一档没有）。
+        var gapAfterArrows: Bool
+        /// 键盘条那一行的下沿离窗口底边多远。
+        var rowBottomGap: CGFloat
 
         /// 方向键块（滚动区里第三枚）按格宽算出来的右边。
         var arrowsEnd: CGFloat? { inScroll.count >= 3 ? inScroll[2].lowerBound + 4 * cellWidth : nil }
-        /// 方向键块之后那枚（ctrl）的左边：块尾 + 组间距（6 + 4 + 6）。
-        var ctrlStart: CGFloat? { arrowsEnd.map { $0 + 16 } }
+        /// 方向键块之后那枚（ctrl）的左边：块尾 + 间距 6（多空的话再加 4 + 6）。
+        var ctrlStart: CGFloat? { arrowsEnd.map { $0 + (gapAfterArrows ? 16 : 6) } }
 
         var description: String {
             func r(_ range: ClosedRange<CGFloat>) -> String { "\(Int(range.lowerBound.rounded()))–\(Int(range.upperBound.rounded()))" }
             return "scroll=\(r(scroll)) keys=\(inScroll.map(r)) pinned=\(pinnedTrailing.map(r)) cell=\(cellWidth) "
+                + "rowBottomGap=\(Int(rowBottomGap.rounded())) "
                 + "arrowsEnd=\(arrowsEnd.map { String(format: "%.1f", $0) } ?? "-") "
                 + "ctrlVisible=\(ctrlStart.map { String(format: "%.1f", scroll.upperBound - $0) } ?? "-")"
         }
     }
 
     private func findHorizontalScrollView(in view: UIView) -> UIScrollView? {
-        if let scroll = view as? UIScrollView, scroll.bounds.height < 80, scroll.bounds.height > 30 { return scroll }
+        // 滚动区的框会往下伸进底部安全区（键盘条不往下伸时有 34pt），只按「横着滚、不太高」认。
+        if let scroll = view as? UIScrollView, scroll.bounds.height < 140, scroll.bounds.height > 30,
+           scroll.contentSize.width > scroll.contentSize.height { return scroll }
         for sub in view.subviews { if let found = findHorizontalScrollView(in: sub) { return found } }
         return nil
     }
@@ -179,7 +195,15 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         host.view.layoutIfNeeded()
         CATransaction.flush()
 
-        let scrollView = try XCTUnwrap(findHorizontalScrollView(in: host.view), "没找到键盘条的滚动区")
+        guard let scrollView = findHorizontalScrollView(in: host.view) else {
+            func dump(_ view: UIView, _ depth: Int) -> [String] {
+                let line = String(repeating: " ", count: depth) + "\(type(of: view)) \(view.convert(view.bounds, to: host.view))"
+                return [line] + view.subviews.flatMap { dump($0, depth + 1) }
+            }
+            XCTFail("没找到键盘条的滚动区；窗口 \(window.bounds) 安全区 \(window.safeAreaInsets)\n"
+                    + dump(host.view, 0).prefix(60).joined(separator: "\n"))
+            throw XCTSkip("没找到滚动区")
+        }
         let scrollFrame = scrollView.convert(scrollView.bounds, to: host.view)
 
         let format = UIGraphicsImageRendererFormat()
@@ -193,12 +217,17 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         }
         // 扫键帽上沿往下几点那一行：避开字（字形边缘在截图里有比底板还亮的像素，会把一枚键帽切成几段），
         // 也躲开圆角（圆角半径 9，往下 7 点时只往里收 0.2 点）。
-        let runs = try darkRuns(in: image, y: scrollFrame.midY - MKeyCapMetrics.height / 2 + 7)
+        // 键帽那一行贴着滚动区的上沿（滚动区的框可能往下伸进了安全区，不能取它的中线）。
+        let rowTop = scrollFrame.minY
+        let rowHeight = MKeyCapMetrics.height + 2 * MKeyCapMetrics.verticalHitInset
+        let runs = try darkRuns(in: image, y: rowTop + MKeyCapMetrics.verticalHitInset + 7)
         let inScroll = runs.filter { $0.lowerBound >= scrollFrame.minX - 0.5 && $0.lowerBound < scrollFrame.maxX }
         let pinned = runs.filter { $0.lowerBound >= scrollFrame.maxX }
+        let barWidth = width ?? window.bounds.width - window.safeAreaInsets.left - window.safeAreaInsets.right
         return FirstScreen(scroll: scrollFrame.minX...scrollFrame.maxX, inScroll: inScroll, pinnedTrailing: pinned,
-                           cellWidth: TerminalKeyBarLayout.arrowCellWidth(
-                               barWidth: width ?? window.bounds.width - window.safeAreaInsets.left - window.safeAreaInsets.right))
+                           cellWidth: TerminalKeyBarLayout.arrowCellWidth(barWidth: barWidth),
+                           gapAfterArrows: TerminalKeyBarLayout.gapBeforeGroup(at: 2, barWidth: barWidth),
+                           rowBottomGap: host.view.bounds.height - (rowTop + rowHeight))
     }
 
     /// 沿第 y 行扫出和底色不同的连续段（键帽底板、键帽上的字都算）。
@@ -250,26 +279,38 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         XCTAssertGreaterThan(screen.scroll.upperBound - ctrlStart, 25, "ctrl 露出大半")
     }
 
-    /// Duo 外屏竖握扣掉侧列（382pt）、键盘收着：方向键收到每格 30。
+    /// Duo 外屏竖握扣掉侧列（382pt）、键盘收着：方向键收到每格 30、两侧不多空，整块露出来。
     func testDuoCoverKeyboardDownNarrowsArrows() async throws {
         defer { MobileProbeWindow.closeAll() }
         let screen = try await firstScreen(width: 382, keyboardUp: false)
         print("KEYBAR-FIRST-SCREEN width=382 keyboard=down \(screen)")
         XCTAssertEqual(screen.cellWidth, 30)
+        XCTAssertFalse(screen.gapAfterArrows)
         XCTAssertEqual(screen.pinnedTrailing.count, 2, "回车 + 键盘钮")
+        XCTAssertEqual(screen.inScroll[2].lowerBound - screen.inScroll[1].upperBound, 6, accuracy: 1,
+                       "方向键块前面只有平常的间距")
         let arrowsEnd = try XCTUnwrap(screen.arrowsEnd)
-        XCTAssertLessThanOrEqual(arrowsEnd - screen.scroll.upperBound, 6, "第四个方向键最多被切掉一小截")
+        XCTAssertLessThanOrEqual(arrowsEnd, screen.scroll.upperBound + 0.5, "第四个方向键要整个露出来")
     }
 
     /// 整块屏幕、开着安全区（同真机）：键盘条两端还要让开屏幕下面两个圆角（`MKeyBarCornerClearance`），
     /// 比探针窗口里的第一屏短一截。只记读数，不设闸门：读数随模拟器机型变。
     /// 键盘弹着时键盘条在键盘上面、不贴屏幕圆角，两端只留平时的 10pt，读数同上面的探针窗口，所以只量收着的这一档。
+    /// 键盘收着时键盘条只往下伸到两端不用额外让圆角为止（`MKeyBarBottomInset`）。
+    ///
+    /// iPhone 18 Pro（屏幕圆角 62、底部安全区 34）上一点都伸不了，键帽仍落在圆角里，两端由 `MKeyBarCornerClearance`
+    /// 让到 13pt（平时 10），第四个方向键还差约 4pt（2026-12-06 读数：滚动区 59–297，方向键块该到 301）。
+    /// 要不要再抬高键盘条 / 放宽让圆角的余量待定，先记成已知差距：哪天放得下了，这里会报「意外通过」提醒改掉。
     func testFirstScreenOnThisSimulatorScreenKeyboardDown() async throws {
         defer { MobileProbeWindow.closeAll() }
         let screen = try await firstScreen(width: nil, keyboardUp: false)
         let bounds = UIScreen.main.bounds
         print("KEYBAR-FIRST-SCREEN screen=\(Int(bounds.width))x\(Int(bounds.height)) keyboard=down \(screen)")
         XCTAssertEqual(screen.pinnedTrailing.count, 2, "回车 + 键盘钮")
+        let arrowsEnd = try XCTUnwrap(screen.arrowsEnd)
+        let cornersPushIn = screen.scroll.lowerBound > 56.5
+        XCTExpectFailure("屏幕圆角大过底部安全区：键盘条不往下伸也要多让几点，第四个方向键露不全", enabled: cornersPushIn)
+        XCTAssertLessThanOrEqual(arrowsEnd, screen.scroll.upperBound + 0.5, "第四个方向键要整个露出来")
     }
 
     func testDuoCoverKeyboardUp() async throws {

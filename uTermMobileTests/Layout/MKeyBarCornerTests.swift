@@ -87,7 +87,82 @@ final class MKeyBarCornerTests: XCTestCase {
                        "还没读到窗口：照平时")
     }
 
+    /// `capBottomGap(forSideInset:)` 是 `sideInset` 反过来：键帽下沿抬到它给的高度，`sideInset` 就不超过给的侧边距。
+    func testCapBottomGapInvertsSideInset() {
+        let r = MRadius.sm
+        for radius: CGFloat in [18, 40, 55, 62] {
+            for side: CGFloat in [10, 14, 20, 30] {
+                let gap = MKeyBarCornerClearance.capBottomGap(forSideInset: side, cornerRadius: radius, capRadius: r,
+                                                              margin: 10)
+                let inset = MKeyBarCornerClearance.sideInset(cornerRadius: radius, capBottomGap: gap, capRadius: r,
+                                                             margin: 10)
+                XCTAssertLessThanOrEqual(inset, side + 0.01, "R=\(radius) side=\(side) gap=\(gap)")
+                if gap > 0.5 {
+                    let lower = MKeyBarCornerClearance.sideInset(cornerRadius: radius, capBottomGap: gap - 0.5,
+                                                                 capRadius: r, margin: 10)
+                    XCTAssertGreaterThan(lower, side, "R=\(radius) side=\(side)：再低半点就要多让，说明给的是最低的那个高度")
+                }
+            }
+        }
+        XCTAssertEqual(MKeyBarCornerClearance.capBottomGap(forSideInset: 10, cornerRadius: 62, capRadius: r, margin: 10),
+                       62 - r, "侧边只留平时的边距：键帽的圆角整个落在屏幕圆角开始弯之上")
+        XCTAssertEqual(MKeyBarCornerClearance.capBottomGap(forSideInset: 10, cornerRadius: 0, capRadius: r, margin: 10), 0,
+                       "没有圆角")
+        XCTAssertEqual(MKeyBarCornerClearance.capBottomGap(forSideInset: 80, cornerRadius: 62, capRadius: r, margin: 10), 0,
+                       "离侧边已经超出整段圆角")
+    }
+
+    /// 键盘条往下伸多少：以两端不用额外让圆角为限。
+    func testReclaimStopsWhereTheCornersWouldPushTheEndKeysIn() {
+        func reclaimed(safe: CGFloat, container: CGFloat? = nil, radius: CGFloat) -> CGFloat {
+            MKeyBarBottomInset.reclaimed(safeAreaBottom: safe, containerBottom: container ?? safe, cornerRadius: radius)
+        }
+        let kept = MKeyBarBottomInset.kept
+        // 没有圆角 / 圆角还没读到：同原来的规则（只留 kept）。
+        XCTAssertEqual(reclaimed(safe: 34, radius: 0), 34 - kept)
+        XCTAssertEqual(reclaimed(safe: 21, radius: 0), 21 - kept)
+        // iPhone 18 Pro：屏幕圆角 62、底部安全区 34。键帽要抬到离底边 53 才不用让，安全区不够高：一点也不伸。
+        XCTAssertEqual(reclaimed(safe: 34, radius: 62), 0)
+        // iPad Pro 11：圆角 18、安全区 20。键帽离底边 9 就够，照原来的规则收回。
+        XCTAssertEqual(reclaimed(safe: 20, radius: 18), 20 - kept)
+        // 圆角居中：伸到键帽下沿离底边 R − r 为止。
+        let radius: CGFloat = 40
+        let rowGap = radius - MRadius.sm - MKeyCapMetrics.verticalHitInset
+        XCTAssertEqual(reclaimed(safe: 34, radius: radius), 34 - rowGap)
+        XCTAssertEqual(MKeyBarCornerClearance.sideInset(cornerRadius: radius,
+                                                        capBottomGap: rowGap + MKeyCapMetrics.verticalHitInset,
+                                                        capRadius: MRadius.sm, margin: 10), 0, "伸到那里两端不用让")
+        // 安全区为 0 / 比要留的还小 / 下面是键盘：不伸。
+        XCTAssertEqual(reclaimed(safe: 0, radius: 62), 0)
+        XCTAssertEqual(reclaimed(safe: 6, radius: 18), 0)
+        XCTAssertEqual(reclaimed(safe: 336, container: 34, radius: 0), 0, "软键盘弹着：不往键盘里伸")
+    }
+
     // MARK: - 实际排版
+
+    /// 全屏铺开、键盘条贴底：往下伸多少按这台的安全区与屏幕圆角算（`MKeyBarBottomInset.reclaimed(…cornerRadius:)`）。
+    func testKeyBarReclaimsOnlyAsFarAsTheCornersAllow() async throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("iOS 26 才读得到窗口圆角") }
+        defer { MobileProbeWindow.closeAll() }
+        let probe = Probe()
+        let (window, host) = MobileProbeWindow.make(placement: .visibleOnScreen, rootView: Harness(probe: probe))
+        host.safeAreaRegions = .all
+        try await Task.sleep(for: .milliseconds(800))
+        let concentric = UIView(frame: window.bounds)
+        concentric.cornerConfiguration = .corners(radius: .containerConcentric())
+        window.addSubview(concentric)
+        defer { concentric.removeFromSuperview() }
+        window.layoutIfNeeded()
+        let radius = max(concentric.effectiveRadius(corner: .bottomLeft), concentric.effectiveRadius(corner: .bottomRight))
+        let safe = window.safeAreaInsets.bottom
+        let expected = safe - MKeyBarBottomInset.reclaimed(safeAreaBottom: safe, containerBottom: safe, cornerRadius: radius)
+        // 这个夹具里两端的「键」就是整行高（没有上下撑开的命中区），它的下沿就是这一行的下沿。
+        let rowGap = window.bounds.height - probe.leading.maxY
+        print("KEYBAR-RECLAIM screen=\(window.bounds.size) radius=\(radius) safe=\(safe) rowGap=\(rowGap) "
+              + "expected=\(expected) leading=\(probe.leading) trailing=\(probe.trailing)")
+        XCTAssertGreaterThan(probe.leading.width, 0, "没量到键")
+        XCTAssertEqual(rowGap, expected, accuracy: 0.5)
+    }
 
     /// 全屏铺开、键盘条贴底：两端键帽的外角都在屏幕圆弧里面，且离圆弧不少于 10pt。
     func testEndKeysStayInsideTheScreenCorners() async throws {
