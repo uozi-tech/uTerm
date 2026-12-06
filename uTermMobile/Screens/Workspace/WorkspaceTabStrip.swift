@@ -81,7 +81,8 @@ final class MTabCloseFlow {
     }
 }
 
-/// 一个分屏格的标签条：返回 · 多态标签（终端 / 文件）· 新建 · Agent 开关 · 分屏开关。
+/// 一个分屏格的标签条：返回（单色玻璃圆钮）· 多态标签（终端 / 文件）· 新建 · Agent 与分屏开关（一枚玻璃胶囊）。
+/// 标签胶囊是平面底色，不做玻璃。
 ///
 /// 活动态配色照 macOS 工作区 `.card` 标签（uAppKit `UPaneTabChip.cardChip`）：
 /// - 前台标签（含另一格的前台）填中性的 `panelHi` 胶囊，**不染 accent 底**；后台标签透明；
@@ -100,7 +101,8 @@ struct WorkspaceTabStrip: View {
     var paneFocused: Bool = true
     /// 返回主机列表按钮只放在第一格（两格都放就是两个一样的返回）。
     var showsBack: Bool = true
-    /// 分屏开关：nil = 不显示；false = 「分屏」；true = 「取消分屏」。只放在最后一格。
+    /// 分屏开关：nil = 不显示；false = 「分屏」；true = 「取消分屏」。没有侧列时只放在最后一格，有侧列时放进侧列
+    ///（见 `WorkspaceControlPlacement`）。
     var splitState: Bool? = nil
     /// 标签能否挪到另一格（关掉时长按菜单里不出现「移到另一侧」）。
     var canMoveTabs: Bool = true
@@ -116,8 +118,8 @@ struct WorkspaceTabStrip: View {
     var onAgent: () -> Void
     var onToggleSplit: () -> Void = {}
     var onMoveToOtherPane: (UUID) -> Void = { _ in }
-    /// Agent 开关是否放在条尾。状态栏在侧边一列时（Duo），它改放到那一列状态栏下面（WorkspaceSideControls）。
-    /// 分屏开关始终在条尾（用户要的：放回标签条上）。
+    /// Agent 开关是否放在条尾（和分屏并成一枚玻璃胶囊）。状态栏在侧边一列时（Duo），它和分屏开关都改放到那一列
+    /// 状态栏下面（`WorkspaceSideControls`），见 `WorkspaceControlPlacement`。
     var showsAgentButton: Bool = true
     /// 这一格的 id：标签条与标签的位置按它记进 `frames`。
     var paneID: UUID? = nil
@@ -131,15 +133,19 @@ struct WorkspaceTabStrip: View {
     var closePrompt: Binding<MTabClosePrompt?> = .constant(nil)
     var onConfirmClose: (UUID, _ alsoOnMac: Bool) -> Void = { _, _ in }
 
-    @Environment(\.mAccent) private var accent
-
     private var frontTerminal: TermTab? { tabs.first { $0.id == activeID }?.terminal }
-    private var agentOn: Bool { frontTerminal?.mode == .agent }
+
+    /// 前台终端的 Agent 开关状态；nil = 没有这个开关。远控标签（经 Mac 接入的终端、Mac 本机 shell）、体验主机
+    /// 没有 Agent：Agent 要直连那台主机执行命令。
+    static func agentState(_ terminal: TermTab?) -> Bool? {
+        guard let terminal, terminal.offersAgent else { return nil }
+        return terminal.mode == .agent
+    }
 
     var body: some View {
         HStack(spacing: 4) {
             if showsBack {
-                stripButton(icon: "back", color: accent, label: "返回主机列表", action: onBack)
+                WorkspaceRoundButton(icon: "back", label: "返回主机列表", action: onBack)
             }
 
             ScrollViewReader { proxy in
@@ -176,13 +182,11 @@ struct WorkspaceTabStrip: View {
                 }
             }
 
-            // 远控标签（经 Mac 接入的终端、Mac 本机 shell）没有 Agent：Agent 要直连那台主机执行命令。
-            if showsAgentButton, let frontTerminal, frontTerminal.offersAgent { agentButton }
-            if let split = splitState {
-                // 开关语义：分屏中用实心图标表示「开着」，再点一下取消。
-                stripButton(systemImage: split ? "rectangle.split.2x1.fill" : "rectangle.split.2x1",
-                            color: M.text2, label: split ? "取消分屏" : "分屏", action: onToggleSplit)
-            }
+            // AI 与分屏并成一枚玻璃胶囊；只有一枚时就是单格的。
+            WorkspaceGlassControls(axis: .horizontal, agentOn: showsAgentButton ? Self.agentState(frontTerminal) : nil,
+                                   splitOn: splitState, onAgent: onAgent, onToggleSplit: onToggleSplit)
+                // 胶囊没有 44pt 命中框那一圈外沿：补上，视觉上和左边的返回一样离边 ~8pt。
+                .padding(.trailing, 5)
         }
         // 两端按钮命中区 44pt、视觉 34pt：外沿各自带 5pt，水平内边距相应收到 3（视觉仍距边 ~8）。
         .padding(.horizontal, 3)
@@ -226,80 +230,197 @@ struct WorkspaceTabStrip: View {
         .accessibilityLabel(Text("新建标签页"))
     }
 
-    private var agentButton: some View {
-        WorkspaceAgentButton(agentOn: agentOn, action: onAgent)
+}
+
+/// 标签条上的返回、AI（终端 ⇄ Agent）、分屏放在哪（纯函数，用例直接核）。
+///
+/// - 有侧列时（Duo 外屏、Duo 展开横屏：状态栏在侧边一列）：AI 与分屏都放进侧列，竖排成一枚玻璃胶囊
+///  （`WorkspaceSideControls`，作用在聚焦格），标签条整条留给标签。
+/// - 没有侧列时（普通 iPhone、iPad、Duo 展开竖屏的状态行）：两枚并在标签条尾。分屏时 AI 每格各自一枚
+///  （作用在那一格），分屏钮只在最后一格。
+/// - 返回只在第一格（两格都放就是两个一样的返回）。
+nonisolated enum WorkspaceControlPlacement {
+    struct Strip: Equatable {
+        var back: Bool
+        /// AI 开关的位置在这一格的条尾（前台不是能开 Agent 的终端时照样不显示）。
+        var agent: Bool
+        var split: Bool
     }
 
-    private func stripButton(icon: String? = nil, systemImage: String? = nil, color: Color,
-                             label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        WorkspaceRoundButton(icon: icon, systemImage: systemImage, color: color, label: label, action: action)
+    struct Side: Equatable {
+        var agent: Bool
+        var split: Bool
+    }
+
+    static func strip(paneIndex: Int, paneCount: Int, hasSideColumn: Bool) -> Strip {
+        Strip(back: paneIndex == 0,
+              agent: !hasSideColumn,
+              split: !hasSideColumn && paneIndex == paneCount - 1)
+    }
+
+    /// 侧列里放什么；没有侧列为 nil。
+    static func side(hasSideColumn: Bool) -> Side? {
+        hasSideColumn ? Side(agent: true, split: true) : nil
     }
 }
 
-/// 标签条两端的圆形按钮（视觉 34pt、命中区 44pt）。标签条与 Duo 侧列共用。
+extension View {
+    /// 标签条上的玻璃控件的底：iOS 26 起是液态玻璃（`tint` 给醒目的着色玻璃），更早退回 `M.button`（着色时用 `tint` 实底）。
+    @ViewBuilder
+    func mWorkspaceGlass<S: Shape>(in shape: S, tint: Color? = nil) -> some View {
+        if #available(iOS 26.0, *) {
+            if let tint {
+                glassEffect(.regular.tint(tint).interactive(), in: shape)
+            } else {
+                glassEffect(.regular.interactive(), in: shape)
+            }
+        } else {
+            background(tint ?? M.button, in: shape)
+        }
+    }
+}
+
+/// 标签条上的返回：单色玻璃圆钮（视觉 34pt、状态行里 38pt，命中区 44pt）。
 struct WorkspaceRoundButton: View {
-    var icon: String? = nil
-    var systemImage: String? = nil
-    var color: Color
+    var icon: String
     var label: LocalizedStringKey
     var action: () -> Void
     /// Duo 状态行里（行更高）放大到 38pt，与放大的标签同高。
     @Environment(\.mInStatusRow) private var inStatusRow
 
     var body: some View {
+        let size: CGFloat = inStatusRow ? 38 : 34
         Button(action: action) {
-            Group {
-                if let systemImage {
-                    Image(systemName: systemImage).font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(color)
-                } else if let icon {
-                    MIcon(name: icon, size: 19, color: color, weight: .semibold)
-                }
-            }
-            .frame(width: inStatusRow ? 38 : 34, height: inStatusRow ? 38 : 34)
-            .background(M.button).clipShape(Circle())
-            .frame(width: M.minTarget, height: M.minTarget)   // 命中区 44pt
-            .contentShape(Rectangle())
+            MIcon(name: icon, size: 19, color: M.text, weight: .semibold)
+                .frame(width: size, height: size)
+                .mWorkspaceGlass(in: Circle())
+                .frame(width: M.minTarget, height: M.minTarget)   // 命中区 44pt
+                .contentShape(Rectangle())
         }
         .buttonStyle(MPressStyle())
         .accessibilityLabel(Text(label))
     }
 }
 
-/// 「终端 ⇄ Agent」开关。
-struct WorkspaceAgentButton: View {
-    var agentOn: Bool
-    var action: () -> Void
+/// AI（终端 ⇄ Agent）与分屏并成的一枚玻璃胶囊：两格、中间一条细线。标签条尾横排，Duo 侧列里竖排。
+///
+/// - AI 关：普通玻璃上一枚 `aiAccent` 色图标；开：那一格着 `aiAccent`、白色图标（只有它一格时整枚是着色的醒目玻璃）。
+/// - 分屏：空心 / 实心图标表示关 / 开，不着色。
+/// 只有一格时就是单格的胶囊（圆钮），两格都没有时什么也不画。
+struct WorkspaceGlassControls: View {
+    enum Axis { case horizontal, vertical }
+
+    var axis: Axis
+    /// nil = 没有这一格（远控标签、体验主机没有 Agent；没开分屏开关的那一格）。
+    var agentOn: Bool?
+    var splitOn: Bool?
+    var onAgent: () -> Void
+    var onToggleSplit: () -> Void
     @Environment(\.mInStatusRow) private var inStatusRow
 
+    /// 一格的大小。横排：高同返回钮（34，状态行里 38），宽多 6；竖排（侧列）：44 × 42。
+    private var cell: CGSize {
+        switch axis {
+        case .horizontal:
+            let h: CGFloat = inStatusRow ? 38 : 34
+            return CGSize(width: h + 6, height: h)
+        case .vertical:
+            return CGSize(width: 44, height: 42)
+        }
+    }
+
+    private var radius: CGFloat { min(cell.width, cell.height) / 2 }
+
     var body: some View {
-        Button(action: action) {
-            MIcon(name: agentOn ? "term" : "spark", size: 17,
-                  color: agentOn ? .white : M.aiAccent, weight: .semibold)
-                .frame(width: inStatusRow ? 38 : 34, height: inStatusRow ? 38 : 34)
-                .background(agentOn ? M.aiAccent : M.aiAccent.opacity(0.15))
-                .clipShape(Circle())
-                .frame(width: M.minTarget, height: M.minTarget)
-                .contentShape(Rectangle())
+        if agentOn != nil || splitOn != nil {
+            group
+        }
+    }
+
+    @ViewBuilder private var group: some View {
+        let stack = axis == .horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let onlyAgent = splitOn == nil
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let cells = stack {
+            if let agentOn { agentCell(agentOn, fills: agentOn && !onlyAgent) }
+            if let splitOn {
+                splitCell(splitOn)
+                    .overlay(alignment: axis == .horizontal ? .leading : .top) {
+                        if agentOn != nil { separator }
+                    }
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer {
+                cells.mWorkspaceGlass(in: shape, tint: onlyAgent && agentOn == true ? M.aiAccent : nil)
+            }
+        } else {
+            cells.mWorkspaceGlass(in: shape, tint: onlyAgent && agentOn == true ? M.aiAccent : nil)
+        }
+    }
+
+    /// 两格之间的细线，两头各让出一点，不顶到胶囊边。
+    private var separator: some View {
+        let length = (axis == .horizontal ? cell.height : cell.width) - 14
+        return Rectangle().fill(M.divider)
+            .frame(width: axis == .horizontal ? 1 : length, height: axis == .horizontal ? length : 1)
+            .allowsHitTesting(false)
+    }
+
+    /// AI 那一格（排在前面）。`fills`：两格并排且 AI 开着，这一格自己铺 `aiAccent`（形状是胶囊的前半截）。
+    private func agentCell(_ on: Bool, fills: Bool) -> some View {
+        Button(action: onAgent) {
+            MIcon(name: on ? "term" : "spark", size: 17, color: on ? .white : M.aiAccent, weight: .semibold)
+                .frame(width: cell.width, height: cell.height)
+                .background {
+                    if fills { leadingHalf.fill(M.aiAccent) }
+                }
+                .mHitOutset(vertical: max(0, (M.minTarget - cell.height) / 2))
         }
         .buttonStyle(MPressStyle())
-        .accessibilityLabel(Text(agentOn ? "返回终端" : "切换到 Agent"))
-        .accessibilityAddTraits(agentOn ? [.isButton, .isSelected] : .isButton)
+        .accessibilityLabel(Text(on ? "返回终端" : "切换到 Agent"))
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func splitCell(_ on: Bool) -> some View {
+        Button(action: onToggleSplit) {
+            // 开关语义：分屏中用实心图标表示「开着」，再点一下取消。
+            Image(systemName: on ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(M.text)
+                .frame(width: cell.width, height: cell.height)
+                .mHitOutset(vertical: max(0, (M.minTarget - cell.height) / 2))
+        }
+        .buttonStyle(MPressStyle())
+        .accessibilityLabel(Text(on ? "取消分屏" : "分屏"))
+    }
+
+    /// 胶囊的前半截（横排是左半、竖排是上半）。
+    private var leadingHalf: UnevenRoundedRectangle {
+        let r = radius
+        switch axis {
+        case .horizontal:
+            return UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, style: .continuous)
+        case .vertical:
+            return UnevenRoundedRectangle(topLeadingRadius: r, topTrailingRadius: r, style: .continuous)
+        }
     }
 }
 
-/// Duo 状态栏在侧边一列时（折叠横握在左边，其余在右边），Agent 开关放在那一列状态栏下面（Apple 对 Duo 的建议：
-/// 按钮放侧边），而不是挤在标签条尾、让那一列空着。作用于聚焦格。分屏开关在标签条上（用户要的）。
+/// Duo 状态栏在侧边一列时（折叠横握在左边，其余在右边），AI 与分屏都放在那一列状态栏下面（Apple 对 Duo 的建议：
+/// 按钮放侧边），竖排成一枚玻璃胶囊，标签条整条留给标签（用户定的）。AI 作用于聚焦格；分屏钮切换整个工作区的分屏。
 struct WorkspaceSideControls: View {
-    /// 聚焦格的前台标签是终端时才有 Agent 开关。
+    /// 聚焦格的前台标签是能开 Agent 的终端时才有 Agent 开关。
     var agentOn: Bool?
+    var splitOn: Bool?
     var onAgent: () -> Void
+    var onToggleSplit: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
-            if let agentOn { WorkspaceAgentButton(agentOn: agentOn, action: onAgent) }
-        }
-        .padding(.top, 8)
+        WorkspaceGlassControls(axis: .vertical, agentOn: agentOn, splitOn: splitOn,
+                               onAgent: onAgent, onToggleSplit: onToggleSplit)
+            .padding(.top, 8)
     }
 }
 

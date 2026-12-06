@@ -258,7 +258,7 @@ final class MobileTerminalKeyboardTests: XCTestCase {
 
     func testKeyCatalogIsUsableInAGrid() {
         // `id` 就是 label：同一组里重复会让 ForEach 串键。
-        let groups = [TerminalKeyCatalog.leading, TerminalKeyCatalog.arrows, TerminalKeyCatalog.trailing,
+        let groups = [TerminalKeyCatalog.leading, TerminalKeyCatalog.arrows, TerminalKeyCatalog.rowKeys,
                       TerminalKeyCatalog.shellSymbols,
                       TerminalKeyCatalog.navigation, TerminalKeyCatalog.control, TerminalKeyCatalog.function,
                       TerminalKeyCatalog.symbols, TerminalKeyCatalog.agentKeys]

@@ -215,6 +215,74 @@ final class StyleGalleryTests: XCTestCase {
         }
     }
 
+    /// Duo 状态栏在侧边一列（外屏竖握、展开横屏）：AI 与分屏竖排在侧列里，标签条整条留给标签。
+    /// 探针窗口没有安全区，这里把侧列当成工作区右边的一块空白、把量到的系统 UI 几何直接注入（`mChrome`）。
+    /// 文件名 `terminal-side-…`：`plain` 是终端模式，`agent` 是前台标签切到 Agent，`split` 是分屏中。
+    func testTerminalSideColumn() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let c = try MobileFixtures.modelContainer(seed: .smoke)
+        let hosts = Array(try c.mainContext.fetch(
+            FetchDescriptor<ServerProfile>(sortBy: [SortDescriptor(\.sortOrder)])).filter { !$0.sftpOnly }.prefix(3))
+        let relay = HostKeyChallengeRelay()
+        let column: CGFloat = 84
+        let devices = [
+            Device(name: "duo-folded", size: CGSize(width: 466, height: 678), hSize: .compact),
+            Device(name: "duo-unfolded-landscape", size: CGSize(width: 951, height: 669), hSize: .regular),
+        ]
+        for device in devices {
+            var chrome = MChromeGeometry()
+            chrome.root = CGRect(x: 0, y: 0, width: device.size.width - column, height: device.size.height)
+            chrome.safeAreaInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: column)
+            chrome.statusBar = CGRect(x: device.size.width - column, y: 0, width: column, height: 60)
+            XCTAssertNotNil(chrome.sideColumn, "注入的几何要认得出侧列")
+            let (sessions, _) = MobileFakeTerminal.sessions(
+                count: 2, hosts: hosts, script: .interactive(seconds: 2), container: c, relay: relay)
+            for tab in sessions.terminalTabs { await MobileFakeTerminal.waitUntilConnected(tab.controller) }
+            func screen() -> some View {
+                // 侧列的按钮由工作区的浮层挪进右边那一列：那一列只能是底色，不能是排在后面的兄弟视图（会盖住按钮）。
+                WorkspaceScreen()
+                    .environment(workspaceStore())
+                    .environment(relay)
+                    .environment(sessions)
+                    .modelContainer(c)
+                    .environment(\.mChrome, chrome)
+                    .frame(width: device.size.width - column)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(M.surface)
+            }
+            try await shoot("terminal-side-plain", on: device, settle: .milliseconds(900)) { screen() }
+            sessions.split()
+            try await shoot("terminal-side-split", on: device, settle: .milliseconds(900)) { screen() }
+            sessions.unsplit()
+            for tab in sessions.terminalTabs { tab.controller.close() }
+        }
+    }
+
+    /// 标签条上的玻璃控件的各种状态（AI 关 / 开、只有一格、侧列竖排），垫在终端底色上。
+    func testWorkspaceGlassControls() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let device = Device(name: "controls", size: CGSize(width: 402, height: 260), hSize: .compact)
+        try await shoot("workspace-glass-controls", on: device) {
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 16) {
+                    WorkspaceRoundButton(icon: "back", label: "返回主机列表") {}
+                    WorkspaceGlassControls(axis: .horizontal, agentOn: false, splitOn: false, onAgent: {}, onToggleSplit: {})
+                    WorkspaceGlassControls(axis: .horizontal, agentOn: true, splitOn: true, onAgent: {}, onToggleSplit: {})
+                    HStack(spacing: 16) {
+                        WorkspaceGlassControls(axis: .horizontal, agentOn: false, splitOn: nil, onAgent: {}, onToggleSplit: {})
+                        WorkspaceGlassControls(axis: .horizontal, agentOn: true, splitOn: nil, onAgent: {}, onToggleSplit: {})
+                        WorkspaceGlassControls(axis: .horizontal, agentOn: nil, splitOn: false, onAgent: {}, onToggleSplit: {})
+                    }
+                }
+                WorkspaceGlassControls(axis: .vertical, agentOn: false, splitOn: false, onAgent: {}, onToggleSplit: {})
+                WorkspaceGlassControls(axis: .vertical, agentOn: true, splitOn: true, onAgent: {}, onToggleSplit: {})
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(M.surface)
+        }
+    }
+
     /// 快捷条：只有常驻行，和两个面板。
     func testTerminalKeyBarPanels() async throws {
         defer { MobileProbeWindow.closeAll() }

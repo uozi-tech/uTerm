@@ -28,16 +28,45 @@ enum TerminalKeyCatalog {
     static let tab = TerminalKey("tab", "\t")
     static let interrupt = TerminalKey("^C", "\u{03}")
 
-    /// 常驻行的顺序按「手机竖屏第一屏放得下什么」排：esc / tab 和方向键在最前（shell 补全、翻历史、
-    /// AI 命令行里选选项都靠它们），修饰键其次，再往后是 ^C / ↵ / ⇧Tab 和命令行符号。方向键长按连发。
     static let leading = [escape, tab]
+    /// 方向键：并成一块（`MRepeatingKeySegment`），长按连发。
     static let arrows = [
         TerminalKey("←", "\u{1b}[D"), TerminalKey("↑", "\u{1b}[A"),
         TerminalKey("↓", "\u{1b}[B"), TerminalKey("→", "\u{1b}[C"),
     ]
-    /// 修饰键之后的一组：中断、回车（键盘收着、看 AI 输出时要用），⇧Tab（Claude Code / Codex 切模式，手机键盘打不出）。
-    static let trailing = [interrupt, enter, shiftTab]
     static let shellSymbols = ["/", "|", "~", "-"].map { TerminalKey(symbol: $0) }
+
+    /// 常驻行（中间滚动的那一段）里的一项：直接发的键，或者终端自己处理的键（修饰、粘贴、查找）。
+    enum RowItem: Hashable {
+        case key(TerminalKey)
+        /// 整块方向键（`arrows`）。
+        case arrows
+        case control, alt
+        case paste, search
+    }
+
+    /// 常驻行的分组（组间多空一点，`MKeyBarGap`），按「手机竖屏第一屏放得下什么」排：
+    /// esc / tab 与方向键在最前（shell 补全、翻历史、AI 命令行里选选项都靠它们）；修饰键和 ^C 其次；
+    /// 再往后是 ⇧Tab（Claude Code / Codex 切模式，手机键盘打不出）、粘贴、查找，最后是命令行符号。
+    /// 回车不在这里：它固定在最右、键盘钮左边（`enter`，只在系统键盘没占着屏幕时出现，见 `TerminalKeyBarLayout`）。
+    static let row: [[RowItem]] = [
+        leading.map(RowItem.key),
+        [.arrows],
+        [.control, .alt, .key(interrupt)],
+        [.key(shiftTab), .paste, .search],
+        shellSymbols.map(RowItem.key),
+    ]
+
+    /// 常驻行里直接发出去的键（方向键展开），按行里的先后。不含修饰、粘贴、查找与固定在最右的回车。
+    static var rowKeys: [TerminalKey] {
+        row.joined().flatMap { item -> [TerminalKey] in
+            switch item {
+            case .key(let key): return [key]
+            case .arrows: return arrows
+            case .control, .alt, .paste, .search: return []
+            }
+        }
+    }
 
     /// home/end 用 xterm 普通光标态序列。
     static let navigation = [
@@ -76,10 +105,29 @@ enum TerminalKeyCatalog {
 
 // MARK: - 终端快捷键条
 
+/// 键盘条随宽度、随系统键盘变的那几处（纯函数，用例直接核）。
+nonisolated enum TerminalKeyBarLayout {
+    /// 方向键块每格的宽度。
+    static let arrowCellWidth: CGFloat = 33
+    /// 窄的一档：Duo 外屏竖握扣掉侧列只剩约 382pt，按 33 排第四个方向键会被切掉一截。
+    static let narrowArrowCellWidth: CGFloat = 30
+    /// 键盘条不到这么宽就用窄的一档。iPhone 竖屏 402pt、两端各留 10pt 时按 33 正好放下 esc、tab 与整块方向键；
+    /// 键盘收着、键盘条贴着屏幕底边时两端还要让屏幕圆角（`MKeyBarCornerClearance`），第一屏会短一截。
+    static let narrowBarWidth: CGFloat = 400
+
+    /// `barWidth` 是整条键盘条的宽度；还没量到（0）时按宽的排。
+    static func arrowCellWidth(barWidth: CGFloat) -> CGFloat {
+        barWidth > 0 && barWidth < narrowBarWidth ? narrowArrowCellWidth : arrowCellWidth
+    }
+
+    /// 回车固定在最右：系统键盘占着屏幕时不放（系统键盘自己有回车），键盘收着、外接键盘时放。
+    static func showsPinnedEnter(softKeyboardUp: Bool) -> Bool { !softKeyboardUp }
+}
+
 /// 终端的快捷键条：外壳与键帽见 `MKeyBar`（远程桌面共用），这里只管发什么给终端。
 ///
 /// 常驻行：最左固定一个面板入口（按键 / AI 两个面板共用，面板顶上分段切换），中间滚动的是直接发的键
-///（顺序见 `TerminalKeyCatalog.leading`），最右固定键盘钮。
+///（顺序见 `TerminalKeyCatalog.row`），最右固定回车（系统键盘收着时）和键盘钮。
 struct TerminalKeyBar: View {
     enum Panel: Hashable { case prompts, keys }
 
@@ -94,6 +142,8 @@ struct TerminalKeyBar: View {
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var pickingFile = false
     @State private var editingPhrases = false
+    /// 整条键盘条的宽度：窄到一定程度方向键收一档（`TerminalKeyBarLayout.arrowCellWidth`）。
+    @State private var barWidth: CGFloat = 0
     @AppStorage(DefaultsKey.terminalKeyBarPhrases) private var phrasesRaw = ""
 
     /// `panel` 的初值。生产侧一律省略（收起），探针和样式画廊用它把面板也挂起来。
@@ -116,12 +166,19 @@ struct TerminalKeyBar: View {
         } row: {
             keyRow
         } trailing: {
+            if TerminalKeyBarLayout.showsPinnedEnter(softKeyboardUp: softKeyboardUp) {
+                // 强调色淡底：键盘收着、看 AI 输出时最常按的就是它。
+                MKeyButton(label: TerminalKeyCatalog.enter.label, active: true, fontSize: 15) {
+                    send(TerminalKeyCatalog.enter)
+                }
+            }
             MKeyBarKeyboardButton(shown: controller.keyboardShown) {
                 if controller.keyboardShown { controller.collapseKeyboard() } else { controller.showKeyboard() }
             }
         } content: { panel in
             panelContent(panel)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         // 贴图的进度 / 结果浮在键盘条上方，不挤终端的行数。
         .overlay(alignment: .top) { imageNote.alignmentGuide(.top) { $0[.bottom] + 8 } }
         .animation(.easeOut(duration: 0.15), value: controller.imageNote)
@@ -158,21 +215,29 @@ struct TerminalKeyBar: View {
     // MARK: 常驻行
 
     @ViewBuilder private var keyRow: some View {
-        keyButtons(TerminalKeyCatalog.leading)
-        // 粘贴常用（给 AI 命令行看截图、贴文件）、查找也是，都紧跟 esc / tab，不用滚就点得到；固定键不再加（分屏后一格太窄）。
-        pasteKey
-        searchKey
-        MKeyBarGap()
-        ForEach(TerminalKeyCatalog.arrows) { key in
-            MRepeatingKeyButton(label: key.label) { send(key) }
+        ForEach(Array(TerminalKeyCatalog.row.enumerated()), id: \.offset) { index, group in
+            if index > 0 { MKeyBarGap() }
+            ForEach(group, id: \.self) { item in rowItem(item) }
         }
-        MKeyBarGap()
-        modifierKey("ctrl", armed: controller.controlArmed) { controller.toggleControl() }
-        modifierKey("alt", armed: controller.altArmed) { controller.toggleAlt() }
-        MKeyBarGap()
-        keyButtons(TerminalKeyCatalog.trailing)
-        MKeyBarGap()
-        keyButtons(TerminalKeyCatalog.shellSymbols)
+    }
+
+    @ViewBuilder private func rowItem(_ item: TerminalKeyCatalog.RowItem) -> some View {
+        switch item {
+        case .key(let key):
+            MKeyButton(label: key.label) { send(key) }
+        case .arrows:
+            MRepeatingKeySegment(keys: TerminalKeyCatalog.arrows, label: \.label,
+                                 cellWidth: TerminalKeyBarLayout.arrowCellWidth(barWidth: barWidth),
+                                 action: send)
+        case .control:
+            modifierKey("ctrl", armed: controller.controlArmed) { controller.toggleControl() }
+        case .alt:
+            modifierKey("alt", armed: controller.altArmed) { controller.toggleAlt() }
+        case .paste:
+            pasteKey
+        case .search:
+            searchKey
+        }
     }
 
     /// 回滚区查找：开着时再点一下关掉。
@@ -191,12 +256,6 @@ struct TerminalKeyBar: View {
         MKeyButton(label: label, active: armed) {
             toggle()
             if !armed { controller.showKeyboard() }
-        }
-    }
-
-    private func keyButtons(_ keys: [TerminalKey]) -> some View {
-        ForEach(keys) { key in
-            MKeyButton(label: key.label) { send(key) }
         }
     }
 

@@ -70,14 +70,18 @@ struct WorkspaceScreen: View {
         // Duo 展开竖屏：状态栏只占顶行右端，整条顶行却都是安全区——工作区伸进顶行，
         // 贴顶的标签条与状态栏同一行（标签条自己让出状态栏，见 mAvoidsStatusBar）。
         .ignoresSafeArea(.container, edges: chrome.statusRowHeight != nil ? .top : [])
-        // Duo 折叠 / 展开横屏：状态栏在侧边一列的顶部（折叠横握在左边），下面空着——Agent 开关放到那里（分屏开关在标签条上）。
+        // Duo 折叠 / 展开横屏：状态栏在侧边一列的顶部（折叠横握在左边），下面空着——AI 与分屏开关都放到那里
+        //（标签条尾就不放了，见 WorkspaceControlPlacement）。
         .overlay(alignment: chrome.sideColumn?.edge == .leading ? .topLeading : .topTrailing) {
-            if let column = chrome.sideColumn, !(workspace.isEmpty && !workspace.isSplit) {
+            if let column = chrome.sideColumn, !(workspace.isEmpty && !workspace.isSplit),
+               let side = WorkspaceControlPlacement.side(hasSideColumn: true) {
                 VStack(spacing: 14) {
                     WorkspaceSideControls(
-                        // 远控标签、体验主机没有 Agent（同标签条，见 WorkspaceTabStrip）。
-                        agentOn: focusedFrontTerminal.flatMap { $0.offersAgent ? $0.mode == .agent : nil },
-                        onAgent: { toggleAgent(in: workspace.focusedPane) })
+                        // 远控标签、体验主机没有 Agent（同标签条，见 WorkspaceTabStrip.agentState）。
+                        agentOn: side.agent ? WorkspaceTabStrip.agentState(focusedFrontTerminal) : nil,
+                        splitOn: side.split ? workspace.isSplit : nil,
+                        onAgent: { toggleAgent(in: workspace.focusedPane) },
+                        onToggleSplit: toggleSplit)
                     // 聚焦格前台是 Code 标签页：账号额度放在这一列（列表底部就不再列）。
                     if let history = focusedFrontHistory {
                         // 整块挪到和状态栏里的时间对齐（下面的 offset），额度这一块再挪到 sideLimitsCenter：
@@ -526,8 +530,10 @@ struct WorkspaceScreen: View {
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(workspace.panes.enumerated()), id: \.element.id) { index, pane in
                         let rect = layout.rects[min(index, layout.rects.count - 1)]
-                        paneView(pane, showsBack: index == 0,
-                                 splitState: index == workspace.panes.count - 1 ? split : nil)
+                        let place = WorkspaceControlPlacement.strip(paneIndex: index, paneCount: workspace.panes.count,
+                                                                    hasSideColumn: chrome.sideColumn != nil)
+                        paneView(pane, showsBack: place.back, showsAgent: place.agent,
+                                 splitState: place.split ? split : nil)
                             .frame(width: rect.width, height: rect.height)
                             .offset(x: rect.minX, y: rect.minY)
                     }
@@ -617,7 +623,7 @@ struct WorkspaceScreen: View {
         workspace.tab(workspace.focusedPane.activeID)?.history?.connection.history
     }
 
-    private func paneView(_ pane: MPane, showsBack: Bool, splitState: Bool?) -> some View {
+    private func paneView(_ pane: MPane, showsBack: Bool, showsAgent: Bool, splitState: Bool?) -> some View {
         let paneTabs = workspace.tabs(in: pane)
         let focused = pane.id == workspace.focusedPaneID
         return VStack(spacing: 0) {
@@ -637,7 +643,7 @@ struct WorkspaceScreen: View {
                 onAgent: { toggleAgent(in: pane) },
                 onToggleSplit: toggleSplit,
                 onMoveToOtherPane: { workspace.moveToOtherPane($0) },
-                showsAgentButton: chrome.sideColumn == nil,
+                showsAgentButton: showsAgent,
                 paneID: pane.id,
                 drag: tabDrag,
                 frames: stripFrames,

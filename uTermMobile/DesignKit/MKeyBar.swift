@@ -30,6 +30,8 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
     /// 常驻那一行在窗口里的位置与窗口的圆角，两端的键按它让开圆角（见 `MKeyBarCornerClearance`）。
     @State private var rowFrame: CGRect = .zero
     @State private var windowCorners = MWindowCorners()
+    /// 滚动区哪一边还有没露出来的键（那一边渐隐）。
+    @State private var rowFade = MKeyBarScrollFade.Edges()
     @Environment(\.layoutDirection) private var layoutDirection
 
     /// 两端固定键离这一行左右边沿的距离：平时 10pt，贴着屏幕下面两个圆角时再往里让。
@@ -68,15 +70,24 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
                 Rectangle().fill(M.divider).frame(height: 1)
             }
             HStack(spacing: 6) {
-                // 两头各固定一个键，中间整排一起滚。分屏后一格很窄，固定的键不能再多。
-                leading().padding(.leading, rowPadding.leading)
+                // 两头固定的键，中间整排一起滚。分屏后一格很窄，固定的键不能再多。
+                // 各包一层 HStack：一端放了几个键时边距只加在外沿，不是每个键都加一份。
+                HStack(spacing: 6) { leading() }.padding(.leading, rowPadding.leading)
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) { row() }
                 }
-                .environment(\.layoutDirection, .leftToRight)
                 .scrollIndicators(.hidden)
+                // 滚得动的那一边渐隐一小段，提示那边还有键（不硬切）。
+                .onScrollGeometryChange(for: MKeyBarScrollFade.Edges.self) { geometry in
+                    MKeyBarScrollFade.edges(visible: geometry.visibleRect, contentWidth: geometry.contentSize.width)
+                } action: { _, edges in
+                    rowFade = edges
+                }
+                .mask { MKeyBarFadeMask(edges: rowFade) }
+                // 键盘条的键按物理位置排，不随从右往左的语言翻转；渐隐的左右也就跟着这一层。
+                .environment(\.layoutDirection, .leftToRight)
                 .mKeepsScrollContentInSafeArea()
-                trailing().padding(.trailing, rowPadding.trailing)
+                HStack(spacing: 6) { trailing() }.padding(.trailing, rowPadding.trailing)
             }
             // 这一行往下伸进了 Home 条那一截，两端的键正落在屏幕下面两个圆角里（实机：Duo 内外屏、横竖握都有一截
             // 画到圆角外面）。左右让多少按行的位置与窗口圆角算；改的是行内的边距，行自己的位置不变，不会来回牵动。
@@ -101,6 +112,36 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         }
         .onChange(of: softKeyboardUp) { _, up in
             if up { panel = nil }
+        }
+    }
+}
+
+/// 键盘条滚动区两端的渐隐：哪一边还有没露出来的键，哪一边就渐隐 `width`，提示那边还能滚；露到头的一边不渐隐。
+nonisolated enum MKeyBarScrollFade {
+    static let width: CGFloat = 8
+
+    struct Edges: Equatable, Sendable {
+        var leading = false
+        var trailing = false
+    }
+
+    /// `visible` 是滚动区露出来的那一块（内容坐标，左起）。
+    static func edges(visible: CGRect, contentWidth: CGFloat) -> Edges {
+        Edges(leading: visible.minX > 0.5, trailing: visible.maxX < contentWidth - 0.5)
+    }
+}
+
+/// 键盘条滚动区的遮罩：中间不透明，渐隐的一边从不透明过渡到透明。只影响画面，不影响点按。
+struct MKeyBarFadeMask: View {
+    let edges: MKeyBarScrollFade.Edges
+
+    var body: some View {
+        HStack(spacing: 0) {
+            LinearGradient(colors: [.black.opacity(0), .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: edges.leading ? MKeyBarScrollFade.width : 0)
+            Color.black
+            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: edges.trailing ? MKeyBarScrollFade.width : 0)
         }
     }
 }
@@ -333,12 +374,14 @@ struct MKeyCap: View {
     let text: String
     var active = false
     var fill = false
+    /// 字号。单个符号（回车 ↵）在 13pt 下显得太小，可以放大一点。
+    var fontSize: CGFloat = 13
     @Environment(\.mAccent) private var accent
 
     var body: some View {
         Text(verbatim: text)
             // 键帽和系统键盘一样不随「文字大小」变（见 `M.mono` 的 `scales`）。
-            .font(M.mono(13, weight: .medium, scales: false))
+            .font(M.mono(fontSize, weight: .medium, scales: false))
             .foregroundStyle(active ? accent : M.text)
             .lineLimit(1)
             .padding(.horizontal, fill ? 4 : 10)
@@ -376,10 +419,11 @@ struct MKeyIconCap: View {
 struct MKeyButton: View {
     let label: String
     var active = false
+    var fontSize: CGFloat = 13
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { MKeyCap(text: label, active: active) }
+        Button(action: action) { MKeyCap(text: label, active: active, fontSize: fontSize) }
             .buttonStyle(MPressStyle())
     }
 }
@@ -388,8 +432,11 @@ struct MKeyButton: View {
 
 /// 按住连发的键帽（方向键）。按压状态只取自 Button 本身，不另挂手势：另挂的手势会抢走滚动，
 /// 从方向键起手就拖不动快捷条。滚动接管时 `isPressed` 变回 false，连发随之取消。
+///
+/// `segmentWidth` 不为 nil 时是 `MRepeatingKeySegment` 里的一格：没有自己的底板，宽度定死。
 struct MRepeatingKeyButton: View {
     let label: String
+    var segmentWidth: CGFloat? = nil
     let action: () -> Void
     @State private var repeater = KeyRepeater()
 
@@ -397,12 +444,63 @@ struct MRepeatingKeyButton: View {
         Button {
             if !repeater.didRepeat { action() }
         } label: {
-            MKeyCap(text: label)
+            if let segmentWidth {
+                MKeySegmentCell(text: label, width: segmentWidth)
+            } else {
+                MKeyCap(text: label)
+            }
         }
         .buttonStyle(RepeatingPressStyle { pressed in
             if pressed { repeater.press(action) } else { repeater.release() }
         })
         .onDisappear { repeater.release() }
+    }
+}
+
+/// 并成一块的几枚连发键（方向键）：几格之间没有间距、共用一块圆角底板，格间 1pt 细线。
+/// 每格仍是一个 `MRepeatingKeyButton`——按压状态只取自 Button 的 `isPressed`，不在格子或整块上另挂手势
+///（会抢走快捷条的横向滚动，见那里的注释）。命中区和单个键帽一样上下撑到整行。
+struct MRepeatingKeySegment<Key: Identifiable>: View {
+    let keys: [Key]
+    let label: (Key) -> String
+    var cellWidth: CGFloat
+    let action: (Key) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(keys.enumerated()), id: \.element.id) { index, key in
+                MRepeatingKeyButton(label: label(key), segmentWidth: cellWidth) { action(key) }
+                    .overlay(alignment: .leading) {
+                        if index > 0 {
+                            Rectangle().fill(M.divider)
+                                .frame(width: 1, height: MKeyCapMetrics.height)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }
+        }
+        // 底板只画看得见的那 38pt，上下撑开的命中区不画。
+        .background { MKeyCapMetrics.capShape.fill(M.button) }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+/// 并块里的一格：只有字，底板由整块画。
+private struct MKeySegmentCell: View {
+    let text: String
+    let width: CGFloat
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(M.mono(14, weight: .medium, scales: false))
+            .foregroundStyle(M.text)
+            .lineLimit(1)
+            .frame(width: width, height: MKeyCapMetrics.height)
+            .padding(.vertical, MKeyCapMetrics.verticalHitInset)
+            .contentShape(Rectangle())
+            .contentShape([.hoverEffect, .contextMenuPreview],
+                          MCenteredRoundedRect(cornerRadius: MRadius.sm, height: MKeyCapMetrics.height,
+                                               style: .circular))
     }
 }
 
