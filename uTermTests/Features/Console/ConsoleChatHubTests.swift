@@ -583,6 +583,79 @@ final class ConsoleChatHubTests: XCTestCase {
                        "卡片上没有的选项不认")
     }
 
+    /// 用户提的（2026-12-06）：选项里加一个「其他」，自己写怎么处理。答复记在这一项上、这一项算处理过了（不能再选），
+    /// 交给 Claude 的是一条普通消息（旧桥接会丢掉不认识的按钮动作），里面有哪一项、哪份计划和答复原文。
+    func testOwnAnswerOnAChoiceIsRecordedAndSentAsAMessage() async throws {
+        let hub = makeHub()
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: choicePlan(hideOrKeep)),
+                                              files: []))
+        XCTAssertFalse(hub.planAnswer(itemID: card.id, key: "probe_config", text: "  \n "), "空的不收")
+        XCTAssertFalse(hub.planAnswer(itemID: card.id, key: "pr#9", text: "先别合"), "没有选项的项没有「其他」")
+        XCTAssertFalse(hub.planAnswer(itemID: card.id, key: "nope", text: "x"))
+        var events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events, [])
+        XCTAssertEqual(hub.waitingCount, 2)
+
+        XCTAssertTrue(hub.planAnswer(itemID: card.id, key: "probe_config", text: " 先隐藏，\n下个大版本再删 ```x``` \n"))
+        XCTAssertFalse(hub.planAnswer(itemID: card.id, key: "probe_config", text: "再来一次"), "同一项只能处理一次")
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose, option: "keep")
+        hub.planAction(itemID: card.id, key: "probe_config", action: .skip)
+        events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.kind), [ConsoleWire.EventKind.message], "答复过之后选项、跳过都不再发")
+        let event = try XCTUnwrap(events.first)
+        XCTAssertNil(event.action)
+        XCTAssertNotEqual(event.messageID, card.id, "不借卡片那条记录的 id：送达标记、已读回执都按 id 找记录")
+        let text = try XCTUnwrap(event.text)
+        XCTAssertTrue(text.hasPrefix("[plan-answer] probe_config plan=plan-2\n"), text)
+        XCTAssertTrue(text.contains("update_plan_item"))
+        XCTAssertTrue(text.hasSuffix("```\n先隐藏，\n下个大版本再删 '''x'''\n```"), "答复原文在代码块里，里面的 ``` 换掉：\(text)")
+        XCTAssertEqual(hub.items.last?.itemStates?["probe_config"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.approved, answer: "先隐藏，\n下个大版本再删 ```x```"))
+        XCTAssertEqual(hub.waitingCount, 1, "答复过的那项不再算待处理")
+        XCTAssertEqual(hub.items.filter { $0.role == .user }.count, 0, "聊天里不另出一条用户消息，答复写在卡片上")
+
+        // Claude 回报结果、把这件事挪到新卡片上：答复都留着。
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-2", itemKey: "probe_config", status: ConsoleWire.ItemStatus.inProgress, note: "在改")), files: [])
+        XCTAssertEqual(hub.items.last?.itemStates?["probe_config"]?.answer, "先隐藏，\n下个大版本再删 ```x```")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-9", title: "Decide again", items: choicePlan(hideOrKeep).items)), files: [])
+        let old = try XCTUnwrap(hub.items.first { $0.id == card.id }?.itemStates?["probe_config"])
+        XCTAssertEqual(old.status, ConsoleWire.ItemStatus.superseded)
+        XCTAssertEqual(old.answer, "先隐藏，\n下个大版本再删 ```x```")
+    }
+
+    /// 有争议的项选项按不了，「其他」也一样（卡片上整组选项是灰的）；太长的答复截断。
+    func testOwnAnswerIsRefusedOnContestedChoicesAndCapped() async throws {
+        let hub = makeHub()
+        let contested = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard,
+                                                               plan: choicePlan(hideOrKeep, contested: true)), files: []))
+        XCTAssertFalse(hub.planAnswer(itemID: contested.id, key: "probe_config", text: "隐藏"))
+        let empty = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(empty, [])
+
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-5", title: "Decide", items: [choicePlan(hideOrKeep).items[0]])), files: []))
+        XCTAssertTrue(hub.planAnswer(itemID: card.id, key: "probe_config",
+                                     text: String(repeating: "长", count: ConsoleWire.maxPlanAnswerLength + 50)))
+        XCTAssertEqual(hub.items.last?.itemStates?["probe_config"]?.answer?.count, ConsoleWire.maxPlanAnswerLength)
+    }
+
+    /// 自己写过答复的项状态写「已答复」，不写「已选定」（没有选任何一个选项）；旧记录里没有 `answer` 照样解得开。
+    func testAnsweredItemsHaveTheirOwnStatusTitleAndOldStatesStillDecode() throws {
+        let answered = ConsoleCopy.itemStatus(ConsoleWire.ItemStatus.approved, contested: false, choice: true, answered: true)
+        let chosen = ConsoleCopy.itemStatus(ConsoleWire.ItemStatus.approved, contested: false, choice: true)
+        XCTAssertNotEqual(answered.title, chosen.title)
+        let done = ConsoleCopy.itemStatus(ConsoleWire.ItemStatus.executed, contested: false, choice: true, answered: true)
+        XCTAssertEqual(done.title, ConsoleCopy.itemStatus(ConsoleWire.ItemStatus.executed, contested: false).title)
+
+        let old = try JSONDecoder().decode(ConsoleItemState.self, from: Data(#"{"status":"approved","option":"hide"}"#.utf8))
+        XCTAssertEqual(old, ConsoleItemState(status: ConsoleWire.ItemStatus.approved, option: "hide"))
+        let new = try JSONDecoder().decode(ConsoleItemState.self,
+                                           from: JSONEncoder().encode(ConsoleItemState(status: "approved", answer: "都不要")))
+        XCTAssertEqual(new.answer, "都不要")
+    }
+
     // MARK: 权限确认
 
     // MARK: 压缩上下文

@@ -917,6 +917,8 @@ private struct MobileConsolePlanCard: View {
     let item: ConsoleChatItem
     let chat: ConsoleRemoteChat
     @State private var editing: ConsolePlanItem?
+    /// 正在给哪一项写自己的答复（「其他」）。
+    @State private var answering: ConsolePlanItem?
 
     var body: some View {
         if let plan = item.plan {
@@ -942,13 +944,18 @@ private struct MobileConsolePlanCard: View {
                 }
                 ForEach(plan.items) { planItem in
                     Rectangle().fill(M.divider).frame(height: 1)
-                    MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key]) { action, option in
-                        if action == .edit {
-                            editing = planItem
-                        } else {
-                            Task { await chat.planAction(item: item, key: planItem.key, action: action, option: option) }
-                        }
-                    }
+                    MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key],
+                                             onAction: { action, option in
+                                                 if action == .edit {
+                                                     editing = planItem
+                                                 } else {
+                                                     Task {
+                                                         await chat.planAction(item: item, key: planItem.key,
+                                                                               action: action, option: option)
+                                                     }
+                                                 }
+                                             },
+                                             onOther: { answering = planItem })
                     .padding(14)
                 }
             }
@@ -960,6 +967,11 @@ private struct MobileConsolePlanCard: View {
                     Task { await chat.planAction(item: item, key: planItem.key, action: .edit, draft: text) }
                 }
             }
+            .sheet(item: $answering) { planItem in
+                MobileConsoleDraftEditor(planItem: planItem, current: "", purpose: .answer) { text in
+                    Task { await chat.planAnswer(item: item, key: planItem.key, text: text) }
+                }
+            }
         }
     }
 }
@@ -969,6 +981,8 @@ private struct MobileConsolePlanItemRow: View {
     let state: ConsoleItemState?
     /// 按了什么；`choose` 带选项 id。
     let onAction: (ConsoleWire.PlanAction, String?) -> Void
+    /// 按了选项最后那一行「其他」：打开输入框自己写。
+    let onOther: () -> Void
     @State private var expanded = false
 
     private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
@@ -982,7 +996,8 @@ private struct MobileConsolePlanItemRow: View {
                 Text(verbatim: planItem.key)
                     .font(M.mono(11.5)).foregroundStyle(M.text3)
                 Spacer(minLength: 4)
-                let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true, choice: planItem.isChoice)
+                let badge = ConsoleCopy.itemStatus(status, contested: planItem.contested == true, choice: planItem.isChoice,
+                                                   answered: state?.answer != nil)
                 Text(badge.title)
                     .font(M.sans(11.5, weight: .medium)).foregroundStyle(badge.tone.mColor)
                     .padding(.horizontal, 8)
@@ -1000,6 +1015,16 @@ private struct MobileConsolePlanItemRow: View {
                         if let detail = chosen.detail {
                             Text(verbatim: detail).font(M.sans(13)).foregroundStyle(M.text3)
                         }
+                    }
+                }
+            }
+            if let answer = state?.answer {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "text.bubble.fill").font(.system(size: 13)).foregroundStyle(M.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ConsoleCopy.ownAnswer).font(M.sans(13, weight: .medium)).foregroundStyle(M.text3)
+                        Text(verbatim: answer).font(M.sans(14)).foregroundStyle(M.text)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -1037,7 +1062,8 @@ private struct MobileConsolePlanItemRow: View {
                 }
             }
             if isPending, let options = planItem.options, !options.isEmpty {
-                MobileConsolePlanOptions(options: options, enabled: planItem.contested != true) { onAction(.choose, $0) }
+                MobileConsolePlanOptions(options: options, enabled: planItem.contested != true,
+                                         onChoose: { onAction(.choose, $0) }, onOther: onOther)
             } else if isPending, planItem.contested == true {
                 Text(ConsoleCopy.contestedItem).font(M.sans(13)).foregroundStyle(M.text3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1068,11 +1094,12 @@ private struct MobileConsolePlanItemRow: View {
 
 /// 一项的选项（同 Mac 的 `ConsolePlanOptions`）：一个选项一行整宽的按钮，标题下面一行说这样做会怎样。几个按钮画成
 /// 一样的，Claude 建议的那个只多一枚「建议」（画成强调色像是已经选中了）。按下就是带着这个选项批准（同「批准」，
-/// 不再二次确认）。有争议时按不了。
+/// 不再二次确认）。有争议时按不了。最后一行「其他」不是 Claude 给的：按了打开输入框，自己写怎么处理。
 private struct MobileConsolePlanOptions: View {
     let options: [ConsolePlanOption]
     let enabled: Bool
     let onChoose: (String) -> Void
+    let onOther: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1080,6 +1107,11 @@ private struct MobileConsolePlanOptions: View {
                 Button { onChoose(option.id) } label: { label(option) }
                     .buttonStyle(MPressStyle())
             }
+            Button(action: onOther) {
+                label(ConsolePlanOption(id: "other", label: ConsoleCopy.otherOption, detail: ConsoleCopy.otherOptionDetail),
+                      symbol: "square.and.pencil")
+            }
+            .buttonStyle(MPressStyle())
             if !enabled {
                 Text(ConsoleCopy.contestedChoice).font(M.sans(13)).foregroundStyle(M.text3)
             }
@@ -1088,7 +1120,8 @@ private struct MobileConsolePlanOptions: View {
         .opacity(enabled ? 1 : 0.5)
     }
 
-    private func label(_ option: ConsolePlanOption) -> some View {
+    /// `symbol`：右边那枚图标，选项是「按下即定」的箭头，「其他」是「打开输入框」的笔。
+    private func label(_ option: ConsolePlanOption, symbol: String = "chevron.forward") -> some View {
         let recommended = option.recommended == true
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return HStack(spacing: 10) {
@@ -1110,7 +1143,7 @@ private struct MobileConsolePlanOptions: View {
                 }
             }
             Spacer(minLength: 6)
-            Image(systemName: "chevron.forward").font(.system(size: 12, weight: .semibold)).foregroundStyle(M.text4)
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(M.text4)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
@@ -1120,18 +1153,26 @@ private struct MobileConsolePlanOptions: View {
     }
 }
 
-/// 改措辞：改完交给 Claude 替换这一项的草稿（不算批准）。
+/// 改措辞：改完交给 Claude 替换这一项的草稿（不算批准）。自己写答复（「其他」）用的也是它：从空的写起，
+/// 交出去就算这一项处理过了。
 private struct MobileConsoleDraftEditor: View {
+    enum Purpose {
+        case wording, answer
+    }
+
     let planItem: ConsolePlanItem
+    let purpose: Purpose
     let onSubmit: (String) -> Void
     /// 打开时的草稿（没改就不让交）。
     private let current: String
     /// 打开时是当前的草稿；只在这里初始化一次。
     @State private var text: String
+    @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(planItem: ConsolePlanItem, current: String, onSubmit: @escaping (String) -> Void) {
+    init(planItem: ConsolePlanItem, current: String, purpose: Purpose = .wording, onSubmit: @escaping (String) -> Void) {
         self.planItem = planItem
+        self.purpose = purpose
         self.onSubmit = onSubmit
         self.current = current
         _text = State(initialValue: current)
@@ -1141,16 +1182,29 @@ private struct MobileConsoleDraftEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: planItem.key).font(M.mono(12.5)).foregroundStyle(M.text3)
+                if purpose == .answer {
+                    Text(verbatim: planItem.summary).font(M.sans(14)).foregroundStyle(M.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 TextEditor(text: $text)
-                    .font(M.mono(14))
+                    // 草稿是要原样发出去的英文（等宽，看得清空白）；答复是写给 Claude 的话。
+                    .font(purpose == .wording ? M.mono(14) : M.sans(15))
+                    .focused($focused)
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(M.inputBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                Text("改措辞不等于批准：Claude 换上新草稿后，这一项仍然等你批准。")
-                    .font(M.sans(12.5)).foregroundStyle(M.text3)
+                switch purpose {
+                case .wording:
+                    Text("改措辞不等于批准：Claude 换上新草稿后，这一项仍然等你批准。")
+                        .font(M.sans(12.5)).foregroundStyle(M.text3)
+                case .answer:
+                    Text(ConsoleCopy.otherOptionHint).font(M.sans(12.5)).foregroundStyle(M.text3)
+                }
             }
             .padding(16)
-            .navigationTitle(Text("改措辞"))
+            // 答复从空的写起：一打开就能打字。改措辞先看原文，不抢键盘。
+            .onAppear { focused = purpose == .answer }
+            .navigationTitle(purpose == .wording ? Text("改措辞") : Text(ConsoleCopy.otherOptionDetail))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

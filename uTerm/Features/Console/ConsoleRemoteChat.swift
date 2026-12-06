@@ -114,6 +114,12 @@ final class ConsoleRemoteChat {
                                        planAction: action.rawValue, draft: draft, option: option))
     }
 
+    /// 要选的项不按选项、自己写怎么处理（卡片上的「其他」）。旧版 Mac 不认这个操作时 `error` 说原因。
+    @discardableResult
+    func planAnswer(item: ConsoleChatItem, key: String, text: String) async -> Bool {
+        await run(RemoteConsoleRequest(action: .answer, console: consoleID, text: text, item: item.id, key: key))
+    }
+
     func answerPermission(item: ConsoleChatItem, allow: Bool) async {
         await run(RemoteConsoleRequest(action: .permission, console: consoleID, item: item.id, allow: allow))
     }

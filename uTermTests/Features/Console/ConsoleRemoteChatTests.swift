@@ -88,6 +88,15 @@ final class ConsoleRemoteChatTests: XCTestCase {
         XCTAssertEqual(requests.first?.option, "hide")
 
         requests = []
+        let answered = await chat.planAnswer(item: card, key: "probe_config", text: "只对匿名隐藏")
+        XCTAssertTrue(answered)
+        XCTAssertEqual(requests.map(\.action), ["answer", "history"], "自己写的答复是单独一个动作：旧版 Mac 不认，回「更新 Mac」")
+        XCTAssertEqual(requests.first?.item, "card")
+        XCTAssertEqual(requests.first?.key, "probe_config")
+        XCTAssertEqual(requests.first?.text, "只对匿名隐藏")
+        XCTAssertNil(requests.first?.planAction)
+
+        requests = []
         await chat.answerPermission(item: card, allow: true)
         XCTAssertEqual(requests.first?.allow, true)
 

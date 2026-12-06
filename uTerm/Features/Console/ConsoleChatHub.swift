@@ -278,6 +278,29 @@ final class ConsoleChatHub {
         changed()
     }
 
+    /// 要选的项不按选项、自己写怎么处理（卡片上的「其他」）。算这一项处理过了（同按了一个选项），答复记在这一项上，
+    /// 之后不能再选。有争议的项、没有选项的项、已经处理过的项、空的答复都不收（返回 false）。
+    /// 交给 Claude 的是一条普通消息，原因见 `ConsoleWire.planAnswerText`。
+    @discardableResult
+    func planAnswer(itemID: String, key: String, text: String) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == itemID }), let plan = items[index].plan,
+              let planItem = plan.items.first(where: { $0.key == key }), ConsoleWire.isPlanItemKey(key),
+              planItem.isChoice, planItem.contested != true, let answer = ConsoleWire.planAnswer(text) else { return false }
+        let previous = items[index].itemStates?[key]
+        guard (previous?.status ?? ConsoleWire.ItemStatus.pending) == ConsoleWire.ItemStatus.pending else { return false }
+        var states = items[index].itemStates ?? [:]
+        states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.approved, draft: previous?.draft, answer: answer)
+        items[index].itemStates = states
+        let messageID = ConsoleChatItem.newID()
+        let message = ConsoleWire.planAnswerText(key: key, planID: plan.planID, answer: answer)
+        let sentAt = ControlProtocol.iso8601(now())
+        inbox.enqueue { seq in
+            ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.message, messageID: messageID, text: message, sentAt: sentAt)
+        }
+        changed()
+        return true
+    }
+
     /// 权限确认的回答。已经答过或作废的不再发。
     func answerPermission(itemID: String, allow: Bool) {
         guard let index = items.firstIndex(where: { $0.id == itemID }), items[index].verdict == nil,
@@ -446,10 +469,11 @@ final class ConsoleChatHub {
             }
             var states = items[index].itemStates ?? [:]
             let previous = states[update.itemKey]
-            // 选项只认卡片上有的；没给就留着按下时记的那个。
+            // 选项只认卡片上有的；没给就留着按下时记的那个。自己写的答复一直留着。
             let option = plan.items[itemIndex].option(update.option)?.id ?? previous?.option
             states[update.itemKey] = ConsoleItemState(status: update.status, note: update.note,
-                                                      draft: update.draft ?? previous?.draft, option: option)
+                                                      draft: update.draft ?? previous?.draft, option: option,
+                                                      answer: previous?.answer)
             var item = items[index]
             item.itemStates = states
             if let contested = update.contested {
@@ -519,7 +543,7 @@ final class ConsoleChatHub {
                     continue
                 }
                 states[planItem.key] = ConsoleItemState(status: next, note: previous?.note, draft: previous?.draft,
-                                                        option: previous?.option)
+                                                        option: previous?.option, answer: previous?.answer)
                 touched = true
             }
             if touched { items[index].itemStates = states }

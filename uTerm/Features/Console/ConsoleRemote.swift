@@ -95,6 +95,18 @@ enum ConsoleRemote {
             hub.planAction(itemID: item, key: key, action: planAction, option: request.option,
                            editedDraft: request.draft)
             return .done(request)
+        case .answer:
+            guard let item = request.item, let key = request.key else {
+                return .failure(request, String(localized: "这个按钮的信息不全"))
+            }
+            guard let status = hub.itemStatus(itemID: item, key: key), ConsoleCopy.isPending(status) else {
+                return .failure(request, String(localized: "这一项已经处理过了，或者已转到新的卡片上。把这台设备上的 uTerm 更新到最新版后看得更清楚。",
+                                                comment: "控制台：设备按了一项已经不在待处理的计划项"))
+            }
+            guard hub.planAnswer(itemID: item, key: key, text: request.text ?? "") else {
+                return .failure(request, String(localized: "这个按钮的信息不全"))
+            }
+            return .done(request)
         case .permission:
             guard let item = request.item, let allow = request.allow else {
                 return .failure(request, String(localized: "这个确认的信息不全"))

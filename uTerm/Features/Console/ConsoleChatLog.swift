@@ -75,12 +75,15 @@ nonisolated struct ConsoleItemState: Codable, Equatable, Sendable {
     var draft: String?
     /// 带选项的项选了哪个（`ConsolePlanOption.id`）。
     var option: String?
+    /// 带选项的项没按选项、自己写的答复（卡片上的「其他」）。这之前的版本不认，只看得到「已选定，待执行」。
+    var answer: String?
 
-    init(status: String, note: String? = nil, draft: String? = nil, option: String? = nil) {
+    init(status: String, note: String? = nil, draft: String? = nil, option: String? = nil, answer: String? = nil) {
         self.status = status
         self.note = note
         self.draft = draft
         self.option = option
+        self.answer = answer
     }
 }
 

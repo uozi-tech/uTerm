@@ -173,6 +173,41 @@ final class RemoteConsoleTests: XCTestCase {
         XCTAssertEqual(events.map(\.option), ["keep"])
     }
 
+    /// 设备上按「其他」自己写答复：Mac 记下、交给 Claude；空的、没有选项的项、处理过的项回错误。
+    func test_devices_answer_a_choice_in_their_own_words() async throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        let plan = ConsolePlanCard(planID: "P1", title: "2 项待决定", items: [
+            ConsolePlanItem(key: "probe_config", summary: "probe_config 对 api:write", options: [
+                ConsolePlanOption(id: "hide", label: "隐藏"), ConsolePlanOption(id: "keep", label: "保持"),
+            ]),
+            ConsolePlanItem(key: "pr#1", summary: "merge"),
+        ])
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan), files: []))
+        func answer(_ key: String?, _ text: String?) async -> RemoteConsoleReply {
+            await ConsoleRemote.perform(RemoteConsoleRequest(action: .answer, console: profile.id, text: text,
+                                                             item: card.id, key: key),
+                                        store: store, runtime: runtime, allowed: true)
+        }
+        let blank = await answer("probe_config", "  ")
+        XCTAssertNotNil(blank.error)
+        let plain = await answer("pr#1", "先别合")
+        XCTAssertNotNil(plain.error, "没有选项的项不收")
+        let keyless = await answer(nil, "x")
+        XCTAssertNotNil(keyless.error)
+        XCTAssertNil(hub.items.last?.itemStates?["probe_config"])
+
+        let done = await answer("probe_config", "只对匿名隐藏")
+        XCTAssertNil(done.error)
+        XCTAssertEqual(hub.items.last?.itemStates?["probe_config"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.approved, answer: "只对匿名隐藏"))
+        let again = await answer("probe_config", "改主意了")
+        XCTAssertNotNil(again.error, "处理过的项不再收")
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.text?.contains("只对匿名隐藏"), true)
+    }
+
     /// 旧手机不认「执行中」「已转到新卡片」，照出按钮：按了 Mac 回错误（以前不吭声、什么都没发生）。
     func test_buttons_on_items_no_longer_pending_are_refused() async throws {
         let (store, runtime, profile) = fixture()

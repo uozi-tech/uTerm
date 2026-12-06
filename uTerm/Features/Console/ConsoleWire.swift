@@ -337,6 +337,31 @@ nonisolated public enum ConsoleWire {
     /// 一项最多几个选项（桥接的 `MAX_PLAN_OPTIONS`）；选项按钮上的标题最长多少字符（`MAX_OPTION_LABEL`）。
     public static let maxPlanOptions = 4
     public static let maxPlanOptionLabel = 40
+    /// 要选的项上自己写的答复（卡片上的「其他」）最长多少字符。
+    public static let maxPlanAnswerLength = 4000
+
+    /// 自己写的答复：去掉首尾空白，空的不收，太长的截断。
+    public static func planAnswer(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(maxPlanAnswerLength))
+    }
+
+    /// 自己写的答复交给 Claude 的那条消息。走普通消息（`EventKind.message`）而不是 `plan_action`：桥接遇到不认识的
+    /// 按钮动作直接丢掉，而升级 App 之后控制台里跑着的还是旧桥接；普通消息哪一版桥接都照送，说明跟着消息一起走，
+    /// 不靠桥接的 `instructions`（旧的里面没有这一条）。答复放在代码块里，里面的 ``` 换掉（同桥接对改措辞的处理）。
+    public static func planAnswerText(key: String, planID: String, answer: String) -> String {
+        """
+        [plan-answer] \(key) plan=\(planID)
+        For this item the maintainer did not press one of the options on the card; they wrote their own answer \
+        (below). It is their decision for the item: carry it out as written, then report the outcome on the card \
+        with update_plan_item, like after an option press. If it is a question, or it cannot be carried out as \
+        written, answer in chat instead and set the item back to pending (or put the decision on a new card).
+
+        ```
+        \(answer.replacingOccurrences(of: "```", with: "'''"))
+        ```
+        """
+    }
 
     public enum EventKind {
         public static let message = "message"

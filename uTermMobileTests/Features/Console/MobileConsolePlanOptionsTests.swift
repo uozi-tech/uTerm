@@ -84,4 +84,17 @@ final class MobileConsolePlanOptionsTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.text.contains("Hide from readers") }, "选中的那个写在卡片上：\(lines.map(\.text))")
         XCTAssertFalse(lines.contains { $0.text.contains("Keep as it is") }, "选过之后别的选项收起")
     }
+
+    /// 没按选项、自己写了答复（「其他」）：答复写在卡片上，选项收起。
+    func testOwnAnswerReplacesTheButtons() async throws {
+        let answered = card(states: ["probe_config": ConsoleItemState(status: ConsoleWire.ItemStatus.approved,
+                                                                      answer: "Hide it for anonymous only")])
+        let (_, view, chat) = mount([answered]) { _ in }
+        await chat.sync()
+        try await Task.sleep(for: .milliseconds(800))
+        let lines = try await read(view, name: "console-plan-options-answered")
+        XCTAssertTrue(lines.contains { $0.text.contains("anonymous only") }, "答复写在卡片上：\(lines.map(\.text))")
+        XCTAssertFalse(lines.contains { $0.text.contains("Hide from readers") }, "答复过之后选项收起")
+        XCTAssertFalse(lines.contains { $0.text.contains("Keep as it is") })
+    }
 }

@@ -28,9 +28,13 @@ nonisolated enum ConsoleCopy {
         }
     }
 
-    /// 计划卡片上一项的状态（`ConsoleWire.ItemStatus`）。`choice`：要在几样里选一样的项。
-    static func itemStatus(_ status: String, contested: Bool, choice: Bool = false) -> (title: String, tone: Tone) {
+    /// 计划卡片上一项的状态（`ConsoleWire.ItemStatus`）。`choice`：要在几样里选一样的项；`answered`：没按选项、
+    /// 自己写了答复（`ConsoleItemState.answer`）。
+    static func itemStatus(_ status: String, contested: Bool, choice: Bool = false,
+                           answered: Bool = false) -> (title: String, tone: Tone) {
         switch status {
+        case ConsoleWire.ItemStatus.approved where answered:
+            (String(localized: "已答复，待处理", comment: "计划项状态：没按选项、自己写了怎么处理，Claude 还没做"), .accent)
         case ConsoleWire.ItemStatus.approved where choice:
             (String(localized: "已选定，待执行", comment: "计划项状态：选了一个选项、Claude 还没做"), .accent)
         case ConsoleWire.ItemStatus.approved: (String(localized: "已批准，待执行", comment: "计划项状态"), .accent)
@@ -123,6 +127,24 @@ nonisolated enum ConsoleCopy {
     static func chosen(_ label: String) -> String {
         String(localized: "选了「\(label)」", comment: "计划卡片：选过的选项")
     }
+
+    /// 选项最后那一行「其他」：不按 Claude 给的选项，自己写怎么处理。和文件权限、网络类型的「其他」不是一个意思，单独一个键。
+    static var otherOption: String {
+        String(localized: "console.plan.other", defaultValue: "其他", comment: "计划卡片：选项最后一行，点了自己写怎么处理这一项")
+    }
+
+    /// 「其他」下面那一行，也是输入框的标题。
+    static var otherOptionDetail: String {
+        String(localized: "自己写怎么处理这一项", comment: "计划卡片：「其他」选项的说明，也是输入框的标题")
+    }
+
+    /// 输入框下面那一行：交出去之后会怎样。
+    static var otherOptionHint: String {
+        String(localized: "Claude 会按你写的处理这一项，做不了或有疑问会在聊天里说。", comment: "计划卡片：自己写答复的输入框下面的说明")
+    }
+
+    /// 自己写过答复之后，答复上面的小标题。
+    static var ownAnswer: String { String(localized: "你的答复", comment: "计划卡片：没按选项、自己写的答复") }
 
     /// 带选项的项有争议时，选项下面那一行。
     static var contestedChoice: String {

@@ -109,6 +109,9 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         case edit
         /// 撤回自己发过的一条消息（`item` 那条记录的 id）。
         case recall
+        /// 要选的计划项不按选项、自己写怎么处理（`item` 卡片那条记录的 id、`key` 哪一项、`text` 写的答复）。
+        /// 单独一个动作而不是 `planAction` 的一种：旧版 Mac 不认，回「更新 Mac」。
+        case answer
     }
 
     var requestID: UUID
