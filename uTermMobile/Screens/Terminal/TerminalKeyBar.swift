@@ -111,9 +111,9 @@ nonisolated enum TerminalKeyBarLayout {
     static let arrowCellWidth: CGFloat = 33
     /// 窄的一档：Duo 外屏竖握扣掉侧列只剩约 382pt，按 33 排第四个方向键会被切掉一截。
     static let narrowArrowCellWidth: CGFloat = 30
-    /// 键盘条不到这么宽就用窄的一档。402pt、两端各留 10pt 时按 33 正好放下 esc、tab 与整块方向键。键盘收着时键盘条
-    /// 只往下伸到两端不用让屏幕圆角为止（`MKeyBarBottomInset`）；屏幕圆角大过底部安全区的机型（iPhone 18 Pro：62 对 34）
-    /// 一点都伸不了也仍要多让 3pt，第四个方向键还差几点露全。
+    /// 键盘条不到这么宽就用窄的一档。402pt 按 33 放得下 esc、tab 与整块方向键：键盘收着时键盘条只往下伸到两端不用
+    /// 让屏幕圆角为止（`MKeyBarBottomInset`），屏幕圆角大过底部安全区的机型（iPhone 18 Pro：62 对 34）两端仍多让 3pt，
+    /// 靠方向键块前后不多空（`gapBeforeGroup`）补回来。
     static let narrowBarWidth: CGFloat = 400
 
     /// 窄的一档（`barWidth` 是整条键盘条的宽度；还没量到（0）时按宽的排）。
@@ -123,12 +123,11 @@ nonisolated enum TerminalKeyBarLayout {
         isNarrow(barWidth: barWidth) ? narrowArrowCellWidth : arrowCellWidth
     }
 
-    /// 常驻行第 `index` 组前面要不要多空一点（`MKeyBarGap`）。窄的一档里方向键块两侧不多空，整块方向键才放得下
-    ///（Duo 外屏竖握 382pt、键盘收着）。
-    @MainActor static func gapBeforeGroup(at index: Int, in row: [[TerminalKeyCatalog.RowItem]] = TerminalKeyCatalog.row,
-                               barWidth: CGFloat) -> Bool {
+    /// 常驻行第 `index` 组前面要不要多空一点（`MKeyBarGap`）。方向键块前后不多空，只留平常的间距（设计稿如此；
+    /// 也是为了键盘收着时整块方向键在第一屏放得下）；其余组之间照旧多空一点。
+    @MainActor static func gapBeforeGroup(at index: Int,
+                                          in row: [[TerminalKeyCatalog.RowItem]] = TerminalKeyCatalog.row) -> Bool {
         guard index > 0, index < row.count else { return false }
-        guard isNarrow(barWidth: barWidth) else { return true }
         return row[index] != [.arrows] && row[index - 1] != [.arrows]
     }
 
@@ -228,7 +227,7 @@ struct TerminalKeyBar: View {
 
     @ViewBuilder private var keyRow: some View {
         ForEach(Array(TerminalKeyCatalog.row.enumerated()), id: \.offset) { index, group in
-            if TerminalKeyBarLayout.gapBeforeGroup(at: index, barWidth: barWidth) { MKeyBarGap() }
+            if TerminalKeyBarLayout.gapBeforeGroup(at: index) { MKeyBarGap() }
             ForEach(group, id: \.self) { item in rowItem(item) }
         }
     }

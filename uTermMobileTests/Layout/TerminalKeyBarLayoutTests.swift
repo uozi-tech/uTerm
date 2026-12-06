@@ -51,13 +51,11 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
                        ["home", "end", "pgUp", "pgDn", "del", "ins", "⌫", "⇧Tab"])
     }
 
-    func testNarrowTierDropsTheGapsAroundTheArrows() {
+    func testNoExtraGapAroundTheArrows() {
         let row = TerminalKeyCatalog.row
-        XCTAssertEqual((0..<row.count).map { TerminalKeyBarLayout.gapBeforeGroup(at: $0, barWidth: 402) },
-                       [false, true, true, true, true], "宽的一档：组间都多空一点")
-        XCTAssertEqual((0..<row.count).map { TerminalKeyBarLayout.gapBeforeGroup(at: $0, barWidth: 382) },
-                       [false, false, false, true, true], "窄的一档：方向键块两侧不多空")
-        XCTAssertTrue(TerminalKeyBarLayout.gapBeforeGroup(at: 1, barWidth: 0), "还没量到：按宽的排")
+        XCTAssertEqual((0..<row.count).map { TerminalKeyBarLayout.gapBeforeGroup(at: $0) },
+                       [false, false, false, true, true], "方向键块前后不多空，其余组之间多空一点")
+        XCTAssertFalse(TerminalKeyBarLayout.gapBeforeGroup(at: row.count), "越界：不加")
     }
 
     func testArrowCellWidthTiers() {
@@ -226,7 +224,7 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         let barWidth = width ?? window.bounds.width - window.safeAreaInsets.left - window.safeAreaInsets.right
         return FirstScreen(scroll: scrollFrame.minX...scrollFrame.maxX, inScroll: inScroll, pinnedTrailing: pinned,
                            cellWidth: TerminalKeyBarLayout.arrowCellWidth(barWidth: barWidth),
-                           gapAfterArrows: TerminalKeyBarLayout.gapBeforeGroup(at: 2, barWidth: barWidth),
+                           gapAfterArrows: TerminalKeyBarLayout.gapBeforeGroup(at: 2),
                            rowBottomGap: host.view.bounds.height - (rowTop + rowHeight))
     }
 
@@ -279,7 +277,7 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         XCTAssertGreaterThan(screen.scroll.upperBound - ctrlStart, 25, "ctrl 露出大半")
     }
 
-    /// Duo 外屏竖握扣掉侧列（382pt）、键盘收着：方向键收到每格 30、两侧不多空，整块露出来。
+    /// Duo 外屏竖握扣掉侧列（382pt）、键盘收着：方向键收到每格 30，整块露出来。
     func testDuoCoverKeyboardDownNarrowsArrows() async throws {
         defer { MobileProbeWindow.closeAll() }
         let screen = try await firstScreen(width: 382, keyboardUp: false)
@@ -296,11 +294,8 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
     /// 整块屏幕、开着安全区（同真机）：键盘条两端还要让开屏幕下面两个圆角（`MKeyBarCornerClearance`），
     /// 比探针窗口里的第一屏短一截。只记读数，不设闸门：读数随模拟器机型变。
     /// 键盘弹着时键盘条在键盘上面、不贴屏幕圆角，两端只留平时的 10pt，读数同上面的探针窗口，所以只量收着的这一档。
-    /// 键盘收着时键盘条只往下伸到两端不用额外让圆角为止（`MKeyBarBottomInset`）。
-    ///
-    /// iPhone 18 Pro（屏幕圆角 62、底部安全区 34）上一点都伸不了，键帽仍落在圆角里，两端由 `MKeyBarCornerClearance`
-    /// 让到 13pt（平时 10），第四个方向键还差约 4pt（2026-12-06 读数：滚动区 59–297，方向键块该到 301）。
-    /// 要不要再抬高键盘条 / 放宽让圆角的余量待定，先记成已知差距：哪天放得下了，这里会报「意外通过」提醒改掉。
+    /// 键盘收着时键盘条只往下伸到两端不用额外让圆角为止（`MKeyBarBottomInset`）。iPhone 18 Pro（屏幕圆角 62、
+    /// 底部安全区 34）一点都伸不了，两端仍让到 13pt；方向键块前后不多空，整块照样露出来。
     func testFirstScreenOnThisSimulatorScreenKeyboardDown() async throws {
         defer { MobileProbeWindow.closeAll() }
         let screen = try await firstScreen(width: nil, keyboardUp: false)
@@ -308,8 +303,6 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         print("KEYBAR-FIRST-SCREEN screen=\(Int(bounds.width))x\(Int(bounds.height)) keyboard=down \(screen)")
         XCTAssertEqual(screen.pinnedTrailing.count, 2, "回车 + 键盘钮")
         let arrowsEnd = try XCTUnwrap(screen.arrowsEnd)
-        let cornersPushIn = screen.scroll.lowerBound > 56.5
-        XCTExpectFailure("屏幕圆角大过底部安全区：键盘条不往下伸也要多让几点，第四个方向键露不全", enabled: cornersPushIn)
         XCTAssertLessThanOrEqual(arrowsEnd, screen.scroll.upperBound + 0.5, "第四个方向键要整个露出来")
     }
 
