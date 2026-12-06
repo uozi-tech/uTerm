@@ -61,9 +61,14 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
     private func attach() async throws {
         let output = outputContinuation
         let assembly = snapshotAssembly
+        let firstFrame = FirstFrameWatch(sessionID: sessionID, watched: isWatched)
         let sink = RemoteChannelSink(
-            onOutput: { output.yield(.bytes($0)) },
+            onOutput: {
+                firstFrame.arrived()
+                output.yield(.bytes($0))
+            },
             onSnapshot: { piece, isFirst, isLast in
+                firstFrame.arrived()
                 if let snapshot = assembly.append(piece, isFirst: isFirst, isLast: isLast),
                    let restorable = RemoteTerminalReplay.restorable(snapshot) {
                     output.yield(.snapshot(restorable))
@@ -75,7 +80,7 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
         )
         let requested = size
         let closesBefore = channelCloses
-        let attached = try await client.attach(sessionID: sessionID, size: requested, sink: sink)
+        let attached = try await client.attach(sessionID: sessionID, size: requested, sink: sink, watched: isWatched)
         // 接入请求在路上时标签已经关了：close() 那会儿还没有 attachment 可 detach，这里补上，
         // 否则 Mac 上的会话一直按手机尺寸、标成被手机接管。
         guard !isClosed else {
@@ -91,6 +96,7 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
         let local = await client.sessions.first { $0.id == sessionID }?.serverID == RemoteConstants.localShellServerID
         watchLock.withLock { localShellStorage = local }
         reconnectingContinuation.yield(false)
+        firstFrame.watchForSilence()
         // 接入请求在路上时视图可能刚布局完、报来了真实尺寸（那时还没有通道，发不出去）：补发一次。
         if size != requested {
             attached.link.send(RemoteMessage(.resize, channel: attached.channel, payload: size.encoded()))
@@ -165,7 +171,11 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
             defer { watchedStorage = watched }
             return watched && !watchedStorage
         }
-        if becameWatched { client.retryGate.kick() }
+        guard becameWatched else { return }
+        client.retryGate.kick()
+        // 接入正排在没人看的队里：提到前面马上发。
+        let client = client, sessionID = sessionID
+        Task { @MainActor in client.promoteAttach(sessionID: sessionID) }
     }
 
     private nonisolated var isWatched: Bool { watchLock.withLock { watchedStorage } }
@@ -260,5 +270,48 @@ nonisolated final class SnapshotAssembly: @unchecked Sendable {
         guard isLast else { return nil }
         defer { buffer = nil }
         return buffer
+    }
+}
+
+/// 接入之后多久才收到第一帧（快照或字节），落盘日志用：画面卡住时分得清是 Mac 没发、还是本机没画。
+/// 从发起接入算起（含排队与 Mac 拍快照）。超过 3 秒记一笔；接入成功 10 秒还一个字节都没有也记一笔。
+/// 收字节在连接队列上，查有没有收到在别的任务里，所以带锁。
+nonisolated private final class FirstFrameWatch: @unchecked Sendable {
+    static let slowAfter: Duration = .seconds(3)
+    static let silentAfter: Duration = .seconds(10)
+
+    private let lock = NSLock()
+    private let started = ContinuousClock.now
+    private let sessionID: UUID
+    private let watched: Bool
+    private var gotFrame = false
+
+    init(sessionID: UUID, watched: Bool) {
+        self.sessionID = sessionID
+        self.watched = watched
+    }
+
+    private var label: String { "\(watched ? "正看着的" : "")终端 \(sessionID.uuidString.prefix(8))" }
+
+    func arrived() {
+        let first = lock.withLock { () -> Bool in
+            defer { gotFrame = true }
+            return !gotFrame
+        }
+        guard first else { return }
+        let took = ContinuousClock.now - started
+        guard took >= Self.slowAfter else { return }
+        let line = "远控：\(label) 发起接入后 \(RemoteConnectTrace.millis(took)) ms 才收到第一帧"
+        AppLogger.notice(line, category: RemoteLog.category)
+    }
+
+    /// 接入成功了：过一阵还没有任何输出就记下来（这时多半是 Mac 那头没把画面发出来）。
+    func watchForSilence() {
+        Task { [self] in
+            try? await Task.sleep(for: Self.silentAfter)
+            guard !lock.withLock({ gotFrame }) else { return }
+            let line = "远控：\(label) 接入成功 \(RemoteConnectTrace.millis(Self.silentAfter)) ms 了还没收到任何画面"
+            AppLogger.notice(line, category: RemoteLog.category)
+        }
     }
 }

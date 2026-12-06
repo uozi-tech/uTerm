@@ -120,6 +120,9 @@ final class RemoteHostConnection {
     private var subscribedToSessions = false
     private var isClosed = false
     private var nextChannel: UInt32 = 1
+    /// 接入的耗时记账（落盘日志）：从收到请求到回出结果，含等终端接回、经 XPC 交给 App、钉尺寸。按通道号认。
+    private var attachTally = RemoteAttachTally()
+    private var attachKeys: [UInt32: UUID] = [:]
     /// 每次开流 +1，授权查询回来时用它认出自己是不是最后一次请求（见 `startDesktop`）。
     private var desktopStartGeneration: UInt32 = 0
     private var attachments: [UInt32: Attachment] = [:]
@@ -394,7 +397,16 @@ final class RemoteHostConnection {
             // 通道号按请求到达的先后分配（对端靠回复里的通道号认出是哪一次接入），不等接回与 App 回话。
             let channel = nextChannel
             nextChannel &+= 1
+            let key = UUID()
+            let arrived = ContinuousClock.now
+            attachKeys[channel] = key
+            attachTally.begin(key, at: arrived)
             afterSessionRestoration { [weak self] in
+                let waited = ContinuousClock.now - arrived
+                if waited >= .seconds(1), let self {
+                    AppLogger.notice("远控：\(self.peerName) 的接入 \(request.sessionID.uuidString.prefix(8)) "
+                                     + "等终端接回等了 \(RemoteConnectTrace.millis(waited)) ms", category: RemoteLog.category)
+                }
                 Task { await self?.attach(request, channel: channel) }
             }
         case .input:
@@ -681,6 +693,19 @@ final class RemoteHostConnection {
     private func sendAttachResult(_ channel: UInt32, _ sessionID: UUID, error: String?, retryable: Bool = false) {
         let result = RemoteAttachResult(sessionID: sessionID, error: error, retryable: retryable ? true : nil)
         link.send(RemoteMessage(.attached, channel: channel, payload: RemoteJSON.encode(result)))
+        noteAttachEnded(channel, sessionID, error: error)
+    }
+
+    /// 接入结束的落盘日志：失败逐个记，一批结束记一行汇总（成功的逐个只记 info）。
+    private func noteAttachEnded(_ channel: UInt32, _ sessionID: UUID, error: String?) {
+        guard let key = attachKeys.removeValue(forKey: channel) else { return }
+        if let error {
+            AppLogger.notice("远控：\(self.peerName) 接入终端 \(sessionID.uuidString.prefix(8)) 失败：\(error)",
+                             category: RemoteLog.category)
+        }
+        if let summary = attachTally.end(key, sessionID: sessionID, error: error) {
+            AppLogger.notice("远控：\(self.peerName) \(summary.logLine)", category: RemoteLog.category)
+        }
     }
 
     /// 结束一个通道的接入。`notify` = 告诉手机（Mac 侧主动断开、会话结束、被别的设备接管）。
@@ -705,10 +730,13 @@ final class RemoteHostConnection {
     private func didClose(_ error: Error?) {
         guard !isClosed else { return }
         isClosed = true
+        let unanswered = attachTally.reset()
+        attachKeys.removeAll()
         if isAuthorized {
             // 为什么断（对端关的、无声超时、网络错误）：手机上「刚回前台就断」这类问题要两头对着看。
             AppLogger.notice("远控：与 \(self.peerName) 的连接断开（\(self.origin.path.label)，接入后 "
-                             + "\(RemoteConnectTrace.millis(ContinuousClock.now - self.createdAt)) ms）："
+                             + "\(RemoteConnectTrace.millis(ContinuousClock.now - self.createdAt)) ms"
+                             + (unanswered > 0 ? "，还有 \(unanswered) 个接入没回" : "") + "）："
                              + (error?.localizedDescription ?? "正常关闭"), category: RemoteLog.category)
         }
         finishKeyConfirmation(false)

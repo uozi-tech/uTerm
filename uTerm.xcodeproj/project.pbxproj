@@ -566,6 +566,7 @@
 				Core/Logging/LogLevel.swift,
 				Core/Persistence/KeychainStore.swift,
 				Core/Preferences/DefaultsKey.swift,
+				Core/Remote/RemoteAttachTally.swift,
 				Core/Remote/RemoteAudioCodec.swift,
 				Core/Remote/RemoteAudioProtocol.swift,
 				Core/Remote/RemoteCaptureRate.swift,

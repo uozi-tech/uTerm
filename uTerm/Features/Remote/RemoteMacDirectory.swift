@@ -197,7 +197,7 @@ final class RemoteMacDirectory {
         clients.values.contains { $0.state == .connected }
     }
 
-    /// App 退到后台：不再问中继谁在线。
+    /// App 退到后台：不再问中继谁在线。连接照旧（系统给的那一小段后台时间里切回来，连接不断）。
     func enteredBackground() {
         isInForeground = false
         stopRelayPolling()
@@ -205,9 +205,25 @@ final class RemoteMacDirectory {
         accountRecheck = nil
     }
 
-    /// App 回到前台：重读配对、接着问中继，各条连接看看还通不通。
+    /// 系统给的后台时间用完了（或者根本没要）：之后 App 只会被零星唤醒几秒，这时去连 Mac 刚连上就被挂起、
+    /// 连接随即被掐断，手机还以为连着。断了的连接先不重连，回到前台再说（`RemoteRetryGate.hold`）。
+    func backgroundTimeEnded() {
+        guard !reconnectsHeld else { return }
+        reconnectsHeld = true
+        AppLogger.notice("远控：后台时间用完，回到前台之前不重连", category: RemoteLog.category)
+        for client in clients.values { client.retryGate.hold() }
+    }
+
+    /// 后台时间用完以后到回前台之前：新建的客户端也不重连。
+    @ObservationIgnored private var reconnectsHeld = false
+
+    /// App 回到前台：重读配对、接着问中继，各条连接看看还通不通，断了的马上重连。
     func returnedToForeground() {
         isInForeground = true
+        if reconnectsHeld {
+            reconnectsHeld = false
+            for client in clients.values { client.retryGate.release() }
+        }
         cachedRelayConfig = nil
         refreshAccountDevices()
         refreshPaired()
@@ -347,6 +363,7 @@ final class RemoteMacDirectory {
             client.onRelayConfig = { [weak self] config in self?.receiveRelayConfig(config, from: deviceID) }
             client.onPaired = { [weak self] in self?.rebuild() }
             client.fileSharing = fileSharing?(mac.id)
+            if reconnectsHeld { client.retryGate.hold() }
             clients[mac.id] = client
             // 已有的客户端由 `rebuild` 在局域网 / 中继情况变化时更新路线；这里每次都更新会在视图求值
             // （面板的 sheet 内容）里反复读钥匙串。

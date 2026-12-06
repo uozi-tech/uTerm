@@ -321,6 +321,11 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var outcomeWaiter: CheckedContinuation<Void, Never>?
     /// 按会话 ID 等接入结果；`token` 认出是哪一次接入（超时只作废自己那一次）。
     @ObservationIgnored private var attachWaiters: [UUID: (token: UUID, continuation: CheckedContinuation<UInt32, Error>)] = [:]
+    /// 接入的先后：正看着的标签先发，没人看的排队（`RemoteAttachScheduler`）。排着队的按 token 等放行。
+    @ObservationIgnored private var attachScheduler = RemoteAttachScheduler()
+    @ObservationIgnored private var queuedAttachSends: [UUID: CheckedContinuation<Void, Error>] = [:]
+    /// 这条连接上接入的耗时（落盘日志，`RemoteAttachTally`）。
+    @ObservationIgnored private var attachTally = RemoteAttachTally()
     @ObservationIgnored private var desktopWaiters: [UUID: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>] = [:]
     @ObservationIgnored private var localShellWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var codeTabActionWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
@@ -554,6 +559,9 @@ final class RemoteMacClient: Identifiable {
 
     private func attempt(_ dialed: RemoteDialedPath, trace: RemoteConnectTrace, establishLimit: Duration?) async {
         let link = RemoteLink(transport: dialed.transport)
+        // 上一条连接没经 `linkClosed` 收尾（建连途中被换掉）时，排在它上面的接入别挂着。
+        dropQueuedAttaches()
+        _ = attachTally.reset()
         self.link = link
         path = dialed.path
         roundTripMillis = nil
@@ -742,6 +750,15 @@ final class RemoteMacClient: Identifiable {
         outcomeWaiter = nil
     }
 
+    /// 排着队的接入以「已断开」交还（各个标签照常退避重连），在途计数清零。
+    private func dropQueuedAttaches() {
+        for token in attachScheduler.reset() {
+            queuedAttachSends.removeValue(forKey: token)?.resume(throwing: RemoteProtocolError.closed)
+        }
+        for (_, waiter) in queuedAttachSends { waiter.resume(throwing: RemoteProtocolError.closed) }
+        queuedAttachSends.removeAll()
+    }
+
     func disconnect() {
         if link != nil { AppLogger.notice("远控：本机断开与 \(self.macName) 的连接", category: RemoteLog.category) }
         link?.close()
@@ -758,10 +775,12 @@ final class RemoteMacClient: Identifiable {
 
     private func linkClosed(_ closedLink: RemoteLink, error: Error?) {
         guard closedLink === link else { return }
+        let unanswered = attachTally.reset()
         if state == .connected, let connectedAt {
             // 哪条路、连了多久、为什么断：回前台后连接刚建好就断这类问题只能靠它查（手机上抓不到别的现场）。
             AppLogger.notice("远控：与 \(self.macName) 的连接断开（\(self.path?.label ?? "?")，连上 "
-                             + "\(RemoteConnectTrace.millis(ContinuousClock.now - connectedAt)) ms）："
+                             + "\(RemoteConnectTrace.millis(ContinuousClock.now - connectedAt)) ms"
+                             + (unanswered > 0 ? "，还有 \(unanswered) 个接入没回" : "") + "）："
                              + (error?.localizedDescription ?? "正常关闭"), category: RemoteLog.category)
         }
         connectedAt = nil
@@ -784,6 +803,7 @@ final class RemoteMacClient: Identifiable {
         resumeOutcome()
         for (_, waiter) in attachWaiters { waiter.continuation.resume(throwing: RemoteProtocolError.closed) }
         attachWaiters.removeAll()
+        dropQueuedAttaches()
         for (_, waiter) in desktopWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         desktopWaiters.removeAll()
         for (_, waiter) in localShellWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
@@ -945,7 +965,10 @@ final class RemoteMacClient: Identifiable {
     // MARK: - 接入
 
     /// 接入 Mac 上的一个终端。返回后输出开始经 `sink` 流入（第一帧是快照）。
-    func attach(sessionID: UUID, size: RemoteGridSize, sink: RemoteChannelSink) async throws -> RemoteAttachment {
+    ///
+    /// `watched`：这个标签此刻有没有人看。有人看的马上发；没人看的排队，同时只放几个在途（见 `RemoteAttachScheduler`）。
+    func attach(sessionID: UUID, size: RemoteGridSize, sink: RemoteChannelSink,
+                watched: Bool = true) async throws -> RemoteAttachment {
         await connect()
         guard state == .connected, let link else {
             throw connectionFailure
@@ -957,21 +980,80 @@ final class RemoteMacClient: Identifiable {
         guard RemoteTerminalEngine.snapshotFormat(peer: peer?.terminalEngine, replayBothWays: replayBothWays) != nil else {
             throw RemoteAttachError.rejected(RemoteTerminalEngine.mismatchMessage)
         }
-        table.expect(sessionID: sessionID, sink: sink)
         let token = UUID()
+        let begun = ContinuousClock.now
+        attachTally.begin(token, at: begun)
+        if !attachScheduler.request(token, sessionID: sessionID, watched: watched) {
+            do {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    queuedAttachSends[token] = continuation
+                }
+            } catch {
+                _ = attachTally.end(token, sessionID: sessionID, error: error.localizedDescription)
+                throw error
+            }
+            // 放行时连接已经换了（断开会以「已断开」交还排队者，这里只是兜底）。
+            guard self.link === link, state == .connected else {
+                attachSlotFreed(token)
+                _ = attachTally.end(token, sessionID: sessionID, error: RemoteProtocolError.closed.localizedDescription)
+                throw RemoteProtocolError.closed
+            }
+        }
+        defer { attachSlotFreed(token) }
+        table.expect(sessionID: sessionID, sink: sink)
         let timeout = attachReplyTimeout
         let timer = Task { [weak self, weak link] in
-            guard (try? await Task.sleep(for: timeout)) != nil else { return }
+            // 按醒着的时间算：挂起回来不让几十个接入同时到点，把一条可能还活着的连接断掉。
+            guard (try? await RemoteAwakeClock.sleep(for: timeout)) != nil else { return }
             self?.attachTimedOut(sessionID: sessionID, token: token, link: link)
         }
         defer { timer.cancel() }
-        let channel = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt32, Error>) in
-            attachWaiters.removeValue(forKey: sessionID)?.continuation.resume(throwing: RemoteProtocolError.closed)
-            attachWaiters[sessionID] = (token, continuation)
-            link.send(RemoteMessage(.attach, payload: RemoteJSON.encode(
-                RemoteAttachRequest(sessionID: sessionID, cols: size.cols, rows: size.rows))))
+        do {
+            let channel = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt32, Error>) in
+                attachWaiters.removeValue(forKey: sessionID)?.continuation.resume(throwing: RemoteProtocolError.closed)
+                attachWaiters[sessionID] = (token, continuation)
+                link.send(RemoteMessage(.attach, payload: RemoteJSON.encode(
+                    RemoteAttachRequest(sessionID: sessionID, cols: size.cols, rows: size.rows))))
+            }
+            attachEnded(token, sessionID: sessionID, watched: watched, since: begun, error: nil)
+            return RemoteAttachment(link: link, channel: channel)
+        } catch {
+            attachEnded(token, sessionID: sessionID, watched: watched, since: begun, error: error)
+            throw error
         }
-        return RemoteAttachment(link: link, channel: channel)
+    }
+
+    /// 排着队的那个标签被切到眼前：马上发它的接入，不再等前面的。
+    func promoteAttach(sessionID: UUID) {
+        for token in attachScheduler.promote(sessionID: sessionID) {
+            queuedAttachSends.removeValue(forKey: token)?.resume()
+        }
+    }
+
+    private func attachSlotFreed(_ token: UUID) {
+        for next in attachScheduler.finish(token) {
+            queuedAttachSends.removeValue(forKey: next)?.resume()
+        }
+    }
+
+    /// 接入结束的落盘日志：失败逐个记（连接断开导致的不记，断开那条日志里有）；正看着的慢了单独记；一批结束记一行汇总。
+    private func attachEnded(_ token: UUID, sessionID: UUID, watched: Bool, since begun: ContinuousClock.Instant,
+                             error: Error?) {
+        let took = RemoteConnectTrace.millis(ContinuousClock.now - begun)
+        let session = sessionID.uuidString.prefix(8)
+        if let error {
+            switch error {
+            case RemoteProtocolError.closed, RemoteProtocolError.timeout: break
+            default:
+                AppLogger.notice("远控：\(self.macName) 接入终端 \(session) 失败（\(took) ms）：\(error.localizedDescription)",
+                                 category: RemoteLog.category)
+            }
+        } else if watched, took >= 1000 {
+            AppLogger.notice("远控：\(self.macName) 正看着的终端 \(session) 接入用了 \(took) ms", category: RemoteLog.category)
+        }
+        if let summary = attachTally.end(token, sessionID: sessionID, error: error?.localizedDescription) {
+            AppLogger.notice("远控：\(self.macName) \(summary.logLine)", category: RemoteLog.category)
+        }
     }
 
     /// Mac 一直没回接入结果：断开这条连接重连，而不是在同一条连接上再要一次（迟到的回执会和下一次接入对错号）。

@@ -207,4 +207,33 @@ final class RemotePowerTests: XCTestCase {
         await watcher.value
         XCTAssertEqual(counter.count, 1, "没启用远控（还没点「控制我的 Mac」）时主机页不按间隔问中继")
     }
+
+    // MARK: - 后台时间用完后不重连（2026-12-05 真机日志）
+
+    /// 没有连着的 Mac 时进后台：不要后台时间，断了的连接也不在后台重连；回到前台（哪怕只收到「变成活跃」）放行。
+    func testReconnectsPauseInBackgroundAndResumeOnActivation() async throws {
+        let suite = "RemotePowerTests.lifecycle.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try identity.trust(RemotePeer(id: UUID(), name: "Mac", publicKey: Data(repeating: 3, count: 32),
+                                      pairedAt: .now, platform: RemoteDevicePlatform.mac.rawValue))
+        let directory = RemoteMacDirectory(identity: identity, relayStore: nil, defaults: defaults, accountDevices: nil)
+        let center = NotificationCenter()
+        let lifecycle = RemoteMacDirectoryLifecycle(directory: directory, center: center)
+        let client = directory.client(for: try XCTUnwrap(directory.macs.first))
+
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        await Task.yield()
+        XCTAssertTrue(client.retryGate.isHeld, "没有连着的 Mac：进后台起就不重连")
+
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await Task.yield()
+        XCTAssertFalse(client.retryGate.isHeld, "回到前台要放行，漏了「将进前台」也一样")
+
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        await Task.yield()
+        XCTAssertFalse(client.retryGate.isHeld, "重复的回前台通知不出错")
+        withExtendedLifetime(lifecycle) {}
+    }
 }

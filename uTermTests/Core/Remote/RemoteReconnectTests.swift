@@ -399,6 +399,79 @@ final class RemoteReconnectTests: XCTestCase {
         XCTAssertEqual(try RemoteJSON.decode(RemoteAttachResult.self, from: marked).retryable, true)
     }
 
+    /// Mac 端再登记几个会话（整台接管时一台 Mac 上常有几十个）。
+    private func addSessions(_ count: Int, to fixture: Fixture) async -> [(id: UUID, session: TerminalSession)] {
+        var added: [(UUID, TerminalSession)] = []
+        for index in 0..<count {
+            let session = TerminalSession()
+            await session.connect(using: MockBackend())
+            let id = UUID()
+            fixture.registry.register(TerminalSessionEntry(id: id, serverID: UUID(), serverName: "测试主机 \(index)",
+                                                           windowKind: TerminalWindowKind.workspace, title: "zsh",
+                                                           connectedAt: Date()), session: session)
+            added.append((id, session))
+        }
+        return added
+    }
+
+    /// 没人看的标签排队接入：排队的那些不能卡死，前面的回来了就轮到它们，最后全部接上。
+    func test_queued_unwatched_attaches_all_complete() async throws {
+        let fixture = try await makeFixture()
+        let extra = await addSessions(6, to: fixture)
+        defer {
+            fixture.server.stop()
+            fixture.proxy.stop()
+            fixture.session.dispose()
+            extra.forEach { $0.session.dispose() }
+        }
+        let client = fixture.client
+        let attempts = extra.map { item in
+            Task { @MainActor () throws -> UInt32 in
+                let sink = RemoteChannelSink(onOutput: { _ in }, onClosed: { _, _ in })
+                return try await client.attach(sessionID: item.id, size: RemoteGridSize(cols: 80, rows: 24),
+                                               sink: sink, watched: false).channel
+            }
+        }
+        var channels: [UInt32] = []
+        for attempt in attempts { channels.append(try await attempt.value) }
+        XCTAssertEqual(Set(channels).count, extra.count, "排队的接入要一个不落地接上")
+    }
+
+    /// 排着队的接入在连接断开时立刻交还「已断开」，各自去退避重连，不能挂在一条已经没了的连接上。
+    func test_queued_attaches_fail_promptly_when_the_link_drops() async throws {
+        let heartbeat = RemoteHeartbeat(pingInterval: 60, replyLimit: 600, probeReplyLimit: 5, peerSilenceLimit: 600)
+        let fixture = try await makeFixture(heartbeat: heartbeat)
+        let extra = await addSessions(5, to: fixture)
+        defer {
+            fixture.server.stop()
+            fixture.proxy.stop()
+            fixture.session.dispose()
+            extra.forEach { $0.session.dispose() }
+        }
+        fixture.proxy.setMode(.stalled)
+        let client = fixture.client
+        let attempts = extra.map { item in
+            Task { @MainActor () -> Bool in
+                let sink = RemoteChannelSink(onOutput: { _ in }, onClosed: { _, _ in })
+                do {
+                    _ = try await client.attach(sessionID: item.id, size: RemoteGridSize(cols: 80, rows: 24),
+                                                sink: sink, watched: false)
+                    return true
+                } catch {
+                    return false
+                }
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        let started = Date()
+        client.disconnect()
+        for attempt in attempts {
+            let attached = await attempt.value
+            XCTAssertFalse(attached)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2, "在途的和排队的都要随断开立刻结束")
+    }
+
     /// Mac 一直不回接入结果：手机不能永远等着（标签会一直停在「正在重连」），到时限断开这条连接重连。
     func test_attach_without_reply_gives_up_and_drops_the_link() async throws {
         // 心跳判死放得很长：这里只能靠接入的时限发现。

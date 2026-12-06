@@ -2,17 +2,25 @@ import BackgroundTasks
 import UIKit
 
 /// iOS 上 Mac 目录的前后台处理：切到别的 App 回个消息时申请一段后台时间，短暂离开连接不断，回来也不用
-/// 重发快照。到期后 iOS 挂起 App，连接随之断开，回前台再重连。
+/// 重发快照。到期后 iOS 挂起 App，连接随之断开，回前台再重连；到期之后（或没要到后台时间）断了的连接
+/// 不在后台重连（`RemoteMacDirectory.backgroundTimeEnded`）。
 @MainActor
 final class RemoteMacDirectoryLifecycle {
     private weak var directory: RemoteMacDirectory?
     private var observers: [NSObjectProtocol] = []
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    private var isInBackground = false
 
-    init(directory: RemoteMacDirectory) {
+    init(directory: RemoteMacDirectory, center: NotificationCenter = .default) {
         self.directory = directory
         Self.registerRenewalTask(for: directory)
-        let center = NotificationCenter.default
+        // 断开日志里出现「没记断开就又建连」时靠它认出是 App 重新启动了（2026-12-05：用户在切换器里划掉重开）。
+        AppLogger.notice("远控：App 启动（进程 \(ProcessInfo.processInfo.processIdentifier)）", category: RemoteLog.category)
+        // 推送把 App 拉起在后台：不会再收到「进后台」，一开始就按后台时间已用完处理，回前台放行。
+        if !TestHostEnvironment.isActive, UIApplication.shared.applicationState == .background {
+            isInBackground = true
+            directory.backgroundTimeEnded()
+        }
         observers = [
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.didEnterBackground() }
@@ -20,22 +28,39 @@ final class RemoteMacDirectoryLifecycle {
             center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.willEnterForeground() }
             },
+            // 兜底：回前台以它为准也行。后台时间用完后重连是挂起的，漏掉一次回前台，标签就一直停在「正在重连」。
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.willEnterForeground() }
+            },
         ]
     }
 
-    private func didEnterBackground() {
-        guard let directory else { return }
+    func didEnterBackground() {
+        guard let directory, !isInBackground else { return }
+        isInBackground = true
         directory.enteredBackground()
         Self.scheduleRenewal()
-        guard backgroundTask == .invalid, directory.hasConnectedClients else { return }
+        guard backgroundTask == .invalid else { return }
+        // 没有连着的 Mac 就不要后台时间：现在起断了的也不必重连。
+        guard directory.hasConnectedClients else {
+            directory.backgroundTimeEnded()
+            return
+        }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Remote terminals") { [weak self] in
-            MainActor.assumeIsolated { self?.endBackgroundTask() }
+            MainActor.assumeIsolated { self?.backgroundTimeExpired() }
         }
     }
 
-    private func willEnterForeground() {
+    func willEnterForeground() {
+        guard isInBackground else { return }
+        isInBackground = false
         endBackgroundTask()
         directory?.returnedToForeground()
+    }
+
+    private func backgroundTimeExpired() {
+        endBackgroundTask()
+        directory?.backgroundTimeEnded()
     }
 
     // MARK: 后台续成员证书
