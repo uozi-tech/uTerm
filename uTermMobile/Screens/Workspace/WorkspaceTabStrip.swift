@@ -199,7 +199,7 @@ struct WorkspaceTabStrip: View {
         .mAvoidsStatusBar(minHeight: Self.height)
         // 与终端同一个工作面（M.surface = 终端底色），只用底边 hairline 分区。
         .background(M.surface)
-        .overlay(alignment: .bottom) { Rectangle().fill(M.divider).frame(height: 1) }
+        .overlay(alignment: .bottom) { MBarHairline() }
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .named(Self.coordinateSpace))
         } action: { frame in

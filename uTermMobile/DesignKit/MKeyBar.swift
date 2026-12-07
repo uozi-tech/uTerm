@@ -67,7 +67,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
                 }
                 // 高度固定：两个面板之间切换时正文不跟着改尺寸。横屏矮，留够正文的位置。
                 .frame(height: verticalSizeClass == .compact ? 150 : 240)
-                Rectangle().fill(M.divider).frame(height: 1)
+                MBarHairline()
             }
             HStack(spacing: 6) {
                 // 两头固定的键，中间整排一起滚。分屏后一格很窄，固定的键不能再多。
@@ -96,7 +96,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         }
         // 与正文同一个工作面，只用顶边 hairline 分区（「线或底色差，二选一」）。
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
-        .overlay(alignment: .top) { Rectangle().fill(M.divider).frame(height: 1) }
+        .overlay(alignment: .top) { MBarHairline() }
         // 往下伸进 Home 条那一截：报给外面的高度少这么多，正文就多这么多；键自己画在安全区里。
         // 宽的键盘条伸到底，两端由上面的 `MKeyBarCornerClearance` 往里让开圆角（横屏高度紧、宽度有富余）；窄的
         // （`MKeyBarBottomInset.liftBelowBarWidth` 以内）只伸到「两端的键不用额外让屏幕圆角」为止，宽度留给键。

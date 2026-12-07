@@ -40,7 +40,8 @@ nonisolated struct MChromeGeometry: Equatable, Sendable {
     /// 这台设备是展开的 iPhone Duo（见 `isUnfoldedPhone(idiom:screenSize:)`）。
     var isUnfoldedPhone = false
 
-    /// 探测顶部横条区域时用的横条高度 = 工作区标签条高度。
+    /// 探测顶部横条区域、侧边竖条区域时报给系统的条宽。侧列里的按钮按它量出的中线排（实机调过），
+    /// 不跟着工作区标签条的高度（`WorkspaceTabStrip.height`）变。
     static let topBarExtent: CGFloat = 48
     /// 手机屏幕短边达到这个宽度才算展开的折叠屏：普通 iPhone 最宽约 440pt，Duo 折叠 466pt、展开 669pt。
     static let unfoldedPhoneMinShortSide: CGFloat = 600
@@ -459,3 +460,54 @@ extension Edge.Set {
     static let mSessionBody: Edge.Set = [.horizontal, .bottom]
 }
 
+// MARK: - 条栏的分区线
+
+/// 横着的分区线哪一端要渐隐（全局坐标里的左、右）。
+nonisolated struct MHairlineFade: Equatable, Sendable {
+    var minX = false
+    var maxX = false
+}
+
+nonisolated extension MChromeGeometry {
+    /// 分区线顶着侧列的那一端渐隐。侧列（Duo 折叠、展开横屏的状态栏那一列）和正文同一个底色、中间没有竖线，
+    /// 线画到列边上硬生生断掉，旁边就是时间和信号（实机反馈：戛然而止、不连贯）。线又不能接着画过去：
+    /// 标签条的线正好横穿状态栏的图标。所以让它在列边前淡出。没有侧列、线没顶到列边（分屏里靠里的那一格）都不淡。
+    /// `line` 是全局坐标。
+    func hairlineFade(line: CGRect) -> MHairlineFade {
+        guard let column = sideColumn, line.width > 0 else { return MHairlineFade() }
+        switch column.edge {
+        case .leading: return MHairlineFade(minX: abs(line.minX - root.minX) <= 1)
+        case .trailing: return MHairlineFade(maxX: abs(line.maxX - root.maxX) <= 1)
+        }
+    }
+}
+
+/// 条栏的横向分区线（1pt，`M.divider`）：标签条底边、键盘条顶边。顶着侧列的一端渐隐，见 `hairlineFade(line:)`。
+struct MBarHairline: View {
+    /// 淡出的那一段有多长。
+    static let fadeLength: CGFloat = 64
+    @Environment(\.mChrome) private var chrome
+    @State private var frame: CGRect = .zero
+
+    var body: some View {
+        let fade = chrome.hairlineFade(line: frame)
+        Rectangle().fill(M.divider).frame(height: 1)
+            .mask {
+                HStack(spacing: 0) {
+                    if fade.minX {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.fadeLength)
+                    }
+                    Rectangle()
+                    if fade.maxX {
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.fadeLength)
+                    }
+                }
+                // 左右按全局坐标说的，不随从右往左的语言翻转。
+                .environment(\.layoutDirection, .leftToRight)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .allowsHitTesting(false)
+    }
+}
