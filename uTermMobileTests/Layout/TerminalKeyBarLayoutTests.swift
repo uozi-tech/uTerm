@@ -139,6 +139,21 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(WorkspaceTabStrip.chipHeight, WorkspaceTabStrip.glassHeight)
     }
 
+    /// 标签条上的玻璃不用 `.interactive()`：按住时系统把玻璃放大一圈，贴着屏幕边的返回钮伸出屏幕、又被下面的正文
+    /// 盖掉一截（用户实测：长按返回钮膨胀后被截断）。放大是系统画的，量不到，这里核源码（真机上读不到源码，跳过）。
+    func testWorkspaceGlassDoesNotInflateOnPress() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("uTermMobile/Screens/Workspace/WorkspaceTabStrip.swift")
+        guard let text = try? String(contentsOf: source, encoding: .utf8) else {
+            throw XCTSkip("读不到源码（真机）")
+        }
+        let code = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
+        XCTAssertTrue(code.contains { $0.contains("glassEffect(") }, "没找到玻璃效果，核对文件是不是挪了")
+        XCTAssertFalse(code.contains { $0.contains(".interactive()") }, "标签条的玻璃不能带 .interactive()")
+    }
+
     // MARK: - 真排版：第一屏
 
     private struct FirstScreen: CustomStringConvertible {
