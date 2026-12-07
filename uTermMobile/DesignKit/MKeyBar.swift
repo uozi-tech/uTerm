@@ -82,7 +82,10 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
                 } action: { _, edges in
                     rowFade = edges
                 }
-                .mask { MKeyBarFadeMask(edges: rowFade) }
+                // 渐隐盖在滚动区上面（键盘条底色 → 透明），不用 `.mask`：遮罩和滚动区是同一个整体，`rowFade` 一变
+                // 滚动区就按「没有动画」的这次更新落到终点。键盘升起时右端少一个键、滚动区变宽，内容从溢出变成放得下，
+                // 渐隐正好在半路由有变无——中间这一排一步跳到终点，两端的键还在跟着键盘走（Duo 录屏与真机读数）。
+                .overlay { MKeyBarFadeOverlay(edges: rowFade) }
                 // 键盘条的键按物理位置排，不随从右往左的语言翻转；渐隐的左右也就跟着这一层。
                 .environment(\.layoutDirection, .leftToRight)
                 .mKeepsScrollContentInSafeArea()
@@ -137,18 +140,21 @@ nonisolated enum MKeyBarScrollFade {
     }
 }
 
-/// 键盘条滚动区的遮罩：中间不透明，渐隐的一边从不透明过渡到透明。只影响画面，不影响点按。
-struct MKeyBarFadeMask: View {
+/// 键盘条滚动区两端的渐隐：盖在滚动区上面的一小段「键盘条底色 → 透明」，只在渐隐的那一边画。不接触摸。
+struct MKeyBarFadeOverlay: View {
     let edges: MKeyBarScrollFade.Edges
 
     var body: some View {
         HStack(spacing: 0) {
-            LinearGradient(colors: [.black.opacity(0), .black], startPoint: .leading, endPoint: .trailing)
-                .frame(width: edges.leading ? MKeyBarScrollFade.width : 0)
-            Color.black
-            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: edges.trailing ? MKeyBarScrollFade.width : 0)
+            LinearGradient(colors: [M.surface, M.surface.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: MKeyBarScrollFade.width)
+                .opacity(edges.leading ? 1 : 0)
+            Spacer(minLength: 0)
+            LinearGradient(colors: [M.surface.opacity(0), M.surface], startPoint: .leading, endPoint: .trailing)
+                .frame(width: MKeyBarScrollFade.width)
+                .opacity(edges.trailing ? 1 : 0)
         }
+        .allowsHitTesting(false)
     }
 }
 

@@ -42,6 +42,46 @@ final class MBottomSafeAreaTests: XCTestCase {
         }
     }
 
+    /// 左端放一块 UIKit 视图当「键」：在视图树里找得到，能逐帧读它画在哪。
+    private struct EndKeyMarker: UIViewRepresentable {
+        static let tag = 4242
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.tag = Self.tag
+            view.backgroundColor = .red
+            return view
+        }
+        func updateUIView(_ view: UIView, context: Context) {}
+    }
+
+    /// 和终端的键盘条一样：软键盘弹着时右端少一个固定键（回车），中间的滚动区跟着变宽。
+    /// `rowWidth` 取在两者之间：那个键在时内容溢出（右边渐隐），键一没就放得下（不渐隐）——Duo 展开时终端的
+    /// 键盘条正好是这样，渐隐的开关在键盘升起途中翻转。
+    private struct RisingKeyBarHarness: View {
+        var focused: Bool
+        var rowWidth: CGFloat = 40
+        @State private var softKeyboardUp = false
+
+        var body: some View {
+            VStack(spacing: 0) {
+                FocusField(focused: .constant(focused))
+                Color.blue
+                MKeyBar(panel: .constant(Int?.none), softKeyboardUp: $softKeyboardUp) {
+                    EndKeyMarker()
+                        .frame(width: MKeyCapMetrics.minWidth,
+                               height: MKeyCapMetrics.height + 2 * MKeyCapMetrics.verticalHitInset)
+                } row: {
+                    Color.green.frame(width: rowWidth, height: MKeyCapMetrics.height)
+                } trailing: {
+                    if !softKeyboardUp { Color.orange.frame(width: 40, height: MKeyCapMetrics.height) }
+                    Color.green.frame(width: 40, height: MKeyCapMetrics.height)
+                } content: { _ in
+                    EmptyView()
+                }
+            }
+        }
+    }
+
     private struct FocusField: View {
         @Binding var focused: Bool
         @FocusState private var focus: Bool
@@ -154,6 +194,69 @@ final class MBottomSafeAreaTests: XCTestCase {
         let row = window.convert(probe.rowFrame, from: nil)
         print("KEYBAR-KEYBOARD keyboard=\(covered) row=\(row)")
         XCTAssertLessThanOrEqual(row.maxY, window.convert(covered, from: nil).minY + 0.5, "键盘条被键盘挡住了")
+    }
+
+    /// 键盘条跟着系统键盘升起时，中间能滚的那一排和两端固定的键一起动。
+    /// 用户录屏（Duo，2026-12-07）：两端的键跟着键盘滑上去，中间那一排一步跳到了终点——滚动区上挂了 `.mask`
+    /// 做边缘渐隐，带遮罩的滚动区不跟这段动画。逐帧读两者在屏幕上的位置（presentation layer），全程不能错开。
+    func testScrollRowMovesInStepWithTheEndKeysAsTheKeyboardRises() async throws {
+        try await assertScrollRowMovesInStep(rowWidth: 40)
+    }
+
+    /// 同上，但内容宽度卡在「固定键在时溢出、不在时放得下」之间：边缘渐隐在键盘升起途中由有变无。
+    /// Duo 真机实测（2026-12-07）：真的终端键盘条里中间那一排第一帧就在终点（343），键盘条从 604 滑到 343。
+    func testScrollRowMovesInStepWhenTheEdgeFadeFlipsMidway() async throws {
+        // 两端各占约 61pt（边距 + 一个键 + 间距），多一个固定键再占 46pt。
+        let width = UIScreen.main.bounds.width - 122 - 23
+        try await assertScrollRowMovesInStep(rowWidth: width)
+    }
+
+    private func assertScrollRowMovesInStep(rowWidth: CGFloat) async throws {
+        defer { MobileProbeWindow.closeAll() }
+        final class KeyboardBox: @unchecked Sendable { var frame: CGRect = .zero }
+        let keyboard = KeyboardBox()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { note in
+            keyboard.frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let (window, hosting) = MobileProbeWindow.make(placement: .visibleOnScreen, isolateHost: true,
+                                                       rootView: RisingKeyBarHarness(focused: false, rowWidth: rowWidth))
+        hosting.safeAreaRegions = .all
+        try await Task.sleep(for: .milliseconds(500))
+
+        func allViews(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(allViews) }
+        /// 在屏幕上的位置：沿 presentation 树换算到窗口，动画中途读到的是此刻画出来的位置。
+        func screenY(_ layer: CALayer) -> CGFloat {
+            let from = layer.presentation() ?? layer
+            return from.convert(CGPoint.zero, to: window.layer.presentation() ?? window.layer).y
+        }
+        let scroll = try XCTUnwrap(allViews(hosting.view).compactMap { $0 as? UIScrollView }.first, "没找到滚动区")
+        let endKey = try XCTUnwrap(hosting.view.viewWithTag(EndKeyMarker.tag), "没找到左端的键").layer
+        let restingOffset = screenY(scroll.layer) - screenY(endKey)
+        let start = screenY(endKey)
+
+        hosting.rootView = RisingKeyBarHarness(focused: true, rowWidth: rowWidth)
+        var worst: CGFloat = 0
+        var travelled: CGFloat = 0
+        var samples: [String] = []
+        var last = start
+        for _ in 0..<220 {
+            try await Task.sleep(for: .milliseconds(8))
+            let end = screenY(endKey), middle = screenY(scroll.layer)
+            worst = max(worst, abs(middle - end - restingOffset))
+            travelled = max(travelled, start - end)
+            if abs(end - last) > 0.5, samples.count < 60 {
+                samples.append(String(format: "%.0f/%.0f", end, middle - restingOffset))
+                last = end
+            }
+        }
+        let covered = keyboard.frame.intersection(window.screen.bounds)
+        guard covered.height > 120 else { throw XCTSkip("没弹软键盘（模拟器接着硬件键盘）：到真机上跑") }
+        print("KEYBAR-RISE rowWidth=\(rowWidth) scroll=\(scroll.bounds.width)/\(scroll.contentSize.width) start=\(start) travelled=\(travelled) worstApart=\(worst) "
+              + "end/middle=\(samples.joined(separator: " "))")
+        XCTAssertGreaterThan(travelled, 120, "键盘条没跟着键盘上去")
+        XCTAssertLessThan(worst, 8, "中间那一排和两端的键错开了 \(worst)pt：没有一起动")
     }
 
     func testReclaimRule() {

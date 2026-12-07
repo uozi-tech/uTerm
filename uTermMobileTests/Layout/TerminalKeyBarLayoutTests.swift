@@ -154,6 +154,108 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         XCTAssertFalse(code.contains { $0.contains(".interactive()") }, "标签条的玻璃不能带 .interactive()")
     }
 
+    // MARK: - 跟着键盘升起
+
+    /// 键盘条上面那一块（终端的位置）：UIKit 视图，下沿就是键盘条的上沿，能逐帧读它画在哪。
+    private struct BodyMarker: UIViewRepresentable {
+        static let tag = 4243
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.tag = Self.tag
+            return view
+        }
+        func updateUIView(_ view: UIView, context: Context) {}
+    }
+
+    private struct RiseField: View {
+        var focused: Bool
+        @FocusState private var focus: Bool
+        @State private var text = ""
+
+        var body: some View {
+            TextField("", text: $text)
+                .focused($focus)
+                .frame(height: 44)
+                .onChange(of: focused, initial: true) { _, value in focus = value }
+        }
+    }
+
+    private struct RiseHarness: View {
+        let controller: MobileTerminalController
+        var focused: Bool
+
+        var body: some View {
+            VStack(spacing: 0) {
+                RiseField(focused: focused)
+                BodyMarker()
+                TerminalKeyBar(controller: controller)
+            }
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+            .environment(\.mAccent, M.accent)
+        }
+    }
+
+    /// 真的终端键盘条跟着系统键盘升起：中间能滚的那一排全程贴着键盘条的上沿，不先跳到终点。
+    /// 用户录屏（Duo，2026-12-07）：两端的键跟着键盘滑上去，中间那一排一步到位。Duo 展开横屏真机读数：
+    /// 键盘条 604 → 343 一路滑，中间那一排第一帧就在 343。只有 Duo 这个宽度会红（回车键在时内容刚好溢出、
+    /// 不在时刚好放得下，边缘渐隐半路翻转）；别的机型上的同一个条件由 `MBottomSafeAreaTests` 里的夹具造。
+    func testScrollRowRisesWithTheKeyboardWithoutJumpingAhead() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        final class KeyboardBox: @unchecked Sendable { var frame: CGRect = .zero }
+        let keyboard = KeyboardBox()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { note in
+            keyboard.frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let (controller, _) = MobileFakeTerminal.controller(.idle)
+        let (window, host) = MobileProbeWindow.make(placement: .visibleOnScreen, isolateHost: true,
+                                                    rootView: RiseHarness(controller: controller, focused: false))
+        host.safeAreaRegions = .all
+        window.overrideUserInterfaceStyle = .light
+        try await Task.sleep(for: .milliseconds(800))
+
+        let scroll = try XCTUnwrap(findHorizontalScrollView(in: host.view), "没找到键盘条的滚动区")
+        let body = try XCTUnwrap(host.view.viewWithTag(BodyMarker.tag), "没找到键盘条上面那一块")
+        let root = window.layer
+        /// 此刻画出来的位置（沿 presentation 树换算到窗口）。
+        func scrollOrigin() -> CGPoint {
+            let layer = scroll.layer.presentation() ?? scroll.layer
+            return layer.convert(CGPoint.zero, to: root.presentation() ?? root)
+        }
+        func scrollTop() -> CGFloat { scrollOrigin().y }
+        func barTop() -> CGFloat {
+            let layer = body.layer.presentation() ?? body.layer
+            return layer.convert(CGPoint(x: 0, y: layer.bounds.height), to: root.presentation() ?? root).y
+        }
+        let resting = scrollTop() - barTop()
+        let start = barTop()
+
+        host.rootView = RiseHarness(controller: controller, focused: true)
+        var worst: CGFloat = 0
+        var travelled: CGFloat = 0
+        var samples: [String] = []
+        var last = start
+        for _ in 0..<220 {
+            try await Task.sleep(for: .milliseconds(8))
+            let bar = barTop(), row = scrollTop()
+            worst = max(worst, abs(row - bar - resting))
+            travelled = max(travelled, start - bar)
+            if abs(bar - last) > 0.5, samples.count < 60 {
+                samples.append(String(format: "%.0f/%.0f@%.0f", bar, row - resting, scrollOrigin().x))
+                last = bar
+            }
+        }
+        let covered = keyboard.frame.intersection(window.screen.bounds)
+        guard covered.height > 120 else { throw XCTSkip("没弹软键盘（模拟器接着硬件键盘）：到真机上跑") }
+        print("KEYBAR-RISE-REAL window=\(window.bounds.size) start=\(start) "
+              + "travelled=\(travelled) worstApart=\(worst) resting=\(resting) "
+              + "bar/row=\(samples.joined(separator: " "))")
+        XCTAssertGreaterThan(travelled, 120, "键盘条没跟着键盘上去")
+        XCTAssertLessThan(worst, 8, "中间那一排和键盘条错开了 \(worst)pt：没有一起动")
+    }
+
     // MARK: - 真排版：第一屏
 
     private struct FirstScreen: CustomStringConvertible {
