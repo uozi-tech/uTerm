@@ -429,7 +429,8 @@ final class TerminalSwitchBackFlickerTests: MTerminalContainerTestCase {
                        "旧画面和程序重画好的画面之间上屏了别的画面（闪一下）：\(middle.count) 个采样，首个 \(middle.first.map(String.init(describing:)) ?? "-")")
     }
 
-    /// 新容器接走视图、尺寸还没停稳（hold）的那段时间里，视图留在按行填满的下移位置，不先跳到 0 再回来。
+    /// 新容器接走视图、尺寸还没停稳（hold）的那段时间里，视图留在按行填满给的位置，不跳走再回来。
+    /// iOS 的零头全留在底下（`TerminalRowFill.Remainder.bottom`），这个位置恒为 0：视图一直贴着容器的顶。
     func testHoldKeepsRowFillOffset() async throws {
         let (bridge, container) = try await hostedInWindow()
         await settleAll(bridge)
@@ -439,10 +440,10 @@ final class TerminalSwitchBackFlickerTests: MTerminalContainerTestCase {
         lay(container, size)
         await settleAll(bridge)
         let offset = bridge.link.rowFillOffset
-        XCTAssertGreaterThan(offset, 0, "用例前提：有下移量")
+        XCTAssertEqual(offset, 0, "iOS 零头全在底下，视图不往下挪")
         let live = MTerminalContainerView(terminal: bridge, fontSize: 11)
         try mount(live)
         lay(live, CGSize(width: size.width, height: size.height + 40))
-        XCTAssertEqual(bridge.view.frame.minY, offset, accuracy: 0.001, "等停稳期间视图不能跳离下移位置")
+        XCTAssertEqual(bridge.view.frame.minY, offset, accuracy: 0.001, "等停稳期间视图不能跳离原位")
     }
 }

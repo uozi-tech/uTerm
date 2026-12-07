@@ -130,7 +130,7 @@ final class GhosttyTerminalBridge {
             for family in fontFamilies { builder.withFontFamily(family) }
             builder.withFontSize(fontSize)
             builder.withBackgroundOpacity(1)
-            // 余下的不到一格：右边的留着，下边的由按行填满摊进行距、零头上下均分（`TerminalRowFill`）；留白处按最近一格的
+            // 余下的不到一格：右边的留着，下边的由按行填满摊进行距、零头留在最下面（`TerminalRowFill`，iOS 不上下均分）；留白处按最近一格的
             // 底色铺，外层 8pt 边距同色。
             builder.withCustom("window-padding-color", "extend")
             // 硬件键盘、键盘条、`sendKey` 都经 `ghostty_surface_key`，都过共用的按键绑定表；其中 `macos-option-as-alt`

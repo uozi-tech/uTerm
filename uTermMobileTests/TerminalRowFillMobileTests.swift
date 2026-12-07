@@ -4,7 +4,7 @@ import XCTest
 @testable import uTermMobile
 
 /// 「按行填满」在 iOS 的真 surface 上（规则与 Mac 用例见 `TerminalRowFillRuleTests` / `TerminalRowFillSurfaceTests`）：
-/// 容器高度除不尽一行时，行数仍是自然行高下的那么多，格子被拉高、零头上下均分；键盘升降 / 转屏 / 分屏（都是容器尺寸
+/// 容器高度除不尽一行时，行数仍是自然行高下的那么多，格子被拉高、零头全留在底下（第一行贴顶）；键盘升降 / 转屏 / 分屏（都是容器尺寸
 /// 变化）途中不逐帧换配置；字号跟着宽度变了重新算；影子终端的格子像素和 surface 一致。
 @MainActor
 final class TerminalRowFillMobileTests: MTerminalContainerTestCase {
@@ -59,12 +59,12 @@ final class TerminalRowFillMobileTests: MTerminalContainerTestCase {
         XCTAssertEqual(fill.rows, fill.viewHeight / fill.natural, "行数要和自然行高下一样：\(fill)", file: file, line: line)
         let plan = TerminalRowFill(viewHeight: fill.viewHeight, naturalCellHeight: fill.natural)
         XCTAssertEqual(fill.cell, plan.cellHeight, "格子高按规则拉：\(fill)", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(fill.top, 0, "\(fill)", file: file, line: line)
-        // 容器高换成像素时多出的不到 1 像素也算在底下，所以底边最多比顶边多 2。
-        XCTAssertTrue((0...2).contains(fill.bottom - fill.top), "零头上下均分：\(fill)", file: file, line: line)
-        XCTAssertLessThanOrEqual(fill.bottom * 2, fill.natural + 2, "每边不到半行：\(fill)", file: file, line: line)
+        // iOS：零头全留在底下，第一行贴着顶（键盘升降前后顶不动）。
+        XCTAssertEqual(fill.top, 0, "第一行要贴着顶：\(fill)", file: file, line: line)
+        // 容器高换成像素时多出的不到 1 像素也算在底下。
+        XCTAssertLessThanOrEqual(fill.bottom, fill.natural + 1, "底下不到一行：\(fill)", file: file, line: line)
         if plan.adjustment < TerminalRowFill.maxAdjustment(naturalCellHeight: fill.natural) {
-            XCTAssertLessThanOrEqual(fill.bottom, fill.rows / 2 + 1, "每边 ≤ ⌈(rows − 1) ÷ 2⌉：\(fill)", file: file, line: line)
+            XCTAssertLessThanOrEqual(fill.bottom, fill.rows, "底下 ≤ rows − 1 像素：\(fill)", file: file, line: line)
         }
     }
 
@@ -89,6 +89,28 @@ final class TerminalRowFillMobileTests: MTerminalContainerTestCase {
             assertFilled(now)
             XCTAssertEqual(bridge.grid?.rows, k, "报给远端的行数就是自然行高下的行数")
         }
+    }
+
+    /// 键盘升起、收起（容器一矮一高来回换）：终端视图的顶一直贴着容器的顶，第一行不上下挪。
+    /// 用户录屏（Duo，2026-12-07）：键盘弹起时终端顶上那一行挪了 2pt——零头上下均分，高度一变上面那份就跟着变。
+    func testTopStaysPutAsTheKeyboardComesAndGoes() async throws {
+        let (bridge, container) = try await hostedInWindow()
+        await settleFill(bridge)
+        guard let natural = fill(bridge, container)?.natural else { return XCTFail("读不到格子") }
+        let scale = bridge.view.uTermScaleFactor
+        // 收起（高）与弹起（矮）各取一组零头不同的高度，来回换两轮。
+        let down = height(rows: 22, rest: natural - 3, natural: natural, scale: scale)
+        let up = height(rows: 9, rest: natural / 2 + 2, natural: natural, scale: scale)
+        for (index, h) in [down, up, down, up].enumerated() {
+            lay(container, CGSize(width: 400, height: h))
+            await settleFill(bridge)
+            XCTAssertEqual(bridge.view.frame.minY, 0, accuracy: 0.001, "第 \(index) 次：终端的顶挪了")
+            XCTAssertEqual(bridge.link.rowFillOffset, 0, "第 \(index) 次")
+            assertFilled(fill(bridge, container))
+        }
+        // 规则本身：iOS 零头全放下面，Mac 上下均分。
+        XCTAssertTrue(TerminalRowFill.margins(viewHeight: 28 * 10 + 27, rows: 10, cellHeight: 30) == (0, 7))
+        XCTAssertTrue(TerminalRowFill.margins(viewHeight: 28 * 10 + 27, rows: 10, cellHeight: 30, remainder: .split) == (3, 4))
     }
 
     /// 转屏（宽高对调）、分屏（变窄）：每次停稳后都填满，行数是自然行数。

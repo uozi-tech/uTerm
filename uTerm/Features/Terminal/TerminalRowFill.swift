@@ -7,8 +7,10 @@ import Foundation
 /// 1. **行数只由自然行高定**：rows = ⌊H ÷ h0⌋（H = 视图高，h0 = 不加调整时的格子高）。拉伸不改变用户看到几行。
 /// 2. **格子高** h = min(⌊H ÷ rows⌋, h0 + ⌊h0 ÷ 4⌋)，调整量 = h − h0（写进 surface 自己的 `adjust-cell-height`）。
 ///    h ≥ h0，且 H − rows·h0 < h0 ≤ h，所以 ⌊H ÷ h⌋ 仍是 rows——拉伸本身不会多出或少掉一行。
-/// 3. **零头** r = H − rows·h（不封顶时 r ≤ rows − 1，也恒小于一行）：上面 ⌊r ÷ 2⌋、下面 ⌈r ÷ 2⌉。上面那份由宿主把
-///    surface 视图往下挪（`TerminalSurfaceLink.rowFillOffset`），下面那份留在 surface 底部（引擎照常铺底色）。
+/// 3. **零头** r = H − rows·h（不封顶时 r ≤ rows − 1，也恒小于一行）。Mac 上下均分：上面 ⌊r ÷ 2⌋、下面 ⌈r ÷ 2⌉，
+///    上面那份由宿主把 surface 视图往下挪（`TerminalSurfaceLink.rowFillOffset`），下面那份留在 surface 底部（引擎照常
+///    铺底色）。iOS 全放下面（`Remainder.bottom`）：键盘一升一降终端的高度就变，均分的话第一行跟着上下挪
+///    （Duo 录屏 2026-12-07：键盘弹起时终端顶上那一行挪了 2pt）。
 ///    宽度方向不动：列数、格子宽、右边的余量都和以前一样。
 ///
 /// 取舍：
@@ -46,9 +48,29 @@ nonisolated struct TerminalRowFill: Equatable, Sendable {
         adjustment = cellHeight - naturalCellHeight
     }
 
-    /// 网格摆进视图后上下各剩多少像素：零头 r = H − rows·h，上 ⌊r ÷ 2⌋、下 ⌈r ÷ 2⌉。
-    static func margins(viewHeight: Int, rows: Int, cellHeight: Int) -> (top: Int, bottom: Int) {
+    /// 拉不完的零头放哪。
+    enum Remainder: Sendable {
+        /// 上下均分（Mac）。
+        case split
+        /// 全放下面，第一行永远贴着顶（iOS：终端的高度随键盘升降来回变，顶不能跟着动）。
+        case bottom
+
+        static var platform: Remainder {
+            #if os(macOS)
+            .split
+            #else
+            .bottom
+            #endif
+        }
+    }
+
+    /// 网格摆进视图后上下各剩多少像素：零头 r = H − rows·h。均分时上 ⌊r ÷ 2⌋、下 ⌈r ÷ 2⌉；全放下面时上 0、下 r。
+    static func margins(viewHeight: Int, rows: Int, cellHeight: Int,
+                        remainder: Remainder = .platform) -> (top: Int, bottom: Int) {
         let rest = max(0, viewHeight - rows * cellHeight)
-        return (rest / 2, rest - rest / 2)
+        switch remainder {
+        case .split: return (rest / 2, rest - rest / 2)
+        case .bottom: return (0, rest)
+        }
     }
 }

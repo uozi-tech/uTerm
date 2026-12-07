@@ -275,7 +275,8 @@ final class TerminalSurfaceLink {
     /// 现在不按行填满（Mac 的远控被控端钉着尺寸时：钉住的视图就是对端的行列数 × 格子，没有余量，调了行高反而对不上）。
     /// 平台给。
     var rowFillSuspended: () -> Bool = { false }
-    /// 网格要往下挪多少点：拉高行距之后还剩的零头的上半份（`TerminalRowFill.margins` 的 top），下半份留在 surface 底部。
+    /// 网格要往下挪多少点：拉高行距之后还剩的零头里放在上面的那份（`TerminalRowFill.margins` 的 top；Mac 是上半份，
+    /// iOS 零头全放下面、恒为 0），其余留在 surface 底部。
     /// 平台容器提交尺寸时把 surface 视图往下挪这么多（视图尺寸不变，网格因此不变）。
     private(set) var rowFillOffset: CGFloat = 0
     /// `rowFillOffset` 变了：平台让容器重新摆一次 surface。
