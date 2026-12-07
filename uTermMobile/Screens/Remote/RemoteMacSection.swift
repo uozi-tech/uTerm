@@ -469,12 +469,15 @@ struct RemoteMacSheet: View {
     /// 这块屏幕开过屏、记得要多大：点按钮就开流，不等面板收起、全屏页排版（见 `RemoteDesktopRequestSizeMemory`）。
     private static func startDesktopEarly(client: RemoteMacClient, tappedAt: ContinuousClock.Instant)
         -> RemoteDesktopSession? {
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive })?.keyWindow else { return nil }
+        let scenes = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        guard let window = scenes.first(where: { $0.activationState == .foregroundActive })?.keyWindow
+                ?? scenes.compactMap(\.keyWindow).first else { return nil }
         let scale = window.screen.scale
         guard let size = RemoteDesktopRequestSizeMemory.load(screen: window.bounds.size, scale: scale) else { return nil }
+        let maxFPS = max(window.screen.maximumFramesPerSecond, scenes.map(\.screen.maximumFramesPerSecond).max() ?? 60)
         let session = RemoteDesktopSession(client: client, maxWidth: size.width, maxHeight: size.height,
-                                           pointScale: RemoteDesktopRequestSize.pointScale(displayScale: scale))
+                                           pointScale: RemoteDesktopRequestSize.pointScale(displayScale: scale),
+                                           maxFrameRate: maxFPS, cursorImages: true)
         session.openRequestedAt = tappedAt
         Task { await session.start() }
         return session

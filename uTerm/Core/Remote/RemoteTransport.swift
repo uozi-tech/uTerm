@@ -77,4 +77,12 @@ nonisolated final class RemoteNWTransport: RemoteTransport, @unchecked Sendable 
     }
 
     var interfaceName: String? { connection.currentPath?.availableInterfaces.first?.name }
+
+    /// 当前 TCP 连接的本机与对端 IP 地址（用于局域网伴随 UDP 绑定同一网卡与协议族）。
+    var localAndRemoteEndpoints: (local: NWEndpoint, remote: NWEndpoint)? {
+        guard let currentPath = connection.currentPath,
+              let local = currentPath.localEndpoint,
+              let remote = currentPath.remoteEndpoint else { return nil }
+        return (local, remote)
+    }
 }

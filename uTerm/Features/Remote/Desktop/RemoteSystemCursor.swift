@@ -1,12 +1,41 @@
 import AppKit
+import Darwin
 
 /// 被控的 Mac 上此刻的系统光标（不管是哪个 app 设的）：给主控端当本机光标用。
 ///
-/// `NSCursor.currentSystem` 每次都给一个新对象，不能按对象比；指纹取最小那张位图的像素加热点，
-/// 一次不到 1 ms。图取 2 倍那张（没有就最大的）编成 PNG，只在指纹变了时做。
+/// 先读 WindowServer 维护的 `CGSCurrentCursorSeed()`（一次约 50 ns）：种子没变说明系统光标一点没动，
+/// 直接回上次的指纹，省掉每 100 ms 调 `NSCursor.currentSystem` 取位图再做整块哈希。
+/// 种子变了（或符号不可用）再取最小位图的像素加热点算指纹，图取 2 倍那张编成 PNG。
 @MainActor
 enum RemoteSystemCursor {
+    private static let cursorSeedFn: (@convention(c) () -> Int32)? = {
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSCurrentCursorSeed") else { return nil }
+        return unsafeBitCast(sym, to: (@convention(c) () -> Int32).self)
+    }()
+
+    private static var cachedSeedSignature: (seed: Int32, signature: Int?)?
+
     static func signature() -> Int? {
+        signature(seed: { cursorSeedFn?() }, compute: computeSignature)
+    }
+
+    static func signature(seed: () -> Int32?, compute: () -> Int?) -> Int? {
+        if let currentSeed = seed() {
+            if let cached = cachedSeedSignature, cached.seed == currentSeed {
+                return cached.signature
+            }
+            let computed = compute()
+            cachedSeedSignature = (currentSeed, computed)
+            return computed
+        }
+        return compute()
+    }
+
+    static func resetCacheForTesting() {
+        cachedSeedSignature = nil
+    }
+
+    private static func computeSignature() -> Int? {
         guard let cursor = NSCursor.currentSystem else { return nil }
         var hasher = Hasher()
         hasher.combine(cursor.hotSpot.x)
@@ -17,7 +46,7 @@ enum RemoteSystemCursor {
             .compactMap({ $0 as? NSBitmapImageRep })
             .min(by: { $0.pixelsWide < $1.pixelsWide }),
             let data = rep.bitmapData {
-            // 直接哈希位图内存，不拷一份 Data：每条桌面连接每 100 ms 算一次。
+            // 直接哈希位图内存，不拷一份 Data：只在光标种子变化时算一次。
             hasher.combine(bytes: UnsafeRawBufferPointer(start: data, count: rep.bytesPerRow * rep.pixelsHigh))
         } else if let tiff = cursor.image.tiffRepresentation {
             hasher.combine(tiff)

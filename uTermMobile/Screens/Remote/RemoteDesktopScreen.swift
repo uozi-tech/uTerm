@@ -138,10 +138,13 @@ struct RemoteDesktopScreen: View {
                         RemoteDesktopCanvas(session: session, keys: keys, keyboardVisible: $keyboardVisible,
                                             onSystemPaste: { Task { await pasteClipboard() } }, fitToken: fitToken,
                                             displaySize: session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) },
-                                            contentFraction: session.contentFraction, touchMode: touchMode,
+                                            contentFraction: session.contentFraction,
+                                            contentOrigin: session.contentOrigin, touchMode: touchMode,
                                             keyboardTrackpad: RemoteKeyboardTrackpadMode(stored: keyboardTrackpadValue),
                                             streamPixels: session.info.map { CGSize(width: $0.streamWidth, height: $0.streamHeight) },
-                                            fitHeight: fitHeight)
+                                            fitHeight: fitHeight,
+                                            cursorImage: session.cursorImage,
+                                            secureInput: session.screen.secureInput == true)
                         overlay(session)
                         lockOverlay(session)
                         authPromptOverlay(session)
@@ -200,9 +203,13 @@ struct RemoteDesktopScreen: View {
             // 等屏幕和顶栏量出来再开（第一次排版之后就有）：要多大的画面按画布算。
             .task(id: requestedSize != nil) {
                 guard session == nil, let requestedSize else { return }
+                let scenes = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                let maxFPS = scenes.first(where: { $0.activationState == .foregroundActive })?.screen.maximumFramesPerSecond
+                    ?? scenes.map(\.screen.maximumFramesPerSecond).max() ?? 60
                 let created = RemoteDesktopSession(client: client, maxWidth: requestedSize.width,
                                                    maxHeight: requestedSize.height,
-                                                   pointScale: RemoteDesktopRequestSize.pointScale(displayScale: displayScale))
+                                                   pointScale: RemoteDesktopRequestSize.pointScale(displayScale: displayScale),
+                                                   maxFrameRate: maxFPS, cursorImages: true)
                 created.onClipboard = { content in copyFromMac(content) }
                 created.openRequestedAt = tappedAt
                 session = created

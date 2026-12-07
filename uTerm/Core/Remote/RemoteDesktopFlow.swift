@@ -19,13 +19,21 @@ import Foundation
 nonisolated struct RemoteDesktopPacer<Frame> {
     static var defaultInflightFrames: Int { 2 }
     static var defaultInflightBytes: Int { 768 * 1024 }
+    /// 生产硬件编码器（`RemoteDesktopStreamer`）建议的未编完并发槽位上限：双缓冲（1 帧在硅片上编、1 帧预备接力）即可 100% 喂满硬编吞吐，
+    /// 同时把硬编内部排队延迟从 47 ms 压到 14 ms，并杜绝 5 个硬编缓冲占满后 `VTCompressionSessionEncodeFrame` 同步阻塞 53 ms。
+    static var hardwareEncoderQueueLimit: Int { 2 }
 
     /// 在途上限，由码率控制按往返时间调。
     var maxInflightFrames = Self.defaultInflightFrames
     var maxInflightBytes = Self.defaultInflightBytes
+    /// 同时送进编码器尚未产出的最大帧数（默认 `.max` 兼容纯流控单测，推流器开启时设为 `hardwareEncoderQueueLimit`）。
+    var maxEncoderInflight = Int.max
 
     /// 序号 → 编出来的字节数（还在编码器里时为 0）。
     private(set) var inflight: [UInt32: Int] = [:]
+    /// 已送入编码器、尚未吐出码流的序号集合（编完或放弃时立即移出，不必等网络确认即可放下一帧进硬编）。
+    private var encoding: Set<UInt32> = []
+    var encoderInflight: Int { encoding.count }
     private(set) var inflightBytes = 0
     /// 留着待编的最新一帧。
     private(set) var pending: Frame?
@@ -41,7 +49,7 @@ nonisolated struct RemoteDesktopPacer<Frame> {
     init() {}
 
     var hasCapacity: Bool {
-        inflight.count < maxInflightFrames && inflightBytes < maxInflightBytes
+        encoding.count < maxEncoderInflight && inflight.count < maxInflightFrames && inflightBytes < maxInflightBytes
     }
 
     /// 采集到一帧。返回现在就该编的帧（带分配好的序号）；nil = 先留着。
@@ -67,6 +75,7 @@ nonisolated struct RemoteDesktopPacer<Frame> {
         let sequence = nextSequence
         nextSequence &+= 1
         inflight[sequence] = 0
+        encoding.insert(sequence)
         lastSubmitNanos = now
         return (sequence, frame)
     }
@@ -78,8 +87,9 @@ nonisolated struct RemoteDesktopPacer<Frame> {
         return due > now ? due - now : 0
     }
 
-    /// 编码器吐出了这一帧（字节数计入在途）。
+    /// 编码器吐出了这一帧（字节数计入在途，并释放硬编输入槽位）。
     mutating func encoded(_ sequence: UInt32, bytes: Int) {
+        encoding.remove(sequence)
         guard inflight[sequence] != nil else { return }
         inflight[sequence] = bytes
         inflightBytes += bytes
@@ -87,6 +97,7 @@ nonisolated struct RemoteDesktopPacer<Frame> {
 
     /// 编码失败 / 编出来没发：释放名额。
     mutating func abandon(_ sequence: UInt32) {
+        encoding.remove(sequence)
         guard let bytes = inflight.removeValue(forKey: sequence) else { return }
         inflightBytes -= bytes
     }
@@ -94,6 +105,7 @@ nonisolated struct RemoteDesktopPacer<Frame> {
     /// 手机确认解码完。返回 false = 不认识的序号（重复或伪造的确认，忽略）。
     @discardableResult
     mutating func acknowledge(_ sequence: UInt32) -> Bool {
+        encoding.remove(sequence)
         guard let bytes = inflight.removeValue(forKey: sequence) else { return false }
         inflightBytes -= bytes
         return true
@@ -111,6 +123,7 @@ nonisolated struct RemoteDesktopPacer<Frame> {
         let sequence = nextSequence
         nextSequence &+= 1
         inflight[sequence] = 0
+        encoding.insert(sequence)
         lastSubmitNanos = now
         return (sequence, frame)
     }
@@ -210,11 +223,16 @@ nonisolated struct RemoteRateController: Equatable {
     /// 按路径的配置。公网上限不变（不设固定额度），在途帧放宽到按字节算的带宽时延积说了算，否则
     /// 往返 200 ms 时被 8 帧卡在 40 fps。`paced`：视频走数据报、有链路节奏兜底。公网上没有它时下限退回
     /// `unpacedMinimumBitrate`。
-    static func config(width: Int, height: Int, path: RemoteLinkPath, paced: Bool = false) -> Config {
+    static func config(width: Int, height: Int, path: RemoteLinkPath, paced: Bool = false,
+                       fullFrameRate: Int = 60) -> Config {
         var config = config(width: width, height: height)
+        config.fullFrameRate = max(30, fullFrameRate)
         if path.isInternet {
             config.maxInflightFrames = 30
             if !paced { config.minBitrate = unpacedMinimumBitrate }
+        } else if config.fullFrameRate >= 90 {
+            // 120 fps 下帧间隔缩短到 8.33 ms，覆盖同样 80 ms Wi-Fi 上行确认抖动需要 14 个在途槽位。
+            config.maxInflightFrames = 14
         }
         return config
     }
@@ -262,10 +280,11 @@ nonisolated struct RemoteRateController: Equatable {
     /// 早就到了。真机（基线 30、p50 50、p95 110 ms）：上限 4 帧时每 2 s 因在途满丢 10–19 帧、实发约 50 fps；
     /// 放到 8 帧丢帧归零、实发 55–57 fps，往返 p50 / p95 不变——说明没有排队，只是确认晚到。
     var inflightFrameLimit: Int {
+        let minFrames = frameRate >= 90 ? 3 : 2
         let interval = 1_000_000_000 / UInt64(max(1, frameRate))
-        guard let baseline = baselineLatency else { return 2 }
+        guard let baseline = baselineLatency else { return minFrames }
         let frames = Int((baseline + config.jitterMargin + interval - 1) / interval) + 1
-        return min(config.maxInflightFrames, max(2, frames))
+        return min(config.maxInflightFrames, max(minFrames, frames))
     }
 
     /// 在途字节上限：目标码率下同一段时间里该发出去的量，至少 `RemoteDesktopPacer.defaultInflightBytes`。
@@ -445,6 +464,22 @@ nonisolated struct RemoteEncoderFrameRate: Equatable {
         lastChange = now
         return measured
     }
+
+    /// 收到滚动输入或捕获到大面积画面运动（`change >= 0.05`）时，在首帧送编码前立即把预期帧率拉到满帧上限：
+    /// 避免静止阅读后 `ExpectedFrameRate` 停在 5–14 fps，导致首帧按十倍预算编出 >1 MB 巨帧占满在途字节并阻塞后续滚动帧。
+    mutating func boostForMotion(limit: Int, now: UInt64) {
+        let ceiling = max(1, limit)
+        let targetInterval = Self.headroom * 1e9 / Double(ceiling)
+        if let current = interval {
+            interval = min(current, targetInterval)
+        } else {
+            interval = targetInterval
+        }
+        if (applied ?? 0) < ceiling {
+            applied = ceiling
+            lastChange = now
+        }
+    }
 }
 
 /// 主流编码的 QP 上限：让低延迟编码器把码率预算用上，又不透支。
@@ -462,30 +497,45 @@ nonisolated struct RemoteEncoderFrameRate: Equatable {
 /// - 码率控制报拥塞时同样放宽。
 nonisolated struct RemoteQualityCap: Equatable {
     static let floor = 24
+    static let chroma444Floor = 20
     static let relaxed = 40
     static let unrestricted = 51
     static let raiseStep = 3
     static let dropsToRaise = 3
     static let oversizeFactor = 1.5
+    /// 只有画面变化面积达到此比例（或关键帧）时，帧附件里的 `EncodedFrameAvgQP` 才代表真实画面复杂度；
+    /// 光标闪烁、状态栏微动（`0.0%` 微帧）99.9% 的宏块都是 SKIP，回报的 `QP 16` 不能拦住上限继续收紧。
+    static let significantChange = 0.02
     static let window: UInt64 = 500_000_000
     static let minFramesToTighten = 1
 
+    let floor: Int
     private(set) var maxQP = Self.unrestricted
+    /// 最近一帧主流编码器在附件里回报的真实平均 QP（`EncodedFrameAvgQP`）。
+    private(set) var lastAverageQP: Int?
     private var windowStart: UInt64
     private var frames = 0
     private var drops = 0
     private var bytes = 0
+    private var windowMaxAverageQP: Int?
 
-    init(now: UInt64) {
+    init(now: UInt64, floor: Int = Self.floor) {
+        self.floor = floor
         windowStart = now
     }
 
     /// 编码器出了一帧（`bytes`）或丢了一帧（nil）。返回上限有没有变。
     @discardableResult
-    mutating func record(encodedBytes: Int?, keyframe: Bool = false, targetBitrate: Int, frameRate: Int,
-                         now: UInt64) -> Bool {
+    mutating func record(encodedBytes: Int?, keyframe: Bool = false, averageQP: Int? = nil, change: Double? = nil,
+                         targetBitrate: Int, frameRate: Int, now: UInt64) -> Bool {
         frames += 1
         if let encodedBytes { bytes += encodedBytes } else { drops += 1 }
+        if let averageQP {
+            lastAverageQP = averageQP
+            if keyframe || (change ?? 1) >= Self.significantChange {
+                windowMaxAverageQP = max(windowMaxAverageQP ?? averageQP, averageQP)
+            }
+        }
         let frameBudget = Double(targetBitrate) / 8 / Double(max(1, frameRate))
         let oversize = !keyframe && Double(encodedBytes ?? 0) > frameBudget * Self.oversizeFactor
         if oversize || drops >= Self.dropsToRaise {
@@ -494,10 +544,27 @@ nonisolated struct RemoteQualityCap: Equatable {
         }
         let elapsed = now &- windowStart
         guard elapsed >= Self.window else { return false }
+        let observedQP = windowMaxAverageQP
         defer { restartWindow(now) }
         let sentBitrate = Double(bytes) * 8 / (Double(elapsed) / 1e9)
         guard drops == 0, frames >= Self.minFramesToTighten, sentBitrate < Double(targetBitrate) / 2,
-              maxQP > Self.floor else { return false }
+              maxQP > floor else { return false }
+        if let observedQP {
+            // 编码器在有实质画面变化的帧上自己选的真实 QP 已经不高于地板：再压上限也没有意义。
+            guard observedQP > floor else { return false }
+            if maxQP == Self.unrestricted {
+                // 从 51 起步时首步最多落到 relaxed - 1（39）：保证下一帧一旦画面突变超预算，一次 raise(+3 → 42 > 40)
+                // 就能当场退回 51 不限态，不会在满屏复杂画面上透支码控桶引发连续数秒丢帧。
+                maxQP = max(Self.relaxed - 1, min(Self.relaxed, observedQP - 1))
+                return true
+            }
+            // 受控区间内每窗最多收 2 档（< raiseStep = 3），比逐 1 档快一倍贴上真实 QP，又留足一帧退开的余量。
+            let target = max(floor, min(maxQP - 1, observedQP - 1))
+            let next = max(maxQP - 2, target)
+            guard next != maxQP else { return false }
+            maxQP = next
+            return true
+        }
         maxQP = min(maxQP, Self.relaxed + 1) - 1
         return true
     }
@@ -511,6 +578,7 @@ nonisolated struct RemoteQualityCap: Equatable {
         frames = 0
         drops = 0
         bytes = 0
+        windowMaxAverageQP = nil
     }
 
     private mutating func raise() -> Bool {
@@ -671,14 +739,19 @@ nonisolated enum RemoteDesktopRegionPolicy {
                                    width: Double(visible.width / picture.width), height: Double(visible.height / picture.height))
     }
 
-    /// 归一化的一块 → 采集帧里的像素矩形。`contentFraction`：只看一个窗口时内容只占帧的左上角一部分。
+    /// 归一化的一块 → 采集帧里的像素矩形。`contentFraction` / `contentOrigin`：只看一个窗口时内容在帧里的位置与占比。
     static func pixelRect(_ region: RemoteDesktopRegion, frameSize: CGSize,
-                          contentFraction: CGSize = CGSize(width: 1, height: 1)) -> CGRect {
+                          contentFraction: CGSize = CGSize(width: 1, height: 1),
+                          contentOrigin: CGPoint = .zero) -> CGRect {
+        let originX = Double(frameSize.width) * Double(contentOrigin.x)
+        let originY = Double(frameSize.height) * Double(contentOrigin.y)
         let contentWidth = Double(frameSize.width) * Double(contentFraction.width)
         let contentHeight = Double(frameSize.height) * Double(contentFraction.height)
-        let x = (region.x * contentWidth).rounded(), y = (region.y * contentHeight).rounded()
+        let x = min(max(0, (originX + region.x * contentWidth).rounded()), Double(frameSize.width))
+        let y = min(max(0, (originY + region.y * contentHeight).rounded()), Double(frameSize.height))
         let width = max(2, (region.width * contentWidth).rounded()), height = max(2, (region.height * contentHeight).rounded())
-        return CGRect(x: x, y: y, width: min(width, Double(frameSize.width) - x), height: min(height, Double(frameSize.height) - y))
+        return CGRect(x: x, y: y, width: max(0, min(width, Double(frameSize.width) - x)),
+                      height: max(0, min(height, Double(frameSize.height) - y)))
     }
 }
 

@@ -232,11 +232,12 @@ final class RemoteDesktopRegionTests: XCTestCase {
         let space = CALayer()
         let stage = RemoteDesktopRegionStage(space: space)
         let layers = try XCTUnwrap(space.sublayers)
-        XCTAssertEqual(layers.count, 2)
+        XCTAssertEqual(layers.count, RemoteDesktopRegionStage.slotCount)
         XCTAssertTrue(layers.allSatisfy(\.isHidden))
         let image = quadrants(width: 64, height: 64)
         let first = RemoteDesktopRegion(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
         let second = RemoteDesktopRegion(x: 0.5, y: 0.5, width: 0.25, height: 0.25)
+        let third = RemoteDesktopRegion(x: 0.1, y: 0.1, width: 0.3, height: 0.3)
 
         stage.present(image, region: first)
         stage.present(image, region: first)
@@ -254,11 +255,21 @@ final class RemoteDesktopRegionTests: XCTestCase {
         XCTAssertEqual(layers[0].frame, RemoteDesktopRegionPlacement.frame(for: first))
         XCTAssertFalse(layers[0].isHidden)
 
-        // 过了收走的时间：旧的那层藏起来，新的还在。
+        // 80ms 内连续第 3 次换区域（例如本机超分后 Mac 紧接着送来原生裁剪区域）：走第 3 个空槽位，不抢还在屏幕上的第 0 层！
+        stage.present(image, region: third)
+        XCTAssertEqual(stage.placement.front, 2)
+        XCTAssertEqual(layers[0].frame, RemoteDesktopRegionPlacement.frame(for: first), "第 0 层仍在退役保护期内，frame 不被篡改")
+        XCTAssertEqual(layers[1].frame, RemoteDesktopRegionPlacement.frame(for: second))
+        XCTAssertEqual(layers[2].frame, RemoteDesktopRegionPlacement.frame(for: third))
+        XCTAssertGreaterThan(layers[2].zPosition, layers[1].zPosition)
+
+        // 过了收走的时间：前两层都藏起来，最新的还在且完全不透明。
         try await Task.sleep(for: .milliseconds(Int(RemoteDesktopRegionStage.retireDelay * 1000) + 150))
         XCTAssertTrue(layers[0].isHidden)
-        XCTAssertFalse(layers[1].isHidden)
-        XCTAssertEqual(stage.placement.regions, [nil, second])
+        XCTAssertTrue(layers[1].isHidden)
+        XCTAssertFalse(layers[2].isHidden)
+        XCTAssertEqual(layers[2].opacity, 1)
+        XCTAssertEqual(stage.placement.regions, [nil, nil, third, nil])
     }
 
     func test_whole_frame_retires_region_layers_only_after_a_moment() async throws {
@@ -274,7 +285,7 @@ final class RemoteDesktopRegionTests: XCTestCase {
         XCTAssertNil(stage.placement.front)
         try await Task.sleep(for: .milliseconds(Int(RemoteDesktopRegionStage.retireDelay * 1000) + 150))
         XCTAssertTrue(layers.allSatisfy(\.isHidden))
-        XCTAssertEqual(stage.placement.regions, [nil, nil])
+        XCTAssertEqual(stage.placement.regions, Array(repeating: nil, count: RemoteDesktopRegionStage.slotCount))
 
         // 刚回到整块又放大（还没到收走的时间）：排着的那次收走作废，用上的那层不会被收掉。
         stage.present(image, region: region)
@@ -284,7 +295,9 @@ final class RemoteDesktopRegionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(Int(RemoteDesktopRegionStage.retireDelay * 1000) + 150))
         XCTAssertFalse(layers[front].isHidden, "新放大的那层被上一次的收走带走了")
         XCTAssertEqual(stage.placement.regions[front], region)
-        XCTAssertTrue(layers[1 - front].isHidden)
+        for idx in layers.indices where idx != front {
+            XCTAssertTrue(layers[idx].isHidden)
+        }
     }
 
     // MARK: - 端到端

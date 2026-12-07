@@ -87,14 +87,14 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
     // 声音接收。
     private var onAudioFrame: (@Sendable (Data, UInt32) -> Void)?
 
-    init(path: any RemoteDatagramPath, keys: RemoteDatagramKeys) {
+    init(path: any RemoteDatagramPath, keys: RemoteDatagramKeys,
+         estimatorConfig: RemoteLinkEstimator.Config = RemoteLinkEstimator.Config()) {
         self.path = path
         let now = DispatchTime.now().uptimeNanoseconds
         cipher = RemoteDatagramCipher(control: keys)
-        pacer = RemoteDatagramPacer(rate: 1_000_000, now: now)
-        estimator = RemoteLinkEstimator(now: now)
+        estimator = RemoteLinkEstimator(config: estimatorConfig, now: now)
+        pacer = RemoteDatagramPacer(rate: estimator.pacingRate, now: now)
         timer = DispatchSource.makeTimerSource(queue: queue)
-        pacer.rate = estimator.pacingRate
         timer.setEventHandler { [weak self] in self?.wake() }
         timer.schedule(deadline: .distantFuture)
         timer.resume()
@@ -457,7 +457,8 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             let held = now &- latestArrival
             let report = RemoteLinkReport(highestSequence: receivedHighest, packets: receivedPackets, bytes: receivedBytes,
                                           echoSequence: latestSequence,
-                                          echoHeldMicros: UInt32(clamping: held / 1000))
+                                          echoHeldMicros: UInt32(clamping: held / 1000),
+                                          ecnCEPackets: path.receivedECNCE)
             pacer.enqueue(.report, report.encoded(), priority: .control)
         }
         if onVideoFrame != nil, reassembler.hasWork {

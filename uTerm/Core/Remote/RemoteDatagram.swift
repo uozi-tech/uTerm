@@ -10,6 +10,12 @@ nonisolated protocol RemoteDatagramPath: AnyObject, Sendable {
     func start(onDatagram: @escaping @Sendable (Data) -> Void, onFailure: @escaping @Sendable (Error?) -> Void)
     func send(_ datagram: Data)
     func close()
+    /// 接收端累计收到的 IP 头 `ECN-CE`（拥塞经历）数据报个数。不支持读取的传输返回 0。
+    var receivedECNCE: UInt64 { get }
+}
+
+nonisolated extension RemoteDatagramPath {
+    var receivedECNCE: UInt64 { 0 }
 }
 
 /// 数据报的种类。写在明文包头里，也进 AEAD 的附加数据，改了就解不开。
@@ -41,9 +47,24 @@ nonisolated struct RemoteDatagramKeys: Sendable {
 
     /// 从 `RemoteLink` 的会话密钥派生视频密钥。
     static func media(sessionSend: SymmetricKey, sessionReceive: SymmetricKey) -> RemoteDatagramKeys {
+        derived(sessionSend: sessionSend, sessionReceive: sessionReceive, info: "video")
+    }
+
+    /// 局域网伴随 UDP 媒体通道的控制报告密钥（与视频密钥域分离）。
+    static func lanControl(sessionSend: SymmetricKey, sessionReceive: SymmetricKey) -> RemoteDatagramKeys {
+        derived(sessionSend: sessionSend, sessionReceive: sessionReceive, info: "lan-control")
+    }
+
+    /// 局域网伴随 UDP 媒体通道的路径连通性探测密钥（独立序号空间）。
+    static func lanCheck(sessionSend: SymmetricKey, sessionReceive: SymmetricKey) -> RemoteDatagramKeys {
+        derived(sessionSend: sessionSend, sessionReceive: sessionReceive, info: "lan-check")
+    }
+
+    private static func derived(sessionSend: SymmetricKey, sessionReceive: SymmetricKey, info: String) -> RemoteDatagramKeys {
+        let infoData = Data(info.utf8)
         func derive(_ key: SymmetricKey) -> SymmetricKey {
             HKDF<SHA256>.deriveKey(inputKeyMaterial: key, salt: Data("uterm-media-v1".utf8),
-                                   info: Data("video".utf8), outputByteCount: 32)
+                                   info: infoData, outputByteCount: 32)
         }
         return RemoteDatagramKeys(send: derive(sessionSend), receive: derive(sessionReceive))
     }

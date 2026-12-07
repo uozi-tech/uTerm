@@ -88,6 +88,13 @@ final class RemoteKeyInputView: UIView, UITextInput {
     var trackpadMode: RemoteKeyboardTrackpadMode = .defaultValue
     /// 键盘触控板在「移动鼠标指针」时交出的位移与速度（点 / 秒）。
     var movePointer: ((CGSize, CGFloat) -> Void)?
+    /// Mac 此刻聚焦在密码框上（`IsSecureEventInputEnabled()`）：切安全键盘，清空并停用组字留存与听写尾部改写。
+    var secureInput = false {
+        didSet {
+            guard secureInput != oldValue else { return }
+            applySecureInputChange()
+        }
+    }
 
     private var composition: String?
     /// 组字里的选区（组字内的偏移）。
@@ -138,6 +145,19 @@ final class RemoteKeyInputView: UIView, UITextInput {
     /// 普通键盘：地球键能切到中文等（`.asciiCapable` 只能在 ASCII 键盘间切）。默认语言见 `textInputMode`。
     var keyboardType: UIKeyboardType = .default
     var returnKeyType: UIReturnKeyType = .default
+    var isSecureTextEntry: Bool {
+        get { secureInput }
+        set { secureInput = newValue }
+    }
+
+    private func applySecureInputChange() {
+        if secureInput, composition != nil { clearComposition() }
+        resetTail()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isFirstResponder else { return }
+            self.reloadInputViews()
+        }
+    }
 
     // MARK: - 键盘语言：默认英文，切过就记住
 
@@ -201,6 +221,11 @@ final class RemoteKeyInputView: UIView, UITextInput {
     /// 听写的第一版也从这里进来（UIKit 在光标处插入时调 `insertText`，见 `TerminalDictationInput`），从它开始记。
     private func commit(_ text: String, armed: RemoteKeyModifiers, asKeys: Bool) {
         let isHypothesis = TerminalDictationInput.claimHypothesis()
+        guard !secureInput else {
+            resetTail()
+            deliver(text, armed: armed, asKeys: asKeys)
+            return
+        }
         guard !tail.isEmpty || isHypothesis, armed.isEmpty else {
             resetTail()
             deliver(text, armed: armed, asKeys: asKeys)

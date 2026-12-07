@@ -95,6 +95,8 @@ final class RemoteDesktopSession {
     private var maxHeight: Int
     /// 本机每个点几个像素（见 `RemoteDesktopStartRequest.pointScale`）。
     private let pointScale: Double?
+    /// 本机屏幕支持的最高刷新率（ProMotion 为 120，未指定时不特报）。
+    private let maxFrameRate: Int?
     /// 要看的显示器（nil = 那台 Mac 的主显示器）。`switchDisplay` 改它再重开流。
     private(set) var displayID: UInt32?
     /// 只看这一个窗口（nil = 整块显示器）。`switchWindow` 改它再重开流。
@@ -105,9 +107,15 @@ final class RemoteDesktopSession {
     private(set) var windowKeepFront = false
     /// 看着一个窗口时请 Mac 把输入直接投给窗口所在的进程（不动 Mac 上的指针）。
     private(set) var windowIndependentInput = true
-    /// 只看一个窗口时，内容占视频帧的比例（从左上角算）：窗口改了大小、菜单伸出窗口后，视频帧的右边或下边会空出来，
+    /// 只看一个窗口时，内容占视频帧的比例（从 `contentOrigin` 起算）：窗口改了大小、菜单伸出窗口后，视频帧的右边或下边会空出来，
     /// 画布把空的那截裁掉。整块显示器时恒为 1。
     private(set) var contentFraction = CGSize(width: 1, height: 1)
+    /// 内容在视频帧内的左上角起点比例（0…1，通常为 0）。
+    private(set) var contentOrigin = CGPoint.zero
+    /// 正在原地换窗口尺寸或切换同窗口尺寸：画布可挂上一张旧画面的微模糊快照，新尺寸首帧到位后交叉淡入（参考 Apple `SSFrameBufferView`）。
+    private(set) var isTransitioningSize = false
+    /// 每次新尺寸画面就绪时递增，驱动画布结束交叉淡入动画。
+    private(set) var transitionToken = 0
     /// 要不要光标形状（Mac 主控端要，拿它当本机光标；手机自己画箭头，不要）。
     private let wantsCursorImages: Bool
     /// Mac 报来的光标此刻的样子（开流时要了才有）。
@@ -127,10 +135,11 @@ final class RemoteDesktopSession {
     ///   - outputPixelFormat: 解出来的像素格式。nil = 按码流位深出 4:2:0（Main10 出 10-bit）；测试比对用 BGRA。
     ///   - audioOutput: 声音放到哪里。nil = 系统扬声器（`RemoteAudioEnginePlayer`）；Mac 单测传一个不出声的。
     init(client: RemoteMacClient, maxWidth: Int, maxHeight: Int, pointScale: Double? = nil,
-         codec: RemoteVideoCodec = .hevc, outputPixelFormat: OSType? = nil, displayID: UInt32? = nil,
-         cursorImages: Bool = false, audioOutput: (any RemoteAudioOutput)? = nil) {
+         maxFrameRate: Int? = nil, codec: RemoteVideoCodec = .hevc, outputPixelFormat: OSType? = nil,
+         displayID: UInt32? = nil, cursorImages: Bool = false, audioOutput: (any RemoteAudioOutput)? = nil) {
         self.client = client
         self.pointScale = pointScale
+        self.maxFrameRate = maxFrameRate
         self.displayID = displayID
         self.wantsCursorImages = cursorImages
         self.maxWidth = maxWidth
@@ -255,19 +264,44 @@ final class RemoteDesktopSession {
 
     private func beginRetarget() {
         isRetargeting = true
+        beginSizeTransition()
         retargetTask?.cancel()
         retargetTask = Task { [weak self] in
             try? await Task.sleep(for: Self.retargetGrace)
             guard !Task.isCancelled else { return }
             self?.isRetargeting = false
+            self?.completeSizeTransition()
         }
     }
 
     private func endRetarget() {
         retargetTask?.cancel()
         retargetTask = nil
-        if isRetargeting { isRetargeting = false }
+        if isRetargeting {
+            isRetargeting = false
+            completeSizeTransition()
+        }
     }
+
+    private func beginSizeTransition() {
+        isTransitioningSize = true
+        sizeTransitionTimeout?.cancel()
+        sizeTransitionTimeout = Task { [weak self] in
+            try? await Task.sleep(for: Self.retargetGrace)
+            guard !Task.isCancelled else { return }
+            self?.completeSizeTransition()
+        }
+    }
+
+    private func completeSizeTransition() {
+        sizeTransitionTimeout?.cancel()
+        sizeTransitionTimeout = nil
+        guard isTransitioningSize else { return }
+        isTransitioningSize = false
+        transitionToken &+= 1
+    }
+
+    @ObservationIgnored private var sizeTransitionTimeout: Task<Void, Never>?
 
     /// 那台 Mac 能不能把正在看的窗口保持在最前。
     var supportsWindowFront: Bool { client.supportsDesktopWindowFront }
@@ -283,6 +317,7 @@ final class RemoteDesktopSession {
         // `desktopGeometry` 到。省掉停流再开的来回和重开采集的一百多毫秒。老 Mac 照旧停流再开。
         if client.supportsDesktopWindowRefit, state == .streaming, !awaitingFirstFrame, let attachment {
             windowFit = size
+            beginSizeTransition()
             attachment.link.send(RemoteMessage(.desktopWindowRefit, channel: attachment.channel, payload: RemoteJSON.encode(
                 RemoteDesktopFit(width: size.width, height: size.height))))
             return
@@ -325,6 +360,8 @@ final class RemoteDesktopSession {
         }
         awaitingFirstFrame = false
         contentFraction = CGSize(width: 1, height: 1)
+        contentOrigin = .zero
+        cursorImage = nil
         pendingGeometry = nil
         deferredGeometry = nil
         deferredGeometryTask?.cancel()
@@ -392,6 +429,7 @@ final class RemoteDesktopSession {
                 }
             }
         )
+        let wantsChroma444 = codec == .hevc && RemoteVideoDecoder.supportsHEVC444TenBitHardwareDecode
         let request = RemoteDesktopStartRequest(requestID: UUID(), maxWidth: maxWidth, maxHeight: maxHeight, codec: codec,
                                                 displayID: displayID, sidecarRefine: true, latencyStats: true,
                                                 cursorImages: wantsCursorImages ? true : nil, pointScale: pointScale,
@@ -401,7 +439,9 @@ final class RemoteDesktopSession {
                                                 windowKeepFront: client.supportsDesktopWindowFront && windowID != nil && windowKeepFront
                                                     ? true : nil,
                                                 windowIndependentInput: client.supportsDesktopWindowInput && windowID != nil
-                                                    && windowIndependentInput ? true : nil)
+                                                    && windowIndependentInput ? true : nil,
+                                                chroma444: wantsChroma444 ? true : nil,
+                                                maxFrameRate: maxFrameRate)
         let wasConnected = client.state == .connected
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
         let attached: RemoteAttachment
@@ -482,13 +522,19 @@ final class RemoteDesktopSession {
         deferredGeometry = nil
         deferredGeometryTask?.cancel()
         deferredGeometryTask = nil
+        let streamResized = update.streamWidth.map { $0 != info?.streamWidth } == true
+            || update.streamHeight.map { $0 != info?.streamHeight } == true
         info?.displayWidth = update.width
         info?.displayHeight = update.height
         if let width = update.streamWidth, let height = update.streamHeight, width > 0, height > 0 {
             info?.streamWidth = width
             info?.streamHeight = height
         }
-        contentFraction = CGSize(width: min(1, update.contentWidth), height: min(1, update.contentHeight))
+        let ox = min(0.99, max(0, update.contentX ?? 0))
+        let oy = min(0.99, max(0, update.contentY ?? 0))
+        contentOrigin = CGPoint(x: ox, y: oy)
+        contentFraction = CGSize(width: min(1 - ox, update.contentWidth), height: min(1 - oy, update.contentHeight))
+        if streamResized { completeSizeTransition() }
     }
 
     /// 送显示的那一层报来：马上要显示的整块画面换了像素数（第一帧、原地换尺寸后的第一帧、Mac 换了编码分辨率）。
@@ -1245,6 +1291,7 @@ extension RemoteDesktopSession {
         info = shown
         self.windowID = windowID
         contentFraction = CGSize(width: 1, height: 1)
+        contentOrigin = .zero
         awaitingFirstFrame = false
         state = .streaming
         receiver.showGalleryImage(image)

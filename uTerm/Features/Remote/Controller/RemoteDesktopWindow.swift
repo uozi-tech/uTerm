@@ -20,8 +20,9 @@ final class RemoteDesktopWindowModel {
     init(client: RemoteMacClient, session: RemoteDesktopSession? = nil) {
         self.client = client
         let size = Self.requestedPixels()
+        let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         self.session = session ?? RemoteDesktopSession(client: client, maxWidth: size.width, maxHeight: size.height,
-                                                       pointScale: size.scale, cursorImages: true)
+                                                       pointScale: size.scale, maxFrameRate: maxFPS, cursorImages: true)
     }
 
     /// 连上（第一次时在那台 Mac 上核对配对数字），再开流。已经在放就什么也不做。
@@ -165,6 +166,11 @@ struct RemoteDesktopContent: View {
     @State private var noteTask: Task<Void, Never>?
     @State private var showStats = false
     @AppStorage(DefaultsKey.remoteDesktopSendSystemShortcuts) private var sendSystemShortcuts = true
+    @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = false
+    @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsWindowFront = false
+    @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentWindowInput = true
+    @State private var canvasSize = CGSize.zero
+    @State private var refitTask: Task<Void, Never>?
     @State private var password = ""
     @State private var unlocking = false
     @State private var unlockError: String?
@@ -192,6 +198,7 @@ struct RemoteDesktopContent: View {
                     session: session,
                     displaySize: session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) },
                     contentFraction: session.contentFraction,
+                    contentOrigin: session.contentOrigin,
                     onPasteNote: { show($0) },
                     sendSystemShortcuts: sendSystemShortcuts,
                     onShortcutCaptureFailed: {
@@ -203,6 +210,10 @@ struct RemoteDesktopContent: View {
                 stateOverlay
                 lockOverlay
                 authPromptOverlay
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                canvasSize = size
+                scheduleWindowRefit(size)
             }
             .overlay(alignment: .top) { toast }
             .overlay(alignment: .topLeading) { statsBadge }
@@ -319,10 +330,27 @@ struct RemoteDesktopContent: View {
         .accessibilityLabel(Text("切换显示器"))
     }
 
-    /// 选「只看哪一个窗口」：打开时向那台 Mac 要一次列表。选中后重开这路画面，那台 Mac 会先把窗口提到最前。
+    /// 选「只看哪一个窗口」：打开时向那台 Mac 要一次列表，并与移动端共用窗口适配、独立键鼠与置顶选项。
     private var windowPicker: some View {
         VStack(alignment: .leading, spacing: 0) {
             windowRow(title: String(localized: "整个屏幕"), detail: nil, selected: session.windowID == nil) { chooseWindow(nil) }
+            Divider().padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("把窗口调成这里的大小", isOn: $fitsWindow)
+                if session.supportsWindowInput {
+                    Toggle("独立键鼠", isOn: $independentWindowInput)
+                }
+                if session.supportsWindowFront {
+                    Toggle("看着时保持在最前", isOn: $keepsWindowFront)
+                }
+            }
+            .toggleStyle(.checkbox)
+            .font(UD.font(12))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .onChange(of: fitsWindow) { _, _ in applyWindowOptions() }
+            .onChange(of: independentWindowInput) { _, _ in applyWindowOptions() }
+            .onChange(of: keepsWindowFront) { _, _ in applyWindowOptions() }
             Divider().padding(.vertical, 4)
             if loadingWindows, windowChoices.isEmpty {
                 HStack(spacing: 8) {
@@ -339,7 +367,7 @@ struct RemoteDesktopContent: View {
                     }
                 }
             }
-            .frame(maxHeight: 360)
+            .frame(maxHeight: 340)
             if let windowNote {
                 Text(verbatim: windowNote).font(UD.font(11.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -373,9 +401,36 @@ struct RemoteDesktopContent: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private var desiredWindowFit: CGSize? {
+        guard fitsWindow, canvasSize.width > 0, canvasSize.height > 0 else { return nil }
+        return RemoteDesktopWindowFit.size(canvas: canvasSize, textScale: 1.0)
+    }
+
     private func chooseWindow(_ id: UInt32?) {
         pickingWindow = false
-        Task { await session.switchWindow(to: id) }
+        let fit = id == nil ? nil : desiredWindowFit
+        let keepFront = keepsWindowFront
+        let independent = independentWindowInput
+        Task { await session.switchWindow(to: id, fit: fit, keepFront: keepFront, independentInput: independent) }
+    }
+
+    private func applyWindowOptions() {
+        guard let id = session.windowID else { return }
+        let fit = desiredWindowFit
+        let keepFront = keepsWindowFront
+        let independent = independentWindowInput
+        Task { await session.switchWindow(to: id, fit: fit, keepFront: keepFront, independentInput: independent) }
+    }
+
+    private func scheduleWindowRefit(_ size: CGSize) {
+        refitTask?.cancel()
+        guard fitsWindow, session.windowID != nil, session.windowFit != nil, size.width > 0, size.height > 0 else { return }
+        refitTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, canvasSize == size,
+                  let fit = RemoteDesktopWindowFit.size(canvas: size, textScale: 1.0) else { return }
+            await session.refitWindow(to: fit)
+        }
     }
 
     private func loadWindows() async {

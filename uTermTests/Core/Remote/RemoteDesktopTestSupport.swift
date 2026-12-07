@@ -67,7 +67,10 @@ enum RemoteDesktopFixture {
     static func lumaReader(_ image: CVPixelBuffer) -> (_ x: Int, _ y: Int) -> Double {
         let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 0)
         let base = CVPixelBufferGetBaseAddressOfPlane(image, 0)!
-        if CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange {
+        let format = CVPixelBufferGetPixelFormatType(image)
+        if format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            || format == kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange
+            || format == kCVPixelFormatType_444YpCbCr10BiPlanarFullRange {
             return { x, y in Double(base.advanced(by: y * stride).assumingMemoryBound(to: UInt16.self)[x]) / 256 }
         }
         let luma = base.assumingMemoryBound(to: UInt8.self)

@@ -9,6 +9,8 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
     let displaySize: CGSize?
     /// 内容占视频帧的比例（只看一个窗口时可能小于 1，见 `RemoteDesktopSession.contentFraction`）。
     var contentFraction = CGSize(width: 1, height: 1)
+    /// 内容在视频帧内的左上角起点比例（0…1）。
+    var contentOrigin = CGPoint.zero
     /// ⌘V 时本机剪贴板里的内容粘过去了（或读不出来）：外面显示一句提示。
     var onPasteNote: (String) -> Void = { _ in }
     /// 把 ⌘Tab、⌘空格、⌘W 这些系统 / 本机快捷键也发过去（要「辅助功能」授权）。
@@ -34,7 +36,8 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
             view.stepZoom()
         }
         view.update(displaySize: displaySize)
-        view.update(contentFraction: contentFraction)
+        view.update(contentFraction: contentFraction, origin: contentOrigin)
+        view.update(transitionToken: session.transitionToken)
         view.update(cursorImage: session.cursorImage)
     }
 
@@ -65,10 +68,13 @@ final class RemoteDesktopCanvasNSView: NSView {
     /// 由它裁掉。
     private let pictureLayer = CALayer()
     private var contentFraction = CGSize(width: 1, height: 1)
-    /// 放大后那台 Mac 只送来看得见的那一块（按原生像素）：画在这层里面，盖住下面那张整块的（同手机画布）。
+    private var contentOrigin = CGPoint.zero
+    private var appliedTransitionToken = 0
+    /// 放大后那台 Mac 只送来看得见的那一块（按原生像素），或本机对可见区做 MetalFX+CAS 超分后画在这层里面。
     private let regionSpace = CALayer()
-    private var regionReport: Task<Void, Never>?
-    private var lastRegionReport = Date.distantPast
+    private let upscaler = RemoteDesktopUpscaler()
+    private let zoomViewport = RemoteZoomViewport()
+    private let regionScheduler = RemoteRegionReportScheduler()
     /// 放大倍数（1 = 整块适配进窗口）与指针最近的位置：放大时画面绕着指针走（`RemoteDesktopEventMapper.lensFrame`）。
     private var zoom: CGFloat = 1
     private var pointerLocation = CGPoint.zero
@@ -123,7 +129,9 @@ final class RemoteDesktopCanvasNSView: NSView {
         layer?.addSublayer(cursorLayer)
         cornerProbe.onChange = { [weak self] in self?.cornersChanged() }
         addSubview(cornerProbe)
-        session.attachCanvas(displayLayer, regionSpace: regionSpace) { [weak self] cursor in self?.macCursorArrived(cursor) }
+        session.attachCanvas(displayLayer, regionSpace: regionSpace, upscaler: upscaler, zoomViewport: zoomViewport) { [weak self] cursor in
+            self?.macCursorArrived(cursor)
+        }
         AppLogger.info("远程桌面画布：建立", category: RemoteLog.category)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowResignedKey),
@@ -147,7 +155,8 @@ final class RemoteDesktopCanvasNSView: NSView {
         capture.set(active: false)
         releaseAll()
         NotificationCenter.default.removeObserver(self)
-        regionReport?.cancel()
+        regionScheduler.cancel()
+        zoomViewport.cancel()
         session.detachCanvas()
     }
 
@@ -161,16 +170,37 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     // MARK: - 布局
 
-    func update(contentFraction fraction: CGSize) {
-        guard fraction.width > 0, fraction.height > 0, fraction != contentFraction else { return }
+    func update(contentFraction fraction: CGSize, origin: CGPoint = .zero) {
+        guard fraction.width > 0, fraction.height > 0,
+              fraction != contentFraction || origin != contentOrigin else { return }
         contentFraction = fraction
+        contentOrigin = origin
         layoutContent()
+    }
+
+    func update(transitionToken token: Int) {
+        guard token != appliedTransitionToken else { return }
+        appliedTransitionToken = token
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.16
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        pictureLayer.add(fade, forKey: "remoteResizeFade")
     }
 
     /// 画面总是整块适配进窗口（留黑边，不裁不拉伸）。
     func update(displaySize: CGSize?) {
         guard let size = displaySize, size.width > 0, size.height > 0, size != viewport.contentSize else { return }
+        let hadPreviousContent = session.state == .streaming && !session.awaitingFirstFrame
+            && viewport.viewSize.width > 0 && viewport.contentSize != CGSize(width: 16, height: 10)
         viewport.contentSize = size
+        if hadPreviousContent {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.16
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            pictureLayer.add(fade, forKey: "remoteResizeFade")
+        }
         applyFit()
         fitWindowOnce()
         refreshCapture()
@@ -182,7 +212,8 @@ final class RemoteDesktopCanvasNSView: NSView {
     /// 拿到（或换了）那台屏幕的尺寸：把窗口高度对上它的比例（宽度不动，放不下就按屏幕高度缩宽度），画面上下不留黑边。
     /// 同一块屏幕只对一次，之后用户怎么拉都不再管。全屏时不动。
     private func fitWindowOnce() {
-        guard fittedFor != viewport.contentSize, let window, !window.styleMask.contains(.fullScreen), bounds.width > 0,
+        guard session.windowFit == nil, fittedFor != viewport.contentSize,
+              let window, !window.styleMask.contains(.fullScreen), bounds.width > 0,
               let screen = window.screen ?? NSScreen.main else { return }
         fittedFor = viewport.contentSize
         let target = Self.fittedFrame(window: window.frame, canvas: bounds.size, display: viewport.contentSize,
@@ -293,45 +324,35 @@ final class RemoteDesktopCanvasNSView: NSView {
         setZoom(zoom > 1 ? 1 : 2)
     }
 
-    /// 视口变了：停稳一小会儿把看得见的那一块报给那台 Mac，一直在动时隔一段也报一次（同手机画布）。
-    private func reportVisibleRegionSoon() {
-        guard session.supportsRegions else { return }
-        regionReport?.cancel()
-        if Date().timeIntervalSince(lastRegionReport) >= 0.3 {
-            reportVisibleRegion()
-            return
-        }
-        regionReport = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            self?.reportVisibleRegion()
-        }
-    }
-
-    private func reportVisibleRegion() {
-        lastRegionReport = Date()
-        session.requestRegion(RemoteDesktopRegionPolicy.visibleRegion(picture: pictureFrame, view: bounds, zoom: zoom))
-    }
-
     private func layoutContent() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let frame = pictureFrame
         if pictureLayer.frame != frame { pictureLayer.frame = frame }
-        let video = CGRect(x: 0, y: 0, width: frame.width / contentFraction.width, height: frame.height / contentFraction.height)
+        let videoWidth = frame.width / contentFraction.width
+        let videoHeight = frame.height / contentFraction.height
+        let video = CGRect(x: -contentOrigin.x * videoWidth, y: -contentOrigin.y * videoHeight,
+                           width: videoWidth, height: videoHeight)
         if displayLayer.frame != video { displayLayer.frame = video }
         // 放大后画面的角早就在窗口外面了：不切圆角。
         pictureLayer.applyRemoteDesktopCorners(zoom > 1 ? .square : viewport.pictureCorners)
-        // 圆角那一步在四角都是直角时会把裁切关掉；视频层比画面区域大时一定要裁。
-        if contentFraction.width < 1 || contentFraction.height < 1 { pictureLayer.masksToBounds = true }
+        // 圆角那一步在四角都是直角时会把裁切关掉；视频层比画面区域大或有偏移时一定要裁。
+        if contentFraction.width < 1 || contentFraction.height < 1 || contentOrigin != .zero {
+            pictureLayer.masksToBounds = true
+        }
         RemoteDesktopRegionPlacement.layout(regionSpace, in: CGRect(origin: .zero, size: frame.size))
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        zoomViewport.syncCanvasLayout(pictureFrame: frame, UnzoomedFitSize: frame.size,
+                                      viewBounds: bounds, zoom: zoom, displayScale: scale,
+                                      contentOrigin: contentOrigin, contentFraction: contentFraction,
+                                      upscaler: upscaler)
         cursorLayer.position = CGPoint(x: frame.minX + CGFloat(macCursor.x) * frame.width,
                                        y: frame.minY + CGFloat(macCursor.y) * frame.height)
         // 本机指针在画面上并且能控制时，本机光标就是那台 Mac 的光标，不再画一个。
         let localIsCursor = session.canControl && mouseInside
         cursorLayer.isHidden = session.info == nil || !macCursor.visible || localIsCursor
         CATransaction.commit()
-        reportVisibleRegionSoon()
+        regionScheduler.schedule(session: session, pictureFrame: frame, viewBounds: bounds, zoom: zoom)
     }
 
     // MARK: - 光标形状

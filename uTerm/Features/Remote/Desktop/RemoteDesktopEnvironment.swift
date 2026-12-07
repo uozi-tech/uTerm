@@ -3,6 +3,13 @@ import CoreGraphics
 import Foundation
 import Observation
 
+/// 采集源的色度与帧率参数（由开流协商决定）。
+nonisolated struct RemoteCaptureOptions: Equatable, Sendable {
+    var tenBit: Bool
+    var chroma444: Bool = false
+    var frameRate: Int = 60
+}
+
 /// 远程桌面在 Mac 上依赖的外部能力：开关、授权、显示器、采集、注入。
 ///
 /// 生产用 `live`（ScreenCaptureKit + CGEvent + 设置开关）；测试换成合成画面与记录器，
@@ -14,6 +21,8 @@ struct RemoteDesktopEnvironment {
     var canPostEvents: @MainActor () async -> Bool
     /// 要看的显示器（nil = 主显示器）。
     var display: @MainActor (_ requested: UInt32?) -> RemoteDesktopDisplay?
+    /// 同步主控端期望的最高刷新率给无头虚拟屏与窗口模式虚拟屏（`RemoteHeadlessDisplay` / `RemoteWindowStage` 共用 120Hz/60Hz 建屏逻辑）。
+    var setPreferredRefreshRate: @MainActor (_ maxFrameRate: Int?) -> Void = { _ in }
     /// 开流前整理显示器：无显示器的 Mac 建一块按看的设备像素（与方向无关）和它的像素倍数来的 2 倍虚拟屏
     ///（`RemoteHeadlessDisplay`）。`pointScale` 为 nil 是老的主控端没报。
     var prepareDisplays: @MainActor (_ viewerPixels: (width: Int, height: Int), _ pointScale: Double?) async -> Void
@@ -41,6 +50,9 @@ struct RemoteDesktopEnvironment {
     var restoreWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> Bool = { _, _ in true }
     var makeSource: @MainActor (_ display: RemoteDesktopDisplay, _ width: Int, _ height: Int, _ tenBit: Bool)
         -> any RemoteDesktopFrameSource
+    /// 带完整协商参数（4:4:4 色度、120 fps 帧率）的采集源构造入口；未设置时退回 `makeSource`（兼容既有测试假件）。
+    var makeStreamSource: (@MainActor (_ display: RemoteDesktopDisplay, _ width: Int, _ height: Int,
+                                       _ options: RemoteCaptureOptions) -> any RemoteDesktopFrameSource)? = nil
     /// `independent`：只看一个窗口时主控端要了「独立键鼠」——输入直接投给窗口所在的进程，不动 Mac 上的指针。
     var makeInjector: @MainActor (_ display: RemoteDesktopDisplay, _ independent: Bool) -> any RemoteDesktopInputSink
     /// Mac 光标的全局坐标（在连接队列上轮询）。
@@ -76,6 +88,9 @@ struct RemoteDesktopEnvironment {
             screenCaptureAuthorized: { await RemoteDesktopPermissions.screenCaptureGranted() },
             canPostEvents: { await RemoteDesktopPermissions.postEventsGranted() },
             display: { requested in RemoteDesktopEnvironment.display(id: requested ?? CGMainDisplayID()) },
+            setPreferredRefreshRate: { maxFrameRate in
+                RemoteHeadlessDisplay.setPreferredFrameRate(maxFrameRate)
+            },
             prepareDisplays: { viewer, scale in
                 await RemoteHeadlessDisplay.ensureHiDPI(viewerPixels: viewer, pointScale: scale)
             },
@@ -108,6 +123,10 @@ struct RemoteDesktopEnvironment {
             makeSource: { display, width, height, tenBit in
                 ScreenCaptureFrameSource(display: display, width: width, height: height, tenBit: tenBit)
             },
+            makeStreamSource: { display, width, height, options in
+                ScreenCaptureFrameSource(display: display, width: width, height: height, tenBit: options.tenBit,
+                                         chroma444: options.chroma444, frameRate: options.frameRate)
+            },
             makeInjector: { display, independent in RemoteEventInjector.live(display: display, independent: independent) },
             cursorLocation: { CGEvent(source: nil)?.location },
             cursorSignature: { RemoteSystemCursor.signature() },
@@ -119,6 +138,17 @@ struct RemoteDesktopEnvironment {
             isScreenLocked: { RemoteScreenLock.isLocked() },
             isAudioEnabled: { settings.isDesktopAudioEnabled },
             makeAudioSource: { display in ScreenCaptureAudioSource(displayID: display.id) })
+    }
+
+    var supportsChroma444: Bool { makeStreamSource != nil }
+
+    @MainActor
+    func buildSource(display: RemoteDesktopDisplay, width: Int, height: Int,
+                     options: RemoteCaptureOptions) -> any RemoteDesktopFrameSource {
+        if let makeStreamSource {
+            return makeStreamSource(display, width, height, options)
+        }
+        return makeSource(display, width, height, options.tenBit)
     }
 
     /// 接着的显示器，主显示器在前。名字取系统给的（「内建视网膜显示器」、外接显示器的型号）。

@@ -51,7 +51,8 @@ nonisolated enum RemoteConstants {
                                           RemoteFeature.desktopWindowInput, RemoteFeature.desktopAuthPrompt,
                                           RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                           RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
-                                          RemoteFeature.codeTabHosts, RemoteFeature.consoles]
+                                          RemoteFeature.codeTabHosts, RemoteFeature.consoles,
+                                          RemoteFeature.lanMediaDatagrams]
     /// 文件服务的请求与应答都走这个通道。终端和桌面的通道号从 1 往上数，碰不到它；单独一个通道是为了让
     /// 链路排队（`RemoteLinkFlow`）把文件数据和按键、终端输出轮着发，传大文件时打字不卡。
     static let fileChannel: UInt32 = 0xFFFF_F11E
@@ -190,6 +191,9 @@ nonisolated enum RemoteFeature {
     /// Mac 上的控制台（`docs/console-runtime.md`）：Mac 给声明了的设备推控制台列表（66），认得设备的请求（67）、回 68。
     /// 两端都要声明：老设备收到 66 会断开整条连接，老 Mac 收到 67 也会。
     static let consoles = "consoles"
+    /// 局域网 TCP 控制连接旁边的伴随 UDP 媒体通道：两端都声明时，`RemoteLink` 在握手完成后交换本机临时 UDP 端口（69）、
+    /// 跑双向带认证探测，通了就把桌面视频与声音切到 UDP 数据报（启用长期参考帧 LTR、选择性重传与 ECN），不通静默退回 TCP。
+    static let lanMediaDatagrams = "lan-media-datagrams"
 }
 
 /// 加密信道里的一条消息：`[u8 类型][u32 通道（大端）][负载]`。
@@ -382,6 +386,9 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         case consoleRequest = 67
         /// Mac → 设备：`consoleRequest` 的回复。负载 = `RemoteConsoleReply`（JSON）。
         case consoleReply = 68
+        /// 两个方向（链路层，`RemoteLink` 自己收发，不交给上层）：本机局域网伴随 UDP 媒体通道绑定的端口（`[u16 大端]`）。
+        /// 只在两端都声明 `lan-media-datagrams` 时发。
+        case lanDatagramPort = 69
     }
 
     var kind: Kind

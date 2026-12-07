@@ -133,4 +133,59 @@ final class RemoteEventInjectorMappingTests: XCTestCase {
         XCTAssertEqual(RemoteEventInjector.clampScroll(-1e10), -100_000)
         XCTAssertEqual(RemoteEventInjector.clampScroll(12.5), 12.5)
     }
+
+    // MARK: - 全局滚轮不回拽宿主机鼠标 & 惯性阶段抢鼠接管
+
+    func testGlobalScrollDoesNotOverwriteEventLocationAndHostMouseInterruptsMomentum() throws {
+        final class Box: @unchecked Sendable {
+            var cursor = CGPoint(x: 420, y: 310)
+            var clock: UInt64 = 1_000_000_000
+            var posted: [CGEvent] = []
+        }
+        let box = Box()
+        // 用一段远离真实桌面的坐标框，确保若 `event.location = location` 被误写，立刻与系统真实光标区分开。
+        let display = RemoteDesktopDisplay(id: 1, bounds: CGRect(x: -50_000, y: -40_000, width: 1000, height: 500),
+                                           pixelWidth: 2000, pixelHeight: 1000)
+        let injector = RemoteEventInjector(
+            display: display,
+            currentCursor: { box.cursor },
+            now: { box.clock },
+            hidPost: { box.posted.append($0) })
+
+        // 1. 远端先移过指针（内部 `location` = (-49_500, -39_750)），过了飞行窗口后开始双指滚动：
+        injector.inject(.move(x: 0.5, y: 0.5))
+        box.posted.removeAll()
+        box.clock += 200_000_000
+
+        injector.inject(.scroll(dx: 0, dy: 0, phase: .began))
+        injector.inject(.scroll(dx: 0, dy: -24, phase: .changed))
+        injector.inject(.scroll(dx: 0, dy: 0, phase: .ended))
+        injector.inject(.scroll(dx: 0, dy: 0, phase: .momentumBegan))
+        injector.inject(.scroll(dx: 0, dy: -18, phase: .momentum))
+
+        XCTAssertEqual(box.posted.count, 5)
+        for event in box.posted {
+            XCTAssertNotEqual(event.location.x, -49_500, "全局滚轮事件绝不能把 event.location 覆写成旧坐标（否则会清掉 0x10 标记回拽宿主机鼠标）")
+            XCTAssertNotEqual(event.location.y, -39_750)
+        }
+
+        // 2. 惯性阶段宿主机实体鼠标挪动超过阈值（抢回鼠标）：应立刻补一帧零增量 momentumEnded，并吞掉后续惯性尾流。
+        box.posted.removeAll()
+        box.cursor = CGPoint(x: 445, y: 330)
+        injector.inject(.scroll(dx: 0, dy: -15, phase: .momentum))
+        injector.inject(.scroll(dx: 0, dy: -12, phase: .momentum))
+        injector.inject(.scroll(dx: 0, dy: 0, phase: .momentumEnded))
+
+        XCTAssertEqual(box.posted.count, 1, "宿主机抢鼠后只补一帧 momentumEnded，后续远端惯性帧全部截断")
+        let endEvent = try XCTUnwrap(box.posted.first)
+        XCTAssertEqual(endEvent.getIntegerValueField(.scrollWheelEventMomentumPhase), 3)
+        XCTAssertEqual(endEvent.getIntegerValueField(.scrollWheelEventPointDeltaAxis1), 0)
+        XCTAssertEqual(endEvent.getIntegerValueField(.scrollWheelEventPointDeltaAxis2), 0)
+
+        // 3. 下一轮新的双指滚动照常恢复。
+        box.posted.removeAll()
+        injector.inject(.scroll(dx: 0, dy: 0, phase: .began))
+        injector.inject(.scroll(dx: 0, dy: -10, phase: .changed))
+        XCTAssertEqual(box.posted.count, 2)
+    }
 }

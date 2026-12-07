@@ -335,11 +335,13 @@ nonisolated enum RemoteDesktopWindows {
 nonisolated struct RemoteDesktopFrameGeometry: Equatable, Sendable {
     /// 画面对应的范围（全局坐标，点）。
     var bounds: CGRect
-    /// 内容占视频帧的比例（0…1，从左上角算）。
+    /// 内容占视频帧的比例（0…1）。
     var contentFraction: CGSize
+    /// 内容在视频帧内的左上角起点比例（0…1，通常为 0）。
+    var contentOrigin: CGPoint = .zero
 
     static func whole(_ bounds: CGRect) -> RemoteDesktopFrameGeometry {
-        RemoteDesktopFrameGeometry(bounds: bounds, contentFraction: CGSize(width: 1, height: 1))
+        RemoteDesktopFrameGeometry(bounds: bounds, contentFraction: CGSize(width: 1, height: 1), contentOrigin: .zero)
     }
 
     /// 由一帧附带的几何算出来。算不出（缺字段、尺寸为零）返回 nil。
@@ -350,28 +352,65 @@ nonisolated struct RemoteDesktopFrameGeometry: Equatable, Sendable {
     ///   - scaleFactor: 帧里每个点几个像素。
     ///   - screenRect: 窗口在屏幕上的位置（全局坐标，点）。
     ///   - frameSize: 帧的像素尺寸。
+    ///   - unionOrigin: 当弹出菜单往窗口左方或上方伸出时，由同进程可见附属窗口算出的真实并集左上角。
     static func make(contentRect: CGRect, contentScale: CGFloat, scaleFactor: CGFloat, screenRect: CGRect,
-                     frameSize: CGSize) -> RemoteDesktopFrameGeometry? {
+                     frameSize: CGSize, unionOrigin: CGPoint? = nil) -> RemoteDesktopFrameGeometry? {
         guard contentRect.width > 0, contentRect.height > 0, contentScale > 0, scaleFactor > 0,
               frameSize.width > 0, frameSize.height > 0 else { return nil }
-        let fraction = CGSize(width: min(1, contentRect.width * scaleFactor / frameSize.width),
-                              height: min(1, contentRect.height * scaleFactor / frameSize.height))
+        let originFraction = CGPoint(x: min(1, max(0, contentRect.minX * scaleFactor / frameSize.width)),
+                                     y: min(1, max(0, contentRect.minY * scaleFactor / frameSize.height)))
+        let fraction = CGSize(width: min(1 - originFraction.x, contentRect.width * scaleFactor / frameSize.width),
+                              height: min(1 - originFraction.y, contentRect.height * scaleFactor / frameSize.height))
+        guard fraction.width > 0, fraction.height > 0 else { return nil }
         // 内容原本多大（点）：窗口，或窗口加上伸出去的菜单。
         let size = CGSize(width: contentRect.width / contentScale, height: contentRect.height / contentScale)
-        // 范围比窗口大（菜单伸出去了）时系统不报并集在哪儿：菜单几乎都往右、往下伸，按左上角不动算。
-        return RemoteDesktopFrameGeometry(bounds: CGRect(origin: screenRect.origin, size: size), contentFraction: fraction)
+        let origin = unionOrigin ?? screenRect.origin
+        return RemoteDesktopFrameGeometry(bounds: CGRect(origin: origin, size: size),
+                                          contentFraction: fraction,
+                                          contentOrigin: originFraction)
     }
 
-    /// 和另一份差得够不够多、值得告诉主控端：位置随便动，尺寸差 1 点或占比差千分之二以上才算。
+    /// 纯规则：当采集到的内容尺寸比主窗口 `screenRect` 大（有菜单、浮层或面板伸出窗口外）时，
+    /// 结合同进程在屏幕上的附属窗口（`layer != 0` 的菜单/气泡，或挂在主窗口上的小面板）算出并集的真实左上角。
+    /// 菜单往左或往上伸出时，`minX < screenRect.minX` 或 `minY < screenRect.minY`，修正后鼠标点击与裁剪不再错位。
+    static func resolveUnionOrigin(screenRect: CGRect, capturedSize: CGSize,
+                                   windowID: UInt32, siblings: [RemoteDesktopWindows.Entry]) -> CGPoint {
+        guard capturedSize.width > screenRect.width + 1 || capturedSize.height > screenRect.height + 1 else {
+            return screenRect.origin
+        }
+        var union = screenRect
+        let searchZone = screenRect.insetBy(dx: -(capturedSize.width - screenRect.width + 32),
+                                            dy: -(capturedSize.height - screenRect.height + 32))
+        for other in siblings where other.id != windowID && other.alpha > 0.01 {
+            let isPopup = other.layer != 0
+            let isSmallSheet = other.layer == 0
+                && other.bounds.width <= screenRect.width && other.bounds.height <= screenRect.height
+                && other.bounds.width * other.bounds.height <= screenRect.width * screenRect.height * 0.85
+                && screenRect.intersects(other.bounds)
+            guard (isPopup || isSmallSheet), searchZone.intersects(other.bounds) else { continue }
+            let candidate = union.union(other.bounds)
+            // 只纳入不会让并集超出 SCK 实际采集范围（留 4 点取整余量）的附属窗口，排除同进程无关的悬浮窗。
+            if candidate.width <= capturedSize.width + 4, candidate.height <= capturedSize.height + 4 {
+                union = candidate
+            }
+        }
+        return union.origin
+    }
+
+    /// 和另一份差得够不够多、值得告诉主控端：位置只管注入，但尺寸差 1 点或占比/起点差千分之二以上要通知主控端。
     func differsVisibly(from other: RemoteDesktopFrameGeometry) -> Bool {
         abs(bounds.width - other.bounds.width) >= 1 || abs(bounds.height - other.bounds.height) >= 1
             || abs(contentFraction.width - other.contentFraction.width) >= 0.002
             || abs(contentFraction.height - other.contentFraction.height) >= 0.002
+            || abs(contentOrigin.x - other.contentOrigin.x) >= 0.002
+            || abs(contentOrigin.y - other.contentOrigin.y) >= 0.002
     }
 
     var update: RemoteDesktopGeometryUpdate {
         RemoteDesktopGeometryUpdate(width: bounds.width, height: bounds.height,
-                                    contentWidth: contentFraction.width, contentHeight: contentFraction.height)
+                                    contentWidth: contentFraction.width, contentHeight: contentFraction.height,
+                                    contentX: contentOrigin.x > 0.001 ? Double(contentOrigin.x) : nil,
+                                    contentY: contentOrigin.y > 0.001 ? Double(contentOrigin.y) : nil)
     }
 }
 

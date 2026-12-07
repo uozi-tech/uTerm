@@ -72,6 +72,12 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
     /// 坐在 Mac 前的人可以同时用自己的键鼠。个别 App 不吃这样投来的事件，所以由看的人决定开不开。
     /// 只发给声明了 `desktop-window-input` 的 Mac；老 Mac 不认这个键，照旧走全局输入通道。
     var windowIndependentInput: Bool? = nil
+    /// 主控端支持硬解 HEVC 4:4:4（Main 4:4:4 / Main 4:4:4 10）：Mac 据此改用全色度 `'xf44'` / `'444f'` 低延迟编码，
+    /// 解决红蓝彩字边缘半像素发糊。老 Mac 不认这个键，照旧发 4:2:0；不支持硬解的设备不填，退回 4:2:0。
+    var chroma444: Bool? = nil
+    /// 主控端屏幕支持的最高帧率（ProMotion 设备报 120，普通屏报 60）。Mac 按硬件编码像素吞吐上限与分辨率协商实际满帧率。
+    /// 老 Mac 不认这个键，照旧按 60 fps 采集。
+    var maxFrameRate: Int? = nil
 }
 
 /// 一个点尺寸。
@@ -134,6 +140,10 @@ nonisolated struct RemoteDesktopInfo: Codable, Equatable, Sendable {
     /// 归一化坐标按窗口算。之后窗口改大小由 `desktopGeometry` 更新。
     var windowID: UInt32? = nil
     var windowTitle: String? = nil
+    /// 这条流启用了 HEVC 4:4:4 全色度编码（老 Mac 不报，为 nil）。
+    var chroma444: Bool? = nil
+    /// 这条流协商后的最高帧率（如 120 / 60 / 30；老 Mac 不报，为 nil）。
+    var frameRate: Int? = nil
 }
 
 /// 主控端 → Mac：要窗口列表（`desktopWindows`，通道 0）。
@@ -187,6 +197,9 @@ nonisolated struct RemoteDesktopGeometryUpdate: Codable, Equatable, Sendable {
     /// 老 Mac 不发，主控端照旧用开流时的。
     var streamWidth: Int? = nil
     var streamHeight: Int? = nil
+    /// 内容在视频帧内的左上角起点比例（0…1；为 0 时省略，老主控端按 0 算）。
+    var contentX: Double? = nil
+    var contentY: Double? = nil
 }
 
 /// 一块显示器的简介：给主控端的「切换显示器」菜单用。
@@ -225,6 +238,9 @@ nonisolated struct RemoteDesktopScreenState: Codable, Equatable, Sendable {
     /// 屏上正等着验证的系统框（要 Touch ID 或登录密码的那种）。只发给声明了 `desktop-auth-prompt` 的对端；
     /// 老对端解码时忽略这个键。
     var authPrompt: RemoteDesktopAuthPrompt? = nil
+    /// Mac 此刻处在密码安全输入态（`IsSecureEventInputEnabled()`，如系统密码框、终端 `sudo`、浏览器密码栏）：
+    /// 主控端据此切安全键盘并清空听写尾部缓冲，为 false 时省略。
+    var secureInput: Bool? = nil
 }
 
 /// Mac 上一个等着验证身份的系统框：管理员授权（SecurityAgent）或 App 调 LocalAuthentication（coreautha）。

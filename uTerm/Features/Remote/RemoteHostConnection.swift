@@ -96,9 +96,10 @@ final class RemoteHostConnection {
     private var unlockInFlight = false
     /// 对端认得屏上验证框的报告与回应（`desktop-auth-prompt`）。
     private var peerSupportsAuthPrompt = false
-    /// 定时看屏上有没有验证框（开着桌面流、对端认得时才挂）与上次报出去的框。
+    /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
     private var authPromptWatch: Task<Void, Never>?
     private var lastAuthPrompt: RemoteDesktopAuthPrompt?
+    private var lastSecureInput = false
     /// 试过、发现不收密码的框（窗口号）：不再报给主控端。进程名认不出框里有没有密码框（沙盒里 AX 读不到），
     /// 只有叫到前台、改用密码之后才知道。
     private var nonPasswordAuthPrompts: Set<UInt32> = []
@@ -503,7 +504,7 @@ final class RemoteHostConnection {
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
              .desktopWindowList, .desktopGeometry, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
-             .consoles, .consoleReply:
+             .consoles, .consoleReply, .lanDatagramPort:
             break
         }
     }
@@ -840,6 +841,7 @@ extension RemoteHostConnection {
         }
         server.rememberDesktopRequest(peerID: peerID, width: request.maxWidth, height: request.maxHeight,
                                       pointScale: request.pointScale)
+        environment.setPreferredRefreshRate(request.maxFrameRate)
         await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
         let preparedAt = millis()
         guard generation == desktopStartGeneration, !isClosed else { return }
@@ -923,6 +925,11 @@ extension RemoteHostConnection {
         let device = peerName
         // 新手机（能解旁路精修帧）+ HEVC：10-bit 主流 + 旁路精修。老手机照旧，免得它把旁路帧当主流解。
         let sidecar = request.codec == .hevc && request.sidecarRefine == true
+        let chroma444 = request.codec == .hevc && request.chroma444 == true && environment.supportsChroma444
+            && RemoteVideoEncoder.supportsHEVC444HardwareEncode(tenBit: sidecar)
+        if request.videoDatagrams == true, link.videoChannel == nil {
+            await link.waitForCompanionVideo(limit: .milliseconds(80))
+        }
         let video = request.videoDatagrams == true ? link.videoChannel : nil
         let injector = canControl ? environment.makeInjector(display, independentInput) : nil
         // 按进程投递时 Mac 上的指针不动：主控端的指针跟着注入器自己记的位置走，形状也不取 Mac 上那个指针的。
@@ -933,10 +940,15 @@ extension RemoteHostConnection {
         }
         let pointerLocation: (@Sendable () -> CGPoint?)? = ownsPointer
             ? { @Sendable [weak injector] in injector?.virtualPointer } : environment.cursorLocation
+        let negotiatedFrameRate = RemoteEncoderCapabilities.negotiatedFrameRate(
+            codec: request.codec, width: size.width, height: size.height, tenBit: sidecar, chroma444: chroma444,
+            requestedMax: request.maxFrameRate)
+        let captureOptions = RemoteCaptureOptions(tenBit: sidecar, chroma444: chroma444, frameRate: negotiatedFrameRate)
         let streamer = RemoteDesktopStreamer(
             link: link, channel: channel, codec: request.codec, width: size.width, height: size.height, display: display,
-            sidecarRefine: sidecar, sendsLatency: request.latencyStats == true, path: origin.path, video: video,
-            source: environment.makeSource(display, size.width, size.height, sidecar),
+            sidecarRefine: sidecar, chroma444: chroma444, fullFrameRate: captureOptions.frameRate,
+            sendsLatency: request.latencyStats == true, path: origin.path, video: video,
+            source: environment.buildSource(display: display, width: size.width, height: size.height, options: captureOptions),
             injector: injector,
             cursorLocation: pointerLocation,
             clipboard: canControl && peerTakesClipboard ? environment.clipboard : nil,
@@ -975,8 +987,11 @@ extension RemoteHostConnection {
             controlNote: canControl ? nil : String(localized: "Mac 上还没有给远程控制「辅助功能」权限，只能查看。在 Mac 的 uTerm「设置 › 远程控制」里授权，并按提示重新启动 uTerm，即可控制。"),
             videoDatagrams: video != nil ? true : nil,
             displays: { let all = environment.listDisplays(); return all.isEmpty ? nil : all }(),
-            windowID: display.windowID, windowTitle: windowTitle)
-        AppLogger.info("远程桌面：\(device) 开始查看，\(size.width)×\(size.height) \(request.codec.rawValue)，可控制 \(canControl)",
+            windowID: display.windowID, windowTitle: windowTitle,
+            chroma444: chroma444 ? true : nil,
+            frameRate: captureOptions.frameRate)
+        AppLogger.info("远程桌面：\(device) 开始查看，\(size.width)×\(size.height) \(request.codec.rawValue)"
+                       + "\(chroma444 ? " 4:4:4" : "") \(captureOptions.frameRate)fps，可控制 \(canControl)",
                        category: RemoteLog.category)
         Task {
             do {
@@ -1336,20 +1351,22 @@ extension RemoteHostConnection {
             }
             lockObservers.append(observer)
         }
-        if peerSupportsAuthPrompt { watchAuthPrompts(controller) }
+        watchAuthPrompts(controller)
     }
 
-    /// 验证框没有系统通知可听，每半秒看一次屏上的窗口表（几毫秒），框出现 / 消失 / 换了一个就推新状态。
+    /// 验证框与 `SecureInput` 没有统一通知可听，每半秒看一次（几毫秒），框或安全输入态变了就推新状态。
     private func watchAuthPrompts(_ controller: any RemoteScreenController) {
         authPromptWatch?.cancel()
-        lastAuthPrompt = controller.currentAuthPrompt()
+        lastAuthPrompt = peerSupportsAuthPrompt ? reportableAuthPrompt(controller) : nil
+        lastSecureInput = controller.isSecureInputActive
         authPromptWatch = Task { [weak self, weak controller] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.authPromptPollInterval)
                 guard let self, let controller, !Task.isCancelled else { return }
-                let prompt = self.reportableAuthPrompt(controller)
-                guard prompt != self.lastAuthPrompt else { continue }
-                if let prompt {
+                let prompt = self.peerSupportsAuthPrompt ? self.reportableAuthPrompt(controller) : nil
+                let secure = controller.isSecureInputActive
+                guard prompt != self.lastAuthPrompt || secure != self.lastSecureInput else { continue }
+                if prompt != self.lastAuthPrompt, let prompt {
                     AppLogger.notice("远程桌面：Mac 上出现验证框（\(prompt.kind.rawValue)）", category: RemoteLog.category)
                 }
                 self.sendScreenState()
@@ -1370,6 +1387,7 @@ extension RemoteHostConnection {
         authPromptWatch?.cancel()
         authPromptWatch = nil
         lastAuthPrompt = nil
+        lastSecureInput = false
         nonPasswordAuthPrompts.removeAll()
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         lockObservers.removeAll()
@@ -1385,12 +1403,15 @@ extension RemoteHostConnection {
         remotelyUnlocked = false
     }
 
-    /// 把当前锁屏 / 帘幕状态推给手机。
+    /// 把当前锁屏 / 帘幕 / 安全输入状态推给手机。
     func sendScreenState() {
         guard peerSupportsUnlock, let channel = desktop?.channel, let controller = server.screenController else { return }
+        let secure = controller.isSecureInputActive
+        lastSecureInput = secure
         var state = RemoteDesktopScreenState(
             locked: controller.isLocked, curtained: controller.isCurtained,
-            unlockAvailable: server.desktopEnvironment.isUnlockEnabled() && (server.desktopViewer?.canControl ?? false))
+            unlockAvailable: server.desktopEnvironment.isUnlockEnabled() && (server.desktopViewer?.canControl ?? false),
+            secureInput: secure ? true : nil)
         if peerSupportsAuthPrompt {
             // 锁屏上不会有这类框；即使有也先解锁。
             state.authPrompt = reportableAuthPrompt(controller)

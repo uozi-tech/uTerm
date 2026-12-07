@@ -67,11 +67,12 @@ nonisolated final class RemoteDesktopPresenter: @unchecked Sendable {
     private let present: Present
     private let settle: Present?
     private let settleDelay: TimeInterval
-    // 以下两个只在 `queue` 上读写。
+    // 以下三个只在 `queue` 上读写。
     private var last: (image: CVPixelBuffer, frame: RemoteDesktopFrame)?
+    private var latest: (image: CVPixelBuffer, frame: RemoteDesktopFrame)?
     private var generation = 0
 
-    static let settleDelay: TimeInterval = 0.12
+    static let settleDelay: TimeInterval = 0.08
 
     init(settleDelay: TimeInterval = RemoteDesktopPresenter.settleDelay, present: @escaping Present, settle: Present? = nil) {
         self.present = present
@@ -97,6 +98,18 @@ nonisolated final class RemoteDesktopPresenter: @unchecked Sendable {
         if start { queue.async { self.drain() } }
     }
 
+    /// 画面静止期间视口缩放/平移变了：在送显示队列上拿最近一帧重跑局部超分，没有待处理的新帧时立即刷新显示。
+    func reprocessLatest(_ handler: @escaping Present) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let hasNewer = self.pending != nil
+            self.lock.unlock()
+            guard !hasNewer, let latest = self.latest else { return }
+            handler(latest.image, latest.frame)
+        }
+    }
+
     private func drain() {
         while true {
             lock.lock()
@@ -107,6 +120,7 @@ nonisolated final class RemoteDesktopPresenter: @unchecked Sendable {
             }
             pending = nil
             lock.unlock()
+            latest = next
             present(next.image, next.frame)
             guard settle != nil else { continue }
             last = next
@@ -128,24 +142,32 @@ extension RemoteDesktopSession {
     /// 画布接上这一路流：画面直接送进 `layer`，光标位置回主线程交给 `onCursor`。
     /// 画布拆除时调 `detachCanvas()`。
     ///
-    /// `regionSpace`：放大后 Mac 只送来其中一块的帧（`RemoteDesktopFrame.region`）画在它里面。它是一个「单位坐标」
-    /// 的图层（见 `RemoteDesktopRegionPlacement`），盖在 `layer` 上面；`layer` 留着最后一张整块的画面垫底。
+    /// `regionSpace`：放大后 Mac 只送来其中一块的帧（`RemoteDesktopFrame.region`）或客户端对可见区做 MetalFX+CAS 超分后的局部帧画在它里面。
+    /// 它是一个「单位坐标」的图层（见 `RemoteDesktopRegionPlacement`），盖在 `layer` 上面；`layer` 留着最后一张整块的画面垫底。
     /// 不给就只认整块的帧（不支持放大取区域的画布）。
     ///
-    /// `upscaler`：整块的帧比屏幕上要显示的像素少时先经它放大（见 `RemoteDesktopUpscaler`；画布把显示的像素数报给它）。
-    /// 只取一块的帧不经它：那是 Mac 按原生像素送来的，本来就够密。
+    /// `upscaler`：整块的帧比屏幕上要显示的像素少时先经它放大；捏合放大超过源像素密度时，配合 `zoomViewport` 对可见区做实时/停稳超分。
     func attachCanvas(_ layer: AVSampleBufferDisplayLayer, regionSpace: CALayer? = nil,
                       upscaler: RemoteDesktopUpscaler? = nil,
+                      zoomViewport: RemoteZoomViewport? = nil,
+                      onPresent: (@Sendable () -> Void)? = nil,
                       onCursor: @escaping @MainActor (RemoteDesktopCursor) -> Void) {
         let renderer = RemoteDesktopRenderer(layer.sampleBufferRenderer)
         let stage = regionSpace.map { RemoteDesktopRegionStage(space: $0) }
         // 送显示（连同放大）不在收帧的队列上做，见 `RemoteDesktopPresenter`。
-        // 画面停下来了：滚动时原样显示的最后一张补放大一次。
+        // 画面停下来了：滚动时原样显示的最后一张补放大一次（含放大视口下的局部超分）。
         var settle: RemoteDesktopPresenter.Present?
         if let upscaler {
             settle = { image, frame in
-                guard frame.region == nil, let sharp = upscaler.settle(image) else { return }
-                renderer.enqueue(sharp)
+                let vp = zoomViewport?.state
+                if frame.region == nil, vp?.needsOverlay != true, let sharp = upscaler.settle(image) {
+                    renderer.enqueue(sharp)
+                }
+                if let stage, let vp, vp.needsOverlay,
+                   let zoomed = upscaler.settleZoomed(image, imageRegion: frame.region, viewport: vp) {
+                    stage.present(zoomed.image, region: zoomed.region)
+                    onPresent?()
+                }
             }
         }
         // 整块画面换了像素数（原地换尺寸后的第一帧）：先让主线程把等着它的几何套上，再把这一帧送进显示层，
@@ -156,14 +178,49 @@ extension RemoteDesktopSession {
             DispatchQueue.main.sync {}
         }
         let presenter = RemoteDesktopPresenter(present: { image, frame in
+            let vp = zoomViewport?.state
             if let region = frame.region, let stage {
-                stage.present(image, region: region)
+                if let upscaler, let vp, vp.needsOverlay, !vp.isPinching,
+                   let zoomed = upscaler.upscaleZoomed(image, imageRegion: region, viewport: vp) {
+                    stage.present(zoomed.image, region: zoomed.region)
+                } else {
+                    stage.present(image, region: region)
+                }
+                onPresent?()
                 return
             }
             shape.note(image)
-            renderer.enqueue(upscaler?.process(image) ?? image)
-            stage?.presentedWhole()
+            let wantsOverlay = stage != nil && vp?.needsOverlay == true
+            renderer.enqueue(wantsOverlay ? image : (upscaler?.process(image) ?? image))
+            if let stage, let upscaler, let vp, vp.needsOverlay {
+                if !vp.isPinching, let zoomed = upscaler.upscaleZoomed(image, imageRegion: nil, viewport: vp) {
+                    stage.present(zoomed.image, region: zoomed.region)
+                } else {
+                    // 双指正在连续捏合，或高速滚动（>40fps）期间跳过局部超分：底图已送入 displayLayer 满帧滚动，平滑退掉旧静止局部层，停稳 80ms 后由 settleZoomed 立即补回超分层。
+                    stage.presentedWhole()
+                }
+            } else {
+                stage?.presentedWhole()
+            }
+            onPresent?()
         }, settle: settle)
+        zoomViewport?.setRefreshHandler { [weak presenter] in
+            guard let presenter else { return }
+            presenter.reprocessLatest { image, frame in
+                guard let stage else { return }
+                let vp = zoomViewport?.state
+                guard vp?.isPinching != true else { return }
+                if let upscaler, let vp, vp.needsOverlay,
+                   let zoomed = upscaler.upscaleZoomedImmediate(image, imageRegion: frame.region, viewport: vp) {
+                    stage.present(zoomed.image, region: zoomed.region)
+                } else if let region = frame.region {
+                    stage.present(image, region: region)
+                } else {
+                    stage.presentedWhole()
+                }
+                onPresent?()
+            }
+        }
         receiver.setHandlers(
             onImage: { image, frame in presenter.submit(image, frame) },
             onCursor: { cursor in
@@ -204,30 +261,36 @@ nonisolated enum RemoteDesktopRegionPlacement {
 /// 位置仍然对得上，只是旧了几十毫秒），等新的显示出来再收走。回到整块同理：整块的那张先送进底下的显示层，
 /// 上面这两层过一会儿才收。
 nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
-    /// 换下来的那层过多久收走：够新画面显示出来（一两帧）。收晚了没有害处，它被新的盖着。
-    static let retireDelay: TimeInterval = 0.08
+    /// 新层以 `opacity = 0` 入队首帧后等待 MediaToolbox 附着 `IOSurface` 再揭示，避免空视频层闪黑一帧。
+    static let revealDelay: TimeInterval = 0.024
+    /// 换下来的旧层在新层揭示完之后再延迟收走，彻底消除两层切换瞬间的断档闪烁。
+    static let retireDelay: TimeInterval = 0.12
+    static let slotCount = 4
 
     private struct Slot {
         let layer: AVSampleBufferDisplayLayer
         let renderer: RemoteDesktopRenderer
         /// 这层此刻摆在哪一块上；nil = 收着（藏起来、里面是空的）。
         var region: RemoteDesktopRegion?
-        /// 排着的「收走」认这个数：这层又被用上时加一，排着的那次就作废。
+        /// 排着的「揭示 / 收走」认这个数：这层又被用上时加一，排着的旧任务就作废。
         var ticket = 0
+        var lastUsedOrder = 0
     }
 
     private let lock = NSLock()
     private var slots: [Slot]
     /// 正在收画面的那一层。
     private var front: Int?
+    private var zOrder = 0
 
-    /// 在 `space`（单位坐标的图层）里建两层。主线程上、画布接上会话时调；重复接上时换掉上一回建的。
+    /// 在 `space`（单位坐标的图层）里建 4 个槽位图层。主线程上、画布接上会话时调；重复接上时换掉上一回建的。
     @MainActor init(space: CALayer) {
         space.sublayers?.forEach { $0.removeFromSuperlayer() }
-        slots = (0..<2).map { _ in
+        slots = (0..<Self.slotCount).map { _ in
             let layer = AVSampleBufferDisplayLayer()
             layer.videoGravity = .resize
             layer.isHidden = true
+            layer.opacity = 0
             space.addSublayer(layer)
             return Slot(layer: layer, renderer: RemoteDesktopRenderer(layer.sampleBufferRenderer))
         }
@@ -236,30 +299,69 @@ nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
     /// 一帧只画了 `region` 那一块的画面。
     func present(_ image: CVPixelBuffer, region: RemoteDesktopRegion) {
         lock.lock()
-        defer { lock.unlock() }
         if let front, slots[front].region == region {
-            slots[front].renderer.enqueue(image)
+            let renderer = slots[front].renderer
+            lock.unlock()
+            renderer.enqueue(image)
             return
         }
-        // 换了一块：用另一层，优先挑收着的（里面是空的，露出来不会先闪一下上一回的画面）。
+        // 换了一块：优先挑空的（`region == nil`）；4 个槽位全在退役途中时挑最老的非当前层，并先清空旧图像再挪 frame，杜绝旧图被新框拉变形。
         let previous = front
-        let next = slots.indices.first { $0 != previous && slots[$0].region == nil }
-            ?? slots.indices.first { $0 != previous } ?? 0
-        slots[next].ticket += 1
+        let next: Int
+        if let idle = slots.indices.first(where: { $0 != previous && slots[$0].region == nil }) {
+            next = idle
+        } else {
+            next = slots.indices.filter { $0 != previous }.min(by: { slots[$0].lastUsedOrder < slots[$1].lastUsedOrder }) ?? 0
+        }
+        let needsPreFlush = slots[next].region != nil
+        slots[next].ticket &+= 1
+        let ticket = slots[next].ticket
         slots[next].region = region
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        slots[next].layer.frame = RemoteDesktopRegionPlacement.frame(for: region)
-        slots[next].layer.zPosition = 1
-        slots[next].layer.isHidden = false
-        if let previous { slots[previous].layer.zPosition = 0 }
-        CATransaction.commit()
-        slots[next].renderer.enqueue(image)
+        zOrder &+= 1
+        let z = CGFloat(zOrder)
+        slots[next].lastUsedOrder = zOrder
+        let layer = slots[next].layer
+        let renderer = slots[next].renderer
         front = next
         if let previous { retireSoon(previous) }
+        lock.unlock()
+
+        if needsPreFlush {
+            renderer.renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        }
+        let targetFrame = RemoteDesktopRegionPlacement.frame(for: region)
+        Self.onMainThread {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.opacity = 0
+            layer.frame = targetFrame
+            layer.zPosition = z
+            layer.isHidden = false
+            CATransaction.commit()
+        }
+        renderer.enqueue(image)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.revealDelay) { [weak self] in
+            self?.reveal(next, ticket: ticket)
+        }
     }
 
-    /// 来了一帧整块的画面（已经送进底下的显示层）：上面这两层等它显示出来再收。
+    private func reveal(_ index: Int, ticket: Int) {
+        lock.lock()
+        guard slots[index].ticket == ticket, slots[index].region != nil else {
+            lock.unlock()
+            return
+        }
+        let layer = slots[index].layer
+        lock.unlock()
+        Self.onMainThread {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.opacity = 1
+            CATransaction.commit()
+        }
+    }
+
+    /// 来了一帧整块的画面（已经送进底下的显示层）：上面这些局部层等底图显示出来再收。
     func presentedWhole() {
         lock.lock()
         defer { lock.unlock() }
@@ -276,24 +378,42 @@ nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
     }
 
     private func retireSoon(_ index: Int) {
-        slots[index].ticket += 1
+        slots[index].ticket &+= 1
         let ticket = slots[index].ticket
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + Self.retireDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.retireDelay) { [weak self] in
             self?.retire(index, ticket: ticket)
         }
     }
 
     private func retire(_ index: Int, ticket: Int) {
         lock.lock()
-        defer { lock.unlock() }
-        guard slots[index].ticket == ticket, slots[index].region != nil, front != index else { return }
+        guard slots[index].ticket == ticket, slots[index].region != nil, front != index else {
+            lock.unlock()
+            return
+        }
         slots[index].region = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        slots[index].layer.isHidden = true
-        CATransaction.commit()
+        if slots.allSatisfy({ $0.region == nil }) { zOrder = 0 }
+        let layer = slots[index].layer
+        let renderer = slots[index].renderer
+        lock.unlock()
+
+        Self.onMainThread {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.opacity = 0
+            layer.isHidden = true
+            CATransaction.commit()
+        }
         // 里面那张清掉：下次再露出来时不该先闪一下上一回的画面。
-        slots[index].renderer.renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        renderer.renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+    }
+
+    private static func onMainThread(_ block: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(block)
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated(block) }
+        }
     }
 }
 

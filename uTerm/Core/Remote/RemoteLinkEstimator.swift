@@ -10,25 +10,31 @@ nonisolated struct RemoteLinkReport: Equatable, Sendable {
     /// 用来量往返：最新收到的那个包的序号，以及它在对端等了多久才写进这份报告。
     var echoSequence: UInt64
     var echoHeldMicros: UInt32
+    /// 累计收到带 IP 头 `ECN-CE`（拥塞经历）标记的数据报个数。为 0 时不编码（兼容 36 字节定长旧格式）；
+    /// 老版本解码时忽略末尾多出的 8 字节，新版本解旧包时缺省为 0。
+    var ecnCEPackets: UInt64 = 0
 
     static let encodedSize = 36
 
     func encoded() -> Data {
-        var writer = RemoteByteWriter(capacity: Self.encodedSize)
+        var writer = RemoteByteWriter(capacity: ecnCEPackets > 0 ? Self.encodedSize + 8 : Self.encodedSize)
         writer.u64(highestSequence)
         writer.u64(packets)
         writer.u64(bytes)
         writer.u64(echoSequence)
         writer.u32(echoHeldMicros)
+        if ecnCEPackets > 0 { writer.u64(ecnCEPackets) }
         return writer.data
     }
 
-    init(highestSequence: UInt64, packets: UInt64, bytes: UInt64, echoSequence: UInt64, echoHeldMicros: UInt32) {
+    init(highestSequence: UInt64, packets: UInt64, bytes: UInt64, echoSequence: UInt64, echoHeldMicros: UInt32,
+         ecnCEPackets: UInt64 = 0) {
         self.highestSequence = highestSequence
         self.packets = packets
         self.bytes = bytes
         self.echoSequence = echoSequence
         self.echoHeldMicros = echoHeldMicros
+        self.ecnCEPackets = ecnCEPackets
     }
 
     init(decoding payload: Data) throws {
@@ -38,6 +44,7 @@ nonisolated struct RemoteLinkReport: Equatable, Sendable {
         bytes = try reader.u64()
         echoSequence = try reader.u64()
         echoHeldMicros = try reader.u32()
+        ecnCEPackets = (try? reader.u64()) ?? 0
     }
 }
 
@@ -58,6 +65,8 @@ nonisolated struct RemoteLinkState: Equatable, Sendable {
     /// 节奏撞到过链路的上限（排队或大量丢包）：此后节奏才代表链路有多宽。没撞到过时节奏只是还没涨上去
     ///（开流从 8 Mbps 起步，屏幕静止时也不涨），不能据此判断链路窄。
     var limited = false
+    /// 最近约 1 秒内收到 `ECN-CE` 标记包占已达包的比例（0–1，L4S / ECN 路由器提前预警）。
+    var ecnCERate: Double = 0
 }
 
 /// 从接收报告估计链路：往返、丢包率、实际速率，并决定发送节奏。
@@ -103,6 +112,15 @@ nonisolated struct RemoteLinkEstimator {
         var jitterAllowance: Double = 3
         /// 至少量到这么多次往返才判排队（每 50 ms 一份报告，约半秒）。
         var minTripSamples = 10
+        /// 判定「自己把队列排满」所需的最低在发比例（占当前 `pacingRate`）：
+        /// 局域网起步 200 Mbps 时，桌面静止仅有光标闪烁（0.3–1.4 Mbps > 250 kbps），Wi-Fi 省电 DTIM 引起的 30 ms 往返抬升
+        /// 不是发送节奏过快排出来的队；要求实际发送至少达到节奏的一定比例（或 `wasBacklogged`）才退避，避免把 200 Mbps 误杀到 1.4 Mbps。
+        var activeSendFraction: Double = 0
+
+        /// 局域网伴随 UDP 配置：Wi-Fi / 千兆有线起步给 200 Mbps（25 MB/s），地板 20 Mbps（2.5 MB/s），
+        /// 忽略空闲微流量下的 Wi-Fi 省电抖动；真发满带宽遇到排队或 ECN-CE 时照常退避。
+        static let lan = Config(minRate: 2_500_000, maxRate: 250_000_000, initialRate: 25_000_000,
+                                queueThreshold: 60_000_000, activeSendFraction: 0.25)
     }
 
     private struct Sent {
@@ -115,6 +133,7 @@ nonisolated struct RemoteLinkEstimator {
         var highest: UInt64
         var packets: UInt64
         var bytes: UInt64
+        var ecnCE: UInt64 = 0
     }
 
     private struct TimedValue {
@@ -147,6 +166,7 @@ nonisolated struct RemoteLinkEstimator {
     private var sentSlot: UInt64 = 0
     private var foundCeiling = false
     private(set) var lossRate = 0.0
+    private(set) var ecnCERate = 0.0
     private(set) var pacingRate: Double
 
     private static let sentCapacity = 8192
@@ -165,7 +185,7 @@ nonisolated struct RemoteLinkEstimator {
     var state: RemoteLinkState {
         RemoteLinkState(roundTripNanos: smoothedTrip.map { UInt64($0) }, lossRate: lossRate, deliveryRate: deliveryRate,
                         pacingRate: pacingRate, queueDelayNanos: queueDelay, jitterNanos: UInt64(jitter),
-                        limited: foundCeiling)
+                        limited: foundCeiling, ecnCERate: ecnCERate)
     }
 
     private var deliveryRate: Double {
@@ -250,19 +270,26 @@ nonisolated struct RemoteLinkEstimator {
     }
 
     private mutating func recordDelivery(_ report: RemoteLinkReport, now: UInt64) {
-        let point = ReportPoint(nanos: now, highest: report.highestSequence, packets: report.packets, bytes: report.bytes)
+        let point = ReportPoint(nanos: now, highest: report.highestSequence, packets: report.packets,
+                                bytes: report.bytes, ecnCE: report.ecnCEPackets)
         defer {
             reports.append(point)
             reports.removeAll { now &- $0.nanos > config.lossWindow * 2 }
         }
         guard let oldest = reports.first(where: { now &- $0.nanos <= config.lossWindow }) ?? reports.last else { return }
         let expected = point.highest > oldest.highest ? point.highest - oldest.highest : 0
+        let received = point.packets > oldest.packets ? point.packets - oldest.packets : 0
         // 只有一小段就下结论，一个包就是几十个百分点。
         if expected >= 20 {
-            let received = point.packets > oldest.packets ? point.packets - oldest.packets : 0
             lossRate = expected > received ? Double(expected - received) / Double(expected) : 0
         } else if expected == 0, now &- oldest.nanos >= config.lossWindow / 2 {
             lossRate = 0
+        }
+        if received >= 4, point.ecnCE >= oldest.ecnCE {
+            let marked = point.ecnCE - oldest.ecnCE
+            ecnCERate = min(1, Double(marked) / Double(received))
+        } else if received == 0, now &- oldest.nanos >= config.lossWindow / 2 {
+            ecnCERate = 0
         }
         // 速率按相隔至少 100 ms 的两份报告算，太近的话一次突发就是个大得离谱的数。
         guard let base = reports.last(where: { now &- $0.nanos >= 100_000_000 }), now > base.nanos,
@@ -286,7 +313,10 @@ nonisolated struct RemoteLinkEstimator {
             heavyLossSince = nil
         }
         let old = pacingRate
-        if queueDelay > config.queueThreshold, recentSentRate(now: now) >= config.minRate {
+        let sentRate = recentSentRate(now: now)
+        let activelySending = sentRate >= config.minRate
+            && (wasBacklogged || config.activeSendFraction <= 0 || sentRate >= pacingRate * config.activeSendFraction)
+        if queueDelay > config.queueThreshold, activelySending {
             // 瓶颈在排队：退到略低于实际送达的速率，把队列放空。
             let delivered = deliveryRate
             pacingRate = delivered > 0 ? min(pacingRate, delivered * config.backoff) : pacingRate * config.backoff
@@ -294,6 +324,12 @@ nonisolated struct RemoteLinkEstimator {
             // 这一轮的样本都是排着队量的，留着会连续误判。
             trips.removeAll()
             rates.removeAll()
+        } else if ecnCERate > 0, sentRate >= 31_250 {
+            // L4S / ECN 比例退避：路由器或 AP 提前打上 CE 标记时按标记比例小幅收节奏，不等队列积高 40 ms。
+            let factor = max(config.backoff, 1.0 - 0.5 * ecnCERate)
+            let delivered = deliveryRate
+            pacingRate = delivered > 0 ? min(pacingRate * factor, delivered * max(factor, config.backoff)) : pacingRate * factor
+            foundCeiling = true
         } else if let since = heavyLossSince, now &- since >= config.heavyLossHold {
             pacingRate *= config.backoff
             heavyLossSince = now

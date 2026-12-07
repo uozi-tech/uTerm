@@ -34,12 +34,14 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private var height: Int
     private let frameRate: Int
     private let tenBit: Bool
+    private let chroma444: Bool
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.capture", qos: .userInteractive)
     private let lock = NSLock()
     private var stream: SCStream?
-    /// 采集尺寸比视频大时才有。`start` 里在开始采集之前挂上，之后不变。运动帧用快的，精修用 Lanczos；
-    /// 快的建不起来时运动帧也用 Lanczos。
+    /// 采集尺寸比视频大或需 4:4:4 转换时挂上。非整数倍缩小 / 区域裁剪优先走 `metalScaler`（实时线性光 Lanczos-3，
+    /// 约 1.6 ms）；1:1 格式转换走 `fastScaler`（专用像素转换硬件，GPU≈0）；两者都不可用时回退 `scaler`（Core Image）。
     private var scaler: RemoteFrameScaler?
+    private var metalScaler: RemoteMetalLanczosScaler?
     private var fastScaler: RemoteFastFrameScaler?
     /// `scaler` 的一份，给精修用（`refinedImage` 在别的队列上调）。受 `lock` 保护。
     private var refineScaler: RemoteFrameScaler?
@@ -56,11 +58,14 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     static let retargetWaitNanos: UInt64 = 1_000_000_000
     private var onFrame: (@Sendable (CVPixelBuffer, UInt64) -> Void)?
     private var onStop: (@Sendable (Error?) -> Void)?
-    /// 以下只在按窗口采集时用。`onGeometry` 在 `start` 之前设好、之后不变；另两个只在 `queue` 上用。
+    /// 以下只在按窗口采集时用。`onGeometry` 在 `start` 之前设好、之后不变；其余只在 `queue` 上用。
     private var onGeometry: (@Sendable (RemoteDesktopFrameGeometry) -> Void)?
     private var lastGeometry: RemoteDesktopFrameGeometry?
-    /// 上一张原始采集：和新来的逐字节比，一样就丢。
+    private var windowOwnerPID: pid_t?
+    private var cachedUnionLookup: (screenRect: CGRect, capturedSize: CGSize, origin: CGPoint)?
+    /// 上一张原始采集与它的 IOSurface seed：和新来的比，一样就丢。
     private var previousCapture: CVPixelBuffer?
+    private var previousSurfaceSeed: UInt32?
     /// 主控端放大后只取这一块（nil = 整块）。只有采集比视频大（要缩）时才有意义：采集本来就是视频尺寸时已经是
     /// 原生像素，裁了也不会更清楚。只在 `queue` 上用。
     private var region: RemoteDesktopRegion?
@@ -76,18 +81,54 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     static let listingLimit: Duration = .seconds(2)
     static let listingRetry: Duration = .milliseconds(25)
 
-    init(display: RemoteDesktopDisplay, width: Int, height: Int, tenBit: Bool, frameRate: Int = 60) {
+    init(display: RemoteDesktopDisplay, width: Int, height: Int, tenBit: Bool, chroma444: Bool = false, frameRate: Int = 60) {
         self.display = display
         self.width = width
         self.height = height
         self.tenBit = tenBit
+        self.chroma444 = chroma444
         self.frameRate = frameRate
-        governor = RemoteCaptureRateGovernor(fullRate: frameRate)
+        // 4K/5K 大屏上单栏终端滚动或挪小窗口往往只占整屏 1%–6%：原先 8% 阈值 + 1s 降 30fps 会让常规滚动与
+        // 带状态栏微动的桌面长期卡在 30–53fps。仅在 <0.4% 的纯微噪点持续 3s 时才降档（高刷会话降到 60fps 保手感）。
+        governor = RemoteCaptureRateGovernor(fullRate: frameRate,
+                                             reducedRate: frameRate >= 90 ? 60 : RemoteCaptureRateGovernor.reducedRate,
+                                             smallFraction: 0.004,
+                                             reduceAfterNanos: 3_000_000_000)
+    }
+
+    static func outputPixelFormat(tenBit: Bool, chroma444: Bool) -> OSType {
+        if chroma444 {
+            return tenBit ? kCVPixelFormatType_444YpCbCr10BiPlanarFullRange
+                : kCVPixelFormatType_444YpCbCr8BiPlanarFullRange
+        }
+        return tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     }
 
     func observeGeometry(_ handler: @escaping @Sendable (RemoteDesktopFrameGeometry) -> Void) {
         lock.lock(); defer { lock.unlock() }
         onGeometry = handler
+    }
+
+    private struct ScalerBundle {
+        var capture: (width: Int, height: Int)
+        var outputFormat: OSType
+        var scaler: RemoteFrameScaler?
+        var metalScaler: RemoteMetalLanczosScaler?
+        var fastScaler: RemoteFastFrameScaler?
+    }
+
+    private func makeScalers(displayPixels: CGSize, width: Int, height: Int) -> ScalerBundle {
+        let outputFormat = Self.outputPixelFormat(tenBit: tenBit, chroma444: chroma444)
+        let capture = RemoteDesktopGeometry.captureSize(displayPixels: displayPixels, stream: (width, height))
+        // SCStream 原生只出 BGRA / l10r / 420v / 420f / x420，不出 4:4:4 的 xf44 / 444f；
+        // 开启 4:4:4 时固定采 BGRA，经专用缩放硬件或 Metal 线性光 Lanczos-3 转成全色度表面。
+        let needsScaler = capture != (width, height) || chroma444
+        let scaler = needsScaler ? RemoteFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
+        let metalScaler = scaler != nil ? RemoteMetalLanczosScaler(width: width, height: height, outputFormat: outputFormat) : nil
+        let fastScaler = scaler != nil ? RemoteFastFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
+        return ScalerBundle(capture: capture, outputFormat: outputFormat,
+                            scaler: scaler, metalScaler: metalScaler, fastScaler: fastScaler)
     }
 
     func start(onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
@@ -99,22 +140,19 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             filter = try await displayFilter()
         }
         let configuration = SCStreamConfiguration()
-        let outputFormat = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        let capture = RemoteDesktopGeometry.captureSize(
-            displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight), stream: (width, height))
-        let scaler = capture != (width, height)
-            ? RemoteFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
-        let fastScaler = scaler != nil
-            ? RemoteFastFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
+        let bundle = makeScalers(displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight),
+                                 width: width, height: height)
+        let scaler = bundle.scaler
+        let metalScaler = bundle.metalScaler
+        let fastScaler = bundle.fastScaler
         if scaler != nil {
-            configuration.width = capture.width
-            configuration.height = capture.height
+            configuration.width = bundle.capture.width
+            configuration.height = bundle.capture.height
             configuration.pixelFormat = kCVPixelFormatType_32BGRA
         } else {
             configuration.width = width
             configuration.height = height
-            configuration.pixelFormat = outputFormat
+            configuration.pixelFormat = bundle.outputFormat
         }
         configuration.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         // 色域要显式给：不设时 SCK 跟着显示器自己的色域出码值（内建屏、Studio Display 都是 P3 级，
@@ -126,7 +164,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         // 采集）：再留 1 张余量，否则表面池被占满时 SCK 会停住不出帧。余量从 2 张减到 1 张：5K 虚拟屏上每张
         // 采集表面约 30 MB（10-bit），mini 上 uTerm + WindowServer 的常驻内存因此少约 60 MB。
         // 按窗口采集时这里还拿着上一张做比对，多留 1 张。
-        configuration.queueDepth = (scaler != nil ? 6 : 5) + (display.windowID != nil ? 1 : 0)
+        configuration.queueDepth = frameRate > 60
+            ? 8 : ((scaler != nil ? 6 : 5) + (display.windowID != nil ? 1 : 0))
         configuration.showsCursor = false
         configuration.scalesToFit = true
         configuration.capturesAudio = false
@@ -135,6 +174,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         lock.withLock { refineScaler = scaler }
         queue.sync {
             self.scaler = scaler
+            self.metalScaler = metalScaler
             self.fastScaler = fastScaler
             self.configuration = configuration
             self.captureFrameSize = frameSize
@@ -152,6 +192,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         while true {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             if let window = content.windows.first(where: { $0.windowID == windowID }) {
+                let pid = window.owningApplication?.processID
+                queue.async { self.windowOwnerPID = pid }
                 return SCContentFilter(desktopIndependentWindow: window)
             }
             if clock.now - started >= Self.listingLimit { throw RemoteDesktopCaptureError.windowNotFound }
@@ -204,7 +246,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         lock.unlock()
         queue.async {
             self.previousCapture = nil
+            self.previousSurfaceSeed = nil
             self.lastCapture = nil
+            self.cachedUnionLookup = nil
         }
         guard let stream else { return }
         Task { try? await stream.stopCapture() }
@@ -228,11 +272,16 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         }
         if display.windowID != nil {
             reportGeometry(attachments.first, captured: captured)
-            // 画面没变（系统照样出帧）：不交出去，采集帧率按「没在变」算。
-            let unchanged = previousCapture.map { RemoteFrameCompare.identical($0, captured) } ?? false
+            // 画面没变（系统照样出帧）：先看同一块 IOSurface 的 seed，不同表面先抽样再整张比，一样就不交出去。
+            // 注意：未变化帧直接丢弃即可，不要把 SCStream 调成 30fps——否则静止阅读 1 秒后第一下滚动会被 updateConfiguration IPC 拖在 30fps。
+            let currentSeed = CVPixelBufferGetIOSurface(captured).map { IOSurfaceGetSeed($0.takeUnretainedValue()) }
+            let unchanged = previousCapture.map {
+                RemoteFrameCompare.identical($0, previousSeed: previousSurfaceSeed, captured, currentSeed: currentSeed)
+            } ?? false
             previousCapture = captured
-            adjustRate(dirtyFraction: unchanged ? 0 : 1, stream: stream, now: nanos)
+            previousSurfaceSeed = currentSeed
             if unchanged { return }
+            adjustRate(dirtyFraction: 1, stream: stream, now: nanos)
         } else {
             adjustRate(attachments.first, stream: stream, now: nanos)
         }
@@ -243,14 +292,27 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private func deliver(_ captured: CVPixelBuffer, nanos: UInt64) {
         var image = captured
         var crop: CGRect?
+        var usedFastDownscale = false
         if let scaler {
             crop = region.map {
                 RemoteDesktopRegionPolicy.pixelRect(
                     $0, frameSize: CGSize(width: CVPixelBufferGetWidth(captured), height: CVPixelBufferGetHeight(captured)),
-                    contentFraction: lastGeometry?.contentFraction ?? CGSize(width: 1, height: 1))
+                    contentFraction: lastGeometry?.contentFraction ?? CGSize(width: 1, height: 1),
+                    contentOrigin: lastGeometry?.contentOrigin ?? .zero)
             }
-            // 缩好的帧来自缩放器自己的缓冲池。缩失败就丢这一帧。
-            guard let scaled = fastScaler?.scale(captured, crop: crop) ?? scaler.scale(captured, crop: crop) else { return }
+            let downscaled = CVPixelBufferGetWidth(captured) != width || CVPixelBufferGetHeight(captured) != height || crop != nil
+            // 非整数倍缩小 / 裁剪直接用两趟分离式 Metal 线性光 Lanczos-3，运动帧与主流参考链一并保持满锐度；
+            // 1:1 尺寸转换（如原生窗口 4:4:4）继续走 VideoToolbox 专用硬件转换（GPU≈0）。
+            let scaled: CVPixelBuffer?
+            if downscaled, let sharp = metalScaler?.scale(captured, crop: crop) {
+                scaled = sharp
+            } else if let fast = fastScaler?.scale(captured, crop: crop) {
+                scaled = fast
+                usedFastDownscale = downscaled
+            } else {
+                scaled = scaler.scale(captured, crop: crop)
+            }
+            guard let scaled else { return }
             // 池里的缓冲轮着用：整块的帧也要把上一轮的区域标记摘掉。
             RemoteFrameRegionTag.set(region, on: scaled)
             image = scaled
@@ -259,9 +321,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         lock.lock()
         let handler = onFrame
         if scaler != nil {
-            // 留着原始采集给精修重缩（只留最后一张，下一帧来就换掉，SCK 的表面随之还回去）。
-            lastScaled = fastScaler != nil ? image : nil
-            lastRaw = fastScaler != nil ? captured : nil
+            // 只有退回快缩做缩小时，精修才需要拿着原始采集走 Core Image Lanczos 重缩；
+            // Metal Lanczos 直出与 4:4:4 一比一转换都不再多占一张 4K 采集表面。
+            lastScaled = usedFastDownscale ? image : nil
+            lastRaw = usedFastDownscale ? captured : nil
             lastRegion = region
             lastCrop = crop
         }
@@ -288,19 +351,20 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             self.width = width
             self.height = height
             guard let configuration else { return }
-            let outputFormat = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-                : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-            let capture = RemoteDesktopGeometry.captureSize(
-                displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight), stream: (width, height))
-            let scaler = capture != (width, height)
-                ? RemoteFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
-            let fastScaler = scaler != nil
-                ? RemoteFastFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
-            configuration.width = scaler != nil ? capture.width : width
-            configuration.height = scaler != nil ? capture.height : height
-            configuration.pixelFormat = scaler != nil ? kCVPixelFormatType_32BGRA : outputFormat
+            let bundle = makeScalers(displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight),
+                                     width: width, height: height)
+            let scaler = bundle.scaler
+            configuration.width = scaler != nil ? bundle.capture.width : width
+            configuration.height = scaler != nil ? bundle.capture.height : height
+            configuration.pixelFormat = scaler != nil ? kCVPixelFormatType_32BGRA : bundle.outputFormat
+            configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
+            governor = RemoteCaptureRateGovernor(fullRate: frameRate,
+                                                 reducedRate: frameRate >= 90 ? 60 : RemoteCaptureRateGovernor.reducedRate,
+                                                 smallFraction: 0.004,
+                                                 reduceAfterNanos: 3_000_000_000)
             self.scaler = scaler
-            self.fastScaler = fastScaler
+            self.metalScaler = bundle.metalScaler
+            self.fastScaler = bundle.fastScaler
             if CGSize(width: configuration.width, height: configuration.height) != captureFrameSize {
                 awaitedCaptureSize = (configuration.width, configuration.height, DispatchTime.now().uptimeNanoseconds)
             }
@@ -310,7 +374,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             region = nil
             lastCapture = nil
             previousCapture = nil
+            previousSurfaceSeed = nil
             lastGeometry = nil
+            cachedUnionLookup = nil
             lock.lock()
             refineScaler = scaler
             lastScaled = nil
@@ -376,11 +442,45 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         guard let contentRect = rect(.contentRect), let screenRect = rect(.screenRect),
               let contentScale = (info?[.contentScale] as? NSNumber)?.doubleValue,
               let scaleFactor = (info?[.scaleFactor] as? NSNumber)?.doubleValue,
-              let geometry = RemoteDesktopFrameGeometry.make(
+              contentScale > 0 else { return }
+        let capturedSize = CGSize(width: contentRect.width / contentScale, height: contentRect.height / contentScale)
+        var unionOrigin = screenRect.origin
+        if let windowID = display.windowID,
+           capturedSize.width > screenRect.width + 1 || capturedSize.height > screenRect.height + 1 {
+            if let cached = cachedUnionLookup,
+               RemoteDesktopWindows.matches(cached.screenRect, screenRect),
+               abs(cached.capturedSize.width - capturedSize.width) <= 1,
+               abs(cached.capturedSize.height - capturedSize.height) <= 1 {
+                unionOrigin = cached.origin
+            } else {
+                let pid = windowOwnerPID ?? RemoteDesktopWindows.entry(id: windowID)?.pid
+                if let pid {
+                    windowOwnerPID = pid
+                    let siblings = RemoteDesktopWindows.windows(ofPID: pid)
+                    unionOrigin = RemoteDesktopFrameGeometry.resolveUnionOrigin(
+                        screenRect: screenRect, capturedSize: capturedSize, windowID: windowID, siblings: siblings)
+                }
+                cachedUnionLookup = (screenRect, capturedSize, unionOrigin)
+            }
+        } else {
+            cachedUnionLookup = nil
+        }
+        guard let geometry = RemoteDesktopFrameGeometry.make(
                 contentRect: contentRect, contentScale: contentScale, scaleFactor: scaleFactor, screenRect: screenRect,
-                frameSize: CGSize(width: CVPixelBufferGetWidth(captured), height: CVPixelBufferGetHeight(captured))),
+                frameSize: CGSize(width: CVPixelBufferGetWidth(captured), height: CVPixelBufferGetHeight(captured)),
+                unionOrigin: unionOrigin),
               geometry != lastGeometry else { return }
         lastGeometry = geometry
+        // 应用窗口在 Mac 端被直接拉大/缩小时（非临时菜单弹出），同步更新 `display` 的原生像素尺寸，
+        // 使窗口模式捏合放大（`setRegion`）与整屏模式一样能按最新原生像素切局部采集 + Metal 线性光 Lanczos 缩放。
+        if abs(capturedSize.width - screenRect.width) <= 2, abs(capturedSize.height - screenRect.height) <= 2,
+           geometry.bounds.width > 0, geometry.bounds.height > 0 {
+            let backingScale = display.bounds.width > 0
+                ? max(1, (CGFloat(display.pixelWidth) / display.bounds.width).rounded()) : max(1, CGFloat(scaleFactor.rounded()))
+            display.bounds = geometry.bounds
+            display.pixelWidth = max(2, Int((geometry.bounds.width * backingScale).rounded()) & ~1)
+            display.pixelHeight = max(2, Int((geometry.bounds.height * backingScale).rounded()) & ~1)
+        }
         lock.lock()
         let handler = onGeometry
         lock.unlock()
@@ -416,8 +516,14 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
 
 /// 两张采集帧是不是逐字节一样（同格式、同尺寸才比）。只比每行用到的字节，行尾的填充不算。
 nonisolated enum RemoteFrameCompare {
-    static func identical(_ first: CVPixelBuffer, _ second: CVPixelBuffer) -> Bool {
-        guard first !== second else { return true }
+    static func identical(_ first: CVPixelBuffer, previousSeed: UInt32? = nil,
+                          _ second: CVPixelBuffer, currentSeed: UInt32? = nil) -> Bool {
+        if first === second { return true }
+        if let s1 = CVPixelBufferGetIOSurface(first)?.takeUnretainedValue(),
+           let s2 = CVPixelBufferGetIOSurface(second)?.takeUnretainedValue(),
+           CFEqual(s1, s2), let previousSeed, let currentSeed, previousSeed == currentSeed {
+            return true
+        }
         guard CVPixelBufferGetPixelFormatType(first) == CVPixelBufferGetPixelFormatType(second),
               CVPixelBufferGetWidth(first) == CVPixelBufferGetWidth(second),
               CVPixelBufferGetHeight(first) == CVPixelBufferGetHeight(second) else { return false }
@@ -428,7 +534,26 @@ nonisolated enum RemoteFrameCompare {
             CVPixelBufferUnlockBaseAddress(first, .readOnly)
         }
         let planar = CVPixelBufferIsPlanar(first)
-        for plane in 0..<(planar ? CVPixelBufferGetPlaneCount(first) : 1) {
+        let planeCount = planar ? CVPixelBufferGetPlaneCount(first) : 1
+        // 先在主平面上均匀抽查 16 行：窗口在滚动、底部终端出字时直接命中小跨度退出，不用先扫完上面几千行（几十 MB）。
+        if let firstBase = planar ? CVPixelBufferGetBaseAddressOfPlane(first, 0) : CVPixelBufferGetBaseAddress(first),
+           let secondBase = planar ? CVPixelBufferGetBaseAddressOfPlane(second, 0) : CVPixelBufferGetBaseAddress(second) {
+            let width = planar ? CVPixelBufferGetWidthOfPlane(first, 0) : CVPixelBufferGetWidth(first)
+            let height = planar ? CVPixelBufferGetHeightOfPlane(first, 0) : CVPixelBufferGetHeight(first)
+            let firstStride = planar ? CVPixelBufferGetBytesPerRowOfPlane(first, 0) : CVPixelBufferGetBytesPerRow(first)
+            let secondStride = planar ? CVPixelBufferGetBytesPerRowOfPlane(second, 0) : CVPixelBufferGetBytesPerRow(second)
+            if width > 0, height > 16 {
+                let rowBytes = min(firstStride, secondStride, width * max(1, min(firstStride, secondStride) / width))
+                let samples = 16
+                for i in 0..<samples {
+                    let row = (i * (height - 1)) / (samples - 1)
+                    if memcmp(firstBase + row * firstStride, secondBase + row * secondStride, rowBytes) != 0 {
+                        return false
+                    }
+                }
+            }
+        }
+        for plane in 0..<planeCount {
             let width = planar ? CVPixelBufferGetWidthOfPlane(first, plane) : CVPixelBufferGetWidth(first)
             let height = planar ? CVPixelBufferGetHeightOfPlane(first, plane) : CVPixelBufferGetHeight(first)
             let firstStride = planar ? CVPixelBufferGetBytesPerRowOfPlane(first, plane) : CVPixelBufferGetBytesPerRow(first)

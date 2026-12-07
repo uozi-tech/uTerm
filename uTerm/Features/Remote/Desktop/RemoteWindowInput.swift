@@ -99,6 +99,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     private var cached: (windows: [Window], at: UInt64)?
     /// 这次按键落在哪个窗口上：拖动和抬起沿用它。
     private var captured: Window?
+    /// 这次双指滚动（含后续惯性）落在哪个窗口上：起手（`.began`）现查一次抓牢菜单/浮层，滚动与惯性 120Hz 期间不再反复调 `CGWindowList` 阻塞连接队列。
+    private var scrollCaptured: Window?
     /// 上一个鼠标事件投在哪儿（全局坐标）；还没投过是 nil。
     private var lastMousePoint: CGPoint?
     /// 这次按键是什么时候按下的。
@@ -167,6 +169,7 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         switch phase {
         case .down:
             primeIfNeeded()
+            scrollCaptured = nil
             window = resolve(point, fresh: true)
             captured = window
             if let window { approach(point, in: window) }
@@ -191,8 +194,28 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         lastMousePoint = point
     }
 
-    func deliverScroll(_ event: CGEvent, at point: CGPoint) {
-        guard let window = resolve(point, fresh: false) else { return }
+    func deliverScroll(_ event: CGEvent, at point: CGPoint, phase: RemoteScrollPhase = .none) {
+        let window: Window?
+        switch phase {
+        case .began:
+            window = resolve(point, fresh: true)
+            scrollCaptured = window
+        case .changed, .ended, .momentumBegan, .momentum:
+            if let locked = scrollCaptured {
+                window = locked
+            } else {
+                let resolved = resolve(point, fresh: false)
+                scrollCaptured = resolved
+                window = resolved
+            }
+        case .momentumEnded:
+            window = scrollCaptured ?? resolve(point, fresh: false)
+            scrollCaptured = nil
+        case .none:
+            scrollCaptured = nil
+            window = resolve(point, fresh: false)
+        }
+        guard let window else { return }
         address(event, to: window, at: point)
         post(event)
     }
@@ -224,6 +247,7 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             return primed && !isFront
         }
         captured = nil
+        scrollCaptured = nil
         pressedAt = nil
         guard undo, let event = Self.activationEvent(active: false, windowID: windowID) else { return }
         addressFields(event, windowID: windowID)

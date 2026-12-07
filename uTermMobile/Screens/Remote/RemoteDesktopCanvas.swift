@@ -33,6 +33,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     let displaySize: CGSize?
     /// 内容占视频帧的比例（只看一个窗口时可能小于 1，见 `RemoteDesktopSession.contentFraction`）。
     var contentFraction = CGSize(width: 1, height: 1)
+    /// 内容在视频帧内的左上角起点比例（0…1）。
+    var contentOrigin = CGPoint.zero
     /// 触摸屏模式：点哪里就是哪里、不画指针（见 `RemoteTrackpadGesture.Mode.touch`）。
     var touchMode = false
     /// 键盘触控板（长按空格键滑动）移动什么。触摸屏模式下没有指针，一律移动文字光标。
@@ -41,6 +43,10 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var streamPixels: CGSize?
     /// 画面按多高适配（nil = 就按画布）：键盘弹起时画布变矮、画面仍按收着时的高度排，见 `RemoteDesktopViewport.fitViewSize`。
     var fitHeight: CGFloat?
+    /// Mac 报来的系统光标形态（I 形、调整大小等）；nil 时画本地矢量箭头。
+    var cursorImage: RemoteDesktopCursorImage?
+    /// Mac 此刻是否处在安全输入态（密码框聚焦 / `sudo`）。
+    var secureInput = false
 
     func makeUIView(context: Context) -> RemoteDesktopCanvasView {
         let view = RemoteDesktopCanvasView(session: session, keys: keys)
@@ -58,8 +64,11 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
             view.resetViewport()
         }
         view.updateContentSize(displaySize)
-        view.updateContentFraction(contentFraction)
+        view.updateContentFraction(contentFraction, origin: contentOrigin)
         view.updateStreamPixels(streamPixels)
+        view.updateSizeTransition(active: session.isTransitioningSize, token: session.transitionToken)
+        view.updateCursorImage(cursorImage ?? session.cursorImage)
+        view.setSecureInput(secureInput || session.screen.secureInput == true)
         view.setTouchMode(touchMode)
         view.setKeyboardTrackpad(touchMode ? .caret : keyboardTrackpad)
         if view.fitHeight != fitHeight {
@@ -83,23 +92,23 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
 /// - 手势：触摸直接交给 `RemoteTrackpadGesture` 判定，这里只执行结果（判定规则见那边的注释）。
 /// - 触摸屏模式（`setTouchMode`）：不画光标，手势先把指针放到手指的位置（`pointerJumped`）再点、拖、滚。
 @MainActor
-final class RemoteDesktopCanvasView: UIView {
+final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private let session: RemoteDesktopSession
     private let keys: RemoteDesktopKeyState
     private let displayLayer = AVSampleBufferDisplayLayer()
     /// 画面挂在这个视图上（位置大小 = `displayedFrame`）。iOS 26 起它是 `extensionView` 的内容视图。
     private let pictureView = UIView()
     private var contentFraction = CGSize(width: 1, height: 1)
+    private var contentOrigin = CGPoint.zero
+    private var transitionSnapshot: UIView?
+    private var appliedTransitionToken = 0
     /// 放大后 Mac 只送来看得见的那一块（按原生像素）：画在这层里面，盖住下面那张整块的。它是单位坐标的图层，
     /// 里面的画面摆在哪儿由每帧自己带的区域定（`RemoteDesktopRegionStage`）。
     private let regionSpace = CALayer()
-    /// 画面的像素比屏幕上要显示的少时（窗口模式：Mac 每点 2 像素，手机 3 像素）先放大到位再显示。
+    /// 画面的像素比屏幕上要显示的少时（窗口模式：Mac 每点 2 像素，手机 3 像素；或捏合放大超过源像素密度）先经 MetalFX+CAS 超分再显示。
     private let upscaler = RemoteDesktopUpscaler()
-    /// 向 Mac 报「此刻看得见哪一块」：停稳一小会儿才报，拖着不放时隔一段也报一次。
-    private var regionReport: Task<Void, Never>?
-    private var lastRegionReport = Date.distantPast
-    static let regionSettle: TimeInterval = 0.12
-    static let regionMaxWait: TimeInterval = 0.3
+    private let zoomViewport = RemoteZoomViewport()
+    private let regionScheduler = RemoteRegionReportScheduler()
     /// 角落让开（画面朝对角缩小）时空出来的那两条窄缝用画面自己的边延伸补满（系统的背景延伸：边缘镜像再模糊），
     /// 不露黑底。它的范围是「不让开时的画面 ∪ 让开后的画面」：平时两者重合、什么也不补（系统也不挂镜像和模糊层，
     /// 见 `BackgroundExtensionProbeTests`），看真显示器留的黑边照旧是黑的；只有让开时空出的缝在它的范围里。
@@ -110,6 +119,9 @@ final class RemoteDesktopCanvasView: UIView {
     /// 画面此刻画在哪（视图坐标，测试读）。
     var pictureFrame: CGRect { viewport.displayedFrame }
     private let cursorLayer = CAShapeLayer()
+    private let remoteCursorLayer = CALayer()
+    private var currentCursorPNG: Data?
+    private var hasRemoteCursorImage = false
     private let keyInput = RemoteKeyInputView()
     /// 量画布四角落在多大的屏幕圆角里（见 `screenCornerRadius`）。不画东西、不接触摸。
     private let cornerProbe = UIView()
@@ -129,6 +141,10 @@ final class RemoteDesktopCanvasView: UIView {
     /// 触摸时间戳与显示时钟的偏差只记一次（排查用）。
     private var loggedClockSkew = false
     private var displayLink: CADisplayLink?
+    /// 有视频帧连续到达时维持 `CADisplayLink` 的 `80–120 Hz` 投票，避免 `DisplayImmediately` 无时间戳样本被 iOS ProMotion 降到 60Hz；
+    /// 画面静止 250 ms 后自动停掉定时器省电。
+    private var videoActiveUntil: CFTimeInterval = 0
+    private let proMotionGate = ProMotionVoteGate()
     private var gesture = RemoteTrackpadGesture()
     /// 正在等按住时长的那根手指：计时到点前先看它是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
     private weak var holdTouch: UITouch?
@@ -138,6 +154,8 @@ final class RemoteDesktopCanvasView: UIView {
     private var dragEdgeArmed = false
     private var lastClick: (time: CFTimeInterval, point: CGPoint, count: UInt8)?
     private var scrolling = false
+    /// 双指滚动期间按屏幕 VSync（120Hz `CADisplayLink`）合并 240Hz 触摸位移，避免不等距微包突发在主控链路上抖动。
+    private var pendingScrollDelta: CGSize = .zero
     private var momentum: CGPoint = .zero
     private var momentumActive = false
     /// Mac 报的光标是否在这块显示器上（光标挪到别的屏上时不画）。
@@ -176,6 +194,11 @@ final class RemoteDesktopCanvasView: UIView {
         cursorLayer.shadowRadius = 1.5
         cursorLayer.shadowOffset = CGSize(width: 0, height: 1)
         layer.addSublayer(cursorLayer)
+        remoteCursorLayer.isHidden = true
+        layer.addSublayer(remoteCursorLayer)
+        addInteraction(UIPointerInteraction(delegate: self))
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
+        addGestureRecognizer(hover)
         addSubview(keyInput)
         cornerProbe.isUserInteractionEnabled = false
         cornerProbe.alpha = 0
@@ -186,7 +209,12 @@ final class RemoteDesktopCanvasView: UIView {
         keyInput.onResign = { [weak self] in self?.onKeyboardDismissed?() }
         keyInput.onPaste = { [weak self] in self?.onSystemPaste?() }
         keyInput.movePointer = { [weak self] delta, speed in self?.moveWithKeyboardTrackpad(by: delta, speed: speed) }
-        session.attachCanvas(displayLayer, regionSpace: regionSpace, upscaler: upscaler) { [weak self] cursor in
+        let gate = proMotionGate
+        session.attachCanvas(displayLayer, regionSpace: regionSpace, upscaler: upscaler, zoomViewport: zoomViewport,
+                             onPresent: { [weak self] in
+            guard gate.shouldNotify(now: DispatchTime.now().uptimeNanoseconds) else { return }
+            DispatchQueue.main.async { [weak self] in self?.noteVideoFramePresented() }
+        }) { [weak self] cursor in
             self?.macCursor(cursor)
         }
     }
@@ -197,9 +225,12 @@ final class RemoteDesktopCanvasView: UIView {
     func teardown() {
         apply(gesture.cancel())
         stopMomentum()
+        transitionSnapshot?.removeFromSuperview()
+        transitionSnapshot = nil
         displayLink?.invalidate()
         displayLink = nil
-        regionReport?.cancel()
+        regionScheduler.cancel()
+        zoomViewport.cancel()
         session.detachCanvas()
     }
 
@@ -223,6 +254,7 @@ final class RemoteDesktopCanvasView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        updateNativeSize()
         viewport.resize(to: bounds.size, fitting: fitHeight.map { CGSize(width: bounds.width, height: $0) })
         cornerProbe.frame = bounds
         viewport.corners = screenCorners()
@@ -265,13 +297,52 @@ final class RemoteDesktopCanvasView: UIView {
         layoutContent()
     }
 
-    /// 视频帧里只有左上角这一部分是内容：把视频层按比例放大、让内容正好铺满画面区域，多出来的由画面区域裁掉。
-    func updateContentFraction(_ fraction: CGSize) {
-        guard fraction.width > 0, fraction.height > 0, fraction != contentFraction else { return }
+    /// 视频帧里只有这一块是内容：把视频层按比例放大并对齐起点、让内容正好铺满画面区域，多出来的由画面区域裁掉。
+    func updateContentFraction(_ fraction: CGSize, origin: CGPoint = .zero) {
+        guard fraction.width > 0, fraction.height > 0,
+              fraction != contentFraction || origin != contentOrigin else { return }
         contentFraction = fraction
-        pictureView.clipsToBounds = fraction.width < 1 || fraction.height < 1
+        contentOrigin = origin
+        pictureView.clipsToBounds = fraction.width < 1 || fraction.height < 1 || origin != .zero
         updateNativeSize()
         layoutContent()
+    }
+
+    /// 窗口动态改尺寸（转屏、折叠开合）的视觉过渡（对应 Apple `SSFrameBufferView.startResizeVisualEffects`）：
+    /// 开始换尺寸时拍下旧画面叠一层微模糊面纱，等新尺寸首帧与几何一起就位后 0.18s 平滑交叉淡入新画面。
+    func updateSizeTransition(active: Bool, token: Int) {
+        if active, transitionSnapshot == nil, pictureView.bounds.width > 0, pictureView.bounds.height > 0,
+           let captured = pictureView.snapshotView(afterScreenUpdates: false) {
+            let holder = UIView(frame: viewport.displayedFrame)
+            holder.isUserInteractionEnabled = false
+            holder.clipsToBounds = true
+            captured.frame = holder.bounds
+            captured.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            holder.addSubview(captured)
+            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+            blur.frame = holder.bounds
+            blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            blur.alpha = 0
+            holder.addSubview(blur)
+            insertSubview(holder, belowSubview: keyInput)
+            layer.addSublayer(cursorLayer)
+            layer.addSublayer(remoteCursorLayer)
+            transitionSnapshot = holder
+            UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                blur.alpha = 0.22
+            }
+        }
+        guard token != appliedTransitionToken else { return }
+        appliedTransitionToken = token
+        guard !active, let snapshot = transitionSnapshot else { return }
+        transitionSnapshot = nil
+        let targetFrame = viewport.displayedFrame
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
+            snapshot.frame = targetFrame
+            snapshot.alpha = 0
+        }, completion: { _ in
+            snapshot.removeFromSuperview()
+        })
     }
 
     func resetViewport() {
@@ -289,8 +360,14 @@ final class RemoteDesktopCanvasView: UIView {
         layoutContent()
     }
 
+    private var effectiveDisplayScale: CGFloat {
+        if let screenScale = window?.screen.scale, screenScale > 0 { return screenScale }
+        let traitScale = traitCollection.displayScale
+        return traitScale > 0 ? traitScale : 3
+    }
+
     private func updateNativeSize() {
-        let scale = traitCollection.displayScale
+        let scale = effectiveDisplayScale
         viewport.pixelsPerPoint = scale
         guard let streamPixels, streamPixels.width > 0, streamPixels.height > 0, scale > 0 else {
             viewport.nativeSize = nil
@@ -314,44 +391,57 @@ final class RemoteDesktopCanvasView: UIView {
         keyInput.trackpadMode = mode
     }
 
+    func setSecureInput(_ enabled: Bool) {
+        keyInput.secureInput = enabled
+    }
+
+    /// Mac 报来了系统光标图案（I 形、十字、缩放箭头等）：在非触摸模式下按其热点直接渲染，收不到时回退本地矢量箭头。
+    func updateCursorImage(_ image: RemoteDesktopCursorImage?) {
+        guard image?.png != currentCursorPNG else { return }
+        currentCursorPNG = image?.png
+        if let image, image.width > 0, image.height > 0,
+           let uiImage = UIImage(data: image.png), let cgImage = uiImage.cgImage {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            remoteCursorLayer.contents = cgImage
+            remoteCursorLayer.contentsScale = max(1, CGFloat(cgImage.width) / CGFloat(image.width))
+            remoteCursorLayer.bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            remoteCursorLayer.anchorPoint = CGPoint(x: image.hotX / image.width, y: image.hotY / image.height)
+            CATransaction.commit()
+            hasRemoteCursorImage = true
+        } else {
+            remoteCursorLayer.contents = nil
+            hasRemoteCursorImage = false
+        }
+        layoutContent()
+    }
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        guard session.info != nil, session.canControl, !touchMode else { return nil }
+        return .hidden()
+    }
+
+    @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
+        guard session.canControl, !dragging, !touchMode else { return }
+        switch recognizer.state {
+        case .began, .changed:
+            noteLocalInput()
+            let next = Self.pointer(at: recognizer.location(in: self), picture: viewport.displayedFrame)
+            guard next != pointer else { return }
+            pointer = next
+            macCursorVisible = true
+            layoutContent()
+            wake()
+        default:
+            break
+        }
+    }
+
     /// 键盘触控板移动指针：和单指滑动同一条路（本地先动光标，之后按帧发给 Mac）。
     private func moveWithKeyboardTrackpad(by delta: CGSize, speed: CGFloat) {
         noteLocalInput()
         stopMomentum()
         moveOrPan(by: delta, speed: speed)
-    }
-
-    // MARK: - 放大后要区域
-
-    /// 视口变了（捏合、拖动、转屏）：停稳 `regionSettle` 后把看得见的那一块报给 Mac；一直在动时最多隔 `regionMaxWait` 报一次。
-    private func reportVisibleRegionSoon() {
-        guard session.supportsRegions else { return }
-        regionReport?.cancel()
-        if Date().timeIntervalSince(lastRegionReport) >= Self.regionMaxWait {
-            reportVisibleRegion()
-            return
-        }
-        regionReport = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.regionSettle))
-            guard !Task.isCancelled else { return }
-            self?.reportVisibleRegion()
-        }
-    }
-
-    private func reportVisibleRegion() {
-        lastRegionReport = Date()
-        session.requestRegion(RemoteDesktopRegionPolicy.visibleRegion(picture: viewport.displayedFrame, view: bounds,
-                                                                      zoom: viewport.zoom))
-    }
-
-    /// 整帧画面没放大（捏合之前）时在屏幕上占多少像素，报给放大器：不够密的画面它先放大到这么大。
-    /// 按没有捏合、没有让角时的大小算，这两样在动的时候不让它跟着换尺寸。
-    private func reportDisplayPixels() {
-        let fitted = viewport.contentFrame.size
-        let zoom = max(1, viewport.zoom)
-        let scale = traitCollection.displayScale
-        upscaler.setDisplayPixels(width: Int((fitted.width / zoom / contentFraction.width * scale).rounded()),
-                                  height: Int((fitted.height / zoom / contentFraction.height * scale).rounded()))
     }
 
     private func layoutContent() {
@@ -365,14 +455,23 @@ final class RemoteDesktopCanvasView: UIView {
         } else {
             pictureView.frame = frame
         }
-        displayLayer.frame = CGRect(x: 0, y: 0, width: pictureView.bounds.width / contentFraction.width,
-                                    height: pictureView.bounds.height / contentFraction.height)
+        let videoWidth = pictureView.bounds.width / contentFraction.width
+        let videoHeight = pictureView.bounds.height / contentFraction.height
+        displayLayer.frame = CGRect(x: -contentOrigin.x * videoWidth, y: -contentOrigin.y * videoHeight,
+                                    width: videoWidth, height: videoHeight)
         displayLayer.applyRemoteDesktopCorners(viewport.pictureCorners)
-        reportDisplayPixels()
         RemoteDesktopRegionPlacement.layout(regionSpace, in: pictureView.bounds)
-        reportVisibleRegionSoon()
-        cursorLayer.position = CGPoint(x: frame.minX + pointer.x * frame.width, y: frame.minY + pointer.y * frame.height)
-        cursorLayer.isHidden = session.info == nil || !macCursorVisible || touchMode
+        zoomViewport.syncCanvasLayout(pictureFrame: frame, UnzoomedFitSize: viewport.contentFrame.size,
+                                      viewBounds: bounds, zoom: viewport.zoom, displayScale: effectiveDisplayScale,
+                                      contentOrigin: contentOrigin, contentFraction: contentFraction,
+                                      upscaler: upscaler)
+        regionScheduler.schedule(session: session, pictureFrame: frame, viewBounds: bounds, zoom: viewport.zoom)
+        let cursorPosition = CGPoint(x: frame.minX + pointer.x * frame.width, y: frame.minY + pointer.y * frame.height)
+        cursorLayer.position = cursorPosition
+        remoteCursorLayer.position = cursorPosition
+        let showsCursor = session.info != nil && macCursorVisible && !touchMode
+        remoteCursorLayer.isHidden = !showsCursor || !hasRemoteCursorImage
+        cursorLayer.isHidden = !showsCursor || hasRemoteCursorImage
         CATransaction.commit()
         if peekTarget != viewport.peekInsets { wake() }
     }
@@ -390,10 +489,18 @@ final class RemoteDesktopCanvasView: UIView {
     private func startDisplayLink() {
         guard displayLink == nil else { return }
         let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        let maxFPS = window?.screen.maximumFramesPerSecond ?? 120
+        link.preferredFrameRateRange = maxFPS > 60
+            ? CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            : CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         link.isPaused = true
         displayLink = link
+    }
+
+    private func noteVideoFramePresented() {
+        videoActiveUntil = CACurrentMediaTime() + 0.25
+        wake()
     }
 
     private func wake() {
@@ -404,6 +511,7 @@ final class RemoteDesktopCanvasView: UIView {
         let lifted = holdTouch.map { $0.phase == .ended || $0.phase == .cancelled } ?? false
         apply(gesture.tick(at: link.timestamp, fingerLifted: lifted))
         let duration = link.targetTimestamp - link.timestamp
+        flushScrollDelta()
         if momentumActive { stepMomentum(duration: duration) }
         let edgeMoving = stepDragEdge(duration: duration)
         let peekBefore = viewport.peekInsets
@@ -413,8 +521,24 @@ final class RemoteDesktopCanvasView: UIView {
             lastSentPointer = pointer
             session.send(.move(x: Float(pointer.x), y: Float(pointer.y)))
         }
-        if !momentumActive && !edgeMoving && !peeking && !gesture.needsTick && lastSentPointer == pointer {
+        let videoActive = CACurrentMediaTime() < videoActiveUntil
+        if !momentumActive && !scrolling && pendingScrollDelta == .zero && !videoActive && !edgeMoving && !peeking
+            && !gesture.needsTick && lastSentPointer == pointer {
             link.isPaused = true
+        }
+    }
+
+    /// 限制跨线程唤醒主线程 `CADisplayLink` 的频率（最多每 80 ms 一次），既续上 250 ms 的 ProMotion 120Hz 窗口，又不给主线程添负担。
+    nonisolated private final class ProMotionVoteGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lastWakeNanos: UInt64 = 0
+
+        func shouldNotify(now: UInt64) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard now &- lastWakeNanos >= 80_000_000 else { return false }
+            lastWakeNanos = now
+            return true
         }
     }
 
@@ -429,9 +553,14 @@ final class RemoteDesktopCanvasView: UIView {
 
     private func macCursor(_ cursor: RemoteDesktopCursor) {
         // 手指刚动过：以本地预测为准，不让回报的旧位置把光标拽回去。
-        guard CACurrentMediaTime() - lastLocalInput > 0.4, !dragging else { return }
+        // 双指抬手进入惯性滚动后手指已离开屏幕，立即允许宿主机实体鼠标接管并打断剩余惯性。
+        let holdOff = momentumActive && !scrolling ? 0.08 : 0.4
+        guard CACurrentMediaTime() - lastLocalInput > holdOff, !dragging else { return }
         let point = CGPoint(x: CGFloat(cursor.x), y: CGFloat(cursor.y))
         guard point != pointer else { return }
+        if momentumActive, hypot(point.x - pointer.x, point.y - pointer.y) > 0.004 {
+            stopMomentum()
+        }
         pointer = point
         lastSentPointer = point
         macCursorVisible = cursor.visible
@@ -651,8 +780,10 @@ final class RemoteDesktopCanvasView: UIView {
     private func beginScroll() {
         guard session.canControl else { return }
         scrolling = true
+        pendingScrollDelta = .zero
         flushPointer()
         session.send(.scroll(dx: 0, dy: 0, phase: .began))
+        wake()
     }
 
     private func moveScroll(by delta: CGSize) {
@@ -664,12 +795,22 @@ final class RemoteDesktopCanvasView: UIView {
             }
             return
         }
+        pendingScrollDelta.width += delta.width
+        pendingScrollDelta.height += delta.height
+        wake()
+    }
+
+    private func flushScrollDelta() {
+        guard scrolling, pendingScrollDelta != .zero else { return }
+        let delta = pendingScrollDelta
+        pendingScrollDelta = .zero
         let scale = max(0.01, viewport.scale)
         session.send(.scroll(dx: Float(delta.width / scale), dy: Float(delta.height / scale), phase: .changed))
     }
 
     private func finishScroll(velocity: CGPoint) {
         guard scrolling else { return }
+        flushScrollDelta()
         endScroll(phase: .ended)
         let scale = max(0.01, viewport.scale)
         let speed = CGPoint(x: velocity.x / scale, y: velocity.y / scale)
@@ -682,7 +823,9 @@ final class RemoteDesktopCanvasView: UIView {
     }
 
     private func endScroll(phase: RemoteScrollPhase) {
+        flushScrollDelta()
         scrolling = false
+        pendingScrollDelta = .zero
         session.send(.scroll(dx: 0, dy: 0, phase: phase))
     }
 

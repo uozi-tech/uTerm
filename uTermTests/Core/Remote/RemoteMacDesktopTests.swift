@@ -227,6 +227,16 @@ final class RemoteMacDesktopTests: XCTestCase {
         XCTAssertEqual(Display.hiDPIMode(for: size, current: oneX, available: modes), 3)
         XCTAssertNil(Display.hiDPIMode(for: size, current: twoX, available: modes), "已经是 2 倍")
         XCTAssertNil(Display.hiDPIMode(for: size, current: oneX, available: [oneX]), "没有 2 倍模式：不切")
+
+        // 高刷会话（全屏无头虚拟屏与窗口模式扩展虚拟屏共用）：同时存在 60Hz 与 120Hz 2 倍模式时优先切 120Hz。
+        let twoX60 = Mode(width: 1280, height: 828, pixelWidth: 2560, pixelHeight: 1656, refreshRate: 60)
+        let twoX120 = Mode(width: 1280, height: 828, pixelWidth: 2560, pixelHeight: 1656, refreshRate: 120)
+        XCTAssertEqual(Display.hiDPIMode(for: size, preferredRefreshRate: 120, current: twoX60,
+                                         available: [oneX, twoX60, twoX120]), 2)
+        XCTAssertNil(Display.hiDPIMode(for: size, preferredRefreshRate: 120, current: twoX120,
+                                       available: [oneX, twoX60, twoX120]), "已经是 120Hz 2 倍")
+        let state60 = Display.VirtualState(size: size, maxPixelWidth: 5120, maxPixelHeight: 2880, refreshRate: 60)
+        XCTAssertEqual(Display.change(from: state60, to: size, refreshRate: 120), .switchMode, "刷新率升级：原地换模式")
     }
 
     /// 报了像素倍数的主控端：虚拟屏的点数就是那台设备自己的点数，太小的等比放大到 1280×800 的下限。

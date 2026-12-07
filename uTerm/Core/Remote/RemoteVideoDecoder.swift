@@ -117,10 +117,9 @@ nonisolated final class RemoteVideoDecoder {
         #if os(iOS)
         attributes[kCVPixelBufferMetalCompatibilityKey] = true
         #endif
-        var specification: [CFString: Any] = [:]
-        #if os(macOS)
-        specification[kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder] = true
-        #endif
+        let specification: [CFString: Any] = [
+            kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true,
+        ]
         var created: VTDecompressionSession?
         let status = VTDecompressionSessionCreate(allocator: nil, formatDescription: description,
                                                   decoderSpecification: specification as CFDictionary,
@@ -133,11 +132,88 @@ nonisolated final class RemoteVideoDecoder {
         parameterSets = frame.parameterSets
     }
 
-    /// 显示用的输出格式：码流是 10-bit 就出 10-bit，别在解码时截掉精度。
+    /// 显示用的输出格式：码流是 4:4:4 就出全色度（`'xf44'` / `'444f'`），否则出 4:2:0（`'x420'` / `'420v'`）；
+    /// 10-bit 码流保持 10-bit，不在解码时截掉色度或位深精度。
     static func displayPixelFormat(for description: CMFormatDescription) -> OSType {
-        bitDepth(of: description) > 8 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        let tenBit = bitDepth(of: description) > 8
+        if chromaFormat(of: description) == 3 {
+            return tenBit ? kCVPixelFormatType_444YpCbCr10BiPlanarFullRange
+                : kCVPixelFormatType_444YpCbCr8BiPlanarFullRange
+        }
+        return tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     }
+
+    /// 码流的色度采样格式（ISO/IEC 14496-15 `hvcC` 第 16 字节低 2 位：1 = 4:2:0，2 = 4:2:2，3 = 4:4:4）。
+    static func chromaFormat(of description: CMFormatDescription) -> Int {
+        guard let atoms = CMFormatDescriptionGetExtension(
+                  description, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)
+                  as? [String: Any],
+              let hvcC = atoms["hvcC"] as? Data, hvcC.count > 16 else { return 1 }
+        return Int(hvcC[hvcC.startIndex + 16] & 0x03)
+    }
+
+    /// 本机硬件解码器是否支持 HEVC Main 4:4:4 10-bit（或 8-bit）硬解。
+    ///
+    /// Apple Silicon Mac 全系支持 Main 4:4:4 10 硬解；iOS / iPadOS 按芯片代数不同动态探测一次并缓存。
+    /// 必须传 `RequireHardwareAcceleratedVideoDecoder`：软解 4K60 4:4:4 会拉高发热与延迟，没有硬解就退回 10-bit 4:2:0。
+    static let supportsHEVC444TenBitHardwareDecode: Bool = probeHEVC444HardwareDecode(tenBit: true)
+    static let supportsHEVC444HardwareDecode: Bool = supportsHEVC444TenBitHardwareDecode || probeHEVC444HardwareDecode(tenBit: false)
+
+    /// 用真实 64×64 HEVC RExt Main 4:4:4 10 / Main 4:4:4 参数集探测硬解能力。
+    private static func probeHEVC444HardwareDecode(tenBit: Bool) -> Bool {
+        let parameterSets: [Data] = tenBit ? hevcMain44410ProbeParameterSets : hevcMain444ProbeParameterSets
+        guard let description = try? formatDescription(codec: .hevc, parameterSets: parameterSets) else { return false }
+        let pixelFormat: OSType = tenBit
+            ? kCVPixelFormatType_444YpCbCr10BiPlanarFullRange
+            : kCVPixelFormatType_444YpCbCr8BiPlanarFullRange
+        var attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: pixelFormat,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        #if os(iOS)
+        attributes[kCVPixelBufferMetalCompatibilityKey] = true
+        #endif
+        let specification: [CFString: Any] = [
+            kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: true,
+        ]
+        var created: VTDecompressionSession?
+        let status = VTDecompressionSessionCreate(allocator: nil, formatDescription: description,
+                                                  decoderSpecification: specification as CFDictionary,
+                                                  imageBufferAttributes: attributes as CFDictionary,
+                                                  outputCallback: nil, decompressionSessionOut: &created)
+        guard status == noErr, let created else { return false }
+        defer { VTDecompressionSessionInvalidate(created) }
+        var hardwareRef: CFTypeRef?
+        let copyStatus = withUnsafeMutablePointer(to: &hardwareRef) {
+            VTSessionCopyProperty(created, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+                                  allocator: nil, valueOut: $0)
+        }
+        if copyStatus == noErr, let hardware = hardwareRef as? Bool {
+            return hardware
+        }
+        return true
+    }
+
+    /// 64×64 HEVC Main 4:4:4 10（`profile_idc = 4, chroma_format_idc = 3, bit_depth = 10`）最小合法 VPS/SPS/PPS。
+    private static let hevcMain44410ProbeParameterSets: [Data] = [
+        Data([64, 1, 12, 3, 255, 255, 4, 8, 0, 0, 3, 0, 188, 8, 0, 0, 3, 0, 0, 123, 0, 0, 4, 48, 36]),
+        Data([66, 1, 3, 4, 8, 0, 0, 3, 0, 188, 8, 0, 0, 3, 0, 0, 123, 0, 0, 144, 2, 132, 8, 56, 24, 118,
+              196, 2, 29, 200, 164, 16, 92, 252, 39, 161, 125, 67, 122, 161, 253, 84, 17, 234, 168, 39, 213,
+              84, 21, 234, 170, 130, 253, 85, 84, 25, 234, 170, 168, 55, 213, 85, 84, 29, 234, 170, 170, 131,
+              253, 85, 85, 84, 8, 122, 170, 170, 170, 83, 112, 192, 208, 16, 63, 132, 2, 8]),
+        Data([68, 1, 192, 114, 240, 91, 36]),
+    ]
+
+    /// 64×64 HEVC Main 4:4:4 8-bit（`profile_idc = 4, chroma_format_idc = 3, bit_depth = 8`）最小合法 VPS/SPS/PPS。
+    private static let hevcMain444ProbeParameterSets: [Data] = [
+        Data([64, 1, 12, 3, 255, 255, 4, 8, 0, 0, 3, 0, 188, 8, 0, 0, 3, 0, 0, 120, 149, 2, 64]),
+        Data([66, 1, 3, 4, 8, 0, 0, 3, 0, 188, 8, 0, 0, 3, 0, 0, 120, 144, 2, 132, 8, 56, 24, 232,
+              196, 2, 29, 200, 164, 16, 92, 252, 39, 161, 125, 67, 122, 161, 253, 84, 17, 234, 168, 39, 213,
+              84, 21, 234, 170, 130, 253, 85, 84, 25, 234, 170, 168, 55, 213, 85, 84, 29, 234, 170, 170, 131,
+              253, 85, 85, 84, 8, 122, 170, 170, 170, 83, 112, 192, 208, 16, 63, 132, 2, 8]),
+        Data([68, 1, 192, 114, 240, 91, 36]),
+    ]
 
     /// 码流的亮度位深。HEVC 读 hvcC 里的 bitDepthLumaMinus8（第 17 字节低 3 位）；读不到时看 profile 是不是
     /// Main10（第 1 字节低 5 位 = 2）。H.264 远控只用 8-bit。

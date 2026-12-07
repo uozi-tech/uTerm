@@ -60,11 +60,12 @@ enum RemoteHeadlessDisplay {
         var pixelHeight: Int { height * 2 }
     }
 
-    /// 已建的虚拟屏：现在的尺寸和建时定的像素上限。
+    /// 已建的虚拟屏：现在的尺寸、刷新率和建时定的像素上限。
     nonisolated struct VirtualState: Equatable, Sendable {
         var size: VirtualSize
         var maxPixelWidth: Int
         var maxPixelHeight: Int
+        var refreshRate: Int = 60
     }
 
     nonisolated enum VirtualChange: Equatable, Sendable {
@@ -97,8 +98,10 @@ enum RemoteHeadlessDisplay {
     }
 
     /// 已有虚拟屏、又来了一台要 `wanted` 的设备：不动、换模式还是重建。
-    nonisolated static func change(from current: VirtualState, to wanted: VirtualSize) -> VirtualChange {
-        if current.size == wanted { return .keep }
+    nonisolated static func change(from current: VirtualState, to wanted: VirtualSize,
+                                   refreshRate: Int? = nil) -> VirtualChange {
+        let rateMatches = refreshRate == nil || current.refreshRate == refreshRate
+        if current.size == wanted && rateMatches { return .keep }
         return wanted.pixelWidth <= current.maxPixelWidth && wanted.pixelHeight <= current.maxPixelHeight
             ? .switchMode : .rebuild
     }
@@ -108,6 +111,7 @@ enum RemoteHeadlessDisplay {
         var height: Int
         var pixelWidth: Int
         var pixelHeight: Int
+        var refreshRate: Double = 60
         var usable = true
     }
 
@@ -145,18 +149,38 @@ enum RemoteHeadlessDisplay {
         }
     }
 
+    nonisolated static func preferredRefreshRate(for maxFrameRate: Int?) -> Int {
+        (maxFrameRate ?? 60) >= 90 ? 120 : 60
+    }
+
+    static func setPreferredFrameRate(_ maxFrameRate: Int?) {
+        currentRefreshRate = preferredRefreshRate(for: maxFrameRate)
+    }
+
+    fileprivate static var currentRefreshRate: Int = 60
+
     /// 虚拟屏建好 / 换了模式之后，该切到的那个 2 倍模式在 `available` 里的下标；已经是它、或者没有它时为 nil。
     ///
-    /// 设置里只给了一个模式，系统却会按物理尺寸自己生成一串缩放模式，再挑一个当默认：点数大的（1920×1230）
+    /// 设置里只给了一个（或 120/60 两个）模式，系统却会按物理尺寸自己生成一串缩放模式，再挑一个当默认：点数大的（1920×1230）
     /// 默认就是 2 倍，点数小的会挑同像素的 1 倍模式（2026-11-16 mini：要 1280×828 点，系统给的是 2560×1656 点
-    /// 的 1 倍，界面小一半）。所以建屏后明确切过去。
-    nonisolated static func hiDPIMode(for size: VirtualSize, current: Mode, available: [Mode]) -> Int? {
-        func matches(_ mode: Mode) -> Bool {
+    /// 的 1 倍，界面小一半）。所以建屏后明确切过去，并在高刷会话下优先选 120Hz 的 2 倍模式。
+    nonisolated static func hiDPIMode(for size: VirtualSize, preferredRefreshRate: Int? = nil,
+                                      current: Mode, available: [Mode]) -> Int? {
+        func matchesSize(_ mode: Mode) -> Bool {
             mode.width == size.width && mode.height == size.height
                 && mode.pixelWidth == size.pixelWidth && mode.pixelHeight == size.pixelHeight
         }
-        guard !matches(current) else { return nil }
-        return available.firstIndex { $0.usable && matches($0) }
+        func matchesRate(_ mode: Mode, _ rate: Int) -> Bool {
+            mode.refreshRate <= 0 || abs(mode.refreshRate - Double(rate)) <= 1.5
+        }
+        if let rate = preferredRefreshRate {
+            if matchesSize(current) && matchesRate(current, rate) { return nil }
+            if let exact = available.firstIndex(where: { $0.usable && matchesSize($0) && matchesRate($0, rate) }) {
+                return exact
+            }
+        }
+        guard !matchesSize(current) else { return nil }
+        return available.firstIndex { $0.usable && matchesSize($0) }
     }
 
     /// 系统「屏幕共享」的独占虚拟屏正在线：这时屏幕采集一定找不到显示器。
@@ -286,20 +310,21 @@ enum RemoteHeadlessDisplay {
         cancelRelease()
         releaseIfRealDisplayAppeared()
         let wanted = virtualSize(viewerPixels: viewerPixels, pointScale: pointScale)
+        let rate = currentRefreshRate
         if let state = virtualState, virtualDisplay != nil {
-            switch change(from: state, to: wanted) {
+            switch change(from: state, to: wanted, refreshRate: rate) {
             case .keep:
                 return
             case .switchMode:
-                if await switchVirtualMode(to: wanted) { return }
+                if await switchVirtualMode(to: wanted, refreshRate: rate) { return }
                 // 换不过去（系统不收这个模式）：重建。
                 dropVirtualDisplay()
-                await createVirtualDisplay(size: wanted)
+                await createVirtualDisplay(size: wanted, refreshRate: rate)
                 return
             case .rebuild:
                 dropVirtualDisplay()
                 await waitForPlaceholder()
-                await createVirtualDisplay(size: wanted)
+                await createVirtualDisplay(size: wanted, refreshRate: rate)
                 return
             }
         }
@@ -394,9 +419,9 @@ enum RemoteHeadlessDisplay {
     }
 
     @discardableResult
-    private static func createVirtualDisplay(size: VirtualSize) async -> Bool {
+    private static func createVirtualDisplay(size: VirtualSize, refreshRate: Int = currentRefreshRate) async -> Bool {
         let limit = maxPixels(for: size)
-        guard let display = makeVirtualDisplay(size: size, maxPixels: limit) else {
+        guard let display = makeVirtualDisplay(size: size, maxPixels: limit, refreshRate: refreshRate) else {
             AppLogger.info("远程桌面：无显示器，没能建 \(size.pixelWidth)×\(size.pixelHeight) 的虚拟屏（系统不支持？）",
                            category: RemoteLog.category)
             return false
@@ -404,7 +429,8 @@ enum RemoteHeadlessDisplay {
         virtualDisplay = display
         let id = (display.value(forKey: "displayID") as? NSNumber)?.uint32Value ?? 0
         virtualDisplayID = id
-        virtualState = VirtualState(size: size, maxPixelWidth: limit.width, maxPixelHeight: limit.height)
+        virtualState = VirtualState(size: size, maxPixelWidth: limit.width, maxPixelHeight: limit.height,
+                                    refreshRate: refreshRate)
         watchReconfiguration()
         // 系统要一会儿才撤掉占位屏、把虚拟屏设成主屏；在那之前开流会采到旧屏。
         var waited = 0
@@ -413,18 +439,20 @@ enum RemoteHeadlessDisplay {
             waited += 1
         }
         let ready = CGMainDisplayID() == id
-        AppLogger.notice("远程桌面：无显示器，建了 \(size.width)×\(size.height) 点（\(size.pixelWidth)×\(size.pixelHeight) 像素）的虚拟屏"
+        AppLogger.notice("远程桌面：无显示器，建了 \(size.width)×\(size.height) 点（\(size.pixelWidth)×\(size.pixelHeight) 像素，\(refreshRate)Hz）的虚拟屏"
                          + (ready ? "" : "（还没成为主屏）"), category: RemoteLog.category)
-        selectHiDPIMode(id, size: size)
+        selectHiDPIMode(id, size: size, refreshRate: refreshRate)
         return true
     }
 
     /// 把虚拟屏切到 `size` 的 2 倍模式（见 `hiDPIMode`）。已经是了就不动。
-    fileprivate static func selectHiDPIMode(_ id: CGDirectDisplayID, size: VirtualSize) {
+    fileprivate static func selectHiDPIMode(_ id: CGDirectDisplayID, size: VirtualSize,
+                                            refreshRate: Int = currentRefreshRate) {
         guard let current = CGDisplayCopyDisplayMode(id) else { return }
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
-        guard let index = hiDPIMode(for: size, current: mode(current), available: modes.map(mode)) else {
+        guard let index = hiDPIMode(for: size, preferredRefreshRate: refreshRate,
+                                    current: mode(current), available: modes.map(mode)) else {
             if current.pixelWidth != 2 * current.width {
                 AppLogger.notice("远程桌面：虚拟屏现在是 \(current.width)×\(current.height) 点的 1 倍，找不到 \(size.width)×\(size.height) 点的 2 倍模式",
                                  category: RemoteLog.category)
@@ -440,18 +468,19 @@ enum RemoteHeadlessDisplay {
                              category: RemoteLog.category)
             return
         }
-        AppLogger.notice("远程桌面：虚拟屏从 \(current.width)×\(current.height) 点（\(current.pixelWidth) 像素宽）切到 \(size.width)×\(size.height) 点的 2 倍",
+        AppLogger.notice("远程桌面：虚拟屏从 \(current.width)×\(current.height) 点（\(current.pixelWidth) 像素宽）切到 \(size.width)×\(size.height) 点的 2 倍（\(Int(modes[index].refreshRate.rounded()))Hz）",
                          category: RemoteLog.category)
     }
 
     /// 同一块虚拟屏换个模式：显示器号不变，窗口留在这块屏上。等系统报出新的像素尺寸再返回（最多 3 秒）。
-    private static func switchVirtualMode(to size: VirtualSize) async -> Bool {
-        guard let display = virtualDisplay, let settings = virtualSettings(size: size),
+    private static func switchVirtualMode(to size: VirtualSize, refreshRate: Int = currentRefreshRate) async -> Bool {
+        guard let display = virtualDisplay, let settings = virtualSettings(size: size, refreshRate: refreshRate),
               applySettings(settings, to: display) else {
             AppLogger.info("远程桌面：虚拟屏换不到 \(size.width)×\(size.height) 点", category: RemoteLog.category)
             return false
         }
         virtualState?.size = size
+        virtualState?.refreshRate = refreshRate
         let id = virtualDisplayID
         var waited = 0
         while waited < 60 {
@@ -460,14 +489,15 @@ enum RemoteHeadlessDisplay {
             try? await Task.sleep(for: .milliseconds(50))
             waited += 1
         }
-        AppLogger.notice("远程桌面：虚拟屏换成 \(size.width)×\(size.height) 点（\(size.pixelWidth)×\(size.pixelHeight) 像素）"
+        AppLogger.notice("远程桌面：虚拟屏换成 \(size.width)×\(size.height) 点（\(size.pixelWidth)×\(size.pixelHeight) 像素，\(refreshRate)Hz）"
                          + (waited < 60 ? "" : "（系统还没报出新尺寸）"), category: RemoteLog.category)
-        selectHiDPIMode(id, size: size)
+        selectHiDPIMode(id, size: size, refreshRate: refreshRate)
         return true
     }
 
-    /// 经 ObjC 运行时建 `CGVirtualDisplay`：描述符 → 显示器 → 设置（hiDPI + 一个模式）。任何一步对不上返回 nil。
+    /// 经 ObjC 运行时建 `CGVirtualDisplay`：描述符 → 显示器 → 设置（hiDPI + 模式列表）。任何一步对不上返回 nil。
     fileprivate static func makeVirtualDisplay(size: VirtualSize, maxPixels: (width: Int, height: Int),
+                                               refreshRate: Int = currentRefreshRate,
                                                name: String = String(localized: "uTerm 远程显示器"),
                                                model: UInt32 = virtualModel) -> NSObject? {
         guard let descriptorClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
@@ -491,29 +521,34 @@ enum RemoteHeadlessDisplay {
               let allocated = (displayClass as AnyObject).perform(alloc)?.takeUnretainedValue(),
               // init 系列返回的是 +1：按 retained 接，放掉 `virtualDisplay` 时它才真的释放、屏幕才撤。
               let display = allocated.perform(initDisplay, with: descriptor)?.takeRetainedValue() as? NSObject,
-              let settings = virtualSettings(size: size), applySettings(settings, to: display)
+              let settings = virtualSettings(size: size, refreshRate: refreshRate), applySettings(settings, to: display)
         else { return nil }
         return display
     }
 
-    /// 一个模式的设置：hiDPI，模式按点给（像素是 2 倍，受建屏时的像素上限约束）。
-    private static func virtualSettings(size: VirtualSize) -> NSObject? {
+    /// hiDPI 模式设置（全屏无头虚拟屏与窗口模式扩展虚拟屏共用）：高刷会话同时登记 `[120Hz, 60Hz]`，兼顾 120Hz 原生合成与超大分辨率兜底。
+    fileprivate static func virtualSettings(size: VirtualSize, refreshRate: Int = 60) -> NSObject? {
         guard let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
               let modeClass = NSClassFromString("CGVirtualDisplayMode") as? NSObject.Type else { return nil }
         let alloc = NSSelectorFromString("alloc")
         let initMode = NSSelectorFromString("initWithWidth:height:refreshRate:")
-        guard let modeMethod = class_getInstanceMethod(modeClass, initMode),
-              let modeAllocated = (modeClass as AnyObject).perform(alloc)?.takeUnretainedValue() else { return nil }
+        guard let modeMethod = class_getInstanceMethod(modeClass, initMode) else { return nil }
         typealias InitMode = @convention(c) (AnyObject, Selector, UInt, UInt, Double) -> Unmanaged<AnyObject>
-        let mode = unsafeBitCast(method_getImplementation(modeMethod), to: InitMode.self)(
-            modeAllocated, initMode, UInt(size.width), UInt(size.height), 60).takeRetainedValue()
+        let makeMode = unsafeBitCast(method_getImplementation(modeMethod), to: InitMode.self)
+        let rates: [Double] = refreshRate > 60 ? [Double(refreshRate), 60] : [60]
+        var modes: [AnyObject] = []
+        for rate in rates {
+            guard let modeAllocated = (modeClass as AnyObject).perform(alloc)?.takeUnretainedValue() else { continue }
+            modes.append(makeMode(modeAllocated, initMode, UInt(size.width), UInt(size.height), rate).takeRetainedValue())
+        }
+        guard !modes.isEmpty else { return nil }
         let settings = settingsClass.init()
         settings.setValue(2, forKey: "hiDPI")
-        settings.setValue([mode], forKey: "modes")
+        settings.setValue(modes, forKey: "modes")
         return settings
     }
 
-    private static func applySettings(_ settings: NSObject, to display: NSObject) -> Bool {
+    fileprivate static func applySettings(_ settings: NSObject, to display: NSObject) -> Bool {
         guard let displayClass = NSClassFromString("CGVirtualDisplay"),
               let applyMethod = class_getInstanceMethod(displayClass, NSSelectorFromString("applySettings:")) else {
             return false
@@ -525,7 +560,7 @@ enum RemoteHeadlessDisplay {
 
     private static func mode(_ mode: CGDisplayMode) -> Mode {
         Mode(width: mode.width, height: mode.height, pixelWidth: mode.pixelWidth, pixelHeight: mode.pixelHeight,
-             usable: mode.isUsableForDesktopGUI())
+             refreshRate: mode.refreshRate, usable: mode.isUsableForDesktopGUI())
     }
 }
 
@@ -581,6 +616,7 @@ enum RemoteWindowStage {
     private static var display: NSObject?
     private static var displayID: CGDirectDisplayID = 0
     private static var size: RemoteHeadlessDisplay.VirtualSize?
+    private static var stageRefreshRate: Int = 60
     /// 现在放在这块屏上的窗口。
     private static var staged: Set<UInt32> = []
     private static var releaseTask: Task<Void, Never>?
@@ -700,10 +736,19 @@ enum RemoteWindowStage {
                       height: screen.visibleFrame.height)
     }
 
-    /// 备好一块放得下 `fit` 的虚拟屏。已有的不够大就拆了重建。
+    /// 备好一块放得下 `fit` 的虚拟屏。已有的不够大就拆了重建；刷新率升级（如 60 → 120Hz）时原地刷新模式。
     private static func ensure(for fit: CGSize) async -> Bool {
+        let rate = RemoteHeadlessDisplay.currentRefreshRate
         // 不问 `CGDisplayIsOnline`：本进程里它报的是旧值（见类型注释）。对象还在手里就是还在。
-        if display != nil, let size, holds(fit, in: size) { return true }
+        if let existing = display, let size, holds(fit, in: size) {
+            if stageRefreshRate != rate,
+               let settings = RemoteHeadlessDisplay.virtualSettings(size: size, refreshRate: rate),
+               RemoteHeadlessDisplay.applySettings(settings, to: existing) {
+                stageRefreshRate = rate
+                RemoteHeadlessDisplay.selectHiDPIMode(displayID, size: size, refreshRate: rate)
+            }
+            return true
+        }
         if display != nil { drop() }
         let wanted = stageSize(for: fit)
         guard holds(fit, in: wanted) else { return false }
@@ -714,13 +759,15 @@ enum RemoteWindowStage {
         var created: NSObject?
         var id: CGDirectDisplayID = 0
         autoreleasepool {
-            created = RemoteHeadlessDisplay.makeVirtualDisplay(size: wanted, maxPixels: limit, name: name, model: model)
+            created = RemoteHeadlessDisplay.makeVirtualDisplay(size: wanted, maxPixels: limit, refreshRate: rate,
+                                                               name: name, model: model)
             id = (created?.value(forKey: "displayID") as? NSNumber)?.uint32Value ?? 0
         }
         guard let created, id != 0 else { return false }
         display = created
         displayID = id
         size = wanted
+        stageRefreshRate = rate
         var waited = 0
         while CGDisplayIsOnline(id) == 0, waited < 40 {
             try? await Task.sleep(for: .milliseconds(50))
@@ -737,10 +784,11 @@ enum RemoteWindowStage {
         while waited < 60 {
             if let mode = CGDisplayCopyDisplayMode(id), mode.width > 0 {
                 if mode.width == wanted.width, mode.pixelWidth == 2 * mode.width {
+                    RemoteHeadlessDisplay.selectHiDPIMode(id, size: wanted, refreshRate: rate)
                     isHiDPI = true
                     break
                 }
-                if waited % 4 == 0 { RemoteHeadlessDisplay.selectHiDPIMode(id, size: wanted) }
+                if waited % 4 == 0 { RemoteHeadlessDisplay.selectHiDPIMode(id, size: wanted, refreshRate: rate) }
             }
             try? await Task.sleep(for: .milliseconds(50))
             waited += 1

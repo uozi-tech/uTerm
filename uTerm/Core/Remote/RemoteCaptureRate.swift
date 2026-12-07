@@ -16,25 +16,32 @@ nonisolated struct RemoteCaptureRateGovernor: Equatable, Sendable {
     static let reduceAfterNanos: UInt64 = 1_000_000_000
 
     let fullRate: Int
+    let reducedRate: Int
+    let smallFraction: Double
+    let reduceAfterNanos: UInt64
     private(set) var rate: Int
     /// 这一段「只有小块在变」从什么时候开始；出现大面积变化时清掉。
     private var smallSince: UInt64?
 
-    init(fullRate: Int) {
+    init(fullRate: Int, reducedRate: Int = Self.reducedRate, smallFraction: Double = Self.smallFraction,
+         reduceAfterNanos: UInt64 = Self.reduceAfterNanos) {
         self.fullRate = fullRate
+        self.reducedRate = reducedRate
+        self.smallFraction = smallFraction
+        self.reduceAfterNanos = reduceAfterNanos
         rate = fullRate
     }
 
     /// 来了一帧。`dirtyFraction` = 变化面积 / 整屏（不知道时为 nil，按大面积算）。帧率要变时返回新值。
     mutating func frame(dirtyFraction: Double?, now: UInt64) -> Int? {
-        guard fullRate > Self.reducedRate else { return nil }
-        guard let fraction = dirtyFraction, fraction < Self.smallFraction else {
+        guard fullRate > reducedRate else { return nil }
+        guard let fraction = dirtyFraction, fraction < smallFraction else {
             smallSince = nil
             return set(fullRate)
         }
         let since = smallSince ?? now
         smallSince = since
-        return now - since >= Self.reduceAfterNanos ? set(Self.reducedRate) : nil
+        return now - since >= reduceAfterNanos ? set(reducedRate) : nil
     }
 
     private mutating func set(_ value: Int) -> Int? {

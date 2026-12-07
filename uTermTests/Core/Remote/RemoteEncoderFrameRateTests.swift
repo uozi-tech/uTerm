@@ -73,4 +73,34 @@ final class RemoteEncoderFrameRateTests: XCTestCase {
         rate.record(now: 0)
         XCTAssertEqual(rate.expected(limit: 60, now: 0), 60)
     }
+
+    func test_boost_for_motion_snaps_idle_rate_straight_to_ceiling_before_first_scroll_frame() {
+        var rate = RemoteEncoderFrameRate()
+        let (idle, now) = feed(&rate, from: 0, count: 10, gap: 1_000 * ms, limit: 120)
+        XCTAssertEqual(idle, RemoteEncoderFrameRate.floor)
+        rate.boostForMotion(limit: 120, now: now + 10 * ms)
+        XCTAssertEqual(rate.expected(limit: 120, now: now + 10 * ms), 120,
+                       "静止阅读后一触发滚动立即按满帧分配单帧预算，防止首帧爆出上 MB 巨帧")
+    }
+
+    func test_pacer_caps_hardware_encoder_queue_at_two_while_allowing_fourteen_network_inflight() {
+        var pacer = RemoteDesktopPacer<Int>()
+        pacer.maxInflightFrames = 14
+        pacer.maxInflightBytes = 4 * 1024 * 1024
+        pacer.maxEncoderInflight = RemoteDesktopPacer<Int>.hardwareEncoderQueueLimit
+        XCTAssertEqual(pacer.offer(1, now: 0).submit?.0, 1)
+        XCTAssertEqual(pacer.offer(2, now: 8 * ms).submit?.0, 2)
+        // 硬编里已压满 2 帧：第 3、4 帧留在 pending 保鲜，不继续堆进 VTCompressionSession 造成 47ms 排队与 53ms 同步阻塞
+        XCTAssertNil(pacer.offer(3, now: 16 * ms).submit)
+        XCTAssertNil(pacer.offer(4, now: 24 * ms).submit)
+        XCTAssertEqual(pacer.encoderInflight, 2)
+        // 第 1 帧编完吐出码流（尚未收到网络 ACK）：硬编槽位腾出 1 个，立即把最新的第 4 帧送进硬编
+        pacer.encoded(1, bytes: 32_000)
+        XCTAssertEqual(pacer.encoderInflight, 1)
+        let next = pacer.next(now: 25 * ms)
+        XCTAssertEqual(next?.0, 3)
+        XCTAssertEqual(next?.1, 4)
+        XCTAssertEqual(pacer.encoderInflight, 2)
+        XCTAssertEqual(pacer.inflight.count, 3)
+    }
 }

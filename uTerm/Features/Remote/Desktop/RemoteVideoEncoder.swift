@@ -10,6 +10,8 @@ nonisolated struct RemoteEncodedFrame: Sendable {
     var data: Data
     /// 这一帧是长期参考帧，手机确认后要交回 `acknowledgeLTR`。
     var ltrToken: UInt64? = nil
+    /// 低延迟硬件编码器在样本附件中回报的真实帧平均 QP（`EncodedFrameAvgQP`）。
+    var averageQP: Int? = nil
 }
 
 nonisolated enum RemoteVideoEncoderError: Error, Equatable {
@@ -54,9 +56,13 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
     let height: Int
     /// 实际是否开上了低延迟码控（老机器不支持时退回普通模式）。
     let isLowLatency: Bool
+    /// 实际是否开上了 HEVC 4:4:4 全色度编码（`'xf44'` / `'444f'`）。
+    let chroma444: Bool
     /// 开上了长期参考帧（只有低延迟模式支持）。
     let usesLTR: Bool
     private let session: VTCompressionSession
+    /// 独立硬编提交串行队列：`VTCompressionSessionEncodeFrame` 在硬件池忙时可能短暂等待数毫秒，隔离出 `link.queue` 后确保 120Hz 滚轮输入与 ACK 永远零阻塞。
+    private let encodeQueue = DispatchQueue(label: "com.uozi.uTerm.remote.encode", qos: .userInteractive)
     private let lock = NSLock()
     private var acknowledgedLTR: [UInt64] = []
     /// 手机确认过至少一个长期参考帧。没有时不能要 LTR 刷新，见 `encode`。
@@ -67,11 +73,49 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
     /// 主流平时的 QP 上限；精修帧编完恢复到它。
     private var streamMaxQP = RemoteVideoEncoder.unrestrictedQP
 
-    /// - Parameter tenBit: HEVC Main10。低延迟模式认它，编码耗时不变，同码率画质高 1.4–2.6 dB（调研 §14）。
+    private static let profileHEVCMain444: String = symbolString("kVTProfileLevel_HEVC_Main444_AutoLevel")
+        ?? "HEVC_Main444_AutoLevel"
+    private static let profileHEVCMain44410: String = symbolString("kVTProfileLevel_HEVC_Main44410_AutoLevel")
+        ?? "HEVC_Main44410_AutoLevel"
+    private static let sampleAttachmentAvgQP: String = symbolString("kVTSampleAttachmentKey_EncodedFrameAvgQP")
+        ?? "EncodedFrameAvgQP"
+    fileprivate static let propertyMaxEncoderPixelRate: String = symbolString("kVTCompressionPropertyKey_MaxEncoderPixelRate")
+        ?? "MaxEncoderPixelRate"
+    fileprivate static let propertyNumberOfCores: String = symbolString("kVTCompressionPropertyKey_NumberOfCores")
+        ?? "NumberOfCores"
+    fileprivate static let propertyOutputBitDepth: String = symbolString("kVTCompressionPropertyKey_OutputBitDepth")
+        ?? "OutputBitDepth"
+    fileprivate static let profileHEVCMain444Value: String = profileHEVCMain444
+    fileprivate static let profileHEVCMain44410Value: String = profileHEVCMain44410
+
+    private static func symbolString(_ name: String) -> String? {
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }
+        return sym.assumingMemoryBound(to: CFString.self).pointee as String
+    }
+
+    /// 本机硬件编码器在低延迟模式下是否支持 HEVC 4:4:4（Apple Silicon 支持 Full-Range `'xf44'` / `'444f'`）。
+    static func supportsHEVC444HardwareEncode(tenBit: Bool) -> Bool {
+        tenBit ? supportsMain44410Encode : supportsMain444Encode
+    }
+
+    private static let supportsMain44410Encode: Bool = probeHEVC444Encode(tenBit: true)
+    private static let supportsMain444Encode: Bool = probeHEVC444Encode(tenBit: false)
+
+    private static func probeHEVC444Encode(tenBit: Bool) -> Bool {
+        var session: VTCompressionSession?
+        guard create(codec: .hevc, width: 256, height: 256, lowLatency: true, session: &session) == noErr,
+              let session else { return false }
+        defer { VTCompressionSessionInvalidate(session) }
+        let profile = (tenBit ? profileHEVCMain44410 : profileHEVCMain444) as CFString
+        return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile) == noErr
+    }
+
+    /// - Parameter tenBit: HEVC Main10 / Main444 10。低延迟模式认它，编码耗时不变，同码率画质高 1.4–2.6 dB（调研 §14）。
     ///   H.264 没有 10-bit 硬编，忽略。
+    /// - Parameter chroma444: HEVC 4:4:4 全色度（配合 Full-Range `'xf44'` / `'444f'` 输入表面，保留真正 `chroma_format_idc = 3`）。
     /// - Parameter ltr: 长期参考帧。丢帧时可以发一个只参考已确认帧的 P 帧恢复，比关键帧小 5–8 倍（调研 §15）。
     init(codec: RemoteVideoCodec, width: Int, height: Int, bitrate: Int, frameRate: Int, tenBit: Bool = false,
-         purpose: Purpose = .stream, ltr: Bool = false) throws {
+         chroma444: Bool = false, purpose: Purpose = .stream, ltr: Bool = false) throws {
         self.codec = codec
         self.width = width
         self.height = height
@@ -87,10 +131,19 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         isLowLatency = lowLatency
         usesLTR = ltr && lowLatency
             && VTSessionSetProperty(created, key: kVTCompressionPropertyKey_EnableLTR, value: kCFBooleanTrue) == noErr
+        var applied444 = false
+        if chroma444, codec == .hevc {
+            let profile = (tenBit ? Self.profileHEVCMain44410 : Self.profileHEVCMain444) as CFString
+            applied444 = VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: profile) == noErr
+        }
+        self.chroma444 = applied444
         set(kVTCompressionPropertyKey_RealTime, (purpose == .stream ? kCFBooleanTrue : kCFBooleanFalse)!)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, frameRate as CFNumber)
-        if tenBit, codec == .hevc {
+        if purpose == .stream {
+            set(Self.propertyNumberOfCores as CFString, 4 as CFNumber)
+        }
+        if !applied444, tenBit, codec == .hevc {
             set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main10_AutoLevel)
         }
         // 采集出的是 Display P3 码值（sRGB 曲线），按 709 矩阵转 YUV（见 `ScreenCaptureFrameSource`）。
@@ -114,8 +167,11 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
     }
 
     deinit {
-        VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
-        VTCompressionSessionInvalidate(session)
+        let session = self.session
+        encodeQueue.sync {
+            VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+            VTCompressionSessionInvalidate(session)
+        }
     }
 
     private static func create(codec: RemoteVideoCodec, width: Int, height: Int, lowLatency: Bool,
@@ -140,7 +196,9 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
 
     /// 改目标码率（bit/s）。同时设峰值限制：1 秒内不超过 1.5 倍，防止一次画面突变吐出一大帧把链路塞住。
     func setBitrate(_ bitrate: Int) {
-        set(kVTCompressionPropertyKey_AverageBitRate, bitrate as CFNumber)
+        encodeQueue.async { [session] in
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitrate as CFNumber)
+        }
     }
 
     /// 旁路精修（`Purpose.still`）的画质：窄链路上降一档换一张发得完的（见 `RemoteDesktopStreamer.refineQuality`）。
@@ -150,11 +208,17 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let changed = stillQuality != quality
         stillQuality = quality
         lock.unlock()
-        if changed { set(kVTCompressionPropertyKey_Quality, quality as CFNumber) }
+        if changed {
+            encodeQueue.async { [session] in
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_Quality, value: quality as CFNumber)
+            }
+        }
     }
 
     func setFrameRate(_ frameRate: Int) {
-        set(kVTCompressionPropertyKey_ExpectedFrameRate, frameRate as CFNumber)
+        encodeQueue.async { [session] in
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: frameRate as CFNumber)
+        }
     }
 
     /// 主流的 QP 上限。精修帧在编时先记下，等它编完再生效。
@@ -164,7 +228,11 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let apply = refineFramesInFlight == 0
         lock.unlock()
         // 放开写 51；写 nil 清属性不管用，上限照旧生效。
-        if apply { set(kVTCompressionPropertyKey_MaxAllowedFrameQP, qp as CFNumber) }
+        if apply {
+            encodeQueue.async { [session] in
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: qp as CFNumber)
+            }
+        }
     }
 
     /// 手机解出了这个长期参考帧。下一次编码时告诉编码器。
@@ -182,13 +250,6 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
     func encode(_ image: CVPixelBuffer, presentationNanos: UInt64, forceKeyframe: Bool, forceLTRRefresh: Bool = false,
                 refine: Bool,
                 completion: @escaping @Sendable (Result<RemoteEncodedFrame, RemoteVideoEncoderError>) -> Void) {
-        if refine {
-            lock.lock()
-            refineFramesInFlight += 1
-            let qp = min(Self.refineMaxQP, streamMaxQP)
-            lock.unlock()
-            set(kVTCompressionPropertyKey_MaxAllowedFrameQP, qp as CFNumber)
-        }
         var options: [CFString: Any] = [:]
         var forceKeyframe = forceKeyframe
         if usesLTR {
@@ -207,27 +268,40 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let properties: CFDictionary? = options.isEmpty ? nil : options as CFDictionary
         let pts = CMTime(value: CMTimeValue(presentationNanos), timescale: 1_000_000_000)
         let codec = self.codec
-        let status = VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: pts,
-                                                     duration: .invalid, frameProperties: properties,
-                                                     infoFlagsOut: nil) { [weak self] status, flags, sample in
-            if refine { self?.refineFinished() }
-            guard status == noErr else {
-                completion(.failure(.encode(status)))
-                return
-            }
-            if sample == nil, flags.contains(.frameDropped) {
-                completion(.failure(.dropped))
-                return
-            }
-            guard let sample, let frame = Self.extract(sample, codec: codec) else {
-                completion(.failure(.noOutput))
-                return
-            }
-            completion(.success(frame))
+        let session = self.session
+        var refineQP: Int?
+        if refine {
+            lock.lock()
+            refineFramesInFlight += 1
+            refineQP = min(Self.refineMaxQP, streamMaxQP)
+            lock.unlock()
         }
-        if status != noErr {
-            if refine { refineFinished() }
-            completion(.failure(.encode(status)))
+        encodeQueue.async { [weak self] in
+            if let refineQP {
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: refineQP as CFNumber)
+            }
+            let status = VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: pts,
+                                                         duration: .invalid, frameProperties: properties,
+                                                         infoFlagsOut: nil) { [weak self] status, flags, sample in
+                if refine { self?.refineFinished() }
+                guard status == noErr else {
+                    completion(.failure(.encode(status)))
+                    return
+                }
+                if sample == nil, flags.contains(.frameDropped) {
+                    completion(.failure(.dropped))
+                    return
+                }
+                guard let sample, let frame = Self.extract(sample, codec: codec) else {
+                    completion(.failure(.noOutput))
+                    return
+                }
+                completion(.success(frame))
+            }
+            if status != noErr {
+                if refine { self?.refineFinished() }
+                completion(.failure(.encode(status)))
+            }
         }
     }
 
@@ -238,7 +312,9 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let qp = streamMaxQP
         lock.unlock()
         if restore {
-            set(kVTCompressionPropertyKey_MaxAllowedFrameQP, qp as CFNumber)
+            encodeQueue.async { [session] in
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: qp as CFNumber)
+            }
         }
     }
 
@@ -254,11 +330,15 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         guard status == kCMBlockBufferNoErr else { return nil }
         var isKeyframe = true
         var ltrToken: UInt64?
+        var averageQP: Int?
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]],
            let first = attachments.first {
             if let notSync = first[kCMSampleAttachmentKey_NotSync] as? Bool { isKeyframe = !notSync }
             if let token = first[kVTSampleAttachmentKey_RequireLTRAcknowledgementToken] as? NSNumber {
                 ltrToken = token.uint64Value
+            }
+            if let qp = first[sampleAttachmentAvgQP as CFString] as? NSNumber {
+                averageQP = qp.intValue
             }
         }
         var parameterSets: [Data] = []
@@ -266,7 +346,8 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
             parameterSets = Self.parameterSets(format, codec: codec)
             if parameterSets.isEmpty { return nil }
         }
-        return RemoteEncodedFrame(isKeyframe: isKeyframe, parameterSets: parameterSets, data: data, ltrToken: ltrToken)
+        return RemoteEncodedFrame(isKeyframe: isKeyframe, parameterSets: parameterSets, data: data,
+                                  ltrToken: ltrToken, averageQP: averageQP)
     }
 
     static func parameterSets(_ format: CMFormatDescription, codec: RemoteVideoCodec) -> [Data] {
@@ -303,5 +384,130 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
             sets.append(Data(bytes: pointer, count: size))
         }
         return sets
+    }
+}
+
+/// 硬件视频编码引擎的像素吞吐上限与核心数探测（对应 Apple `ScreensharingAgent` 的 `GetHEVCEncoderMaxSupportedFrameRate`）。
+///
+/// 在基础硬编会话上读取 `MaxEncoderPixelRate`（如 Apple Silicon 单核媒体引擎为 497,664,000 px/s，即 4K60 / 1440p120）与
+/// `NumberOfCores`，结合主控端屏幕刷新率（ProMotion 120 Hz / 普通 60 Hz）和当前流分辨率协商安全满帧率：
+/// - 分辨率在硬件 120 fps 吞吐预算内（如 2144×1206、折叠屏单屏、紧凑远程窗口）且主控端是 ProMotion 时放行 120 fps；
+/// - 4K / 5K 全屏超预算时自动收回到 60 fps（多路并发争用单核媒体引擎超限时进一步退到 30 fps），防止硬编队列积压涨延迟。
+nonisolated enum RemoteEncoderCapabilities {
+    struct HardwareLimits: Equatable, Sendable {
+        var maxPixelRate: Int64
+        var cores: Int
+    }
+
+    /// `AppleVideoEncoder`（`ave.hevc`）在 `VTSessionCopyProperty` 中只公开 `NumberOfCores`，不公开 `MaxEncoderPixelRate`。
+    /// 实测 Apple Silicon 单核硬编吞吐：
+    /// - HEVC 4:4:4（10-bit `xf44` / 8-bit `444f`）：约 470–560 Mpx/s（`2852×1604` 120Hz 协商通过；单核 4K `3840×2160` 4:4:4 自动钳回 60Hz 防积压，双核 Max/Ultra 放行 120Hz）。
+    /// - HEVC 4:2:0 / H.264：> 2,000 Mpx/s（4K/5K 120Hz 均游刃有余）。
+    static let default444PixelRatePerCore: Int64 = 560_000_000
+    static let default420PixelRatePerCore: Int64 = 2_000_000_000
+
+    private struct CacheKey: Hashable {
+        var codec: RemoteVideoCodec
+        var tenBit: Bool
+        var chroma444: Bool
+    }
+
+    private final class LimitsCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [CacheKey: HardwareLimits?] = [:]
+
+        func lookup(_ key: CacheKey) -> HardwareLimits?? {
+            lock.withLock { entries[key] }
+        }
+
+        func store(_ value: HardwareLimits?, for key: CacheKey) {
+            lock.withLock { entries[key] = value }
+        }
+    }
+
+    private static let cache = LimitsCache()
+
+    static func hardwareLimits(codec: RemoteVideoCodec, tenBit: Bool, chroma444: Bool) -> HardwareLimits? {
+        let key = CacheKey(codec: codec, tenBit: tenBit, chroma444: chroma444)
+        if let cached = cache.lookup(key) {
+            return cached
+        }
+        let probed = probeLimits(codec: codec, tenBit: tenBit, chroma444: chroma444)
+        cache.store(probed, for: key)
+        return probed
+    }
+
+    private static func probeLimits(codec: RemoteVideoCodec, tenBit: Bool, chroma444: Bool) -> HardwareLimits? {
+        let specification: [CFString: Any] = [
+            kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true,
+        ]
+        var session: VTCompressionSession?
+        guard VTCompressionSessionCreate(allocator: nil, width: 1920, height: 1080, codecType: codec.codecType,
+                                         encoderSpecification: specification as CFDictionary, imageBufferAttributes: nil,
+                                         compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
+                                         compressionSessionOut: &session) == noErr,
+              let session else { return nil }
+        defer { VTCompressionSessionInvalidate(session) }
+        if codec == .hevc {
+            if chroma444 {
+                let profile = (tenBit ? RemoteVideoEncoder.profileHEVCMain44410Value : RemoteVideoEncoder.profileHEVCMain444Value)
+                    as CFString
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile)
+            } else if tenBit {
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
+                                     value: kVTProfileLevel_HEVC_Main10_AutoLevel)
+            }
+            let depth = tenBit ? 10 : 8
+            VTSessionSetProperty(session, key: RemoteVideoEncoder.propertyOutputBitDepth as CFString, value: depth as CFNumber)
+        }
+        var coresRef: CFTypeRef?
+        var cores = 1
+        let coreStatus = withUnsafeMutablePointer(to: &coresRef) {
+            VTSessionCopyProperty(session, key: RemoteVideoEncoder.propertyNumberOfCores as CFString,
+                                  allocator: nil, valueOut: $0)
+        }
+        if coreStatus == noErr, let coresNumber = coresRef as? NSNumber, coresNumber.intValue > 0 {
+            cores = coresNumber.intValue
+        }
+        var maxRateRef: CFTypeRef?
+        let rateStatus = withUnsafeMutablePointer(to: &maxRateRef) {
+            VTSessionCopyProperty(session, key: RemoteVideoEncoder.propertyMaxEncoderPixelRate as CFString,
+                                  allocator: nil, valueOut: $0)
+        }
+        if rateStatus == noErr, let maxRateNumber = maxRateRef as? NSNumber, maxRateNumber.int64Value > 0 {
+            return HardwareLimits(maxPixelRate: maxRateNumber.int64Value, cores: cores)
+        }
+        let perCore = (codec == .hevc && chroma444) ? default444PixelRatePerCore : default420PixelRatePerCore
+        return HardwareLimits(maxPixelRate: Int64(cores) * perCore, cores: cores)
+    }
+
+    /// 纯规则：按流尺寸、主控端最高刷新率与硬件编码吞吐预算，给出协商后的满帧率（120 / 60 / 30）。
+    static func negotiatedFrameRate(width: Int, height: Int, requestedMax: Int?,
+                                    limits: HardwareLimits?, activeStreams: Int = 1) -> Int {
+        let requested = min(120, max(30, requestedMax ?? 60))
+        guard requested > 60 else {
+            guard let limits, limits.maxPixelRate > 0 else { return requested }
+            let shared = limits.cores <= 1 && activeStreams > 1
+                ? limits.maxPixelRate / Int64(activeStreams) : limits.maxPixelRate
+            let pixels = Int64(max(1, width * height))
+            if activeStreams > 1, shared < pixels * 45 { return 30 }
+            return requested >= 60 ? 60 : 30
+        }
+        guard let limits, limits.maxPixelRate > 0 else { return 60 }
+        let effectiveRate = limits.cores <= 1 && activeStreams > 1
+            ? limits.maxPixelRate / Int64(activeStreams) : limits.maxPixelRate
+        let pixels = Int64(max(1, width * height))
+        // Apple Silicon 单核媒体引擎名义 MaxEncoderPixelRate 为 497,664,000（4K60）：
+        // Duo 展开态 2852×1604（4.57 Mpx）折合 108.8 fps，之前乘 110 以 1.1% 之差误钳回 60 fps；按 96 fps 门槛既放行 Duo 120Hz，又把单核 4K（60.0）钳在 60Hz。
+        if effectiveRate >= pixels * 96 { return 120 }
+        if activeStreams > 1, effectiveRate < pixels * 45 { return 30 }
+        return 60
+    }
+
+    static func negotiatedFrameRate(codec: RemoteVideoCodec, width: Int, height: Int, tenBit: Bool, chroma444: Bool,
+                                    requestedMax: Int?, activeStreams: Int = 1) -> Int {
+        let limits = hardwareLimits(codec: codec, tenBit: tenBit, chroma444: chroma444)
+        return negotiatedFrameRate(width: width, height: height, requestedMax: requestedMax,
+                                   limits: limits, activeStreams: activeStreams)
     }
 }

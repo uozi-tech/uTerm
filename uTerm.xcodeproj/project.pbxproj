@@ -591,6 +591,7 @@
 				Core/Remote/RemoteIdentityStore.swift,
 				Core/Remote/RemoteKCP.swift,
 				Core/Remote/RemoteKeyMap.swift,
+				Core/Remote/RemoteLANDatagram.swift,
 				Core/Remote/RemoteLink.swift,
 				Core/Remote/RemoteLinkEstimator.swift,
 				Core/Remote/RemoteLinkFlow.swift,

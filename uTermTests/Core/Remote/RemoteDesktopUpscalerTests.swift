@@ -284,6 +284,109 @@ final class RemoteDesktopUpscalerTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.15)
         XCTAssertEqual(settled.values, [5], "帧还在来的时候不调；停下来只拿最后一张调一次")
     }
+
+    func test_diagonal_stroke_at_5x_zoom_reconstructs_straight_vector_contour_without_staircases() throws {
+        // 用 Core Graphics 绘制真实的 1:3 缓斜边黑白分界（最容易在 5× 放大后产生 15px 宽方块台阶的斜线角度）
+        let srcW = 160, srcH = 160
+        let bgra = buffer(srcW, srcH, kCVPixelFormatType_32BGRA)
+        CVPixelBufferLockBaseAddress(bgra, [])
+        if let ctx = CGContext(
+            data: CVPixelBufferGetBaseAddress(bgra),
+            width: srcW,
+            height: srcH,
+            bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(bgra),
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        ) {
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
+            ctx.setFillColor(CGColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: srcW, height: srcH))
+            ctx.setFillColor(CGColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1))
+            let path = CGMutablePath()
+            // CoreGraphics 原点在左下，画一条斜率 dx/dy = 1/3 的斜向半平面分界
+            path.move(to: CGPoint(x: 0, y: 0))
+            path.addLine(to: CGPoint(x: 52, y: 0))
+            path.addLine(to: CGPoint(x: 52.0 + Double(srcH) / 3.0, y: Double(srcH)))
+            path.addLine(to: CGPoint(x: 0, y: Double(srcH)))
+            path.closeSubpath()
+            ctx.addPath(path)
+            ctx.fillPath()
+        }
+        CVPixelBufferUnlockBaseAddress(bgra, [])
+
+        let source = convert(bgra, to: kCVPixelFormatType_444YpCbCr10BiPlanarFullRange)
+        let upscaler = RemoteDesktopUpscaler()
+        let vp = RemoteZoomViewport.State(
+            visible: .whole,
+            picturePixels: CGSize(width: srcW * 5, height: srcH * 5),
+            contentOrigin: .zero,
+            contentFraction: CGSize(width: 1, height: 1),
+            isPinching: false
+        )
+        let result = try XCTUnwrap(upscaler.upscaleZoomedImmediate(source, imageRegion: .whole, viewport: vp))
+        let outBGRA = convert(result.image, to: kCVPixelFormatType_32BGRA)
+        let outW = CVPixelBufferGetWidth(outBGRA), outH = CVPixelBufferGetHeight(outBGRA)
+        XCTAssertEqual(outW, srcW * 5)
+        XCTAssertEqual(outH, srcH * 5)
+
+        // 逐行测量 50% 亮度等值线的亚像素横坐标 x(y)，拟合直线后检查残差均方根误差（RMS）：
+        // 旧式覆盖率插值 + 锐化的台阶摆动 RMS > 0.9 px，Eikonal Vector-SDF 矢量重建应保持在亚像素级（< 0.45 px），且过渡带宽度紧致（< 2.5 px）。
+        CVPixelBufferLockBaseAddress(outBGRA, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(outBGRA, .readOnly) }
+        let base = CVPixelBufferGetBaseAddress(outBGRA)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(outBGRA)
+
+        var ys: [Double] = []
+        var xs: [Double] = []
+        var widths: [Double] = []
+        let mid = 0.5 * (0.08 + 0.95) * 255.0
+        for y in 120..<(outH - 120) {
+            var crossing: Double?
+            var x20: Double?
+            var x80: Double?
+            for x in 150..<(outW - 150) {
+                let v0 = Double(base[y * stride + x * 4 + 1])
+                let v1 = Double(base[y * stride + (x + 1) * 4 + 1])
+                if crossing == nil, v0 <= mid, v1 > mid {
+                    crossing = Double(x) + (mid - v0) / max(1e-6, v1 - v0)
+                }
+                if x20 == nil, v0 <= 70, v1 > 70 {
+                    x20 = Double(x) + (70 - v0) / max(1e-6, v1 - v0)
+                }
+                if x80 == nil, v0 <= 190, v1 > 190 {
+                    x80 = Double(x) + (190 - v0) / max(1e-6, v1 - v0)
+                }
+            }
+            if let crossing {
+                ys.append(Double(y))
+                xs.append(crossing)
+            }
+            if let x20, let x80 {
+                widths.append(x80 - x20)
+            }
+        }
+        XCTAssertGreaterThan(xs.count, 400)
+        let meanY = ys.reduce(0, +) / Double(ys.count)
+        let meanX = xs.reduce(0, +) / Double(xs.count)
+        var num = 0.0, den = 0.0
+        for i in 0..<ys.count {
+            num += (ys[i] - meanY) * (xs[i] - meanX)
+            den += (ys[i] - meanY) * (ys[i] - meanY)
+        }
+        let slope = num / den
+        var err2 = 0.0
+        for i in 0..<ys.count {
+            let predicted = meanX + slope * (ys[i] - meanY)
+            let diff = xs[i] - predicted
+            err2 += diff * diff
+        }
+        let rms = (err2 / Double(ys.count)).squareRoot()
+        let avgWidth = widths.reduce(0, +) / Double(max(1, widths.count))
+        XCTAssertLessThan(rms, 0.45, "5× 放大下 1:3 斜向等值线应接近理想直线、无周期波浪台阶（RMS = \(rms) px）")
+        XCTAssertLessThan(avgWidth, 2.5, "5× 放大下斜边过渡带应保持约 1 屏幕像素锐度、不糊边（20%..80% 宽度 = \(avgWidth) px）")
+    }
 }
 
 private final class Shown: @unchecked Sendable {

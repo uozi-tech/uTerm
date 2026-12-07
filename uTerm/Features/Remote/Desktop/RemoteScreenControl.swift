@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import IOKit.pwr_mgt
@@ -263,6 +264,8 @@ nonisolated enum RemoteUnlockTypist {
 protocol RemoteScreenController: AnyObject {
     var isLocked: Bool { get }
     var isCurtained: Bool { get }
+    /// Mac 此刻是否处在安全输入态（密码框聚焦 / `sudo` 等）。
+    var isSecureInputActive: Bool { get }
     /// 点亮显示器。
     func wake()
     /// 用密码解锁。打完密码、按回车之前调用 `beforeSubmit`（挂帘幕）：帘幕开着时按键进不了密码框。
@@ -279,11 +282,16 @@ protocol RemoteScreenController: AnyObject {
                           password: String?) async -> RemoteAuthPromptAttempt
 }
 
+extension RemoteScreenController {
+    var isSecureInputActive: Bool { false }
+}
+
 /// 生产实现：接到前面几个系统能力上。
 @MainActor
 final class LiveRemoteScreenController: RemoteScreenController {
     var isLocked: Bool { RemoteScreenLock.isLocked() }
     var isCurtained: Bool { RemoteCurtain.shared.isActive }
+    var isSecureInputActive: Bool { IsSecureEventInputEnabled() }
 
     var onLocalCurtainRelease: (() -> Void)? {
         get { RemoteCurtain.shared.onLocalRelease }

@@ -62,6 +62,13 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         return (flow.inPipe, flow.budget, flow.queuedBytes, flow.deliveryRate, flow.minimumRoundTripNanos)
     }
 
+    // 局域网伴随 UDP 媒体通道（`companionProbe` 只在 `queue` 上读写；`companionVideo` 经 `companionLock` 跨线程可读）。
+    private let companionLock = NSLock()
+    private var companionVideo: RemoteP2PTransport?
+    private var companionProbe: RemoteLANCompanionProbe?
+    private var pendingPeerUDPPort: UInt16?
+    private var companionWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
     // 存活判定（只在 `queue` 上读写）。
     private var lastReceived = DispatchTime.now()
     /// 上一次真的收到对端的东西。和 `lastReceived` 的区别：App 刚从挂起回来时心跳会把 `lastReceived` 拨到现在
@@ -190,6 +197,13 @@ nonisolated final class RemoteLink: @unchecked Sendable {
                 (self.transport as? RemoteP2PTransport)?.installMediaKeys(
                     .media(sessionSend: keys.send, sessionReceive: keys.receive))
                 self.isEstablished = true
+                if handshakeKeys == nil,
+                   hello.supports(RemoteFeature.lanMediaDatagrams),
+                   remote.supports(RemoteFeature.lanMediaDatagrams),
+                   let nw = self.transport as? RemoteNWTransport,
+                   let endpoints = nw.localAndRemoteEndpoints {
+                    self.startLANCompanion(endpoints: endpoints, sessionSend: keys.send, sessionReceive: keys.receive)
+                }
                 // 对端可能在我们装好密钥之前就发来了第一帧密文，它们还躺在缓冲里。
                 self.processFrames()
             }
@@ -399,14 +413,81 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         }
     }
 
-    /// 公网直连时视频走的不可靠通道。其余路径为 nil，视频还是普通消息。
+    /// 公网直连或局域网伴随 UDP 验证通过时，视频与声音走的数据报通道。其余路径为 nil，视频还是普通消息。
     var videoChannel: (any RemoteVideoDatagramChannel)? {
-        transport as? any RemoteVideoDatagramChannel
+        if let companion = companionLock.withLock({ companionVideo }) {
+            return companion
+        }
+        return transport as? any RemoteVideoDatagramChannel
     }
 
-    /// 链路现状（公网直连才有）。诊断和测试用。
+    /// 链路现状（公网直连或局域网伴随 UDP 才有）。诊断和测试用。
     var datagramLinkState: RemoteLinkState? {
-        (transport as? RemoteP2PTransport)?.linkState
+        if let companion = companionLock.withLock({ companionVideo }) {
+            return companion.linkState
+        }
+        return (transport as? RemoteP2PTransport)?.linkState
+    }
+
+    /// 若局域网伴随 UDP 正在跑双向连通性探测，最多等 `limit`；已就绪、未开启或超时都立即返回（超时则静默回退 TCP）。
+    func waitForCompanionVideo(limit: Duration) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async { [self] in
+                guard !isClosed, companionLock.withLock({ companionVideo }) == nil, companionProbe != nil else {
+                    continuation.resume()
+                    return
+                }
+                let id = UUID()
+                companionWaiters[id] = continuation
+                let millis = max(1, Int(limit.components.seconds * 1000)
+                                 + Int(limit.components.attoseconds / 1_000_000_000_000_000))
+                queue.asyncAfter(deadline: .now() + .milliseconds(millis)) { [weak self] in
+                    self?.companionWaiters.removeValue(forKey: id)?.resume()
+                }
+            }
+        }
+    }
+
+    private func startLANCompanion(endpoints: (local: NWEndpoint, remote: NWEndpoint),
+                                   sessionSend: SymmetricKey, sessionReceive: SymmetricKey) {
+        guard let socket = RemoteLANDatagramSocket(localEndpoint: endpoints.local, remoteEndpoint: endpoints.remote) else {
+            return
+        }
+        let checkKeys = RemoteDatagramKeys.lanCheck(sessionSend: sessionSend, sessionReceive: sessionReceive)
+        let controlKeys = RemoteDatagramKeys.lanControl(sessionSend: sessionSend, sessionReceive: sessionReceive)
+        let mediaKeys = RemoteDatagramKeys.media(sessionSend: sessionSend, sessionReceive: sessionReceive)
+        let probe = RemoteLANCompanionProbe(
+            socket: socket, checkKeys: checkKeys, controlKeys: controlKeys, mediaKeys: mediaKeys, queue: queue,
+            onVerified: { [weak self] media in
+                guard let self, !self.isClosed else {
+                    media.cancel()
+                    return
+                }
+                self.companionProbe = nil
+                media.onAuthenticatedActivity { [weak self] trip in self?.noteTransportActivity(pathTrip: trip) }
+                self.companionLock.withLock { self.companionVideo = media }
+                AppLogger.info("远控连接：局域网伴随 UDP 媒体通道已就绪（本机端口 \(socket.localPort)）",
+                               category: RemoteLog.category)
+                self.resumeCompanionWaiters()
+            },
+            onFailed: { [weak self] in
+                guard let self else { return }
+                self.companionProbe = nil
+                self.resumeCompanionWaiters()
+            }
+        )
+        companionProbe = probe
+        sendOnQueue(RemoteMessage(.lanDatagramPort, payload: probe.portPayload), countsTowardBackpressure: false)
+        if let port = pendingPeerUDPPort {
+            pendingPeerUDPPort = nil
+            probe.receivePeerPort(port)
+        }
+    }
+
+    private func resumeCompanionWaiters() {
+        let waiters = Array(companionWaiters.values)
+        companionWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
     }
 
     var canSendMore: Bool {
@@ -470,6 +551,16 @@ nonisolated final class RemoteLink: @unchecked Sendable {
                         guard let whole = try flow?.reassemble(message.payload) else { continue }
                         message = whole
                     }
+                }
+                if message.kind == .lanDatagramPort {
+                    if let port = RemoteLANCompanionProbe.decodePort(message.payload) {
+                        if let probe = companionProbe {
+                            probe.receivePeerPort(port)
+                        } else {
+                            pendingPeerUDPPort = port
+                        }
+                    }
+                    continue
                 }
                 if message.kind == .pong { lastReplyReceived = .now() }
                 if message.kind == .pong, let pingSentAt {
@@ -689,6 +780,14 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         readyWaiter = nil
         helloWaiter?.resume(throwing: error ?? RemoteProtocolError.closed)
         helloWaiter = nil
+        companionProbe?.cancel()
+        companionProbe = nil
+        let media = companionLock.withLock { () -> RemoteP2PTransport? in
+            defer { companionVideo = nil }
+            return companionVideo
+        }
+        media?.cancel()
+        resumeCompanionWaiters()
         transport.cancel()
         let pending = flowCompletions.values.compactMap(\.completion)
         flowCompletions.removeAll()

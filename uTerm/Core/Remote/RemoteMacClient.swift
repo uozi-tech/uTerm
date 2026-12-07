@@ -1315,6 +1315,7 @@ extension RemoteMacClient {
             throw connectionFailure
         }
         guard supportsDesktop else { throw RemoteDesktopError.macTooOld }
+        await link.waitForCompanionVideo(limit: .milliseconds(120))
         var request = request
         if let video = link.videoChannel, let prepareVideo {
             prepareVideo(video, link)

@@ -386,7 +386,28 @@ final class RemoteWindowInputTests: XCTestCase {
         XCTAssertEqual(guarded.points, [CGPoint(x: 300, y: 500)], "按下之前查一次，查的是按下的位置")
         injector.inject(.button(.left, down: false, clickCount: 1, x: 0.25, y: 0.5, modifiers: []))
         XCTAssertEqual(guarded.points.count, 1, "抬起不查")
-        XCTAssertEqual(posted.events.map(\.type), [.mouseMoved, .leftMouseDown, .leftMouseUp])
+        injector.inject(.scroll(dx: 0, dy: 0, phase: .began))
+        injector.inject(.scroll(dx: 0, dy: -20, phase: .changed))
+        XCTAssertEqual(guarded.points.count, 2, "应用窗口走全局通道时，双指滚动起手同样检查遮挡并提窗，滚动途中不重复查")
+        XCTAssertEqual(posted.events.map(\.type), [.mouseMoved, .leftMouseDown, .leftMouseUp, .scrollWheel, .scrollWheel])
+    }
+
+    func test_window_scroll_gesture_refreshes_once_on_began_and_locks_target_across_120hz_momentum() {
+        let (target, recorder) = makeTarget(front: true)
+        let point = CGPoint(x: 300, y: 300)
+        // 先热一次缓存，随后在 250ms 缓存期内弹出了菜单，紧接着双指起手滚动：
+        target.deliverMouse(mouse(.mouseMoved, at: point), at: point, phase: .hover)
+        XCTAssertEqual(recorder.listCount, 1)
+
+        // 起手 `.began` 必须现查一次（抓刚弹出的菜单/浮层），之后整个滚动与 120Hz 惯性跨过多次 250ms 也不再阻塞查询系统窗口表。
+        target.deliverScroll(wheel(at: point), at: point, phase: .began)
+        XCTAssertEqual(recorder.listCount, 2)
+        for phase in [RemoteScrollPhase.changed, .changed, .ended, .momentumBegan, .momentum, .momentum, .momentumEnded] {
+            recorder.clock += RemoteWindowInputTarget.windowListLifetimeNanos + 10_000_000
+            target.deliverScroll(wheel(at: point), at: point, phase: phase)
+        }
+        XCTAssertEqual(recorder.listCount, 2, "整段滚动 + 120Hz 惯性期间零额外 CGWindowList 查询")
+        XCTAssertEqual(recorder.events.filter { $0.type == .scrollWheel }.count, 8)
     }
 
     // MARK: - 窗口表上的规则

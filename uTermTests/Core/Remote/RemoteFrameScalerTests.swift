@@ -86,6 +86,50 @@ final class RemoteFrameScalerTests: XCTestCase {
         }
     }
 
+    func test_metal_lanczos_scaler_matches_linear_lanczos_across_formats_and_crop() throws {
+        let formats: [OSType] = [
+            kCVPixelFormatType_444YpCbCr10BiPlanarFullRange,
+            kCVPixelFormatType_444YpCbCr8BiPlanarFullRange,
+            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        ]
+        let gray = Self.bgra(width: 1280, height: 720) { _, _ in 128 }
+        for format in formats {
+            let metal = try XCTUnwrap(RemoteMetalLanczosScaler(width: 960, height: 540, outputFormat: format))
+            let output = try XCTUnwrap(metal.scale(gray))
+            XCTAssertEqual(CVPixelBufferGetWidth(output), 960)
+            XCTAssertEqual(CVPixelBufferGetHeight(output), 540)
+            XCTAssertEqual(CVPixelBufferGetPixelFormatType(output), format)
+            XCTAssertEqual(CVBufferCopyAttachment(output, kCVImageBufferColorPrimariesKey, nil) as? String,
+                           kCVImageBufferColorPrimaries_P3_D65 as String)
+            XCTAssertEqual(CVBufferCopyAttachment(output, kCVImageBufferYCbCrMatrixKey, nil) as? String,
+                           kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String)
+            XCTAssertEqual(CVBufferCopyAttachment(output, kCVImageBufferTransferFunctionKey, nil) as? String,
+                           kCVImageBufferTransferFunction_sRGB as String)
+        }
+
+        let metal8 = try XCTUnwrap(RemoteMetalLanczosScaler(width: 2144, height: 1206,
+                                                            outputFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))
+        let ciLanczos = try XCTUnwrap(RemoteFrameScaler(width: 2144, height: 1206,
+                                                        outputFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))
+        let blocks = Self.bgra(width: 2560, height: 1440) { x, _ in x < 1280 ? 40 : 210 }
+        let metalOut = try XCTUnwrap(metal8.scale(blocks))
+        let ciOut = try XCTUnwrap(ciLanczos.scale(blocks))
+        for columns in [200..<800, 1300..<1900] {
+            XCTAssertEqual(Self.lumaMean(metalOut, columns: columns), Self.lumaMean(ciOut, columns: columns), accuracy: 1.5)
+        }
+
+        // 线性光抑制混叠：硬件 sRGB 纹理解码后再做 Lanczos-3，1px 黑白条纹残留同样显著低于 gamma 空间滤波。
+        let stripes = Self.bgra(width: 2560, height: 1440) { x, _ in x % 2 == 0 ? 0 : 255 }
+        let metalSpread = Self.lumaSpread(try XCTUnwrap(metal8.scale(stripes)))
+        let gammaSpread = Self.lumaSpread(try Self.gammaSpaceLanczos(stripes, width: 2144, height: 1206))
+        XCTAssertLessThan(metalSpread, gammaSpread * 0.85)
+
+        // 裁剪子区域（只取右半亮区）：整张输出应全是亮区亮度。
+        let cropped = try XCTUnwrap(metal8.scale(blocks, crop: CGRect(x: 1400, y: 200, width: 1000, height: 800)))
+        XCTAssertEqual(Self.lumaMean(cropped, columns: 200..<1900), 16 + 219 * 210 / 255, accuracy: 2)
+    }
+
     // MARK: - 夹具
 
     private static func bgra(width: Int, height: Int, value: (Int, Int) -> UInt8) -> CVPixelBuffer {
