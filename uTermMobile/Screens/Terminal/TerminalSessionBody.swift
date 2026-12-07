@@ -228,37 +228,48 @@ struct TerminalSessionBody: View {
         Self.adaptiveFontSize(width: width)
     }
 
+    /// 连接失败页：一块内容在会话区里上下、左右居中，放不下时可以滚动。
+    /// 左右按整块屏幕居中，不按安全区：横屏时侧边的安全区（Duo 的状态栏那一列、刘海）只在一边，
+    /// 在安全区里居中整块内容会偏向另一边。做法是在没有安全区的那一侧补上两边的差，内容仍不进安全区。
     private func failedView(_ msg: String) -> some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                MIcon(name: "warn", size: 38, color: M.danger, weight: .light)
-                    .frame(width: 80, height: 80)
-                    .background(M.danger.opacity(0.10)).clipShape(Circle())
-                Text("连接失败 · \(tab.host.name)").font(M.sans(18, weight: .semibold)).foregroundStyle(M.text)
-                Text(msg)
-                    .font(M.sans(14)).foregroundStyle(M.text2)
-                    .multilineTextAlignment(.center).lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 340)
-                HStack(spacing: 10) {
-                    MBtn(title: String(localized: "拷贝错误"), icon: "copy", kind: .secondary, height: 44) {
-                        UIPasteboard.general.string = msg
-                    }.fixedSize()
-                    if tab.controller.canReconnect {
-                        MBtn(title: String(localized: "关闭"), kind: .secondary, height: 44, action: onClose).fixedSize()
-                        MBtn(title: String(localized: "重试"), kind: .tinted, height: 44) {
-                            if let onRetry { onRetry() } else { tab.controller.restart() }
-                        }.fixedSize()
-                    } else {
-                        MBtn(title: String(localized: "关闭"), kind: .tinted, height: 44, action: onClose).fixedSize()
-                    }
-                }
-                .padding(.top, 6)
+        GeometryReader { geo in
+            let skew = geo.safeAreaInsets.trailing - geo.safeAreaInsets.leading
+            ScrollView {
+                failedContent(msg)
+                    .padding(.horizontal, 28).padding(.vertical, 40)
+                    .padding(.leading, max(skew, 0)).padding(.trailing, max(-skew, 0))
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 56).padding(.horizontal, 28).padding(.bottom, 40)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
+    }
+
+    private func failedContent(_ msg: String) -> some View {
+        VStack(spacing: 16) {
+            MIcon(name: "warn", size: 38, color: M.danger, weight: .light)
+                .frame(width: 80, height: 80)
+                .background(M.danger.opacity(0.10)).clipShape(Circle())
+            Text("连接失败 · \(tab.host.name)").font(M.sans(18, weight: .semibold)).foregroundStyle(M.text)
+            Text(msg)
+                .font(M.sans(14)).foregroundStyle(M.text2)
+                .multilineTextAlignment(.center).lineSpacing(3)
+                .textSelection(.enabled)
+                .frame(maxWidth: 340)
+            HStack(spacing: 10) {
+                MBtn(title: String(localized: "拷贝错误"), icon: "copy", kind: .secondary, height: 44) {
+                    UIPasteboard.general.string = msg
+                }.fixedSize()
+                if tab.controller.canReconnect {
+                    MBtn(title: String(localized: "关闭"), kind: .secondary, height: 44, action: onClose).fixedSize()
+                    MBtn(title: String(localized: "重试"), kind: .tinted, height: 44) {
+                        if let onRetry { onRetry() } else { tab.controller.restart() }
+                    }.fixedSize()
+                } else {
+                    MBtn(title: String(localized: "关闭"), kind: .tinted, height: 44, action: onClose).fixedSize()
+                }
+            }
+            .padding(.top, 6)
+        }
     }
 }
