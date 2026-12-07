@@ -109,7 +109,7 @@ struct TerminalSessionBody: View {
     var onRetry: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     /// 终端区域的底色（头部 / 键盘条之外的留白随终端底色）。日间白底、暗夜卡面色 #1C1C1E（即 `M.surface`）：
-    /// 终端与上下的标签条、键盘条铺同一个面，只靠 hairline 分区。
+    /// 终端与上下的标签条、键盘条铺同一个面，中间不画线（标签、键帽自己有底）。
     private var terminalBg: Color {
         Color(uiColor: TerminalColorScheme.resolve(dark: colorScheme == .dark).backgroundColor)
     }

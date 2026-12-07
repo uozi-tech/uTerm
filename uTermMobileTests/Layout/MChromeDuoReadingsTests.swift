@@ -118,26 +118,6 @@ final class MChromeDuoReadingsTests: XCTestCase {
         XCTAssertNil(phone.statusColumnControlCenter)
     }
 
-    /// 分区线顶着侧列的一端渐隐（实机反馈：标签条、键盘条的线在状态栏那一列前戛然而止）。
-    func testHairlinesFadeWhereTheyMeetTheSideColumn() {
-        // 展开横屏：侧列在右，正文 0…867。
-        let open = unfoldedLandscape
-        XCTAssertEqual(open.hairlineFade(line: CGRect(x: 0, y: 54, width: 867, height: 1)), MHairlineFade(maxX: true))
-        // 分屏：靠里的那一格不顶着侧列，不淡；靠侧列的那一格淡右端。
-        XCTAssertEqual(open.hairlineFade(line: CGRect(x: 0, y: 54, width: 433, height: 1)), MHairlineFade())
-        XCTAssertEqual(open.hairlineFade(line: CGRect(x: 434, y: 54, width: 433, height: 1)), MHairlineFade(maxX: true))
-        // 折叠横握：侧列在左，正文 84…678，淡左端。
-        XCTAssertEqual(foldedLandscape.hairlineFade(line: CGRect(x: 84, y: 54, width: 594, height: 1)),
-                       MHairlineFade(minX: true))
-        // 折叠竖握：侧列在右。
-        XCTAssertEqual(foldedPortrait.hairlineFade(line: CGRect(x: 0, y: 54, width: 382, height: 1)),
-                       MHairlineFade(maxX: true))
-        // 没有侧列（普通 iPhone）、还没量到：线画到头。
-        let phone = chrome(screen: CGSize(width: 402, height: 874), top: 62, occlusion: [], verticalBar: nil)
-        XCTAssertEqual(phone.hairlineFade(line: CGRect(x: 0, y: 116, width: 402, height: 1)), MHairlineFade())
-        XCTAssertEqual(open.hairlineFade(line: .zero), MHairlineFade())
-    }
-
     func testUnfoldedLandscapeColumnSitsBelowTheStatusBar() throws {
         let g = unfoldedLandscape
         XCTAssertEqual(g.statusBar, CGRect(x: 867, y: 0, width: 84, height: 124))

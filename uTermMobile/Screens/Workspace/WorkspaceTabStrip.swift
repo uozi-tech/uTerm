@@ -197,9 +197,10 @@ struct WorkspaceTabStrip: View {
         .padding(.horizontal, 5)
         // Duo：竖屏时这一条上移进状态栏那一行（让出状态栏），横屏 / 折叠时左上角避开圆角。
         .mAvoidsStatusBar(minHeight: Self.height)
-        // 与终端同一个工作面（M.surface = 终端底色），只用底边 hairline 分区。
+        // 与终端同一个工作面（M.surface = 终端底色），底边不画线：靠标签胶囊、玻璃钮自己的底和上下留白分区。
+        // 原来有一条 hairline：Duo 侧列和正文同底、中间没有边界，线画到列边前硬生生断掉（实机反馈），
+        // 又不能接着画过去（正好横穿状态栏图标）。标签标题因此用非等宽字，和下面等宽的终端输出分开。
         .background(M.surface)
-        .overlay(alignment: .bottom) { MBarHairline() }
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .named(Self.coordinateSpace))
         } action: { frame in
@@ -485,7 +486,8 @@ struct WorkspaceTabChip: View {
             }
             Text(tab.title)
                 // 胶囊定高：字号到辅助功能档不再变大（同系统标签栏）。
-                .font(M.mono(12.5, upTo: M.barTextLimit))
+                // 非等宽、粗细不随前后台变（变了宽度会跳）：标签条和终端之间没有线，等宽的标题会像一行终端输出。
+                .font(M.sans(13, weight: .medium, upTo: M.barTextLimit))
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
                 // 长标题（shell 设的 OSC 标题常带整条路径）截断，别一枚标签占掉整条。
