@@ -279,6 +279,12 @@ private struct MobileConsoleBanner: View {
 /// 和系统的动画来回抢，记录上下抖好几下；动画停在被拽上去的位置时又被当成「用户翻上去了」，下次弹键盘就不跟了。
 /// 现在跟着的时候让滚动视图自己把底边钉住（尺寸变了按底部对齐，`.sizeChanges`），键盘动完再看一眼补滚；
 /// 「还跟不跟」只在用户自己拖过之后判，动画、程序滚动停下来不算。
+///
+/// 键盘在动的那一段不拿「离底多远」判跟不跟（2026-12-07 用户报，Duo 录屏）：可见区正被键盘挤矮，这时量出来的带着键盘
+/// 那一截。把记录甩回底部、回弹还没停稳就点输入框，滚动是在键盘起来之后才停的，停下那一刻被判成「离底 286pt、没在底部」，
+/// 之后怎么弹键盘都不跟。改成：可见区变的那一刻，变之前眼前是底部就跟；键盘动完再按停稳的位置看一次。
+/// 同一份录屏的第一段（记录原地不动，键盘到位才跳到底）是另一回事：`.sizeChanges` 的贴底只在正好停在最底下时管用，
+/// 见 `onScrollGeometryChange` 里的说明。
 struct MobileConsoleTranscript: View {
     let chat: ConsoleRemoteChat
     @State private var position = ScrollPosition(edge: .bottom)
@@ -292,6 +298,10 @@ struct MobileConsoleTranscript: View {
     @State private var keyboardSettle: Task<Void, Never>?
     /// 这一段滚动是用户的手（拖动、甩出去的减速）带起来的：停下时才据此判还跟不跟底部。
     @State private var userScrolling = false
+    /// 手指正按在记录上（拖着）。松手之后的减速、回弹不算。
+    @State private var fingerDown = false
+    /// 上一次带着动画追到底是什么时候发起的（可见区变了、贴底没管用时）。
+    @State private var catchUp: ContinuousClock.Instant?
     /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
     @State private var lastSeenID: String?
     /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」（`ConsolePendingCards`）。
@@ -335,16 +345,39 @@ struct MobileConsoleTranscript: View {
         // 同一帧里完成，不靠事后补滚。翻上去看旧的时候不钉（照默认按顶边），新消息来了不推着内容走。
         .defaultScrollAnchor(followsTail ? .bottom : nil, for: .sizeChanges)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            Self.gap(geometry)
-        } action: { _, gap in
-            bottomGap = gap
-        }
-        // 内容高、视口大小、底部垫的高度变了（新内容、图片、转屏、键盘）：跟着的时候补滚。不看偏移，滚动本身不触发。
         .onScrollGeometryChange(for: Layout.self) { geometry in
             Layout(contentHeight: geometry.contentSize.height, container: geometry.containerSize,
-                   bottomInset: geometry.contentInsets.bottom)
-        } action: { _, _ in
+                   bottomInset: geometry.contentInsets.bottom, gap: Self.gap(geometry))
+        } action: { old, new in
+            bottomGap = new.gap
+            let viewportChanged = old.container != new.container || old.bottomInset != new.bottomInset
+            // 只是滚动了（偏移变了）：不用管。
+            guard viewportChanged || old.contentHeight != new.contentHeight else { return }
+            // 可见区变了（键盘、输入框长高、转屏）：变之前眼前就是底部的，接着跟——包括甩回底部、回弹还没停稳的。
+            // 要用变之前的读数：变之后量的带着键盘那一截，键盘的通知到的时候也已经是变之后了。
+            // 手指还按在记录上不算：那是拖动记录收键盘，人正在往上翻。
+            if viewportChanged, !fingerDown, old.gap <= Self.followTolerance {
+                followsTail = true
+                // 剩下的那点减速、回弹不再算用户的滚动：停下来时不重判。
+                userScrolling = false
+                lastSeenID = chat.items.last?.id
+            }
+            // 跟着，可见区变高变矮了（键盘起落、输入框长高；转屏连宽也变，走下面的补滚），这次排版却没落在最后一条上：
+            // `.sizeChanges` 的贴底只在变之前正好停在最底下、且排版那一刻已经跟着时才管用。差几点（Duo 上试的 20pt）、
+            // 或者这一趟才判定要跟的，记录都留在原地，被输入框和键盘盖住，等键盘动完才一下跳过去（2026-12-07 录屏第一段，
+            // Duo 上量到压进去 285pt、停 0.9 秒）。当场带着和键盘一样的动画滚到底，和输入框一起上去。
+            if viewportChanged, followsTail, new.gap > 1, old.container.width == new.container.width {
+                // 一趟只发起一次：输入框的边距跟着键盘做动画，可见区每帧都在变，每帧重新发起的话动画永远在起步。
+                // 键盘带的有「键盘动完」那一次补滚；输入框长高的、没赶上键盘通知的（键盘还在收就打开这一页）没有，
+                // 动画走完自己核一次。动画途中又变了也重新约一次：中间可能被新内容的补滚顶掉过。
+                pinToBottom(after: .milliseconds(450))
+                let now = ContinuousClock.now
+                if let catchUp, now - catchUp < .milliseconds(400) { return }
+                catchUp = now
+                withAnimation(MobileConsoleComposerDock.keyboardAnimation) { position.scrollTo(edge: .bottom) }
+                return
+            }
+            // 内容高、视口大小、底部垫的高度变了（新内容、图片、转屏、键盘）：跟着的时候补滚。
             if followsTail, !keyboardMoving { pinToBottom() }
         }
         .onScrollPhaseChange { _, phase, context in
@@ -352,18 +385,18 @@ struct MobileConsoleTranscript: View {
             case .tracking, .interacting:
                 followsTail = false
                 userScrolling = true
+                fingerDown = true
                 pinning?.cancel()
             case .idle:
+                fingerDown = false
                 // 只认用户拖完、甩完停下来的；键盘带着滚动位置动画、程序滚到底停下来时不改主意。
                 guard userScrolling else { return }
                 userScrolling = false
-                followsTail = Self.gap(context.geometry) <= Self.followTolerance
-                if followsTail {
-                    lastSeenID = chat.items.last?.id
-                    pinToBottom()
-                }
+                // 键盘还在动：可见区正在变，这时量的「离底多远」带着键盘那一截。键盘动完再看（`keyboardWillMove`）。
+                guard !keyboardMoving else { return }
+                followIfAtBottom(gap: Self.gap(context.geometry))
             default:
-                break
+                fingerDown = false
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
@@ -413,6 +446,8 @@ struct MobileConsoleTranscript: View {
 
     /// 键盘要动了：先别补滚（底边由 `.sizeChanges` 钉着），等它动完再看一眼。键盘连着动几次（候选栏出来、换输入法）
     /// 从最后一次算起。
+    ///
+    /// 这一趟跟不跟，在可见区变的那一刻按变之前的位置定（见上面的 `onScrollGeometryChange`）。
     private func keyboardWillMove(duration: Double?) {
         keyboardMoving = true
         pinning?.cancel()
@@ -422,7 +457,22 @@ struct MobileConsoleTranscript: View {
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
             keyboardMoving = false
-            if followsTail { pinToBottom() }
+            if followsTail {
+                pinToBottom()
+            } else if !userScrolling {
+                // 没跟着，可键盘动完之后眼前是底部（拖动记录收了键盘，可见区变高，剩下的那截全露出来了）：接着跟。
+                // 手还在滚的留给停下来那一刻判。
+                followIfAtBottom(gap: bottomGap)
+            }
+        }
+    }
+
+    /// 停稳之后按「离底多远」定跟不跟。
+    private func followIfAtBottom(gap: CGFloat) {
+        followsTail = gap <= Self.followTolerance
+        if followsTail {
+            lastSeenID = chat.items.last?.id
+            pinToBottom()
         }
     }
 
@@ -430,6 +480,8 @@ struct MobileConsoleTranscript: View {
         var contentHeight: CGFloat
         var container: CGSize
         var bottomInset: CGFloat
+        /// 内容底边离可见区底边多远（`gap(_:)`）。
+        var gap: CGFloat
     }
 
     /// 内容底边离可见区底边多远。`containerSize` 是已经扣掉底部垫的那一截（输入区、键盘）之后的可见区，不能再把
@@ -452,9 +504,10 @@ struct MobileConsoleTranscript: View {
     }
 
     /// 滚到底。懒栈按估计的行高排，从远处一步跳过去常常差一截，排好之后再量：不在底部就再滚，直到落准或者用户接手。
-    private func pinToBottom() {
+    private func pinToBottom(after delay: Duration = .zero) {
         pinning?.cancel()
         pinning = Task { @MainActor in
+            if delay > .zero { try? await Task.sleep(for: delay) }
             for _ in 0 ..< 8 {
                 guard followsTail, !keyboardMoving, !Task.isCancelled else { return }
                 // 已经在底部就不滚（滚动视图自己钉着底边，多滚一次只会和它抢）。
@@ -1290,7 +1343,7 @@ struct MobileConsoleComposerDock: ViewModifier {
     @State private var keyboardUp = false
 
     /// 键盘的起落接近临界阻尼的弹簧（Duo 录屏逐帧量的：第 3–4 帧最快，之后每帧约 ×0.74）。
-    private static let keyboardAnimation = Animation.spring(response: 0.3, dampingFraction: 1)
+    static let keyboardAnimation = Animation.spring(response: 0.3, dampingFraction: 1)
 
     /// 键盘（或者外接键盘时底下那条快捷栏）占着屏幕底边：这时安全区是它，不是 Home 指示条。
     nonisolated static func keyboardTakesBottom(frame: CGRect, screenHeight: CGFloat) -> Bool {
