@@ -167,6 +167,9 @@ nonisolated struct RemoteLinkEstimator {
     private var foundCeiling = false
     private(set) var lossRate = 0.0
     private(set) var ecnCERate = 0.0
+    /// 已经为之退避过的 `ECN-CE` 累计数：`ecnCERate` 是一秒窗口里的比例，一次标记会在窗口里留一整秒，
+    /// 只有出现新的标记才再退一次，不然每份报告都按同一批标记再收一截。
+    private var ecnCEHandled: UInt64 = 0
     private(set) var pacingRate: Double
 
     private static let sentCapacity = 8192
@@ -324,8 +327,9 @@ nonisolated struct RemoteLinkEstimator {
             // 这一轮的样本都是排着队量的，留着会连续误判。
             trips.removeAll()
             rates.removeAll()
-        } else if ecnCERate > 0, sentRate >= 31_250 {
+        } else if ecnCERate > 0, sentRate >= 31_250, let markedCE = reports.last?.ecnCE, markedCE > ecnCEHandled {
             // L4S / ECN 比例退避：路由器或 AP 提前打上 CE 标记时按标记比例小幅收节奏，不等队列积高 40 ms。
+            ecnCEHandled = markedCE
             let factor = max(config.backoff, 1.0 - 0.5 * ecnCERate)
             let delivered = deliveryRate
             pacingRate = delivered > 0 ? min(pacingRate * factor, delivered * max(factor, config.backoff)) : pacingRate * factor

@@ -170,6 +170,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     let fullFrameRate: Int
     /// 4:4:4 主流最近一帧平均 QP 不高于此值、且采集无需 Lanczos 重缩时，静止画面已足够锐利，跳过旁路精修省掉第二套编码会话。
     static let chroma444SharpQP = 20
+    static func qualityFloor(chroma444: Bool) -> Int {
+        chroma444 ? RemoteQualityCap.chroma444Floor : RemoteQualityCap.floor
+    }
     let stats = RemoteDesktopStreamerStats()
 
     /// 公网直连时视频走的不可靠通道；nil = 视频是 `link` 上的普通消息。
@@ -319,14 +322,11 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.clipboard = clipboard
         self.onFirstInput = onFirstInput
         self.onSourceStopped = onSourceStopped
-        let config = RemoteRateController.config(width: width, height: height, path: path, paced: video != nil,
-                                                 fullFrameRate: self.fullFrameRate)
         let now = DispatchTime.now().uptimeNanoseconds
-        rate = RemoteRateController(config: config,
-                                    initialBitrate: RemoteRateController.initialBitrate(width: width, height: height, path: path),
-                                    now: now)
+        rate = RemoteRateController(width: width, height: height, path: path, paced: video != nil,
+                                    fullFrameRate: self.fullFrameRate, now: now)
         pacer.maxEncoderInflight = RemoteDesktopPacer<RemoteCapturedFrame>.hardwareEncoderQueueLimit
-        quality = RemoteQualityCap(now: now, floor: chroma444 ? RemoteQualityCap.chroma444Floor : RemoteQualityCap.floor)
+        quality = RemoteQualityCap(now: now, floor: Self.qualityFloor(chroma444: chroma444))
     }
 
     /// 建编码器、开采集。采集出的帧在 `activate` 之前只留最新一张，不编码不发送。
@@ -635,7 +635,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         func percentile(_ p: Double) -> Double {
             trips.isEmpty ? 0 : Double(trips[min(trips.count - 1, Int(Double(trips.count) * p))]) / 1e6
         }
-        let avgQPText = (lastObservedAverageQP ?? quality.lastAverageQP).map(String.init) ?? "—"
+        let avgQPText = lastObservedAverageQP.map(String.init) ?? "—"
         let chromaText = encoder?.chroma444 == true ? " 4:4:4" : ""
         let encoderDropsDelta = current.encoderDrops - last.stats.encoderDrops
         let message = String(format: "桌面码控%@：目标 %.1f Mbps（编码器 %.1f）%d fps（编码器按 %d）｜采集 %.1f fps，实发 %.1f fps %.1f Mbps"
@@ -881,7 +881,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
               now &- lastCaptureNanos >= Self.refineDelayNanos else { return }
         let rescaled = source.refinedImage(of: lastFrame.image)
         if encoder?.chroma444 == true, rescaled == nil, !hasUnrefinedHighQP,
-           let avgQP = (lastObservedAverageQP ?? self.quality.lastAverageQP), avgQP <= Self.chroma444SharpQP {
+           let avgQP = lastObservedAverageQP, avgQP <= Self.chroma444SharpQP {
             // 主流已是 4:4:4 且没有遗留高 QP 运动帧（也没经双线性快缩）：画面本身已达无损级锐度，省掉建旁路编码器与发大帧。
             refined = true
             return
@@ -890,7 +890,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         refined = true
         // 采集要再缩一截时运动帧用的是快缩法：精修换成来源从原始采集用 Lanczos 重缩的那张（采集时刻不变，
         // `encodeStill` 据此判断画面变没变）。
-        let still = (rescaled ?? source.refinedImage(of: frame.image))
+        let still = rescaled
             .map { RemoteCapturedFrame(image: $0, captureNanos: frame.captureNanos, change: frame.change,
                                        region: RemoteFrameRegionTag.region(of: $0)) } ?? frame
         if sidecarRefine {
@@ -1279,12 +1279,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 self.width = width
                 self.height = height
                 // 码率上下限按像素数定：按新尺寸重来。旁路精修的编码器按旧尺寸建的，放掉，下次精修时再建。
-                let config = RemoteRateController.config(width: width, height: height, path: path, paced: video != nil,
-                                                         fullFrameRate: fullFrameRate)
-                let now = DispatchTime.now().uptimeNanoseconds
-                rate = RemoteRateController(config: config,
-                                            initialBitrate: RemoteRateController.initialBitrate(width: width, height: height, path: path),
-                                            now: now)
+                rate = RemoteRateController(width: width, height: height, path: path, paced: video != nil,
+                                            fullFrameRate: fullFrameRate, now: DispatchTime.now().uptimeNanoseconds)
                 appliedRate = rate.bitrate
                 stats.setBitrate(rate.bitrate)
                 stillEncoderRelease?.cancel()
@@ -1296,7 +1292,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 hasUnrefinedHighQP = false
                 lastObservedAverageQP = nil
                 quality = RemoteQualityCap(now: DispatchTime.now().uptimeNanoseconds,
-                                           floor: chroma444 ? RemoteQualityCap.chroma444Floor : RemoteQualityCap.floor)
+                                           floor: Self.qualityFloor(chroma444: chroma444))
                 pendingScale = nil
                 rebuildEncoder(scale: scaleSelector.current, from: scaleSelector.current, pacingRate: linkState?.pacingRate ?? 0)
                 source.retarget(display: display, width: width, height: height)

@@ -260,8 +260,9 @@ nonisolated struct RemoteRateController: Equatable {
         baselineBucketStart = now
     }
 
-    init(width: Int, height: Int, path: RemoteLinkPath = .localNetwork, paced: Bool = false, now: UInt64) {
-        self.init(config: Self.config(width: width, height: height, path: path, paced: paced),
+    init(width: Int, height: Int, path: RemoteLinkPath = .localNetwork, paced: Bool = false, fullFrameRate: Int = 60,
+         now: UInt64) {
+        self.init(config: Self.config(width: width, height: height, path: path, paced: paced, fullFrameRate: fullFrameRate),
                   initialBitrate: Self.initialBitrate(width: width, height: height, path: path), now: now)
     }
 
@@ -511,8 +512,6 @@ nonisolated struct RemoteQualityCap: Equatable {
 
     let floor: Int
     private(set) var maxQP = Self.unrestricted
-    /// 最近一帧主流编码器在附件里回报的真实平均 QP（`EncodedFrameAvgQP`）。
-    private(set) var lastAverageQP: Int?
     private var windowStart: UInt64
     private var frames = 0
     private var drops = 0
@@ -530,11 +529,8 @@ nonisolated struct RemoteQualityCap: Equatable {
                          targetBitrate: Int, frameRate: Int, now: UInt64) -> Bool {
         frames += 1
         if let encodedBytes { bytes += encodedBytes } else { drops += 1 }
-        if let averageQP {
-            lastAverageQP = averageQP
-            if keyframe || (change ?? 1) >= Self.significantChange {
-                windowMaxAverageQP = max(windowMaxAverageQP ?? averageQP, averageQP)
-            }
+        if let averageQP, keyframe || (change ?? 1) >= Self.significantChange {
+            windowMaxAverageQP = max(windowMaxAverageQP ?? averageQP, averageQP)
         }
         let frameBudget = Double(targetBitrate) / 8 / Double(max(1, frameRate))
         let oversize = !keyframe && Double(encodedBytes ?? 0) > frameBudget * Self.oversizeFactor

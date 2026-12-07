@@ -181,6 +181,11 @@ final class RemoteDesktopCanvasNSView: NSView {
     func update(transitionToken token: Int) {
         guard token != appliedTransitionToken else { return }
         appliedTransitionToken = token
+        addResizeFade()
+    }
+
+    /// 画面换尺寸时让新旧画面交叉淡入。
+    private func addResizeFade() {
         let fade = CATransition()
         fade.type = .fade
         fade.duration = 0.16
@@ -194,13 +199,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         let hadPreviousContent = session.state == .streaming && !session.awaitingFirstFrame
             && viewport.viewSize.width > 0 && viewport.contentSize != CGSize(width: 16, height: 10)
         viewport.contentSize = size
-        if hadPreviousContent {
-            let fade = CATransition()
-            fade.type = .fade
-            fade.duration = 0.16
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            pictureLayer.add(fade, forKey: "remoteResizeFade")
-        }
+        if hadPreviousContent { addResizeFade() }
         applyFit()
         fitWindowOnce()
         refreshCapture()
@@ -342,7 +341,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         }
         RemoteDesktopRegionPlacement.layout(regionSpace, in: CGRect(origin: .zero, size: frame.size))
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        zoomViewport.syncCanvasLayout(pictureFrame: frame, UnzoomedFitSize: frame.size,
+        zoomViewport.syncCanvasLayout(pictureFrame: frame, unzoomedFitSize: frame.size,
                                       viewBounds: bounds, zoom: zoom, displayScale: scale,
                                       contentOrigin: contentOrigin, contentFraction: contentFraction,
                                       upscaler: upscaler)

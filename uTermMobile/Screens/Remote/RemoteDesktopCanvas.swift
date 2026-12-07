@@ -461,7 +461,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
                                     width: videoWidth, height: videoHeight)
         displayLayer.applyRemoteDesktopCorners(viewport.pictureCorners)
         RemoteDesktopRegionPlacement.layout(regionSpace, in: pictureView.bounds)
-        zoomViewport.syncCanvasLayout(pictureFrame: frame, UnzoomedFitSize: viewport.contentFrame.size,
+        zoomViewport.syncCanvasLayout(pictureFrame: frame, unzoomedFitSize: viewport.contentFrame.size,
                                       viewBounds: bounds, zoom: viewport.zoom, displayScale: effectiveDisplayScale,
                                       contentOrigin: contentOrigin, contentFraction: contentFraction,
                                       upscaler: upscaler)

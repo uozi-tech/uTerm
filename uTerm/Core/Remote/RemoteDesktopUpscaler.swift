@@ -93,13 +93,16 @@ nonisolated final class RemoteZoomViewport: @unchecked Sendable {
 
     @MainActor
     func cancel() {
-        lock.withLock { debounceTask }?.cancel()
-        lock.withLock { debounceTask = nil }
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            defer { debounceTask = nil }
+            return debounceTask
+        }
+        task?.cancel()
     }
 
     /// iOS / macOS 画布排版时统一同步整帧目标像素与局部超分视口：捏合途中保持 `isPinching` 冻结槽位切换，停稳 130 ms 后一次性超分并平滑揭示。
     @MainActor
-    func syncCanvasLayout(pictureFrame: CGRect, UnzoomedFitSize fitSize: CGSize, viewBounds: CGRect,
+    func syncCanvasLayout(pictureFrame: CGRect, unzoomedFitSize fitSize: CGSize, viewBounds: CGRect,
                           zoom: CGFloat, displayScale: CGFloat,
                           contentOrigin: CGPoint, contentFraction: CGSize,
                           upscaler: RemoteDesktopUpscaler) {

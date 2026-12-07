@@ -269,8 +269,8 @@ final class RemoteDesktopSession {
         retargetTask = Task { [weak self] in
             try? await Task.sleep(for: Self.retargetGrace)
             guard !Task.isCancelled else { return }
+            // 换尺寸的过渡由 `beginSizeTransition` 自己的同长计时收尾。
             self?.isRetargeting = false
-            self?.completeSizeTransition()
         }
     }
 
@@ -522,8 +522,6 @@ final class RemoteDesktopSession {
         deferredGeometry = nil
         deferredGeometryTask?.cancel()
         deferredGeometryTask = nil
-        let streamResized = update.streamWidth.map { $0 != info?.streamWidth } == true
-            || update.streamHeight.map { $0 != info?.streamHeight } == true
         info?.displayWidth = update.width
         info?.displayHeight = update.height
         if let width = update.streamWidth, let height = update.streamHeight, width > 0, height > 0 {
@@ -534,7 +532,9 @@ final class RemoteDesktopSession {
         let oy = min(0.99, max(0, update.contentY ?? 0))
         contentOrigin = CGPoint(x: ox, y: oy)
         contentFraction = CGSize(width: min(1 - ox, update.contentWidth), height: min(1 - oy, update.contentHeight))
-        if streamResized { completeSizeTransition() }
+        // 换尺寸告一段落：Mac 放开冻结时总会发一份几何，像素数没变（窗口改不动、本来就是这个大小）也发，
+        // 所以不论尺寸变没变都收掉过渡；要变形状的那份已经等到新画面出来才走到这里。
+        completeSizeTransition()
     }
 
     /// 送显示的那一层报来：马上要显示的整块画面换了像素数（第一帧、原地换尺寸后的第一帧、Mac 换了编码分辨率）。

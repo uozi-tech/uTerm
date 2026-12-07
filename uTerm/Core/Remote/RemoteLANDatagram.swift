@@ -41,6 +41,9 @@ nonisolated final class RemoteLANDatagramSocket: RemoteDatagramPath, @unchecked 
     private let remoteAddress: Address
     private let ioQueue = DispatchQueue(label: "com.uozi.uTerm.remote.lan-udp", qos: .userInteractive)
     private var readSource: DispatchSourceRead?
+    /// 收包缓冲：只在 `ioQueue` 上用，每次可读事件复用，不再每次分配。
+    private var receiveBuffer = [UInt8](repeating: 0, count: 2048)
+    private var controlBuffer = [UInt8](repeating: 0, count: 64)
 
     private let lock = NSLock()
     private var peerSockaddrV4: sockaddr_in?
@@ -248,12 +251,10 @@ nonisolated final class RemoteLANDatagramSocket: RemoteDatagramPath, @unchecked 
     // MARK: - 收包与 ECN 解析
 
     private func drainReadable() {
-        var buffer = [UInt8](repeating: 0, count: 2048)
-        var control = [UInt8](repeating: 0, count: 64)
         while true {
             var controlLength: socklen_t = 0
-            let count: Int = buffer.withUnsafeMutableBytes { dataPtr in
-                control.withUnsafeMutableBytes { ctrlPtr in
+            let count: Int = receiveBuffer.withUnsafeMutableBytes { dataPtr in
+                controlBuffer.withUnsafeMutableBytes { ctrlPtr in
                     var iov = iovec(iov_base: dataPtr.baseAddress, iov_len: dataPtr.count)
                     return withUnsafeMutablePointer(to: &iov) { iovPtr in
                         var hdr = msghdr()
@@ -268,8 +269,8 @@ nonisolated final class RemoteLANDatagramSocket: RemoteDatagramPath, @unchecked 
                 }
             }
             guard count > 0 else { break }
-            let sawCE = Self.containsECNCE(control: control, length: Int(controlLength))
-            let datagram = Data(buffer.prefix(count))
+            let sawCE = Self.containsECNCE(control: controlBuffer, length: Int(controlLength))
+            let datagram = Data(receiveBuffer.prefix(count))
             let isPathCheck = datagram.first == RemoteDatagramKind.pathCheck.rawValue
             let callback: (@Sendable (Data) -> Void)? = lock.withLock {
                 guard !closed else { return nil }
@@ -338,6 +339,18 @@ nonisolated final class RemoteLANDatagramSocket: RemoteDatagramPath, @unchecked 
 nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
     static let checkResendInterval: DispatchTimeInterval = .milliseconds(25)
     static let probeTimeout: DispatchTimeInterval = .milliseconds(250)
+    /// 通了之后两边每秒互发一个探测当心跳：桌面静止时视频与报告都停，光靠媒体流量分不清「没东西发」和「UDP 断了」。
+    static let heartbeatInterval: DispatchTimeInterval = .seconds(1)
+    /// 这么久没听到对端的 UDP（`wentSilent`）。
+    static let silenceNanos: UInt64 = 4_000_000_000
+    /// 对端在 TCP 上至少比最后一次 UDP 晚这么久还在说话，才算「人还在、UDP 断了」。
+    static let peerAliveMarginNanos: UInt64 = 2_000_000_000
+
+    /// 纯规则：UDP 已经 `silenceNanos` 没声音，而 TCP 上在那之后又过了 `peerAliveMarginNanos` 还收到过对端的东西。
+    /// 对端挂起（手机进后台）时两条一起静下来，这里不成立，交给链路原有的存活判定。
+    static func wentSilent(lastHeardNanos: UInt64, lastArrivalNanos: UInt64, now: UInt64) -> Bool {
+        now &- lastHeardNanos >= silenceNanos && lastArrivalNanos > lastHeardNanos &+ peerAliveMarginNanos
+    }
 
     let socket: RemoteLANDatagramSocket
     private let controlKeys: RemoteDatagramKeys
@@ -353,6 +366,9 @@ nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
     private var stopped = false
     private var timer: DispatchSourceTimer?
     private var deadlineTimer: DispatchSourceTimer?
+    /// 最后一次收到对端探测（含心跳）的时刻（`uptimeNanoseconds`）。
+    private(set) var lastHeardNanos: UInt64 = 0
+    private var onHeartbeat: (() -> Void)?
 
     init(socket: RemoteLANDatagramSocket, checkKeys: RemoteDatagramKeys, controlKeys: RemoteDatagramKeys,
          mediaKeys: RemoteDatagramKeys, queue: DispatchQueue,
@@ -405,11 +421,39 @@ nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !stopped else { return }
         stopped = true
+        stopTimers()
+        onHeartbeat = nil
+        socket.close()
+    }
+
+    /// 收到了对端经这条 UDP 发来的、验过的东西（探测或媒体）。
+    func noteHeard() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        lastHeardNanos = DispatchTime.now().uptimeNanoseconds
+    }
+
+    /// 通了之后开始心跳：每秒发一个探测，并回调 `onTick` 让链路判断 UDP 还活着没有。
+    func startHeartbeat(onTick: @escaping () -> Void) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !stopped, verified else { return }
+        onHeartbeat = onTick
+        let beat = DispatchSource.makeTimerSource(queue: queue)
+        beat.schedule(deadline: .now() + Self.heartbeatInterval, repeating: Self.heartbeatInterval,
+                      leeway: .milliseconds(100))
+        beat.setEventHandler { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.sendCheck()
+            self.onHeartbeat?()
+        }
+        beat.resume()
+        timer = beat
+    }
+
+    private func stopTimers() {
         timer?.cancel()
         timer = nil
         deadlineTimer?.cancel()
         deadlineTimer = nil
-        socket.close()
     }
 
     private func armDeadline() {
@@ -417,11 +461,7 @@ nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
         timeout.schedule(deadline: .now() + Self.probeTimeout, leeway: .milliseconds(10))
         timeout.setEventHandler { [weak self] in
             guard let self, !self.stopped, !self.verified else { return }
-            self.stopped = true
-            self.timer?.cancel()
-            self.timer = nil
-            self.deadlineTimer = nil
-            self.socket.close()
+            self.cancel()
             self.onFailed()
         }
         timeout.resume()
@@ -438,16 +478,14 @@ nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
     private func receiveCheck(_ datagram: Data) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !stopped, checkCipher.open(datagram)?.kind == .pathCheck else { return }
+        noteHeard()
         if !echoed, peerPortKnown {
             echoed = true
             sendCheck()
         }
         guard !verified else { return }
         verified = true
-        timer?.cancel()
-        timer = nil
-        deadlineTimer?.cancel()
-        deadlineTimer = nil
+        stopTimers()
         let media = RemoteP2PTransport(path: socket, keys: controlKeys, estimatorConfig: .lan)
         media.installMediaKeys(mediaKeys)
         onVerified(media)

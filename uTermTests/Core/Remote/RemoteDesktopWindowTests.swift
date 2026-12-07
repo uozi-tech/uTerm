@@ -341,6 +341,35 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertTrue(corrected, "排版应换成调好的大小：\(String(describing: session.info))")
     }
 
+    func test_refit_that_keeps_the_size_ends_the_resize_veil_right_away() async throws {
+        // 2026-12-07 审查：窗口改不动（或本来就是这个大小）时视频像素数不变，换尺寸的过渡以前只在像素数变了才收，
+        // 手机上那张模糊的旧画面要盖着新画面整整 `retargetGrace`（1.5 秒）。Mac 放开冻结时总会发一份几何，收到就该收掉。
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.minimumWindowSize = CGSize(width: 100, height: 100)
+        mac.windows = [(id: 42, app: "Claude", title: "Claude", bounds: CGRect(x: 0, y: 30, width: 800, height: 500))]
+        let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
+        defer { session.stop() }
+        await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
+        let source = try XCTUnwrap(mac.latestSource)
+        let ticker = Task { @MainActor in
+            while !Task.isCancelled {
+                source.emit()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        defer { ticker.cancel() }
+        let shown = await waitUntil { session.stats.totalFrames > 0 }
+        XCTAssertTrue(shown)
+
+        mac.fitRefused = true
+        await session.refitWindow(to: CGSize(width: 400, height: 160))
+        XCTAssertTrue(session.isTransitioningSize, "发出原地换尺寸就进入过渡")
+        let ended = await waitUntil(1) { !session.isTransitioningSize }
+        XCTAssertTrue(ended, "窗口改不动、像素数没变：Mac 回了几何就该收掉过渡，不等 1.5 秒")
+        XCTAssertEqual(mac.windows[0].bounds.size, CGSize(width: 400, height: 300))
+    }
+
     func test_unlocked_mac_never_holds_the_picture() async throws {
         // 没锁屏时调不动（App 不让改）：照旧马上放画面，不等。
         let (server, mac, client) = try await makeRig()

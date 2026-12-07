@@ -275,6 +275,9 @@ nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
         /// 排着的「揭示 / 收走」认这个数：这层又被用上时加一，排着的旧任务就作废。
         var ticket = 0
         var lastUsedOrder = 0
+        /// 换到这一块之后，图层的位置、大小已经在主线程上摆好、第一张已经送进去。没摆好之前同一块的后续画面也排到
+        /// 主线程上，跟在摆位置那一步后面进图层，不会先在旧位置、旧大小上露一下。
+        var placed = true
     }
 
     private let lock = NSLock()
@@ -301,8 +304,15 @@ nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
         lock.lock()
         if let front, slots[front].region == region {
             let renderer = slots[front].renderer
+            let placed = slots[front].placed
             lock.unlock()
-            renderer.enqueue(image)
+            if placed {
+                renderer.enqueue(image)
+            } else {
+                // 送进显示层的缓冲只读不写，跨到主线程没有竞争。
+                nonisolated(unsafe) let frame = image
+                Self.onMainThread { renderer.enqueue(frame) }
+            }
             return
         }
         // 换了一块：优先挑空的（`region == nil`）；4 个槽位全在退役途中时挑最老的非当前层，并先清空旧图像再挪 frame，杜绝旧图被新框拉变形。
@@ -317,6 +327,7 @@ nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
         slots[next].ticket &+= 1
         let ticket = slots[next].ticket
         slots[next].region = region
+        slots[next].placed = false
         zOrder &+= 1
         let z = CGFloat(zOrder)
         slots[next].lastUsedOrder = zOrder
@@ -326,11 +337,14 @@ nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
         if let previous { retireSoon(previous) }
         lock.unlock()
 
-        if needsPreFlush {
-            renderer.renderer.flush(removingDisplayedImage: true, completionHandler: nil)
-        }
         let targetFrame = RemoteDesktopRegionPlacement.frame(for: region)
-        Self.onMainThread {
+        nonisolated(unsafe) let frame = image
+        // 清空、挪位置、送第一张在主线程上按这个顺序一起做：挑中的那层可能还露着（4 层都在退役途中），先送图的话
+        // 新画面会在旧位置、旧大小上露一帧。
+        Self.onMainThread { [weak self] in
+            if needsPreFlush {
+                renderer.renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layer.opacity = 0
@@ -338,10 +352,17 @@ nonisolated final class RemoteDesktopRegionStage: @unchecked Sendable {
             layer.zPosition = z
             layer.isHidden = false
             CATransaction.commit()
+            renderer.enqueue(frame)
+            self?.markPlaced(next, ticket: ticket)
         }
-        renderer.enqueue(image)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.revealDelay) { [weak self] in
             self?.reveal(next, ticket: ticket)
+        }
+    }
+
+    private func markPlaced(_ index: Int, ticket: Int) {
+        lock.withLock {
+            if slots[index].ticket == ticket { slots[index].placed = true }
         }
     }
 

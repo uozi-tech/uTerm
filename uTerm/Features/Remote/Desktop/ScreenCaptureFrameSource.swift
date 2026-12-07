@@ -88,12 +88,16 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         self.tenBit = tenBit
         self.chroma444 = chroma444
         self.frameRate = frameRate
-        // 4K/5K 大屏上单栏终端滚动或挪小窗口往往只占整屏 1%–6%：原先 8% 阈值 + 1s 降 30fps 会让常规滚动与
-        // 带状态栏微动的桌面长期卡在 30–53fps。仅在 <0.4% 的纯微噪点持续 3s 时才降档（高刷会话降到 60fps 保手感）。
-        governor = RemoteCaptureRateGovernor(fullRate: frameRate,
-                                             reducedRate: frameRate >= 90 ? 60 : RemoteCaptureRateGovernor.reducedRate,
-                                             smallFraction: 0.004,
-                                             reduceAfterNanos: 3_000_000_000)
+        governor = Self.makeGovernor(frameRate: frameRate)
+    }
+
+    /// 4K/5K 大屏上单栏终端滚动或挪小窗口往往只占整屏 1%–6%：原先 8% 阈值 + 1s 降 30fps 会让常规滚动与
+    /// 带状态栏微动的桌面长期卡在 30–53fps。仅在 <0.4% 的纯微噪点持续 3s 时才降档（高刷会话降到 60fps 保手感）。
+    private static func makeGovernor(frameRate: Int) -> RemoteCaptureRateGovernor {
+        RemoteCaptureRateGovernor(fullRate: frameRate,
+                                  reducedRate: frameRate >= 90 ? 60 : RemoteCaptureRateGovernor.reducedRate,
+                                  smallFraction: 0.004,
+                                  reduceAfterNanos: 3_000_000_000)
     }
 
     static func outputPixelFormat(tenBit: Bool, chroma444: Bool) -> OSType {
@@ -358,10 +362,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             configuration.height = scaler != nil ? bundle.capture.height : height
             configuration.pixelFormat = scaler != nil ? kCVPixelFormatType_32BGRA : bundle.outputFormat
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
-            governor = RemoteCaptureRateGovernor(fullRate: frameRate,
-                                                 reducedRate: frameRate >= 90 ? 60 : RemoteCaptureRateGovernor.reducedRate,
-                                                 smallFraction: 0.004,
-                                                 reduceAfterNanos: 3_000_000_000)
+            governor = Self.makeGovernor(frameRate: frameRate)
             self.scaler = scaler
             self.metalScaler = bundle.metalScaler
             self.fastScaler = bundle.fastScaler

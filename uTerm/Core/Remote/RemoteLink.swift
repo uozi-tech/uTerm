@@ -65,7 +65,11 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     // 局域网伴随 UDP 媒体通道（`companionProbe` 只在 `queue` 上读写；`companionVideo` 经 `companionLock` 跨线程可读）。
     private let companionLock = NSLock()
     private var companionVideo: RemoteP2PTransport?
+    /// 伴随 UDP 已经交给过桌面流用（`videoChannel` 拿走过）：之后它断了只能整条连接重来，流不会自己换回 TCP。
+    private var companionInUse = false
+    /// 通了之后它的探测器留着当心跳（只在 `queue` 上读写）。
     private var companionProbe: RemoteLANCompanionProbe?
+    private var companionSilentTicks = 0
     private var pendingPeerUDPPort: UInt16?
     private var companionWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
@@ -415,9 +419,11 @@ nonisolated final class RemoteLink: @unchecked Sendable {
 
     /// 公网直连或局域网伴随 UDP 验证通过时，视频与声音走的数据报通道。其余路径为 nil，视频还是普通消息。
     var videoChannel: (any RemoteVideoDatagramChannel)? {
-        if let companion = companionLock.withLock({ companionVideo }) {
-            return companion
+        let companion = companionLock.withLock { () -> RemoteP2PTransport? in
+            if companionVideo != nil { companionInUse = true }
+            return companionVideo
         }
+        if let companion { return companion }
         return transport as? any RemoteVideoDatagramChannel
     }
 
@@ -463,9 +469,15 @@ nonisolated final class RemoteLink: @unchecked Sendable {
                     media.cancel()
                     return
                 }
-                self.companionProbe = nil
-                media.onAuthenticatedActivity { [weak self] trip in self?.noteTransportActivity(pathTrip: trip) }
+                media.onAuthenticatedActivity { [weak self] trip in
+                    guard let self else { return }
+                    self.noteTransportActivity(pathTrip: trip)
+                    // 媒体流量也算 UDP 还通着，心跳那一拍不必单独到。
+                    self.queue.async { self.companionProbe?.noteHeard() }
+                }
                 self.companionLock.withLock { self.companionVideo = media }
+                self.companionSilentTicks = 0
+                self.companionProbe?.startHeartbeat { [weak self] in self?.checkCompanionSilence() }
                 AppLogger.info("远控连接：局域网伴随 UDP 媒体通道已就绪（本机端口 \(socket.localPort)）",
                                category: RemoteLog.category)
                 self.resumeCompanionWaiters()
@@ -482,6 +494,41 @@ nonisolated final class RemoteLink: @unchecked Sendable {
             pendingPeerUDPPort = nil
             probe.receivePeerPort(port)
         }
+    }
+
+    /// 心跳一拍：UDP 连着两拍判定断了（对端还在 TCP 上说话）就撤掉伴随通道。桌面流还没用过它时悄悄撤掉，
+    /// 之后开的流走 TCP；已经在用时整条连接按超时断开，重连时重新探测（UDP 不通就留在 TCP）。
+    private func checkCompanionSilence() {
+        guard !isClosed, let probe = companionProbe else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if RemoteLANCompanionProbe.wentSilent(lastHeardNanos: probe.lastHeardNanos,
+                                              lastArrivalNanos: lastArrival.uptimeNanoseconds, now: now) {
+            companionSilentTicks += 1
+        } else {
+            companionSilentTicks = 0
+        }
+        guard companionSilentTicks >= 2 else { return }
+        let inUse = dropCompanion()
+        AppLogger.notice("远控连接：局域网伴随 UDP 听不到对端了（TCP 仍通）" + (inUse ? "，桌面画面在用它，断开重连" : "，撤掉，之后走 TCP"),
+                         category: RemoteLog.category)
+        if inUse { fail(RemoteProtocolError.timeout) }
+    }
+
+    /// 撤掉伴随 UDP（探测器、媒体通道），返回它是否已经交给桌面流用过。
+    @discardableResult
+    private func dropCompanion() -> Bool {
+        companionProbe?.cancel()
+        companionProbe = nil
+        companionSilentTicks = 0
+        let (media, inUse) = companionLock.withLock { () -> (RemoteP2PTransport?, Bool) in
+            defer {
+                companionVideo = nil
+                companionInUse = false
+            }
+            return (companionVideo, companionInUse)
+        }
+        media?.cancel()
+        return inUse
     }
 
     private func resumeCompanionWaiters() {
@@ -780,13 +827,7 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         readyWaiter = nil
         helloWaiter?.resume(throwing: error ?? RemoteProtocolError.closed)
         helloWaiter = nil
-        companionProbe?.cancel()
-        companionProbe = nil
-        let media = companionLock.withLock { () -> RemoteP2PTransport? in
-            defer { companionVideo = nil }
-            return companionVideo
-        }
-        media?.cancel()
+        dropCompanion()
         resumeCompanionWaiters()
         transport.cancel()
         let pending = flowCompletions.values.compactMap(\.completion)

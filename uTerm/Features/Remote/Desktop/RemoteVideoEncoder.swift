@@ -85,8 +85,11 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         ?? "NumberOfCores"
     fileprivate static let propertyOutputBitDepth: String = symbolString("kVTCompressionPropertyKey_OutputBitDepth")
         ?? "OutputBitDepth"
-    fileprivate static let profileHEVCMain444Value: String = profileHEVCMain444
-    fileprivate static let profileHEVCMain44410Value: String = profileHEVCMain44410
+
+    /// HEVC 4:4:4 的 profile：10-bit 用 Main44410，8-bit 用 Main444。
+    fileprivate static func profile444(tenBit: Bool) -> CFString {
+        (tenBit ? profileHEVCMain44410 : profileHEVCMain444) as CFString
+    }
 
     private static func symbolString(_ name: String) -> String? {
         guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }
@@ -106,8 +109,8 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         guard create(codec: .hevc, width: 256, height: 256, lowLatency: true, session: &session) == noErr,
               let session else { return false }
         defer { VTCompressionSessionInvalidate(session) }
-        let profile = (tenBit ? profileHEVCMain44410 : profileHEVCMain444) as CFString
-        return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile) == noErr
+        return VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
+                                    value: profile444(tenBit: tenBit)) == noErr
     }
 
     /// - Parameter tenBit: HEVC Main10 / Main444 10。低延迟模式认它，编码耗时不变，同码率画质高 1.4–2.6 dB（调研 §14）。
@@ -133,8 +136,8 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
             && VTSessionSetProperty(created, key: kVTCompressionPropertyKey_EnableLTR, value: kCFBooleanTrue) == noErr
         var applied444 = false
         if chroma444, codec == .hevc {
-            let profile = (tenBit ? Self.profileHEVCMain44410 : Self.profileHEVCMain444) as CFString
-            applied444 = VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: profile) == noErr
+            applied444 = VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel,
+                                              value: Self.profile444(tenBit: tenBit)) == noErr
         }
         self.chroma444 = applied444
         set(kVTCompressionPropertyKey_RealTime, (purpose == .stream ? kCFBooleanTrue : kCFBooleanFalse)!)
@@ -166,9 +169,11 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         VTCompressionSessionPrepareToEncodeFrames(session)
     }
 
+    /// 收尾排在 `encodeQueue` 上、不等它：最后一个引用可能正是在 `encodeQueue` 或 VideoToolbox 的输出回调里放掉的，
+    /// 在那里 `sync` 会自己等自己（或在回调里收尾自己的会话）。排着的编码先跑完，再完成余下的帧、作废会话。
     deinit {
         let session = self.session
-        encodeQueue.sync {
+        encodeQueue.async {
             VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
             VTCompressionSessionInvalidate(session)
         }
@@ -194,11 +199,14 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         VTSessionSetProperty(session, key: key, value: value)
     }
 
+    /// 建好之后改属性一律排在 `encodeQueue` 上，和编码调用保持先后顺序。
+    private func setOnEncodeQueue(_ key: CFString, _ value: CFTypeRef) {
+        encodeQueue.async { [session] in VTSessionSetProperty(session, key: key, value: value) }
+    }
+
     /// 改目标码率（bit/s）。同时设峰值限制：1 秒内不超过 1.5 倍，防止一次画面突变吐出一大帧把链路塞住。
     func setBitrate(_ bitrate: Int) {
-        encodeQueue.async { [session] in
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitrate as CFNumber)
-        }
+        setOnEncodeQueue(kVTCompressionPropertyKey_AverageBitRate, bitrate as CFNumber)
     }
 
     /// 旁路精修（`Purpose.still`）的画质：窄链路上降一档换一张发得完的（见 `RemoteDesktopStreamer.refineQuality`）。
@@ -208,17 +216,11 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let changed = stillQuality != quality
         stillQuality = quality
         lock.unlock()
-        if changed {
-            encodeQueue.async { [session] in
-                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_Quality, value: quality as CFNumber)
-            }
-        }
+        if changed { setOnEncodeQueue(kVTCompressionPropertyKey_Quality, quality as CFNumber) }
     }
 
     func setFrameRate(_ frameRate: Int) {
-        encodeQueue.async { [session] in
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: frameRate as CFNumber)
-        }
+        setOnEncodeQueue(kVTCompressionPropertyKey_ExpectedFrameRate, frameRate as CFNumber)
     }
 
     /// 主流的 QP 上限。精修帧在编时先记下，等它编完再生效。
@@ -228,11 +230,7 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let apply = refineFramesInFlight == 0
         lock.unlock()
         // 放开写 51；写 nil 清属性不管用，上限照旧生效。
-        if apply {
-            encodeQueue.async { [session] in
-                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: qp as CFNumber)
-            }
-        }
+        if apply { setOnEncodeQueue(kVTCompressionPropertyKey_MaxAllowedFrameQP, qp as CFNumber) }
     }
 
     /// 手机解出了这个长期参考帧。下一次编码时告诉编码器。
@@ -311,11 +309,7 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let restore = refineFramesInFlight == 0
         let qp = streamMaxQP
         lock.unlock()
-        if restore {
-            encodeQueue.async { [session] in
-                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: qp as CFNumber)
-            }
-        }
+        if restore { setOnEncodeQueue(kVTCompressionPropertyKey_MaxAllowedFrameQP, qp as CFNumber) }
     }
 
     /// 从编码输出里取出 AVCC 码流；关键帧再带上参数集（解码端靠它建格式描述）。
@@ -450,9 +444,8 @@ nonisolated enum RemoteEncoderCapabilities {
         defer { VTCompressionSessionInvalidate(session) }
         if codec == .hevc {
             if chroma444 {
-                let profile = (tenBit ? RemoteVideoEncoder.profileHEVCMain44410Value : RemoteVideoEncoder.profileHEVCMain444Value)
-                    as CFString
-                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile)
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
+                                     value: RemoteVideoEncoder.profile444(tenBit: tenBit))
             } else if tenBit {
                 VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
                                      value: kVTProfileLevel_HEVC_Main10_AutoLevel)
@@ -485,23 +478,15 @@ nonisolated enum RemoteEncoderCapabilities {
     static func negotiatedFrameRate(width: Int, height: Int, requestedMax: Int?,
                                     limits: HardwareLimits?, activeStreams: Int = 1) -> Int {
         let requested = min(120, max(30, requestedMax ?? 60))
-        guard requested > 60 else {
-            guard let limits, limits.maxPixelRate > 0 else { return requested }
-            let shared = limits.cores <= 1 && activeStreams > 1
-                ? limits.maxPixelRate / Int64(activeStreams) : limits.maxPixelRate
-            let pixels = Int64(max(1, width * height))
-            if activeStreams > 1, shared < pixels * 45 { return 30 }
-            return requested >= 60 ? 60 : 30
-        }
-        guard let limits, limits.maxPixelRate > 0 else { return 60 }
+        guard let limits, limits.maxPixelRate > 0 else { return min(requested, 60) }
         let effectiveRate = limits.cores <= 1 && activeStreams > 1
             ? limits.maxPixelRate / Int64(activeStreams) : limits.maxPixelRate
         let pixels = Int64(max(1, width * height))
         // Apple Silicon 单核媒体引擎名义 MaxEncoderPixelRate 为 497,664,000（4K60）：
         // Duo 展开态 2852×1604（4.57 Mpx）折合 108.8 fps，之前乘 110 以 1.1% 之差误钳回 60 fps；按 96 fps 门槛既放行 Duo 120Hz，又把单核 4K（60.0）钳在 60Hz。
-        if effectiveRate >= pixels * 96 { return 120 }
+        if requested > 60, effectiveRate >= pixels * 96 { return 120 }
         if activeStreams > 1, effectiveRate < pixels * 45 { return 30 }
-        return 60
+        return requested >= 60 ? 60 : 30
     }
 
     static func negotiatedFrameRate(codec: RemoteVideoCodec, width: Int, height: Int, tenBit: Bool, chroma444: Bool,

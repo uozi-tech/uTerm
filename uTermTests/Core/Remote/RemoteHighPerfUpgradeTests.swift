@@ -336,6 +336,45 @@ final class RemoteHighPerfUpgradeTests: XCTestCase {
                        "桌面空闲微流量下的 Wi-Fi 省电延迟不应把局域网 200 Mbps 节奏误杀")
     }
 
+    func test_ecn_ce_burst_backs_off_once_not_on_every_report() {
+        // 2026-12-07 审查：`ecnCERate` 按一秒窗口算，一次短促的标记在窗口里留一整秒；局域网上每 50 ms 一份报告，
+        // 以前每份都按同一批标记再收一截（0.85^17），一次标记就把节奏压到地板。只有出现新标记才再退。
+        var estimator = RemoteLinkEstimator(config: .lan, now: 0)
+        var now: UInt64 = 0
+        var seq: UInt64 = 0
+        var marked: UInt64 = 0
+        var rates: [Double] = []
+        for step in 0..<20 {
+            for _ in 0..<500 {
+                seq += 1
+                estimator.recordSent(sequence: seq, now: now, bytes: 1200)
+            }
+            now += 50_000_000
+            if step == 2 { marked += 300 }
+            _ = estimator.record(RemoteLinkReport(highestSequence: seq, packets: seq, bytes: seq * 1200,
+                                                  echoSequence: seq, echoHeldMicros: 0, ecnCEPackets: marked),
+                                 now: now)
+            rates.append(estimator.pacingRate)
+        }
+        XCTAssertLessThan(rates[2], rates[1], "收到 CE 标记那一份就该退一次")
+        XCTAssertGreaterThan(estimator.state.ecnCERate, 0, "标记还在一秒窗口里")
+        XCTAssertEqual(rates.last!, rates[2], accuracy: 1, "没有新标记就不该一份接一份地再收：\(rates)")
+    }
+
+    func test_lan_companion_silence_rule_needs_the_peer_alive_on_tcp() {
+        let second: UInt64 = 1_000_000_000
+        let heard: UInt64 = 100 * second
+        // UDP 4 秒没声音、TCP 在那之后 3 秒还收到过东西：UDP 断了。
+        XCTAssertTrue(RemoteLANCompanionProbe.wentSilent(lastHeardNanos: heard, lastArrivalNanos: heard + 3 * second,
+                                                         now: heard + 5 * second))
+        // 对端挂起（手机进后台）：两条一起静，交给链路原有的存活判定。
+        XCTAssertFalse(RemoteLANCompanionProbe.wentSilent(lastHeardNanos: heard, lastArrivalNanos: heard + second / 2,
+                                                          now: heard + 30 * second))
+        // UDP 刚静下来没多久：再等等。
+        XCTAssertFalse(RemoteLANCompanionProbe.wentSilent(lastHeardNanos: heard, lastArrivalNanos: heard + 3 * second,
+                                                          now: heard + 3 * second))
+    }
+
     // MARK: - 3. 编码器像素率预算与 120Hz 协商
 
     func test_encoder_pixel_rate_negotiates_120hz_and_clamps_under_load() {
