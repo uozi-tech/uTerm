@@ -1848,6 +1848,15 @@ false），把「新建一行」的账又抬回来 —— 实测 200 步滚动�
   `AgentTranscriptMarkdown`（或同样在 body 里同步取 `MarkdownDocumentCache` 的写法），别用 `StreamingMarkdownView`**——
   后者只适合正在流式输出、不在懒栈里的那一条。
 
+- **懒栈的行里放 AppKit 视图：放叠加层，别放进布局**（2026-12-07，Mac 的记录、控制台聊天改成文字能连着选，
+  `Preview/Views/Markdown/MarkdownSelectableText.swift`）。连着的文字块排进一个 `NSTextView`，高度由一个不带子视图的
+  `Layout` 拿拼好的富文本当场排出来（TextKit，和文本视图同一种容器配置），文本视图挂在它的 `.overlay` 里。
+  一开始文本视图是这个 `Layout` 的子视图（高度同样由 `Layout` 算、每次量出来都一样）：`ConsoleChatScrollTests`
+  往回翻 4860pt 文档高变 8～11 次（打开时 29799pt 与原来相同）。日志里每一段被量了两三遍——`NSViewRepresentable` 的视图在
+  这一行第一次出现时才建，建好那一下这一行的布局失效一次，懒栈跟着重估没出现过的行。挪进叠加层后每段只量一次、
+  改高 0 次。懒栈本来就只量出现过的行（两臂都是 11 行），没出现过的是估的；新出现一行本身不改总高，
+  **已经摆好的行再失效一次才改**。「给 `NSViewRepresentable` 实现 `sizeThatFits`」也不行：没出现过的行没有视图可问。
+
 ## uTermMobile（iOS 端，2026-09-08）
 
 桌面这一整轮做完之后顺手扫的 iOS 端。**这一段和上面所有段的性质不一样**：

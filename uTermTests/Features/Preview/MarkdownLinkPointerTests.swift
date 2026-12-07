@@ -1,4 +1,5 @@
 import AppKit
+import Markdown
 import SwiftUI
 import XCTest
 @testable import uTerm
@@ -51,13 +52,17 @@ extension MarkdownLinkPointerTests {
     }
 }
 
-/// 可选中的文字（`.textSelection(.enabled)`，控制台的消息与卡片都是）。SwiftUI 在文字最里层挂了 I 形指针，里层优先，
+/// 可选中的文字（`.textSelection(.enabled)`）。SwiftUI 在文字最里层挂了 I 形指针，里层优先，
 /// 在外面挂 `pointerStyle` 换不掉：第一次修只钉了链接的位置，到了控制台里光标还是不变。
 extension MarkdownLinkPointerTests {
     private static let size = CGSize(width: 400, height: 60)
 
     private func host(hovering: Bool = true, opened: @escaping (URL) -> Void = { _ in }) async throws -> (NSWindow, NSView) {
-        let root = ConsoleMarkdown(text: "两个评论：https://github.com/0xJacky/nginx-ui 之后再看")
+        // 一块一个 `Text` 的那一套（文件预览、流式的侧栏对话）。控制台的消息现在排在文本视图里
+        // （`MarkdownSelectableText`），链接的光标、点按由 `NSTextView` 管，见 `MarkdownSelectableTextTests`。
+        let document = Markdown.Document(parsing: "两个评论：https://github.com/0xJacky/nginx-ui 之后再看")
+        let root = MarkdownBlocks(document: document, style: .console)
+            .font(.system(size: ConsoleMarkdown.fontSize))
             .textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { opened($0); return .handled })
             .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)

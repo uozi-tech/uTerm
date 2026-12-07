@@ -49,7 +49,12 @@ struct AgentTranscriptMarkdown: View {
     var style: MarkdownStyle = .transcript
 
     var body: some View {
+        // Mac 上连着的文字块排进同一个文本视图，选中能跨段落、列表项（`MarkdownSelectableBlocks`）。
+        #if os(macOS)
+        MarkdownSelectableBlocks(text: text, style: style)
+        #else
         MarkdownBlocks(document: MarkdownDocumentCache.transcript.document(for: text), style: style)
+        #endif
     }
 }
 
@@ -87,7 +92,8 @@ private struct MarkdownMoreBlocksButton: View {
     }
 }
 
-private struct MDBlockView: View {
+/// 一个块。Mac 上能连着选的那一套（`MarkdownSelectableBlocks`）也用它画排不进文本视图的块（代码块、表格、图片卡）。
+struct MDBlockView: View {
     let block: Markup
     let style: MarkdownStyle
     var imageLoader: MarkdownImageLoader?

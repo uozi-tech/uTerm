@@ -158,6 +158,9 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
   翻成断开并持续监听；iOS 首个事件就停）；CLI 的 `injectInput` 仍直接 `await backend.write`
   （要等写入落地，不能进输入队列）；`StartupMaintenance.run` 两端时机不同，各留在入口。端口转发与 CLI 控制通道的
   钥匙串仍在主线程同步读（会话屏障要求同步创建）。
+  记录与控制台聊天里的 Markdown（`AgentTranscriptMarkdown`）：Mac 上连着的文字块排进一个文本视图，选中能跨段落、
+  列表项（`MarkdownSelectableBlocks`，只 Mac；文本视图要放在叠加层里，原因见 `docs/scroll-perf-findings.md`
+  「懒栈的行里放 AppKit 视图」），iOS 还是一块一个 `Text`（`MarkdownBlocks`）。文件预览、流式的侧栏对话两端都是 `MarkdownBlocks`。
   终端换引擎之后：输出泵、影子终端、镜像快照、程序状态是两端同一份。还分开的是
   **surface 什么时候吃字节**——Mac 的 surface 建好后不销毁，切走标签也照吃；iOS 只在 App 在前台且 surface 报出了和视图一致的
   网格时吃，隐藏 60 秒放掉 surface、露出来重建再回放（`SurfaceGridGate`）；Mac 对应的是 `surfaceGrid` + `holdsGridReports`。
