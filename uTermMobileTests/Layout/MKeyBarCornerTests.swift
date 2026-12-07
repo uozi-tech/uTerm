@@ -112,10 +112,11 @@ final class MKeyBarCornerTests: XCTestCase {
                        "离侧边已经超出整段圆角")
     }
 
-    /// 键盘条往下伸多少：以两端不用额外让圆角为限。
+    /// 窄的键盘条往下伸多少：以两端不用额外让圆角为限。
     func testReclaimStopsWhereTheCornersWouldPushTheEndKeysIn() {
         func reclaimed(safe: CGFloat, container: CGFloat? = nil, radius: CGFloat) -> CGFloat {
-            MKeyBarBottomInset.reclaimed(safeAreaBottom: safe, containerBottom: container ?? safe, cornerRadius: radius)
+            MKeyBarBottomInset.reclaimed(safeAreaBottom: safe, containerBottom: container ?? safe, cornerRadius: radius,
+                                         barWidth: 402)
         }
         let kept = MKeyBarBottomInset.kept
         // 没有圆角 / 圆角还没读到：同原来的规则（只留 kept）。
@@ -138,6 +139,27 @@ final class MKeyBarCornerTests: XCTestCase {
         XCTAssertEqual(reclaimed(safe: 336, container: 34, radius: 0), 0, "软键盘弹着：不往键盘里伸")
     }
 
+    /// 宽的键盘条照旧伸到底（两端往里让圆角）：横屏、Duo 展开高度紧，宽度不差两端那一截。
+    /// 用户实测：Duo 展开横屏键盘条不伸，键下面空着 40 多点。
+    func testWideBarsReclaimAllTheWayDown() {
+        func reclaimed(safe: CGFloat, radius: CGFloat, width: CGFloat) -> CGFloat {
+            MKeyBarBottomInset.reclaimed(safeAreaBottom: safe, containerBottom: safe, cornerRadius: radius, barWidth: width)
+        }
+        let kept = MKeyBarBottomInset.kept
+        let threshold = MKeyBarBottomInset.liftBelowBarWidth
+        // Duo 展开横屏（扣掉侧列约 867pt）、iPhone 横屏：圆角再大也伸到底。
+        XCTAssertEqual(reclaimed(safe: 21, radius: 62, width: 867), 21 - kept)
+        XCTAssertEqual(reclaimed(safe: 34, radius: 62, width: threshold), 34 - kept)
+        // 还没量到宽度：同没读到圆角，照旧伸到底。
+        XCTAssertEqual(reclaimed(safe: 34, radius: 62, width: 0), 34 - kept)
+        // 窄的（iPhone 竖握、Duo 外屏、分屏后的一格）：为两端不让圆角少伸。
+        XCTAssertEqual(reclaimed(safe: 34, radius: 62, width: threshold - 1), 0)
+        XCTAssertEqual(reclaimed(safe: 34, radius: 62, width: 382), 0)
+        // 下面是键盘：多宽都不伸。
+        XCTAssertEqual(MKeyBarBottomInset.reclaimed(safeAreaBottom: 336, containerBottom: 21, cornerRadius: 62,
+                                                    barWidth: 867), 0)
+    }
+
     // MARK: - 实际排版
 
     /// 全屏铺开、键盘条贴底：往下伸多少按这台的安全区与屏幕圆角算（`MKeyBarBottomInset.reclaimed(…cornerRadius:)`）。
@@ -155,7 +177,8 @@ final class MKeyBarCornerTests: XCTestCase {
         window.layoutIfNeeded()
         let radius = max(concentric.effectiveRadius(corner: .bottomLeft), concentric.effectiveRadius(corner: .bottomRight))
         let safe = window.safeAreaInsets.bottom
-        let expected = safe - MKeyBarBottomInset.reclaimed(safeAreaBottom: safe, containerBottom: safe, cornerRadius: radius)
+        let expected = safe - MKeyBarBottomInset.reclaimed(safeAreaBottom: safe, containerBottom: safe, cornerRadius: radius,
+                                                           barWidth: window.bounds.width)
         // 这个夹具里两端的「键」就是整行高（没有上下撑开的命中区），它的下沿就是这一行的下沿。
         let rowGap = window.bounds.height - probe.leading.maxY
         print("KEYBAR-RECLAIM screen=\(window.bounds.size) radius=\(radius) safe=\(safe) rowGap=\(rowGap) "
