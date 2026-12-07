@@ -126,12 +126,27 @@ struct MRoundBtn: View {
 struct MPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.72 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: configuration.isPressed)
+            .modifier(MPressEffect(pressed: configuration.isPressed))
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed { MHaptics.press(intensity: 0.7) }
             }
+    }
+}
+
+/// 按下时略缩、变淡（`MPressStyle` 的画面部分；单独成一个修饰器，用例好直接驱动 `pressed`）。
+///
+/// 弹簧只管缩放和透明度（`animation(_:body:)`），不用 `.animation(_:value:)`：后者在 `pressed` 变的那一拍里把这枚键
+/// 自己的位置变化也接过去。点键盘钮收键盘时松手和键盘开始收是同一拍，键盘钮就按这段弹簧往下落，别的键按键盘
+/// 那段动画落——看起来键盘钮比别的键慢（Duo 实测；`MPressEffectTests` 量的就是这一条）。
+struct MPressEffect: ViewModifier {
+    let pressed: Bool
+
+    func body(content: Content) -> some View {
+        content.animation(.spring(response: 0.3, dampingFraction: 0.6)) { content in
+            content
+                .scaleEffect(pressed ? 0.96 : 1)
+                .opacity(pressed ? 0.72 : 1)
+        }
     }
 }
 

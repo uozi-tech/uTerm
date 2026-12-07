@@ -45,13 +45,63 @@ final class MBottomSafeAreaTests: XCTestCase {
     /// 左端放一块 UIKit 视图当「键」：在视图树里找得到，能逐帧读它画在哪。
     private struct EndKeyMarker: UIViewRepresentable {
         static let tag = 4242
+        var tag = EndKeyMarker.tag
         func makeUIView(context: Context) -> UIView {
             let view = UIView()
-            view.tag = Self.tag
+            view.tag = tag
             view.backgroundColor = .red
             return view
         }
         func updateUIView(_ view: UIView, context: Context) {}
+    }
+
+    /// UIKit 的输入框：用例直接叫它成为 / 放弃第一响应者（终端视图就是这样弹、收键盘的；SwiftUI 的 `@FocusState`
+    /// 收键盘时布局一步到位，量不出动画）。
+    private struct UIKitField: UIViewRepresentable {
+        static let tag = 4245
+        func makeUIView(context: Context) -> UITextField {
+            let field = UITextField()
+            field.tag = Self.tag
+            return field
+        }
+        func updateUIView(_ view: UITextField, context: Context) {}
+    }
+
+    /// 右端那枚键带着按压反馈（`MPressStyle` 的画面部分），`pressed` 由用例给：模拟「按着键盘钮、松手的同时键盘开始收」。
+    private struct PressedEndKeyHarness: View {
+        static let otherColor = Color(red: 1, green: 0, blue: 0)
+        static let pressedColor = Color(red: 0, green: 0, blue: 1)
+        /// 键盘弹好后「按下」，键盘开始收的那一拍「松手」：和点键盘钮收键盘时一样，两件事落在同一次更新里。
+        @State private var pressed = false
+        @State private var softKeyboardUp = false
+
+        var body: some View {
+            VStack(spacing: 0) {
+                UIKitField().frame(height: 44)
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                        pressed = true
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                        pressed = false
+                    }
+                Color.blue
+                MKeyBar(panel: .constant(Int?.none), softKeyboardUp: $softKeyboardUp) {
+                    // 两端都是 SwiftUI 自己画的色块（和真的键帽一样），按颜色在图层树里找。
+                    Self.otherColor
+                        .frame(width: MKeyCapMetrics.minWidth,
+                               height: MKeyCapMetrics.height + 2 * MKeyCapMetrics.verticalHitInset)
+                } row: {
+                    Color.green.frame(width: 40, height: MKeyCapMetrics.height)
+                } trailing: {
+                    Self.pressedColor
+                        .frame(width: MKeyCapMetrics.minWidth,
+                               height: MKeyCapMetrics.height + 2 * MKeyCapMetrics.verticalHitInset)
+                        .modifier(MPressEffect(pressed: pressed))
+                } content: { _ in
+                    EmptyView()
+                }
+            }
+        }
     }
 
     /// 和终端的键盘条一样：软键盘弹着时右端少一个固定键（回车），中间的滚动区跟着变宽。
@@ -257,6 +307,71 @@ final class MBottomSafeAreaTests: XCTestCase {
               + "end/middle=\(samples.joined(separator: " "))")
         XCTAssertGreaterThan(travelled, 120, "键盘条没跟着键盘上去")
         XCTAssertLessThan(worst, 8, "中间那一排和两端的键错开了 \(worst)pt：没有一起动")
+    }
+
+    /// 点键盘钮收起键盘：松手（按压反馈复位）和键盘开始收是同一拍，键盘钮要和别的键一起落下去。
+    /// 用户实测（Duo，2026-12-07）：键盘收起时键盘钮比其他键降得慢——按压反馈的 `.animation(value:)` 把这一拍里
+    /// 这枚键的位置变化也接了过去，走的是按压的弹簧而不是键盘那段动画。
+    func testPressedEndKeyFallsInStepWithTheOthersAsTheKeyboardHides() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        final class KeyboardBox: @unchecked Sendable { var frame: CGRect = .zero }
+        let keyboard = KeyboardBox()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { note in
+            keyboard.frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let (window, hosting) = MobileProbeWindow.make(
+            placement: .visibleOnScreen, isolateHost: true,
+            rootView: PressedEndKeyHarness())
+        hosting.safeAreaRegions = .all
+        try await Task.sleep(for: .milliseconds(400))
+        let field = try XCTUnwrap(hosting.view.viewWithTag(UIKitField.tag) as? UITextField, "没找到输入框")
+        field.becomeFirstResponder()
+        for _ in 0..<30 where keyboard.frame.height == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .milliseconds(900))
+        guard keyboard.frame.intersection(window.screen.bounds).height > 120 else {
+            throw XCTSkip("没弹软键盘（模拟器接着硬件键盘）：到真机上跑")
+        }
+        try await Task.sleep(for: .milliseconds(500))
+
+        func screenY(_ layer: CALayer) -> CGFloat {
+            let from = layer.presentation() ?? layer
+            return from.convert(CGPoint.zero, to: window.layer.presentation() ?? window.layer).y
+        }
+        func allLayers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(allLayers) }
+        func layer(red: CGFloat, blue: CGFloat) -> CALayer? {
+            allLayers(hosting.view.layer).first { layer in
+                guard abs(layer.bounds.width - MKeyCapMetrics.minWidth) < 1,
+                      let c = layer.backgroundColor?.components, c.count >= 3 else { return false }
+                return abs(c[0] - red) < 0.05 && abs(c[1]) < 0.05 && abs(c[2] - blue) < 0.05
+            }
+        }
+        let other = try XCTUnwrap(layer(red: 1, blue: 0), "没找到左端的键")
+        let pressedKey = try XCTUnwrap(layer(red: 0, blue: 1), "没找到右端的键")
+        let resting = screenY(pressedKey) - screenY(other)
+        let start = screenY(other)
+
+        // 松手，同一拍键盘开始收。
+        field.resignFirstResponder()
+        var worst: CGFloat = 0
+        var travelled: CGFloat = 0
+        var samples: [String] = []
+        var last = start
+        for _ in 0..<220 {
+            try await Task.sleep(for: .milliseconds(8))
+            let a = screenY(other), b = screenY(pressedKey)
+            worst = max(worst, abs(b - a - resting))
+            travelled = max(travelled, a - start)
+            if abs(a - last) > 0.5, samples.count < 60 {
+                samples.append(String(format: "%.0f/%.0f", a, b - resting))
+                last = a
+            }
+        }
+        print("KEYBAR-FALL start=\(start) travelled=\(travelled) worstApart=\(worst) "
+              + "other/pressed=\(samples.joined(separator: " "))")
+        XCTAssertGreaterThan(travelled, 120, "键盘条没跟着键盘下去")
+        XCTAssertLessThan(worst, 8, "按着的那枚键和别的键错开了 \(worst)pt：没有一起动")
     }
 
     func testReclaimRule() {

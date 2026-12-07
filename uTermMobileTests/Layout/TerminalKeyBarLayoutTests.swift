@@ -256,6 +256,101 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         XCTAssertLessThan(worst, 8, "中间那一排和键盘条错开了 \(worst)pt：没有一起动")
     }
 
+    /// UIKit 的输入框：用例直接叫它成为 / 放弃第一响应者（终端视图就是这样弹、收键盘的）。
+    private struct FallField: UIViewRepresentable {
+        static let tag = 4246
+        func makeUIView(context: Context) -> UITextField {
+            let field = UITextField()
+            field.tag = Self.tag
+            return field
+        }
+        func updateUIView(_ view: UITextField, context: Context) {}
+    }
+
+    private struct FallHarness: View {
+        let controller: MobileTerminalController
+
+        var body: some View {
+            VStack(spacing: 0) {
+                FallField().frame(height: 44)
+                BodyMarker()
+                TerminalKeyBar(controller: controller)
+            }
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+            .environment(\.mAccent, M.accent)
+        }
+    }
+
+    /// 键盘收起时，键盘条两端的键（左端的面板钮、右端的键盘钮）一起落下去。
+    /// 用户实测（Duo，2026-12-07）：键盘收起时键盘钮比其他键降得慢。
+    func testEndKeysFallTogetherAsTheKeyboardHides() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        final class KeyboardBox: @unchecked Sendable { var frame: CGRect = .zero }
+        let keyboard = KeyboardBox()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { note in
+            keyboard.frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let (controller, _) = MobileFakeTerminal.controller(.idle)
+        let (window, host) = MobileProbeWindow.make(placement: .visibleOnScreen, isolateHost: true,
+                                                    rootView: FallHarness(controller: controller))
+        host.safeAreaRegions = .all
+        window.overrideUserInterfaceStyle = .light
+        try await Task.sleep(for: .milliseconds(800))
+        let field = try XCTUnwrap(host.view.viewWithTag(FallField.tag) as? UITextField, "没找到输入框")
+        field.becomeFirstResponder()
+        controller.keyboardFocusChanged(true)   // 键盘钮换成「收起」的图标，同真机
+        for _ in 0..<30 where keyboard.frame.height == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .milliseconds(900))
+        guard keyboard.frame.intersection(window.screen.bounds).height > 120 else {
+            throw XCTSkip("没弹软键盘（模拟器接着硬件键盘）：到真机上跑")
+        }
+
+        let root = window.layer
+        func allLayers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(allLayers) }
+        func origin(_ layer: CALayer) -> CGPoint {
+            let from = layer.presentation() ?? layer
+            return from.convert(CGPoint.zero, to: root.presentation() ?? root)
+        }
+        /// 键帽大小（40 × 38）的图层里最左、最右的两个：面板钮与键盘钮。
+        func endCaps() -> (left: CALayer, right: CALayer)? {
+            let caps = allLayers(host.view.layer).filter {
+                abs($0.bounds.width - MKeyCapMetrics.minWidth) < 0.6 && abs($0.bounds.height - MKeyCapMetrics.height) < 0.6
+            }
+            guard let left = caps.min(by: { origin($0).x < origin($1).x }),
+                  let right = caps.max(by: { origin($0).x < origin($1).x }), left !== right else { return nil }
+            return (left, right)
+        }
+        let caps = try XCTUnwrap(endCaps(), "没找到两端的键帽")
+        let start = origin(caps.left).y
+        XCTAssertEqual(origin(caps.right).y, start, accuracy: 1, "两端的键没在同一行")
+
+        field.resignFirstResponder()
+        controller.keyboardFocusChanged(false)
+        var worst: CGFloat = 0
+        var travelled: CGFloat = 0
+        var samples: [String] = []
+        var last = start
+        for _ in 0..<220 {
+            try await Task.sleep(for: .milliseconds(8))
+            // 收起时右端多出回车键、图标也换了：每拍重新认一次两端。
+            guard let now = endCaps() else { continue }
+            let a = origin(now.left).y, b = origin(now.right).y
+            worst = max(worst, abs(b - a))
+            travelled = max(travelled, a - start)
+            if abs(a - last) > 0.5 || abs(b - a) > 0.5, samples.count < 60 {
+                samples.append(String(format: "%.0f/%.0f", a, b))
+                last = a
+            }
+        }
+        print("KEYBAR-FALL-REAL window=\(window.bounds.size) start=\(start) travelled=\(travelled) worstApart=\(worst) "
+              + "left/right=\(samples.joined(separator: " "))")
+        XCTAssertGreaterThan(travelled, 120, "键盘条没跟着键盘下去")
+        XCTAssertLessThan(worst, 8, "键盘钮和面板钮错开了 \(worst)pt：没有一起落")
+    }
+
     // MARK: - 真排版：第一屏
 
     private struct FirstScreen: CustomStringConvertible {
