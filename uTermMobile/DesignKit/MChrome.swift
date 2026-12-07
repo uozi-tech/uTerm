@@ -393,7 +393,6 @@ private struct MStatusBarAvoidance: ViewModifier {
         // 中线约在行高 0.56 处（vphone 与真机实测都在 45pt 上下），而不是几何正中 41pt。
         let topPad = inRow ? max(0, min(height - minHeight, (rowHeight * 0.56 - minHeight / 2).rounded())) : 0
         return content
-            .environment(\.mInStatusRow, inRow)
             .frame(height: minHeight)
             .padding(.leading, leading)
             .padding(.trailing, trailing)
@@ -401,11 +400,6 @@ private struct MStatusBarAvoidance: ViewModifier {
             .frame(height: height, alignment: .top)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
     }
-}
-
-extension EnvironmentValues {
-    /// 本条是否坐在 Duo 竖屏的状态栏那一行（行更高，标签与按钮相应放大，见 WorkspaceTabStrip）。
-    @Entry var mInStatusRow: Bool = false
 }
 
 /// 全屏居中的过场页（连接中、应用锁）：状态栏在右侧一列时（Duo），横向按整块屏幕居中，而不是

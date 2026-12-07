@@ -117,15 +117,26 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
     func testGlassControlsSizes() async throws {
         defer { MobileProbeWindow.closeAll() }
         let both = try await measureControls(axis: .horizontal, agentOn: false, splitOn: false)
-        XCTAssertEqual(both, CGSize(width: 80, height: 34), "条尾两格：每格 40 × 34")
+        XCTAssertEqual(both, CGSize(width: 88, height: 38), "条尾两格：每格 44 × 38")
         let agentOnly = try await measureControls(axis: .horizontal, agentOn: true, splitOn: nil)
-        XCTAssertEqual(agentOnly, CGSize(width: 40, height: 34), "只有 AI：单格")
+        XCTAssertEqual(agentOnly, CGSize(width: 44, height: 38), "只有 AI：单格")
         let splitOnly = try await measureControls(axis: .horizontal, agentOn: nil, splitOn: true)
-        XCTAssertEqual(splitOnly, CGSize(width: 40, height: 34), "只有分屏（远控标签）：单格")
+        XCTAssertEqual(splitOnly, CGSize(width: 44, height: 38), "只有分屏（远控标签）：单格")
         let side = try await measureControls(axis: .vertical, agentOn: true, splitOn: false)
         XCTAssertEqual(side, CGSize(width: 44, height: 84), "侧列竖排两格：每格 44 × 42")
         let none = try await measureControls(axis: .horizontal, agentOn: nil, splitOn: nil)
         XCTAssertEqual(none, .zero, "两格都没有：什么也不画")
+    }
+
+    /// 标签条的尺寸照系统导航栏（iOS 26 起 54pt 高、按钮 44pt）。用户实测：48pt 的条、30pt 的胶囊偏矮。
+    func testTabStripSizesFollowTheSystemBar() {
+        XCTAssertEqual(WorkspaceTabStrip.height, 54)
+        XCTAssertEqual(WorkspaceTabStrip.chipHeight, 36)
+        XCTAssertEqual(WorkspaceTabStrip.glassHeight, 38)
+        // 命中区（44pt）放得进条里，看得见的那块不超过命中区。
+        XCTAssertGreaterThanOrEqual(WorkspaceTabStrip.height, M.minTarget)
+        XCTAssertLessThanOrEqual(WorkspaceTabStrip.glassHeight, M.minTarget)
+        XCTAssertLessThanOrEqual(WorkspaceTabStrip.chipHeight, WorkspaceTabStrip.glassHeight)
     }
 
     // MARK: - 真排版：第一屏

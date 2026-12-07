@@ -91,8 +91,13 @@ final class MTabCloseFlow {
 /// 两格贴边并排时一圈 accent 框太抢，读起来像选中态而不是焦点。
 /// 一屏之内 accent 只出现在一个图标上，不会两三处 accent 抢着说「我是当前」。
 struct WorkspaceTabStrip: View {
-    /// 标签条高度（不含顶边净空）。
-    static let height: CGFloat = 48
+    /// 标签条高度（不含顶边净空）。照系统的导航栏：iOS 26 起是 54pt（之前 44pt），里面的按钮 44pt。
+    /// 原来 48pt、标签胶囊 30pt，实机看着偏矮（用户反馈）；Duo 状态行里早就放大过一轮，现在哪里都用那一套尺寸。
+    static let height: CGFloat = 54
+    /// 标签胶囊与「+」看得见的高度；命中区上下撑到 44pt。
+    static let chipHeight: CGFloat = 36
+    /// 玻璃钮（返回、AI 与分屏那枚胶囊）看得见的高度；命中区上下撑到 44pt。
+    static let glassHeight: CGFloat = 38
     /// 工作区分屏区的坐标空间：拖动判定、分隔条、标签条与标签的位置都在这里量。
     nonisolated static let coordinateSpace = "workspace-split"
     let tabs: [MWorkTab]
@@ -172,7 +177,7 @@ struct WorkspaceTabStrip: View {
                         }
                         newMenu
                     }
-                    .padding(.leading, showsBack ? 0 : 8)
+                    .padding(.leading, showsBack ? 0 : 6)
                 }
                 .scrollIndicators(.hidden)
                 .mKeepsScrollContentInSafeArea()
@@ -186,10 +191,10 @@ struct WorkspaceTabStrip: View {
             WorkspaceGlassControls(axis: .horizontal, agentOn: showsAgentButton ? Self.agentState(frontTerminal) : nil,
                                    splitOn: splitState, onAgent: onAgent, onToggleSplit: onToggleSplit)
                 // 胶囊没有 44pt 命中框那一圈外沿：补上，视觉上和左边的返回一样离边 ~8pt。
-                .padding(.trailing, 5)
+                .padding(.trailing, 3)
         }
-        // 两端按钮命中区 44pt、视觉 34pt：外沿各自带 5pt，水平内边距相应收到 3（视觉仍距边 ~8）。
-        .padding(.horizontal, 3)
+        // 返回钮命中区 44pt、视觉 38pt：外沿自带 3pt，水平内边距相应收到 5（视觉仍距边 ~8）。
+        .padding(.horizontal, 5)
         // Duo：竖屏时这一条上移进状态栏那一行（让出状态栏），横屏 / 折叠时左上角避开圆角。
         .mAvoidsStatusBar(minHeight: Self.height)
         // 与终端同一个工作面（M.surface = 终端底色），只用底边 hairline 分区。
@@ -210,7 +215,6 @@ struct WorkspaceTabStrip: View {
         return paneFocused ? .active : .frontUnfocused
     }
 
-    @Environment(\.mInStatusRow) private var inStatusRow
 
     private var newMenu: some View {
         MMenu {
@@ -222,9 +226,9 @@ struct WorkspaceTabStrip: View {
                 }
             }
         } label: {
-            MIcon(name: "plus", size: inStatusRow ? 16 : 14, color: M.text2, weight: .semibold)
-                .frame(width: inStatusRow ? 36 : 30, height: inStatusRow ? 36 : 30)
-                .padding(.vertical, inStatusRow ? 4 : 7).padding(.horizontal, 4)   // 命中区 ≥ 38×44
+            MIcon(name: "plus", size: 16, color: M.text2, weight: .semibold)
+                .frame(width: Self.chipHeight, height: Self.chipHeight)
+                .padding(.vertical, (M.minTarget - Self.chipHeight) / 2).padding(.horizontal, 4)   // 命中区 44×44
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("新建标签页"))
@@ -280,16 +284,14 @@ extension View {
     }
 }
 
-/// 标签条上的返回：单色玻璃圆钮（视觉 34pt、状态行里 38pt，命中区 44pt）。
+/// 标签条上的返回：单色玻璃圆钮（视觉 `WorkspaceTabStrip.glassHeight`，命中区 44pt）。
 struct WorkspaceRoundButton: View {
     var icon: String
     var label: LocalizedStringKey
     var action: () -> Void
-    /// Duo 状态行里（行更高）放大到 38pt，与放大的标签同高。
-    @Environment(\.mInStatusRow) private var inStatusRow
 
     var body: some View {
-        let size: CGFloat = inStatusRow ? 38 : 34
+        let size = WorkspaceTabStrip.glassHeight
         Button(action: action) {
             MIcon(name: icon, size: 19, color: M.text, weight: .semibold)
                 .frame(width: size, height: size)
@@ -316,13 +318,12 @@ struct WorkspaceGlassControls: View {
     var splitOn: Bool?
     var onAgent: () -> Void
     var onToggleSplit: () -> Void
-    @Environment(\.mInStatusRow) private var inStatusRow
 
-    /// 一格的大小。横排：高同返回钮（34，状态行里 38），宽多 6；竖排（侧列）：44 × 42。
+    /// 一格的大小。横排：高同返回钮（`WorkspaceTabStrip.glassHeight`），宽多 6；竖排（侧列）：44 × 42。
     private var cell: CGSize {
         switch axis {
         case .horizontal:
-            let h: CGFloat = inStatusRow ? 38 : 34
+            let h = WorkspaceTabStrip.glassHeight
             return CGSize(width: h + 6, height: h)
         case .vertical:
             return CGSize(width: 44, height: 42)
@@ -440,8 +441,6 @@ struct WorkspaceTabChip: View {
     /// 正被拖着：原位只留一个空位（淡淡的胶囊底，没有字），被拖的标签由系统画在手指下。
     var isPlaceholder = false
     @Environment(\.mAccent) private var accent
-    /// Duo 状态行里胶囊加高到 36pt（行高 82，30pt 的胶囊显得太扁，实机反馈）。
-    @Environment(\.mInStatusRow) private var inStatusRow
     /// 可选：探针里单独挂标签时没有注入。
     @Environment(TerminalActivityCenter.self) private var activityCenter: TerminalActivityCenter?
     /// 可选：探针里单独挂标签时没有注入。远控 SSH 主机的终端要看手机上有没有那台主机（`MobileWorkspace.offersCode`）。
@@ -451,7 +450,7 @@ struct WorkspaceTabChip: View {
     @State private var keepAliveRefused = false
 
     private var isFront: Bool { activity != .inactive }
-    private var pillHeight: CGFloat { inStatusRow ? 36 : 30 }
+    private var pillHeight: CGFloat { WorkspaceTabStrip.chipHeight }
     /// 看得见的胶囊（底板同款圆角）；视图本身上下撑到了 44pt。
     private var pillShape: MCenteredRoundedRect {
         MCenteredRoundedRect(cornerRadius: MRadius.sm, height: pillHeight)
@@ -481,7 +480,7 @@ struct WorkspaceTabChip: View {
                       weight: activity == .active ? .semibold : .regular)
             }
             Text(tab.title)
-                // 胶囊定高 30pt：字号到辅助功能档不再变大（同系统标签栏）。
+                // 胶囊定高：字号到辅助功能档不再变大（同系统标签栏）。
                 .font(M.mono(12.5, upTo: M.barTextLimit))
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
