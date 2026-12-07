@@ -154,6 +154,27 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         XCTAssertFalse(code.contains { $0.contains(".interactive()") }, "标签条的玻璃不能带 .interactive()")
     }
 
+    /// 键盘条里的键都用 `MKeyPressStyle`（挡掉松手那一拍继承来的动画），不直接用 `MPressStyle`。
+    /// 用户录屏（Duo，2026-12-07）：点面板钮开面板，面板钮从面板顶上慢慢滑到按键行；收键盘时键盘钮比别的键落得慢。
+    /// 这段动画是系统在真手指松开时给被按的按钮加的，用例里合成不了触摸（模拟器里真点按、录屏核过），这里守写法；
+    /// 真机上读不到源码，跳过。
+    func testKeyBarButtonsUseTheKeyPressStyle() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var checked = 0
+        for path in ["uTermMobile/DesignKit/MKeyBar.swift", "uTermMobile/Screens/Terminal/TerminalKeyBar.swift",
+                     "uTermMobile/Screens/Remote/RemoteDesktopKeyBar.swift"] {
+            guard let text = try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) else { continue }
+            checked += 1
+            let code = text.split(separator: "\n", omittingEmptySubsequences: false)
+                .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
+            let offenders = code.enumerated().filter { $0.element.contains(".buttonStyle(MPressStyle())") }
+            XCTAssertTrue(offenders.isEmpty, "\(path) 第 \(offenders.map { $0.offset + 1 }) 行直接用了 MPressStyle")
+        }
+        try XCTSkipIf(checked == 0, "读不到源码（真机）")
+        XCTAssertEqual(checked, 3, "有文件挪了位置，核对路径")
+    }
+
     // MARK: - 跟着键盘升起
 
     /// 键盘条上面那一块（终端的位置）：UIKit 视图，下沿就是键盘条的上沿，能逐帧读它画在哪。

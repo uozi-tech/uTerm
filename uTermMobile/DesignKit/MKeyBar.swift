@@ -238,9 +238,22 @@ struct MKeyBarPanelButton: View {
 
     var body: some View {
         Button(action: action) { MKeyIconCap(symbol: symbol, active: active) }
-            .buttonStyle(MPressStyle())
+            .buttonStyle(MKeyPressStyle())
             .accessibilityLabel(label)
             .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// 键盘条里的键的按压样式：反馈同 `MPressStyle`，但不让松手那一拍的动画落到键自己的位置上。
+///
+/// 系统在按钮松手的那次更新里带着动画，被按的那枚键这一拍里的位置变化会跟着动（别的键不会）。键盘条是整条一起走的
+///（`MKeyBar` 的 `geometryGroup`），里面的键只相对键盘条定位：点面板钮开面板时按键行在键盘条里下移一截，
+/// 面板钮就从面板顶上慢慢滑到按键行（Duo 录屏 2026-12-07，模拟器真点按复现）。把这一拍继承来的动画挡掉，
+/// 缩放和变淡的回弹由 `MPressEffect` 自己限定范围，不受影响。
+struct MKeyPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        MPressStyle().makeBody(configuration: configuration)
+            .transaction { $0.animation = nil }
     }
 }
 
@@ -253,7 +266,7 @@ struct MKeyBarKeyboardButton: View {
         Button(action: action) {
             MKeyIconCap(symbol: shown ? "keyboard.chevron.compact.down" : "keyboard")
         }
-        .buttonStyle(MPressStyle())
+        .buttonStyle(MKeyPressStyle())
         .accessibilityLabel(shown ? "收起键盘" : "弹出键盘")
     }
 }
@@ -284,7 +297,7 @@ struct MKeyGridSection<Key: Identifiable>: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 6)], spacing: 6) {
                 ForEach(keys) { key in
                     Button { action(key) } label: { MKeyCap(text: label(key), fill: true) }
-                        .buttonStyle(MPressStyle())
+                        .buttonStyle(MKeyPressStyle())
                 }
             }
             .environment(\.layoutDirection, .leftToRight)
@@ -307,7 +320,7 @@ struct MPromptGridSection: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minWidth), spacing: 6)], spacing: 6) {
                 ForEach(prompts, id: \.self) { prompt in
                     Button { submit(prompt) } label: { cap(prompt) }
-                        .buttonStyle(MPressStyle())
+                        .buttonStyle(MKeyPressStyle())
                         .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.sm)) {
                             Button { fill(prompt) } label: { Label("填入，不发送", systemImage: "text.cursor") }
                         }
@@ -387,7 +400,7 @@ struct MKeyBarEditPhrasesButton: View {
                 .frame(maxWidth: .infinity, minHeight: MKeyCapMetrics.height)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(MPressStyle())
+        .buttonStyle(MKeyPressStyle())
     }
 }
 
@@ -459,7 +472,7 @@ struct MKeyButton: View {
 
     var body: some View {
         Button(action: action) { MKeyCap(text: label, active: active, fontSize: fontSize) }
-            .buttonStyle(MPressStyle())
+            .buttonStyle(MKeyPressStyle())
     }
 }
 
@@ -543,7 +556,7 @@ private struct RepeatingPressStyle: ButtonStyle {
     let onPressChange: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
-        MPressStyle().makeBody(configuration: configuration)
+        MKeyPressStyle().makeBody(configuration: configuration)
             .onChange(of: configuration.isPressed) { _, pressed in onPressChange(pressed) }
     }
 }

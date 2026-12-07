@@ -260,7 +260,7 @@ struct TerminalKeyBar: View {
         } label: {
             MKeyIconCap(symbol: "magnifyingglass", active: controller.search.isPresented)
         }
-        .buttonStyle(MPressStyle())
+        .buttonStyle(MKeyPressStyle())
         .accessibilityLabel("查找")
     }
 
@@ -291,7 +291,7 @@ struct TerminalKeyBar: View {
             .accessibilityLabel("粘贴")
         } else {
             Button { controller.pasteClipboard() } label: { MKeyIconCap(symbol: "doc.on.clipboard") }
-                .buttonStyle(MPressStyle())
+                .buttonStyle(MKeyPressStyle())
                 .accessibilityLabel("从剪贴板粘贴")
         }
     }
