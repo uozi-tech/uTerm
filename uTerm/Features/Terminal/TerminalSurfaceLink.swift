@@ -275,6 +275,11 @@ final class TerminalSurfaceLink {
     /// 现在不按行填满（Mac 的远控被控端钉着尺寸时：钉住的视图就是对端的行列数 × 格子，没有余量，调了行高反而对不上）。
     /// 平台给。
     var rowFillSuspended: () -> Bool = { false }
+    /// 视图只是临时变矮了（iOS：系统键盘弹着、键盘条的面板开着）：行高沿用变矮之前的，不照这一档高度重摊
+    /// （规则见 `TerminalRowFill.keeping`）。平台给。
+    var rowFillHeld: () -> Bool = { false }
+    /// 现在这份行高调整是照哪个自然格子高定的。沿用行高之前核对：字号换过（自然格子高变了）就不沿用。
+    private var rowFillPlannedNatural: Int?
     /// 网格要往下挪多少点：拉高行距之后还剩的零头里放在上面的那份（`TerminalRowFill.margins` 的 top；Mac 是上半份，
     /// iOS 零头全放下面、恒为 0），其余留在 surface 底部。
     /// 平台容器提交尺寸时把 surface 视图往下挪这么多（视图尺寸不变，网格因此不变）。
@@ -302,7 +307,14 @@ final class TerminalSurfaceLink {
         }
         let applied = view.uTermCellHeightAdjustment
         let natural = Int(grid.cellHeightPixels) - applied
-        let plan = TerminalRowFill(viewHeight: Int(grid.heightPixels), naturalCellHeight: natural)
+        var plan = TerminalRowFill(viewHeight: Int(grid.heightPixels), naturalCellHeight: natural)
+        if rowFillHeld(), rowFillPlannedNatural == natural,
+           let kept = TerminalRowFill.keeping(adjustment: applied, viewHeight: Int(grid.heightPixels),
+                                              naturalCellHeight: natural) {
+            plan = kept
+        } else {
+            rowFillPlannedNatural = natural
+        }
         var current = grid
         let gaveUp = rowFillGaveUp.map { $0 == (Int(grid.heightPixels), natural) } ?? false
         if plan.adjustment != applied, !gaveUp, view.uTermSetCellHeightAdjustment(plan.adjustment) {

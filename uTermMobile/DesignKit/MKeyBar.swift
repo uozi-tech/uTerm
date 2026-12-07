@@ -170,6 +170,24 @@ nonisolated enum MKeyBarKeyboard {
     }
 }
 
+/// 系统键盘此刻是不是占着屏幕（全 App 一份）。终端按它决定要不要沿用行高（`TerminalSurfaceLink.rowFillHeld`）：
+/// 键盘弹着时终端只是临时变矮，行距不重摊。跟键盘条自己的 `softKeyboardUp` 同一个判据、同一条通知。
+@MainActor
+final class MSoftKeyboard {
+    static let shared = MSoftKeyboard()
+    private(set) var isUp = false
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil,
+                                               queue: .main) { note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+                  let screen = note.object as? UIScreen else { return }
+            let up = MKeyBarKeyboard.coversScreen(frame: frame, screenHeight: screen.bounds.height)
+            MainActor.assumeIsolated { MSoftKeyboard.shared.isUp = up }
+        }
+    }
+}
+
 /// 面板开关：开面板前记下键盘是否弹着，关面板时还原。
 struct MKeyBarPanelSwitch<Panel: Hashable> {
     private var keyboardBeforePanel = false

@@ -75,6 +75,8 @@ final class GhosttyTerminalBridge {
     private var awaitingProgramRedraw: (reports: Int, bytes: UInt64?)?
     /// 容器还有没落地的布局（等停稳、尺寸 / 字号没跟上）。容器接上，盖子撤之前问。
     var geometryPending: () -> Bool = { false }
+    /// 键盘条的面板（按键 / AI 短语）开着：和系统键盘弹着一样，终端只是临时变矮（`TerminalKeyBar` 写）。
+    var keyPanelOpen = false
     /// surface 放掉时的行高调整与当时的视图尺寸、字号、倍率，重建后尺寸没变就直接补上，不先按自然行高画一帧。
     private var releasedRowFill: (adjustment: Int, size: CGSize, fontSize: CGFloat, scale: Double)?
 
@@ -199,6 +201,9 @@ final class GhosttyTerminalBridge {
         link.platformAllowsFeeding = { [weak self] in !(self?.isAppInBackground ?? true) }
         // 按行填满（规则与接线两端共用，见 `TerminalSurfaceLink.refitRowFill`）：零头的上半份由容器把视图往下挪。
         link.onRowFillOffsetChanged = { [weak self] in self?.view.superview?.setNeedsLayout() }
+        // 系统键盘弹着、键盘条的面板开着：终端只是临时变矮，行高沿用之前的，每一行都留在原位。
+        let keyboard = MSoftKeyboard.shared
+        link.rowFillHeld = { [weak self] in keyboard.isUp || (self?.keyPanelOpen ?? false) }
         // surface 没了：查询改由影子答，配色要是当前的。
         link.onSurfaceDetached = { [weak self] in self?.syncShadowColors() }
         // 没有绑定接的 ⌘ 组合：程序开了 kitty 键盘协议才发（本地包里丢，见 `TerminalSurface.sendsCommandChords`）。

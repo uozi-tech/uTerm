@@ -108,6 +108,12 @@ final class TerminalRowFillMobileTests: MTerminalContainerTestCase {
             XCTAssertEqual(bridge.link.rowFillOffset, 0, "第 \(index) 次")
             assertFilled(fill(bridge, container))
         }
+        // 临时变矮时沿用行高：沿用后行数不变才行，否则照常重算。
+        XCTAssertEqual(TerminalRowFill.keeping(adjustment: 0, viewHeight: 867, naturalCellHeight: 46)?.cellHeight, 46)
+        XCTAssertEqual(TerminalRowFill.keeping(adjustment: 1, viewHeight: 46 * 18 + 30, naturalCellHeight: 46)?.rows, 18)
+        XCTAssertNil(TerminalRowFill.keeping(adjustment: 1, viewHeight: 46 * 18 + 10, naturalCellHeight: 46),
+                     "每行多 1 px 要 18 px，只剩 10 px：沿用会少一行")
+        XCTAssertNil(TerminalRowFill.keeping(adjustment: 0, viewHeight: 20, naturalCellHeight: 46), "矮于一行")
         // 规则本身：iOS 零头全放下面，Mac 上下均分。
         XCTAssertTrue(TerminalRowFill.margins(viewHeight: 28 * 10 + 27, rows: 10, cellHeight: 30) == (0, 7))
         XCTAssertTrue(TerminalRowFill.margins(viewHeight: 28 * 10 + 27, rows: 10, cellHeight: 30, remainder: .split) == (3, 4))

@@ -23,6 +23,9 @@ import Foundation
 /// - **封顶 25%**：只有 1–3 行的小窗格余量可能比一行的四分之一还多，全摊进去行距会大得像排版坏了；超出的部分照样
 ///   上下均分。4 行以上 ⌊H ÷ rows⌋ − h0 本来就 < h0 ÷ 4，封顶不起作用。
 /// - 行高只在尺寸停稳之后调（换一次要给 surface 推一份配置、换字形网格），拖动、转屏、键盘升降途中不调。
+/// - **临时变矮时行高不动**（iOS：系统键盘弹着、键盘条的面板开着，`TerminalSurfaceLink.rowFillHeld`）：照这一档高度
+///   重新摊的话行距会变，每一行都跟着挪（Duo 展开横屏：键盘一弹每行多 2 px，第 12 行挪 7.7pt）。这时沿用变矮之前的
+///   行高，余下的不到一行留在底下；只有沿用会比自然行高少显示一行时才重算（见 `keeping`）。
 nonisolated struct TerminalRowFill: Equatable, Sendable {
     /// 行数（与不调整时相同）。0 = 视图矮于一行，不调。
     let rows: Int
@@ -46,6 +49,22 @@ nonisolated struct TerminalRowFill: Equatable, Sendable {
         rows = viewHeight / naturalCellHeight
         cellHeight = min(viewHeight / rows, naturalCellHeight + Self.maxAdjustment(naturalCellHeight: naturalCellHeight))
         adjustment = cellHeight - naturalCellHeight
+    }
+
+    private init(rows: Int, cellHeight: Int, adjustment: Int) {
+        self.rows = rows
+        self.cellHeight = cellHeight
+        self.adjustment = adjustment
+    }
+
+    /// 沿用现成的调整量（临时变矮时不换行高）。沿用之后行数还和自然行高下一样多才行——不能为了不挪动少给用户看一行；
+    /// 做不到（或视图矮于一行）返回 nil，调用方照常重算。
+    static func keeping(adjustment: Int, viewHeight: Int, naturalCellHeight: Int) -> TerminalRowFill? {
+        guard adjustment >= 0, naturalCellHeight > 0, viewHeight >= naturalCellHeight else { return nil }
+        let rows = viewHeight / naturalCellHeight
+        let cell = naturalCellHeight + adjustment
+        guard viewHeight / cell == rows else { return nil }
+        return TerminalRowFill(rows: rows, cellHeight: cell, adjustment: adjustment)
     }
 
     /// 拉不完的零头放哪。

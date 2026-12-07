@@ -210,6 +210,8 @@ struct TerminalKeyBar: View {
             controller.sendPaste { try await TerminalPasteSource.imported(url, allowsFiles: allowsFiles) }
         }
         .onChange(of: panel) { _, panel in panels.remember(panel) }
+        // 面板开着时终端只是临时变矮：行高不重摊（`GhosttyTerminalBridge.keyPanelOpen`）。
+        .onChange(of: panel != nil, initial: true) { _, open in controller.terminal.keyPanelOpen = open }
         .sheet(isPresented: $editingPhrases) {
             TerminalPhrasesScreen(showsDone: true)
         }

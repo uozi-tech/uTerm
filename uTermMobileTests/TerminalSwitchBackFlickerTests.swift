@@ -38,6 +38,9 @@ final class TerminalSwitchBackFlickerTests: MTerminalContainerTestCase {
         var rightPt: Double = 0
         var gravity = ""
         var bands = 0
+        /// 第一行墨迹的上沿、最后一行墨迹的下沿在容器里的位置（点）：用户眼里「终端的顶 / 内容的底在哪」。
+        var topPt: Double = 0
+        var bottomPt: Double = 0
         var description: String {
             "cover=\(covered) y=\(frameY) surface=\(hasSurface) adj=\(adjustment) contents=\(layerContents) ink=\(inkRows)[\(firstInk)...\(lastInk)] hash=\(hash % 100000) cell=\(cellPx) pitch=\(pitch) bandH=\(bandH) right=\(inkRight) rect=\(layerRect) px=\(pixels) font=\(fontSize) pt=[pitch \(String(format: "%.2f", pitchPt)) band \(String(format: "%.2f", bandHPt)) right \(String(format: "%.1f", rightPt))] gravity=\(gravity) bands=\(bands) layer=\(layerID)"
         }
@@ -151,7 +154,9 @@ final class TerminalSwitchBackFlickerTests: MTerminalContainerTestCase {
                           layerRect: String(format: "%.2f,%.2f,%.2fx%.2f", rect.minX, rect.minY, rect.width, rect.height),
                           pixels: "\(info.w)x\(info.h)", fontSize: Double(view.terminalFontSize),
                           pitchPt: Double(info.pitch) * ptPerPxY, bandHPt: Double(info.bandH) * ptPerPxY,
-                          rightPt: Double(info.right) * ptPerPxX, gravity: gravity, bands: info.bands)
+                          rightPt: Double(info.right) * ptPerPxX, gravity: gravity, bands: info.bands,
+                          topPt: Double(view.frame.minY + rect.minY) + Double(info.first) * ptPerPxY,
+                          bottomPt: Double(view.frame.minY + rect.minY) + Double(info.last + 1) * ptPerPxY)
 
         }
     }
@@ -427,6 +432,60 @@ final class TerminalSwitchBackFlickerTests: MTerminalContainerTestCase {
         let middle = samples.filter { $0.hash != first.hash && $0.hash != final.hash }
         XCTAssertEqual(pictures, [first.hash, final.hash],
                        "旧画面和程序重画好的画面之间上屏了别的画面（闪一下）：\(middle.count) 个采样，首个 \(middle.first.map(String.init(describing:)) ?? "-")")
+    }
+
+    /// 键盘弹起、收起（容器一矮一高）：终端里每一行在屏上的位置全程不动——停稳后不动，过渡途中也不动。
+    /// 用户实测（Duo，2026-12-07）：键盘展开时终端上下挪。高度取 Duo 展开横屏的两档（557 / 289pt）。改前的读数：
+    /// 键盘弹起后每行拉高 2 px，第一行挪 0.33pt、第 12 行的底挪 7.7pt。
+    func testRowsStayPutWhenTheKeyboardComesAndGoes() async throws {
+        for lines in [1, 12] {
+            try await assertRowsStayPut(lines: lines)
+            MobileProbeWindow.closeAll()
+        }
+    }
+
+    private func assertRowsStayPut(lines: Int) async throws {
+        let (bridge, container) = try await hostedInWindow(fontSize: 12.84)
+        defer { MobileSoftKeyboardNotice.post(up: false) }
+        let down = CGSize(width: 400, height: 557), up = CGSize(width: 400, height: 289)
+        lay(container, down)
+        for i in 0..<(lines - 1) { bridge.feed(Data("line \(i) abcdefghijklmnopqrstuvwxyz\r\n".utf8)) }
+        bridge.feed(Data("root@uozi:~# ".utf8))
+        await settleAll(bridge)
+        let recorder = Recorder()
+        recorder.read = sampler(bridge)
+        let hadPicture = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { recorder.read?().inkRows ?? 0 > 0 }
+        try XCTSkipUnless(hadPicture, "终端还没画出内容（并行负载下偶发）")
+        let resting = try XCTUnwrap(recorder.read?())
+        recorder.begin()
+        // 键盘弹起：先来通知，容器跟着变矮（同真机的先后）。
+        MobileSoftKeyboardNotice.post(up: true)
+        lay(container, up)
+        try await Task.sleep(for: .milliseconds(1200))
+        let raised = try XCTUnwrap(recorder.read?())
+        MobileSoftKeyboardNotice.post(up: false)
+        lay(container, down)
+        try await Task.sleep(for: .milliseconds(1200))
+        recorder.end()
+        let back = try XCTUnwrap(recorder.read?())
+        let log = recorder.log
+        for (ms, sample) in log {
+            print(String(format: "ROWSPUT[%d] +%dms top=%.2f bottom=%.2f pitch=%.2f adj=%d cell=%d y=%.2f cover=%@ ink=%d",
+                         lines, Int(ms), sample.topPt, sample.bottomPt, sample.pitchPt, sample.adjustment,
+                         sample.cellPx, sample.frameY, sample.covered ? "y" : "n", sample.inkRows))
+        }
+        let shown = log.map(\.sample).filter { $0.inkRows > 0 }
+        let topSpread = (shown.map(\.topPt).max() ?? 0) - (shown.map(\.topPt).min() ?? 0)
+        let bottomSpread = (shown.map(\.bottomPt).max() ?? 0) - (shown.map(\.bottomPt).min() ?? 0)
+        print(String(format: "ROWSPUT[%d] resting top=%.2f bottom=%.2f cell=%d | raised top=%.2f bottom=%.2f cell=%d | topSpread=%.2f bottomSpread=%.2f",
+                     lines, resting.topPt, resting.bottomPt, resting.cellPx, raised.topPt, raised.bottomPt, raised.cellPx,
+                     topSpread, bottomSpread))
+        XCTAssertEqual(raised.cellPx, resting.cellPx, "\(lines) 行：键盘弹起后行高变了")
+        XCTAssertEqual(raised.topPt, resting.topPt, accuracy: 0.2, "\(lines) 行：键盘弹起后第一行挪了")
+        XCTAssertEqual(raised.bottomPt, resting.bottomPt, accuracy: 0.2, "\(lines) 行：键盘弹起后最后一行挪了")
+        XCTAssertEqual(back.cellPx, resting.cellPx, "\(lines) 行：键盘收起后行高没回到原来")
+        XCTAssertLessThan(topSpread, 0.2, "\(lines) 行：过渡途中第一行挪过 \(topSpread)pt")
+        XCTAssertLessThan(bottomSpread, 0.2, "\(lines) 行：过渡途中最后一行挪过 \(bottomSpread)pt")
     }
 
     /// 新容器接走视图、尺寸还没停稳（hold）的那段时间里，视图留在按行填满给的位置，不跳走再回来。

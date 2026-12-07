@@ -27,7 +27,14 @@ class MTerminalContainerTestCase: XCTestCase {
     let mounted = CGSize(width: 400, height: 600)
     private var window: UIWindow?
 
+    /// 别的用例发过「键盘占屏」的通知会留在全 App 那份状态里（`MSoftKeyboard`），终端会按「键盘弹着」沿用行高：
+    /// 每条用例从「键盘收着」起步。
+    override func setUp() async throws {
+        MobileSoftKeyboardNotice.post(up: false)
+    }
+
     override func tearDown() async throws {
+        MobileSoftKeyboardNotice.post(up: false)
         window?.subviews.forEach { $0.removeFromSuperview() }
         window?.isHidden = true
         window = nil
