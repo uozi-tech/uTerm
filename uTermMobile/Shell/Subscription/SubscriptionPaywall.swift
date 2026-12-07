@@ -22,12 +22,46 @@ struct SubscriptionPaywall: View {
         .storeButton(.visible, for: .redeemCode)
         .subscriptionStorePolicyDestination(url: Self.termsURL, for: .termsOfService)
         .subscriptionStorePolicyDestination(url: Self.privacyURL, for: .privacyPolicy)
-        .onInAppPurchaseCompletion { _, result in
-            if case .success(let purchase) = result { await subscriptions.handlePurchase(purchase) }
-        }
+        .onInAppPurchaseStart { _ in subscriptions.purchaseStarted() }
+        .onInAppPurchaseCompletion { _, result in await subscriptions.purchaseCompleted(result) }
         .tint(M.accent)
+        .overlay { SubscriptionPurchaseProgress(phase: subscriptions.purchasePhase) }
+        .animation(.easeOut(duration: 0.15), value: subscriptions.purchasePhase)
+        .interactiveDismissDisabled(subscriptions.purchasePhase != .idle)
         .onChange(of: subscriptions.isSubscribed) { _, subscribed in
             if subscribed { dismiss() }
+        }
+    }
+}
+
+/// 购买进行中盖在订阅页上的一层：说明在等什么，同时挡住第二次点击。系统的付款面板弹在它上面。
+struct SubscriptionPurchaseProgress: View {
+    let phase: SubscriptionStore.PurchasePhase
+
+    var body: some View {
+        if let message {
+            ZStack {
+                Color.black.opacity(0.18).ignoresSafeArea()
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.large).tint(M.accent)
+                    Text(message).font(M.sans(15, weight: .medium)).foregroundStyle(M.text)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 22)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .transition(.opacity)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+
+    private var message: String? {
+        switch phase {
+        case .idle: return nil
+        case .purchasing: return String(localized: "正在连接 App Store…")
+        case .confirming: return String(localized: "正在确认订阅…")
         }
     }
 }

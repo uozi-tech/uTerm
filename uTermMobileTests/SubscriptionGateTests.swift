@@ -1,3 +1,4 @@
+import StoreKit
 import StoreKitTest
 import XCTest
 @testable import uTermMobile
@@ -52,6 +53,28 @@ final class SubscriptionGateTests: XCTestCase {
             XCTAssertNotNil(store.openTarget, "\(status)")
             XCTAssertNil(subscriptions.paywallRequest)
         }
+    }
+
+    /// 点了订阅到付款面板弹出来要好几秒：这段时间订阅页要显示在等，取消 / 出错 / 等批准后回到空闲。
+    func testPurchasePhaseCoversTheWaitAndResetsWhenNotBought() async {
+        let subscriptions = SubscriptionStore(fixed: .inactive)
+        XCTAssertEqual(subscriptions.purchasePhase, .idle)
+        let outcomes: [Result<Product.PurchaseResult, Error>] = [
+            .success(.userCancelled), .success(.pending), .failure(StoreKitError.networkError(URLError(.notConnectedToInternet))),
+        ]
+        for outcome in outcomes {
+            subscriptions.purchaseStarted()
+            XCTAssertEqual(subscriptions.purchasePhase, .purchasing)
+            await subscriptions.purchaseCompleted(outcome)
+            XCTAssertEqual(subscriptions.purchasePhase, .idle, "\(outcome)")
+        }
+    }
+
+    func testDismissingPaywallClearsPurchasePhase() {
+        let subscriptions = SubscriptionStore(fixed: .inactive)
+        subscriptions.purchaseStarted()
+        subscriptions.paywallDismissed()
+        XCTAssertEqual(subscriptions.purchasePhase, .idle)
     }
 
     func testDemoHostIsNotGated() {
@@ -142,6 +165,17 @@ final class SubscriptionStoreKitTests: XCTestCase {
         XCTAssertEqual(store.status, .active(productID: SubscriptionStore.lifetimeID, expires: nil))
         XCTAssertTrue(store.isLifetime)
         XCTAssertTrue(store.isEntitled)
+    }
+
+    /// 订阅页里买成功：先「确认中」，权益读出来后回到空闲、状态变成订阅中。
+    func testPurchaseCompletionConfirmsThenGoesIdle() async throws {
+        let store = SubscriptionStore()
+        store.purchaseStarted()
+        // `Product.purchase()` 在测试宿主里等不到付款面板会一直挂着，用测试会话买，再包成订阅页拿到的结果。
+        let transaction = try await session.buyProduct(identifier: SubscriptionStore.monthlyID)
+        await store.purchaseCompleted(.success(.success(.verified(transaction))))
+        XCTAssertEqual(store.purchasePhase, .idle)
+        XCTAssertTrue(store.isSubscribed, "\(store.status)")
     }
 
     func testRefundRevokes() async throws {

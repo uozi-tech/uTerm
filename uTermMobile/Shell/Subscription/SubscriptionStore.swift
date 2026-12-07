@@ -38,6 +38,18 @@ final class SubscriptionStore {
     /// 命令面板 / 面板，同一帧里再弹一层会被 SwiftUI 丢掉。
     private(set) var paywallRequest: UUID?
 
+    /// 订阅页里一次购买走到哪了。点下订阅按钮到系统的付款面板弹出来要好几秒（沙盒更久），
+    /// 付完到权益读出来也要一会儿，订阅页据此盖一层「正在…」，免得看着像卡住、又去点第二下。
+    enum PurchasePhase: Equatable {
+        case idle
+        /// 已经点了订阅，等 App Store 的付款面板 / 用户付款。
+        case purchasing
+        /// 付款成功，正在确认权益。
+        case confirming
+    }
+
+    private(set) var purchasePhase: PurchasePhase = .idle
+
     /// 订阅页因为哪个操作弹出来：买成功就接着做，关掉没买就丢掉。
     @ObservationIgnored private var pendingAction: (() -> Void)?
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
@@ -136,6 +148,24 @@ final class SubscriptionStore {
     func paywallDismissed() {
         pendingAction = nil
         paywallRequest = nil
+        purchasePhase = .idle
+    }
+
+    /// 订阅页里点了订阅按钮（`onInAppPurchaseStart`）。
+    func purchaseStarted() {
+        purchasePhase = .purchasing
+    }
+
+    /// 订阅页里的购买结束（`onInAppPurchaseCompletion`）：取消、出错、等家长批准都回到空闲；
+    /// 买成功先确认权益，读完再回到空闲（订阅上了订阅页会自己关掉）。
+    func purchaseCompleted(_ result: Result<Product.PurchaseResult, Error>) async {
+        guard case .success(let purchase) = result, case .success = purchase else {
+            purchasePhase = .idle
+            return
+        }
+        purchasePhase = .confirming
+        await handlePurchase(purchase)
+        purchasePhase = .idle
     }
 
     /// 订阅页里的购买完成。
