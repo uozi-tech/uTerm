@@ -71,6 +71,7 @@ final class MBottomSafeAreaTests: XCTestCase {
     private struct PressedEndKeyHarness: View {
         static let otherColor = Color(red: 1, green: 0, blue: 0)
         static let pressedColor = Color(red: 0, green: 0, blue: 1)
+        static let insertedColor = Color(red: 0, green: 1, blue: 1)
         /// 键盘弹好后「按下」，键盘开始收的那一拍「松手」：和点键盘钮收键盘时一样，两件事落在同一次更新里。
         @State private var pressed = false
         @State private var softKeyboardUp = false
@@ -93,6 +94,12 @@ final class MBottomSafeAreaTests: XCTestCase {
                 } row: {
                     Color.green.frame(width: 40, height: MKeyCapMetrics.height)
                 } trailing: {
+                    // 键盘收着时才有的那枚键（终端键盘条的固定回车）：键盘开始收的那一拍才出现。
+                    if !softKeyboardUp {
+                        Self.insertedColor
+                            .frame(width: MKeyCapMetrics.minWidth,
+                                   height: MKeyCapMetrics.height + 2 * MKeyCapMetrics.verticalHitInset)
+                    }
                     Self.pressedColor
                         .frame(width: MKeyCapMetrics.minWidth,
                                height: MKeyCapMetrics.height + 2 * MKeyCapMetrics.verticalHitInset)
@@ -340,15 +347,16 @@ final class MBottomSafeAreaTests: XCTestCase {
             return from.convert(CGPoint.zero, to: window.layer.presentation() ?? window.layer).y
         }
         func allLayers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(allLayers) }
-        func layer(red: CGFloat, blue: CGFloat) -> CALayer? {
+        func layer(red: CGFloat, green: CGFloat = 0, blue: CGFloat) -> CALayer? {
             allLayers(hosting.view.layer).first { layer in
                 guard abs(layer.bounds.width - MKeyCapMetrics.minWidth) < 1,
                       let c = layer.backgroundColor?.components, c.count >= 3 else { return false }
-                return abs(c[0] - red) < 0.05 && abs(c[1]) < 0.05 && abs(c[2] - blue) < 0.05
+                return abs(c[0] - red) < 0.05 && abs(c[1] - green) < 0.05 && abs(c[2] - blue) < 0.05
             }
         }
         let other = try XCTUnwrap(layer(red: 1, blue: 0), "没找到左端的键")
         let pressedKey = try XCTUnwrap(layer(red: 0, blue: 1), "没找到右端的键")
+        XCTAssertNil(layer(red: 0, green: 1, blue: 1), "键盘弹着时不该有那枚固定键")
         let resting = screenY(pressedKey) - screenY(other)
         let start = screenY(other)
 
@@ -358,20 +366,31 @@ final class MBottomSafeAreaTests: XCTestCase {
         var travelled: CGFloat = 0
         var samples: [String] = []
         var last = start
+        // 新出现的那枚键：一出现就该在正往下走的键盘条里，不是先到终点等着（Duo 录屏：回车键一出现就在底下）。
+        var insertedWorst: CGFloat = 0
+        var insertedSeen = 0
         for _ in 0..<220 {
             try await Task.sleep(for: .milliseconds(8))
             let a = screenY(other), b = screenY(pressedKey)
             worst = max(worst, abs(b - a - resting))
             travelled = max(travelled, a - start)
+            var c: CGFloat?
+            if let inserted = layer(red: 0, green: 1, blue: 1) {
+                c = screenY(inserted)
+                insertedSeen += 1
+                insertedWorst = max(insertedWorst, abs(c! - a))
+            }
             if abs(a - last) > 0.5, samples.count < 60 {
-                samples.append(String(format: "%.0f/%.0f", a, b - resting))
+                samples.append(String(format: "%.0f/%.0f/%@", a, b - resting, c.map { String(format: "%.0f", $0) } ?? "-"))
                 last = a
             }
         }
-        print("KEYBAR-FALL start=\(start) travelled=\(travelled) worstApart=\(worst) "
-              + "other/pressed=\(samples.joined(separator: " "))")
+        print("KEYBAR-FALL start=\(start) travelled=\(travelled) worstApart=\(worst) insertedWorst=\(insertedWorst) "
+              + "other/pressed/inserted=\(samples.joined(separator: " "))")
         XCTAssertGreaterThan(travelled, 120, "键盘条没跟着键盘下去")
         XCTAssertLessThan(worst, 8, "按着的那枚键和别的键错开了 \(worst)pt：没有一起动")
+        XCTAssertGreaterThan(insertedSeen, 0, "键盘收起后没出现那枚固定键")
+        XCTAssertLessThan(insertedWorst, 8, "新出现的那枚键和别的键错开了 \(insertedWorst)pt：没跟着键盘条走")
     }
 
     func testReclaimRule() {

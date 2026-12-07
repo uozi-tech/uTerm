@@ -99,6 +99,11 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         // 与正文同一个工作面，不画线：键帽自己有底色，已经是「底色差」（「线或底色差，二选一」）。
         // 原来顶边有一条 hairline，Duo 上画到侧列前硬生生断掉（实机反馈），见 `WorkspaceTabStrip` 同一处。
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
+        // 整条键盘条当一个整体跟着键盘走，里面的键只相对键盘条定位。不加这一层时，键盘那段动画是分给每枚键各自
+        // 去走的：键盘开始收的那一拍才出现的键（固定回车）没有起点，一出现就在终点等着；手指刚松开的键盘钮又按
+        // 自己的节奏落——看起来键盘条散成了三拨（Duo 录屏，2026-12-07）。
+        // 放在往下伸的那层 padding 里面：伸进 Home 条的那一截也算在整体的位移里，不会在起步时先跳一下。
+        .geometryGroup()
         // 往下伸进 Home 条那一截：报给外面的高度少这么多，正文就多这么多；键自己画在安全区里。
         // 宽的键盘条伸到底，两端由上面的 `MKeyBarCornerClearance` 往里让开圆角（横屏高度紧、宽度有富余）；窄的
         // （`MKeyBarBottomInset.liftBelowBarWidth` 以内）只伸到「两端的键不用额外让屏幕圆角」为止，宽度留给键。
