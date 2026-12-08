@@ -77,9 +77,10 @@ nonisolated enum ControlScreenCallerResolver {
             name = executableName(path)
         }
         if name.isEmpty {
-            name = withUnsafeBytes(of: info.pbi_comm) { raw in
+            // 沙盒里常读不到别的进程的路径（2026-12-08 真机：Claude Code 就是），退回内核记的进程名，它同样带 `.exe`。
+            name = executableName(withUnsafeBytes(of: info.pbi_comm) { raw in
                 String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-            }
+            })
         }
         return ControlProcessRecord(pid: pid, parent: Int32(info.pbi_ppid), name: name,
                                     startTime: UInt64(info.pbi_start_tvsec) * 1_000_000 + UInt64(info.pbi_start_tvusec))
