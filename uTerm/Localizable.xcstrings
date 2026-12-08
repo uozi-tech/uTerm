@@ -1175,6 +1175,218 @@
         }
       }
     },
+    "，同时按住 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "، مع الضغط على %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", dabei %@ gedrückt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", holding %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", manteniendo %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", en maintenant %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", tenendo premuto %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（%@ を押したまま）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %@ 누른 채로"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", met %@ ingedrukt"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", przytrzymując %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", segurando %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", удерживая %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", med %@ nedtryckt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %@ basılıyken"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", утримуючи %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", đồng thời giữ %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "，同時按住 %@"
+          }
+        }
+      }
+    },
+    "，连按 %lld 下" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "، %lld نقرات متتالية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld-mal hintereinander"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld clicks in a row"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld clics seguidos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld clics à la suite"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld clic di seguito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（%lld 回連続）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld번 연속"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld keer achter elkaar"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld kliknięcia z rzędu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld cliques seguidos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld нажатия подряд"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld klick i rad"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", art arda %lld kez"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", %lld натискання поспіль"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", bấm liên tiếp %lld lần"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "，連按 %lld 下"
+          }
+        }
+      }
+    },
     "、" : {
       "comment" : "列举共享文件夹的分隔符\n列举进程名的分隔符\n并列名称之间的分隔符\n并列的主机名之间的分隔符\n并列的文件名之间的分隔符\n并列设备名之间的分隔符\n并列项之间的分隔符",
       "localizations" : {
@@ -7522,6 +7734,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」尚未撤銷"
+          }
+        }
+      }
+    },
+    "「%@」屏上有系统授权框，用户在 uTerm 里拒绝了「%@」这次操作。不要自动重试，先问用户" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توجد نافذة أذونات من النظام على شاشة «%1$@»، ورفض المستخدم في uTerm هذا الإجراء من «%2$@». لا تُعِد المحاولة تلقائيًا، واسأل المستخدم أولًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf „%1$@“ ist eine Systemabfrage für Berechtigungen offen, und der Benutzer hat diese Aktion von „%2$@“ in uTerm abgelehnt. Nicht automatisch erneut versuchen; frage zuerst den Benutzer"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There’s a system permission prompt on “%1$@”, and the user declined this action by “%2$@” in uTerm. Don’t retry automatically; ask the user first"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” muestra una solicitud de permiso del sistema y el usuario rechazó en uTerm esta acción de “%2$@”. No reintentes automáticamente; pregunta antes al usuario"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » affiche une demande d’autorisation du système, et l’utilisateur a refusé cette action de « %2$@ » dans uTerm. Ne réessayez pas automatiquement ; demandez d’abord à l’utilisateur"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su “%1$@” c'è una richiesta di autorizzazione del sistema e l'utente ha rifiutato in uTerm questa azione di “%2$@”. Non riprovare automaticamente; chiedi prima all'utente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の画面にシステムの許可ダイアログがあり、ユーザーが uTerm で「%@」の今回の操作を拒否しました。自動で再試行せず、まずユーザーに確認してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’ 화면에 시스템 권한 요청 창이 있으며, 사용자가 uTerm에서 ‘%2$@’의 이번 조작을 거부했습니다. 자동으로 재시도하지 말고 먼저 사용자에게 물어보십시오"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Op “%1$@” staat een systeemvraag om toestemming en de gebruiker heeft deze actie van “%2$@” in uTerm geweigerd. Probeer het niet automatisch opnieuw; vraag het eerst aan de gebruiker."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na „%1$@” jest systemowe okno zgody, a użytkownik odrzucił w uTerm tę czynność „%2$@”. Nie ponawiaj automatycznie, najpierw zapytaj użytkownika"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” mostra uma solicitação de permissão do sistema e o usuário recusou no uTerm esta ação de “%2$@”. Não tente novamente de forma automática; pergunte ao usuário antes"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На экране «%1$@» открыт системный запрос разрешения, и пользователь отклонил в uTerm это действие «%2$@». Не повторяйте попытку автоматически, сначала спросите пользователя"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På ”%1$@” finns en systemförfrågan om behörighet och användaren nekade den här åtgärden från ”%2$@” i uTerm. Försök inte igen automatiskt; fråga användaren först."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” ekranında bir sistem izin penceresi var ve kullanıcı uTerm'de “%2$@” tarafından yapılacak bu işlemi reddetti. Otomatik olarak yeniden denemeyin; önce kullanıcıya sorun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На екрані «%1$@» відкрито системний запит дозволу, і користувач відхилив в uTerm цю дію «%2$@». Не повторюйте спробу автоматично, спочатку запитайте користувача"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trên màn hình “%1$@” có hộp thoại cấp quyền của hệ thống và người dùng đã từ chối trong uTerm thao tác này của “%2$@”. Không tự động thử lại, hãy hỏi người dùng trước."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」螢幕上有系統授權框，使用者在 uTerm 裡拒絕了「%@」這次操作。不要自動重試，請先詢問使用者"
+          }
+        }
+      }
+    },
+    "「%@」屏上有系统授权框，等了 90 秒没有人在 uTerm 里确认这次操作。请用户回到这台 Mac 前，再试一次" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توجد نافذة أذونات من النظام على شاشة «%@»، وانتظرنا 90 ثانية ولم يؤكد أحد هذا الإجراء في uTerm. اطلب من المستخدم العودة إلى هذا الـ Mac ثم حاول مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf „%@“ ist eine Systemabfrage für Berechtigungen offen, und innerhalb von 90 Sekunden hat niemand diese Aktion in uTerm bestätigt. Bitte den Benutzer, an diesen Mac zurückzukehren, und versuche es erneut"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There’s a system permission prompt on “%@”, and no one confirmed this action in uTerm within 90 seconds. Ask the user to come back to this Mac and try again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” muestra una solicitud de permiso del sistema y, tras 90 segundos, nadie confirmó esta acción en uTerm. Pide al usuario que vuelva a esta Mac e inténtalo de nuevo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » affiche une demande d’autorisation du système, et personne n’a confirmé cette action dans uTerm en 90 secondes. Demandez à l’utilisateur de revenir devant ce Mac, puis réessayez"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su “%@” c'è una richiesta di autorizzazione del sistema e dopo 90 secondi nessuno ha confermato questa azione in uTerm. Chiedi all'utente di tornare a questo Mac e riprova"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の画面にシステムの許可ダイアログがありますが、90 秒待っても uTerm でこの操作を確認した人はいませんでした。ユーザーにこの Mac の前に戻ってもらい、もう一度お試しください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 화면에 시스템 권한 요청 창이 있지만 90초 동안 아무도 uTerm에서 이번 조작을 확인하지 않았습니다. 사용자에게 이 Mac 앞으로 돌아오도록 한 후 다시 시도하십시오"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Op “%@” staat een systeemvraag om toestemming en na 90 seconden heeft niemand deze actie in uTerm bevestigd. Vraag de gebruiker terug te gaan naar deze Mac en probeer het opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na „%@” jest systemowe okno zgody, a przez 90 sekund nikt nie potwierdził tej czynności w uTerm. Poproś użytkownika, aby wrócił do tego Maca, i spróbuj ponownie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” mostra uma solicitação de permissão do sistema e, após 90 segundos, ninguém confirmou esta ação no uTerm. Peça ao usuário que volte a este Mac e tente novamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На экране «%@» открыт системный запрос разрешения, и за 90 секунд никто не подтвердил это действие в uTerm. Попросите пользователя вернуться к этому Mac и повторите попытку"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På ”%@” finns en systemförfrågan om behörighet och efter 90 sekunder har ingen bekräftat åtgärden i uTerm. Be användaren gå tillbaka till den här Mac-datorn och försök igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” ekranında bir sistem izin penceresi var ve 90 saniye boyunca kimse bu işlemi uTerm'de onaylamadı. Kullanıcıdan bu Mac'in başına dönmesini isteyin ve yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На екрані «%@» відкрито системний запит дозволу, і за 90 секунд ніхто не підтвердив цю дію в uTerm. Попросіть користувача повернутися до цього Mac і спробуйте ще раз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trên màn hình “%@” có hộp thoại cấp quyền của hệ thống và sau 90 giây không ai xác nhận thao tác này trong uTerm. Hãy nhờ người dùng quay lại máy Mac này rồi thử lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」螢幕上有系統授權框，等了 90 秒沒有人在 uTerm 裡確認這次操作。請使用者回到這台 Mac 前，再試一次"
           }
         }
       }
@@ -84016,6 +84440,112 @@
         }
       }
     },
+    "中键点按截图上的 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النقر بزر الماوس الأوسط على %@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mittelklick auf %@ im Bildschirmfoto"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Middle-click %@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hacer clic central en %@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clic du milieu sur %@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic centrale su %@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %@ を中央クリック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %@ 가운데 버튼 클릭"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Middenklikken op %@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliknij środkowym przyciskiem %@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clicar com o botão do meio em %@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажать средней кнопкой в %@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mittenklicka på %@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran görüntüsündeki %@ konumuna orta tıkla"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натиснути середньою кнопкою в %@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bấm chuột giữa vào %@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中鍵點按截圖上的 %@"
+          }
+        }
+      }
+    },
     "为「%@」指定一个新分组名：" : {
       "localizations" : {
         "ar" : {
@@ -92642,6 +93172,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從現有主機中選擇跳板主機…"
+          }
+        }
+      }
+    },
+    "从截图上的 %@ 拖到 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السحب من %1$@ إلى %2$@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Bildschirmfoto von %1$@ nach %2$@ ziehen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag from %1$@ to %2$@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastrar de %1$@ a %2$@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faire glisser de %1$@ à %2$@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascina da %1$@ a %2$@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %1$@ から %2$@ へドラッグ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %1$@에서 %2$@(으)로 드래그"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slepen van %1$@ naar %2$@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przeciągnij z %1$@ do %2$@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastar de %1$@ até %2$@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетащить из %1$@ в %2$@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dra från %1$@ till %2$@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran görüntüsünde %1$@ konumundan %2$@ konumuna sürükle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетягнути з %1$@ у %2$@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kéo từ %1$@ tới %2$@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從截圖上的 %@ 拖到 %@"
           }
         }
       }
@@ -103713,6 +104349,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許經網際網路連線的裝置"
+          }
+        }
+      }
+    },
+    "允许这一次" : {
+      "comment" : "确认程序在远程 Mac 的系统授权框上做这一次操作",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السماح هذه المرة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einmal erlauben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Once"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir esta vez"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser une fois"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti questa volta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回だけ許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번만 허용"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eenmalig toestaan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwól tym razem"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir desta vez"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить один раз"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt en gång"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Seferlik İzin Ver"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити один раз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép lần này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許這一次"
           }
         }
       }
@@ -135211,6 +135954,112 @@
         }
       }
     },
+    "右键点按截图上的 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النقر بزر الماوس الأيمن على %@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechtsklick auf %@ im Bildschirmfoto"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right-click %@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hacer clic derecho en %@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clic droit sur %@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic destro su %@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %@ を右クリック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %@ 오른쪽 클릭"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechtsklikken op %@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliknij prawym przyciskiem %@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clicar com o botão direito em %@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажать правой кнопкой в %@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Högerklicka på %@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran görüntüsündeki %@ konumuna sağ tıkla"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натиснути правою кнопкою в %@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bấm chuột phải vào %@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右鍵點按截圖上的 %@"
+          }
+        }
+      }
+    },
     "各路径的失败原因见下方。%@" : {
       "localizations" : {
         "ar" : {
@@ -150637,6 +151486,324 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在待加入的裝置上點按「加入」，再在群組內任一裝置上輸入它顯示的 6 位數驗證碼。"
+          }
+        }
+      }
+    },
+    "在截图上的 %@ 按下鼠标键" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط على زر الماوس عند %@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maustaste bei %@ im Bildschirmfoto drücken"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press the mouse button at %@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulsar el botón del ratón en %@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appuyer sur le bouton de la souris en %@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premi il pulsante del mouse su %@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %@ でマウスボタンを押す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %@에서 마우스 버튼 누르기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muisknop indrukken op %@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wciśnij przycisk myszy w %@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pressionar o botão do mouse em %@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажать кнопку мыши в %@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tryck ned musknappen vid %@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran görüntüsündeki %@ konumunda fare düğmesine bas"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натиснути кнопку миші в %@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhấn giữ nút chuột tại %@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在截圖上的 %@ 按下滑鼠按鍵"
+          }
+        }
+      }
+    },
+    "在截图上的 %@ 松开鼠标键" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحرير زر الماوس عند %@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maustaste bei %@ im Bildschirmfoto loslassen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Release the mouse button at %@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soltar el botón del ratón en %@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relâcher le bouton de la souris en %@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rilascia il pulsante del mouse su %@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %@ でマウスボタンを離す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %@에서 마우스 버튼 떼기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muisknop loslaten op %@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwolnij przycisk myszy w %@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soltar o botão do mouse em %@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отпустить кнопку мыши в %@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Släpp musknappen vid %@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran görüntüsündeki %@ konumunda fare düğmesini bırak"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відпустити кнопку миші в %@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thả nút chuột tại %@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在截圖上的 %@ 放開滑鼠按鍵"
+          }
+        }
+      }
+    },
+    "在截图上的 %@ 滚动" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التمرير عند %@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bei %@ im Bildschirmfoto scrollen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scroll at %@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desplazar en %@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faire défiler en %@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scorri su %@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %@ でスクロール"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %@에서 스크롤"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrollen op %@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przewiń w %@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rolar em %@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прокрутить в %@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rulla vid %@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran görüntüsündeki %@ konumunda kaydır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прокрутити в %@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộn tại %@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在截圖上的 %@ 捲動"
           }
         }
       }
@@ -209179,6 +210346,112 @@
         }
       }
     },
+    "把窗口 %@ 提到最前" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إحضار النافذة %@ إلى المقدمة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fenster %@ in den Vordergrund holen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bring window %@ to the front"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traer la ventana %@ al frente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettre la fenêtre %@ au premier plan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Porta in primo piano la finestra %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウインドウ %@ を最前面に移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 %@을(를) 맨 앞으로 가져오기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Venster %@ naar voren halen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przenieś okno %@ na wierzch"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trazer a janela %@ para a frente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вывести окно %@ на передний план"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytta fönster %@ längst fram"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ penceresini öne getir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вивести вікно %@ на передній план"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đưa cửa sổ %@ lên trước"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把視窗 %@ 移到最前面"
+          }
+        }
+      }
+    },
     "把窗口调成这里的大小" : {
       "localizations" : {
         "ar" : {
@@ -209493,6 +210766,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "把那台 Mac 上的 uTerm 更新到最新版，就能在這裡瀏覽它的檔案。"
+          }
+        }
+      }
+    },
+    "把鼠标移到截图上的 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحريك المؤشر إلى %@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeiger auf %@ im Bildschirmfoto bewegen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move the pointer to %@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover el puntero a %@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplacer le pointeur sur %@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta il puntatore su %@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %@ にポインタを移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %@(으)로 포인터 이동"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aanwijzer verplaatsen naar %@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przesuń wskaźnik do %@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover o ponteiro para %@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить указатель в %@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytta pekaren till %@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İşaretçiyi ekran görüntüsündeki %@ konumuna taşı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перемістити вказівник у %@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Di chuyển con trỏ tới %@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把滑鼠移到截圖上的 %@"
           }
         }
       }
@@ -212789,6 +214168,218 @@
         }
       }
     },
+    "按 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط على %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ drücken"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulsar %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appuyer sur %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premi %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を押す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 키 누르기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ indrukken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naciśnij %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pressionar %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажать %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tryck på %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tuşuna bas"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натиснути %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhấn %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 %@"
+          }
+        }
+      }
+    },
+    "按 %@，%lld 次" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط على %@ عدد %lld مرات"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ drücken, %lld-mal"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press %@, %lld times"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulsar %@, %lld veces"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appuyer sur %@, %lld fois"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premi %@, %lld volte"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を %lld 回押す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 키를 %lld번 누르기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ indrukken, %lld keer"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naciśnij %@, liczba razy: %lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pressionar %@, %lld vezes"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажать %@, раз: %lld"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tryck på %@, %lld gånger"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tuşuna %lld kez bas"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натиснути %@, разів: %lld"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhấn %@, %lld lần"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 %@，%lld 次"
+          }
+        }
+      }
+    },
     "按%@排序" : {
       "comment" : "参数是列名",
       "localizations" : {
@@ -212892,6 +214483,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "依%@排序"
+          }
+        }
+      }
+    },
+    "按住 %@ %@ 毫秒" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط مطولًا على %1$@ لمدة %2$@ مللي ثانية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@ ms lang gedrückt halten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold %1$@ for %2$@ ms"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener %1$@ durante %2$@ ms"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir %1$@ pendant %2$@ ms"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tieni premuto %1$@ per %2$@ ms"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ を %2$@ ミリ秒押し続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 키를 %2$@밀리초 동안 누르기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@ ms ingedrukt houden"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przytrzymaj %1$@ przez %2$@ ms"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segurar %1$@ por %2$@ ms"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживать %1$@ %2$@ мс"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Håll ned %1$@ i %2$@ ms"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ tuşunu %2$@ ms basılı tut"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Утримувати %1$@ %2$@ мс"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ %1$@ trong %2$@ ms"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 %@ %@ 毫秒"
           }
         }
       }
@@ -287913,6 +289610,112 @@
         }
       }
     },
+    "点按截图上的 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النقر على %@ في لقطة الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf %@ im Bildschirmfoto klicken"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click %@ in the screenshot"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hacer clic en %@ en la captura"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquer sur %@ dans la capture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic su %@ nello screenshot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリーンショット上の %@ をクリック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷의 %@ 클릭"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klikken op %@ in de schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliknij %@ na zrzucie ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clicar em %@ na captura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажать в %@ на снимке экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicka på %@ i skärmbilden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran görüntüsündeki %@ konumuna tıkla"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натиснути в %@ на знімку екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bấm vào %@ trên ảnh chụp màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點按截圖上的 %@"
+          }
+        }
+      }
+    },
     "点按拷贝路径：%@" : {
       "localizations" : {
         "ar" : {
@@ -297888,6 +299691,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "確認檔案仍存在、目前使用者有讀取權限，並且它是文字格式的 SSH 私密金鑰。"
+          }
+        }
+      }
+    },
+    "确认让「%@」操作「%@」上的系统授权框？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تسمح لـ «%1$@» بالتعامل مع نافذة أذونات النظام على «%2$@»؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ die Systemabfrage für Berechtigungen auf „%2$@“ bedienen lassen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let “%1$@” act on the system permission prompt on “%2$@”?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que “%1$@” actúe sobre la solicitud de permiso del sistema en “%2$@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laisser « %1$@ » agir sur la demande d’autorisation du système sur « %2$@ » ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consentire a “%1$@” di agire sulla richiesta di autorizzazione del sistema su “%2$@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」に「%2$@」のシステム許可ダイアログを操作させますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’이(가) ‘%2$@’의 시스템 권한 요청 창을 조작하도록 허용하시겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” laten handelen op de systeemvraag om toestemming op “%2$@”?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozwolić „%1$@” działać w systemowym oknie zgody na „%2$@”?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir que “%1$@” atue na solicitação de permissão do sistema em “%2$@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить «%1$@» действовать в системном запросе разрешения на «%2$@»?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Låta ”%1$@” agera i systemförfrågan om behörighet på ”%2$@”?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” uygulamasının “%2$@” üzerindeki sistem izin penceresinde işlem yapmasına izin verilsin mi?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити «%1$@» діяти в системному запиті дозволу на «%2$@»?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép “%1$@” thao tác trên hộp thoại cấp quyền của hệ thống trên “%2$@”?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認讓「%@」操作「%@」上的系統授權框？"
           }
         }
       }
@@ -308123,6 +310032,112 @@
         }
       }
     },
+    "等确认的时候，对「%@」屏幕的授权已经结束了" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهى السماح بالتحكم في شاشة «%@» أثناء انتظار التأكيد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Während auf die Bestätigung gewartet wurde, ist die Erlaubnis für den Bildschirm von „%@“ abgelaufen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access to the screen of “%@” ended while waiting for confirmation"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El permiso para la pantalla de “%@” terminó mientras se esperaba la confirmación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’autorisation pour l’écran de « %@ » a pris fin pendant l’attente de la confirmation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'autorizzazione per lo schermo di “%@” è terminata durante l'attesa della conferma"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認を待っている間に、「%@」の画面操作の許可が終了しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인을 기다리는 동안 ‘%@’ 화면에 대한 허용이 종료되었습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terwijl op bevestiging werd gewacht, is de toestemming voor het scherm van “%@” beëindigd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podczas oczekiwania na potwierdzenie zgoda na sterowanie ekranem „%@” wygasła"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A permissão para a tela de “%@” terminou enquanto se aguardava a confirmação"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока ожидалось подтверждение, разрешение на управление экраном «%@» закончилось"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behörigheten för skärmen på ”%@” upphörde medan bekräftelsen väntades."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onay beklenirken “%@” ekranı için verilen izin sona erdi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поки очікувалося підтвердження, дозвіл на керування екраном «%@» закінчився"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trong lúc chờ xác nhận, quyền điều khiển màn hình “%@” đã kết thúc."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待確認的時候，對「%@」螢幕的授權已經結束了"
+          }
+        }
+      }
+    },
     "筛选" : {
       "localizations" : {
         "ar" : {
@@ -310454,6 +312469,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系統"
+          }
+        }
+      }
+    },
+    "系统授权框会改变那台 Mac 的隐私设置，确认是你想要的再允许。只放行这一次操作。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تغيّر نوافذ أذونات النظام إعدادات الخصوصية في ذلك الـ Mac. اسمح فقط إذا كان هذا ما تريده. يُسمح بهذا الإجراء وحده فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemabfragen für Berechtigungen ändern die Datenschutzeinstellungen dieses Macs. Erlaube es nur, wenn du das wirklich willst. Es wird nur diese eine Aktion erlaubt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System permission prompts change that Mac’s privacy settings. Allow only if this is what you want. This allows just this one action."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las solicitudes de permiso del sistema cambian la configuración de privacidad de esa Mac. Permítelo solo si es lo que quieres. Solo se permite esta acción."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les demandes d’autorisation du système modifient les réglages de confidentialité de ce Mac. N’autorisez que si c’est bien ce que vous voulez. Seule cette action est autorisée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le richieste di autorizzazione del sistema cambiano le impostazioni di privacy di quel Mac. Consenti solo se è ciò che vuoi. Viene consentita solo questa azione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システムの許可ダイアログはその Mac のプライバシー設定を変更します。意図した操作であることを確認してから許可してください。許可されるのは今回の操作だけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 권한 요청 창은 그 Mac의 개인정보 보호 설정을 바꿉니다. 원하는 조작인지 확인한 후 허용하십시오. 이번 조작 한 번만 허용됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemvragen om toestemming wijzigen de privacyinstellingen van die Mac. Sta het alleen toe als je dit echt wilt. Alleen deze ene actie wordt toegestaan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemowe okna zgody zmieniają ustawienia prywatności tamtego Maca. Zezwól tylko wtedy, gdy tego chcesz. Zezwolenie dotyczy tylko tej jednej czynności."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As solicitações de permissão do sistema alteram os ajustes de privacidade desse Mac. Permita apenas se for isso que você quer. Só esta ação é permitida."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системные запросы разрешений меняют настройки конфиденциальности того Mac. Разрешайте, только если вы этого хотите. Разрешено будет только это действие."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemförfrågningar om behörighet ändrar integritetsinställningarna på den Mac-datorn. Tillåt bara om det är det du vill. Bara den här åtgärden tillåts."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem izin pencereleri o Mac'in gizlilik ayarlarını değiştirir. Yalnızca istediğiniz buysa izin verin. Yalnızca bu tek işleme izin verilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системні запити дозволів змінюють налаштування приватності того Mac. Дозволяйте, лише якщо ви цього хочете. Дозволено буде лише цю дію."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hộp thoại cấp quyền của hệ thống sẽ thay đổi cài đặt quyền riêng tư của máy Mac đó. Chỉ cho phép khi đúng là điều bạn muốn. Chỉ cho phép duy nhất thao tác này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統授權框會改變那台 Mac 的隱私權設定，確認是你想要的再允許。只放行這一次操作。"
           }
         }
       }
@@ -323849,6 +325970,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要你確認"
+          }
+        }
+      }
+    },
+    "要做的操作：%@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإجراء: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktion: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Action: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acción: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Action : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Azione: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行する操作：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수행할 조작: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actie: %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czynność: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ação: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Действие: %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åtgärd: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İşlem: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дія: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thao tác: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要做的操作：%@"
           }
         }
       }
@@ -340988,6 +343215,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輔助程式"
+          }
+        }
+      }
+    },
+    "输入 %lld 个字：「%@」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كتابة %lld حرفًا: «%@»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Zeichen eingeben: „%@“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type %lld characters: “%@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribir %lld caracteres: “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisir %lld caractères : « %@ »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digita %lld caratteri: “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 文字を入力：「%@」"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld자 입력: ‘%@’"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld tekens typen: “%@”"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wpisz znaki (%lld): „%@”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digitar %lld caracteres: “%@”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ввести символов: %lld — «%@»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv %lld tecken: ”%@”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld karakter yaz: “%@”"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ввести символів: %lld — «%@»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhập %lld ký tự: “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入 %lld 個字：「%@」"
           }
         }
       }
@@ -378063,6 +380396,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "那台 Mac 可以修改這個檔案夾裡的內容"
+          }
+        }
+      }
+    },
+    "那台 Mac 屏上有一个系统授权框，点了会改变它的隐私设置。这次操作要用户在 uTerm 里确认" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توجد على شاشة ذلك الـ Mac نافذة أذونات من النظام، والنقر عليها يغيّر إعدادات الخصوصية فيه. يجب أن يؤكد المستخدم هذا الإجراء في uTerm"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf dem Bildschirm dieses Macs ist eine Systemabfrage für Berechtigungen; ein Klick darauf ändert seine Datenschutzeinstellungen. Der Benutzer muss diese Aktion in uTerm bestätigen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There’s a system permission prompt on that Mac’s screen; clicking it changes the Mac’s privacy settings. The user has to confirm this action in uTerm"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En la pantalla de esa Mac hay una solicitud de permiso del sistema; pulsarla cambia su configuración de privacidad. El usuario debe confirmar esta acción en uTerm"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran de ce Mac affiche une demande d’autorisation du système ; cliquer dessus modifie ses réglages de confidentialité. L’utilisateur doit confirmer cette action dans uTerm"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sullo schermo di quel Mac c'è una richiesta di autorizzazione del sistema; cliccarla cambia le impostazioni di privacy. L'utente deve confermare questa azione in uTerm"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その Mac の画面にシステムの許可ダイアログがあり、クリックするとプライバシー設定が変わります。この操作はユーザーが uTerm で確認する必要があります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그 Mac 화면에 시스템 권한 요청 창이 있으며, 누르면 개인정보 보호 설정이 바뀝니다. 이번 조작은 사용자가 uTerm에서 확인해야 합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Op het scherm van die Mac staat een systeemvraag om toestemming; erop klikken wijzigt de privacyinstellingen. De gebruiker moet deze actie bevestigen in uTerm."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na ekranie tamtego Maca jest systemowe okno zgody; kliknięcie w nie zmienia ustawienia prywatności. Użytkownik musi potwierdzić tę czynność w uTerm"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na tela desse Mac há uma solicitação de permissão do sistema; clicar nela altera os ajustes de privacidade. O usuário precisa confirmar esta ação no uTerm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На экране того Mac открыт системный запрос разрешения; нажатие на него меняет настройки конфиденциальности. Это действие пользователь должен подтвердить в uTerm"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På den Mac-datorns skärm finns en systemförfrågan om behörighet; att klicka på den ändrar integritetsinställningarna. Användaren måste bekräfta åtgärden i uTerm."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac'in ekranında bir sistem izin penceresi var; tıklamak gizlilik ayarlarını değiştirir. Bu işlemi kullanıcının uTerm'de onaylaması gerekir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На екрані того Mac відкрито системний запит дозволу; натискання на нього змінює налаштування приватності. Цю дію користувач має підтвердити в uTerm"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trên màn hình máy Mac đó có hộp thoại cấp quyền của hệ thống; bấm vào sẽ thay đổi cài đặt quyền riêng tư. Thao tác này cần người dùng xác nhận trong uTerm."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那台 Mac 螢幕上有一個系統授權框，按下去會改變它的隱私權設定。這次操作要使用者在 uTerm 裡確認"
+          }
+        }
+      }
+    },
+    "那台 Mac 屏上的系统授权框" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نافذة أذونات النظام على شاشة ذلك الـ Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemabfrage für Berechtigungen auf dem Bildschirm dieses Macs"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System permission prompt on that Mac’s screen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solicitud de permiso del sistema en la pantalla de esa Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demande d’autorisation du système sur l’écran de ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richiesta di autorizzazione del sistema sullo schermo di quel Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その Mac の画面にあるシステムの許可ダイアログ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그 Mac 화면의 시스템 권한 요청 창"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemvraag om toestemming op het scherm van die Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemowe okno zgody na ekranie tamtego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solicitação de permissão do sistema na tela desse Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системный запрос разрешения на экране того Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemförfrågan om behörighet på den Mac-datorns skärm"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac'in ekranındaki sistem izin penceresi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системний запит дозволу на екрані того Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hộp thoại cấp quyền của hệ thống trên màn hình máy Mac đó"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那台 Mac 螢幕上的系統授權框"
           }
         }
       }

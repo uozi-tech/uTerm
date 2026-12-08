@@ -1161,6 +1161,8 @@ nonisolated public enum ControlErrorCode: String, Codable, Sendable, CaseIterabl
     case authorization_denied
     /// 90 秒没人在 uTerm 里点「允许」。
     case authorization_timeout
+    /// 那台 Mac 屏上有系统授权框，用户在 uTerm 里拒绝了这一个动作。**不要自动重试**，先问用户。
+    case consent_denied
     /// 那台 Mac 上的 uTerm 太旧，不认屏幕会话。
     case mac_too_old
     /// 那台 Mac 没打开「允许远程桌面」。

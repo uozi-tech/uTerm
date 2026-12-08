@@ -68,6 +68,37 @@ nonisolated enum RemoteAuthPromptDetector {
     }
 }
 
+/// 在屏上找系统的隐私授权框（TCC：「“uTerm”想要控制“System Events”」「想要访问“桌面”文件夹」）。它不是验证身份的框，
+/// 点「允许」就改了那台 Mac 的隐私设置，所以程序的输入动作在它在屏上时要主控端的人确认（`consent_prompt`）。
+///
+/// 2026-12-08 两台真机实测（macOS 27.2.1）：框由 `/System/Library/CoreServices/UserNotificationCenter.app` 弹，
+/// layer 26、约 410×342 点，沙盒进程用 `CGWindowListCopyWindowInfo(.optionOnScreenOnly)` 读得到。按进程名认，
+/// 不按框里的文字认（文字随语言变）。
+nonisolated enum RemoteConsentPromptDetector {
+    static let processNames: Set<String> = ["UserNotificationCenter"]
+
+    /// `windows` 按 `CGWindowListCopyWindowInfo` 的顺序（从前到后），取最前面那个框的全局坐标范围。
+    static func find(windows: [[String: Any]], processName: (pid_t) -> String?) -> CGRect? {
+        for window in windows {
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  (window[kCGWindowLayer as String] as? Int ?? 0) > 0,
+                  let boundsDict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  bounds.width >= RemoteAuthPromptDetector.minimumSide,
+                  bounds.height >= RemoteAuthPromptDetector.minimumSide,
+                  let name = processName(pid), processNames.contains(name) else { continue }
+            return bounds
+        }
+        return nil
+    }
+
+    static func current() -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return nil }
+        return find(windows: list, processName: RemoteKeyboardBlocker.processName)
+    }
+}
+
 /// 回应验证框：切到前台、改用密码、填密码、确认；或者取消。密码来自主控端、走加密信道传来，只在内存里用一次，
 /// 不保存、不记日志。
 ///

@@ -251,13 +251,17 @@ nonisolated struct RemoteComputerUseRequest: Codable, Equatable, Sendable {
     var settleMillis: Int?
     /// 做完顺带截一张。
     var screenshotAfter: RemoteComputerUseShot?
+    /// 主控端的人已经看过屏上的系统授权框、确认了这一个动作（见 `RemoteComputerUseError.Code.consentPrompt`）。
+    /// 只跳过授权框那一条拒绝，别的照旧；只对这一条请求有效。
+    var consentConfirmed: Bool?
 
     init(requestID: UUID = UUID(), action: RemoteComputerUseAction, settleMillis: Int? = nil,
-         screenshotAfter: RemoteComputerUseShot? = nil) {
+         screenshotAfter: RemoteComputerUseShot? = nil, consentConfirmed: Bool? = nil) {
         self.requestID = requestID
         self.action = action
         self.settleMillis = settleMillis
         self.screenshotAfter = screenshotAfter
+        self.consentConfirmed = consentConfirmed
     }
 
     var settle: Int {
@@ -274,6 +278,9 @@ nonisolated struct RemoteComputerUseError: Codable, Equatable, Sendable, Error {
         static let noControl = "no_control"
         static let screenLocked = "screen_locked"
         static let authPrompt = "auth_prompt"
+        /// 屏上有系统授权框（「想要控制」「想要访问」，`UserNotificationCenter` 弹的）：输入动作先要主控端的人确认。
+        /// 回复里附上那块框的截图（`ImageMeta.region` 是框的范围）。主控端确认后带 `consentConfirmed` 重发同一个动作。
+        static let consentPrompt = "consent_prompt"
         static let secureInput = "secure_input"
         static let userActive = "user_active"
         static let windowGone = "window_gone"

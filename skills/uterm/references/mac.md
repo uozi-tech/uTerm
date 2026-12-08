@@ -248,8 +248,13 @@ git diff | "$UTERMCTL" mac patch -M studio ~/Workspace/app --dry-run
 
 那台 Mac 前面有人在用时让人优先：人刚动过鼠标键盘（3 秒内）的动作回 `user_active`，等几秒再试；
 截图里 `screenState.humanActive: true` 也是这个意思。锁屏（`screen_locked`）、系统验证框（`auth_prompt`）、
-密码框开着安全输入时打字（`secure_input`）都**不替人做**，告诉用户自己处理。别动系统设置、别在用户
-没要求时开一堆窗口；用完 `mac release`。
+密码框开着安全输入时打字（`secure_input`）都**不替人做**，告诉用户自己处理。
+
+那台 Mac 屏上有**系统授权框**（「“uTerm”想要控制……」「想要访问……文件夹」这类隐私授权）时，点了就改了那台 Mac 的
+隐私设置，所以每个点按、打字、按键、聚焦窗口都要用户在这台 Mac 的 uTerm 里再确认一次：客户端在 stderr 打一行
+「那台 Mac 屏上有系统授权框：等待你……确认」，命令等着（最多 90 秒），用户点了「允许这一次」才做，**只放行这一个动作**，
+下一个动作还会问。截图不用确认。被拒回 `consent_denied`：**不要自动重试**，先问用户要不要点那个框、点哪个按钮。
+别为了「绕过」去点授权框，也别动系统设置；没要求时别开一堆窗口；用完 `mac release`。
 
 ## 哪些要第二个开关
 
@@ -277,7 +282,8 @@ wait-change` 和 `xattr list|get` 只要「启用命令行接口」。
 | `command_timeout` | `mac run` 静默超时或撞上总时长上限，细节在 `results[0]` |
 | `operation_failed` | 其它失败，原因在 `message`：`--if-match` 对不上、`edit` 的原文没找到或不唯一、补丁打不上、目录非空、目录传输有文件没成 |
 | `authorization_denied` | 屏幕：用户在 uTerm 里点了「拒绝」。不要自动重试，先问用户 |
-| `authorization_timeout` | 屏幕：90 秒没人点「允许」（用户多半不在这台 Mac 前）。请用户回来再试 |
+| `authorization_timeout` | 屏幕：90 秒没人点「允许」或没人确认系统授权框上的动作（用户多半不在这台 Mac 前）。请用户回来再试 |
+| `consent_denied` | 屏幕：那台 Mac 屏上有系统授权框，用户在 uTerm 里拒绝了这一个动作。不要自动重试，先问用户 |
 | `grant_stopped` / `stopped_on_mac` | 屏幕：有人在这台 / 那台 Mac 的提示条上点了「停止」。不要自动重试，告诉用户；用户要你继续时再发命令会重新问 |
 | `mac_too_old` | 那台 Mac 上的 uTerm 太旧，不支持屏幕操作 |
 | `desktop_disabled` / `screen_permission` | 那台 Mac 没开「允许远程桌面」/ 没有屏幕录制权限 |

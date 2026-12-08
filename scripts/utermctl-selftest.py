@@ -1116,7 +1116,13 @@ def exercise_screen(server, root):
     check("允许" in proc.stderr, "等批复的提示打在 stderr")
     equal(json.loads(proc.stdout)["ok"], True, "提示行之后照常解析结果，stdout 只有 JSON")
 
-    for code, expected in (("authorization_denied", 3), ("authorization_timeout", 6), ("grant_stopped", 3),
+    server.preamble = [json.dumps({"event": "notice", "notice": "awaiting_consent"})]
+    proc = run_cli(server, ["mac", "click", "-M", "studio", "1", "2"], label="等确认系统授权框上的动作时先收到提示")
+    check("系统授权框" in proc.stderr, "等确认的提示打在 stderr")
+    equal(json.loads(proc.stdout)["ok"], True, "提示行之后照常解析结果")
+    server.preamble = []
+
+    for code, expected in (("authorization_denied", 3), ("consent_denied", 3), ("authorization_timeout", 6), ("grant_stopped", 3),
                            ("stopped_on_mac", 3), ("desktop_disabled", 3), ("screen_permission", 3),
                            ("no_control", 3), ("window_gone", 4), ("mac_too_old", 5), ("user_active", 1),
                            ("screen_locked", 1), ("secure_input", 1), ("invalid_key", 1)):

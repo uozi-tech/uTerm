@@ -84,6 +84,8 @@ struct RemoteDesktopEnvironment {
     var secureInputActive: @Sendable () -> Bool = { false }
     /// 屏上有系统验证框（SecurityAgent / coreautha）：这时不替程序点或打字。
     var authPromptOnScreen: @MainActor () -> Bool = { false }
+    /// 屏上系统隐私授权框（`RemoteConsentPromptDetector`）的全局坐标范围；没有为 nil。在屏上时程序的输入动作要主控端的人确认。
+    var consentPromptBounds: @MainActor () -> CGRect? = { nil }
     /// 程序用的注入器。nil = 用 `makeInjector(display, false)`（全局通道）。生产里另取一段按键编号，免得和人的
     /// 远程桌面同时注入时被系统配错组。
     var makeAgentInjector: (@MainActor (_ display: RemoteDesktopDisplay) -> any RemoteDesktopInputSink)? = nil
@@ -153,6 +155,7 @@ struct RemoteDesktopEnvironment {
             captureScreenshot: { target, shot in try await RemoteComputerUseCapture.capture(target, shot: shot) },
             secureInputActive: { RemoteSecureInput.isEnabled() },
             authPromptOnScreen: { RemoteAuthPromptDetector.current() != nil },
+            consentPromptBounds: { RemoteConsentPromptDetector.current() },
             makeAgentInjector: { display in
                 RemoteEventInjector.live(display: display, independent: false,
                                          numberBand: .computerUse)

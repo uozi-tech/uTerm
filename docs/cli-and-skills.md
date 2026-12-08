@@ -590,6 +590,9 @@ utermctl ─▶ ControlHandler+MacScreen ─▶ ControlScreenGrants.authorize（
   注入器（`mouseEventNumber` 从 `1 << 14` 起，不和人的远程桌面混成一组；这个字段只存 16 位）在自己的串行队列上注，和人的远程桌面
   共用一把注入锁。人优先：远程桌面的输入（`RemoteHumanInputClock`）或本机鼠标被挪开（回复时比对指针）都让程序的
   动作回 `user_active`、并松开程序按住的键。锁屏、系统验证框、安全输入（只拦打字）一律拒绝，不替人做。
+  屏上有系统隐私授权框（`UserNotificationCenter` 弹的 TCC 框）时输入动作回 `consent_prompt`、附框的截图；`ControlMacScreens`
+  收到后经 `ControlScreenGrants.confirm` 在同一个面板上问人这一个动作（服务端提示行 `awaiting_consent`），批了带
+  `consentConfirmed` 重发，拒绝回 `consent_denied`，不缓存。
 - **共存**：屏幕会话不是 `desktopViewer`，人的远程桌面照常；被控端的指示条每个程序会话一条
   （`RemoteHostServer.agentViewers`，远控进程经 XPC 状态 `agentViewers` 镜像给 App）。
 - 用例：`RemoteComputerUseProtocolTests` / `GeometryTests` / `PlannerTests` / `SessionTests`、`ControlScreenGrantsTests`、

@@ -3,6 +3,7 @@ import SwiftUI
 import UDesignKit
 
 /// 命令行里的程序第一次要看 / 操作某台配对过的 Mac 的屏幕时弹的面板：「允许 claude 查看并操作「工作室 Mac」的屏幕？」。
+/// 那台 Mac 屏上有系统授权框时，程序的每个输入动作也经它问一次（`Request.Kind.consent`，带动作描述与框的截图）。
 /// 同 `RemoteDeviceGroupPrompt` 是独立的浮动面板（没开任何窗口也能弹），不激活 App。
 /// 状态都在 `ControlScreenGrants`（排队的请求只显示第一个），这里只管显示与转发点按。
 @MainActor
@@ -72,6 +73,13 @@ struct ControlScreenGrantView: View {
     @State private var answered = false
 
     var body: some View {
+        switch request.kind {
+        case .session: sessionBody
+        case .consent(let action, let image): consentBody(action: action, image: image)
+        }
+    }
+
+    private var sessionBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "cursorarrow.motionlines")
@@ -96,6 +104,54 @@ struct ControlScreenGrantView: View {
                 Spacer()
                 UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(false) }
                 UDButton(title: String(localized: "允许", comment: "允许程序操作远程 Mac 的屏幕"), style: .primary) { answer(true) }
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .background(UD.panel)
+    }
+
+    /// 屏上有系统授权框：确认程序的这一个动作。
+    private func consentBody(action: String, image: Data?) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.shield")
+                    .font(.system(size: 22))
+                    .foregroundStyle(UD.warning)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("确认让「\(request.caller.name)」操作「\(request.macName)」上的系统授权框？")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(UD.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("要做的操作：\(action)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(UD.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("系统授权框会改变那台 Mac 的隐私设置，确认是你想要的再允许。只放行这一次操作。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(UD.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(callerLine)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(UD.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let image, let picture = NSImage(data: image) {
+                Image(nsImage: picture)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(maxWidth: 380, maxHeight: 300)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(Text("那台 Mac 屏上的系统授权框"))
+            }
+            HStack {
+                Spacer()
+                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(false) }
+                UDButton(title: String(localized: "允许这一次", comment: "确认程序在远程 Mac 的系统授权框上做这一次操作"),
+                         style: .primary) { answer(true) }
             }
         }
         .padding(20)

@@ -114,11 +114,14 @@ final class ControlMacScreens {
         inFlight.insert(located.id)
         defer { inFlight.remove(located.id) }
         var retried = false
+        /// 人在授权框的确认面板上点了「允许这一次」：同一个动作带上确认重发（不按新的坐标基准重拼，人确认的就是它）。
+        var confirmed: RemoteComputerUseRequest?
         while true {
             let state = try await openedSession(for: located, key: key, agentName: grant.caller.name)
             let base = Base(target: state.target, imageSize: state.imageSize
                 ?? RemoteComputerUseGeometry.imageSize(target: state.target, shot: RemoteComputerUseShot()))
-            let request = try make(base)
+            let request: RemoteComputerUseRequest
+            if let confirmed { request = confirmed } else { request = try make(base) }
             do {
                 let (reply, image) = try await Self.withHeartbeat {
                     try await located.client.performComputerUse(state.handle, request, timeout: Self.timeout(for: request, base: base))
@@ -126,6 +129,11 @@ final class ControlMacScreens {
                 grants.touch(located.id)
                 let after = record(reply, request: request, macID: located.id, fallback: base)
                 if let error = reply.error {
+                    if error.code == RemoteComputerUseError.Code.consentPrompt, confirmed == nil {
+                        confirmed = try await confirmConsent(request, base: base, image: image, located: located,
+                                                             caller: grant.caller)
+                        continue
+                    }
                     throw ControlFailure(code: Self.code(error.code), message: error.message)
                 }
                 return Outcome(macName: located.name, reply: reply, image: image, base: after,
@@ -152,6 +160,72 @@ final class ControlMacScreens {
                 states[located.id] = nil
                 throw ControlFailure(code: .connect_failed, message: error.localizedDescription)
             }
+        }
+    }
+
+    /// 屏上有系统授权框：问人确认这一个动作。批了返回带确认的同一个请求（新的请求号）。
+    private func confirmConsent(_ request: RemoteComputerUseRequest, base: Base, image: Data?, located: Located,
+                                caller: ControlScreenCaller) async throws(ControlFailure) -> RemoteComputerUseRequest {
+        let outcome = try await grants.confirm(macID: located.id, macName: located.name, caller: caller,
+                                               action: Self.describe(request.action, base: base), image: image)
+        switch outcome {
+        case .allowed:
+            var again = request
+            again.requestID = UUID()
+            again.consentConfirmed = true
+            return again
+        case .ended(let reason):
+            stoppedHere.remove(located.id)
+            switch reason {
+            case .stoppedHere: throw Self.stopFailure(.grant_stopped, macName: located.name)
+            case .stoppedOnMac: throw Self.stopFailure(.stopped_on_mac, macName: located.name)
+            case .idle, .released, .callerGone:
+                throw ControlFailure(code: .operation_failed,
+                                     message: String(localized: "等确认的时候，对「\(located.name)」屏幕的授权已经结束了"))
+            }
+        }
+    }
+
+    /// 给确认面板看的动作描述：坐标按程序用的截图像素写，打字只露前 20 个字。
+    nonisolated static func describe(_ action: RemoteComputerUseAction, base: Base) -> String {
+        func p(_ x: Double, _ y: Double) -> String {
+            let pixel = RemoteComputerUseGeometry.pixel(normalized: RemoteComputerUsePoint(x: x, y: y), imageSize: base.imageSize)
+            return String(format: "(%.0f, %.0f)", pixel.x, pixel.y)
+        }
+        func holding(_ modifiers: [String]) -> String {
+            modifiers.isEmpty ? "" : String(localized: "，同时按住 \(modifiers.joined(separator: "+"))")
+        }
+        switch action {
+        case .move(let x, let y):
+            return String(localized: "把鼠标移到截图上的 \(p(x, y))")
+        case .click(let x, let y, let button, let count, let modifiers):
+            var text = switch button {
+            case .left: String(localized: "点按截图上的 \(p(x, y))")
+            case .right: String(localized: "右键点按截图上的 \(p(x, y))")
+            case .middle: String(localized: "中键点按截图上的 \(p(x, y))")
+            }
+            if count > 1 { text += String(localized: "，连按 \(count) 下") }
+            return text + holding(modifiers)
+        case .mouseDown(let x, let y, _):
+            return String(localized: "在截图上的 \(p(x, y)) 按下鼠标键")
+        case .mouseUp(let x, let y, _):
+            return String(localized: "在截图上的 \(p(x, y)) 松开鼠标键")
+        case .drag(let path, _, let modifiers, _):
+            guard let first = path.first, let last = path.last else { return action.label }
+            return String(localized: "从截图上的 \(p(first.x, first.y)) 拖到 \(p(last.x, last.y))") + holding(modifiers)
+        case .scroll(let x, let y, _, _, _, let modifiers):
+            return String(localized: "在截图上的 \(p(x, y)) 滚动") + holding(modifiers)
+        case .key(let combo, let count):
+            return count > 1 ? String(localized: "按 \(combo)，\(count) 次") : String(localized: "按 \(combo)")
+        case .holdKey(let combo, let millis):
+            return String(localized: "按住 \(combo) \(String(millis)) 毫秒")
+        case .type(let text):
+            let preview = text.count > 20 ? String(text.prefix(20)) + "…" : text
+            return String(localized: "输入 \(text.count) 个字：「\(preview)」")
+        case .focusWindow(let id):
+            return String(localized: "把窗口 \(String(id)) 提到最前")
+        case .screenshot, .cursor, .windows, .wait:
+            return action.label
         }
     }
 

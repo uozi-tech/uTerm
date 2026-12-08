@@ -1710,6 +1710,11 @@ TRANSLATIONS = {
         "等待你在這台 Mac 的 uTerm 裡點「允許」，讓程式操作那台 Mac 的螢幕（90 秒內）…",
         "この Mac の uTerm で「許可」をクリックして、プログラムがその Mac の画面を操作できるようにしてください（90 秒以内）…",
         "이 Mac의 uTerm에서 '허용'을 클릭해 프로그램이 그 Mac의 화면을 조작하도록 해 주세요(90초 이내)…"),
+    "那台 Mac 屏上有系统授权框：等待你在这台 Mac 的 uTerm 里确认这次操作（90 秒内）…": (
+        "There's a system permission prompt on that Mac's screen: waiting for you to confirm this action in uTerm on this Mac (within 90 seconds)…",
+        "那台 Mac 螢幕上有系統授權框：等待你在這台 Mac 的 uTerm 裡確認這次操作（90 秒內）…",
+        "その Mac の画面にシステムの許可ダイアログがあります。この Mac の uTerm でこの操作を確認してください（90 秒以内）…",
+        "그 Mac 화면에 시스템 권한 요청 창이 있습니다. 이 Mac의 uTerm에서 이번 조작을 확인해 주세요(90초 이내)…"),
     "--region 要写成 X,Y,W,H（宽高大于 0），实得 {value}": (
         "--region must be X,Y,W,H (width and height greater than 0); got {value}",
         "--region 要寫成 X,Y,W,H（寬高大於 0），實得 {value}",
@@ -2739,6 +2744,9 @@ def show_notice(notice):
     if notice == "awaiting_approval":
         sys.stderr.write(terminal_safe(_("等待你在这台 Mac 的 uTerm 里点「允许」，让程序操作那台 Mac 的屏幕（90 秒内）…")) + "\n")
         sys.stderr.flush()
+    elif notice == "awaiting_consent":
+        sys.stderr.write(terminal_safe(_("那台 Mac 屏上有系统授权框：等待你在这台 Mac 的 uTerm 里确认这次操作（90 秒内）…")) + "\n")
+        sys.stderr.flush()
 
 
 def read_response(sock, on_progress=None):
@@ -2861,8 +2869,8 @@ def exit_code_for(response):
         return EXIT_LOCAL
     if code in ("control_disabled", "mutations_disabled", "host_sftp_only", "rule_protected",
                 "sudo_not_enabled", "sudo_password_unavailable",
-                # 屏幕：人没允许 / 停掉了，那台 Mac 没开远程桌面或没有授权。
-                "authorization_denied", "grant_stopped", "stopped_on_mac",
+                # 屏幕：人没允许 / 停掉了 / 没确认系统授权框上的动作，那台 Mac 没开远程桌面或没有授权。
+                "authorization_denied", "consent_denied", "grant_stopped", "stopped_on_mac",
                 "desktop_disabled", "screen_permission", "no_control"):
         return EXIT_GATED
     if code == "window_gone":

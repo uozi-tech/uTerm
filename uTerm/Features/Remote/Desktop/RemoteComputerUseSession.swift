@@ -198,7 +198,8 @@ nonisolated final class RemoteComputerUseExecutor: @unchecked Sendable {
 ///
 /// 和人的远程桌面共存：不开视频流、不碰 `desktopViewer`、不被人的远程桌面顶掉；截图单独取，输入和人的远程桌面
 /// 走同一条注入路（`RemoteEventInjector`）但另一个注入器。人优先：人一动（远程桌面上的输入、本机鼠标），3 秒内程序
-/// 的输入动作回 `user_active`。写死的拒绝：锁屏、系统验证框在屏上、安全输入开着（只拒打字）。不开帘幕。
+/// 的输入动作回 `user_active`。写死的拒绝：锁屏、系统验证框在屏上、安全输入开着（只拒打字）。系统授权框在屏上时
+/// 输入动作先回 `consent_prompt`（附上框的截图），主控端的人确认后带 `consentConfirmed` 重发才做。不开帘幕。
 @MainActor
 final class RemoteComputerUseSession {
     static let idleLimit: Duration = .seconds(120)
@@ -378,8 +379,9 @@ final class RemoteComputerUseSession {
         case .windows:
             reply.windows = environment.listWindows()
         case .focusWindow(let id):
-            if let refusal = refusal(for: action) {
+            if let refusal = refusal(for: action, consentConfirmed: request.consentConfirmed == true) {
                 reply.error = refusal
+                image = await consentImage(for: refusal, into: &reply)
             } else {
                 await environment.raiseWindow(id)
                 log(action, detail: String(id))
@@ -387,8 +389,9 @@ final class RemoteComputerUseSession {
         case .wait(let millis):
             try? await Task.sleep(for: .milliseconds(min(max(millis, 0), Self.maxWaitMillis)))
         case .move, .click, .mouseDown, .mouseUp, .drag, .scroll, .key, .holdKey, .type:
-            if let refusal = refusal(for: action) {
+            if let refusal = refusal(for: action, consentConfirmed: request.consentConfirmed == true) {
                 reply.error = refusal
+                image = await consentImage(for: refusal, into: &reply)
             } else {
                 await inject(action, into: &reply)
             }
@@ -435,8 +438,13 @@ final class RemoteComputerUseSession {
         String(localized: "那台 Mac 上的「uTerm 远程控制」还没有「辅助功能」权限，只能截图。请用户在那台 Mac 的 uTerm「设置 › 远程控制」里授权。")
     }
 
-    /// 注入前的拒绝条件（写死，不是开关）。
-    private func refusal(for action: RemoteComputerUseAction) -> RemoteComputerUseError? {
+    nonisolated static var consentPromptError: RemoteComputerUseError {
+        RemoteComputerUseError(code: RemoteComputerUseError.Code.consentPrompt,
+                               message: String(localized: "那台 Mac 屏上有一个系统授权框，点了会改变它的隐私设置。这次操作要用户在 uTerm 里确认"))
+    }
+
+    /// 注入前的拒绝条件（写死，不是开关）。`consentConfirmed`：主控端的人确认过这一个动作，只跳过系统授权框那一条。
+    private func refusal(for action: RemoteComputerUseAction, consentConfirmed: Bool) -> RemoteComputerUseError? {
         guard canControl, executor != nil else {
             return RemoteComputerUseError(code: RemoteComputerUseError.Code.noControl, message: Self.noControlMessage)
         }
@@ -447,6 +455,9 @@ final class RemoteComputerUseSession {
         if environment.authPromptOnScreen() {
             return RemoteComputerUseError(code: RemoteComputerUseError.Code.authPrompt,
                                           message: String(localized: "那台 Mac 上有一个系统验证框（Touch ID 或密码）。程序不能替人验证，请用户自己处理"))
+        }
+        if !consentConfirmed, environment.consentPromptBounds() != nil {
+            return Self.consentPromptError
         }
         if action.typesKeys, environment.secureInputActive() {
             return Self.secureInputError
@@ -461,6 +472,44 @@ final class RemoteComputerUseSession {
             lastPlaced = nil
             lastSeen = now
             return Self.userActiveError
+        }
+        return nil
+    }
+
+    /// 回 `consent_prompt` 时附上授权框那一块的截图，给主控端的人看。截不到就不附（不改错误）。
+    private func consentImage(for refusal: RemoteComputerUseError,
+                              into reply: inout RemoteComputerUseReply) async -> Data? {
+        guard refusal.code == RemoteComputerUseError.Code.consentPrompt,
+              let bounds = environment.consentPromptBounds(),
+              let area = consentCaptureArea(bounds) else { return nil }
+        let region = area.region
+        guard let capture = environment.captureScreenshot,
+              let result = try? await capture(area.display, RemoteComputerUseShot(maxLongEdge: Self.consentImageLongEdge,
+                                                                            maxPixels: 0, region: region,
+                                                                            includesCursor: false)) else { return nil }
+        reply.image = RemoteComputerUseReply.ImageMeta(width: result.width, height: result.height, region: region,
+                                                       format: result.format, capturedAt: result.capturedAt)
+        return result.data
+    }
+
+    /// 授权框截图的长边（像素）：给人在面板上看清字就够了。
+    nonisolated static let consentImageLongEdge = 900
+
+    /// 框在哪块显示器上、占它的哪一块（归一化）。只看一个窗口的会话也按整块显示器截：框不在那个窗口里。
+    private func consentCaptureArea(_ bounds: CGRect) -> (display: RemoteDesktopDisplay, region: RemoteComputerUseRect)? {
+        var candidates: [RemoteDesktopDisplay] = []
+        if target.windowID == nil { candidates.append(target) }
+        candidates += environment.listDisplays().compactMap { environment.display($0.id) }
+        if let main = environment.display(nil) { candidates.append(main) }
+        for display in candidates where display.windowID == nil {
+            let overlap = display.bounds.intersection(bounds)
+            guard !overlap.isNull, overlap.width > 0, overlap.height > 0,
+                  display.bounds.width > 0, display.bounds.height > 0 else { continue }
+            let region = RemoteComputerUseRect(x: (overlap.minX - display.bounds.minX) / display.bounds.width,
+                                               y: (overlap.minY - display.bounds.minY) / display.bounds.height,
+                                               width: overlap.width / display.bounds.width,
+                                               height: overlap.height / display.bounds.height).clamped
+            return (display, region)
         }
         return nil
     }

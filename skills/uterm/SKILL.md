@@ -408,7 +408,7 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 | `0` | 成功 |
 | `1` | 其它：`operation_failed`、`invalid_request`、`port_in_use`、`rule_exists`、`host_exists`、`file_exists`、`checksum_mismatch` 等 |
 | `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、本地文件读写失败、客户端自己的前置检查没过 |
-| `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable`，以及屏幕的 `authorization_denied` / `grant_stopped` / `stopped_on_mac` / `desktop_disabled` / `screen_permission` / `no_control` |
+| `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable`，以及屏幕的 `authorization_denied` / `consent_denied` / `grant_stopped` / `stopped_on_mac` / `desktop_disabled` / `screen_permission` / `no_control` |
 | `4` | 找不到 / 有歧义（`*_not_found` / `*_ambiguous`，屏幕的 `window_gone`） |
 | `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败 / `sudo_password_rejected` / `mac_too_old`，以及 `run_failed` 的全军覆没 |
 | `6` | 超时：`command_timeout` / `handler_timeout` / `client_timeout` / `authorization_timeout` |

@@ -96,6 +96,14 @@
 
 - 锁屏：截图回 `locked: true`（照样给图），一切输入动作回 `screen_locked`。不提供解锁动作。
 - 系统验证框在屏上（`RemoteAuthPrompt` 能识别 SecurityAgent / coreautha）：输入动作回 `auth_prompt`。
+- 系统隐私授权框在屏上（TCC：「uTerm 想要控制 System Events」「想要访问桌面文件夹」）：程序的合成点击点得到它，也就能替人点
+  「允许」（2026-12-08 两台真机实测）。所以这时程序的输入动作（含聚焦窗口）先回 `consent_prompt`，附上框那块的截图
+  （`ImageMeta.region` 是框的范围），不注入；截图、光标、窗口列表、`wait` 照常。主控端收到后经 `ControlScreenGrants.confirm`
+  在同一个面板上问人（调用方、Mac 名、动作的人话描述、框的截图，按钮「允许这一次」「拒绝」，点允许同样要过应用锁），
+  人点了才带 `consentConfirmed: true` 重发同一个动作；拒绝回 `consent_denied`，90 秒没人点回 `authorization_timeout`。
+  确认只管那一个动作，不缓存，下一个动作再问；带了确认的请求只跳过这一条，锁屏、验证框、安全输入、有人在用照旧拒绝。
+  识别：`RemoteConsentPromptDetector` 按窗口所属进程名 `UserNotificationCenter`、layer > 0 认（不按框里的文字，文字随语言变；
+  macOS 27.2.1 实测 layer 26、约 410×342 点）。
 - 安全输入开着（`IsSecureEventInputEnabled()`，密码框、终端的安全键盘输入）：`type` 与 `key` 回 `secure_input`，点击照常。
   宁可误拒，文案说明原因，让人自己处理。
 - 不开帘幕（`RemoteCurtain`）：AI 操作时 Mac 前的人必须看得见。
@@ -304,7 +312,8 @@ action / coordinate / text / scroll_direction / scroll_amount / duration / regio
 
 `authorization_denied` · `authorization_timeout`（90 秒没人批）· `mac_too_old` · `desktop_disabled` · `screen_permission` ·
 `no_control`（被控端没辅助功能）· `stopped_on_mac`（被控端有人点了停止；**AI 不要自动重试**，要告诉用户）·
-`grant_stopped`（主控端有人点了停止；同上）· `screen_locked` · `auth_prompt` · `secure_input` · `user_active`（等几秒可重试）·
+`grant_stopped`（主控端有人点了停止；同上）· `consent_denied`（屏上有系统授权框，用户拒绝了这一个动作；**不要自动重试**，先问用户）·
+`screen_locked` · `auth_prompt` · `secure_input` · `user_active`（等几秒可重试）·
 `window_gone` · `invalid_key` · `capture_failed`。
 
 ## 9. 界面与文案（多语言）
