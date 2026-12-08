@@ -228,8 +228,8 @@ final class AgentHistoryPinsTests: XCTestCase {
         XCTAssertEqual(other.drop(at: CGPoint(x: 10, y: 100), pinned: pinned, pinnedCollapsed: false), .pin(index: 1),
                        "a 在组里往下拖到 b 的下半：排到 b 后面")
         other.setTarget(.pin(index: 1))
-        XCTAssertTrue(other.indicatorAfter(key("b"), pinned: pinned), "插入线画在 b 的下沿")
-        XCTAssertFalse(other.indicator(before: key("b"), pinned: pinned))
+        XCTAssertTrue(other.isOver)
+        XCTAssertTrue(other.isLifted(key("a")), "悬在列表上时被拖的那一行变淡")
         XCTAssertEqual(other.drop(at: CGPoint(x: 10, y: 300), pinned: pinned, pinnedCollapsed: false), .unpin)
         XCTAssertEqual(other.drop(at: CGPoint(x: 10, y: 20), pinned: pinned, pinnedCollapsed: true), .pin(index: 1),
                        "组折起来了：落在组标题上排到最后")

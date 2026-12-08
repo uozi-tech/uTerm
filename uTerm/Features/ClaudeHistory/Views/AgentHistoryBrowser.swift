@@ -454,7 +454,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: AgentHistoryRowLayout.spacing) {
                         ForEach(rows) { item in
-                            listRow(item, placement: placement, host: host, pins: pins, pinned: pinned)
+                            listRow(item, placement: placement, host: host, pins: pins)
                         }
                         AgentHistoryListFooter(history: history, listedCount: snapshot.visibleFiles.count)
                     }
@@ -505,7 +505,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
     /// 拍平后的一行。外面包一层 `VStack`：懒栈里每个元素是一个视图，不是裸 `switch`（裸的走慢路径）。
     private func listRow(_ item: AgentHistoryListRow<AgentHistoryRunRow>,
                          placement: AgentHistoryRunPlacement<AgentHistoryRunRow>, host: [String: CodeRunStatus],
-                         pins: AgentHistoryPins?, pinned: [AgentHistorySessionFile]) -> some View {
+                         pins: AgentHistoryPins?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             switch item {
             case .run(let run, let showsTool):
@@ -525,7 +525,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
                 }
                 .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: group.kind == .pinned ? .pinnedHeader : nil))
             case .file(let file, let inPinned, let showsTool):
-                row(file, inPinned: inPinned, showsTool: showsTool, pins: pins, pinned: pinned,
+                row(file, inPinned: inPinned, showsTool: showsTool, pins: pins,
                     run: placement.inList[file.path], host: host[file.path])
             }
         }
@@ -540,7 +540,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
     @ViewBuilder
     private func row(_ file: AgentHistorySessionFile, inPinned: Bool, showsTool: Bool,
-                     pins: AgentHistoryPins?, pinned: [AgentHistorySessionFile], run: AgentHistoryRunRow?,
+                     pins: AgentHistoryPins?, run: AgentHistoryRunRow?,
                      host: CodeRunStatus?) -> some View {
         let key = AgentHistoryPinKey(file)
         let base = AgentHistorySessionRow(history: history, file: file, metadata: history.metadata[file.path],
@@ -554,12 +554,12 @@ struct AgentHistorySessionList<TopSection: View>: View {
         if let pins {
             if inPinned {
                 base
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, pinned: pinned))
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key))
                     .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: .pinnedRow(key)))
                     .modifier(rowMenu(file, pins: pins, run: run))
             } else {
                 base
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, pinned: nil))
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key))
                     .modifier(rowMenu(file, pins: pins, run: run))
             }
         } else {
@@ -1227,20 +1227,6 @@ final class AgentHistoryPinDragModel {
         return AgentHistoryPinning.drop(at: location.y, pinnedBottom: bottom, otherRowMidYs: mids,
                                         draggedIsPinned: keys.contains(dragging))
     }
-
-    /// 插入线画在这一行的上沿：落点是它前面。
-    func indicator(before key: AgentHistoryPinKey, pinned: [AgentHistorySessionFile]) -> Bool {
-        guard case .pin(let index) = target, key != dragging else { return false }
-        let others = pinned.map(AgentHistoryPinKey.init).filter { $0 != dragging }
-        return others.firstIndex(of: key) == index
-    }
-
-    /// 插入线画在这一行的下沿：落点是组的最后，它是（不算被拖的）最后一行。
-    func indicatorAfter(_ key: AgentHistoryPinKey, pinned: [AgentHistorySessionFile]) -> Bool {
-        guard case .pin(let index) = target, key != dragging else { return false }
-        let others = pinned.map(AgentHistoryPinKey.init).filter { $0 != dragging }
-        return index == others.count && others.last == key
-    }
 }
 
 /// 把一个落点相关的行的位置记进 `AgentHistoryPinDragModel.frames`（列表内容的坐标）。`slot` 为 nil 不记。
@@ -1385,26 +1371,13 @@ private struct AgentHistoryPinDropStripSlot: View {
     }
 }
 
-/// 一行在拖动置顶时的样子：被拖起来的淡下去；在「置顶」里的（`pinned` 不为 nil）落点在它上下沿时画插入线。
-/// 非置顶行不挂两条插入线 `.overlay`，减少绝大多数行的视图树节点。
+/// 一行在拖动置顶时的样子：被拖起来的淡下去。组内换位置不画插入线（用户定：跟手的卡片就是落点提示，线盖在卡片上反而碍眼）。
 private struct AgentHistoryPinDragRowState: ViewModifier {
     let drag: AgentHistoryPinDragModel
     let key: AgentHistoryPinKey
-    let pinned: [AgentHistorySessionFile]?
 
     func body(content: Content) -> some View {
-        let dimmed = content.opacity(drag.isLifted(key) ? 0.4 : 1)
-        if let pinned {
-            dimmed
-                .overlay(alignment: .top) {
-                    if drag.indicator(before: key, pinned: pinned) { AgentHistoryPinInsertionLine().offset(y: -2) }
-                }
-                .overlay(alignment: .bottom) {
-                    if drag.indicatorAfter(key, pinned: pinned) { AgentHistoryPinInsertionLine().offset(y: 2) }
-                }
-        } else {
-            dimmed
-        }
+        content.opacity(drag.isLifted(key) ? 0.4 : 1)
     }
 }
 
@@ -1428,16 +1401,6 @@ private struct AgentHistoryPinDropStrip: View {
         .background { RoundedRectangle(cornerRadius: 6).fill(UD.card) }
         .padding(.bottom, 2)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// 拖进「置顶」时落在哪的那条线。
-private struct AgentHistoryPinInsertionLine: View {
-    var body: some View {
-        Capsule().fill(UD.accent)
-            .frame(height: 2)
-            .padding(.horizontal, 4)
-            .allowsHitTesting(false)
     }
 }
 

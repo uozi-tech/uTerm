@@ -66,8 +66,8 @@ extension UICatalog {
             UICatalogEntry("终端窗口/Code 标签页_拖到置顶", source: src, symbol: "AgentHistoryPinDropStrip", size: size) { stage in
                 try await codeTabRender(stage, .init(pinDrag: ("c-blog", .pin(index: 0))))
             },
-            // 拖动中（拍成静态）：在「置顶」一组里把第一个往下拖，落点那里一条强调色的线，被拖的那一行变淡。
-            UICatalogEntry("终端窗口/Code 标签页_置顶组内拖动", source: src, symbol: "AgentHistoryPinInsertionLine",
+            // 拖动中（拍成静态）：在「置顶」一组里把第一个往下拖，被拖的那一行变淡（不画插入线）。
+            UICatalogEntry("终端窗口/Code 标签页_置顶组内拖动", source: src, symbol: "AgentHistoryPinDragRowState",
                            size: size) { stage in
                 try await codeTabRender(stage, .init(fixtures: .init(pinned: ["c-page", "x-502", "c-nginx"]),
                                                      pinDrag: ("c-page", .pin(index: 2))))
