@@ -36,6 +36,8 @@ final class RemoteComputerUseEndToEndTests: XCTestCase {
     /// 面板上出现过的系统授权框确认（按顺序），与下一个确认点「拒绝」。
     private var consents: [ControlScreenGrants.Request] = []
     private var denyConsentNext = false
+    /// 开会话的授权点「允许并观看」而不是「允许」。
+    private var watchOnApprove = false
 
     override func tearDown() async throws {
         approver?.cancel()
@@ -88,7 +90,8 @@ final class RemoteComputerUseEndToEndTests: XCTestCase {
                         self.denyNext = false
                         if allow { self.approvals += 1 }
                     }
-                    await grants.respond(pending.id, allow: allow)
+                    let watch = allow && self.watchOnApprove && pending.kind == .session
+                    await grants.respond(pending.id, allow: allow, watch: watch)
                 }
                 try? await Task.sleep(for: .milliseconds(5))
             }
@@ -186,6 +189,60 @@ final class RemoteComputerUseEndToEndTests: XCTestCase {
         let denied = await failure(rig, #"{"id":"5","action":"mac-screen","mac":{"target":"测试 Mac"}}"#)
         XCTAssertEqual(denied?.code, .authorization_denied)
         XCTAssertTrue(rig.server.agentViewers.isEmpty)
+        rig.screens.close(macID: "mac-1")
+    }
+
+    /// 「允许并观看」：批了之后在本机开那台 Mac 的屏幕窗口旁观（窗口换成 router 的闭包与窗口模型），程序照常操作、
+    /// 旁观的人一个输入都不发；授权结束时还在旁观的窗口关掉。没接显示器的 Mac 在旁观开流时把主显示器换成 2 倍虚拟屏：
+    /// 程序的会话照旧跟着主显示器走，换屏后第一个输入回 `display_changed`，重新截图后照常。
+    func test_allow_and_watch_opens_a_watching_screen_alongside_the_program() async throws {
+        let rig = try await makeRig()
+        defer { rig.server.stop() }
+        let router = RemoteDesktopWatchRouter()
+        router.activate = {}
+        var opened: [RemoteDesktopWindowID] = []
+        router.openWindow = { opened.append($0) }
+        rig.grants.onWatch = { router.watch(macID: $0) }
+        rig.grants.onWatchEnded = { router.grantEnded(macID: $0) }
+        watchOnApprove = true
+
+        let shot = try await perform(rig, #"{"id":"1","action":"mac-screen","mac":{"target":"测试 Mac"}}"#)
+        XCTAssertTrue(shot.ok)
+        XCTAssertEqual(approvals, 1)
+        XCTAssertEqual(opened, [RemoteDesktopWindowID(macID: "mac-1")], "批了之后开那台 Mac 的屏幕窗口")
+        XCTAssertNil(rig.server.desktopViewer, "开窗口之前不碰人的远程桌面")
+
+        // 窗口出现（真窗口由 SwiftUI 开，这里直接走窗口模型）：从旁观起步。
+        var closed = 0
+        let registered = router.windowOpened(macID: "mac-1") { closed += 1 }
+        XCTAssertTrue(registered.watching)
+        rig.mac.displayAfterWake = RemoteDesktopDisplay(id: 31, bounds: CGRect(x: 0, y: 0, width: 2304, height: 1296),
+                                                        pixelWidth: 4608, pixelHeight: 2592)
+        let model = RemoteDesktopWindowModel(
+            client: rig.client, session: RemoteDesktopSession(client: rig.client, maxWidth: 1920, maxHeight: 1080))
+        defer { model.close() }
+        model.session.setWatchOnly(registered.watching)
+        await model.start()
+        XCTAssertEqual(model.session.state, .streaming)
+        XCTAssertEqual(model.session.info?.displayID, 31, "旁观开流照常整理显示器（无显示器换 2 倍虚拟屏）")
+        XCTAssertEqual(rig.mac.preparedDisplays, 1)
+        XCTAssertEqual(rig.server.desktopViewer?.isWatching, true)
+        XCTAssertEqual(rig.server.agentViewers.count, 1, "程序的会话照旧，人旁观不顶掉它")
+
+        let click = #"{"id":"2","action":"mac-act","mac":{"target":"测试 Mac","act":{"kind":"click","x":100,"y":100}}}"#
+        let changed = await failure(rig, click)
+        XCTAssertEqual(changed?.code, .display_changed, "换了屏，按旧截图算的坐标先不点")
+        let again = try await perform(rig, #"{"id":"3","action":"mac-screen","mac":{"target":"测试 Mac"}}"#)
+        XCTAssertTrue(again.ok)
+        let clicked = try await perform(rig, click)
+        XCTAssertTrue(clicked.ok, clicked.message)
+        XCTAssertFalse(rig.mac.agentInjector.all.isEmpty, "程序的输入照常（旁观的人没输入，不用让人）")
+        XCTAssertTrue(rig.mac.injector.all.isEmpty, "旁观的这一路一个输入都没发")
+        XCTAssertEqual(approvals, 1)
+
+        // 授权结束（放掉）：还在旁观的窗口关掉。
+        rig.grants.end("mac-1", reason: .released)
+        XCTAssertEqual(closed, 1)
         rig.screens.close(macID: "mac-1")
     }
 

@@ -336,4 +336,49 @@ final class ControlScreenGrantsTests: XCTestCase {
         await grants.respond(try XCTUnwrap(grants.pending).id, allow: false)
         _ = try? await session.value
     }
+
+    // MARK: 允许并观看
+
+    /// 「允许并观看」= 允许 + 叫开那台 Mac 的屏幕窗口旁观；「允许」不开。授权结束（任何原因）都通知旁观窗口。
+    /// 确认系统授权框上的动作不看「观看」。
+    func test_allow_and_watch_opens_the_screen_and_every_end_is_reported() async throws {
+        let (grants, _) = makeGrants()
+        var watched: [String] = []
+        var ended: [String] = []
+        grants.onWatch = { watched.append($0) }
+        grants.onWatchEnded = { ended.append($0) }
+
+        try await approveSession(grants, mac: "mac-1")
+        XCTAssertEqual(watched, [], "点的是「允许」：不开窗口")
+
+        let task = Task { try await grants.authorize(macID: "mac-2", macName: "书房", caller: self.claude) }
+        await grants.respond(try await requirePending(grants).id, allow: true, watch: true)
+        _ = try await task.value
+        XCTAssertEqual(watched, ["mac-2"])
+        XCTAssertEqual(grants.grants["mac-2"]?.caller, claude, "照样是一份普通的授权")
+
+        // 应用锁没解开：不开窗口。
+        grants.confirmUnlocked = { false }
+        let locked = Task { try await grants.authorize(macID: "mac-3", macName: "客厅", caller: self.claude) }
+        let pending = try await requirePending(grants)
+        await grants.respond(pending.id, allow: true, watch: true)
+        XCTAssertEqual(watched, ["mac-2"])
+        grants.confirmUnlocked = { true }
+        await grants.respond(pending.id, allow: false, watch: true)
+        _ = try? await locked.value
+        XCTAssertEqual(watched, ["mac-2"], "拒绝不开")
+
+        // 确认系统授权框的动作：只放行动作，不开窗口。
+        let consent = Task {
+            try await grants.confirm(macID: "mac-2", macName: "书房", caller: self.claude, action: "a", image: nil)
+        }
+        await grants.respond(try await requirePending(grants).id, allow: true, watch: true)
+        _ = try await consent.value
+        XCTAssertEqual(watched, ["mac-2"])
+
+        grants.end("mac-2", reason: .released)
+        grants.end("mac-1", reason: .stoppedHere)
+        grants.end("mac-1", reason: .stoppedHere)
+        XCTAssertEqual(ended, ["mac-2", "mac-1"], "每份授权结束一次")
+    }
 }
