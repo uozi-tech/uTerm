@@ -57,6 +57,13 @@ nonisolated enum ControlScreenCallerResolver {
         }
     }
 
+    /// 给人看的程序名：可执行文件名，去掉 `.exe`（npm 装的 Claude Code 的原生程序就叫 `claude.exe`）。
+    static func executableName(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        guard name.count > 4, name.lowercased().hasSuffix(".exe") else { return name }
+        return String(name.dropLast(4))
+    }
+
     /// 读真实的进程表（沙盒里也读得到同一用户的进程）。
     static func liveRecord(_ pid: Int32) -> ControlProcessRecord? {
         guard pid > 0 else { return nil }
@@ -67,7 +74,7 @@ nonisolated enum ControlScreenCallerResolver {
         var name = ""
         if proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 {
             let path = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
-            name = (path as NSString).lastPathComponent
+            name = executableName(path)
         }
         if name.isEmpty {
             name = withUnsafeBytes(of: info.pbi_comm) { raw in

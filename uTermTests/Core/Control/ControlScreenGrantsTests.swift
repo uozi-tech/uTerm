@@ -67,6 +67,14 @@ final class ControlScreenGrantsTests: XCTestCase {
         XCTAssertNil(ControlScreenCallerResolver.resolve(pid: 99, claimedName: nil) { _ in nil })
     }
 
+    /// 2026-12-08 真机：Homebrew / npm 装的 Claude Code 的原生程序是 `…/claude-code/bin/claude.exe`，面板上显示成了「claude.exe」。
+    func test_executable_name_drops_exe_suffix() {
+        XCTAssertEqual(ControlScreenCallerResolver.executableName(
+            "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"), "claude")
+        XCTAssertEqual(ControlScreenCallerResolver.executableName("/usr/local/bin/codex"), "codex")
+        XCTAssertEqual(ControlScreenCallerResolver.executableName("/tmp/.exe"), ".exe")
+    }
+
     func test_live_record_reads_this_process() throws {
         let record = try XCTUnwrap(ControlScreenCallerResolver.liveRecord(getpid()))
         XCTAssertEqual(record.pid, getpid())
