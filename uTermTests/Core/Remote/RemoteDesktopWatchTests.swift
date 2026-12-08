@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import SwiftUI
 import XCTest
 @preconcurrency import Network
 @testable import uTerm
@@ -344,5 +345,19 @@ final class RemoteDesktopWatchTests: XCTestCase {
         await model.takeOver()
         XCTAssertEqual(tookOver, 1, "已经接管了，再点不重开")
         XCTAssertEqual(rig.mac.sources.count, 2)
+    }
+
+    // MARK: - 窗口外观
+
+    /// 2026-12-08 用户截图：App 用浅色主题时，屏幕窗口的「窗口模式」弹窗是浅底白字。窗口里的 SwiftUI 强制了深色，
+    /// 弹窗跟的却是 `NSWindow.appearance`。屏幕窗口要把窗口本身固定成深色。
+    func test_screen_window_pins_its_own_appearance_dark() {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = NSHostingView(rootView: Color.clear.frame(width: 200, height: 100)
+            .background { RemoteDesktopDarkWindowAppearance() })
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.appearance?.name, .darkAqua, "弹窗、菜单、悬停提示跟窗口外观走")
     }
 }

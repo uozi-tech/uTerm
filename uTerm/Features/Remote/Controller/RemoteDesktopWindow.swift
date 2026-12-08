@@ -117,6 +117,7 @@ struct RemoteDesktopWindowView: View {
         .ignoresSafeArea(.container, edges: .top)
         .background(Color.black)
         .environment(\.colorScheme, .dark)
+        .background { RemoteDesktopDarkWindowAppearance() }
         .background { WorkspaceWindowChrome(serverName: "", background: .black) }
         .background { WindowTitleBinding(title: model.map {
             $0.session.watchOnly ? String(localized: "\($0.client.macName) 的屏幕（旁观）")
@@ -161,6 +162,20 @@ struct RemoteDesktopWindowView: View {
 }
 
 /// 窗口顶上那条栏：黑底、可拖动窗口。标题居中（和别的窗口一样），按钮靠右，左边让出红绿灯。
+/// 把这扇窗口本身（`NSWindow.appearance`）固定成深色。窗口里的 SwiftUI 已经强制深色，但弹窗（`NSPopover`）、菜单、
+/// 悬停提示跟的是窗口的外观：App 用浅色主题时弹窗是浅底，字却是白的，看不清（2026-12-08 用户截图：窗口模式菜单）。
+struct RemoteDesktopDarkWindowAppearance: NSViewRepresentable {
+    final class PinView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    func makeNSView(context: Context) -> PinView { PinView() }
+    func updateNSView(_ view: PinView, context: Context) {}
+}
+
 private struct RemoteDesktopTitleBar<Title: View, Trailing: View>: View {
     @ViewBuilder var title: () -> Title
     @ViewBuilder var trailing: () -> Trailing
