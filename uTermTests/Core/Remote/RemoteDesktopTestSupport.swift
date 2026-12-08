@@ -714,6 +714,8 @@ final class FakeDesktopMac {
     /// 设了就模拟无显示器的 Mac：叫醒主显示器（7）时系统把它换成这块新号的屏，之后只报这块。
     var displayAfterWake: RemoteDesktopDisplay?
     private var mainReplaced = false
+    /// 不经叫醒、直接把主显示器换成 `displayAfterWake`（人开远程桌面时远控进程建了 2 倍的虚拟屏）。
+    func replaceMainDisplay() { mainReplaced = true }
     /// 光标此刻的样子（nil = 不报形状）。
     var cursorShape: RemoteDesktopCursorImage?
     /// 取了几次图（指纹没变就不该取）。

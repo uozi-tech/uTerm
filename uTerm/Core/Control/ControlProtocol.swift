@@ -1181,6 +1181,8 @@ nonisolated public enum ControlErrorCode: String, Codable, Sendable, CaseIterabl
     /// 有人正在操作那台 Mac：等几秒再试。
     case user_active
     case window_gone
+    /// 那台 Mac 的显示器换了（开关远程桌面会换掉没接显示器的 Mac 的整块屏）：先重新截图再操作。
+    case display_changed
     case invalid_key
     case capture_failed
 

@@ -226,6 +226,9 @@ final class RemoteComputerUseSession {
     private let humanInput: RemoteHumanInputClock
     private(set) var target: RemoteDesktopDisplay
     private var targetTitle: String?
+    /// 开会话时没指定显示器也没指定窗口：每次请求都改取此刻的主显示器。没显示器的 Mac 上，主控端开不开远程桌面
+    /// 会换掉整块显示器（占位屏 ↔ 2 倍的虚拟屏，`RemoteHeadlessDisplay`），记死开会话时那块的编号就再也找不到了。
+    private let followsMainDisplay: Bool
     private let executor: RemoteComputerUseExecutor?
     private var tail: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
@@ -238,7 +241,8 @@ final class RemoteComputerUseSession {
     var onClose: (@MainActor (RemoteComputerUseClose.Reason) -> Void)?
 
     init(channel: UInt32, agentName: String, deviceName: String, canControl: Bool, target: RemoteDesktopDisplay,
-         targetTitle: String?, link: RemoteLink, environment: RemoteDesktopEnvironment, humanInput: RemoteHumanInputClock,
+         targetTitle: String?, followsMainDisplay: Bool = false, link: RemoteLink,
+         environment: RemoteDesktopEnvironment, humanInput: RemoteHumanInputClock,
          gate: NSLock, idleLimit: Duration = RemoteComputerUseSession.idleLimit) {
         self.channel = channel
         self.agentName = agentName
@@ -246,6 +250,7 @@ final class RemoteComputerUseSession {
         self.canControl = canControl
         self.target = target
         self.targetTitle = targetTitle
+        self.followsMainDisplay = followsMainDisplay && target.windowID == nil
         self.link = link
         self.environment = environment
         self.humanInput = humanInput
@@ -337,6 +342,23 @@ final class RemoteComputerUseSession {
             if window.display.bounds != target.bounds { executor?.updateBounds(window.display.bounds) }
             target = window.display
             targetTitle = window.title
+        } else {
+            guard let display = environment.display(followsMainDisplay ? nil : target.id) else {
+                return fail(RemoteComputerUseError.Code.captureFailed, String(localized: "找不到 Mac 的显示器"))
+            }
+            if display != target {
+                let changed = display.id != target.id || display.bounds.size != target.bounds.size
+                if display.bounds != target.bounds { executor?.updateBounds(display.bounds) }
+                target = display
+                lastPlaced = nil
+                lastSeen = nil
+                // 程序手里的坐标是照旧屏幕的截图算的，换了屏还照点会点到别处：先让它重新截图。
+                if changed, request.action.injectsInput || isFocus(request.action) {
+                    reply.target = targetInfo
+                    return fail(RemoteComputerUseError.Code.displayChanged,
+                                String(localized: "那台 Mac 的显示器换了（多半是有人开或关了远程桌面），先重新截图再操作"))
+                }
+            }
         }
         reply.target = targetInfo
         let action = request.action

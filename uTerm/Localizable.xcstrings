@@ -378279,6 +378279,112 @@
         }
       }
     },
+    "那台 Mac 的显示器换了（多半是有人开或关了远程桌面），先重新截图再操作" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تغيّرت شاشة جهاز Mac هذا (غالبًا لأن أحدهم شغّل سطح المكتب البعيد أو أوقفه). التقط لقطة شاشة جديدة قبل أي إجراء."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Bildschirm dieses Mac hat sich geändert (meist hat jemand Remote Desktop ein- oder ausgeschaltet). Erstelle zuerst einen neuen Screenshot"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That Mac’s display changed (most likely someone turned Remote Desktop on or off). Take a new screenshot before acting"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La pantalla de esa Mac cambió (probablemente alguien activó o desactivó el Escritorio remoto). Toma una nueva captura antes de actuar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran de ce Mac a changé (sans doute quelqu’un a activé ou désactivé le Bureau à distance). Reprenez une capture d’écran avant d’agir"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo schermo di quel Mac è cambiato (probabilmente qualcuno ha attivato o disattivato Desktop remoto). Fai un nuovo screenshot prima di agire"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その Mac のディスプレイが切り替わりました（多くの場合、誰かがリモートデスクトップを開いたか閉じたためです）。操作する前にスクリーンショットを撮り直してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당 Mac의 디스플레이가 바뀌었습니다(대개 누군가 원격 데스크톱을 켜거나 껐기 때문입니다). 조작하기 전에 스크린샷을 다시 찍으십시오"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het scherm van die Mac is veranderd (waarschijnlijk heeft iemand Extern bureaublad aan- of uitgezet). Maak eerst een nieuwe schermafbeelding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran tamtego Maca się zmienił (najpewniej ktoś włączył lub wyłączył Zdalny pulpit). Zrób nowy zrzut ekranu, zanim coś klikniesz"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A tela desse Mac mudou (provavelmente alguém ativou ou desativou a Área de trabalho remota). Faça uma nova captura de tela antes de agir"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экран того Mac сменился (скорее всего, кто-то включил или выключил Удалённый рабочий стол). Сначала сделайте новый снимок экрана"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skärmen på den Mac-datorn har bytts (troligen har någon slagit på eller av Fjärrskrivbord). Ta en ny skärmbild innan du agerar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac'in ekranı değişti (büyük olasılıkla biri Uzak Masaüstü'nü açtı veya kapattı). İşlem yapmadan önce yeni bir ekran görüntüsü alın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Екран того Mac змінився (найімовірніше, хтось увімкнув або вимкнув Віддалений робочий стіл). Спершу зробіть новий знімок екрана"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màn hình của máy Mac đó đã thay đổi (thường là do ai đó bật hoặc tắt Màn hình từ xa). Hãy chụp lại màn hình trước khi thao tác."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那台 Mac 的顯示器換了（多半是有人開啟或關閉了遠端桌面），請先重新截圖再操作"
+          }
+        }
+      }
+    },
     "那台设备不提供文件" : {
       "localizations" : {
         "ar" : {

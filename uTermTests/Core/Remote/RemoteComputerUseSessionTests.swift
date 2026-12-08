@@ -22,6 +22,7 @@ final class RemoteComputerUseSessionTests: XCTestCase {
     }
 
     private func makeSession(_ mac: FakeDesktopMac, canControl: Bool = true, window: UInt32? = nil,
+                             followsMainDisplay: Bool = false,
                              humanInput: RemoteHumanInputClock = RemoteHumanInputClock()) -> RemoteComputerUseSession {
         let environment = mac.environment()
         var target = mac.display
@@ -32,6 +33,7 @@ final class RemoteComputerUseSessionTests: XCTestCase {
         }
         let session = RemoteComputerUseSession(channel: 5, agentName: "claude", deviceName: "测试 MacBook",
                                                canControl: canControl, target: target, targetTitle: title,
+                                               followsMainDisplay: followsMainDisplay,
                                                link: RemoteLink(transport: IdleTransport()), environment: environment,
                                                humanInput: humanInput, gate: NSLock())
         sessions.append(session)
@@ -106,6 +108,44 @@ final class RemoteComputerUseSessionTests: XCTestCase {
         mac.enabled = true
 
         XCTAssertEqual(mac.agentInjector.all.count, 3, "只有那一次点按真的注入了")
+    }
+
+    /// 回归（2026-12-08 两台真机）：没接显示器的 mini 锁着屏时开的会话记的是占位屏；人开远程桌面解锁，远控进程把它
+    /// 换成 2 倍的虚拟屏，之后截图一直报「找不到 Mac 的显示器」。没指定显示器的会话要跟着主显示器走；换了屏时
+    /// 先拒绝输入（手里的坐标是照旧屏算的），截图照给。
+    func test_session_follows_the_main_display_when_it_is_replaced() async throws {
+        let mac = FakeDesktopMac()
+        mac.displayAfterWake = RemoteDesktopDisplay(id: 31, bounds: CGRect(x: 0, y: 0, width: 2304, height: 1296),
+                                                    pixelWidth: 4608, pixelHeight: 2592)
+        let session = makeSession(mac, followsMainDisplay: true)
+        var (reply, _) = await session.perform(request(.screenshot(.init())))
+        XCTAssertNil(reply.error)
+        XCTAssertEqual(reply.target?.displayID, 7)
+
+        mac.replaceMainDisplay()
+        let click = RemoteComputerUseAction.click(x: 0.5, y: 0.5, button: .left, count: 1, modifiers: [])
+        (reply, _) = await session.perform(request(click))
+        XCTAssertEqual(reply.error?.code, "display_changed", "照旧屏的坐标点下去会点到别处")
+        XCTAssertEqual(reply.target?.displayID, 31, "回复里带上新屏，程序据此重新截图")
+        XCTAssertTrue(mac.agentInjector.all.isEmpty)
+
+        let (shot, image) = await session.perform(request(.screenshot(.init())))
+        XCTAssertNil(shot.error, "换了屏截图照给，不再报找不到显示器")
+        XCTAssertNotNil(image)
+        XCTAssertEqual(mac.captureRequests.last?.0.id, 31)
+        (reply, _) = await session.perform(request(click))
+        XCTAssertNil(reply.error, "之后照常操作")
+        XCTAssertEqual(mac.agentInjector.all.count, 3)
+    }
+
+    func test_session_on_an_explicit_display_does_not_jump_to_another() async {
+        let mac = FakeDesktopMac()
+        mac.displayAfterWake = RemoteDesktopDisplay(id: 31, bounds: CGRect(x: 0, y: 0, width: 2304, height: 1296),
+                                                    pixelWidth: 4608, pixelHeight: 2592)
+        let session = makeSession(mac, followsMainDisplay: false)
+        mac.replaceMainDisplay()
+        let (reply, _) = await session.perform(request(.screenshot(.init())))
+        XCTAssertEqual(reply.error?.code, "capture_failed", "指定了的那块屏没了就是没了，不悄悄换到别的屏")
     }
 
     func test_screenshot_only_session_refuses_actions_with_no_control() async {

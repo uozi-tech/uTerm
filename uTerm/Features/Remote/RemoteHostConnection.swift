@@ -1280,7 +1280,8 @@ extension RemoteHostConnection {
         }
         let session = RemoteComputerUseSession(
             channel: channel, agentName: request.agentName, deviceName: peerName, canControl: canControl, target: display,
-            targetTitle: title, link: link, environment: environment, humanInput: server.humanInput,
+            targetTitle: title, followsMainDisplay: request.displayID == nil, link: link, environment: environment,
+            humanInput: server.humanInput,
             gate: server.agentInjectionGate)
         session.onClose = { [weak self] _ in self?.computerUseEnded(channel: channel) }
         computerUse = session

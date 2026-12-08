@@ -285,5 +285,6 @@ wait-change` 和 `xattr list|get` 只要「启用命令行接口」。
 | `user_active` | 那台 Mac 前有人刚在操作，等几秒再试 |
 | `screen_locked` / `auth_prompt` / `secure_input` | 锁屏 / 系统验证框 / 密码框：不替人处理，请用户自己来 |
 | `window_gone` | `--window` 指的窗口不在了，`mac windows` 重新看 |
+| `display_changed` | 那台 Mac 的显示器换了（有人开或关了远程桌面）：先 `mac screen` 重新截图，按新图的坐标再操作 |
 | `invalid_key` | `key` 的按键名认不出（`message` 里列了认得的） |
 | `capture_failed` | 截图失败（原因在 `message`） |

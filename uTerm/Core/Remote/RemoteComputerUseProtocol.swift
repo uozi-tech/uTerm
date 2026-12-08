@@ -277,6 +277,8 @@ nonisolated struct RemoteComputerUseError: Codable, Equatable, Sendable, Error {
         static let secureInput = "secure_input"
         static let userActive = "user_active"
         static let windowGone = "window_gone"
+        /// 没指定显示器的会话换到了另一块主显示器（或分辨率变了）：输入动作先拒绝，等程序重新截图。
+        static let displayChanged = "display_changed"
         static let invalidKey = "invalid_key"
         static let captureFailed = "capture_failed"
         static let invalidRequest = "invalid_request"
