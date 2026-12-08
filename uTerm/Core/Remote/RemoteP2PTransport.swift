@@ -12,6 +12,10 @@ nonisolated protocol RemoteVideoDatagramChannel: AnyObject, Sendable {
     /// 手机说这些帧放弃了，把对应的编码序号回给 `completion`（在回调队列上）。
     func videoLost(_ videoSequences: [UInt32], completion: @escaping @Sendable ([UInt32]) -> Void)
     func setVideoFEC(groupSize: Int)
+    /// 发送节奏队列里是否仍积压着超出硬编提前量（约 6 ms）的未发视频字节：为 true 时推流器在编码前原地刷新最新采集帧，不往队列里塞陈旧 P 帧。
+    var isVideoSendBacklogged: Bool { get }
+    /// 发送节奏队列排空到硬编提前水位以下时在 `callbackQueue` 上回调，唤醒推流器即时编码最新一帧。
+    func setVideoDrainHandler(_ handler: (@Sendable () -> Void)?)
     func stopVideoSending()
     /// 手机：开始收。回调在同一条内部队列上，接收方自己切队列；保证按帧顺序。第二个参数是桌面流的通道号。
     func startVideoReceiving(onFrame: @escaping @Sendable (Data, UInt32) -> Void,
@@ -22,6 +26,11 @@ nonisolated protocol RemoteVideoDatagramChannel: AnyObject, Sendable {
     /// 手机：开始收声音。回调在内部队列上；第二个参数是桌面通道号。
     func startAudioReceiving(onFrame: @escaping @Sendable (Data, UInt32) -> Void)
     func stopAudioReceiving()
+}
+
+nonisolated extension RemoteVideoDatagramChannel {
+    var isVideoSendBacklogged: Bool { false }
+    func setVideoDrainHandler(_ handler: (@Sendable () -> Void)?) {}
 }
 
 /// 把一条数据报路径变成 `RemoteLink` 要的可靠字节流，并在旁边开一条不可靠的视频通道。
@@ -37,7 +46,8 @@ nonisolated protocol RemoteVideoDatagramChannel: AnyObject, Sendable {
 nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagramChannel, @unchecked Sendable {
     /// 这个大小在几乎所有路径上都不会被 IP 分片。
     static let datagramBytes = 1200
-    static let reportInterval: UInt64 = 50_000_000
+    /// 接收端反馈报告间隔：25 ms 一拍（约 1.4 KB/s），让往返测量、送达速率与 ECN-CE 拥塞退避延迟减半。
+    static let reportInterval: UInt64 = 25_000_000
     static let linkStateInterval: UInt64 = 200_000_000
 
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.p2p", qos: .userInteractive)
@@ -79,6 +89,12 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
     private var onExpired: (@Sendable ([UInt32]) -> Void)?
     private var lastLinkState: UInt64 = 0
     private var nextProbe: UInt64?
+    private let backlogLock = NSLock()
+    private var pendingVideoEnqueueBytes = 0
+    private var snapshotQueuedMediaBytes = 0
+    private var snapshotEncodeLeadBytes = 196_608
+    private var videoBacklogged = false
+    private var onVideoDrain: (@Sendable () -> Void)?
 
     // 视频接收。
     private var reassembler = RemoteVideoReassembler()
@@ -94,6 +110,7 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
         cipher = RemoteDatagramCipher(control: keys)
         estimator = RemoteLinkEstimator(config: estimatorConfig, now: now)
         pacer = RemoteDatagramPacer(rate: estimator.pacingRate, now: now)
+        snapshotEncodeLeadBytes = Self.encodeLeadBytes(for: estimator.pacingRate)
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer.setEventHandler { [weak self] in self?.wake() }
         timer.schedule(deadline: .distantFuture)
@@ -209,6 +226,18 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
 
     // MARK: - RemoteVideoDatagramChannel
 
+    var isVideoSendBacklogged: Bool {
+        backlogLock.withLock { videoBacklogged }
+    }
+
+    func setVideoDrainHandler(_ handler: (@Sendable () -> Void)?) {
+        backlogLock.withLock { onVideoDrain = handler }
+    }
+
+    private static func encodeLeadBytes(for pacingRate: Double) -> Int {
+        max(datagramBytes * 2, Int(pacingRate * 0.006))
+    }
+
     func startVideoSending(channel: UInt32, callbackQueue: DispatchQueue,
                            onLinkState: @escaping @Sendable (RemoteLinkState) -> Void,
                            onExpired: @escaping @Sendable ([UInt32]) -> Void) {
@@ -218,14 +247,27 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             videoCallbackQueue = callbackQueue
             self.onLinkState = onLinkState
             self.onExpired = onExpired
+            syncVideoBacklog(active: true)
             let state = estimator.state
             callbackQueue.async { onLinkState(state) }
         }
     }
 
     func sendVideo(_ payload: Data, sequence: UInt32, kind: RemoteLossPolicy.FrameKind) {
+        backlogLock.withLock {
+            pendingVideoEnqueueBytes += payload.count
+            if pendingVideoEnqueueBytes + snapshotQueuedMediaBytes > snapshotEncodeLeadBytes {
+                videoBacklogged = true
+            }
+        }
         queue.async { [self] in
-            guard !isStopped, let videoChannel else { return }
+            backlogLock.withLock {
+                pendingVideoEnqueueBytes = max(0, pendingVideoEnqueueBytes - payload.count)
+            }
+            guard !isStopped, let videoChannel else {
+                syncVideoBacklog(active: false)
+                return
+            }
             let now = DispatchTime.now().uptimeNanoseconds
             let state = estimator.state
             let deadline = RemoteLossPolicy.frameDeadlineMillis(frameBytes: payload.count, roundTripNanos: state.roundTripNanos,
@@ -257,12 +299,18 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
     }
 
     func stopVideoSending() {
+        backlogLock.withLock {
+            pendingVideoEnqueueBytes = 0
+            videoBacklogged = false
+            onVideoDrain = nil
+        }
         queue.async { [self] in
             videoChannel = nil
             videoBuffer = RemoteVideoSendBuffer()
             onLinkState = nil
             onExpired = nil
             nextProbe = nil
+            syncVideoBacklog(active: false)
         }
     }
 
@@ -385,7 +433,9 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
     }
 
     private func handle(_ report: RemoteLinkReport, now: UInt64) {
-        if estimator.record(report, now: now) {
+        let previousRate = pacer.rate
+        let rateChanged = estimator.record(report, now: now)
+        if rateChanged {
             pacer.rate = estimator.pacingRate
         }
         let state = estimator.state
@@ -393,7 +443,11 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             let window = state.pacingRate * Double(trip) / 1e9 * 2 / Double(kcp.maximumSegment)
             kcp.setWindow(segments: min(2048, max(32, Int(window))))
         }
-        if let onLinkState, let videoCallbackQueue, now &- lastLinkState >= Self.linkStateInterval {
+        // 遇到排队/ECN 退避（节奏下调）或带宽跳变 ≥10% 时立即通知推流器收紧硬编码率，不再盲跑最多 200 ms 的旧高码率造成队列暴涨。
+        let urgentRateShift = rateChanged && (state.pacingRate < previousRate
+            || abs(state.pacingRate - previousRate) >= previousRate * 0.10)
+        if let onLinkState, let videoCallbackQueue,
+           urgentRateShift || now &- lastLinkState >= Self.linkStateInterval {
             lastLinkState = now
             videoCallbackQueue.async { onLinkState(state) }
         }
@@ -436,6 +490,23 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
         while let first = frameEnds.first, first.end <= pacer.mediaSent {
             frameEnds.removeFirst()
             videoBuffer.markSent(videoSequence: first.videoSequence, now: now)
+        }
+        syncVideoBacklog(active: videoChannel != nil)
+    }
+
+    private func syncVideoBacklog(active: Bool) {
+        let queued = pacer.queuedMediaBytes
+        let lead = Self.encodeLeadBytes(for: pacer.rate)
+        let drainHandler: (@Sendable () -> Void)? = backlogLock.withLock {
+            snapshotQueuedMediaBytes = queued
+            snapshotEncodeLeadBytes = lead
+            let wasBacklogged = videoBacklogged
+            let nowBacklogged = active && (queued + pendingVideoEnqueueBytes > lead)
+            videoBacklogged = nowBacklogged
+            return (wasBacklogged && !nowBacklogged) ? onVideoDrain : nil
+        }
+        if let drainHandler, let videoCallbackQueue {
+            videoCallbackQueue.async(execute: drainHandler)
         }
     }
 

@@ -266,6 +266,8 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
     #endif
     private(set) var lastUsedSuperResolution = false
     private var target: (width: Int, height: Int)?
+    /// 开流协商或 `desktopGeometry` 报来的满档视频像素尺寸：用于识别旧版被控端在弱网下经 `RemoteStreamScale` 静默降到 2/3 或 1/2 分辨率的主流帧。
+    private var nominalStream: (width: Int, height: Int)?
     private let wholePool = PixelBufferPoolCache()
     private let zoomPool = PixelBufferPoolCache()
     // 以下只在送显示的队列上读写。
@@ -289,6 +291,34 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
         lock.lock()
         target = width > 0 && height > 0 ? (width, height) : nil
         lock.unlock()
+    }
+
+    /// 同步被控端当前满档视频流分辨率（开流成功及窗口 `desktopGeometry` 更新时上报）。
+    func setNominalStreamSize(width: Int, height: Int) {
+        lock.lock()
+        nominalStream = width > 0 && height > 0 ? (width, height) : nil
+        lock.unlock()
+    }
+
+    /// 评估这一帧是否适合开启整帧锐化与 `Vector-SDF` 矢量轮廓重建（`0.0` = 弱网高量化或降采样主流帧，`1.0` = 干净帧或 `.refine` 静止精修帧）。
+    func qualityFactor(for frame: RemoteDesktopFrame, image: CVPixelBuffer) -> Float {
+        if frame.flags.contains(.refine) {
+            return 1.0
+        }
+        if frame.flags.contains(.lowQuality) {
+            return 0.0
+        }
+        if frame.region == nil {
+            lock.lock()
+            let nominal = nominalStream
+            lock.unlock()
+            if let nominal,
+               CVPixelBufferGetWidth(image) < Int((Double(nominal.width) * 0.88).rounded())
+                || CVPixelBufferGetHeight(image) < Int((Double(nominal.height) * 0.88).rounded()) {
+                return 0.0
+            }
+        }
+        return 1.0
     }
 
     /// 这一帧该放大到多大；不用放大时 nil。
@@ -396,15 +426,22 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
         )
     }
 
-    /// 整帧送显示（如应用窗口模式 2x → 3x）：与捏合放大共用同一套 `MetalFX + CAS` 超分内核。
-    func process(_ image: CVPixelBuffer, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> CVPixelBuffer {
-        let admitted = admit(now: now)
-        guard let output = outputSize(for: image) else {
+    /// 整帧送显示（如应用窗口模式 2x → 3x）：弱网降级主流帧（`qualityFactor < 0.25`）直接交给显示层硬件平滑缩放，
+    /// 不放大 DCT 块边界与蚊式噪点；`.refine` 精修帧（`isRefine = true`）到来时不受运动门控冷却限制，立刻做满血超分。
+    func process(_ image: CVPixelBuffer,
+                 qualityFactor: Float = 1.0,
+                 isRefine: Bool = false,
+                 now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> CVPixelBuffer {
+        if isRefine { wholeGate.markSettled() }
+        let admitted = isRefine ? true : admit(now: now)
+        guard qualityFactor >= 0.25, let output = outputSize(for: image) else {
             wholeGate.passedThrough = false
             return image
         }
         let fullCrop = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
-        guard admitted, let scaled = scaleRegion(image, crop: fullCrop, to: output, pool: wholePool, isZoomOverlay: false) else {
+        guard admitted,
+              let scaled = scaleRegion(image, crop: fullCrop, to: output, pool: wholePool,
+                                       isZoomOverlay: false, qualityFactor: qualityFactor) else {
             wholeGate.passedThrough = true
             return image
         }
@@ -412,12 +449,17 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
         return scaled
     }
 
-    /// 画面停下来了（一小会儿没有新帧）：最后显示的那张是该放大而没放大的就补一张超分帧。
-    func settle(_ image: CVPixelBuffer) -> CVPixelBuffer? {
+    /// 画面停下来了（一小会儿没有新帧）：最后显示的那张是该放大而没放大的干净帧就补一张超分帧；弱网降级帧留等随后的 `.refine` 精修帧。
+    func settle(_ image: CVPixelBuffer, qualityFactor: Float = 1.0) -> CVPixelBuffer? {
         wholeGate.markSettled()
+        guard qualityFactor >= 0.25 else {
+            wholeGate.passedThrough = false
+            return nil
+        }
         let fullCrop = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
         guard wholeGate.passedThrough, let output = outputSize(for: image),
-              let scaled = scaleRegion(image, crop: fullCrop, to: output, pool: wholePool, isZoomOverlay: false) else { return nil }
+              let scaled = scaleRegion(image, crop: fullCrop, to: output, pool: wholePool,
+                                       isZoomOverlay: false, qualityFactor: qualityFactor) else { return nil }
         wholeGate.passedThrough = false
         return scaled
     }
@@ -425,12 +467,15 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
     /// 放大视口（或应用窗口带留边内容区）下的实时帧超分。
     func upscaleZoomed(_ image: CVPixelBuffer, imageRegion: RemoteDesktopRegion?,
                        viewport: RemoteZoomViewport.State,
+                       qualityFactor: Float = 1.0,
+                       isRefine: Bool = false,
                        now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> (image: CVPixelBuffer, region: RemoteDesktopRegion)? {
         if viewport.isPinching {
             zoomGate.passedThrough = true
             return nil
         }
-        let admitted = admitZoom(now: now)
+        if isRefine { zoomGate.markSettled() }
+        let admitted = isRefine ? true : admitZoom(now: now)
         let size = (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image))
         guard let plan = resolvedZoomPlan(imageSize: size, imageRegion: imageRegion, viewport: viewport) else {
             cachedZoomPlan = nil
@@ -439,7 +484,7 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
         }
         guard admitted,
               let out = scaleRegion(image, crop: plan.pixelCrop, to: (plan.outputWidth, plan.outputHeight),
-                                    pool: zoomPool, isZoomOverlay: true) else {
+                                    pool: zoomPool, isZoomOverlay: true, qualityFactor: qualityFactor) else {
             zoomGate.passedThrough = true
             return nil
         }
@@ -449,21 +494,23 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
 
     /// 滚动停稳后补一次局部视口超分。
     func settleZoomed(_ image: CVPixelBuffer, imageRegion: RemoteDesktopRegion?,
-                      viewport: RemoteZoomViewport.State) -> (image: CVPixelBuffer, region: RemoteDesktopRegion)? {
+                      viewport: RemoteZoomViewport.State,
+                      qualityFactor: Float = 1.0) -> (image: CVPixelBuffer, region: RemoteDesktopRegion)? {
         guard !viewport.isPinching else { return nil }
         zoomGate.markSettled()
         guard zoomGate.passedThrough else { return nil }
-        return upscaleZoomedImmediate(image, imageRegion: imageRegion, viewport: viewport)
+        return upscaleZoomedImmediate(image, imageRegion: imageRegion, viewport: viewport, qualityFactor: qualityFactor)
     }
 
     /// 用户在静止画面上捏合放大或平移停稳时调用：不受运动帧率门槛限制，立即对当前可见区域做超分。
     func upscaleZoomedImmediate(_ image: CVPixelBuffer, imageRegion: RemoteDesktopRegion?,
-                                viewport: RemoteZoomViewport.State) -> (image: CVPixelBuffer, region: RemoteDesktopRegion)? {
+                                viewport: RemoteZoomViewport.State,
+                                qualityFactor: Float = 1.0) -> (image: CVPixelBuffer, region: RemoteDesktopRegion)? {
         guard !viewport.isPinching else { return nil }
         let size = (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image))
         guard let plan = resolvedZoomPlan(imageSize: size, imageRegion: imageRegion, viewport: viewport),
               let out = scaleRegion(image, crop: plan.pixelCrop, to: (plan.outputWidth, plan.outputHeight),
-                                    pool: zoomPool, isZoomOverlay: true) else {
+                                    pool: zoomPool, isZoomOverlay: true, qualityFactor: qualityFactor) else {
             cachedZoomPlan = nil
             zoomGate.passedThrough = false
             return nil
@@ -519,17 +566,18 @@ nonisolated final class RemoteDesktopUpscaler: @unchecked Sendable {
         return Self.outputSize(image: (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image)), display: target)
     }
 
-    /// 统一的裁剪 + 超分执行入口（整帧应用窗口与捏合放大视口共用 `MetalFX + CAS` → `Bicubic` 回退）。
+    /// 统一的裁剪 + 超分执行入口（整帧应用窗口与捏合放大视口共用 `MetalFX + 自适应细节保护 Vector-SDF` → `Bicubic` 回退）。
     private func scaleRegion(_ image: CVPixelBuffer, crop: CGRect,
                              to output: (width: Int, height: Int),
                              pool: PixelBufferPoolCache,
-                             isZoomOverlay: Bool) -> CVPixelBuffer? {
+                             isZoomOverlay: Bool,
+                             qualityFactor: Float = 1.0) -> CVPixelBuffer? {
         let start = DispatchTime.now().uptimeNanoseconds
         let cropSize = (width: Int(crop.width), height: Int(crop.height))
         let scaled: CVPixelBuffer?
         let usedSuperRes: Bool
         #if !targetEnvironment(simulator)
-        if let fx = metalFX.render(image, crop: crop, to: output, destination: { w, h, fmt in
+        if let fx = metalFX.render(image, crop: crop, to: output, qualityFactor: qualityFactor, destination: { w, h, fmt in
             pool.allocate(width: w, height: h, format: fmt)
         }) {
             scaled = fx
@@ -612,6 +660,7 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         var fullRange: UInt32
         var tenBit: UInt32
         var scaleRatio: Float
+        var qualityFactor: Float
     }
 
     nonisolated private final class Pipelines: @unchecked Sendable {
@@ -714,6 +763,7 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
     }
 
     func render(_ image: CVPixelBuffer, crop: CGRect, to output: (width: Int, height: Int),
+                qualityFactor: Float = 1.0,
                 destination: (Int, Int, OSType) -> CVPixelBuffer?) -> CVPixelBuffer? {
         let format = CVPixelBufferGetPixelFormatType(image)
         guard let device, let commandQueue, let pipelines, let textureCache,
@@ -821,7 +871,8 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
             outH: UInt32(outH),
             fullRange: info.fullRange ? 1 : 0,
             tenBit: info.tenBit ? 1 : 0,
-            scaleRatio: ratio
+            scaleRatio: ratio,
+            qualityFactor: min(1.0, max(0.0, qualityFactor))
         )
         guard let enc2 = cmd.makeComputeCommandEncoder() else { return nil }
         if info.is444 {
@@ -879,6 +930,7 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         uint fullRange;
         uint tenBit;
         float scaleRatio;
+        float qualityFactor;
     };
 
     inline float encodeLuma(float y, uint fullRange, uint tenBit) {
@@ -949,17 +1001,36 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         return (bias >= 0.0f) ? mix(bilin, tri1, 0.75f * bias) : mix(bilin, tri2, -0.75f * bias);
     }
 
-    // Eikonal 有符号距离场（Vector-SDF）矢量等值线重建 + MetalFX 混合抗锯齿：
-    // - 直接在未放大的源像素网格 `inTex`（保留 CoreText 原始亚像素灰度覆盖率）上逆推解析有符号距离场并做两轮 Eikonal 解夹紧，
-    //   从根源消除 MetalFX 在 3×–12× 放大下把单像素扩成方块台阶再插值造成的波浪锯齿；
-    // - 输出按恒定 ~1 物理屏幕像素宽度做解析平滑过渡，同时对柔和阴影、连续渐变与多色照片纹理无缝退回 `fxTex`（零色带、零振铃）。
-    inline float3 evalVectorContourAA(texture2d<half, access::read> inTex,
+    // 质量自适应与细节保护 Eikonal 有符号距离场（Vector-SDF）矢量等值线重建 + MetalFX 混合抗锯齿：
+    // - 弱网降级帧（`qualityFactor ≈ 0`）：柔和混合双线性与 MetalFX，零 DCT 块边界锐化、零量化振铃二值化，100% 保留小字可读性与画面细节；
+    // - 轻度放大（`1.15×–1.75×`，如窗口模式 1.5×）：使用 MetalFX + 无过冲 5-tap 微对比度自适应锐化，细字与密集竖条清晰锐利且不吞微细节；
+    // - 高倍捏合放大（`> 1.75×–12×`）：在中心 2×2 单元同时满足等值线跨界门控（`straddleGate`，杜绝强边旁边的图表浅灰网格线与暗灰小字被抹白/抹黑）
+    //   以及高频多笔画振荡门控（`oscGate` + `coherenceGate`，杜绝小字号密集笔画粘连糊死）时，重建亚像素级光滑直线/曲线矢量边缘。
+    inline float3 evalVectorContourAA(texture2d<half, access::sample> inTex,
                                       texture2d<half, access::sample> fxTex,
                                       uint px, uint py,
                                       constant SharpenParams& par) {
         constexpr sampler lin(coord::pixel, address::clamp_to_edge, filter::linear);
         float2 outP = float2(px, py) + 0.5f;
         float3 fxColor = float3(fxTex.sample(lin, outP).rgb);
+
+        if (par.qualityFactor <= 0.02f) {
+            constexpr sampler srcLin(coord::normalized, address::clamp_to_edge, filter::linear);
+            float3 bilinColor = float3(inTex.sample(srcLin, outP / float2(par.outW, par.outH)).rgb);
+            return mix(bilinColor, fxColor, 0.55f);
+        }
+
+        float ratioGate = smoothstep(1.75f, 2.45f, par.scaleRatio) * par.qualityFactor;
+        if (ratioGate <= 0.01f) {
+            float3 n = float3(fxTex.sample(lin, outP + float2( 0.0f, -1.0f)).rgb);
+            float3 s = float3(fxTex.sample(lin, outP + float2( 0.0f,  1.0f)).rgb);
+            float3 w = float3(fxTex.sample(lin, outP + float2(-1.0f,  0.0f)).rgb);
+            float3 e = float3(fxTex.sample(lin, outP + float2( 1.0f,  0.0f)).rgb);
+            float3 lo = min(fxColor, min(min(n, s), min(w, e)));
+            float3 hi = max(fxColor, max(max(n, s), max(w, e)));
+            float3 avg = 0.25f * (n + s + w + e);
+            return clamp(fxColor + (fxColor - avg) * (0.28f * par.qualityFactor), lo, hi);
+        }
 
         float2 scaleXY = float2(par.inW, par.inH) / float2(par.outW, par.outH);
         float2 srcCoord = outP * scaleXY - 0.5f;
@@ -981,25 +1052,22 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
             }
         }
 
-        float minL = lum[0], maxL = lum[0];
-        for (int i = 1; i < 16; ++i) {
-            minL = min(minL, lum[i]);
-            maxL = max(maxL, lum[i]);
-        }
-        if (maxL - minL < 0.035f) {
+        float minL2 = min(min(lum[5], lum[6]), min(lum[9], lum[10]));
+        float maxL2 = max(max(lum[5], lum[6]), max(lum[9], lum[10]));
+        if (maxL2 - minL2 < 0.08f) {
             return fxColor;
         }
 
         float3 sumLo = float3(0.0f), sumHi = float3(0.0f);
         float wSumLo = 0.0f, wSumHi = 0.0f;
-        float invSpan = 1.0f / max(maxL - minL, 0.035f);
+        float invSpan = 1.0f / max(maxL2 - minL2, 0.08f);
         for (int n = 0; n < 4; ++n) {
-            float wy = max(0.02f, 1.0f - 0.5f * abs(float(n - 1) - f.y));
+            float wy = max(0.01f, 1.0f - 0.55f * abs(float(n - 1) - f.y));
             for (int m = 0; m < 4; ++m) {
-                float wx = max(0.02f, 1.0f - 0.5f * abs(float(m - 1) - f.x));
+                float wx = max(0.01f, 1.0f - 0.55f * abs(float(m - 1) - f.x));
                 float g = wx * wy;
                 int idx = n * 4 + m;
-                float normL = clamp((lum[idx] - minL) * invSpan, 0.0f, 1.0f);
+                float normL = clamp((lum[idx] - minL2) * invSpan, 0.0f, 1.0f);
                 float wLo = g * exp(-14.0f * normL);
                 float wHi = g * exp(-14.0f * (1.0f - normL));
                 sumLo += wLo * c[idx];
@@ -1012,7 +1080,7 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         float3 cHi = sumHi / max(wSumHi, 1e-5f);
         float3 axis = cHi - cLo;
         float axisLen2 = dot(axis, axis);
-        if (axisLen2 < 0.003f) {
+        if (axisLen2 < 0.012f) {
             return fxColor;
         }
 
@@ -1032,16 +1100,33 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         float a00 = alpha[5], a10 = alpha[6], a01 = alpha[9], a11 = alpha[10];
         float minA2 = min(min(a00, a10), min(a01, a11));
         float maxA2 = max(max(a00, a10), max(a01, a11));
-        if (maxA2 <= 0.008f) {
-            return mix(fxColor, cLo, 1.0f - smoothstep(0.025f, 0.085f, maxOrthoErr2 / max(axisLen2, 0.04f)));
-        }
-        if (minA2 >= 0.992f) {
-            return mix(fxColor, cHi, 1.0f - smoothstep(0.025f, 0.085f, maxOrthoErr2 / max(axisLen2, 0.04f)));
+        float straddleGate = smoothstep(0.46f, 0.24f, minA2) * smoothstep(0.54f, 0.76f, maxA2);
+        if (straddleGate <= 0.005f) {
+            return fxColor;
         }
 
-        float bimodalWeight = 1.0f - smoothstep(0.025f, 0.085f, maxOrthoErr2 / max(axisLen2, 0.04f));
-        if (bimodalWeight <= 0.001f) {
+        float bimodalWeight = 1.0f - smoothstep(0.020f, 0.075f, maxOrthoErr2 / max(axisLen2, 0.04f));
+        if (bimodalWeight <= 0.005f) {
             return fxColor;
+        }
+
+        float revEnergy = 0.0f;
+        float doubleRev = 0.0f;
+        for (int r = 1; r <= 2; ++r) {
+            float d0 = alpha[r * 4 + 1] - alpha[r * 4 + 0];
+            float d1 = alpha[r * 4 + 2] - alpha[r * 4 + 1];
+            float d2 = alpha[r * 4 + 3] - alpha[r * 4 + 2];
+            if (d0 * d1 < 0.0f) revEnergy = max(revEnergy, min(abs(d0), abs(d1)));
+            if (d1 * d2 < 0.0f) revEnergy = max(revEnergy, min(abs(d1), abs(d2)));
+            if (d0 * d1 < -0.04f && d1 * d2 < -0.04f) doubleRev = 1.0f;
+        }
+        for (int col = 1; col <= 2; ++col) {
+            float d0 = alpha[1 * 4 + col] - alpha[0 * 4 + col];
+            float d1 = alpha[2 * 4 + col] - alpha[1 * 4 + col];
+            float d2 = alpha[3 * 4 + col] - alpha[2 * 4 + col];
+            if (d0 * d1 < 0.0f) revEnergy = max(revEnergy, min(abs(d0), abs(d1)));
+            if (d1 * d2 < 0.0f) revEnergy = max(revEnergy, min(abs(d1), abs(d2)));
+            if (d0 * d1 < -0.04f && d1 * d2 < -0.04f) doubleRev = 1.0f;
         }
 
         float jxx = 0.0f, jxy = 0.0f, jyy = 0.0f;
@@ -1071,6 +1156,10 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         float diffJ = jxx - jyy;
         float lambdaDiff = sqrt(diffJ * diffJ + 4.0f * jxy * jxy);
         float coherence = (trace > 1e-5f) ? (lambdaDiff / trace) : 0.0f;
+        float coherenceGate = smoothstep(0.32f, 0.68f, coherence);
+        float oscGate = (1.0f - 0.85f * doubleRev)
+            * mix(1.0f - smoothstep(0.35f, 0.75f, revEnergy), 1.0f, coherenceGate);
+
         float2 normal = (trace > 1e-5f) ? normalize(float2(diffJ + lambdaDiff, 2.0f * jxy + 1e-6f)) : float2(1.0f, 0.0f);
         if (abs(jxy) < 1e-6f && jxx < jyy) normal = float2(0.0f, 1.0f);
         if (dot(normal, float2(sumGx, sumGy)) < 0.0f) {
@@ -1179,30 +1268,12 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         float maxStepA = max(max(abs(a10 - a00), abs(a11 - a01)),
                              max(abs(a01 - a00), abs(a11 - a10)));
         maxStepA = max(maxStepA, 0.85f * max(abs(a11 - a00), abs(a10 - a01)));
-        maxStepA = max(maxStepA, max(max(abs(a00 - alpha[1]), abs(a10 - alpha[2])),
-                                     max(abs(a01 - alpha[13]), abs(a11 - alpha[14]))));
-        maxStepA = max(maxStepA, max(max(abs(a00 - alpha[4]), abs(a01 - alpha[8])),
-                                     max(abs(a10 - alpha[7]), abs(a11 - alpha[11]))));
+        float contrastGate = smoothstep(0.10f, 0.24f, maxL2 - minL2);
+        float stepGate = smoothstep(0.35f, 0.55f, maxStepA);
 
-        float softMinA = minA2, softMaxA = maxA2;
-        for (int n = 0; n < 4; ++n) {
-            float wy = clamp(1.25f - 0.65f * abs(float(n - 1) - f.y), 0.0f, 1.0f);
-            for (int m = 0; m < 4; ++m) {
-                float wx = clamp(1.25f - 0.65f * abs(float(m - 1) - f.x), 0.0f, 1.0f);
-                float w = wx * wy;
-                float a = alpha[n * 4 + m];
-                softMinA = min(softMinA, mix(0.5f, a, w));
-                softMaxA = max(softMaxA, mix(0.5f, a, w));
-            }
-        }
-        float contrastGate = smoothstep(0.06f, 0.16f, sqrt(axisLen2));
-        float stepGate = smoothstep(0.30f, 0.48f, maxStepA);
-        float solidSpan = smoothstep(0.32f, 0.62f, softMaxA - softMinA) * contrastGate * stepGate;
-        float softAlpha = clamp(0.5f + d / max(cComp, 0.707f), 0.0f, 1.0f);
-        float finalAlpha = mix(softAlpha, sharpAlpha, solidSpan);
-
-        float3 vectorColor = mix(cLo, cHi, finalAlpha);
-        return mix(fxColor, vectorColor, bimodalWeight * stepGate);
+        float blendWeight = ratioGate * bimodalWeight * straddleGate * oscGate * contrastGate * stepGate;
+        float3 vectorColor = mix(cLo, cHi, sharpAlpha);
+        return mix(fxColor, vectorColor, blendWeight);
     }
 
     kernel void cropYCbCrToRGB(texture2d<float, access::read> srcY [[texture(0)]],
@@ -1240,7 +1311,7 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         dstRGB.write(half4(half3(rgb), 1.0h), gid);
     }
 
-    kernel void casSharpen444(texture2d<half, access::read> inTex [[texture(0)]],
+    kernel void casSharpen444(texture2d<half, access::sample> inTex [[texture(0)]],
                               texture2d<half, access::sample> fxTex [[texture(1)]],
                               texture2d<float, access::write> dstY [[texture(2)]],
                               texture2d<float, access::write> dstUV [[texture(3)]],
@@ -1257,7 +1328,7 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         dstUV.write(float4(uvOut.x, uvOut.y, 0.0f, 1.0f), gid);
     }
 
-    kernel void casSharpen420(texture2d<half, access::read> inTex [[texture(0)]],
+    kernel void casSharpen420(texture2d<half, access::sample> inTex [[texture(0)]],
                               texture2d<half, access::sample> fxTex [[texture(1)]],
                               texture2d<float, access::write> dstY [[texture(2)]],
                               texture2d<float, access::write> dstUV [[texture(3)]],

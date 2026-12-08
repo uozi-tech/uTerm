@@ -28,6 +28,9 @@ nonisolated struct RemoteDesktopPacer<Frame> {
     var maxInflightBytes = Self.defaultInflightBytes
     /// 同时送进编码器尚未产出的最大帧数（默认 `.max` 兼容纯流控单测，推流器开启时设为 `hardwareEncoderQueueLimit`）。
     var maxEncoderInflight = Int.max
+    /// 下层发送队列（数据报令牌桶或 TCP 链路闸门）此刻是否仍积压着上一帧未发上线的字节：
+    /// 为 true 时新采集帧只刷新 `pending`（编码前无损替掉旧画面），等网卡即将发空上一帧时再即时取出最新画面送硬编，彻底消除发送队列里的陈旧帧延迟。
+    var transportBacklogged = false
 
     /// 序号 → 编出来的字节数（还在编码器里时为 0）。
     private(set) var inflight: [UInt32: Int] = [:]
@@ -49,7 +52,8 @@ nonisolated struct RemoteDesktopPacer<Frame> {
     init() {}
 
     var hasCapacity: Bool {
-        encoding.count < maxEncoderInflight && inflight.count < maxInflightFrames && inflightBytes < maxInflightBytes
+        !transportBacklogged && encoding.count < maxEncoderInflight
+            && inflight.count < maxInflightFrames && inflightBytes < maxInflightBytes
     }
 
     /// 采集到一帧。返回现在就该编的帧（带分配好的序号）；nil = 先留着。
@@ -180,6 +184,8 @@ nonisolated struct RemoteRateController: Equatable {
     /// 上一轮拥塞开始时（第一次下调之前）的码率：涨回它附近就改成小步试探。一轮拥塞里会连降好几次，
     /// 记最后一次的话就成了底线附近，之后一路小步，涨回上限要几十秒。
     private var congestedBitrate: Int?
+    /// 这条流开流以来是否发生过至少一次拥塞下调（供无数据报节奏的公网中继判断是否撞到过带宽上限）。
+    var hasCongested: Bool { congestedBitrate != nil }
     /// 基线按两个半窗取最小：当前半窗与上一个半窗。旧的最小值最多留一个窗口，链路变了基线跟着变。
     private var baselineCurrent: UInt64?
     private var baselinePrevious: UInt64?
@@ -229,6 +235,7 @@ nonisolated struct RemoteRateController: Equatable {
         config.fullFrameRate = max(30, fullFrameRate)
         if path.isInternet {
             config.maxInflightFrames = 30
+            config.baselineWindow = 30_000_000_000
             if !paced { config.minBitrate = unpacedMinimumBitrate }
         } else if config.fullFrameRate >= 90 {
             // 120 fps 下帧间隔缩短到 8.33 ms，覆盖同样 80 ms Wi-Fi 上行确认抖动需要 14 个在途槽位。
@@ -298,14 +305,15 @@ nonisolated struct RemoteRateController: Equatable {
 
     /// 报一次拥塞。返回码率或帧率有没有变。
     @discardableResult
-    mutating func congestion(now: UInt64) -> Bool {
+    mutating func congestion(now: UInt64, severe: Bool = false) -> Bool {
         let newEpisode = now &- lastCongestion >= config.stableInterval || congestedBitrate == nil
         lastCongestion = now
         if let lastDecrease, now &- lastDecrease < config.decreaseSpacing { return false }
         lastDecrease = now
         if bitrate > config.minBitrate {
             if newEpisode { congestedBitrate = bitrate }
-            bitrate = max(config.minBitrate, Int(Double(bitrate) * config.decreaseFactor))
+            let factor = severe ? config.decreaseFactor * 0.8 : config.decreaseFactor
+            bitrate = max(config.minBitrate, Int(Double(bitrate) * factor))
             return true
         }
         if frameRate > config.reducedFrameRate {
@@ -347,20 +355,32 @@ nonisolated struct RemoteRateController: Equatable {
     /// 真机 3840×2160 公网直连：链路 丢包 0%、往返 27–85 ms，帧往返 p95 却 1.1–2 s，码率被一路压到 1.2 Mbps。
     /// 网络真排队时链路层自己会退节奏（编码器拿到的码率跟着节奏走），也会让这里照旧降。
     @discardableResult
-    mutating func observe(latencyNanos: UInt64, now: UInt64, linkQueueing: Bool? = nil) -> Bool {
+    mutating func observe(latencyNanos: UInt64, now: UInt64, linkQueueing: Bool? = nil,
+                          canGrowBitrate: Bool = true) -> Bool {
         updateBaseline(latencyNanos, now: now)
-        recent.removeAll { now &- $0.nanos > config.congestionWindow }
+        let maxAge = config.congestionWindow * 6
+        recent.removeAll { now &- $0.nanos > maxAge }
         recent.append(LatencySample(nanos: now, latency: latencyNanos))
-        let fastest = recent.lazy.map(\.latency).min() ?? latencyNanos
+        let inWindow = recent.filter { now &- $0.nanos <= config.congestionWindow }
+        let sampleSlice: ArraySlice<LatencySample>
+        if inWindow.count >= config.samplesForCongestion {
+            sampleSlice = inWindow[...]
+        } else {
+            // 窄链路上大帧把实发帧率压到 < 10 fps（300 ms 内回不来 3 个确认）时，取近 1.8 s 内最近连续 N 帧防死锁。
+            sampleSlice = recent.suffix(config.samplesForCongestion)
+        }
+        let fastest = sampleSlice.lazy.map(\.latency).min() ?? latencyNanos
         let queueDelay = fastest &- (baselineLatency ?? fastest)
-        guard recent.count >= config.samplesForCongestion, queueDelay > config.queueDelayThreshold else {
-            return queueDelay > config.queueDelayThreshold ? false : tick(now: now)
+        guard sampleSlice.count >= config.samplesForCongestion, queueDelay > config.queueDelayThreshold else {
+            let currentDelay = latencyNanos &- (baselineLatency ?? latencyNanos)
+            return currentDelay > config.queueDelayThreshold ? false : tick(now: now, canGrowBitrate: canGrowBitrate)
         }
         // 排队不在网络上：不当拥塞。照常往上试——编码器拿到的码率还受链路节奏管着，涨的只是这条信号的上限。
-        guard linkQueueing != false else { return tick(now: now) }
+        guard linkQueueing != false else { return tick(now: now, canGrowBitrate: canGrowBitrate) }
         // 这一段已经判过了：清掉，下一次要靠新样本重新攒够。
         recent.removeAll()
-        return congestion(now: now)
+        let severe = queueDelay > config.queueDelayThreshold * 4
+        return congestion(now: now, severe: severe)
     }
 
     private mutating func updateBaseline(_ latency: UInt64, now: UInt64) {
@@ -385,15 +405,17 @@ nonisolated struct RemoteRateController: Equatable {
 
     /// 定期调用（每次确认时顺带）：拥塞后静默够久就往上调。返回有没有变。
     @discardableResult
-    mutating func tick(now: UInt64) -> Bool {
+    mutating func tick(now: UInt64, canGrowBitrate: Bool = true) -> Bool {
         guard now &- lastCongestion >= config.stableInterval, now &- lastIncrease >= config.increaseInterval else {
             return false
         }
-        lastIncrease = now
         if frameRate < config.fullFrameRate {
+            lastIncrease = now
             frameRate = config.fullFrameRate
             return true
         }
+        guard canGrowBitrate else { return false }
+        lastIncrease = now
         let limit = min(config.maxBitrate, linkCeiling ?? config.maxBitrate)
         guard bitrate < limit else { return false }
         let probing = congestedBitrate.map {
@@ -568,6 +590,16 @@ nonisolated struct RemoteQualityCap: Equatable {
     /// 链路拥塞：放宽。
     @discardableResult
     mutating func congestion() -> Bool { raise() }
+
+    /// 静止期收紧到低 QP 后突然进入高频动画或大面积运动（公网窄链路）：送编码前当场放回不限态，
+    /// 避免首波动画按 QP 12–24 编出上百 KB 巨帧塞爆蜂窝管道。
+    @discardableResult
+    mutating func releaseForMotion(now: UInt64) -> Bool {
+        restartWindow(now)
+        guard maxQP < Self.unrestricted else { return false }
+        maxQP = Self.unrestricted
+        return true
+    }
 
     private mutating func restartWindow(_ now: UInt64) {
         windowStart = now

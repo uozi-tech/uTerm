@@ -42,6 +42,7 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     private var onMessage: (@Sendable (RemoteMessage) -> Void)?
     private var onClose: (@Sendable (Error?) -> Void)?
     private var onWritable: (@Sendable () -> Void)?
+    private var onFlowDrain: (@Sendable () -> Void)?
 
     /// 已交给网络栈、还没发完的字节数（只在 `queue` 上读）。启用了链路排队时也算上排着的。
     private(set) var inflightBytes = 0
@@ -53,6 +54,27 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     private var nextFlowToken = 0
     /// 收方的 `linkAck` 已经约好了。
     private var ackScheduled = false
+
+    /// 指定通道在 `RemoteLinkFlow` 本地闸门前是否还积压着未交给网络栈的字节（只在 `queue` 上读）。
+    func hasQueuedFlowBytes(on channel: UInt32) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        return (flow?.queuedBytes(for: channel) ?? 0) > 0
+    }
+
+    /// 公网严苛低延迟背压：不仅看本地闸门前是否排队，只要在途已占满 BDP 闸门预算的 60% 以上也暂缓提前编码下一帧，
+    /// 等对端 `linkAck` 排空管道至水位以下再经 `onFlowDrain` 即时取最新采集帧送硬编。
+    func isFlowBacklogged(on channel: UInt32, strictInternet: Bool) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let flow else { return false }
+        if flow.queuedBytes(for: channel) > 0 { return true }
+        if strictInternet, flow.inPipe * 2 >= flow.budget { return true }
+        return false
+    }
+
+    func setFlowDrainHandler(_ handler: (@Sendable () -> Void)?) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        onFlowDrain = handler
+    }
 
     /// 启用了链路排队（诊断和测试用，只在 `queue` 上读）。
     var usesLinkFlow: Bool { flow != nil }
@@ -97,9 +119,12 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     private var livenessTimer: DispatchSourceTimer?
     /// 开着远程桌面：数据本该一直在走，静默断开要几秒内发现，不能等 20 秒判死（见 `expectSteadyTraffic`）。
     private var steadyTraffic = false
+    /// 配对授权通过后由被控端开启：收到 `.ping` 直接在 `link.queue` 上回 `.pong`，不经主线程，消除主线程繁忙引起的往返抖动与误判重连。
+    private var autoPong = false
     private var heartbeatConfig: RemoteHeartbeat?
 
-    /// 终端流量很小又讲究回显延迟：关 Nagle（`noDelay`），开 keepalive 及早发现对端消失。
+    /// 终端流量很小又讲究回显延迟，远程桌面确认与键鼠输入同样走这条连接：关 Nagle（`noDelay`），
+    /// 标 `interactiveVideo`（Wi-Fi WMM `AC_VI` 交互视频优先级，抑制无线驱动后台聚合延迟），并开 keepalive 及早发现对端消失。
     static func parameters() -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
@@ -108,7 +133,9 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         tcp.keepaliveInterval = 5
         tcp.keepaliveCount = 3
         tcp.connectionTimeout = 8
-        return NWParameters(tls: nil, tcp: tcp)
+        let params = NWParameters(tls: nil, tcp: tcp)
+        params.serviceClass = .interactiveVideo
+        return params
     }
 
     init(transport: any RemoteTransport, label: String = "com.uozi.uTerm.remote.link") {
@@ -591,6 +618,7 @@ nonisolated final class RemoteLink: @unchecked Sendable {
                         lastReplyReceived = .now()
                         flow?.receiveAck(try RemoteLinkAck.decode(message.payload), now: DispatchTime.now().uptimeNanoseconds)
                         drainFlow()
+                        onFlowDrain?()
                         continue
                     }
                     noteReceived(frameBytes: frame.count)
@@ -607,6 +635,10 @@ nonisolated final class RemoteLink: @unchecked Sendable {
                             pendingPeerUDPPort = port
                         }
                     }
+                    continue
+                }
+                if autoPong, message.kind == .ping {
+                    sendOnQueue(RemoteMessage(.pong))
                     continue
                 }
                 if message.kind == .pong { lastReplyReceived = .now() }
@@ -626,6 +658,11 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     }
 
     // MARK: - 存活判定
+
+    /// 被控端配对校验通过后开启：在连接队列上零延迟直回 `.pong`。
+    func enableAutoPong() {
+        queue.async { self.autoPong = true }
+    }
 
     /// 手机这一端：链路安静时发 ping，太久没收到任何字节就判死。握手和配对都结束后才开始（等 Mac 上的人点
     /// 「允许」期间 Mac 不回 ping）。

@@ -84,6 +84,30 @@ final class RemoteLinkFlowTests: XCTestCase {
         XCTAssertFalse(drain(&flow, now: 10 * ms).isEmpty)
     }
 
+    func test_desktop_input_bypasses_full_pipe_when_channel_idle_but_orders_behind_queued_paste() {
+        var flow = RemoteLinkFlow()
+        // 通道 3（如文件传输/终端大输出）把全局 inPipe 顶满 budget：
+        for index in 0..<20 {
+            flow.enqueue(RemoteMessage(.output, channel: 3, payload: Data(count: 16_000)), token: index)
+        }
+        _ = drain(&flow)
+        XCTAssertGreaterThanOrEqual(flow.inPipe, flow.budget)
+
+        // 桌面通道 9 空闲时，鼠标/滚轮/按键 desktopInput 直接走紧急快道穿透闸门，零排队延迟：
+        flow.enqueue(RemoteMessage(.desktopInput, channel: 9, payload: Data([1, 2, 3])), token: 101)
+        XCTAssertEqual(drain(&flow).map(\.token), [101])
+
+        // 若桌面通道 9 此刻正排着未发出的 desktopPaste，则随后的按键必须跟在 paste 后面保序，不能超车：
+        flow.enqueue(RemoteMessage(.desktopPaste, channel: 9, payload: Data(count: 100)), token: 201)
+        flow.enqueue(RemoteMessage(.desktopInput, channel: 9, payload: Data([4, 5])), token: 202)
+        XCTAssertTrue(drain(&flow).isEmpty, "同通道有 paste 排在前面时不超车")
+        XCTAssertGreaterThan(flow.queuedBytes(for: 9), 0)
+        flow.receiveAck(flow.sentBytes, now: 10 * ms)
+        let drained9 = drain(&flow, now: 10 * ms).filter { $0.message.channel == 9 }.compactMap(\.token)
+        XCTAssertEqual(drained9, [201, 202])
+        XCTAssertEqual(flow.queuedBytes(for: 9), 0)
+    }
+
     /// 稳态：链路 1.25 MB/s（10 Mbps）、往返 100 ms。预算收敛到 速率 ×（往返 + 30 ms）× 1.25 附近。
     func test_budget_tracks_delivery_rate_and_min_round_trip() {
         var flow = RemoteLinkFlow()

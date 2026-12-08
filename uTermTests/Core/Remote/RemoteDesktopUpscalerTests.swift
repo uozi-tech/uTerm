@@ -387,6 +387,87 @@ final class RemoteDesktopUpscalerTests: XCTestCase {
         XCTAssertLessThan(rms, 0.45, "5× 放大下 1:3 斜向等值线应接近理想直线、无周期波浪台阶（RMS = \(rms) px）")
         XCTAssertLessThan(avgWidth, 2.5, "5× 放大下斜边过渡带应保持约 1 屏幕像素锐度、不糊边（20%..80% 宽度 = \(avgWidth) px）")
     }
+
+    func test_low_contrast_fine_grid_details_next_to_strong_edges_are_not_erased_at_3x_zoom() throws {
+        // 复现图表/编辑器场景：高对比度深色曲线（亮度 ~35）紧邻 2px 处有一条浅灰 1px 细网格线（亮度 212，白底 250）。
+        // 旧版 4×4 窗口端点搜索会被深色曲线劫持，把浅灰网格线判定为 >0.5 背景整块抹成纯白；新版 straddleGate 必须完整保留细网格线。
+        let srcW = 128, srcH = 96
+        let bgra = buffer(srcW, srcH, kCVPixelFormatType_32BGRA)
+        CVPixelBufferLockBaseAddress(bgra, [])
+        let base = CVPixelBufferGetBaseAddress(bgra)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(bgra)
+        for y in 0..<srcH {
+            for x in 0..<srcW {
+                let p = base + y * stride + x * 4
+                let v: UInt8
+                if (44...46).contains(y) {
+                    v = 32          // 强对比深色横线
+                } else if y == 48 {
+                    v = 208         // 距离强边仅 2px 的低对比度浅灰细网格线
+                } else {
+                    v = 250         // 白底
+                }
+                p[0] = v; p[1] = v; p[2] = v; p[3] = 255
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(bgra, [])
+
+        let source = convert(bgra, to: kCVPixelFormatType_444YpCbCr10BiPlanarFullRange)
+        let upscaler = RemoteDesktopUpscaler()
+        let vp = RemoteZoomViewport.State(
+            visible: .whole,
+            picturePixels: CGSize(width: srcW * 3, height: srcH * 3),
+            contentOrigin: .zero,
+            contentFraction: CGSize(width: 1, height: 1),
+            isPinching: false
+        )
+        let result = try XCTUnwrap(upscaler.upscaleZoomedImmediate(source, imageRegion: .whole, viewport: vp))
+        let outBGRA = convert(result.image, to: kCVPixelFormatType_32BGRA)
+
+        CVPixelBufferLockBaseAddress(outBGRA, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(outBGRA, .readOnly) }
+        let outBase = CVPixelBufferGetBaseAddress(outBGRA)!.assumingMemoryBound(to: UInt8.self)
+        let outStride = CVPixelBufferGetBytesPerRow(outBGRA)
+        let midX = (srcW * 3) / 2
+        let whiteBg = Int(outBase[20 * outStride + midX * 4 + 1])
+        var gridMin = 255
+        for outY in (48 * 3 - 1)...(48 * 3 + 2) {
+            gridMin = min(gridMin, Int(outBase[outY * outStride + midX * 4 + 1]))
+        }
+        XCTAssertGreaterThanOrEqual(whiteBg - gridMin, 24,
+                                    "强边旁边的低对比浅灰细网格线在 3× 超分后必须清晰保留，不能被抹成纯白（白底 \(whiteBg)，网格最低值 \(gridMin)）")
+    }
+
+    func test_weak_network_low_quality_frames_bypass_whole_frame_sharpening_and_refine_restores_immediately() throws {
+        let source = convert(testCard(width: 640, height: 400), to: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        let upscaler = RemoteDesktopUpscaler()
+        upscaler.setDisplayPixels(width: 960, height: 600)
+        upscaler.setNominalStreamSize(width: 1280, height: 800)
+
+        let flaggedFrame = RemoteDesktopFrame(flags: [.lowQuality], codec: .hevc, sequence: 1, captureNanos: 0,
+                                              width: 1280, height: 800, parameterSets: [], data: Data([1]))
+        let oldHostDownscaledFrame = RemoteDesktopFrame(flags: [], codec: .hevc, sequence: 2, captureNanos: 0,
+                                                        width: 640, height: 400, parameterSets: [], data: Data([1]))
+        let refineFrame = RemoteDesktopFrame(flags: [.keyframe, .refine, .sidecar], codec: .hevc, sequence: 3,
+                                             captureNanos: 0, width: 640, height: 400, parameterSets: [Data([1])], data: Data([1]))
+
+        XCTAssertEqual(upscaler.qualityFactor(for: flaggedFrame, image: source), 0.0)
+        XCTAssertEqual(upscaler.qualityFactor(for: oldHostDownscaledFrame, image: source), 0.0,
+                       "旧版被控端触发 RemoteStreamScale 降到 1/2 分辨率时也应识别为弱网降采样帧")
+        XCTAssertEqual(upscaler.qualityFactor(for: refineFrame, image: source), 1.0,
+                       "静止精修帧始终恢复满血超分")
+
+        // 弱网降级帧跳过整帧锐化（包括停稳 settle），避免放大 DCT 块效应。
+        XCTAssertTrue(upscaler.process(source, qualityFactor: 0.0, now: 10 * ms) === source)
+        XCTAssertNil(upscaler.settle(source, qualityFactor: 0.0))
+
+        // 即使刚经历高速滚动（运动门控冷却中），一旦 `.refine` 精修帧到达必须立即执行超分，不等 8 帧冷却。
+        _ = upscaler.process(source, qualityFactor: 1.0, now: 100 * ms)
+        XCTAssertTrue(upscaler.process(source, qualityFactor: 1.0, now: 116 * ms) === source, "高速运动帧直通")
+        let refinedOut = upscaler.process(source, qualityFactor: 1.0, isRefine: true, now: 125 * ms)
+        XCTAssertFalse(refinedOut === source, "精修帧不受运动冷却限制，当场超分")
+        XCTAssertEqual(CVPixelBufferGetWidth(refinedOut), 960)
+    }
 }
 
 private final class Shown: @unchecked Sendable {

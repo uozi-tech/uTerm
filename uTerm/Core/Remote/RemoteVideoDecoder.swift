@@ -110,13 +110,11 @@ nonisolated final class RemoteVideoDecoder {
             VTDecompressionSessionInvalidate(session)
             self.session = nil
         }
-        var attributes: [CFString: Any] = [
+        let attributes: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: outputPixelFormat ?? Self.displayPixelFormat(for: description),
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+            kCVPixelBufferMetalCompatibilityKey: true,
         ]
-        #if os(iOS)
-        attributes[kCVPixelBufferMetalCompatibilityKey] = true
-        #endif
         let specification: [CFString: Any] = [
             kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true,
         ]

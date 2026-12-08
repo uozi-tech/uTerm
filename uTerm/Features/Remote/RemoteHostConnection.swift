@@ -346,6 +346,7 @@ final class RemoteHostConnection {
     private func authorize(_ state: RemotePairingState) {
         isAuthorized = true
         authorizedAt = Date()
+        link.enableAutoPong()
         // 横幅、桌面指示条、设置里的「已连接」都按这个名字显示：在 Mac 上改过名就用改过的。
         if let peerID, let known = server.identity.peer(id: peerID) { peerName = known.displayName }
         AppLogger.notice("远控：\(self.peerName) 已确认身份（\(self.origin.path.label)，接入后 "
@@ -924,9 +925,10 @@ extension RemoteHostConnection {
         }
         let device = peerName
         // 新手机（能解旁路精修帧）+ HEVC：10-bit 主流 + 旁路精修。老手机照旧，免得它把旁路帧当主流解。
+        // 公网（蜂窝/跨网直连与中继）带宽紧：关闭 4:4:4 全色度，把有限比特全留给 10-bit 4:2:0 亮度文字边缘并启用低延迟 QP 上限控制；局域网照常开 4:4:4。
         let sidecar = request.codec == .hevc && request.sidecarRefine == true
-        let chroma444 = request.codec == .hevc && request.chroma444 == true && environment.supportsChroma444
-            && RemoteVideoEncoder.supportsHEVC444HardwareEncode(tenBit: sidecar)
+        let chroma444 = !origin.path.isInternet && request.codec == .hevc && request.chroma444 == true
+            && environment.supportsChroma444 && RemoteVideoEncoder.supportsHEVC444HardwareEncode(tenBit: sidecar)
         if request.videoDatagrams == true, link.videoChannel == nil {
             await link.waitForCompanionVideo(limit: .milliseconds(80))
         }

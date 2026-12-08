@@ -121,6 +121,7 @@ final class RemoteDesktopSession {
     /// Mac 报来的光标此刻的样子（开流时要了才有）。
     private(set) var cursorImage: RemoteDesktopCursorImage?
     @ObservationIgnored private var attachment: RemoteAttachment?
+    @ObservationIgnored private weak var attachedUpscaler: RemoteDesktopUpscaler?
     @ObservationIgnored private var pasteUploader: RemoteDesktopPasteUploader?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var statsTask: Task<Void, Never>?
@@ -477,6 +478,7 @@ final class RemoteDesktopSession {
         }
         self.info = info
         applyPendingGeometry()
+        syncUpscalerNominalSize()
         attachment = attached
         receiver.attach(link: attached.link, channel: attached.channel, generation: current)
         // 流在走、有人在看：静默断开几秒内就要发现（见 `RemoteLink.expectSteadyTraffic`）。
@@ -528,6 +530,7 @@ final class RemoteDesktopSession {
             info?.streamWidth = width
             info?.streamHeight = height
         }
+        syncUpscalerNominalSize()
         let ox = min(0.99, max(0, update.contentX ?? 0))
         let oy = min(0.99, max(0, update.contentY ?? 0))
         contentOrigin = CGPoint(x: ox, y: oy)
@@ -535,6 +538,15 @@ final class RemoteDesktopSession {
         // 换尺寸告一段落：Mac 放开冻结时总会发一份几何，像素数没变（窗口改不动、本来就是这个大小）也发，
         // 所以不论尺寸变没变都收掉过渡；要变形状的那份已经等到新画面出来才走到这里。
         completeSizeTransition()
+    }
+
+    func bindAttachedUpscaler(_ upscaler: RemoteDesktopUpscaler?) {
+        attachedUpscaler = upscaler
+        syncUpscalerNominalSize()
+    }
+
+    private func syncUpscalerNominalSize() {
+        attachedUpscaler?.setNominalStreamSize(width: info?.streamWidth ?? 0, height: info?.streamHeight ?? 0)
     }
 
     /// 送显示的那一层报来：马上要显示的整块画面换了像素数（第一帧、原地换尺寸后的第一帧、Mac 换了编码分辨率）。
@@ -1009,6 +1021,9 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
     private var recoveringStarted: UInt64 = 0
     /// 暂停期间跳过过帧：解码器的参考链已经断了，恢复后要等关键帧。
     private var skippedWhilePaused = false
+    /// 主流最近成功解出画面的序号（只在解码队列上）：直连上旁路精修走可靠 KCP、主流走不可靠数据报，
+    /// 若用户已继续滚动使更新的主流帧先上屏，晚到的旧序号旁路精修只回确认不再覆盖新画面。
+    private var latestDecodedMainSequence: UInt32?
 
     /// 等恢复帧这么久还没来，再催一次。恢复帧自己也可能丢。
     static let recoveryRetryNanos: UInt64 = 500_000_000
@@ -1069,6 +1084,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             self.decoder.invalidate()
             self.stillDecoder.invalidate()
             self.recovering = false
+            self.latestDecodedMainSequence = nil
         }
     }
 
@@ -1219,6 +1235,12 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             }
             return
         }
+        if sidecar, let latest = latestDecodedMainSequence, Int32(bitPattern: frame.sequence &- latest) < 0 {
+            let ack = RemoteDesktopAck(sequence: frame.sequence, captureNanos: frame.captureNanos, decodeMicros: 0)
+            link.send(RemoteMessage(.desktopAck, channel: channel, payload: ack.encoded()))
+            stats.recordSkipped()
+            return
+        }
         let image = try? (sidecar ? stillDecoder : decoder).decode(frame)
         let elapsed = DispatchTime.now().uptimeNanoseconds - start
         // 先确认再渲染：确认决定 Mac 什么时候编下一帧，越早发出去链路越满。
@@ -1226,7 +1248,10 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         let ack = RemoteDesktopAck(sequence: frame.sequence, captureNanos: frame.captureNanos,
                                    decodeMicros: UInt32(min(UInt64(UInt32.max), elapsed / 1000)),
                                    failed: image == nil && !sidecar, ltrToken: image != nil ? frame.ltrToken : nil)
-        if image != nil, !sidecar { recovering = false }
+        if image != nil, !sidecar {
+            recovering = false
+            latestDecodedMainSequence = frame.sequence
+        }
         // 确认发回帧来的那条连接。
         link.send(RemoteMessage(.desktopAck, channel: channel, payload: ack.encoded()))
         stats.record(bytes: payload.count, decodeNanos: elapsed, failed: image == nil)

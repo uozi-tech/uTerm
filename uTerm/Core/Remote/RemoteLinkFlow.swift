@@ -71,6 +71,17 @@ nonisolated struct RemoteLinkFlow {
         }
     }
 
+    /// 同通道没有排着粘贴等大消息时，也可直接走紧急快道的交互控制消息（避免鼠标滚轮/按键被跨通道文件传输或 `inPipe >= budget` 闸门卡住，
+    /// 同时若同通道正排着 `desktopPaste` 则跟在其后严格保序）。
+    static func isInteractiveWhenChannelIdle(_ kind: RemoteMessage.Kind) -> Bool {
+        switch kind {
+        case .desktopInput, .desktopRegion, .desktopPause:
+            return true
+        default:
+            return false
+        }
+    }
+
     // MARK: - 发方
 
     private struct Pending {
@@ -105,6 +116,11 @@ nonisolated struct RemoteLinkFlow {
 
     var hasQueued: Bool { urgentHead < urgent.count || lanes.values.contains { !$0.isEmpty } }
 
+    /// 指定普通通道当前积压在本地闸门前尚未交给网络栈的字节数（供推流器做编码前即时背压）。
+    func queuedBytes(for channel: UInt32) -> Int {
+        lanes[channel]?.reduce(0) { $0 + $1.remaining } ?? 0
+    }
+
     /// 排着、还没交给网络栈的字节。
     var queuedBytes: Int {
         urgent[urgentHead...].reduce(0) { $0 + $1.remaining }
@@ -124,7 +140,8 @@ nonisolated struct RemoteLinkFlow {
 
     mutating func enqueue(_ message: RemoteMessage, token: Int?) {
         let pending = Pending(message: message, token: token)
-        if Self.isUrgent(message.kind) {
+        let channelIdle = lanes[message.channel]?.isEmpty != false
+        if Self.isUrgent(message.kind) || (channelIdle && Self.isInteractiveWhenChannelIdle(message.kind)) {
             urgent.append(pending)
             return
         }

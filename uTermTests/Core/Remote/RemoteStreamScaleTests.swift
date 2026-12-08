@@ -276,4 +276,65 @@ final class RemoteStreamScaleTests: XCTestCase {
         widths.formUnion(rig.drain().map(\.0.width))
         XCTAssertEqual(widths, [1856])
     }
+
+    /// 4G 中继回归：空闲/微动下的 4G 空口往返抖动（120 ms → 240 ms）不能把目标码率误杀到 1.0 Mbps，
+    /// 且即便每 80 ms 持续有 `< 0.5%` 的光标闪烁微帧（短于 300 ms 完全静止阈值），高 QP 运动停下后仍必须触发旁路精修恢复清晰字迹。
+    func test_relay_4g_idle_jitter_preserves_bitrate_and_micro_frames_do_not_block_sidecar_refine() async throws {
+        let pair = try await establishedPair()
+        final class FrameCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [RemoteDesktopFrame] = []
+            func append(_ frame: RemoteDesktopFrame) { lock.lock(); items.append(frame); lock.unlock() }
+            var all: [RemoteDesktopFrame] { lock.lock(); defer { lock.unlock() }; return items }
+        }
+        let collector = FrameCollector()
+        let source = SyntheticFrameSource(width: 1280, height: 720, detail: true)
+        let display = RemoteDesktopDisplay(id: 1, bounds: CGRect(x: 0, y: 0, width: 640, height: 360),
+                                           pixelWidth: 1280, pixelHeight: 720)
+        let streamer = RemoteDesktopStreamer(
+            link: pair.mac, channel: 5, codec: .hevc, width: 1280, height: 720, display: display,
+            sidecarRefine: true, chroma444: false, fullFrameRate: 60, path: .relay, video: nil,
+            source: source, injector: nil, cursorLocation: nil,
+            onFirstInput: {}, onSourceStopped: { _ in })
+        defer {
+            source.pause()
+            streamer.stop()
+        }
+        pair.phone.setHandlers(onMessage: { message in
+            guard message.kind == .desktopFrame,
+                  let frame = try? RemoteDesktopFrame(decoding: message.payload) else { return }
+            collector.append(frame)
+            // 模拟 4G 空口往返在 120 ms 与 230 ms 之间跳动：首帧 120 ms 建基线，后续微帧带 230 ms 抖动。
+            let delayMs = frame.sequence == 1 ? 120 : (frame.sequence % 2 == 0 ? 230 : 215)
+            pair.mac.queue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) {
+                let fakeCapture = DispatchTime.now().uptimeNanoseconds &- UInt64(delayMs) * 1_000_000
+                let ack = RemoteDesktopAck(sequence: frame.sequence, captureNanos: fakeCapture, decodeMicros: 7_000)
+                streamer.handle(RemoteMessage(.desktopAck, channel: 5, payload: ack.encoded()))
+            }
+        }, onClose: { _ in })
+
+        try await streamer.start()
+        streamer.activate(started: RemoteMessage(.desktopStarted, channel: 5, payload: Data()))
+
+        // 1. 先送几帧高细节满屏运动帧（在 6 Mbps 1280×720 下触发 QP > 20）。
+        for _ in 1...5 {
+            source.emit()
+            try await Task.sleep(for: .milliseconds(35))
+        }
+
+        // 2. 随后以 12 fps（每 83 ms，短于 300 ms 完全静止阈值）持续送出 2%×2% = 0.04% 面积的光标微帧。
+        source.prepareCycle(count: 2, window: CGRect(x: 0, y: 0, width: 0.02, height: 0.02))
+        source.run(fps: 12)
+
+        let gotSidecarRefine = await waitUntil(2.5) {
+            collector.all.contains { $0.flags.contains(.refine) && $0.flags.contains(.sidecar) }
+        }
+        source.pause()
+        XCTAssertTrue(gotSidecarRefine, "即便持续有 83ms 光标闪烁微帧，运动停下后也应补出旁路精修帧")
+        let snap = streamer.stats.snapshot()
+        XCTAssertGreaterThanOrEqual(snap.bitrate, 4_000_000,
+                                    "空载微帧下的 4G 空口往返抖动不应把中继目标码率压到 1 Mbps（当前 \(snap.bitrate)）")
+        XCTAssertLessThanOrEqual(snap.bitrate, 9_000_000,
+                                 "空载仅发光标微帧时目标码率不能盲涨上百 Mbps（当前 \(snap.bitrate)）")
+    }
 }

@@ -111,6 +111,25 @@ final class RemoteDatagramTests: XCTestCase {
         XCTAssertEqual(pacer.mediaSent, 1)
     }
 
+    func test_bulk_reliable_burst_yields_to_realtime_audio_retransmits_and_video() {
+        var pacer = RemoteDatagramPacer(rate: 1_000_000_000, now: 0)
+        // 模拟旁路精修帧经 KCP 一次性压入 20 个 `.reliable` 分片，同时实时音频、重传与新滚动视频帧到达。
+        for _ in 0..<20 { pacer.enqueue(.reliable, Data(count: 1000), priority: .control) }
+        pacer.enqueue(.audio, Data(count: 120), priority: .audio)
+        pacer.enqueue(.media, Data(count: 900), priority: .retransmit)
+        for _ in 0..<4 { pacer.enqueue(.media, Data(count: 1000), priority: .media) }
+
+        var popped: [RemoteDatagramKind] = []
+        while let (kind, _) = pacer.next(now: 0) {
+            popped.append(kind)
+        }
+        let firstAudio = try? XCTUnwrap(popped.firstIndex(of: .audio))
+        let firstMedia = try? XCTUnwrap(popped.firstIndex(of: .media))
+        let lastReliable = try? XCTUnwrap(popped.lastIndex(of: .reliable))
+        XCTAssertLessThanOrEqual(firstAudio ?? .max, 3, "实时音频不能被几百 KB 的旁路精修 KCP 包堵在后面")
+        XCTAssertLessThan(firstMedia ?? .max, lastReliable ?? 0, "实时主流视频与大块 KCP 分片交替发送，不冻结滚动画面")
+    }
+
     func test_media_counters_tell_when_a_frame_has_left_the_queue() {
         var pacer = RemoteDatagramPacer(rate: 2400, now: 0)
         for _ in 0..<3 { pacer.enqueue(.media, Data(count: 1000), priority: .media) }

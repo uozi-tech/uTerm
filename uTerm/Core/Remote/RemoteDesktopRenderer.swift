@@ -154,17 +154,20 @@ extension RemoteDesktopSession {
                       onCursor: @escaping @MainActor (RemoteDesktopCursor) -> Void) {
         let renderer = RemoteDesktopRenderer(layer.sampleBufferRenderer)
         let stage = regionSpace.map { RemoteDesktopRegionStage(space: $0) }
+        bindAttachedUpscaler(upscaler)
         // 送显示（连同放大）不在收帧的队列上做，见 `RemoteDesktopPresenter`。
         // 画面停下来了：滚动时原样显示的最后一张补放大一次（含放大视口下的局部超分）。
         var settle: RemoteDesktopPresenter.Present?
         if let upscaler {
             settle = { image, frame in
                 let vp = zoomViewport?.state
-                if frame.region == nil, vp?.needsOverlay != true, let sharp = upscaler.settle(image) {
+                let q = upscaler.qualityFactor(for: frame, image: image)
+                if frame.region == nil, vp?.needsOverlay != true,
+                   let sharp = upscaler.settle(image, qualityFactor: q) {
                     renderer.enqueue(sharp)
                 }
                 if let stage, let vp, vp.needsOverlay,
-                   let zoomed = upscaler.settleZoomed(image, imageRegion: frame.region, viewport: vp) {
+                   let zoomed = upscaler.settleZoomed(image, imageRegion: frame.region, viewport: vp, qualityFactor: q) {
                     stage.present(zoomed.image, region: zoomed.region)
                     onPresent?()
                 }
@@ -179,9 +182,12 @@ extension RemoteDesktopSession {
         }
         let presenter = RemoteDesktopPresenter(present: { image, frame in
             let vp = zoomViewport?.state
+            let isRefine = frame.flags.contains(.refine)
+            let q = upscaler?.qualityFactor(for: frame, image: image) ?? 1.0
             if let region = frame.region, let stage {
                 if let upscaler, let vp, vp.needsOverlay, !vp.isPinching,
-                   let zoomed = upscaler.upscaleZoomed(image, imageRegion: region, viewport: vp) {
+                   let zoomed = upscaler.upscaleZoomed(image, imageRegion: region, viewport: vp,
+                                                       qualityFactor: q, isRefine: isRefine) {
                     stage.present(zoomed.image, region: zoomed.region)
                 } else {
                     stage.present(image, region: region)
@@ -191,9 +197,11 @@ extension RemoteDesktopSession {
             }
             shape.note(image)
             let wantsOverlay = stage != nil && vp?.needsOverlay == true
-            renderer.enqueue(wantsOverlay ? image : (upscaler?.process(image) ?? image))
+            renderer.enqueue(wantsOverlay ? image : (upscaler?.process(image, qualityFactor: q, isRefine: isRefine) ?? image))
             if let stage, let upscaler, let vp, vp.needsOverlay {
-                if !vp.isPinching, let zoomed = upscaler.upscaleZoomed(image, imageRegion: nil, viewport: vp) {
+                if !vp.isPinching,
+                   let zoomed = upscaler.upscaleZoomed(image, imageRegion: nil, viewport: vp,
+                                                       qualityFactor: q, isRefine: isRefine) {
                     stage.present(zoomed.image, region: zoomed.region)
                 } else {
                     // 双指正在连续捏合，或高速滚动（>40fps）期间跳过局部超分：底图已送入 displayLayer 满帧滚动，平滑退掉旧静止局部层，停稳 80ms 后由 settleZoomed 立即补回超分层。
@@ -210,8 +218,10 @@ extension RemoteDesktopSession {
                 guard let stage else { return }
                 let vp = zoomViewport?.state
                 guard vp?.isPinching != true else { return }
+                let q = upscaler?.qualityFactor(for: frame, image: image) ?? 1.0
                 if let upscaler, let vp, vp.needsOverlay,
-                   let zoomed = upscaler.upscaleZoomedImmediate(image, imageRegion: frame.region, viewport: vp) {
+                   let zoomed = upscaler.upscaleZoomedImmediate(image, imageRegion: frame.region,
+                                                                viewport: vp, qualityFactor: q) {
                     stage.present(zoomed.image, region: zoomed.region)
                 } else if let region = frame.region {
                     stage.present(image, region: region)
@@ -229,6 +239,7 @@ extension RemoteDesktopSession {
     }
 
     func detachCanvas() {
+        bindAttachedUpscaler(nil)
         receiver.setHandlers(onImage: nil, onCursor: nil)
     }
 }

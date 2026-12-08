@@ -78,6 +78,28 @@ final class RemoteDesktopFlowTests: XCTestCase {
         XCTAssertNil(pacer.submitDirect(1, now: 2), "精修 / 补关键帧也受在途上限约束")
     }
 
+    func test_pacer_holds_frames_pre_encode_while_transport_queue_is_backlogged() {
+        var pacer = RemoteDesktopPacer<Int>()
+        pacer.maxInflightFrames = 8
+        let first = pacer.offer(10, now: 0)
+        XCTAssertEqual(first.submit?.1, 10)
+        pacer.encoded(1, bytes: 40_000)
+
+        // 发送端本地令牌桶/链路闸门仍在排空第 1 帧：即使网络在途窗口（8 帧）未满，也不提前把陈旧画面送进编码器。
+        pacer.transportBacklogged = true
+        XCTAssertNil(pacer.offer(20, now: 16 * ms).submit)
+        let replaced = pacer.offer(30, now: 32 * ms)
+        XCTAssertNil(replaced.submit)
+        XCTAssertTrue(replaced.congestionDrop, "本地队列未排空期间新帧直接在编码前替掉旧帧")
+        XCTAssertEqual(pacer.pending, 30)
+
+        // 网卡即将发空上一帧、唤醒 pump：立刻把最新采集的第 30 帧编出去，零陈旧帧排队。
+        pacer.transportBacklogged = false
+        let drained = pacer.next(now: 34 * ms)
+        XCTAssertEqual(drained?.0, 2)
+        XCTAssertEqual(drained?.1, 30)
+    }
+
     // MARK: - 码率
 
     func test_rate_controller_backs_off_on_congestion_with_spacing_then_halves_frame_rate_at_floor() {
@@ -287,6 +309,27 @@ final class RemoteDesktopFlowTests: XCTestCase {
             rate.observe(latencyNanos: (110 + UInt64(step % 5) * 10) * ms, now: now)
         }
         XCTAssertLessThan(rate.bitrate, config.maxBitrate / 2)
+    }
+
+    /// 窄链路大帧把实发帧率压到 2 fps（每 500 ms 才回一个确认、300 ms 窗里只有 1 个样本）时，连续 3 帧严重排队仍必须触发退避，不能死锁在高码率。
+    func test_rate_controller_backs_off_even_when_choked_below_three_acks_per_300ms() {
+        var rate = RemoteRateController(width: 2838, height: 1844, path: .relay, paced: false, now: 0)
+        let start = rate.bitrate
+        XCTAssertFalse(rate.observe(latencyNanos: 130 * ms, now: 100 * ms))
+        XCTAssertFalse(rate.observe(latencyNanos: 680 * ms, now: 600 * ms))
+        XCTAssertFalse(rate.observe(latencyNanos: 950 * ms, now: 1_100 * ms))
+        XCTAssertTrue(rate.observe(latencyNanos: 1_250 * ms, now: 1_600 * ms),
+                      "连续 3 帧耗时 >680ms 即使间隔 500ms 也必须触发拥塞下调")
+        XCTAssertLessThan(rate.bitrate, Int(Double(start) * 0.65), "严重排队（>4×阈值）应执行加速退避")
+
+        var cap = RemoteQualityCap(now: 0)
+        for step in 1...10 {
+            _ = cap.record(encodedBytes: 1_500, keyframe: false, averageQP: 26, change: 0.03,
+                           targetBitrate: 10_000_000, frameRate: 60, now: UInt64(step) * RemoteQualityCap.window)
+        }
+        XCTAssertLessThan(cap.maxQP, 32)
+        XCTAssertTrue(cap.releaseForMotion(now: 6_000 * ms))
+        XCTAssertEqual(cap.maxQP, RemoteQualityCap.unrestricted, "切入动画首帧前应立即放回 51 不限态")
     }
 
     /// 退避到底之后链路好了：先回 60 帧，再一路涨回上限，越过上次出事的码率也不停。

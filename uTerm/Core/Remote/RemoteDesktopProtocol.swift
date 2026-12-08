@@ -418,6 +418,10 @@ nonisolated struct RemoteDesktopFrame: Equatable, Sendable {
         /// 带 `region`：这一帧不是整块画面，只是其中一块（主控端放大后 Mac 按看得见的那块取的）。
         /// 只发给发过 `desktopRegion` 的主控端。
         static let hasRegion = Flags(rawValue: 1 << 5)
+        /// 弱网降级主流帧：平均量化步长偏高（`QP >= 28`）或经 `RemoteStreamScale` 降过编码分辨率。
+        /// 客户端据此跳过整帧锐化、并在放大视口下改走抗块效应柔和插值，避免把量化振铃与细小笔画二值化抹糊；
+        /// 画面停稳后的 `.refine` 精修帧不带此标志，即刻恢复完整 `MetalFX + Vector-SDF` 矢量超分。
+        static let lowQuality = Flags(rawValue: 1 << 6)
     }
 
     var flags: Flags

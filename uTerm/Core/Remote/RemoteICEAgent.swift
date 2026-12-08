@@ -169,11 +169,15 @@ nonisolated final class RemoteICEAgent: @unchecked Sendable {
         return addRemoteCandidates(description)
     }
 
+    /// DSCP `CS4`（`32 << 2 = 0x80`）：映射 Wi-Fi WMM `AC_VI` 交互视频空口队列，降低无线竞争抖动。
+    private static let interactiveVideoDiffServ: Int32 = 0x80
+
     @discardableResult
     func send(_ data: Data) -> Bool {
         withAgent { agent in
             data.withUnsafeBytes { bytes in
-                juice_send(agent, bytes.bindMemory(to: CChar.self).baseAddress, bytes.count) == JUICE_ERR_SUCCESS
+                juice_send_diffserv(agent, bytes.bindMemory(to: CChar.self).baseAddress, bytes.count,
+                                    Self.interactiveVideoDiffServ) == JUICE_ERR_SUCCESS
             }
         } ?? false
     }

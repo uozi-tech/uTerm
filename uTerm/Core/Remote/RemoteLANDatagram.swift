@@ -12,8 +12,10 @@ import Foundation
 /// - 先跑双向带认证、业务包大小（1200 B）的 `.pathCheck` 探测：校园网 / 企业 VLAN 禁掉 UDP 时 120 ms 内静默超时，
 ///   画面照旧走原来的 TCP `RemoteLink`，零报错、零回退断流。
 nonisolated final class RemoteLANDatagramSocket: RemoteDatagramPath, @unchecked Sendable {
-    /// IP 头 ECN 位：`0x01` = `ECT(1)`（RFC 9331 L4S），`0x03` = `CE`（Congestion Experienced）。
+    /// IP 头 ECN 位：`0x01` = `ECT(1)`（RFC 9331 L4S），`0x03` = `CE`（Congestion Experienced）；
+    /// 高 6 位 DSCP `CS4`（`0x80` = `32 << 2`）映射 802.11e Wi-Fi WMM `AC_VI` 交互视频低延迟空口队列。
     static let ect1Mark: Int32 = 0x01
+    static let dscpCS4Mark: Int32 = 0x80
     static let ecnMask: UInt8 = 0x03
     static let ecnCEMark: UInt8 = 0x03
 
@@ -88,16 +90,18 @@ nonisolated final class RemoteLANDatagramSocket: RemoteDatagramPath, @unchecked 
         _ = setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &bufferBytes, socklen_t(MemoryLayout<Int32>.size))
         _ = setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &bufferBytes, socklen_t(MemoryLayout<Int32>.size))
 
-        // 开 ECN：发出标 ECT(1)，接收读 TOS / Traffic Class
-        var ect = Self.ect1Mark
+        // 标记 XNU 响应式音视频流服务等级（Wi-Fi WMM AC_VI 低延迟空口调度）+ DSCP CS4 | ECN ECT(1)，接收读 TOS / Traffic Class
+        var serviceType: Int32 = NET_SERVICE_TYPE_RV
+        _ = setsockopt(sock, SOL_SOCKET, SO_NET_SERVICE_TYPE, &serviceType, socklen_t(MemoryLayout<Int32>.size))
+        var tos = Self.dscpCS4Mark | Self.ect1Mark
         var enableRecvTOS: Int32 = 1
         if ipv6 {
             var v6Only: Int32 = 1
             _ = setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, &v6Only, socklen_t(MemoryLayout<Int32>.size))
-            _ = setsockopt(sock, IPPROTO_IPV6, IPV6_TCLASS, &ect, socklen_t(MemoryLayout<Int32>.size))
+            _ = setsockopt(sock, IPPROTO_IPV6, IPV6_TCLASS, &tos, socklen_t(MemoryLayout<Int32>.size))
             _ = setsockopt(sock, IPPROTO_IPV6, IPV6_RECVTCLASS, &enableRecvTOS, socklen_t(MemoryLayout<Int32>.size))
         } else {
-            _ = setsockopt(sock, IPPROTO_IP, IP_TOS, &ect, socklen_t(MemoryLayout<Int32>.size))
+            _ = setsockopt(sock, IPPROTO_IP, IP_TOS, &tos, socklen_t(MemoryLayout<Int32>.size))
             _ = setsockopt(sock, IPPROTO_IP, IP_RECVTOS, &enableRecvTOS, socklen_t(MemoryLayout<Int32>.size))
         }
 

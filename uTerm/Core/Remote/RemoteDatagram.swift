@@ -209,12 +209,17 @@ nonisolated struct RemoteDatagramPacer {
     /// 声音最多排这么多包（20 ms 一包 = 200 ms）：再旧的到了也赶不上播放，丢掉最旧的。
     static let maxQueuedAudio = 10
 
+    /// 短促控制包（ACK、输入、报告、重传请求）连续直通的免插队额度；超过后（如几百 KB 的旁路精修帧经 KCP 连发数百包）
+    /// 先放行实时声音与重传，并按 2:1 与实时主流视频交替发送，杜绝大块控制数据卡死滚动画面与音频。
+    static let urgentControlBurstLimit = 4
+
     /// 字节 / 秒。
     var rate: Double
     private var tokens: Double
     private var lastRefill: UInt64
     private var control: [(RemoteDatagramKind, Data)] = []
     private var controlHead = 0
+    private var consecutiveBulkControl = 0
     private var audio: [(RemoteDatagramKind, Data)] = []
     private var retransmits: [(RemoteDatagramKind, Data)] = []
     private var retransmitHead = 0
@@ -234,9 +239,11 @@ nonisolated struct RemoteDatagramPacer {
         lastRefill = now
     }
 
-    /// 最多一次突发多少：够发 5 ms，至少两个包。
-    private static func burst(_ rate: Double) -> Double {
-        max(2400, rate * 0.005)
+    /// 最多一次突发多少：够发 12 ms（覆盖 60/120Hz 帧间空闲期攒下的单帧预算，省掉每帧被拆成多拍定时器多等 7–10 ms），
+    /// 同时按公网 64 KB / 局域网高速链路 192 KB 封顶，避免把路由器缓冲一次灌爆。
+    static func burst(_ rate: Double) -> Double {
+        let cap: Double = rate >= 20_000_000 ? 196_608 : 65_536
+        return min(cap, max(2400, rate * 0.012))
     }
 
     var isEmpty: Bool {
@@ -259,19 +266,40 @@ nonisolated struct RemoteDatagramPacer {
         }
     }
 
+    private mutating func popControl() -> (RemoteDatagramKind, Data) {
+        let item = control[controlHead]
+        controlHead += 1
+        if controlHead == control.count {
+            control.removeAll(keepingCapacity: true)
+            controlHead = 0
+            consecutiveBulkControl = 0
+        }
+        tokens -= Double(item.1.count + RemoteDatagramCipher.overhead)
+        return item
+    }
+
     /// 现在能发的下一个；队列空或令牌不够时返回 nil。
     mutating func next(now: UInt64) -> (RemoteDatagramKind, Data)? {
         refill(now: now)
         guard tokens > 0 else { return nil }
         if controlHead < control.count {
-            let item = control[controlHead]
-            controlHead += 1
-            if controlHead == control.count {
-                control.removeAll(keepingCapacity: true)
-                controlHead = 0
+            let nextKind = control[controlHead].0
+            let controlBacklog = control.count - controlHead
+            let hasRealtimeWaiting = !audio.isEmpty || retransmitHead < retransmits.count || mediaHead < media.count
+            // 接收报告与重传请求恒定优先；短促 KCP 控制包（输入/ACK/心跳）也立即直通；
+            // 仅当 KCP 积压大批分段（如旁路精修大帧）且实时音视频在等时才让出拍子交替发送。
+            if nextKind != .reliable || !hasRealtimeWaiting || controlBacklog <= Self.urgentControlBurstLimit
+                || consecutiveBulkControl < 2 {
+                if nextKind == .reliable && controlBacklog > Self.urgentControlBurstLimit {
+                    consecutiveBulkControl += 1
+                } else {
+                    consecutiveBulkControl = 0
+                }
+                return popControl()
             }
-            tokens -= Double(item.1.count + RemoteDatagramCipher.overhead)
-            return item
+            consecutiveBulkControl = 0
+        } else {
+            consecutiveBulkControl = 0
         }
         if !audio.isEmpty {
             let item = audio.removeFirst()
@@ -303,6 +331,9 @@ nonisolated struct RemoteDatagramPacer {
             }
             tokens -= Double(item.1.count + RemoteDatagramCipher.overhead)
             return item
+        }
+        if controlHead < control.count {
+            return popControl()
         }
         return nil
     }
