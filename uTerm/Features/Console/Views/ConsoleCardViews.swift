@@ -89,15 +89,20 @@ private struct ConsolePlanItemRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: planItem.key)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(UD.text3)
-                Text(planItem.summary).font(.system(size: 14)).lineSpacing(3).foregroundStyle(UD.text).textSelection(.enabled)
+            // 编号和状态一行、说明另起一行（同 iOS）：三样并排时长编号把说明挤成右边一窄列。
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: planItem.key)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(UD.text3)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    ConsoleStatusBadge(status: status, contested: planItem.contested == true, choice: planItem.isChoice,
+                                       answered: state?.answer != nil)
+                }
+                Text(verbatim: planItem.summary).font(.system(size: 14)).lineSpacing(3).foregroundStyle(UD.text)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                ConsoleStatusBadge(status: status, contested: planItem.contested == true, choice: planItem.isChoice,
-                                   answered: state?.answer != nil)
             }
             if let chosen = planItem.option(state?.option) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
