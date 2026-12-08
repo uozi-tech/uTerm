@@ -41,6 +41,22 @@ final class RemoteDesktopWindowModel {
         }
     }
 
+    /// 旁观时点了「接管」（`RemoteDesktopWatchRouter.tookOver`）。
+    @ObservationIgnored var onTakeOver: (() -> Void)?
+
+    /// 旁观（「允许并观看」开的窗口）时点了「接管」：变成普通的远程桌面，之后授权结束也不关这扇窗口。
+    func takeOver() async {
+        guard session.watchOnly else { return }
+        onTakeOver?()
+        await session.takeOver()
+    }
+
+    /// 别的设备正看着那台 Mac，人还是要旁观：把它挤掉。
+    func watchAnyway() async {
+        guard session.watchOnly, !closed else { return }
+        await session.watchAnyway()
+    }
+
     /// 关窗口：停掉这一路画面（那台 Mac 停止采集，帘幕随之撤掉）。连接由目录按窗口计数决定断不断。
     func close() {
         closed = true
@@ -77,6 +93,8 @@ struct RemoteDesktopWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var model: RemoteDesktopWindowModel?
     @State private var missing = false
+    /// 在 `RemoteDesktopWatchRouter` 登记时拿到的令牌（关窗口时交回）。
+    @State private var watchToken: UUID?
 
     var body: some View {
         Group {
@@ -100,13 +118,19 @@ struct RemoteDesktopWindowView: View {
         .background(Color.black)
         .environment(\.colorScheme, .dark)
         .background { WorkspaceWindowChrome(serverName: "", background: .black) }
-        .background { WindowTitleBinding(title: model.map { String(localized: "\($0.client.macName) 的屏幕") }
-            ?? String(localized: "屏幕")) }
+        .background { WindowTitleBinding(title: model.map {
+            $0.session.watchOnly ? String(localized: "\($0.client.macName) 的屏幕（旁观）")
+                                 : String(localized: "\($0.client.macName) 的屏幕")
+        } ?? String(localized: "屏幕")) }
         // ⌘W 关这扇窗口，不发给那台 Mac（本机窗口的监听比画布先拿到按键）。
         .background { WorkspaceCloseShortcutInstaller { window in window.performClose(nil) } }
         .frame(minWidth: 640, minHeight: 420)
         .task { await start() }
         .onDisappear {
+            if let windowID, let watchToken {
+                RemoteDesktopWatchRouter.shared.windowClosed(macID: windowID.macID, token: watchToken)
+                self.watchToken = nil
+            }
             guard let model else { return }
             model.close()
             if let windowID { directory.releaseClient(macID: windowID.macID) }
@@ -124,7 +148,13 @@ struct RemoteDesktopWindowView: View {
             missing = true
             return
         }
+        // 授权面板上点「允许并观看」开的：从旁观起步；授权结束时由 router 关掉（还在旁观的话）。
+        let dismiss = self.dismiss
+        let registered = RemoteDesktopWatchRouter.shared.windowOpened(macID: windowID.macID) { dismiss() }
+        watchToken = registered.token
         let model = RemoteDesktopWindowModel(client: directory.acquireClient(for: mac))
+        model.session.setWatchOnly(registered.watching)
+        model.onTakeOver = { RemoteDesktopWatchRouter.shared.tookOver(macID: windowID.macID) }
         self.model = model
         await model.start()
     }
@@ -238,7 +268,10 @@ struct RemoteDesktopContent: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.9))
                 .lineLimit(1)
-            if let statusText {
+            if session.watchOnly {
+                watchBadge
+            }
+            if let statusText, !(session.watchOnly && session.state == .streaming) {
                 Text(statusText)
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.5))
@@ -248,13 +281,54 @@ struct RemoteDesktopContent: View {
         .allowsHitTesting(false)
     }
 
+    /// 旁观时名字后面那块醒目的标记：只看画面，本机键鼠不发过去。
+    private var watchBadge: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "eye.fill")
+                .font(.system(size: 10, weight: .semibold))
+            Text("旁观中", comment: "远程桌面：只看画面，本机键鼠不发过去")
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background { Capsule().fill(UD.accent) }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 旁观时顶栏右边的「接管」：点了才把本机的键鼠发过去（重开一次这一路画面）。
+    private var takeOverButton: some View {
+        Button {
+            Task { await model.takeOver() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "hand.point.up.left.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("接管", comment: "旁观远程 Mac 时：改为自己控制它")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(Color.white.opacity(0.18), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.udPlain)
+        .help(String(localized: "改为控制这台 Mac：本机的键盘鼠标会发过去。你在操作时，程序会先让开几秒"))
+    }
+
     private var buttons: some View {
         HStack(spacing: 4) {
+            if session.watchOnly {
+                takeOverButton
+                    .padding(.trailing, 4)
+            }
             if session.state == .streaming {
                 if let displays = session.info?.displays, displays.count > 1 {
                     displayMenu(displays)
                 }
-                if session.supportsWindows {
+                if session.supportsWindows, !session.watchOnly {
                     barButton("macwindow", active: session.windowID != nil,
                               help: session.windowID != nil ? String(localized: "窗口模式（点按换一个窗口，或回到整个屏幕）")
                                                             : String(localized: "窗口模式")) {
@@ -287,7 +361,7 @@ struct RemoteDesktopContent: View {
                           help: showStats ? String(localized: "隐藏延迟与帧率") : String(localized: "显示延迟与帧率")) {
                     showStats.toggle()
                 }
-                if session.screen.canToggleCurtain(supportsUnlock: session.supportsUnlock) {
+                if !session.watchOnly, session.screen.canToggleCurtain(supportsUnlock: session.supportsUnlock) {
                     barButton(session.screen.curtained ? "eye.slash.fill" : "eye.slash",
                               active: session.screen.curtained,
                               help: session.screen.curtained ? String(localized: "关闭帘幕：那台 Mac 的屏幕恢复显示")
@@ -492,7 +566,7 @@ struct RemoteDesktopContent: View {
     private var statusDot: Color {
         if case .awaitingApproval = client.state { return UD.warning }
         switch session.state {
-        case .streaming: return session.canControl ? UD.success : UD.warning
+        case .streaming: return session.watchOnly ? UD.accent : session.canControl ? UD.success : UD.warning
         case .idle, .connecting, .reconnecting: return .white.opacity(0.35)
         case .failed, .ended, .unsupported: return UD.danger
         }
@@ -542,7 +616,15 @@ struct RemoteDesktopContent: View {
     }
 
     @ViewBuilder private var sessionOverlay: some View {
-        if let notice = session.notice(macName: client.macName, showsClose: false) {
+        if session.watchOnly, let other = session.occupiedBy, case .failed = session.state {
+            // 旁观被拒：别的设备正看着那台 Mac。旁观会把它挤掉，让人决定（也可以点顶栏的「接管」，或者关掉这扇窗口）。
+            notice(spinner: false, title: String(localized: "\(other) 正在看 \(client.macName) 的屏幕"),
+                   message: String(localized: "旁观会把它挤掉，它那边的远程桌面会结束。不旁观的话关掉这扇窗口即可，程序照常操作。")) {
+                UDButton(title: String(localized: "仍要旁观", comment: "别的设备正看着那台 Mac 时：把它挤掉，改由这台 Mac 旁观")) {
+                    Task { await model.watchAnyway() }
+                }
+            }
+        } else if let notice = session.notice(macName: client.macName, showsClose: false) {
             self.notice(spinner: notice.spinner, title: notice.title, message: notice.message, dim: notice.dim) {
                 ForEach(Array(notice.actions.enumerated()), id: \.offset) { index, action in
                     UDButton(title: action.title, style: index == 0 ? .primary : .secondary) { perform(action) }

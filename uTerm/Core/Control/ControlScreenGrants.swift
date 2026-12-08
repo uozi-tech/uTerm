@@ -159,6 +159,10 @@ final class ControlScreenGrants {
 
     /// 一份授权结束了：命令行这头关掉那台 Mac 的屏幕会话。
     @ObservationIgnored var onEnded: (@MainActor (_ macID: String, _ reason: EndReason) -> Void)?
+    /// 人点的是「允许并观看」：授权生效后在本机打开那台 Mac 的屏幕窗口，从旁观起步（`RemoteDesktopWatchRouter.watch`）。
+    @ObservationIgnored var onWatch: (@MainActor (_ macID: String) -> Void)?
+    /// 一份授权结束了（任何原因）：还在旁观的那扇屏幕窗口随之关掉（`RemoteDesktopWatchRouter.grantEnded`）。
+    @ObservationIgnored var onWatchEnded: (@MainActor (_ macID: String) -> Void)?
     /// 点「允许」之前要过的一关：uTerm 锁着（应用锁）时先解锁。返回 false 不放行。
     @ObservationIgnored var confirmUnlocked: @MainActor () async -> Bool = { true }
     /// 进程表（测试换成假的）。
@@ -244,8 +248,9 @@ final class ControlScreenGrants {
         }
     }
 
-    /// 人点了「允许」或「拒绝」。只有人能调到这里（面板、测试）。
-    func respond(_ id: UUID, allow: Bool) async {
+    /// 人点了「允许」「允许并观看」或「拒绝」。只有人能调到这里（面板、测试）。`watch`（「允许并观看」）只对开会话的
+    /// 授权有效：批了之后在本机打开那台 Mac 的屏幕窗口旁观；确认系统授权框上的动作不看它。
+    func respond(_ id: UUID, allow: Bool, watch: Bool = false) async {
         guard let request = requests.first(where: { $0.id == id }) else { return }
         if allow, case .consent = request.kind {
             guard await confirmUnlocked() else { return }
@@ -265,9 +270,10 @@ final class ControlScreenGrants {
             }
             grants[request.macID] = Grant(id: request.macID, macName: request.macName, caller: request.caller,
                                           approvedAt: stamp, lastUsed: stamp)
-            AppLogger.notice("命令行：用户允许 \(request.caller.name)（进程 \(request.caller.pid)）操作「\(request.macName)」的屏幕",
-                             category: "control")
+            AppLogger.notice("命令行：用户允许 \(request.caller.name)（进程 \(request.caller.pid)）操作「\(request.macName)」的屏幕"
+                             + (watch ? "，并在本机旁观" : ""), category: "control")
             startReaper()
+            if watch { onWatch?(request.macID) }
         } else {
             AppLogger.notice("命令行：用户拒绝 \(request.caller.name) 操作「\(request.macName)」的屏幕", category: "control")
         }
@@ -289,6 +295,7 @@ final class ControlScreenGrants {
             if case .consent = request.kind { resolve(request.id, .ended(reason)) }
         }
         onEnded?(macID, reason)
+        onWatchEnded?(macID)
         if grants.isEmpty {
             reaper?.cancel()
             reaper = nil

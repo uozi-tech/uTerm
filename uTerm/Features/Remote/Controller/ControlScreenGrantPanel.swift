@@ -40,8 +40,8 @@ final class ControlScreenGrantPanel {
         close()
         shown = request.id
         let grants = self.grants
-        let hosting = NSHostingView(rootView: ControlScreenGrantView(request: request) { allow in
-            await grants.respond(request.id, allow: allow)
+        let hosting = NSHostingView(rootView: ControlScreenGrantView(request: request) { answer in
+            await grants.respond(request.id, allow: answer != .deny, watch: answer == .allowAndWatch)
         })
         hosting.frame.size = hosting.fittingSize
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
@@ -68,8 +68,16 @@ final class ControlScreenGrantPanel {
 }
 
 struct ControlScreenGrantView: View {
+    /// 面板上点了哪个按钮。「允许并观看」只出现在开会话的授权上。
+    enum Answer: Equatable {
+        case deny
+        case allow
+        /// 允许，并在本机打开那台 Mac 的屏幕窗口旁观（`RemoteDesktopWatchRouter`）。
+        case allowAndWatch
+    }
+
     let request: ControlScreenGrants.Request
-    let respond: (Bool) async -> Void
+    let respond: (Answer) async -> Void
     @State private var answered = false
 
     var body: some View {
@@ -102,12 +110,15 @@ struct ControlScreenGrantView: View {
             }
             HStack {
                 Spacer()
-                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(false) }
-                UDButton(title: String(localized: "允许", comment: "允许程序操作远程 Mac 的屏幕"), style: .primary) { answer(true) }
+                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(.deny) }
+                UDButton(title: String(localized: "允许并观看", comment: "允许程序操作远程 Mac 的屏幕，并在本机打开那台 Mac 的屏幕旁观"),
+                         style: .secondary) { answer(.allowAndWatch) }
+                    .help(String(localized: "允许，并在这台 Mac 上打开它的屏幕，只看不操作；要自己操作时点窗口顶上的「接管」"))
+                UDButton(title: String(localized: "允许", comment: "允许程序操作远程 Mac 的屏幕"), style: .primary) { answer(.allow) }
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 460)
         .background(UD.panel)
     }
 
@@ -149,9 +160,9 @@ struct ControlScreenGrantView: View {
             }
             HStack {
                 Spacer()
-                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(false) }
+                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(.deny) }
                 UDButton(title: String(localized: "允许这一次", comment: "确认程序在远程 Mac 的系统授权框上做这一次操作"),
-                         style: .primary) { answer(true) }
+                         style: .primary) { answer(.allow) }
             }
         }
         .padding(20)
@@ -165,12 +176,12 @@ struct ControlScreenGrantView: View {
         return base + "\n" + String(localized: "它自称「\(claimed)」，仅供参考")
     }
 
-    private func answer(_ allow: Bool) {
+    private func answer(_ answer: Answer) {
         guard !answered else { return }
         answered = true
         // 解锁没过（应用锁）时请求还在：放开按钮，可以再点。
         Task {
-            await respond(allow)
+            await respond(answer)
             answered = false
         }
     }

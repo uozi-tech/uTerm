@@ -92,6 +92,35 @@
   人的输入不等锁（人优先、不能卡人的手感）。
 - 同一条连接上既开着远程桌面又开着 AI 会话（主控端那台 Mac 上开着这台 Mac 的远程桌面窗口，AI 也在操作它）：同上，不特殊处理。
 
+### 3.3.1 允许并观看（2026-12 补）
+
+授权面板上开会话的那种请求多一个按钮「允许并观看」（「允许」「拒绝」照旧，确认系统授权框的那种请求不加）：
+点它 = 允许 + 在主控端打开那台 Mac 的屏幕窗口（`RemoteDesktopWindow`，一台 Mac 一扇），从**旁观**起步，主控 Mac 前的人实时看着 AI 操作。
+没有设置开关。
+
+- **只看**：本机键鼠、滚轮、粘贴、系统快捷键捕获、剪贴板一律不发也不收；不要光标形状，本机指针在画布上就是普通箭头，
+  画面上另画那台 Mac 的指针。窗口顶栏名字后面一块醒目的「旁观中」，右边一个「接管」按钮；窗口选择、帘幕、远程解锁、
+  替验证框填密码在旁观时都不给（锁屏 / 验证框只在底部提示「先点「接管」」）。主控端靠 `RemoteDesktopSession.watchOnly`
+  把门：`canControl` 在旁观时恒为 false，画布、粘贴、快捷键钩子本来就都看它。
+- **协议**：开流请求加可选的 `watchOnly`（老 Mac 不认这个键，照常开流，主控端这一侧照样什么都不发）。新 Mac 对旁观的这一路
+  按不能控制处理（不建注入器、不调 / 不提窗口、不回传剪贴板，`DesktopViewer.canControl = false`，于是帘幕、解锁、验证框代填
+  在被控端也被拒），`DesktopViewer.isWatching` 让指示条写「×× 正在观看这台 Mac」（设置页里写「正在观看」），回复里
+  `watchOnly: true` 照回。远控进程报给 App 的状态（XPC）里 `DesktopViewer` 加可选的 `isWatching`，老远控进程不报当作不是旁观。
+  旁观的人不发输入，所以不触发「人优先」，AI 照常操作。
+- **接管**：点了才变成普通远程桌面。被控端那一路是按旁观开的（没有注入器），所以按可控制**重开一次流**（`RemoteDesktopSession.takeOver`）：
+  画布留着上一张画面不盖「正在连接」，几百毫秒后新流接上，之后与平时完全一样。代价就是这一次重开（采集与编码器重建、
+  第一帧是关键帧）；不做流内切换，省掉一条新消息和能力协商。
+- **不挤掉正在看的人**：被控端的人的远程桌面只有一路（`desktopViewer`，后来者接管）。旁观请求不带 `displaceViewer` 时，
+  别的连接正看着就不开，回 `desktopStarted`（`failure: occupied`，`occupiedBy` 是它的设备名）；窗口盖一层
+  「×× 正在看 YY 的屏幕。旁观会把它挤掉……」，按钮「仍要旁观」（带 `displaceViewer` 重开），或点顶栏「接管」（普通开流，
+  照老规矩接管），或者直接关窗口（AI 照常操作）。`occupied` 只回给发了 `watchOnly` 的新主控端。老 Mac 不认旁观，照旧会挤掉。
+- **授权结束**（放掉、任一端停止、闲置 15 分钟、调用方退出、换了调用方）：还在旁观的窗口自动关掉；点过「接管」的不动
+  （那是人自己的会话了）。那台 Mac 的屏幕窗口原本就开着时，点「允许并观看」只把它带到前面，不改它的模式。
+  落点：`RemoteDesktopWatchRouter`（mac-only，记每台 Mac 的屏幕窗口开着没有、是不是旁观；开窗口的入口由 App 在 Scene 环境里装上）、
+  `ControlScreenGrants.respond(_:allow:watch:)` 与 `onWatch` / `onWatchEnded` 两个钩子。
+- 没接显示器的 Mac：旁观开流和平时一样会整理显示器（占位屏 → 2 倍虚拟屏），AI 的会话照旧跟着主显示器走，换屏后第一个输入回
+  `display_changed`，重新截图后照常（`RemoteComputerUseEndToEndTests.test_allow_and_watch_opens_a_watching_screen_alongside_the_program`）。
+
 ### 3.4 绝不经 AI 做的事（不是开关，写死）
 
 - 锁屏：截图回 `locked: true`（照样给图），一切输入动作回 `screen_locked`。不提供解锁动作。
@@ -318,7 +347,8 @@ action / coordinate / text / scroll_direction / scroll_amount / duration / regio
 
 ## 9. 界面与文案（多语言）
 
-- 没有设置项。新界面只有：主控端的授权面板、主控端指示条、被控端指示条的 AI 文案。
+- 没有设置项。新界面只有：主控端的授权面板（含「允许并观看」，§3.3.1）、主控端指示条、被控端指示条的 AI 文案与「正在观看」、
+  屏幕窗口旁观时的「旁观中」标记与「接管」按钮。
 - 新文案一次改齐 zh-Hans / en / zh-Hant / ja / ko：`make sync-strings` → `scripts/translations.py missing` → 翻 → `merge` →
   `make sync-strings` → `make check-translations`。远控进程用到的新文案**必须是字面量**（它有自己的字符串子集）。
 - 技能文档 `skills/uterm/references/mac.md` 加「屏幕」一节：AI 循环写法（先 `screen` → 看图 → 动作带 `--shot`）、坐标基准、

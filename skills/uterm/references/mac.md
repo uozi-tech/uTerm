@@ -222,7 +222,8 @@ git diff | "$UTERMCTL" mac patch -M studio ~/Workspace/app --dry-run
 闲置 15 分钟、`mac release`，或有人在这台或那台 Mac 的提示条上点了「停止」。没有设置开关、没有
 「总是允许」，命令行也没有任何能代替这一下点击的参数 —— 被拒（`authorization_denied`）、超时
 （`authorization_timeout`）、被停掉（`grant_stopped` / `stopped_on_mac`）都**不要自动重试**，告诉用户。
-屏幕动作不受「允许执行命令与写入」管，只看这一道。
+屏幕动作不受「允许执行命令与写入」管，只看这一道。用户可能点的是「允许并观看」：他在这台 Mac 上开着那台 Mac 的屏幕
+实时看你操作（只看，不会动），这不影响你的命令；他点了「接管」开始自己操作时，你的动作会回 `user_active`，等他停手再继续。
 
 ```sh
 "$UTERMCTL" mac screen -M studio                    # 整屏截图，写进临时目录，打印路径与 宽×高

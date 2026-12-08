@@ -158,6 +158,9 @@ struct uTermApp: App {
         }
         controlScreenPanels = BackgroundLaunchMode.isRunningInTestHost
             ? nil : (ControlScreenGrantPanel(grants: screenGrants), ControlScreenGrantIndicator(grants: screenGrants))
+        // 面板上点「允许并观看」：在本机开那台 Mac 的屏幕窗口旁观；授权结束时还在旁观的窗口随之关掉。
+        screenGrants.onWatch = { RemoteDesktopWatchRouter.shared.watch(macID: $0) }
+        screenGrants.onWatchEnded = { RemoteDesktopWatchRouter.shared.grantEnded(macID: $0) }
 
         // IPC must exist even when no SwiftUI scene is visible. The opener is installed later,
         // because `openWindow` is a scene environment action; all headless operations are ready now.
@@ -304,6 +307,7 @@ struct uTermApp: App {
             UTermLifecycleDelegate.showGUI()
             open(id: SettingsWindow.id)
         }
+        RemoteDesktopWatchRouter.shared.openWindow = { open(value: $0) }
         terminalRegistry.openTerminal = { serverID in
             UTermLifecycleDelegate.revealForNewWindow()
             // 刚唤起时上次的终端窗口正在接回：等它们出来，标签才有窗口可进。

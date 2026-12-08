@@ -14244,6 +14244,112 @@
         }
       }
     },
+    "%@ 在等验证身份。旁观时不能替它处理，要处理先点「接管」。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينتظر %@ التحقق من الهوية. لا يمكنك التعامل معه أثناء المشاهدة؛ انقر على «تولّي التحكم» أولًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wartet auf eine Authentifizierung. Beim Zuschauen kannst du das nicht übernehmen – klicke zuerst auf „Übernehmen“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is waiting for authentication. You can’t handle it while watching — click “Take Over” first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está esperando una autenticación. Mientras observas no puedes atenderla: haz clic primero en «Tomar el control»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ attend une authentification. Vous ne pouvez pas y répondre en mode observation : cliquez d’abord sur « Prendre la main »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è in attesa di un’autenticazione. Mentre osservi non puoi gestirla: fai prima clic su «Prendi il controllo»."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ は認証を待っています。見守り中は代わりに対応できません。対応するには先に「引き継ぐ」をクリックしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 본인 인증을 기다리고 있습니다. 지켜보는 중에는 대신 처리할 수 없습니다. 처리하려면 먼저 ‘넘겨받기’를 클릭하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wacht op verificatie. Tijdens meekijken kun je dat niet afhandelen — klik eerst op ‘Overnemen’."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ czeka na uwierzytelnienie. Podczas obserwacji nie możesz tego obsłużyć — najpierw kliknij „Przejmij”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está aguardando autenticação. Enquanto você observa, não é possível responder: clique primeiro em “Assumir”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ждёт подтверждения личности. В режиме наблюдения это сделать нельзя — сначала нажмите «Взять управление»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ väntar på autentisering. Du kan inte hantera det medan du tittar på – klicka först på ”Ta över”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ kimlik doğrulaması bekliyor. İzlerken bunu yanıtlayamazsınız; önce “Devral”a tıklayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ чекає на підтвердження особи. Під час спостереження це зробити не можна — спершу натисніть «Перейняти керування»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ đang chờ xác thực. Khi đang theo dõi, bạn không thể xử lý thay; hãy nhấn “Tiếp quản” trước."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在等待驗證身分。旁觀時無法替它處理，要處理請先點選「接管」。"
+          }
+        }
+      }
+    },
     "%@ 在请求管理员授权" : {
       "localizations" : {
         "ar" : {
@@ -15198,6 +15304,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 已鎖定。在它的「設定 › 遠端控制」裡打開「允許遠端解鎖」（並授予「輔助使用」權限）後，可以在這裡解鎖。"
+          }
+        }
+      }
+    },
+    "%@ 已锁定。旁观时不能解锁，要解锁先点「接管」。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ مقفل. لا يمكنك فتح قفله أثناء المشاهدة؛ انقر على «تولّي التحكم» أولًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ist gesperrt. Beim Zuschauen kannst du ihn nicht entsperren – klicke zuerst auf „Übernehmen“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is locked. You can’t unlock it while watching — click “Take Over” first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está bloqueada. Mientras observas no puedes desbloquearla: haz clic primero en «Tomar el control»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ est verrouillé. Vous ne pouvez pas le déverrouiller en mode observation : cliquez d’abord sur « Prendre la main »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è bloccato. Mentre osservi non puoi sbloccarlo: fai prima clic su «Prendi il controllo»."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はロックされています。見守り中はロックを解除できません。解除するには先に「引き継ぐ」をクリックしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 잠겨 있습니다. 지켜보는 중에는 잠금을 해제할 수 없습니다. 해제하려면 먼저 ‘넘겨받기’를 클릭하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is vergrendeld. Tijdens meekijken kun je niet ontgrendelen — klik eerst op ‘Overnemen’."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ jest zablokowany. Podczas obserwacji nie możesz go odblokować — najpierw kliknij „Przejmij”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está bloqueado. Enquanto você observa, não é possível desbloqueá-lo: clique primeiro em “Assumir”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ заблокирован. В режиме наблюдения разблокировать нельзя — сначала нажмите «Взять управление»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ är låst. Du kan inte låsa upp den medan du tittar på – klicka först på ”Ta över”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ kilitli. İzlerken kilidini açamazsınız; önce “Devral”a tıklayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ заблоковано. Під час спостереження розблокувати не можна — спершу натисніть «Перейняти керування»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ đã bị khóa. Khi đang theo dõi, bạn không thể mở khóa; hãy nhấn “Tiếp quản” trước."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已鎖定。旁觀時無法解鎖，要解鎖請先點選「接管」。"
           }
         }
       }
@@ -16263,6 +16475,324 @@
         }
       }
     },
+    "%@ 正在看 %@ 的屏幕" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض %1$@ شاشة %2$@ حاليًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ sieht den Bildschirm von %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is viewing %2$@’s screen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ está viendo la pantalla de %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ affiche l’écran de %2$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ sta visualizzando lo schermo di %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ が %2$@ の画面を表示しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@이(가) %2$@의 화면을 보고 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ bekijkt het scherm van %2$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wyświetla ekran %2$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ está visualizando a tela de %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ просматривает экран %2$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ visar skärmen på %2$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@ ekranını görüntülüyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ переглядає екран %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ đang xem màn hình của %2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 正在看 %2$@ 的螢幕"
+          }
+        }
+      }
+    },
+    "%@ 正在看这台 Mac 的屏幕" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض %@ شاشة هذا الـ Mac حاليًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sieht den Bildschirm dieses Mac"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is viewing this Mac’s screen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está viendo la pantalla de esta Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ affiche l’écran de ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sta visualizzando lo schermo di questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ がこの Mac の画面を表示しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 이 Mac의 화면을 보고 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bekijkt het scherm van deze Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wyświetla ekran tego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está visualizando a tela deste Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ просматривает экран этого Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ visar den här Mac-datorns skärm"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bu Mac'in ekranını görüntülüyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ переглядає екран цього Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ đang xem màn hình của máy Mac này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在看這台 Mac 的螢幕"
+          }
+        }
+      }
+    },
+    "%@ 正在观看这台 Mac" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشاهد %@ هذا الـ Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ schaut diesem Mac zu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is watching this Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está observando esta Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ observe ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sta osservando questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ がこの Mac を見守っています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 이 Mac을 지켜보고 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ kijkt mee op deze Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ obserwuje tego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está observando este Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ наблюдает за этим Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tittar på den här Mac-datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bu Mac'i izliyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ спостерігає за цим Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ đang theo dõi máy Mac này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在觀看這台 Mac"
+          }
+        }
+      }
+    },
     "%@ 没有记下这些会话的工作目录" : {
       "localizations" : {
         "ar" : {
@@ -16577,6 +17107,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 的螢幕"
+          }
+        }
+      }
+    },
+    "%@ 的屏幕（旁观）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شاشة %@ (مشاهدة)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildschirm von %@ (Zuschauen)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@’s Screen (Watching)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantalla de %@ (observando)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écran de %@ (observation)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermo di %@ (osservazione)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の画面（見守り）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 화면(지켜보기)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scherm van %@ (meekijken)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran %@ (obserwacja)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tela de %@ (observando)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экран %@ (наблюдение)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skärm på %@ (tittar på)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Ekranı (İzleme)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Екран %@ (спостереження)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màn hình của %@ (theo dõi)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的螢幕（旁觀）"
           }
         }
       }
@@ -92546,6 +93182,113 @@
         }
       }
     },
+    "仍要旁观" : {
+      "comment" : "别的设备正看着那台 Mac 时：把它挤掉，改由这台 Mac 旁观",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المشاهدة على أي حال"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trotzdem zuschauen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watch Anyway"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observar de todos modos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observer quand même"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osserva comunque"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "それでも見守る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그래도 지켜보기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toch meekijken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obserwuj mimo to"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observar mesmo assim"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всё равно наблюдать"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titta på ändå"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yine de İzle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Усе одно спостерігати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vẫn theo dõi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍要旁觀"
+          }
+        }
+      }
+    },
     "从 ~/.ssh/config 批量导入" : {
       "localizations" : {
         "ar" : {
@@ -103399,6 +104142,112 @@
         }
       }
     },
+    "允许，并在这台 Mac 上打开它的屏幕，只看不操作；要自己操作时点窗口顶上的「接管」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السماح وفتح شاشته على هذا الـ Mac للمشاهدة دون تحكم. للتحكم بنفسك، انقر على «تولّي التحكم» أعلى النافذة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlauben und den Bildschirm auf diesem Mac öffnen, um nur zuzuschauen. Um selbst zu steuern, klicke oben im Fenster auf „Übernehmen“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow, and open its screen on this Mac to watch without controlling it. To control it yourself, click “Take Over” at the top of the window"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir y abrir su pantalla en esta Mac para observar sin controlar. Para controlarla tú, haz clic en «Tomar el control» en la parte superior de la ventana"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser et ouvrir son écran sur ce Mac pour l’observer sans le contrôler. Pour le contrôler vous-même, cliquez sur « Prendre la main » en haut de la fenêtre"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti e apri il suo schermo su questo Mac per osservare senza controllare. Per controllarlo tu, fai clic su «Prendi il controllo» in cima alla finestra"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可して、この Mac でその画面を開き、操作せずに見守ります。自分で操作するときはウインドウ上部の「引き継ぐ」をクリックします"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용하고 이 Mac에서 그 화면을 열어 조작하지 않고 지켜봅니다. 직접 조작하려면 윈도우 위쪽의 ‘넘겨받기’를 클릭하세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sta toe en open het scherm op deze Mac om mee te kijken zonder te bedienen. Klik bovenaan het venster op ‘Overnemen’ om zelf te bedienen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwól i otwórz jego ekran na tym Macu, aby obserwować bez sterowania. Aby sterować samemu, kliknij „Przejmij” u góry okna"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir e abrir a tela dele neste Mac para observar sem controlar. Para controlar você mesmo, clique em “Assumir” no topo da janela"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить и открыть его экран на этом Mac, чтобы наблюдать без управления. Чтобы управлять самому, нажмите «Взять управление» вверху окна"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt och öppna dess skärm på den här Mac-datorn för att titta på utan att styra. Klicka på ”Ta över” högst upp i fönstret om du vill styra själv"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzin verin ve ekranını bu Mac'te açarak kontrol etmeden izleyin. Kendiniz kontrol etmek için pencerenin üstündeki “Devral”a tıklayın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити й відкрити його екран на цьому Mac, щоб спостерігати без керування. Щоб керувати самому, натисніть «Перейняти керування» вгорі вікна"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép và mở màn hình của máy đó trên máy Mac này để chỉ theo dõi, không thao tác. Muốn tự thao tác, nhấn “Tiếp quản” ở đầu cửa sổ"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許，並在這台 Mac 上打開它的螢幕，只看不操作；要自己操作時點選視窗頂端的「接管」"
+          }
+        }
+      }
+    },
     "允许「%@」查看并操作「%@」的屏幕？" : {
       "localizations" : {
         "ar" : {
@@ -103819,6 +104668,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許已配對的裝置開通主人的其他裝置"
+          }
+        }
+      }
+    },
+    "允许并观看" : {
+      "comment" : "允许程序操作远程 Mac 的屏幕，并在本机打开那台 Mac 的屏幕旁观",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السماح والمشاهدة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlauben und zuschauen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow and Watch"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir y observar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser et observer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti e osserva"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可して見守る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용하고 지켜보기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sta toe en kijk mee"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwól i obserwuj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir e observar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить и наблюдать"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt och titta på"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzin Ver ve İzle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити й спостерігати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép và theo dõi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許並觀看"
           }
         }
       }
@@ -131250,6 +132206,112 @@
         }
       }
     },
+    "另一台设备" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جهاز آخر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein anderes Gerät"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otro dispositivo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un autre appareil"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un altro dispositivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のデバイス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een ander apparaat"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inne urządzenie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outro dispositivo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другое устройство"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En annan enhet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka bir aygıt"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Інший пристрій"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị khác"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一台裝置"
+          }
+        }
+      }
+    },
     "另存一份到本地，之后不再同步" : {
       "localizations" : {
         "ar" : {
@@ -132979,6 +134041,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只看一個視窗，並調成適合這裡的大小"
+          }
+        }
+      }
+    },
+    "只看画面，不会操作这台 Mac。点「断开」立即结束" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشاهد الشاشة فقط ولن يتحكم بهذا الـ Mac. انقر على «قطع الاتصال» للإنهاء فورًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schaut nur zu und steuert diesen Mac nicht. Klicke auf „Trennen“, um sofort zu beenden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only watching the screen; it won’t control this Mac. Click “Disconnect” to end now"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo observa la pantalla; no controlará esta Mac. Haz clic en «Desconectar» para terminar ahora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observe seulement l’écran, sans contrôler ce Mac. Cliquez sur « Déconnecter » pour terminer maintenant"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osserva solo lo schermo, senza controllare questo Mac. Fai clic su «Disconnetti» per terminare subito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面を見るだけで、この Mac は操作しません。「接続解除」をクリックするとすぐに終了します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면만 보며 이 Mac을 조작하지 않습니다. ‘연결 해제’를 클릭하면 즉시 종료됩니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kijkt alleen mee en bedient deze Mac niet. Klik op ‘Verbreek verbinding’ om direct te stoppen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tylko obserwuje ekran, bez sterowania tym Makiem. Kliknij „Rozłącz”, aby zakończyć"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apenas observa a tela; não controla este Mac. Clique em “Desconectar” para encerrar agora"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только наблюдает за экраном и не управляет этим Mac. Нажмите «Отключить», чтобы завершить сейчас"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tittar bara på skärmen och styr inte den här Mac-datorn. Klicka på ”Koppla från” för att avsluta nu"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca ekranı izler, bu Mac'i kontrol etmez. Hemen bitirmek için “Bağlantıyı Kes”e tıklayın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лише спостерігає за екраном і не керує цим Mac. Натисніть «Від’єднати», щоб завершити зараз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ theo dõi màn hình, không thao tác máy Mac này. Nhấn “Ngắt kết nối” để kết thúc ngay"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只看畫面，不會操作這台 Mac。點選「中斷連線」立即結束"
           }
         }
       }
@@ -217142,6 +218310,113 @@
         }
       }
     },
+    "接管" : {
+      "comment" : "旁观远程 Mac 时：改为自己控制它",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تولّي التحكم"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übernehmen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Take Over"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tomar el control"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prendre la main"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prendi il controllo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引き継ぐ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "넘겨받기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overnemen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przejmij"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assumir"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Взять управление"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta över"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devral"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перейняти керування"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiếp quản"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接管"
+          }
+        }
+      }
+    },
     "控制台" : {
       "comment" : "Code 标签页列表：控制台那一组的标题",
       "localizations" : {
@@ -224538,6 +225813,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "收集位址"
+          }
+        }
+      }
+    },
+    "改为控制这台 Mac：本机的键盘鼠标会发过去。你在操作时，程序会先让开几秒" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التحكم بهذا الـ Mac بدلًا من ذلك: ستُرسل إليه لوحة المفاتيح والماوس لديك. أثناء استخدامك له يتنحّى البرنامج لبضع ثوانٍ"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stattdessen diesen Mac steuern: Tastatur und Maus von hier werden gesendet. Während du ihn bedienst, hält sich das Programm ein paar Sekunden zurück"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control this Mac instead: your keyboard and mouse will be sent to it. While you’re using it, the program steps aside for a few seconds"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controlar esta Mac en su lugar: se enviarán tu teclado y ratón. Mientras la usas, el programa se aparta unos segundos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contrôler ce Mac à la place : votre clavier et votre souris lui seront envoyés. Pendant que vous l’utilisez, le programme s’efface quelques secondes"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controlla invece questo Mac: tastiera e mouse verranno inviati. Mentre lo usi, il programma si fa da parte per qualche secondo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac を操作するように切り替えます。こちらのキーボードとマウスの入力が送られます。あなたが操作している間、プログラムは数秒待ちます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac을 직접 조작하도록 전환합니다. 이쪽 키보드와 마우스 입력이 전송됩니다. 조작하는 동안 프로그램은 몇 초간 양보합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze Mac zelf bedienen: je toetsenbord en muis worden doorgestuurd. Terwijl jij bezig bent, wacht het programma een paar seconden"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steruj tym Makiem zamiast tego: klawiatura i mysz z tego komputera będą przesyłane. Gdy go używasz, program ustępuje na kilka sekund"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controlar este Mac: seu teclado e mouse serão enviados para ele. Enquanto você o usa, o programa aguarda alguns segundos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управлять этим Mac самому: ваши клавиатура и мышь будут передаваться на него. Пока вы им пользуетесь, программа ненадолго уступает"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Styr den här Mac-datorn i stället: ditt tangentbord och din mus skickas dit. Medan du använder den väntar programmet några sekunder"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bunun yerine bu Mac'i kontrol edin: klavye ve fareniz ona gönderilir. Siz kullanırken program birkaç saniye geri çekilir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керувати цим Mac самому: ваші клавіатура й миша передаватимуться на нього. Поки ви ним користуєтеся, програма на кілька секунд поступається"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển sang điều khiển máy Mac này: bàn phím và chuột ở đây sẽ được gửi sang. Khi bạn đang thao tác, chương trình sẽ nhường vài giây"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改為控制這台 Mac：本機的鍵盤滑鼠會傳過去。你在操作時，程式會先讓開幾秒"
           }
         }
       }
@@ -232380,6 +233761,219 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "方式"
+          }
+        }
+      }
+    },
+    "旁观中" : {
+      "comment" : "远程桌面：只看画面，本机键鼠不发过去",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مشاهدة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zuschauen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watching"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observando"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osservazione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見守り中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지켜보는 중"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meekijken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obserwacja"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observando"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наблюдение"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tittar på"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzleniyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спостереження"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang theo dõi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旁觀中"
+          }
+        }
+      }
+    },
+    "旁观会把它挤掉，它那边的远程桌面会结束。不旁观的话关掉这扇窗口即可，程序照常操作。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستؤدي المشاهدة إلى إخراجه، وستنتهي جلسة سطح المكتب البعيد لديه. إن لم ترغب في المشاهدة فأغلق هذه النافذة فقط، وسيواصل البرنامج عمله."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zuschauen verdrängt das andere Gerät, seine Remote-Desktop-Sitzung endet. Wenn du nicht zuschauen willst, schließe einfach dieses Fenster – das Programm arbeitet weiter."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watching will bump it, and its remote desktop session will end. If you don’t want to watch, just close this window — the program keeps working."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observar lo desplazará y su escritorio remoto terminará. Si no quieres observar, basta con cerrar esta ventana: el programa sigue trabajando."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observer déconnectera l’autre appareil et mettra fin à son bureau à distance. Si vous ne voulez pas observer, fermez simplement cette fenêtre : le programme continue."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osservare lo estrometterà e il suo desktop remoto terminerà. Se non vuoi osservare, chiudi semplicemente questa finestra: il programma continua a lavorare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見守ると相手の接続は切られ、そちらのリモートデスクトップは終了します。見守らない場合はこのウインドウを閉じるだけで、プログラムはそのまま操作を続けます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지켜보면 상대가 밀려나고 그쪽 원격 데스크톱이 종료됩니다. 지켜보지 않으려면 이 윈도우를 닫으면 되며, 프로그램은 계속 조작합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meekijken verdringt het andere apparaat en beëindigt zijn extern bureaublad. Wil je niet meekijken, sluit dan gewoon dit venster — het programma gaat door."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obserwacja go odłączy, a jego zdalny pulpit się zakończy. Jeśli nie chcesz obserwować, po prostu zamknij to okno — program działa dalej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observar vai desconectá-lo e a área de trabalho remota dele será encerrada. Se não quiser observar, basta fechar esta janela — o programa continua trabalhando."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наблюдение вытеснит его, и его удалённый рабочий стол завершится. Если наблюдать не нужно, просто закройте это окно — программа продолжит работу."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Att titta på puttar bort den andra enheten och dess fjärrskrivbord avslutas. Vill du inte titta på räcker det att stänga fönstret – programmet fortsätter."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzlemek onu devre dışı bırakır ve onun uzak masaüstü oturumu sona erer. İzlemek istemiyorsanız bu pencereyi kapatmanız yeterli; program çalışmaya devam eder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спостереження витіснить його, і його віддалений робочий стіл завершиться. Якщо спостерігати не потрібно, просто закрийте це вікно — програма працюватиме далі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Theo dõi sẽ đẩy thiết bị đó ra và phiên màn hình từ xa của nó sẽ kết thúc. Nếu không muốn theo dõi, chỉ cần đóng cửa sổ này — chương trình vẫn thao tác bình thường."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旁觀會把它擠掉，它那邊的遠端桌面會結束。不旁觀的話關掉這個視窗即可，程式照常操作。"
           }
         }
       }
@@ -273729,6 +275323,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在被手機接管"
+          }
+        }
+      }
+    },
+    "正在观看" : {
+      "comment" : "远程桌面：主控 Mac 前的人在旁观程序操作这台 Mac",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشاهد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schaut zu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watching"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observando"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observe"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sta osservando"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見守り中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지켜보는 중"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kijkt mee"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obserwuje"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Observando"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наблюдает"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tittar på"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzliyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спостерігає"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang theo dõi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在觀看"
           }
         }
       }

@@ -39,6 +39,7 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
         view.update(contentFraction: contentFraction, origin: contentOrigin)
         view.update(transitionToken: session.transitionToken)
         view.update(cursorImage: session.cursorImage)
+        view.update(canControl: session.canControl)
     }
 
     static func dismantleNSView(_ view: RemoteDesktopCanvasNSView, coordinator: ()) {
@@ -366,6 +367,21 @@ final class RemoteDesktopCanvasNSView: NSView {
         remoteCursor = cursorImage.flatMap(Self.cursor(from:))
         window?.invalidateCursorRects(for: self)
         if mouseInside, session.canControl { (remoteCursor ?? .arrow).set() }
+    }
+
+    private var shownCanControl: Bool?
+
+    /// 能不能控制变了（旁观后点了「接管」、重开的流拿到了控制权）：系统快捷键钩子、光标、本机指针那层跟着换。
+    /// 只看时本机指针在画面上就是普通箭头，画面上另画那台 Mac 的指针。
+    func update(canControl: Bool) {
+        guard canControl != shownCanControl else { return }
+        let first = shownCanControl == nil
+        shownCanControl = canControl
+        guard !first else { return }
+        refreshCapture()
+        window?.invalidateCursorRects(for: self)
+        if mouseInside { (canControl ? (remoteCursor ?? .arrow) : .arrow).set() }
+        layoutContent()
     }
 
     nonisolated static func cursor(from image: RemoteDesktopCursorImage) -> NSCursor? {
