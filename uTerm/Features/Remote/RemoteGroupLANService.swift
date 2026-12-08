@@ -10,6 +10,8 @@ import Foundation
 /// - 只连钥匙串名册里有 `device.<id>` 的设备（`RemoteGroupLANConnection` 握手时再核一遍公钥）；对端的记录还没到时
 ///   按退避重试（1 秒起、翻倍、最多 30 秒），记录到了之后最多 30 秒补连上。
 /// - 握好手的连接交给 `onLink`（同步层）。
+/// - 凭邀请（`RemoteGroupInvitation`）：本机拿着邀请时，邀请人一被发现就由本机发起（对方名册里没有本机，不会来连），
+///   握手里报邀请号；别的设备凭本机发出去的邀请连进来时，在 `invites` 里核对。
 ///
 /// 服务类型必须写进两端 Info.plist 的 `NSBonjourServices`。状态都在自己的队列上。
 nonisolated final class RemoteGroupLANService: @unchecked Sendable {
@@ -34,6 +36,10 @@ nonisolated final class RemoteGroupLANService: @unchecked Sendable {
     let local: RemoteGroupDevice
     private let identityKey: Curve25519.KeyAgreement.PrivateKey
     private let trusted: @Sendable () -> [RemoteGroupDevice]
+    /// 本机拿着的邀请（按邀请人的设备 ID）。
+    private let tickets: @Sendable () -> [UUID: RemoteGroupInviteTicket]
+    /// 本机发出去的邀请。
+    private let invites: RemoteGroupInviteBook?
     private let advertises: Bool
     private let browses: Bool
     private let onLink: @Sendable (any RemoteGroupPeerLink) -> Void
@@ -53,11 +59,15 @@ nonisolated final class RemoteGroupLANService: @unchecked Sendable {
     private var listenerPort: UInt16?
 
     init(local: RemoteGroupDevice, identityKey: Curve25519.KeyAgreement.PrivateKey,
-         trusted: @escaping @Sendable () -> [RemoteGroupDevice], advertises: Bool = true, browses: Bool = true,
+         trusted: @escaping @Sendable () -> [RemoteGroupDevice],
+         tickets: @escaping @Sendable () -> [UUID: RemoteGroupInviteTicket] = { [:] },
+         invites: RemoteGroupInviteBook? = nil, advertises: Bool = true, browses: Bool = true,
          onLink: @escaping @Sendable (any RemoteGroupPeerLink) -> Void) {
         self.local = local
         self.identityKey = identityKey
         self.trusted = trusted
+        self.tickets = tickets
+        self.invites = invites
         self.advertises = advertises
         self.browses = browses
         self.onLink = onLink
@@ -148,7 +158,7 @@ nonisolated final class RemoteGroupLANService: @unchecked Sendable {
     private func accept(_ connection: NWConnection) {
         guard running, handshaking.count < Self.maxHandshaking else { return connection.cancel() }
         handshake(RemoteGroupLANConnection(connection: connection, role: .responder, local: local,
-                                           identityKey: identityKey, trusted: trusted), peer: nil)
+                                           identityKey: identityKey, trusted: trusted, invites: invites), peer: nil)
     }
 
     // MARK: - 发现与发起
@@ -198,10 +208,12 @@ nonisolated final class RemoteGroupLANService: @unchecked Sendable {
         guard running, !peers.isEmpty else { return }
         let now = Date()
         let known = Set(trusted().map(\.id))
+        let invited = Set(tickets().keys)
         for (id, peer) in peers where active[id] == nil && !dialing.contains(id) && peer.retryAt <= now {
             // 名册里还没有它：不去碰（等它的 `device` 记录同步过来）。
             guard known.contains(id) else { continue }
-            let leads = Self.leads(local.id, over: id)
+            // 凭邀请连的邀请人不会来连本机（它的名册里没有本机）：本机先连。
+            let leads = invited.contains(id) || Self.leads(local.id, over: id)
             guard leads || now.timeIntervalSince(peer.discoveredAt) >= Self.fallbackDialDelay else { continue }
             dial(peer.endpoint, peer: id)
         }
@@ -212,7 +224,7 @@ nonisolated final class RemoteGroupLANService: @unchecked Sendable {
         dialing.insert(peer)
         let connection = NWConnection(to: endpoint, using: RemoteLink.parameters())
         handshake(RemoteGroupLANConnection(connection: connection, role: .initiator(expected: peer), local: local,
-                                           identityKey: identityKey, trusted: trusted), peer: peer)
+                                           identityKey: identityKey, trusted: trusted, ticket: tickets()[peer]), peer: peer)
     }
 
     /// 两台里由谁发起：设备 ID 的字符串小的那台。

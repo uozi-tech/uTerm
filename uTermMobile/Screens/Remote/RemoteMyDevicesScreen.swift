@@ -92,6 +92,7 @@ struct RemoteMyDevicesScreen: View {
                 }
             }
         }
+        RemoteGroupInviteSection()
     }
 
     /// 被移除的设备还有 Mac 没撤完时才显示，每台一行。
@@ -121,7 +122,8 @@ struct RemoteMyDevicesScreen: View {
     private func joinGroup(_ model: RemoteDeviceGroup) -> some View {
         switch model.joinState {
         case .showingCode(let code, let attemptsLeft):
-            MInsetGroup(footer: RemoteDeviceGroupCopy.codeCaption(attemptsLeft: attemptsLeft)) {
+            MInsetGroup(footer: model.invitation.map(RemoteDeviceGroupCopy.joiningVia)
+                        ?? RemoteDeviceGroupCopy.codeCaption(attemptsLeft: attemptsLeft)) {
                 VStack(spacing: 10) {
                     Text(RemoteDeviceGroupCopy.codeTitle)
                         .font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)

@@ -7,6 +7,9 @@ import Foundation
 // 每条线路上：连上时互发 `sync`（我见过的全部内容摘要 + 墓碑摘要），对方据此只发我没有的；之后本机叠加层或钥匙串一有变化
 //（50 毫秒合并一次）就把对方还没有的记录、墓碑直接推过去，此外每 30 秒再对一次 `sync`。从 A 收到的东西记成「A 有」，
 // 不会原样回给 A，但会推给别的对端：合并后的名册就是要同步的全集，A、C 互相够不着、都够得着 B 时照样快。
+//
+// 凭邀请连上、还没进组的对端（`RemoteGroupSyncScope.join`）只收发它加入要用的那几条；进组之后（`scope` 改口成 `.full`）
+// 拥有者调 `resync()`，下一次 `sync` 补齐全集。
 
 /// 线路种类（日志里写「经局域网 / 中继收到」）。
 nonisolated enum RemoteGroupLinkKind: String, Sendable {
@@ -150,6 +153,8 @@ nonisolated final class RemoteGroupFastSync: @unchecked Sendable {
     private let syncInterval: TimeInterval
     private let onReceive: @Sendable (Received) -> Void
     private let onLinkClosed: (@Sendable (UUID, RemoteGroupLinkKind) -> Void)?
+    /// 和这台对端同步什么（默认全集）。在同步层的队列上调，每次收发都问一遍。
+    private let scope: @Sendable (RemoteGroupDevice) -> RemoteGroupSyncScope
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.group-sync")
     private var links: [UUID: LinkState] = [:]
     private var pushScheduled = false
@@ -160,11 +165,13 @@ nonisolated final class RemoteGroupFastSync: @unchecked Sendable {
     init(overlay: RemoteGroupOverlayStorage, coalesceDelay: TimeInterval = RemoteGroupFastSync.coalesceDelay,
          syncInterval: TimeInterval = RemoteGroupFastSync.syncInterval,
          onLinkClosed: (@Sendable (UUID, RemoteGroupLinkKind) -> Void)? = nil,
+         scope: @escaping @Sendable (RemoteGroupDevice) -> RemoteGroupSyncScope = { _ in .full },
          onReceive: @escaping @Sendable (Received) -> Void) {
         self.overlay = overlay
         self.coalesceDelay = coalesceDelay
         self.syncInterval = syncInterval
         self.onLinkClosed = onLinkClosed
+        self.scope = scope
         self.onReceive = onReceive
         observer = overlay.addObserver { [weak self] _ in self?.schedulePush() }
         let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -241,6 +248,11 @@ nonisolated final class RemoteGroupFastSync: @unchecked Sendable {
         }
     }
 
+    /// 有对端的范围变了（凭邀请连的设备进了组）：每条线路马上对一次 `sync`，补上之前没发的。
+    func resync() {
+        queue.async { [self] in syncAll() }
+    }
+
     /// 此刻连着的对端（测试、诊断用）。
     var connectedPeers: [UUID] {
         queue.sync { links.values.map(\.link.peer.id) }
@@ -274,8 +286,9 @@ nonisolated final class RemoteGroupFastSync: @unchecked Sendable {
 
     /// 把对端还没有的记录与墓碑推过去。
     private func push(_ snapshot: (items: [RemoteGroupOverlayItem], tombstones: [RemoteGroupTombstone]), to state: LinkState) {
-        let tombstones = snapshot.tombstones.filter { !state.peerDead.contains($0.key) }
-        let items = snapshot.items.filter { !state.peerHas.contains($0.digest) }
+        let allowed = scope(state.link.peer)
+        let tombstones = snapshot.tombstones.filter { !state.peerDead.contains($0.key) && allowed.allows(account: $0.account) }
+        let items = snapshot.items.filter { !state.peerHas.contains($0.digest) && allowed.allows(account: $0.account) }
         for batch in Self.batches(tombstones, size: { $0.account.utf8.count + 120 }) {
             send(.tombstones(batch), on: state)
         }
@@ -355,11 +368,19 @@ nonisolated final class RemoteGroupFastSync: @unchecked Sendable {
             let digests = records.map { Data(SHA256.hash(data: $0)) }
             // 先记「它有」再收：收下之后的那次推送不会把它们原样回给它。
             state.peerHas.formUnion(digests)
-            let ingest = overlay.ingest(records: records, tombstones: [], from: link.peer.id)
+            let allowed = scope(link.peer)
+            let accepted = allowed == .full ? records : records.filter { data in
+                RemoteGroupRecord.decode(data).map { allowed.allows(account: $0.account) } ?? false
+            }
+            guard !accepted.isEmpty else { return }
+            let ingest = overlay.ingest(records: accepted, tombstones: [], from: link.peer.id)
             report(ingest, from: link)
         case .tombstones(let tombstones):
             state.peerDead.formUnion(tombstones.map(\.key))
-            let ingest = overlay.ingest(records: [], tombstones: tombstones, from: link.peer.id)
+            let allowed = scope(link.peer)
+            let accepted = tombstones.filter { allowed.allows(account: $0.account) }
+            guard !accepted.isEmpty else { return }
+            let ingest = overlay.ingest(records: [], tombstones: accepted, from: link.peer.id)
             report(ingest, from: link)
         }
     }

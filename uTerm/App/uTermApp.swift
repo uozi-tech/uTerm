@@ -281,6 +281,11 @@ struct uTermApp: App {
             remoteMacs.pendingInvitation = invitation
             open(id: "welcome")
         }
+        UTermLifecycleDelegate.openGroupInvitation = { [deviceGroupService] invitation in
+            deviceGroupService.pendingInvitation = invitation
+            UserDefaults.standard.set(SettingsSection.remote.rawValue, forKey: SettingsTabSelection.key)
+            open(id: SettingsWindow.id)
+        }
         RemoteRelayUpdateMonitor.openSettings = {
             UTermLifecycleDelegate.showGUI()
             open(id: SettingsWindow.id)

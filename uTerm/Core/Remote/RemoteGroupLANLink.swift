@@ -13,6 +13,10 @@ import Foundation
 //    握手抄本的摘要)，两个方向各一把。共享秘密全 0 的拒掉。
 // 4. 之后每帧 ChaChaPoly，随机数是每个方向自己的帧序号（不随帧发送）：重放、乱序、丢帧、被改都解不开，直接断开。
 //    第一帧是证明帧（抄本摘要）：I 先发，R 核对过才回自己的；两边都核对过才收业务帧。
+//
+// 凭邀请连（`RemoteGroupInvitation`，不在同一 Apple ID 的新设备）：I 是新设备，hello 里多带邀请号与自己的整份条目。R 不要求它
+// 在钥匙串名册里，改为在发出去的邀请里找这个号（`RemoteGroupInviteBook.token`），找到才认、握手做完才占住（`bind`）；I 要连的 R 就是邀请人（公钥来自邀请）。
+// 两边都把令牌派生的秘密接在 X25519 共享秘密后面一起进 HKDF：没有令牌的一方算不出会话密钥、过不了证明帧。
 
 /// 握手与逐帧加密（纯函数，测试也拿它来造坏对端）。
 nonisolated enum RemoteGroupLANHandshake {
@@ -30,6 +34,10 @@ nonisolated enum RemoteGroupLANHandshake {
         /// 远控公钥（X25519 原始 32 字节）。
         var key: Data
         var nonce: Data
+        /// 凭邀请连时的邀请号（`RemoteGroupInvitation.id`）。老版本不认这个键，照旧按名册判，凭邀请的连接被拒。
+        var invite: Data?
+        /// 凭邀请连时本机的整份条目（对方名册里没有它）。
+        var device: RemoteGroupDevice?
     }
 
     /// 帧里明文的第一个字节。
@@ -45,14 +53,24 @@ nonisolated enum RemoteGroupLANHandshake {
         return Data(bytes)
     }
 
-    static func hello(_ device: RemoteGroupDevice, nonce: Data) throws -> Data {
-        try JSONEncoder().encode(Hello(v: version, id: device.id, key: device.publicKey, nonce: nonce))
+    static func hello(_ device: RemoteGroupDevice, nonce: Data, invite: Data? = nil) throws -> Data {
+        try RemoteGroupFormat.encoder().encode(Hello(v: version, id: device.id, key: device.publicKey, nonce: nonce,
+                                                     invite: invite, device: invite == nil ? nil : device))
     }
 
     static func parseHello(_ data: Data) -> Hello? {
-        guard let hello = try? JSONDecoder().decode(Hello.self, from: data), hello.v == version,
-              hello.key.count == RemoteGroupFormat.keyLength, hello.nonce.count == nonceLength else { return nil }
+        guard let hello = try? RemoteGroupFormat.decoder().decode(Hello.self, from: data), hello.v == version,
+              hello.key.count == RemoteGroupFormat.keyLength, hello.nonce.count == nonceLength,
+              hello.invite.map({ $0.count == RemoteGroupInvitation.idLength }) ?? true else { return nil }
         return hello
+    }
+
+    /// 凭邀请连来的那台：hello 带了邀请号和自己的条目，条目的 ID、公钥就是 hello 里报的，邀请还在、没被别的设备占住。
+    /// 返回它的条目与令牌派生的秘密。握手做完才占住邀请（`RemoteGroupInviteBook.bind`）。
+    static func invitedEntry(for hello: Hello, in invites: RemoteGroupInviteBook?) -> (RemoteGroupDevice, Data)? {
+        guard let invite = hello.invite, let device = hello.device, device.id == hello.id, device.publicKey == hello.key,
+              device.hasValidKeys, let token = invites?.token(for: invite, device: device) else { return nil }
+        return (device, RemoteGroupInvitation.handshakeSecret(token: token))
     }
 
     /// 钥匙串名册里这台设备的条目，并且公钥就是 hello 里报的那把。名册里同一个 ID 有几条（钥匙串圈里的人能写）时
@@ -69,8 +87,9 @@ nonisolated enum RemoteGroupLANHandshake {
     }
 
     /// `transcript` = 发起方的 hello 字节 ‖ 接受方的 hello 字节（线上的原样）。
+    /// `inviteSecret`：凭邀请连时令牌派生的秘密，接在共享秘密后面一起进 HKDF。
     static func keys(identityKey: Curve25519.KeyAgreement.PrivateKey, peerKey: Data, initiator: Hello, responder: Hello,
-                     transcript: Data, isInitiator: Bool) throws -> Keys {
+                     transcript: Data, isInitiator: Bool, inviteSecret: Data? = nil) throws -> Keys {
         guard let remote = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerKey),
               let secret = try? identityKey.sharedSecretFromKeyAgreement(with: remote) else {
             throw RemoteGroupLANError.handshake(String(localized: "对端公钥无效"))
@@ -79,9 +98,11 @@ nonisolated enum RemoteGroupLANHandshake {
         // 小阶点会让共享秘密退化成全 0，任何人都算得出来。
         guard bytes.contains(where: { $0 != 0 }) else { throw RemoteGroupLANError.handshake(String(localized: "共享秘密无效")) }
         let digest = Data(SHA256.hash(data: transcript))
+        let material = bytes + (inviteSecret ?? Data())
+        let mode = inviteSecret == nil ? "" : " invite"
         func derive(_ label: String) -> SymmetricKey {
-            HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: bytes), salt: initiator.nonce + responder.nonce,
-                                   info: Data("uTerm device-group lan v1 \(label) \(initiator.id.uuidString) \(responder.id.uuidString)".utf8) + digest,
+            HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: material), salt: initiator.nonce + responder.nonce,
+                                   info: Data("uTerm device-group lan v1\(mode) \(label) \(initiator.id.uuidString) \(responder.id.uuidString)".utf8) + digest,
                                    outputByteCount: 32)
         }
         let i2r = derive("i2r"), r2i = derive("r2i")
@@ -201,6 +222,10 @@ nonisolated final class RemoteGroupLANConnection: RemoteGroupPeerLink, @unchecke
     private let local: RemoteGroupDevice
     private let identityKey: Curve25519.KeyAgreement.PrivateKey
     private let trusted: @Sendable () -> [RemoteGroupDevice]
+    /// 发起方凭邀请连邀请人时的邀请。
+    private let ticket: RemoteGroupInviteTicket?
+    /// 接受方：本机发出去的邀请（凭邀请连来的设备在这里找）。
+    private let invites: RemoteGroupInviteBook?
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.group-lan")
     private var reader = RemoteGroupLANFrameReader()
     private var sendCipher: RemoteGroupLANCipher?
@@ -221,12 +246,15 @@ nonisolated final class RemoteGroupLANConnection: RemoteGroupPeerLink, @unchecke
     private var timer: DispatchSourceTimer?
 
     init(connection: NWConnection, role: Role, local: RemoteGroupDevice,
-         identityKey: Curve25519.KeyAgreement.PrivateKey, trusted: @escaping @Sendable () -> [RemoteGroupDevice]) {
+         identityKey: Curve25519.KeyAgreement.PrivateKey, trusted: @escaping @Sendable () -> [RemoteGroupDevice],
+         ticket: RemoteGroupInviteTicket? = nil, invites: RemoteGroupInviteBook? = nil) {
         self.connection = connection
         self.role = role
         self.local = local
         self.identityKey = identityKey
         self.trusted = trusted
+        self.ticket = ticket
+        self.invites = invites
     }
 
     /// 开始握手。成功调 `onEstablished`（之后断开走 `activate` 给的 `onClose`），失败调 `onFailed`，只调其一、一次。
@@ -291,7 +319,10 @@ nonisolated final class RemoteGroupLANConnection: RemoteGroupPeerLink, @unchecke
 
     private func sendHello() {
         do {
-            localHello = try RemoteGroupLANHandshake.hello(local, nonce: RemoteGroupLANHandshake.newNonce())
+            // 只有发起方报邀请号；接受方的 hello 照旧。
+            var invite: Data?
+            if case .initiator = role { invite = ticket?.id }
+            localHello = try RemoteGroupLANHandshake.hello(local, nonce: RemoteGroupLANHandshake.newNonce(), invite: invite)
             write(localHello)
         } catch {
             fail(error)
@@ -338,6 +369,11 @@ nonisolated final class RemoteGroupLANConnection: RemoteGroupPeerLink, @unchecke
             guard type == .proof, cipher.counter == 1, body == keys.proof else {
                 throw RemoteGroupLANError.handshake(String(localized: "对端证明不了算得出会话密钥"))
             }
+            // 凭邀请连来的：证明了手里有令牌，这时才占住邀请（两台同时拿同一个令牌连，后做完的断开）。
+            if case .responder = role, let invite = remoteHello?.invite, let peer = identityLock.withLock({ peerDevice }),
+               invites?.bind(id: invite, device: peer) != true {
+                throw RemoteGroupLANError.handshake(String(localized: "邀请无效或已过期"))
+            }
             if case .responder = role { sendSealed(.proof, keys.proof) }
             establish()
             return
@@ -363,8 +399,29 @@ nonisolated final class RemoteGroupLANConnection: RemoteGroupPeerLink, @unchecke
         if case .initiator(let expected) = role, hello.id != expected {
             throw RemoteGroupLANError.handshake(String(localized: "对端不是要连的那台"))
         }
-        guard let entry = RemoteGroupLANHandshake.trustedEntry(for: hello, in: trusted()) else {
-            throw RemoteGroupLANError.handshake(String(localized: "对端不在钥匙串名册里，或公钥对不上"))
+        let entry: RemoteGroupDevice
+        var inviteSecret: Data?
+        switch role {
+        case .initiator:
+            guard hello.invite == nil, let trustedEntry = RemoteGroupLANHandshake.trustedEntry(for: hello, in: trusted()) else {
+                throw RemoteGroupLANError.handshake(String(localized: "对端不在钥匙串名册里，或公钥对不上"))
+            }
+            entry = trustedEntry
+            inviteSecret = ticket?.secret
+        case .responder:
+            if hello.invite != nil {
+                // 带了邀请号就只按邀请认（发起方会把令牌混进密钥）：邀请没了、被别的设备占了，一律不认。
+                guard let (invited, secret) = RemoteGroupLANHandshake.invitedEntry(for: hello, in: invites) else {
+                    throw RemoteGroupLANError.handshake(String(localized: "邀请无效或已过期"))
+                }
+                entry = invited
+                inviteSecret = secret
+            } else {
+                guard let trustedEntry = RemoteGroupLANHandshake.trustedEntry(for: hello, in: trusted()) else {
+                    throw RemoteGroupLANError.handshake(String(localized: "对端不在钥匙串名册里，或公钥对不上"))
+                }
+                entry = trustedEntry
+            }
         }
         remoteHello = hello
         remoteHelloBytes = frame
@@ -379,7 +436,8 @@ nonisolated final class RemoteGroupLANConnection: RemoteGroupPeerLink, @unchecke
         let keys = try RemoteGroupLANHandshake.keys(identityKey: identityKey, peerKey: entry.publicKey,
                                                     initiator: isInitiator ? mine : hello,
                                                     responder: isInitiator ? hello : mine,
-                                                    transcript: transcript, isInitiator: isInitiator)
+                                                    transcript: transcript, isInitiator: isInitiator,
+                                                    inviteSecret: inviteSecret)
         self.keys = keys
         sendCipher = RemoteGroupLANCipher(key: keys.send)
         receiveCipher = RemoteGroupLANCipher(key: keys.receive)

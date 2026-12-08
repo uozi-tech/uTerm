@@ -159,8 +159,8 @@ struct RemoteOtherNearbyMacsList: View {
     }
 }
 
-/// 后置相机取景 + 二维码识别。`onCode` 返回 true = 收下了，停止识别。
-private struct QRCodeCamera: UIViewControllerRepresentable {
+/// 后置相机取景 + 二维码识别。`onCode` 返回 true = 收下了，停止识别。扫入组邀请（`RemoteGroupInviteScanner`）也用它。
+struct QRCodeCamera: UIViewControllerRepresentable {
     let onCode: (String) -> Bool
 
     func makeUIViewController(context: Context) -> Controller {

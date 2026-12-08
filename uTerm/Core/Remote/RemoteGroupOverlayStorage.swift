@@ -59,6 +59,7 @@ extension RemoteGroupRecord {
         case .remove(let remove): return remove.removedAt.date
         case .host(let host): return host.signedAt.date
         case .grant(let grant): return grant.signedAt.date
+        case .pass(let pass): return pass.signedAt.date
         }
     }
 
@@ -73,6 +74,7 @@ extension RemoteGroupRecord {
         case .remove: return "remove"
         case .host: return "host"
         case .grant: return "grant"
+        case .pass: return "pass"
         }
     }
 }

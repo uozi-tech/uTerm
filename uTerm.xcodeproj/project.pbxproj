@@ -391,6 +391,7 @@
 				Features/Settings/Views/ProvidersSettingsView.swift,
 				Features/Settings/Views/RemoteCapabilitiesGroup.swift,
 				Features/Settings/Views/RemoteControlSettingsView.swift,
+				Features/Settings/Views/RemoteGroupInviteViews.swift,
 				Features/Settings/Views/RemoteInternetGroup.swift,
 				Features/Settings/Views/RemoteMyDevicesGroup.swift,
 				Features/Settings/Views/RemotePairedDevicesGroup.swift,

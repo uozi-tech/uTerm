@@ -153,6 +153,9 @@ nonisolated final class RemoteGroupRelayNetworkControl: RemoteGroupRelayControl,
 ///   规则留一条（拨号的是 ID 小的那条，同一方拨的留新的）。和这台对端已经连着局域网时不拨（同步层也不让中继顶掉局域网）。
 /// - 两条控制连接各自 60 秒 ping 一次，20 秒没有回音就重连；断了按退避重连（1 秒起翻倍，最多 60 秒）。默认中继配置
 ///   每 30 秒看一眼，换了就全部重来；没有、或者是成员证书（注册不了主机）时整条线路不开。
+/// - **只拨**（`Options.dialOnly`）：凭邀请里的证书拨邀请人、凭通行证拨发证的组员（`RemoteGroupRelayCredential`）。
+///   不开信箱，配置可以是成员证书，本机总是先拨（对方拨不到本机）。每张证书一个这样的服务（证书只能连一台主机）。
+/// - 别的设备凭本机发出去的邀请拨进信箱（`invite` 那种 hello）时，在 `invites` 里核对。
 ///
 /// 状态都在自己的队列上，所有线路（`RemoteGroupRelaySession`）也由这个队列驱动。
 nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
@@ -192,11 +195,23 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
         var timing: Timing = .standard
         /// 网络一变就重连两条控制连接（App 里开；测试里关）。
         var watchesNetwork = false
+        /// 只拨、不开信箱：配置可以是成员证书，本机总是先拨。
+        var dialOnly = false
+        /// 只拨时凭这份邀请拨（握手里报邀请号、混令牌）。
+        var ticket: RemoteGroupInviteTicket?
 
         /// App 里用的：iCloud 钥匙串里的默认中继、钥匙串里的信箱钥匙、真实网络。
         static func live() -> Options {
             Options(config: { RemoteRelayConfigStore().load() }, mailboxKey: { try RemoteGroupMailbox.hostKey() },
                     dialer: RemoteGroupRelayNetworkDialer(), watchesNetwork: true)
+        }
+
+        /// 凭一张证书只拨一台（`RemoteGroupRelayCredential`）。
+        static func dialing(_ credential: RemoteGroupRelayCredential, dialer: any RemoteGroupRelayDialer = RemoteGroupRelayNetworkDialer(),
+                            timing: Timing = .standard, watchesNetwork: Bool = true) -> Options {
+            let config = credential.config
+            return Options(config: { config }, mailboxKey: { throw RemoteRelayError.notConfigured }, dialer: dialer,
+                           timing: timing, watchesNetwork: watchesNetwork, dialOnly: true, ticket: credential.ticket)
         }
     }
 
@@ -258,6 +273,8 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
     let mailboxID: UUID
     private let identityKey: Curve25519.KeyAgreement.PrivateKey
     private let trusted: @Sendable () -> [RemoteGroupDevice]
+    /// 本机发出去的邀请：凭它拨进信箱的设备在这里核对。
+    private let invites: RemoteGroupInviteBook?
     private let hasPreferredLink: @Sendable (UUID) -> Bool
     private let onLink: @Sendable (any RemoteGroupPeerLink) -> Void
     private let options: Options
@@ -295,13 +312,14 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
     nonisolated(unsafe) private var networkWatcher: RemoteNetworkWatcher?
 
     init(local: RemoteGroupDevice, identityKey: Curve25519.KeyAgreement.PrivateKey,
-         trusted: @escaping @Sendable () -> [RemoteGroupDevice], options: Options,
+         trusted: @escaping @Sendable () -> [RemoteGroupDevice], invites: RemoteGroupInviteBook? = nil, options: Options,
          hasPreferredLink: @escaping @Sendable (UUID) -> Bool = { _ in false },
          onLink: @escaping @Sendable (any RemoteGroupPeerLink) -> Void) {
         self.local = local
         mailboxID = RemoteGroupMailbox.hostID(for: local.id)
         self.identityKey = identityKey
         self.trusted = trusted
+        self.invites = invites
         self.options = options
         self.hasPreferredLink = hasPreferredLink
         self.onLink = onLink
@@ -441,7 +459,7 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
         let now = Date()
         if now.timeIntervalSince(configCheckedAt) >= timing.configInterval { refreshConfig(now: now) }
         guard config != nil else { return }
-        maintain(.mailbox, now: now)
+        if !options.dialOnly { maintain(.mailbox, now: now) }
         maintain(.client, now: now)
         if let control = client.control, now.timeIntervalSince(lastList) >= timing.listInterval {
             lastList = now
@@ -457,7 +475,14 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
         var usable: RemoteRelayConfig?
         let note: String
         if let loaded {
-            if loaded.isCertificate {
+            if options.dialOnly {
+                if loaded.isValid {
+                    usable = loaded
+                    note = "凭证书拨 \(loaded.endpointDescription)（只拨，不开信箱）"
+                } else {
+                    note = "证书无效，这条只拨的中继线路不开"
+                }
+            } else if loaded.isCertificate {
                 note = "默认中继只有成员证书，注册不了信箱，中继这条不开"
             } else if !loaded.isValid {
                 note = "默认中继的配置无效，中继这条不开"
@@ -729,6 +754,21 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
                 if resetsSent.count > Self.maxResets { resetsSent.removeFirst() }
                 emitFromMailbox(RemoteGroupRelayBox.reset(linkID: linkID).encoded(), session: session)
             }
+        case .invite(let hello, let invite, let device):
+            guard let from = message.from.flatMap(UUID.init(uuidString:)), !hasPreferredLink(from) else { return }
+            if let old = inbound.removeValue(forKey: session) { old.end(RemoteGroupRelayLinkError.replaced) }
+            guard inbound.values.filter({ !$0.isEstablished }).count < Self.maxInboundHandshakes else { return }
+            guard let link = RemoteGroupRelaySession.acceptInvited(
+                hello, invite: invite, device: device, from: from, session: session, local: local, identityKey: identityKey,
+                invites: invites, queue: queue, timing: timing.link,
+                emit: { [weak self] box in self?.emitFromMailbox(box, session: session) })
+            else {
+                AppLogger.debug("设备组：信箱收到凭邀请的 \(from.uuidString.prefix(8)) 拨号，邀请无效或已过期，不理",
+                                category: RemoteLog.category)
+                return
+            }
+            inbound[session] = link
+            begin(link)
         case .reply, .reset:
             break
         }
@@ -771,7 +811,8 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
                   now.timeIntervalSince(peer.lastDial) >= timing.minDialInterval,
                   !outbound.values.contains(where: { $0.peer.id == id }),
                   !inbound.values.contains(where: { $0.peer.id == id }) else { continue }
-            let leads = RemoteGroupLANService.leads(local.id, over: id)
+            // 只拨的：对方拨不到本机，本机先拨。
+            let leads = options.dialOnly || RemoteGroupLANService.leads(local.id, over: id)
             guard leads || now.timeIntervalSince(peer.onlineSince ?? now) >= timing.fallbackDialDelay else { continue }
             // 局域网连着：不拨（同步层也不会让中继顶掉它）。
             guard !hasPreferredLink(id) else { continue }
@@ -782,6 +823,7 @@ nonisolated final class RemoteGroupRelayService: @unchecked Sendable {
             peers[id]?.lastDial = now
             let link = RemoteGroupRelaySession(
                 dialing: entry, session: session, local: local, identityKey: identityKey, queue: queue, timing: timing.link,
+                ticket: options.dialOnly ? options.ticket : nil,
                 now: now, emit: { [weak self] box in self?.emitFromClient(box, session: session, to: id) })
             outbound[session] = link
             begin(link)

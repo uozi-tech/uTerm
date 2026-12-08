@@ -130,6 +130,53 @@ enum RemoteDeviceGroupCopy {
         return String(localized: "\(device.waitingHosts.count) 台 Mac 尚未撤销")
     }
 
+    // MARK: 邀请（不在同一 Apple ID 的设备，`RemoteDeviceGroup+Invite.swift`）
+
+    static let inviteHeader = String(localized: "其他 Apple ID 的设备")
+    static let inviteFooter = String(localized: "未登录同一 Apple ID、或未开启 iCloud 钥匙串的设备不会出现在上方，可用邀请加入。加入时仍需核对 6 位验证码。")
+    static let inviteAction = String(localized: "邀请设备…")
+    static let inviteRowTitle = String(localized: "邀请其他 Apple ID 的设备")
+    static let joinWithInviteRowTitle = String(localized: "用邀请加入")
+    static let inviteTitle = String(localized: "邀请设备加入")
+
+    static func inviteCaption(minutes: Int) -> String {
+        String(localized: "在要加入的设备上用 uTerm 扫描二维码，或打开此链接。对方会显示 6 位验证码，在本机输入即可。邀请 \(minutes) 分钟内有效。")
+    }
+
+    static let inviteLANOnly = String(localized: "本机未设置默认中继，对方需与本机连接同一局域网。")
+    static let copyLink = String(localized: "拷贝链接")
+    static let linkCopied = String(localized: "已拷贝")
+    static let pasteInviteTitle = String(localized: "用邀请加入设备组")
+    static let pasteInviteHint = String(localized: "粘贴组内设备出示的邀请链接（uterm://join…）。")
+    static let invalidInvite = String(localized: "这不是 uTerm 的设备组邀请。")
+
+    static func acceptTitle(_ invitation: RemoteGroupInvitation) -> String {
+        String(localized: "通过「\(invitation.inviter.name)」的邀请加入设备组？")
+    }
+
+    static func acceptMessage(_ invitation: RemoteGroupInvitation, leavesCurrentGroup: Bool) -> String {
+        let first = String(localized: "本机将显示 6 位验证码，在「\(invitation.inviter.name)」上输入后即可加入。")
+        return leavesCurrentGroup ? first + String(localized: "本机将离开当前的设备组。") : first
+    }
+
+    static func joiningVia(_ invitation: RemoteGroupInvitation) -> String {
+        String(localized: "正通过「\(invitation.inviter.name)」的邀请加入，请在该设备上输入验证码。")
+    }
+
+    static func invitationError(_ error: RemoteDeviceGroup.InvitationError, inviter: String) -> String {
+        switch error {
+        case .unavailable: return String(localized: "现在无法加入：本机正在加入其他设备组，或远程控制身份不可用。")
+        case .expired: return String(localized: "邀请已过期，请让对方重新出示。")
+        case .ownInvitation: return String(localized: "这是本机出示的邀请。")
+        case .alreadyMember: return String(localized: "「\(inviter)」已在本机的设备组中。")
+        }
+    }
+
+    static let inviteUnavailable = String(localized: "现在无法出示邀请：本机正在加入其他设备组、已被移出，或远程控制身份不可用。")
+    static let scanInviteTitle = String(localized: "扫描邀请二维码")
+    static let scanInviteHint = String(localized: "对准组内设备上显示的邀请二维码")
+    static let pasteInviteLink = String(localized: "粘贴邀请链接")
+
     // MARK: 弹窗（组员一侧输码）
 
     static func requestTitle(_ device: RemoteGroupDevice) -> String {

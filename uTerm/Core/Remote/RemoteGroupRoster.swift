@@ -449,6 +449,8 @@ nonisolated enum RemoteGroupRecord: Equatable, Sendable {
     case remove(RemoteGroupRemove)
     case host(RemoteGroupHost)
     case grant(RemoteGroupHostGrant)
+    /// 跨账号组员的中继通行证（`RemoteGroupInvitation.swift`）。
+    case pass(RemoteGroupRelayPass)
 
     static let version = 1
 
@@ -462,6 +464,7 @@ nonisolated enum RemoteGroupRecord: Equatable, Sendable {
         case .remove(let remove): return remove.account
         case .host(let host): return host.account
         case .grant(let grant): return grant.account
+        case .pass(let pass): return pass.account
         }
     }
 
@@ -478,6 +481,7 @@ nonisolated enum RemoteGroupRecord: Equatable, Sendable {
         var remove: RemoteGroupRemove?
         var host: RemoteGroupHost?
         var grant: RemoteGroupHostGrant?
+        var pass: RemoteGroupRelayPass?
     }
 
     func encoded() throws -> Data {
@@ -491,6 +495,7 @@ nonisolated enum RemoteGroupRecord: Equatable, Sendable {
         case .remove(let remove): envelope.record = "remove"; envelope.remove = remove
         case .host(let host): envelope.record = "host"; envelope.host = host
         case .grant(let grant): envelope.record = "grant"; envelope.grant = grant
+        case .pass(let pass): envelope.record = "pass"; envelope.pass = pass
         }
         return try RemoteGroupFormat.encoder().encode(envelope)
     }
@@ -552,6 +557,15 @@ nonisolated enum RemoteGroupRecord: Equatable, Sendable {
                   !grant.outcome.isEmpty, grant.relay.map({ !$0.isEmpty }) ?? true,
                   grant.hasValidSignature else { return nil }
             return .grant(grant)
+        case "pass":
+            // 不给自己发；证书与签名都要在。
+            guard let pass = envelope.pass, pass.publicKey.count == RemoteGroupFormat.keyLength,
+                  pass.signingKey.count == RemoteGroupFormat.keyLength,
+                  pass.signerKey.count == RemoteGroupFormat.keyLength,
+                  pass.signature.count == RemoteGroupFormat.signatureLength,
+                  pass.signer != pass.deviceID, pass.signerKey != pass.signingKey, !pass.relay.isEmpty,
+                  !pass.relayID.isEmpty, pass.hasValidSignature else { return nil }
+            return .pass(pass)
         default:
             return nil
         }
@@ -568,6 +582,7 @@ nonisolated struct RemoteGroupSnapshot: Equatable, Sendable {
     var removes: [RemoteGroupRemove] = []
     var hosts: [RemoteGroupHost] = []
     var grants: [RemoteGroupHostGrant] = []
+    var passes: [RemoteGroupRelayPass] = []
 
     func device(_ id: UUID) -> RemoteGroupDevice? {
         devices.first { $0.id == id }
@@ -602,6 +617,7 @@ nonisolated struct RemoteGroupRoster: Sendable {
             case .remove(let remove): snapshot.removes.append(remove)
             case .host(let host): snapshot.hosts.append(host)
             case .grant(let grant): snapshot.grants.append(grant)
+            case .pass(let pass): snapshot.passes.append(pass)
             }
         }
         return snapshot

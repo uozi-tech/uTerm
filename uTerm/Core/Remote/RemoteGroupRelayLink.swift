@@ -19,6 +19,9 @@ import Foundation
 // 5. 中继一帧最长 64 KiB（整条 JSON），同步层一条消息最大 48 KiB、base64 之后放不进。所以一条消息切成每片 30 KiB
 //    明文的几片，前面的片标「还有」，收齐了才交出去：对同步层仍是一帧进一帧出。
 //
+// 凭邀请拨（`RemoteGroupInvitation`，不在同一 Apple ID 的新设备拨邀请人的信箱）：hello 换成 invite，多带邀请号和 C 的整份条目；
+// M 不在名册里找 C，改在本机发出去的邀请里找这个号（`RemoteGroupInviteBook.token`），握手做完才占住（`bind`）。两边把令牌派生的秘密接在共享秘密后面进 HKDF。
+//
 // 信箱重连后，C 还在旧链路号上发的密封帧 M 不认识：M 回一个不加密的 reset（只带链路号），C 收到就断开重拨。
 // 能往这个 session 里写的只有中继和信箱本身（session 归拨号的那条连接，见 relay/PROTOCOL.md），它们本来就能掐断。
 
@@ -73,18 +76,22 @@ nonisolated enum RemoteGroupRelayBox: Equatable, Sendable {
     case sealed(linkID: Data, body: Data)
     /// 信箱不认识这个链路号（信箱重连过）：C 断开重拨。不加密。
     case reset(linkID: Data)
+    /// 凭邀请拨的 hello：多带邀请号与 C 的条目（`RemoteGroupDevice` 的 JSON）。
+    case invite(RemoteGroupRelayHello, invite: Data, device: Data)
 
     static let version: UInt8 = 1
     static let linkIDLength = 8
     static let nonceLength = 32
+    /// invite 里条目最多多大。
+    static let maxDeviceLength = 2048
 
     private enum Tag: UInt8 {
-        case hello = 1, reply, sealed, reset
+        case hello = 1, reply, sealed, reset, invite
     }
 
     var linkID: Data {
         switch self {
-        case .hello(let hello): return hello.linkID
+        case .hello(let hello), .invite(let hello, _, _): return hello.linkID
         case .reply(let linkID, _), .sealed(let linkID, _), .reset(let linkID): return linkID
         }
     }
@@ -99,6 +106,9 @@ nonisolated enum RemoteGroupRelayBox: Equatable, Sendable {
             return Data([Tag.sealed.rawValue]) + linkID + body
         case .reset(let linkID):
             return Data([Tag.reset.rawValue]) + linkID
+        case .invite(let hello, let invite, let device):
+            return Data([Tag.invite.rawValue, Self.version]) + hello.linkID + hello.nonce + hello.clientKey + hello.ownerKey
+                + invite + device
         }
     }
 
@@ -123,6 +133,14 @@ nonisolated enum RemoteGroupRelayBox: Equatable, Sendable {
         case .reset:
             guard bytes.count == 1 + linkIDLength else { return nil }
             return .reset(linkID: slice(1, linkIDLength))
+        case .invite:
+            let fixed = 2 + linkIDLength + nonceLength + 2 * keyLength + RemoteGroupInvitation.idLength
+            guard bytes.count > fixed, bytes.count <= fixed + maxDeviceLength, bytes[1] == version else { return nil }
+            let hello = RemoteGroupRelayHello(linkID: slice(2, linkIDLength), nonce: slice(2 + linkIDLength, nonceLength),
+                                              clientKey: slice(2 + linkIDLength + nonceLength, keyLength),
+                                              ownerKey: slice(2 + linkIDLength + nonceLength + keyLength, keyLength))
+            return .invite(hello, invite: slice(fixed - RemoteGroupInvitation.idLength, RemoteGroupInvitation.idLength),
+                           device: Data(bytes[fixed...]))
         }
     }
 
@@ -168,8 +186,9 @@ nonisolated enum RemoteGroupRelayHandshake {
             + RemoteGroupFormat.uuidBytes(client) + RemoteGroupFormat.uuidBytes(owner) + hello + reply
     }
 
+    /// `inviteSecret`：凭邀请拨时令牌派生的秘密，接在共享秘密后面一起进 HKDF。
     static func keys(identityKey: Curve25519.KeyAgreement.PrivateKey, peerKey: Data, clientNonce: Data, mailboxNonce: Data,
-                     transcript: Data, isClient: Bool) throws -> Keys {
+                     transcript: Data, isClient: Bool, inviteSecret: Data? = nil) throws -> Keys {
         guard let remote = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerKey),
               let secret = try? identityKey.sharedSecretFromKeyAgreement(with: remote) else {
             throw RemoteGroupRelayLinkError.handshake(String(localized: "对端公钥无效"))
@@ -178,9 +197,11 @@ nonisolated enum RemoteGroupRelayHandshake {
         // 小阶点会让共享秘密退化成全 0，任何人都算得出来。
         guard bytes.contains(where: { $0 != 0 }) else { throw RemoteGroupRelayLinkError.handshake(String(localized: "共享秘密无效")) }
         let digest = Data(SHA256.hash(data: transcript))
+        let material = bytes + (inviteSecret ?? Data())
+        let mode = inviteSecret == nil ? "" : " invite"
         func derive(_ direction: String) -> SymmetricKey {
-            HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: bytes), salt: clientNonce + mailboxNonce,
-                                   info: Data("uterm-group-sync-v1 relay \(direction)".utf8) + digest, outputByteCount: 32)
+            HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: material), salt: clientNonce + mailboxNonce,
+                                   info: Data("uterm-group-sync-v1 relay\(mode) \(direction)".utf8) + digest, outputByteCount: 32)
         }
         let c2m = derive("c2m"), m2c = derive("m2c")
         let proof = Data(SHA256.hash(data: Data("uTerm device-group relay proof v1".utf8) + digest))
@@ -293,6 +314,11 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
     private let queue: DispatchQueue
     private let timing: Timing
     private let emit: (Data) -> Void
+    /// 拨的一方凭邀请拨时的邀请；信箱一方是凭邀请拨进来时令牌派生的秘密。
+    private let ticket: RemoteGroupInviteTicket?
+    private let inviteSecret: Data?
+    /// 信箱一方：凭这份邀请拨进来的。握手做完才占住它（`RemoteGroupInviteBook.bind`）。
+    private var acceptedInvite: (id: Data, book: RemoteGroupInviteBook)?
     private let startedAt: Date
     private var hello: Data?
     private var nonce: Data
@@ -315,8 +341,10 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
     /// 拨的一方：往 `peer` 的信箱拨（`peer` 必须是钥匙串名册里的条目）。`start` 时发 hello。
     init(dialing peer: RemoteGroupDevice, session: String, local: RemoteGroupDevice,
          identityKey: Curve25519.KeyAgreement.PrivateKey, queue: DispatchQueue, timing: Timing = .standard,
-         now: Date = Date(), emit: @escaping (Data) -> Void) {
+         ticket: RemoteGroupInviteTicket? = nil, now: Date = Date(), emit: @escaping (Data) -> Void) {
         role = .client
+        self.ticket = ticket
+        inviteSecret = ticket?.secret
         self.peer = peer
         self.session = session
         linkID = RemoteGroupRelayBox.random(RemoteGroupRelayBox.linkIDLength)
@@ -334,8 +362,10 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
 
     private init(accepting hello: RemoteGroupRelayHello, helloBytes: Data, from peer: RemoteGroupDevice, session: String,
                  local: RemoteGroupDevice, identityKey: Curve25519.KeyAgreement.PrivateKey, queue: DispatchQueue,
-                 timing: Timing, now: Date, emit: @escaping (Data) -> Void) throws {
+                 timing: Timing, inviteSecret: Data? = nil, now: Date, emit: @escaping (Data) -> Void) throws {
         role = .mailbox
+        ticket = nil
+        self.inviteSecret = inviteSecret
         self.peer = peer
         self.session = session
         linkID = hello.linkID
@@ -355,7 +385,8 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
                                                               hello: helloBytes, reply: reply)
         try installKeys(RemoteGroupRelayHandshake.keys(identityKey: identityKey, peerKey: peer.publicKey,
                                                        clientNonce: hello.nonce, mailboxNonce: nonce,
-                                                       transcript: transcript, isClient: false))
+                                                       transcript: transcript, isClient: false,
+                                                       inviteSecret: inviteSecret))
     }
 
     /// 信箱收到一个 hello：拨号的那台（`from`，信令外层的设备 ID）在钥匙串名册里、公钥就是 hello 里那把、它以为的本机
@@ -372,6 +403,25 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
                                             queue: queue, timing: timing, now: now, emit: emit)
     }
 
+    /// 信箱收到凭邀请拨的 hello：条目的 ID 是信令外层的 `from`、公钥就是 hello 里那把，它以为的本机公钥也对，邀请还在、
+    /// 没被别的设备占住，才建一条；否则返回 nil，什么都不回。
+    static func acceptInvited(_ hello: RemoteGroupRelayHello, invite: Data, device: Data, from: UUID, session: String,
+                              local: RemoteGroupDevice, identityKey: Curve25519.KeyAgreement.PrivateKey,
+                              invites: RemoteGroupInviteBook?, queue: DispatchQueue, timing: Timing = .standard,
+                              now: Date = Date(), emit: @escaping (Data) -> Void) -> RemoteGroupRelaySession? {
+        guard from != local.id, hello.ownerKey == local.publicKey,
+              let entry = try? RemoteGroupFormat.decoder().decode(RemoteGroupDevice.self, from: device),
+              entry.id == from, entry.publicKey == hello.clientKey, entry.hasValidKeys,
+              let invites, let token = invites.token(for: invite, device: entry) else { return nil }
+        let bytes = RemoteGroupRelayBox.invite(hello, invite: invite, device: device).encoded()
+        let link = try? RemoteGroupRelaySession(accepting: hello, helloBytes: bytes, from: entry, session: session, local: local,
+                                                identityKey: identityKey, queue: queue, timing: timing,
+                                                inviteSecret: RemoteGroupInvitation.handshakeSecret(token: token),
+                                                now: now, emit: emit)
+        link?.acceptedInvite = (invite, invites)
+        return link
+    }
+
     // MARK: - 拥有者（在 queue 上调）
 
     /// 开始握手。成功调 `onEstablished`；无论成败，结束时调一次 `onEnded`（成功之后断开也是）。
@@ -382,8 +432,14 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
         self.onEnded = onEnded
         switch role {
         case .client:
-            let bytes = RemoteGroupRelayBox.hello(RemoteGroupRelayHello(
-                linkID: linkID, nonce: nonce, clientKey: local.publicKey, ownerKey: peer.publicKey)).encoded()
+            let greeting = RemoteGroupRelayHello(linkID: linkID, nonce: nonce, clientKey: local.publicKey,
+                                                 ownerKey: peer.publicKey)
+            let bytes: Data
+            if let ticket, let device = try? RemoteGroupFormat.encoder().encode(local) {
+                bytes = RemoteGroupRelayBox.invite(greeting, invite: ticket.id, device: device).encoded()
+            } else {
+                bytes = RemoteGroupRelayBox.hello(greeting).encoded()
+            }
             hello = bytes
             write(bytes)
         case .mailbox:
@@ -399,7 +455,7 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
         lastReceived = now
         do {
             switch box {
-            case .hello:
+            case .hello, .invite:
                 throw RemoteGroupRelayLinkError.handshake(String(localized: "多余的 hello"))
             case .reply(_, let mailboxNonce):
                 guard role == .client, keys == nil, let hello else { throw RemoteGroupRelayLinkError.handshake(String(localized: "多余的 reply")) }
@@ -407,7 +463,8 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
                                                                       hello: hello, reply: box.encoded())
                 try installKeys(RemoteGroupRelayHandshake.keys(identityKey: identityKey, peerKey: peer.publicKey,
                                                                clientNonce: nonce, mailboxNonce: mailboxNonce,
-                                                               transcript: transcript, isClient: true))
+                                                               transcript: transcript, isClient: true,
+                                                               inviteSecret: inviteSecret))
             case .sealed(_, let body):
                 try handleSealed(body)
             case .reset:
@@ -507,6 +564,10 @@ nonisolated final class RemoteGroupRelaySession: RemoteGroupPeerLink, @unchecked
                 throw RemoteGroupRelayLinkError.handshake(String(localized: "对端证明不了算得出会话密钥"))
             }
             if role == .client { sendSealed(.proof, keys.proof) }
+            // 凭邀请拨进来的：证明了手里有令牌，这时才占住邀请（两台同时拿同一个令牌拨，后做完的断开）。
+            if let accepted = acceptedInvite, !accepted.book.bind(id: accepted.id, device: peer) {
+                throw RemoteGroupRelayLinkError.handshake(String(localized: "邀请无效或已过期"))
+            }
             return establish()
         }
         switch type {

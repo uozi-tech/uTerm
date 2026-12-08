@@ -146,11 +146,29 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private static var pendingPairingLink: RemotePairingInvitation?
+    /// 打开了设备组的入组邀请（`uterm://join`）：交给设备组、开设置的「远程控制」那一页确认。冷启动时同样先存着。
+    static var openGroupInvitation: ((RemoteGroupInvitation) -> Void)? {
+        didSet {
+            guard let openGroupInvitation, let pending = pendingGroupInvitation else { return }
+            pendingGroupInvitation = nil
+            openGroupInvitation(pending)
+        }
+    }
+    private static var pendingGroupInvitation: RemoteGroupInvitation?
     private static let backgroundedWindows = BackgroundedWindows()
 
-    /// 在这里接住链接，SwiftUI 就不会为它另开一个窗口。只认配对邀请，别的 `uterm://` 链接不处理。
+    /// 在这里接住链接，SwiftUI 就不会为它另开一个窗口。只认配对邀请与入组邀请，别的 `uterm://` 链接不处理。
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
+            if let invitation = RemoteGroupInvitation(scanned: url.absoluteString) {
+                Self.showGUI()
+                if let open = Self.openGroupInvitation {
+                    open(invitation)
+                } else {
+                    Self.pendingGroupInvitation = invitation
+                }
+                continue
+            }
             guard let invitation = RemotePairingInvitation(scanned: url.absoluteString) else { continue }
             Self.showGUI()
             if let open = Self.openPairingLink {

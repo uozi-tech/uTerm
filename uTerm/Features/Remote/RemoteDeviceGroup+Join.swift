@@ -35,10 +35,11 @@ extension RemoteDeviceGroup {
         publish(state, roster.load())
     }
 
-    /// 取消加入，或看过结果之后关掉。
+    /// 取消加入，或看过结果之后关掉。凭邀请加入、还没核对通过时，邀请一起收起。
     func cancelJoin() {
         if let candidate { roster.delete(account: candidate.join.account) }
         candidate = nil
+        if joinState != .joined { setInvitation(nil) }
         updateJoinState(nil)
     }
 

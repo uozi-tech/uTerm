@@ -113,6 +113,32 @@ final class RemoteGroupLANLinkTests: XCTestCase {
         XCTAssertTrue(mac.channel.sync.connectedPeers.isEmpty)
     }
 
+    /// 只看到邀请号（局域网上是明文）、手里没有令牌：Mac 回了 hello，但它做不出证明帧，邀请不会被它占住。
+    func test_knowing_only_the_invite_number_does_not_claim_the_invitation() async throws {
+        let mac = side("Mac")
+        try mac.keychain.put(.device(mac.device))
+        let issued = mac.channel.invites.issue()
+        let id = RemoteGroupInvitation.id(for: issued.token)
+        let identity = Curve25519.KeyAgreement.PrivateKey()
+        let sniffer = FastSyncFixtures.device("Sniffer", identity: identity)
+        let client = try await RawLANClient.connect(port: port(of: mac))
+        client.send(try RemoteGroupLANHandshake.hello(sniffer, nonce: RemoteGroupLANHandshake.newNonce(), invite: id))
+        guard case .frame(let theirs) = await client.read() else { return XCTFail("邀请号对得上：Mac 回 hello") }
+        XCTAssertEqual(RemoteGroupLANHandshake.parseHello(theirs)?.id, mac.device.id)
+        // 不带令牌算出来的证明帧：Mac 解不开，断开。
+        let mine = try XCTUnwrap(RemoteGroupLANHandshake.parseHello(client.sentPayloads[0]))
+        let keys = try RemoteGroupLANHandshake.keys(identityKey: identity, peerKey: mac.device.publicKey, initiator: mine,
+                                                    responder: try XCTUnwrap(RemoteGroupLANHandshake.parseHello(theirs)),
+                                                    transcript: client.sentPayloads[0] + theirs, isInitiator: true)
+        var cipher = RemoteGroupLANCipher(key: keys.send)
+        client.send(try cipher.seal(Data([RemoteGroupLANHandshake.FrameType.proof.rawValue]) + keys.proof))
+        let reply = await client.readSkippingFrames()
+        XCTAssertEqual(reply, .closed)
+        XCTAssertTrue(mac.channel.sync.connectedPeers.isEmpty)
+        XCTAssertNil(mac.channel.invites.active.first?.guest, "没占住：真正的新设备照样能用这份邀请")
+        XCTAssertNotNil(mac.channel.invites.token(for: id, device: FastSyncFixtures.device("iPhone")))
+    }
+
     func test_a_hello_whose_key_differs_from_the_roster_entry_is_refused() async throws {
         let mac = side("Mac")
         let phone = FastSyncFixtures.device("iPhone")

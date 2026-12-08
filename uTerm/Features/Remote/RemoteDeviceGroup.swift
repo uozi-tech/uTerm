@@ -14,6 +14,8 @@ import Observation
 ///    收别的组员写给本机的 `grant`；
 /// 7. 移除之后（§7.3，`RemoteDeviceGroup+Revoke.swift`）：请本机配对过的 Mac 撤销被移除的设备（先于开通），
 ///    拿掉只凭被移除的组员开通才记下的 Mac；本机是 Mac 时把组员记成自己的主控端（`RemoteDeviceGroup+LocalHost.swift`）。
+/// 8. 邀请入组（`RemoteDeviceGroup+Invite.swift`）：本机拿着的邀请什么时候收起；给钥匙串里没有的组员发中继通行证，
+///    收别的组员发给本机的。
 ///
 /// 每一跳都是 iCloud 钥匙串同步，几秒到几十秒。
 @MainActor
@@ -93,6 +95,10 @@ final class RemoteDeviceGroup {
     private(set) var pairedHostIDs: Set<UUID> = []
     /// 写不进名册或本机钥匙串（多半是钥匙串不可用）。
     var storageError: String?
+    /// 本机正凭这份邀请加入（新设备一侧，`accept(_:)`）。进组、对方确认过之后，或过期、取消时收起。
+    private(set) var invitation: RemoteGroupInvitation?
+    /// 快通道要开的只拨中继线路：邀请里的证书、别的组员发给本机的通行证（每轮重算，`RemoteDeviceGroup+Invite.swift`）。
+    private(set) var relayCredentials: [RemoteGroupRelayCredential] = []
 
     var isInGroup: Bool { members.contains { !$0.isLocal } }
 
@@ -104,6 +110,13 @@ final class RemoteDeviceGroup {
     @ObservationIgnored let roster: RemoteGroupRoster
     @ObservationIgnored let store: RemoteGroupLocalStore
     @ObservationIgnored let now: () -> Date
+    /// 本机发出去的邀请（快通道的握手也查它）。
+    @ObservationIgnored let invites: RemoteGroupInviteBook
+    /// 默认中继（签邀请里的证书、发通行证）。测试里换掉。
+    @ObservationIgnored var relayConfig: () -> RemoteRelayConfig? = { RemoteRelayConfigStore().load() }
+    /// 凭邀请进组之后还留着的那张证书（不带邀请，按组员身份拨邀请人）：邀请人的通行证到之前别断了中继这条，
+    /// 不然通行证就送不过来。通行证到了、证书过期了就不要（`RemoteDeviceGroup+Invite.swift`）。只在内存。
+    @ObservationIgnored var retainedRelay: RemoteGroupRelayCredential?
     /// 本机作为新设备、当前这个数。只在内存：App 重开后旧数作废（名册里的 `join` 会被清掉），要重新点「加入」。
     @ObservationIgnored var candidate: CandidateSession?
     /// 本机作为新设备回出去、还没等到对方 `admit` 的 `done`：名册里被删了或被改了就重写。
@@ -138,8 +151,9 @@ final class RemoteDeviceGroup {
     init(local: RemoteGroupDevice, signingKey: Curve25519.Signing.PrivateKey,
          identityKey: Curve25519.KeyAgreement.PrivateKey? = nil,
          roster: RemoteGroupRoster = RemoteGroupRoster(), store: RemoteGroupLocalStore = RemoteGroupLocalStore(),
-         now: @escaping () -> Date = Date.init) {
+         invites: RemoteGroupInviteBook = RemoteGroupInviteBook(), now: @escaping () -> Date = Date.init) {
         self.local = local
+        self.invites = invites
         self.signingKey = signingKey
         // 和本机条目里的公钥不是一对就当没有：封出去的包对方打不开，收到的也打不开。
         self.identityKey = identityKey.flatMap { $0.publicKey.rawRepresentation == local.publicKey ? $0 : nil }
@@ -209,6 +223,8 @@ final class RemoteDeviceGroup {
         cleanUp(snapshot, state)
         // 刚认下的新设备也在 state 里：这一轮就去问 Mac，不等下一轮。
         syncHosts(snapshot, &state)
+        syncInvitation(state)
+        syncPasses(snapshot, state)
         publish(state, snapshot)
     }
 
@@ -322,6 +338,8 @@ final class RemoteDeviceGroup {
         persist(state)
         sentDone = nil
         admittedJoins = [:]
+        retainedRelay = nil
+        setInvitation(nil)
         publish(state, roster.load())
     }
 
@@ -426,6 +444,14 @@ final class RemoteDeviceGroup {
     /// 本机配对过的 Mac 只在变了时才写。
     func setPairedHostIDs(_ ids: Set<UUID>) {
         if ids != pairedHostIDs { pairedHostIDs = ids }
+    }
+
+    func setInvitation(_ value: RemoteGroupInvitation?) {
+        if value != invitation { invitation = value }
+    }
+
+    func setRelayCredentials(_ value: [RemoteGroupRelayCredential]) {
+        if value != relayCredentials { relayCredentials = value }
     }
 
     /// 「已移除的设备」只在变了时才写。

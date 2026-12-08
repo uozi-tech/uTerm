@@ -65,6 +65,7 @@ struct MobileApp: App {
                 .modifier(RemoteRelayLinkHandler())
                 .modifier(RemotePairingLinkHandler())
                 .modifier(RemoteGroupJoinHandler())
+                .modifier(RemoteGroupInviteLinkHandler())
                 .environment(lanSync)
                 .environment(remoteMacs)
                 .environment(deviceGroupService)

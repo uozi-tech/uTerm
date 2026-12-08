@@ -26,6 +26,8 @@ final class RemoteDeviceGroupService {
     private(set) var model: RemoteDeviceGroup?
     /// 你在弹窗上点了「关闭」时那个请求的状态：状态没变就不再弹（比如「正在核对」），变了（输错了、要输新数）再弹。
     private(set) var hiddenRequests: [UUID: RemoteDeviceGroup.JoinRequest.Status] = [:]
+    /// 打开了一份入组邀请（`uterm://join` 链接、扫码、粘贴），等你确认要不要凭它加入。界面确认后调 `acceptInvitation`。
+    var pendingInvitation: RemoteGroupInvitation?
 
     @ObservationIgnored private let makeModel: (_ createsIdentity: Bool) -> RemoteDeviceGroup?
     /// 给模型建快通道（App 里是 `RemoteGroupFastChannel.live`，测试宿主里返回 nil）。参数二：收到新东西时调。
@@ -165,6 +167,25 @@ final class RemoteDeviceGroupService {
         return true
     }
 
+    // MARK: - 邀请入组
+
+    /// 出示一份邀请（本机是组员，或还只有自己一台）。快通道要开着，邀请才连得进来。
+    func makeInvitation() throws(RemoteDeviceGroup.InvitationError) -> RemoteGroupInvitation {
+        guard let model = ensureModel() else { throw .unavailable }
+        let invitation = try model.makeInvitation()
+        wakeUp()
+        return invitation
+    }
+
+    /// 凭邀请加入（你确认过之后）。
+    func acceptInvitation(_ invitation: RemoteGroupInvitation) throws(RemoteDeviceGroup.InvitationError) {
+        pendingInvitation = nil
+        guard let model = ensureModel() else { throw .unavailable }
+        try model.accept(invitation)
+        updateFastChannel()
+        poke()
+    }
+
     // MARK: - 轮询
 
     var interval: Duration {
@@ -192,7 +213,15 @@ final class RemoteDeviceGroupService {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.fastReceived() } }
         }
         fastChannel = channel
+        updateFastChannel()
         channel?.start()
+    }
+
+    /// 把组员、本机拿着的邀请、只拨的中继线路交给快通道（每读一轮名册一次）。
+    private func updateFastChannel() {
+        guard let model, let fastChannel else { return }
+        fastChannel.update(members: model.memberDevices, invitations: model.fastChannelInvitations,
+                           credentials: model.relayCredentials)
     }
 
     /// 别的设备经快通道送来了新记录：马上读一次，下一拍也提前（加入的下一步可能就在里面）。刚连上补齐时一下来好几批，
@@ -221,6 +250,7 @@ final class RemoteDeviceGroupService {
     private func refresh() {
         guard let model else { return }
         model.refresh()
+        updateFastChannel()
         // 核对通过的请求收起来：弹窗已经关了，名单里看得到它。不收的话它一直在列表里，轮询也一直是快的。
         for request in model.joinRequests where request.status == .admitted {
             model.dismissJoin(request.id)

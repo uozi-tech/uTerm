@@ -44,6 +44,7 @@ struct RemoteMyDevicesGroup: View {
         } message: {
             Text(RemoteDeviceGroupCopy.leaveMessage)
         }
+        .modifier(RemoteGroupInviteConfirmation())
         if let model, model.isInGroup, !model.isSelfRemoved, !model.pendingHosts.isEmpty {
             SettingsGroup(title: RemoteDeviceGroupCopy.pendingHostsHeader, footer: RemoteDeviceGroupCopy.pendingHostsFooter) {
                 ForEach(model.pendingHosts) { host in
@@ -77,6 +78,9 @@ struct RemoteMyDevicesGroup: View {
                     }
                 }
             }
+        }
+        if model != nil {
+            RemoteGroupInviteGroup()
         }
     }
 
@@ -131,7 +135,8 @@ struct RemoteMyDevicesGroup: View {
     private func joinProgress(_ model: RemoteDeviceGroup) -> some View {
         switch model.joinState {
         case .showingCode(let code, let attemptsLeft):
-            SettingsCenteredBlock(caption: RemoteDeviceGroupCopy.codeCaption(attemptsLeft: attemptsLeft)) {
+            SettingsCenteredBlock(caption: model.invitation.map(RemoteDeviceGroupCopy.joiningVia)
+                                  ?? RemoteDeviceGroupCopy.codeCaption(attemptsLeft: attemptsLeft)) {
                 VStack(spacing: 10) {
                     Text(RemoteDeviceGroupCopy.codeTitle)
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(UD.text)
