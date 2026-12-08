@@ -42,6 +42,21 @@ final class RemoteComputerUseProtocolTests: XCTestCase {
         XCTAssertEqual(RemoteComputerUseRequest(action: .cursor, settleMillis: -5).settle, 0)
     }
 
+    /// 老主控端发的请求没有 `consentConfirmed`：解成 nil（没确认）；带上的原样往返。
+    func test_consent_confirmation_is_optional_and_round_trips() throws {
+        var request = RemoteComputerUseRequest(action: .key(combo: "return", repeatCount: 1))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: RemoteJSON.encode(request)) as? [String: Any])
+        XCTAssertNil(json["consentConfirmed"], "没确认时不写这个字段，老被控端照旧解得开")
+        json.removeValue(forKey: "consentConfirmed")
+        let old = try RemoteJSON.decode(RemoteComputerUseRequest.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.consentConfirmed)
+        request.consentConfirmed = true
+        let decoded = try RemoteJSON.decode(RemoteComputerUseRequest.self, from: RemoteJSON.encode(request))
+        XCTAssertEqual(decoded.consentConfirmed, true)
+        XCTAssertEqual(RemoteComputerUseError.Code.consentPrompt, "consent_prompt")
+        XCTAssertEqual(ControlErrorCode.consent_denied.rawValue, "consent_denied")
+    }
+
     func test_missing_fields_decode_with_defaults_and_unknown_enums_degrade() throws {
         let shot = try JSONDecoder().decode(RemoteComputerUseShot.self, from: Data("{}".utf8))
         XCTAssertEqual(shot, RemoteComputerUseShot())

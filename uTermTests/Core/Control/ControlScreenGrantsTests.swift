@@ -241,4 +241,99 @@ final class ControlScreenGrantsTests: XCTestCase {
         await grants.respond(pending.id, allow: true)
         _ = try await task.value
     }
+
+    // MARK: 系统授权框的确认
+
+    private func approveSession(_ grants: ControlScreenGrants, mac: String = "mac-1") async throws {
+        let task = Task { try await grants.authorize(macID: mac, macName: "工作室", caller: self.claude) }
+        await grants.respond(try await requirePending(grants).id, allow: true)
+        _ = try await task.value
+    }
+
+    func test_consent_allow_lets_only_that_one_action_through() async throws {
+        let (grants, _) = makeGrants()
+        try await approveSession(grants)
+        var unlockResults = [false]
+        grants.confirmUnlocked = { unlockResults.isEmpty ? true : unlockResults.removeFirst() }
+        let shot = Data("box".utf8)
+        let context = ControlRequestContext(fileDescriptors: [], peerPID: 500)
+        let waiting = Task {
+            try await ControlRequestContext.$current.withValue(context) {
+                try await grants.confirm(macID: "mac-1", macName: "工作室", caller: self.claude,
+                                         action: "点按截图上的 (10, 20)", image: shot)
+            }
+        }
+        let pending = try await requirePending(grants)
+        XCTAssertEqual(pending.kind, .consent(action: "点按截图上的 (10, 20)", image: shot))
+        XCTAssertEqual(pending.caller, claude)
+        let line = try XCTUnwrap(context.drainProgress())
+        let body = try JSONSerialization.jsonObject(with: line) as? [String: Any]
+        XCTAssertEqual(body?["notice"] as? String, "awaiting_consent")
+
+        await grants.respond(pending.id, allow: true)
+        XCTAssertNotNil(grants.pending, "应用锁没解开：确认不生效")
+        await grants.respond(pending.id, allow: true)
+        let outcome = try await waiting.value
+        XCTAssertEqual(outcome, .allowed)
+        XCTAssertNil(grants.pending)
+        XCTAssertEqual(grants.grants["mac-1"]?.caller, claude, "确认不改会话的授权")
+
+        // 下一个动作再问一次：确认不缓存。
+        let next = Task {
+            try await grants.confirm(macID: "mac-1", macName: "工作室", caller: self.claude, action: "按 return", image: nil)
+        }
+        let again = try await requirePending(grants)
+        XCTAssertNotEqual(again.id, pending.id)
+        XCTAssertEqual(again.kind, .consent(action: "按 return", image: nil))
+        await grants.respond(again.id, allow: true)
+        let nextOutcome = try await next.value
+        XCTAssertEqual(nextOutcome, .allowed)
+    }
+
+    func test_consent_denial_and_timeout() async throws {
+        let (grants, _) = makeGrants()
+        try await approveSession(grants)
+        let denied = Task {
+            try await grants.confirm(macID: "mac-1", macName: "工作室", caller: self.claude, action: "a", image: nil)
+        }
+        await grants.respond(try await requirePending(grants).id, allow: false)
+        do {
+            _ = try await denied.value
+            XCTFail("应被拒")
+        } catch {
+            XCTAssertEqual((error as? ControlFailure)?.code, .consent_denied)
+            XCTAssertTrue((error as? ControlFailure)?.message.contains("不要自动重试") == true)
+        }
+        XCTAssertNotNil(grants.grants["mac-1"], "拒绝一个动作不收回会话的授权")
+
+        grants.approvalTimeout = .milliseconds(60)
+        do {
+            _ = try await grants.confirm(macID: "mac-1", macName: "工作室", caller: claude, action: "a", image: nil)
+            XCTFail("应超时")
+        } catch {
+            XCTAssertEqual(error.code, .authorization_timeout)
+        }
+        XCTAssertTrue(grants.requests.isEmpty, "超时的确认从面板上撤掉")
+    }
+
+    func test_consent_is_not_merged_with_a_session_request_and_ends_with_the_grant() async throws {
+        let (grants, _) = makeGrants()
+        try await approveSession(grants)
+        let consent = Task {
+            try await grants.confirm(macID: "mac-1", macName: "工作室", caller: self.claude, action: "a", image: nil)
+        }
+        _ = try await requirePending(grants)
+        // 换了程序来要会话：不能搭确认那条请求的车。
+        let session = Task { try await grants.authorize(macID: "mac-1", macName: "工作室", caller: self.codex) }
+        let both = await waitForPending(grants, count: 2)
+        XCTAssertNotNil(both)
+        XCTAssertEqual(grants.requests.map(\.kind), [.consent(action: "a", image: nil), .session])
+
+        grants.end("mac-1", reason: .stoppedHere)
+        let ended = try await consent.value
+        XCTAssertEqual(ended, .ended(.stoppedHere), "授权结束了，等着的确认作废")
+        XCTAssertEqual(grants.requests.map(\.kind), [.session])
+        await grants.respond(try XCTUnwrap(grants.pending).id, allow: false)
+        _ = try? await session.value
+    }
 }

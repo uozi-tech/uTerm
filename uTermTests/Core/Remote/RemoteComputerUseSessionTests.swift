@@ -110,6 +110,102 @@ final class RemoteComputerUseSessionTests: XCTestCase {
         XCTAssertEqual(mac.agentInjector.all.count, 3, "只有那一次点按真的注入了")
     }
 
+    /// 2026-12-08 两台真机：程序的合成点击能点到 TCC 授权框（「uTerm 想要控制 System Events」），所以也能替人点「允许」。
+    /// 框在屏上时输入动作先回 `consent_prompt`、附上框那块的截图，不注入；截图、光标、窗口列表、等待照给。
+    func test_consent_prompt_on_screen_asks_before_input() async throws {
+        let mac = FakeDesktopMac()
+        mac.consentPromptBounds = CGRect(x: 551, y: 320, width: 410, height: 342)
+        let session = makeSession(mac)
+        let click = RemoteComputerUseAction.click(x: 0.5, y: 0.5, button: .left, count: 1, modifiers: [])
+
+        var (reply, image) = await session.perform(request(click))
+        XCTAssertEqual(reply.error?.code, "consent_prompt")
+        XCTAssertTrue(mac.agentInjector.all.isEmpty, "没确认不注入")
+        let meta = try XCTUnwrap(reply.image, "附上授权框的截图")
+        let region = try XCTUnwrap(meta.region)
+        XCTAssertEqual(region.x, 551.0 / 1512.0, accuracy: 1e-6)
+        XCTAssertEqual(region.y, 320.0 / 982.0, accuracy: 1e-6)
+        XCTAssertEqual(region.width, 410.0 / 1512.0, accuracy: 1e-6)
+        XCTAssertEqual(region.height, 342.0 / 982.0, accuracy: 1e-6)
+        XCTAssertEqual(image, FakeDesktopMac.fakeImage(width: meta.width, height: meta.height))
+        XCTAssertEqual(mac.captureRequests.last?.shot.region, region, "按框的范围截")
+
+        for action: RemoteComputerUseAction in [.type(text: "y"), .key(combo: "return", repeatCount: 1), .focusWindow(id: 9)] {
+            (reply, _) = await session.perform(request(action))
+            XCTAssertEqual(reply.error?.code, "consent_prompt", action.label)
+        }
+        XCTAssertTrue(mac.agentInjector.all.isEmpty)
+        XCTAssertTrue(mac.raisedWindows.isEmpty, "聚焦窗口也要确认")
+
+        (reply, image) = await session.perform(request(.screenshot(.init())))
+        XCTAssertNil(reply.error, "截图不受影响")
+        XCTAssertNotNil(image)
+        for action: RemoteComputerUseAction in [.cursor, .windows, .wait(millis: 1)] {
+            (reply, _) = await session.perform(request(action))
+            XCTAssertNil(reply.error, action.label)
+        }
+
+        // 截不到框也照样拒绝，只是不附图。
+        mac.captureFailure = RemoteComputerUseError(code: "capture_failed", message: "截图失败：测试")
+        (reply, image) = await session.perform(request(click))
+        XCTAssertEqual(reply.error?.code, "consent_prompt")
+        XCTAssertNil(reply.image)
+        XCTAssertNil(image)
+    }
+
+    func test_confirmed_request_skips_only_the_consent_refusal() async {
+        let mac = FakeDesktopMac()
+        mac.consentPromptBounds = CGRect(x: 551, y: 320, width: 410, height: 342)
+        let session = makeSession(mac)
+        let click = RemoteComputerUseAction.click(x: 0.5, y: 0.5, button: .left, count: 1, modifiers: [])
+        var confirmed = request(click)
+        confirmed.consentConfirmed = true
+
+        var (reply, _) = await session.perform(confirmed)
+        XCTAssertNil(reply.error, "人确认过的这一下照常做")
+        XCTAssertEqual(mac.agentInjector.all.count, 3)
+
+        (reply, _) = await session.perform(request(click))
+        XCTAssertEqual(reply.error?.code, "consent_prompt", "确认只管那一条请求，下一条照样要确认")
+        XCTAssertEqual(mac.agentInjector.all.count, 3)
+
+        mac.screenLocked = true
+        (reply, _) = await session.perform(confirmed)
+        XCTAssertEqual(reply.error?.code, "screen_locked", "确认过也不越过锁屏")
+        mac.screenLocked = false
+
+        mac.authPromptShown = true
+        (reply, _) = await session.perform(confirmed)
+        XCTAssertEqual(reply.error?.code, "auth_prompt", "确认过也不越过系统验证框")
+        mac.authPromptShown = false
+
+        mac.secureInput.value = true
+        var typing = request(.type(text: "y"))
+        typing.consentConfirmed = true
+        (reply, _) = await session.perform(typing)
+        XCTAssertEqual(reply.error?.code, "secure_input", "安全输入照旧拒绝打字")
+        XCTAssertEqual(mac.agentInjector.all.count, 3)
+    }
+
+    func test_consent_prompt_detector_matches_the_process_not_the_title() {
+        func window(pid: Int32, layer: Int, bounds: CGRect, owner: String = "通知中心") -> [String: Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: UInt32(pid) * 10,
+             kCGWindowLayer as String: layer, kCGWindowOwnerName as String: owner,
+             kCGWindowBounds as String: bounds.dictionaryRepresentation]
+        }
+        let names: [Int32: String] = [1: "Finder", 2: "UserNotificationCenter", 3: "UserNotificationCenter"]
+        let box = CGRect(x: 551, y: 320, width: 410, height: 342)
+        let windows = [
+            window(pid: 1, layer: 26, bounds: box, owner: "UserNotificationCenter"),
+            window(pid: 3, layer: 0, bounds: box),
+            window(pid: 2, layer: 26, bounds: CGRect(x: 0, y: 0, width: 40, height: 40)),
+            window(pid: 2, layer: 26, bounds: box),
+        ]
+        XCTAssertEqual(RemoteConsentPromptDetector.find(windows: windows) { names[$0] }, box,
+                       "按进程名认（属主名会被本地化），只认 layer > 0、够大的窗口")
+        XCTAssertNil(RemoteConsentPromptDetector.find(windows: Array(windows.prefix(3))) { names[$0] })
+    }
+
     /// 回归（2026-12-08 两台真机）：没接显示器的 mini 锁着屏时开的会话记的是占位屏；人开远程桌面解锁，远控进程把它
     /// 换成 2 倍的虚拟屏，之后截图一直报「找不到 Mac 的显示器」。没指定显示器的会话要跟着主显示器走；换了屏时
     /// 先拒绝输入（手里的坐标是照旧屏算的），截图照给。

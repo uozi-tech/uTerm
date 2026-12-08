@@ -33,6 +33,9 @@ final class RemoteComputerUseEndToEndTests: XCTestCase {
     private var approver: Task<Void, Never>?
     private var approvals = 0
     private var denyNext = false
+    /// 面板上出现过的系统授权框确认（按顺序），与下一个确认点「拒绝」。
+    private var consents: [ControlScreenGrants.Request] = []
+    private var denyConsentNext = false
 
     override func tearDown() async throws {
         approver?.cancel()
@@ -71,13 +74,20 @@ final class RemoteComputerUseEndToEndTests: XCTestCase {
         let screens = ControlMacScreens(grants: grants) { _, _ throws(ControlFailure) in
             ControlMacScreens.Located(id: "mac-1", name: "测试 Mac", client: client)
         }
-        // 假审批：面板上一出现请求就点「允许」（`denyNext` 时点「拒绝」）。
+        // 假审批：面板上一出现请求就点「允许」（`denyNext` 时点「拒绝」）。系统授权框的确认另记（`denyConsentNext`）。
         approver = Task { [weak self] in
             while !Task.isCancelled {
                 if let pending = grants.pending, let self {
-                    let allow = !self.denyNext
-                    self.denyNext = false
-                    if allow { self.approvals += 1 }
+                    let allow: Bool
+                    if case .consent = pending.kind {
+                        self.consents.append(pending)
+                        allow = !self.denyConsentNext
+                        self.denyConsentNext = false
+                    } else {
+                        allow = !self.denyNext
+                        self.denyNext = false
+                        if allow { self.approvals += 1 }
+                    }
                     await grants.respond(pending.id, allow: allow)
                 }
                 try? await Task.sleep(for: .milliseconds(5))
@@ -176,6 +186,50 @@ final class RemoteComputerUseEndToEndTests: XCTestCase {
         let denied = await failure(rig, #"{"id":"5","action":"mac-screen","mac":{"target":"测试 Mac"}}"#)
         XCTAssertEqual(denied?.code, .authorization_denied)
         XCTAssertTrue(rig.server.agentViewers.isEmpty)
+        rig.screens.close(macID: "mac-1")
+    }
+
+    /// 那台 Mac 屏上有系统授权框：每个输入动作先在这台 Mac 上问人（带动作描述与框的截图），点了「允许这一次」才做，
+    /// 只放行那一个动作；拒绝回 `consent_denied`。截图不问。
+    func test_consent_prompt_is_confirmed_per_action() async throws {
+        let rig = try await makeRig()
+        defer { rig.server.stop() }
+        let shot = try await perform(rig, #"{"id":"1","action":"mac-screen","mac":{"target":"测试 Mac"}}"#)
+        let screen = try XCTUnwrap(shot.mac?.screen)
+        XCTAssertEqual(approvals, 1)
+
+        rig.mac.consentPromptBounds = CGRect(x: 551, y: 320, width: 410, height: 342)
+        let x = Double(screen.width) / 4, y = Double(screen.height) / 2
+        let click = #"{"id":"2","action":"mac-act","mac":{"target":"测试 Mac","act":{"kind":"click","x":\#(x),"y":\#(y)}}}"#
+        let clicked = try await perform(rig, click)
+        XCTAssertTrue(clicked.ok, clicked.message)
+        XCTAssertEqual(consents.count, 1, "授权框在屏上：先问人")
+        guard case .consent(let action, let image) = consents.first?.kind else { return XCTFail("应是确认请求") }
+        XCTAssertEqual(action, String(format: "点按截图上的 (%.0f, %.0f)", x, y))
+        let boxShot = try XCTUnwrap(image, "面板上带授权框的截图")
+        XCTAssertTrue(String(decoding: boxShot, as: UTF8.self).hasPrefix("fake-image"))
+        XCTAssertEqual(rig.mac.agentInjector.all.count, 3, "人确认后照常点了")
+        XCTAssertEqual(approvals, 1, "会话的授权不重问")
+
+        _ = try await perform(rig, #"{"id":"3","action":"mac-act","mac":{"target":"测试 Mac","act":{"kind":"type","text":"这是一段超过二十个字的文字，后面的部分不该出现在面板上"}}}"#)
+        XCTAssertEqual(consents.count, 2, "确认只管那一个动作：下一个再问")
+        guard case .consent(let typing, _) = consents.last?.kind else { return XCTFail("应是确认请求") }
+        XCTAssertTrue(typing.contains("「这是一段超过二十个字的文字，后面的部分不…」"), typing)
+        XCTAssertFalse(typing.contains("该出现"), "打的字只露前 20 个")
+
+        denyConsentNext = true
+        let injected = rig.mac.agentInjector.all.count
+        let denied = await failure(rig, click)
+        XCTAssertEqual(denied?.code, .consent_denied)
+        XCTAssertEqual(rig.mac.agentInjector.all.count, injected, "拒绝了就不做")
+        XCTAssertEqual(consents.count, 3)
+
+        _ = try await perform(rig, #"{"id":"4","action":"mac-screen","mac":{"target":"测试 Mac"}}"#)
+        XCTAssertEqual(consents.count, 3, "截图不用确认")
+
+        rig.mac.consentPromptBounds = nil
+        _ = try await perform(rig, click)
+        XCTAssertEqual(consents.count, 3, "框没了不再问")
         rig.screens.close(macID: "mac-1")
     }
 
