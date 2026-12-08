@@ -73,10 +73,12 @@ final class AgentStatusLineBridgeTests: XCTestCase {
 
     /// Claude Code 状态栏：5 小时与每周两个时间窗（用了几成、几时重置），上下文窗口多大。
     func testClaudeSnapshot() throws {
-        let json = #"{"session_id":"ABC","model":{"id":"claude-opus-5-5"},"context_window":{"context_window_size":1000000,"used_percentage":23},"rate_limits":{"five_hour":{"used_percentage":12.5,"resets_at":1795203304},"seven_day":{"used_percentage":40,"resets_at":1795600000}}}"#
+        let json = #"{"session_id":"ABC","model":{"id":"claude-opus-5-5","display_name":"Opus 5.5"},"context_window":{"context_window_size":1000000,"used_percentage":23},"rate_limits":{"five_hour":{"used_percentage":12.5,"resets_at":1795203304},"seven_day":{"used_percentage":40,"resets_at":1795600000}}}"#
         let snapshot = try XCTUnwrap(AgentStatusLineSnapshot.parse(Data(json.utf8), at: nil))
         XCTAssertEqual(snapshot.sessionID, "abc")
         XCTAssertEqual(snapshot.contextWindow, 1_000_000)
+        XCTAssertEqual(snapshot.model, AgentStatusLineSnapshot.ModelInfo(id: "claude-opus-5-5", displayName: "Opus 5.5", at: nil))
+        XCTAssertEqual(snapshot.model(forSession: "ABC")?.names, ["claude-opus-5-5", "Opus 5.5"])
         XCTAssertEqual(snapshot.rateLimits?.windows, [
             AgentRateLimits.Window(usedPercent: 12.5, windowMinutes: 300, resetsAt: Date(timeIntervalSince1970: 1_795_203_304)),
             AgentRateLimits.Window(usedPercent: 40, windowMinutes: 10080, resetsAt: Date(timeIntervalSince1970: 1_795_600_000)),
@@ -91,8 +93,9 @@ final class AgentStatusLineBridgeTests: XCTestCase {
         XCTAssertEqual(windows.map(\.windowMinutes), [nil, 10080, 10080])
         XCTAssertEqual(windows.map(\.scope), [nil, nil, "Fable"])
         XCTAssertEqual(windows.map(AgentHistoryText.rateLimitWindow), ["monthly_extra", "每周", "每周 · Fable"])
-        // 最紧的在前。
-        XCTAssertEqual(AgentRateLimits.tightestFirst(windows).map(\.usedPercent), [92, 30, 5])
+        // 没在用 Fable 时它排到主池之后；在用 Fable 时照常按最紧排在最前。
+        XCTAssertEqual(AgentRateLimits.tightestFirst(windows).map(\.usedPercent), [30, 5, 92])
+        XCTAssertEqual(AgentRateLimits.tightestFirst(windows, activeModels: ["claude-fable-5-2"]).map(\.usedPercent), [92, 30, 5])
     }
 
     /// 侧栏底部：每种工具取最后一次记下的；过了重置时间的按用了 0 算、标「已重置」，不藏起来；最紧的在前。
@@ -257,12 +260,13 @@ final class AgentStatusLineBridgeTests: XCTestCase {
         XCTAssertEqual(row.headline.map(AgentHistoryText.rateLimitShortName), "5 小时")
         XCTAssertEqual(row.windows.map(\.usedPercent), [13, 11, 50])
         XCTAssertEqual(row.compact.map(AgentHistoryText.rateLimitShortName), ["5 小时", "每周", "第三方"])
-        // Antigravity 的 claude / gpt bucket 同样算第三方；Claude Code 的细分模型（Fable）照常参与排序。
+        // Antigravity 的 claude / gpt bucket 同样算第三方（即使活跃模型名里有 claude 也排最后）；
+        // Claude Code 的细分模型（Fable）不是第三方，按当前有没有在用决定是否参与最紧排序。
         XCTAssertEqual(AgentRateLimits.tightestFirst([
             AgentStatusLineSnapshot.antigravityWindow(key: "claude-5h", used: 90, resetsAt: nil),
             AgentStatusLineSnapshot.antigravityWindow(key: "gpt-weekly", used: 80, resetsAt: nil),
             geminiWeekly,
-        ]).map(\.usedPercent), [11, 90, 80])
+        ], activeModels: ["claude-opus-5-5"]).map(\.usedPercent), [11, 90, 80])
         XCTAssertFalse(AgentRateLimits.Window(usedPercent: 92, windowMinutes: 10080, resetsAt: nil, scope: "Fable").isThirdPartyScope)
 
         // 同样用量、同样窗长：主池 Gemini 排在第三方之前，不受 JSON 键字母序（3p < gemini）影响。
@@ -271,6 +275,105 @@ final class AgentStatusLineBridgeTests: XCTestCase {
             AgentStatusLineSnapshot.antigravityWindow(key: "gemini-weekly", used: 0, resetsAt: nil),
         ])
         XCTAssertEqual(tied.map(AgentHistoryText.rateLimitWindow), ["每周 · Gemini", "每周 · 第三方"])
+    }
+
+    /// 细分模型（Fable）按词匹配模型名：当前没在用 Fable 时，即便 Fable 已用 100% 也不抢窄处位置，显示主池（每周 / 5 小时），
+    /// 悬停摘要与明细里照样保留；正在用 Fable（记录里最后一轮，或状态栏里刚 `/model` 切过去）时照常参与最紧排序。
+    func testScopedModelMatchingAndFableFallbackToWeekly() async throws {
+        let fable = AgentRateLimits.Window(usedPercent: 100, windowMinutes: 10080, resetsAt: nil, scope: "Fable")
+        let weekly = AgentRateLimits.Window(usedPercent: 42, windowMinutes: 10080, resetsAt: nil)
+        let fiveHour = AgentRateLimits.Window(usedPercent: 10, windowMinutes: 300, resetsAt: nil)
+        let unknown = AgentRateLimits.Window(usedPercent: 100, windowMinutes: 10080, resetsAt: nil, scope: "?")
+
+        XCTAssertTrue(fable.matches(model: "claude-fable-5-2"))
+        XCTAssertTrue(fable.matches(model: "Claude-Fable-5-2[1m]"))
+        XCTAssertTrue(fable.matches(model: "Fable 5.2"))
+        XCTAssertFalse(fable.matches(model: "claude-opus-5-5"))
+        XCTAssertFalse(fable.matches(model: "unfabled-1"))
+        XCTAssertFalse(unknown.matches(model: "claude-fable-5-2"))
+
+        // 没在用 Fable：Fable 100% 退到后面，显示周限额 42%；5 小时更紧时照旧显示 5 小时。
+        let notUsing = AgentRateLimits.tightestFirst([fiveHour, weekly, fable], activeModels: ["claude-opus-5-5"])
+        XCTAssertEqual(notUsing.map(AgentHistoryText.rateLimitShortName), ["每周", "5 小时", "Fable"])
+        let tightFiveHour = AgentRateLimits.Window(usedPercent: 85, windowMinutes: 300, resetsAt: nil)
+        XCTAssertEqual(
+            AgentRateLimits.tightestFirst([tightFiveHour, weekly, fable], activeModels: ["claude-opus-5-5"])
+                .first.map(AgentHistoryText.rateLimitShortName),
+            "5 小时"
+        )
+        // 在用 Fable：Fable 100% 回到最前；若主池每周更紧仍以每周为先。
+        let using = AgentRateLimits.tightestFirst([fiveHour, weekly, fable], activeModels: ["claude-fable-5-2"])
+        XCTAssertEqual(using.map(AgentHistoryText.rateLimitShortName), ["Fable", "每周", "5 小时"])
+        let rowNotUsing = AgentAccountLimits(tool: .claude, limits: AgentRateLimits(primary: nil, secondary: nil, plan: nil),
+                                             windows: notUsing, at: nil)
+        XCTAssertEqual(AgentHistoryText.accountLimitsSummary([rowNotUsing], context: nil), "5 小时 10% · 每周 42% · Fable 100%")
+
+        // 端到端：AgentHistoryModel 按正在看的会话的模型（记录 + 状态栏）决定是否显示 Fable。
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let limits = AgentRateLimits(primary: nil, secondary: nil, plan: nil, extra: [fiveHour, weekly, fable])
+        let claude = AgentHistoryFakeSource(tool: .claude, sessions: [
+            .init(id: "s-opus", projectID: "-p", resumeDirectory: "/p", title: "opus", modifiedAt: now,
+                  items: [AgentTranscriptItem(id: "1", kind: .usage(
+                      AgentTurnUsage(model: "claude-opus-5-5", contextTokens: 100_000, outputTokens: 10)),
+                      timestamp: now)]),
+            .init(id: "s-fable", projectID: "-p", resumeDirectory: "/p", title: "fable", modifiedAt: now,
+                  items: [AgentTranscriptItem(id: "1", kind: .usage(
+                      AgentTurnUsage(model: "claude-fable-5-2", contextTokens: 100_000, outputTokens: 10)),
+                      timestamp: now)]),
+        ])
+        let agy = AgentHistoryFakeSource(tool: .antigravity, sessions: [
+            .init(id: "a-1", projectID: "-q", resumeDirectory: "/q", title: "agy", modifiedAt: now),
+        ])
+        await claude.setStatusLine(AgentStatusLineSnapshot(rateLimits: limits, at: now))
+        let model = AgentHistoryModel(source: AgentHistoryCompositeSource([claude, agy]), preferredDirectory: nil)
+        await model.start()
+        await model.prepareStatusLines()
+
+        // 没选会话：没在用 Fable，显示每周 42%。
+        XCTAssertEqual(model.accountLimits(now: now).first?.headline.map(AgentHistoryText.rateLimitShortName), "每周")
+
+        // 看着 Opus 会话：显示每周 42%。
+        let opusFile = try XCTUnwrap(model.files.first { $0.sessionID == "s-opus" })
+        let fableFile = try XCTUnwrap(model.files.first { $0.sessionID == "s-fable" })
+        let agyFile = try XCTUnwrap(model.files.first { $0.sessionID == "a-1" })
+        model.contextSessionPath = opusFile.path
+        await model.refreshContextUsage()
+        XCTAssertEqual(model.accountLimits(now: now).first?.headline.map(AgentHistoryText.rateLimitShortName), "每周")
+
+        // 切到 Fable 会话：显示 Fable 100%。
+        model.contextSessionPath = fableFile.path
+        await model.refreshContextUsage()
+        XCTAssertEqual(model.accountLimits(now: now).first?.headline.map(AgentHistoryText.rateLimitShortName), "Fable")
+
+        // 在这个会话里刚用 `/model` 切到 Opus（状态栏比记录里最后一轮新）：立刻切回每周 42%，不等下一轮回复。
+        await claude.setStatusLine(AgentStatusLineSnapshot(
+            rateLimits: limits, at: now.addingTimeInterval(10),
+            sessionModels: ["s-fable": .init(id: "claude-opus-5-5", displayName: "Opus 5.5", at: now.addingTimeInterval(10))]
+        ))
+        await model.refreshStatusLines()
+        XCTAssertEqual(model.accountLimits(now: now).first?.headline.map(AgentHistoryText.rateLimitShortName), "每周")
+
+        // 状态栏文件修改时间只到秒（比记录里的毫秒时间戳早不到 1 秒）：同一轮里仍以状态栏为准。
+        await claude.setStatusLine(AgentStatusLineSnapshot(
+            rateLimits: limits, at: now.addingTimeInterval(-0.6),
+            sessionModels: ["s-fable": .init(id: "claude-opus-5-5", displayName: "Opus 5.5", at: now.addingTimeInterval(-0.6))]
+        ))
+        await model.refreshStatusLines()
+        XCTAssertEqual(model.accountLimits(now: now).first?.headline.map(AgentHistoryText.rateLimitShortName), "每周")
+
+        // 在别处续聊（记录里最后一轮比旧状态栏新超过 1 秒）：回退到记录里的 Fable。
+        await claude.setStatusLine(AgentStatusLineSnapshot(
+            rateLimits: limits, at: now.addingTimeInterval(-60),
+            sessionModels: ["s-fable": .init(id: "claude-opus-5-5", displayName: "Opus 5.5", at: now.addingTimeInterval(-60))]
+        ))
+        await model.refreshStatusLines()
+        XCTAssertEqual(model.accountLimits(now: now).first?.headline.map(AgentHistoryText.rateLimitShortName), "Fable")
+
+        // 切到 Antigravity 会话：Claude 这一行没在用 Fable，仍显示每周 42%。
+        model.contextSessionPath = agyFile.path
+        await model.refreshContextUsage()
+        let claudeRow = try XCTUnwrap(model.accountLimits(now: now).first { $0.tool == .claude })
+        XCTAssertEqual(claudeRow.headline.map(AgentHistoryText.rateLimitShortName), "每周")
     }
 }
 
@@ -455,8 +558,8 @@ final class AgentStatusLineSessionsTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let fiveHourResets = now.addingTimeInterval(2 * 3600)
         let lastWeek = now.addingTimeInterval(-3600), thisWeek = now.addingTimeInterval(7 * 86_400 - 3600)
-        let stale = status(session: "aaaa", fiveHour: (12, fiveHourResets), weekly: (96, lastWeek))
-        let fresh = status(session: "bbbb", window: 200_000, fiveHour: (40, fiveHourResets), weekly: (3, thisWeek))
+        let stale = status(session: "aaaa", model: "claude-fable-5-2", fiveHour: (12, fiveHourResets), weekly: (96, lastWeek))
+        let fresh = status(session: "bbbb", model: "claude-opus-5-5", window: 200_000, fiveHour: (40, fiveHourResets), weekly: (3, thisWeek))
         let sessions = directory + "/claude.sessions"
         let sftp = MockSFTP(tree: [sessions: [
             ClaudeFixture.entry("aaaa.json", size: UInt64(stale.count), mtime: now),
@@ -476,10 +579,13 @@ final class AgentStatusLineSessionsTests: XCTestCase {
         XCTAssertEqual(weekly.usedPercent, 3, "旧周期的 96% 不盖掉新一周的读数")
         XCTAssertEqual(weekly.resetsAt, Date(timeIntervalSince1970: thisWeek.timeIntervalSince1970.rounded(.down)))
         XCTAssertEqual(fiveHour.observedAt, now.addingTimeInterval(-300), "读数的时间是它那个会话那份文件的")
-        // 会话各自的上下文窗口：同一个模型，A 是 1M、B 是 200k，各认各的。
+        // 会话各自的上下文窗口与模型：同一个模型，A 是 1M、B 是 200k，各认各的。
         XCTAssertEqual(read?.contextWindow(forSession: "AAAA"), 1_000_000)
         XCTAssertEqual(read?.contextWindow(forSession: "bbbb"), 200_000)
         XCTAssertNil(read?.contextWindow(forSession: "cccc"))
+        XCTAssertEqual(read?.model(forSession: "AAAA")?.id, "claude-fable-5-2")
+        XCTAssertEqual(read?.model(forSession: "bbbb")?.id, "claude-opus-5-5")
+        XCTAssertNil(read?.model(forSession: "cccc"))
     }
 
     /// 没变过的会话文件不重读：同一个修改时间读到第二次才算定了（修改时间只到秒，同一秒里可能又写过），之后不再下载；

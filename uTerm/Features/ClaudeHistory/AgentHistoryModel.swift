@@ -308,7 +308,9 @@ final class AgentHistoryModel {
             // （实机：三个时间窗都已重置，下面却写着十七小时前的时间）。比它旧不少的那几行各写各的（`staleReadingTime`）。
             let live = windows.filter { !$0.didReset }
             let at = live.isEmpty ? nil : (live.compactMap(\.observedAt).max() ?? entry.at)
-            return AgentAccountLimits(tool: tool, limits: entry.limits, windows: AgentRateLimits.tightestFirst(windows),
+            let activeModels = currentSessionModels(for: tool)
+            return AgentAccountLimits(tool: tool, limits: entry.limits,
+                                      windows: AgentRateLimits.tightestFirst(windows, activeModels: activeModels),
                                       at: at)
         }
     }
@@ -363,12 +365,34 @@ final class AgentHistoryModel {
         return (file.tool, contextUsage.usage, contextUsage.at)
     }
 
-    /// 正在看的会话是哪种工具的（开着的记录，或 `contextSessionPath`）；没在看时为 nil。额度优先放这种工具的。
-    var currentSessionTool: AgentHistoryTool? {
+    /// 正在看的会话的文件（开着的记录，或 `contextSessionPath`）；没在看时为 nil。
+    private var currentSessionFile: AgentHistorySessionFile? {
         if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
-            return transcript.file.tool
+            return transcript.file
         }
-        return contextSessionPath.flatMap { file(at: $0) }?.tool
+        return contextSessionPath.flatMap { file(at: $0) }
+    }
+
+    /// 正在看的会话是哪种工具的（开着的记录，或 `contextSessionPath`）；没在看时为 nil。额度优先放这种工具的。
+    var currentSessionTool: AgentHistoryTool? { currentSessionFile?.tool }
+
+    /// 正在看的会话（属于 `tool` 时）此刻在用的模型名，用于决定细分模型额度（如 Fable）是否参与「最紧」排序。
+    /// 同时参考这个会话的状态栏（`/model` 切换立刻更新）与记录里最后一轮的模型（非 uTerm 启动或在别处续聊的会话），
+    /// 取较新的一份；没在看这种工具的会话、或不知道模型时返回空。
+    func currentSessionModels(for tool: AgentHistoryTool) -> [String] {
+        guard let file = currentSessionFile, file.tool == tool else { return [] }
+        let statusModel = statusLines[tool]?.model(forSession: file.sessionID)
+        let turn = focusedTurnUsage.flatMap { $0.tool == tool ? $0 : nil }
+        let turnModel = turn?.usage.model
+        if let statusModel, !statusModel.names.isEmpty {
+            // SFTP 文件修改时间只精确到秒，给 1 秒余量避免同一轮里被记录的毫秒时间戳反超。
+            if let turnModel, let turnAt = turn?.at, let statusAt = statusModel.at,
+               turnAt.timeIntervalSince(statusAt) > 1 {
+                return [turnModel]
+            }
+            return statusModel.names
+        }
+        return turnModel.map { [$0] } ?? []
     }
 
     /// 侧栏底部、Duo 那一列显示的上下文：看着的会话的记录开着就用它的，否则用单独读到的。
@@ -417,7 +441,9 @@ final class AgentHistoryModel {
                 usage.contextWindow = snapshot?.contextWindow(forSession: file.sessionID)
                     ?? usage.model.flatMap { snapshot?.modelWindows[AgentStatusLineBridge.modelKey($0)] }
             }
-            if contextUsage?.path != path || contextUsage?.usage != usage { contextUsage = (path, usage, item.timestamp) }
+            if contextUsage?.path != path || contextUsage?.usage != usage || contextUsage?.at != item.timestamp {
+                contextUsage = (path, usage, item.timestamp)
+            }
             return
         }
     }

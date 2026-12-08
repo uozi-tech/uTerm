@@ -128,12 +128,42 @@ nonisolated struct AgentRateLimits: Equatable, Sendable, Codable {
             return scope.caseInsensitiveCompare("gemini") != .orderedSame
         }
 
-        /// Antigravity 里第三方模型（`3p`、`claude`、`gpt` 开头的 bucket）的额度：开 agy 是为了用 Gemini，这几项不参与
+        /// Antigravity 里第三方模型（`3p`、`claude`、`gpt` 开头的 bucket）的额度：开 agy 是为了用 Gemini，这几项始终不参与
         /// 「最紧」的排序（`tightestFirst` 排到最后），窄处只放一个时不放它们；明细里照样列出。Claude Code 的细分模型
-        /// （Fable、Opus 之类）不在此列。
+        /// （Fable、Opus 之类）不在此列，而是按当前会话有没有在使用对应模型决定是否参与（`isDemoted(activeModels:)`）。
         var isThirdPartyScope: Bool {
             guard let scope else { return false }
             return ["3p", "claude", "gpt"].contains { scope.caseInsensitiveCompare($0) == .orderedSame }
+        }
+
+        /// 这格细分额度管的模型（`scope`）是否对得上某个模型名（状态栏的 `model.id` / `model.display_name`、记录里的 `model`）。
+        /// 按 ASCII 字母与数字切词、不分大小写，要求 `scope` 里的每个词都完整出现（如 `"Fable"` 对得上
+        /// `"claude-fable-5-2[1m]"` 与 `"Fable 5.2"`，对不上 `"claude-opus-5-5"` 或 `"unfabled"`）。
+        func matches(model: String) -> Bool {
+            guard let scope else { return false }
+            let scopeTokens = Self.modelTokens(scope)
+            guard !scopeTokens.isEmpty else { return false }
+            let tokens = Set(Self.modelTokens(model))
+            return scopeTokens.allSatisfy(tokens.contains)
+        }
+
+        func matches(anyModelIn models: [String]) -> Bool {
+            models.contains(where: matches(model:))
+        }
+
+        /// 这格额度是否应排到主池之后、不抢窄处唯一的位置：
+        /// - Antigravity 的第三方模型（`isThirdPartyScope`：`3p` / `claude` / `gpt`）始终排后；
+        /// - 其余细分模型（Claude Code 的 `Fable`、`Opus` 等）：当前会话没在用匹配的模型时排后，明细和悬停摘要里照样列出。
+        func isDemoted(activeModels: [String]) -> Bool {
+            if isThirdPartyScope { return true }
+            guard isSecondaryScope else { return false }
+            return !matches(anyModelIn: activeModels)
+        }
+
+        private static func modelTokens(_ text: String) -> [String] {
+            text.lowercased()
+                .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+                .map(String.init)
         }
     }
 
@@ -147,11 +177,14 @@ nonisolated struct AgentRateLimits: Equatable, Sendable, Codable {
     var windows: [Window] { [primary, secondary].compactMap { $0 } + extra }
 
     /// 最紧的在前：用了最多（剩得最少）的那个最先碰到上限，窄的地方只放得下一两个时先放它。
-    /// 一样多时短的时间窗在前，同样长的主池在细分模型之前。Antigravity 的第三方模型额度不论用了多少都排在最后
-    /// （`isThirdPartyScope`）。
-    static func tightestFirst(_ windows: [Window]) -> [Window] {
+    /// 一样多时短的时间窗在前，同样长的主池在细分模型之前。
+    /// Antigravity 的第三方模型额度，以及当前没有在用的细分模型额度（如 Claude Code 的 `Fable`），
+    /// 不论用了多少都排在最后（`isDemoted(activeModels:)`）。
+    static func tightestFirst(_ windows: [Window], activeModels: [String] = []) -> [Window] {
         windows.enumerated().sorted { a, b in
-            if a.element.isThirdPartyScope != b.element.isThirdPartyScope { return !a.element.isThirdPartyScope }
+            let leftDemoted = a.element.isDemoted(activeModels: activeModels)
+            let rightDemoted = b.element.isDemoted(activeModels: activeModels)
+            if leftDemoted != rightDemoted { return !leftDemoted }
             if a.element.usedPercent != b.element.usedPercent { return a.element.usedPercent > b.element.usedPercent }
             let left = a.element.windowMinutes ?? .max, right = b.element.windowMinutes ?? .max
             if left != right { return left < right }

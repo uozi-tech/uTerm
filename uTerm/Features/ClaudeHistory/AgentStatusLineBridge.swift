@@ -226,9 +226,20 @@ nonisolated enum AgentStatusLineBridge {
 
 /// 状态栏数据里我们要的几样。
 nonisolated struct AgentStatusLineSnapshot: Equatable, Sendable {
+    /// 状态栏里当前会话正在用的模型（Claude Code 的 `model.id` / `model.display_name`）。
+    nonisolated struct ModelInfo: Equatable, Sendable {
+        var id: String? = nil
+        var displayName: String? = nil
+        var at: Date? = nil
+
+        var names: [String] { [id, displayName].compactMap { $0 } }
+    }
+
     var sessionID: String? = nil
     /// 上下文窗口多大（Claude 的状态栏才有）。
     var contextWindow: Int? = nil
+    /// 这份状态栏数据里报的当前模型。
+    var model: ModelInfo? = nil
     var rateLimits: AgentRateLimits? = nil
     /// 这份数据是几时写的（文件的修改时间）。
     var at: Date? = nil
@@ -237,6 +248,9 @@ nonisolated struct AgentStatusLineSnapshot: Equatable, Sendable {
     /// 各个会话自己报的上下文窗口（`<工具>.sessions/`，键是小写的会话 ID）：同一个模型在不同会话里窗口可以不一样
     /// （200k 与 1M），认得这个会话时比按模型猜准。
     var sessionWindows: [String: Int] = [:]
+    /// 各个会话最近一次状态栏报的模型（`<工具>.sessions/`，键是小写的会话 ID）：在会话里 `/model` 切了模型后立刻更新，
+    /// 不用等下一次模型回应写进记录。
+    var sessionModels: [String: ModelInfo] = [:]
 
     /// 这个会话的上下文窗口：它自己报过的；没有为 nil（再按模型取 `modelWindows`）。
     func contextWindow(forSession id: String) -> Int? {
@@ -244,14 +258,24 @@ nonisolated struct AgentStatusLineSnapshot: Equatable, Sendable {
         return sessionWindows[id] ?? (sessionID == id ? contextWindow : nil)
     }
 
+    /// 这个会话最近一次状态栏报的模型；没有为 nil。
+    func model(forSession id: String) -> ModelInfo? {
+        let id = id.lowercased()
+        return sessionModels[id] ?? (sessionID == id ? model : nil)
+    }
+
     /// 并进各个会话各自那份状态栏数据：额度按时间窗取更新的那份读数（`AgentRateLimits.Window.merge`），每格带着它那个
-    /// 会话文件的时间；会话各自的上下文窗口记下来。整份的时间取最新写的那份的。
+    /// 会话文件的时间；会话各自的上下文窗口与模型记下来。整份的时间取最新写的那份的。
     mutating func absorb(sessions: [AgentStatusLineSnapshot]) {
         if let sessionID, let contextWindow { sessionWindows[sessionID] = contextWindow }
+        if let sessionID, let model { Self.remember(model, forSession: sessionID, in: &sessionModels) }
         var windows = (rateLimits?.windows ?? []).map { $0.observed(at: at) }
         var plan = rateLimits?.plan
         for session in sessions {
             if let id = session.sessionID, let window = session.contextWindow { sessionWindows[id] = window }
+            if let id = session.sessionID, let model = session.model {
+                Self.remember(model, forSession: id, in: &sessionModels)
+            }
             if let written = session.at, written > (at ?? .distantPast) { at = written }
             guard let limits = session.rateLimits else { continue }
             if plan == nil { plan = limits.plan }
@@ -262,6 +286,24 @@ nonisolated struct AgentStatusLineSnapshot: Equatable, Sendable {
         if !windows.isEmpty { rateLimits = AgentRateLimits(primary: nil, secondary: nil, plan: plan, extra: windows) }
     }
 
+    private static func remember(_ model: ModelInfo, forSession id: String, in map: inout [String: ModelInfo]) {
+        if let existing = map[id], (existing.at ?? .distantPast) > (model.at ?? .distantPast) { return }
+        map[id] = model
+    }
+
+    private static func parseModel(_ raw: Any?, at: Date?) -> ModelInfo? {
+        if let object = raw as? [String: Any] {
+            let id = (object["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let displayName = (object["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            guard id != nil || displayName != nil else { return nil }
+            return ModelInfo(id: id, displayName: displayName, at: at)
+        }
+        if let id = raw as? String, !id.isEmpty {
+            return ModelInfo(id: id, displayName: nil, at: at)
+        }
+        return nil
+    }
+
     /// Claude Code：`rate_limits.five_hour` / `seven_day` 的 `used_percentage`（0–100）与 `resets_at`（秒）。
     /// Antigravity：`quota` 里每个 bucket 的 `remaining_fraction`（0–1，或只给 `remaining_amount`，那就不知道用了几成，不显示）
     /// 与 `reset_time`（ISO 8601）；bucket 名就是时间窗的名字。两边的 `context_window.context_window_size`（0 是不知道）。
@@ -269,6 +311,7 @@ nonisolated struct AgentStatusLineSnapshot: Equatable, Sendable {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         let session = (object["session_id"] as? String) ?? (object["conversation_id"] as? String)
         let window = ((object["context_window"] as? [String: Any])?["context_window_size"] as? NSNumber)?.intValue
+        let model = parseModel(object["model"], at: at)
         var windows: [AgentRateLimits.Window] = []
         if let limits = object["rate_limits"] as? [String: Any] {
             // 有哪几个就列哪几个：有的账号没有 5 小时的，有的另有只管某个模型的每周额度（`seven_day_fable` 之类）。
@@ -289,7 +332,7 @@ nonisolated struct AgentStatusLineSnapshot: Equatable, Sendable {
         }
         let limits = AgentRateLimits(primary: nil, secondary: nil, plan: object["plan_tier"] as? String, extra: windows)
         return AgentStatusLineSnapshot(sessionID: session?.lowercased(), contextWindow: window.flatMap { $0 > 0 ? $0 : nil },
-                                       rateLimits: limits.windows.isEmpty ? nil : limits, at: at)
+                                       model: model, rateLimits: limits.windows.isEmpty ? nil : limits, at: at)
     }
 }
 
