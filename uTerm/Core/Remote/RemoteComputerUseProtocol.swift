@@ -60,7 +60,7 @@ nonisolated struct RemoteComputerUseTarget: Codable, Equatable, Sendable {
     }
 }
 
-/// Mac → 主控端：会话开好了（70，会话通道）。`failure != nil` 表示没开成，这时没有可用的通道。
+/// Mac → 主控端：会话开好了（71，会话通道）。`failure != nil` 表示没开成，这时没有可用的通道。
 nonisolated struct RemoteComputerUseInfo: Codable, Equatable, Sendable {
     enum Failure: String, Codable, Sendable {
         /// Mac 上没打开「允许远程桌面」。
@@ -240,7 +240,7 @@ nonisolated enum RemoteComputerUseAction: Codable, Equatable, Sendable {
     }
 }
 
-/// 主控端 → Mac：一次请求（71，会话通道）。
+/// 主控端 → Mac：一次请求（72，会话通道）。
 nonisolated struct RemoteComputerUseRequest: Codable, Equatable, Sendable {
     static let defaultSettleMillis = 250
     static let maxSettleMillis = 3000
@@ -294,7 +294,7 @@ nonisolated struct RemoteComputerUseError: Codable, Equatable, Sendable, Error {
     }
 }
 
-/// Mac → 主控端：一次请求的结果（72，会话通道）。图片字节不进 JSON（见 `RemoteComputerUseReplyFrame`）。
+/// Mac → 主控端：一次请求的结果（73，会话通道）。图片字节不进 JSON（见 `RemoteComputerUseReplyFrame`）。
 nonisolated struct RemoteComputerUseReply: Codable, Equatable, Sendable {
     struct ImageMeta: Codable, Equatable, Sendable {
         /// 像素尺寸。
@@ -361,7 +361,7 @@ nonisolated enum RemoteComputerUseReplyFrame {
     }
 }
 
-/// 两个方向：结束会话（73，会话通道）。
+/// 两个方向：结束会话（74，会话通道）。
 nonisolated struct RemoteComputerUseClose: Codable, Equatable, Sendable {
     enum Reason: String, Codable, Sendable {
         /// 主控端放掉了（`utermctl mac release`、授权结束）。

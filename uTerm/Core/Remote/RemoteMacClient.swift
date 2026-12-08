@@ -1407,7 +1407,7 @@ nonisolated enum RemoteComputerUseClientError: LocalizedError, Equatable {
 }
 
 extension RemoteMacClient {
-    /// 那台 Mac 认得屏幕会话（老 Mac 收到 69 会断开整条连接）。
+    /// 那台 Mac 认得屏幕会话（老 Mac 收到 70 会断开整条连接）。
     var supportsComputerUse: Bool { macFeatures.contains(RemoteFeature.computerUse) }
 
     static let computerUseOpenTimeout: Duration = .seconds(20)

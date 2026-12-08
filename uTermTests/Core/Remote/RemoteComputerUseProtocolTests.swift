@@ -1,15 +1,15 @@
 import XCTest
 @testable import uTerm
 
-/// 程序屏幕会话（消息 69–73）的线格式：编解码、老版本没有的字段、回复帧的长度前缀与截图字节。
+/// 程序屏幕会话（消息 70–74）的线格式：编解码、老版本没有的字段、回复帧的长度前缀与截图字节。
 final class RemoteComputerUseProtocolTests: XCTestCase {
 
     func test_message_kinds_and_feature_are_registered() {
-        XCTAssertEqual(RemoteMessage.Kind.computerUseOpen.rawValue, 69)
-        XCTAssertEqual(RemoteMessage.Kind.computerUseOpened.rawValue, 70)
-        XCTAssertEqual(RemoteMessage.Kind.computerUseRequest.rawValue, 71)
-        XCTAssertEqual(RemoteMessage.Kind.computerUseReply.rawValue, 72)
-        XCTAssertEqual(RemoteMessage.Kind.computerUseClose.rawValue, 73)
+        XCTAssertEqual(RemoteMessage.Kind.computerUseOpen.rawValue, 70)
+        XCTAssertEqual(RemoteMessage.Kind.computerUseOpened.rawValue, 71)
+        XCTAssertEqual(RemoteMessage.Kind.computerUseRequest.rawValue, 72)
+        XCTAssertEqual(RemoteMessage.Kind.computerUseReply.rawValue, 73)
+        XCTAssertEqual(RemoteMessage.Kind.computerUseClose.rawValue, 74)
         XCTAssertTrue(RemoteConstants.localFeatures.contains(RemoteFeature.computerUse))
         XCTAssertEqual(RemoteFeature.computerUse, "computer-use")
     }

@@ -74,7 +74,7 @@
   并关掉被控端的会话。
 - **被控端**：AI 会话期间指示条常驻，与人的远程桌面并列显示：「‹设备名› 上的 AI 正在操作这台 Mac · 停止」。
   `RemoteHostServer` 新增 `agentViewer`（与 `desktopViewer` 并列，§3.3），指示条两者都有时显示两行或合成一句。
-  点「停止」结束 AI 会话（回 73 `stoppedOnMac`），不影响人的远程桌面；之前的「断开」只断人的。
+  点「停止」结束 AI 会话（回 74 `stoppedOnMac`），不影响人的远程桌面；之前的「断开」只断人的。
 - 被控端每个动作记一条日志（`AppLogger.notice`，`RemoteLog.category`）：设备名、动作种类、坐标；**打字只记字数，不记内容**。
   主控端同样记一条（调用方进程名、目标 Mac、动作种类）。
 
@@ -109,11 +109,11 @@
 
 | 编号 | 名字 | 方向 | 通道 | 负载 |
 |---|---|---|---|---|
-| 69 | `computerUseOpen` | 主控 → Mac | 0 | `RemoteComputerUseOpenRequest`（JSON） |
-| 70 | `computerUseOpened` | Mac → 主控 | 会话通道 | `RemoteComputerUseInfo`（JSON，失败时 `failure` 非 nil） |
-| 71 | `computerUseRequest` | 主控 → Mac | 会话通道 | `RemoteComputerUseRequest`（JSON） |
-| 72 | `computerUseReply` | Mac → 主控 | 会话通道 | `[u32 JSON 长度][RemoteComputerUseReply JSON][图片字节，可空]` |
-| 73 | `computerUseClose` | 双向 | 会话通道 | `RemoteComputerUseClose`（JSON：`reason` = `released` / `stoppedOnMac` / `idle` / `targetGone` / `error`） |
+| 70 | `computerUseOpen` | 主控 → Mac | 0 | `RemoteComputerUseOpenRequest`（JSON） |
+| 71 | `computerUseOpened` | Mac → 主控 | 会话通道 | `RemoteComputerUseInfo`（JSON，失败时 `failure` 非 nil） |
+| 72 | `computerUseRequest` | 主控 → Mac | 会话通道 | `RemoteComputerUseRequest`（JSON） |
+| 73 | `computerUseReply` | Mac → 主控 | 会话通道 | `[u32 JSON 长度][RemoteComputerUseReply JSON][图片字节，可空]` |
+| 74 | `computerUseClose` | 双向 | 会话通道 | `RemoteComputerUseClose`（JSON：`reason` = `released` / `stoppedOnMac` / `idle` / `targetGone` / `error`） |
 
 新文件 `uTerm/Core/Remote/RemoteComputerUseProtocol.swift`（`nonisolated`，两端共用，**也编进 `uTermRemoteHost`**）：
 
@@ -194,7 +194,7 @@ nonisolated struct RemoteComputerUseReply: Codable, Equatable, Sendable {
 
 - 新文件 `uTerm/Features/Remote/Desktop/RemoteComputerUseSession.swift`（mac-only，对 iOS 排除；**加进 `uTermRemoteHost` 的编译列表**——
   pbxproj 里 `Exceptions for "uTerm" folder in "uTermRemoteHost" target`）。
-- `RemoteHostConnection` 接 69 / 71 / 73，每条连接至多一个会话（新开时关旧的）。连接断开、远控进程退出时关会话、清 `agentViewer`。
+- `RemoteHostConnection` 接 70 / 72 / 74，每条连接至多一个会话（新开时关旧的）。连接断开、远控进程退出时关会话、清 `agentViewer`。
 - **不写第二份采集、注入、窗口逻辑**：全部经 `server.desktopEnvironment`（`RemoteDesktopEnvironment`，可注入的闭包表）。
   缺的能力（单张截图、安全输入、验证框是否在屏、本机物理输入时刻）作为**新的闭包字段**加进去，`live` 接真实现，测试换假的。
 - App 进程里镜像状态的那份 `RemoteHostServer`（`agent` 不为 nil 时）要能看到 `agentViewer`：经现有的状态镜像（`applyAgentState`）带过去，
@@ -203,9 +203,9 @@ nonisolated struct RemoteComputerUseReply: Codable, Equatable, Sendable {
 ### 5.2 打开会话
 
 「允许远程桌面」→ 屏幕录制（必需）、辅助功能（决定 `canControl`）→ 叫醒显示器 → 取目标（窗口模式先 `raiseWindow`）→
-登记 `agentViewer` → 回 70。不建编码器、不推流、不改窗口大小、不开帘幕、不碰 `desktopViewer`。
+登记 `agentViewer` → 回 71。不建编码器、不推流、不改窗口大小、不开帘幕、不碰 `desktopViewer`。
 注入器 `environment.makeInjector(display, false)`（全局通道：AI 的点击要落到最上面的窗口上，和人看到的一致）。
-空闲 120 秒没请求自动关会话（发 73 `idle`），指示条随之消失。
+空闲 120 秒没请求自动关会话（发 74 `idle`），指示条随之消失。
 
 ### 5.3 截图
 
@@ -247,7 +247,7 @@ func performComputerUse(_ handle: RemoteComputerUseHandle, _ request: RemoteComp
 func closeComputerUse(_ handle: RemoteComputerUseHandle, reason: RemoteComputerUseClose.Reason)
 ```
 
-发 69 前看对端能力。收到 73 时把句柄标为已关并通知授权层（`stoppedOnMac` → 结束那份授权）。超时：截图 15 秒、动作 `settle + 计划时长 + 10 秒`。
+发 70 前看对端能力。收到 74 时把句柄标为已关并通知授权层（`stoppedOnMac` → 结束那份授权）。超时：截图 15 秒、动作 `settle + 计划时长 + 10 秒`。
 
 ### 6.2 授权层与命令分发
 
@@ -268,7 +268,7 @@ func closeComputerUse(_ handle: RemoteComputerUseHandle, reason: RemoteComputerU
 
 `RemoteComputerUseGeometry`（共享）：`imageSize(target:shot:)`（原生像素按 `maxLongEdge` / `maxPixels` 等比缩、取整）与
 `normalized(pixel:imageSize:region:)` 及反向。主控端在 `ControlMacSession` 里记**这台 Mac、这个目标最近一次整屏截图的尺寸**，
-动作里的像素坐标按它换算；没截过图时按默认 shot 的 `imageSize` 算（目标尺寸在 70 里给了）。`--norm` 直接收 0…1。
+动作里的像素坐标按它换算；没截过图时按默认 shot 的 `imageSize` 算（目标尺寸在 71 里给了）。`--norm` 直接收 0…1。
 zoom（带 `region` 的截图）不改换算基准，和 Anthropic 工具的约定一致，技能文档写明。
 
 ## 7. `utermctl` 命令
@@ -319,7 +319,7 @@ action / coordinate / text / scroll_direction / scroll_amount / duration / regio
 ## 10. 测试（XCTest 为主，不靠点界面验证）
 
 macOS（`uTermTests`）：
-1. `RemoteComputerUseProtocolTests`：69–73 编解码往返；`computerUseReply` 二进制拼接与截断报错；对没声明能力的 Mac 不发 69。
+1. `RemoteComputerUseProtocolTests`：70–74 编解码往返；`computerUseReply` 二进制拼接与截断报错；对没声明能力的 Mac 不发 70。
 2. `RemoteComputerUseGeometryTests`：图尺寸（长边、像素上限、竖屏、窗口、region）；像素 ↔ 归一化往返；zoom 不改基准。
 3. `RemoteComputerUsePlannerTests`：各动作展开的 `RemoteDesktopInput` 序列（clickCount 递增、拖动插值、组合键顺序、`type` 分块与换行、
    非法组合键）；接真 `RemoteEventInjector`（`hidPost` 换记录器）核 `mouseEventNumber` 成组；中途中止时补发抬起。

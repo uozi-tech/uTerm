@@ -194,7 +194,7 @@ nonisolated final class RemoteComputerUseExecutor: @unchecked Sendable {
     }
 }
 
-/// 被控端的一个程序屏幕会话（computer use，消息 69–73）。跑在远控进程里（没有远控进程时在 App 里）。
+/// 被控端的一个程序屏幕会话（computer use，消息 70–74）。跑在远控进程里（没有远控进程时在 App 里）。
 ///
 /// 和人的远程桌面共存：不开视频流、不碰 `desktopViewer`、不被人的远程桌面顶掉；截图单独取，输入和人的远程桌面
 /// 走同一条注入路（`RemoteEventInjector`）但另一个注入器。人优先：人一动（远程桌面上的输入、本机鼠标），3 秒内程序

@@ -574,8 +574,8 @@ utermctl ── socket ──▶ ControlHandler+Mac ──▶ RemoteMacFileProvi
 utermctl ─▶ ControlHandler+MacScreen ─▶ ControlScreenGrants.authorize（每次会话一问，面板 ControlScreenGrantPanel）
                 │                          └▶ ControlMacScreens（每台 Mac 一个屏幕会话，记坐标基准）
                 ▼
-       RemoteMacClient.openComputerUse / performComputerUse ──69/71 ▶ 被控端 RemoteHostConnection
-                                                              ◀ 70/72 ─ RemoteComputerUseSession（采集 + 注入，指示条）
+       RemoteMacClient.openComputerUse / performComputerUse ──70/72 ▶ 被控端 RemoteHostConnection
+                                                              ◀ 71/73 ─ RemoteComputerUseSession（采集 + 注入，指示条）
 ```
 
 - **门禁只有一道**：`ControlScreenGrants`（内存里，键是被控 Mac 的设备 ID，绑定批准时的调用方进程 pid + 启动时刻）。
