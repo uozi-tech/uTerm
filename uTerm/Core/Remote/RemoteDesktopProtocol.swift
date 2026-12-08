@@ -78,6 +78,13 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
     /// 主控端屏幕支持的最高帧率（ProMotion 设备报 120，普通屏报 60）。Mac 按硬件编码像素吞吐上限与分辨率协商实际满帧率。
     /// 老 Mac 不认这个键，照旧按 60 fps 采集。
     var maxFrameRate: Int? = nil
+    /// 旁观：只看画面（程序在操作那台 Mac 时，主控 Mac 前的人在一旁看）。Mac 不建注入器、不回传剪贴板、不让开帘幕
+    /// 与远程解锁，指示条写「正在观看」，回复里 `watchOnly` 照回。老 Mac 不认这个键：照常开流（指示条写「正在查看」），
+    /// 主控端自己不发任何输入。
+    var watchOnly: Bool? = nil
+    /// 旁观时别的设备正看着这台 Mac：true = 照样开（把它挤掉）；nil / false = Mac 回 `occupied`，让人决定。
+    /// 只在 `watchOnly` 时有意义。
+    var displaceViewer: Bool? = nil
 }
 
 /// 一个点尺寸。
@@ -113,6 +120,9 @@ nonisolated struct RemoteDesktopInfo: Codable, Equatable, Sendable {
         case screenPermission
         /// 采集 / 编码起不来。
         case captureFailed
+        /// 旁观请求（`watchOnly`）没带 `displaceViewer`，而别的设备正看着这台 Mac：开了会把它挤掉，先不开。
+        /// 只回给发了 `watchOnly` 的主控端（认得这个值的新版本），老主控端不会收到。
+        case occupied
     }
 
     var requestID: UUID
@@ -144,6 +154,10 @@ nonisolated struct RemoteDesktopInfo: Codable, Equatable, Sendable {
     var chroma444: Bool? = nil
     /// 这条流协商后的最高帧率（如 120 / 60 / 30；老 Mac 不报，为 nil）。
     var frameRate: Int? = nil
+    /// Mac 按旁观开了这条流（不注入、不回传剪贴板）。老 Mac 不报，为 nil。
+    var watchOnly: Bool? = nil
+    /// `failure == .occupied` 时正看着这台 Mac 的设备名。
+    var occupiedBy: String? = nil
 }
 
 /// 主控端 → Mac：要窗口列表（`desktopWindows`，通道 0）。

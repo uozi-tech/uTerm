@@ -97,7 +97,7 @@ extension RemoteDesktopSession {
 
     /// 正在放、但只能看时底部的一句说明（那台 Mac 没有「辅助功能」授权）。
     var controlCaption: String? {
-        guard state == .streaming, !awaitingFirstFrame, !canControl else { return nil }
+        guard state == .streaming, !awaitingFirstFrame, !canControl, !watchOnly else { return nil }
         return info?.controlNote
     }
 
@@ -105,6 +105,7 @@ extension RemoteDesktopSession {
     /// 「已结束」的提示、「重新连接」按钮压在一起（真机截图），而且这时输密码也送不过去。
     func lockPrompt(macName: String) -> RemoteDesktopLockPrompt {
         guard case .streaming = state, supportsUnlock, screen.locked else { return .none }
+        if watchOnly { return .caption(String(localized: "\(macName) 已锁定。旁观时不能解锁，要解锁先点「接管」。")) }
         if screen.unlockAvailable { return .unlock }
         return .caption(String(localized: "\(macName) 已锁定。在它的「设置 › 远程控制」里打开「允许远程解锁」（并授予「辅助功能」权限）后，可以在这里解锁。"))
     }
@@ -113,6 +114,9 @@ extension RemoteDesktopSession {
     func authPromptBanner(macName: String) -> RemoteDesktopAuthPromptBanner {
         guard case .streaming = state, supportsAuthPrompt, !screen.locked, let prompt = screen.authPrompt else {
             return .none
+        }
+        if watchOnly {
+            return .caption(String(localized: "\(macName) 在等验证身份。旁观时不能替它处理，要处理先点「接管」。"))
         }
         guard screen.unlockAvailable else {
             return .caption(String(localized: "\(macName) 在等验证身份。在它的「设置 › 远程控制」里打开「允许远程解锁」（并授予「辅助功能」权限）后，可以在这里替它填入登录密码。"))
@@ -125,6 +129,7 @@ extension RemoteDesktopSession {
     func statusText(controlling: String?) -> String? {
         switch state {
         case .streaming:
+            if watchOnly { return String(localized: "旁观中", comment: "远程桌面：只看画面，本机键鼠不发过去") }
             let mode = canControl ? controlling : String(localized: "仅查看")
             guard screen.curtained else { return mode }
             return [mode, String(localized: "帘幕已开")].compactMap(\.self).joined(separator: " · ")

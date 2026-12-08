@@ -160,7 +160,46 @@ final class RemoteDesktopSession {
         maxHeight = height
     }
 
-    var canControl: Bool { info?.canControl ?? false }
+    /// 能不能把本机的键鼠、粘贴发过去：Mac 给了控制权，且不是旁观。
+    var canControl: Bool { !watchOnly && (info?.canControl ?? false) }
+
+    // MARK: - 旁观
+
+    /// 旁观：程序在操作那台 Mac 时，主控 Mac 前的人在一旁看（授权面板上的「允许并观看」）。只看画面：本机键鼠、
+    /// 滚轮、粘贴、系统快捷键、剪贴板一律不发也不收，不要光标形状、不开帘幕。开流时告诉 Mac（`watchOnly`），
+    /// Mac 那边同样不注入、指示条写「正在观看」；老 Mac 不认这个键，这一侧照样什么都不发。`takeOver` 后变成普通的远程桌面。
+    private(set) var watchOnly = false
+    /// 旁观被拒：别的设备正看着那台 Mac（开了会把它挤掉）。是它的设备名；人点「仍要旁观」或「接管」后清掉。
+    private(set) var occupiedBy: String?
+    /// 人选了「仍要旁观」：下一次开流把正在看的设备挤掉。
+    @ObservationIgnored private var displacesViewer = false
+
+    /// 开流前设好旁观（窗口按授权面板上点的按钮定）。已经在放的流不动。
+    func setWatchOnly(_ watching: Bool) {
+        watchOnly = watching
+        if !watching { occupiedBy = nil }
+    }
+
+    /// 旁观时点了「接管」：变成普通的远程桌面。Mac 那边的流是按旁观开的（没有注入器），所以按可控制重开一次：
+    /// 留着上一张画面不盖「正在连接」，几百毫秒后新流接上。
+    func takeOver() async {
+        guard watchOnly else { return }
+        watchOnly = false
+        occupiedBy = nil
+        displacesViewer = false
+        if state == .streaming, !awaitingFirstFrame { beginRetarget() }
+        stop()
+        await start()
+    }
+
+    /// 别的设备正看着那台 Mac、人还是要旁观：把它挤掉，开流。
+    func watchAnyway() async {
+        guard watchOnly else { return }
+        occupiedBy = nil
+        displacesViewer = true
+        stop()
+        await start()
+    }
 
     // MARK: - 起停
 
@@ -431,9 +470,11 @@ final class RemoteDesktopSession {
             }
         )
         let wantsChroma444 = codec == .hevc && RemoteVideoDecoder.supportsHEVC444TenBitHardwareDecode
+        let watching = watchOnly
         let request = RemoteDesktopStartRequest(requestID: UUID(), maxWidth: maxWidth, maxHeight: maxHeight, codec: codec,
                                                 displayID: displayID, sidecarRefine: true, latencyStats: true,
-                                                cursorImages: wantsCursorImages ? true : nil, pointScale: pointScale,
+                                                cursorImages: wantsCursorImages && !watching ? true : nil,
+                                                pointScale: pointScale,
                                                 windowID: client.supportsDesktopWindows ? windowID : nil,
                                                 windowFit: client.supportsDesktopWindows && windowID != nil
                                                     ? windowFit.map { RemoteDesktopFit(width: $0.width, height: $0.height) } : nil,
@@ -442,7 +483,9 @@ final class RemoteDesktopSession {
                                                 windowIndependentInput: client.supportsDesktopWindowInput && windowID != nil
                                                     && windowIndependentInput ? true : nil,
                                                 chroma444: wantsChroma444 ? true : nil,
-                                                maxFrameRate: maxFrameRate)
+                                                maxFrameRate: maxFrameRate,
+                                                watchOnly: watching ? true : nil,
+                                                displaceViewer: watching && displacesViewer ? true : nil)
         let wasConnected = client.state == .connected
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
         let attached: RemoteAttachment
@@ -465,6 +508,9 @@ final class RemoteDesktopSession {
         }
         if info.failure != nil {
             let message = info.message ?? String(localized: "Mac 拒绝了远程桌面请求")
+            if info.failure == .occupied, watching {
+                occupiedBy = info.occupiedBy ?? String(localized: "另一台设备")
+            }
             finishOpenTrace(ok: false, outcome: message)
             throw RemoteAttachError.rejected(message)
         }
@@ -483,6 +529,7 @@ final class RemoteDesktopSession {
         receiver.attach(link: attached.link, channel: attached.channel, generation: current)
         // 流在走、有人在看：静默断开几秒内就要发现（见 `RemoteLink.expectSteadyTraffic`）。
         attached.link.expectSteadyTraffic(!backgrounded)
+        occupiedBy = nil
         state = .streaming
         // 开流前画布就放大着（重连、换显示器）：新的流从整块起步，把想要的那一块补发过去。
         sendWantedRegion()
@@ -600,7 +647,8 @@ final class RemoteDesktopSession {
     }
 
     private func clipboardArrived(_ content: RemoteDesktopClipboard, generation arrived: Int) {
-        guard arrived == generation, !isStopped else { return }
+        // 旁观不收剪贴板（老 Mac 不认旁观，照样可能回传）。
+        guard arrived == generation, !isStopped, !watchOnly else { return }
         onClipboard?(content)
     }
 
@@ -819,7 +867,7 @@ final class RemoteDesktopSession {
 
     /// 用密码解锁 Mac 的锁屏。密码来自手机本机钥匙串（Face ID 取出），只经加密信道发一次。
     func unlock(password: String) async -> RemoteDesktopUnlockResult.Outcome {
-        guard let attachment, supportsUnlock else { return .notAllowed }
+        guard let attachment, supportsUnlock, !watchOnly else { return .notAllowed }
         let requestID = UUID()
         let request = RemoteDesktopUnlockRequest(requestID: requestID, password: password)
         attachment.link.send(RemoteMessage(.desktopUnlock, channel: attachment.channel, payload: RemoteJSON.encode(request)))
@@ -835,7 +883,7 @@ final class RemoteDesktopSession {
 
     /// 开 / 关帘幕（手机顶栏手动控制）。
     func setCurtain(_ on: Bool) {
-        guard let attachment, supportsUnlock else { return }
+        guard let attachment, supportsUnlock, !watchOnly else { return }
         let request = RemoteDesktopCurtainRequest(on: on)
         attachment.link.send(RemoteMessage(.desktopCurtain, channel: attachment.channel, payload: RemoteJSON.encode(request)))
     }
@@ -844,7 +892,7 @@ final class RemoteDesktopSession {
     /// 密码来自本机（钥匙串或刚输入的），只经加密信道发一次。
     func answerAuthPrompt(_ prompt: RemoteDesktopAuthPrompt, action: RemoteDesktopAuthPromptRequest.Action,
                           password: String? = nil) async -> RemoteDesktopAuthPromptResult.Outcome {
-        guard let attachment, supportsAuthPrompt else { return .notAllowed }
+        guard let attachment, supportsAuthPrompt, !watchOnly else { return .notAllowed }
         let requestID = UUID()
         let request = RemoteDesktopAuthPromptRequest(requestID: requestID, promptID: prompt.id, action: action,
                                                      password: action == .fill ? password : nil)

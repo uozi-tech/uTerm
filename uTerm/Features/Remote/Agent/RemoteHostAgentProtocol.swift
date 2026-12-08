@@ -185,6 +185,8 @@ nonisolated struct RemoteHostAgentState: Codable, Equatable, Sendable {
         var canControl: Bool
         var isControlling: Bool
         var hasAudio: Bool
+        /// 可选：老的远控进程不发这个键，新的 App 解成 nil（当作不是旁观）。
+        var isWatching: Bool? = nil
     }
 
     /// 正在操作屏幕的程序（`RemoteHostServer.AgentViewer`）。

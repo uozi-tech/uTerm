@@ -111,6 +111,7 @@ struct RemoteCapabilitiesGroup: View {
     }
 
     private func viewerSubtitle(_ viewer: RemoteHostServer.DesktopViewer) -> String {
+        if viewer.isWatching { return String(localized: "正在观看", comment: "远程桌面：主控 Mac 前的人在旁观程序操作这台 Mac") }
         var parts = [viewer.isControlling ? String(localized: "正在控制") : String(localized: "正在查看")]
         if viewer.hasAudio { parts.append(String(localized: "含声音", comment: "远程桌面观看者：同时在传声音")) }
         if !viewer.canControl { parts.append(String(localized: "只能查看（没有「辅助功能」授权）")) }

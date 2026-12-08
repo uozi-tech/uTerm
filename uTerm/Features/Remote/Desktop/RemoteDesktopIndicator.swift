@@ -171,7 +171,7 @@ struct RemoteDesktopIndicatorView: View {
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
                 .background { Circle().fill(UD.danger) }
-            Text(viewer.isControlling ? "\(viewer.deviceName) 正在控制这台 Mac" : "\(viewer.deviceName) 正在查看这台 Mac 的屏幕")
+            Text(Self.title(viewer))
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(UD.text)
                 .lineLimit(1)
@@ -197,6 +197,19 @@ struct RemoteDesktopIndicatorView: View {
             .shadow(color: .black.opacity(0.16), radius: Self.shadowRadius, y: Self.shadowOffset) }
         .fixedSize()
         .padding(padsShadow ? Self.shadowInsets : EdgeInsets())
-        .help(viewer.canControl ? "手机可以移动鼠标、点按与打字。点「断开」立即结束" : "手机只能查看，不能操作。点「断开」立即结束")
+        .help(Self.help(viewer))
+    }
+
+    /// 指示条上的一句：旁观的写「正在观看」（它只看，不操作），控制过的写「正在控制」，其余「正在查看」。
+    static func title(_ viewer: RemoteHostServer.DesktopViewer) -> String {
+        if viewer.isWatching { return String(localized: "\(viewer.deviceName) 正在观看这台 Mac") }
+        return viewer.isControlling ? String(localized: "\(viewer.deviceName) 正在控制这台 Mac")
+                                    : String(localized: "\(viewer.deviceName) 正在查看这台 Mac 的屏幕")
+    }
+
+    static func help(_ viewer: RemoteHostServer.DesktopViewer) -> String {
+        if viewer.isWatching { return String(localized: "只看画面，不会操作这台 Mac。点「断开」立即结束") }
+        return viewer.canControl ? String(localized: "手机可以移动鼠标、点按与打字。点「断开」立即结束")
+                                 : String(localized: "手机只能查看，不能操作。点「断开」立即结束")
     }
 }

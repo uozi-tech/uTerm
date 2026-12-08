@@ -838,6 +838,15 @@ extension RemoteHostConnection {
         guard environment.isEnabled() else {
             return reject(.disabled, String(localized: "Mac 上没有打开远程桌面。在 Mac 的 uTerm 里打开「设置 › 远程控制」中的「允许远程桌面」。"))
         }
+        // 旁观：只看，不注入、不回传剪贴板、不开帘幕、不远程解锁。别的设备正看着时先不开（开了会把它挤掉），让人决定。
+        let watching = request.watchOnly == true
+        if watching, request.displaceViewer != true, let other = server.otherDesktopViewer(than: self) {
+            AppLogger.notice("远程桌面：\(self.peerName) 想旁观，\(other) 正在看，先问它要不要挤掉", category: RemoteLog.category)
+            link.send(RemoteMessage(.desktopStarted, channel: channel, payload: RemoteJSON.encode(
+                RemoteDesktopInfo(requestID: request.requestID, failure: .occupied,
+                                  message: String(localized: "\(other) 正在看这台 Mac 的屏幕"), occupiedBy: other))))
+            return
+        }
         let clock = ContinuousClock()
         let started = clock.now
         func millis() -> Int { RemoteConnectTrace.millis(clock.now - started) }
@@ -848,7 +857,9 @@ extension RemoteHostConnection {
         let earlyWake = Task { await environment.wakeDisplay(request.displayID ?? CGMainDisplayID()) }
         async let screenAuthorized = environment.screenCaptureAuthorized()
         async let postEventsAuthorized = environment.canPostEvents()
-        let (canCapture, canControl) = await (screenAuthorized, postEventsAuthorized)
+        let (canCapture, canPostEvents) = await (screenAuthorized, postEventsAuthorized)
+        // 旁观的这一路当作不能控制：不建注入器、不调窗口大小、不提窗口、不回传剪贴板，帘幕与解锁也不给它。
+        let canControl = canPostEvents && !watching
         let authorizedAt = millis()
         guard generation == desktopStartGeneration, !isClosed else { return }
         guard canCapture else {
@@ -996,19 +1007,20 @@ extension RemoteHostConnection {
             keepWindowFront(windowID, channel: channel)
         }
         desktopWindowStream = display.windowID.flatMap { canControl ? ($0, request.maxWidth, request.maxHeight) : nil }
-        server.claimDesktop(connection: self, channel: channel, canControl: canControl)
+        server.claimDesktop(connection: self, channel: channel, canControl: canControl, watching: watching)
         setupScreenControl(channel: channel)
         let info = RemoteDesktopInfo(
             requestID: request.requestID, displayID: display.id,
             displayWidth: announced.bounds.width, displayHeight: announced.bounds.height,
             streamWidth: announcedSize.width, streamHeight: announcedSize.height, codec: request.codec, canControl: canControl,
-            controlNote: canControl ? nil : String(localized: "Mac 上还没有给远程控制「辅助功能」权限，只能查看。在 Mac 的 uTerm「设置 › 远程控制」里授权，并按提示重新启动 uTerm，即可控制。"),
+            controlNote: canControl || watching ? nil : String(localized: "Mac 上还没有给远程控制「辅助功能」权限，只能查看。在 Mac 的 uTerm「设置 › 远程控制」里授权，并按提示重新启动 uTerm，即可控制。"),
             videoDatagrams: video != nil ? true : nil,
             displays: { let all = environment.listDisplays(); return all.isEmpty ? nil : all }(),
             windowID: display.windowID, windowTitle: windowTitle,
             chroma444: chroma444 ? true : nil,
-            frameRate: captureOptions.frameRate)
-        AppLogger.info("远程桌面：\(device) 开始查看，\(size.width)×\(size.height) \(request.codec.rawValue)"
+            frameRate: captureOptions.frameRate,
+            watchOnly: watching ? true : nil)
+        AppLogger.info("远程桌面：\(device) 开始\(watching ? "旁观" : "查看")，\(size.width)×\(size.height) \(request.codec.rawValue)"
                        + "\(chroma444 ? " 4:4:4" : "") \(captureOptions.frameRate)fps，可控制 \(canControl)",
                        category: RemoteLog.category)
         Task {

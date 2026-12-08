@@ -63,6 +63,8 @@ final class RemoteHostServer {
         var isControlling = false
         /// 正在把声音传给它（指示条上加一个扬声器）。
         var hasAudio = false
+        /// 旁观（程序在操作这台 Mac，主控 Mac 前的人在一旁看）：不注入、不回传剪贴板，指示条写「正在观看」。
+        var isWatching = false
     }
 
     private(set) var desktopViewer: DesktopViewer?
@@ -1054,14 +1056,14 @@ final class RemoteHostServer {
     // MARK: - 桌面
 
     /// 某个连接开了桌面流：之前在看的另一台设备收到「已被接管」并结束它的桌面流。
-    func claimDesktop(connection: RemoteHostConnection, channel: UInt32, canControl: Bool) {
+    func claimDesktop(connection: RemoteHostConnection, channel: UInt32, canControl: Bool, watching: Bool = false) {
         if let previous = desktopViewer,
            previous.connection != connection.id || previous.channel != channel,
            let holder = connections[previous.connection] {
             holder.stopDesktop(channel: previous.channel, notify: true, reason: String(localized: "已被 \(connection.peerName) 接管"))
         }
         desktopViewer = DesktopViewer(connection: connection.id, channel: channel, deviceName: connection.peerName,
-                                      canControl: canControl)
+                                      canControl: canControl, isWatching: watching)
         desktopEnvironment.displaysInUse(true)
         updateActivity()
     }
@@ -1121,6 +1123,12 @@ final class RemoteHostServer {
                 pendingWindowRestores.removeAll()
             }
         }
+    }
+
+    /// 旁观请求先看一眼：别的连接正看着这台 Mac 时回它的设备名（开了会把它挤掉）；没人、或就是这条连接自己时回 nil。
+    func otherDesktopViewer(than connection: RemoteHostConnection) -> String? {
+        guard let viewer = desktopViewer, viewer.connection != connection.id else { return nil }
+        return viewer.deviceName
     }
 
     func releaseDesktop(connection: RemoteHostConnection, channel: UInt32) {
@@ -1326,7 +1334,7 @@ extension RemoteHostServer {
         state.pairingInvitation = pairingInvitation?.url.absoluteString
         state.desktopViewer = desktopViewer.map {
             .init(connection: $0.connection, channel: $0.channel, deviceName: $0.deviceName, canControl: $0.canControl,
-                  isControlling: $0.isControlling, hasAudio: $0.hasAudio)
+                  isControlling: $0.isControlling, hasAudio: $0.hasAudio, isWatching: $0.isWatching ? true : nil)
         }
         state.agentViewers = agentViewers.map {
             .init(connection: $0.connection, channel: $0.channel, deviceName: $0.deviceName, agentName: $0.agentName,
@@ -1369,7 +1377,7 @@ extension RemoteHostServer {
         if pairingInvitation != invitation { pairingInvitation = invitation }
         let viewer = state.desktopViewer.map {
             DesktopViewer(connection: $0.connection, channel: $0.channel, deviceName: $0.deviceName, canControl: $0.canControl,
-                          isControlling: $0.isControlling, hasAudio: $0.hasAudio)
+                          isControlling: $0.isControlling, hasAudio: $0.hasAudio, isWatching: $0.isWatching == true)
         }
         if desktopViewer != viewer { desktopViewer = viewer }
         // 老的远控进程不报这一项（nil）：当作没有程序会话。
