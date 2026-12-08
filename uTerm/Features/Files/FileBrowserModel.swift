@@ -904,6 +904,8 @@ final class FileBrowserModel {
 
     private func runDownload(id: UUID, remotePath: String, localURL: URL,
                              provider: any SFTPProviding) async {
+        let didAccess = localURL.startAccessingSecurityScopedResource()
+        defer { if didAccess { localURL.stopAccessingSecurityScopedResource() } }
         do {
             try await provider.download(remotePath: remotePath, toLocalURL: localURL) { [weak self] p in
                 Task { @MainActor in self?.applyProgress(id: id, p) }

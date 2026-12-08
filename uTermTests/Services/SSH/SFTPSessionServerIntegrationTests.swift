@@ -119,6 +119,12 @@ final class SFTPSessionServerIntegrationTests: XCTestCase {
 
         let fetched = try Data(contentsOf: localOut)
         XCTAssertEqual(sha256(fetched), sha256(source))
+
+        // 目标已存在（如 NSSavePanel 选了覆盖已有文件）时也能原子替换成功。
+        try Data("stale".utf8).write(to: localOut)
+        try await session.download(remotePath: "/home/test/stream.bin",
+                                   toLocalURL: localOut, onProgress: nil)
+        XCTAssertEqual(sha256(try Data(contentsOf: localOut)), sha256(source))
     }
 
     /// 服务端每 256 KiB 就换一次钥匙：并行的分片写、整份往返都要跨过几十次重新协商，

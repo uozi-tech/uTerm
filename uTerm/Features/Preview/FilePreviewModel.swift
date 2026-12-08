@@ -600,6 +600,8 @@ final class FilePreviewModel {
         guard let sftp = provider(for: buffer) else {
             throw PreviewDownloadError.providerUnavailable
         }
+        let didAccess = localURL.startAccessingSecurityScopedResource()
+        defer { if didAccess { localURL.stopAccessingSecurityScopedResource() } }
         try await sftp.download(
             remotePath: buffer.remotePath,
             toLocalURL: localURL,

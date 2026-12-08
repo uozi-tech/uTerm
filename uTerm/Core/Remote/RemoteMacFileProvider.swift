@@ -185,28 +185,24 @@ actor RemoteMacFileProvider: SFTPProviding {
     func download(remotePath: String, toLocalURL localURL: URL,
                   onProgress: (@Sendable (TransferProgress) -> Void)?) async throws {
         let size = try await stat(remotePath).size
-        // 先写同目录的临时文件，传完再换上去：失败或取消不留半截目标文件，也不毁掉原来的。
-        let temporary = localURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(localURL.lastPathComponent).uterm-\(UUID().uuidString.prefix(8))")
-        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+        // 先写沙盒替换目录里的临时文件，传完再换上去：不碰目标父目录（NSSavePanel 只授权目标路径本身），
+        // 失败或取消也不留半截目标文件、不毁掉原来的。
+        let destination = try AtomicDownloadDestination(for: localURL)
+        defer { destination.cleanup() }
+        let fd = open(destination.temporaryURL.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
         guard fd >= 0 else { throw RemoteFileError(.failed, String(localized: "本地文件建不了：\(String(cString: strerror(errno)))")) }
+        var fdOpen = true
+        defer { if fdOpen { Darwin.close(fd) } }
         let progress = ProgressCounter(total: size, report: onProgress)
-        do {
-            try await RemoteMacTransfer.download(path: remotePath, size: size, perform: performer,
-                                                 sink: { offset, data in try Self.pwriteAll(fd, data, at: offset) },
-                                                 onPiece: { progress.add($0.length) })
-            Darwin.close(fd)
-            // 同 SFTP 的下载：目标已在就原子替换，不在就直接改名过去。
-            if FileManager.default.fileExists(atPath: localURL.path) {
-                _ = try FileManager.default.replaceItemAt(localURL, withItemAt: temporary)
-            } else {
-                try FileManager.default.moveItem(at: temporary, to: localURL)
-            }
-        } catch {
-            Darwin.close(fd)
-            try? FileManager.default.removeItem(at: temporary)
-            throw error
+        try await RemoteMacTransfer.download(path: remotePath, size: size, perform: performer,
+                                             sink: { offset, data in try Self.pwriteAll(fd, data, at: offset) },
+                                             onPiece: { progress.add($0.length) })
+        if Darwin.fsync(fd) != 0, errno != ENOTSUP {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        Darwin.close(fd)
+        fdOpen = false
+        try destination.commit()
     }
 
     func upload(data: Data, toRemotePath: String) async throws {

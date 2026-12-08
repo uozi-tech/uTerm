@@ -128,6 +128,10 @@ final class RemoteMacFilesEndToEndTests: XCTestCase {
         let target = URL(fileURLWithPath: path("local-copy.bin"))
         try await provider.download(remotePath: path("remote.bin"), toLocalURL: target, onProgress: nil)
         XCTAssertEqual(try Data(contentsOf: target), payload)
+
+        try Data("stale".utf8).write(to: target)
+        try await provider.download(remotePath: path("remote.bin"), toLocalURL: target, onProgress: nil)
+        XCTAssertEqual(try Data(contentsOf: target), payload)
         XCTAssertEqual(client.state, .connected)
     }
 

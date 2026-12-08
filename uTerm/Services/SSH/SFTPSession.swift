@@ -447,13 +447,17 @@ actor SFTPSession: SFTPProviding {
         let attrs = try await sftp.stat(sftpPath(remotePath))
         let total = Self.clampedSize(attrs.size)
         let remoteFile = try await sftp.openFile(sftpPath(remotePath), flags: .read)
-        let temporaryURL = Self.temporaryDownloadURL(for: localURL)
-        let fileManager = FileManager.default
+        var remoteClosed = false
+        let destination: AtomicDownloadDestination
         do {
-            guard fileManager.createFile(atPath: temporaryURL.path, contents: nil) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            let localFile = try FileHandle(forWritingTo: temporaryURL)
+            destination = try AtomicDownloadDestination(for: localURL)
+        } catch {
+            try? await remoteFile.close()
+            throw error
+        }
+        defer { destination.cleanup() }
+        do {
+            let localFile = try destination.openTemporaryFileHandle()
             do {
                 let pipelined = USSHPipelineFile(remoteFile)
                 var offset: UInt64 = 0
@@ -475,32 +479,18 @@ actor SFTPSession: SFTPProviding {
                 try localFile.synchronize()
                 try localFile.close()
                 try await remoteFile.close()
-                try Self.installDownloadedFile(at: temporaryURL, replacing: localURL)
+                remoteClosed = true
+                try destination.commit()
                 emitProgress(Int64(clamping: offset))
             } catch {
                 try? localFile.close()
                 throw error
             }
         } catch {
-            try? await remoteFile.close()
-            try? fileManager.removeItem(at: temporaryURL)
+            if !remoteClosed {
+                try? await remoteFile.close()
+            }
             throw error
-        }
-    }
-
-    private static func temporaryDownloadURL(for destinationURL: URL) -> URL {
-        destinationURL.deletingLastPathComponent().appendingPathComponent(
-            ".\(destinationURL.lastPathComponent).uterm-\(UUID().uuidString).part",
-            isDirectory: false)
-    }
-
-    private static func installDownloadedFile(at temporaryURL: URL,
-                                              replacing destinationURL: URL) throws {
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: destinationURL.path) {
-            _ = try fileManager.replaceItemAt(destinationURL, withItemAt: temporaryURL)
-        } else {
-            try fileManager.moveItem(at: temporaryURL, to: destinationURL)
         }
     }
 
