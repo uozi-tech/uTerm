@@ -149,20 +149,27 @@ final class RemoteComputerUseEndToEndTests: XCTestCase {
         XCTAssertNotNil(typed.mac?.screen, "--shot 带回一张图")
         XCTAssertTrue(rig.mac.agentInjector.all.contains(.text("hello")))
 
-        // 4. 被控端的人点了「停止」：主控端的授权跟着结束，下一次重新问。
+        // 4. 被控端的人点了「停止」（程序闲着时）：主控端的授权跟着结束。下一条命令先回 stopped_on_mac、不弹面板
+        //    （2026-12-08 真机：原来直接再弹面板，程序不知道用户停了它）；用户让它继续时再发的命令才重新问。
         let viewer = try XCTUnwrap(rig.server.agentViewers.first)
         rig.server.endComputerUse(connection: viewer.connection, channel: viewer.channel)
         let revoked = await waitUntil { rig.grants.grants.isEmpty }
         XCTAssertTrue(revoked, "被控端停止后授权结束")
         XCTAssertTrue(rig.server.agentViewers.isEmpty)
-        _ = try await perform(rig, #"{"id":"4","action":"mac-cursor","mac":{"target":"测试 Mac"}}"#)
-        XCTAssertEqual(approvals, 2, "停掉之后再用重新问人")
+        let toldStopped = await failure(rig, #"{"id":"4","action":"mac-cursor","mac":{"target":"测试 Mac"}}"#)
+        XCTAssertEqual(toldStopped?.code, .stopped_on_mac)
+        XCTAssertEqual(approvals, 1, "告诉程序被停了，不马上再问人")
+        _ = try await perform(rig, #"{"id":"4b","action":"mac-cursor","mac":{"target":"测试 Mac"}}"#)
+        XCTAssertEqual(approvals, 2, "用户让它继续：再发的命令重新问人")
 
         // 5. 本机指示条上点了「停止」：被控端的指示跟着收起。
         XCTAssertEqual(rig.server.agentViewers.count, 1)
         rig.grants.end("mac-1", reason: .stoppedHere)
         let closed = await waitUntil { rig.server.agentViewers.isEmpty }
         XCTAssertTrue(closed, "主控端停止后被控端的指示条收起")
+        let toldStoppedHere = await failure(rig, #"{"id":"4c","action":"mac-cursor","mac":{"target":"测试 Mac"}}"#)
+        XCTAssertEqual(toldStoppedHere?.code, .grant_stopped, "本机停的同样先告诉程序")
+        XCTAssertEqual(approvals, 2)
 
         // 6. 拒绝：回 authorization_denied，不开会话。
         denyNext = true

@@ -55,6 +55,12 @@ final class ControlMacScreens {
     private var states: [String: State] = [:]
     /// 这台 Mac 的授权刚在本机指示条上被停掉：正在等回复的那一次回 `grant_stopped`。
     private var stoppedHere: Set<String> = []
+    /// 闲着时被人点了停止（两头都算）：下一条命令先回停止码、不弹面板，程序据此停下来告诉用户；
+    /// 用户要继续时再发的命令才重新问。只回一次，过了 `stopNoticeLifetime` 作废。
+    private var idleStops: [String: (code: ControlErrorCode, at: Date)] = [:]
+    /// 正在发请求的 Mac：这时被停由请求自己报（`closed`），不记到 `idleStops`。
+    private var inFlight: Set<String> = []
+    static let stopNoticeLifetime: TimeInterval = 15 * 60
 
     init(grants: ControlScreenGrants, locate: @escaping Locate, finished: @escaping @MainActor (String) -> Void = { _ in }) {
         self.grants = grants
@@ -63,9 +69,25 @@ final class ControlMacScreens {
         grants.onEnded = { [weak self] macID, reason in
             guard let self else { return }
             if reason == .stoppedHere { self.stoppedHere.insert(macID) }
+            if !self.inFlight.contains(macID) {
+                switch reason {
+                case .stoppedHere: self.idleStops[macID] = (.grant_stopped, Date())
+                case .stoppedOnMac: self.idleStops[macID] = (.stopped_on_mac, Date())
+                default: break
+                }
+            }
             // 被控端停的：会话已经没了。其余的由这头告诉被控端收起指示条。
             self.close(macID: macID, reason: reason == .stoppedOnMac ? nil : .released)
         }
+    }
+
+    private static func stopFailure(_ code: ControlErrorCode, macName: String) -> ControlFailure {
+        if code == .grant_stopped {
+            return ControlFailure(code: .grant_stopped,
+                                  message: String(localized: "这台 Mac 上有人点了「停止」，结束了对「\(macName)」屏幕的操作。不要自动重试，告诉用户"))
+        }
+        return ControlFailure(code: .stopped_on_mac,
+                              message: String(localized: "「\(macName)」上有人点了「停止」，结束了程序对屏幕的操作。不要自动重试，告诉用户"))
     }
 
     /// 关掉这台 Mac 的屏幕会话。`reason` 为 nil：被控端已经关了，不用再告诉它。
@@ -82,8 +104,15 @@ final class ControlMacScreens {
         guard located.client.supportsComputerUse else {
             throw ControlFailure(code: .mac_too_old, message: RemoteComputerUseClientError.macTooOld.localizedDescription)
         }
+        if let stop = idleStops.removeValue(forKey: located.id),
+           Date().timeIntervalSince(stop.at) < Self.stopNoticeLifetime {
+            stoppedHere.remove(located.id)
+            throw Self.stopFailure(stop.code, macName: located.name)
+        }
         let grant = try await grants.authorize(macID: located.id, macName: located.name, caller: caller)
         stoppedHere.remove(located.id)
+        inFlight.insert(located.id)
+        defer { inFlight.remove(located.id) }
         var retried = false
         while true {
             let state = try await openedSession(for: located, key: key, agentName: grant.caller.name)
@@ -106,12 +135,10 @@ final class ControlMacScreens {
             } catch RemoteComputerUseClientError.closed(let reason) {
                 states[located.id] = nil
                 if stoppedHere.remove(located.id) != nil {
-                    throw ControlFailure(code: .grant_stopped,
-                                         message: String(localized: "这台 Mac 上有人点了「停止」，结束了对「\(located.name)」屏幕的操作。不要自动重试，告诉用户"))
+                    throw Self.stopFailure(.grant_stopped, macName: located.name)
                 }
                 if reason == .stoppedOnMac {
-                    throw ControlFailure(code: .stopped_on_mac,
-                                         message: String(localized: "「\(located.name)」上有人点了「停止」，结束了程序对屏幕的操作。不要自动重试，告诉用户"))
+                    throw Self.stopFailure(.stopped_on_mac, macName: located.name)
                 }
                 // 闲太久被被控端收掉、连接换过：开一个新会话再做一次。
                 guard !retried else {
