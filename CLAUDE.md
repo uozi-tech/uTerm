@@ -277,7 +277,7 @@ App 自己往主机上写的只有两样：会话保持进程（上面）和历�
 `~/.local/share/uterm/statusline/`，含读额度的探针 `ClaudeUsageProbe` / `AntigravityQuotaProbe`）。两样都先经
 `RemoteInstallConsentCenter`（`uTerm/Services/SSH/RemoteInstallConsent.swift`，全 App 一份）问用户，回答按主机、按样记在本机
 （`DefaultsKey.remoteInstallConsent`，同意、拒绝都记）；没有界面能弹（测试宿主、后台）时这一次不放、不记。弹框出口：iOS 是根视图的
-`.alert`，Mac 是启动时装的 `RemoteInstallConsentAlert`（NSAlert）。这台 Mac 自己（`.local`）不用问。真彩那一行另有确认横幅。
+`.alert`，Mac 是启动时装的 `RemoteInstallConsentAlert`（NSAlert）。这台 Mac 自己（`.local`）和配对过的 Mac（`.pairedMac`，上面本来就装着 uTerm，也没有主机设置页可改）不用问，只问 SSH 主机。真彩那一行另有确认横幅。
 选择在每台主机的编辑页「主机组件」里看和改（「安装前询问 / 允许 / 拒绝」，随保存写入，`HostDraft.installDecisions`；
 Mac 只显示状态栏转接，会话保持程序只有 iOS 用），删主机时一起忘掉。**拒绝 = 不用、并从主机上删掉已装的**；加确认之前就装好的
 （没问过、但主机上已经有）第一次用到时补问一次（保持进程见 `PersistentSSHConnection.mayUseHolder`，状态栏见

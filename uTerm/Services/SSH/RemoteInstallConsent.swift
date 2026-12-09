@@ -26,10 +26,13 @@ nonisolated struct RemoteInstallHost: Hashable, Sendable {
         RemoteInstallHost(key: "addr:" + SSHAddressText.format(host: host, port: port), name: name)
     }
 
-    /// 历史会话列表所在的那台。这台 Mac 自己（`.local`）不是别人的主机，不用问，返回 nil。
+    /// 历史会话列表所在的那台。不用问的返回 nil：这台 Mac 自己（`.local`），和配对过的 Mac（`.pairedMac`：上面本来就装着
+    /// uTerm，放的是 uTerm 自己的东西；它也没有主机设置页，点了拒绝就没处改回来）。只有 SSH 主机要问。
     init?(_ pin: AgentHistoryPinHost, name: String) {
-        if case .local = pin { return nil }
-        self.init(key: pin.stored, name: name)
+        switch pin {
+        case .local, .pairedMac: return nil
+        case .server: self.init(key: pin.stored, name: name)
+        }
     }
 
     init(key: String, name: String) {

@@ -148,6 +148,20 @@ final class RemoteInstallConsentTests: XCTestCase {
         XCTAssertEqual(serverAllowed, true, "已保存的主机按 ID 记回答")
     }
 
+    /// 配对过的 Mac 上本来就装着 uTerm，状态栏转接和本机一样直接放，不问。以前在弹框里点过「不部署」的也不再算数：
+    /// 配对的 Mac 没有主机设置页，点了拒绝就找不到地方改回来。
+    func testPairedMacIsNeverAskedEvenAfterAnEarlierDecline() async {
+        let id = UUID()
+        XCTAssertNil(RemoteInstallHost(.pairedMac(id), name: "我的 Mac"))
+        let center = makeCenter()
+        center.store.record(false, .agentStatusLine, on: RemoteInstallHost(key: AgentHistoryPinHost.pairedMac(id).stored,
+                                                                           name: "我的 Mac"))
+        let approval = AgentHistoryConnection.statusLineInstallApproval(host: .pairedMac(id), name: "我的 Mac", consent: center)
+        let allowed = await approval?()
+        XCTAssertEqual(allowed, true, "配对的 Mac 不用问，也不认以前的拒绝")
+        XCTAssertNil(center.pending, "没有弹框")
+    }
+
     // MARK: - 拒绝与没问到
 
     /// 拒绝（要删掉主机上已有的）和没问到（什么都不能动）要分得清。

@@ -221,7 +221,7 @@ final class AgentHistoryConnection {
         }
     }
 
-    /// 能不能往这台主机上放状态栏转接：这台 Mac 自己不用问；别的主机问用户（回答按主机记住）；不知道是哪台的不放
+    /// 能不能往这台主机上放状态栏转接：这台 Mac 自己和配对过的 Mac 不用问；SSH 主机问用户（回答按主机记住）；不知道是哪台的不放
     /// （记不住回答，每次都问太烦）。
     static func statusLineInstallApproval(host: AgentHistoryPinHost?, name: String,
                                           consent: RemoteInstallConsentCenter) -> (@Sendable () async -> Bool?)? {
