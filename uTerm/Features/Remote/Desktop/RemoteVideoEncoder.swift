@@ -14,6 +14,12 @@ nonisolated struct RemoteEncodedFrame: Sendable {
     var averageQP: Int? = nil
 }
 
+/// 把 VideoToolbox / CoreFoundation 的对象带进 `encodeQueue` 上的闭包。这些对象没标 `Sendable`，但交过去之后只在
+/// `encodeQueue` 上用（VT 会话本身也允许跨线程调用），调用方不再碰它们。
+nonisolated private struct EncodeQueueHandoff<Value>: @unchecked Sendable {
+    let value: Value
+}
+
 nonisolated enum RemoteVideoEncoderError: Error, Equatable {
     case create(OSStatus)
     case encode(OSStatus)
@@ -172,10 +178,10 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
     /// 收尾排在 `encodeQueue` 上、不等它：最后一个引用可能正是在 `encodeQueue` 或 VideoToolbox 的输出回调里放掉的，
     /// 在那里 `sync` 会自己等自己（或在回调里收尾自己的会话）。排着的编码先跑完，再完成余下的帧、作废会话。
     deinit {
-        let session = self.session
+        let handoff = EncodeQueueHandoff(value: session)
         encodeQueue.async {
-            VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
-            VTCompressionSessionInvalidate(session)
+            VTCompressionSessionCompleteFrames(handoff.value, untilPresentationTimeStamp: .invalid)
+            VTCompressionSessionInvalidate(handoff.value)
         }
     }
 
@@ -201,7 +207,8 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
 
     /// 建好之后改属性一律排在 `encodeQueue` 上，和编码调用保持先后顺序。
     private func setOnEncodeQueue(_ key: CFString, _ value: CFTypeRef) {
-        encodeQueue.async { [session] in VTSessionSetProperty(session, key: key, value: value) }
+        let handoff = EncodeQueueHandoff(value: (session: session, key: key, value: value))
+        encodeQueue.async { VTSessionSetProperty(handoff.value.session, key: handoff.value.key, value: handoff.value.value) }
     }
 
     /// 改目标码率（bit/s）。同时设峰值限制：1 秒内不超过 1.5 倍，防止一次画面突变吐出一大帧把链路塞住。
@@ -266,15 +273,18 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         let properties: CFDictionary? = options.isEmpty ? nil : options as CFDictionary
         let pts = CMTime(value: CMTimeValue(presentationNanos), timescale: 1_000_000_000)
         let codec = self.codec
-        let session = self.session
-        var refineQP: Int?
+        let handoff = EncodeQueueHandoff(value: (session: session, image: image, properties: properties))
+        let refineQP: Int?
         if refine {
             lock.lock()
             refineFramesInFlight += 1
             refineQP = min(Self.refineMaxQP, streamMaxQP)
             lock.unlock()
+        } else {
+            refineQP = nil
         }
         encodeQueue.async { [weak self] in
+            let (session, image, properties) = handoff.value
             if let refineQP {
                 VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: refineQP as CFNumber)
             }
