@@ -197,12 +197,17 @@ struct MobileTerminalTabRestorer: View {
     /// 测试宿主和正式版共用一份偏好：在里面记、恢复标签会把测试开的假标签变成对真实主机的连接，所以不碰。
     var defaults: UserDefaults? = TestHostEnvironment.isActive ? nil : .standard
     @State private var didRestore = false
+    /// 恢复之前用户已经碰过屏幕（见 `revealsWorkspace`）。
+    @State private var touchedBeforeRestore = false
 
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            .background {
+                if !didRestore { FirstTouchObserver { touchedBeforeRestore = true } }
+            }
             // 先等订阅状态读出来：没订阅就不把上次的会话连回去（连接也在订阅里）。
             .task {
                 await subscriptions?.waitUntilResolved()
@@ -226,6 +231,17 @@ struct MobileTerminalTabRestorer: View {
         }) { term in
             term.controller.start(profile: term.host, container: container, relay: relay)
         }
-        if archive.showsWorkspace, !workspace.tabs.isEmpty { store.showWorkspace = true }
+        if Self.revealsWorkspace(archive: archive, hasTabs: !workspace.tabs.isEmpty,
+                                 touchedBeforeRestore: touchedBeforeRestore) {
+            store.showWorkspace = true
+        }
+    }
+
+    /// 恢复完要不要把工作区滑出来：上次退出时开着、确实开回了标签，而且用户还没动过。
+    ///
+    /// 恢复要先等订阅状态，刚装完 App 时要好几秒，这期间用户在主机页上点开的东西（Mac 面板、主机详情）会被滑进来的
+    /// 工作区垫在底下，像是界面自己跳了（2026-12-09 Duo）。碰过屏幕就只把标签开回来，主机页工具栏的「标签页 N」回得去。
+    static func revealsWorkspace(archive: MobileTerminalTabArchive, hasTabs: Bool, touchedBeforeRestore: Bool) -> Bool {
+        archive.showsWorkspace && hasTabs && !touchedBeforeRestore
     }
 }
