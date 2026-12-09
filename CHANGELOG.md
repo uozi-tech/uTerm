@@ -2,6 +2,15 @@
 
 每个发布版本面向用户的改动。macOS 版是 `uTerm`，iOS / iPadOS 版是 `uTermMobile`，两者版本号前两段一致、各自递增 patch。
 
+## uTermMobile 2.8.1 (build 1892) - 2026-12-09
+
+新功能
+- 文件预览和 Markdown 代码块（聊天、控制台附件、文档预览）支持语法高亮，和 Mac 用同一套规则。
+
+改进
+- `.env`、`.env.local` 这类文件按 dotenv 上色：键、注释、字符串和变量引用分开显示。
+- 聊天里的代码块认得围栏上的简写（py、sh、ts、yml、env 等）。
+
 ## uTerm 2.8.1 (build 1891) - 2026-12-09
 
 改进
