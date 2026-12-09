@@ -2,6 +2,11 @@
 
 每个发布版本面向用户的改动。macOS 版是 `uTerm`，iOS / iPadOS 版是 `uTermMobile`，两者版本号前两段一致、各自递增 patch。
 
+## uTermMobile 2.8.2 (build 1895) - 2026-12-09
+
+修复
+- 远程控制配对过的 Mac 时，打开 Code 视图不再询问是否部署状态栏转接脚本：那台 Mac 上本来就装着 uTerm。之前点过「不部署」的，也会照常显示账号额度。
+
 ## uTerm 2.8.2 (build 1894) - 2026-12-09
 
 修复
