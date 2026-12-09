@@ -183,6 +183,19 @@ final class StyleGalleryTests: XCTestCase {
             try await shoot("host-form", on: device) {
                 HostFormSheet(host: host).modelContainer(c)
             }
+            // 密钥认证：表单里只有一行「密钥 › 名字」，全部密钥在点进去的那一页。
+            let keys = try c.mainContext.fetch(FetchDescriptor<SSHKey>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))
+            let keyHost = try XCTUnwrap(try c.mainContext.fetch(FetchDescriptor<ServerProfile>()).last)
+            keyHost.authMethod = .privateKey
+            keyHost.keyID = keys.dropFirst().first?.id
+            try await shoot("host-form-key", on: device) {
+                HostFormSheet(host: keyHost).modelContainer(c)
+            }
+            try await shoot("host-form-key-picker", on: device) {
+                NavigationStack {
+                    HostKeyPickerScreen(keys: keys, selection: .constant(keyHost.keyID))
+                }
+            }
             try await shoot("command-detail", on: device) {
                 NavigationStack { QuickCommandDetailView(cmd: cmd) }
                     .environment(store(tab: .commands))

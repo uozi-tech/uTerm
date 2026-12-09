@@ -23,8 +23,16 @@ struct HostFormSheet: View {
     @FocusState private var passwordFocused: Bool
     /// 保存出错（数据库写不进 / 钥匙串锁着存不了密码）。弹出说明；主机已存下的那种，确认后关表单。
     @State private var saveError: HostDraftSaveError?
+    @State private var keyPickerOpen = false
 
     private var isEdit: Bool { host != nil }
+
+    /// 「密钥」那一行右侧显示的值。
+    private var selectedKeyLabel: String {
+        guard let id = draft.keyID else { return String(localized: "未选择密钥") }
+        // 引用的密钥被删了（或还没从 iCloud 同步过来）。
+        return keys.first { $0.id == id }?.name ?? String(localized: "所选的密钥不存在")
+    }
 
     var body: some View {
         NavigationStack {
@@ -73,9 +81,12 @@ struct HostFormSheet: View {
                             if keys.isEmpty {
                                 MInsetRow(label: String(localized: "未找到密钥"), sub: String(localized: "先在「设置 › SSH 密钥」中添加"), last: true)
                             } else {
-                                ForEach(Array(keys.enumerated()), id: \.element.id) { idx, key in
-                                    keyRow(key, last: idx == keys.count - 1)
-                                }
+                                // 只放一行，点进去再选：密钥多的时候平铺会把整个表单撑长（同 Mac 的下拉框）。
+                                MInsetRow(icon: "key",
+                                          label: String(localized: "hostForm.key", defaultValue: "密钥",
+                                                        comment: "主机表单字段：选用的那一把 SSH 密钥（单数）"),
+                                          value: selectedKeyLabel, chevron: true, last: true,
+                                          onTap: { keyPickerOpen = true })
                             }
                         }
                     }
@@ -100,6 +111,9 @@ struct HostFormSheet: View {
                 .mReadableColumn()
             }
             .background(M.canvas)
+            .navigationDestination(isPresented: $keyPickerOpen) {
+                HostKeyPickerScreen(keys: keys, selection: $draft.keyID)
+            }
             .navigationTitle(isEdit ? "编辑主机" : "新建主机")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -157,15 +171,6 @@ struct HostFormSheet: View {
         }
     }
 
-    private func keyRow(_ key: SSHKey, last: Bool) -> some View {
-        let selected = draft.keyID == key.id
-        let check = selected ? MIcon(name: "check", size: 15, color: accent) : nil
-        // 选中只靠对勾图标（读屏读不到），补上「已选」状态。
-        return MInsetRow(icon: "key", label: key.name, sub: key.typeLabel,
-                  last: last, trailing: check, onTap: { draft.keyID = key.id })
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-
     @ViewBuilder
     private func formInput(_ label: String, _ placeholder: String, _ binding: Binding<String>,
                            keyboard: UIKeyboardType = .default,
@@ -211,5 +216,41 @@ struct HostFormSheet: View {
             // 密码没存上时不触发「保存后自动连接」：没有密码连了也是认证失败。
             saveError = error
         }
+    }
+}
+
+/// 主机表单「密钥」那一行点进去的一页：列出密钥库里的全部密钥，点一把即选中并返回。
+struct HostKeyPickerScreen: View {
+    let keys: [SSHKey]
+    @Binding var selection: UUID?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mAccent) private var accent
+
+    var body: some View {
+        ScrollView {
+            MInsetGroup {
+                ForEach(Array(keys.enumerated()), id: \.element.id) { index, key in
+                    row(key, last: index == keys.count - 1)
+                }
+            }
+            .padding(.top, 8).padding(.bottom, 40)
+            .mReadableColumn()
+        }
+        .background(M.canvas)
+        .navigationTitle("SSH 密钥")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ key: SSHKey, last: Bool) -> some View {
+        let selected = selection == key.id
+        let check = selected ? MIcon(name: "check", size: 15, color: accent) : nil
+        // 选中只靠对勾图标（读屏读不到），补上「已选」状态。
+        return MInsetRow(icon: "key", label: key.name, sub: key.typeLabel,
+                         last: last, trailing: check, onTap: {
+                             selection = key.id
+                             dismiss()
+                         })
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
