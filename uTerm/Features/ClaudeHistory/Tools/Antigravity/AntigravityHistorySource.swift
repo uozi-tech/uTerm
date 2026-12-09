@@ -393,6 +393,13 @@ actor AntigravityHistorySource: AgentHistorySource {
     /// 只有命令行 `agy` 能起会话，才装（桌面版的会话在终端里继续不了）。
     func wantsStatusLine() async -> Bool { cliState.withLock { $0.isInstalled } }
 
+    func removeStatusLine() async {
+        statusLine.installed(at: nil)
+        guard let home = try? await homeDirectory() else { return }
+        await AgentStatusLineBridge.uninstall(.antigravity, extraDirectory: AntigravityQuotaProbe.directory(home: home),
+                                              provider: provider, home: home)
+    }
+
     func prepareStatusLine() async {
         guard cliState.withLock({ $0.isInstalled }) else { return }
         statusLine.allowWrites()

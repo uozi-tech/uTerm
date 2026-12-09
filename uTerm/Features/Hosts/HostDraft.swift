@@ -23,6 +23,9 @@ struct HostDraft {
     var jumpHostID: UUID?
     /// 前置 VPN（`VPNProfile.id`，nil = 不经 VPN）。两端表单都编辑它。
     var vpnID: UUID?
+    /// 「主机组件」：往这台主机上装东西前怎么处理（`RemoteInstallConsentStore`，只存本机，不进 `ServerProfile`、不同步）。
+    /// 缺的项 = 安装前询问。随「保存」写入，「取消」不动。
+    var installDecisions: [RemoteInstallItem: RemoteInstallDecision] = [:]
 
     /// 新建空表单。两端默认的认证方式不同（iOS 密码、macOS 私钥），由调用方给。
     init(auth: AuthMethod = .password) {
@@ -30,7 +33,8 @@ struct HostDraft {
     }
 
     /// 用现有主机预填（编辑）。密码从钥匙串读，读不到就留空。
-    init(from profile: ServerProfile, keychain: KeychainStore = KeychainStore()) {
+    init(from profile: ServerProfile, keychain: KeychainStore = KeychainStore(),
+         consentStore: RemoteInstallConsentStore = RemoteInstallConsentStore()) {
         auth = profile.authMethod
         name = profile.name
         host = profile.host
@@ -46,6 +50,15 @@ struct HostDraft {
             jumpHostID = jump.id
         }
         vpnID = profile.vpnID
+        let consentHost = RemoteInstallHost.server(profile.id, name: profile.installPromptName)
+        for item in RemoteInstallItem.allCases {
+            installDecisions[item] = consentStore.decision(for: item, on: consentHost)
+        }
+    }
+
+    /// 某一项的选择（缺 = 安装前询问）。
+    func installDecision(_ item: RemoteInstallItem) -> RemoteInstallDecision {
+        installDecisions[item] ?? .ask
     }
 
     /// 用源主机预填、存为**新**主机（复制）：名字加「副本」后缀，避免与源同名混淆。
@@ -122,7 +135,8 @@ struct HostDraft {
         original: HostDraft?,
         to target: ServerProfile?,
         context: ModelContext,
-        keychain: KeychainStore = KeychainStore()
+        keychain: KeychainStore = KeychainStore(),
+        consentStore: RemoteInstallConsentStore = RemoteInstallConsentStore()
     ) throws(HostDraftSaveError) -> ServerProfile? {
         if let target, target.isDeleted || target.modelContext == nil { return nil }
         let profile = target ?? ServerProfile()
@@ -154,6 +168,12 @@ struct HostDraft {
             // 新建的那条撤回，免得之后某次自动保存把一台半截的主机写进去、重试时又多出一台。
             if target == nil { context.delete(profile) }
             throw HostDraftSaveError.store(error.localizedDescription)
+        }
+
+        // 主机组件：改过的项才写（新建的主机，非「询问」的才写）。
+        let consentHost = RemoteInstallHost.server(profile.id, name: profile.installPromptName)
+        for item in RemoteInstallItem.allCases where installDecision(item) != (old?.installDecision(item) ?? .ask) {
+            consentStore.set(installDecision(item), item, on: consentHost)
         }
 
         switch auth {

@@ -429,6 +429,13 @@ actor ClaudeHistorySource: AgentHistorySource {
 
     func wantsStatusLine() async -> Bool { true }
 
+    func removeStatusLine() async {
+        statusLine.installed(at: nil)
+        guard let home = try? await homeDirectory() else { return }
+        await AgentStatusLineBridge.uninstall(.claude, extraDirectory: ClaudeUsageProbe.directory(home: home),
+                                              provider: provider, home: home)
+    }
+
     func prepareStatusLine() async {
         statusLine.allowWrites()
         guard let home = try? await homeDirectory() else { return }

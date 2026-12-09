@@ -104,6 +104,8 @@ struct HostFormSheet: View {
                         .padding(.horizontal, 14).padding(.vertical, 9)
                     }
 
+                    componentsGroup
+
                     // 前置 VPN 不往前摆：放在最后，而且要先在「设置 › 连接 › VPN」里加过 VPN 才出现。
                     if !vpns.isEmpty || draft.vpnID != nil { vpnGroup }
                 }
@@ -138,6 +140,30 @@ struct HostFormSheet: View {
     }
 
     /// 「前置 VPN」：连这台主机之前先建的 IPSec 隧道（在「设置 › 连接 › VPN」里管理）。
+    /// 「主机组件」：uTerm 往这台主机上装东西前怎么处理（`RemoteInstallConsentStore`，只存本机），随「保存」写入。
+    private var componentsGroup: some View {
+        let items = RemoteInstallItem.allCases
+        return MInsetGroup(header: String(localized: "主机组件"), footer: RemoteInstallItem.settingsFootnote) {
+            ForEach(items, id: \.self) { item in
+                MInsetRow(label: item.displayName, sub: item.settingsHint, subMono: false,
+                          last: item == items.last, trailing: decisionMenu(item))
+            }
+        }
+    }
+
+    private func decisionMenu(_ item: RemoteInstallItem) -> some View {
+        MMenu {
+            ForEach(RemoteInstallDecision.allCases, id: \.self) { decision in
+                Button(decision.label) { draft.installDecisions[item] = decision }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(draft.installDecision(item).label).font(M.sans(15)).foregroundStyle(M.text2)
+                MIcon(name: "chev-down", size: 11, color: M.text4)
+            }
+        }
+    }
+
     private var vpnGroup: some View {
         MInsetGroup(header: String(localized: "前置 VPN"),
                     footer: vpns.isEmpty ? String(localized: "在「设置 › 连接 › VPN」里添加 VPN。") : nil) {

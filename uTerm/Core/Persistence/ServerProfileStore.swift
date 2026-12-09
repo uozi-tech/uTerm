@@ -85,12 +85,15 @@ struct ServerProfileStore {
     ///
     /// `jumpHost` 是「引用一台已有服务器」，被引用者本身仍是正常服务器——故绝不删
     /// `profile.jumpHost` 或它的 secrets / 规则。关会话等界面收尾由调用方在调用前做。
-    func delete(_ profile: ServerProfile, keychain: KeychainStore = KeychainStore()) {
+    func delete(_ profile: ServerProfile, keychain: KeychainStore = KeychainStore(),
+                consentStore: RemoteInstallConsentStore = RemoteInstallConsentStore()) {
         let id = profile.id
         for kind in [SecretKind.password, .passphrase, .privateKey, .sudoPassword] {
             try? keychain.delete(profileID: id, kind: kind)
         }
         ForwardingRuleStore(context: context).deleteAll(forServer: id)
+        // 这台主机的「主机组件」选择（只存本机）一起忘掉。
+        consentStore.forget(.server(id, name: profile.name))
         let profiles = (try? context.fetch(FetchDescriptor<ServerProfile>())) ?? []
         for other in profiles where other.id != id && other.jumpHost?.id == id {
             other.jumpHost = nil

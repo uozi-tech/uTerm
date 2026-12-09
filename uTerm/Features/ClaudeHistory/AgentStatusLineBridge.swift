@@ -97,6 +97,22 @@ nonisolated enum AgentStatusLineBridge {
         return settingsPath(tool, home: home)
     }
 
+    /// 删掉一种工具的状态栏转接（用户拒绝了）：它的配置、原状态栏命令、存下的数据、`extraDirectory`（读额度的探针）。
+    /// 别的工具也都没了时，连转接脚本和目录一起删。尽力而为，删不掉的不报。
+    static func uninstall(_ tool: Tool, extraDirectory: String, provider: any SFTPProviding, home: String) async {
+        for path in [settingsPath(tool, home: home), originalPath(tool, home: home), snapshotPath(tool, home: home)] {
+            try? await provider.removeFile(path)
+        }
+        for tree in [sessionsPath(tool, home: home), directory(home: home) + "/\(tool.rawValue).windows", extraDirectory] {
+            try? await RemoteFileOperations.removeTree(at: tree, provider: provider)
+        }
+        let directory = directory(home: home)
+        guard let left = try? await provider.list(path: directory),
+              left.allSatisfy({ $0.name == "statusline.sh" }) else { return }
+        try? await provider.removeFile(scriptPath(home: home))
+        try? await provider.removeDirectory(directory)
+    }
+
     /// 传给 `--settings` 的 JSON：状态栏换成转接脚本。Claude 照抄你的 `padding`；Antigravity 没配自己的状态栏时叠在自带的
     /// 那一行下面（`stack_with_default`，脚本什么都不输出，看到的还是自带的），配了就照你的。
     static func settingsJSON(_ tool: Tool, scriptPath: String, user: UserStatusLine?) -> Data {

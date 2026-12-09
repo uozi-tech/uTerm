@@ -11151,218 +11151,6 @@
         }
       }
     },
-    "%@ · 已允许" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · مسموح"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Erlaubt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Allowed"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Permitido"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Autorisé"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Consentito"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · 許可済み"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · 허용됨"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Toegestaan"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Dozwolone"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Permitido"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Разрешено"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Tillåtet"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · İzin verildi"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Дозволено"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Đã cho phép"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · 已允許"
-          }
-        }
-      }
-    },
-    "%@ · 已拒绝" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · مرفوض"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Abgelehnt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Declined"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Rechazado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Refusé"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Rifiutato"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · 拒否済み"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · 거부됨"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Geweigerd"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Odrzucone"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Recusado"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Отклонено"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Nekat"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Reddedildi"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Відхилено"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Đã từ chối"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · 已拒絕"
-          }
-        }
-      }
-    },
     "%@ · 无法连接" : {
       "comment" : "远程 Mac 占位标签的提示",
       "localizations" : {
@@ -71466,112 +71254,6 @@
         }
       }
     },
-    "uTerm 在主机上安装组件前会请求确认，此处列出已保存的选择。重置后，下次需要时将重新确认。" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يطلب uTerm التأكيد قبل تثبيت أي مكوّن على مضيف. تُعرض هنا الاختيارات المحفوظة. بعد إعادة التعيين، سيُطلب التأكيد مجددًا عند الحاجة."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm fordert eine Bestätigung an, bevor Komponenten auf einem Host installiert werden. Hier werden die gespeicherten Auswahlen angezeigt. Nach dem Zurücksetzen wird bei Bedarf erneut eine Bestätigung angefordert."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm asks for confirmation before installing components on a host. Saved choices are listed here. After a reset, confirmation will be requested again when needed."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm solicita confirmación antes de instalar componentes en un host. Aquí se muestran las elecciones guardadas. Tras restablecerlas, se volverá a solicitar confirmación cuando sea necesario."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm demande une confirmation avant d’installer des composants sur un hôte. Les choix enregistrés sont listés ici. Après une réinitialisation, une confirmation sera de nouveau demandée si nécessaire."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm richiede una conferma prima di installare componenti su un host. Qui sono elencate le scelte salvate. Dopo il ripristino, la conferma verrà richiesta di nuovo quando necessario."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm はホストにコンポーネントをインストールする前に確認を求めます。保存された選択はここに表示されます。リセットすると、次に必要になったときに再度確認します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm은 호스트에 구성 요소를 설치하기 전에 확인을 요청합니다. 저장된 선택은 여기에 표시됩니다. 재설정하면 다음에 필요할 때 다시 확인합니다."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm vraagt om bevestiging voordat er componenten op een host worden geïnstalleerd. Bewaarde keuzes worden hier weergegeven. Na een reset wordt opnieuw om bevestiging gevraagd wanneer dat nodig is."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm prosi o potwierdzenie przed zainstalowaniem komponentów na hoście. Tutaj wyświetlane są zapisane wybory. Po zresetowaniu potwierdzenie zostanie ponownie zażądane w razie potrzeby."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O uTerm solicita confirmação antes de instalar componentes em um host. As escolhas salvas são listadas aqui. Após redefinir, a confirmação será solicitada novamente quando necessário."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm запрашивает подтверждение перед установкой компонентов на хост. Здесь перечислены сохранённые варианты выбора. После сброса подтверждение будет запрошено снова при необходимости."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm ber om bekräftelse innan komponenter installeras på en värd. Sparade val visas här. Efter en återställning begärs bekräftelse igen när det behövs."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm bir sunucuya bileşen yüklemeden önce onay ister. Kaydedilen seçimler burada listelenir. Sıfırlamadan sonra gerektiğinde yeniden onay istenir."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm запитує підтвердження перед установленням компонентів на хост. Тут наведено збережені варіанти вибору. Після скидання підтвердження буде запитано знову, коли це знадобиться."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm yêu cầu xác nhận trước khi cài đặt thành phần lên máy chủ. Các lựa chọn đã lưu được liệt kê tại đây. Sau khi đặt lại, uTerm sẽ yêu cầu xác nhận lại khi cần."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm 在主機上安裝元件前會請求確認，此處列出已儲存的選擇。重設後，下次需要時將重新確認。"
-          }
-        }
-      }
-    },
     "uTerm 尚未完成启动" : {
       "localizations" : {
         "ar" : {
@@ -91030,108 +90712,108 @@
         }
       }
     },
-    "主机组件授权" : {
+    "主机组件" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أذونات مكوّنات المضيف"
+            "value" : "مكوّنات المضيف"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Berechtigungen für Host-Komponenten"
+            "value" : "Host-Komponenten"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Host Component Permissions"
+            "value" : "Host Components"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permisos de componentes del host"
+            "value" : "Componentes del host"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Autorisations des composants d’hôte"
+            "value" : "Composants de l’hôte"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Autorizzazioni componenti host"
+            "value" : "Componenti host"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ホストコンポーネントの許可"
+            "value" : "ホストコンポーネント"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "호스트 구성 요소 권한"
+            "value" : "호스트 구성 요소"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Machtigingen voor hostcomponenten"
+            "value" : "Hostcomponenten"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uprawnienia komponentów hosta"
+            "value" : "Komponenty hosta"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permissões de componentes do host"
+            "value" : "Componentes do host"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Разрешения компонентов хоста"
+            "value" : "Компоненты хоста"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Behörigheter för värdkomponenter"
+            "value" : "Värdkomponenter"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sunucu Bileşeni İzinleri"
+            "value" : "Sunucu Bileşenleri"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дозволи компонентів хоста"
+            "value" : "Компоненти хоста"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quyền thành phần máy chủ"
+            "value" : "Thành phần máy chủ"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "主機元件授權"
+            "value" : "主機元件"
           }
         }
       }
@@ -110086,112 +109768,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部終止並結束"
-          }
-        }
-      }
-    },
-    "全部重置" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "إعادة تعيين الكل"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alle zurücksetzen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reset All"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restablecer todo"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tout réinitialiser"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ripristina tutto"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "すべてリセット"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "모두 재설정"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Herstel alles"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Resetuj wszystko"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redefinir tudo"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сбросить всё"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Återställ alla"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tümünü Sıfırla"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Скинути все"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đặt lại tất cả"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全部重設"
           }
         }
       }
@@ -164215,6 +163791,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安裝會在該工具的 skills 目錄中建立符號連結，直接指向 uTerm.app 內的 %@ 技能與 utermctl 用戶端；uTerm 升級後技能內容自動跟著更新，移動 uTerm.app 後，下次啟動時會自動更新連結。"
+          }
+        }
+      }
+    },
+    "安装前询问" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السؤال قبل التثبيت"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vor der Installation fragen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask Before Installing"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preguntar antes de instalar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demander avant l’installation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiedi prima di installare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール前に確認"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 전에 묻기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vragen vóór installatie"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pytaj przed instalacją"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perguntar antes de instalar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спрашивать перед установкой"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fråga före installation"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüklemeden Önce Sor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Питати перед установленням"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hỏi trước khi cài đặt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝前詢問"
           }
         }
       }
@@ -246082,112 +245764,6 @@
         }
       }
     },
-    "暂无已保存的选择" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لا توجد اختيارات محفوظة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keine gespeicherten Auswahlen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No Saved Choices"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No hay elecciones guardadas"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aucun choix enregistré"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nessuna scelta salvata"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保存された選択はありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "저장된 선택 없음"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Geen bewaarde keuzes"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brak zapisanych wyborów"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nenhuma escolha salva"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нет сохранённых вариантов"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inga sparade val"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kaydedilmiş seçim yok"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Немає збережених варіантів"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chưa có lựa chọn nào được lưu"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暫無已儲存的選擇"
-          }
-        }
-      }
-    },
     "暂无已知主机" : {
       "localizations" : {
         "ar" : {
@@ -295984,6 +295560,112 @@
         }
       }
     },
+    "用于在侧栏显示账号额度与上下文窗口" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض حدود الحساب ونوافذ السياق في الشريط الجانبي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt Kontolimits und Kontextfenster in der Seitenleiste an"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows account limits and context windows in the sidebar"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra los límites de cuenta y las ventanas de contexto en la barra lateral"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les limites de compte et les fenêtres de contexte dans la barre latérale"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra i limiti dell’account e le finestre di contesto nella barra laterale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイドバーにアカウント利用上限とコンテキストウィンドウを表示します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바에 계정 한도와 컨텍스트 창을 표시합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toont accountlimieten en contextvensters in de zijbalk"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyświetla limity konta i okna kontekstu na pasku bocznym"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra os limites da conta e as janelas de contexto na barra lateral"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает лимиты аккаунта и контекстные окна на боковой панели"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visar kontogränser och kontextfönster i sidofältet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kenar çubuğunda hesap limitlerini ve bağlam pencerelerini gösterir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує ліміти облікового запису та контекстні вікна на бічній панелі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị hạn mức tài khoản và cửa sổ ngữ cảnh ở thanh bên"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用於在側邊欄顯示帳號額度與上下文視窗"
+          }
+        }
+      }
+    },
     "用到时自动运行，不需要额外授权" : {
       "localizations" : {
         "ar" : {
@@ -335849,6 +335531,112 @@
         }
       }
     },
+    "设为「拒绝」后，已安装的组件将在下次使用时从该主机上删除。此设置仅对本设备生效。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عند ضبطه على «رفض»، تُحذف المكوّنات المثبّتة من هذا المضيف عند استخدامها في المرة التالية. ينطبق هذا الإعداد على هذا الجهاز فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bei „Ablehnen“ werden installierte Komponenten bei der nächsten Verwendung von diesem Host entfernt. Diese Einstellung gilt nur für dieses Gerät."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When set to “Decline”, installed components are removed from this host the next time they’d be used. This setting applies only to this device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si se establece en “Rechazar”, los componentes instalados se eliminarán de este host la próxima vez que se usen. Este ajuste solo se aplica a este dispositivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avec « Refuser », les composants installés sont supprimés de cet hôte lors de leur prochaine utilisation. Ce réglage s’applique uniquement à cet appareil."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con “Rifiuta”, i componenti installati vengono rimossi da questo host al successivo utilizzo. Questa impostazione vale solo per questo dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「拒否」に設定すると、インストール済みのコンポーネントは次回使用時にこのホストから削除されます。この設定はこのデバイスにのみ適用されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘거부’로 설정하면 설치된 구성 요소는 다음에 사용할 때 이 호스트에서 삭제됩니다. 이 설정은 이 기기에만 적용됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bij ‘Weigeren’ worden geïnstalleerde componenten bij het volgende gebruik van deze host verwijderd. Deze instelling geldt alleen voor dit apparaat."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po wybraniu „Odrzuć” zainstalowane komponenty zostaną usunięte z tego hosta przy następnym użyciu. To ustawienie dotyczy tylko tego urządzenia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Com “Recusar”, os componentes instalados são removidos deste host na próxima vez em que seriam usados. Este ajuste se aplica apenas a este dispositivo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При значении «Отклонить» установленные компоненты будут удалены с этого хоста при следующем использовании. Настройка действует только на этом устройстве."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Med ”Avböj” tas installerade komponenter bort från den här värden nästa gång de skulle användas. Inställningen gäller bara den här enheten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Reddet” seçildiğinde yüklü bileşenler bir sonraki kullanımda bu sunucudan kaldırılır. Bu ayar yalnızca bu cihaz için geçerlidir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Якщо вибрати «Відхилити», установлені компоненти буде видалено з цього хоста під час наступного використання. Налаштування діє лише на цьому пристрої."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi đặt thành “Từ chối”, các thành phần đã cài sẽ bị xóa khỏi máy chủ này vào lần sử dụng tiếp theo. Cài đặt này chỉ áp dụng cho thiết bị này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設為「拒絕」後，已安裝的元件將在下次使用時從該主機上刪除。此設定僅對本裝置生效。"
+          }
+        }
+      }
+    },
     "设备 %@ 此刻没有连着这台 Mac（跑 `utermctl macs` 看有哪些）" : {
       "localizations" : {
         "ar" : {
@@ -371828,6 +371616,112 @@
         }
       }
     },
+    "连接中断或进入后台时保持 shell 运行" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُبقي shell قيد التشغيل عند انقطاع الاتصال أو الانتقال إلى الخلفية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hält die Shell aktiv, wenn die Verbindung abbricht oder die App in den Hintergrund wechselt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeps the shell running when the connection drops or the app moves to the background"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene el shell en ejecución si se interrumpe la conexión o la app pasa a segundo plano"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garde le shell actif si la connexion est interrompue ou si l’app passe en arrière-plan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene attiva la shell quando la connessione si interrompe o l’app passa in background"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続が切断されたりバックグラウンドに移行したりしてもシェルを実行し続けます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결이 끊기거나 백그라운드로 전환되어도 셸을 계속 실행합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Houdt de shell actief wanneer de verbinding wegvalt of de app naar de achtergrond gaat"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utrzymuje działanie powłoki po zerwaniu połączenia lub przejściu w tło"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantém o shell em execução quando a conexão cai ou o app vai para o segundo plano"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поддерживает работу shell при обрыве связи или переходе в фон"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Håller skalet igång när anslutningen bryts eller appen flyttas till bakgrunden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlantı koptuğunda veya arka plana geçildiğinde shell’in çalışmasını sürdürür"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підтримує роботу shell у разі обриву зв’язку або переходу у фон"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duy trì shell khi kết nối bị gián đoạn hoặc chuyển sang nền"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線中斷或進入背景時保持 shell 執行"
+          }
+        }
+      }
+    },
     "连接中继" : {
       "localizations" : {
         "ar" : {
@@ -389109,113 +389003,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新連線"
-          }
-        }
-      }
-    },
-    "重置" : {
-      "comment" : "忘掉记住的回答，下次重新问",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "إعادة تعيين"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zurücksetzen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reset"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restablecer"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réinitialiser"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ripristina"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リセット"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "재설정"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Herstel"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Resetuj"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redefinir"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сбросить"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Återställ"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sıfırla"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Скинути"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đặt lại"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重設"
           }
         }
       }

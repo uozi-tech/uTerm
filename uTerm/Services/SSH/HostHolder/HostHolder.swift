@@ -62,6 +62,16 @@ nonisolated enum HostHolder {
             """)
     }
 
+    /// 装着没有（这一版的二进制）。只读，输出 `yes` / `no`。
+    static var installedCommand: String {
+        script(#"if [ -x "$p" ]; then echo yes; else echo no; fi"#)
+    }
+
+    /// 删掉主机上所有版本的二进制和「用不了」的标记（用户拒绝了）。已经在跑的会话不受影响，空目录一并删掉。
+    static var uninstallCommand: String {
+        script(#"rm -f "$d"/uterm-holder-*; rmdir "$d" 2>/dev/null; true"#)
+    }
+
     /// 记下「这台主机用不了」，之后的连接不再试着装。
     static func markUnsupportedCommand(reason: String) -> String {
         let note = reason.filter { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }

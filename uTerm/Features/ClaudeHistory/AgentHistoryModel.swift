@@ -267,9 +267,9 @@ final class AgentHistoryModel {
     private(set) var statusLines: [AgentHistoryTool: AgentStatusLineSnapshot] = [:]
     /// 装转接的那一趟（每个列表只装一次；同时来的几次都等它装完，之后拼的命令才确定带 `--settings`）。
     @ObservationIgnored private var statusLineInstall: Task<Void, Never>?
-    /// 能不能往这台主机上放状态栏转接（问用户，`RemoteInstallConsentCenter`）；nil = 不放。由 `AgentHistoryConnection`
-    /// 按主机给：这台 Mac 自己不用问。
-    @ObservationIgnored var statusLineInstallApproval: (@Sendable () async -> Bool)?
+    /// 能不能往这台主机上放状态栏转接（问用户，`RemoteInstallConsentCenter`）：true 放；false 用户拒绝了，主机上已有的删掉；
+    /// nil 这次没问到，什么都不动。闭包本身为 nil = 不放也不问。由 `AgentHistoryConnection` 按主机给：这台 Mac 自己不用问。
+    @ObservationIgnored var statusLineInstallApproval: (@Sendable () async -> Bool?)?
 
     /// 侧栏底部的账号额度：每种工具一行，取最新的一份；正在看的会话那种工具排第一（`currentSessionTool`），其余按工具顺序。Codex 取列表读到的记录里最后一次记下的（`metadata.rateLimits`），
     /// Claude Code、Antigravity 取状态栏转接存下的。取的是这种工具最后一次记下的，之后没再用过：过了重置时间的时间窗
@@ -321,7 +321,8 @@ final class AgentHistoryModel {
     /// 装好状态栏转接（每个列表一次，之后起的会话才带 `--settings`），再读一遍状态栏的数据。列完会话后调。
     ///
     /// 往主机上放东西之前先问用户（`statusLineInstallApproval`）：只有这台主机上有记录、而且要装的工具才算，
-    /// 一样都不要装就不问。不同意（或没法问）就不装，读额度的探针也不跑，额度只从不用写文件的地方读。
+    /// 一样都不要装就不问。不同意就不装、并删掉主机上已有的；没问到就什么都不动。两种情况读额度的探针都不跑，
+    /// 额度只从不用写文件的地方读。
     func prepareStatusLines() async {
         if statusLineInstall == nil {
             let available = Set(availableTools)
@@ -330,8 +331,16 @@ final class AgentHistoryModel {
             statusLineInstall = Task {
                 var wanted: [any AgentHistorySource] = []
                 for part in candidates where await part.wantsStatusLine() { wanted.append(part) }
-                guard !wanted.isEmpty, let approval, await approval() else { return }
-                for part in wanted { await part.prepareStatusLine() }
+                guard !wanted.isEmpty, let approval else { return }
+                switch await approval() {
+                case true?:
+                    for part in wanted { await part.prepareStatusLine() }
+                case false?:
+                    // 拒绝了：加确认之前装过的也删掉，起会话的命令不带 --settings。
+                    for part in wanted { await part.removeStatusLine() }
+                case nil:
+                    return
+                }
             }
         }
         await statusLineInstall?.value

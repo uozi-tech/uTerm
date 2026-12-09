@@ -162,7 +162,7 @@ final class PersistentSSHConnectionAttentionTests: XCTestCase {
             sessionID: sessionID,
             profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: server.port, jumpHost: nil),
             auth: .password(username: "tester", password: "old"),
-            jumpHostAuth: nil,
+            jumpHostAuth: nil, installConsent: .granted,
             hostKeyVerifier: HostKeyVerifier(modelContainer: container),
             hostKeyApprover: { _ in true },
             resolveSettings: { [port = server.port] in
@@ -262,7 +262,7 @@ final class PersistentSSHConnectionAttentionTests: XCTestCase {
             configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
         let backend = PersistentSSHConnection(
             profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: server.port, jumpHost: nil),
-            auth: .password(username: "tester", password: "x"), jumpHostAuth: nil,
+            auth: .password(username: "tester", password: "x"), jumpHostAuth: nil, installConsent: .granted,
             hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true })
         try await connect(backend)
         XCTAssertFalse(backend.hostSessionHasEnded)
@@ -309,7 +309,7 @@ final class PersistentSSHConnectionAttentionTests: XCTestCase {
             PersistentSSHConnection(
                 sessionID: sessionID, resumesSession: resumes,
                 profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: server.port, jumpHost: nil),
-                auth: .password(username: "tester", password: "x"), jumpHostAuth: nil,
+                auth: .password(username: "tester", password: "x"), jumpHostAuth: nil, installConsent: .granted,
                 hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true })
         }
 
@@ -336,7 +336,7 @@ final class PersistentSSHConnectionAttentionTests: XCTestCase {
         let wrong = PersistentSSHConnection(
             sessionID: UUID(), resumesSession: true,
             profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: server.port, jumpHost: nil),
-            auth: .password(username: "tester", password: "x"), jumpHostAuth: nil,
+            auth: .password(username: "tester", password: "x"), jumpHostAuth: nil, installConsent: .granted,
             hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true })
         try await connect(wrong)
         let wrongHistory = try await bounded("第一个输出块") { await Self.firstOutputIsHistory(wrong) }
@@ -359,7 +359,7 @@ final class PersistentSSHConnectionAttentionTests: XCTestCase {
     ) async throws -> (PersistentSSHConnection, BoundedStream<String?>) {
         let backend = PersistentSSHConnection(
             profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: port ?? server.port, jumpHost: jumpHost),
-            auth: .password(username: "old-user", password: "pw"), jumpHostAuth: jumpAuth,
+            auth: .password(username: "old-user", password: "pw"), jumpHostAuth: jumpAuth, installConsent: .granted,
             hostKeyVerifier: HostKeyVerifier(modelContainer: try makeContainer()),
             hostKeyApprover: approver, resolveSettings: resolve)
         try await connect(backend)
@@ -501,7 +501,7 @@ final class PersistentSSHConnectionAttentionTests: XCTestCase {
         let prompts = PromptCounter()
         let backend = PersistentSSHConnection(
             profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: port, jumpHost: nil),
-            auth: .password(username: "tester", password: "pw"), jumpHostAuth: nil,
+            auth: .password(username: "tester", password: "pw"), jumpHostAuth: nil, installConsent: .granted,
             hostKeyVerifier: HostKeyVerifier(modelContainer: try makeContainer()),
             hostKeyApprover: { _ in prompts.next() == 1 })
         try await connect(backend)
@@ -534,7 +534,7 @@ final class PersistentSSHConnectionAttentionTests: XCTestCase {
         PersistentSSHConnection(
             sessionID: UUID(), resumesSession: resumes,
             profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: server.port, jumpHost: nil),
-            auth: .password(username: "tester", password: "x"), jumpHostAuth: nil,
+            auth: .password(username: "tester", password: "x"), jumpHostAuth: nil, installConsent: .granted,
             hostKeyVerifier: HostKeyVerifier(modelContainer: try makeContainer()), hostKeyApprover: { _ in true })
     }
 

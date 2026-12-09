@@ -39,6 +39,17 @@ nonisolated enum HostHolderInstaller {
         return outcome ?? .failed("安装超时")
     }
 
+    /// 主机上装着这一版没有（只读）。读不出来当没装：之后要装时照常先问。
+    static func isInstalled(on client: ConnectedClient) async -> Bool {
+        let output = await BoundedTask.run(timeout: .seconds(15)) { try? await client.exec(HostHolder.installedCommand) }
+        return (output ?? nil)?.split(whereSeparator: \.isNewline).contains("yes") ?? false
+    }
+
+    /// 用户拒绝了：删掉主机上的二进制（尽力而为，失败不报）。
+    static func uninstall(on client: ConnectedClient) async {
+        _ = await BoundedTask.run(timeout: .seconds(15)) { try? await client.exec(HostHolder.uninstallCommand) }
+    }
+
     private enum Checked: Sendable {
         case success(Data)
         case failure(Outcome)

@@ -123,8 +123,8 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
     private let hostKeyVerifier: HostKeyVerifier
     private let hostKeyApprover: @Sendable (HostKeyChallenge) async -> Bool
     private let bundle: Bundle
-    /// 主机上还没装保持进程时，问用户能不能装（`RemoteInstallConsentCenter`）。不同意就用普通连接。
-    private let installApproval: @Sendable () async -> Bool
+    /// 能不能在这台主机上用保持进程（`HostHolderConsent`）：没装时装之前问；装着却没问过时补问；拒绝过就不用、删掉。
+    private let installConsent: HostHolderConsent
     /// `sessionID` 是上次运行留下的，主机上多半还有这个会话：没接上就被关掉时也要去结束它。
     private let resumesSession: Bool
 
@@ -199,13 +199,13 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
          profile: SSHConnection.ProfileSnapshot,
          auth: ResolvedAuth,
          jumpHostAuth: ResolvedAuth?,
+         installConsent: HostHolderConsent,
          hostKeyVerifier: HostKeyVerifier,
          hostKeyApprover: @escaping @Sendable (HostKeyChallenge) async -> Bool,
          resolveSettings: SettingsResolver? = nil,
-         installApproval: @escaping @Sendable () async -> Bool = { false },
          bundle: Bundle = .main) {
         self.sessionID = sessionID
-        self.installApproval = installApproval
+        self.installConsent = installConsent
         self.resolveSettings = resolveSettings
         self.resumesSession = resumesSession
         self.profile = profile
@@ -277,6 +277,26 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
         firstAttach = nil
     }
 
+    /// 第一次接入之前看用户的选择（只在第一次：断线重连不再问）。
+    /// - 拒绝过：不用保持进程，主机上装着的删掉。
+    /// - 没问过、主机上已经装着（加确认之前装的）：补问一次；不同意同上。
+    /// - 没问过、没装：照常往下走，要装的时候再问（`HostHolderInstaller`）。
+    private func mayUseHolder(on connected: ConnectedClient) async -> Bool {
+        switch installConsent.saved() {
+        case true?:
+            return true
+        case false?:
+            await HostHolderInstaller.uninstall(on: connected)
+            return false
+        case nil:
+            guard await HostHolderInstaller.isInstalled(on: connected) else { return true }
+            if await installConsent.ask() { return true }
+            await HostHolderInstaller.uninstall(on: connected)
+            return false
+        }
+    }
+
+    // MARK: - 会话的一生
     // MARK: - 会话的一生
 
     /// 一条 link 接一条 link 地跑，直到会话结束。每条 link 是一条 SSH 连接上的一个 exec 通道。
@@ -284,6 +304,12 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
         var connected = first
         var installTried = false
         var lostBeforeAttach = 0
+        // 第一次接入之前：拒绝过的、或装着却没问过而这次没同意的，不用保持进程。
+        if !hasAttached, await !mayUseHolder(on: connected) {
+            await connected.close()
+            if !isClosed { resolveFirstAttach(.usePlainConnection) }
+            return
+        }
         while true {
             let end = await runLink(on: connected)
             if isClosed {
@@ -305,7 +331,7 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
                 // 第一次连这台主机：用户同意了就装上，在同一条连接上再试。
                 installTried = true
                 if case .installed = await HostHolderInstaller.install(on: connected, bundle: bundle,
-                                                                       approve: installApproval), !isClosed {
+                                                                       approve: installConsent.ask), !isClosed {
                     continue
                 }
                 await connected.close()
@@ -868,14 +894,13 @@ extension PersistentSSHConnection {
         let installHost = profile.modelContext != nil
             ? RemoteInstallHost.server(profile.id, name: profile.installPromptName)
             : RemoteInstallHost.address(host: profile.host, port: profile.port, name: profile.installPromptName)
-        let consent = RemoteInstallConsentCenter.shared
         return PersistentSSHConnection(sessionID: sessionID, resumesSession: resumesSession,
                                        profile: snapshot, auth: resolved.auth,
                                        jumpHostAuth: resolved.jump,
+                                       installConsent: .asking(RemoteInstallConsentCenter.shared, host: installHost),
                                        hostKeyVerifier: HostKeyVerifier(modelContainer: container),
                                        hostKeyApprover: approver,
-                                       resolveSettings: reread,
-                                       installApproval: { await consent.approve(.sessionHolder, on: installHost) })
+                                       resolveSettings: reread)
     }
 
     /// 按 id 从库里重新取已保存的主机，现做快照与两跳的凭据。

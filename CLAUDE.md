@@ -278,7 +278,10 @@ App 自己往主机上写的只有两样：会话保持进程（上面）和历�
 `RemoteInstallConsentCenter`（`uTerm/Services/SSH/RemoteInstallConsent.swift`，全 App 一份）问用户，回答按主机、按样记在本机
 （`DefaultsKey.remoteInstallConsent`，同意、拒绝都记）；没有界面能弹（测试宿主、后台）时这一次不放、不记。弹框出口：iOS 是根视图的
 `.alert`，Mac 是启动时装的 `RemoteInstallConsentAlert`（NSAlert）。这台 Mac 自己（`.local`）不用问。真彩那一行另有确认横幅。
-已保存的选择在两端「设置 › 连接 › 主机组件授权」里列出，可逐条或全部重置（共享模型 `RemoteInstallConsentList`）。
+选择在每台主机的编辑页「主机组件」里看和改（「安装前询问 / 允许 / 拒绝」，随保存写入，`HostDraft.installDecisions`；
+Mac 只显示状态栏转接，会话保持程序只有 iOS 用），删主机时一起忘掉。**拒绝 = 不用、并从主机上删掉已装的**；加确认之前就装好的
+（没问过、但主机上已经有）第一次用到时补问一次（保持进程见 `PersistentSSHConnection.mayUseHolder`，状态栏见
+`AgentHistoryModel.prepareStatusLines`）。`RemoteInstallConsentCenter.decide` 分得清「拒绝」（false，可以删）与「没问到」（nil，什么都不动）。
 **新加任何往主机上写文件的自动行为都要走它**；只读的探测（`uname`、`attach` 看装没装）不用问。测试要装时显式给同意
 （`installApproval: { true }`、`statusLineInstallApproval = { true }`，或往 `store` 里记一条、结束时 `forget`）。
 

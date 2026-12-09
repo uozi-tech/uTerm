@@ -38,6 +38,54 @@ nonisolated struct RemoteInstallHost: Hashable, Sendable {
     }
 }
 
+/// 一台主机上某一样东西的选择：安装前询问（没选过）、允许、拒绝。主机设置里改的就是它。
+nonisolated enum RemoteInstallDecision: String, Sendable, CaseIterable, Hashable {
+    case ask, allow, deny
+
+    init(_ saved: Bool?) {
+        switch saved {
+        case true?: self = .allow
+        case false?: self = .deny
+        case nil: self = .ask
+        }
+    }
+
+    var saved: Bool? {
+        switch self {
+        case .ask: return nil
+        case .allow: return true
+        case .deny: return false
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .ask: return String(localized: "安装前询问")
+        case .allow: return String(localized: "允许", comment: "主机组件：允许安装")
+        case .deny: return String(localized: "拒绝", comment: "主机组件：拒绝安装")
+        }
+    }
+}
+
+/// 会话保持进程用不用（`PersistentSSHConnection`）：`saved` 是保存过的选择（nil = 没问过），`ask` 在没问过时问用户
+/// （保存过的直接照旧）。
+nonisolated struct HostHolderConsent: Sendable {
+    let saved: @Sendable () -> Bool?
+    let ask: @Sendable () async -> Bool
+
+    /// 测试用：当作用户同意过。
+    static let granted = HostHolderConsent(saved: { true }, ask: { true })
+    /// 测试用：当作用户拒绝过。
+    static let denied = HostHolderConsent(saved: { false }, ask: { false })
+
+    /// 产品里用的：按这台主机保存的选择，没问过就问用户。
+    static func asking(_ center: RemoteInstallConsentCenter, host: RemoteInstallHost) -> HostHolderConsent {
+        let store = center.store
+        return HostHolderConsent(saved: { store.decision(.sessionHolder, on: host) },
+                                 ask: { await center.approve(.sessionHolder, on: host) })
+    }
+}
+
 /// 一次确认：放什么、放到哪台主机。文案由它自己给，两端的弹框照着画。
 nonisolated struct RemoteInstallRequest: Identifiable, Equatable, Sendable {
     let id: UUID
@@ -83,23 +131,21 @@ nonisolated struct RemoteInstallRequest: Identifiable, Equatable, Sendable {
     }
 }
 
-/// 记住的一条回答（设置里列出来、可以重置）。
-nonisolated struct RemoteInstallConsentEntry: Identifiable, Equatable, Sendable {
-    let item: RemoteInstallItem
-    let host: RemoteInstallHost
-    let allowed: Bool
-
-    var id: String { RemoteInstallConsentStore.entryKey(item, host) }
-
-    /// 「会话保持程序 · 已允许」。
-    var summary: String {
-        let what = item.displayName
-        return allowed ? String(localized: "\(what) · 已允许") : String(localized: "\(what) · 已拒绝")
-    }
-}
-
 extension RemoteInstallItem {
-    /// 设置里列回答时的名字。
+    /// 主机设置里这一项下面的说明。
+    nonisolated var settingsHint: String {
+        switch self {
+        case .sessionHolder: return String(localized: "连接中断或进入后台时保持 shell 运行")
+        case .agentStatusLine: return String(localized: "用于在侧栏显示账号额度与上下文窗口")
+        }
+    }
+
+    /// 主机设置里「主机组件」一节的脚注。
+    nonisolated static var settingsFootnote: String {
+        String(localized: "设为「拒绝」后，已安装的组件将在下次使用时从该主机上删除。此设置仅对本设备生效。")
+    }
+
+    /// 主机设置里这一项的名字。
     nonisolated var displayName: String {
         switch self {
         case .sessionHolder: return String(localized: "会话保持程序")
@@ -108,8 +154,8 @@ extension RemoteInstallItem {
     }
 }
 
-/// 记住的回答（只存本机：同一台主机在另一台设备上另问一次）。键是 `<东西>|<主机>`，值是同不同意和当时的主机名
-/// （设置里列出来用；主机后来改了名字，列表里还是当时的名字）。
+/// 保存的选择（只存本机：同一台主机在另一台设备上另问一次）。键是 `<东西>|<主机>`，值是同不同意和当时的主机名。
+/// 在每台主机的设置里看和改（`HostDraft.installDecisions`）；删主机时一起忘掉（`ServerProfileStore.delete`）。
 nonisolated final class RemoteInstallConsentStore: @unchecked Sendable {
     // UserDefaults 本身线程安全。
     private let defaults: UserDefaults
@@ -134,39 +180,30 @@ nonisolated final class RemoteInstallConsentStore: @unchecked Sendable {
         defaults.set(all, forKey: key)
     }
 
-    /// 全部记住的回答，按主机名、再按东西排。
-    func entries() -> [RemoteInstallConsentEntry] {
-        stored().compactMap { entry, fields -> RemoteInstallConsentEntry? in
-            let parts = entry.split(separator: "|", maxSplits: 1).map(String.init)
-            guard parts.count == 2, let item = RemoteInstallItem(rawValue: parts[0]),
-                  let allowed = fields[Self.allowedField] as? Bool else { return nil }
-            let name = (fields[Self.nameField] as? String) ?? parts[1]
-            return RemoteInstallConsentEntry(item: item, host: RemoteInstallHost(key: parts[1], name: name), allowed: allowed)
-        }
-        .sorted {
-            let order = $0.host.name.localizedStandardCompare($1.host.name)
-            if order != .orderedSame { return order == .orderedAscending }
-            if $0.host.key != $1.host.key { return $0.host.key < $1.host.key }
-            return $0.item.rawValue < $1.item.rawValue
-        }
+    /// 主机设置里显示的选择。
+    func decision(for item: RemoteInstallItem, on host: RemoteInstallHost) -> RemoteInstallDecision {
+        RemoteInstallDecision(decision(item, on: host))
+    }
+
+    /// 主机设置里改的：「安装前询问」= 忘掉，之后要放时重新问。
+    func set(_ decision: RemoteInstallDecision, _ item: RemoteInstallItem, on host: RemoteInstallHost) {
+        if let saved = decision.saved { record(saved, item, on: host) } else { forget(item, on: host) }
     }
 
     /// 忘掉一条回答：下次要放这样东西时重新问。
     func forget(_ item: RemoteInstallItem, on host: RemoteInstallHost) {
         var all = stored()
-        all[Self.entryKey(item, host)] = nil
+        guard all.removeValue(forKey: Self.entryKey(item, host)) != nil else { return }
         defaults.set(all, forKey: key)
     }
 
     /// 忘掉一台主机的全部回答。
     func forget(_ host: RemoteInstallHost) {
         let suffix = "|" + host.key
-        defaults.set(stored().filter { !$0.key.hasSuffix(suffix) }, forKey: key)
-    }
-
-    /// 全部忘掉。
-    func forgetAll() {
-        defaults.removeObject(forKey: key)
+        let all = stored()
+        let kept = all.filter { !$0.key.hasSuffix(suffix) }
+        guard kept.count != all.count else { return }
+        defaults.set(kept, forKey: key)
     }
 
     private func stored() -> [String: [String: Any]] {
@@ -176,40 +213,6 @@ nonisolated final class RemoteInstallConsentStore: @unchecked Sendable {
     static func entryKey(_ item: RemoteInstallItem, _ host: RemoteInstallHost) -> String {
         item.rawValue + "|" + host.key
     }
-}
-
-/// 设置里那一组「主机组件授权」：列出记住的回答，逐条或全部重置。两端共用，平台只画。
-@MainActor
-@Observable
-final class RemoteInstallConsentList {
-    private(set) var entries: [RemoteInstallConsentEntry] = []
-    @ObservationIgnored private let store: RemoteInstallConsentStore
-
-    init(store: RemoteInstallConsentStore = RemoteInstallConsentCenter.shared.store) {
-        self.store = store
-        reload()
-    }
-
-    /// 页面出现时重读（别处刚回答过）。
-    func reload() {
-        entries = store.entries()
-    }
-
-    func reset(_ entry: RemoteInstallConsentEntry) {
-        store.forget(entry.item, on: entry.host)
-        reload()
-    }
-
-    func resetAll() {
-        store.forgetAll()
-        reload()
-    }
-
-    static var footer: String {
-        String(localized: "uTerm 在主机上安装组件前会请求确认，此处列出已保存的选择。重置后，下次需要时将重新确认。")
-    }
-
-    static var emptyText: String { String(localized: "暂无已保存的选择") }
 }
 
 /// 往主机上放东西之前问用户，全 App 一份（`shared`）。
@@ -237,7 +240,7 @@ final class RemoteInstallConsentCenter {
 
     private struct Ask {
         let request: RemoteInstallRequest
-        var waiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)]
+        var waiters: [(id: UUID, continuation: CheckedContinuation<Bool?, Never>)]
     }
 
     @ObservationIgnored private var queue: [Ask] = []
@@ -256,12 +259,17 @@ final class RemoteInstallConsentCenter {
     func presenterAppeared() { presenters += 1 }
     func presenterDisappeared() { presenters = max(0, presenters - 1) }
 
-    /// 能不能往这台主机上放这样东西：回答过的照旧，没回答过的问用户。
+    /// 能不能往这台主机上放这样东西：回答过的照旧，没回答过的问用户。没问到（没界面、取消了）算不能。
     nonisolated func approve(_ item: RemoteInstallItem, on host: RemoteInstallHost) async -> Bool {
+        await decide(item, on: host) ?? false
+    }
+
+    /// 同 `approve`，但分得清「用户拒绝了」（false）和「这次没问到」（nil）：拒绝时要把主机上已有的删掉，没问到时不能动。
+    nonisolated func decide(_ item: RemoteInstallItem, on host: RemoteInstallHost) async -> Bool? {
         if let decided = store.decision(item, on: host) { return decided }
         let waiter = UUID()
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
                 Task { @MainActor in self.enqueue(item, host, waiter: waiter, continuation) }
             }
         } onCancel: {
@@ -277,13 +285,13 @@ final class RemoteInstallConsentCenter {
         advance(answering: allowed)
     }
 
-    /// 弹框不是被用户点掉的（窗口没了）：这一问按「不放」结束，不记，下次再问。
+    /// 弹框不是被用户点掉的（窗口没了）：这一问按「没问到」结束，不记，下次再问。
     func dismiss(_ id: UUID) {
         guard let head = queue.first, head.request.id == id else { return }
-        advance(answering: false)
+        advance(answering: nil)
     }
 
-    private func advance(answering allowed: Bool) {
+    private func advance(answering allowed: Bool?) {
         let head = queue.removeFirst()
         pending = queue.first?.request
         for waiter in head.waiters { waiter.continuation.resume(returning: allowed) }
@@ -291,11 +299,11 @@ final class RemoteInstallConsentCenter {
     }
 
     private func enqueue(_ item: RemoteInstallItem, _ host: RemoteInstallHost, waiter: UUID,
-                         _ continuation: CheckedContinuation<Bool, Never>) {
-        if cancelledBeforeQueued.remove(waiter) != nil { return continuation.resume(returning: false) }
+                         _ continuation: CheckedContinuation<Bool?, Never>) {
+        if cancelledBeforeQueued.remove(waiter) != nil { return continuation.resume(returning: nil) }
         // 排队的这一会儿别处可能已经答了。
         if let decided = store.decision(item, on: host) { return continuation.resume(returning: decided) }
-        guard isPresented else { return continuation.resume(returning: false) }
+        guard isPresented else { return continuation.resume(returning: nil) }
         if let index = queue.firstIndex(where: { $0.request.item == item && $0.request.host.key == host.key }) {
             queue[index].waiters.append((waiter, continuation))
             return
@@ -314,7 +322,7 @@ final class RemoteInstallConsentCenter {
         }
         let position = queue[index].waiters.firstIndex { $0.id == waiter }!
         let removed = queue[index].waiters.remove(at: position)
-        removed.continuation.resume(returning: false)
+        removed.continuation.resume(returning: nil)
         guard queue[index].waiters.isEmpty else { return }
         queue.remove(at: index)
         if index == 0 {

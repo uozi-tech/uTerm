@@ -148,39 +148,78 @@ final class RemoteInstallConsentTests: XCTestCase {
         XCTAssertEqual(serverAllowed, true, "已保存的主机按 ID 记回答")
     }
 
-    // MARK: - 设置里的重置
+    // MARK: - 拒绝与没问到
 
-    /// 设置里列出记住的回答（带当时的主机名），逐条重置后那一样重新问，全部重置后都重新问。
-    func testSettingsListShowsAndResetsAnswers() async throws {
+    /// 拒绝（要删掉主机上已有的）和没问到（什么都不能动）要分得清。
+    func testDecideSeparatesDeclinedFromUnanswered() async throws {
         let center = makeCenter()
-        // 名字都用拉丁字母：中文和拉丁字母谁在前随界面语言变。
-        let host = RemoteInstallHost(key: "server:bravo", name: "Bravo")
-        let other = RemoteInstallHost(key: "server:alpha", name: "Alpha")
-        center.store.record(false, .sessionHolder, on: host)
-        center.store.record(true, .agentStatusLine, on: host)
-        center.store.record(true, .agentStatusLine, on: other)
-        let list = RemoteInstallConsentList(store: center.store)
-        XCTAssertEqual(list.entries.map(\.host.name), ["Alpha", "Bravo", "Bravo"], "按主机名排")
-        XCTAssertEqual(list.entries.map(\.allowed), [true, false, true])
-
-        let declined = try XCTUnwrap(list.entries.first { $0.item == .sessionHolder })
-        list.reset(declined)
-        XCTAssertEqual(list.entries.count, 2)
-        XCTAssertNil(center.store.decision(.sessionHolder, on: host), "重置之后下次重新问")
-        XCTAssertEqual(center.store.decision(.agentStatusLine, on: host), true, "同一台主机的别的回答不动")
-
+        let unanswered = await center.decide(.sessionHolder, on: host)
+        XCTAssertNil(unanswered, "没有界面能弹：没问到")
         center.presenterAppeared()
-        let asking = Task { await center.approve(.sessionHolder, on: host) }
-        let request = try await waitForPending(center)
-        XCTAssertEqual(request.item, .sessionHolder, "重置过的那一样又会问")
-        center.resolve(true, for: request)
-        _ = await asking.value
+        let asking = Task { await center.decide(.sessionHolder, on: self.host) }
+        center.resolve(false, for: try await waitForPending(center))
+        let declined = await asking.value
+        XCTAssertEqual(declined, false)
+        let cancelled = Task { await center.decide(.agentStatusLine, on: self.host) }
+        _ = try await waitForPending(center)
+        cancelled.cancel()
+        let gone = await cancelled.value
+        XCTAssertNil(gone, "取消了：没问到")
+    }
 
-        list.reload()
-        XCTAssertEqual(list.entries.count, 3)
-        list.resetAll()
-        XCTAssertTrue(list.entries.isEmpty)
-        XCTAssertNil(center.store.decision(.agentStatusLine, on: other))
+    // MARK: - 主机设置
+
+    /// 主机表单：打开时读出这台主机的选择，保存时只写改过的项，「安装前询问」= 忘掉；删主机时一起忘掉。
+    func testHostFormLoadsSavesAndDeleteForgets() throws {
+        let store = RemoteInstallConsentStore(defaults: defaults, key: "consent")
+        let container = try ModelContainer(for: ServerProfile.self, ServerGroup.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let context = ModelContext(container)
+        let profile = ServerProfile()
+        profile.name = "web"
+        profile.host = "web.example"
+        profile.username = "root"
+        context.insert(profile)
+        try context.save()
+        let consentHost = RemoteInstallHost.server(profile.id, name: "web")
+        store.record(true, .agentStatusLine, on: consentHost)
+
+        let keychain = KeychainStore(service: "com.uozi.uTerm.tests.installconsent")
+        let original = HostDraft(from: profile, keychain: keychain, consentStore: store)
+        XCTAssertEqual(original.installDecision(.agentStatusLine), .allow)
+        XCTAssertEqual(original.installDecision(.sessionHolder), .ask)
+
+        var edited = original
+        edited.installDecisions[.sessionHolder] = .deny
+        edited.installDecisions[.agentStatusLine] = .ask
+        // 表单开着时在别处答过另一项：没改过的不能被写回旧值。
+        try edited.save(original: original, to: profile, context: context, keychain: keychain, consentStore: store)
+        XCTAssertEqual(store.decision(.sessionHolder, on: consentHost), false)
+        XCTAssertNil(store.decision(.agentStatusLine, on: consentHost), "改回「安装前询问」= 下次重新问")
+
+        ServerProfileStore(context: context).delete(profile, keychain: keychain, consentStore: store)
+        XCTAssertNil(store.decision(.sessionHolder, on: consentHost), "删主机时一起忘掉")
+    }
+
+    func testUntouchedChoiceIsNotRewritten() throws {
+        let store = RemoteInstallConsentStore(defaults: defaults, key: "consent")
+        let container = try ModelContainer(for: ServerProfile.self, ServerGroup.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let context = ModelContext(container)
+        let profile = ServerProfile()
+        profile.host = "db.example"
+        profile.username = "root"
+        context.insert(profile)
+        try context.save()
+        let keychain = KeychainStore(service: "com.uozi.uTerm.tests.installconsent")
+        let original = HostDraft(from: profile, keychain: keychain, consentStore: store)
+        var edited = original
+        edited.name = "db"
+        // 表单开着时用户在弹框里答了：保存表单不能把它冲掉。
+        let consentHost = RemoteInstallHost.server(profile.id, name: "db")
+        store.record(true, .sessionHolder, on: consentHost)
+        try edited.save(original: original, to: profile, context: context, keychain: keychain, consentStore: store)
+        XCTAssertEqual(store.decision(.sessionHolder, on: consentHost), true)
     }
 
     // MARK: - 状态栏转接
@@ -214,6 +253,32 @@ final class RemoteInstallConsentTests: XCTestCase {
                 XCTAssertFalse(command.contains("--settings"))
             }
             XCTAssertEqual(asked.value, answer == nil ? 0 : 1, "一个列表只问一次")
+        }
+    }
+
+    /// 拒绝了：加确认之前装过的状态栏转接从主机上删掉；没问到（nil）时什么都不动。
+    func testDeclinedStatusLineIsRemovedAndUnansweredIsLeftAlone() async throws {
+        let home = "/home/user"
+        let settings = AgentStatusLineBridge.settingsPath(.claude, home: home)
+        let script = AgentStatusLineBridge.scriptPath(home: home)
+        for answer in [nil, false] as [Bool?] {
+            let sftp = await Self.claudeHost()
+            await sftp.setFile(settings, data: Data("{}".utf8), mtime: Date())
+            await sftp.setFile(script, data: Data("#!/bin/sh".utf8), mtime: Date())
+            let model = AgentHistoryModel(source: ClaudeHistorySource(provider: sftp),
+                                          preferredDirectory: "/home/user/projects/demo")
+            model.statusLineInstallApproval = { answer }
+            await model.start()
+            for _ in 0..<200 where model.hasMore { try await Task.sleep(for: .milliseconds(10)) }
+            await model.prepareStatusLines()
+            let removed = await sftp.removedFiles
+            if answer == false {
+                XCTAssertTrue(removed.contains(settings), "拒绝了：删掉已有的配置 \(removed)")
+            } else {
+                XCTAssertTrue(removed.isEmpty, "没问到：不动主机上的东西 \(removed)")
+            }
+            let writes = await sftp.wholeWriteCount
+            XCTAssertEqual(writes, 0)
         }
     }
 
@@ -339,4 +404,85 @@ private final class AskCounter: Sendable {
     private let count = Mutex(0)
     var value: Int { count.withLock { $0 } }
     func bump() { count.withLock { $0 += 1 } }
+}
+
+/// 会话保持进程在第一次接入前看用户的选择：拒绝过的不用、删掉；装着却没问过的补问；没装的等真要装时再问。
+/// 主机是进程内测试服务端：exec 记下命令，「装没装」按开关答，接入命令按「没装」（127）答，shell 是回显（普通连接）。
+final class HostHolderConsentFlowTests: XCTestCase {
+    private final class Host: Sendable {
+        let installed: Bool
+        let commands = Mutex<[String]>([])
+        init(installed: Bool) { self.installed = installed }
+        func ran(_ fragment: String) -> Bool { commands.withLock { $0.contains { $0.contains(fragment) } } }
+    }
+
+    private final class Asks: Sendable {
+        private let count = Mutex(0)
+        var value: Int { count.withLock { $0 } }
+        func bump() { count.withLock { $0 += 1 } }
+    }
+
+    private func connect(_ host: Host, consent: HostHolderConsent) async throws -> (PersistentSSHConnection, SSHTestServer) {
+        let handler = SSHTestExecHandler { context in
+            host.commands.withLock { $0.append(context.command) }
+            if context.command == HostHolder.installedCommand {
+                try await context.write(host.installed ? "yes\n" : "no\n")
+                return .status(0)
+            }
+            if context.command == "uname -sm" {
+                try await context.write("Darwin arm64\n")
+                return .status(0)
+            }
+            if context.command.contains(" attach ") { return .status(HostHolder.ExitCode.notInstalled) }
+            return .status(0)
+        }
+        let server = try await SSHTestServer.start(SSHTestServer.Configuration(authentication: .acceptAnyone, exec: handler))
+        let container = try ModelContainer(
+            for: KnownHost.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let backend = PersistentSSHConnection(
+            profile: SSHConnection.ProfileSnapshot(host: "127.0.0.1", port: server.port, jumpHost: nil),
+            auth: .password(username: "tester", password: "x"), jumpHostAuth: nil, installConsent: consent,
+            hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true })
+        try await backend.connect()
+        return (backend, server)
+    }
+
+    func testDeclinedHostUsesPlainConnectionAndRemovesTheHolder() async throws {
+        let host = Host(installed: true)
+        let (backend, server) = try await connect(host, consent: .denied)
+        XCTAssertTrue(host.ran(HostHolder.uninstallCommand), "拒绝过：删掉主机上的保持进程")
+        XCTAssertFalse(host.ran(" attach "), "不用保持进程")
+        _ = try await server.waitForEvents(timeout: .seconds(10)) { $0.shellRequests == 1 }   // 走普通连接（shell 在后台开）
+        await backend.close()
+        await server.stop()
+    }
+
+    func testInstalledButNeverAskedIsAskedOnceAndDeclineRemovesIt() async throws {
+        let host = Host(installed: true)
+        let asks = Asks()
+        let consent = HostHolderConsent(saved: { nil }, ask: { asks.bump(); return false })
+        let (backend, server) = try await connect(host, consent: consent)
+        XCTAssertEqual(asks.value, 1, "加确认之前装的：补问一次")
+        XCTAssertTrue(host.ran(HostHolder.uninstallCommand))
+        XCTAssertFalse(host.ran(" attach "))
+        _ = try await server.waitForEvents(timeout: .seconds(10)) { $0.shellRequests == 1 }
+        await backend.close()
+        await server.stop()
+    }
+
+    func testNotInstalledAndNeverAskedIsNotAskedUpFront() async throws {
+        let host = Host(installed: false)
+        let asks = Asks()
+        let consent = HostHolderConsent(saved: { nil }, ask: { asks.bump(); return true })
+        let (backend, server) = try await connect(host, consent: consent)
+        // 没装：照常去接入（127）→ 要装时先只读看系统；这台用不了（Darwin），所以一次都不问、什么都不写。
+        XCTAssertTrue(host.ran(" attach "))
+        XCTAssertEqual(asks.value, 0, "装不了的主机不问")
+        XCTAssertFalse(host.ran(HostHolder.uninstallCommand))
+        XCTAssertFalse(host.ran("mkdir -p"), "不在主机上留东西")
+        _ = try await server.waitForEvents(timeout: .seconds(10)) { $0.shellRequests == 1 }
+        await backend.close()
+        await server.stop()
+    }
 }

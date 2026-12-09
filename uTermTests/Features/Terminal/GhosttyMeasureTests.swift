@@ -457,9 +457,8 @@ final class GhosttyMeasureTests: XCTestCase {
                                               hostKeyVerifier: verifier, hostKeyApprover: { _ in true }),
                 attributes: nil)
         case "ssh-persistent":
-            return PersistentSSHConnection(sessionID: UUID(), resumesSession: false, profile: profile, auth: auth, jumpHostAuth: nil,
-                                           hostKeyVerifier: verifier, hostKeyApprover: { _ in true },
-                                           installApproval: { true })
+            return PersistentSSHConnection(sessionID: UUID(), resumesSession: false, profile: profile, auth: auth, jumpHostAuth: nil, installConsent: .granted,
+                                           hostKeyVerifier: verifier, hostKeyApprover: { _ in true })
         default:
             return SSHConnection(profile: profile, auth: auth, jumpHostAuth: nil, hostKeyVerifier: verifier,
                                  hostKeyApprover: { _ in true })

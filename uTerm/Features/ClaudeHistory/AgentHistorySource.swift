@@ -183,6 +183,8 @@ protocol AgentHistorySource: Actor {
     /// 这之后才会往主机上写。没有状态栏的工具什么都不做。
     /// 列完会话、**用户同意往这台主机上放东西之后**才调（`AgentHistoryModel.prepareStatusLines`）；失败不报（只是拿不到额度）。
     func prepareStatusLine() async
+    /// 用户拒绝了往这台主机上放状态栏的东西：删掉这种工具已有的（加确认之前装的），起会话的命令不再带 `--settings`。
+    func removeStatusLine() async
     /// 最近一次状态栏的数据（额度、上下文窗口）；没有为 nil。
     func statusLineSnapshot() async -> AgentStatusLineSnapshot?
     /// 这份实现读的是哪种工具的记录。它建出来的项目、子代理记录都要带上（`AgentHistoryProject.tool` /
@@ -244,6 +246,7 @@ protocol AgentHistorySource: Actor {
 extension AgentHistorySource {
     func wantsStatusLine() async -> Bool { false }
     func prepareStatusLine() async {}
+    func removeStatusLine() async {}
     func statusLineSnapshot() async -> AgentStatusLineSnapshot? { nil }
 
     func listAllSessions(in projects: [AgentHistoryProject]) async -> AgentHistorySessionListing {

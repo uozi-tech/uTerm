@@ -128,6 +128,7 @@ struct ServerFormView: View {
                 sftpSection
                 if !draft.sftpOnly { sudoSection }
                 jumpSection
+                componentsSection
                 vpnSection
             }
             .padding(.horizontal, 22).padding(.vertical, 20)
@@ -261,6 +262,22 @@ struct ServerFormView: View {
                         onPick: { draft.jumpHostID = $0; jumpPickerOpen = false })
                 }
             }
+        }
+    }
+
+    /// 「主机组件」：uTerm 往这台主机上装东西前怎么处理（`RemoteInstallConsentStore`，只存本机）。
+    /// Mac 上只有状态栏转接：会话保持程序只有 iOS 的终端用，选择又只对本设备生效，在这里设没有意义。
+    private var componentsSection: some View {
+        DarkFormSection(title: String(localized: "主机组件")) {
+            let item = RemoteInstallItem.agentStatusLine
+            DarkFormField(label: item.displayName, hint: item.settingsHint) {
+                UDSegmented(selection: Binding(get: { draft.installDecision(item) },
+                                               set: { draft.installDecisions[item] = $0 }),
+                            options: RemoteInstallDecision.allCases.map { (value: $0, label: $0.label) })
+            }
+            Text(RemoteInstallItem.settingsFootnote)
+                .font(.system(size: 11.5)).foregroundStyle(UD.text4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
