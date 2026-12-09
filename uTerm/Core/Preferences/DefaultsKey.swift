@@ -175,8 +175,7 @@ nonisolated enum DefaultsKey {
     /// macOS：控制台列表（`ConsoleProfileStore`，JSON）。只存本机：目录与 Claude Code 都是这台 Mac 上的。
     static let consoleProfiles = "console.profiles"
 
-    /// macOS SFTP 浏览器的排序 / 过滤偏好。
-    /// 待接线：`FileBrowserModel.PrefKey` 仍写着同值的字面量（该文件本轮不动）。
+    /// macOS SFTP 浏览器的排序 / 过滤偏好（`fileBrowserShowHidden` 缺键默认 true，显示隐藏文件）。
     static let fileBrowserSortKey = "fileBrowser.sortKey"
     static let fileBrowserSortAscending = "fileBrowser.sortAscending"
     static let fileBrowserFoldersFirst = "fileBrowser.foldersFirst"

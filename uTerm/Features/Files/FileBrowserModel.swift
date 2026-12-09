@@ -77,6 +77,8 @@ final class FileBrowserModel {
 
     /// 非 nil = 排序固定成这一套、不读写偏好（iOS）；nil = 读写 macOS 的排序偏好。
     @ObservationIgnored private let persistsSortPreferences: Bool
+    /// 读写偏好用的存储；生产固定为 `.standard`，测试可传一次性套件避免污染标准偏好。
+    @ObservationIgnored private let defaults: UserDefaults
     /// 列完目录后是否经 exec 补属主 / 属组名（macOS 显示，iOS 不显示）。
     @ObservationIgnored private let resolvesOwnerNames: Bool
 
@@ -92,7 +94,7 @@ final class FileBrowserModel {
     var foldersFirst = true {
         didSet { sortPreferenceDidChange(foldersFirst, oldValue != foldersFirst, PrefKey.foldersFirst) }
     }
-    var showHidden = false {
+    var showHidden = true {
         didSet { sortPreferenceDidChange(showHidden, oldValue != showHidden, PrefKey.showHidden) }
     }
 
@@ -110,19 +112,18 @@ final class FileBrowserModel {
                                foldersFirst: foldersFirst, showHidden: showHidden)
     }
 
-    private static func persistedSortOptions() -> RemoteEntrySortOptions {
-        let defaults = UserDefaults.standard
-        return RemoteEntrySortOptions(
+    static func persistedSortOptions(from defaults: UserDefaults = .standard) -> RemoteEntrySortOptions {
+        RemoteEntrySortOptions(
             key: defaults.string(forKey: PrefKey.sortKey).flatMap(SortKey.init(rawValue:)) ?? .name,
             ascending: defaults.object(forKey: PrefKey.sortAscending) as? Bool ?? true,
             foldersFirst: defaults.object(forKey: PrefKey.foldersFirst) as? Bool ?? true,
-            showHidden: defaults.object(forKey: PrefKey.showHidden) as? Bool ?? false)
+            showHidden: defaults.object(forKey: PrefKey.showHidden) as? Bool ?? true)
     }
 
     private func sortPreferenceDidChange(_ value: Any, _ changed: Bool, _ key: String) {
         guard changed else { return }
         if persistsSortPreferences, !isSyncingSortPreferences {
-            UserDefaults.standard.set(value, forKey: key)
+            defaults.set(value, forKey: key)
         }
         if !isBatchingSortChanges { recomputeSortedEntries() }
     }
@@ -146,14 +147,14 @@ final class FileBrowserModel {
 
     private func observeSortPreferences() {
         sortPreferenceObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.syncSortPreferences() }
         }
     }
 
     private func syncSortPreferences() {
-        let stored = Self.persistedSortOptions()
+        let stored = Self.persistedSortOptions(from: defaults)
         guard stored != sortOptions else { return }
         isSyncingSortPreferences = true
         defer { isSyncingSortPreferences = false }
@@ -162,6 +163,13 @@ final class FileBrowserModel {
 
     deinit {
         if let sortPreferenceObserver { NotificationCenter.default.removeObserver(sortPreferenceObserver) }
+    }
+
+    /// 初始化载入偏好：同步到内存属性，但不把读出来的值再写回 `defaults`。
+    private func applyInitialSortOptions(_ options: RemoteEntrySortOptions) {
+        isSyncingSortPreferences = true
+        defer { isSyncingSortPreferences = false }
+        applySortOptions(options)
     }
 
     private func applySortOptions(_ options: RemoteEntrySortOptions) {
@@ -293,40 +301,46 @@ final class FileBrowserModel {
     ///   - resolvesOwnerNames: 列完目录后是否补属主 / 属组名。
     init(sftpConnector: @escaping SFTPConnector = FileBrowserModel.makeLiveSFTPProvider,
          sortOptions: RemoteEntrySortOptions? = nil,
-         resolvesOwnerNames: Bool = true) {
+         resolvesOwnerNames: Bool = true,
+         defaults: UserDefaults = .standard) {
         self.fixedConcurrencyLimit = nil
         self.sftpConnector = sftpConnector
         self.persistsSortPreferences = sortOptions == nil
+        self.defaults = defaults
         self.resolvesOwnerNames = resolvesOwnerNames
-        applySortOptions(sortOptions ?? Self.persistedSortOptions())
+        applyInitialSortOptions(sortOptions ?? Self.persistedSortOptions(from: defaults))
         if persistsSortPreferences { observeSortPreferences() }
     }
 
     /// 已经连好的文件通道（远程 Mac：连接归远控链路管，本模型不建连、不重连）。
     /// 建好后调 `load(startPath)` 列第一屏。`dispose()` 只是不再用它，通道本身由调用方管。
     init(provider: any SFTPProviding, startPath: String,
-         sortOptions: RemoteEntrySortOptions? = nil, resolvesOwnerNames: Bool = false) {
+         sortOptions: RemoteEntrySortOptions? = nil, resolvesOwnerNames: Bool = false,
+         defaults: UserDefaults = .standard) {
         self.fixedConcurrencyLimit = nil
         self.sftpConnector = { _, _, _ in provider }
         self.persistsSortPreferences = sortOptions == nil
+        self.defaults = defaults
         self.resolvesOwnerNames = resolvesOwnerNames
         self.provider = provider
         self.currentPath = startPath
         self.state = .browsing
-        applySortOptions(sortOptions ?? Self.persistedSortOptions())
+        applyInitialSortOptions(sortOptions ?? Self.persistedSortOptions(from: defaults))
         if persistsSortPreferences { observeSortPreferences() }
     }
 
     init(testProvider: any SFTPProviding, startPath: String, maxConcurrentTransfers: Int = 4,
-         sortOptions: RemoteEntrySortOptions? = nil, resolvesOwnerNames: Bool = true) {
+         sortOptions: RemoteEntrySortOptions? = nil, resolvesOwnerNames: Bool = true,
+         defaults: UserDefaults = .standard) {
         self.fixedConcurrencyLimit = maxConcurrentTransfers
         self.sftpConnector = { _, _, _ in testProvider }
         self.persistsSortPreferences = false
+        self.defaults = defaults
         self.resolvesOwnerNames = resolvesOwnerNames
         self.provider = testProvider
         self.currentPath = startPath
         self.state = .browsing
-        applySortOptions(sortOptions ?? Self.persistedSortOptions())
+        applyInitialSortOptions(sortOptions ?? Self.persistedSortOptions(from: defaults))
     }
 
     /// 连到一台主机。视图层 `.task(id:)` 重建时会重复调用：已连接 / 连接中是 no-op，

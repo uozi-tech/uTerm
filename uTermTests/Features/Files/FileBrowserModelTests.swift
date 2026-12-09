@@ -563,6 +563,33 @@ final class FileBrowserModelTests: XCTestCase {
         XCTAssertNil(model.deletion)
     }
 
+    func testShowHiddenDefaultsToTrueWhenUnsetAndRespectsSavedPreference() async throws {
+        let suite = "fileBrowser.showHidden.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let mock = MockSFTP(tree: ["/home/user": dir([(".bashrc", false), (".ssh", true), ("a.txt", false)])])
+        // 未写入过偏好时默认显示隐藏文件（SFTP 窗口与工作区侧栏共用同一套持久化偏好）。
+        let sidebarModel = FileBrowserModel(defaults: defaults)
+        let sftpModel = FileBrowserModel(provider: mock, startPath: "/home/user", defaults: defaults)
+        XCTAssertTrue(sidebarModel.showHidden)
+        XCTAssertTrue(sftpModel.showHidden)
+        XCTAssertNil(defaults.object(forKey: DefaultsKey.fileBrowserShowHidden), "初始化读取不应主动落盘")
+
+        await sftpModel.refresh()
+        XCTAssertEqual(sftpModel.sortedEntries.map(\.name), [".ssh", ".bashrc", "a.txt"])
+
+        // 手动关掉后持久化并同步到已打开的另一个浏览器；再新建的实例沿用用户设置。
+        sftpModel.showHidden = false
+        XCTAssertEqual(defaults.object(forKey: DefaultsKey.fileBrowserShowHidden) as? Bool, false)
+        XCTAssertEqual(sftpModel.sortedEntries.map(\.name), ["a.txt"])
+        await waitUntil { !sidebarModel.showHidden }
+        XCTAssertFalse(sidebarModel.showHidden)
+
+        let reopened = FileBrowserModel(defaults: defaults)
+        XCTAssertFalse(reopened.showHidden)
+    }
+
     func testShowHiddenFiltersDotfiles() async {
         let mock = MockSFTP(tree: ["/home/user": dir([(".bashrc", false), ("a.txt", false)])])
         let model = FileBrowserModel(testProvider: mock, startPath: "/home/user")

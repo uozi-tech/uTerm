@@ -28,9 +28,10 @@ final class RemoteEntrySortTests: XCTestCase {
 
     func testHiddenFilter() {
         let input = [file(".ssh"), file("a")]
-        XCTAssertEqual(RemoteEntrySort.sorted(input, options: .init()).map(\.name), ["a"])
-        XCTAssertEqual(RemoteEntrySort.sorted(input, options: .init(showHidden: true)).map(\.name),
+        XCTAssertEqual(RemoteEntrySort.sorted(input, options: .init()).map(\.name),
                        [".ssh", "a"])
+        XCTAssertEqual(RemoteEntrySort.sorted(input, options: .init(showHidden: false)).map(\.name),
+                       ["a"])
     }
 
     /// size 缺失的永远在末尾，不受升降序影响。

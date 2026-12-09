@@ -20,11 +20,11 @@ nonisolated struct RemoteEntrySortOptions: Equatable, Sendable {
     var ascending: Bool = true
     /// 目录排在文件前（各自内部再按 `key` 排）。
     var foldersFirst: Bool = true
-    /// false 时滤掉点文件（`.` 开头的名字）。
-    var showHidden: Bool = false
+    /// 默认 true（显示点文件）；false 时滤掉点文件（`.` 开头的名字）。
+    var showHidden: Bool = true
 
     init(key: RemoteEntrySortKey = .name, ascending: Bool = true,
-         foldersFirst: Bool = true, showHidden: Bool = false) {
+         foldersFirst: Bool = true, showHidden: Bool = true) {
         self.key = key
         self.ascending = ascending
         self.foldersFirst = foldersFirst
