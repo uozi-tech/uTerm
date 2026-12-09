@@ -165,10 +165,10 @@ struct HostsScreen: View {
         HostCard(info: HostCardInfo(host),
                  groupColor: ServerGroupTint.color(for: host.group, colors: groupColors),
                  onOpen: { inspecting = host },
-                 onConnect: { store.openTerminal(host) },
-                 onSFTP: { store.openSFTP(host) },
-                 onEdit: { editing = host },
-                 onDelete: { pendingDelete = host })
+                 actions: HostCard.Actions(onConnect: { store.openTerminal(host) },
+                                           onSFTP: { store.openSFTP(host) },
+                                           onEdit: { editing = host },
+                                           onDelete: { pendingDelete = host }))
             .equatable()
     }
 
@@ -245,21 +245,28 @@ struct HostCardInfo: Equatable {
     }
 }
 
-/// 主机卡片（设计稿 `HostCard2`）。点击弹详情抽屉；菜单含连接 / 文件 / 编辑 / 删除。
+/// 主机卡片（设计稿 `HostCard2`）。主机页：点击弹详情抽屉，「…」与长按菜单含连接 / 文件 / 编辑 / 删除。
+/// 新建标签页的选择框也用它：不给 `actions`，没有菜单，点卡片 = 选这台主机。
 ///
-/// 按「字段值 + 组色」判等（闭包不比）：主机页每次重算都给每张卡新建一套闭包，不判等的话每张卡都要跟着重算。
+/// 按「字段值 + 组色 + 有没有菜单」判等（闭包不比）：主机页每次重算都给每张卡新建一套闭包，不判等的话每张卡都要跟着重算。
 struct HostCard: View, Equatable {
     static func == (lhs: HostCard, rhs: HostCard) -> Bool {
-        lhs.info == rhs.info && lhs.groupColor == rhs.groupColor
+        lhs.info == rhs.info && lhs.groupColor == rhs.groupColor && (lhs.actions == nil) == (rhs.actions == nil)
+    }
+
+    /// 「…」菜单与长按菜单里的操作。
+    struct Actions {
+        var onConnect: () -> Void
+        var onSFTP: () -> Void
+        var onEdit: () -> Void
+        var onDelete: () -> Void
     }
 
     let info: HostCardInfo
     var groupColor: Color? = nil
     var onOpen: () -> Void
-    var onConnect: () -> Void
-    var onSFTP: () -> Void
-    var onEdit: () -> Void
-    var onDelete: () -> Void
+    /// nil = 不出菜单（选择框里）。
+    var actions: Actions? = nil
 
     /// 共享格式化器。**别改回「每行现建一个」**——这是逐行调用的。
     private var lastText: String { UTermFormat.relative(info.lastConnectedAt, fallback: String(localized: "从未连接")) }
@@ -279,20 +286,22 @@ struct HostCard: View, Equatable {
                             .font(M.mono(12.5)).foregroundStyle(M.text3).lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    MMenu {
-                        Button { onConnect() } label: { Label("连接终端", systemImage: "terminal") }
-                        Button { onSFTP() } label: { Label("浏览文件", systemImage: "folder") }
-                        Button { onEdit() } label: { Label("编辑", systemImage: "pencil") }
-                        Divider()
-                        Button(role: .destructive) { onDelete() } label: { Label("删除", systemImage: "trash") }
-                    } label: {
-                        MIcon(name: "ellipsis", size: 18, color: M.text3)
-                            .frame(width: M.minTarget, height: M.minTarget)
-                            .contentShape(Rectangle())
-                            .contentShape(.hoverEffect, Circle())
+                    if let actions {
+                        MMenu {
+                            Button { actions.onConnect() } label: { Label("连接终端", systemImage: "terminal") }
+                            Button { actions.onSFTP() } label: { Label("浏览文件", systemImage: "folder") }
+                            Button { actions.onEdit() } label: { Label("编辑", systemImage: "pencil") }
+                            Divider()
+                            Button(role: .destructive) { actions.onDelete() } label: { Label("删除", systemImage: "trash") }
+                        } label: {
+                            MIcon(name: "ellipsis", size: 18, color: M.text3)
+                                .frame(width: M.minTarget, height: M.minTarget)
+                                .contentShape(Rectangle())
+                                .contentShape(.hoverEffect, Circle())
+                        }
+                        .padding(.vertical, -5).padding(.trailing, -6)   // 命中区 44pt，不撑高卡片头
+                        .accessibilityLabel(Text("更多操作"))
                     }
-                    .padding(.vertical, -5).padding(.trailing, -6)   // 命中区 44pt，不撑高卡片头
-                    .accessibilityLabel(Text("更多操作"))
                 }
 
                 HStack(spacing: 6) {
@@ -310,12 +319,7 @@ struct HostCard: View, Equatable {
             .clipShape(RoundedRectangle(cornerRadius: MRadius.card))
         }
         .buttonStyle(MPressStyle())
-        .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.card)) {
-            Button { onConnect() } label: { Label("连接终端", systemImage: "terminal") }
-            Button { onSFTP() } label: { Label("浏览文件", systemImage: "folder") }
-            Button { onEdit() } label: { Label("编辑", systemImage: "pencil") }
-            Button(role: .destructive) { onDelete() } label: { Label("删除", systemImage: "trash") }
-        }
+        .modifier(HostCardContextMenu(actions: actions))
     }
 
     /// 分组色色块 + 首字母，角标 = 在线状态（见 `HostAvatar`）。
@@ -324,5 +328,23 @@ struct HostCard: View, Equatable {
                    tint: groupColor,
                    reachability: info.reachabilityKey.map(HostReachabilityMonitor.shared.entry(for:)))
             .watchesReachability(of: info.reachabilityKey)
+    }
+}
+
+/// 主机卡片的长按菜单；没有操作时不挂（选择框里长按不该弹出编辑 / 删除）。
+private struct HostCardContextMenu: ViewModifier {
+    let actions: HostCard.Actions?
+
+    func body(content: Content) -> some View {
+        if let actions {
+            content.mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.card)) {
+                Button { actions.onConnect() } label: { Label("连接终端", systemImage: "terminal") }
+                Button { actions.onSFTP() } label: { Label("浏览文件", systemImage: "folder") }
+                Button { actions.onEdit() } label: { Label("编辑", systemImage: "pencil") }
+                Button(role: .destructive) { actions.onDelete() } label: { Label("删除", systemImage: "trash") }
+            }
+        } else {
+            content
+        }
     }
 }

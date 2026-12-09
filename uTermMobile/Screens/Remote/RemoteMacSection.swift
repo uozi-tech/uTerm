@@ -620,8 +620,6 @@ struct MacTerminalRows: View {
     @State private var shellError: String?
     @State private var choosingMac: String?
     @State private var workspaceChoices: RemoteLocalWorkspaces?
-    /// 外层 `MCardList` 的宽度，行间距照它算（这里多包了一层，行间距不再由它给）。
-    @State private var width: CGFloat = 0
 
     var body: some View {
         let macs = directory.pairedMacs
@@ -629,12 +627,12 @@ struct MacTerminalRows: View {
         //（重复弹或弹不出）。一行都没有时不出容器（外层列表不多一道间距），同改前：抽屉打开那一刻读
         // `pairedMacs` 会补问一次中继。
         if !macs.isEmpty {
-            VStack(spacing: mCardSpacing(for: width)) {
+            // 和下面主机卡片同一套网格（宽屏两列起、窄屏一列）。Mac 只有几台，不用懒加载。
+            MCardGrid(lazy: false) {
                 ForEach(macs) { mac in
                     row(mac)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onAppear {
                 if directory.isActivated { directory.startBrowsing() }
             }
