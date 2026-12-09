@@ -842,6 +842,18 @@ extension EnvironmentValues {
     @Entry var mCardGridColumns: Int = 1
 }
 
+/// 卡片列表里的分组标题（「阿里 · 4」）。主机页与新建标签页的主机选择框共用。
+struct MSectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased()).font(M.sans(12, weight: .semibold)).tracking(0.6).foregroundStyle(M.text3)
+            // 组与组之间的留白（14 + 列表间距）大于卡片之间的 10–12pt，分组读得出来。
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14)
+    }
+}
+
 /// 自量宽度、按 `mCardSpacing` 设置间距的竖向卡片列表容器。
 /// 主机 / 终端 / 文件 / 命令四个 tab 的卡片列表共用，替代写死的 spacing。
 struct MCardList<Content: View>: View {

@@ -94,7 +94,7 @@ struct HostsScreen: View {
                     // 宽屏（iPhone Duo 展开 / iPad / 横屏）一行排 2–3 张卡（MCardGrid 按宽度定列数），
                     // 窄屏仍是一列。分组标题在网格外，独占一行。
                     MCardList(alignment: .leading, lazy: lazy) {
-                        sectionLabel(String(localized: "最近连接 · \(recent.count)"))
+                        MSectionLabel(String(localized: "最近连接 · \(recent.count)"))
                         if recent.isEmpty {
                             Text("还没有连接记录").font(M.sans(13)).foregroundStyle(M.text4)
                                 .frame(maxWidth: .infinity).padding(.vertical, 24)
@@ -107,7 +107,7 @@ struct HostsScreen: View {
                 } else {
                     MCardList(alignment: .leading, lazy: lazy) {
                         ForEach(sections, id: \.name) { sec in
-                            sectionLabel("\(sec.name) · \(sec.hosts.count)")
+                            MSectionLabel(ServerGrouping.sectionTitle(sec.name, count: sec.hosts.count))
                             MCardGrid(lazy: lazy) {
                                 ForEach(sec.hosts) { host in card(host, groupColors: groupColors) }
                             }
@@ -159,12 +159,6 @@ struct HostsScreen: View {
     private func runAfterDismiss() {
         let action = afterDismiss.take()
         action?()
-    }
-
-    private func sectionLabel(_ text: String) -> some View {
-        Text(text.uppercased()).font(M.sans(12, weight: .semibold)).tracking(0.6).foregroundStyle(M.text3)
-            // 组与组之间的留白（14 + 列表间距）大于卡片之间的 10–12pt，分组读得出来。
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14)
     }
 
     private func card(_ host: ServerProfile, groupColors: [String: Color]) -> some View {

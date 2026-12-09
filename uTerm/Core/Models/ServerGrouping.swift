@@ -51,6 +51,11 @@ enum ServerGrouping {
         return order.map { (name: $0, hosts: map[$0] ?? []) }
     }
 
+    /// 分组标题「组名 · 台数」（iOS 主机页与新建标签页的选择框）。
+    nonisolated static func sectionTitle(_ name: String, count: Int) -> String {
+        "\(name) · \(count)"
+    }
+
     /// 组名 → 台数，**一趟过**。空 / nil 组名不计入
     ///（对齐改前三处 `hosts.filter { $0.group == name }.count` 的语义：
     /// 只有 `group` 精确等于该名字才算，`nil` 不等于任何名字）。

@@ -730,28 +730,36 @@ struct WorkspaceScreen: View {
     // MARK: - 新建会话
 
     private func newTabSheet(_ kind: MConnectKind) -> some View {
-        let candidates = kind == .terminal ? hosts.filter { !$0.sftpOnly } : hosts
+        let sections = Self.newTabSections(hosts, kind: kind)
         // Mac 的本机终端只有终端能开；文件浏览没有对应的远控通道。
         let macs = kind == .terminal ? remoteMacs : nil
         return NavigationStack {
             ScrollView {
                 MCardList {
                     if let macs {
+                        // 分组同主机页：先「我的 Mac」，再按主机分组。一台 Mac 都没有时不出标题（行也不出）。
+                        if !macs.pairedMacs.isEmpty {
+                            MSectionLabel(ServerGrouping.sectionTitle(String(localized: "我的 Mac"),
+                                                                      count: macs.pairedMacs.count))
+                        }
                         MacTerminalRows(directory: macs) { client, sessionID in
                             // 等抽屉收起再接管。
                             connectAfterSheet { store.takeOver(client, focus: sessionID) }
                         }
                     }
-                    if candidates.isEmpty {
+                    if sections.isEmpty {
                         if macs?.pairedMacs.isEmpty ?? true {
                             Text("没有可连接的主机").font(M.sans(14)).foregroundStyle(M.text3)
                                 .frame(maxWidth: .infinity).padding(.top, 40)
                         }
                     } else {
-                        ForEach(candidates) { host in
-                            // 强制新开一个，即便已有同主机同类型的标签。
-                            hostRow(host, kind: kind) {
-                                connectAfterSheet { store.requestConnect(host, kind: kind, allowDuplicate: true) }
+                        ForEach(sections, id: \.name) { section in
+                            MSectionLabel(ServerGrouping.sectionTitle(section.name, count: section.hosts.count))
+                            ForEach(section.hosts) { host in
+                                // 强制新开一个，即便已有同主机同类型的标签。
+                                hostRow(host, kind: kind) {
+                                    connectAfterSheet { store.requestConnect(host, kind: kind, allowDuplicate: true) }
+                                }
                             }
                         }
                     }
@@ -768,6 +776,14 @@ struct WorkspaceScreen: View {
         // 期间刚连上中继的 Mac 才能照旧在 15 秒内出现。
         .task { await macs?.keepLiveStatusFresh() }
         .presentationDetents([.medium, .large])
+    }
+
+    /// 新建标签页选择框里的主机分组：终端不列只开文件的主机；分组、组序、组名同主机页（`ServerGrouping.grouped`），
+    /// 同一个 `id` 只留一条（同主机页，重复的 `id` 会画成空白行）。
+    static func newTabSections(_ hosts: [ServerProfile], kind: MConnectKind)
+        -> [(name: String, hosts: [ServerProfile])] {
+        let candidates = kind == .terminal ? hosts.filter { !$0.sftpOnly } : hosts
+        return ServerGrouping.grouped(candidates.uniquedByID())
     }
 
     private func runAfterNewTabSheet() {
