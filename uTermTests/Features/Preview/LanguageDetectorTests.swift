@@ -29,6 +29,17 @@ final class LanguageDetectorTests: XCTestCase {
         XCTAssertEqual(LanguageDetector.kind(forPath: "Dockerfile.prod"), .code(language: "dockerfile"))
     }
 
+    func test_dotenv_byName() {
+        XCTAssertEqual(LanguageDetector.kind(forPath: "/srv/app/.env"), .code(language: "dotenv"))
+        XCTAssertEqual(LanguageDetector.kind(forPath: ".env.local"), .code(language: "dotenv"))
+        XCTAssertEqual(LanguageDetector.kind(forPath: ".env.production"), .code(language: "dotenv"))
+        XCTAssertEqual(LanguageDetector.kind(forPath: ".ENV.example"), .code(language: "dotenv"))
+        XCTAssertEqual(LanguageDetector.kind(forPath: "docker/app.env"), .code(language: "dotenv"))
+        // 只是名字里带 env 的不算
+        XCTAssertEqual(LanguageDetector.kind(forPath: ".envrc"), .plainText)
+        XCTAssertEqual(LanguageDetector.kind(forPath: "environment.txt"), .plainText)
+    }
+
     func test_plainTextFallback() {
         XCTAssertEqual(LanguageDetector.kind(forPath: "notes.txt"), .plainText)
         XCTAssertEqual(LanguageDetector.kind(forPath: "no-ext-file"), .plainText)

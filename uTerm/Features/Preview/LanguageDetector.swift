@@ -19,6 +19,11 @@ nonisolated enum LanguageDetector {
         if lowerName == "makefile" {
             return .code(language: "makefile")
         }
+        // dotenv：`.env`、`.env.local` / `.env.production` 这类、以及 `app.env`。
+        // 点开头的文件名 `pathExtension` 取不到东西，所以要在扩展名之前按名字认。
+        if lowerName == ".env" || lowerName.hasPrefix(".env.") || ext == "env" {
+            return .code(language: "dotenv")
+        }
 
         // 图片
         if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp",
