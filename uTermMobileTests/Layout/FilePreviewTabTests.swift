@@ -116,8 +116,9 @@ final class FilePreviewTabTests: XCTestCase {
 
         controller.show("/main.go")
         try await waitUntilLoaded(controller)
-        guard case .loaded(.text(let code)) = controller.phase else { return XCTFail("\(controller.phase)") }
+        guard case .loaded(.text(let code, let highlighted)) = controller.phase else { return XCTFail("\(controller.phase)") }
         XCTAssertEqual(code, "package main")
+        XCTAssertNotNil(highlighted, "认得语言的源码按语言高亮")
 
         controller.show("/shot.png")
         try await waitUntilLoaded(controller)
@@ -205,7 +206,7 @@ final class FilePreviewTabTests: XCTestCase {
         XCTAssertEqual(lines.last, "line \(count - 1)")
 
         let short = await MobileFilePreviewController.phase(for: Data("a\nb".utf8), path: "/srv/a.txt")
-        guard case .loaded(.text("a\nb")) = short else { return XCTFail("短文本照旧是一整段：\(short)") }
+        guard case .loaded(.text("a\nb", highlighted: nil)) = short else { return XCTFail("短文本照旧是一整段：\(short)") }
     }
 
     /// 图片适应格子：大图缩小到格子里（等比），格子还没量出来时按原尺寸。

@@ -1,6 +1,6 @@
 // uTerm/Editor/Highlighting/GrammarRegistry.swift
 import Foundation
-import AppKit
+import Synchronization
 import SwiftTreeSitter
 import TreeSitterGo
 import TreeSitterTypeScript
@@ -11,73 +11,86 @@ import TreeSitterSwift
 import TreeSitterPython
 import TreeSitterJavaScript
 import TreeSitterYAML
+import TreeSitterTOML
+import TreeSitterINI
 
 /// language id（如 "go" / "swift"）→ 已注册 grammar 句柄。
 ///
-/// 全部 9 门：
+/// 全部 11 门（两端共用）：
 /// - 外部 SPM：swift（alex-pinkus/with-generated-files 分支）/ go / typescript /
 ///   json / bash / markdown
-/// - 内部 vendor（`vendor/tree-sitter-grammars/`）：python / javascript / yaml
+/// - 内部 vendor（`vendor/tree-sitter-grammars/`）：python / javascript / yaml / toml / ini
 ///   —— 因上游 Package.swift 用 `FileManager.fileExists` 条件加 scanner.c
 ///   在 SPM manifest eval 不可靠，vendor 化后自写硬编码 sources 一次性绕开。
-@MainActor
-enum GrammarRegistry {
+///
+/// 高亮查询用不起来的语言（bundle 里没有 .scm、内置的也编译不过）当作没有 grammar：
+/// 交给规则高亮，不让编辑器挂一个什么都不染的 tree-sitter。
+nonisolated enum GrammarRegistry {
 
-    struct Entry {
+    struct Entry: Sendable {
         let language: Language
         let highlightsQueryText: String
     }
 
     /// 每门语言只建一次：`makeEntry` 要从 bundle 读 .scm、编译查询、再拿样例解析校验，
     /// 聊天代码块每次求 body 都会来问（Agent 流式时曾占主线程 5%）。未注册的语言记成 nil。
-    private static var entries: [String: Entry?] = [:]
+    /// iOS 的文件预览在后台线程上高亮，所以加锁。
+    private static let entries = Mutex<[String: Entry?]>([:])
+    private static let queries = Mutex<[String: Query]>([:])
 
     static func entry(for language: String) -> Entry? {
-        if let cached = entries[language] { return cached }
-        let made = makeEntry(for: language)
-        entries[language] = made
-        return made
+        entries.withLock { cache in
+            if let cached = cache[language] { return cached }
+            let made = makeEntry(for: language)
+            cache[language] = made
+            return made
+        }
+    }
+
+    /// 编译好的高亮查询（按语言缓存）。没有 grammar 的语言返回 nil。
+    static func query(for language: String) -> Query? {
+        guard let entry = entry(for: language) else { return nil }
+        return queries.withLock { cache in
+            if let cached = cache[language] { return cached }
+            guard let data = entry.highlightsQueryText.data(using: .utf8),
+                  let query = try? Query(language: entry.language, data: data) else { return nil }
+            cache[language] = query
+            return query
+        }
     }
 
     private static func makeEntry(for language: String) -> Entry? {
+        guard let grammar = grammar(for: language) else { return nil }
+        let query = loadQuery(named: language, language: grammar)
+        guard !query.isEmpty else { return nil }
+        return Entry(language: grammar, highlightsQueryText: query)
+    }
+
+    private static func grammar(for language: String) -> Language? {
         switch language {
         case "swift":
-            let grammar = Language(language: tree_sitter_swift())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "swift", language: grammar))
+            return Language(language: tree_sitter_swift())
         case "go":
-            let grammar = Language(language: tree_sitter_go())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "go", language: grammar))
+            return Language(language: tree_sitter_go())
 
         case "typescript":
-            let grammar = Language(language: tree_sitter_typescript())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "typescript", language: grammar))
+            return Language(language: tree_sitter_typescript())
         case "json":
-            let grammar = Language(language: tree_sitter_json())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "json", language: grammar))
+            return Language(language: tree_sitter_json())
         case "bash":
-            let grammar = Language(language: tree_sitter_bash())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "bash", language: grammar))
+            return Language(language: tree_sitter_bash())
         case "markdown":
-            let grammar = Language(language: tree_sitter_markdown())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "markdown", language: grammar))
+            return Language(language: tree_sitter_markdown())
         case "python":
-            let grammar = Language(language: tree_sitter_python())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "python", language: grammar))
+            return Language(language: tree_sitter_python())
         case "javascript":
-            let grammar = Language(language: tree_sitter_javascript())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "javascript", language: grammar))
+            return Language(language: tree_sitter_javascript())
         case "yaml":
-            let grammar = Language(language: tree_sitter_yaml())
-            return Entry(language: grammar,
-                         highlightsQueryText: loadQuery(named: "yaml", language: grammar))
+            return Language(language: tree_sitter_yaml())
+        case "toml":
+            return Language(language: tree_sitter_toml())
+        case "ini":
+            return Language(language: tree_sitter_ini())
         default:
             return nil
         }
@@ -91,6 +104,8 @@ enum GrammarRegistry {
         let baseBundleName = bundleBaseNames[language] ?? "TreeSitter\(language.capitalized)"
         let bundleNames = [
             "\(baseBundleName)_\(baseBundleName)",
+            // `vendor/tree-sitter-grammars` 里的几套：包名 + target 名
+            "uTermVendoredGrammars_\(baseBundleName)",
             baseBundleName
         ]
         for bundleName in bundleNames {
@@ -142,7 +157,12 @@ enum GrammarRegistry {
         "typescript": "TreeSitterTypeScript",
         "json": "TreeSitterJSON",
         "bash": "TreeSitterBash",
-        "markdown": "TreeSitterMarkdown"
+        "markdown": "TreeSitterMarkdown",
+        "python": "TreeSitterPython",
+        "javascript": "TreeSitterJavaScript",
+        "yaml": "TreeSitterYAML",
+        "toml": "TreeSitterTOML",
+        "ini": "TreeSitterINI"
     ]
 
     private static let sampleSnippets: [String: String] = [
@@ -154,7 +174,9 @@ enum GrammarRegistry {
         "markdown": "# Title\n`code`",
         "python": "def main():\n    return 1",
         "javascript": "function main() { return 1 }",
-        "yaml": "key: value"
+        "yaml": "key: value",
+        "toml": "# c\nkey = \"value\"",
+        "ini": "; c\n[section]\nkey = value"
     ]
 
     // Minimal four-color fallback queries for each language.
@@ -194,13 +216,14 @@ enum GrammarRegistry {
             (comment) @comment
             (template_string) @string
             ["function" "const" "let" "var" "if" "else" "return" "import"
-             "export" "from" "class" "new" "this" "super" "for" "while" "do"
+             "export" "from" "class" "new" "for" "while" "do"
              "break" "continue" "switch" "case" "default" "typeof" "instanceof"
              "in" "of" "delete" "void" "throw" "try" "catch" "finally" "async"
-             "await" "yield" "null" "undefined" "true" "false"
+             "await" "yield"
              "type" "interface" "enum" "namespace" "module" "declare" "abstract"
              "implements" "extends" "readonly" "keyof" "infer" "is" "as" "any"
              "unknown" "never" "object"] @keyword
+            [(this) (super) (null) (undefined) (true) (false)] @keyword
             (number) @number
             (string) @string
             """,
@@ -214,8 +237,9 @@ enum GrammarRegistry {
             ["def" "class" "if" "else" "elif" "return" "import" "from" "as"
              "for" "while" "break" "continue" "pass" "in" "is" "not" "and"
              "or" "try" "except" "finally" "raise" "with" "yield" "async"
-             "await" "lambda" "global" "nonlocal" "del" "assert" "None"
-             "True" "False" "match" "case"] @keyword
+             "await" "lambda" "global" "nonlocal" "del" "assert"
+             "match" "case"] @keyword
+            [(none) (true) (false)] @keyword
             (integer) @number
             (float) @number
             (string) @string
@@ -224,10 +248,11 @@ enum GrammarRegistry {
             (comment) @comment
             (template_string) @string
             ["function" "const" "let" "var" "if" "else" "return" "import"
-             "export" "from" "class" "new" "this" "super" "for" "while" "do"
+             "export" "from" "class" "new" "for" "while" "do"
              "break" "continue" "switch" "case" "default" "typeof" "instanceof"
              "in" "of" "delete" "void" "throw" "try" "catch" "finally" "async"
-             "await" "yield" "null" "undefined" "true" "false"] @keyword
+             "await" "yield"] @keyword
+            [(this) (super) (null) (undefined) (true) (false)] @keyword
             (number) @number
             (string) @string
             """,

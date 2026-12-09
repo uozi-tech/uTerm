@@ -61,71 +61,43 @@ nonisolated enum EditorTheme {
         return resolved
     }
 
-    // MARK: 语法高亮（capture name → color）。浅色取 VS Code Light+ 值。
-    static let synKeyword        = dyn(0xC586C0, 0x0000FF)
-    static let synStorageType    = dyn(0x569CD6, 0x0000FF)
-    static let synString         = dyn(0xCE9178, 0xA31515)
-    static let synStringEscape   = dyn(0xD7BA7D, 0xEE0000)
-    static let synNumber         = dyn(0xB5CEA8, 0x098658)
-    static let synFunction       = dyn(0xDCDCAA, 0x795E26)
-    static let synVariable       = dyn(0x9CDCFE, 0x001080)
-    static let synConstant       = dyn(0x4FC1FF, 0x0070C1)
-    static let synType           = dyn(0x4EC9B0, 0x267F99)
-    static let synComment        = dyn(0x6A9955, 0x008000)
-    static let synPunctuation    = dyn(0xD4D4D4, 0x000000)
-    static let synDefault        = dyn(0xE8EAEF, 0x3B3B3B)
+    // MARK: 语法高亮（capture name → color）。色值与归类在共享的 `SyntaxColorRole`（iOS 同一套）。
+    private static func dyn(_ role: SyntaxColorRole) -> NSColor {
+        dyn(role.hex.dark, role.hex.light)
+    }
 
-    /// tree-sitter capture name → 颜色。Track C 调。
+    static let synKeyword        = dyn(.keyword)
+    static let synStorageType    = dyn(.storageType)
+    static let synString         = dyn(.string)
+    static let synStringEscape   = dyn(.stringEscape)
+    static let synNumber         = dyn(.number)
+    static let synFunction       = dyn(.function)
+    static let synVariable       = dyn(.variable)
+    static let synConstant       = dyn(.constant)
+    static let synType           = dyn(.type)
+    static let synComment        = dyn(.comment)
+    static let synPunctuation    = dyn(.punctuation)
+    static let synDefault        = dyn(.other)
+
+    /// tree-sitter capture name → 颜色。
     static func color(for capture: String) -> NSColor {
-        // tree-sitter query captures commonly use dotted subtypes such as
-        // `keyword.function` or `function.method`; keep the mapping semantic.
-        if capture == "keyword" || capture.hasPrefix("keyword.") ||
-            capture == "conditional" || capture == "repeat" ||
-            capture == "storage.modifier" {
-            return synKeyword
+        color(for: SyntaxColorRole.role(for: capture))
+    }
+
+    static func color(for role: SyntaxColorRole) -> NSColor {
+        switch role {
+        case .keyword:      synKeyword
+        case .storageType:  synStorageType
+        case .string:       synString
+        case .stringEscape: synStringEscape
+        case .number:       synNumber
+        case .function:     synFunction
+        case .variable:     synVariable
+        case .constant:     synConstant
+        case .type:         synType
+        case .comment:      synComment
+        case .punctuation:  synPunctuation
+        case .other:        synDefault
         }
-        if capture == "storage.type" || capture == "boolean" ||
-            capture == "constant.builtin.boolean" {
-            return synStorageType
-        }
-        if capture == "string.escape" {
-            return synStringEscape
-        }
-        if capture == "string" || capture.hasPrefix("string.") {
-            return synString
-        }
-        if capture == "number" || capture.hasPrefix("number.") ||
-            capture == "constant.numeric" {
-            return synNumber
-        }
-        if capture == "function" || capture.hasPrefix("function.") {
-            return synFunction
-        }
-        if capture == "variable" || capture.hasPrefix("variable.") {
-            return synVariable
-        }
-        if capture == "property" || capture == "field" ||
-            capture == "attribute" || capture == "tag.attribute" {
-            return synVariable
-        }
-        if capture == "constant" || capture.hasPrefix("constant.") {
-            return synConstant
-        }
-        if capture == "type" || capture.hasPrefix("type.") ||
-            capture == "class" || capture == "interface" ||
-            capture == "namespace" || capture == "module" {
-            return synType
-        }
-        if capture == "comment" || capture.hasPrefix("comment.") {
-            return synComment
-        }
-        if capture == "punctuation" || capture.hasPrefix("punctuation.") ||
-            capture == "operator" {
-            return synPunctuation
-        }
-        if capture == "tag.name" {
-            return synStorageType
-        }
-        return synDefault
     }
 }

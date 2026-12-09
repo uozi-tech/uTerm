@@ -25,14 +25,15 @@ final class FilePreviewTab: Identifiable {
 }
 
 /// 预览标签的加载：经这台主机的 SFTP（与同主机的终端共用一条 SSH 连接）读文件，按扩展名显示成图片 / Markdown /
-/// 纯文本。只读：不写、不交给别的 App。
+/// 纯文本（认得语言的源码、配置文件高亮，同 Mac 预览区）。只读：不写、不交给别的 App。
 @MainActor
 @Observable
 final class MobileFilePreviewController {
     nonisolated enum Content: Sendable {
         case image(UIImage)
         case markdown(String)
-        case text(String)
+        /// `highlighted`：认得语言的源码 / 配置文件高亮后的样子（`MSyntaxHighlight`），认不得或太大时为 nil。
+        case text(String, highlighted: AttributedString?)
         /// 长文本（超过 `longTextLines` 行）：按行懒加载着画。整篇塞进一个 `Text` 的话，几 MB 的日志排版就要卡好几秒。
         case lines([String])
     }
@@ -45,6 +46,8 @@ final class MobileFilePreviewController {
 
     /// 超过这么多行就按行懒加载（`Content.lines`），短的仍是一整个 `Text`（能跨行选中拷贝）。
     nonisolated static let longTextLines = 2_000
+    /// 高亮的上限（UTF-16 长度）：再长的整篇高亮成一个 `Text`，排版太慢。按行懒加载的长文本不高亮。
+    nonisolated static let maximumHighlightedLength = 512 * 1024
 
     /// 预览的上限：手机内存吃不消几十 MB 的图，文本这么大也没法看。
     static let maximumBytes = 16 * 1024 * 1024
@@ -205,9 +208,19 @@ final class MobileFilePreviewController {
             }
             if TerminalFilePreviewKind.of(path: path) == .markdown { return .loaded(.markdown(text)) }
             let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-            guard lines.count > longTextLines else { return .loaded(.text(text)) }
+            guard lines.count > longTextLines else { return .loaded(.text(text, highlighted: highlighted(text, path: path))) }
             return .loaded(.lines(lines.map(String.init)))
         }
+    }
+}
+
+extension MobileFilePreviewController {
+    /// 按路径认出语言（同 Mac 预览区：`LanguageDetector`）就高亮；纯文本、太长的不高亮。
+    nonisolated static func highlighted(_ text: String, path: String) -> AttributedString? {
+        guard case .code(let language) = LanguageDetector.kind(forPath: path),
+              (text as NSString).length <= maximumHighlightedLength else { return nil }
+        let highlighted = MSyntaxHighlight.attributed(text, language: language)
+        return highlighted.runs.contains(where: { $0.foregroundColor != nil }) ? highlighted : nil
     }
 }
 
@@ -266,14 +279,16 @@ struct FilePreviewSessionBody: View {
                         try await controller.markdownImage(source)
                     })
             }
-        case .loaded(.text(let text)):
+        case .loaded(.text(let text, let highlighted)):
             ScrollView([.vertical, .horizontal]) {
-                Text(verbatim: text)
-                    .font(M.mono(12.5)).foregroundStyle(M.text)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if let highlighted { Text(highlighted) } else { Text(verbatim: text) }
+                }
+                .font(M.mono(12.5)).foregroundStyle(M.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         case .loaded(.lines(let lines)):
             // 行数不变（一次读取的结果），按下标做身份没问题；只排得到的那几行。

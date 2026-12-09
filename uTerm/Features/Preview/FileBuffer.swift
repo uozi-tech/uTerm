@@ -1,14 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// 文件类型 —— 影响 PreviewBufferBody 走哪个 body。
-nonisolated enum FileKind: Equatable, Sendable {
-    case code(language: String)
-    case markdown
-    case image
-    case plainText
-}
-
 /// 一个打开的远程文件的内存表示。
 @MainActor
 @Observable

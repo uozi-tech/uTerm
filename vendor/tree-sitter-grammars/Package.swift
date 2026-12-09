@@ -15,6 +15,9 @@
 //   ini:        justinmk/tree-sitter-ini @ e4018b5176132b4f3c5d6e61cea383f42288d0f5
 //
 // 升级流程：重跑 `scripts/sync-vendored-grammars.sh`（pin commit 在脚本里）。
+//
+// 每套带上游的 `queries/highlights.scm` 作资源（App 里是 `uTermVendoredGrammars_<target>.bundle`，
+// `GrammarRegistry` 从那里读高亮查询）。
 
 import PackageDescription
 
@@ -32,6 +35,7 @@ let package = Package(
             name: "TreeSitterPython",
             path: "python",
             sources: ["src/parser.c", "src/scanner.c"],
+            resources: [.copy("queries")],
             publicHeadersPath: "include",
             cSettings: [.headerSearchPath("src")]
         ),
@@ -39,6 +43,7 @@ let package = Package(
             name: "TreeSitterJavaScript",
             path: "javascript",
             sources: ["src/parser.c", "src/scanner.c"],
+            resources: [.copy("queries")],
             publicHeadersPath: "include",
             cSettings: [.headerSearchPath("src")]
         ),
@@ -50,6 +55,7 @@ let package = Package(
             // 重复定义符号）—— 显式 sources 只列 parser.c + scanner.c，SPM 不会
             // 把 schema.*.c 自动当 target source。core 是默认 YAML_SCHEMA。
             sources: ["src/parser.c", "src/scanner.c"],
+            resources: [.copy("queries")],
             publicHeadersPath: "include",
             cSettings: [.headerSearchPath("src")]
         ),
@@ -57,6 +63,7 @@ let package = Package(
             name: "TreeSitterTOML",
             path: "toml",
             sources: ["src/parser.c", "src/scanner.c"],
+            resources: [.copy("queries")],
             publicHeadersPath: "include",
             cSettings: [.headerSearchPath("src")]
         ),
@@ -65,6 +72,7 @@ let package = Package(
             path: "ini",
             // ini 没有外部 scanner —— grammar 无 conflict token，全 parser.c 处理。
             sources: ["src/parser.c"],
+            resources: [.copy("queries")],
             publicHeadersPath: "include",
             cSettings: [.headerSearchPath("src")]
         ),

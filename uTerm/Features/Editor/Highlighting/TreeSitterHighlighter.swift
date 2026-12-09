@@ -25,7 +25,7 @@ private actor TreeSitterHighlightWorker {
             return []
         }
         tree = parsed
-        return captures(in: parsed)
+        return captures(in: parsed, text: text)
     }
 
     func didEdit(range: NSRange, replacement: String, fullText: String) -> [SyntaxHighlightToken] {
@@ -47,7 +47,7 @@ private actor TreeSitterHighlightWorker {
             return []
         }
         self.tree = parsed
-        return captures(in: parsed)
+        return captures(in: parsed, text: fullText)
     }
 
     func reset() {
@@ -55,21 +55,10 @@ private actor TreeSitterHighlightWorker {
         parser.reset()
     }
 
-    private func captures(in tree: MutableTree) -> [SyntaxHighlightToken] {
+    private func captures(in tree: MutableTree, text: String) -> [SyntaxHighlightToken] {
         guard let query, let root = tree.rootNode else { return [] }
-        let cursor = query.execute(node: root, in: tree)
-        var results: [SyntaxHighlightToken] = []
-        while let match = cursor.next() {
-            for capture in match.captures {
-                let range = capture.node.range
-                guard range.location != NSNotFound, range.length > 0 else { continue }
-                results.append(SyntaxHighlightToken(
-                    range: range,
-                    captureName: capture.name ?? ""
-                ))
-            }
-        }
-        return results
+        let matches = query.execute(node: root, in: tree).resolve(with: .init(string: text))
+        return SyntaxTokenizer.tokens(from: matches, length: (text as NSString).length)
     }
 }
 

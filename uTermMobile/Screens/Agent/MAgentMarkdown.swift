@@ -4,7 +4,7 @@ import Markdown
 import UDesignKit
 
 /// Markdown 在 iOS 上：渲染内核是两端共用的 `MarkdownBlocks`（`uTerm/Features/Preview/Views/Markdown/`），这里只有
-/// iOS 的预设（`.mobile`，取 `M` token）、流式包装、代码块（不跑高亮：CodeHighlighter / tree-sitter 只在 Mac；用
+/// iOS 的预设（`.mobile`，取 `M` token）、流式包装、代码块（高亮走 `MCodeBlockHighlighter`；用
 /// `UIPasteboard` 拷贝）与图片（读图者直接给 `UIImage`）。图片默认按替代文字内联（聊天不读远端图片）；文档预览经环境
 /// 放进读图者（`markdownImageLoader`），段落里的图就画成图。
 
@@ -165,8 +165,9 @@ struct MarkdownImageBlockView: View {
 
 // MARK: - 聊天代码块
 
-/// 代码块（`MarkdownBlocks` 在 iOS 上画代码块用它）：顶栏（语言名 + 拷贝）+ 纯等宽正文（自动换行）。
-/// 结构同 macOS 的 `ChatCodeBlock`，但不跑高亮（移动端没有 CodeHighlighter），随主题取色而非强制深色。
+/// 代码块（`MarkdownBlocks` 在 iOS 上画代码块用它）：顶栏（语言名 + 拷贝）+ 等宽正文（自动换行）。
+/// 结构同 macOS 的 `ChatCodeBlock`：流式中纯文本，落定后高亮（`MCodeBlockHighlighter`，与 Mac 同一套 token）；
+/// 随主题取色而非强制深色。
 struct MarkdownCodeBlockView: View {
     let code: String
     let language: String?
@@ -183,15 +184,8 @@ struct MarkdownCodeBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Text(trimmed)
-                .font(M.mono(12))
-                .foregroundStyle(style.textPrimary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // 代码永远从左往右排：从右到左的界面语言下也左起（顶栏照常跟界面镜像）。
-                .environment(\.layoutDirection, .leftToRight)
+            // 正文单独一个视图：拷贝状态变了不重求它。
+            MarkdownCodeBody(code: trimmed, language: language, isStreaming: isStreaming, style: style)
         }
         .background { shape.fill(style.codeBlockBackground) }
         .clipShape(shape)
@@ -224,5 +218,31 @@ struct MarkdownCodeBlockView: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(style.divider).frame(height: 1) }
+    }
+}
+
+/// 代码块正文：流式中纯文本（每个 token 都重解析不值），落定后高亮。
+private struct MarkdownCodeBody: View {
+    let code: String
+    let language: String?
+    let isStreaming: Bool
+    let style: MarkdownStyle
+
+    var body: some View {
+        Group {
+            if !isStreaming, let highlighted = MCodeBlockHighlighter.attributed(code: code, fenceTag: language) {
+                Text(highlighted)
+            } else {
+                Text(verbatim: code)
+            }
+        }
+        .font(M.mono(12))
+        .foregroundStyle(style.textPrimary)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // 代码永远从左往右排：从右到左的界面语言下也左起（顶栏照常跟界面镜像）。
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
