@@ -68,10 +68,10 @@ nonisolated enum RemoteInstallDecision: String, Sendable, CaseIterable, Hashable
 }
 
 /// 会话保持进程用不用（`PersistentSSHConnection`）：`saved` 是保存过的选择（nil = 没问过），`ask` 在没问过时问用户
-/// （保存过的直接照旧）。
+/// （保存过的直接照旧）。`ask` 回 nil = 这次没问到（没界面、等回答时关了标签）：不用，也不能当成拒绝去删主机上的东西。
 nonisolated struct HostHolderConsent: Sendable {
     let saved: @Sendable () -> Bool?
-    let ask: @Sendable () async -> Bool
+    let ask: @Sendable () async -> Bool?
 
     /// 测试用：当作用户同意过。
     static let granted = HostHolderConsent(saved: { true }, ask: { true })
@@ -82,7 +82,7 @@ nonisolated struct HostHolderConsent: Sendable {
     static func asking(_ center: RemoteInstallConsentCenter, host: RemoteInstallHost) -> HostHolderConsent {
         let store = center.store
         return HostHolderConsent(saved: { store.decision(.sessionHolder, on: host) },
-                                 ask: { await center.approve(.sessionHolder, on: host) })
+                                 ask: { await center.decide(.sessionHolder, on: host) })
     }
 }
 

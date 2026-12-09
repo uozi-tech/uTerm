@@ -471,6 +471,21 @@ final class HostHolderConsentFlowTests: XCTestCase {
         await server.stop()
     }
 
+    /// 没问到（等回答时关了标签、弹框没弹出来）不是拒绝：主机上装着的不能删，这一次走普通连接。
+    /// 之前「没问到」被当成拒绝：几个会话同时在等确认时关掉一个，就把主机上的保持进程删了。
+    func testUnansweredAskLeavesTheInstalledHolderAlone() async throws {
+        let host = Host(installed: true)
+        let asks = Asks()
+        let consent = HostHolderConsent(saved: { nil }, ask: { asks.bump(); return nil })
+        let (backend, server) = try await connect(host, consent: consent)
+        XCTAssertEqual(asks.value, 1)
+        XCTAssertFalse(host.ran(HostHolder.uninstallCommand), "没问到不能删主机上的东西")
+        XCTAssertFalse(host.ran(" attach "), "没同意就不用保持进程")
+        _ = try await server.waitForEvents(timeout: .seconds(10)) { $0.shellRequests == 1 }
+        await backend.close()
+        await server.stop()
+    }
+
     func testNotInstalledAndNeverAskedIsNotAskedUpFront() async throws {
         let host = Host(installed: false)
         let asks = Asks()

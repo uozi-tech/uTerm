@@ -279,7 +279,7 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
 
     /// 第一次接入之前看用户的选择（只在第一次：断线重连不再问）。
     /// - 拒绝过：不用保持进程，主机上装着的删掉。
-    /// - 没问过、主机上已经装着（加确认之前装的）：补问一次；不同意同上。
+    /// - 没问过、主机上已经装着（加确认之前装的）：补问一次；拒绝同上；没问到（关了标签、没界面）这次不用，主机上的不动。
     /// - 没问过、没装：照常往下走，要装的时候再问（`HostHolderInstaller`）。
     private func mayUseHolder(on connected: ConnectedClient) async -> Bool {
         switch installConsent.saved() {
@@ -290,13 +290,18 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
             return false
         case nil:
             guard await HostHolderInstaller.isInstalled(on: connected) else { return true }
-            if await installConsent.ask() { return true }
-            await HostHolderInstaller.uninstall(on: connected)
-            return false
+            switch await installConsent.ask() {
+            case true?:
+                return true
+            case false?:
+                await HostHolderInstaller.uninstall(on: connected)
+                return false
+            case nil:
+                return false
+            }
         }
     }
 
-    // MARK: - 会话的一生
     // MARK: - 会话的一生
 
     /// 一条 link 接一条 link 地跑，直到会话结束。每条 link 是一条 SSH 连接上的一个 exec 通道。
@@ -330,8 +335,10 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
             case .notInstalled where !hasAttached && !installTried:
                 // 第一次连这台主机：用户同意了就装上，在同一条连接上再试。
                 installTried = true
+                let consent = installConsent
                 if case .installed = await HostHolderInstaller.install(on: connected, bundle: bundle,
-                                                                       approve: installConsent.ask), !isClosed {
+                                                                       approve: { await consent.ask() ?? false }),
+                   !isClosed {
                     continue
                 }
                 await connected.close()

@@ -118,20 +118,48 @@ struct MobileRootView: View {
 }
 
 /// 往主机上放东西之前的确认框（`RemoteInstallConsentCenter`，全 App 一份）。挂在根视图上：根视图在就有人看得到。
+///
+/// 每一问一个新的弹框宿主（按问题的 id 重建）：几台主机同时在等时，一问结束（答了、或等它的标签关了）队首直接换成
+/// 下一问，`pending` 从一问变成另一问、从不经过 nil。弹框若只靠 `pending != nil` 决定弹不弹，SwiftUI 看不到
+/// 「收起再弹」，下一问永远不出来，等它的会话一直停在「正在连接」。
 private struct RemoteInstallConsentPrompt: ViewModifier {
     private let center = RemoteInstallConsentCenter.shared
 
     func body(content: Content) -> some View {
-        let request = center.pending
         content
-            .alert(request?.title ?? "", isPresented: .constant(request != nil), presenting: request) { request in
-                Button(request.allowTitle) { center.resolve(true, for: request) }
-                Button(request.declineTitle, role: .cancel) { center.resolve(false, for: request) }
-            } message: { request in
-                Text(request.message)
+            .background {
+                if let request = center.pending {
+                    RemoteInstallConsentAlert(center: center, request: request).id(request.id)
+                }
             }
             .onAppear { center.presenterAppeared() }
             .onDisappear { center.presenterDisappeared() }
+    }
+}
+
+/// 一问的弹框。用户点了按钮由按钮回答；不是用户点掉的（系统收起）按「没问到」结束，下次再问。
+private struct RemoteInstallConsentAlert: View {
+    let center: RemoteInstallConsentCenter
+    let request: RemoteInstallRequest
+    @State private var isPresented = false
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .alert(request.title, isPresented: $isPresented) {
+                Button(request.allowTitle) { center.resolve(true, for: request) }
+                Button(request.declineTitle, role: .cancel) { center.resolve(false, for: request) }
+            } message: {
+                Text(request.message)
+            }
+            // 前一问的弹框是跟着它的宿主一起撤掉的，收起动画还在走时马上弹，UIKit 不让弹（也不报错）：等它收完。
+            .task {
+                try? await Task.sleep(for: .milliseconds(450))
+                isPresented = true
+            }
+            .onChange(of: isPresented) { _, shown in
+                if !shown, center.pending?.id == request.id { center.dismiss(request.id) }
+            }
     }
 }
 
