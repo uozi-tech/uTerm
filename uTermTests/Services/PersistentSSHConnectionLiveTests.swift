@@ -50,7 +50,8 @@ final class PersistentSSHConnectionLiveTests: XCTestCase {
     private func makeBackend(sessionID: UUID = UUID(), resumesSession: Bool = false) -> PersistentSSHConnection {
         let backend = PersistentSSHConnection(
             sessionID: sessionID, resumesSession: resumesSession, profile: profile, auth: auth, jumpHostAuth: nil,
-            hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true })
+            hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true },
+            installApproval: { true })
         opened.append(backend)
         return backend
     }

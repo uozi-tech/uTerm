@@ -199,6 +199,8 @@ final class AgentHistoryModelTests: XCTestCase {
 
         let model = AgentHistoryModel(source: ClaudeHistorySource(provider: sftp),
                                       preferredDirectory: "/home/user/projects/demo")
+        // 用户同意过往这台主机上放状态栏转接（`RemoteInstallConsentCenter`）。和连接一样在 `start` 之前给：列完就装。
+        model.statusLineInstallApproval = { true }
         await model.start()
         XCTAssertEqual(model.phase, .ready)
         XCTAssertEqual(model.currentProject?.id, project)

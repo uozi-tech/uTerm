@@ -427,7 +427,10 @@ actor ClaudeHistorySource: AgentHistorySource {
 
     nonisolated let statusLine = AgentStatusLineState()
 
+    func wantsStatusLine() async -> Bool { true }
+
     func prepareStatusLine() async {
+        statusLine.allowWrites()
         guard let home = try? await homeDirectory() else { return }
         let path = try? await AgentStatusLineBridge.install(.claude, provider: provider, home: home)
         statusLine.installed(at: path)
@@ -476,7 +479,8 @@ actor ClaudeHistorySource: AgentHistorySource {
     private var usageProbeHold: (since: Date, interval: TimeInterval)?
 
     private func startUsageProbeIfStale(cachedAt: Date?, home: String, now: Date = Date()) {
-        guard usageProbe == nil else { return }
+        // 探针要往主机上放一份配置：用户同意过才跑（`prepareStatusLine`）。
+        guard usageProbe == nil, statusLine.allowsWrites else { return }
         if let cachedAt, now.timeIntervalSince(cachedAt) < Self.usageProbeAfter { return }
         if let hold = usageProbeHold, now.timeIntervalSince(hold.since) < hold.interval { return }
         usageProbeHold = (now, Self.usageProbeAfter)

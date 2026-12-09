@@ -10,8 +10,10 @@ import USSHKit
 nonisolated enum HostHolderInstaller {
     enum Outcome: Sendable, Equatable {
         case installed
-        /// 这台主机用不了（不是 Linux、架构不支持、退出登录时会清进程）。已在主机上留了标记，之后不再试。
+        /// 这台主机用不了（不是 Linux、架构不支持、退出登录时会清进程）。
         case unsupported(String)
+        /// 用户没同意往这台主机上装（或这次没法问）。
+        case declined
         /// 这次没装成（连接问题、App 包里没有二进制）。下次连接再试。
         case failed(String)
     }
@@ -19,21 +21,42 @@ nonisolated enum HostHolderInstaller {
     private static let timeout = Duration.seconds(60)
     private static let uploadChunkBytes = 64 * 1024
 
-    static func install(on client: ConnectedClient, bundle: Bundle = .main) async -> Outcome {
-        let outcome = await BoundedTask.run(timeout: timeout) { await performInstall(on: client, bundle: bundle) }
+    /// 先只读地看这台主机能不能用（系统、架构），能用才问用户（`approve`），同意了才传。
+    ///
+    /// 问用户不算在时限里：弹框可能要等一会儿。系统不对时什么都不写（以前会留一个 `.unsupported` 标记，那也是往
+    /// 主机上放东西）；传上去之后才发现用不了（版本、退出登录清进程）时已经同意过，留标记、删掉二进制。
+    static func install(on client: ConnectedClient, bundle: Bundle = .main,
+                        approve: @Sendable () async -> Bool) async -> Outcome {
+        let checked = await BoundedTask.run(timeout: timeout) { await checkHost(client, bundle: bundle) }
+        let binary: Data
+        switch checked {
+        case nil: return .failed("安装超时")
+        case .failure(let outcome)?: return outcome
+        case .success(let data)?: binary = data
+        }
+        guard await approve() else { return .declined }
+        let outcome = await BoundedTask.run(timeout: timeout) { await upload(binary, to: client) }
         return outcome ?? .failed("安装超时")
     }
 
-    private static func performInstall(on client: ConnectedClient, bundle: Bundle) async -> Outcome {
-        guard let uname = try? await client.exec("uname -sm") else { return .failed("读不到主机的系统信息") }
+    private enum Checked: Sendable {
+        case success(Data)
+        case failure(Outcome)
+    }
+
+    /// 这台主机要的那一份二进制；用不了或包里没有时给出结果。只读。
+    private static func checkHost(_ client: ConnectedClient, bundle: Bundle) async -> Checked {
+        guard let uname = try? await client.exec("uname -sm") else { return .failure(.failed("读不到主机的系统信息")) }
         guard let resource = HostHolder.resourceName(forUname: uname) else {
-            let reason = "unsupported system " + uname.trimmingCharacters(in: .whitespacesAndNewlines)
-            await markUnsupported(on: client, reason: reason)
-            return .unsupported(reason)
+            return .failure(.unsupported("unsupported system " + uname.trimmingCharacters(in: .whitespacesAndNewlines)))
         }
         guard let binary = HostHolder.bundledBinary(named: resource, in: bundle) else {
-            return .failed("App 包里没有 \(resource)")
+            return .failure(.failed("App 包里没有 \(resource)"))
         }
+        return .success(binary)
+    }
+
+    private static func upload(_ binary: Data, to client: ConnectedClient) async -> Outcome {
         guard let report = HostHolder.parseProbe(await upload(binary, on: client)) else {
             return .failed("传到主机上之后没能运行")
         }

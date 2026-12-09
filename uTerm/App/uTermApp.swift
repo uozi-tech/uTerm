@@ -120,6 +120,8 @@ struct uTermApp: App {
         let remoteSettings = RemoteControlSettings()
         // 测试宿主不碰真实的 iCloud 钥匙串：它和正式版共用身份与设置，写进去会以正式版的名义同步出去。
         if !BackgroundLaunchMode.isRunningInTestHost {
+            // 往主机上放东西（状态栏转接）之前的确认框。
+            RemoteInstallConsentAlert.install()
             RemoteLegacyRoster.withdrawLocalDevice()
             RemoteLegacyDevices.retireLocalLeftovers()
         }

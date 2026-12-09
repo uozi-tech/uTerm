@@ -166,6 +166,7 @@ final class ClaudeHistoryWindowModel {
                                                 allowsCommands: { [weak self] in self?.sftpOnly != true },
                                                 tools: AgentHistoryTool.allCases, followsCurrentProject: false,
                                                 pinHost: { [weak self] in self?.pinHost },
+                                                hostName: { [weak self] in self.flatMap { $0.hostName.isEmpty ? nil : $0.hostName } },
                                                 connect: makeConnect(container: container, macs: macs))
         }
         await connection?.open()

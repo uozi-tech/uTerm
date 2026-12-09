@@ -120,14 +120,21 @@ final class AgentHistoryConnection {
     @ObservationIgnored private let pinDefaults: UserDefaults
     /// 列表缓存的键；nil = 按置顶的主机算（`cacheKey(host:tools:home:)`），不能置顶的列表不缓存。
     @ObservationIgnored private let cacheKey: String?
+    /// 往主机上放东西前的确认框里怎么称呼这台主机（`RemoteInstallConsentCenter`）；nil 用通称。
+    @ObservationIgnored private let hostName: @MainActor () -> String?
+    @ObservationIgnored private let installConsent: RemoteInstallConsentCenter
 
     /// `home`：主目录，不给就问那台主机（见 `ClaudeHistorySource.init`）。
     init(preferredDirectory: String?, home: String? = nil, allowsCommands: @escaping @MainActor () -> Bool = { true },
          tools: [AgentHistoryTool] = [.claude], followsCurrentProject: Bool = true,
          makeSource: ((any SFTPProviding, String?) -> any AgentHistorySource)? = nil,
          pinHost: @escaping @MainActor () -> AgentHistoryPinHost? = { nil }, pinDefaults: UserDefaults = .standard,
-         cacheKey: String? = nil, connect: @escaping AgentHistoryAccess.Connect) {
+         cacheKey: String? = nil, hostName: @escaping @MainActor () -> String? = { nil },
+         installConsent: RemoteInstallConsentCenter = .shared,
+         connect: @escaping AgentHistoryAccess.Connect) {
         self.preferredDirectory = preferredDirectory
+        self.hostName = hostName
+        self.installConsent = installConsent
         self.cacheKey = cacheKey
         self.pinHost = pinHost
         self.pinDefaults = pinDefaults
@@ -152,6 +159,8 @@ final class AgentHistoryConnection {
         pinHost = { nil }
         pinDefaults = .standard
         cacheKey = nil
+        hostName = { nil }
+        installConsent = .shared
         connect = nil
         phase = .ready(history)
     }
@@ -197,6 +206,8 @@ final class AgentHistoryConnection {
                                             allowsSearch: allowsCommands(), followsCurrentProject: followsCurrentProject,
                                             cacheKey: cacheKey ?? host.map { Self.cacheKey(host: $0, tools: tools, home: home) })
             history.pins = host.map { AgentHistoryPins(host: $0, defaults: pinDefaults) }
+            history.statusLineInstallApproval = Self.statusLineInstallApproval(
+                host: host, name: hostName() ?? String(localized: "该主机"), consent: installConsent)
             // 配对的 Mac 连上才知道是哪台（`pinHost`），上面预读不了：这里等盘上的读完（读过就在内存里，不等）再换上。
             if let key = history.cacheKey { _ = await AgentHistoryListCache.shared.persistedEntry(key) }
             // 这期间关掉了：通道已经由 `close()` 放掉。
@@ -208,6 +219,15 @@ final class AgentHistoryConnection {
             guard !isClosed else { return }
             phase = .failed(hostKeys.failureMessage(for: error))
         }
+    }
+
+    /// 能不能往这台主机上放状态栏转接：这台 Mac 自己不用问；别的主机问用户（回答按主机记住）；不知道是哪台的不放
+    /// （记不住回答，每次都问太烦）。
+    static func statusLineInstallApproval(host: AgentHistoryPinHost?, name: String,
+                                          consent: RemoteInstallConsentCenter) -> (@Sendable () async -> Bool)? {
+        guard let host else { return nil }
+        guard let target = RemoteInstallHost(host, name: name) else { return { true } }
+        return { await consent.approve(.agentStatusLine, on: target) }
     }
 
     /// 列表缓存（`AgentHistoryListCache`）按什么认：哪台主机、读哪几种工具、主目录（测试给的临时目录）。

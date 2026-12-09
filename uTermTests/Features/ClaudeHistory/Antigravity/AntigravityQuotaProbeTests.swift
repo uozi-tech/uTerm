@@ -173,6 +173,8 @@ final class AntigravityQuotaProbeTests: XCTestCase {
         await sftp.setExecHandler { [sftp] _ in await onExec(sftp) }
         let source = AntigravityHistorySource(provider: sftp, home: F.home)
         _ = try await source.projects()
+        // 用户同意过往这台主机上放状态栏的东西（`RemoteInstallConsentCenter`）。
+        source.statusLine.allowWrites()
         return (source, sftp)
     }
 
@@ -263,9 +265,28 @@ final class AntigravityQuotaProbeTests: XCTestCase {
         await sftp.setExecHandler { _ in Self.read }
         let source = AntigravityHistorySource(provider: sftp, home: F.home)
         _ = try await source.projects()
+        source.statusLine.allowWrites()
         _ = await source.statusLineSnapshot()
         await source.waitForQuotaProbe()
         let execs = await sftp.execCommands
         XCTAssertTrue(execs.isEmpty, "没用过命令行 agy 的主机不起它")
+    }
+
+    /// 用户没同意往主机上放东西：探针要写脚本，一样不跑，主机上什么都不留。
+    func testNoProbeWithoutInstallConsent() async throws {
+        let sftp = await F.host([.init(index: 1, data: F.file(F.conversation("命令行")), root: F.cliRoot)])
+        await sftp.setExecHandler { _ in Self.read }
+        let source = AntigravityHistorySource(provider: sftp, home: F.home)
+        _ = try await source.projects()
+        await sftp.setFile(Self.statusLinePath, data: Self.statusLine(gemini: 0.895),
+                           mtime: Date().addingTimeInterval(-2 * 24 * 3600))
+        _ = await source.statusLineSnapshot()
+        await source.waitForQuotaProbe()
+        let execs = await sftp.execCommands
+        XCTAssertTrue(execs.isEmpty)
+        let writes = await sftp.wholeWriteCount
+        let dirs = await sftp.createdDirs
+        XCTAssertEqual(writes, 0, "没同意就不往主机上写")
+        XCTAssertTrue(dirs.isEmpty, "没同意就不在主机上建目录：\(dirs)")
     }
 }

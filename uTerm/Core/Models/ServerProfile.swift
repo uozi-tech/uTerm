@@ -86,6 +86,12 @@ final class ServerProfile {
     /// 展示用的 `用户名@主机` 端点字符串。
     var displayEndpoint: String { "\(username)@\(host)" }
 
+    /// 往主机上放东西前的确认框里怎么称呼它：名字，没起名字时用端点。
+    var installPromptName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? displayEndpoint : trimmed
+    }
+
     /// 头像色块里的首字母（两端主机列表共用）。
     var monogram: String { Self.monogram(for: name) }
 

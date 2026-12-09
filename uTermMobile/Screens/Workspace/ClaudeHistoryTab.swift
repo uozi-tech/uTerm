@@ -113,6 +113,7 @@ final class ClaudeHistoryTab: Identifiable {
         self.init(host: host, connection: AgentHistoryConnection(
             preferredDirectory: directory, allowsCommands: { !host.sftpOnly }, tools: AgentHistoryTool.allCases,
             followsCurrentProject: false, pinHost: { [id = host.id] in .server(id) },
+            hostName: { [name = host.installPromptName] in name },
             connect: AgentHistoryAccess.server(host, container: container)))
     }
 
@@ -123,6 +124,7 @@ final class ClaudeHistoryTab: Identifiable {
                                                      followsCurrentProject: false,
                                                      // 握手后才知道那台 Mac 的设备 ID（同 Mac 那头按它记置顶）。
                                                      pinHost: { client.macDeviceID.map(AgentHistoryPinHost.pairedMac) },
+                                                     hostName: { client.macName },
                                                      connect: AgentHistoryAccess.pairedMac(client)),
                   remoteMac: client)
         attachMirror(client)

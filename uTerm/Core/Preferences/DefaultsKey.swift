@@ -56,6 +56,8 @@ nonisolated enum DefaultsKey {
     static let trueColorOfferDismissedHosts = "trueColorOfferDismissedHosts"
     /// 同意过用 SHA-1 时代的旧算法连的主机（`host:port` 的字符串数组，`LegacyAlgorithmConsent`）。只存本机。
     static let sshLegacyAlgorithmHosts = "ssh.legacyAlgorithmHosts"
+    /// 往主机上放东西（会话保持进程、状态栏转接）的回答，`[「东西|主机」: 同不同意]`（`RemoteInstallConsentStore`）。只存本机。
+    static let remoteInstallConsent = "remoteInstall.consent"
     static let externalOpenAppByExtension = "externalOpen.appByExtension"
     static let permissionGuidePresentedRevision = "permissionGuide.presentedRevision"
 

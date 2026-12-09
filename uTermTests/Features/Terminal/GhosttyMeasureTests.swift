@@ -458,7 +458,8 @@ final class GhosttyMeasureTests: XCTestCase {
                 attributes: nil)
         case "ssh-persistent":
             return PersistentSSHConnection(sessionID: UUID(), resumesSession: false, profile: profile, auth: auth, jumpHostAuth: nil,
-                                           hostKeyVerifier: verifier, hostKeyApprover: { _ in true })
+                                           hostKeyVerifier: verifier, hostKeyApprover: { _ in true },
+                                           installApproval: { true })
         default:
             return SSHConnection(profile: profile, auth: auth, jumpHostAuth: nil, hostKeyVerifier: verifier,
                                  hostKeyApprover: { _ in true })

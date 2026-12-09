@@ -436,10 +436,16 @@ nonisolated struct AgentAccountLimits: Equatable, Sendable {
 /// 数据源里记着转接装没装好：拼命令（`resumeCommand` / `newSessionCommand`，nonisolated）时才知道带不带 `--settings`。
 nonisolated final class AgentStatusLineState: Sendable {
     private let settings = Mutex<String?>(nil)
+    private let writable = Mutex(false)
 
     var settingsPath: String? { settings.withLock { $0 } }
 
     func installed(at path: String?) { settings.withLock { $0 = path } }
+
+    /// 用户同意过往这台主机上放状态栏的东西（`RemoteInstallConsentCenter`）。没同意之前读额度的探针也不跑：它要写文件。
+    var allowsWrites: Bool { writable.withLock { $0 } }
+
+    func allowWrites() { writable.withLock { $0 = true } }
 
     // MARK: 读过的会话文件
 

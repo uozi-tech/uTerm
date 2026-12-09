@@ -227,7 +227,7 @@ App 更新、崩溃、被强制结束时已建立的远控连接不断。方案�
 
 ## 主机上的会话保持进程 `holder/`
 
-`holder/` 是独立的 Go 模块，编出 `uterm-holder`（Linux amd64 / arm64，静态链接，无依赖）。App 第一次连某台主机时把它传到
+`holder/` 是独立的 Go 模块，编出 `uterm-holder`（Linux amd64 / arm64，静态链接，无依赖）。App 第一次连某台主机时，经用户同意把它传到
 `~/.local/share/uterm/bin/uterm-holder-<版本>`（不需要 root），之后每个终端会话在主机上由它持有 PTY：SSH 连接断了
 （手机退后台被挂起、换网络）shell 接着跑，重新连上经 exec 通道按「已收到的位置」接回，断开期间的输出补上。
 和 Mac 本机那个 `uTermHolder/`（重启不断终端）是两个程序，帧协议相同（`uTermHolder/HolderWire.swift`，**只加帧、不改已有帧**）。
@@ -235,7 +235,7 @@ App 更新、崩溃、被强制结束时已建立的远控连接不断。方案�
 - App 这头在 `uTerm/Services/SSH/HostHolder/`（两端共享）：`HostHolder`（常量、主机上跑的命令、打包的二进制）、
   `HostHolderInstaller`（上传 + `probe`）、`HostHolderLink`（一条 exec 通道上的帧收发）、`PersistentSSHConnection`
   （后端：自己重连、接回；用不了保持进程的主机退回 `SSHConnection`）。**现在只有 iOS 的终端用它**
-  （`MobileTerminalTransportFactory.makeLive`）；Mac 仍走原来的路径。没有开关（维护者定）。
+  （`MobileTerminalTransportFactory.makeLive`）；Mac 仍走原来的路径。没有开关（维护者定），但**装之前要用户确认**（见下面「往主机上放东西」）。
 - 二进制随 App 打包，不进版本库：`make holder`（`scripts/build-host-holder.sh`）交叉编译、LZMA 压缩到
   `uTerm/Services/SSH/HostHolder/Binaries/`（已 gitignore），源码没变就不重编；`make build` / `archive` / `test*` /
   `archive-mobile` 等都先依赖它。需要本机有 Go。
@@ -262,13 +262,25 @@ App 更新、崩溃、被强制结束时已建立的远控连接不断。方案�
   `ReconnectingTerminalBackend.recheckAfterDisruption`。原来走的网卡没了直接断开重连，否则 2 秒时限探一次；正在重连就取消退避马上再试。
   只有判错了无所谓的后端实现它（多重连一次、画面不动），普通 `SSHConnection` 仍然等看门狗的 3 秒稳定期。
 - 用不了的主机：不是 Linux、不是这两种架构、`KillUserProcesses=yes` 且没开 linger（退出登录会清进程，矩阵见
-  `holder/cmd/uterm-holder/systemd.go`）。判定一次后在主机上留 `.unsupported` 标记，之后直接走普通 PTY。
+  `holder/cmd/uterm-holder/systemd.go`）。系统、架构不对时只读地判定、什么都不写（每次新连接多一次 `uname`）；
+  传上去之后 `probe` 才发现用不了的（这时用户已同意过）留 `.unsupported` 标记、删掉二进制，之后直接走普通 PTY。
 - 测试：`make test-holder`（`cd holder && GOWORK=off go test -race ./...`）；`make test-holder-e2e` 起一个 Docker 里的
   sshd 走真实 SSH。App 侧的真连用例 `PersistentSSHConnectionLiveTests` 默认跳过，开关是
   `TEST_RUNNER_UTERM_LIVE_SSH_PORT`（配 `…_USER` / `…_PASSWORD`，可以直接指向 e2e 那个镜像起的容器）。
 - 真机验证：`holder/scripts/device-verify.sh --device <udid>`（或 `--simulator <名字>`）。它在 Mac 上起一次性的 sshd 容器，
   按阶段跑 `MobileTerminalDeviceVerifyTests`，从外面切后台、挂起进程、掐连接、杀进程再重开。测试会话下系统不会自己挂起宿主
   进程，所以挂起是 `devicectl device process suspend` 做的；系统自己挂起、Wi-Fi ↔ 蜂窝切换、根视图里的标签恢复入口要人手试。
+
+### 往主机上放东西（维护者定：一律先问用户）
+
+App 自己往主机上写的只有两样：会话保持进程（上面）和历史会话的状态栏转接（`AgentStatusLineBridge`，
+`~/.local/share/uterm/statusline/`，含读额度的探针 `ClaudeUsageProbe` / `AntigravityQuotaProbe`）。两样都先经
+`RemoteInstallConsentCenter`（`uTerm/Services/SSH/RemoteInstallConsent.swift`，全 App 一份）问用户，回答按主机、按样记在本机
+（`DefaultsKey.remoteInstallConsent`，同意、拒绝都记）；没有界面能弹（测试宿主、后台）时这一次不放、不记。弹框出口：iOS 是根视图的
+`.alert`，Mac 是启动时装的 `RemoteInstallConsentAlert`（NSAlert）。这台 Mac 自己（`.local`）不用问。真彩那一行另有确认横幅。
+已保存的选择在两端「设置 › 连接 › 主机组件授权」里列出，可逐条或全部重置（共享模型 `RemoteInstallConsentList`）。
+**新加任何往主机上写文件的自动行为都要走它**；只读的探测（`uname`、`attach` 看装没装）不用问。测试要装时显式给同意
+（`installApproval: { true }`、`statusLineInstallApproval = { true }`，或往 `store` 里记一条、结束时 `forget`）。
 
 ## iOS 灵动岛 / 锁屏（实时活动）与「离开后继续运行」
 

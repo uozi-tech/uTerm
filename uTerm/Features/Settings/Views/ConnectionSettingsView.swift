@@ -10,6 +10,7 @@ struct ConnectionSettingsView: View {
     @AppStorage(DefaultsKey.sshHostKeyPolicy)  private var hostKeyPolicyRaw: String = SSHHostKeyPolicy.ask.rawValue
     @AppStorage(DefaultsKey.sftpMaxConcurrentTransfers)
     private var maxConcurrentUploads: Int = ConnectionPresentation.defaultSFTPConcurrency
+    @State private var installConsents = RemoteInstallConsentList()
 
     private var hostKeyPolicyBinding: Binding<SSHHostKeyPolicy> {
         $hostKeyPolicyRaw.rawValue(SSHHostKeyPolicy.self, default: .ask)
@@ -36,6 +37,33 @@ struct ConnectionSettingsView: View {
                             hint: String(localized: "SFTP 上传与下载合计同时进行的文件数上限（1–64）")) {
                     SettingsNumberField(value: $maxConcurrentUploads,
                                         width: 72, minValue: 1, maxValue: 64, suffix: String(localized: "个文件", comment: "数值输入框后的单位"))
+                }
+            }
+
+            installConsentGroup
+        }
+        .onAppear { installConsents.reload() }
+    }
+
+    /// 往主机上放东西的回答（`RemoteInstallConsentCenter`）：逐条或全部重置，下次需要时重新问。
+    private var installConsentGroup: some View {
+        SettingsGroup(title: String(localized: "主机组件授权"), footer: RemoteInstallConsentList.footer) {
+            if installConsents.entries.isEmpty {
+                SettingsRow(label: RemoteInstallConsentList.emptyText) { EmptyView() }
+            } else {
+                ForEach(installConsents.entries) { entry in
+                    SettingsRow(label: entry.host.name, hint: entry.summary) {
+                        UDButton(title: String(localized: "重置", comment: "清除已保存的安装选择，下次需要时重新确认"), style: .secondary) {
+                            installConsents.reset(entry)
+                        }
+                    }
+                }
+                if installConsents.entries.count > 1 {
+                    SettingsRow(label: String(localized: "全部重置")) {
+                        UDButton(title: String(localized: "重置", comment: "清除已保存的安装选择，下次需要时重新确认"), style: .secondary) {
+                            installConsents.resetAll()
+                        }
+                    }
                 }
             }
         }

@@ -88,6 +88,7 @@ struct TerminalArea: View {
                 AgentHistoryConnection(preferredDirectory: code.newSessionDirectory, allowsCommands: { !sftpOnly },
                                        tools: AgentHistoryTool.allCases, followsCurrentProject: false,
                                        pinHost: { .server(serverID) },
+                                       hostName: { profiles[serverID]?.installPromptName },
                                        connect: AgentHistoryAccess.server(id: serverID, container: container) { _ in })
             },
             terminal: { terminal, ended in

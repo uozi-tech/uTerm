@@ -112,6 +112,26 @@ struct MobileRootView: View {
         // 根视图在就有人看得到这一问（`HostKeyChallengeRelay.isPresented`）。
         .onAppear { hostKeyRelay.presenterAppeared() }
         .onDisappear { hostKeyRelay.presenterDisappeared() }
+        // 往主机上放东西（会话保持进程、状态栏转接）之前问一句。
+        .modifier(RemoteInstallConsentPrompt())
+    }
+}
+
+/// 往主机上放东西之前的确认框（`RemoteInstallConsentCenter`，全 App 一份）。挂在根视图上：根视图在就有人看得到。
+private struct RemoteInstallConsentPrompt: ViewModifier {
+    private let center = RemoteInstallConsentCenter.shared
+
+    func body(content: Content) -> some View {
+        let request = center.pending
+        content
+            .alert(request?.title ?? "", isPresented: .constant(request != nil), presenting: request) { request in
+                Button(request.allowTitle) { center.resolve(true, for: request) }
+                Button(request.declineTitle, role: .cancel) { center.resolve(false, for: request) }
+            } message: { request in
+                Text(request.message)
+            }
+            .onAppear { center.presenterAppeared() }
+            .onDisappear { center.presenterDisappeared() }
     }
 }
 

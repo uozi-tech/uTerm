@@ -40,6 +40,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.settingsTabSelection, "settingsTabSelection"),
         (DefaultsKey.trueColorOfferDismissedHosts, "trueColorOfferDismissedHosts"),
         (DefaultsKey.sshLegacyAlgorithmHosts, "ssh.legacyAlgorithmHosts"),
+        (DefaultsKey.remoteInstallConsent, "remoteInstall.consent"),
         (DefaultsKey.externalOpenAppByExtension, "externalOpen.appByExtension"),
         (DefaultsKey.permissionGuidePresentedRevision, "permissionGuide.presentedRevision"),
         (DefaultsKey.localShellKeepsLANConnections, "localShellKeepsLANConnections"),

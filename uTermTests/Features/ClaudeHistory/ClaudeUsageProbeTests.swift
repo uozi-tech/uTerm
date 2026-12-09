@@ -226,7 +226,10 @@ final class ClaudeUsageProbeTests: XCTestCase {
                                mtime: cachedAt)
         }
         await sftp.setExecHandler { [sftp] _ in await onExec(sftp) }
-        return (ClaudeHistorySource(provider: sftp, home: hostHome), sftp)
+        let source = ClaudeHistorySource(provider: sftp, home: hostHome)
+        // 用户同意过往这台主机上放状态栏的东西（`RemoteInstallConsentCenter`）。
+        source.statusLine.allowWrites()
+        return (source, sftp)
     }
 
     private func percents(_ snapshot: AgentStatusLineSnapshot?) -> [Double]? {

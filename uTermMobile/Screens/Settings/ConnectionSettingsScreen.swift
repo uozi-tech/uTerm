@@ -9,6 +9,8 @@ struct ConnectionSettingsScreen: View {
     @AppStorage(DefaultsKey.sshHostKeyPolicy) private var hostKeyPolicyRaw = SSHHostKeyPolicy.ask.rawValue
     @AppStorage(DefaultsKey.sftpMaxConcurrentTransfers)
     private var sftpConcurrency = ConnectionPresentation.defaultSFTPConcurrency
+    @State private var installConsents = RemoteInstallConsentList()
+    @Environment(\.mAccent) private var accent
 
     private var hostKeyPolicy: Binding<SSHHostKeyPolicy> {
         $hostKeyPolicyRaw.rawValue(SSHHostKeyPolicy.self, default: .ask)
@@ -42,12 +44,40 @@ struct ConnectionSettingsScreen: View {
                                   }
                               })
                 }
+                installConsentGroup
             }
             .padding(.top, 12)
         }
+        .onAppear { installConsents.reload() }
         .background(M.canvas)
         .navigationTitle(String(localized: "settings.connection", defaultValue: "连接", comment: "设置分区：SSH 连接（名词）"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// 往主机上放东西的回答（`RemoteInstallConsentCenter`）：逐条或全部重置，下次需要时重新问。只存本机，不与 Mac 同步。
+    private var installConsentGroup: some View {
+        let entries = installConsents.entries
+        return MInsetGroup(header: String(localized: "主机组件授权"), footer: RemoteInstallConsentList.footer) {
+            if entries.isEmpty {
+                MInsetRow(label: RemoteInstallConsentList.emptyText, last: true)
+            } else {
+                ForEach(entries) { entry in
+                    MInsetRow(label: entry.host.name, sub: entry.summary, subMono: false,
+                              last: entries.count == 1 && entry.id == entries.last?.id,
+                              trailing: Button(String(localized: "重置", comment: "清除已保存的安装选择，下次需要时重新确认")) {
+                                  installConsents.reset(entry)
+                              }
+                              .font(M.sans(15))
+                              .foregroundStyle(accent)
+                              .buttonStyle(.borderless))
+                }
+                if entries.count > 1 {
+                    MInsetRow(label: String(localized: "全部重置"), danger: true, last: true) {
+                        installConsents.resetAll()
+                    }
+                }
+            }
+        }
     }
 
     private func menu<Items: View>(current: String, @ViewBuilder items: () -> Items) -> some View {

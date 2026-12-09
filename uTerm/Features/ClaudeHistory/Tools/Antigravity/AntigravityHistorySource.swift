@@ -391,8 +391,12 @@ actor AntigravityHistorySource: AgentHistorySource {
     nonisolated let statusLine = AgentStatusLineState()
 
     /// 只有命令行 `agy` 能起会话，才装（桌面版的会话在终端里继续不了）。
+    func wantsStatusLine() async -> Bool { cliState.withLock { $0.isInstalled } }
+
     func prepareStatusLine() async {
-        guard cliState.withLock({ $0.isInstalled }), let home = try? await homeDirectory() else { return }
+        guard cliState.withLock({ $0.isInstalled }) else { return }
+        statusLine.allowWrites()
+        guard let home = try? await homeDirectory() else { return }
         let path = try? await AgentStatusLineBridge.install(.antigravity, provider: provider, home: home)
         statusLine.installed(at: path)
     }
@@ -423,7 +427,9 @@ actor AntigravityHistorySource: AgentHistorySource {
     private var quotaProbeUnavailable = false
 
     private func startQuotaProbeIfStale(newest: Date?, home: String, now: Date = Date()) {
-        guard quotaProbe == nil, !quotaProbeUnavailable, cliState.withLock({ $0.isInstalled }) else { return }
+        // 探针要往主机上放脚本：用户同意过才跑（`prepareStatusLine`）。
+        guard quotaProbe == nil, !quotaProbeUnavailable, statusLine.allowsWrites,
+              cliState.withLock({ $0.isInstalled }) else { return }
         if let newest, now.timeIntervalSince(newest) < Self.quotaProbeAfter { return }
         if let hold = quotaProbeHold, now.timeIntervalSince(hold.since) < hold.interval { return }
         quotaProbeHold = (now, Self.quotaProbeAfter)

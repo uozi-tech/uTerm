@@ -109,6 +109,7 @@ extension RemoteMacWindowModel {
         return AgentHistoryConnection(preferredDirectory: code.newSessionDirectory, tools: AgentHistoryTool.allCases,
                                       followsCurrentProject: false,
                                       pinHost: { client.macDeviceID.map(AgentHistoryPinHost.pairedMac) },
+                                      hostName: { client.macName },
                                       connect: AgentHistoryAccess.pairedMac(client))
     }
 

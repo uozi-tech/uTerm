@@ -34,6 +34,11 @@ final class MobileTerminalLiveHostSessionTests: XCTestCase {
         profile.authMethod = .password
         container.mainContext.insert(profile)
         try container.mainContext.save()
+        // 产品路径装保持进程前要用户同意（`RemoteInstallConsentCenter`）：测试主机直接记成同意过，结束时忘掉。
+        let consentStore = RemoteInstallConsentCenter.shared.store
+        let consentHost = RemoteInstallHost.server(profile.id, name: profile.name)
+        consentStore.record(true, .sessionHolder, on: consentHost)
+        addTeardownBlock { consentStore.forget(consentHost) }
         let keychain = KeychainStore()
         try keychain.save(env["UTERM_LIVE_SSH_PASSWORD"] ?? "PASS", profileID: profile.id, kind: .password)
         let id = profile.id

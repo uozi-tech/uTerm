@@ -123,6 +123,8 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
     private let hostKeyVerifier: HostKeyVerifier
     private let hostKeyApprover: @Sendable (HostKeyChallenge) async -> Bool
     private let bundle: Bundle
+    /// 主机上还没装保持进程时，问用户能不能装（`RemoteInstallConsentCenter`）。不同意就用普通连接。
+    private let installApproval: @Sendable () async -> Bool
     /// `sessionID` 是上次运行留下的，主机上多半还有这个会话：没接上就被关掉时也要去结束它。
     private let resumesSession: Bool
 
@@ -200,8 +202,10 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
          hostKeyVerifier: HostKeyVerifier,
          hostKeyApprover: @escaping @Sendable (HostKeyChallenge) async -> Bool,
          resolveSettings: SettingsResolver? = nil,
+         installApproval: @escaping @Sendable () async -> Bool = { false },
          bundle: Bundle = .main) {
         self.sessionID = sessionID
+        self.installApproval = installApproval
         self.resolveSettings = resolveSettings
         self.resumesSession = resumesSession
         self.profile = profile
@@ -298,9 +302,10 @@ actor PersistentSSHConnection: TerminalImageReceiving, TerminalVideoReceiving, T
                 finishStreams()
                 return
             case .notInstalled where !hasAttached && !installTried:
-                // 第一次连这台主机：装上，在同一条连接上再试。
+                // 第一次连这台主机：用户同意了就装上，在同一条连接上再试。
                 installTried = true
-                if case .installed = await HostHolderInstaller.install(on: connected, bundle: bundle), !isClosed {
+                if case .installed = await HostHolderInstaller.install(on: connected, bundle: bundle,
+                                                                       approve: installApproval), !isClosed {
                     continue
                 }
                 await connected.close()
@@ -860,12 +865,17 @@ extension PersistentSSHConnection {
                 return ResolvedSettings(profile: snapshot, auth: again.auth, jump: again.jump)
             }
         }
+        let installHost = profile.modelContext != nil
+            ? RemoteInstallHost.server(profile.id, name: profile.installPromptName)
+            : RemoteInstallHost.address(host: profile.host, port: profile.port, name: profile.installPromptName)
+        let consent = RemoteInstallConsentCenter.shared
         return PersistentSSHConnection(sessionID: sessionID, resumesSession: resumesSession,
                                        profile: snapshot, auth: resolved.auth,
                                        jumpHostAuth: resolved.jump,
                                        hostKeyVerifier: HostKeyVerifier(modelContainer: container),
                                        hostKeyApprover: approver,
-                                       resolveSettings: reread)
+                                       resolveSettings: reread,
+                                       installApproval: { await consent.approve(.sessionHolder, on: installHost) })
     }
 
     /// 按 id 从库里重新取已保存的主机，现做快照与两跳的凭据。

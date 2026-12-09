@@ -11151,6 +11151,218 @@
         }
       }
     },
+    "%@ · 已允许" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · مسموح"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Erlaubt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Allowed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Permitido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Autorisé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Consentito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 許可済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 허용됨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Toegestaan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Dozwolone"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Permitido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Разрешено"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Tillåtet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · İzin verildi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Дозволено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Đã cho phép"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 已允許"
+          }
+        }
+      }
+    },
+    "%@ · 已拒绝" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · مرفوض"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Abgelehnt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Declined"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Rechazado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Refusé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Rifiutato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 拒否済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 거부됨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Geweigerd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Odrzucone"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Recusado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Отклонено"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Nekat"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Reddedildi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Відхилено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Đã từ chối"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 已拒絕"
+          }
+        }
+      }
+    },
     "%@ · 无法连接" : {
       "comment" : "远程 Mac 占位标签的提示",
       "localizations" : {
@@ -71254,6 +71466,112 @@
         }
       }
     },
+    "uTerm 在主机上安装组件前会请求确认，此处列出已保存的选择。重置后，下次需要时将重新确认。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يطلب uTerm التأكيد قبل تثبيت أي مكوّن على مضيف. تُعرض هنا الاختيارات المحفوظة. بعد إعادة التعيين، سيُطلب التأكيد مجددًا عند الحاجة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm fordert eine Bestätigung an, bevor Komponenten auf einem Host installiert werden. Hier werden die gespeicherten Auswahlen angezeigt. Nach dem Zurücksetzen wird bei Bedarf erneut eine Bestätigung angefordert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm asks for confirmation before installing components on a host. Saved choices are listed here. After a reset, confirmation will be requested again when needed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm solicita confirmación antes de instalar componentes en un host. Aquí se muestran las elecciones guardadas. Tras restablecerlas, se volverá a solicitar confirmación cuando sea necesario."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm demande une confirmation avant d’installer des composants sur un hôte. Les choix enregistrés sont listés ici. Après une réinitialisation, une confirmation sera de nouveau demandée si nécessaire."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm richiede una conferma prima di installare componenti su un host. Qui sono elencate le scelte salvate. Dopo il ripristino, la conferma verrà richiesta di nuovo quando necessario."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm はホストにコンポーネントをインストールする前に確認を求めます。保存された選択はここに表示されます。リセットすると、次に必要になったときに再度確認します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm은 호스트에 구성 요소를 설치하기 전에 확인을 요청합니다. 저장된 선택은 여기에 표시됩니다. 재설정하면 다음에 필요할 때 다시 확인합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm vraagt om bevestiging voordat er componenten op een host worden geïnstalleerd. Bewaarde keuzes worden hier weergegeven. Na een reset wordt opnieuw om bevestiging gevraagd wanneer dat nodig is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm prosi o potwierdzenie przed zainstalowaniem komponentów na hoście. Tutaj wyświetlane są zapisane wybory. Po zresetowaniu potwierdzenie zostanie ponownie zażądane w razie potrzeby."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm solicita confirmação antes de instalar componentes em um host. As escolhas salvas são listadas aqui. Após redefinir, a confirmação será solicitada novamente quando necessário."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm запрашивает подтверждение перед установкой компонентов на хост. Здесь перечислены сохранённые варианты выбора. После сброса подтверждение будет запрошено снова при необходимости."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm ber om bekräftelse innan komponenter installeras på en värd. Sparade val visas här. Efter en återställning begärs bekräftelse igen när det behövs."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm bir sunucuya bileşen yüklemeden önce onay ister. Kaydedilen seçimler burada listelenir. Sıfırlamadan sonra gerektiğinde yeniden onay istenir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm запитує підтвердження перед установленням компонентів на хост. Тут наведено збережені варіанти вибору. Після скидання підтвердження буде запитано знову, коли це знадобиться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm yêu cầu xác nhận trước khi cài đặt thành phần lên máy chủ. Các lựa chọn đã lưu được liệt kê tại đây. Sau khi đặt lại, uTerm sẽ yêu cầu xác nhận lại khi cần."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm 在主機上安裝元件前會請求確認，此處列出已儲存的選擇。重設後，下次需要時將重新確認。"
+          }
+        }
+      }
+    },
     "uTerm 尚未完成启动" : {
       "localizations" : {
         "ar" : {
@@ -80399,6 +80717,112 @@
         }
       }
     },
+    "不安装" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدم التثبيت"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht installieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don't Install"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No instalar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne pas installer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non installare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールしない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 안 함"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet installeren"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie instaluj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não instalar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не устанавливать"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installera inte"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yükleme"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не встановлювати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không cài"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不安裝"
+          }
+        }
+      }
+    },
     "不对，还能再试 %lld 次。" : {
       "localizations" : {
         "ar" : {
@@ -82097,6 +82521,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不通"
+          }
+        }
+      }
+    },
+    "不部署" : {
+      "comment" : "拒绝在主机上部署状态栏转接脚本的按钮",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدم النشر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht bereitstellen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don’t Deploy"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No implementar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne pas déployer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non distribuire"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置しない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배포 안 함"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet implementeren"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie wdrażaj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não implantar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не развёртывать"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Distribuera inte"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dağıtma"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не розгортати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không triển khai"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不部署"
           }
         }
       }
@@ -90499,6 +91030,112 @@
         }
       }
     },
+    "主机组件授权" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أذونات مكوّنات المضيف"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Berechtigungen für Host-Komponenten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host Component Permissions"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permisos de componentes del host"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisations des composants d’hôte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorizzazioni componenti host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストコンポーネントの許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 구성 요소 권한"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Machtigingen voor hostcomponenten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uprawnienia komponentów hosta"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permissões de componentes do host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешения компонентов хоста"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behörigheter för värdkomponenter"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucu Bileşeni İzinleri"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволи компонентів хоста"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quyền thành phần máy chủ"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機元件授權"
+          }
+        }
+      }
+    },
     "主机要改用较旧的连接方式（SHA-1）才能连上，连接被拒绝" : {
       "localizations" : {
         "ar" : {
@@ -96249,6 +96886,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作階段「%@」裡沒有用 `terminal open -H <主機> -- <指令>` 執行過指令，沒有可等的結果。看螢幕請用 terminal read。"
+          }
+        }
+      }
+    },
+    "会话保持程序" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برنامج الإبقاء على الجلسة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitzungserhaltungsprogramm"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session keeper"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programa de mantenimiento de sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programme de maintien de session"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programma di mantenimento della sessione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッション保持プログラム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 유지 프로그램"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programma voor sessiebehoud"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program podtrzymujący sesje"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programa de manutenção de sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа сохранения сеансов"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program för sessionsbevarande"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturum koruma programı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програма збереження сеансів"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình giữ phiên"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作階段保持程式"
+          }
+        }
+      }
+    },
+    "会话保持程序可在连接中断或 App 进入后台时保持 shell 运行，重新连接后即可恢复会话。程序（uterm-holder）将安装至该主机的 ~/.local/share/uterm/bin/，无需 root 权限。若不安装，将使用普通连接，连接中断时 shell 随之结束。此选择将被保存。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُبقي برنامج الإبقاء على الجلسة shell قيد التشغيل عند انقطاع الاتصال أو انتقال التطبيق إلى الخلفية، بحيث يمكن استئناف الجلسة بعد إعادة الاتصال. يُثبَّت البرنامج (uterm-holder) في ~/.local/share/uterm/bin/ على هذا المضيف ولا يتطلب صلاحيات root. بدونه يُستخدم اتصال عادي وينتهي shell عند انقطاع الاتصال. سيتم حفظ هذا الاختيار."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Sitzungserhaltungsprogramm hält die Shell aktiv, wenn die Verbindung abbricht oder die App in den Hintergrund wechselt, sodass die Sitzung nach dem erneuten Verbinden fortgesetzt werden kann. Das Programm (uterm-holder) wird in ~/.local/share/uterm/bin/ auf diesem Host installiert und benötigt keine Root-Rechte. Ohne Installation wird eine Standardverbindung verwendet, und die Shell wird beim Verbindungsabbruch beendet. Diese Auswahl wird gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The session keeper keeps the shell running when the connection drops or the app moves to the background, so the session can be resumed after reconnecting. The program (uterm-holder) is installed in ~/.local/share/uterm/bin/ on this host and doesn’t require root. Without it, a standard connection is used and the shell ends when the connection drops. This choice will be saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de mantenimiento de sesión mantiene el shell en ejecución cuando se interrumpe la conexión o la app pasa a segundo plano, para que la sesión pueda reanudarse tras volver a conectarse. El programa (uterm-holder) se instala en ~/.local/share/uterm/bin/ en este host y no requiere permisos de root. Si no se instala, se usa una conexión estándar y el shell finaliza al interrumpirse la conexión. Esta elección se guardará."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme de maintien de session garde le shell actif lorsque la connexion est interrompue ou que l’app passe en arrière-plan, afin de pouvoir reprendre la session après reconnexion. Le programme (uterm-holder) est installé dans ~/.local/share/uterm/bin/ sur cet hôte et ne nécessite pas d’accès root. Sans installation, une connexion standard est utilisée et le shell se termine à la coupure de la connexion. Ce choix sera enregistré."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di mantenimento della sessione mantiene attiva la shell quando la connessione si interrompe o l’app passa in background, così la sessione può essere ripresa dopo la riconnessione. Il programma (uterm-holder) viene installato in ~/.local/share/uterm/bin/ su questo host e non richiede l’accesso root. Senza installazione viene usata una connessione standard e la shell termina quando la connessione si interrompe. Questa scelta verrà salvata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッション保持プログラムは、接続が切断されたりアプリがバックグラウンドに移行したりした場合もシェルの実行を維持し、再接続後にセッションを再開できるようにします。プログラム（uterm-holder）はこのホストの ~/.local/share/uterm/bin/ にインストールされ、root 権限は不要です。インストールしない場合は通常の接続を使用し、接続が切断されるとシェルは終了します。この選択は保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 유지 프로그램은 연결이 끊기거나 앱이 백그라운드로 전환되어도 셸을 계속 실행하며, 다시 연결하면 세션을 재개할 수 있습니다. 프로그램(uterm-holder)은 이 호스트의 ~/.local/share/uterm/bin/에 설치되며 root 권한이 필요하지 않습니다. 설치하지 않으면 일반 연결을 사용하며, 연결이 끊기면 셸이 종료됩니다. 이 선택은 저장됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het programma voor sessiebehoud houdt de shell actief wanneer de verbinding wegvalt of de app naar de achtergrond gaat, zodat de sessie na opnieuw verbinden kan worden hervat. Het programma (uterm-holder) wordt geïnstalleerd in ~/.local/share/uterm/bin/ op deze host en vereist geen root-toegang. Zonder installatie wordt een standaardverbinding gebruikt en wordt de shell beëindigd wanneer de verbinding wegvalt. Deze keuze wordt bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program podtrzymujący sesje utrzymuje działanie powłoki po zerwaniu połączenia lub przejściu aplikacji w tło, dzięki czemu sesję można wznowić po ponownym połączeniu. Program (uterm-holder) jest instalowany w ~/.local/share/uterm/bin/ na tym hoście i nie wymaga uprawnień root. Bez niego używane jest standardowe połączenie, a powłoka kończy działanie po zerwaniu połączenia. Ten wybór zostanie zapisany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de manutenção de sessão mantém o shell em execução quando a conexão é interrompida ou o app vai para o segundo plano, permitindo retomar a sessão após reconectar. O programa (uterm-holder) é instalado em ~/.local/share/uterm/bin/ neste host e não exige acesso root. Sem ele, é usada uma conexão padrão e o shell é encerrado quando a conexão cai. Esta escolha será salva."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа сохранения сеансов поддерживает работу shell при обрыве связи или переходе приложения в фон, чтобы после переподключения сеанс можно было возобновить. Программа (uterm-holder) устанавливается в ~/.local/share/uterm/bin/ на этом хосте и не требует прав root. Без неё используется обычное подключение, и при обрыве связи shell завершается. Этот выбор будет сохранён."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programmet för sessionsbevarande håller skalet igång när anslutningen bryts eller appen flyttas till bakgrunden, så att sessionen kan återupptas efter återanslutning. Programmet (uterm-holder) installeras i ~/.local/share/uterm/bin/ på den här värden och kräver inte root-behörighet. Utan det används en standardanslutning och skalet avslutas när anslutningen bryts. Valet sparas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturum koruma programı, bağlantı koptuğunda veya uygulama arka plana geçtiğinde shell’in çalışmasını sürdürür; böylece yeniden bağlandıktan sonra oturum devam ettirilebilir. Program (uterm-holder) bu sunucudaki ~/.local/share/uterm/bin/ konumuna yüklenir ve root yetkisi gerektirmez. Yüklenmezse standart bağlantı kullanılır ve bağlantı koptuğunda shell sonlanır. Bu seçim kaydedilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програма збереження сеансів підтримує роботу shell у разі обриву зв’язку або переходу застосунку у фон, щоб після повторного підключення сеанс можна було відновити. Програма (uterm-holder) встановлюється в ~/.local/share/uterm/bin/ на цьому хості й не потребує прав root. Без неї використовується звичайне підключення, і в разі обриву зв’язку shell завершується. Цей вибір буде збережено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình giữ phiên duy trì shell khi kết nối bị gián đoạn hoặc ứng dụng chuyển sang nền, để có thể khôi phục phiên sau khi kết nối lại. Chương trình (uterm-holder) được cài đặt vào ~/.local/share/uterm/bin/ trên máy chủ này và không cần quyền root. Nếu không cài đặt, kết nối thông thường sẽ được sử dụng và shell sẽ kết thúc khi kết nối bị gián đoạn. Lựa chọn này sẽ được lưu."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作階段保持程式可在連線中斷或 App 進入背景時保持 shell 執行，重新連線後即可恢復工作階段。程式（uterm-holder）將安裝至該主機的 ~/.local/share/uterm/bin/，無需 root 權限。若不安裝，將使用一般連線，連線中斷時 shell 隨之結束。此選擇將被儲存。"
           }
         }
       }
@@ -109237,6 +110086,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部終止並結束"
+          }
+        }
+      }
+    },
+    "全部重置" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة تعيين الكل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle zurücksetzen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset All"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer todo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout réinitialiser"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripristina tutto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてリセット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 재설정"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Herstel alles"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetuj wszystko"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redefinir tudo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросить всё"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Återställ alla"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tümünü Sıfırla"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скинути все"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt lại tất cả"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部重設"
           }
         }
       }
@@ -150267,6 +151222,112 @@
         }
       }
     },
+    "在「%@」上安装会话保持程序？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد تثبيت برنامج الإبقاء على الجلسة على «%@»؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitzungserhaltungsprogramm auf „%@“ installieren?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install the session keeper on “%@”?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Instalar el programa de mantenimiento de sesión en “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer le programme de maintien de session sur « %@ » ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installare il programma di mantenimento della sessione su “%@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」にセッション保持プログラムをインストールしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’에 세션 유지 프로그램을 설치하겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programma voor sessiebehoud installeren op “%@”?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zainstalować program podtrzymujący sesje na „%@”?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar o programa de manutenção de sessão em “%@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установить программу сохранения сеансов на «%@»?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installera programmet för sessionsbevarande på ”%@”?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturum koruma programı “%@” üzerine yüklensin mi?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установити програму збереження сеансів на «%@»?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cài đặt chương trình giữ phiên trên “%@”?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「%@」上安裝工作階段保持程式？"
+          }
+        }
+      }
+    },
     "在「%@」上执行失败" : {
       "localizations" : {
         "ar" : {
@@ -150687,6 +151748,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在「%@」上輸入這 6 位數"
+          }
+        }
+      }
+    },
+    "在「%@」上部署状态栏转接脚本？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد نشر سكربت ترحيل شريط الحالة على «%@»؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statuszeilen-Weiterleitungsskript auf „%@“ bereitstellen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deploy the status line relay script to “%@”?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Implementar el script de relevo de la línea de estado en “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déployer le script de relais de la ligne d’état sur « %@ » ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Distribuire lo script di inoltro della riga di stato su “%@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」にステータスライン中継スクリプトを配置しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’에 상태 표시줄 중계 스크립트를 배포하겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statusregel-doorstuurscript implementeren op “%@”?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wdrożyć skrypt pośredniczący paska stanu na „%@”?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implantar o script de retransmissão da linha de status em “%@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Развернуть скрипт-посредник строки состояния на «%@»?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Distribuera vidarebefordringsskriptet för statusraden till ”%@”?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durum satırı aktarma betiği “%@” üzerine dağıtılsın mı?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розгорнути скрипт-посередник рядка стану на «%@»?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Triển khai tập lệnh chuyển tiếp thanh trạng thái lên “%@”?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「%@」上部署狀態列轉接指令碼？"
           }
         }
       }
@@ -244809,6 +245976,112 @@
         }
       }
     },
+    "暂无已保存的选择" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد اختيارات محفوظة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine gespeicherten Auswahlen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Saved Choices"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay elecciones guardadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun choix enregistré"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna scelta salvata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存された選択はありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장된 선택 없음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen bewaarde keuzes"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brak zapisanych wyborów"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma escolha salva"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет сохранённых вариантов"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inga sparade val"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydedilmiş seçim yok"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Немає збережених варіантів"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa có lựa chọn nào được lưu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫無已儲存的選擇"
+          }
+        }
+      }
+    },
     "暂无已知主机" : {
       "localizations" : {
         "ar" : {
@@ -292268,6 +293541,112 @@
         }
       }
     },
+    "状态栏转接脚本" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سكربت ترحيل شريط الحالة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statuszeilen-Weiterleitungsskript"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Status line relay script"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script de relevo de la línea de estado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script de relais de la ligne d’état"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script di inoltro della riga di stato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステータスライン中継スクリプト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상태 표시줄 중계 스크립트"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statusregel-doorstuurscript"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skrypt pośredniczący paska stanu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script de retransmissão da linha de status"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрипт-посредник строки состояния"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vidarebefordringsskript för statusraden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durum satırı aktarma betiği"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрипт-посередник рядка стану"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tập lệnh chuyển tiếp thanh trạng thái"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "狀態列轉接指令碼"
+          }
+        }
+      }
+    },
     "独立键鼠" : {
       "localizations" : {
         "ar" : {
@@ -294389,6 +295768,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用上方的 Base URL 與 API Key 請求一次模型列表"
+          }
+        }
+      }
+    },
+    "用于在侧栏显示 Claude Code 与 Antigravity 的账号额度及上下文窗口。脚本与配置文件将部署至该主机的 ~/.local/share/uterm/statusline/，不会修改 settings.json。若不部署，将不显示账号额度。此选择将被保存。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُستخدم لعرض حدود حساب Claude Code وAntigravity ونوافذ السياق في الشريط الجانبي. يُنشر السكربت وملفات الإعداد في ~/.local/share/uterm/statusline/ على هذا المضيف دون تعديل settings.json. بدون ذلك لن تُعرض حدود الحساب. سيتم حفظ هذا الاختيار."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dient zur Anzeige der Kontolimits und Kontextfenster von Claude Code und Antigravity in der Seitenleiste. Skript und Konfigurationsdateien werden in ~/.local/share/uterm/statusline/ auf diesem Host bereitgestellt; settings.json wird nicht verändert. Ohne Bereitstellung werden keine Kontolimits angezeigt. Diese Auswahl wird gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Used to show Claude Code and Antigravity account limits and context windows in the sidebar. The script and configuration files are deployed to ~/.local/share/uterm/statusline/ on this host; settings.json isn’t modified. Without them, account limits aren’t shown. This choice will be saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se usa para mostrar en la barra lateral los límites de cuenta y las ventanas de contexto de Claude Code y Antigravity. El script y los archivos de configuración se implementan en ~/.local/share/uterm/statusline/ en este host; settings.json no se modifica. Si no se implementan, no se mostrarán los límites de cuenta. Esta elección se guardará."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet d’afficher dans la barre latérale les limites de compte et les fenêtres de contexte de Claude Code et d’Antigravity. Le script et les fichiers de configuration sont déployés dans ~/.local/share/uterm/statusline/ sur cet hôte ; settings.json n’est pas modifié. Sans déploiement, les limites de compte ne sont pas affichées. Ce choix sera enregistré."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serve a mostrare nella barra laterale i limiti dell’account e le finestre di contesto di Claude Code e Antigravity. Lo script e i file di configurazione vengono distribuiti in ~/.local/share/uterm/statusline/ su questo host; settings.json non viene modificato. Senza distribuzione, i limiti dell’account non vengono mostrati. Questa scelta verrà salvata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイドバーに Claude Code と Antigravity のアカウント利用上限およびコンテキストウィンドウを表示するために使用します。スクリプトと設定ファイルはこのホストの ~/.local/share/uterm/statusline/ に配置され、settings.json は変更されません。配置しない場合、アカウント利用上限は表示されません。この選択は保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바에 Claude Code와 Antigravity의 계정 한도 및 컨텍스트 창을 표시하는 데 사용됩니다. 스크립트와 설정 파일은 이 호스트의 ~/.local/share/uterm/statusline/에 배포되며 settings.json은 수정되지 않습니다. 배포하지 않으면 계정 한도가 표시되지 않습니다. 이 선택은 저장됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wordt gebruikt om de accountlimieten en contextvensters van Claude Code en Antigravity in de zijbalk te tonen. Het script en de configuratiebestanden worden geïmplementeerd in ~/.local/share/uterm/statusline/ op deze host; settings.json wordt niet gewijzigd. Zonder implementatie worden geen accountlimieten getoond. Deze keuze wordt bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Służy do wyświetlania na pasku bocznym limitów konta i okien kontekstu Claude Code oraz Antigravity. Skrypt i pliki konfiguracyjne są wdrażane w ~/.local/share/uterm/statusline/ na tym hoście; plik settings.json nie jest modyfikowany. Bez wdrożenia limity konta nie są wyświetlane. Ten wybór zostanie zapisany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usado para exibir na barra lateral os limites da conta e as janelas de contexto do Claude Code e do Antigravity. O script e os arquivos de configuração são implantados em ~/.local/share/uterm/statusline/ neste host; o settings.json não é alterado. Sem a implantação, os limites da conta não são exibidos. Esta escolha será salva."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется для отображения на боковой панели лимитов аккаунта и контекстных окон Claude Code и Antigravity. Скрипт и файлы настроек развёртываются в ~/.local/share/uterm/statusline/ на этом хосте; settings.json не изменяется. Без развёртывания лимиты аккаунта не отображаются. Этот выбор будет сохранён."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Används för att visa kontogränser och kontextfönster för Claude Code och Antigravity i sidofältet. Skriptet och konfigurationsfilerna distribueras till ~/.local/share/uterm/statusline/ på den här värden; settings.json ändras inte. Utan distribution visas inga kontogränser. Valet sparas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kenar çubuğunda Claude Code ve Antigravity hesap limitlerini ve bağlam pencerelerini göstermek için kullanılır. Betik ve yapılandırma dosyaları bu sunucudaki ~/.local/share/uterm/statusline/ konumuna dağıtılır; settings.json değiştirilmez. Dağıtılmazsa hesap limitleri gösterilmez. Bu seçim kaydedilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовується для показу на бічній панелі лімітів облікового запису та контекстних вікон Claude Code і Antigravity. Скрипт і файли налаштувань розгортаються в ~/.local/share/uterm/statusline/ на цьому хості; settings.json не змінюється. Без розгортання ліміти облікового запису не показуються. Цей вибір буде збережено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng để hiển thị hạn mức tài khoản và cửa sổ ngữ cảnh của Claude Code và Antigravity ở thanh bên. Tập lệnh và tệp cấu hình được triển khai vào ~/.local/share/uterm/statusline/ trên máy chủ này; settings.json không bị thay đổi. Nếu không triển khai, hạn mức tài khoản sẽ không được hiển thị. Lựa chọn này sẽ được lưu."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用於在側邊欄顯示 Claude Code 與 Antigravity 的帳號額度及上下文視窗。指令碼與設定檔將部署至該主機的 ~/.local/share/uterm/statusline/，不會修改 settings.json。若不部署，將不顯示帳號額度。此選擇將被儲存。"
           }
         }
       }
@@ -336166,6 +337651,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "詢問"
+          }
+        }
+      }
+    },
+    "该主机" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا المضيف"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "diesem Host"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "this host"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "este host"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cet hôte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "questo host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホスト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "deze host"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ten host"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "este host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "этот хост"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "den här värden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bu sunucu"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "цей хост"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "máy chủ này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該主機"
           }
         }
       }
@@ -387412,6 +389003,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新連線"
+          }
+        }
+      }
+    },
+    "重置" : {
+      "comment" : "忘掉记住的回答，下次重新问",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة تعيين"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurücksetzen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réinitialiser"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripristina"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "재설정"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Herstel"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetuj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redefinir"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросить"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Återställ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sıfırla"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скинути"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt lại"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設"
           }
         }
       }

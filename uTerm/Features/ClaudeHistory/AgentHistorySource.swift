@@ -170,14 +170,18 @@ nonisolated enum AgentTranscriptTarget: Hashable, Sendable {
 /// 某一种编码工具（`AgentHistoryTool`）的历史记录在一台主机上怎么找、怎么读。每种工具一份实现
 /// （Claude Code 是 `ClaudeHistorySource`），界面与模型（`AgentHistoryModel`）只认这个协议。
 ///
-/// 只读：实现不能往主机上写任何东西（包括临时文件），唯一的例外是用户在列表里点了「删除」（`delete`）。读到的对话内容只放内存。
+/// 只读：实现不能往主机上写任何东西（包括临时文件），例外只有用户在列表里点了「删除」（`delete`），和用户同意过之后的
+/// 状态栏转接（`prepareStatusLine` 及之后读额度的探针，见 `RemoteInstallConsentCenter`）。读到的对话内容只放内存。
 ///
 /// 记录不是「一个会话一个按行写的文件」的工具（SQLite、压缩过的文件）照样套这几个类型：
 /// `AgentHistorySessionFile.path` 是那份记录的文件，`AgentTranscriptAnchor.lineOffset` 是数据源自己定的位置
 /// （按行写的文件是行的偏移，别的可以是第几条），条目 ID 在一份记录里唯一且稳定即可。
 protocol AgentHistorySource: Actor {
-    /// 装好（或刷新）状态栏转接（`AgentStatusLineBridge`），装好之后起会话的命令带 `--settings`。没有状态栏的工具什么都不做。
-    /// 连上主机、列完会话后调；失败不报（只是拿不到额度）。
+    /// 这台主机上要不要装状态栏转接（有状态栏、而且起得了会话的工具）。要装的才问用户（`RemoteInstallConsentCenter`）。
+    func wantsStatusLine() async -> Bool
+    /// 装好（或刷新）状态栏转接（`AgentStatusLineBridge`），装好之后起会话的命令带 `--settings`；读额度的探针也只在
+    /// 这之后才会往主机上写。没有状态栏的工具什么都不做。
+    /// 列完会话、**用户同意往这台主机上放东西之后**才调（`AgentHistoryModel.prepareStatusLines`）；失败不报（只是拿不到额度）。
     func prepareStatusLine() async
     /// 最近一次状态栏的数据（额度、上下文窗口）；没有为 nil。
     func statusLineSnapshot() async -> AgentStatusLineSnapshot?
@@ -238,6 +242,7 @@ protocol AgentHistorySource: Actor {
 }
 
 extension AgentHistorySource {
+    func wantsStatusLine() async -> Bool { false }
     func prepareStatusLine() async {}
     func statusLineSnapshot() async -> AgentStatusLineSnapshot? { nil }
 
