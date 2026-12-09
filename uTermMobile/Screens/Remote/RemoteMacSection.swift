@@ -613,6 +613,7 @@ struct MacWindowListPage: View {
 
 struct MacTerminalRows: View {
     let directory: RemoteMacDirectory
+    var minColumnWidth: CGFloat = M.cardMinColumnWidth
     let onOpen: (RemoteMacClient, UUID) -> Void
 
     @Environment(\.mAccent) private var accent
@@ -628,7 +629,7 @@ struct MacTerminalRows: View {
         // `pairedMacs` 会补问一次中继。
         if !macs.isEmpty {
             // 和下面主机卡片同一套网格（宽屏两列起、窄屏一列）。Mac 只有几台，不用懒加载。
-            MCardGrid(lazy: false) {
+            MCardGrid(minColumnWidth: minColumnWidth, lazy: false) {
                 ForEach(macs) { mac in
                     row(mac)
                 }

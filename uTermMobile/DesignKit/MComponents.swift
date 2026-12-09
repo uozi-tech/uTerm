@@ -756,6 +756,7 @@ nonisolated func mCardColumns(for width: CGFloat, minColumnWidth: CGFloat = M.ca
 
 struct MCardGrid<Content: View>: View {
     var maxColumns: Int = 3
+    var minColumnWidth: CGFloat = M.cardMinColumnWidth
     /// 关掉懒加载：内容高度一开始就是准的，代价是卡片全部常驻。见 `MCardList.lazy`。
     var lazy: Bool = true
     @ViewBuilder var content: Content
@@ -764,7 +765,7 @@ struct MCardGrid<Content: View>: View {
 
     var body: some View {
         let spacing = mCardSpacing(for: width)
-        let count = mCardColumns(for: width, maxColumns: maxColumns)
+        let count = mCardColumns(for: width, minColumnWidth: minColumnWidth, maxColumns: maxColumns)
         let columns = Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top),
                             count: count)
         Group {

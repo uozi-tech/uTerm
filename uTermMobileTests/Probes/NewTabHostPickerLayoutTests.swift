@@ -4,24 +4,24 @@ import UIKit
 import XCTest
 @testable import uTermMobile
 
-/// 新建终端 / 浏览文件选择框的排版：和主机页同一套卡片网格，宽屏（Duo 展开时抽屉约 686pt 宽）一行两张，
-/// 窄屏（Duo 外屏、分屏）一行一张。卡片位置用 OCR 认主机名读出。
+/// 新建终端 / 浏览文件选择框的排版：和主机页同一套卡片网格，Duo 展开时（抽屉 636pt 宽、内容 604pt，
+/// 2026-12-09 真机截图量的）一行两张，窄屏（Duo 外屏、普通 iPhone 竖屏）一行一张。卡片位置用 OCR 认主机名读出。
 @MainActor
 final class NewTabHostPickerLayoutTests: XCTestCase {
     private let names = ["alpha-host", "bravo-host", "charlie-host", "delta-host"]
 
     func testWideSheetPutsTwoCardsPerRow() async throws {
         defer { MobileProbeWindow.closeAll() }
-        let frames = try await cardFrames(sheetWidth: 686)
-        let columns = mCardColumns(for: 686 - 32)
-        XCTAssertGreaterThanOrEqual(columns, 2, "这么宽应该至少两列（规则同主机页）")
+        let frames = try await cardFrames(sheetWidth: 636)
+        let columns = mCardColumns(for: 636 - 32, minColumnWidth: NewTabHostPicker.minColumnWidth)
+        XCTAssertEqual(columns, 2, "Duo 展开时的抽屉要一行两张")
         assertGrid(frames, columns: columns)
     }
 
     func testNarrowSheetStacksCards() async throws {
         defer { MobileProbeWindow.closeAll() }
-        let frames = try await cardFrames(sheetWidth: 360)
-        XCTAssertEqual(mCardColumns(for: 360 - 32), 1)
+        let frames = try await cardFrames(sheetWidth: 440)
+        XCTAssertEqual(mCardColumns(for: 440 - 32, minColumnWidth: NewTabHostPicker.minColumnWidth), 1)
         assertGrid(frames, columns: 1)
     }
 
