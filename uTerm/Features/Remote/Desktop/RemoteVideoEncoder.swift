@@ -66,6 +66,10 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
     let chroma444: Bool
     /// 开上了长期参考帧（只有低延迟模式支持）。
     let usesLTR: Bool
+    /// Apple Silicon `HEVC_Main10_AutoLevel` 低延迟码控按 Level 5.1 像素率（497,664,000 px/s）校验 `ExpectedFrameRate`：
+    /// `2852×1604` 下写 `120`（548.9M px/s）会触发固件整帧全丢，钳在像素率上限内（如 `108`）时实送 120Hz 零丢帧。
+    static let main10LowLatencyMaxPixelRate = 497_664_000
+    private let clampMain10ExpectedFrameRate: Bool
     private let session: VTCompressionSession
     /// 独立硬编提交串行队列：`VTCompressionSessionEncodeFrame` 在硬件池忙时可能短暂等待数毫秒，隔离出 `link.queue` 后确保 120Hz 滚轮输入与 ACK 永远零阻塞。
     private let encodeQueue = DispatchQueue(label: "com.uozi.uTerm.remote.encode", qos: .userInteractive)
@@ -146,9 +150,13 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
                                               value: Self.profile444(tenBit: tenBit)) == noErr
         }
         self.chroma444 = applied444
+        let clampMain10 = lowLatency && !applied444 && tenBit && codec == .hevc
+        self.clampMain10ExpectedFrameRate = clampMain10
         set(kVTCompressionPropertyKey_RealTime, (purpose == .stream ? kCFBooleanTrue : kCFBooleanFalse)!)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-        set(kVTCompressionPropertyKey_ExpectedFrameRate, frameRate as CFNumber)
+        let initialFrameRate = Self.effectiveExpectedFrameRate(frameRate, width: width, height: height,
+                                                               clampMain10: clampMain10)
+        set(kVTCompressionPropertyKey_ExpectedFrameRate, initialFrameRate as CFNumber)
         if purpose == .stream {
             set(Self.propertyNumberOfCores as CFString, 4 as CFNumber)
         }
@@ -226,8 +234,18 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         if changed { setOnEncodeQueue(kVTCompressionPropertyKey_Quality, quality as CFNumber) }
     }
 
+    static func effectiveExpectedFrameRate(_ frameRate: Int, width: Int, height: Int, clampMain10: Bool) -> Int {
+        let positive = max(1, frameRate)
+        guard clampMain10 else { return positive }
+        let pixels = max(1, width * height)
+        let cap = max(30, main10LowLatencyMaxPixelRate / pixels)
+        return min(positive, cap)
+    }
+
     func setFrameRate(_ frameRate: Int) {
-        setOnEncodeQueue(kVTCompressionPropertyKey_ExpectedFrameRate, frameRate as CFNumber)
+        let clamped = Self.effectiveExpectedFrameRate(frameRate, width: width, height: height,
+                                                      clampMain10: clampMain10ExpectedFrameRate)
+        setOnEncodeQueue(kVTCompressionPropertyKey_ExpectedFrameRate, clamped as CFNumber)
     }
 
     /// 主流的 QP 上限。精修帧在编时先记下，等它编完再生效。
@@ -240,10 +258,12 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
         if apply { setOnEncodeQueue(kVTCompressionPropertyKey_MaxAllowedFrameQP, qp as CFNumber) }
     }
 
-    /// 手机解出了这个长期参考帧。下一次编码时告诉编码器。
+    /// 手机解出了这个长期参考帧。下一次编码时告诉编码器（双路确认幂等去重）。
     func acknowledgeLTR(_ token: UInt64) {
         lock.lock()
-        acknowledgedLTR.append(token)
+        if !acknowledgedLTR.contains(token) {
+            acknowledgedLTR.append(token)
+        }
         hasAcknowledgedLTR = true
         lock.unlock()
     }
@@ -492,9 +512,10 @@ nonisolated enum RemoteEncoderCapabilities {
         let effectiveRate = limits.cores <= 1 && activeStreams > 1
             ? limits.maxPixelRate / Int64(activeStreams) : limits.maxPixelRate
         let pixels = Int64(max(1, width * height))
-        // Apple Silicon 单核媒体引擎名义 MaxEncoderPixelRate 为 497,664,000（4K60）：
-        // Duo 展开态 2852×1604（4.57 Mpx）折合 108.8 fps，之前乘 110 以 1.1% 之差误钳回 60 fps；按 96 fps 门槛既放行 Duo 120Hz，又把单核 4K（60.0）钳在 60Hz。
-        if requested > 60, effectiveRate >= pixels * 96 { return 120 }
+        // Apple Silicon 单核媒体引擎（如 M4）名义 MaxEncoderPixelRate 为 497,664,000（4K60）：
+        // Duo 全画布虚拟屏 2852×1844（5.26 Mpx）折合 94.6 fps，iPad Pro 2752×2064（5.68 Mpx）折合 87.6 fps；
+        // 按 85 fps 门槛放行 Duo / iPad Pro 进入高刷档（M4 单核实测可跑 ~76–85 fps、Pro/Max 多核跑满 120 fps），同时把单核 4K（60.0）钳在 60Hz。
+        if requested > 60, effectiveRate >= pixels * 85 { return 120 }
         if activeStreams > 1, effectiveRate < pixels * 45 { return 30 }
         return requested >= 60 ? 60 : 30
     }

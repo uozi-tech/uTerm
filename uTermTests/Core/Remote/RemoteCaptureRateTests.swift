@@ -48,4 +48,56 @@ final class RemoteCaptureRateTests: XCTestCase {
                                                               frameSize: size), 1, "重叠相加封顶 1")
         XCTAssertEqual(RemoteCaptureRateGovernor.dirtyFraction([], frameSize: .zero), 1, "尺寸不明按整屏")
     }
+
+    func test_two_stage_idle_governor_steps_down_on_micro_noise_and_wakes_immediately_on_user_input() {
+        var governor = RemoteCaptureRateGovernor(fullRate: 120, reducedRate: 60, smallFraction: 0.004,
+                                                 reduceAfterNanos: 2_000 * ms,
+                                                 idleRate: 24, idleFraction: 0.0015, idleAfterNanos: 3_000 * ms)
+        XCTAssertNil(governor.wakeToFullRate(), "已在满帧时重复输入不触发多余的 SCStream IPC")
+
+        // 0.25% 小块打字变化满 2s：降到 60fps，但不进 24fps 深静默档。
+        XCTAssertNil(governor.frame(dirtyFraction: 0.0025, now: 0))
+        XCTAssertEqual(governor.frame(dirtyFraction: 0.0025, now: 2_000 * ms), 60)
+        XCTAssertNil(governor.frame(dirtyFraction: 0.0025, now: 6_000 * ms))
+
+        // 仅剩 0.05% 菜单栏/光标微闪持续满 3s：下探到 24fps 省电。
+        XCTAssertNil(governor.frame(dirtyFraction: 0.0005, now: 7_000 * ms))
+        XCTAssertEqual(governor.frame(dirtyFraction: 0.0005, now: 10_000 * ms), 24)
+
+        // 用户刚碰触控板或敲键：零延迟预唤醒回 120fps，再次连发移动不再重复报。
+        XCTAssertEqual(governor.wakeToFullRate(), 120)
+        XCTAssertNil(governor.wakeToFullRate())
+        XCTAssertEqual(governor.rate, 120)
+    }
+
+    func test_whole_display_skip_filter_drops_empty_dirty_rects_and_identical_micro_surfaces_without_comparing_large_scrolls() {
+        var compareCalls = 0
+        XCTAssertFalse(ScreenCaptureFrameSource.shouldSkipWholeDisplayFrame(
+            hasPreviousFrame: false, dirtyRects: [], dirtyFraction: 0,
+            identicalSurface: { compareCalls += 1; return true }),
+                       "首帧绝不能跳过")
+        XCTAssertEqual(compareCalls, 0)
+
+        XCTAssertTrue(ScreenCaptureFrameSource.shouldSkipWholeDisplayFrame(
+            hasPreviousFrame: true, dirtyRects: [], dirtyFraction: 0,
+            identicalSurface: { compareCalls += 1; return false }),
+                      "dirtyRects 为空时无需逐像素比对直接跳过")
+        XCTAssertEqual(compareCalls, 0)
+
+        XCTAssertFalse(ScreenCaptureFrameSource.shouldSkipWholeDisplayFrame(
+            hasPreviousFrame: true,
+            dirtyRects: [CGRect(x: 0, y: 0, width: 100, height: 100)],
+            dirtyFraction: 0.05,
+            identicalSurface: { compareCalls += 1; return true }),
+                       "大面积滚动 (>= 0.4%) 零比对开销直通")
+        XCTAssertEqual(compareCalls, 0)
+
+        XCTAssertTrue(ScreenCaptureFrameSource.shouldSkipWholeDisplayFrame(
+            hasPreviousFrame: true,
+            dirtyRects: [CGRect(x: 0, y: 0, width: 4, height: 4)],
+            dirtyFraction: 0.0005,
+            identicalSurface: { compareCalls += 1; return true }),
+                      "< 0.4% 微噪点且表面未变时跳过重复编码")
+        XCTAssertEqual(compareCalls, 1)
+    }
 }

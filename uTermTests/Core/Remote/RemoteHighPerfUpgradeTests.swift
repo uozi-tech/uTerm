@@ -382,9 +382,15 @@ final class RemoteHighPerfUpgradeTests: XCTestCase {
         XCTAssertEqual(RemoteEncoderCapabilities.negotiatedFrameRate(width: 2560, height: 1440, requestedMax: 120,
                                                                      limits: limits, activeStreams: 1), 120,
                        "2560×1440@120 在 497M px/s 预算内，应准许 120fps")
+        XCTAssertEqual(RemoteEncoderCapabilities.negotiatedFrameRate(width: 2852, height: 1844, requestedMax: 120,
+                                                                     limits: limits, activeStreams: 1), 120,
+                       "Duo 全画布虚拟屏 2852×1844 在单核 M4（497.66M px/s）上应准许进入高刷档，不能误砍回 60fps")
         XCTAssertEqual(RemoteEncoderCapabilities.negotiatedFrameRate(width: 3840, height: 2160, requestedMax: 120,
                                                                      limits: limits, activeStreams: 1), 60,
                        "4K@120 超出硬件像素率预算，应自动降到 60fps 避免排队拖延")
+        XCTAssertEqual(ScreenCaptureFrameSource.recommendedQueueDepth(frameRate: 120, hasScaler: false), 10)
+        XCTAssertEqual(ScreenCaptureFrameSource.recommendedQueueDepth(frameRate: 60, hasScaler: false), 7)
+        XCTAssertEqual(ScreenCaptureFrameSource.recommendedQueueDepth(frameRate: 60, hasScaler: true), 8)
         XCTAssertEqual(RemoteEncoderCapabilities.negotiatedFrameRate(width: 3840, height: 2160, requestedMax: 60,
                                                                      limits: limits, activeStreams: 2), 30,
                        "单核编码器多路并发超出每路 45fps 预算时应按 Apple 策略钳到 30fps")
@@ -567,5 +573,300 @@ final class RemoteHighPerfUpgradeTests: XCTestCase {
         XCTAssertEqual(CVPixelBufferGetHeight(windowSuperRes.image), 1080)
         XCTAssertEqual(windowSuperRes.region.width, 1.0, accuracy: 0.01)
         XCTAssertEqual(windowSuperRes.region.height, 1.0, accuracy: 0.01)
+    }
+
+    // MARK: - 7. 伴随 UDP 回执/输入快道与动态 4:2:0 主流 + 4:4:4 静止精修
+
+    func test_desktop_control_datagram_roundtrips_ack_batch_and_pointer_move() throws {
+        let acks = [
+            RemoteDesktopAck(sequence: 11, captureNanos: 100_000, decodeMicros: 2_800),
+            RemoteDesktopAck(sequence: 12, captureNanos: 116_666, decodeMicros: 3_100, ltrToken: 7),
+            RemoteDesktopAck(sequence: 13, captureNanos: 133_333, decodeMicros: 0, failed: true),
+        ]
+        let decodedAcks = try RemoteDesktopControlDatagram(
+            decoding: RemoteDesktopControlDatagram.acks(channel: 9, acks).encoded())
+        XCTAssertEqual(decodedAcks, .acks(channel: 9, acks))
+
+        let move = RemoteDesktopControlDatagram.pointerMove(channel: 9, sequence: 42, barrierSequence: 40, x: 0.375, y: 0.625)
+        XCTAssertEqual(try RemoteDesktopControlDatagram(decoding: move.encoded()), move)
+    }
+
+    func test_hevc_main10_420_clamps_expected_framerate_at_2852x1604_120hz_with_zero_encoder_drops() throws {
+        let encoder = try RemoteVideoEncoder(codec: .hevc, width: 2852, height: 1604,
+                                             bitrate: 80_000_000, frameRate: 120,
+                                             tenBit: true, chroma444: false)
+        XCTAssertFalse(encoder.chroma444)
+        var pbOpt: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 2852, 1604, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pbOpt)
+        let pb = try XCTUnwrap(pbOpt)
+        let drops = CounterBox()
+        let encodedCount = CounterBox()
+        for index in 0..<10 {
+            if index > 0 { Thread.sleep(forTimeInterval: 1.0 / 120.0) }
+            let done = expectation(description: "Main10 120Hz frame \(index)")
+            encoder.encode(pb, presentationNanos: DispatchTime.now().uptimeNanoseconds,
+                           forceKeyframe: index == 0, refine: false) { result in
+                switch result {
+                case .success: encodedCount.increment()
+                case .failure: drops.increment()
+                }
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 2)
+        }
+        XCTAssertEqual(drops.get(), 0, "2852×1604 Main10 低延迟硬编在 120Hz 下不应因 Level 5.1 像素率超限丢帧")
+        XCTAssertEqual(encodedCount.get(), 10)
+    }
+
+    @MainActor
+    func test_udp_fast_lane_delivers_acks_and_pointer_moves_while_companion_tcp_is_stalled() async throws {
+        let mac = FakeDesktopMac()
+        let slowHeartbeat = RemoteHeartbeat(pingInterval: 60, replyLimit: 600, probeReplyLimit: 5, peerSilenceLimit: 600)
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false,
+                                      localFeatures: RemoteConstants.localFeatures,
+                                      peerSilenceLimit: slowHeartbeat.peerSilenceLimit,
+                                      desktopEnvironment: mac.environment())
+        server.start()
+        defer { server.stop() }
+        let deadline = Date().addingTimeInterval(5)
+        while server.port == nil && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let proxy = try RemoteFaultProxy(targetPort: try XCTUnwrap(server.port))
+        defer { proxy.stop() }
+        while proxy.port == nil && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let phoneIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 iPhone",
+                                    publicKey: try phoneIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: "127.0.0.1",
+                                                         port: NWEndpoint.Port(rawValue: try XCTUnwrap(proxy.port))!),
+                                     identity: phoneIdentity,
+                                     heartbeat: slowHeartbeat)
+        await client.connect()
+        defer { client.disconnect() }
+
+        let received = CounterBox()
+        let session = RemoteDesktopSession(client: client, maxWidth: 640, maxHeight: 400, maxFrameRate: 120)
+        defer { session.stop() }
+        session.receiver.setHandlers(onImage: { _, _ in received.increment() }, onCursor: { _ in })
+        await session.start()
+        XCTAssertEqual(session.info?.videoDatagrams, true)
+
+        let firstDeadline = Date().addingTimeInterval(3)
+        while received.get() < 1 && Date() < firstDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThanOrEqual(received.get(), 1)
+
+        // 给伴随 TCP 注入 1.4 s 传输阻塞（模拟 Wi-Fi 上 TCP 队头重传卡顿，字节延后有序送达、不破坏流加密序号）：
+        // 若确认与指针移动走 TCP，第 14 帧起在途窗口就会卡满 1.4 s、指针移动也要 1.4 s 才到；
+        // 走伴随 UDP 快道时，22 帧全部确认与指针移动都在发完后 < 300 ms 内即时落定。
+        proxy.setImpairment(RemoteLinkImpairment(delay: 1.40))
+        let before = received.get()
+        let source = try XCTUnwrap(mac.latestSource)
+        for _ in 0..<22 {
+            _ = source.emit()
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        let moveSentAt = Date()
+        session.send(.move(x: 0.25, y: 0.75))
+        session.send(.move(x: 0.80, y: 0.20))
+
+        let burstDeadline = moveSentAt.addingTimeInterval(0.60)
+        while (received.get() < before + 20 || mac.injector.all.last != .move(x: 0.80, y: 0.20)) && Date() < burstDeadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(moveSentAt), 0.60,
+                          "UDP 快道应在 1.4 s TCP 阻塞解除前就把视频确认与指针位置送达")
+        XCTAssertGreaterThanOrEqual(received.get(), before + 20,
+                                    "伴随 TCP 队头阻塞时，UDP 快道确认应持续释放发送端在途名额，实收 \(received.get() - before) 帧")
+        XCTAssertEqual(mac.injector.all.last, .move(x: 0.80, y: 0.20),
+                       "伴随 TCP 队头阻塞时，最新指针坐标应经 UDP 快道立即注入")
+
+        // 等 1.4 s TCP 阻塞排空后恢复正常：积压在 TCP 里的旧 `.move(0.25, 0.75)` 晚到时必须被单调输入序号淘汰，绝不能把光标拉回旧位置；后续按键点击照常生效。
+        proxy.setImpairment(.clean)
+        try? await Task.sleep(for: .milliseconds(1550))
+        XCTAssertEqual(mac.injector.all.last, .move(x: 0.80, y: 0.20), "迟到的旧 TCP .move 不能让指针回跳")
+        session.send(.button(.left, down: true, clickCount: 1, x: 0.80, y: 0.20, modifiers: []))
+        let clickDeadline = Date().addingTimeInterval(2)
+        while mac.injector.all.last != .button(.left, down: true, clickCount: 1, x: 0.80, y: 0.20, modifiers: [])
+                && Date() < clickDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(mac.injector.all.last, .button(.left, down: true, clickCount: 1, x: 0.80, y: 0.20, modifiers: []))
+    }
+
+    @MainActor
+    func test_dynamic_420_mainstream_and_444_sidecar_refine_delivers_fast_420_motion_then_full_444_still_stripes() async throws {
+        guard RemoteVideoEncoder.supportsHEVC444HardwareEncode(tenBit: true),
+              RemoteVideoDecoder.supportsHEVC444TenBitHardwareDecode else {
+            throw XCTSkip("当前机器不支持 HEVC Main44410 硬编硬解")
+        }
+
+        final class StripedHybridSource: RemoteDesktopFrameSource, @unchecked Sendable {
+            let width: Int
+            let height: Int
+            let options: RemoteCaptureOptions
+            private let lock = NSLock()
+            private var onFrame: (@Sendable (CVPixelBuffer, UInt64) -> Void)?
+            private var last420: CVPixelBuffer?
+            private var lastBGRA: CVPixelBuffer?
+            private let to420: RemoteFastFrameScaler
+            private let to444: RemoteFastFrameScaler
+
+            init(width: Int, height: Int, options: RemoteCaptureOptions) throws {
+                self.width = width
+                self.height = height
+                self.options = options
+                to420 = try XCTUnwrap(RemoteFastFrameScaler(
+                    width: width, height: height, outputFormat: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange))
+                to444 = try XCTUnwrap(RemoteFastFrameScaler(
+                    width: width, height: height, outputFormat: kCVPixelFormatType_444YpCbCr10BiPlanarFullRange))
+            }
+
+            func start(onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
+                       onStop: @escaping @Sendable (Error?) -> Void) async throws {
+                lock.withLock { self.onFrame = onFrame }
+                emitStripes(seed: 0)
+            }
+
+            func stop() {
+                lock.withLock { onFrame = nil }
+            }
+
+            func emitStripes(seed: UInt8) {
+                var bgraOpt: CVPixelBuffer?
+                CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+                                    [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &bgraOpt)
+                guard let bgra = bgraOpt else { return }
+                CVPixelBufferLockBaseAddress(bgra, [])
+                let base = CVPixelBufferGetBaseAddress(bgra)!.assumingMemoryBound(to: UInt8.self)
+                let stride = CVPixelBufferGetBytesPerRow(bgra)
+                for y in 0..<height {
+                    for x in 0..<width {
+                        let p = base + y * stride + x * 4
+                        if x % 2 == 0 {
+                            p[0] = 20 &+ seed; p[1] = 30; p[2] = 230; p[3] = 255
+                        } else {
+                            p[0] = 220; p[1] = 210; p[2] = 25 &+ seed; p[3] = 255
+                        }
+                    }
+                }
+                CVPixelBufferUnlockBaseAddress(bgra, [])
+                guard let yuv420 = to420.scale(bgra) else { return }
+                let handler = lock.withLock { () -> (@Sendable (CVPixelBuffer, UInt64) -> Void)? in
+                    last420 = yuv420
+                    lastBGRA = bgra
+                    return onFrame
+                }
+                handler?(yuv420, DispatchTime.now().uptimeNanoseconds)
+            }
+
+            func refinedImage(of frame: CVPixelBuffer) -> CVPixelBuffer? {
+                let bgra = lock.withLock { last420 === frame ? lastBGRA : nil }
+                guard options.stillChroma444, let bgra else { return nil }
+                return to444.scale(bgra)
+            }
+
+            func fetchRefinedImage(of frame: CVPixelBuffer, completion: @escaping @Sendable (CVPixelBuffer?) -> Void) {
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(15)) {
+                    completion(self.refinedImage(of: frame))
+                }
+            }
+        }
+
+        final class DecodedCapture: @unchecked Sendable {
+            let lock = NSLock()
+            var mainFormats: [OSType] = []
+            var sidecarImage: CVPixelBuffer?
+
+            func record(_ image: CVPixelBuffer, _ frame: RemoteDesktopFrame) {
+                lock.withLock {
+                    if frame.flags.contains(.sidecar) {
+                        sidecarImage = image
+                    } else {
+                        mainFormats.append(CVPixelBufferGetPixelFormatType(image))
+                    }
+                }
+            }
+        }
+
+        let mac = FakeDesktopMac()
+        var env = mac.environment()
+        var activeSource: StripedHybridSource?
+        env.makeStreamSource = { _, w, h, opts in
+            let src = try! StripedHybridSource(width: w, height: h, options: opts)
+            activeSource = src
+            return src
+        }
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false,
+                                      localFeatures: RemoteConstants.localFeatures,
+                                      desktopEnvironment: env)
+        server.start()
+        defer { server.stop() }
+        let deadline = Date().addingTimeInterval(5)
+        while server.port == nil && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let phoneIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 iPhone",
+                                    publicKey: try phoneIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: "127.0.0.1",
+                                                         port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+                                     identity: phoneIdentity)
+        await client.connect()
+        defer { client.disconnect() }
+
+        let capture = DecodedCapture()
+        let session = RemoteDesktopSession(client: client, maxWidth: 256, maxHeight: 256, maxFrameRate: 120)
+        defer { session.stop() }
+        session.receiver.setHandlers(onImage: { image, frame in capture.record(image, frame) }, onCursor: { _ in })
+        await session.start()
+        XCTAssertEqual(session.info?.chroma444, true)
+        XCTAssertEqual(activeSource?.options.chroma444, false, "主流应跑低延迟 10-bit 4:2:0")
+        XCTAssertEqual(activeSource?.options.stillChroma444, true, "静止旁路精修应启用 10-bit 4:4:4")
+
+        activeSource?.emitStripes(seed: 5)
+        let refineDeadline = Date().addingTimeInterval(4)
+        while capture.lock.withLock({ capture.sidecarImage == nil }) && Date() < refineDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let mainFormats = capture.lock.withLock { capture.mainFormats }
+        let sidecar = try XCTUnwrap(capture.lock.withLock { capture.sidecarImage }, "静止 300ms 后应收到 4:4:4 旁路精修帧")
+        XCTAssertFalse(mainFormats.isEmpty)
+        XCTAssertTrue(mainFormats.allSatisfy { $0 == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange },
+                      "运动主流帧应全部解为 10-bit 4:2:0 (x420)，实际 \(mainFormats)")
+        XCTAssertEqual(CVPixelBufferGetPixelFormatType(sidecar), kCVPixelFormatType_444YpCbCr10BiPlanarFullRange,
+                       "静止旁路精修帧应解为全色度 10-bit 4:4:4 (xf44)")
+
+        var transferOpt: VTPixelTransferSession?
+        VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transferOpt)
+        let transfer = try XCTUnwrap(transferOpt)
+        var restoredOpt: CVPixelBuffer?
+        CVPixelBufferCreate(nil, CVPixelBufferGetWidth(sidecar), CVPixelBufferGetHeight(sidecar),
+                            kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &restoredOpt)
+        let restored = try XCTUnwrap(restoredOpt)
+        XCTAssertEqual(VTPixelTransferSessionTransferImage(transfer, from: sidecar, to: restored), noErr)
+        CVPixelBufferLockBaseAddress(restored, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(restored, .readOnly) }
+        let outBase = CVPixelBufferGetBaseAddress(restored)!.assumingMemoryBound(to: UInt8.self)
+        let outStride = CVPixelBufferGetBytesPerRow(restored)
+        let row = outBase + (CVPixelBufferGetHeight(restored) / 2) * outStride
+        let evenRed = Int(row[100 * 4 + 2]), oddRed = Int(row[101 * 4 + 2])
+        let evenBlue = Int(row[100 * 4 + 0]), oddBlue = Int(row[101 * 4 + 0])
+        XCTAssertGreaterThan(evenRed - oddRed, 150, "4:4:4 旁路精修必须恢复 1px 彩条红分量锐度")
+        XCTAssertGreaterThan(oddBlue - evenBlue, 150, "4:4:4 旁路精修必须恢复 1px 彩条蓝分量锐度")
     }
 }

@@ -35,16 +35,25 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private let frameRate: Int
     private let tenBit: Bool
     private let chroma444: Bool
+    /// 主流输出 10-bit 4:2:0 时，静止精修是否从保留的最新原始 BGRA 采集重出 10-bit 4:4:4（`xf44`）。
+    private let stillChroma444: Bool
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.capture", qos: .userInteractive)
+    private let refineWorkQueue = DispatchQueue(label: "com.uozi.uTerm.remote.refine", qos: .userInitiated)
     private let lock = NSLock()
+    private let refineScaleLock = NSLock()
     private var stream: SCStream?
+    private var contentFilter: SCContentFilter?
+    private var currentContentFraction = CGSize(width: 1, height: 1)
     /// 采集尺寸比视频大或需 4:4:4 转换时挂上。非整数倍缩小 / 区域裁剪优先走 `metalScaler`（实时线性光 Lanczos-3，
     /// 约 1.6 ms）；1:1 格式转换走 `fastScaler`（专用像素转换硬件，GPU≈0）；两者都不可用时回退 `scaler`（Core Image）。
     private var scaler: RemoteFrameScaler?
     private var metalScaler: RemoteMetalLanczosScaler?
     private var fastScaler: RemoteFastFrameScaler?
-    /// `scaler` 的一份，给精修用（`refinedImage` 在别的队列上调）。受 `lock` 保护。
+    /// `scaler` 及 4:4:4 静止精修缩放器（`refinedImage` 在 `link.queue` 上调用，独立实例避免与采集队列争用）。
     private var refineScaler: RemoteFrameScaler?
+    private var stillRefineMetalScaler: RemoteMetalLanczosScaler?
+    private var stillRefineFastScaler: RemoteFastFrameScaler?
+    private var stillRefineFallbackScaler: RemoteFrameScaler?
     /// 最后交出去的那帧（缩过的）与它的原始采集：精修时据此重缩。受 `lock` 保护。
     private var lastScaled: CVPixelBuffer?
     private var lastRaw: CVPixelBuffer?
@@ -81,23 +90,40 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     static let listingLimit: Duration = .seconds(2)
     static let listingRetry: Duration = .milliseconds(25)
 
-    init(display: RemoteDesktopDisplay, width: Int, height: Int, tenBit: Bool, chroma444: Bool = false, frameRate: Int = 60) {
+    init(display: RemoteDesktopDisplay, width: Int, height: Int, tenBit: Bool, chroma444: Bool = false,
+         stillChroma444: Bool = false, frameRate: Int = 60) {
         self.display = display
         self.width = width
         self.height = height
         self.tenBit = tenBit
         self.chroma444 = chroma444
+        self.stillChroma444 = stillChroma444 && !chroma444
         self.frameRate = frameRate
         governor = Self.makeGovernor(frameRate: frameRate)
     }
 
     /// 4K/5K 大屏上单栏终端滚动或挪小窗口往往只占整屏 1%–6%：原先 8% 阈值 + 1s 降 30fps 会让常规滚动与
-    /// 带状态栏微动的桌面长期卡在 30–53fps。仅在 <0.4% 的纯微噪点持续 3s 时才降档（高刷会话降到 60fps 保手感）。
+    /// 带状态栏微动的桌面长期卡在 30–53fps。`< 0.4%` 小变化满 3s 先降到 60/30fps，若仅剩 `< 0.15%` 菜单栏/光标纯微闪
+    /// 持续满 3s 再下探到 24/20fps 省电，一旦用户触控/按键（`noteUserInput`）或变化 `>= 0.4%` 立即回满帧。
     private static func makeGovernor(frameRate: Int) -> RemoteCaptureRateGovernor {
         RemoteCaptureRateGovernor(fullRate: frameRate,
                                   reducedRate: frameRate >= 90 ? 60 : RemoteCaptureRateGovernor.reducedRate,
                                   smallFraction: 0.004,
-                                  reduceAfterNanos: 3_000_000_000)
+                                  reduceAfterNanos: 3_000_000_000,
+                                  idleRate: frameRate >= 90 ? 24 : 20,
+                                  idleFraction: 0.0015,
+                                  idleAfterNanos: 3_000_000_000)
+    }
+
+    /// 整屏采集是否应跳过未真正变化的一帧：
+    /// 1) 首帧绝不跳过；2) `dirtyRects` 明确为空时直接跳过；3) `< 0.4%` 微噪点帧若 `IOSurface` 种子或像素完全未变也直接跳过，
+    /// 避免菜单栏读数/合成器空拍驱动 60fps 重复编码与手机硬解空转，同时让大面积滚动（`>= 0.4%`）零比对开销直通。
+    static func shouldSkipWholeDisplayFrame(hasPreviousFrame: Bool, dirtyRects: [CGRect]?, dirtyFraction: Double?,
+                                            identicalSurface: () -> Bool) -> Bool {
+        guard hasPreviousFrame else { return false }
+        if let dirtyRects, dirtyRects.isEmpty { return true }
+        if (dirtyFraction ?? 1) < 0.004, identicalSurface() { return true }
+        return false
     }
 
     static func outputPixelFormat(tenBit: Bool, chroma444: Bool) -> OSType {
@@ -120,19 +146,29 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         var scaler: RemoteFrameScaler?
         var metalScaler: RemoteMetalLanczosScaler?
         var fastScaler: RemoteFastFrameScaler?
+        var stillMetalScaler: RemoteMetalLanczosScaler?
+        var stillFastScaler: RemoteFastFrameScaler?
+        var stillFallbackScaler: RemoteFrameScaler?
     }
 
     private func makeScalers(displayPixels: CGSize, width: Int, height: Int) -> ScalerBundle {
         let outputFormat = Self.outputPixelFormat(tenBit: tenBit, chroma444: chroma444)
         let capture = RemoteDesktopGeometry.captureSize(displayPixels: displayPixels, stream: (width, height))
         // SCStream 原生只出 BGRA / l10r / 420v / 420f / x420，不出 4:4:4 的 xf44 / 444f；
-        // 开启 4:4:4 时固定采 BGRA，经专用缩放硬件或 Metal 线性光 Lanczos-3 转成全色度表面。
+        // 当主流跑 4:2:0 且采集尺寸正好等于视频尺寸（1:1 原生/虚拟屏）时，运动期直接让 SCStream 硬件零拷贝出 x420，
+        // 省掉每帧 21 MB BGRA 合成与 VTPixelTransferSession 转换开销；静止满 300 ms 触发旁路精修时再按需经 SCScreenshotManager 单拍一张无损 BGRA 转 xf44。
         let needsScaler = capture != (width, height) || chroma444
         let scaler = needsScaler ? RemoteFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
         let metalScaler = scaler != nil ? RemoteMetalLanczosScaler(width: width, height: height, outputFormat: outputFormat) : nil
         let fastScaler = scaler != nil ? RemoteFastFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
+        let stillFormat = Self.outputPixelFormat(tenBit: tenBit, chroma444: true)
+        let stillMetal = (stillChroma444 && needsScaler)
+            ? RemoteMetalLanczosScaler(width: width, height: height, outputFormat: stillFormat) : nil
+        let stillFast = stillChroma444 ? RemoteFastFrameScaler(width: width, height: height, outputFormat: stillFormat) : nil
+        let stillFallback = stillChroma444 ? RemoteFrameScaler(width: width, height: height, outputFormat: stillFormat) : nil
         return ScalerBundle(capture: capture, outputFormat: outputFormat,
-                            scaler: scaler, metalScaler: metalScaler, fastScaler: fastScaler)
+                            scaler: scaler, metalScaler: metalScaler, fastScaler: fastScaler,
+                            stillMetalScaler: stillMetal, stillFastScaler: stillFast, stillFallbackScaler: stillFallback)
     }
 
     func start(onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
@@ -168,14 +204,20 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         // 采集）：再留 1 张余量，否则表面池被占满时 SCK 会停住不出帧。余量从 2 张减到 1 张：5K 虚拟屏上每张
         // 采集表面约 30 MB（10-bit），mini 上 uTerm + WindowServer 的常驻内存因此少约 60 MB。
         // 按窗口采集时这里还拿着上一张做比对，多留 1 张。
-        configuration.queueDepth = frameRate > 60
-            ? 8 : ((scaler != nil ? 6 : 5) + (display.windowID != nil ? 1 : 0))
+        // 整屏与窗口路径都持有 `previousCapture` 做未变化帧去重，加上编码器双槽、待编 `pending` 与 WindowServer 合成余量：
+        // 60Hz 给 7–8 张、120Hz 给 10 张（零拷贝 x420 每张仅约 8 MB，比旧 BGRA 6 张总内存还省一半），杜绝表面池见底每 3 拍漏 1 帧掉到 40fps。
+        configuration.queueDepth = Self.recommendedQueueDepth(frameRate: frameRate, hasScaler: scaler != nil)
         configuration.showsCursor = false
         configuration.scalesToFit = true
         configuration.capturesAudio = false
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         let frameSize = CGSize(width: configuration.width, height: configuration.height)
-        lock.withLock { refineScaler = scaler }
+        lock.withLock {
+            refineScaler = scaler
+            stillRefineMetalScaler = bundle.stillMetalScaler
+            stillRefineFastScaler = bundle.stillFastScaler
+            stillRefineFallbackScaler = bundle.stillFallbackScaler
+        }
         queue.sync {
             self.scaler = scaler
             self.metalScaler = metalScaler
@@ -185,8 +227,12 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             self.baseCaptureSize = (configuration.width, configuration.height)
         }
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        install(stream: stream, onFrame: onFrame, onStop: onStop)
+        install(stream: stream, filter: filter, onFrame: onFrame, onStop: onStop)
         try await stream.startCapture()
+    }
+
+    static func recommendedQueueDepth(frameRate: Int, hasScaler: Bool) -> Int {
+        frameRate > 60 ? 10 : (hasScaler ? 8 : 7)
     }
 
     /// 只含这一个窗口的 filter。窗口刚被提到最前、刚换了桌面时列表里可能还没有它：同显示器一样等一会儿。
@@ -231,18 +277,23 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         return SCContentFilter(display: target, excludingWindows: [])
     }
 
-    private func install(stream: SCStream, onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
+    private func install(stream: SCStream, filter: SCContentFilter,
+                         onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
                          onStop: @escaping @Sendable (Error?) -> Void) {
         lock.lock(); defer { lock.unlock() }
         self.onFrame = onFrame
         self.onStop = onStop
         self.stream = stream
+        self.contentFilter = filter
+        self.currentContentFraction = CGSize(width: 1, height: 1)
     }
 
     func stop() {
         lock.lock()
         let stream = self.stream
         self.stream = nil
+        self.contentFilter = nil
+        self.currentContentFraction = CGSize(width: 1, height: 1)
         onFrame = nil
         onStop = nil
         lastScaled = nil
@@ -287,7 +338,27 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             if unchanged { return }
             adjustRate(dirtyFraction: 1, stream: stream, now: nanos)
         } else {
-            adjustRate(attachments.first, stream: stream, now: nanos)
+            let rects = (attachments.first?[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0) }
+            let fraction = rects.map { RemoteCaptureRateGovernor.dirtyFraction($0, frameSize: captureFrameSize) }
+            let currentSeed = CVPixelBufferGetIOSurface(captured).map { IOSurfaceGetSeed($0.takeUnretainedValue()) }
+            let previous = previousCapture
+            let prevSeed = previousSurfaceSeed
+            if Self.shouldSkipWholeDisplayFrame(
+                hasPreviousFrame: previous != nil,
+                dirtyRects: rects,
+                dirtyFraction: fraction,
+                identicalSurface: {
+                    guard let previous else { return false }
+                    return RemoteFrameCompare.identical(previous, previousSeed: prevSeed,
+                                                        captured, currentSeed: currentSeed)
+                }
+            ) {
+                adjustRate(dirtyFraction: 0, stream: stream, now: nanos)
+                return
+            }
+            previousCapture = captured
+            previousSurfaceSeed = currentSeed
+            adjustRate(dirtyFraction: fraction, stream: stream, now: nanos)
         }
         deliver(captured, nanos: nanos)
     }
@@ -325,10 +396,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         lock.lock()
         let handler = onFrame
         if scaler != nil {
-            // 只有退回快缩做缩小时，精修才需要拿着原始采集走 Core Image Lanczos 重缩；
-            // Metal Lanczos 直出与 4:4:4 一比一转换都不再多占一张 4K 采集表面。
-            lastScaled = usedFastDownscale ? image : nil
-            lastRaw = usedFastDownscale ? captured : nil
+            // 退回快缩做缩小时，或主流跑 4:2:0、静止精修需要从最新原始 BGRA 重出 4:4:4 时，保留最新一张原始采集引用。
+            let holdForStill = usedFastDownscale || stillChroma444
+            lastScaled = holdForStill ? image : nil
+            lastRaw = holdForStill ? captured : nil
             lastRegion = region
             lastCrop = crop
         }
@@ -341,10 +412,115 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         let raw = lastScaled === frame ? lastRaw : nil
         let region = lastRegion, crop = lastCrop
         let scaler = refineScaler
+        let wants444 = stillChroma444
+        let targetW = width, targetH = height
         lock.unlock()
-        guard let raw, let scaler, let refined = scaler.scale(raw, crop: crop) else { return nil }
-        RemoteFrameRegionTag.set(region, on: refined)
-        return refined
+        guard let raw else { return nil }
+        if wants444 {
+            return convertStillBGRAto444(raw, targetW: targetW, targetH: targetH, region: region, crop: crop)
+        }
+        return refineScaleLock.withLock {
+            guard let scaler, let refined = scaler.scale(raw, crop: crop) else { return nil }
+            RemoteFrameRegionTag.set(region, on: refined)
+            return refined
+        }
+    }
+
+    func fetchRefinedImage(of frame: CVPixelBuffer, completion: @escaping @Sendable (CVPixelBuffer?) -> Void) {
+        let state = lock.withLock {
+            (hasHeldRaw: lastScaled === frame && lastRaw != nil,
+             wants444: stillChroma444,
+             hasScaler: refineScaler != nil,
+             active: stream != nil,
+             filter: contentFilter,
+             isWindow: display.windowID != nil,
+             contentFraction: currentContentFraction)
+        }
+        if state.hasHeldRaw {
+            refineWorkQueue.async { [weak self] in
+                completion(self?.refinedImage(of: frame))
+            }
+            return
+        }
+        guard state.wants444, !state.hasScaler, state.active, let filter = state.filter else {
+            completion(nil)
+            return
+        }
+        if state.isWindow,
+           abs(state.contentFraction.width - 1) > 0.01 || abs(state.contentFraction.height - 1) > 0.01 {
+            completion(nil)
+            return
+        }
+        let targetW = CVPixelBufferGetWidth(frame)
+        let targetH = CVPixelBufferGetHeight(frame)
+        guard targetW > 0, targetH > 0 else {
+            completion(nil)
+            return
+        }
+        let shotConfig = SCStreamConfiguration()
+        shotConfig.width = targetW
+        shotConfig.height = targetH
+        shotConfig.pixelFormat = kCVPixelFormatType_32BGRA
+        shotConfig.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+        shotConfig.colorSpaceName = CGColorSpace.displayP3
+        shotConfig.showsCursor = false
+        shotConfig.scalesToFit = true
+        shotConfig.capturesAudio = false
+        SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: shotConfig) { [weak self] sampleBuffer, _ in
+            guard let self,
+                  let sampleBuffer, CMSampleBufferIsValid(sampleBuffer),
+                  let bgra = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                completion(nil)
+                return
+            }
+            self.refineWorkQueue.async {
+                let isActive = self.lock.withLock { self.stream != nil }
+                guard isActive else {
+                    completion(nil)
+                    return
+                }
+                completion(self.convertStillBGRAto444(bgra, targetW: targetW, targetH: targetH, region: nil, crop: nil))
+            }
+        }
+    }
+
+    private func convertStillBGRAto444(_ raw: CVPixelBuffer, targetW: Int, targetH: Int,
+                                       region: RemoteDesktopRegion?, crop: CGRect?) -> CVPixelBuffer? {
+        let (stillMetal, stillFast, stillFallback, tenBit) = lock.withLock {
+            (stillRefineMetalScaler, stillRefineFastScaler, stillRefineFallbackScaler, self.tenBit)
+        }
+        return refineScaleLock.withLock {
+            let downscaled = CVPixelBufferGetWidth(raw) != targetW || CVPixelBufferGetHeight(raw) != targetH || crop != nil
+            let stillFormat = Self.outputPixelFormat(tenBit: tenBit, chroma444: true)
+            let refined: CVPixelBuffer?
+            if downscaled {
+                let metal = (stillMetal?.width == targetW && stillMetal?.height == targetH)
+                    ? stillMetal : RemoteMetalLanczosScaler(width: targetW, height: targetH, outputFormat: stillFormat)
+                refined = metal?.scale(raw, crop: crop)
+            } else {
+                let fast = (stillFast?.width == targetW && stillFast?.height == targetH)
+                    ? stillFast : RemoteFastFrameScaler(width: targetW, height: targetH, outputFormat: stillFormat)
+                if let converted = fast?.scale(raw, crop: crop) {
+                    refined = converted
+                } else {
+                    let fb = (stillFallback?.width == targetW && stillFallback?.height == targetH)
+                        ? stillFallback : RemoteFrameScaler(width: targetW, height: targetH, outputFormat: stillFormat)
+                    refined = fb?.scale(raw, crop: crop)
+                }
+            }
+            guard let refined else { return nil }
+            RemoteFrameRegionTag.set(region, on: refined)
+            return refined
+        }
+    }
+
+    func noteUserInput() {
+        queue.async { [self] in
+            guard let rate = governor.wakeToFullRate(), let configuration else { return }
+            configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
+            let stream = lock.withLock { self.stream }
+            stream?.updateConfiguration(configuration) { _ in }
+        }
     }
 
     /// 窗口改了大小：同一条采集流接着用，只把目标和输出尺寸换掉（`SCStream.updateConfiguration`），不重开。
@@ -362,6 +538,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             configuration.height = scaler != nil ? bundle.capture.height : height
             configuration.pixelFormat = scaler != nil ? kCVPixelFormatType_32BGRA : bundle.outputFormat
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
+            configuration.queueDepth = Self.recommendedQueueDepth(frameRate: frameRate, hasScaler: scaler != nil)
             governor = Self.makeGovernor(frameRate: frameRate)
             self.scaler = scaler
             self.metalScaler = bundle.metalScaler
@@ -380,10 +557,14 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             cachedUnionLookup = nil
             lock.lock()
             refineScaler = scaler
+            stillRefineMetalScaler = bundle.stillMetalScaler
+            stillRefineFastScaler = bundle.stillFastScaler
+            stillRefineFallbackScaler = bundle.stillFallbackScaler
             lastScaled = nil
             lastRaw = nil
             lastRegion = nil
             lastCrop = nil
+            currentContentFraction = CGSize(width: 1, height: 1)
             let stream = self.stream
             lock.unlock()
             guard let stream else { return }
@@ -483,6 +664,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             display.pixelHeight = max(2, Int((geometry.bounds.height * backingScale).rounded()) & ~1)
         }
         lock.lock()
+        currentContentFraction = geometry.contentFraction
         let handler = onGeometry
         lock.unlock()
         handler?(geometry)

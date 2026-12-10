@@ -7,6 +7,8 @@ import Observation
 nonisolated struct RemoteCaptureOptions: Equatable, Sendable {
     var tenBit: Bool
     var chroma444: Bool = false
+    /// 主流跑低延迟 10-bit 4:2:0 时，静止旁路精修是否从原始 BGRA 采集重出 10-bit 4:4:4 全色度画面。
+    var stillChroma444: Bool = false
     var frameRate: Int = 60
 }
 
@@ -139,7 +141,8 @@ struct RemoteDesktopEnvironment {
             },
             makeStreamSource: { display, width, height, options in
                 ScreenCaptureFrameSource(display: display, width: width, height: height, tenBit: options.tenBit,
-                                         chroma444: options.chroma444, frameRate: options.frameRate)
+                                         chroma444: options.chroma444, stillChroma444: options.stillChroma444,
+                                         frameRate: options.frameRate)
             },
             makeInjector: { display, independent in RemoteEventInjector.live(display: display, independent: independent) },
             cursorLocation: { CGEvent(source: nil)?.location },

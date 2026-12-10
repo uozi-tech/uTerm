@@ -974,10 +974,14 @@ extension RemoteHostConnection {
         }
         let pointerLocation: (@Sendable () -> CGPoint?)? = ownsPointer
             ? { @Sendable [weak injector] in injector?.virtualPointer } : environment.cursorLocation
+        // 开启旁路精修时主流走低延迟 10-bit 4:2:0（大幅降低手机硬解耗时与运动帧体积），画面静止后由旁路补发 10-bit 4:4:4 全色度精修帧。
+        let streamChroma444 = chroma444 && !sidecar
         let negotiatedFrameRate = RemoteEncoderCapabilities.negotiatedFrameRate(
-            codec: request.codec, width: size.width, height: size.height, tenBit: sidecar, chroma444: chroma444,
+            codec: request.codec, width: size.width, height: size.height, tenBit: sidecar, chroma444: streamChroma444,
             requestedMax: request.maxFrameRate)
-        let captureOptions = RemoteCaptureOptions(tenBit: sidecar, chroma444: chroma444, frameRate: negotiatedFrameRate)
+        let captureOptions = RemoteCaptureOptions(tenBit: sidecar, chroma444: streamChroma444,
+                                                  stillChroma444: chroma444 && sidecar,
+                                                  frameRate: negotiatedFrameRate)
         let streamer = RemoteDesktopStreamer(
             link: link, channel: channel, codec: request.codec, width: size.width, height: size.height, display: display,
             sidecarRefine: sidecar, chroma444: chroma444, fullFrameRate: captureOptions.frameRate,

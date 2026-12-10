@@ -26,11 +26,22 @@ nonisolated protocol RemoteVideoDatagramChannel: AnyObject, Sendable {
     /// 手机：开始收声音。回调在内部队列上；第二个参数是桌面通道号。
     func startAudioReceiving(onFrame: @escaping @Sendable (Data, UInt32) -> Void)
     func stopAudioReceiving()
+    /// 手机：经 UDP 控制快道即时回传最近几帧解码确认，避开伴随 TCP 队头阻塞。
+    func sendDesktopAcks(_ acks: [RemoteDesktopAck], channel: UInt32)
+    /// 手机：经 UDP 控制快道即时发送最新指针位置（带单调输入序号与按键屏障序号，兼顾因果顺序与防乱序回跳）。
+    func sendDesktopPointerMove(sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float, channel: UInt32)
+    /// Mac：在 `startVideoSending` 传入的 `callbackQueue` 上接收 UDP 快道发来的确认与指针移动。
+    func setDesktopControlHandlers(onAck: (@Sendable (RemoteDesktopAck) -> Void)?,
+                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?)
 }
 
 nonisolated extension RemoteVideoDatagramChannel {
     var isVideoSendBacklogged: Bool { false }
     func setVideoDrainHandler(_ handler: (@Sendable () -> Void)?) {}
+    func sendDesktopAcks(_ acks: [RemoteDesktopAck], channel: UInt32) {}
+    func sendDesktopPointerMove(sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float, channel: UInt32) {}
+    func setDesktopControlHandlers(onAck: (@Sendable (RemoteDesktopAck) -> Void)?,
+                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?) {}
 }
 
 /// 把一条数据报路径变成 `RemoteLink` 要的可靠字节流，并在旁边开一条不可靠的视频通道。
@@ -87,6 +98,8 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
     private var videoCallbackQueue: DispatchQueue?
     private var onLinkState: (@Sendable (RemoteLinkState) -> Void)?
     private var onExpired: (@Sendable ([UInt32]) -> Void)?
+    private var onDesktopAck: (@Sendable (RemoteDesktopAck) -> Void)?
+    private var onDesktopPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?
     private var lastLinkState: UInt64 = 0
     private var nextProbe: UInt64?
     private let backlogLock = NSLock()
@@ -309,8 +322,40 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             videoBuffer = RemoteVideoSendBuffer()
             onLinkState = nil
             onExpired = nil
+            onDesktopAck = nil
+            onDesktopPointerMove = nil
             nextProbe = nil
             syncVideoBacklog(active: false)
+        }
+    }
+
+    func sendDesktopAcks(_ acks: [RemoteDesktopAck], channel: UInt32) {
+        guard !acks.isEmpty else { return }
+        let payload = RemoteDesktopControlDatagram.acks(channel: channel, acks).encoded()
+        queue.async { [self] in
+            guard !isStopped else { return }
+            pacer.enqueue(.desktopControl, payload, priority: .control)
+            pump()
+            rearm()
+        }
+    }
+
+    func sendDesktopPointerMove(sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float, channel: UInt32) {
+        let payload = RemoteDesktopControlDatagram.pointerMove(
+            channel: channel, sequence: sequence, barrierSequence: barrierSequence, x: x, y: y).encoded()
+        queue.async { [self] in
+            guard !isStopped else { return }
+            pacer.enqueue(.desktopControl, payload, priority: .control)
+            pump()
+            rearm()
+        }
+    }
+
+    func setDesktopControlHandlers(onAck: (@Sendable (RemoteDesktopAck) -> Void)?,
+                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?) {
+        queue.async { [self] in
+            onDesktopAck = onAck
+            onDesktopPointerMove = onPointerMove
         }
     }
 
@@ -392,6 +437,20 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             guard let onAudioFrame, opened.payload.count > 4 else { return }
             let channel = opened.payload.prefix(4).reduce(0) { $0 << 8 | UInt32($1) }
             onAudioFrame(Data(opened.payload.dropFirst(4)), channel)
+        case .desktopControl:
+            guard let control = try? RemoteDesktopControlDatagram(decoding: opened.payload) else { return }
+            switch control {
+            case let .acks(channel, acks):
+                guard channel == videoChannel, let onDesktopAck, let videoCallbackQueue else { break }
+                videoCallbackQueue.async {
+                    for ack in acks { onDesktopAck(ack) }
+                }
+            case let .pointerMove(channel, sequence, barrierSequence, x, y):
+                guard channel == videoChannel, let onDesktopPointerMove, let videoCallbackQueue else { break }
+                videoCallbackQueue.async {
+                    onDesktopPointerMove(sequence, barrierSequence, x, y)
+                }
+            }
         case .pathCheck:
             break
         }

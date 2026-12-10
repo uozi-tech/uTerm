@@ -34,10 +34,12 @@ nonisolated enum RemoteDatagramKind: UInt8, Sendable {
     case pathCheck = 6
     /// 声音包：`[u32 桌面通道][RemoteDesktopAudioFrame]`。不重传，丢包靠包里的冗余补。老版本解不出这个种类，直接丢掉。
     case audio = 7
+    /// 桌面高频反向控制快道（手机 → Mac）：视频确认批次与最新指针坐标（`RemoteDesktopControlDatagram`），避开局域网伴随 TCP 的队头阻塞。老版本解不出这个种类，直接丢掉。
+    case desktopControl = 8
 
     /// 视频用会话密钥派生的密钥，其余用信令派生的密钥。信令密钥只由两端长期密钥和随机数决定，
     /// 长期密钥日后泄露就能解开录下来的流量；会话密钥有临时密钥参与，所以画面不能用前者加密。
-    var usesMediaKey: Bool { self == .media || self == .mediaNack || self == .audio }
+    var usesMediaKey: Bool { self == .media || self == .mediaNack || self == .audio || self == .desktopControl }
 }
 
 /// 一个方向一把密钥。

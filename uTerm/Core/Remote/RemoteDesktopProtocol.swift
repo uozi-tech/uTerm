@@ -569,6 +569,73 @@ nonisolated struct RemoteDesktopAck: Equatable, Sendable {
     }
 }
 
+/// 手机 → Mac（经伴随 / 直连 UDP `.desktopControl`）：低延迟回执与最新指针位置快道，避开内核 TCP 重传与延迟确认造成的 `p95` 长尾。
+///
+/// - `acks`：带最近 1–4 帧确认的滑动窗口，Wi-Fi 偶发丢 1–2 个 UDP 包也能在下一帧立即补齐；同时可靠通道仍保底发送，发送端按序号幂等去重。
+/// - `pointerMove`：带单调输入序号与最近非移动屏障序号的最新指针位置；若可靠通道尚未落地前序按键/点击屏障则暂不抢跑以保拖拽因果顺序，屏障已满足时立即生效，迟到的旧 TCP `.move` 自动跳过不回跳。
+nonisolated enum RemoteDesktopControlDatagram: Equatable, Sendable {
+    static let maxAckBatch = 4
+
+    case acks(channel: UInt32, [RemoteDesktopAck])
+    case pointerMove(channel: UInt32, sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float)
+
+    private enum Tag: UInt8 {
+        case acks = 1
+        case pointerMove = 2
+    }
+
+    func encoded() -> Data {
+        switch self {
+        case let .acks(channel, list):
+            let clipped = Array(list.suffix(Self.maxAckBatch))
+            var writer = RemoteByteWriter(capacity: 6 + clipped.count * 26)
+            writer.u8(Tag.acks.rawValue)
+            writer.u32(channel)
+            writer.u8(UInt8(clipped.count))
+            for ack in clipped {
+                let bytes = ack.encoded()
+                writer.u8(UInt8(bytes.count))
+                writer.bytes(bytes)
+            }
+            return writer.data
+        case let .pointerMove(channel, sequence, barrierSequence, x, y):
+            var writer = RemoteByteWriter(capacity: 21)
+            writer.u8(Tag.pointerMove.rawValue)
+            writer.u32(channel)
+            writer.u32(sequence)
+            writer.u32(barrierSequence)
+            writer.f32(x)
+            writer.f32(y)
+            return writer.data
+        }
+    }
+
+    init(decoding payload: Data) throws {
+        var reader = RemoteByteReader(payload)
+        guard let tag = Tag(rawValue: try reader.u8()) else { throw RemoteProtocolError.malformedMessage }
+        let channel = try reader.u32()
+        switch tag {
+        case .acks:
+            let count = Int(try reader.u8())
+            guard count > 0, count <= Self.maxAckBatch else { throw RemoteProtocolError.malformedMessage }
+            var list: [RemoteDesktopAck] = []
+            list.reserveCapacity(count)
+            for _ in 0..<count {
+                let len = Int(try reader.u8())
+                let slice = try reader.bytes(len)
+                list.append(try RemoteDesktopAck(decoding: slice))
+            }
+            self = .acks(channel: channel, list)
+        case .pointerMove:
+            let sequence = try reader.u32()
+            let barrierSequence = try reader.u32()
+            let x = try reader.f32()
+            let y = try reader.f32()
+            self = .pointerMove(channel: channel, sequence: sequence, barrierSequence: barrierSequence, x: x, y: y)
+        }
+    }
+}
+
 /// 手机 → Mac：这些视频帧放弃了（`desktopVideoLost`）。`[u16 个数]{[u32 视频序号]}`。
 nonisolated struct RemoteDesktopVideoLost: Equatable, Sendable {
     var videoSequences: [UInt32]

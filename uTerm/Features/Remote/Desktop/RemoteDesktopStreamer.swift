@@ -22,8 +22,10 @@ nonisolated protocol RemoteDesktopFrameSource: AnyObject, Sendable {
                onStop: @escaping @Sendable (Error?) -> Void) async throws
     func stop()
     /// 静止精修用的那张：`frame`（之前交出去的某一帧）的高画质版本，没有就是 nil（照用 `frame`）。
-    /// 采集要再缩一截时，运动帧用快的缩法，这里换成 Lanczos 从原始采集重缩。在连接队列上调用。
+    /// 采集要再缩一截时，运动帧用快的缩法，这里换成 Lanczos 从原始采集重缩。
     func refinedImage(of frame: CVPixelBuffer) -> CVPixelBuffer?
+    /// 异步取静止精修画面（如 1:1 零拷贝 `x420` 主流在静止触发精修时后台单拍一张 `BGRA → xf44`，不阻塞 `link.queue`）。
+    func fetchRefinedImage(of frame: CVPixelBuffer, completion: @escaping @Sendable (CVPixelBuffer?) -> Void)
     /// 只看一个窗口时：画面对应的范围变了（窗口挪动、改大小、菜单伸出窗口）就调 `handler`，在来源自己的队列上。
     /// `start` 之前调用。整块显示器的来源范围不变，不用管（默认实现什么都不做）。
     func observeGeometry(_ handler: @escaping @Sendable (RemoteDesktopFrameGeometry) -> Void)
@@ -33,13 +35,19 @@ nonisolated protocol RemoteDesktopFrameSource: AnyObject, Sendable {
     /// 只看一个窗口时：窗口改了大小，采集目标和要出的画面尺寸跟着换，**不重开**。换好之前到的帧还是旧尺寸，
     /// 推流器会先缩到新的编码尺寸顶着。默认实现不理会（之后的帧尺寸不变，推流器一直缩着）。
     func retarget(display: RemoteDesktopDisplay, width: Int, height: Int)
+    /// 用户刚发来触控/键鼠输入：若采集源在微动省电低帧档，立即预唤醒回满帧率。
+    func noteUserInput()
 }
 
 nonisolated extension RemoteDesktopFrameSource {
     func retarget(display: RemoteDesktopDisplay, width: Int, height: Int) {}
     func refinedImage(of frame: CVPixelBuffer) -> CVPixelBuffer? { nil }
+    func fetchRefinedImage(of frame: CVPixelBuffer, completion: @escaping @Sendable (CVPixelBuffer?) -> Void) {
+        completion(refinedImage(of: frame))
+    }
     func observeGeometry(_ handler: @escaping @Sendable (RemoteDesktopFrameGeometry) -> Void) {}
     func setRegion(_ visible: RemoteDesktopRegion?) {}
+    func noteUserInput() {}
 }
 
 /// 输入落点：生产是 `CGEvent` 注入，测试是记录器。在连接队列上调用。
@@ -164,8 +172,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private let path: RemoteLinkPath
     /// 10-bit 主流 + 旁路精修（手机声明能解旁路帧、且是 HEVC 时）。否则 8-bit 主流、主流里精修。
     let sidecarRefine: Bool
-    /// 主流启用 HEVC 4:4:4 全色度编码（两端硬编硬解都支持时）。
+    /// 协商是否启用了 HEVC 4:4:4 全色度能力（有旁路精修时：主流走低延迟 10-bit 4:2:0 压低解码延迟与帧体积，静止由旁路补 10-bit 4:4:4）。
     let chroma444: Bool
+    var streamChroma444: Bool { chroma444 && !sidecarRefine }
+    var stillChroma444: Bool { chroma444 && sidecarRefine }
     /// 协商后的最高帧率（默认 60；ProMotion 设备且硬件吞吐允许时可达 120）。
     let fullFrameRate: Int
     /// 4:4:4 主流最近一帧平均 QP 不高于此值、且采集无需 Lanczos 重缩时，静止画面已足够锐利，跳过旁路精修省掉第二套编码会话。
@@ -248,6 +258,18 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 当前整屏场景自上次 `>= 0.5%` 变化以来是否已经完成过至少一次静止精修：
     /// 已精修且主流 QP 上限与实测 QP 都处于高画质地板时，后续每秒一次的 `0.0%` 光标闪烁只发 1 KB P 帧，不再每秒重发 150 KB 整屏旁路关键帧。
     private var refinedScene = false
+    /// 动态 `4:2:0 主流 + 4:4:4 静止精修` 模式下，当前静止场景是否已补上 `4:4:4` 全色度精修帧（出现真实内容变化或用户输入后清零）。
+    private var refinedChroma444 = false
+    /// 正在后台异步拉取静止精修源图（如 `SCScreenshotManager` 单拍 `BGRA → xf44`），避免重复并发触发。
+    private var refineFetchInFlight = false
+    /// UDP 控制快道与可靠通道双路确认的最近序号环形去重表，保证先到的 UDP 确认生效、后到的重复确认 O(1) 忽略。
+    private var seenAckRing = [UInt32](repeating: 0, count: 128)
+    private var seenAckWrite = 0
+    private var seenAckSet: Set<UInt32> = []
+    /// 可靠通道按序到达的输入计数与已注入的最新输入序号（淘汰晚于 UDP 快道到达的陈旧 `.move`）。
+    private var tcpInputSequence: UInt32 = 0
+    private var latestAppliedInputSequence: UInt32 = 0
+    private var lastUserInputNanos: UInt64 = 0
     private var forceKeyframe = true
     private var forceLTRRefresh = false
     /// 上一个恢复帧（关键帧 / LTR 刷新帧）被编码器丢了：下一个恢复帧临时按码控目标编（见 `encode`）。
@@ -358,15 +380,16 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                                     fullFrameRate: self.fullFrameRate, now: now)
         // 公网蜂窝/中继上限 60fps（单帧硬编 6–11ms < 16.6ms），编码并发槽锁为 1：保证第 1 帧编完量出真实字节与管道水位后才决定要不要编第 2 帧，杜绝双帧并编把两张上百 KB 动画帧同时塞进窄管道。
         pacer.maxEncoderInflight = path.isInternet ? 1 : RemoteDesktopPacer<RemoteCapturedFrame>.hardwareEncoderQueueLimit
-        quality = RemoteQualityCap(now: now, floor: Self.qualityFloor(chroma444: chroma444))
+        quality = RemoteQualityCap(now: now, floor: Self.qualityFloor(chroma444: chroma444 && !sidecarRefine))
         updateInflightLimits()
     }
 
     /// 建编码器、开采集。采集出的帧在 `activate` 之前只留最新一张，不编码不发送。
     func start() async throws {
         let encoder = try RemoteVideoEncoder(codec: codec, width: width, height: height, bitrate: rate.bitrate,
-                                             frameRate: rate.frameRate, tenBit: sidecarRefine, chroma444: chroma444,
+                                             frameRate: rate.frameRate, tenBit: sidecarRefine, chroma444: streamChroma444,
                                              ltr: video != nil)
+        if encoder.isLowLatency, !encoder.chroma444 { encoder.setMaxQP(quality.maxQP) }
         // 旁路精修的编码器不在这里建：第一次精修时才建，闲 `stillEncoderIdleNanos` 就放掉（见 `stillEncoderForUse`）。
         // 异步挂上即可：`activate` 排在它后面，之前采到的帧只留着不编。
         link.queue.async {
@@ -408,6 +431,12 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             self.video?.startVideoSending(channel: self.channel, callbackQueue: self.link.queue,
                                           onLinkState: { [weak self] in self?.linkChanged($0) },
                                           onExpired: { [weak self] in self?.framesLost($0) })
+            self.video?.setDesktopControlHandlers(
+                onAck: { [weak self] ack in self?.acknowledged(ack) },
+                onPointerMove: { [weak self] sequence, barrier, x, y in
+                    self?.fastPointerMoved(sequence: sequence, barrierSequence: barrier, x: x, y: y)
+                }
+            )
             self.isLive = true
             self.sendGeometryIfNeeded()
             self.startCursorTimer()
@@ -434,6 +463,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             self.stillEncoder = nil
             self.stillEncoderRelease?.cancel()
             self.stillEncoderRelease = nil
+            self.refineFetchInFlight = false
             self.lastFrame = nil
             _ = self.pacer.takePending()
         }
@@ -452,15 +482,17 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             acknowledged(ack)
         case .desktopInput:
             guard let input = try? RemoteDesktopInput(decoding: message.payload), let injector else { return }
-            humanInput?.touch()
-            if !sawInput {
-                sawInput = true
-                // 剪贴板的起点取在注入第一下之前：这一下本身可能就是 ⌘C。
-                startClipboardWatch()
-                onFirstInput()
+            tcpInputSequence &+= 1
+            let now = DispatchTime.now().uptimeNanoseconds
+            if case .move = input, Int32(bitPattern: tcpInputSequence &- latestAppliedInputSequence) <= 0 {
+                return
             }
+            if Int32(bitPattern: tcpInputSequence &- latestAppliedInputSequence) > 0 {
+                latestAppliedInputSequence = tcpInputSequence
+            }
+            registerUserInput(now: now)
             if case .scroll = input {
-                boostEncoderFrameRateForMotion(now: DispatchTime.now().uptimeNanoseconds)
+                boostEncoderFrameRateForMotion(now: now)
             }
             injector.inject(input)
         case .desktopPaste:
@@ -495,10 +527,34 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             lastMajorCaptureNanos = DispatchTime.now().uptimeNanoseconds
             stillEncodingMajorNanos = nil
             refinedScene = false
+            refinedChroma444 = false
             source.setRegion(request.visible)
         default:
             break
         }
+    }
+
+    private func registerUserInput(now: UInt64) {
+        lastUserInputNanos = now
+        humanInput?.touch()
+        source.noteUserInput()
+        if !sawInput {
+            sawInput = true
+            // 剪贴板的起点取在注入第一下之前：这一下本身可能就是 ⌘C。
+            startClipboardWatch()
+            onFirstInput()
+        }
+    }
+
+    private func fastPointerMoved(sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float) {
+        dispatchPrecondition(condition: .onQueue(link.queue))
+        guard !isStopped, let injector else { return }
+        guard sequence > 0,
+              Int32(bitPattern: tcpInputSequence &- barrierSequence) >= 0,
+              Int32(bitPattern: sequence &- latestAppliedInputSequence) > 0 else { return }
+        latestAppliedInputSequence = sequence
+        registerUserInput(now: DispatchTime.now().uptimeNanoseconds)
+        injector.inject(.move(x: x, y: y))
     }
 
     private func captured(_ frame: RemoteCapturedFrame) {
@@ -526,12 +582,16 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         let rapidCapture = previousCaptureNanos > 0 && lastCaptureNanos &- previousCaptureNanos <= 55_000_000
         let changeAmount = frame.change ?? 0
         let isMajorChange = frame.change == nil || changeAmount >= Self.microChangeThreshold
+        let recentInput = lastUserInputNanos > 0 && lastCaptureNanos &- lastUserInputNanos <= 600_000_000
         if isMajorChange {
             lastMajorCaptureNanos = lastCaptureNanos
             stillEncodingMajorNanos = nil
             refinedScene = false
+            refinedChroma444 = false
+        } else if changeAmount >= 0.0015 || recentInput {
+            refinedChroma444 = false
         }
-        if changeAmount >= 0.008 || (rapidCapture && changeAmount >= 0.002) {
+        if changeAmount >= 0.004 || (rapidCapture && changeAmount >= 0.002) {
             boostEncoderFrameRateForMotion(now: lastCaptureNanos)
             // 公网窄链路上从静止低 QP（如上限 24）切入连续动画或滚动时，必须在第 1 帧送编码前当场放开 QP 上限，杜绝编出 180 KB 巨帧。
             if path.isInternet, encoder?.isLowLatency == true, encoder?.chroma444 != true,
@@ -680,7 +740,19 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         return Int(budget * RemoteLossPolicy.mediaBudgetFactor(fecGroupSize: fecGroupSize))
     }
 
+    private func markAckSeen(_ sequence: UInt32) -> Bool {
+        if seenAckSet.contains(sequence) { return false }
+        if seenAckSet.count >= seenAckRing.count {
+            seenAckSet.remove(seenAckRing[seenAckWrite])
+        }
+        seenAckRing[seenAckWrite] = sequence
+        seenAckWrite = (seenAckWrite + 1) % seenAckRing.count
+        seenAckSet.insert(sequence)
+        return true
+    }
+
     private func acknowledged(_ ack: RemoteDesktopAck) {
+        guard markAckSeen(ack.sequence) else { return }
         video?.acknowledgeVideo(sequence: ack.sequence)
         if let token = ack.ltrToken, ack.sequence >= ltrSequenceFloor { encoder?.acknowledgeLTR(token) }
         let refine = refineSequences.remove(ack.sequence) != nil
@@ -801,7 +873,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             trips.isEmpty ? 0 : Double(trips[min(trips.count - 1, Int(Double(trips.count) * p))]) / 1e6
         }
         let avgQPText = lastObservedAverageQP.map(String.init) ?? "—"
-        let chromaText = encoder?.chroma444 == true ? " 4:4:4" : ""
+        let chromaText = encoder?.chroma444 == true ? " 4:4:4" : (stillChroma444 ? " 4:2:0+4:4:4精修" : "")
         let encoderDropsDelta = current.encoderDrops - last.stats.encoderDrops
         let message = String(format: "桌面码控%@：目标 %.1f Mbps（编码器 %.1f）%d fps（编码器按 %d）｜采集 %.1f fps，实发 %.1f fps %.1f Mbps"
                              + "（关键帧 %d 精修 %d）｜往返 p50 %.0f p95 %.0f ms，"
@@ -841,7 +913,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         guard let current = encoder else { return }
         guard let rebuilt = try? RemoteVideoEncoder(
             codec: codec, width: current.width, height: current.height, bitrate: mediaBitrate,
-            frameRate: max(1, encoderFrameRate), tenBit: sidecarRefine, chroma444: chroma444,
+            frameRate: max(1, encoderFrameRate), tenBit: sidecarRefine, chroma444: streamChroma444,
             ltr: video != nil) else { return }
         if rebuilt.isLowLatency, !rebuilt.chroma444 { rebuilt.setMaxQP(quality.maxQP) }
         encoder = rebuilt
@@ -949,7 +1021,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         let rebuilt: RemoteVideoEncoder
         do {
             rebuilt = try RemoteVideoEncoder(codec: codec, width: size.width, height: size.height, bitrate: mediaBitrate,
-                                             frameRate: max(1, encoderFrameRate), tenBit: sidecarRefine, chroma444: chroma444,
+                                             frameRate: max(1, encoderFrameRate), tenBit: sidecarRefine, chroma444: streamChroma444,
                                              ltr: video != nil)
         } catch {
             AppLogger.info("远程桌面：按 \(size.width)×\(size.height) 重建编码器失败（\(error)），照旧", category: RemoteLog.category)
@@ -1069,18 +1141,46 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 此外，若主流曾因滚动出现高 QP 模糊或降过编码分辨率，即使屏幕仍有 `< 0.5%` 的光标/状态栏微帧在跳，
     /// 只要大面积运动已停止满 `microStillRefineDelayNanos`（500 ms），也允许补发一张旁路精修恢复全屏清晰文字。
     private func refineIfStill(now: UInt64) {
-        let floor = sidecarRefine ? rate.config.minBitrate + 1 : Self.refineMinBitrate
-        guard isLive, !isPaused, retargetHold == nil, !refined, !awaitingRecovery, rate.bitrate >= floor, let lastFrame,
-              let quality = refineQuality else { return }
+        let bitrateAllowsRefine = sidecarRefine
+            ? (rate.bitrate > rate.config.minBitrate || !rate.hasCongested)
+            : (rate.bitrate >= Self.refineMinBitrate)
+        guard isLive, !isPaused, retargetHold == nil, !refined, !refineFetchInFlight, !awaitingRecovery,
+              bitrateAllowsRefine, let lastFrame, let quality = refineQuality else { return }
         let fullStill = pacer.pending == nil && pacer.inflight.isEmpty && !pacer.transportBacklogged
             && now &- lastCaptureNanos >= Self.refineDelayNanos
-        let needsPostMotionRefine = hasUnrefinedHighQP || scaleSelector.current != .full
+        let needs444Upgrade = stillChroma444 && !refinedChroma444
+        let needsPostMotionRefine = hasUnrefinedHighQP || scaleSelector.current != .full || needs444Upgrade
         let microStill = !fullStill && sidecarRefine && needsPostMotionRefine && stillEncodingMajorNanos == nil
             && !pacer.transportBacklogged && pacer.inflight.count <= 3 && pacer.inflightBytes <= 24 * 1024
             && now &- lastMajorCaptureNanos >= Self.microStillRefineDelayNanos
             && now &- lastRefineNanos >= Self.microStillRefineCooldownNanos
         guard fullStill || microStill else { return }
-        let rescaled = source.refinedImage(of: lastFrame.image)
+        let suppressPassive444Rescale = stillChroma444 && refinedChroma444 && !hasUnrefinedHighQP && scaleSelector.current == .full
+        if suppressPassive444Rescale {
+            commitRefine(baseFrame: lastFrame, rescaled: nil, quality: quality, microStill: microStill, now: now)
+            return
+        }
+        let baseFrame = lastFrame
+        let majorAtStart = lastMajorCaptureNanos
+        let allowMicro = microStill
+        refineFetchInFlight = true
+        source.fetchRefinedImage(of: baseFrame.image) { [weak self] rescaled in
+            guard let self else { return }
+            self.link.queue.async {
+                self.refineFetchInFlight = false
+                guard !self.isStopped, self.isLive, !self.isPaused, self.retargetHold == nil,
+                      !self.refined, !self.awaitingRecovery else { return }
+                let frameUnchanged = self.lastFrame?.captureNanos == baseFrame.captureNanos
+                    || (allowMicro && self.lastMajorCaptureNanos == majorAtStart)
+                guard frameUnchanged, let currentLast = self.lastFrame else { return }
+                self.commitRefine(baseFrame: currentLast, rescaled: rescaled, quality: quality,
+                                  microStill: allowMicro, now: DispatchTime.now().uptimeNanoseconds)
+            }
+        }
+    }
+
+    private func commitRefine(baseFrame: RemoteCapturedFrame, rescaled: CVPixelBuffer?, quality: Double,
+                              microStill: Bool, now: UInt64) {
         let sharp444 = encoder?.chroma444 == true && (lastObservedAverageQP ?? RemoteQualityCap.unrestricted) <= Self.chroma444SharpQP
         let sharp420AfterRefine = refinedScene
             && (lastObservedAverageQP ?? RemoteQualityCap.unrestricted) <= RemoteQualityCap.floor
@@ -1091,10 +1191,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             refined = true
             return
         }
-        guard let (sequence, frame) = pacer.submitDirect(lastFrame, now: now) else { return }
+        guard let (sequence, frame) = pacer.submitDirect(baseFrame, now: now) else { return }
         refined = true
-        // 采集要再缩一截时运动帧用的是快缩法：精修换成来源从原始采集用 Lanczos 重缩的那张（采集时刻不变，
-        // `encodeStill` 据此判断画面变没变）。
+        // 采集要再缩一截时运动帧用的是快缩法，或 1:1 零拷贝 x420 主流在静止时单拍了一张无损 xf44：
+        // 精修换成高画质全色度源图（采集时刻保持一致，供 `encodeStill` 校验期间画面是否变动）。
         let still = rescaled
             .map { RemoteCapturedFrame(image: $0, captureNanos: frame.captureNanos, change: frame.change,
                                        region: RemoteFrameRegionTag.region(of: $0)) } ?? frame
@@ -1135,6 +1235,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 self.refineBytes[quality] = encoded.data.count
                 self.hasUnrefinedHighQP = false
                 self.refinedScene = true
+                if stillEncoder.chroma444 { self.refinedChroma444 = true }
                 self.lastRefineNanos = DispatchTime.now().uptimeNanoseconds
                 self.send(encoded, sequence: sequence, captureNanos: frame.captureNanos,
                           flags: [.keyframe, .refine, .sidecar], encodeNanos: encodeNanos, region: frame.region)
@@ -1517,12 +1618,13 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 inStreamRefineBytes = nil
                 refined = false
                 refinedScene = false
+                refinedChroma444 = false
                 stillEncodingMajorNanos = nil
                 lastMajorCaptureNanos = DispatchTime.now().uptimeNanoseconds
                 hasUnrefinedHighQP = false
                 lastObservedAverageQP = nil
                 quality = RemoteQualityCap(now: DispatchTime.now().uptimeNanoseconds,
-                                           floor: Self.qualityFloor(chroma444: chroma444))
+                                           floor: Self.qualityFloor(chroma444: streamChroma444))
                 pendingScale = nil
                 rebuildEncoder(scale: scaleSelector.current, from: scaleSelector.current, pacingRate: linkState?.pacingRate ?? 0)
                 source.retarget(display: display, width: width, height: height)

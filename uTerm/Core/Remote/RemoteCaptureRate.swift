@@ -19,17 +19,34 @@ nonisolated struct RemoteCaptureRateGovernor: Equatable, Sendable {
     let reducedRate: Int
     let smallFraction: Double
     let reduceAfterNanos: UInt64
+    /// 纯微噪点（如仅菜单栏读数/光标微闪 `< 0.15%`）持续更久后的深静默采集帧率；nil = 不再二段下探（兼容旧单测）。
+    let idleRate: Int?
+    let idleFraction: Double
+    let idleAfterNanos: UInt64
     private(set) var rate: Int
     /// 这一段「只有小块在变」从什么时候开始；出现大面积变化时清掉。
     private var smallSince: UInt64?
+    /// 这一段「纯微噪点 `< idleFraction`」从什么时候开始。
+    private var idleSince: UInt64?
 
     init(fullRate: Int, reducedRate: Int = Self.reducedRate, smallFraction: Double = Self.smallFraction,
-         reduceAfterNanos: UInt64 = Self.reduceAfterNanos) {
+         reduceAfterNanos: UInt64 = Self.reduceAfterNanos,
+         idleRate: Int? = nil, idleFraction: Double = 0.0015, idleAfterNanos: UInt64 = 3_000_000_000) {
         self.fullRate = fullRate
         self.reducedRate = reducedRate
         self.smallFraction = smallFraction
         self.reduceAfterNanos = reduceAfterNanos
+        self.idleRate = idleRate
+        self.idleFraction = idleFraction
+        self.idleAfterNanos = idleAfterNanos
         rate = fullRate
+    }
+
+    /// 用户刚发来触控/键鼠输入：不等下一帧画面出来，立刻把采集唤醒回满帧，消除 `SCStream.updateConfiguration` 首帧滞后。
+    mutating func wakeToFullRate() -> Int? {
+        smallSince = nil
+        idleSince = nil
+        return set(fullRate)
     }
 
     /// 来了一帧。`dirtyFraction` = 变化面积 / 整屏（不知道时为 nil，按大面积算）。帧率要变时返回新值。
@@ -37,11 +54,28 @@ nonisolated struct RemoteCaptureRateGovernor: Equatable, Sendable {
         guard fullRate > reducedRate else { return nil }
         guard let fraction = dirtyFraction, fraction < smallFraction else {
             smallSince = nil
+            idleSince = nil
             return set(fullRate)
         }
         let since = smallSince ?? now
         smallSince = since
-        return now - since >= reduceAfterNanos ? set(reducedRate) : nil
+        if let idleTarget = idleRate, idleTarget < reducedRate, fraction < idleFraction {
+            let iSince = idleSince ?? now
+            idleSince = iSince
+            if now &- iSince >= idleAfterNanos {
+                return set(idleTarget)
+            }
+        } else {
+            idleSince = nil
+        }
+        if now &- since >= reduceAfterNanos {
+            return set(reducedRate)
+        }
+        // 从深静默档（如 24fps）回到略大的小块变化（如打字 `0.2%–0.4%`）时立即抬回 `reducedRate`（60/30fps）。
+        if rate < reducedRate {
+            return set(reducedRate)
+        }
+        return nil
     }
 
     private mutating func set(_ value: Int) -> Int? {

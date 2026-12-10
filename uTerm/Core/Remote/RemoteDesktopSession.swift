@@ -128,6 +128,8 @@ final class RemoteDesktopSession {
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var channelCloses = 0
+    @ObservationIgnored private var nextInputSequence: UInt32 = 0
+    @ObservationIgnored private var lastBarrierInputSequence: UInt32 = 0
     /// App 在后台。重连开出的新流在 Mac 那边从不暂停起步，开好后要按它再暂停一次。
     @ObservationIgnored private var backgrounded = false
 
@@ -408,6 +410,8 @@ final class RemoteDesktopSession {
         deferredGeometryTask?.cancel()
         deferredGeometryTask = nil
         sentRegion = nil
+        nextInputSequence = 0
+        lastBarrierInputSequence = 0
         receiver.expectFirstImage(trace: trace) { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.firstImageArrived(generation: current) }
@@ -708,8 +712,18 @@ final class RemoteDesktopSession {
     // MARK: - 输入与控制
 
     /// 发一次输入（任意线程可调的连接发送，这里只取当前通道）。
+    /// 指针移动同时经伴随 / 直连 UDP 快道发一份（带单调序号），避开局域网 Wi-Fi 上 TCP 偶发重传造成的移动粘滞。
     func send(_ input: RemoteDesktopInput) {
         guard let attachment, canControl else { return }
+        nextInputSequence &+= 1
+        let sequence = nextInputSequence
+        if case let .move(x, y) = input {
+            receiver.activeVideoChannel?.sendDesktopPointerMove(
+                sequence: sequence, barrierSequence: lastBarrierInputSequence,
+                x: x, y: y, channel: attachment.channel)
+        } else {
+            lastBarrierInputSequence = sequence
+        }
         attachment.link.send(RemoteMessage(.desktopInput, channel: attachment.channel, payload: input.encoded()))
     }
 
@@ -1076,8 +1090,13 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return latestLatencyValue
     }
+    var activeVideoChannel: (any RemoteVideoDatagramChannel)? {
+        lock.lock(); defer { lock.unlock() }
+        return video
+    }
     private var video: (any RemoteVideoDatagramChannel)?
     // 以下只在解码队列上。
+    private var recentAcks: [RemoteDesktopAck] = []
     /// 参考链断了，在等恢复帧（关键帧或 LTR 刷新帧）。
     private var recovering = false
     private var recoveringSince: UInt64 = 0
@@ -1149,6 +1168,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             self.stillDecoder.invalidate()
             self.recovering = false
             self.latestDecodedMainSequence = nil
+            self.recentAcks.removeAll(keepingCapacity: true)
         }
     }
 
@@ -1241,12 +1261,25 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         }
     }
 
+    private func emitAck(_ ack: RemoteDesktopAck, channel: UInt32, link: RemoteLink,
+                         videoChannel: (any RemoteVideoDatagramChannel)?) {
+        recentAcks.append(ack)
+        if recentAcks.count > 3 {
+            recentAcks.removeFirst(recentAcks.count - 3)
+        }
+        // 数据报通道就绪时先经无队头阻塞的 UDP 控制快道发回执（带最近 3 帧滚动冗余），避开 Wi-Fi 上伴随 TCP 重传/延迟确认拖出的 p95 尖峰；
+        // 可靠通道照旧保底发送，Mac 侧按序号幂等去重，旧版本 Mac 与连续丢包场景下在途计数同样零泄漏。
+        videoChannel?.sendDesktopAcks(recentAcks, channel: channel)
+        link.send(RemoteMessage(.desktopAck, channel: channel, payload: ack.encoded()))
+    }
+
     private func decode(_ payload: Data, channel: UInt32, link: RemoteLink, generation: Int) {
         lock.lock()
         let current = generation == self.generation
         let handler = onImage
         let paused = self.paused
-        let viaDatagram = video != nil
+        let videoChannel = video
+        let viaDatagram = videoChannel != nil
         lock.unlock()
         guard current else {
             if awaitingFirstImage { firstImageProgress.stale += 1 }
@@ -1273,8 +1306,8 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         // 后台暂停：只回确认（不报失败、不带 LTR 令牌——没解过），不解码不渲染。
         if paused {
             skippedWhilePaused = true
-            link.send(RemoteMessage(.desktopAck, channel: channel, payload: RemoteDesktopAck(
-                sequence: frame.sequence, captureNanos: frame.captureNanos, decodeMicros: 0).encoded()))
+            emitAck(RemoteDesktopAck(sequence: frame.sequence, captureNanos: frame.captureNanos, decodeMicros: 0),
+                    channel: channel, link: link, videoChannel: videoChannel)
             stats.recordSkipped()
             return
         }
@@ -1286,8 +1319,8 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         let start = DispatchTime.now().uptimeNanoseconds
         // 在等恢复帧：这一帧的参考没了，不能喂给解码器。确认照发，Mac 的在途计数靠它释放。
         if recovering, !sidecar, !frame.isKeyframe, !frame.flags.contains(.ltrRefresh) {
-            link.send(RemoteMessage(.desktopAck, channel: channel, payload: RemoteDesktopAck(
-                sequence: frame.sequence, captureNanos: frame.captureNanos, decodeMicros: 0).encoded()))
+            emitAck(RemoteDesktopAck(sequence: frame.sequence, captureNanos: frame.captureNanos, decodeMicros: 0),
+                    channel: channel, link: link, videoChannel: videoChannel)
             stats.recordSkipped()
             receiveCounts.skippedRecovering += 1
             if awaitingFirstImage { firstImageProgress.skipped += 1 }
@@ -1301,7 +1334,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         }
         if sidecar, let latest = latestDecodedMainSequence, Int32(bitPattern: frame.sequence &- latest) < 0 {
             let ack = RemoteDesktopAck(sequence: frame.sequence, captureNanos: frame.captureNanos, decodeMicros: 0)
-            link.send(RemoteMessage(.desktopAck, channel: channel, payload: ack.encoded()))
+            emitAck(ack, channel: channel, link: link, videoChannel: videoChannel)
             stats.recordSkipped()
             return
         }
@@ -1316,8 +1349,8 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             recovering = false
             latestDecodedMainSequence = frame.sequence
         }
-        // 确认发回帧来的那条连接。
-        link.send(RemoteMessage(.desktopAck, channel: channel, payload: ack.encoded()))
+        // 确认发回帧来的那条连接（伴随/直连 UDP 就绪时双路并发、先到生效）。
+        emitAck(ack, channel: channel, link: link, videoChannel: videoChannel)
         stats.record(bytes: payload.count, decodeNanos: elapsed, failed: image == nil)
         if image != nil { receiveCounts.decoded += 1 } else { receiveCounts.failed += 1 }
         if let image {
