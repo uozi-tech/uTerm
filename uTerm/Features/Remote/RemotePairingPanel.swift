@@ -96,7 +96,8 @@ private struct RemotePairingPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Image(systemName: "iphone.radiowaves.left.and.right")
+                Image(systemName: request.deviceSymbol == "iphone" ? "iphone.radiowaves.left.and.right"
+                                                                   : request.deviceSymbol)
                     .font(.system(size: 22))
                     .foregroundStyle(UD.accent)
                 VStack(alignment: .leading, spacing: 2) {

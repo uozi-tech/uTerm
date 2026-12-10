@@ -13,12 +13,15 @@ extension TerminalSession {
     /// 做法是把 Ghostty 视图的尺寸钉成「行列数 × 格子像素」（`GhosttyTerminalBridge.pinGrid`）：网格只跟视图尺寸走，
     /// 钉住之后用户拖窗口只改变外层容器，终端尺寸不受影响。视图尺寸一变，现有链路照常运转：Ghostty 报来新网格 →
     /// `ghosttyGridDidChange` → `backend.resize`（SIGWINCH）；镜像端则收到新尺寸下的快照。
-    func pinRemoteGrid(cols requestedCols: Int, rows requestedRows: Int, controller: String) {
+    /// `controllerSymbol` 是接管设备的图标（`RemoteDevicePlatform.symbol`），标签与接管状态条用。
+    func pinRemoteGrid(cols requestedCols: Int, rows requestedRows: Int, controller: String,
+                       controllerSymbol: String = "iphone") {
         // 行列数来自手机：不设上限的话 65535×65535 会让终端分配几十亿个格子，Mac 端卡死或被系统杀掉。
         let cols = min(requestedCols, Self.maxRemoteGridCols)
         let rows = min(requestedRows, Self.maxRemoteGridRows)
         guard cols > 0, rows > 0 else { return }
         remoteController = controller
+        remoteControllerSymbol = controllerSymbol
         ghostty.pinGrid(cols: cols, rows: rows)
     }
 

@@ -276284,6 +276284,7 @@
       }
     },
     "正在被手机接管" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

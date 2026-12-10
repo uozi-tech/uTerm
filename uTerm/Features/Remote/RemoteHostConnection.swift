@@ -54,6 +54,8 @@ final class RemoteHostConnection {
     private(set) var peerKey: Data?
     /// 对端握手时报的平台（`RemoteDevicePlatform`）。老版本不报。
     private(set) var peerPlatform: String?
+    /// 对端握手时报的机型商品名。老版本不报。
+    private(set) var peerModel: String?
     /// 通过认证的时刻。同一台设备连着不止一条时，用最新的那条。
     private(set) var authorizedAt: Date?
 
@@ -208,6 +210,7 @@ final class RemoteHostConnection {
             peerID = peer.deviceID
             peerKey = peer.staticKey
             peerPlatform = peer.platform
+            peerModel = peer.deviceModel
             peerSendsHeartbeat = peer.supports(RemoteFeature.heartbeat)
             peerTakesClipboard = peer.supports(RemoteFeature.desktopClipboard)
             peerSupportsUnlock = peer.supports(RemoteFeature.desktopUnlock)
@@ -250,8 +253,10 @@ final class RemoteHostConnection {
             }
             // 没见过的设备，或同一台设备换了长期密钥（重装过）：都要 Mac 上的人确认。
             sendPairing(.awaitingApproval)
-            let approved = await server.requestApproval(connectionID: id, deviceName: peer.deviceName,
-                                                        code: established.verificationCode)
+            let approved = await server.requestApproval(
+                connectionID: id, deviceName: peer.deviceName, code: established.verificationCode,
+                deviceSymbol: RemoteDevicePlatform.symbol(platform: peer.platform, model: peer.deviceModel,
+                                                          name: peer.deviceName))
             guard !isClosed else { return }
             guard approved else {
                 link.send(RemoteMessage(.pairing, payload: Data([RemotePairingState.rejected.rawValue])),
@@ -618,6 +623,7 @@ final class RemoteHostConnection {
         // 先钉尺寸再订阅：第一份快照就是手机的行列数（订阅里等钉好）。
         let result = await server.sessions.attach(RemoteHostAttachRequest(
             sessionID: request.sessionID, cols: Int(request.cols), rows: Int(request.rows), controller: peerName,
+            controllerPlatform: peerPlatform, controllerModel: peerModel,
             settleTimeout: RemoteConstants.attachGridSettleTimeout, snapshotFormat: format,
             onReadable: { pump.requestDrain() }))
         let attachment: any RemoteHostTerminalAttachment

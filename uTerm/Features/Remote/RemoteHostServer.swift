@@ -35,6 +35,8 @@ final class RemoteHostServer {
         let deviceName: String
         /// 6 位核对码，应与手机上显示的相同。
         let code: String
+        /// 对端设备的图标（`RemoteDevicePlatform.symbol`）：来配对的可能是另一台 Mac。
+        var deviceSymbol = "iphone"
     }
 
     private(set) var status: Status = .stopped
@@ -563,10 +565,12 @@ final class RemoteHostServer {
     // MARK: - 配对
 
     /// 把配对请求交给 Mac 上的人决定。超时按拒绝处理。
-    func requestApproval(connectionID: UUID, deviceName: String, code: String) async -> Bool {
+    func requestApproval(connectionID: UUID, deviceName: String, code: String,
+                         deviceSymbol: String = "iphone") async -> Bool {
         await withCheckedContinuation { continuation in
             pairingWaiters[connectionID] = continuation
-            pairingRequests.append(PairingRequest(id: connectionID, deviceName: deviceName, code: code))
+            pairingRequests.append(PairingRequest(id: connectionID, deviceName: deviceName, code: code,
+                                                  deviceSymbol: deviceSymbol))
             Task { [weak self] in
                 try? await Task.sleep(for: RemoteConstants.pairingTimeout)
                 self?.resolvePairing(connectionID, approved: false)
@@ -1330,7 +1334,9 @@ extension RemoteHostServer {
         state.port = port
         state.connectedDevices = connectedDevices
         state.connectedPeerIDs = connectedPeerIDs.sorted { $0.uuidString < $1.uuidString }
-        state.pairingRequests = pairingRequests.map { .init(id: $0.id, deviceName: $0.deviceName, code: $0.code) }
+        state.pairingRequests = pairingRequests.map {
+            .init(id: $0.id, deviceName: $0.deviceName, code: $0.code, deviceSymbol: $0.deviceSymbol)
+        }
         state.pairingInvitation = pairingInvitation?.url.absoluteString
         state.desktopViewer = desktopViewer.map {
             .init(connection: $0.connection, channel: $0.channel, deviceName: $0.deviceName, canControl: $0.canControl,
@@ -1371,7 +1377,9 @@ extension RemoteHostServer {
         if connectedDevices != state.connectedDevices { connectedDevices = state.connectedDevices }
         let peers = Set(state.connectedPeerIDs)
         if connectedPeerIDs != peers { connectedPeerIDs = peers }
-        let requests = state.pairingRequests.map { PairingRequest(id: $0.id, deviceName: $0.deviceName, code: $0.code) }
+        let requests = state.pairingRequests.map {
+            PairingRequest(id: $0.id, deviceName: $0.deviceName, code: $0.code, deviceSymbol: $0.deviceSymbol ?? "iphone")
+        }
         if pairingRequests != requests { pairingRequests = requests }
         let invitation = state.pairingInvitation.flatMap(RemotePairingInvitation.init(scanned:))
         if pairingInvitation != invitation { pairingInvitation = invitation }

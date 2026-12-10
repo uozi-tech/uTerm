@@ -70,6 +70,9 @@ nonisolated struct RemoteHostAttachRequest: Sendable {
     var rows: Int
     /// 接管它的设备名（终端上显示「由 ×× 控制」）。
     var controller: String
+    /// 接管设备的平台（`RemoteDevicePlatform` 的原始值）与机型，只用来挑图标；老版本不报。
+    var controllerPlatform: String? = nil
+    var controllerModel: String? = nil
     /// 首张快照等终端按对端尺寸钉好的时限。
     var settleTimeout: TimeInterval
     /// 镜像快照发哪种（`RemoteTerminalEngine.snapshotFormat`）。

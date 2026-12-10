@@ -18,7 +18,7 @@ struct RemoteControlledTerminal: View {
     var body: some View {
         VStack(spacing: 0) {
             if let controller = session.remoteController {
-                RemoteControlBanner(deviceName: controller) {
+                RemoteControlBanner(deviceName: controller, deviceSymbol: session.remoteControllerSymbol) {
                     session.remoteDisconnect?()
                 }
             }
@@ -35,14 +35,21 @@ struct RemoteControlledTerminal: View {
     }
 }
 
-/// 「正在被手机接管」状态条：说明终端为什么按别的尺寸显示，并能就地断开。
+/// 「正在被接管」状态条：说明终端为什么按别的尺寸显示，并能就地断开。
 struct RemoteControlBanner: View {
     let deviceName: String
+    /// 接管设备的图标（`RemoteDevicePlatform.symbol`）：Mac 接管画电脑，不画手机。
+    let deviceSymbol: String
     let onDisconnect: () -> Void
+
+    /// 手机有带电波的版本，别的设备没有，用设备本身的图标。
+    private var symbol: String {
+        deviceSymbol == "iphone" ? "iphone.radiowaves.left.and.right" : deviceSymbol
+    }
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "iphone.radiowaves.left.and.right")
+            Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(UD.accent)
             Text("\(deviceName) 正在接管")

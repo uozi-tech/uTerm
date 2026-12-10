@@ -397,6 +397,7 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
         Task { [weak self] in
             let result = await sessions.attach(RemoteHostAttachRequest(
                 sessionID: request.sessionID, cols: request.cols, rows: request.rows, controller: request.controller,
+                controllerPlatform: request.controllerPlatform, controllerModel: request.controllerModel,
                 settleTimeout: request.settleTimeout,
                 snapshotFormat: request.snapshotFormat.flatMap(RemoteTerminalSnapshotFormat.init(rawValue:)) ?? .binary,
                 onReadable: { pump.drain() }))

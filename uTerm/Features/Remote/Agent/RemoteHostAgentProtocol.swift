@@ -176,6 +176,8 @@ nonisolated struct RemoteHostAgentState: Codable, Equatable, Sendable {
         var id: UUID
         var deviceName: String
         var code: String
+        /// 对端设备的图标（SF Symbol 名）。老远控进程不带，按手机画。
+        var deviceSymbol: String? = nil
     }
 
     nonisolated struct DesktopViewer: Codable, Equatable, Sendable {

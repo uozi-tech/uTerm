@@ -424,17 +424,12 @@ nonisolated func settingsDeviceSymbol(for name: String) -> String {
 
 /// 配对过的设备的图标：Mac 按机型分笔记本 / 台式，其余按名字分 iPhone / iPad。
 nonisolated func settingsDeviceSymbol(for peer: RemotePeer) -> String {
-    settingsDeviceSymbol(name: peer.model ?? peer.name, isMac: peer.isMac)
+    RemoteDevicePlatform.symbol(platform: peer.platform, model: peer.model, name: peer.name)
 }
 
 /// 设备组里的设备的图标，规则同上。
 nonisolated func settingsDeviceSymbol(for device: RemoteGroupDevice) -> String {
-    settingsDeviceSymbol(name: device.model ?? device.name, isMac: device.isMac)
-}
-
-nonisolated private func settingsDeviceSymbol(name: String, isMac: Bool) -> String {
-    guard isMac else { return settingsDeviceSymbol(for: name) }
-    return name.localizedCaseInsensitiveContains("MacBook") ? "laptopcomputer" : "desktopcomputer"
+    RemoteDevicePlatform.symbol(platform: device.platform, model: device.model, name: device.name)
 }
 
 // MARK: - 状态与提示

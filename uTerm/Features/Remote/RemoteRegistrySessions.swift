@@ -65,10 +65,14 @@ final class RemoteRegistrySessions: RemoteHostSessions {
               session.connectionState == .connected else {
             return .failure(.unavailable)
         }
-        let attachment = RegistryAttachment(owner: self, sessionID: request.sessionID, session: session)
+        let symbol = RemoteDevicePlatform.symbol(platform: request.controllerPlatform, model: request.controllerModel,
+                                                 name: request.controller)
+        let attachment = RegistryAttachment(owner: self, sessionID: request.sessionID, session: session,
+                                            controllerSymbol: symbol)
         gridOwners[request.sessionID] = ObjectIdentifier(attachment)
         // 先钉尺寸再订阅：第一份快照就是对端的行列数（订阅里等钉好）。
-        session.pinRemoteGrid(cols: request.cols, rows: request.rows, controller: request.controller)
+        session.pinRemoteGrid(cols: request.cols, rows: request.rows, controller: request.controller,
+                              controllerSymbol: symbol)
         session.remoteDisconnect = { [weak attachment] in attachment?.onRemoteDisconnect?() }
         let shadow = session.shadow
         let target = (cols: request.cols, rows: request.rows)
@@ -196,13 +200,16 @@ private final class RegistryAttachment: RemoteHostTerminalAttachment {
     nonisolated(unsafe) var subscriber: TerminalMirrorTap.Subscriber!
     var onRemoteDisconnect: (@MainActor () -> Void)?
     private var isDetached = false
+    /// 接管设备的图标：改尺寸时照旧标在会话上（对端只报设备名）。
+    private let controllerSymbol: String
 
     nonisolated var feed: any RemoteTerminalFeed { subscriber }
 
-    init(owner: RemoteRegistrySessions, sessionID: UUID, session: TerminalSession) {
+    init(owner: RemoteRegistrySessions, sessionID: UUID, session: TerminalSession, controllerSymbol: String) {
         self.owner = owner
         self.sessionID = sessionID
         self.session = session
+        self.controllerSymbol = controllerSymbol
     }
 
     private var ownsGrid: Bool {
@@ -215,7 +222,7 @@ private final class RegistryAttachment: RemoteHostTerminalAttachment {
 
     func resize(cols: Int, rows: Int, controller: String) {
         guard ownsGrid else { return }
-        session?.pinRemoteGrid(cols: cols, rows: rows, controller: controller)
+        session?.pinRemoteGrid(cols: cols, rows: rows, controller: controller, controllerSymbol: controllerSymbol)
     }
 
     func detach() {

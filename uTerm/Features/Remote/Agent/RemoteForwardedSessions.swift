@@ -244,7 +244,9 @@ private final class ForwardedAttachment: RemoteHostTerminalAttachment {
         self.id = id
         wire = RemoteHostAgentAttach(sessionID: request.sessionID, cols: request.cols, rows: request.rows,
                                      controller: request.controller, settleTimeout: request.settleTimeout,
-                                     snapshotFormat: request.snapshotFormat.rawValue)
+                                     snapshotFormat: request.snapshotFormat.rawValue,
+                                     controllerPlatform: request.controllerPlatform,
+                                     controllerModel: request.controllerModel)
         self.owner = owner
         buffer = ForwardedFeed(onReadable: request.onReadable)
         buffer.grant = { [weak owner, id] bytes in
@@ -355,6 +357,9 @@ nonisolated struct RemoteHostAgentAttach: Codable, Equatable, Sendable {
     /// `RemoteTerminalSnapshotFormat` 的原始值。老远控进程不带（nil = 二进制快照）；用字符串不用枚举：以后多一种取值，
     /// 老 App 不至于整条请求解不开。
     var snapshotFormat: String? = nil
+    /// 接管设备的平台与机型（只挑图标）。老远控进程不带。
+    var controllerPlatform: String? = nil
+    var controllerModel: String? = nil
 }
 
 /// 只恢复一次的续体（XPC 的回复与超时谁先到用谁）。

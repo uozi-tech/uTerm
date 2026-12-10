@@ -15,6 +15,16 @@ nonisolated enum RemoteDevicePlatform: String, Sendable {
         .mobile
         #endif
     }
+
+    /// 对端设备的图标（SF Symbol）：Mac 按机型分笔记本 / 台式，其余按机型（没报机型就用名字）分 iPhone / iPad。
+    /// `platform` 是对端握手时报的原始值；老版本不报，当手机看。
+    static func symbol(platform: String?, model: String?, name: String) -> String {
+        let label = model ?? name
+        if platform == RemoteDevicePlatform.mac.rawValue {
+            return label.localizedCaseInsensitiveContains("MacBook") ? "laptopcomputer" : "desktopcomputer"
+        }
+        return label.localizedCaseInsensitiveContains("ipad") ? "ipad" : "iphone"
+    }
 }
 
 /// 本机机型的商品名（「iPhone 16 Pro」「iPad Air (13-inch) (M3)」），给远控 / 局域网同步对端看的。

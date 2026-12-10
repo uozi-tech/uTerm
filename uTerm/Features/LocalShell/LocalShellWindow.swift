@@ -893,9 +893,9 @@ struct LocalShellTerminalArea: View {
         let status = session.programStatus
         return UPaneTabDescriptor(
             title: shellTitle.map(TerminalArea.clippedTabTitle) ?? pane.defaultTitle,
-            icon: controlled ? .system("iphone") : .none,
+            icon: controlled ? .system(session.remoteControllerSymbol) : .none,
             leadingDot: status?.tabDot ?? (session.connectionState == .connected ? UD.success : UD.text4),
-            help: controlled ? String(localized: "正在被手机接管") : status?.tabHelp ?? shellTitle ?? pane.defaultTitle)
+            help: session.remoteController.map { String(localized: "\($0) 正在接管") } ?? status?.tabHelp ?? shellTitle ?? pane.defaultTitle)
     }
 }
 

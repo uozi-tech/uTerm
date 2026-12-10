@@ -95,6 +95,8 @@ final class TerminalSession: NSObject {
 
     /// 正在接管这条会话尺寸的远端设备名；nil = 没有。窗格据此显示「正在被接管」的指示条。
     var remoteController: String?
+    /// 接管它的那台设备的图标（`RemoteDevicePlatform.symbol`）：Mac 接管画电脑，手机画手机。
+    var remoteControllerSymbol = "iphone"
 
     /// 在 Mac 上断开远端接管（窗格指示条上的「断开」）。由远控连接在接入时装上。
     @ObservationIgnored var remoteDisconnect: (@MainActor () -> Void)?
