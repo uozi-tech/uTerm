@@ -326,6 +326,7 @@
 				Features/Preview/Views/CodeBody.swift,
 				Features/Preview/Views/EmptyBody.swift,
 				Features/Preview/Views/ImageBody.swift,
+				Features/Preview/Views/ImageZoomCanvas.swift,
 				Features/Preview/Views/Markdown/ChatCodeBlock.swift,
 				Features/Preview/Views/Markdown/MarkdownAttributedText.swift,
 				"Features/Preview/Views/Markdown/MarkdownBlocks+Mac.swift",
