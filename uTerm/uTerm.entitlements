@@ -57,7 +57,9 @@
 	<string>$(TeamIdentifierPrefix)$(UTERM_BUNDLE_ID)</string>
 	<!-- 技能安装：在用户**真实**家目录（非沙盒容器）下的 AI CLI 配置目录里建符号链接。
 	     没有这些例外，`~/.claude/skills` 等位置写不进去（uTable 踩过）。
-	     `/.local/bin/` 供可选的「同时链接到 ~/.local/bin/utermctl」使用。 -->
+	     `/.local/bin/` 供可选的「同时链接到 ~/.local/bin/utermctl」使用。
+	     结尾带斜杠 = 整棵子树，不带 = 只这一个路径：`/.local` 只为在没有 ~/.local 的账号上把它建出来，
+	     不放开 ~/.local 下别的东西（缺了它新账号上报「没有将文件“bin”保存到文件夹“.local”中的权限」）。 -->
 	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
 	<array>
 		<string>/.claude/</string>
@@ -65,6 +67,7 @@
 		<string>/.cursor/</string>
 		<string>/.codebuddy/</string>
 		<string>/.gemini/</string>
+		<string>/.local</string>
 		<string>/.local/bin/</string>
 	</array>
 	<!-- 与 iOS 版共用同一钥匙串访问组：凭据以 kSecAttrSynchronizable 存入 iCloud 钥匙串，

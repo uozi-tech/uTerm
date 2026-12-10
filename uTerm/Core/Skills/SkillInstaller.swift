@@ -407,7 +407,8 @@ nonisolated extension SkillInstaller {
 /// 自己编译的同名工具）判 `conflict` 且绝不覆盖。
 ///
 /// 沙盒下要能写到这里，`uTerm.entitlements` 必须有
-/// `temporary-exception.files.home-relative-path.read-write` 的 `/.local/bin/`。
+/// `temporary-exception.files.home-relative-path.read-write` 的 `/.local/bin/`，以及给没有
+/// `~/.local` 的账号建这一层用的字面路径 `/.local`。
 nonisolated struct BinLinkInstaller: Sendable {
     /// 设置页开关落的 `UserDefaults` 键。
     static let enabledDefaultsKey = DefaultsKey.controlLinkToLocalBin

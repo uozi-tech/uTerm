@@ -203,6 +203,38 @@ final class SkillDefinitionTests: XCTestCase {
         }
     }
 
+    /// `~/.local/bin/utermctl` 链接要能在**没有 `~/.local` 的账号**上建出来：`/.local/bin/`
+    /// 只放行 bin 这棵子树，建 `~/.local` 本身还要一条字面路径 `/.local`（不带结尾斜杠 =
+    /// 只管这一个路径，不放开 `~/.local/share` 等）。缺了它新账号上打开开关就报
+    /// 「你没有将文件“bin”保存到文件夹“.local”中的权限」。
+    func testEntitlementsAllowCreatingEveryAncestorOfLocalBin() throws {
+        let data = try repositoryFileData("uTerm/uTerm.entitlements")
+        let plist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let allowed = try XCTUnwrap(
+            plist["com.apple.security.temporary-exception.files.home-relative-path.read-write"]
+                as? [String])
+
+        let home = URL(fileURLWithPath: "/sandbox-home", isDirectory: true)
+        let binDirectory = BinLinkInstaller(
+            homeDirectoryURL: home, bundleURL: URL(fileURLWithPath: "/Applications/uTerm.app")
+        ).binDirectoryURL
+        let components = Array(binDirectory.pathComponents.dropFirst(home.pathComponents.count))
+        XCTAssertEqual(components, [".local", "bin"])
+
+        // 带结尾斜杠的条目是子树（含目录自身），不带的只管那一个路径。
+        func covers(_ relative: String) -> Bool {
+            allowed.contains { entry in
+                entry.hasSuffix("/") ? (relative + "/").hasPrefix(entry) : relative == entry
+            }
+        }
+        for depth in 1...components.count {
+            let relative = "/" + components.prefix(depth).joined(separator: "/")
+            XCTAssertTrue(covers(relative), "uTerm.entitlements 没放行创建 ~\(relative)，没有它的账号上链接建不出来")
+        }
+        XCTAssertFalse(allowed.contains("/.local/"), "别把整个 ~/.local 放开，只要 /.local 这一个路径")
+    }
+
     /// `SKILL.md` 引用的每份 reference 都在，每份 reference 也都被 `SKILL.md` 直接引用
     /// （只从 `SKILL.md` 链一层：模型顺着二级引用读文件时常只读开头）。
     func testReferencesAreLinkedOneLevelFromSkillDocument() throws {
