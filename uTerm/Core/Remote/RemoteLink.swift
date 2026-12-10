@@ -313,8 +313,8 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     // MARK: - 收发
 
     /// 发一条消息（任意线程可调，按调用顺序发出）。
-    func send(_ message: RemoteMessage) {
-        queue.async { self.sendOnQueue(message) }
+    func send(_ message: RemoteMessage, completion: (@Sendable (Error?) -> Void)? = nil) {
+        queue.async { self.sendOnQueue(message, completion: completion) }
     }
 
     /// 在 `queue` 上直接发，不再跳一次队列。
@@ -673,6 +673,8 @@ nonisolated final class RemoteLink: @unchecked Sendable {
                 // App 刚从挂起回来：这段时间收不到东西不算链路死了。重新计时，并马上问一声。
                 link.lastReceived = .now()
                 link.lastReplyReceived = link.lastReceived
+                link.companionSilentTicks = 0
+                link.companionProbe?.noteResumed()
                 link.sendOnQueue(RemoteMessage(.ping))
                 return
             }
@@ -768,6 +770,8 @@ nonisolated final class RemoteLink: @unchecked Sendable {
             guard !self.isClosed else { return }
             let silent = ContinuousClock.now - self.lastSentWall
             guard silent > .seconds(droppedAfter) else {
+                self.companionSilentTicks = 0
+                self.companionProbe?.noteResumed()
                 self.probe(replyLimit: probeReplyLimit)
                 return
             }

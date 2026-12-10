@@ -127,6 +127,7 @@ final class RemoteDesktopSession {
     @ObservationIgnored private var statsTask: Task<Void, Never>?
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var channelCloses = 0
     /// App 在后台。重连开出的新流在 Mac 那边从不暂停起步，开好后要按它再暂停一次。
     @ObservationIgnored private var backgrounded = false
 
@@ -487,6 +488,7 @@ final class RemoteDesktopSession {
                                                 watchOnly: watching ? true : nil,
                                                 displaceViewer: watching && displacesViewer ? true : nil)
         let wasConnected = client.state == .connected
+        let closesBefore = channelCloses
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
         let attached: RemoteAttachment
         let info: RemoteDesktopInfo
@@ -497,22 +499,32 @@ final class RemoteDesktopSession {
                 video.startAudioReceiving { payload, _ in audioReceiver.receive(frame: payload) }
             })
         } catch {
+            receiver.detach()
             trace.end(startStep, ok: false, detail: error.localizedDescription)
             finishOpenTrace(ok: false, outcome: error.localizedDescription)
             throw error
         }
         trace.end(startStep, ok: info.failure == nil, detail: client.path?.label)
         guard current == generation, !isStopped else {
+            receiver.detach()
             if info.failure == nil { client.stopDesktop(attached) }
             return
         }
         if info.failure != nil {
+            receiver.detach()
             let message = info.message ?? String(localized: "Mac 拒绝了远程桌面请求")
             if info.failure == .occupied, watching {
                 occupiedBy = info.occupiedBy ?? String(localized: "另一台设备")
             }
             finishOpenTrace(ok: false, outcome: message)
             throw RemoteAttachError.rejected(message)
+        }
+        // 同 `RemoteTerminalBackend.attach`：开流回复到达后紧接着连接断开，主线程可能先跑完关闭通知再交回这里的回复；
+        // 拿到死连接不能落成 `.streaming` 并退出重连循环，抛出去接着重连。
+        guard channelCloses == closesBefore, client.isCurrentConnectedLink(attached.link) else {
+            receiver.detach()
+            finishOpenTrace(ok: false, outcome: RemoteProtocolError.closed.localizedDescription)
+            throw RemoteProtocolError.closed
         }
         if firstImageGeneration == current {
             // 第一帧比开流回复先到（数据报视频）：画面已经有了。
@@ -654,6 +666,7 @@ final class RemoteDesktopSession {
 
     private func channelClosed(generation closed: Int, reason: String, ended: Bool) {
         guard closed == generation, !isStopped else { return }
+        channelCloses += 1
         finishOpenTrace(ok: false, outcome: reason)
         awaitingFirstFrame = false
         attachment?.link.expectSteadyTraffic(false)
@@ -769,8 +782,11 @@ final class RemoteDesktopSession {
         attachment?.link.expectSteadyTraffic(!backgrounded)
         if backgrounded {
             sendPause(true)
-        } else if !sendPause(false) {
-            requestKeyframe()
+        } else {
+            client.retryGate.kick()
+            if !sendPause(false) {
+                requestKeyframe()
+            }
         }
     }
 

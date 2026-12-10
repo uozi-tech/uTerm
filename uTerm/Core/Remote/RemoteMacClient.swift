@@ -145,6 +145,8 @@ final class RemoteMacClient: Identifiable {
     /// 接入请求最多等 Mac 回多久。Mac 那头最坏要等终端接回（远控进程里 45 秒）、转给 App（15 秒）、钉尺寸（1 秒），
     /// 每段都有时限；这里只是兜底，正常不会触发。测试里调短。
     @ObservationIgnored var attachReplyTimeout: Duration = .seconds(75)
+    /// 远程桌面开流请求最多等 Mac 回多久（按醒着的时间算，见 `RemoteAwakeClock`）。测试里调短。
+    @ObservationIgnored var desktopReplyTimeout: Duration = .seconds(15)
     /// 用户打开时（`connectInteractively`）失败后自动再试几次、隔多久。
     nonisolated static let interactiveRetryDelays: [Duration] = [.milliseconds(500), .seconds(2)]
 
@@ -1337,6 +1339,11 @@ extension RemoteMacClient {
 // MARK: - 桌面
 
 extension RemoteMacClient {
+    /// 这条连接此刻仍是客户端当前活跃的那一条。
+    func isCurrentConnectedLink(_ candidate: RemoteLink) -> Bool {
+        state == .connected && link === candidate
+    }
+
     /// 开一条桌面流。返回 Mac 的回复：`info.failure != nil` 表示被拒（没开开关、没授权……），
     /// 此时没有通道可用。成功后视频帧与光标经 `sink.onMessage` 在连接队列上流入（第一帧是关键帧）。
     ///
@@ -1351,20 +1358,71 @@ extension RemoteMacClient {
         }
         guard supportsDesktop else { throw RemoteDesktopError.macTooOld }
         await link.waitForCompanionVideo(limit: .milliseconds(120))
+        // 等待伴随 UDP 探测或切回主线程期间，旧连接可能已经断开并跑完 `linkClosed`（2026-12-09 Duo 回前台复现）：
+        // 不能再往旧连接发开流，也不能在 `linkClosed` 清空之后把等待塞进 `desktopWaiters`。
+        guard self.link === link, state == .connected, !Task.isCancelled else {
+            throw Task.isCancelled ? CancellationError() : RemoteProtocolError.closed
+        }
         var request = request
         if let video = link.videoChannel, let prepareVideo {
             prepareVideo(video, link)
             request.videoDatagrams = true
         }
         let startRequest = request
-        table.expect(sessionID: request.requestID, sink: sink)
-        let (channel, info) = try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>) in
-            desktopWaiters.removeValue(forKey: request.requestID)?.resume(throwing: RemoteProtocolError.closed)
-            desktopWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.desktopStart, payload: RemoteJSON.encode(startRequest)))
+        let requestID = startRequest.requestID
+        table.expect(sessionID: requestID, sink: sink)
+        let timeout = desktopReplyTimeout
+        let timer = Task { [weak self, weak link] in
+            guard (try? await RemoteAwakeClock.sleep(for: timeout)) != nil else { return }
+            self?.desktopStartTimedOut(requestID: requestID, link: link)
+        }
+        defer { timer.cancel() }
+        let (channel, info) = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>) in
+                guard self.link === link, self.state == .connected, !Task.isCancelled else {
+                    self.table.cancel(sessionID: requestID)
+                    continuation.resume(throwing: Task.isCancelled ? CancellationError() : RemoteProtocolError.closed)
+                    return
+                }
+                self.desktopWaiters.removeValue(forKey: requestID)?.resume(throwing: RemoteProtocolError.closed)
+                self.desktopWaiters[requestID] = continuation
+                link.send(RemoteMessage(.desktopStart, payload: RemoteJSON.encode(startRequest))) { [weak self] error in
+                    guard let error else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, let waiter = self.desktopWaiters.removeValue(forKey: requestID) else { return }
+                            self.table.cancel(sessionID: requestID)
+                            waiter.resume(throwing: error)
+                        }
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let waiter = self.desktopWaiters.removeValue(forKey: requestID) else { return }
+                self.table.cancel(sessionID: requestID)
+                waiter.resume(throwing: CancellationError())
+            }
+        }
+        guard self.link === link, state == .connected else {
+            if info.failure == nil { _ = table.remove(channel) }
+            throw RemoteProtocolError.closed
         }
         return (RemoteAttachment(link: link, channel: channel), info)
+    }
+
+    /// Mac 一直没回桌面开流结果：断开这条连接触发重连，不在假死连接上一直挂着。
+    private func desktopStartTimedOut(requestID: UUID, link: RemoteLink?) {
+        guard desktopWaiters[requestID] != nil else { return }
+        if let link, self.link === link {
+            AppLogger.notice("远控：\(self.macName) \(RemoteConnectTrace.millis(self.desktopReplyTimeout) / 1000) 秒没回开流结果，"
+                             + "断开重连", category: RemoteLog.category)
+            link.close(RemoteProtocolError.timeout)
+        } else if let waiter = desktopWaiters.removeValue(forKey: requestID) {
+            table.cancel(sessionID: requestID)
+            waiter.resume(throwing: RemoteProtocolError.timeout)
+        }
     }
 
     func stopDesktop(_ attachment: RemoteAttachment) {

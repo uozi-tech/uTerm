@@ -345,10 +345,16 @@ nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
     static let probeTimeout: DispatchTimeInterval = .milliseconds(250)
     /// 通了之后两边每秒互发一个探测当心跳：桌面静止时视频与报告都停，光靠媒体流量分不清「没东西发」和「UDP 断了」。
     static let heartbeatInterval: DispatchTimeInterval = .seconds(1)
+    static let heartbeatIntervalNanos: UInt64 = 1_000_000_000
     /// 这么久没听到对端的 UDP（`wentSilent`）。
     static let silenceNanos: UInt64 = 4_000_000_000
     /// 对端在 TCP 上至少比最后一次 UDP 晚这么久还在说话，才算「人还在、UDP 断了」。
     static let peerAliveMarginNanos: UInt64 = 2_000_000_000
+
+    /// 心跳定时器隔了超过 3 拍才来（同 `RemoteLink.startLivenessTimer`）：进程刚被系统挂起过，不是 UDP 断了。
+    static func wasSuspended(sinceLastBeatNanos elapsed: UInt64) -> Bool {
+        elapsed > heartbeatIntervalNanos * 3
+    }
 
     /// 纯规则：UDP 已经 `silenceNanos` 没声音，而 TCP 上在那之后又过了 `peerAliveMarginNanos` 还收到过对端的东西。
     /// 对端挂起（手机进后台）时两条一起静下来，这里不成立，交给链路原有的存活判定。
@@ -436,16 +442,34 @@ nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
         lastHeardNanos = DispatchTime.now().uptimeNanoseconds
     }
 
+    /// 本机刚从后台挂起回到前台：重新起算 UDP 最后听到的时刻，并立刻补发一包探测，
+    /// 避免 TCP 先收到回音刷新 `lastArrival` 时把挂起前的 `lastHeardNanos` 误判成 UDP 静默断开。
+    func noteResumed() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !stopped else { return }
+        lastHeardNanos = DispatchTime.now().uptimeNanoseconds
+        if peerPortKnown { sendCheck() }
+    }
+
     /// 通了之后开始心跳：每秒发一个探测，并回调 `onTick` 让链路判断 UDP 还活着没有。
     func startHeartbeat(onTick: @escaping () -> Void) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !stopped, verified else { return }
         onHeartbeat = onTick
+        var lastBeatNanos = DispatchTime.now().uptimeNanoseconds
         let beat = DispatchSource.makeTimerSource(queue: queue)
         beat.schedule(deadline: .now() + Self.heartbeatInterval, repeating: Self.heartbeatInterval,
                       leeway: .milliseconds(100))
         beat.setEventHandler { [weak self] in
             guard let self, !self.stopped else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            let suspended = Self.wasSuspended(sinceLastBeatNanos: now &- lastBeatNanos)
+            lastBeatNanos = now
+            if suspended {
+                self.lastHeardNanos = now
+                self.sendCheck()
+                return
+            }
             self.sendCheck()
             self.onHeartbeat?()
         }

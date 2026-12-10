@@ -1,5 +1,7 @@
+import CoreVideo
 import CryptoKit
 import Foundation
+@preconcurrency import Network
 import XCTest
 @testable import uTerm
 
@@ -195,5 +197,297 @@ final class RemoteBackgroundReconnectTests: XCTestCase {
         let fresh = UUID()
         tally.begin(fresh, at: start)
         XCTAssertEqual(tally.end(fresh, sessionID: UUID(), error: nil, at: start + .milliseconds(5))?.count, 1)
+    }
+
+    // MARK: - 2026-12-09 真机（iPhone Duo）：回前台重连桌面卡在「正在重新连接」
+
+    private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () async -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !(await condition()) {
+            if Date() > deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    private final class FrameCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var countValue = 0
+        func record() { lock.withLock { countValue += 1 } }
+        var count: Int { lock.withLock { countValue } }
+    }
+
+    private struct DesktopReconnectFixture {
+        let registry: TerminalSessionRegistry
+        let terminal: TerminalSession
+        let terminalID: UUID
+        let mac: FakeDesktopMac
+        let server: RemoteHostServer
+        let proxy: RemoteFaultProxy
+        let client: RemoteMacClient
+        let displayHooks: DisplayInUseHook
+    }
+
+    @MainActor
+    private final class DisplayInUseHook {
+        var onDisplayInUse: ((Bool) -> Void)?
+    }
+
+    /// `clientHost` 传 `"::1"`、而 `proxy` 上游连 `"127.0.0.1"` 时，两端伴随 UDP 分别绑在 IPv6-only 与 IPv4 上，
+    /// `.pathCheck` 永不互通，`await link.waitForCompanionVideo(limit: 120ms)` 每次建连后都稳定挂起满 120 ms，
+    /// 用来精确复现 `2026-12-09 22:25:33`（记录 `7099ff`）在等待伴随 UDP 期间旧连接断开的竞态。
+    private func makeDesktopFixture(clientHost: NWEndpoint.Host = "127.0.0.1",
+                                    heartbeat: RemoteHeartbeat = .standard) async throws -> DesktopReconnectFixture {
+        let registry = TerminalSessionRegistry()
+        let terminal = TerminalSession()
+        await terminal.connect(using: MockBackend())
+        let terminalID = UUID()
+        registry.register(TerminalSessionEntry(id: terminalID, serverID: UUID(), serverName: "测试主机",
+                                               windowKind: TerminalWindowKind.workspace, title: "zsh",
+                                               connectedAt: Date()), session: terminal)
+        let mac = FakeDesktopMac()
+        let displayHooks = DisplayInUseHook()
+        var environment = mac.environment()
+        let baseDisplaysInUse = environment.displaysInUse
+        environment.displaysInUse = { inUse in
+            baseDisplaysInUse(inUse)
+            displayHooks.onDisplayInUse?(inUse)
+        }
+        let server = RemoteHostServer(registry: registry,
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false,
+                                      peerSilenceLimit: heartbeat.peerSilenceLimit,
+                                      desktopEnvironment: environment)
+        server.start()
+        let serverReady = await waitUntil { server.port != nil }
+        XCTAssertTrue(serverReady)
+        let proxy = try RemoteFaultProxy(targetPort: try XCTUnwrap(server.port))
+        let proxyReady = await waitUntil { proxy.port != nil }
+        XCTAssertTrue(proxyReady)
+        let phoneIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 iPhone",
+                                    publicKey: try phoneIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: clientHost,
+                                                         port: NWEndpoint.Port(rawValue: try XCTUnwrap(proxy.port))!),
+                                     identity: phoneIdentity,
+                                     heartbeat: heartbeat)
+        await client.connect()
+        XCTAssertEqual(client.state, .connected)
+        return DesktopReconnectFixture(registry: registry, terminal: terminal, terminalID: terminalID,
+                                       mac: mac, server: server, proxy: proxy, client: client,
+                                       displayHooks: displayHooks)
+    }
+
+    /// 复现 2026-12-09 22:25:33 真机 `7099ff` 现场：
+    /// 回前台后桌面流在 `startDesktop` 等待伴随 UDP 探测（`waitForCompanionVideo`）期间旧连接断开并跑完 `linkClosed`，
+    /// 紧接着同一客户端上的终端重连建好了新连接 `link_B`。旧实现没在 `await` 之后校验 `self.link === link`，
+    /// 把 `continuation` 塞进了已被清空过的 `desktopWaiters` 并往已关闭的旧连接发 `desktopStart`，从此永远卡在「正在重新连接」。
+    func test_desktop_reconnect_is_not_stranded_when_link_drops_mid_companion_wait_and_terminal_reconnects() async throws {
+        let fixture = try await makeDesktopFixture(clientHost: "::1")
+        defer {
+            fixture.server.stop()
+            fixture.proxy.stop()
+            fixture.terminal.dispose()
+        }
+
+        let backend = RemoteTerminalBackend(client: fixture.client, sessionID: fixture.terminalID)
+        await backend.resize(cols: 64, rows: 20)
+        try await backend.connect()
+        let drain = Task { for await _ in backend.outputItems {} }
+        defer { drain.cancel() }
+
+        let frames = FrameCounter()
+        let desktop = RemoteDesktopSession(client: fixture.client, maxWidth: 640, maxHeight: 400)
+        desktop.receiver.setHandlers(onImage: { _, _ in frames.record() }, onCursor: { _ in })
+        defer { desktop.stop() }
+        await desktop.start()
+        let firstReady = await waitUntil { desktop.state == .streaming && frames.count >= 1 }
+        XCTAssertTrue(firstReady, "首次开流应成功出帧：\(desktop.state)")
+
+        // 模拟退到后台且后台时间耗尽，旧连接被系统掐断。
+        desktop.setBackgrounded(true)
+        fixture.client.retryGate.hold()
+        fixture.client.disconnect()
+        let enteredReconnecting = await waitUntil {
+            if case .reconnecting = desktop.state { return true }
+            return false
+        }
+        XCTAssertTrue(enteredReconnecting)
+
+        // 模拟回到前台：`release` 唤醒终端与桌面一起连上 `link_A`；随后 `desktop` 卡在 `link_A` 的 120 ms 伴随 UDP 探测里时，
+        // `link_A` 在 ~35 ms 处断开，终端立刻把 `client` 重连到 `link_B`。
+        fixture.client.retryGate.release()
+        desktop.setBackgrounded(false)
+        let connectedLinkA = await waitUntil { fixture.client.state == .connected }
+        XCTAssertTrue(connectedLinkA)
+        try? await Task.sleep(for: .milliseconds(35))
+        fixture.client.disconnect()
+
+        let before = frames.count
+        let recovered = await waitUntil(8) {
+            fixture.terminal.remoteController != nil && desktop.state == .streaming && frames.count > before
+        }
+        XCTAssertTrue(recovered, "旧连接在 waitForCompanionVideo 期间断开后，桌面流应在新连接上继续重连出画面，实际状态：\(desktop.state)")
+        await backend.close()
+    }
+
+    /// Mac 端或半开连接迟迟不回 `desktopStarted`：桌面开流必须按 `desktopReplyTimeout` 主动断开假死连接并重连，不能无限挂死。
+    func test_desktop_start_without_reply_times_out_and_recovers_when_link_resumes() async throws {
+        let slowHeartbeat = RemoteHeartbeat(pingInterval: 60, replyLimit: 600, probeReplyLimit: 5, peerSilenceLimit: 600)
+        let fixture = try await makeDesktopFixture(heartbeat: slowHeartbeat)
+        defer {
+            fixture.server.stop()
+            fixture.proxy.stop()
+            fixture.terminal.dispose()
+        }
+        fixture.client.desktopReplyTimeout = .milliseconds(400)
+
+        // 1. 直接调 `startDesktop` 撞上半开假死链路：应在 `desktopReplyTimeout` 内超时并掐断死连接，不等 600s 心跳。
+        fixture.proxy.setMode(.stalled)
+        let sink = RemoteChannelSink(onOutput: { _ in }, onClosed: { _, _ in })
+        let started = ContinuousClock.now
+        do {
+            _ = try await fixture.client.startDesktop(
+                RemoteDesktopStartRequest(requestID: UUID(), maxWidth: 640, maxHeight: 400, codec: .hevc),
+                sink: sink)
+            XCTFail("链路假死不回 desktopStarted 时 startDesktop 应超时失败")
+        } catch {}
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(3), "应按 desktopReplyTimeout 放弃，而不是无限等待")
+        XCTAssertNotEqual(fixture.client.state, .connected, "开流超时应主动断开假死连接")
+
+        // 2. 链路恢复转发后，`RemoteDesktopSession` 能干净连上并解出首帧。
+        fixture.proxy.setMode(.forwarding)
+        let frames = FrameCounter()
+        let desktop = RemoteDesktopSession(client: fixture.client, maxWidth: 640, maxHeight: 400)
+        desktop.receiver.setHandlers(onImage: { _, _ in frames.record() }, onCursor: { _ in })
+        defer { desktop.stop() }
+        await desktop.start()
+        let streaming = await waitUntil(6) { desktop.state == .streaming && frames.count >= 1 }
+        XCTAssertTrue(streaming, "超时断死连接后重开桌面流应正常恢复：\(desktop.state)")
+    }
+
+    /// 同终端的 `test_link_dropping_right_after_reattach_reply_does_not_strand_the_terminal`：
+    /// 重连时 Mac 刚发出 `desktopStarted` 连接就断了，主线程若先处理断开再交回开流结果，`RemoteDesktopSession`
+    /// 不能把死连接当成 `.streaming` 收下并退出重连循环。
+    func test_link_dropping_right_after_desktop_started_reply_does_not_strand_the_session() async throws {
+        let fixture = try await makeDesktopFixture()
+        defer {
+            fixture.server.stop()
+            fixture.proxy.stop()
+            fixture.terminal.dispose()
+        }
+        let frames = FrameCounter()
+        let desktop = RemoteDesktopSession(client: fixture.client, maxWidth: 640, maxHeight: 400)
+        desktop.receiver.setHandlers(onImage: { _, _ in frames.record() }, onCursor: { _ in })
+        defer { desktop.stop() }
+        await desktop.start()
+        let firstReady = await waitUntil { desktop.state == .streaming && frames.count >= 1 }
+        XCTAssertTrue(firstReady)
+
+        fixture.client.disconnect()
+        let released = await waitUntil { fixture.server.desktopViewer == nil }
+        XCTAssertTrue(released)
+
+        let client = fixture.client
+        let server = fixture.server
+        var trapped = false
+        fixture.displayHooks.onDisplayInUse = { inUse in
+            guard inUse, !trapped else { return }
+            trapped = true
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    Thread.sleep(forTimeInterval: 0.25)
+                    client.disconnect()
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+            }
+        }
+        let sprung = await waitUntil(8) { trapped }
+        XCTAssertTrue(sprung, "桌面重连应走到 Mac 认下开流那一步")
+        fixture.displayHooks.onDisplayInUse = nil
+
+        let before = frames.count
+        let recovered = await waitUntil(10) {
+            server.desktopViewer != nil && desktop.state == .streaming && frames.count > before
+        }
+        XCTAssertTrue(recovered, "desktopStarted 晚于断开交回时，桌面会话应继续重连并恢复出帧：\(desktop.state)")
+    }
+
+    /// 局域网伴随 UDP 心跳的后台挂起豁免：
+    /// 定时器隔超 3 拍才醒判定为系统挂起；`noteResumed()` 刷新 `lastHeardNanos` 并补发 `.pathCheck`，
+    /// 避免回前台 TCP 先收到 `.pong` 刷新 `lastArrival` 时把活着的连接误判为 UDP 静默断开。
+    func test_lan_companion_probe_treats_long_timer_gap_as_suspend_and_resets_silence_on_resume() async throws {
+        let second: UInt64 = 1_000_000_000
+        XCTAssertFalse(RemoteLANCompanionProbe.wasSuspended(sinceLastBeatNanos: second))
+        XCTAssertFalse(RemoteLANCompanionProbe.wasSuspended(sinceLastBeatNanos: 2 * second + second / 2))
+        XCTAssertTrue(RemoteLANCompanionProbe.wasSuspended(sinceLastBeatNanos: 3 * second + 1))
+        XCTAssertTrue(RemoteLANCompanionProbe.wasSuspended(sinceLastBeatNanos: 10 * second))
+
+        let loopback = NWEndpoint.hostPort(host: "127.0.0.1", port: 9)
+        let socketA = try XCTUnwrap(RemoteLANDatagramSocket(localEndpoint: loopback, remoteEndpoint: loopback))
+        let socketB = try XCTUnwrap(RemoteLANDatagramSocket(localEndpoint: loopback, remoteEndpoint: loopback))
+        let queueA = DispatchQueue(label: "test.lan.probe.a")
+        let queueB = DispatchQueue(label: "test.lan.probe.b")
+        let sendKey = SymmetricKey(size: .bits256)
+        let recvKey = SymmetricKey(size: .bits256)
+
+        var verifiedA = false
+        var verifiedB = false
+        var transportA: RemoteP2PTransport?
+        var transportB: RemoteP2PTransport?
+
+        let probeA = RemoteLANCompanionProbe(
+            socket: socketA,
+            checkKeys: .lanCheck(sessionSend: sendKey, sessionReceive: recvKey),
+            controlKeys: .lanControl(sessionSend: sendKey, sessionReceive: recvKey),
+            mediaKeys: .media(sessionSend: sendKey, sessionReceive: recvKey),
+            queue: queueA,
+            onVerified: { media in transportA = media; verifiedA = true },
+            onFailed: {}
+        )
+        let probeB = RemoteLANCompanionProbe(
+            socket: socketB,
+            checkKeys: .lanCheck(sessionSend: recvKey, sessionReceive: sendKey),
+            controlKeys: .lanControl(sessionSend: recvKey, sessionReceive: sendKey),
+            mediaKeys: .media(sessionSend: recvKey, sessionReceive: sendKey),
+            queue: queueB,
+            onVerified: { media in transportB = media; verifiedB = true },
+            onFailed: {}
+        )
+        defer {
+            queueA.sync { probeA.cancel(); transportA?.cancel() }
+            queueB.sync { probeB.cancel(); transportB?.cancel() }
+        }
+
+        let portA = socketA.localPort
+        let portB = socketB.localPort
+        queueA.sync { probeA.receivePeerPort(portB) }
+        queueB.sync { probeB.receivePeerPort(portA) }
+
+        let ready = await waitUntil(2) {
+            queueA.sync { verifiedA } && queueB.sync { verifiedB }
+        }
+        XCTAssertTrue(ready, "回环伴随 UDP 应完成双向验证")
+
+        let staleHeard = queueA.sync { probeA.lastHeardNanos }
+        let beforePeerHeard = queueB.sync { probeB.lastHeardNanos }
+        try? await Task.sleep(for: .milliseconds(30))
+
+        // 模拟回前台：`noteResumed()` 立即推进本端 `lastHeardNanos`，并补发 `.pathCheck` 让对端也收到最新心跳。
+        queueA.sync { probeA.noteResumed() }
+        let resumedHeard = queueA.sync { probeA.lastHeardNanos }
+        XCTAssertGreaterThan(resumedHeard, staleHeard)
+        let now = DispatchTime.now().uptimeNanoseconds
+        XCTAssertFalse(RemoteLANCompanionProbe.wentSilent(lastHeardNanos: resumedHeard,
+                                                          lastArrivalNanos: now,
+                                                          now: now),
+                       "回前台重置后即便 TCP 立刻收到回音也不应误判为 UDP 静默")
+
+        let peerRefreshed = await waitUntil(2) {
+            queueB.sync { probeB.lastHeardNanos > beforePeerHeard }
+        }
+        XCTAssertTrue(peerRefreshed, "回前台补发的 .pathCheck 应刷新对端的 lastHeardNanos")
     }
 }
