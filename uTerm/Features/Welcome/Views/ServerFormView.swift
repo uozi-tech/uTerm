@@ -450,7 +450,7 @@ struct ServerFormView: View {
             },
             vpn: draft.vpnID.flatMap { VPNProfileStore(context: modelContext).profile(id: $0) }.map(VPNSnapshot.init))
 
-        // 4. 连接 → 开一次性 exec 通道确认认证 + 通道可用 → 断开。
+        // 4. 连接 → 开一次性通道确认认证 + 通道可用 → 断开。仅 SFTP 的主机开 SFTP，其余开 exec。
         let verifier = HostKeyVerifier(modelContainer: modelContext.container)
         let approver = hostKeyRelay.makeApprover()
         do {
@@ -459,9 +459,9 @@ struct ServerFormView: View {
                 hostKeyVerifier: verifier, hostKeyApprover: approver,
                 // 测试连接不和标签合并连接方式那一问：取消测试不能替正在弹框的标签答掉。
                 approvesInteractively: false)
-            // exec 失败（认证过了但开不了通道，如服务端限制了会话）也算没测通，不能报「连接成功」。
+            // 通道开不了（认证过了，但服务端限制了会话）也算没测通，不能报「连接成功」。
             do {
-                _ = try await connected.exec("true")
+                try await HostConnectionCheck.verifyChannel(on: connected, sftpOnly: draft.sftpOnly)
             } catch {
                 await connected.close()
                 throw error
