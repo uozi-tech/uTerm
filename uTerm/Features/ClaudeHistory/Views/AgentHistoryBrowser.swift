@@ -554,20 +554,20 @@ struct AgentHistorySessionList<TopSection: View>: View {
             .onTapGesture {
                 if let run, let running { running.onSelect(run.id) } else { history.select(file) }
             }
-        if let pins {
         // 淡下去（`AgentHistoryPinDragRowState`）排在「⋯」外面：按钮和它后面不透明的垫底跟着这一行一起淡，
         // 不然淡入淡出的那几帧垫底还是实的，拖起来的那一行右端露出一块白底。
+        if let pins {
             if inPinned {
                 base
                     .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: .pinnedRow(key)))
                     .modifier(rowMenu(file, pins: pins, run: run,
                                       rowID: AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(file.path)))
-            } else {
                     .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: true))
+            } else {
                 base
                     .modifier(rowMenu(file, pins: pins, run: run))
-            }
                     .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: false))
+            }
         } else {
             base.modifier(rowMenu(file, pins: nil, run: run))
         }
@@ -665,10 +665,10 @@ struct AgentHistoryRunRowActions: ViewModifier {
     var rowID: String? = nil
     /// 悬停提示文案（仅在悬停时求值并挂 `.help`）。
     var helpText: (() -> String)? = nil
-
     /// 这一行画成选中的没有（「⋯」后面垫的底色跟它一样）。有记录的那一行选中的是记录或会话都算，
     /// 和行底色同一个判断；nil = 只看会话（`row.isSelected`）。
     var isSelected: Bool? = nil
+
     func body(content: Content) -> some View {
         if let actions {
             content.modifier(AgentHistoryRowActions(isSelected: isSelected ?? row.isSelected, isLifted: isLifted,
