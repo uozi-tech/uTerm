@@ -133,6 +133,8 @@ struct RemoteDesktopScreen: View {
                 // `fitHeight`）：不缩小，底边贴着键盘条、上面那截藏着，光标往上顶到边上时画面往下挪出来，同放大后
                 // （2026-11-30 user 定；原先画面等比缩到键盘上面，只看一个窗口时还请 Mac 把窗口也缩小）。
                 // 报给窗口重调的画布大小也按收着时算，弹键盘不再调 Mac 上的窗口。
+                // 遮罩挂成画面的 overlay，不和画面并排放在 ZStack 里：并排时遮罩比画面宽（按钮排不下）就把这一格
+                // 撑宽，窗口模式跟着请 Mac 改窗口大小、重开流（见 `RemoteDesktopNoticeCard`）。overlay 只拿得到画面的大小。
                 ZStack {
                     if let session {
                         RemoteDesktopCanvas(session: session, keys: keys, keyboardVisible: $keyboardVisible,
@@ -145,9 +147,13 @@ struct RemoteDesktopScreen: View {
                                             fitHeight: fitHeight,
                                             cursorImage: session.cursorImage,
                                             secureInput: session.screen.secureInput == true)
-                        overlay(session)
-                        lockOverlay(session)
-                        authPromptOverlay(session)
+                        .overlay {
+                            ZStack {
+                                overlay(session)
+                                lockOverlay(session)
+                                authPromptOverlay(session)
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1008,7 +1014,25 @@ struct RemoteDesktopScreen: View {
     }
 
     private func notice<Buttons: View>(spinner: Bool, title: String, message: String?, dim: Bool = false,
-                                       @ViewBuilder buttons: () -> Buttons) -> some View {
+                                       @ViewBuilder buttons: @escaping () -> Buttons) -> some View {
+        RemoteDesktopNoticeCard(spinner: spinner, title: title, message: message, dim: dim, buttons: buttons)
+    }
+}
+
+/// 盖在画面上的状态遮罩：转圈 / 标题 / 说明 / 一排按钮。
+///
+/// 宽度永远不超过给它的那么宽：按钮一行排不下就竖着排。2026-12-11 Pro Max 竖握、Mac 锁屏时开窗口模式：
+/// 「Mac 已锁定」那一层三个按钮（各自 `fixedSize`）横排比画面宽，把画面那一格撑到约 597 点宽，
+/// 窗口模式按新画布请 Mac 把窗口调成 895 点宽、流重开，重开期间换成「正在连接」（没按钮，又窄回 440 点），
+/// 又按 660 点请一次……每 0.3–0.8 秒重开一次流，锁屏那一层一直出不来、解不了锁。
+struct RemoteDesktopNoticeCard<Buttons: View>: View {
+    var spinner: Bool
+    var title: String
+    var message: String?
+    var dim = false
+    @ViewBuilder var buttons: () -> Buttons
+
+    var body: some View {
         ZStack {
             Color.black.opacity(dim ? 0.45 : 0.75).ignoresSafeArea()
             VStack(spacing: 12) {
@@ -1024,8 +1048,11 @@ struct RemoteDesktopScreen: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 380)
                 }
-                HStack(spacing: 10) { buttons() }
-                    .padding(.top, 4)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { buttons() }
+                    VStack(spacing: 10) { buttons() }
+                }
+                .padding(.top, 4)
             }
             .padding(24)
         }
