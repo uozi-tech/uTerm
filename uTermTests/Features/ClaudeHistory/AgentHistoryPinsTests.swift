@@ -238,6 +238,124 @@ final class AgentHistoryPinsTests: XCTestCase {
         XCTAssertFalse(other.isOver)
     }
 
+    /// 用户报：拖进「置顶」时看不出会排在哪（插入线去掉之后没有任何落点预览）。落点那里要让出一行空档，
+    /// 落回原处不让；让出空档挤动了后面的行也不改落点（按让出之前的位置算，空档不跟着光标来回跳）。
+    func testDropPreviewOpensAGapAtTheLandingSpot() {
+        let keys = [key("a"), key("b"), key("c")]
+        let pinned = keys.map { file($0.sessionID, project("p", tool: .claude)) }
+        let drag = AgentHistoryPinDragModel()
+        let frames: [AgentHistoryPinDragModel.Slot: CGRect] = [
+            .pinnedHeader: CGRect(x: 0, y: 0, width: 200, height: 26),
+            .pinnedRow(key("a")): CGRect(x: 0, y: 28, width: 200, height: 30),
+            .pinnedRow(key("b")): CGRect(x: 0, y: 60, width: 200, height: 30),
+            .pinnedRow(key("c")): CGRect(x: 0, y: 92, width: 200, height: 30)]
+        for (slot, frame) in frames { drag.record(frame, for: slot) }
+
+        // 从下面拖一个没置顶的进来。
+        drag.begin(key("x"))
+        XCTAssertNil(drag.previewIndex(pinned: keys), "还没悬到列表上：没有空档")
+        drag.setTarget(drag.drop(at: CGPoint(x: 10, y: 70), pinned: pinned, pinnedCollapsed: false))
+        XCTAssertEqual(drag.target, .pin(index: 1))
+        XCTAssertEqual(drag.previewIndex(pinned: keys), 1)
+
+        // 空档把 b、c 往下挤了一行：挤过的位置不记，落点不变。
+        drag.record(CGRect(x: 0, y: 92, width: 200, height: 30), for: .pinnedRow(key("b")))
+        drag.record(CGRect(x: 0, y: 124, width: 200, height: 30), for: .pinnedRow(key("c")))
+        XCTAssertEqual(drag.frames[.pinnedRow(key("b"))]?.minY, 60)
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 70), pinned: pinned, pinnedCollapsed: false), .pin(index: 1))
+
+        // 拖到最后：空档在 c 下面；光标再往下落到空档里（越过 c 原来的下沿）仍算在组里，空档不收回。
+        drag.setTarget(drag.drop(at: CGPoint(x: 10, y: 115), pinned: pinned, pinnedCollapsed: false))
+        XCTAssertEqual(drag.target, .pin(index: 3))
+        XCTAssertEqual(drag.previewIndex(pinned: keys), 3)
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 140), pinned: pinned, pinnedCollapsed: false), .pin(index: 3))
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 200), pinned: pinned, pinnedCollapsed: false), .none,
+                       "拖过空档再往下：没置顶的不动")
+
+        // 组里自己换位置：被拖的那一行收起来（`isLifted`），空档跟着光标走，落回原处也让（就在它原来那一格）。
+        // 三行还是占三格：落在第几格就排第几个。
+        drag.setTarget(nil)
+        drag.begin(key("b"))
+        drag.setTarget(drag.drop(at: CGPoint(x: 10, y: 70), pinned: pinned, pinnedCollapsed: false))
+        XCTAssertEqual(drag.target, .pin(index: 1))
+        XCTAssertTrue(drag.isLifted(key("b")))
+        XCTAssertEqual(drag.previewIndex(pinned: keys), 1, "b 落回原处：空档就在它原来那一格")
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 30), pinned: pinned, pinnedCollapsed: false), .pin(index: 0),
+                       "第一格")
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 110), pinned: pinned, pinnedCollapsed: false), .pin(index: 2),
+                       "第三格：排到最后")
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 124), pinned: pinned, pinnedCollapsed: false), .pin(index: 2),
+                       "组的下沿不变（多一格空档、少被拖的一行）：还在组里")
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 140), pinned: pinned, pinnedCollapsed: false), .unpin,
+                       "拖出组：取消置顶")
+        drag.setTarget(.unpin)
+        XCTAssertNil(drag.previewIndex(pinned: keys), "拖出组：不让空档")
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 100), pinned: pinned, pinnedCollapsed: false), .unpin,
+                       "被拖的收起来了、没有空档，组矮了一行：c 原来的下半已经在组外")
+
+        // 离开列表：位置重新照常记。
+        drag.end()
+        drag.record(CGRect(x: 0, y: 60, width: 200, height: 30), for: .pinnedRow(key("b")))
+        XCTAssertEqual(drag.frames[.pinnedRow(key("b"))]?.minY, 60)
+    }
+
+    /// 用户录屏逐帧看到：在懒栈里插空档、收起被拖的行，下面的行是旧位置淡出、新位置淡入的重影，不是滑过去。
+    /// 改成只挪画出来的位置：每一行挪几行、空档画在哪一行上，按拍平列表的下标算。
+    func testShiftLayoutMovesRowsInsteadOfResizingThem() {
+        // 0 置顶标题，1 a，2 b，3 c，4 今天标题，5、6 今天的两行。
+        let keys = [key("a"), key("b"), key("c")]
+        let layout = AgentHistoryPinShiftLayout(pinnedKeys: keys, pinnedRows: [1, 2, 3], rowCount: 7)
+        func shifts(_ plan: AgentHistoryPinShiftLayout.Plan) -> [Int] {
+            (0..<7).map { AgentHistoryPinShiftLayout.shift($0, in: plan) }
+        }
+
+        XCTAssertEqual(layout.plan(target: nil, dragging: key("x")), .none, "没悬在列表上：不让")
+
+        // 从外面拖进来，落在 b 前面：空档画在 b 上面一格，b 和它下面的都往下挪一行。
+        var plan = layout.plan(target: .pin(index: 1), dragging: key("x"))
+        XCTAssertEqual(plan.gapRow, 2)
+        XCTAssertTrue(plan.above)
+        XCTAssertNil(plan.liftedRow)
+        XCTAssertEqual(shifts(plan), [0, 0, 1, 1, 1, 1, 1])
+
+        // 落在组的最后：空档画在下一组标题上面一格。
+        plan = layout.plan(target: .pin(index: 3), dragging: key("x"))
+        XCTAssertEqual(plan.gapRow, 4)
+        XCTAssertEqual(shifts(plan), [0, 0, 0, 0, 1, 1, 1])
+
+        // 组里拖 b：b 藏起来，落回原处时空档就在它那一格，别的行都不动。
+        plan = layout.plan(target: .pin(index: 1), dragging: key("b"))
+        XCTAssertEqual(plan.liftedRow, 2)
+        XCTAssertEqual(plan.gapRow, 3)
+        XCTAssertEqual(shifts(plan), [0, 0, 0, 0, 0, 0, 0])
+
+        // b 拖到最前：a 往下挪一行补上 b 的位置。
+        plan = layout.plan(target: .pin(index: 0), dragging: key("b"))
+        XCTAssertEqual(plan.gapRow, 1)
+        XCTAssertEqual(shifts(plan), [0, 1, 1, 0, 0, 0, 0])
+
+        // b 拖到最后：c 往上挪一行，空档在 c 原来那一格，下面不动。
+        plan = layout.plan(target: .pin(index: 2), dragging: key("b"))
+        XCTAssertEqual(plan.gapRow, 4)
+        XCTAssertEqual(shifts(plan), [0, 0, 0, -1, 0, 0, 0])
+
+        // b 拖出组：没有空档，b 后面的都往上挪一行，组矮了一行。
+        plan = layout.plan(target: .unpin, dragging: key("b"))
+        XCTAssertNil(plan.gapRow)
+        XCTAssertEqual(shifts(plan), [0, 0, 0, -1, -1, -1, -1])
+
+        // 组是列表的最后一样：空档画在最后一行下面一格。
+        let short = AgentHistoryPinShiftLayout(pinnedKeys: keys, pinnedRows: [1, 2, 3], rowCount: 4)
+        plan = short.plan(target: .pin(index: 3), dragging: key("x"))
+        XCTAssertEqual(plan.gapRow, 3)
+        XCTAssertFalse(plan.above)
+        XCTAssertEqual((0..<4).map { AgentHistoryPinShiftLayout.shift($0, in: plan) }, [0, 0, 0, 0])
+
+        // 组收着（没有行）：不让。
+        let collapsed = AgentHistoryPinShiftLayout(pinnedKeys: [], pinnedRows: [], rowCount: 3)
+        XCTAssertEqual(collapsed.plan(target: .pin(index: 2), dragging: key("x")), .none)
+    }
+
     // MARK: 行上的工具名
 
     func testToolNameOnlyWhenTheGroupMixesTools() {

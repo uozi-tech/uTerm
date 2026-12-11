@@ -449,12 +449,15 @@ struct AgentHistorySessionList<TopSection: View>: View {
                                             collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool,
                                             pinDropAnchor: pins != nil && pinned.isEmpty)
         let rowLayout = AgentHistoryRowLayout(rows: rows)
+        let pinShift = AgentHistoryPinShiftLayout(rows: rows)
         return GeometryReader { viewport in
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: AgentHistoryRowLayout.spacing) {
-                        ForEach(rows) { item in
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                             listRow(item, placement: placement, host: host, pins: pins)
+                                .modifier(AgentHistoryPinShift(drag: pinDrag, index: index, key: item.pinKey,
+                                                               layout: pinShift, enabled: pins != nil))
                         }
                         AgentHistoryListFooter(history: history, listedCount: snapshot.visibleFiles.count)
                     }
@@ -554,12 +557,13 @@ struct AgentHistorySessionList<TopSection: View>: View {
         if let pins {
             if inPinned {
                 base
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key))
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: true))
                     .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: .pinnedRow(key)))
-                    .modifier(rowMenu(file, pins: pins, run: run))
+                    .modifier(rowMenu(file, pins: pins, run: run,
+                                      rowID: AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(file.path)))
             } else {
                 base
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key))
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: false))
                     .modifier(rowMenu(file, pins: pins, run: run))
             }
         } else {
@@ -567,12 +571,14 @@ struct AgentHistorySessionList<TopSection: View>: View {
         }
     }
 
-    private func rowMenu(_ file: AgentHistorySessionFile, pins: AgentHistoryPins?, run: AgentHistoryRunRow?) -> AgentHistoryRowMenu {
+    /// `rowID`：这一行在拍平列表里的 ID（悬停跟踪按它认行），置顶组里的不是路径（见 `AgentHistoryListRow.pinnedRecordID`）。
+    private func rowMenu(_ file: AgentHistorySessionFile, pins: AgentHistoryPins?, run: AgentHistoryRunRow?,
+                         rowID: String? = nil) -> AgentHistoryRowMenu {
         AgentHistoryRowMenu(file: file, pins: pins, run: run, actions: running?.actions,
                             drag: pins == nil ? nil : pinDrag, history: history, onResume: onResume,
                             onDelete: { pendingDelete = $0 }, onRename: { renaming.start($0) },
                             isSelected: history.selectedFile?.path == file.path || run?.isSelected == true,
-                            rowHover: rowHover)
+                            rowHover: rowHover, rowID: rowID ?? file.path)
     }
 
     /// 跑着、列表里没有它记录行的会话那一行（列表最顶上，或者它那一组的最上面）。
@@ -589,8 +595,9 @@ struct AgentHistorySessionList<TopSection: View>: View {
         pendingRunReveal = nil
         guard history.collapsedGroups.contains(id) else { return }
         history.collapsedGroups.remove(id)
-        // 行的 id 就是记录的路径（`AgentHistorySessionFile.id`）。
-        Task { @MainActor in proxy.scrollTo(path) }
+        // 行的 id 就是记录的路径（`AgentHistorySessionFile.id`）；置顶组里的另有一个（`pinnedRecordID`）。
+        let rowID = id == AgentHistoryGroup.pinnedID ? AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(path) : path
+        Task { @MainActor in proxy.scrollTo(rowID) }
     }
 
     /// 定位到终端当前目录那一组：展开它并滚过去。还没列到它就等列表变了再试。
@@ -725,6 +732,8 @@ private struct AgentHistoryRowMenu: ViewModifier {
     var isSelected = false
     /// 容器级悬停跟踪器。
     var rowHover: RowHoverState? = nil
+    /// 这一行在拍平列表里的 ID（悬停跟踪按它认行）。
+    var rowID: String? = nil
 
     func body(content: Content) -> some View {
         let help: () -> String = {
@@ -734,11 +743,11 @@ private struct AgentHistoryRowMenu: ViewModifier {
         if let run, actions != nil {
             content.modifier(AgentHistoryRunRowActions(
                 row: run, file: file, pins: pins, actions: actions, drag: drag,
-                history: history, onRename: onRename, rowHover: rowHover, rowID: file.path, helpText: help))
+                history: history, onRename: onRename, rowHover: rowHover, rowID: rowID ?? file.path, helpText: help))
         } else {
             content.modifier(AgentHistoryRowActions(isSelected: isSelected,
                                                     isLifted: drag?.isLifted(AgentHistoryPinKey(file)) ?? false,
-                                                    rowHover: rowHover, rowID: file.path, helpText: help) {
+                                                    rowHover: rowHover, rowID: rowID ?? file.path, helpText: help) {
                 let items = AgentHistorySessionMenuItem.items(
                     hasRecord: true, canResume: onResume != nil && history.resumeCommand(for: file) != nil,
                     canPin: pins != nil, isPinned: pins?.isPinned(file) ?? false, isRunning: false,
@@ -1169,6 +1178,8 @@ final class AgentHistoryPinDragModel {
     }
 
     private(set) var dragging: AgentHistoryPinKey?
+    /// 上一次松手落下的那一个（到下一次开始拖动为止）：它在新位置当场出现、旧位置当场消失，不淡入淡出（见 `AgentHistoryPinShift`）。
+    private(set) var landed: AgentHistoryPinKey?
     /// 此刻落在哪；nil = 拖动不在这个列表上。
     private(set) var target: AgentHistoryPinDrop?
     var isOver: Bool { target != nil }
@@ -1189,6 +1200,7 @@ final class AgentHistoryPinDragModel {
 
     func begin(_ key: AgentHistoryPinKey) {
         dragging = key
+        landed = nil
         target = nil
         Self.active = self
     }
@@ -1199,8 +1211,18 @@ final class AgentHistoryPinDragModel {
     /// 这次拖动是这个列表起的。
     var ownsCurrentDrag: Bool { Self.active === self && dragging != nil }
 
+    /// 落点变了、松手、离开列表时行让开 / 合拢的动画：一起滑，不跳。
+    static let motion = Animation.spring(duration: 0.24, bounce: 0)
+
     func setTarget(_ drop: AgentHistoryPinDrop?) {
-        if target != drop { target = drop }
+        guard target != drop else { return }
+        withAnimation(Self.motion) { target = drop }
+    }
+
+    /// 松手落下：记下落的是哪一个，再结束这次拖动。
+    func land(_ key: AgentHistoryPinKey) {
+        landed = key
+        end()
     }
 
     func end() {
@@ -1213,19 +1235,43 @@ final class AgentHistoryPinDragModel {
     func drop(at location: CGPoint, pinned: [AgentHistorySessionFile], pinnedCollapsed: Bool) -> AgentHistoryPinDrop {
         guard let dragging else { return .none }
         let keys = pinned.map(AgentHistoryPinKey.init)
-        let others = keys.filter { $0 != dragging }
         let bottom: CGFloat?
         if keys.isEmpty {
             bottom = frames[.strip]?.maxY
         } else if !pinnedCollapsed, let last = keys.last, let frame = frames[.pinnedRow(last)] {
-            bottom = frame.maxY + 3
+            // 位置是让出空档、收起被拖的行之前的（见 `record`），按此刻的样子挪组的下沿：让出了空档多一行，
+            // 被拖的那一行收起来了少一行。光标落在空档上不会算成拖出了组、空档又收回去。
+            let row = Self.previewHeight + AgentHistoryRowLayout.spacing
+            let gap = previewIndex(pinned: keys) == nil ? 0 : row
+            let lifted = isOver && keys.contains(dragging) ? row : 0
+            bottom = frame.maxY + 3 + gap - lifted
         } else {
             bottom = frames[.pinnedHeader]?.maxY
         }
         // 组折起来了、或者行还没排出来：都算在上面（落在组里就排到最后）。
-        let mids = others.map { pinnedCollapsed ? -CGFloat.infinity : (frames[.pinnedRow($0)]?.midY ?? -CGFloat.infinity) }
+        // 按「格」算：组里拖动时被拖的那一行收起来、空档跟着光标，`n` 行还是占 `n` 格，落在第几格就排第几个
+        // （拿前 n - 1 格的中线比，最多排到最后）；从外面拖进来是 n 行加一格空档，拿 n 行的中线比。
+        let slots = keys.contains(dragging) ? Array(keys.dropLast()) : keys
+        let mids = slots.map { pinnedCollapsed ? -CGFloat.infinity : (frames[.pinnedRow($0)]?.midY ?? -CGFloat.infinity) }
         return AgentHistoryPinning.drop(at: location.y, pinnedBottom: bottom, otherRowMidYs: mids,
                                         draggedIsPinned: keys.contains(dragging))
+    }
+
+    /// 落点预览让出的空档的高度：一行。
+    static let previewHeight = AgentHistoryRowLayout.rowHeight
+
+    /// 「置顶」组里要让出空档的位置（不算被拖的那一行的第几个前面）；没有落进组里时为 nil。
+    /// 组里拖动落回原处也让：被拖的那一行已经收起来了，空档就是它松手后的位置。
+    func previewIndex(pinned: [AgentHistoryPinKey]) -> Int? {
+        guard case .pin(let index) = target, dragging != nil else { return nil }
+        return index
+    }
+
+    /// 记一个落点相关的行的位置。拖动悬在列表上时「置顶」组里的行不记：行让开是挪过去画的（`AgentHistoryPinShift`），
+    /// 按挪过的位置算落点，空档就跟着光标来回跳。落点一律按让开之前的位置算。
+    func record(_ frame: CGRect, for slot: Slot) {
+        if case .pinnedRow = slot, isOver { return }
+        frames[slot] = frame
     }
 }
 
@@ -1237,7 +1283,7 @@ private struct AgentHistoryPinFrameProbe: ViewModifier {
     func body(content: Content) -> some View {
         if let slot {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(AgentHistoryPinDragModel.space)) } action: {
-                drag.frames[slot] = $0
+                drag.record($0, for: slot)
             }
         } else {
             content
@@ -1294,19 +1340,22 @@ struct AgentHistoryPinDropHandler {
     func perform(at location: CGPoint) -> Bool {
         guard drag.ownsCurrentDrag, let key = drag.dragging else { return false }
         let drop = drag.drop(at: location, pinned: pinned, pinnedCollapsed: pinnedCollapsed)
-        drag.end()
-        switch drop {
-        case .pin(let index):
-            withAnimation(.easeOut(duration: 0.15)) {
+        // 空档合上、会话落进去是同一个动画：先收空档再排行会闪一下。
+        var changed = false
+        withAnimation(AgentHistoryPinDragModel.motion) {
+            drag.land(key)
+            switch drop {
+            case .pin(let index):
                 pins.place(key, at: index, visible: pinned.map(AgentHistoryPinKey.init))
+                changed = true
+            case .unpin:
+                pins.unpin(key)
+                changed = true
+            case .none:
+                break
             }
-            return true
-        case .unpin:
-            withAnimation(.easeOut(duration: 0.15)) { pins.unpin(key) }
-            return true
-        case .none:
-            return false
         }
+        return changed
     }
 }
 
@@ -1371,13 +1420,136 @@ private struct AgentHistoryPinDropStripSlot: View {
     }
 }
 
-/// 一行在拖动置顶时的样子：被拖起来的淡下去。组内换位置不画插入线（用户定：跟手的卡片就是落点提示，线盖在卡片上反而碍眼）。
+/// 一行在拖动置顶时的样子：被拖着、悬在列表上时，「置顶」里的那一行藏起来（空档跟着光标走，像把它从组里拿了出来），
+/// 别的组里的淡下去（松手只是置顶，它还在原处）。只改透明度、不改大小：让开是 `AgentHistoryPinShift` 挪过去画的。
 private struct AgentHistoryPinDragRowState: ViewModifier {
     let drag: AgentHistoryPinDragModel
     let key: AgentHistoryPinKey
+    let inPinned: Bool
 
     func body(content: Content) -> some View {
-        content.opacity(drag.isLifted(key) ? 0.4 : 1)
+        content.opacity(drag.isLifted(key) ? (inPinned ? 0 : 0.4) : 1)
+    }
+}
+
+/// 拖动置顶时各行怎么让开：按「行」算，每一行挪几行（`AgentHistoryRowLayout` 的定高行距）、空档画在哪一行上。
+///
+/// 只挪画出来的位置（`.offset`），不改布局：在懒栈里改行高（插一行空档、把被拖的那一行收起来），懒栈不会把下面的行
+/// 滑过去，而是旧位置淡出一份、新位置淡入一份（2026-12 用户录屏逐帧看到的重影，而且要过好几帧才开始动）。
+nonisolated struct AgentHistoryPinShiftLayout: Equatable {
+    /// 「置顶」组里的会话（按顺序）和它们在拍平列表里的下标。组收着时为空：不让。
+    let pinnedKeys: [AgentHistoryPinKey]
+    let pinnedRows: [Int]
+    let rowCount: Int
+
+    init(pinnedKeys: [AgentHistoryPinKey], pinnedRows: [Int], rowCount: Int) {
+        self.pinnedKeys = pinnedKeys
+        self.pinnedRows = pinnedRows
+        self.rowCount = rowCount
+    }
+
+    init<Run>(rows: [AgentHistoryListRow<Run>]) {
+        var keys: [AgentHistoryPinKey] = [], indices: [Int] = []
+        for (index, row) in rows.enumerated() {
+            guard case .file(let file, let inPinned, _) = row else { continue }
+            // 「置顶」一组在最上面：出了组就不用再往下看。
+            guard inPinned else { if !keys.isEmpty { break } else { continue } }
+            keys.append(AgentHistoryPinKey(file))
+            indices.append(index)
+        }
+        self.init(pinnedKeys: keys, pinnedRows: indices, rowCount: rows.count)
+    }
+
+    struct Plan: Equatable {
+        /// 空档画在这一行上；`above`：画在它上面一格（否则下面一格：组是列表最后一样、后面没有行了）。
+        var gapRow: Int?
+        var above = true
+        /// 藏起来的那一行（在组里被拖着的）：它后面的行都往上挪一行。
+        var liftedRow: Int?
+
+        static let none = Plan()
+    }
+
+    func plan(target: AgentHistoryPinDrop?, dragging: AgentHistoryPinKey?) -> Plan {
+        guard let target, let dragging, !pinnedKeys.isEmpty else { return .none }
+        var plan = Plan()
+        plan.liftedRow = pinnedKeys.firstIndex(of: dragging).map { pinnedRows[$0] }
+        guard case .pin(let index) = target else { return plan }
+        let others = zip(pinnedKeys, pinnedRows).filter { $0.0 != dragging }.map(\.1)
+        if index < others.count {
+            plan.gapRow = others[index]
+        } else if let last = others.last {
+            if last + 1 < rowCount {
+                plan.gapRow = last + 1
+            } else {
+                plan.gapRow = last
+                plan.above = false
+            }
+        } else {
+            // 组里只有被拖的这一个：空档就在它原来那一格。
+            plan.gapRow = plan.liftedRow
+        }
+        return plan
+    }
+
+    /// 第 `row` 行往下挪几行（负数往上）。
+    static func shift(_ row: Int, in plan: Plan) -> Int {
+        var shift = 0
+        if let gap = plan.gapRow, plan.above ? row >= gap : row > gap { shift += 1 }
+        if let lifted = plan.liftedRow, row > lifted { shift -= 1 }
+        return shift
+    }
+}
+
+/// 挂在拍平列表的每一行上：拖动置顶悬在列表上时按 `AgentHistoryPinShiftLayout` 挪开、在让出来的那一格画空档。
+/// 动画由改落点的那一处给（`AgentHistoryPinDragModel.motion`），整个列表一起滑。
+///
+/// 被拖的那一行在旧位置消失、在新位置出现都不淡入淡出：它在列表里已经藏起来 / 淡下去了，新位置那里空档正等着它，
+/// 再淡一下就是一份重影（2026-12 用户录屏）。别的行照旧（展开 / 收起分组时淡入淡出）。
+private struct AgentHistoryPinShift: ViewModifier {
+    let drag: AgentHistoryPinDragModel
+    let index: Int
+    /// 记录行是哪一个会话；组标题、跑着的会话那一行为 nil。
+    let key: AgentHistoryPinKey?
+    let layout: AgentHistoryPinShiftLayout
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            let plan = layout.plan(target: drag.target, dragging: drag.dragging)
+            let stride = AgentHistoryRowLayout.rowHeight + AgentHistoryRowLayout.spacing
+            content
+                .overlay(alignment: .top) {
+                    if plan.gapRow == index {
+                        AgentHistoryPinDropPreview().offset(y: plan.above ? -stride : stride)
+                    }
+                }
+                .offset(y: CGFloat(AgentHistoryPinShiftLayout.shift(index, in: plan)) * stride)
+                .transition(key != nil && (key == drag.dragging || key == drag.landed) ? .identity : .opacity)
+        } else {
+            content
+        }
+    }
+}
+
+extension AgentHistoryListRow {
+    /// 记录行是哪一个会话（拖动置顶认它）；别的行为 nil。
+    var pinKey: AgentHistoryPinKey? {
+        if case .file(let file, _, _) = self { return AgentHistoryPinKey(file) }
+        return nil
+    }
+}
+
+/// 拖进「置顶」时落点那里让出的一格空档：浅灰（用户定，不用强调色）。
+private struct AgentHistoryPinDropPreview: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous)
+            .fill(UD.fillSoft)
+            .frame(height: AgentHistoryRowLayout.rowHeight)
+            .frame(maxWidth: .infinity)
+            .transition(.opacity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

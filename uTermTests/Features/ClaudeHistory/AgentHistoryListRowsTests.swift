@@ -54,6 +54,9 @@ final class AgentHistoryListRowsTests: XCTestCase {
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count, "ID 不重复")
         XCTAssertTrue(rows.contains { $0.id == files[0].path }, "记录行的 ID 是路径")
         XCTAssertTrue(rows.contains { $0.id == "project:/srv/shop" }, "组标题的 ID 是组 ID")
+        XCTAssertTrue(rows.contains { $0.id == "pinned:" + files[2].path },
+                      "置顶组里那一行另有 ID：拖进拖出置顶时懒栈不会把它当成同一行跨组挪动（会画成重影）")
+        XCTAssertFalse(rows.contains { $0.id == files[2].path })
     }
 
     func testCollapsedGroupKeepsOnlyItsHeader() {
