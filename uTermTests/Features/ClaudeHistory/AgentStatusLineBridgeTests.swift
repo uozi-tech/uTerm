@@ -155,6 +155,44 @@ final class AgentStatusLineBridgeTests: XCTestCase {
         XCTAssertEqual(AgentAccountLimits.headline(of: rows, preferring: .codex)?.row.tool, .antigravity)
     }
 
+    /// 控制台里刚开的 Claude Code 会话还没发过话、记录还没写出来（列表里找不到它）：平台告诉的工具也算「正在看的」，
+    /// 底部放 Claude 的额度（实机：控制台开着新会话，底部却是 Antigravity 的「每周 99%」）。看着记录时不用这个提示。
+    func testAccountLimitsPreferTheViewedToolBeforeItsRecordExists() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let claude = AgentHistoryFakeSource(tool: .claude, sessions: [
+            .init(id: "c", projectID: "-p", resumeDirectory: "/p", title: "c", modifiedAt: now),
+        ])
+        await claude.setStatusLine(AgentStatusLineSnapshot(rateLimits: AgentRateLimits(
+            primary: .init(usedPercent: 73, windowMinutes: 10080, resetsAt: nil), secondary: nil, plan: nil), at: now))
+        let antigravity = AgentHistoryFakeSource(tool: .antigravity, sessions: [
+            .init(id: "a", projectID: "-q", resumeDirectory: "/q", title: "a", modifiedAt: now),
+        ])
+        await antigravity.setStatusLine(AgentStatusLineSnapshot(rateLimits: AgentRateLimits(
+            primary: .init(usedPercent: 99, windowMinutes: 10080, resetsAt: nil), secondary: nil, plan: nil), at: now))
+        let model = AgentHistoryModel(source: AgentHistoryCompositeSource([claude, antigravity]), preferredDirectory: nil)
+        await model.start()
+        await model.prepareStatusLines()
+
+        // 记录找不到（新会话还没写），只知道是 Claude Code 的。
+        model.contextSessionPath = nil
+        model.contextSessionTool = .claude
+        XCTAssertEqual(model.currentSessionTool, .claude)
+        let rows = model.accountLimits(now: now)
+        XCTAssertEqual(rows.map(\.tool), [.claude, .antigravity])
+        let headline = try XCTUnwrap(AgentAccountLimits.headline(of: rows, preferring: model.currentSessionTool))
+        XCTAssertEqual(headline.row.tool, .claude)
+        XCTAssertEqual(headline.window.usedPercent, 73)
+
+        // 找到了记录：按记录的工具（提示不压过它）。
+        model.contextSessionPath = try XCTUnwrap(model.files.first { $0.tool == .antigravity }).path
+        XCTAssertEqual(model.currentSessionTool, .antigravity)
+
+        // 什么都没看：不再偏向哪种。
+        model.contextSessionPath = nil
+        model.contextSessionTool = nil
+        XCTAssertNil(model.currentSessionTool)
+    }
+
     /// 明细里重置时间写还有多久（最大的两级，往下取整；不足一分钟算一分钟），再写几时；过了的写「已重置」。
     func testRateLimitResetsSaysHowLongUntilReset() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

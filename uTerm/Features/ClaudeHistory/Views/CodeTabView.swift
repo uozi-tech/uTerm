@@ -390,7 +390,9 @@ private struct CodeContextSync: ViewModifier {
     let consoles: CodeTabConsoles?
 
     func body(content: Content) -> some View {
-        content.onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
+        content
+            .onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
+            .onChange(of: tool, initial: true) { _, tool in history.contextSessionTool = tool }
     }
 
     private var path: String? {
@@ -399,6 +401,18 @@ private struct CodeContextSync: ViewModifier {
             return consoles?.runtime.hub(for: id)?.sessionIDs.last.flatMap(history.path(forSessionID:))
         case .terminal(let id):
             return code.runs.first { $0.id == id }?.path
+        case .empty, .transcript:
+            return nil
+        }
+    }
+
+    /// 看着的会话是哪种工具的：记录还没写出来（新会话还没发过话）时底部的额度靠它放对工具。控制台跑的是 Claude Code。
+    private var tool: AgentHistoryTool? {
+        switch code.detail {
+        case .console:
+            return .claude
+        case .terminal(let id):
+            return code.runs.first { $0.id == id }?.tool
         case .empty, .transcript:
             return nil
         }

@@ -357,9 +357,14 @@ private struct CodeContextSync: ViewModifier {
     let history: AgentHistoryModel
     let runPath: String?
     let consoleSession: String?
+    /// 看着的会话是哪种工具的（控制台是 Claude Code，否则是露着的那个跑着的会话的）：记录还没写出来（新会话还没发过话）时
+    /// 底部的额度靠它放对工具。
+    let tool: AgentHistoryTool?
 
     func body(content: Content) -> some View {
-        content.onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
+        content
+            .onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
+            .onChange(of: tool, initial: true) { _, tool in history.contextSessionTool = tool }
     }
 
     private var path: String? {
@@ -411,7 +416,8 @@ struct ClaudeHistoryBrowser: View {
         .modifier(CodeTranscriptVisibility(history: history, active: isActive))
         // 正露着一个跑着的会话的终端、一个控制台：侧栏底部、Duo 那一列的上下文跟着它（它的记录不一定开着，镜像 Mac 的就不开）。
         .modifier(CodeContextSync(history: history, runPath: code?.board.focused?.sessionPath,
-                                  consoleSession: code?.tab.selectedConsole?.sessionIDs?.last))
+                                  consoleSession: code?.tab.selectedConsole?.sessionIDs?.last,
+                                  tool: code?.tab.selectedConsoleID != nil ? .claude : code?.board.focused?.tool))
         // 控制台自己的会话（跑 Workflow 的那个）不在历史列表里重复出现：控制台在列表最顶上单独一组。
         .onChange(of: code?.tab.consoleSessionIDs ?? [], initial: true) { _, ids in
             history.hiddenSessionIDs = ids

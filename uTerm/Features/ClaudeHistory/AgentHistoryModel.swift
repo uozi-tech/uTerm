@@ -364,6 +364,10 @@ final class AgentHistoryModel {
 
     // MARK: - 正在看的会话的上下文
 
+    /// 平台告诉它此刻看的那个会话是哪种工具的（控制台是 Claude Code，跑着的会话是它起的那种）。记录还找不到时
+    /// （新会话还没发过话、记录没写出来）`currentSessionTool` 靠它：底部的额度照样放这种工具的。找到记录就以记录为准。
+    var contextSessionTool: AgentHistoryTool?
+
     /// 平台告诉它此刻看的是哪个会话（iOS 的 Code 标签页里正露着一个跑着的会话的终端）。它的记录不一定开着：镜像 Mac 上
     /// 正跑着的会话就不选它的记录（实机：Duo 那一列只有额度、没有上下文）。nil = 看的就是开着的那份记录（或者什么都没看）。
     var contextSessionPath: String? {
@@ -395,8 +399,9 @@ final class AgentHistoryModel {
         return contextSessionPath.flatMap { file(at: $0) }
     }
 
-    /// 正在看的会话是哪种工具的（开着的记录，或 `contextSessionPath`）；没在看时为 nil。额度优先放这种工具的。
-    var currentSessionTool: AgentHistoryTool? { currentSessionFile?.tool }
+    /// 正在看的会话是哪种工具的（开着的记录，或 `contextSessionPath`；记录还找不到时用平台给的 `contextSessionTool`）；
+    /// 没在看时为 nil。额度优先放这种工具的。
+    var currentSessionTool: AgentHistoryTool? { currentSessionFile?.tool ?? contextSessionTool }
 
     /// 正在看的会话（属于 `tool` 时）此刻在用的模型名，用于决定细分模型额度（如 Fable）是否参与「最紧」排序。
     /// 同时参考这个会话的状态栏（`/model` 切换立刻更新）与记录里最后一轮的模型（非 uTerm 启动或在别处续聊的会话），
