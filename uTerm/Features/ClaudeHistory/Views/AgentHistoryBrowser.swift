@@ -555,17 +555,19 @@ struct AgentHistorySessionList<TopSection: View>: View {
                 if let run, let running { running.onSelect(run.id) } else { history.select(file) }
             }
         if let pins {
+        // 淡下去（`AgentHistoryPinDragRowState`）排在「⋯」外面：按钮和它后面不透明的垫底跟着这一行一起淡，
+        // 不然淡入淡出的那几帧垫底还是实的，拖起来的那一行右端露出一块白底。
             if inPinned {
                 base
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: true))
                     .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: .pinnedRow(key)))
                     .modifier(rowMenu(file, pins: pins, run: run,
                                       rowID: AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(file.path)))
             } else {
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: true))
                 base
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: false))
                     .modifier(rowMenu(file, pins: pins, run: run))
             }
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: false))
         } else {
             base.modifier(rowMenu(file, pins: nil, run: run))
         }
@@ -664,9 +666,13 @@ struct AgentHistoryRunRowActions: ViewModifier {
     /// 悬停提示文案（仅在悬停时求值并挂 `.help`）。
     var helpText: (() -> String)? = nil
 
+    /// 这一行画成选中的没有（「⋯」后面垫的底色跟它一样）。有记录的那一行选中的是记录或会话都算，
+    /// 和行底色同一个判断；nil = 只看会话（`row.isSelected`）。
+    var isSelected: Bool? = nil
     func body(content: Content) -> some View {
         if let actions {
-            content.modifier(AgentHistoryRowActions(isSelected: row.isSelected, isLifted: isLifted, isRun: true,
+            content.modifier(AgentHistoryRowActions(isSelected: isSelected ?? row.isSelected, isLifted: isLifted,
+                                                    isRun: true,
                                                     rowHover: rowHover, rowID: rowID, helpText: helpText) {
                 menu(actions)
             })
@@ -743,7 +749,8 @@ private struct AgentHistoryRowMenu: ViewModifier {
         if let run, actions != nil {
             content.modifier(AgentHistoryRunRowActions(
                 row: run, file: file, pins: pins, actions: actions, drag: drag,
-                history: history, onRename: onRename, rowHover: rowHover, rowID: rowID ?? file.path, helpText: help))
+                history: history, onRename: onRename, rowHover: rowHover, rowID: rowID ?? file.path, helpText: help,
+                isSelected: isSelected))
         } else {
             content.modifier(AgentHistoryRowActions(isSelected: isSelected,
                                                     isLifted: drag?.isLifted(AgentHistoryPinKey(file)) ?? false,
@@ -763,7 +770,7 @@ private struct AgentHistoryRowMenu: ViewModifier {
 /// 列表一行的操作（同 Claude Code Desktop）：右键弹菜单；鼠标悬在这一行上时右端出「⋯」，点它弹同一份菜单；
 /// 悬停提示同样按悬停门控（`help(whenHovering:)`），滚动期间整表零常驻 tooltip 区域。
 /// 跑着的和没在跑的会话、还没对上记录的新会话都一样。「⋯」盖在行上、不占位置：出现消失这一行的字不挪。
-/// 拖起来的那一行不出（这一行淡下去了，按钮和它后面不透明的垫底不淡，看着是一块方底）。
+/// 拖起来的那一行不出（那一行整个淡下去，连同这里的按钮与垫底，见 `AgentHistorySessionList.row`）。
 struct AgentHistoryRowActions<Menu: View>: ViewModifier {
     let isSelected: Bool
     var isLifted = false

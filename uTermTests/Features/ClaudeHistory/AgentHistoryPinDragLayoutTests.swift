@@ -160,10 +160,27 @@ final class AgentHistoryPinDragLayoutTests: XCTestCase {
         XCTAssertNil(changedBox(plain, hovered), "拖起来的行悬停时不出「⋯」")
     }
 
+    /// 跑着的会话有记录、选中的是那份记录（会话本身没选中）：这一行画成选中的，悬停时「⋯」后面垫的那条也得是选中的
+    /// 底色（用户报的：有时「⋯」那一块是白的，盖不住选中的底）。取垫底里「⋯」右边空着的一点，和没悬停时同一点比。
+    func testRunRowMoreButtonStripMatchesRecordSelection() async throws {
+        let plain = try await runRowSnapshot(hovered: false, record: "infra-1")
+        let selected = try await runRowSnapshot(hovered: false, record: "infra-1", selectsRecord: true)
+        let hovered = try await runRowSnapshot(hovered: true, record: "infra-1", selectsRecord: true)
+        let rowBox = try XCTUnwrap(changedBox(plain, selected), "选中记录时这一行有底色")
+        let scale = CGFloat(plain.pixelsWide) / plain.size.width
+        let x = Int(rowBox.maxX - 2.5 * scale), y = Int(rowBox.midY)
+        let want = try XCTUnwrap(selected.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+        let got = try XCTUnwrap(hovered.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+        XCTAssertEqual(got.redComponent, want.redComponent, accuracy: 0.01, "「⋯」后面的垫底同选中的底色")
+        XCTAssertEqual(got.greenComponent, want.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(got.blueComponent, want.blueComponent, accuracy: 0.01)
+    }
+
     /// `record`：跑着的会话对上的记录（会话 ID），在列表里它那一行上；nil = 还没对上记录的新会话，在最顶上。
-    /// `lifted`：摆成那一行正被拖着、悬在列表上。
+    /// `lifted`：摆成那一行正被拖着、悬在列表上。`selectsRecord`：选中那份记录（会话本身仍按 `selected`）。
     private func runRowSnapshot(hovered: Bool, selected: Bool = false, title: String = AgentHistoryText.newSession,
-                                record: String? = nil, lifted: Bool = false) async throws -> NSBitmapImageRep {
+                                record: String? = nil, lifted: Bool = false,
+                                selectsRecord: Bool = false) async throws -> NSBitmapImageRep {
         let history = await history()
         AgentHistoryRowActionsCatalog.hover = hovered ? .runs : .none
         defer { AgentHistoryRowActionsCatalog.hover = .none }
@@ -172,6 +189,9 @@ final class AgentHistoryPinDragLayoutTests: XCTestCase {
             AgentHistoryPinDragModel.catalogPreset = (AgentHistoryPinKey(file), .pin(index: 0))
         }
         defer { AgentHistoryPinDragModel.catalogPreset = nil }
+        if selectsRecord, let file = history.files.first(where: { $0.path == path }) {
+            history.select(file)
+        }
         let row = AgentHistoryRunRow(id: UUID(), title: title, tool: .claude, directory: "/srv/shop",
                                      isSelected: selected, path: path, status: AgentHistoryRunStatus {
                                          .program(ProgramStatusRecord(state: .working, app: "claude-code"))
