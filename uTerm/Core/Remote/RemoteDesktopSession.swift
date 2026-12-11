@@ -436,7 +436,16 @@ final class RemoteDesktopSession {
                     }
                 case .desktopScreenState:
                     guard let state = try? RemoteJSON.decode(RemoteDesktopScreenState.self, from: message.payload) else { return }
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.screen = state } }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            if state.locked != self.screen.locked || state.curtained != self.screen.curtained {
+                                AppLogger.notice("远程桌面：Mac 推来锁屏 \(state.locked) 帘幕 \(state.curtained)（通道 \(message.channel)，"
+                                                 + "本路 generation \(current)/\(self.generation)）", category: RemoteLog.category)
+                            }
+                            self.screen = state
+                        }
+                    }
                 case .desktopCursorImage:
                     guard let image = try? RemoteJSON.decode(RemoteDesktopCursorImage.self, from: message.payload) else { return }
                     DispatchQueue.main.async {
@@ -913,9 +922,26 @@ final class RemoteDesktopSession {
 
     /// 开 / 关帘幕（手机顶栏手动控制）。
     func setCurtain(_ on: Bool) {
-        guard let attachment, supportsUnlock, !watchOnly else { return }
+        // 2026-12-11：解锁后帘幕关不掉、重连才关得上，Mac 那边一条请求都没收到；记下手机这头发没发、发在哪条通道上。
+        guard let attachment, supportsUnlock, !watchOnly else {
+            AppLogger.notice("远程桌面：没发\(on ? "开" : "关")帘幕请求（通道 \(self.attachment.map { String($0.channel) } ?? "无")，"
+                             + "支持解锁 \(self.supportsUnlock)，旁观 \(self.watchOnly)）", category: RemoteLog.category)
+            return
+        }
+        AppLogger.notice("远程桌面：发\(on ? "开" : "关")帘幕请求（通道 \(attachment.channel)，状态 \(String(describing: self.state))，"
+                         + "上次推来的锁屏 \(self.screen.locked) 帘幕 \(self.screen.curtained)）", category: RemoteLog.category)
         let request = RemoteDesktopCurtainRequest(on: on)
-        attachment.link.send(RemoteMessage(.desktopCurtain, channel: attachment.channel, payload: RemoteJSON.encode(request)))
+        let link = attachment.link
+        link.send(RemoteMessage(.desktopCurtain, channel: attachment.channel, payload: RemoteJSON.encode(request))) { error in
+            // 链路接走这条请求时才回调（被链路排队的闸门拦着时一直不回）：两条日志之间隔多久，就是它在手机上排了多久。
+            AppLogger.notice("远程桌面：\(on ? "开" : "关")帘幕请求已交给网络\(error.map { "（出错：\($0.localizedDescription)）" } ?? "")",
+                             category: RemoteLog.category)
+        }
+        link.queue.async {
+            guard let state = link.linkFlowState else { return }
+            AppLogger.notice("远程桌面：帘幕请求排队时链路在途 \(state.inPipe) B / 预算 \(state.budget) B，排着 \(state.queued) B，"
+                             + "最小往返 \(state.roundTripNanos.map { "\($0 / 1_000_000) ms" } ?? "—")", category: RemoteLog.category)
+        }
     }
 
     /// 回应 Mac 屏上的系统验证框：`fill` 让 Mac 改用密码、填入登录密码并确认；`cancel` 取消那个框。

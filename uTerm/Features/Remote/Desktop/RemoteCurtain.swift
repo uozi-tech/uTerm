@@ -116,7 +116,7 @@ final class RemoteCurtain {
         guard let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap,
                                           options: .defaultTap, eventsOfInterest: mask,
                                           callback: Self.tapCallback, userInfo: nil) else {
-            AppLogger.info("远程桌面：本机输入暂停未能建立（没有「辅助功能」授权？）", category: RemoteLog.category)
+            AppLogger.notice("远程桌面：本机输入暂停未能建立（没有「辅助功能」授权？）", category: RemoteLog.category)
             return
         }
         eventTap = tap
@@ -140,6 +140,9 @@ final class RemoteCurtain {
     private static let tapCallback: CGEventTapCallBack = { _, type, event, _ in
         // 系统因超时或本机输入把处理停了，重新打开。
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // 2026-12-11：帘幕开着时本机连按 Esc 没解除、日志里也没有按键的痕迹。被系统停掉期间本机键鼠不拦也不数 Esc，记一笔。
+            let reason = type == .tapDisabledByTimeout ? "处理超时" : "安全输入等用户输入"
+            AppLogger.notice("远程桌面：帘幕的本机输入拦截被系统停了（\(reason)），重新打开", category: RemoteLog.category)
             DispatchQueue.main.async { MainActor.assumeIsolated { RemoteCurtain.shared.reenableTap() } }
             return Unmanaged.passUnretained(event)
         }
@@ -164,6 +167,7 @@ final class RemoteCurtain {
         let now = Date()
         escapeTimes.append(now)
         escapeTimes.removeAll { now.timeIntervalSince($0) > 1.5 }
+        AppLogger.notice("远程桌面：帘幕开着，本机按了 Esc（1.5 秒内第 \(self.escapeTimes.count) 下）", category: RemoteLog.category)
         if escapeTimes.count >= 3 {
             escapeTimes.removeAll()
             AppLogger.info("远程桌面：本机连按 Esc，解除帘幕", category: RemoteLog.category)

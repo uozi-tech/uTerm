@@ -1633,9 +1633,21 @@ extension RemoteHostConnection {
     }
 
     fileprivate func setCurtain(_ on: Bool, channel: UInt32) {
-        guard let controller = server.screenController, ownsControllingDesktop(channel: channel) else { return }
+        // 收到就记一笔（notice 落盘）：2026-12-11 解锁后帘幕关不掉、重连才关上，事后日志里看不出手机发没发、发的是开还是关。
+        let current = server.screenController?.isCurtained
+        AppLogger.notice("远程桌面：\(self.peerName) 要\(on ? "开" : "关")帘幕（现在\(current == true ? "开着" : "关着")）",
+                         category: RemoteLog.category)
+        guard let controller = server.screenController, ownsControllingDesktop(channel: channel) else {
+            AppLogger.notice("远程桌面：帘幕请求没照办：这一路不是正在看、能控制的那一路"
+                             + "（通道 \(channel)，在看的 \(self.server.desktopViewer.map { "\($0.deviceName) 通道 \($0.channel) 可控制 \($0.canControl)" } ?? "无")）",
+                             category: RemoteLog.category)
+            return
+        }
         // 关帘幕不看开关：开关中途被关掉时，手机仍要能把帘幕撤掉。开帘幕才要求开关打开。
-        if on, !canUnlockRemotely(channel: channel) { return }
+        if on, !canUnlockRemotely(channel: channel) {
+            AppLogger.notice("远程桌面：帘幕请求没照办：没开「允许远程解锁」", category: RemoteLog.category)
+            return
+        }
         controller.setCurtain(on)
         sendScreenState()
     }
