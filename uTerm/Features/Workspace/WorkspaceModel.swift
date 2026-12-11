@@ -40,6 +40,8 @@ enum TerminalPaneAreaTuning {
 final class WorkspaceModel {
     /// 终端区的标签。所有开 / 关 / 切 / 分屏 / 拖拽都走它。
     let terminalTabs = TerminalTabsModel<PaneModel>()
+    /// 终端区里由终端打开的文件格归哪个会话（Code 标签页按显示的会话收起 / 放回）。
+    @ObservationIgnored let filePaneOwners = TerminalFilePaneOwners<PaneModel> { $0.isTerminal ? $0.id : nil }
     /// 终端区标签条的身份（拖拽状态按它认「同一条标签条」）。
     @ObservationIgnored let tabStripID = UUID()
 
@@ -158,11 +160,14 @@ final class WorkspaceModel {
         // 关掉一个引用它的终端标签不该把它释放掉。
         terminalTabs.onPaneRemoved = { [weak self] removed, remaining in
             removed.payload.dispose()
-            // 终端区里由终端打开的文件：最后一个引用它的窗格关掉时放掉文档。
-            if let buffer = removed.payload.fileBuffer,
-               !remaining.contains(where: { $0.payload.fileBuffer === buffer }) {
-                self?.filePreviewModel.releaseDetached(buffer.id)
+            guard let self else { return }
+            self.filePaneOwners.forget(removed.id)
+            // Code 标签页关掉：它收着的别的会话的文件一起放掉。
+            if removed.payload.codeTab != nil {
+                self.releaseFilePanes(self.filePaneOwners.closeCodeTab(removed.id), savingFirst: true)
             }
+            // 终端区里由终端打开的文件：最后一个引用它的窗格关掉时放掉文档（要存的关之前已经问过）。
+            self.releaseFilePanes([removed], savingFirst: false)
         }
         // 分屏（⌘D）开的新格里放一条新会话，连分屏起点那个窗格的主机（文件窗格、Code 标签页也算它那台）。
         terminalTabs.makePaneForSplit = { [weak self] origin in
@@ -546,37 +551,81 @@ final class WorkspaceModel {
         guard let sftp = await fileProvider(for: serverID) else { return }
         // 不存在时到 Claude Code 的 worktree 里找（回复里的相对路径常是相对那个 worktree 的）。
         guard let path = await TerminalLinkWorktree.locate(path, provider: sftp) else { return }
-        let sourceTabID = paneID.flatMap { id in terminalTabs.panes.first { $0.payload.id == id }?.id }
+        // 发起的那一格：终端标签；Code 标签页里跑着的会话不在标签里，按它所在的 Code 标签页摆。
+        let sourceTabID = paneID.flatMap { id in
+            terminalTabs.panes.first { $0.payload.id == id }?.id ?? codeTab(running: id)?.tab.id
+        }
+        // 文件格归发起的那个会话：已经开着、要顶替的都只认它自己开的，不跨会话。
+        let owned = paneID.flatMap { owner in
+            sourceTabID.map { filePaneOwners.visiblePanes(ownedBy: owner, besides: $0, in: terminalTabs) }
+        } ?? []
 
-        // 已经开着：切过去并重读（程序刚改过它）。
-        if let existing = terminalTabs.panes.first(where: {
+        // 已经开着：切过去并重读（程序刚改过它）。收着的（Code 标签页右边没在显示这个会话）只重读，不放出来。
+        let parked = paneID.map(filePaneOwners.parkedPanes(ownedBy:)) ?? []
+        if let existing = (owned + parked).first(where: {
             $0.payload.serverProfileID == serverID && $0.payload.fileBuffer?.remotePath.remoteKey == path.remoteKey
         }), let buffer = existing.payload.fileBuffer {
-            terminalTabs.activatePane(existing.id)
+            if owned.contains(where: { $0.id == existing.id }) { terminalTabs.activatePane(existing.id) }
             restoreFocus(to: sourceTabID)
             await filePreviewModel.reloadDetached(buffer)
             return
         }
 
         let buffer = await filePreviewModel.openDetached(path: path, provider: sftp)
-        // 在发起那个终端所在的标签里往右分出一格；那个标签里已经有一格临时打开的文件就顶替它。
+        // 在发起那个终端所在的标签里往右分出一格；那个会话已经有一格临时打开的文件就顶替它。
         let fileTab = TerminalTab(payload: makePane(serverProfileID: serverID, fileBuffer: buffer), isTransient: true)
-        if let sourceTabID, let at = terminalTabs.locate(sourceTabID) {
-            let transient = at.tab.groups.allTabs.first { $0.isTransient && $0.payload.fileBuffer != nil }
-            if let transient, let slot = at.tab.groups.locateTab(transient.id) {
-                // 就地顶替那一格（组件不发 `onTabRemoved`）：它的文档在这里放掉。
-                at.tab.groups.openTab({ fileTab }, asTransient: true, in: slot.groupID)
-                if let old = transient.payload.fileBuffer,
-                   !terminalTabs.panes.contains(where: { $0.payload.fileBuffer === old }) {
-                    filePreviewModel.releaseDetached(old.id)
-                }
-            } else {
-                terminalTabs.insertPane(fileTab, nextTo: sourceTabID, zone: .trailing)
-            }
-        } else {
-            terminalTabs.openPane(fileTab)
+        // Code 标签页里跑着的会话：先按它摆（右边没在显示它时，它收着的文件格先放出来，好照常顶替），摆完再按右边
+        // 显示的那个会话收回去——没在显示的会话开的文件直接收着，切到它时才出来。
+        let host = paneID.flatMap { codeTab(running: $0) }
+        if let paneID, let host {
+            releaseFilePanes(filePaneOwners.show(paneID, isAlive: host.code.hasRun, codePane: host.tab.id,
+                                                 in: terminalTabs), savingFirst: true)
         }
+        if let paneID {
+            let owned = sourceTabID.map { filePaneOwners.visiblePanes(ownedBy: paneID, besides: $0, in: terminalTabs) } ?? []
+            filePaneOwners.record(fileTab.id, owner: paneID)
+            place(fileTab, besides: sourceTabID, replacing: owned.first { $0.isTransient && $0.payload.fileBuffer != nil })
+        } else {
+            place(fileTab, besides: sourceTabID, replacing: nil)
+        }
+        if let host { codeTabShowsSession(host.code, codePane: host.tab.id) }
         restoreFocus(to: sourceTabID)
+    }
+
+    /// 在 `sourceTabID` 那一格所在的标签里往右分出一格放文件；`transient` 是那个会话临时打开的那一格，就地顶替它。
+    /// 没有发起的那一格时开成新标签。
+    private func place(_ fileTab: TerminalTab, besides sourceTabID: UUID?, replacing transient: TerminalTab?) {
+        guard let sourceTabID, let at = terminalTabs.locate(sourceTabID) else {
+            terminalTabs.openPane(fileTab)
+            return
+        }
+        guard let transient, let slot = at.tab.groups.locateTab(transient.id) else {
+            terminalTabs.insertPane(fileTab, nextTo: sourceTabID, zone: .trailing)
+            return
+        }
+        // 就地顶替那一格（组件不发 `onTabRemoved`）：它的文档在这里放掉。
+        at.tab.groups.openTab({ fileTab }, asTransient: true, in: slot.groupID)
+        filePaneOwners.forget(transient.id)
+        releaseFilePanes([transient], savingFirst: false)
+    }
+
+    /// 文件格离开了终端区（关掉、被顶替、收着时会话没了）：别处（另一格、收着的、预览区）不再引用的文档放掉。
+    /// `savingFirst`：先存改过没存的（收着的文件格没经过关闭时的确认）。
+    private func releaseFilePanes(_ panes: [TerminalTab], savingFirst: Bool) {
+        let live = terminalTabs.panes + filePaneOwners.parkedPanes
+        for pane in panes {
+            guard let buffer = pane.payload.fileBuffer, !live.contains(where: { $0.payload.fileBuffer === buffer }),
+                  !filePreviewModel.panes.allTabs.contains(where: { $0.payload === buffer }) else { continue }
+            let release: @MainActor () -> Void = { [weak self] in self?.filePreviewModel.releaseDetached(buffer.id) }
+            if savingFirst { filePreviewModel.closeAfterSaving(buffer, close: release) } else { release() }
+        }
+    }
+
+    /// Code 标签页右边显示的会话换了：终端区里只留这个会话开的文件格（`TerminalFilePaneOwners.show`）。
+    func codeTabShowsSession(_ code: CodeTabModel, codePane tabID: UUID) {
+        let released = filePaneOwners.show(code.displayedSessionID, isAlive: code.hasRun, codePane: tabID,
+                                           in: terminalTabs)
+        releaseFilePanes(released, savingFirst: true)
     }
 
     /// 发起的那个终端回到前台（键盘焦点、标题栏跟着它）。
@@ -913,6 +962,8 @@ final class WorkspaceModel {
         guard let code = terminalTabs.pane(tabID)?.payload.codeTab,
               let pane = code.detach(runID) as? PaneModel else { return }
         terminalTabs.openPane(TerminalTab(id: pane.id, payload: pane), after: terminalTabs.tabID(ofPane: tabID))
+        // 它开的文件（显示着的、收着的）跟着过去。
+        filePaneOwners.follow(runID, from: tabID, to: pane.id, in: terminalTabs)
         syncTerminalTitles()
     }
 
@@ -941,7 +992,9 @@ final class WorkspaceModel {
     @discardableResult
     func handOver(_ tabID: UUID, to target: WorkspaceModel, at slot: UPaneReorderSlot) -> Bool {
         guard target !== self, let tab = terminalTabs.detachTab(tabID) else { return false }
-        for pane in tab.groups.allTabs.map(\.payload) {
+        // 文件格的归属、Code 标签页收着的别的会话的文件一起过去。
+        let parked = filePaneOwners.handOver(tab.groups.allTabs.map(\.id), to: target.filePaneOwners)
+        for pane in tab.groups.allTabs.map(\.payload) + parked.map(\.payload) {
             if let buffer = pane.fileBuffer { filePreviewModel.handOverDetached(buffer.id, to: target.filePreviewModel) }
             target.rebind(pane)
         }

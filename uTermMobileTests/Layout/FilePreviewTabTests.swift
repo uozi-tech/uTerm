@@ -10,9 +10,9 @@ final class FilePreviewTabTests: XCTestCase {
         MobileFakeTerminal.tab(host: host, .idle).0
     }
 
-    private func preview(_ host: ServerProfile, _ path: String = "/srv/plan.md",
+    private func preview(_ host: ServerProfile, _ path: String = "/srv/plan.md", owner: TermTab? = nil,
                          provider: MobileFakeSFTPProvider = MobileFakeSFTPProvider(entries: 0)) -> FilePreviewTab {
-        FilePreviewTab(host: host, controller: MobileFilePreviewController(path: path) { provider })
+        FilePreviewTab(host: host, owner: owner?.id, controller: MobileFilePreviewController(path: path) { provider })
     }
 
     func testPreviewSplitsOffASecondPaneAndKeepsFocusOnTheTerminal() throws {
@@ -60,20 +60,34 @@ final class FilePreviewTabTests: XCTestCase {
         let shell = term(host)
         ws.open(.terminal(shell))
         let terminalPane = ws.focusedPaneID
-        let p = preview(host)
+        let p = preview(host, owner: shell)
         ws.placePreview(p, beside: shell)
         // 用户把预览拖回了终端那一格。
         ws.move(p.id, toPane: terminalPane)
         ws.activate(shell.id)
         XCTAssertFalse(ws.isSplit)
 
-        XCTAssertTrue(ws.existingPreview(host: host.persistentModelID) === p)
+        XCTAssertTrue(ws.existingPreview(for: shell) === p)
         ws.placePreview(p, beside: shell)
 
         XCTAssertTrue(ws.isSplit)
         XCTAssertEqual(ws.tabs.count, 2, "不再开第二个预览标签")
         XCTAssertEqual(ws.focusedPaneID, terminalPane)
         XCTAssertEqual(ws.panes.first { $0.id != terminalPane }?.activeID, p.id)
+    }
+
+    /// 2026-12-11 用户报：预览要与会话绑定，不跨会话。同一台主机的两个终端各有各的预览标签。
+    func testEachTerminalHasItsOwnPreviewEvenOnTheSameHost() {
+        let ws = MobileWorkspace()
+        let host = ServerProfile()
+        let first = term(host), second = term(host)
+        ws.open(.terminal(first))
+        ws.open(.terminal(second))
+        let p = preview(host, owner: first)
+        ws.placePreview(p, beside: first)
+
+        XCTAssertTrue(ws.existingPreview(for: first) === p)
+        XCTAssertNil(ws.existingPreview(for: second), "另一个终端不复用它的预览")
     }
 
     func testOpeningAHostReusesItsFilesTabNotThePreview() {

@@ -5,7 +5,8 @@ import Observation
 import UIKit
 
 /// 只读的文件预览标签：终端里的程序请求预览的文件（`TerminalFilePreview`，Claude Code 写完文档 / 图片之后）
-/// 开在另一格里。一台主机至多一个：再来一个文件就换掉内容（对齐 Mac 预览区「预览标签被下一个顶替」）。
+/// 开在另一格里。一个终端至多一个：它再来一个文件就换掉内容（对齐 Mac「临时打开的那一格被下一个顶替」）；
+/// 同一台主机的别的终端各开各的，不跨会话。
 @MainActor
 @Observable
 final class FilePreviewTab: Identifiable {
@@ -13,10 +14,13 @@ final class FilePreviewTab: Identifiable {
     let host: ServerProfile
     let hostName: String
     let controller: MobileFilePreviewController
+    /// 请求预览的那个终端标签（`TermTab.id`）：预览归它，别的终端（同一台主机的也一样）另开自己的，不跨会话。
+    let owner: UUID?
 
-    init(host: ServerProfile, controller: MobileFilePreviewController) {
+    init(host: ServerProfile, owner: UUID? = nil, controller: MobileFilePreviewController) {
         self.host = host
         self.hostName = host.name
+        self.owner = owner
         self.controller = controller
     }
 

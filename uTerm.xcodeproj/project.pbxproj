@@ -490,6 +490,7 @@
 				Features/Workspace/PortForwardWindowID.swift,
 				Features/Workspace/SFTPWindowID.swift,
 				Features/Workspace/TabDragItem.swift,
+				Features/Workspace/TerminalFilePaneOwners.swift,
 				Features/Workspace/TerminalSessionRegistry.swift,
 				Features/Workspace/TerminalTabsModel.swift,
 				Features/Workspace/Views/PaneDragGhostLayer.swift,

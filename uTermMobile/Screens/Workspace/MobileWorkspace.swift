@@ -781,9 +781,9 @@ final class MobileWorkspace {
         return doomed.map(\.id)
     }
 
-    /// 同主机的预览标签（一台主机至多一个）。
-    func existingPreview(host: PersistentIdentifier) -> FilePreviewTab? {
-        tabs.lazy.compactMap(\.preview).first { $0.host.persistentModelID == host }
+    /// 这个终端开的预览标签（一个终端至多一个；同一台主机的别的终端各开各的，不跨会话）。
+    func existingPreview(for term: TermTab) -> FilePreviewTab? {
+        tabs.lazy.compactMap(\.preview).first { $0.owner == term.id }
     }
 
     /// 把预览标签放到 `term` 旁边，键盘焦点留在终端那一格（用户还在和终端里的程序对话）。

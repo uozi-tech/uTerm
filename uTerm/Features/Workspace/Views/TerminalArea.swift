@@ -97,6 +97,10 @@ struct TerminalArea: View {
             },
             onMoveToTab: { runID in workspace.moveCodeRunToTab(runID, fromCodeTab: tabID) },
             onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? PaneModel)?.session } })
+        // 终端旁边开着的文件跟着右边显示的会话换，不跨会话。
+        .onChange(of: code.displayedSessionID, initial: true) { _, _ in
+            workspace.codeTabShowsSession(code, codePane: tabID)
+        }
     }
 
     /// Code 标签页右边的终端面板。

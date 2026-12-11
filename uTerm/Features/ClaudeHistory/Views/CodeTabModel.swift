@@ -262,6 +262,13 @@ final class CodeTabModel {
         return runs.first { $0.path == path }
     }
 
+    /// 右边此刻是哪个会话（跑着的会话、控制台；看着它的记录也算）。终端旁边开着的文件格按它显示：
+    /// 只放这个会话开的，别的会话开的收起来（`TerminalFilePaneOwners`）。
+    var displayedSessionID: UUID? { selectedConsoleID ?? displayedRun?.id }
+
+    /// 这个会话还在标签页里。
+    func hasRun(_ id: UUID) -> Bool { runs.contains { $0.id == id } }
+
     /// ⌘W 在这个标签页上做什么。
     enum CloseShortcut: Equatable {
         /// 结束右边那个会话（「结束会话」，宿主先问前台程序；已结束、留着画面的同「关闭」）。标签页留着。
