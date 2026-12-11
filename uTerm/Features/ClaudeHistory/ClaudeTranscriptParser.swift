@@ -160,9 +160,11 @@ nonisolated enum ClaudeTranscriptParser {
                 spawn = AgentSpawnRequest(description: nonEmpty(input["description"]),
                                           agentType: nonEmpty(input["subagent_type"]))
             }
-            return .toolCall(AgentToolCall(toolUseID: block["id"] as? String, name: name,
-                                           summary: ClaudeToolSummary.summary(name: name, input: input),
-                                           result: nil, spawn: spawn))
+            let summary = ClaudeToolSummary.summary(name: name, input: input)
+            return .toolCall(AgentToolCall(toolUseID: block["id"] as? String, name: name, summary: summary,
+                                           result: nil, spawn: spawn,
+                                           caption: name == "Bash" ? AgentToolCall.caption(input["description"]) : nil,
+                                           input: ClaudeToolSummary.fullInput(name: name, input: input, summary: summary)))
         default:
             return nil
         }
@@ -206,6 +208,7 @@ nonisolated enum ClaudeToolSummary {
     private static let fallbackKeys = ["command", "file_path", "path", "pattern", "query", "url", "description", "prompt", "name"]
 
     static func summary(name: String, input: [String: Any]) -> String {
+        if name == "TodoWrite", let steps = planSteps(input) { return AgentPlanSteps.headline(steps) }
         let keys = (preferredKeys[name] ?? []) + fallbackKeys
         for key in keys {
             if let value = input[key] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -216,6 +219,17 @@ nonisolated enum ClaudeToolSummary {
               let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .fragmentsAllowed]),
               let json = String(data: data, encoding: .utf8) else { return "" }
         return ClaudeSessionScan.singleLine(json, limit: AgentTranscriptLimits.summaryCharacters)
+    }
+
+    /// 展开后给的全文：多行的命令原样，计划给清单。
+    static func fullInput(name: String, input: [String: Any], summary: String) -> String? {
+        if name == "TodoWrite", let steps = planSteps(input) { return AgentPlanSteps.checklist(steps) }
+        if name == "Bash" { return AgentToolCall.fullInput(input["command"] as? String, summary: summary) }
+        return nil
+    }
+
+    private static func planSteps(_ input: [String: Any]) -> [AgentPlanSteps.Step]? {
+        AgentPlanSteps.steps(input["todos"], titleKeys: ["content", "activeForm"])
     }
 }
 

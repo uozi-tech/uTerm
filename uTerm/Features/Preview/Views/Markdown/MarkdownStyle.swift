@@ -39,4 +39,8 @@ struct MarkdownStyle {
     var lineSpacing: CGFloat
     /// 聊天皮肤用带顶栏（语言名 + 拷贝）与高亮的代码块；预览皮肤用纯等宽块。只 Mac 看它（iOS 一律带顶栏、不高亮）。
     var usesChatCodeBlock: Bool
+    /// 行内代码底色左右各让出的空（只有 Mac 能连着选的那一套排版认它，`MarkdownAttributedBuilder`）。0 = 底色贴着字。
+    var inlineCodePadding: CGFloat = 0
+    /// 表格单元格的内边距。
+    var tableCellPadding: (vertical: CGFloat, horizontal: CGFloat) = (4, 6)
 }

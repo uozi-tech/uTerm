@@ -275,6 +275,64 @@ nonisolated struct AgentToolCall: Equatable, Sendable {
     var result: AgentToolResult?
     /// 这次调用派出了一个子代理（Claude：`Agent`，旧版本叫 `Task`）。
     var spawn: AgentSpawnRequest? = nil
+    /// Agent 自己写的这一步在做什么（Claude 的 Bash `description`、Antigravity 的 `toolSummary`）：折起来那一行优先给它，
+    /// 比一长串命令好读。
+    var caption: String? = nil
+    /// 展开后给看的参数全文（多行的命令、计划的清单）；nil = 用 `summary`。
+    var input: String? = nil
+}
+
+nonisolated extension AgentToolCall {
+    /// 参数全文：和一行的摘要相同（本来就是单行、没截断）就不另存。
+    static func fullInput(_ text: String?, summary: String) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        let clipped = AgentClippedText(text, limit: AgentTranscriptLimits.toolInputCharacters)
+        let full = clipped.isClipped ? clipped.text + "\n…" : clipped.text
+        return full == summary ? nil : full
+    }
+
+    /// Agent 写的说明，压成一行；空的为 nil。
+    static func caption(_ value: Any?) -> String? {
+        guard let string = value as? String else { return nil }
+        let line = ClaudeSessionScan.singleLine(string, limit: AgentTranscriptLimits.summaryCharacters)
+        return line.isEmpty ? nil : line
+    }
+}
+
+/// 计划类工具（Claude `TodoWrite`、Codex `update_plan`、Antigravity `update_steps`）的参数：一串步骤。
+/// 折起来那一行给「做到第几步 · 正在做的那步」，展开是清单，不给原样的 JSON。
+nonisolated enum AgentPlanSteps {
+    nonisolated struct Step: Equatable, Sendable {
+        let title: String
+        let status: String
+
+        var isDone: Bool { ["completed", "done", "complete"].contains(status.lowercased()) }
+        var isActive: Bool { ["in_progress", "inprogress", "active", "running"].contains(status.lowercased()) }
+    }
+
+    /// 按几个可能的键取出步骤；一个也认不出来为 nil。
+    static func steps(_ value: Any?, titleKeys: [String], statusKey: String = "status") -> [Step]? {
+        guard let list = value as? [Any] else { return nil }
+        let steps = list.compactMap { element -> Step? in
+            guard let object = element as? [String: Any],
+                  let title = titleKeys.lazy.compactMap({ object[$0] as? String }).first(where: { !$0.isEmpty }) else { return nil }
+            return Step(title: ClaudeSessionScan.singleLine(title, limit: AgentTranscriptLimits.summaryCharacters),
+                        status: object[statusKey] as? String ?? "")
+        }
+        return steps.isEmpty ? nil : steps
+    }
+
+    /// 「2/5 · 正在做的那步」；没有正在做的取最后做完的一步，都没做取第一步。
+    static func headline(_ steps: [Step]) -> String {
+        let done = steps.filter(\.isDone).count
+        let current = steps.first(where: \.isActive) ?? steps.last(where: \.isDone) ?? steps[0]
+        return "\(done)/\(steps.count) · \(current.title)"
+    }
+
+    /// 展开后的清单：✓ 做完、▸ 正在做、○ 没做。
+    static func checklist(_ steps: [Step]) -> String {
+        steps.map { ($0.isDone ? "✓ " : $0.isActive ? "▸ " : "○ ") + $0.title }.joined(separator: "\n")
+    }
 }
 
 /// 派子代理时写的参数。
@@ -302,6 +360,8 @@ nonisolated enum AgentTranscriptLimits {
     static let compactSummaryCharacters = 60_000
     /// 工具调用摘要。
     static let summaryCharacters = 200
+    /// 工具调用展开后给的参数全文（多行的命令、计划清单）。
+    static let toolInputCharacters = 4_000
     /// 折叠时的预览。
     static let previewLines = 6
     static let previewCharacters = 600

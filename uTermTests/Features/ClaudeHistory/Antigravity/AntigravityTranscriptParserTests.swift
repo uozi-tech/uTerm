@@ -45,7 +45,8 @@ final class AntigravityTranscriptParserTests: XCTestCase {
         XCTAssertEqual(items[0].kind, .thinking(AgentClippedText("想一想", limit: 100)))
         XCTAssertEqual(items[1].kind, .assistantText("这是回答"))
         // 第 5 步的第 0、1 个调用，结果在第 6、7 步。
-        XCTAssertEqual(items[2].kind, .toolCall(AgentToolCall(toolUseID: "step-6", name: "run_command", summary: "make test", result: nil)))
+        XCTAssertEqual(items[2].kind, .toolCall(AgentToolCall(toolUseID: "step-6", name: "run_command", summary: "make test", result: nil,
+                                                              caption: "run a thing")))
         XCTAssertEqual(items[3].kind, .toolCall(AgentToolCall(toolUseID: "step-7", name: "read_file",
                                                               summary: "/home/user/projects/demo/b.swift", result: nil)))
     }
@@ -64,10 +65,8 @@ final class AntigravityTranscriptParserTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(calls.map(\.name), ["read_file", "run_command"])
-        // 结果开头的起止时间不显示。
-        XCTAssertEqual(calls.map { $0.result?.content.text }, [
-            "Showing lines 1-2 of 2\n1: alpha\n2: beta", "Command exited with code 0.\n\nCommand output:\nfile.txt",
-        ])
+        // 结果开头的起止时间、退出码为 0 的那句与「Command output:」不显示。
+        XCTAssertEqual(calls.map { $0.result?.content.text }, ["Showing lines 1-2 of 2\n1: alpha\n2: beta", "file.txt"])
         XCTAssertFalse(assembled.contains { if case .toolResult = $0.kind { return true } else { return false } })
         XCTAssertEqual(assembled.last(where: \.isDisplayed)?.kind, .assistantText("做完了"))
     }
@@ -136,6 +135,48 @@ final class AntigravityTranscriptParserTests: XCTestCase {
                        "选哪个？ 第二行")
         XCTAssertEqual(AntigravityToolSummary.summary(name: "update_steps", args: ["Count": 3]), #"{"Count":3}"#)
         XCTAssertEqual(AntigravityToolSummary.summary(name: "noop", args: [:]), "")
+    }
+
+    /// 命令结果里写给模型的话去掉，只给输出（2026-12-11 用户报「工具调用的原始输出都出来」）。
+    func testCommandResultBoilerplateIsStripped() {
+        let strip = AntigravityTranscriptParser.stripResultHeader
+        XCTAssertEqual(strip("Created At: x\nCompleted At: y\nCommand exited with code 0.\n\nCommand output:\na\r\nb"), "a\nb")
+        XCTAssertEqual(strip("Command exited with code 2.\n\nCommand output:\nboom"), "Command exited with code 2.\n\nboom",
+                       "非零退出码留着")
+        XCTAssertEqual(strip("Command exited with code 0.\n\nCommand output:\n"), "")
+        XCTAssertEqual(strip("The tool's output was truncated due to being too long. You can find the full output in a file at "
+                             + "file:///x/output.txt.\n\nHere is a preview with the middle of the output truncated:\n"
+                             + "Command exited with code 0.\n\nCommand output:\nhead\n...\ntail"), "head\n...\ntail")
+    }
+
+    /// 系统消息里贴着的整段后台输出、写给模型的叮嘱：只留给人看的一句，或者不显示。
+    func testSystemMessagesBecomeOneFriendlyLine() {
+        let notice = AntigravityTranscriptParser.friendlyNotice
+        XCTAssertEqual(notice("Task id \"a/task-1\" finished with result:\nCommand exited with code 0.\n\nCommand output:\nok"),
+                       AgentHistoryText.backgroundTaskFinished)
+        XCTAssertEqual(notice("Task id \"a/task-1\" finished with result:\nCommand exited with code 65.\n…"),
+                       AgentHistoryText.backgroundTaskFailed(65))
+        XCTAssertEqual(notice("Background command is still running after 120s: make test-fast\ncd ..\n"),
+                       AgentHistoryText.backgroundCommandRunning(seconds: 120, command: "make test-fast cd .."))
+        XCTAssertNil(notice("Reminder: work efficiently. In this turn, issue in parallel every independent search"))
+        XCTAssertNil(notice("[BROWSER_HOST_FACTS subagent=x] Host-observed facts."))
+        XCTAssertEqual(notice("[Notice] All your subagents have been stopped."), "All your subagents have been stopped.")
+    }
+
+    /// `update_steps`：折起来是做到第几步，展开是清单，不是 JSON；`toolSummary` 当这一步的说明。
+    func testPlanAndCaption() {
+        let line = F.planner(2, calls: [
+            ("update_steps", #"{"steps":[{"status":"done","title":"改配置"},{"status":"in_progress","title":"部署"},{"status":"pending","title":"核验"}]}"#),
+            ("run_command", #"{"CommandLine":"make a &&\nmake b","toolSummary":"编两个目标"}"#),
+        ])
+        let calls = kinds(line).compactMap { kind -> AgentToolCall? in
+            if case .toolCall(let call) = kind { return call } else { return nil }
+        }
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls[0].summary, "1/3 · 部署")
+        XCTAssertEqual(calls[0].input, "✓ 改配置\n▸ 部署\n○ 核验")
+        XCTAssertEqual(calls[1].caption, "编两个目标")
+        XCTAssertEqual(calls[1].input, "make a &&\nmake b")
     }
 
     func testResultHeaderStripping() {

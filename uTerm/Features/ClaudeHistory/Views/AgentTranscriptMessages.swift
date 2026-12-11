@@ -49,11 +49,11 @@ struct AgentTranscriptMessages: View {
                 //（工具调用折成一行二十几点，一条长回答上千点）估出来的文档高度和真的能差几屏。整份对话都在懒栈里的时候，
                 // 打开时滚动视图停到的是「估出来的底」，最后一两条还在视口下面，或者滚过了头、下面空一大片，之后也不再纠正
                 //（要等用户动一下滚轮）。打开时只读了末尾那一页，全在这一段里，文档的底是准的（`ClaudeTranscriptOpenAtEndTests`）。
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: style.rowSpacing) {
                     AgentTranscriptLoadEarlier(transcript: transcript, loadEarlier: loadEarlier)
                     // 往前加的页：懒栈，没出现过的行不建。
                     if tailStart > 0 {
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                        LazyVStack(alignment: .leading, spacing: style.rowSpacing) {
                             ForEach(layout.rows[..<tailStart]) { row in
                                 rowView(row)
                             }
@@ -114,7 +114,7 @@ struct AgentTranscriptMessages: View {
     private func rowView(_ row: AgentTranscriptLayout.Row) -> some View {
         rowView(row.entry, showsTaskLabel: row.startsRun && transcript.subagent != nil)
             // 换了说话的一方：上面多空一点（代替原来的「你」/「Claude」标签）。
-            .padding(.top, row.hasGapAbove ? 12 : 0)
+            .padding(.top, row.hasGapAbove ? style.turnGap : 0)
             .id(row.id)
     }
 
@@ -170,6 +170,14 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     var iconWidth: CGFloat
     var lineSpacing: CGFloat
     var lineMinHeight: CGFloat?
+    /// 行与行之间的空（工具调用、思考这些单行之间）。
+    var rowSpacing: CGFloat
+    /// 回答正文上下再多留的空：大段文字和夹在中间的工具调用行拉开，不贴着。
+    var proseInset: CGFloat
+    /// 换了说话的一方（你 ↔ Agent）时上面多空的。
+    var turnGap: CGFloat
+    /// 你说的话、回答的正文字号；nil = 跟外面的 `.font`（手机上是跟着「文字大小」的正文）。
+    var proseFont: Font?
     /// 展开箭头只在悬停时出现（Mac）；手机上常显。
     var revealsChevronOnHover: Bool
     var bubbleInset: CGFloat
@@ -197,16 +205,19 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     }
 
     #if os(macOS)
+    // 正文 14（系统默认的 13 读长回答太小，2026-12-11 用户报「字太小、太挤」），工具行、思考跟着大一号。
     static let platform = AgentTranscriptStyle(
-        textBump: 0, titleSize: 13, bannerShowsIcon: true, columnPadding: 24, topPadding: 16, bottomAnchorHeight: 4,
-        iconWidth: 14, lineSpacing: 7, lineMinHeight: nil, revealsChevronOnHover: true,
+        textBump: 1, titleSize: 13, bannerShowsIcon: true, columnPadding: 28, topPadding: 18, bottomAnchorHeight: 4,
+        iconWidth: 16, lineSpacing: 8, lineMinHeight: nil, rowSpacing: 12, proseInset: 6, turnGap: 18,
+        proseFont: .system(size: 14), revealsChevronOnHover: true,
         bubbleInset: 64, bubbleRadius: 14, cardRadius: 8, surface: UD.fillSoft,
         wrapsLongLines: true, copiesEveryRow: true, noticeLineLimit: 2, anchorsGrowthToEnd: true)
     #else
     // 可展开那一行：最小高度 36 加上下各 4 的内边距，点按区 44pt。
     static let platform = AgentTranscriptStyle(
         textBump: 1, titleSize: 14.5, bannerShowsIcon: false, columnPadding: 16, topPadding: 14, bottomAnchorHeight: 2,
-        iconWidth: 15, lineSpacing: 8, lineMinHeight: 36, revealsChevronOnHover: false,
+        iconWidth: 15, lineSpacing: 8, lineMinHeight: 36, rowSpacing: 8, proseInset: 0, turnGap: 12, proseFont: nil,
+        revealsChevronOnHover: false,
         bubbleInset: 40, bubbleRadius: 16, cardRadius: 10, surface: UD.fillFaint,
         wrapsLongLines: false, copiesEveryRow: false, noticeLineLimit: 3, anchorsGrowthToEnd: false)
     #endif
@@ -313,11 +324,14 @@ private struct AgentTranscriptRow: View {
         case .userText(let text):
             AgentUserBubble(copyText: text) {
                 AgentTranscriptMarkdown(text: text)
+                    .modifier(AgentProseFont(font: style.proseFont))
                     .textSelection(.enabled)
             }
         case .assistantText(let text):
             AgentTranscriptMarkdown(text: text)
+                .modifier(AgentProseFont(font: style.proseFont))
                 .textSelection(.enabled)
+                .padding(.vertical, style.proseInset)
         case .command(let command):
             AgentUserBubble(copyText: command) {
                 Text(verbatim: command)
@@ -330,7 +344,7 @@ private struct AgentTranscriptRow: View {
                                 subtitle: output.firstLine, isOpen: expansion.binding(AgentTranscriptKey.open(item.id))) {
                 AgentDetailCard {
                     AgentClippedBody(id: item.id, text: output, isError: false, expansion: expansion)
-                        .padding(10)
+                        .padding(12)
                 }
             }
         case .notice(let text):
@@ -342,13 +356,15 @@ private struct AgentTranscriptRow: View {
             AgentDisclosureLine(systemImage: "brain", title: String(localized: "思考"),
                                 subtitle: text.firstLine, subtitleIsCode: false,
                                 isOpen: expansion.binding(AgentTranscriptKey.open(item.id))) {
+                // 不用斜体：中文没有斜体字形，系统硬拧出来的倾斜难读。
                 Text(verbatim: text.text + (text.isClipped ? "\n…" : ""))
-                    .font(style.font(12))
-                    .italic()
+                    .font(style.font(12.5))
+                    .lineSpacing(4)
                     .foregroundStyle(UD.text3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 10)
+                    .padding(.leading, 12)
+                    .padding(.vertical, 2)
                     .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 2) }
             }
         case .toolCall, .toolResult:
@@ -372,7 +388,7 @@ private struct AgentTranscriptRow: View {
                                     isOpen: expansion.binding(AgentTranscriptKey.open(item.id))) {
                     AgentDetailCard {
                         AgentClippedBody(id: item.id, text: summary, isError: false, expansion: expansion)
-                            .padding(10)
+                            .padding(12)
                     }
                 }
             }
@@ -470,7 +486,7 @@ private struct AgentDisclosureLine<Detail: View>: View {
     private let style = AgentTranscriptStyle.platform
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Button {
                 guard isExpandable else { return }
                 withAnimation(.easeOut(duration: 0.15)) { isOpen.toggle() }
@@ -562,20 +578,19 @@ private struct AgentToolLine: View {
         VStack(alignment: .leading, spacing: 4) {
             switch item.kind {
             case .toolCall(let call):
-                AgentDisclosureLine(systemImage: AgentToolSymbol.systemImage(for: call.name), title: call.name,
-                                    subtitle: call.summary, isError: call.result?.isError == true,
-                                    isExpandable: call.result != nil || !call.summary.isEmpty, isOpen: isOpen) {
+                let shown = AgentToolPresentation(call)
+                AgentDisclosureLine(systemImage: AgentToolSymbol.systemImage(for: call.name), title: shown.label,
+                                    subtitle: shown.target, subtitleIsCode: shown.targetIsCode,
+                                    isError: call.result?.isError == true,
+                                    isExpandable: call.result != nil || !shown.detail.isEmpty, isOpen: isOpen) {
                     AgentDetailCard {
-                        if !call.summary.isEmpty {
-                            Text(verbatim: call.summary)
-                                .font(style.mono(11.5))
-                                .foregroundStyle(UD.text)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
+                        if !shown.detail.isEmpty {
+                            AgentToolInputText(text: shown.detail, isCode: shown.detailIsCode,
+                                               isCommand: shown.kind == .shell)
+                                .padding(12)
                         }
                         if let result = call.result {
-                            if !call.summary.isEmpty { Rectangle().fill(UD.border).frame(height: 1) }
+                            if !shown.detail.isEmpty { Rectangle().fill(UD.border).frame(height: 1) }
                             resultBody(result)
                         }
                     }
@@ -596,7 +611,7 @@ private struct AgentToolLine: View {
     }
 
     private func resultBody(_ result: AgentToolResult) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             AgentClippedBody(id: item.id, text: result.content, isError: result.isError, expansion: expansion)
             if result.imageCount > 0 {
                 Label(AgentHistoryText.resultImages(result.imageCount), systemImage: "photo")
@@ -604,8 +619,43 @@ private struct AgentToolLine: View {
                     .foregroundStyle(UD.text3)
             }
         }
-        .padding(10)
+        .padding(12)
     }
+}
+
+/// 正文字号：没给（手机）就不动外面的 `.font`（`.font(nil)` 会把它清成默认的）。
+private struct AgentProseFont: ViewModifier {
+    let font: Font?
+
+    func body(content: Content) -> some View {
+        if let font { content.font(font) } else { content }
+    }
+}
+
+/// 展开后的参数：命令前面带一个灰的 `$`，计划清单、子代理的任务用正文字。
+private struct AgentToolInputText: View {
+    let text: String
+    let isCode: Bool
+    let isCommand: Bool
+
+    private let style = AgentTranscriptStyle.platform
+
+    var body: some View {
+        Group {
+            if isCommand {
+                Text(verbatim: "$ ").foregroundStyle(UD.text3) + Text(verbatim: text).foregroundStyle(UD.text)
+            } else {
+                Text(verbatim: text).foregroundStyle(UD.text)
+            }
+        }
+        .font(isCode ? style.mono(11.5) : style.font(12.5))
+        .lineSpacing(isCode ? 2 : 4)
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.layoutDirection, isCode ? .leftToRight : layoutDirection)
+    }
+
+    @Environment(\.layoutDirection) private var layoutDirection
 }
 
 /// 连续几次工具调用：折成一行「N 次工具调用 · Bash、Read」，展开是每一次各一行。
@@ -616,16 +666,15 @@ private struct AgentToolGroupRow: View {
 
     var body: some View {
         AgentDisclosureLine(systemImage: "square.stack.3d.up", title: AgentHistoryText.toolGroupTitle(group.items.count),
-                            subtitle: group.names.joined(separator: String(localized: "、", comment: "并列项之间的分隔符")),
-                            subtitleIsCode: false, isError: group.hasError, keepsSubtitleWhenOpen: true,
+                            subtitle: group.summary, subtitleIsCode: false, isError: group.hasError, keepsSubtitleWhenOpen: true,
                             isOpen: expansion.binding(group.expansionKey)) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(group.items) { item in
                     AgentToolLine(item: item, expansion: expansion)
                         .modifier(AgentTranscriptHighlight(isOn: item.id == highlightedID))
                 }
             }
-            .padding(.leading, 10)
+            .padding(.leading, 12)
             .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 1) }
         }
         .modifier(AgentTranscriptCopyable(enabled: AgentTranscriptStyle.platform.copiesEveryRow) {
@@ -667,6 +716,7 @@ private struct AgentClippedBody: View {
     @ViewBuilder private func textView(_ string: String) -> some View {
         let body = Text(verbatim: string)
             .font(style.mono(11))
+            .lineSpacing(2)
             .foregroundStyle(isError ? UD.danger : UD.text2)
             .textSelection(.enabled)
         if style.wrapsLongLines {

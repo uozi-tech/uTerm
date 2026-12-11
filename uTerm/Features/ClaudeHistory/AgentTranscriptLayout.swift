@@ -7,6 +7,8 @@ nonisolated struct AgentToolGroup: Equatable, Sendable {
     let names: [String]
     /// 组里有出错的结果。
     let hasError: Bool
+    /// 折起来那一行的灰字：「运行命令 ×3、读取」（`AgentToolPresentation.groupSummary`）。
+    let summary: String
 
     init(items: [AgentTranscriptItem]) {
         self.items = items
@@ -26,6 +28,7 @@ nonisolated struct AgentToolGroup: Equatable, Sendable {
         }
         self.names = names
         self.hasError = hasError
+        summary = AgentToolPresentation.groupSummary(items)
     }
 
     /// 取组里第一条的 ID：往前加了一页、这一组又并进了更早的调用时，组的 ID 会变成更早那条的，
@@ -139,23 +142,22 @@ nonisolated struct AgentTranscriptLayout: Sendable {
 /// 工具调用一行上的图标（两端共用）。名字按各家工具记录里的原样（Claude、Codex、Antigravity……）。
 nonisolated enum AgentToolSymbol {
     static func systemImage(for name: String) -> String {
-        switch name.lowercased() {
-        case "bash", "shell", "exec_command", "local_shell", "bashoutput", "killshell", "run_terminal_cmd":
-            return "terminal"
-        case "read", "readtodos", "view_file", "read_file", "notebookread":
-            return "doc.text"
-        case "edit", "write", "multiedit", "notebookedit", "apply_patch", "write_file", "edit_file", "delete":
-            return "pencil"
-        case "grep", "glob", "search", "ls", "list_dir", "codebase_search", "grep_search", "file_search":
-            return "magnifyingglass"
-        case "webfetch", "websearch", "web_search", "fetch":
-            return "globe"
-        case "agent", "task":
-            return "person.2"
-        case "todowrite", "update_plan":
-            return "checklist"
-        default:
-            return name.hasPrefix("mcp__") ? "puzzlepiece.extension" : "wrench.and.screwdriver"
+        switch AgentToolPresentation.kind(of: name) {
+        case .shell: return "terminal"
+        case .read: return "doc.text"
+        case .edit, .write: return "pencil"
+        case .delete: return "trash"
+        case .search, .findFiles: return "magnifyingglass"
+        case .listDirectory: return "folder"
+        case .webSearch, .webFetch, .browser: return "globe"
+        case .subagent, .message: return "person.2"
+        case .plan: return "checklist"
+        case .progress: return "flag"
+        case .question: return "questionmark.bubble"
+        case .schedule: return "clock"
+        case .backgroundTask: return "gearshape.2"
+        case .finish: return "checkmark.circle"
+        case .other: return name.hasPrefix("mcp__") ? "puzzlepiece.extension" : "wrench.and.screwdriver"
         }
     }
 }

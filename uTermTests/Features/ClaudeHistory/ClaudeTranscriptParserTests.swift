@@ -77,7 +77,9 @@ final class ClaudeTranscriptParserTests: XCTestCase {
         XCTAssertEqual(result.count, 3)
         XCTAssertEqual(result[0], .thinking(AgentClippedText("先看一下目录", limit: 100)))
         XCTAssertEqual(result[1], .assistantText("好的，我来改。"))
-        XCTAssertEqual(result[2], .toolCall(AgentToolCall(toolUseID: "toolu_9", name: "Bash", summary: "ls -la", result: nil)))
+        // 折起来那行给 Agent 写的说明，多行的命令原样留给展开。
+        XCTAssertEqual(result[2], .toolCall(AgentToolCall(toolUseID: "toolu_9", name: "Bash", summary: "ls -la", result: nil,
+                                                          caption: "列目录", input: "ls\n-la")))
     }
 
     func testToolSummaryPicksMeaningfulArgument() {

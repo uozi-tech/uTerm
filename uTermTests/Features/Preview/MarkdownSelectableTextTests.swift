@@ -205,6 +205,92 @@ final class MarkdownSelectableTextTests: XCTestCase {
         XCTAssertEqual(attributes("https://a.example/x")[.link] as? URL, URL(string: "https://a.example/x"), "裸网址也能点")
     }
 
+    /// 记录里的行内代码不和旁边的字贴着（2026-12-11 用户报「排版很挤」）：两头垫零宽字，字距撑出内边距和与邻字之间的空；
+    /// 拷出来的是原文，不带垫的字。
+    func test_inline_code_keeps_room_around_its_background() throws {
+        let style = MarkdownTextKitStyle(.transcript, environment: EnvironmentValues())
+        XCTAssertGreaterThan(style.inlineCodePadding, 0)
+        let text = MarkdownAttributedBuilder.build(Array(Document(parsing: "上调`memoryLimit`并部署").blockChildren),
+                                                   style: style).text
+        let spacer = MarkdownAttributedBuilder.inlineCodeSpacer
+        let breakable = MarkdownAttributedBuilder.inlineCodeBreak
+        XCTAssertEqual(text.string, "上调\(breakable)\(spacer)memoryLimit\(spacer)并部署", "代码前面还能折行")
+        XCTAssertNil(text.attribute(.markdownInlineCode, at: (text.string as NSString).range(of: breakable).location,
+                                    effectiveRange: nil), "折行点不在底色里")
+        let first = (text.string as NSString).range(of: spacer).location
+        XCTAssertEqual(text.attribute(.kern, at: first, effectiveRange: nil) as? CGFloat,
+                       style.inlineCodePadding + MarkdownAttributedBuilder.inlineCodeGap)
+        XCTAssertNotNil(text.attribute(.markdownInlineCode, at: first, effectiveRange: nil), "内边距在底色里")
+        XCTAssertEqual(MarkdownTextView.plainText(text.string), "上调memoryLimit并部署")
+
+        // 排出来：代码前后各比不垫时多出「内边距 + 间隔」。
+        func codeStart(_ attributed: NSAttributedString) -> CGFloat {
+            let storage = NSTextStorage(attributedString: attributed)
+            let layout = NSLayoutManager(), container = MarkdownTextMeasurer.makeContainer()
+            container.size = NSSize(width: 1000, height: 1000)
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+            layout.ensureLayout(for: container)
+            let index = (attributed.string as NSString).range(of: "memoryLimit").location
+            return layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: index)).x
+        }
+        var tight = MarkdownStyle.transcript
+        tight.inlineCodePadding = 0
+        let plain = MarkdownAttributedBuilder.build(Array(Document(parsing: "上调`memoryLimit`并部署").blockChildren),
+                                                    style: MarkdownTextKitStyle(tight, environment: EnvironmentValues())).text
+        XCTAssertEqual(codeStart(text) - codeStart(plain), style.inlineCodePadding + MarkdownAttributedBuilder.inlineCodeGap,
+                       accuracy: 0.5)
+    }
+
+    /// 选中的底色只盖字，不把行与行之间放宽出来的空包进去（2026-12-11 用户报「选中的时候高亮会把行间距包裹」）。
+    /// 选区和 `.backgroundColor` 走同一条 `fillBackgroundRectArray`，这里用后者画进位图，量第一行字底下的那条缝。
+    func test_selection_background_leaves_the_line_spacing_uncovered() throws {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 8
+        let text = String(repeating: "选中的高亮不该把行距包进去，", count: 6)
+        let storage = NSTextStorage(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 14), .paragraphStyle: paragraph, .backgroundColor: NSColor.red,
+        ])
+        let layout = MarkdownLayoutManager(), container = NSTextContainer(size: NSSize(width: 200, height: 1000))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+
+        var firstLine = NSRange()
+        let used = layout.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: &firstLine)
+        let fragment = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        XCTAssertLessThan(NSMaxRange(firstLine), layout.numberOfGlyphs, "要折成几行")
+        XCTAssertGreaterThanOrEqual(fragment.maxY - (used.maxY - paragraph.lineSpacing), paragraph.lineSpacing - 0.5,
+                                    "行矩形里带着行距")
+
+        let size = NSSize(width: 200, height: ceil(layout.usedRect(for: container).height) + 4)
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+                                                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+        context.cgContext.translateBy(x: 0, y: size.height)
+        context.cgContext.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context.cgContext, flipped: true)
+        layout.drawBackground(forGlyphRange: NSRange(location: 0, length: layout.numberOfGlyphs), at: .zero)
+        NSGraphicsContext.restoreGraphicsState()
+
+        func isFilled(_ y: CGFloat) -> Bool { (rep.colorAt(x: 20, y: Int(y))?.alphaComponent ?? 0) > 0.5 }
+        XCTAssertTrue(isFilled(used.minY + 4), "字上有底色")
+        XCTAssertFalse(isFilled(fragment.maxY - 2), "行距那条缝里没有底色")
+    }
+
+    /// 记录比侧栏对话松：行高约 1.6 倍、段与段之间、列表项之间都留出空，表格行不挤。
+    func test_transcript_is_roomier_than_the_side_chat() {
+        let transcript = MarkdownStyle.transcript, chat = MarkdownStyle.chat
+        XCTAssertGreaterThanOrEqual(transcript.lineSpacing, 6)
+        XCTAssertGreaterThan(transcript.blockSpacing, chat.blockSpacing)
+        XCTAssertGreaterThan(transcript.listItemSpacing, chat.listItemSpacing)
+        XCTAssertGreaterThan(transcript.tableCellPadding.vertical, chat.tableCellPadding.vertical)
+        XCTAssertEqual(chat.inlineCodePadding, 0, "侧栏对话走一块一个 Text 的排版，不认这个")
+    }
+
     /// 和原来一块一个 `Text` 的排版差不多高：懒栈第一次量高就是这个数，量错了往回翻会跳。
     func test_height_matches_the_per_block_layout() {
         func height(_ view: some View) -> CGFloat {

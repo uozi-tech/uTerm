@@ -74,6 +74,8 @@ nonisolated struct MarkdownTextKitStyle: Hashable {
     var muted: NSColor
     var accent: NSColor
     var inlineCodeBackground: NSColor
+    /// 行内代码底色左右各让出的空（`MarkdownStyle.inlineCodePadding`）。
+    var inlineCodePadding: CGFloat
     var quoteBar: NSColor
     /// 正文里的文件路径也做成链接（`EnvironmentValues.markdownPathLinks`）。
     var pathLinks: Bool
@@ -100,6 +102,7 @@ nonisolated struct MarkdownTextKitStyle: Hashable {
         muted = color(style.textMuted)
         accent = color(style.accent)
         inlineCodeBackground = color(style.inlineCodeBackground)
+        inlineCodePadding = style.inlineCodePadding
         quoteBar = color(style.border)
         self.pathLinks = pathLinks
     }
@@ -129,6 +132,12 @@ nonisolated extension NSAttributedString.Key {
 struct MarkdownAttributedBuilder {
     /// 引用块：竖线宽 3、和文字之间空 10（同 `MDBlockView.blockQuoteView`）。
     nonisolated static let quoteBarWidth: CGFloat = 3
+    /// 行内代码的底色和左右的字之间再空出的一截（底色本身的内边距是 `MarkdownTextKitStyle.inlineCodePadding`）。
+    nonisolated static let inlineCodeGap: CGFloat = 2
+    /// 行内代码两头垫的字：零宽、不让在这里折行（U+2060 WORD JOINER），宽度全靠字距给。拷贝时去掉（`MarkdownTextView.plainText`）。
+    nonisolated static let inlineCodeSpacer = "\u{2060}"
+    /// 前面那个垫字之前再放一个零宽空格（U+200B），不带底色、不占宽：代码前面照样能折行，不然中文里代码前一个字会被一起拽到下一行。
+    nonisolated static let inlineCodeBreak = "\u{200B}"
     private static let quoteIndent: CGFloat = 13
     /// 列表：整体往里 4，符号和内容之间空 8（同 `MDBlockView.listView`）。
     private static let listInset: CGFloat = 4
@@ -265,9 +274,18 @@ struct MarkdownAttributedBuilder {
                 attributes[.font] = style.inlineCodeFont
                 attributes[.foregroundColor] = style.heading
                 attributes[.markdownInlineCode] = style.inlineCodeBackground
-                result.append(NSAttributedString(
-                    string: code.code,
-                    attributes: linked(attributes, MarkdownAutolink.inlineCode(code.code, paths: style.pathLinks)?.url)))
+                attributes = linked(attributes, MarkdownAutolink.inlineCode(code.code, paths: style.pathLinks)?.url)
+                guard style.inlineCodePadding > 0 else {
+                    result.append(NSAttributedString(string: code.code, attributes: attributes))
+                    break
+                }
+                // 两头各垫一个零宽的字，字距撑出「内边距 + 和旁边的字之间的空」；底色由 `MarkdownLayoutManager` 只画到内边距。
+                var spacer = attributes
+                spacer[.kern] = style.inlineCodePadding + Self.inlineCodeGap
+                result.append(NSAttributedString(string: Self.inlineCodeBreak, attributes: [.font: style.inlineCodeFont]))
+                result.append(NSAttributedString(string: Self.inlineCodeSpacer, attributes: spacer))
+                result.append(NSAttributedString(string: code.code, attributes: attributes))
+                result.append(NSAttributedString(string: Self.inlineCodeSpacer, attributes: spacer))
             case let link as Markdown.Link:
                 // 只放行网址（`TerminalLink`），理由见 `MDInlineView`：回复来自模型，别的 scheme 点一下会拉起别的 App。
                 var url: URL?

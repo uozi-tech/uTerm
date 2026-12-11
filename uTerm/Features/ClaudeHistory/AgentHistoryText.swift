@@ -697,6 +697,20 @@ enum AgentHistoryText {
         String(localized: "\(count) 次工具调用", comment: "对话记录：连续几次工具调用折成一行时的标题")
     }
 
+    /// Antigravity 的后台任务做完了（系统消息里原本贴着整段输出，只留这一句）。
+    nonisolated static var backgroundTaskFinished: String {
+        String(localized: "后台任务已完成", comment: "对话记录：Agent 的后台任务结束的通知")
+    }
+
+    nonisolated static func backgroundTaskFailed(_ code: Int) -> String {
+        String(localized: "后台任务已结束，退出码 \(String(code))", comment: "对话记录：Agent 的后台任务以非零退出码结束")
+    }
+
+    /// 后台命令跑了一阵还没完。
+    nonisolated static func backgroundCommandRunning(seconds: Int, command: String) -> String {
+        String(localized: "后台命令已运行 \(seconds) 秒：\(command)", comment: "对话记录：Agent 的后台命令还在跑的通知，后面是命令")
+    }
+
     /// 工具调用那一行上、结果出错时的小标记。
     static var toolFailed: String {
         String(localized: "出错", comment: "对话记录：工具调用的结果出错")

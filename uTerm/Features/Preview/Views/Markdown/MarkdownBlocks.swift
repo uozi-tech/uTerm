@@ -215,7 +215,7 @@ struct MDBlockView: View {
                     MDInlineView(node: cell, style: style).frame(maxWidth: .infinity, alignment: .leading).bold()
                 }
             }
-            .padding(.vertical, 4).padding(.horizontal, 6)
+            .padding(.vertical, style.tableCellPadding.vertical).padding(.horizontal, style.tableCellPadding.horizontal)
             .background(style.tableHeaderBackground)
 
             ForEach(Array(tbl.body.rows.enumerated()), id: \.offset) { _, row in
@@ -224,7 +224,7 @@ struct MDBlockView: View {
                         MDInlineView(node: cell, style: style).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.vertical, 4).padding(.horizontal, 6)
+                .padding(.vertical, style.tableCellPadding.vertical).padding(.horizontal, style.tableCellPadding.horizontal)
                 .overlay(alignment: .top) { Rectangle().fill(style.divider).frame(height: 0.5) }
             }
         }

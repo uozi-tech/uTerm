@@ -297,15 +297,22 @@ final class MarkdownTextView: NSTextView {
         return pboard.setString(Self.plainText(text), forType: .string)
     }
 
-    /// 排版用的记号换回普通文字：段内换行（U+2028）是换行，列表符号后面的制表符是一个空格。
+    /// 排版用的记号换回普通文字：段内换行（U+2028）是换行，列表符号后面的制表符是一个空格，行内代码两头垫的零宽字（连同前面的零宽空格）去掉。
     static func plainText(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{2028}", with: "\n").replacingOccurrences(of: "\t", with: " ")
+            .replacingOccurrences(of: MarkdownAttributedBuilder.inlineCodeBreak + MarkdownAttributedBuilder.inlineCodeSpacer,
+                                  with: "")
+            .replacingOccurrences(of: MarkdownAttributedBuilder.inlineCodeSpacer, with: "")
     }
 }
 
 /// 画 TextKit 自己不画的两样：行内代码的底色（只垫字的高度）、引用块左边的竖线。
 nonisolated final class MarkdownLayoutManager: NSLayoutManager {
+    /// 正在画的这一轮的原点：`fillBackgroundRectArray` 拿到的矩形已经平移过，按行切的时候要同样平移。
+    private var drawingOrigin = NSPoint.zero
+
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        drawingOrigin = origin
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         guard let storage = textStorage else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
@@ -318,14 +325,66 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
             enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, container, lineGlyphs, _ in
                 let part = NSIntersectionRange(glyphs, lineGlyphs)
                 guard part.length > 0 else { return }
-                let bounds = self.boundingRect(forGlyphRange: part, in: container)
+                var bounds = self.boundingRect(forGlyphRange: part, in: container)
+                // 两头垫的零宽字（`MarkdownAttributedBuilder.inlineCodeSpacer`）宽度里含着和旁边的字之间的空，底色不画到那里。
+                if self.isInlineCodeSpacer(glyphAt: part.location, in: storage) {
+                    bounds.origin.x += MarkdownAttributedBuilder.inlineCodeGap
+                    bounds.size.width -= MarkdownAttributedBuilder.inlineCodeGap
+                }
+                if self.isInlineCodeSpacer(glyphAt: NSMaxRange(part) - 1, in: storage) {
+                    bounds.size.width -= MarkdownAttributedBuilder.inlineCodeGap
+                }
                 let baseline = fragment.minY + self.location(forGlyphAt: part.location).y
-                let rect = NSRect(x: bounds.minX + origin.x, y: baseline - font.ascender + origin.y,
-                                  width: bounds.width, height: font.ascender - font.descender)
-                NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+                let rect = NSRect(x: bounds.minX + origin.x, y: baseline - font.ascender - 1 + origin.y,
+                                  width: max(bounds.width, 0), height: font.ascender - font.descender + 2)
+                NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
             }
         }
 
+        drawQuoteBars(in: storage, characters: characters, origin: origin)
+    }
+
+    /// 选中的底色（和 `.backgroundColor`）按行画、只盖字的高度：系统按整个行矩形填，行距放宽以后底色把行与行之间的空
+    /// 也包进去，几行连成一整块（2026-12-11 用户报）。每一行从字顶画到字底（行矩形减去下面的行距；段距本来就不在里面），
+    /// 横向范围照系统给的。
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
+                                          forCharacterRange charRange: NSRange, color: NSColor) {
+        guard let storage = textStorage, rectCount > 0, charRange.length > 0 else {
+            super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
+            return
+        }
+        let rects = Array(UnsafeBufferPointer(start: rectArray, count: rectCount))
+        let origin = drawingOrigin
+        var trimmed: [NSRect] = []
+        let glyphs = glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
+        enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, lineGlyphs, _ in
+            let line = fragment.offsetBy(dx: origin.x, dy: origin.y)
+            let last = NSMaxRange(lineGlyphs) >= self.numberOfGlyphs
+            let spacing = last ? 0 : (storage.attribute(.paragraphStyle, at: self.characterIndexForGlyph(at: lineGlyphs.location),
+                                                        effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
+            let top = used.minY + origin.y
+            let bottom = max(top, used.maxY - spacing + origin.y)
+            for rect in rects where rect.minY < line.maxY && rect.maxY > line.minY {
+                trimmed.append(NSRect(x: rect.minX, y: top, width: rect.width, height: bottom - top))
+            }
+        }
+        guard !trimmed.isEmpty else {
+            super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
+            return
+        }
+        trimmed.withUnsafeBufferPointer { buffer in
+            super.fillBackgroundRectArray(buffer.baseAddress!, count: buffer.count, forCharacterRange: charRange, color: color)
+        }
+    }
+
+    private func isInlineCodeSpacer(glyphAt glyph: Int, in storage: NSTextStorage) -> Bool {
+        let index = characterIndexForGlyph(at: glyph)
+        guard index < storage.length else { return false }
+        return (storage.string as NSString).substring(with: NSRange(location: index, length: 1))
+            == MarkdownAttributedBuilder.inlineCodeSpacer
+    }
+
+    private func drawQuoteBars(in storage: NSTextStorage, characters: NSRange, origin: NSPoint) {
         // 竖线从这段引用的第一行字顶画到最后一行字底：按整段引用算（重画的可能只是其中几行），
         // 行的矩形里上面带着段前距、下面带着行距，两头各去掉。
         let whole = NSRange(location: 0, length: storage.length)

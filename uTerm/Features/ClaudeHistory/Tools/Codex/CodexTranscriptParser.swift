@@ -128,9 +128,10 @@ nonisolated enum CodexTranscriptParser {
             let name = payload["name"] as? String ?? "?"
             let arguments = payload["arguments"] as? String ?? ""
             let input = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any]
-            var call = AgentToolCall(toolUseID: payload["call_id"] as? String, name: name,
-                                     summary: CodexToolSummary.summary(name: name, arguments: input, raw: arguments),
-                                     result: nil)
+            let summary = CodexToolSummary.summary(name: name, arguments: input, raw: arguments)
+            var call = AgentToolCall(toolUseID: payload["call_id"] as? String, name: name, summary: summary, result: nil,
+                                     caption: AgentToolCall.caption(input?["justification"]),
+                                     input: CodexToolSummary.fullInput(name: name, arguments: input, summary: summary))
             if CodexToolSummary.spawnToolNames.contains(name) {
                 call.spawn = AgentSpawnRequest(description: nonEmpty(input?["task_name"]) ?? nonEmpty(input?["message"]),
                                                agentType: nonEmpty(input?["agent_type"]) ?? nonEmpty(input?["role"]))
@@ -275,6 +276,7 @@ nonisolated enum CodexToolSummary {
 
     static func summary(name: String, arguments: [String: Any]?, raw: String) -> String {
         guard let arguments else { return ClaudeSessionScan.singleLine(raw, limit: AgentTranscriptLimits.summaryCharacters) }
+        if let steps = planSteps(name: name, arguments: arguments) { return AgentPlanSteps.headline(steps) }
         let keys = (preferredKeys[name] ?? []) + fallbackKeys
         for key in keys {
             if let line = commandLine(arguments[key]) { return line }
@@ -283,6 +285,22 @@ nonisolated enum CodexToolSummary {
               let data = try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys, .fragmentsAllowed]),
               let json = String(data: data, encoding: .utf8) else { return "" }
         return ClaudeSessionScan.singleLine(json, limit: AgentTranscriptLimits.summaryCharacters)
+    }
+
+    /// 展开后给的全文：多行的命令原样，计划给清单。
+    static func fullInput(name: String, arguments: [String: Any]?, summary: String) -> String? {
+        guard let arguments else { return nil }
+        if let steps = planSteps(name: name, arguments: arguments) { return AgentPlanSteps.checklist(steps) }
+        guard ["shell", "exec_command", "container.exec"].contains(name),
+              let command = arguments["cmd"] ?? arguments["command"] else { return nil }
+        let text = (command as? String) ?? (command as? [String]).map { parts in
+            parts.count == 3 && ["-c", "-lc"].contains(parts[1]) ? parts[2] : parts.joined(separator: " ")
+        }
+        return AgentToolCall.fullInput(text, summary: summary)
+    }
+
+    private static func planSteps(name: String, arguments: [String: Any]) -> [AgentPlanSteps.Step]? {
+        name == "update_plan" ? AgentPlanSteps.steps(arguments["plan"], titleKeys: ["step", "title"]) : nil
     }
 
     /// 字符串原样（压成一行）；字符串数组（`["bash", "-lc", "ls"]`）用空格接起来，`bash -lc` 这层壳去掉。

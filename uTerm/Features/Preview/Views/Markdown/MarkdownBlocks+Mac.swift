@@ -41,14 +41,20 @@ extension MarkdownStyle {
         return style
     }()
 
-    /// Code 标签页的记录（`AgentTranscriptMarkdown` 的默认值）：同侧栏对话，行距、段距、列表项之间留出呼吸（≈ 行高 1.5）。
-    /// 记录一段常常很长、带标题和列表，挤在一起读不下去（2026-11-29 用户反馈「太挤」）。
+    /// Code 标签页的记录（`AgentTranscriptMarkdown` 的默认值）：正文 14（`AgentTranscriptStyle.proseFont`），
+    /// 行距、段距、列表项之间留出呼吸（≈ 行高 1.7）。记录一段常常很长、带标题、列表和表格，挤在一起读不下去
+    /// （2026-11-29、2026-12-11 用户三次反馈「太挤」「字太小」）。行内代码小一号、底色左右留空；表格行高放宽；
+    /// 标题都不小于正文。
     static let transcript: MarkdownStyle = {
         var style = MarkdownStyle.chat
-        style.headingTopSpacing = (major: 12, minor: 6)
-        style.blockSpacing = 10
-        style.listItemSpacing = 6
-        style.lineSpacing = 4.5
+        style.headingSizes = [22, 19, 17, 15, 14, 14]
+        style.headingTopSpacing = (major: 20, minor: 12)
+        style.blockSpacing = 16
+        style.listItemSpacing = 9
+        style.lineSpacing = 7
+        style.inlineCodeFont = .system(size: 13, design: .monospaced)
+        style.inlineCodePadding = 4
+        style.tableCellPadding = (vertical: 8, horizontal: 12)
         return style
     }()
 
@@ -61,6 +67,7 @@ extension MarkdownStyle {
         style.blockSpacing = 14
         style.listItemSpacing = 7
         style.lineSpacing = 6.5
+        style.inlineCodeFont = .system(size: 13, design: .monospaced)
         return style
     }()
 }

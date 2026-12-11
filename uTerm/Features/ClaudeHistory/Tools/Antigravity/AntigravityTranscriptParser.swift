@@ -63,9 +63,11 @@ nonisolated enum AntigravityTranscriptParser {
                 let name = call["name"] as? String ?? "?"
                 var args = call["args"] as? [String: Any] ?? [:]
                 if encodedArgs { args = decodedArgs(args) }
+                let summary = AntigravityToolSummary.summary(name: name, args: args)
                 kinds.append(.toolCall(AgentToolCall(
-                    toolUseID: step.map { resultID(step: $0 + 1 + index) }, name: name,
-                    summary: AntigravityToolSummary.summary(name: name, args: args), result: nil)))
+                    toolUseID: step.map { resultID(step: $0 + 1 + index) }, name: name, summary: summary, result: nil,
+                    caption: AgentToolCall.caption(args["toolSummary"]),
+                    input: AntigravityToolSummary.fullInput(name: name, args: args, summary: summary))))
             }
             // 放在最后：前面几条的 ID（行内序号）不受影响。
             if let usage = usage(of: object) { kinds.append(.usage(usage)) }
@@ -142,12 +144,30 @@ nonisolated enum AntigravityTranscriptParser {
     // MARK: 工具结果
 
     /// 结果开头是一两组 `Created At: …` / `Completed At: …`（这一步什么时候开始、结束），不是工具的输出。
+    /// 命令的结果还套着写给模型的话：`Command exited with code 0.` + `Command output:`（退出码是 0 时不留，
+    /// 别的留一行）、输出太长时的「完整输出在某个文件里，下面是掐掉中间的预览」。都去掉，只给输出本身。
     static func stripResultHeader(_ content: String) -> String {
-        var lines = content.split(separator: "\n", omittingEmptySubsequences: false)[...]
+        var lines = content.replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)[...]
+        func dropBlank() { while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines = lines.dropFirst() } }
         while let first = lines.first, first.hasPrefix("Created At: ") || first.hasPrefix("Completed At: ") {
             lines = lines.dropFirst()
         }
-        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let first = lines.first, first.hasPrefix("The tool's output was truncated"),
+           let preview = lines.firstIndex(where: { $0.hasPrefix("Here is a preview") }) {
+            lines = lines[lines.index(after: preview)...]
+            dropBlank()
+        }
+        var exitLine: Substring?
+        if let first = lines.first, first.hasPrefix("Command exited with code ") {
+            if first != "Command exited with code 0." { exitLine = first }
+            lines = lines.dropFirst()
+            dropBlank()
+            if lines.first == "Command output:" { lines = lines.dropFirst() }
+        }
+        let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let exitLine else { return body }
+        return body.isEmpty ? String(exitLine) : exitLine + "\n\n" + body
     }
 
     // MARK: 系统消息
@@ -165,8 +185,34 @@ nonisolated enum AntigravityTranscriptParser {
         if body.hasPrefix("[Message]"), let marker = body.range(of: " content=") {
             body = String(body[marker.upperBound...])
         }
-        let line = ClaudeSessionScan.singleLine(body, limit: 300)
+        return friendlyNotice(body)
+    }
+
+    /// 系统消息大多是写给模型的：后台任务的结果整段贴着、提醒它「高效一点」。给人看的只留一句。
+    static func friendlyNotice(_ body: String) -> String? {
+        // 写给模型的叮嘱、浏览器子代理的自证材料：不是给人看的。
+        if body.hasPrefix("Reminder:") || body.hasPrefix("[BROWSER_HOST_FACTS") { return nil }
+        if body.hasPrefix("Task id "), let marker = body.range(of: " finished with result:") {
+            let result = body[marker.upperBound...]
+            if let code = exitCode(in: result), code != 0 { return AgentHistoryText.backgroundTaskFailed(code) }
+            return AgentHistoryText.backgroundTaskFinished
+        }
+        let running = "Background command is still running after "
+        if body.hasPrefix(running), let colon = body.range(of: "s: ") {
+            let seconds = Int(body[body.index(body.startIndex, offsetBy: running.count)..<colon.lowerBound]) ?? 0
+            let command = ClaudeSessionScan.singleLine(String(body[colon.upperBound...]), limit: 120)
+            return AgentHistoryText.backgroundCommandRunning(seconds: seconds, command: command)
+        }
+        var text = body
+        if text.hasPrefix("[Notice] ") { text.removeFirst("[Notice] ".count) }
+        let line = ClaudeSessionScan.singleLine(text, limit: 300)
         return line.isEmpty ? nil : line
+    }
+
+    /// 贴着的结果里 `Command exited with code N.` 的 N。
+    private static func exitCode(in text: Substring) -> Int? {
+        guard let range = text.range(of: "Command exited with code ") else { return nil }
+        return Int(text[range.upperBound...].prefix { $0.isNumber || $0 == "-" })
     }
 
     // MARK: 小工具
@@ -212,6 +258,7 @@ nonisolated enum AntigravityToolSummary {
     ]
 
     static func summary(name: String, args: [String: Any]) -> String {
+        if let steps = planSteps(name: name, args: args) { return AgentPlanSteps.headline(steps) }
         for key in (preferredKeys[name] ?? []) + fallbackKeys {
             if let value = args[key] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return ClaudeSessionScan.singleLine(value, limit: AgentTranscriptLimits.summaryCharacters)
@@ -228,5 +275,16 @@ nonisolated enum AntigravityToolSummary {
               let data = try? JSONSerialization.data(withJSONObject: shown, options: [.sortedKeys, .fragmentsAllowed]),
               let json = String(data: data, encoding: .utf8) else { return "" }
         return ClaudeSessionScan.singleLine(json, limit: AgentTranscriptLimits.summaryCharacters)
+    }
+
+    /// 展开后给的全文：多行的命令原样，计划给清单。
+    static func fullInput(name: String, args: [String: Any], summary: String) -> String? {
+        if let steps = planSteps(name: name, args: args) { return AgentPlanSteps.checklist(steps) }
+        if name == "run_command" { return AgentToolCall.fullInput(args["CommandLine"] as? String, summary: summary) }
+        return nil
+    }
+
+    private static func planSteps(name: String, args: [String: Any]) -> [AgentPlanSteps.Step]? {
+        name == "update_steps" ? AgentPlanSteps.steps(args["steps"], titleKeys: ["title"]) : nil
     }
 }
