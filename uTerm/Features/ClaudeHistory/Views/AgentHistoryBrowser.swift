@@ -480,7 +480,8 @@ struct AgentHistorySessionList<TopSection: View>: View {
                     .contentShape(Rectangle())
                     .coordinateSpace(.named(AgentHistoryPinDragModel.space))
                     .modifier(AgentHistoryPinDropTarget(drag: pinDrag, pins: pins, pinned: pinned,
-                                                        pinnedCollapsed: history.collapsedGroups.contains(AgentHistoryGroup.pinnedID)))
+                                                        pinnedCollapsed: history.collapsedGroups.contains(AgentHistoryGroup.pinnedID),
+                                                        layout: pinShift))
                     // 滚动期间行的悬停（右端的「⋯」与悬停提示）不跟着指针一行行亮起又灭，停下后光标底下那一行再亮。
                     .scrollHoverGate()
                 }
@@ -562,11 +563,13 @@ struct AgentHistorySessionList<TopSection: View>: View {
                     .modifier(AgentHistoryPinFrameProbe(drag: pinDrag, slot: .pinnedRow(key)))
                     .modifier(rowMenu(file, pins: pins, run: run,
                                       rowID: AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(file.path)))
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: true))
+                    .modifier(AgentHistoryPinDragRowState(
+                        drag: pinDrag, key: key, inPinned: true,
+                        rowID: AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(file.path)))
             } else {
                 base
                     .modifier(rowMenu(file, pins: pins, run: run))
-                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: false))
+                    .modifier(AgentHistoryPinDragRowState(drag: pinDrag, key: key, inPinned: false, rowID: file.path))
             }
         } else {
             base.modifier(rowMenu(file, pins: nil, run: run))
@@ -788,13 +791,21 @@ struct AgentHistoryRowActions<Menu: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let isHovered = hovered || AgentHistoryRowActionsCatalog.hovers(isRun: isRun)
+        // 拖起来的那一行不出「⋯」：只把它藏掉（透明、不接点击），视图的结构不跟着「拖没拖起来」变。
+        // 以前是 `if isHovered, !isLifted` 加 `.help(whenHovering: isHovered && !isLifted)`：拖起来的那一下（带着让开的动画）
+        // 整行换了一个分支，换下来的那一份（还带着「⋯」）停在原地慢慢淡掉，而这一行已经被挪去让开了——同一行字画了两份
+        // （2026-12-11 用户录屏；`AgentHistoryPinDragMotionTests.testDraggingIntoPinnedNeverDoublesTheRow`）。
+        // 悬停提示不用管拖没拖起来：拖动中系统不弹提示。
         let withOverlay = content
             .overlay(alignment: .trailing) {
-                if isHovered, !isLifted {
+                if isHovered {
                     AgentHistoryRowMoreButton(isSelected: isSelected, menu: menu)
+                        .opacity(isLifted ? 0 : 1)
+                        .allowsHitTesting(!isLifted)
+                        .transaction(value: isLifted) { $0.animation = nil }
                 }
             }
-            .help(whenHovering: isHovered && !isLifted, helpText?() ?? "")
+            .help(whenHovering: isHovered, helpText?() ?? "")
             .agentHistoryRowMenu(menu)
         if let rowID {
             withOverlay.rowHover(rowHover, id: rowID) { self.hovered = $0 }
@@ -1040,24 +1051,39 @@ final class AgentHistoryRowDragLayerView: NSView, NSDraggingSource {
         }
     }
 
+    /// 跟着光标的那张卡片（见 `AgentHistoryDragGhost`）。
+    let ghost = AgentHistoryDragGhost()
+
+    /// 起拖时卡片在这个视图里的位置：盖在被拖的那一行上，挪过按下到此刻鼠标走的那一段。
+    func cardFrame(for hit: DragHit, size: CGSize, pressedAt start: NSPoint, now: NSPoint) -> CGRect {
+        let from = convert(start, from: nil)
+        let to = convert(now, from: nil)
+        let center = CGPoint(x: hit.rowRect.midX + to.x - from.x, y: hit.rowRect.midY + to.y - from.y)
+        return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    }
+
     private func beginDrag(hit: DragHit, with event: NSEvent, pressedAt start: NSPoint) {
         guard let item = makeItem(hit.file) else { return }
         let image = makeImage(hit, window?.backingScaleFactor ?? 2)
-        let size = image?.size ?? CGSize(width: 1, height: 1)
-        let from = convert(start, from: nil)
-        let to = convert(event.locationInWindow, from: nil)
-        let center = CGPoint(x: hit.rowRect.midX + to.x - from.x, y: hit.rowRect.midY + to.y - from.y)
+        let frame = cardFrame(for: hit, size: image?.size ?? CGSize(width: 1, height: 1),
+                              pressedAt: start, now: event.locationInWindow)
+        // 交给系统的拖动图是 1×1 的透明点：卡片我们自己画在一块面板里（系统把拖动图画成半透明的）。
         let dragItem = NSDraggingItem(pasteboardWriter: item)
-        dragItem.setDraggingFrame(
-            CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
-                   width: size.width, height: size.height),
-            contents: image)
+        dragItem.setDraggingFrame(CGRect(x: frame.midX, y: frame.midY, width: 1, height: 1),
+                                  contents: AgentHistoryDragGhost.blankDragImage)
         Self.inFlight.insert(self)
         if let startSession {
             Self.inFlight.remove(self)
             startSession(hit.file, dragItem, event)
         } else {
-            beginDraggingSession(with: [dragItem], event: event, source: self)
+            if let image, let window {
+                ghost.show(image, at: window.convertToScreen(convert(frame, to: nil)),
+                           cursor: window.convertPoint(toScreen: event.locationInWindow), above: window)
+            }
+            let session = beginDraggingSession(with: [dragItem], event: event, source: self)
+            // 没落下（拖到别处松手、按 Esc）时系统要把拖动图「飞回」原处才结束会话；图是个透明点，飞回只是白等，
+            // 卡片会停在松手的地方几百毫秒。
+            session.animatesToStartingPositionsOnCancelOrFail = false
         }
     }
 
@@ -1068,9 +1094,71 @@ final class AgentHistoryRowDragLayerView: NSView, NSDraggingSource {
 
     func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        ghost.follow(NSEvent.mouseLocation)
+    }
+
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
                          operation: NSDragOperation) {
+        ghost.close()
         Self.inFlight.remove(self)
+    }
+}
+
+/// 拖动置顶时跟着光标的那张卡片，画在自己的一块无边框面板里，不交给系统当拖动图画。
+///
+/// 系统把拖动图（`NSDraggingItem` 的图）画成半透明的：卡片本身的底不透明（`AgentHistoryPinDragPreview`），
+/// 拖起来底下那一行的字还是透上来，两行字叠在一起（2026-12-11 用户录屏）。面板里画出来就是它本来的样子。
+/// 同 `DragGhostWindowBridge` 的做法；这里拖动源是 AppKit 的，位置跟着拖动会话的回调走，不用轮询。
+@MainActor
+final class AgentHistoryDragGhost {
+    private(set) var panel: NSPanel?
+    /// 光标到面板左下角的距离（屏幕坐标）：拖动中保持不变。
+    private var grab = CGSize.zero
+
+    /// 交给系统的拖动图：一个透明点。
+    static let blankDragImage = NSImage(size: NSSize(width: 1, height: 1), flipped: false) { _ in true }
+
+    /// 在 `frame`（屏幕坐标）画出卡片；`cursor` 是此刻光标的位置，`window` 是列表所在的窗口（卡片浮在它上面）。
+    func show(_ image: NSImage, at frame: CGRect, cursor: NSPoint, above window: NSWindow?) {
+        close()
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        // 阴影在卡片的图里（四周留了边）。
+        panel.hasShadow = false
+        // 落点由系统按光标底下的窗口找：面板不能挡在中间。
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        let view = NSImageView(frame: NSRect(origin: .zero, size: frame.size))
+        view.image = image
+        view.imageScaling = .scaleNone
+        panel.contentView = view
+        panel.setFrame(frame, display: true)
+        if let window {
+            panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
+            window.addChildWindow(panel, ordered: .above)
+        } else {
+            panel.level = .floating
+            panel.orderFrontRegardless()
+        }
+        grab = CGSize(width: cursor.x - frame.minX, height: cursor.y - frame.minY)
+        self.panel = panel
+    }
+
+    /// 光标到了 `cursor`（屏幕坐标）：卡片跟过去。
+    func follow(_ cursor: NSPoint) {
+        panel?.setFrameOrigin(NSPoint(x: cursor.x - grab.width, y: cursor.y - grab.height))
+    }
+
+    func close() {
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        self.panel = nil
     }
 }
 
@@ -1208,6 +1296,7 @@ final class AgentHistoryPinDragModel {
     func begin(_ key: AgentHistoryPinKey) {
         dragging = key
         landed = nil
+        settling = nil
         target = nil
         Self.active = self
     }
@@ -1221,15 +1310,29 @@ final class AgentHistoryPinDragModel {
     /// 落点变了、松手、离开列表时行让开 / 合拢的动画：一起滑，不跳。
     static let motion = Animation.spring(duration: 0.24, bounce: 0)
 
+    /// 藏着的一行重新出来：等别的行（按 `motion`）差不多让开了它那一格，再很快地显出来。和让开同时显出来的话，
+    /// 它的字和还没滑走的那一行的字叠在一起。
+    static let reappear = Animation.easeOut(duration: 0.08).delay(0.2)
+
     func setTarget(_ drop: AgentHistoryPinDrop?) {
         guard target != drop else { return }
         withAnimation(Self.motion) { target = drop }
     }
 
-    /// 松手落下：记下落的是哪一个，再结束这次拖动。
-    func land(_ key: AgentHistoryPinKey) {
+    /// 刚松手的那一拍：每一行（按行 ID）松手前画在的纵坐标。行先按它挪回去，下一拍再滑到新布局的位置
+    /// （见 `AgentHistoryPinDropHandler.perform`）。nil = 没在落。
+    private(set) var settling: [String: CGFloat]?
+
+    /// 松手落下：记下落的是哪一个，再结束这次拖动。`settling` 见同名属性。
+    func land(_ key: AgentHistoryPinKey, settling: [String: CGFloat]? = nil) {
         landed = key
+        self.settling = settling
         end()
+    }
+
+    /// 落下的第二拍：偏移归零（调用处给动画）。
+    func finishSettling() {
+        settling = nil
     }
 
     func end() {
@@ -1251,7 +1354,7 @@ final class AgentHistoryPinDragModel {
             let row = Self.previewHeight + AgentHistoryRowLayout.spacing
             let gap = previewIndex(pinned: keys) == nil ? 0 : row
             let lifted = isOver && keys.contains(dragging) ? row : 0
-            bottom = frame.maxY + 3 + gap - lifted
+            bottom = frame.maxY + (keys.contains(dragging) ? Self.leaveMargin : 3) + gap - lifted
         } else {
             bottom = frames[.pinnedHeader]?.maxY
         }
@@ -1266,6 +1369,11 @@ final class AgentHistoryPinDragModel {
 
     /// 落点预览让出的空档的高度：一行。
     static let previewHeight = AgentHistoryRowLayout.rowHeight
+
+    /// 组里的一行往下拖出「置顶」（取消置顶）要越过组的下沿多远：半行，也就是卡片大半出了组。
+    /// 以前是 3pt：想拖到组里最后一格，手往下多带了一点，松手就取消了置顶、那一行跑到了下面的组里
+    /// （2026-12-11 用户录屏：「置顶」的个数 6 → 5，再拖回来才是 6）。
+    static let leaveMargin = AgentHistoryRowLayout.rowHeight / 2
 
     /// 「置顶」组里要让出空档的位置（不算被拖的那一行的第几个前面）；没有落进组里时为 nil。
     /// 组里拖动落回原处也让：被拖的那一行已经收起来了，空档就是它松手后的位置。
@@ -1309,12 +1417,13 @@ private struct AgentHistoryPinDropTarget: ViewModifier {
     let pins: AgentHistoryPins?
     let pinned: [AgentHistorySessionFile]
     let pinnedCollapsed: Bool
+    let layout: AgentHistoryPinShiftLayout
 
     func body(content: Content) -> some View {
         if let pins {
             content.background(AgentHistoryPinDropLayer(
                 handler: AgentHistoryPinDropHandler(drag: drag, pins: pins, pinned: pinned,
-                                                    pinnedCollapsed: pinnedCollapsed)))
+                                                    pinnedCollapsed: pinnedCollapsed, layout: layout)))
         } else {
             content
         }
@@ -1328,6 +1437,8 @@ struct AgentHistoryPinDropHandler {
     let pins: AgentHistoryPins
     let pinned: [AgentHistorySessionFile]
     let pinnedCollapsed: Bool
+    /// 此刻列表的行（松手时按它记下每一行画在哪，见 `perform`）。nil = 不记，落下时直接动画。
+    var layout: AgentHistoryPinShiftLayout? = nil
 
     /// 悬在 `location`：记下落点，返回接不接。
     @discardableResult
@@ -1347,22 +1458,41 @@ struct AgentHistoryPinDropHandler {
     func perform(at location: CGPoint) -> Bool {
         guard drag.ownsCurrentDrag, let key = drag.dragging else { return false }
         let drop = drag.drop(at: location, pinned: pinned, pinnedCollapsed: pinnedCollapsed)
-        // 空档合上、会话落进去是同一个动画：先收空档再排行会闪一下。
-        var changed = false
-        withAnimation(AgentHistoryPinDragModel.motion) {
-            drag.land(key)
-            switch drop {
-            case .pin(let index):
-                pins.place(key, at: index, visible: pinned.map(AgentHistoryPinKey.init))
-                changed = true
-            case .unpin:
-                pins.unpin(key)
-                changed = true
-            case .none:
-                break
-            }
+        guard drop != .none else {
+            withAnimation(AgentHistoryPinDragModel.motion) { drag.land(key) }
+            return false
         }
-        return changed
+        guard let layout else {
+            withAnimation(AgentHistoryPinDragModel.motion) {
+                drag.land(key)
+                apply(drop, key: key)
+            }
+            return true
+        }
+        // 分两拍（2026-12-11 用户：从下面拖进「置顶」松手时还有残影）。插进「置顶」、从原来那一组拿走会真的改懒栈的布局：
+        // 中间那些行换了位置，带着动画改，懒栈就把它们画成旧位置淡出、新位置淡入的重影（拖得越远、隔的行越多）。
+        // 第一拍不带动画改布局，每一行先按松手前画在的地方挪回去（`settling`），看着一点没动；下一拍只把这些偏移
+        // 动画归零，真要挪的行（原位置拿走后下面要补上来的）滑过去，不碰布局。
+        let shown = layout.drawnY(plan: layout.plan(target: drag.target, dragging: key))
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            drag.land(key, settling: shown)
+            apply(drop, key: key)
+        }
+        // 等一帧：和第一拍并进同一次更新的话，布局的改动又跟着这次的动画走了。
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) {
+            withAnimation(AgentHistoryPinDragModel.motion) { drag.finishSettling() }
+        }
+        return true
+    }
+
+    private func apply(_ drop: AgentHistoryPinDrop, key: AgentHistoryPinKey) {
+        switch drop {
+        case .pin(let index): pins.place(key, at: index, visible: pinned.map(AgentHistoryPinKey.init))
+        case .unpin: pins.unpin(key)
+        case .none: break
+        }
     }
 }
 
@@ -1429,13 +1559,30 @@ private struct AgentHistoryPinDropStripSlot: View {
 
 /// 一行在拖动置顶时的样子：被拖着、悬在列表上时，「置顶」里的那一行藏起来（空档跟着光标走，像把它从组里拿了出来），
 /// 别的组里的淡下去（松手只是置顶，它还在原处）。只改透明度、不改大小：让开是 `AgentHistoryPinShift` 挪过去画的。
+///
+/// 藏起来、再出来都不跟着让开的动画淡出淡入（2026-12-11 用户录屏：淡到一半的字和正滑进这一格的那一行的字叠在一起）：
+/// - 拖起来当场藏掉（卡片已经在光标底下了）；
+/// - 没落下、行都回原位时，等占着它那一格的行让开了再出来（`AgentHistoryPinDragModel.reappear`）；
+/// - 松手落进「置顶」那一拍不带动画（`AgentHistoryPinDropHandler.perform`），当场出现在空档里；
+/// - 松手落回原来那一组（拖出「置顶」，取消置顶）：那一格上还画着别的行（它下面的行第二拍才滑下去给它让位置），
+///   先不画（`settling` 里没有它这一行的记录：它是这一拍才有的），第二拍等让开了再出来。
 private struct AgentHistoryPinDragRowState: ViewModifier {
     let drag: AgentHistoryPinDragModel
     let key: AgentHistoryPinKey
     let inPinned: Bool
+    /// 这一行在拍平列表里的 ID（`AgentHistoryListRow.id`）。
+    let rowID: String
 
     func body(content: Content) -> some View {
-        content.opacity(drag.isLifted(key) ? (inPinned ? 0 : 0.4) : 1)
+        let lifted = drag.isLifted(key)
+        let awaitsRoom = !inPinned && drag.landed == key && drag.settling.map { $0[rowID] == nil } == true
+        let hidden = awaitsRoom || (lifted && inPinned)
+        content
+            .opacity(hidden ? 0 : (lifted ? 0.4 : 1))
+            .transaction(value: hidden) { transaction in
+                guard !transaction.disablesAnimations, transaction.animation != nil else { return }
+                transaction.animation = hidden ? nil : AgentHistoryPinDragModel.reappear
+            }
     }
 }
 
@@ -1448,14 +1595,44 @@ nonisolated struct AgentHistoryPinShiftLayout: Equatable {
     let pinnedKeys: [AgentHistoryPinKey]
     let pinnedRows: [Int]
     let rowCount: Int
+    /// 每一行的 ID 与在布局里的上沿（行容器坐标，见 `AgentHistoryRowLayout.yRange`）：松手时记下各行画在哪用。
+    let rowIDs: [String]
+    let rowTops: [CGFloat]
 
-    init(pinnedKeys: [AgentHistoryPinKey], pinnedRows: [Int], rowCount: Int) {
+    init(pinnedKeys: [AgentHistoryPinKey], pinnedRows: [Int], rowCount: Int,
+         rowIDs: [String] = [], rowTops: [CGFloat] = []) {
         self.pinnedKeys = pinnedKeys
         self.pinnedRows = pinnedRows
         self.rowCount = rowCount
+        self.rowIDs = rowIDs
+        self.rowTops = rowTops
     }
 
-    init<Run>(rows: [AgentHistoryListRow<Run>]) {
+    @MainActor
+    init(rows: [AgentHistoryListRow<AgentHistoryRunRow>]) {
+        let layout = AgentHistoryRowLayout(rows: rows)
+        self.init(generic: rows, rowTops: rows.indices.map { layout.yRange(at: $0).lowerBound })
+    }
+
+    /// 每一行此刻画在的纵坐标（布局位置加上让开挪的）。
+    @MainActor
+    func drawnY(plan: Plan) -> [String: CGFloat] {
+        let stride = AgentHistoryRowLayout.rowHeight + AgentHistoryRowLayout.spacing
+        var drawn: [String: CGFloat] = [:]
+        for (index, id) in rowIDs.enumerated() where index < rowTops.count && index != plan.liftedRow {
+            drawn[id] = rowTops[index] + CGFloat(Self.shift(index, in: plan)) * stride
+        }
+        // 组里被拖着的那一行藏着，屏幕上代替它的是空档：记空档的位置。落回组里就落在空档上——偏移为零，当场出现，
+        // 别的行一动不动。记成它藏起来之前的那一格的话，松手时它先在旧位置冒出来、压着别的行一路滑到新位置
+        // （2026-12-11 用户录屏）。没有空档（正拖出组）就不记：松手后组里没有这一行了。
+        if let lifted = plan.liftedRow, lifted < rowIDs.count, let gap = plan.gapRow, gap < rowTops.count {
+            let above = rowTops[gap] + CGFloat(Self.shift(gap, in: plan)) * stride
+            drawn[rowIDs[lifted]] = above + (plan.above ? -stride : stride)
+        }
+        return drawn
+    }
+
+    init<Run>(generic rows: [AgentHistoryListRow<Run>], rowTops: [CGFloat] = []) {
         var keys: [AgentHistoryPinKey] = [], indices: [Int] = []
         for (index, row) in rows.enumerated() {
             guard case .file(let file, let inPinned, _) = row else { continue }
@@ -1464,7 +1641,8 @@ nonisolated struct AgentHistoryPinShiftLayout: Equatable {
             keys.append(AgentHistoryPinKey(file))
             indices.append(index)
         }
-        self.init(pinnedKeys: keys, pinnedRows: indices, rowCount: rows.count)
+        self.init(pinnedKeys: keys, pinnedRows: indices, rowCount: rows.count,
+                  rowIDs: rows.map(\.id), rowTops: rowTops)
     }
 
     struct Plan: Equatable {
@@ -1521,6 +1699,13 @@ private struct AgentHistoryPinShift: ViewModifier {
     let layout: AgentHistoryPinShiftLayout
     let enabled: Bool
 
+    /// 刚松手那一拍：这一行先回到松手前画在的地方（新出现的行没有记录，照新位置画）。
+    private var settlingOffset: CGFloat? {
+        guard let settling = drag.settling, index < layout.rowIDs.count, index < layout.rowTops.count,
+              let shown = settling[layout.rowIDs[index]] else { return nil }
+        return shown - layout.rowTops[index]
+    }
+
     func body(content: Content) -> some View {
         if enabled {
             let plan = layout.plan(target: drag.target, dragging: drag.dragging)
@@ -1531,7 +1716,7 @@ private struct AgentHistoryPinShift: ViewModifier {
                         AgentHistoryPinDropPreview().offset(y: plan.above ? -stride : stride)
                     }
                 }
-                .offset(y: CGFloat(AgentHistoryPinShiftLayout.shift(index, in: plan)) * stride)
+                .offset(y: settlingOffset ?? CGFloat(AgentHistoryPinShiftLayout.shift(index, in: plan)) * stride)
                 .transition(key != nil && (key == drag.dragging || key == drag.landed) ? .identity : .opacity)
         } else {
             content

@@ -290,8 +290,15 @@ final class AgentHistoryPinsTests: XCTestCase {
                        "拖出组：取消置顶")
         drag.setTarget(.unpin)
         XCTAssertNil(drag.previewIndex(pinned: keys), "拖出组：不让空档")
-        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 100), pinned: pinned, pinnedCollapsed: false), .unpin,
-                       "被拖的收起来了、没有空档，组矮了一行：c 原来的下半已经在组外")
+        // 组里的行拖出去要越过组的下沿半行（`leaveMargin`，2026-12-11：以前 3pt，想拖到最后一格、手多带了一点就取消了置顶）。
+        // 拖出去之后被拖的收起来了、没有空档，组矮了一行（下沿在 90）：往回到下沿下面半行以内才又进来，不来回跳。
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 110), pinned: pinned, pinnedCollapsed: false), .unpin,
+                       "组矮了一行：c 原来的下半已经在组外")
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 100), pinned: pinned, pinnedCollapsed: false), .pin(index: 2),
+                       "回到收起后的组的下沿往下半行以内：又进来了")
+        drag.setTarget(.pin(index: 2))
+        XCTAssertEqual(drag.drop(at: CGPoint(x: 10, y: 130), pinned: pinned, pinnedCollapsed: false), .pin(index: 2),
+                       "在组里时比下沿（122）低小半行：卡片大半还在组里，仍是最后一格")
 
         // 离开列表：位置重新照常记。
         drag.end()
@@ -354,6 +361,94 @@ final class AgentHistoryPinsTests: XCTestCase {
         // 组收着（没有行）：不让。
         let collapsed = AgentHistoryPinShiftLayout(pinnedKeys: [], pinnedRows: [], rowCount: 3)
         XCTAssertEqual(collapsed.plan(target: .pin(index: 2), dragging: key("x")), .none)
+    }
+
+    /// 用户报（2026-12-11）：从下面往「置顶」拖，松手时还有残影。插进「置顶」、从原来那一组拿走会真的改懒栈的布局，
+    /// 带着动画改，中间那些行就是旧位置淡出、新位置淡入。改成两拍：先不带动画改布局、每一行按松手前画在的地方挪回去，
+    /// 再把偏移动画归零。这里核：第一拍每一行都画在松手前的地方；第二拍只有原位置拿走后下面要补上来的行挪，
+    /// 中间那些行（让开时已经挪到新位置的）不挪；落进来的那一行正好落在空档上。
+    func testDroppingFromBelowSettlesEveryRowWhereItWasDrawn() {
+        let p = project("p", tool: .claude)
+        let files = (0..<7).map { file("f\($0)", p, age: TimeInterval($0)) }
+        let metadata = Dictionary(uniqueKeysWithValues: files.map { ($0.path, meta(nil)) })
+        let placement = AgentHistoryRunPlacement<AgentHistoryRunRow>(runs: [], path: { _ in nil }, listed: [])
+        func rows(pinned: [String]) -> [AgentHistoryListRow<AgentHistoryRunRow>] {
+            let pinnedFiles = pinned.compactMap { id in files.first { $0.sessionID == id } }
+            let groups = AgentHistoryListing.groups(files, by: .none, metadata: metadata, pinned: pinnedFiles, now: now)
+            return AgentHistoryListing.rows(groups: groups, placement: placement, tool: \.tool, collapsed: [],
+                                            isMultiTool: false)
+        }
+        // 0 置顶标题，1 f0，2 全部标题，3 f1 … 8 f6。把 f5 从下面拖进「置顶」，排在 f0 后面。
+        let before = AgentHistoryPinShiftLayout(rows: rows(pinned: ["f0"]))
+        let dragged = AgentHistoryPinKey(files[5])
+        let plan = before.plan(target: .pin(index: 1), dragging: dragged)
+        XCTAssertEqual(plan.gapRow, 2, "空档在「全部」标题上面一格")
+        let drawn = before.drawnY(plan: plan)
+
+        let after = AgentHistoryPinShiftLayout(rows: rows(pinned: ["f0", "f5"]))
+        let stride = AgentHistoryRowLayout.rowHeight + AgentHistoryRowLayout.spacing
+        var settle: [String: CGFloat] = [:]
+        for (index, id) in after.rowIDs.enumerated() {
+            if let shown = drawn[id] { settle[id] = shown - after.rowTops[index] }
+        }
+        let landed = AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(files[5].path)
+        XCTAssertNil(settle[landed], "落进来的那一行是新的一行，照新位置画")
+        XCTAssertEqual(after.rowTops[after.rowIDs.firstIndex(of: landed)!], before.rowTops[2],
+                       "落进来的那一行正好落在空档上")
+        for id in [files[0].path, AgentHistoryGroup.pinnedID] + files[1...4].map(\.path) {
+            let match = after.rowIDs.contains(id) ? settle[id] : 0
+            XCTAssertEqual(match ?? 0, 0, accuracy: 0.01, "\(id)：让开时已经挪到新位置，松手不再动")
+        }
+        XCTAssertEqual(settle[files[6].path] ?? 0, stride, accuracy: 0.01, "f6：f5 拿走后要往上补一行，从原处滑上去")
+        XCTAssertNil(after.rowIDs.firstIndex(of: files[5].path), "f5 不再出现在原来那一组")
+
+        // 模型：第一拍记下、第二拍清掉；新的一次拖动也清掉。
+        let drag = AgentHistoryPinDragModel()
+        drag.begin(dragged)
+        drag.land(dragged, settling: drawn)
+        XCTAssertEqual(drag.settling, drawn)
+        drag.finishSettling()
+        XCTAssertNil(drag.settling)
+        drag.land(dragged, settling: drawn)
+        drag.begin(dragged)
+        XCTAssertNil(drag.settling)
+    }
+
+    /// 用户录屏（2026-12-11）：在「置顶」组里拖动，松手后被拖的那一行先在原来的位置冒出来、压着别的行一路滑到新位置，
+    /// 空档还空着。松手那一拍每一行按「松手前画在哪」摆回去：被拖的那一行松手前是藏着的，屏幕上代替它的是空档，
+    /// 所以记的是空档的位置——正好是它的新位置，一格都不用滑；别的行让开时已经在新位置上，也不动。
+    /// 拖出组（取消置顶）时没有空档：不记它（松手后「置顶」里没有这一行了）。
+    func testReorderSettlesTheDraggedRowIntoTheGap() {
+        let p = project("p", tool: .claude)
+        let files = (0..<6).map { file("f\($0)", p, age: TimeInterval($0)) }
+        let metadata = Dictionary(uniqueKeysWithValues: files.map { ($0.path, meta(nil)) })
+        let placement = AgentHistoryRunPlacement<AgentHistoryRunRow>(runs: [], path: { _ in nil }, listed: [])
+        func layout(pinned: [String]) -> AgentHistoryPinShiftLayout {
+            let pinnedFiles = pinned.compactMap { id in files.first { $0.sessionID == id } }
+            let groups = AgentHistoryListing.groups(files, by: .none, metadata: metadata, pinned: pinnedFiles, now: now)
+            return AgentHistoryPinShiftLayout(rows: AgentHistoryListing.rows(
+                groups: groups, placement: placement, tool: \.tool, collapsed: [], isMultiTool: false))
+        }
+        func pinnedID(_ index: Int) -> String { AgentHistoryListRow<AgentHistoryRunRow>.pinnedRecordID(files[index].path) }
+        // 0 置顶标题，1 f0，2 f1，3 f2，4 f3，5 全部标题，6 f4，7 f5。
+        let before = layout(pinned: ["f0", "f1", "f2", "f3"])
+        let dragged = AgentHistoryPinKey(files[1])
+        for (target, order) in [(3, ["f0", "f2", "f3", "f1"]), (0, ["f1", "f0", "f2", "f3"]), (1, ["f0", "f1", "f2", "f3"])] {
+            let drawn = before.drawnY(plan: before.plan(target: .pin(index: target), dragging: dragged))
+            let after = layout(pinned: order)
+            for (index, id) in after.rowIDs.enumerated() {
+                XCTAssertEqual(drawn[id] ?? -1, after.rowTops[index], accuracy: 0.01,
+                               "拖到第 \(target) 个：\(id) 松手前就画在新位置上，松手不动")
+            }
+        }
+        // 拖到最后那一次：被拖的那一行记的是最后一格（空档），不是它原来那一格。
+        let toEnd = before.drawnY(plan: before.plan(target: .pin(index: 3), dragging: dragged))
+        XCTAssertEqual(toEnd[pinnedID(1)] ?? -1, before.rowTops[4], accuracy: 0.01)
+        // 拖出组：不记被拖的那一行；别的行照画着的位置记（它后面的都往上挪了一格）。
+        let out = before.drawnY(plan: before.plan(target: .unpin, dragging: dragged))
+        XCTAssertNil(out[pinnedID(1)])
+        XCTAssertEqual(out[pinnedID(2)] ?? -1, before.rowTops[2], accuracy: 0.01)
+        XCTAssertEqual(out[files[5].path] ?? -1, before.rowTops[6], accuracy: 0.01)
     }
 
     // MARK: 行上的工具名
