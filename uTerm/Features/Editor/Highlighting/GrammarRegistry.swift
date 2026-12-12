@@ -59,6 +59,21 @@ nonisolated enum GrammarRegistry {
         }
     }
 
+    /// 现在给这门语言高亮不用等：它的查询已经编译好，或者它用不上 tree-sitter（没有 grammar、查询用不起来，走规则高亮）。
+    ///
+    /// 第一次用一门语言要编译它的高亮查询，在调用的线程上：Swift 的约 0.7 秒、别的二三十毫秒（调试构建的读数）。
+    /// 聊天代码块在主线程的 body 里高亮，靠这个判断要不要先画不上色的、放到后台编译（`CodeHighlighter.warmUp`）。
+    /// 不等锁：别的线程正在编译（拿着锁）也算没好。
+    static func isWarm(_ language: String) -> Bool {
+        guard grammar(for: language) != nil else { return true }
+        let unusable: Bool? = entries.withLockIfAvailable { cache in
+            if case .some(.none) = cache[language] { return true }
+            return false
+        }
+        if unusable == true { return true }
+        return queries.withLockIfAvailable { $0[language] != nil } ?? false
+    }
+
     private static func makeEntry(for language: String) -> Entry? {
         guard let grammar = grammar(for: language) else { return nil }
         let query = loadQuery(named: language, language: grammar)

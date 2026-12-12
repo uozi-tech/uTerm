@@ -90,16 +90,27 @@ private struct ChatCodeBody: View {
     let language: String?
     let isStreaming: Bool
     let style: MarkdownStyle
+    /// 这门语言的高亮查询在后台编译好了一次就加一：让 body 重算、换成上了色的。
+    @State private var warmed = 0
 
     var body: some View {
+        let _ = warmed
         ScrollView(.horizontal) {
             Group {
                 if isStreaming {
                     Text(code)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(style.textPrimary)
-                } else {
+                } else if CodeHighlighter.isReady(language: language) {
                     Text(CodeHighlighter.attributed(code: code, language: language))
+                } else {
+                    // 启动后第一次碰到这门语言：编译它的高亮查询要几十到几百毫秒（Swift 最慢），不在主线程上等——
+                    // 打开一份带 Swift 代码块的记录曾为此卡住大半秒。先画不上色的（字体一样、大小不变），编译好再上色。
+                    Text(CodeHighlighter.plain(code))
+                        .task(id: language) {
+                            await CodeHighlighter.warmUp(language: language)
+                            warmed += 1
+                        }
                 }
             }
             // 代码和预格式化诊断依赖列对齐；窄侧边栏中应横向滚动，不应把行尾

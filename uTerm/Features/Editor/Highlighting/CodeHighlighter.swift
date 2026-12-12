@@ -26,6 +26,28 @@ enum CodeHighlighter {
         return AttributedString(highlighted)
     }
 
+    /// 没上色的样子：字体、底色同上了色的，大小不变。
+    static func plain(_ code: String) -> AttributedString {
+        AttributedString(NSAttributedString(string: code, attributes: [.font: font, .foregroundColor: EditorTheme.foreground]))
+    }
+
+    /// 现在高亮这门语言不用等（见 `GrammarRegistry.isWarm`）。认不得的语言不上色，也不用等。
+    static func isReady(language: String?) -> Bool {
+        guard let id = LanguageDetector.language(forFenceTag: language) else { return true }
+        return GrammarRegistry.isWarm(id)
+    }
+
+    private static var warmUps: [String: Task<Void, Never>] = [:]
+
+    /// 在后台把这门语言的高亮查询编译好，编译完返回。同一门语言同时只编译一次。
+    static func warmUp(language: String?) async {
+        guard let id = LanguageDetector.language(forFenceTag: language), !GrammarRegistry.isWarm(id) else { return }
+        let task = warmUps[id] ?? Task.detached(priority: .userInitiated) { _ = GrammarRegistry.query(for: id) }
+        warmUps[id] = task
+        await task.value
+        warmUps[id] = nil
+    }
+
     private static func highlight(code: String, language: String?) -> NSAttributedString {
         let base = NSMutableAttributedString(
             string: code,
