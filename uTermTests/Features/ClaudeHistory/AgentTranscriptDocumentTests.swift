@@ -118,6 +118,7 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         let rebuilt = AgentTranscriptDocument(rows: layout.rows, expanded: document.expanded)
         XCTAssertEqual(rebuilt.markdown, document.markdown)
         XCTAssertTrue(rebuilt.markdown.contains("> 先想一想\n> 再想一想"), "展开的思考是引用块")
+        XCTAssertEqual(AgentTranscriptMarkup.quote("a\n\nb"), "> a\n> \n> b", "空行也留在引用里")
     }
 
     func testUnclosedFenceDoesNotSwallowLaterRows() {

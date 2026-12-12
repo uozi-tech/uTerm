@@ -201,16 +201,16 @@ private nonisolated struct Writer {
         switch item.kind {
         case .toolCall(let call):
             let shown = AgentToolPresentation(call)
-            let result = call.result.flatMap { shown.showsResult($0) ? $0 : nil }
-            var detail: [String] = []
-            if !shown.detail.isEmpty { detail.append(shown.detail) }
-            if let result { detail.append(result.content.text) }
-            let expandable = !detail.isEmpty
+            let isOpen = expanded.contains(key)
+            // 结果值不值得给（`showsResult`）要把整份结果过一遍：有参数可展开、又没展开的，不必看。
+            let result = isOpen || shown.detail.isEmpty ? call.result.flatMap { shown.showsResult($0) ? $0 : nil } : nil
+            let expandable = !shown.detail.isEmpty || result != nil
             var line = expandable
                 ? disclosure(key: key, title: shown.label, subtitle: shown.target, subtitleIsCode: shown.targetIsCode)
                 : Markup.escaped(shown.label) + subtitle(shown.target, isCode: shown.targetIsCode)
             if call.result?.isError == true { line += " · **" + Markup.escaped(labels.failed) + "**" }
-            if expandable, expanded.contains(key) {
+            if expandable, isOpen {
+                let detail = [shown.detail, result?.content.text ?? ""].filter { !$0.isEmpty }
                 line += "\n\n" + Markup.fence(detail.joined(separator: "\n\n"))
             }
             return line
@@ -258,15 +258,17 @@ private nonisolated struct Writer {
 
 /// 拼 Markdown 的几样小工具。
 nonisolated enum AgentTranscriptMarkup {
-    /// 普通文字：ASCII 标点都转义（CommonMark 允许任何 ASCII 标点前加反斜杠），不会被当成标记。
+    /// 普通文字：ASCII 标点都转义（CommonMark 允许任何 ASCII 标点前加反斜杠），不会被当成标记。按字节做：一份记录几百行，
+    /// 逐个字符建 `Character` 要好几毫秒。
     static func escaped(_ text: String) -> String {
-        var result = ""
-        result.reserveCapacity(text.utf8.count)
-        for scalar in text.unicodeScalars {
-            if scalar.isASCII, let ascii = Character(scalar).asciiValue, isPunctuation(ascii) { result.append("\\") }
-            result.unicodeScalars.append(scalar)
+        let text = native(text)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(text.utf8.count + 16)
+        for byte in text.utf8 {
+            if isPunctuation(byte) { bytes.append(UInt8(ascii: "\\")) }
+            bytes.append(byte)
         }
-        return result
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     private static func isPunctuation(_ byte: UInt8) -> Bool {
@@ -275,10 +277,12 @@ nonisolated enum AgentTranscriptMarkup {
 
     /// 摘要只占一行：换行、制表换成空格。
     static func oneLine(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
-            .trimmingCharacters(in: .whitespaces)
+        let text = native(text)
+        guard text.utf8.contains(where: { $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) else {
+            return text.trimmingCharacters(in: .whitespaces)
+        }
+        let bytes = text.utf8.map { $0 == 0x0A || $0 == 0x0D || $0 == 0x09 ? UInt8(ascii: " ") : $0 }
+        return String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
     }
 
     /// 行内代码：反引号比内容里最长的一串多一个；内容挨着反引号时两边各垫一个空格。
@@ -295,39 +299,67 @@ nonisolated enum AgentTranscriptMarkup {
         return ticks + language + "\n" + body + "\n" + ticks
     }
 
-    /// 引用块：每一行前面加「> 」。
+    /// 引用块：每一行前面加「> 」。用 Foundation 整段替换，不逐字节拼（一条六七万字的消息逐字节拼要几毫秒）。
     static func quote(_ text: String) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { $0.isEmpty ? ">" : "> " + $0 }
-            .joined(separator: "\n")
+        "> " + text.replacingOccurrences(of: "\n", with: "\n> ")
     }
 
-    /// 一段 Markdown 末尾还开着的代码块补上收尾，否则后面几行全被吞进这个代码块里。
+    /// 一段 Markdown 末尾还开着的代码块补上收尾，否则后面几行全被吞进这个代码块里。按字节扫，只看行首。
     static func closingFences(_ text: String) -> String {
-        var open: (char: Character, count: Int)?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = line.drop { $0 == " " }
-            guard line.count - trimmed.count <= 3, let first = trimmed.first, first == "`" || first == "~" else { continue }
-            let run = trimmed.prefix { $0 == first }.count
-            guard run >= 3 else { continue }
-            if let current = open {
-                // 收尾：同一种字符、不短于开头、后面只有空白。
-                if first == current.char, run >= current.count,
-                   trimmed.dropFirst(run).allSatisfy({ $0 == " " || $0 == "\t" }) {
-                    open = nil
+        // 大多数消息里没有围栏，不用逐行扫。
+        guard text.contains("```") || text.contains("~~~") else { return text }
+        var source = text
+        source.makeContiguousUTF8()
+        guard let open = source.withUTF8(openFence) else { return text }
+        return text + "\n" + String(repeating: Character(Unicode.Scalar(open.char)), count: open.count)
+    }
+
+    /// 扫到末尾还开着的围栏：哪种字符、几个。
+    private static func openFence(_ bytes: UnsafeBufferPointer<UInt8>) -> (char: UInt8, count: Int)? {
+        let backtick = UInt8(ascii: "`"), tilde = UInt8(ascii: "~"), space = UInt8(ascii: " "), tab = UInt8(ascii: "\t")
+        var open: (char: UInt8, count: Int)?
+        var index = 0
+        while index < bytes.count {
+            var lineEnd = index
+            while lineEnd < bytes.count, bytes[lineEnd] != 0x0A { lineEnd += 1 }
+            var cursor = index
+            while cursor < lineEnd, cursor - index < 4, bytes[cursor] == space { cursor += 1 }
+            if cursor - index <= 3, cursor < lineEnd, bytes[cursor] == backtick || bytes[cursor] == tilde {
+                let char = bytes[cursor]
+                var run = 0
+                while cursor + run < lineEnd, bytes[cursor + run] == char { run += 1 }
+                if run >= 3 {
+                    let rest = bytes[(cursor + run)..<lineEnd]
+                    if let current = open {
+                        // 收尾：同一种字符、不短于开头、后面只有空白。
+                        if char == current.char, run >= current.count, rest.allSatisfy({ $0 == space || $0 == tab }) {
+                            open = nil
+                        }
+                    } else if char == tilde || !rest.contains(backtick) {
+                        // 反引号围栏的信息串里不能有反引号（那是行内代码）。
+                        open = (char, run)
+                    }
                 }
-            } else if first == "~" || !trimmed.dropFirst(run).contains("`") {
-                open = (first, run)
             }
+            index = lineEnd + 1
         }
-        guard let open else { return text }
-        return text + "\n" + String(repeating: open.char, count: open.count)
+        return open
+    }
+
+    /// 记录里的字多半是从 JSON 解出来的、桥接的 `NSString`：逐字节读它每个字节都要经过 Objective-C，一条六七万字的消息要几毫秒。
+    /// 先换成 Swift 自己的连续 UTF-8（本来就是的不拷贝）。
+    static func native(_ text: String) -> String {
+        var copy = text
+        copy.makeContiguousUTF8()
+        return copy
     }
 
     private static func longestRun(of character: Character, in text: String) -> Int {
+        let text = native(text)
+        let target = character.asciiValue ?? 0
         var longest = 0, current = 0
-        for c in text {
-            if c == character {
+        for byte in text.utf8 {
+            if byte == target {
                 current += 1
                 longest = max(longest, current)
             } else {
