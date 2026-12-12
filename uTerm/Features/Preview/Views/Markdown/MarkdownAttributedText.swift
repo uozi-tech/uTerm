@@ -438,7 +438,8 @@ struct MarkdownAttributedBuilder {
 
     private func adding(_ trait: NSFontDescriptor.SymbolicTraits,
                         to attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
-        guard let font = attributes[.font] as? NSFont else { return attributes }
+        guard let current = attributes[.font] as? NSFont else { return attributes }
+        let font = ReadingFont.plain(current)
         let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(trait))
         var attributes = attributes
         attributes[.font] = NSFont(descriptor: descriptor, size: font.pointSize) ?? font

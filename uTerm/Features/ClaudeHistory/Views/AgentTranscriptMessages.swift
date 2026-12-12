@@ -199,7 +199,11 @@ nonisolated struct AgentTranscriptStyle: Sendable {
 
     /// 手机上跟着「文字大小」缩放（`Font.scaledSystem`），Mac 上同 `.system(size:)`。
     func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .scaledSystem(size: size + textBump, weight: weight)
+        #if os(macOS)
+        // 常规字重的字（工具行、思考、提示）和正文一样细一档，见 `ReadingFont`。
+        if weight == .regular { return ReadingFont.font(size: size + textBump) }
+        #endif
+        return .scaledSystem(size: size + textBump, weight: weight)
     }
 
     func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
@@ -207,13 +211,14 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     }
 
     #if os(macOS)
-    // 正文 14（行高 21，见 `MarkdownStyle.transcript`）：照 Claude Code Desktop 的正文档（2026-12-12 用户定）。
+    // 正文 14（行高 21，见 `MarkdownStyle.transcript`）：照 Claude Code Desktop 的正文档（2026-12-12 用户定），
+    // 字重同它细一档（`ReadingFont`：SF 380 + 苹方细体，同日用户报偏粗）。
     // 之前 13 读长回答太小、15 又显得大、14.5 偏松（2026-12-11 用户先后报）。工具行、思考大一号。
     // 圆角都放大一档（卡片 12、气泡 18），记录里的块不显得方正。
     static let platform = AgentTranscriptStyle(
         textBump: 1, titleSize: 13, bannerShowsIcon: true, columnPadding: 28, topPadding: 18, bottomAnchorHeight: 4,
         iconWidth: 16, lineSpacing: 8, lineMinHeight: nil, rowSpacing: 12, proseInset: 6, turnGap: 18,
-        proseFont: .system(size: 14), revealsChevronOnHover: true,
+        proseFont: ReadingFont.font(size: 14), revealsChevronOnHover: true,
         bubbleInset: 64, bubbleRadius: 18, cardRadius: 12, surface: UD.fillSoft, outlinesBlocks: true,
         wrapsLongLines: true, copiesEveryRow: true, noticeLineLimit: 2, anchorsGrowthToEnd: true)
     #else
