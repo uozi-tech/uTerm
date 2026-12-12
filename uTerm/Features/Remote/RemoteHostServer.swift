@@ -54,6 +54,8 @@ final class RemoteHostServer {
     private(set) var pairingInvitation: RemotePairingInvitation?
     /// 监听端口（测试用：不广播时客户端直接连这个端口）。
     private(set) var port: UInt16?
+    private(set) var customStatus: RemoteHostAgentState.Status? = .stopped
+    @ObservationIgnored private var customListener: NWListener?
 
     /// 正在看（或控制）这台 Mac 屏幕的设备。同一时刻只有一路桌面流，后来的设备接管。
     struct DesktopViewer: Equatable {
@@ -226,6 +228,7 @@ final class RemoteHostServer {
         do {
             // 先把本机长期密钥备好：钥匙串出错时在设置页里直接显示，而不是等到第一台设备连上来。
             _ = try identity.localIdentity()
+            refreshCustomListener()
             let listener = try NWListener(using: RemoteLink.parameters(), on: .any)
             if advertises {
                 let txt = NWTXTRecord([RemoteConstants.deviceIDKey: localID.uuidString])
@@ -258,6 +261,7 @@ final class RemoteHostServer {
     func stop() {
         guard agent == nil else { return }
         isRunning = false
+        refreshCustomListener()
         // 连接的关闭是异步的，退出 uTerm 时等不到它们各自收尾：帘幕还挂着就在这里先锁屏、再撤帘幕，
         // 免得进程一退、gamma 一恢复就把已解锁的桌面露出来。
         if let controller = _screenController, controller.isCurtained {
@@ -327,6 +331,67 @@ final class RemoteHostServer {
     }
 
     private static let maxUnauthenticatedInternetConnections = 8
+
+    // MARK: - 自定义直连
+
+    func setCustomAccess(_ id: UUID, publicKey: Data, allowed: Bool) async throws {
+        if let agent {
+            guard let reply = await agent.send(.customAccess(id, publicKey, allowed)), reply.ok else {
+                throw RemoteProtocolError.closed
+            }
+            return
+        }
+        guard var peer = knownPeer(id: id), peer.publicKey == publicKey else { throw RemoteProtocolError.notPaired }
+        peer.allowsCustomAccess = allowed ? true : nil
+        try trust(peer)
+    }
+
+    func allowsCustomAccess(_ id: UUID, publicKey: Data) -> Bool {
+        guard isRunning, let peer = knownPeer(id: id) else { return false }
+        return peer.publicKey == publicKey && peer.allowsCustomAccess == true
+    }
+
+    /// 与 Bonjour 的随机端口隔离。没有授权设备时不监听，取消授权也要切断已有连接。
+    private func refreshCustomListener() {
+        for connection in connections.values where connection.isAuthorized {
+            if case .customAddress = connection.origin, let id = connection.peerID, let key = connection.peerKey,
+               !allowsCustomAccess(id, publicKey: key) { connection.close() }
+        }
+        guard isRunning, trustedPeers.contains(where: { $0.allowsCustomAccess == true }) else {
+            customListener?.cancel()
+            customListener = nil
+            customStatus = .stopped
+            return
+        }
+        guard customListener == nil, let port = NWEndpoint.Port(rawValue: RemoteConstants.customPort) else { return }
+        do {
+            let listener = try NWListener(using: RemoteLink.parameters(), on: port)
+            customListener = listener
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                DispatchQueue.main.async {
+                    guard let self, let listener, self.customListener === listener else { return }
+                    switch state {
+                    case .ready: self.customStatus = .listening
+                    case .waiting(let error): self.customStatus = .failed(Self.describe(error))
+                    case .failed(let error):
+                        self.customStatus = .failed(Self.describe(error))
+                        listener.cancel()
+                        self.customListener = nil
+                    default: break
+                    }
+                }
+            }
+            listener.newConnectionHandler = { [weak self, weak listener] connection in
+                DispatchQueue.main.async {
+                    guard let self, let listener, self.customListener === listener else { return connection.cancel() }
+                    self.accept(transport: RemoteNWTransport(connection: connection), origin: .customAddress)
+                }
+            }
+            listener.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.custom"))
+        } catch {
+            customStatus = .failed(error.localizedDescription)
+        }
+    }
 
     // MARK: - 公网接入
 
@@ -728,6 +793,7 @@ final class RemoteHostServer {
     func trust(_ peer: RemotePeer) throws {
         try identity.trust(peer)
         trustedPeers = identity.trustedPeers()
+        refreshCustomListener()
     }
 
     /// 在 Mac 上给已配对的设备改名（只存本机，不告诉对方）。传空或与设备报的名字相同 = 恢复跟着设备报的名字走。
@@ -761,6 +827,7 @@ final class RemoteHostServer {
         if let grant = identity.peer(id: peerID)?.relayGrant { revokeRelayGrant(grant) }
         try? identity.revoke(id: peerID, blocks: blocks)
         trustedPeers = identity.trustedPeers()
+        refreshCustomListener()
         refreshVouches(notify: false)
         for connection in connections.values where connection.peerID == peerID {
             connection.close()
@@ -1332,6 +1399,7 @@ extension RemoteHostServer {
         case .failed(let message): state.status = .failed(message)
         }
         state.port = port
+        state.customStatus = customStatus
         state.connectedDevices = connectedDevices
         state.connectedPeerIDs = connectedPeerIDs.sorted { $0.uuidString < $1.uuidString }
         state.pairingRequests = pairingRequests.map {
@@ -1374,6 +1442,7 @@ extension RemoteHostServer {
         case .failed(let message): status = .failed(message)
         }
         port = state.port
+        customStatus = state.customStatus
         if connectedDevices != state.connectedDevices { connectedDevices = state.connectedDevices }
         let peers = Set(state.connectedPeerIDs)
         if connectedPeerIDs != peers { connectedPeerIDs = peers }

@@ -15,6 +15,9 @@ extension RemoteMacDirectory.Mac {
     /// 网络诊断传 Bonjour 原始结果（`RemoteMacDirectory.isOnLocalNetwork`），它照样测局域网。
     nonisolated func reachabilityLabel(_ style: ReachabilityStyle, onLocalNetwork: Bool? = nil) -> String {
         let onLAN = onLocalNetwork ?? (endpoint != nil)
+        if !onLAN, !isOnRelay, customAddress != nil, style != .routes {
+            return RemoteLinkPath.customAddress.label
+        }
         switch style {
         case .status:
             if source == .nearby { return String(localized: "局域网 · 未配对") }

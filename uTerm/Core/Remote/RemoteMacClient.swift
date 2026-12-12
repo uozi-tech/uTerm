@@ -297,6 +297,7 @@ final class RemoteMacClient: Identifiable {
 
     /// 局域网里能找到它时的地址；nil = 此刻局域网里没有。
     @ObservationIgnored private var endpoint: NWEndpoint?
+    @ObservationIgnored private var customEndpoint: NWEndpoint?
     /// 跨公网连它的办法（配了中继、知道它的公钥才有）。
     typealias InternetDialer = @Sendable (_ context: RemoteDialContext) async throws -> RemoteDialedPath
     @ObservationIgnored private var internetDialer: InternetDialer?
@@ -309,7 +310,7 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private let identity: RemoteIdentityStore
     /// 要连的是哪台 Mac（设备 ID + 长期公钥，来自本机配对记录或邀请）。握手出来对不上就拒绝。nil = 还没配对
     /// （局域网里发现的新 Mac、调试直连），按「认识就核对、不认识就等 Mac 审批」处理。
-    @ObservationIgnored private let expectedPeer: RemotePeer?
+    @ObservationIgnored private var expectedPeer: RemotePeer?
     /// 扫码拿到的一次性令牌：下一次握手带上凭据，Mac 核对通过就直接信任这台手机。配上后清掉。
     @ObservationIgnored var pairingToken: Data?
     @ObservationIgnored private let table = RemoteChannelTable()
@@ -408,11 +409,13 @@ final class RemoteMacClient: Identifiable {
     ///
     /// 多出一条路（局域网又找到了它、刚配好中继）是 Mac 可能连得上了的迹象：正在退避的标签马上重试。
     /// 没人看的标签在 Mac 长时间离线后最长一分钟才试一次（`RemoteReconnectPolicy`），靠这里不让 Mac 回来时干等。
-    func updateRoutes(endpoint: NWEndpoint?, internetDialer: InternetDialer?) {
+    func updateRoutes(endpoint: NWEndpoint?, customEndpoint: NWEndpoint? = nil, internetDialer: InternetDialer?) {
+        let gainedCustom = customEndpoint != nil && self.customEndpoint != customEndpoint
+        self.customEndpoint = customEndpoint
         let gainedRoute = (self.endpoint == nil && endpoint != nil) || (self.internetDialer == nil && internetDialer != nil)
         self.endpoint = endpoint
         self.internetDialer = internetDialer
-        if gainedRoute { retryGate.kick() }
+        if gainedRoute || gainedCustom { retryGate.kick() }
     }
 
     /// 中继上一次报的这台 Mac 在不在线（只有界面在显示在线状态时才会去问，见 `RemoteMacDirectory`）。
@@ -492,19 +495,24 @@ final class RemoteMacClient: Identifiable {
             watchdog.cancel()
             finishTrace(trace, network: network)
         }
-        // 局域网优先。Bonjour 的结果可能已经过时，局域网连不上时再走公网。
+        // Bonjour → 自定义地址 → 打洞 / 中继。只有网络失败才换路，身份不符立即停止。
         if endpoint != nil, internetDialer != nil { prewarmInternet?() }
-        if let endpoint {
+        for route in [RemoteLinkPath.localNetwork, .customAddress] {
+            let local = route == .localNetwork
+            guard let target = local ? endpoint : customEndpoint else { continue }
+            guard local || expectedPeer != nil else { continue }
+            let hasFallback = internetDialer != nil || (local && customEndpoint != nil)
             let dialed = RemoteDialedPath(
-                transport: RemoteNWTransport(connection: NWConnection(to: endpoint, using: RemoteLink.parameters())),
-                handshakeKeys: nil, path: .localNetwork)
-            await attempt(dialed, trace: trace,
-                          establishLimit: internetDialer != nil ? localNetworkLimit : nil)
-            guard isFailed, !failureIsPermanent, internetDialer != nil, !deadlinePassed(trace) else { return }
+                transport: RemoteNWTransport(connection: NWConnection(to: target, using: RemoteLink.parameters())),
+                handshakeKeys: nil, path: route)
+            let limit = local ? localNetworkLimit : Duration.seconds(6)
+            await attempt(dialed, trace: trace, establishLimit: hasFallback ? limit : nil)
+            guard isFailed, !failureIsPermanent, !deadlinePassed(trace) else { return }
+            guard internetDialer != nil || (local && customEndpoint != nil) else { return }
             state = .connecting
         }
         guard let internetDialer else {
-            if endpoint == nil { state = .failed(String(localized: "Mac 不在线")) }
+            state = .failed(String(localized: "Mac 不在线"))
             return
         }
         let context = RemoteDialContext(pairingToken: pairingToken, trace: trace)
@@ -574,8 +582,12 @@ final class RemoteMacClient: Identifiable {
         path = dialed.path
         roundTripMillis = nil
         handshakeDone = false
-        let stepIndex = trace.begin(dialed.path == .localNetwork ? .localNetwork : .handshake,
-                                    detail: dialed.path == .localNetwork ? nil : dialed.path.label)
+        let stage: RemoteConnectStage = switch dialed.path {
+        case .localNetwork: .localNetwork
+        case .customAddress: .direct
+        case .direct, .relay: .handshake
+        }
+        let stepIndex = trace.begin(stage, detail: dialed.path == .localNetwork ? nil : dialed.path.label)
         var stepOpen = true
         func endStep(ok: Bool, detail: String? = nil) {
             guard stepOpen else { return }
@@ -585,7 +597,9 @@ final class RemoteMacClient: Identifiable {
         if let establishLimit {
             Task { [weak self, weak link] in
                 try? await Task.sleep(for: establishLimit)
-                guard let self, let link, self.link === link, !self.handshakeDone else { return }
+                guard let self, let link, self.link === link else { return }
+                // 自定义直连没有人工审批，等对端确认身份也计入时限，给中继回退留时间。
+                guard self.path == .customAddress ? self.state == .connecting : !self.handshakeDone else { return }
                 link.close(RemoteProtocolError.timeout)
             }
         }
@@ -606,16 +620,19 @@ final class RemoteMacClient: Identifiable {
             let ephemeral = Curve25519.KeyAgreement.PrivateKey()
             let phoneKey = staticKey.publicKey.rawRepresentation
             var proof: Data?
-            if let pairingToken, let expectedPeer {
+            if dialed.path != .customAddress, let pairingToken, let expectedPeer {
                 proof = RemotePairingInvitation.proof(token: pairingToken, phoneKey: phoneKey, macKey: expectedPeer.publicKey)
+            }
+            var features = RemoteConstants.localFeatures
+            if dialed.path == .customAddress {
+                features = RemoteFeature.customAddressFeatures(features)
             }
             let hello = RemoteHello(version: RemoteConstants.protocolVersion,
                                     deviceID: localDeviceOverride?.id ?? RemoteLocalDevice.id(),
                                     deviceName: localDeviceOverride?.name ?? LANSyncCoordinator.localDeviceName(),
                                     ephemeralKey: ephemeral.publicKey.rawRepresentation,
                                     staticKey: phoneKey,
-                                    features: RemoteConstants.localFeatures
-                                        + (fileSharing == nil ? [] : [RemoteFeature.fileSharing]),
+                                    features: features + (fileSharing == nil ? [] : [RemoteFeature.fileSharing]),
                                     pairingProof: proof,
                                     deviceModel: RemoteDeviceModel.current(),
                                     platform: RemoteDevicePlatform.current.rawValue,
@@ -632,6 +649,9 @@ final class RemoteMacClient: Identifiable {
             if expectedPeer == nil, let known = identity.peer(id: established.peer.deviceID),
                known.publicKey != established.peer.staticKey {
                 throw RemoteProtocolError.peerIdentityChanged
+            }
+            if dialed.path == .customAddress, !established.peer.supports(RemoteFeature.customAddress) {
+                throw RemoteProtocolError.notPaired
             }
             handshakeDone = true
             endStep(ok: true)
@@ -732,6 +752,8 @@ final class RemoteMacClient: Identifiable {
                 if let model = peer.deviceModel { updated.model = model }
                 if let platform = peer.platform { updated.platform = platform }
                 if updated != known { try? identity.trust(updated) }
+                // 从「附近的 Mac」首次配对的客户端会一直复用，之后按这次配对的身份核验直连。
+                if expectedPeer == nil { expectedPeer = updated }
                 if known == nil { onPaired?() }
             }
             pairingToken = nil

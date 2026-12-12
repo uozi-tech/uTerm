@@ -43,7 +43,10 @@ final class RemoteMacDirectory {
         /// 只给这台用的中继（配对时记下的）；nil = 走默认中继。
         var relay: RemoteRelayConfig?
 
+        /// 用户指定的地址不代表在线；只在用户连接时尝试，不在后台轮询。
+        var customAddress: String?
         var isOnline: Bool { endpoint != nil || isOnRelay }
+        var canConnect: Bool { isOnline || customAddress != nil }
 
         var expectedPeer: RemotePeer? {
             guard let deviceID, let publicKey else { return nil }
@@ -516,7 +519,8 @@ final class RemoteMacDirectory {
     }
 
     private func updateRoutes(_ client: RemoteMacClient, for mac: Mac) {
-        client.updateRoutes(endpoint: mac.endpoint, internetDialer: internetDialer(for: mac))
+        let custom = mac.customAddress.flatMap(Self.customEndpoint)
+        client.updateRoutes(endpoint: mac.endpoint, customEndpoint: custom, internetDialer: internetDialer(for: mac))
         if let relay = relayClient(for: mac) {
             client.prewarmInternet = { Task { _ = try? await relay.warmUp() } }
         } else {
@@ -716,6 +720,7 @@ final class RemoteMacDirectory {
                               pairedAt: Date(), platform: RemoteDevicePlatform.mac.rawValue)
         // 重新配同一台 Mac：留下用户起的别名、它单独记的中继（这张邀请没带中继时）。
         peer.alias = existing?.alias
+        if existing?.publicKey == invitation.macKey { peer.customAddress = existing?.customAddress }
         peer.relay = existing?.relay
         // 邀请带着中继：本机没有默认中继（或就是同一台）就存成默认，否则只给这台 Mac 用。
         if let relay = invitation.relay {
@@ -799,10 +804,35 @@ final class RemoteMacDirectory {
         macs.first { $0.id == id } ?? nearbyMacs.first { $0.id == id } ?? otherNearbyMacs.first { $0.id == id }
     }
 
-    /// 配对过、此刻在局域网里能找到的 Mac。新建终端抽屉只列它们。
+    /// 只收主机名、IPv4 或 IPv6。端口固定，拒绝 URL、账号、端口和非法的数字地址。
+    nonisolated static func customEndpoint(_ address: String) -> NWEndpoint? {
+        guard !address.isEmpty, address.utf8.count <= 253,
+              let port = NWEndpoint.Port(rawValue: RemoteConstants.customPort) else { return nil }
+        if IPv4Address(address) == nil && IPv6Address(address) == nil {
+            let labels = address.split(separator: ".", omittingEmptySubsequences: false)
+            guard address.contains(where: \.isLetter),
+                  labels.allSatisfy({ label in
+                      (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
+                          && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+                  }) else { return nil }
+        }
+        return .hostPort(host: NWEndpoint.Host(address), port: port)
+    }
+
+    func setCustomAddress(_ input: String, for mac: Mac) throws {
+        guard mac.source == .paired, let id = mac.deviceID, var peer = identity.peer(id: id),
+              peer.publicKey == mac.publicKey else { throw RemoteProtocolError.notPaired }
+        let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard address.isEmpty || Self.customEndpoint(address) != nil else { throw RemoteProtocolError.malformedMessage }
+        peer.customAddress = address.isEmpty ? nil : address
+        try identity.trust(peer)
+        rebuild()
+    }
+
+    /// 配对过、可以尝试连接的 Mac。新建终端抽屉只列它们。
     var pairedMacs: [Mac] {
         refreshRelayHostsIfStale()
-        return macs.filter(\.isOnline)
+        return macs.filter(\.canConnect)
     }
 
     /// 重新读本机信任（配对 / 忘记之后、回到前台时）。
@@ -817,7 +847,8 @@ final class RemoteMacDirectory {
         let onRelay = Set(trusted.filter { peer in
             (peer.relay?.memberIdentity ?? defaultRelay).flatMap { relayHosts[$0] }?.contains(peer.id) ?? false
         }.map(\.id))
-        macs = debugMacs + Self.knownMacs(trusted: trusted, online: online, relayHosts: onRelay)
+        macs = debugMacs + Self.knownMacs(trusted: trusted, online: online, relayHosts: onRelay,
+                                         useCustomAddress: !internetOnly)
         let unpaired = Self.nearbyMacs(online: online, paired: Set(trusted.map(\.id)), localID: RemoteLocalDevice.id())
         let nearby = Self.splitByAccount(unpaired, account: accountDevices)
         // 没变就不写：名册每隔几秒重读一次，别让没变的列表也触发界面刷新。
@@ -868,11 +899,12 @@ final class RemoteMacDirectory {
 
     /// 配对过的 Mac：本机信任的。名字在线时取 Bonjour 的电脑名（改过名也跟得上），否则取记下的。
     nonisolated static func knownMacs(trusted: [RemotePeer], online: [UUID: (name: String, endpoint: NWEndpoint)],
-                                      relayHosts: Set<UUID> = []) -> [Mac] {
+                                      relayHosts: Set<UUID> = [], useCustomAddress: Bool = true) -> [Mac] {
         var byID: [UUID: Mac] = [:]
         for peer in trusted where byID[peer.id] == nil {
             byID[peer.id] = Mac(id: peer.id.uuidString, deviceID: peer.id, name: peer.name, publicKey: peer.publicKey,
-                                source: .paired, relay: peer.relay)
+                                source: .paired, relay: peer.relay,
+                                customAddress: useCustomAddress ? peer.customAddress : nil)
         }
         for (id, seen) in online where byID[id] != nil {
             byID[id]?.endpoint = seen.endpoint

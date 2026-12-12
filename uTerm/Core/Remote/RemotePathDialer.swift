@@ -8,6 +8,7 @@ nonisolated enum RemoteLog {
 /// 一条连接走的是哪条路。
 nonisolated enum RemoteLinkPath: String, Equatable, Sendable {
     case localNetwork
+    case customAddress
     case direct
     case relay
 
@@ -15,6 +16,7 @@ nonisolated enum RemoteLinkPath: String, Equatable, Sendable {
 
     var label: String {
         switch self {
+        case .customAddress: return String(localized: "自定义直连")
         case .localNetwork: return String(localized: "局域网")
         case .direct: return String(localized: "直连", comment: "远控连接路径：公网直连")
         case .relay: return String(localized: "中继", comment: "远控连接路径：经中继")

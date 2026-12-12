@@ -8,6 +8,8 @@ struct RemoteControlSettingsView: View {
     @Environment(RemoteControlSettings.self) private var settings
     @Environment(RemoteHostServer.self) private var server
 
+    @State private var accessError: String?
+
     var body: some View {
         SettingsScroll {
             SettingsPageHeader(title: String(localized: "远程控制"), subtitle: String(localized: "让 iPhone、iPad 接入这台 Mac"))
@@ -28,6 +30,30 @@ struct RemoteControlSettingsView: View {
             }
             if settings.isEnabled {
                 RemoteCapabilitiesGroup()
+                if let status = server.customStatus {
+                    SettingsGroup(title: String(localized: "自定义直连"),
+                                  footer: String(localized: "允许勾选的设备通过 Surge Ponte 或 VPN 连接。请在主控设备的「我的 Mac」中设置域名或 IP。勾选后监听 TCP \(String(RemoteConstants.customPort))。")) {
+                        if server.trustedPeers.isEmpty {
+                            SettingsEmptyRow(symbol: "iphone.slash", text: String(localized: "还没有配对的设备"))
+                        }
+                        ForEach(server.internetAccessCandidates) { peer in
+                            SettingsListRow(icon: settingsDeviceSymbol(for: peer), tint: UD.accent,
+                                            title: peer.displayName, subtitle: peer.modelDetail) {
+                                UDToggle(Binding(get: { peer.allowsCustomAccess == true }, set: { allowed in
+                                    accessError = nil
+                                    Task {
+                                        do { try await server.setCustomAccess(peer.id, publicKey: peer.publicKey, allowed: allowed) }
+                                        catch { accessError = error.localizedDescription }
+                                    }
+                                }))
+                            }
+                        }
+                        if case .failed(let message) = status {
+                            SettingsInlineNote(tone: .danger, text: message)
+                        }
+                        if let accessError { SettingsInlineNote(tone: .danger, text: accessError) }
+                    }
+                }
                 RemoteInternetGroup()
             }
             RemotePairedDevicesGroup()

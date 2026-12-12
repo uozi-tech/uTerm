@@ -23,6 +23,11 @@ nonisolated struct RemotePeer: Codable, Equatable, Sendable, Identifiable {
     /// 被控端记的、发给这台设备的中继成员证书（只能连本机）。忘记这台设备时吊销它；主控端不用。
     var relayGrant: RemoteRelayConfig? = nil
 
+    /// 主控端：这台 Mac 的自定义域名或 IP。被控端：是否放行这台设备到专用端口。
+    /// 分别跟着两个方向的本机信任记录保存，撤销或换钥重配时一起清除。
+    var customAddress: String? = nil
+    var allowsCustomAccess: Bool? = nil
+
     /// 对端是 Mac（另一台 Mac 来控制本机，或本机控制的主机）。
     var isMac: Bool { platform == RemoteDevicePlatform.mac.rawValue }
 

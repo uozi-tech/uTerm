@@ -15,6 +15,7 @@ struct RemoteMacsPane: View {
     /// 打开链接带来的邀请：预先填进粘贴框。
     @State private var linkText = ""
     @State private var forgetting: RemoteMacDirectory.Mac?
+    @State private var editingAddress: RemoteMacDirectory.Mac?
     @State private var selectedID: String?
     /// 一进来先选中哪台（截图用例用）；nil = 第一台。
     var initialSelectionID: String?
@@ -36,6 +37,7 @@ struct RemoteMacsPane: View {
                     if let selected {
                         RemoteMacDetailPanel(mac: selected,
                                              onOpen: { open(selected) },
+                                             onEditAddress: { editingAddress = selected },
                                              onOpenScreen: { openWindow(value: RemoteDesktopWindowID(macID: selected.id)) },
                                              onOpenFiles: { openWindow(value: RemoteMacFilesWindowID(macID: selected.id)) },
                                              onDiagnose: { openWindow(value: RemoteDiagnosticsWindowID(macID: selected.id)) })
@@ -60,6 +62,9 @@ struct RemoteMacsPane: View {
             takePendingInvitation()
         }
         .onChange(of: directory.pendingInvitation) { _, _ in takePendingInvitation() }
+        .sheet(item: $editingAddress) { mac in
+            RemoteAddressEditor(mac: mac, directory: directory)
+        }
         .sheet(isPresented: $pasting, onDismiss: { linkText = "" }) {
             RemotePairingOtherMacSheet(initialText: linkText) { mac in
                 pasting = false
@@ -90,9 +95,9 @@ struct RemoteMacsPane: View {
         selectedID = allMacs.first { $0.id == initialSelectionID }?.id ?? allMacs.first?.id
     }
 
-    /// 打开这台 Mac 的终端：配对过的直接连，没配对的在占位标签里走配对。不在线的配对过的 Mac 打不开。
+    /// 打开这台 Mac 的终端：配对过的直接连，没配对的在占位标签里走配对。有自定义地址时不要求已发现在线。
     private func open(_ mac: RemoteMacDirectory.Mac) {
-        guard mac.source == .nearby || mac.isOnline else { return }
+        guard mac.source == .nearby || mac.canConnect else { return }
         openWindow.openRemoteMac(mac.id)
     }
 
@@ -166,10 +171,12 @@ struct RemoteMacsPane: View {
         if mac.source == .nearby {
             Button("配对…") { open(mac) }
         } else {
-            // 不在线时终端与屏幕都打不开；「网络诊断」留着，正好查为什么不在线。
-            Button("打开终端") { open(mac) }.disabled(!mac.isOnline)
-            Button("打开屏幕") { openWindow(value: RemoteDesktopWindowID(macID: mac.id)) }.disabled(!mac.isOnline)
-            Button("浏览文件") { openWindow(value: RemoteMacFilesWindowID(macID: mac.id)) }.disabled(!mac.isOnline)
+            if mac.source == .paired {
+                Button("自定义直连地址") { editingAddress = mac }
+            }
+            Button("打开终端") { open(mac) }.disabled(!mac.canConnect)
+            Button("打开屏幕") { openWindow(value: RemoteDesktopWindowID(macID: mac.id)) }.disabled(!mac.canConnect)
+            Button("浏览文件") { openWindow(value: RemoteMacFilesWindowID(macID: mac.id)) }.disabled(!mac.canConnect)
             Button("网络诊断") { openWindow(value: RemoteDiagnosticsWindowID(macID: mac.id)) }
             Divider()
             Button("忘记这台 Mac…", role: .destructive) { forgetting = mac }
@@ -189,7 +196,7 @@ struct RemoteMacsPane: View {
 
     /// 图标的颜色：强调色（蓝）；不在线的灰掉，跟状态点一致。在线与否由状态点表达，图标不再跟着变绿。
     static func iconTint(of mac: RemoteMacDirectory.Mac) -> Color {
-        mac.source == .nearby || mac.isOnline ? UD.accent : UD.text4
+        mac.source == .nearby || mac.canConnect ? UD.accent : UD.text4
     }
 }
 
@@ -251,6 +258,7 @@ private struct RemoteMacRow: View {
 private struct RemoteMacDetailPanel: View {
     let mac: RemoteMacDirectory.Mac
     let onOpen: () -> Void
+    let onEditAddress: () -> Void
     let onOpenScreen: () -> Void
     let onOpenFiles: () -> Void
     let onDiagnose: () -> Void
@@ -280,6 +288,14 @@ private struct RemoteMacDetailPanel: View {
                     .padding(.top, 18)
             } else {
                 metaGrid.padding(.top, 22)
+                if mac.source == .paired {
+                    Button(action: onEditAddress) {
+                        Label("自定义直连地址", systemImage: "network")
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12))
+                    .padding(.top, 14)
+                }
                 if let sharing {
                     RemoteSharedFoldersSection(mac: mac, store: sharing).padding(.top, 22)
                 }
@@ -371,12 +387,12 @@ private struct RemoteMacDetailPanel: View {
                 DetailActionButton(title: "打开终端", systemImage: "terminal", shortcutHint: "↵", prominent: true,
                                    action: onOpen)
                     .keyboardShortcut(.return, modifiers: [])
-                    .disabled(!mac.isOnline)
+                    .disabled(!mac.canConnect)
                 HStack(spacing: 8) {
                     DetailActionButton(title: "打开屏幕", systemImage: "display", action: onOpenScreen)
-                        .disabled(!mac.isOnline)
+                        .disabled(!mac.canConnect)
                     DetailActionButton(title: "浏览文件", systemImage: "folder", action: onOpenFiles)
-                        .disabled(!mac.isOnline)
+                        .disabled(!mac.canConnect)
                     DetailActionButton(title: "网络诊断", systemImage: "stethoscope", action: onDiagnose)
                 }            }
         }

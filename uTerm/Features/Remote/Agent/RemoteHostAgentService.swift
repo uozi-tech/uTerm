@@ -210,6 +210,10 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             do { try server.rename(id, to: name) } catch {
                 return RemoteHostAgentCommandReply(ok: false, error: error.localizedDescription)
             }
+        case .customAccess(let id, let key, let allowed):
+            do { try await server.setCustomAccess(id, publicKey: key, allowed: allowed) } catch {
+                return RemoteHostAgentCommandReply(ok: false, error: error.localizedDescription)
+            }
         case .revoke(let id): server.revoke(id)
         case .relayConfigChanged(let data):
             if let data, let config = RemoteHostAgentJSON.decode(RemoteRelayConfig.self, from: data) {
@@ -384,6 +388,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
         withObservationTracking {
             _ = server.status
             _ = server.port
+            _ = server.customStatus
             _ = server.connectedDevices
             _ = server.connectedPeerIDs
             _ = server.pairingRequests

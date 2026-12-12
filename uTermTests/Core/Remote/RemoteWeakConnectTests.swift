@@ -50,6 +50,62 @@ final class RemoteWeakConnectTests: XCTestCase {
         return client
     }
 
+    func test_custom_route_comes_after_bonjour_and_before_relay() async throws {
+        let mac = try await makeMac()
+        let peer = RemotePeer(id: mac.server.localID, name: "Mac",
+                              publicKey: try mac.server.identity.localIdentity().publicKey.rawRepresentation,
+                              pairedAt: Date())
+        let lan = NWEndpoint.hostPort(host: "127.0.0.1", port: mac.port)
+        let custom = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        let port = mac.port
+        let attempts = Counter()
+        for local in [lan, nil] {
+            let client = RemoteMacClient(macName: "Mac", endpoint: lan, identity: mac.phone, expectedPeer: peer)
+            client.updateRoutes(endpoint: local, customEndpoint: custom, internetDialer: { _ in
+                _ = attempts.next()
+                return Self.transport(to: port)
+            })
+            await client.connect()
+            XCTAssertEqual(client.state, .connected)
+            XCTAssertEqual(attempts.count, local == nil ? 1 : 0)
+            client.disconnect()
+        }
+    }
+
+    func test_custom_address_is_local_to_pairing_and_does_not_claim_presence() throws {
+        for address in ["macmini.sgponte", "192.168.1.20", "fd00::23", "mac-mini.home"] {
+            guard case .hostPort(_, let port) = RemoteMacDirectory.customEndpoint(address) else {
+                return XCTFail(address)
+            }
+            XCTAssertEqual(port.rawValue, RemoteConstants.customPort)
+        }
+        for bad in ["", "https://mac", "a:0", "a:22", "a/b", "a b", "a..b", "-mac", "300.0.0.1", "a@b"] {
+            XCTAssertNil(RemoteMacDirectory.customEndpoint(bad), bad)
+        }
+        let suite = "remote.custom.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let peer = RemotePeer(id: UUID(), name: "Mac", publicKey: Data(repeating: 2, count: 32), pairedAt: Date())
+        try identity.trust(peer)
+        let directory = RemoteMacDirectory(identity: identity, defaults: defaults)
+        let mac = try XCTUnwrap(directory.macs.first)
+        XCTAssertFalse(mac.canConnect)
+        try directory.setCustomAddress("  macmini.sgponte\n", for: mac)
+        XCTAssertEqual(identity.peer(id: peer.id)?.customAddress, "macmini.sgponte")
+        XCTAssertTrue(directory.macs[0].canConnect)
+        XCTAssertFalse(directory.macs[0].isOnline)
+        XCTAssertThrowsError(try directory.setCustomAddress("https://example.com", for: mac))
+        directory.internetOnly = true
+        XCTAssertFalse(directory.macs[0].canConnect)
+        directory.internetOnly = false
+        XCTAssertTrue(directory.macs[0].canConnect)
+        try directory.setCustomAddress(" ", for: mac)
+        XCTAssertFalse(directory.macs[0].canConnect)
+        directory.forget(mac)
+        XCTAssertThrowsError(try directory.setCustomAddress("macmini.sgponte", for: mac))
+    }
+
     // MARK: - 自动重试
 
     func test_interactive_connect_retries_a_network_failure_and_then_connects() async throws {

@@ -184,6 +184,9 @@ final class RemoteHostConnection {
     /// 开关是否打开随锁屏状态（`unlockAvailable`）实时推送。
     private func advertisedFeatures() -> [String] {
         var features = server.localFeatures
+        if case .customAddress = origin {
+            features = RemoteFeature.customAddressFeatures(features)
+        }
         if server.desktopEnvironment.makeScreenController == nil {
             features.removeAll { $0 == RemoteFeature.desktopUnlock || $0 == RemoteFeature.desktopAuthPrompt }
         }
@@ -229,6 +232,19 @@ final class RemoteHostConnection {
                 && server.localFeatures.contains(RemoteFeature.terminalReplay)
             peerSupportsRelayConfig = peer.supports(RemoteFeature.relayConfig)
             peerSharesFilesFeature = peer.supports(RemoteFeature.fileSharing)
+            // 固定端口只接受已逐台放行的设备，不兑换邀请、不弹审批，也不依赖中继的信令。
+            if case .customAddress = origin {
+                guard peer.supports(RemoteFeature.customAddress), peer.supports(RemoteFeature.keyConfirmation) else {
+                    throw RemoteProtocolError.pairingRejected
+                }
+                try await waitForKeyConfirmation()
+                guard !isClosed, server.allowsCustomAccess(peer.deviceID, publicKey: peer.staticKey) else {
+                    throw RemoteProtocolError.pairingRejected
+                }
+                try rememberRecognized(peer)
+                authorize(.trusted)
+                return
+            }
             if case .internet(let expected, _, _) = origin {
                 try await authorizeFromInternet(peer: peer, expected: expected)
                 return
@@ -374,7 +390,7 @@ final class RemoteHostConnection {
 
     /// 公网接入被关掉，或这台设备被取消勾选：公网连接立刻断开。
     func enforceInternetPolicy() {
-        guard origin.isInternet, let peerID, !server.allowsInternetAccess(peerID) else { return }
+        guard case .internet = origin, let peerID, !server.allowsInternetAccess(peerID) else { return }
         link.close(RemoteProtocolError.pairingRejected)
     }
 
@@ -1725,12 +1741,13 @@ nonisolated final class RemoteOutputPump: @unchecked Sendable {
 /// 一条连接是从哪条路进来的。
 enum RemoteConnectionOrigin {
     case localNetwork
+    case customAddress
     /// 经信令打过招呼才进来的公网连接：`peerID` 是打招呼的那台设备。
     case internet(peerID: UUID, keys: RemoteHandshakeKeys, path: RemoteLinkPath)
 
     var isInternet: Bool {
-        if case .internet = self { return true }
-        return false
+        if case .localNetwork = self { return false }
+        return true
     }
 
     var handshakeKeys: RemoteHandshakeKeys? {
@@ -1739,6 +1756,7 @@ enum RemoteConnectionOrigin {
     }
 
     var path: RemoteLinkPath {
+        if case .customAddress = self { return .customAddress }
         if case .internet(_, _, let path) = self { return path }
         return .localNetwork
     }

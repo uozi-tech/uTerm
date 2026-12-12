@@ -5,6 +5,8 @@ import Foundation
 /// 服务类型必须同时写进两端 Info.plist 的 `NSBonjourServices`，否则 iOS 的浏览收不到结果、
 /// macOS 沙盒里的广播也会被拒。
 nonisolated enum RemoteConstants {
+    /// 自定义地址专用 TCP 端口，不广播 Bonjour、不接受新配对。
+    static let customPort: UInt16 = 42862
     static let serviceType = "_uterm-remote._tcp"
     /// Bonjour TXT 记录里放 Mac 设备 ID 的键：手机按它认 Mac，不按电脑名。
     static let deviceIDKey = "id"
@@ -92,6 +94,14 @@ nonisolated struct RemoteHeartbeat: Sendable {
 }
 
 nonisolated enum RemoteFeature {
+    /// 只在自定义地址的握手中声明，防止误连普通配对入口。
+    static let customAddress = "custom-address"
+
+    /// Ponte / VPN 只需转发一个固定 TCP 端口，不能假设对端也能访问本机的临时 UDP 端口。
+    static func customAddressFeatures(_ features: [String]) -> [String] {
+        features.filter { $0 != lanMediaDatagrams } + [customAddress]
+    }
+
     /// 手机会定时 ping：Mac 可以放心断开长时间无声的手机。不声明这一项的老手机在空闲时不发任何东西，不能断。
     static let heartbeat = "heartbeat"
     /// 远程桌面（P2）：认得 `desktop*` 消息。

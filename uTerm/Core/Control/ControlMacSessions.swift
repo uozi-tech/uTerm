@@ -154,12 +154,12 @@ final class ControlMacSessions: ControlRemoteMacs {
     private func hold(_ found: RemoteMacDirectory.Mac) async -> RemoteMacClient {
         var mac = found
         // 刚开始浏览时局域网的结果还没回来：这台 Mac 又没有中继可走，就等一小会儿。
-        if mac.endpoint == nil, mac.relay == nil, !mac.isOnRelay, directory.isBrowsing {
+        if !mac.canConnect, mac.relay == nil, directory.isBrowsing {
             for _ in 0..<15 {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard let fresh = directory.macs.first(where: { $0.id == mac.id }) else { break }
                 mac = fresh
-                if mac.endpoint != nil { break }
+                if mac.canConnect { break }
             }
         }
         let client: RemoteMacClient

@@ -210,6 +210,8 @@ nonisolated struct RemoteHostAgentState: Codable, Equatable, Sendable {
 
     var status: Status = .stopped
     var port: UInt16?
+    /// 老进程不支持自定义直连，不显示启用入口。
+    var customStatus: Status?
     var connectedDevices: [String] = []
     var connectedPeerIDs: [UUID] = []
     var pairingRequests: [PairingRequest] = []
@@ -232,6 +234,7 @@ nonisolated enum RemoteHostAgentCommand: Codable, Sendable {
     case makePairingInvitation
     case cancelPairingInvitation
     case rename(UUID, String)
+    case customAccess(UUID, Data, Bool)
     case revoke(UUID)
     /// App 导入或清掉了中继配置（已经存好），远控进程换用这份。
     case relayConfigChanged(Data?)

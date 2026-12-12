@@ -180,6 +180,23 @@ final class RemoteMacDirectoryTests: XCTestCase {
         XCTAssertTrue(directory.nearbyMacs.isEmpty)
     }
 
+    func testCustomAddressIsOfferedWithoutBonjourAndSurvivesNetworkChanges() throws {
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let peer = RemotePeer(id: UUID(), name: "Mac mini", publicKey: key(), pairedAt: .now)
+        try identity.trust(peer)
+        let directory = try directory(identity: identity, debugEndpoint: false)
+        let mac = try XCTUnwrap(directory.macs.first)
+        try directory.setCustomAddress("mini.sgponte", for: mac)
+        XCTAssertEqual(directory.pairedMacs.first?.reachabilityLabel(.path), RemoteLinkPath.customAddress.label)
+        directory.setDiscovered([peer.id: (peer.name, somewhere)])
+        XCTAssertEqual(directory.pairedMacs.first?.reachabilityLabel(.path), RemoteLinkPath.localNetwork.label)
+        directory.setDiscovered([:])
+        XCTAssertEqual(directory.pairedMacs.first?.customAddress, "mini.sgponte")
+        XCTAssertFalse(directory.isOnLocalNetwork(mac))
+        try directory.setCustomAddress("", for: mac)
+        XCTAssertTrue(directory.pairedMacs.isEmpty)
+    }
+
     func testDebugEndpointIsOffered() throws {
         let directory = try directory()
         XCTAssertEqual(directory.pairedMacs.map(\.name), [Self.macName])

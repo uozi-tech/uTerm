@@ -85,7 +85,7 @@ struct RemoteInternetGroup: View {
                         SettingsListRow(icon: settingsDeviceSymbol(for: peer),
                                         tint: allowed ? UD.accent : UD.text3,
                                         title: peer.displayName,
-                                        subtitle: allowed ? String(localized: "可经公网连接") : String(localized: "仅限局域网")) {
+                                        subtitle: allowed ? String(localized: "可经公网连接") : String(localized: "未允许")) {
                             UDToggle(Bindable(settings).internetDevices[contains: peer.id])
                         }
                     }

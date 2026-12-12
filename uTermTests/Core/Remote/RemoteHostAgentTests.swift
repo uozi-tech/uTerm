@@ -108,6 +108,70 @@ final class RemoteHostAgentTests: XCTestCase {
         }
     }
 
+    /// 真实 XPC + TCP 回环：没有中继和 Bonjour 时，固定端口只放行勾选且持有配对密钥的设备。
+    func test_custom_address_requires_per_device_access_and_revokes_live_connection() async throws {
+        let rig = await Rig(grace: .seconds(30))
+        defer { rig.tearDown() }
+        let phone = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let id = UUID()
+        let key = try phone.localIdentity().publicKey.rawRepresentation
+        try rig.appServer.trust(RemotePeer(id: id, name: "iPhone", publicKey: key, pairedAt: Date()))
+        let host = RemotePeer(id: rig.appServer.localID, name: "Mac",
+                              publicKey: try rig.appServer.identity.localIdentity().publicKey.rawRepresentation,
+                              pairedAt: Date())
+        try phone.trust(host)
+        rig.startApp()
+        let started = await waitUntil { rig.appServer.port != nil }
+        XCTAssertTrue(started)
+        XCTAssertEqual(rig.appServer.customStatus, .stopped)
+        try await rig.appServer.setCustomAccess(id, publicKey: key, allowed: true)
+        let ready = await waitUntil {
+            rig.appServer.customStatus == .listening && rig.appServer.knownPeer(id: id)?.allowsCustomAccess == true
+        }
+        XCTAssertTrue(ready, "\(String(describing: rig.appServer.customStatus))")
+        let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1"))
+        let stale = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        let client = RemoteMacClient(macName: "Mac", endpoint: stale, identity: phone, expectedPeer: host)
+        client.localDeviceOverride = (id, "iPhone")
+        client.updateRoutes(endpoint: stale, customEndpoint: endpoint, internetDialer: { _ in
+            XCTFail("自定义地址可用时不该走中继")
+            throw RemoteProtocolError.closed
+        })
+        await client.connect()
+        XCTAssertEqual(client.state, .connected)
+        XCTAssertEqual(client.path, .customAddress)
+        XCTAssertFalse(rig.appServer.allowsInternetAccess(id))
+
+        let other = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let impostor = RemoteMacClient(macName: "Mac", endpoint: stale, identity: other, expectedPeer: host)
+        impostor.localDeviceOverride = (id, "iPhone")
+        impostor.updateRoutes(endpoint: nil, customEndpoint: endpoint, internetDialer: nil)
+        await impostor.connect()
+        XCTAssertNotEqual(impostor.state, .connected)
+        XCTAssertTrue(rig.appServer.pairingRequests.isEmpty)
+
+        var wrong = host
+        wrong.id = UUID()
+        let mismatch = RemoteMacClient(macName: "Mac", endpoint: stale, identity: phone, expectedPeer: wrong)
+        mismatch.localDeviceOverride = (id, "iPhone")
+        mismatch.updateRoutes(endpoint: nil, customEndpoint: endpoint, internetDialer: { _ in
+            XCTFail("身份不符不能换路")
+            throw RemoteProtocolError.closed
+        })
+        await mismatch.connect()
+        XCTAssertFalse(mismatch.canAutoReconnect)
+        XCTAssertNotEqual(mismatch.state, .connected)
+
+        try await rig.appServer.setCustomAccess(id, publicKey: key, allowed: false)
+        let revoked = await waitUntil {
+            client.state != .connected && rig.appServer.customStatus == .stopped
+                && rig.appServer.knownPeer(id: id)?.allowsCustomAccess == nil
+        }
+        XCTAssertTrue(revoked)
+        XCTAssertEqual(rig.appServer.status, .listening)
+        XCTAssertTrue(rig.appServer.identity.recognizes(id: id, publicKey: key))
+    }
+
     func test_app_leaving_and_returning_keeps_phone_link_and_resumes_terminal() async throws {
         let rig = await Rig(grace: .seconds(30))
         defer { rig.tearDown() }

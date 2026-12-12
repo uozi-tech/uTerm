@@ -17,6 +17,7 @@ struct RemoteMacSection: View {
     /// 扫码配对 / 导入中继失败（和打开链接时同一个提示）。
     @State private var scanFailure: ScanFailure?
     @State private var diagnosing: RemoteMacDirectory.Mac?
+    @State private var editingAddress: RemoteMacDirectory.Mac?
     /// 工作区盖上过：它滑走之后晚一点再接着问中继（见 `group` 里的 `.task(id:)`）。
     @State private var returningFromWorkspace = false
     @Environment(\.mAccent) private var accent
@@ -93,6 +94,9 @@ struct RemoteMacSection: View {
             RemoteMacSheet(client: directory.client(for: mac),
                            afterDismiss: { afterMacSheet.schedule($0) },
                            onForget: { directory.forget(mac) })
+        }
+        .sheet(item: $editingAddress) { mac in
+            RemoteAddressEditor(mac: mac, directory: directory)
         }
         .sheet(item: $diagnosing) { mac in
             NavigationStack {
@@ -178,10 +182,14 @@ struct RemoteMacSection: View {
     }
 
     private func macRow(_ mac: RemoteMacDirectory.Mac, last: Bool) -> some View {
-        MInsetRow(icon: "mac", iconColor: mac.isOnline ? nil : M.text3, label: mac.name,
-                  value: rowValue(mac), chevron: mac.isOnline, last: last,
-                  onTap: mac.isOnline ? { selected = mac } : nil)
+        MInsetRow(icon: "mac", iconColor: mac.canConnect ? nil : M.text3, label: mac.name,
+                  value: rowValue(mac), chevron: true, last: last) {
+            if mac.canConnect { selected = mac } else { editingAddress = mac }
+        }
             .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.list)) {
+                if mac.source == .paired {
+                    Button { editingAddress = mac } label: { Label("自定义直连地址", systemImage: "network") }
+                }
                 if mac.isOnRelay {
                     Button { diagnosing = mac } label: { Label("网络诊断", systemImage: "stethoscope") }
                 }
