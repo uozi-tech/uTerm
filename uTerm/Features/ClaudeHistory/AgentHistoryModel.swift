@@ -1278,9 +1278,14 @@ final class AgentHistoryModel {
 
     /// 列表里这个会话那一行该用的更新的时间：正开着的取对话已加载内容里最新那条的（实时跟随时跟着变），看过又切走的
     /// 或主机上看到它在干活的取记下的。不比列表里记的（`recordedActivity`）新就是 nil。
+    ///
+    /// 「正开着的」按 `transcript` 自己是哪份记录认，不按 `selectedFile`：`open` 里先换 `selectedFile`、后换 `transcript`，
+    /// 中间重排列表的那一下按 `selectedFile` 认，会把上一份对话读到的时间算到刚选中的这一行上——它和上一次选中的那行
+    /// 成了同一刻，跳到那行的正下方（用户报的：点一行它就往上挪）。
     func liveActivity(of file: AgentHistorySessionFile) -> Date? {
         var latest = liveActivityRecorded[file.path]
-        if selectedFile?.path == file.path, let open = transcript?.lastActivity, latest.map({ open > $0 }) ?? true {
+        if let transcript, transcript.file.path == file.path, let open = transcript.lastActivity,
+           latest.map({ open > $0 }) ?? true {
             latest = open
         }
         guard let latest, latest > recordedActivity(of: file) else { return nil }
@@ -1345,9 +1350,10 @@ final class AgentHistoryModel {
         model.onActivity = { [weak self] date in
             self?.recordLiveActivity(date, for: file.path)
         }
-        // 先读着的那份第一页可能已经回来了：它读到的时间这时才记（没选它就不动列表）。
-        if let seen = model.lastActivity { recordLiveActivity(seen, for: file.path) }
         transcript = model
+        // 先读着的那份第一页可能已经回来了：它读到的时间这时才记（没选它就不动列表）。记在换上 `transcript` 之后：
+        // 记的时候会重排列表，那一下选中的和开着的要是同一份。
+        if let seen = model.lastActivity { recordLiveActivity(seen, for: file.path) }
         applyStatusLineWindow()
         updateFollowing()
         if pressed == nil { Task { await model.loadEarlier() } }
@@ -1367,6 +1373,9 @@ final class AgentHistoryModel {
 
     /// 按下时先读着的是哪一份（测试看）。
     var prefetchedPath: String? { prefetched?.file.path }
+
+    /// 按下时先读着的那份第一页回来了没有（测试看：等它回来再松手）。
+    var prefetchedHasFirstPage: Bool { prefetched?.hasFirstPage ?? false }
 
     /// 要换掉正开着的主对话了：值得留的留下（`recentTranscripts`）。换成同一份记录的另一种开法（从命中处打开、
     /// 「跳到最新」）时不留：那是要重读。
