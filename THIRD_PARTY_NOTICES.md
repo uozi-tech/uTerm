@@ -13,6 +13,12 @@ uTerm 以 AGPL-3.0 发布，使用了下列第三方组件，各自保留原许�
 | libjuice | github.com/paullouisageneau/libjuice | MPL-2.0 | `vendor/libjuice/LICENSE` |
 | kcp | github.com/skywind3000/kcp | MIT | `vendor/kcp/LICENSE` |
 | zstd（只有解压部分） | github.com/facebook/zstd | BSD-3-Clause（上游双许可 BSD / GPLv2，取 BSD） | `vendor/uterm-zstd/LICENSE` |
+| markdown-core（Markdown 核心，取自 markdown-preview 的 `markdown-core/`） | github.com/pluk-inc/markdown-preview | MIT | `vendor/markdown-core/LICENSE` |
+| md4c（markdown-core 内） | github.com/mity/md4c | MIT | `vendor/markdown-core/pkg/md4c/LICENSE.md` |
+| pele（Mermaid 图表渲染器）的 Odin 移植（markdown-core 内） | github.com/obsidianmd/pele | MIT | `vendor/markdown-core/pkg/diagram/LICENSE` |
+| highlight.js 语法规则的移植（markdown-core 内） | github.com/highlightjs/highlight.js | BSD-3-Clause | `vendor/markdown-core/extensions/syntax/LICENSE` |
+| RaTeX（公式排版，markdown-core 内的预编静态库） | github.com/erweixin/RaTeX | MIT | `vendor/markdown-core/pkg/ratex/licenses/RaTeX-LICENSE.txt` |
+| KaTeX 字体（编进 markdown-core） | github.com/KaTeX/KaTeX | SIL OFL 1.1 | `vendor/markdown-core/pkg/ratex/licenses/KaTeX-fonts-NOTICE.txt`、`SIL-OFL-1.1.txt` |
 
 ## Swift 包依赖（构建时由 SwiftPM 拉取，版本见 `Package.resolved`）
 
@@ -27,5 +33,7 @@ uTerm 以 AGPL-3.0 发布，使用了下列第三方组件，各自保留原许�
 | Rearrange、TextStory | github.com/ChimeHQ | BSD-3-Clause |
 | swift-tree-sitter | github.com/tree-sitter/swift-tree-sitter | BSD-3-Clause |
 | tree-sitter 与各语言 grammar | github.com/tree-sitter 等 | MIT |
+
+markdown-core 及其内含组件（上表后六行）的许可原文随 macOS App 带在 `uTerm.app/Contents/Resources/Licenses/markdown-core/`。
 
 许可证以各上游仓库为准；这张表只是索引。

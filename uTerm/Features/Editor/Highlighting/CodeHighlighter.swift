@@ -12,23 +12,30 @@ import AppKit
 enum CodeHighlighter {
     static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
+    /// 别的字号（记录里的代码块按正文推导，见 `MarkdownStyle.codeBlock`）。
+    static func font(size: CGFloat) -> NSFont {
+        size == font.pointSize ? font : NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
     private static let results: NSCache<NSString, NSAttributedString> = {
         let cache = NSCache<NSString, NSAttributedString>()
         cache.countLimit = 128
         return cache
     }()
 
-    static func attributed(code: String, language: String?) -> AttributedString {
-        let key = "\(language ?? "")\u{0}\(code)" as NSString
+    static func attributed(code: String, language: String?, size: CGFloat? = nil) -> AttributedString {
+        let font = size.map(font(size:)) ?? font
+        let key = "\(language ?? "")\u{0}\(font.pointSize)\u{0}\(code)" as NSString
         if let cached = results.object(forKey: key) { return AttributedString(cached) }
-        let highlighted = highlight(code: code, language: language)
+        let highlighted = highlight(code: code, language: language, font: font)
         results.setObject(highlighted, forKey: key)
         return AttributedString(highlighted)
     }
 
     /// 没上色的样子：字体、底色同上了色的，大小不变。
-    static func plain(_ code: String) -> AttributedString {
-        AttributedString(NSAttributedString(string: code, attributes: [.font: font, .foregroundColor: EditorTheme.foreground]))
+    static func plain(_ code: String, size: CGFloat? = nil) -> AttributedString {
+        AttributedString(NSAttributedString(string: code, attributes: [.font: size.map(font(size:)) ?? font,
+                                                                       .foregroundColor: EditorTheme.foreground]))
     }
 
     /// 现在高亮这门语言不用等（见 `GrammarRegistry.isWarm`）。认不得的语言不上色，也不用等。
@@ -48,7 +55,7 @@ enum CodeHighlighter {
         warmUps[id] = nil
     }
 
-    private static func highlight(code: String, language: String?) -> NSAttributedString {
+    private static func highlight(code: String, language: String?, font: NSFont) -> NSAttributedString {
         let base = NSMutableAttributedString(
             string: code,
             attributes: [.font: font, .foregroundColor: EditorTheme.foreground])

@@ -1,0 +1,1014 @@
+package layout
+
+import "../base"
+import "../document"
+import "../text"
+import "core:mem"
+import "core:slice"
+import "core:unicode"
+import "core:unicode/utf8"
+
+// Tables of many rows.
+//
+// Shaping the text of a cell is nearly all of the cost of a table (about
+// 7 microseconds for a cell of two words), so a table shapes only the
+// cells that it must:
+//
+// - The width of a column is the width of its widest cell. The width of
+//   a cell is measured with no shaping (`cell_measure`), and only the
+//   widest cells of each column are shaped, for their exact width
+//   (`table_widths`).
+// - A cell of plain text gets its records with no shaping
+//   (`place_unshaped`): one line when its text fits in its column, and
+//   the lines of its words when it does not. A line is shaped when the
+//   page shows it or a caret is in it (`shaped_line`).
+// - The rows are laid out down to where the caller wants them, as the
+//   lines of a code block are (`place_table`): a table of 100,000 rows
+//   has the records of the rows that the reader went to.
+//
+// A cell that is not plain text is shaped as each other text: a
+// picture or a formula, text from right to left, text with a
+// decoration (when its row is laid out), and text that does not fit in
+// its column and has more than words (`text.widths_breaks_known`: not
+// ASCII, or signs that a line can break at). A word that is not ASCII,
+// or that a font shapes to other glyphs than the ones of its
+// characters, is shaped one time for a font, not one time for each
+// cell that has it (`text.Word`).
+// So is each cell of a table of few cells (`TABLE_FEW`), which is laid
+// out as each table was before this.
+
+// Which tables measure their cells with no shaping.
+Cell_Shaping :: enum u8 {
+	// The tables of many cells (`TABLE_FEW`).
+	Many,
+	// No table: each cell is shaped, as a table of few cells is.
+	Shaped,
+	// Each table.
+	Measured,
+}
+
+// A table with fewer cells than this has each of its cells shaped, with
+// no `text.Widths`, and is laid out in one step. The widths of a font
+// cost the shaping of each pair of characters that the cells have, one
+// time for a layout: about 2 ms for the pairs of some hundred cells of
+// words, which is more than the shaping of the cells of a small table
+// (7 microseconds each). Most tables are small, and a document with
+// only such tables pays nothing for the tables of many rows.
+@(private)
+TABLE_FEW :: 256
+
+// The step that makes the widths of the columns keeps the shaped text
+// of the first cells of the table that it shaped, as many as this at
+// most, for the rows of that step: all of a table of few cells, and
+// the rows of a first view. Not of each cell of a table of many rows,
+// which would be all of its shaped text in memory at one time.
+@(private)
+TABLE_KEPT :: 1024
+
+// A cell that was shaped for the width of its column (`table_widths`):
+// which one, the width of its shaped text on one line, and that text
+// while the step that shaped it runs, for one of the first cells
+// (`TABLE_KEPT`); whoever takes the text sets nil.
+@(private)
+Shaped_Cell :: struct {
+	cell:  i32,
+	width: f32,
+	text:  ^text.Paragraph,
+}
+
+// How many cells of two lines or more of a table get their lines two
+// times, with no shaping and from their shaped text, to compare the
+// two (`place_table`): the first ones of each layout of the table.
+@(private)
+TABLE_WRAPS_CHECKED :: 8
+
+// What a part keeps of its table in progress, for the next step.
+@(private)
+Table_Progress :: struct {
+	// The widths of its columns, and after them the width of all of it
+	// (`table_widths`).
+	columns: []f32,
+	// It is too wide for its room, and its columns are narrower than
+	// their widest cells: a cell can have two lines.
+	narrow:  bool,
+	// Its cells that were shaped for their widths, in the order of the
+	// table (text from right to left, mostly), with no shaped text:
+	// such a cell that is one line gets its record with no second
+	// shaping in a later step too.
+	shaped:  []Shaped_Cell,
+	// How many of its cells of two lines or more had their lines
+	// compared with the ones of their shaped text
+	// (`TABLE_WRAPS_CHECKED`).
+	wraps:   int,
+}
+
+@(private)
+table_progress_delete :: proc(table: ^Table_Progress) {
+	delete(table.columns)
+	delete(table.shaped)
+	table^ = {}
+}
+
+// True for a table that measures its cells with no shaping, and has
+// lines that were never shaped.
+@(private)
+table_measured :: proc(l: ^Layout, b: ^document.Block) -> bool {
+	// The widths with no shaping (`text.Widths`) have no spacing of the
+	// reader: with some, each cell is shaped.
+	if l.style.letter_spacing != 0 || l.style.word_spacing != 0 {
+		return false
+	}
+	return l.cells == .Measured || (l.cells == .Many && len(b.cells) >= TABLE_FEW)
+}
+
+// How many cells of a column are shaped for the width of the column: the
+// ones with the largest widths that differ.
+@(private)
+TABLE_CHECKED :: 4
+
+// How far the width of a cell with no shaping can be from the width of
+// its shaped text, in points. The two are the same number but for the
+// last digits (`text.Widths`). More than this in one of the cells that
+// are shaped says that a font of the cell is not as `text.Widths` needs
+// it: its text is measured no more, and shaped.
+@(private)
+TABLE_TOLERANCE :: 0.01
+
+// A cell is one line with no shaping when its width is this much below
+// the width of its column, in points. Each cell is, in a table that is
+// not too wide for the page: a column has a point more than its widest
+// cell.
+@(private)
+TABLE_FIT :: 0.5
+
+// A cell with more bytes than this is shaped. The text system shapes a
+// very long text in another way: a text of 20,000 characters is wider
+// than `text.Widths` says (by 0.8 % in the font of the system), and one
+// of 10,000 is not.
+@(private)
+TABLE_CELL_MOST :: 4096
+
+@(private)
+table_rows :: proc(b: ^document.Block) -> int {
+	return b.columns > 0 ? len(b.cells) / b.columns : 0
+}
+
+// A cell that is measured with no shaping.
+@(private)
+Cell :: struct {
+	width:           f32, // on one line
+	ascent, descent: f32, // of its line
+	// Its line needs no shaped text until it shows: it has text, no
+	// decoration is on it (`span_decorated`), and no space is at its
+	// end (which is no part of the width of a line).
+	plain:           bool,
+	// The numbers of each of its bytes, when the caller asked for them.
+	each:            []text.Advance,
+}
+
+// True for a span with a decoration that is placed from its shaped
+// text: the background of code, a line through the text.
+@(private)
+span_decorated :: proc(span: document.Span) -> bool {
+	return span.style & {.Code, .Strike} != {}
+}
+
+// The record of the text of a cell, with no shaped text.
+@(private)
+cell_para :: proc(cell: ^document.Text, look: Text_Look) -> Para {
+	return {src = cell, block = -1, len = len(cell.bytes), look = look}
+}
+
+// The width of the text of a cell on one line, with no shaping. False
+// for a cell that must be shaped: one in a table that does not measure
+// its cells (`table_measured`) or in a table with a picture or a
+// formula (which makes its line higher, and the lines of the other
+// cells with it), a very long text (`TABLE_CELL_MOST`), and text that
+// `text.Widths` cannot measure. `each`: room for the numbers of each
+// byte of a cell, or nil.
+@(private)
+cell_measure :: proc(l: ^Layout, b: ^document.Block, cell: ^document.Text, look: Text_Look, each: []text.Advance = nil) -> (m: Cell, ok: bool) {
+	if b.pictured || len(cell.bytes) > TABLE_CELL_MOST || !table_measured(l, b) {
+		return
+	}
+	width: f64
+	decorated := false
+	ascent, descent: f32
+	for span in cell.spans {
+		decorated ||= span_decorated(span)
+	}
+	// Freed with each cell: a large table measures each of its cells.
+	runs := make([dynamic]text.Run, 0, 8)
+	defer delete(runs)
+	text_runs(l, cell, 0, len(cell.bytes), look, &runs)
+	for n := 0; n < len(runs); {
+		// The runs with one font are one run of the shaped text: they
+		// are measured as one text, with the kerning at their borders.
+		// The room of inline code at the borders (`text_runs`) is more.
+		// The record of the font is found after the runs are made: a new
+		// font in them can move the records (`Layout.fonts`).
+		run_font := runs[n].font
+		sized: ^Sized_Font
+		for &f in l.fonts {
+			if f.font == run_font {
+				sized = &f
+				break
+			}
+		}
+		widths := font_widths(l, sized)
+		start := runs[n].start
+		for ; n < len(runs) && (runs[n].end <= runs[n].start || runs[n].font == run_font); n += 1 {
+			width += f64(runs[n].after)
+		}
+		end := runs[n - 1].end
+		width += text.widths_measure(widths, string(cell.bytes[start:end]), each == nil ? nil : each[start:end]) or_return
+		ascent, descent = max(ascent, widths.ascent), max(descent, widths.descent)
+	}
+	m = {
+		width   = f32(width),
+		ascent  = ascent,
+		descent = descent,
+		plain   = !decorated && !ends_with_space(cell.bytes),
+		each    = each == nil ? nil : each[:len(cell.bytes)],
+	}
+	return m, true
+}
+
+// True for a text with no character, or with white space at its end
+// (which is no part of the width of a line), of ASCII or not.
+@(private)
+ends_with_space :: proc(bytes: []u8) -> bool {
+	char, size := utf8.decode_last_rune(bytes)
+	return size == 0 || unicode.is_white_space(char)
+}
+
+// True for a cell whose text is one line when its width fits in its
+// column, and whose line needs no shaped text until it shows: no
+// picture is in its table, no decoration is on its text, no line break
+// is in it, and no white space is at its end. For text that
+// `cell_measure` has no width for.
+@(private)
+cell_is_one_line :: proc(b: ^document.Block, cell: ^document.Text) -> bool {
+	if b.pictured || len(cell.bytes) == 0 {
+		return false
+	}
+	for span in cell.spans {
+		if span_decorated(span) {
+			return false
+		}
+	}
+	last: rune
+	for i := 0; i < len(cell.bytes); {
+		char, size := utf8.decode_rune(cell.bytes[i:])
+		if text.is_line_break(char) {
+			return false
+		}
+		last = char
+		i += size
+	}
+	return !unicode.is_white_space(last)
+}
+
+// The first of some shaped cells, which are in the order of the table,
+// that is the cell `index` or one after it.
+@(private)
+shaped_from :: proc(cells: []Shaped_Cell, index: int) -> int {
+	lo, hi := 0, len(cells)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if int(cells[mid].cell) < index {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// The width of the shaped text of the cell `index` on one line. With
+// `shaped`, the cell goes to the end of that list, with its shaped text
+// when it is one of the first cells (`TABLE_KEPT`). Returns false in
+// `in_order` for a cell that is before the last one of the list.
+@(private)
+cell_width :: proc(l: ^Layout, cell: ^document.Text, look: Text_Look, shaped: ^[dynamic]Shaped_Cell = nil, index := 0) -> (width: f32, in_order: bool) {
+	para := cell_para(cell, look)
+	shape_para(l, l.open, &para)
+	if para.handle != nil {
+		width = text.paragraph_natural_width(para.handle)
+	}
+	in_order = true
+	if shaped != nil {
+		in_order = len(shaped) == 0 || int(shaped[len(shaped) - 1].cell) < index
+		kept := index < TABLE_KEPT ? para.handle : nil
+		append(shaped, Shaped_Cell{i32(index), width, kept})
+		if kept != nil {
+			return
+		}
+	}
+	text.paragraph_destroy(para.handle)
+	return
+}
+
+// Frees the shaped texts that the rows of a step did not take.
+@(private)
+shaped_texts_free :: proc(shaped: []Shaped_Cell) {
+	for &cell in shaped {
+		text.paragraph_destroy(cell.text)
+		cell.text = nil
+	}
+}
+
+// The looks of the text of the cells of a table in a room of `width`:
+// of its first row, which is its header, and of each other row.
+@(private)
+table_looks :: proc(l: ^Layout, b: ^document.Block, width: f32) -> (head, body: Text_Look) {
+	pad_x, _ := cell_pad(l)
+	body = Text_Look {
+		size        = l.m.body,
+		line_height = text_line_height(l, nil),
+		quote       = quoted(b),
+		limit       = max(width - 2 * pad_x, ROOM_LEAST),
+	}
+	head = body
+	head.heading = true
+	return
+}
+
+// The widths of the columns of a table in a room of `width`, and after
+// them the width of all of the table: a column is as wide as its widest
+// cell, and all columns are narrower by the same part when the table is
+// too wide (`narrow`). The caller owns the result.
+//
+// Not each cell is shaped for it. Each cell is measured with no shaping,
+// and of each column the `TABLE_CHECKED` cells with the largest widths
+// are shaped: the width of the column is of their shaped text, so it is
+// the number that the shaped text of all cells gives. A shaped cell that
+// is not as wide as it was measured takes the trust from its fonts
+// (`text.widths_distrust`), and the widths are made again with the text
+// of those fonts shaped.
+//
+// `shaped`, when it is given, gets the cells that were shaped here, in
+// the order of the table. The caller frees the shaped texts in it
+// (`shaped_texts_free`).
+@(private)
+table_widths :: proc(l: ^Layout, part: int, b: ^document.Block, width: f32, shaped: ^[dynamic]Shaped_Cell = nil) -> (widths: []f32, narrow: bool) {
+	Top :: struct {
+		width: f32,
+		cell:  int,
+	}
+	columns := b.columns
+	cells := b.cells[:table_rows(b) * columns]
+	head, body := table_looks(l, b, width)
+	pad_x, _ := cell_pad(l)
+	widths = make([]f32, columns + 1)
+	// The widths of the reader are the widths: no cell is read for them,
+	// and a cell that is wider than its column wraps.
+	scrolls := table_scrolls(l, b)
+	if table_view_widths(l, {part, b.source}, columns, widths) {
+		return table_widths_sum(l, widths, width, true, scrolls)
+	}
+	// For each column, its widest cells that were measured, the widest
+	// first.
+	tops := make([][TABLE_CHECKED]Top, columns, context.temp_allocator)
+	for &top in tops {
+		for &none in top {
+			none = {-1, -1}
+		}
+	}
+	for &cell, index in cells {
+		if len(cell.bytes) == 0 {
+			continue
+		}
+		col := index % columns
+		look := index < columns ? head : body
+		if m, ok := cell_measure(l, b, &cell, look); ok {
+			top := &tops[col]
+			if m.width <= top[TABLE_CHECKED - 1].width {
+				continue
+			}
+			at := TABLE_CHECKED - 1
+			for at > 0 && m.width >= top[at - 1].width {
+				at -= 1
+			}
+			// A cell as wide as one that is there says nothing more.
+			if top[at].width != m.width {
+				copy(top[at + 1:], top[at:TABLE_CHECKED - 1])
+				top[at] = {m.width, index}
+			}
+			continue
+		}
+		natural, _ := cell_width(l, &cell, look, shaped, index)
+		widths[col] = max(widths[col], natural + 1)
+	}
+	// A widest cell of a column is shaped after the cells before it.
+	sorted := true
+	for top, col in tops {
+		for checked in top {
+			if checked.cell < 0 {
+				break
+			}
+			cell := &cells[checked.cell]
+			look := checked.cell < columns ? head : body
+			natural, in_order := cell_width(l, cell, look, shaped, checked.cell)
+			sorted &&= in_order
+			// Or its last digits, for a very wide cell.
+			if abs(natural - checked.width) > TABLE_TOLERANCE + natural * 1e-6 {
+				for span in cell.spans {
+					text.widths_distrust(font_widths(l, span_sized_font(l, span.style, look.size, look.heading)))
+				}
+				delete(widths)
+				if shaped != nil {
+					shaped_texts_free(shaped[:])
+					clear(shaped)
+				}
+				return table_widths(l, part, b, width, shaped)
+			}
+			widths[col] = max(widths[col], natural + 1)
+		}
+	}
+	if shaped != nil && !sorted {
+		slice.sort_by(shaped[:], proc(a, b: Shaped_Cell) -> bool {return a.cell < b.cell})
+	}
+	return table_widths_sum(l, widths, width, false, scrolls)
+}
+
+// The end of `table_widths`: no column is narrower than
+// `TABLE_COLUMN_LEAST`, and the width of the table comes after the
+// widths. A table that is too wide for its room:
+//
+// - One that scrolls sideways (`table_scrolls`) keeps the widths of its
+//   columns, but the ones wider than `TABLE_COLUMN_MOST`: those are
+//   narrower by the same part of what they have over it, as much as the
+//   room needs, and their cells wrap. The table is wider than its room
+//   when that is not enough, and for widths of the reader (`set`),
+//   which stay as they are.
+// - Each other one (a table in a quote, a list, or an alert) has all of
+//   its columns narrower by the same part, and is as wide as its room.
+@(private)
+table_widths_sum :: proc(l: ^Layout, widths: []f32, width: f32, set, scrolls: bool) -> (summed: []f32, narrow: bool) {
+	columns := len(widths) - 1
+	pad_x, _ := cell_pad(l)
+	narrow = set
+	total: f32
+	for &w in widths[:columns] {
+		// The widths of the reader are as they are: the one of a drag
+		// has its least (`table_set_column`), and the others are the
+		// ones that showed, which can be less in a table that was made
+		// narrower for its room.
+		if !set {
+			w = max(w, TABLE_COLUMN_LEAST)
+		}
+		total += w + 2 * pad_x
+	}
+	if total > width && scrolls {
+		narrow = true
+		most := TABLE_COLUMN_MOST * l.m.body
+		over: f32
+		for w in widths[:columns] {
+			over += max(w - most, 0)
+		}
+		if !set && over > 0 {
+			part := min((total - width) / over, 1)
+			for &w in widths[:columns] {
+				w -= max(w - most, 0) * part
+			}
+			total -= over * part
+		}
+	} else if total > width {
+		narrow = true
+		padding := f32(columns) * 2 * pad_x
+		room := max(width - padding, f32(columns))
+		for &w in widths[:columns] {
+			w = w / (total - padding) * room
+		}
+		total = room + padding
+	}
+	widths[columns] = total
+	return widths, narrow
+}
+
+// Lays out rows of a table down to `until`, so a table of many rows does
+// not hold a frame. Returns true at the end of the table. The widths of
+// its columns are made at its first row and kept for its other rows
+// (`Part.table`). Its frame is the first records of its box, as the
+// card of a code block is (`table_frame`), and is as high as the rows
+// that are laid out. `last`: no row from this one on (`remake_rows`).
+@(private)
+place_table :: proc(l: ^Layout, b: ^document.Block, x, width, until: f32, last := max(int)) -> bool {
+	columns, rows := b.columns, table_rows(b)
+	if rows == 0 {
+		// Its place in a quote shows.
+		push_containers(l, b, l.y, 0, document.nest_closes(b))
+		return true
+	}
+	work := &l.work
+	part := open_part(l)
+	head, body := table_looks(l, b, width)
+	// A table that does not measure its cells (one of few cells) is laid
+	// out in one step, as before: each of its cells is shaped one time,
+	// for its width and for its lines.
+	measured := table_measured(l, b)
+	until := measured ? until : max(f32)
+	// The cells that were shaped for the widths of the columns: such a
+	// cell that is one line is not shaped again for its row, and the
+	// rows of the step that made the widths have its shaped text.
+	shaped := make([dynamic]Shaped_Cell, context.temp_allocator)
+	known := part.table.shaped
+	if l.next == 0 {
+		table_progress_delete(&part.table)
+		part.table.columns, part.table.narrow = table_widths(l, l.open, b, width, &shaped)
+		// As far left as the reader moved it, and not further than it
+		// is wider than its room now.
+		key := Code_Key{l.open, b.source}
+		placed := &work.boxes[len(work.boxes) - 1]
+		placed.code_x = 0
+		if view, moved := l.code_views[key]; moved && view.table {
+			placed.code_x = clamp(view.x, 0, table_most_x(l, b, part.table.columns[columns], width))
+			if placed.code_x != view.x {
+				table_view_x_set(l, key, placed.code_x)
+			}
+		}
+		table_frame(l, b, x - placed.code_x, part.table.columns)
+		known = shaped[:]
+	}
+	// The rows of a table that moved sideways start that much left.
+	x := x - work.boxes[len(work.boxes) - 1].code_x
+	// The shaped texts are of the first cells, which are the first of
+	// the list.
+	defer shaped_texts_free(shaped[:min(len(shaped), TABLE_KEPT)])
+	widths, total := part.table.columns[:columns], part.table.columns[columns]
+	pad_x, pad_y := cell_pad(l)
+	box := work.boxes[len(work.boxes) - 1]
+	// Room for the numbers of the bytes of a cell that has two lines or
+	// more: one piece of memory for all cells of the step, not made
+	// empty.
+	each: []text.Advance
+	if measured && part.table.narrow {
+		room, _ := mem.alloc_bytes_non_zeroed(TABLE_CELL_MOST * size_of(text.Advance), align_of(text.Advance), context.temp_allocator)
+		each = mem.slice_data_cast([]text.Advance, room)
+	}
+	// The rows come in the order of the cells.
+	at := shaped_from(known, l.next * columns)
+
+	count := 0
+	for ; l.next < min(rows, last); l.next += 1 {
+		// Not past what the caller wants: a table can be many views long.
+		if count > 0 && l.y >= until {
+			break
+		}
+		count += 1
+		row := l.next
+		look := row == 0 ? head : body
+		y := l.y
+		row_bottom := y
+		cx := x
+		for col in 0 ..< columns {
+			index := row * columns + col
+			cell := &b.cells[index]
+			// What is known of its shaped text.
+			for at < len(known) && int(known[at].cell) < index {
+				at += 1
+			}
+			was_shaped := at < len(known) && int(known[at].cell) == index
+			shaped_text: ^text.Paragraph
+			if was_shaped {
+				shaped_text, known[at].text = known[at].text, nil
+			}
+			m, ok := cell_measure(l, b, cell, look, each)
+			// The width first: a cell that is too wide for one line is
+			// not read (a very long cell is one of them).
+			if !ok && measured && was_shaped && known[at].width + TABLE_FIT <= max(widths[col], ROOM_LEAST) && cell_is_one_line(b, cell) {
+				// Text that was shaped for its width (not ASCII, or a
+				// font shapes it to other glyphs). The heights of its
+				// line are the ones of its shaped text when it is shaped.
+				m = {width = known[at].width, plain = true}
+				m.ascent, m.descent, _ = text.font_metrics(span_font(l, {}, look.size, look.heading))
+			}
+			bottom: f32
+			placed := false
+			lines := len(work.lines)
+			if m.plain {
+				bottom, placed = place_unshaped(l, cell, look, m, cx + pad_x, y + pad_y, widths[col], b.aligns[col])
+			}
+			if placed {
+				// Its shaped text, if the step has it: the lines of the
+				// cell are shaped from it when they show.
+				para := &work.paras[len(work.paras) - 1]
+				para.handle = shaped_text
+				// The first cells of two lines or more are shaped all
+				// the same, and their lines must end where the lines of
+				// their shaped text end. If not, the text system breaks
+				// lines in a way that is not known here: this cell and
+				// each later one of two lines is shaped, for this
+				// layout.
+				if len(work.lines) - lines > 1 && part.table.wraps < TABLE_WRAPS_CHECKED {
+					part.table.wraps += 1
+					if para.handle == nil {
+						shape_para(l, l.open, para)
+					}
+					if !lines_as_shaped(para.handle, work.lines[lines:], max(widths[col], ROOM_LEAST)) {
+						l.breaks_shaped = true
+						shaped_text = para.handle
+						resize(&work.lines, lines)
+						pop(&work.paras)
+						placed = false
+					}
+				}
+			}
+			if !placed {
+				para := make_para(l, cell, 0, len(cell.bytes), look, shaped = shaped_text)
+				// A picture is not wider than its cell, which has its width
+				// now: the text of a cell with one is shaped again for it.
+				if pictured := &work.paras[para]; b.pictured && pictured.handle != nil && pictured.limit > widths[col] {
+					pictured.limit = widths[col]
+					text.paragraph_destroy(pictured.handle)
+					pictured.handle = nil
+					shape_para(l, l.open, pictured)
+				}
+				bottom = place_para(l, para, cx + pad_x, y + pad_y, widths[col], b.aligns[col])
+			}
+			row_bottom = max(row_bottom, bottom + pad_y)
+			cx += widths[col] + 2 * pad_x
+		}
+		if row == 0 {
+			// The background of the header: round at the two top
+			// corners, as the frame, and square below them.
+			h := row_bottom - y
+			radius := min(TABLE_RADIUS, h / 2)
+			round, square := &work.decor[box.decor_first], &work.decor[box.decor_first + 1]
+			round.h, round.radius = h, radius
+			square.y, square.h = y + radius, h - radius
+		}
+		l.y = row_bottom
+		// The line under each row but the last, which is on the frame.
+		if row < rows - 1 {
+			push_grid(l, x, l.y - 1, total, 1)
+		}
+	}
+	// The lines down the table and the bars of its quotes, down to the
+	// last row that is there.
+	frame_down_to(work, box, b, l.y)
+	if l.next >= rows {
+		table_progress_delete(&part.table)
+		return true
+	}
+	// For the next step. A table that does not measure its cells has
+	// none.
+	if part.table.shaped == nil && len(shaped) > 0 {
+		part.table.shaped = slice.clone(shaped[:])
+		// The shaped texts are of this step.
+		for &cell in part.table.shaped[:min(len(shaped), TABLE_KEPT)] {
+			cell.text = nil
+		}
+	}
+	return false
+}
+
+// True when some lines of one text, made with no shaping, end where
+// the lines of its shaped text end in a room of `width`.
+@(private)
+lines_as_shaped :: proc(shaped: ^text.Paragraph, lines: []Line, width: f32) -> bool {
+	start := 0
+	for line in lines {
+		broken, has := text.paragraph_next_line(shaped, start, width)
+		if !has {
+			return false
+		}
+		text.line_destroy(broken)
+		if broken.end != line.line.end {
+			return false
+		}
+		start = broken.end
+	}
+	extra, more := text.paragraph_next_line(shaped, start, width)
+	if more {
+		text.line_destroy(extra)
+	}
+	return !more
+}
+
+// The records of a cell of plain text (`Cell.plain`), with no shaping:
+// as `make_para` and `place_para` make them, with lines that were never
+// shaped (`text.line_unshaped`). One line for text that fits in the
+// width, and else the lines that the text system breaks it into
+// (`text.widths_break`), from the numbers of its bytes (`Cell.each`).
+// Returns the y below the last line. False, with no records, for a text
+// whose lines are not known with no shaping.
+@(private)
+place_unshaped :: proc(l: ^Layout, cell: ^document.Text, look: Text_Look, m: Cell, x, y, width: f32, align: base.Align) -> (bottom: f32, ok: bool) {
+	line :: proc(l: ^Layout, look: Text_Look, m: Cell, start, end: int, line_width, x, top, width: f32, align: base.Align) {
+		append(
+			&l.work.lines,
+			Line {
+				para = i32(len(l.work.paras)),
+				height = look.line_height,
+				line = text.line_unshaped(start, end, line_width, m.ascent, m.descent),
+				x = x + aligned(align, width - line_width),
+				top = top,
+			},
+		)
+	}
+	work := &l.work
+	first := len(work.lines)
+	room := max(width, ROOM_LEAST)
+	bottom = y
+	if m.width + TABLE_FIT <= room {
+		line(l, look, m, 0, len(cell.bytes), m.width, x, y, width, align)
+		bottom += look.line_height
+	} else {
+		s := string(cell.bytes)
+		if m.each == nil || l.breaks_shaped || !text.widths_breaks_known(s) {
+			return 0, false
+		}
+		for start := 0; start < len(s); {
+			end, line_width, known := text.widths_break(s, m.each, start, f64(room))
+			if !known {
+				resize(&work.lines, first)
+				return 0, false
+			}
+			line(l, look, m, start, end, f32(line_width), x, bottom, width, align)
+			bottom += look.line_height
+			start = end
+		}
+	}
+	para := cell_para(cell, look)
+	para.align = align
+	append(&work.paras, para)
+	return bottom, true
+}
+
+// The records of the frame of a table, in the order of `table_frame`:
+// the round part of the background of its header, which has the left
+// edge, the width, and the top of the table, and the height of the
+// header; the line around the table, which has its height; and the
+// first of the lines between two columns.
+@(private)
+FRAME_HEAD :: 0
+@(private)
+FRAME_AROUND :: 2
+@(private)
+FRAME_LINES :: 3
+
+// How many records the frame of a table is (`table_frame`).
+@(private)
+table_frame_count :: proc(b: ^document.Block) -> int {
+	return FRAME_LINES + (b.columns - 1) + b.quote_depth
+}
+
+// The frame of a table that has records (`table_frame`).
+@(private)
+table_frame_of :: proc(part: ^Part, box: Box, b: ^document.Block) -> (frame: []Decor, ok: bool) {
+	if b.kind != .Table || table_rows(b) == 0 || box.decor_end - box.decor_first < table_frame_count(b) {
+		return
+	}
+	return part.decor[box.decor_first:][:table_frame_count(b)], true
+}
+
+// The right edge of a column in the frame of a table.
+@(private)
+column_right :: proc(frame: []Decor, b: ^document.Block, column: int) -> f32 {
+	return column < b.columns - 1 ? frame[FRAME_LINES + column].x : frame[FRAME_HEAD].x + frame[FRAME_HEAD].w
+}
+
+// The frame of a table, at the start of the records of its box (before
+// the mark of a list item, which `advance` made already): the
+// background of its header (a round part and a square one), the line
+// around the table with round corners, a line between each two columns,
+// and the bars of its quotes. The background has the height of the
+// header when that is laid out, and the frame, the lines down the table
+// and the bars grow with its rows (`place_table`). They are the
+// first records, so the background is under the lines, and all of the
+// frame is under what the cells have.
+@(private)
+table_frame :: proc(l: ^Layout, b: ^document.Block, x: f32, columns: []f32) {
+	work := &l.work
+	box := work.boxes[len(work.boxes) - 1]
+	widths, total := columns[:b.columns], columns[b.columns]
+	// The records of the mark go after the frame.
+	mark := make([]Decor, len(work.decor) - box.decor_first, context.temp_allocator)
+	copy(mark, work.decor[box.decor_first:])
+	resize(&work.decor, box.decor_first)
+	push_decor(l, x, box.top, total, 0, l.style.code_background)
+	push_decor(l, x, box.top, total, 0, l.style.code_background)
+	push_grid(l, x, box.top, total, 0, TABLE_RADIUS)
+	pad_x, _ := cell_pad(l)
+	for line_x in column_lines(x, widths, pad_x) {
+		push_grid(l, line_x, box.top, 1, 0)
+	}
+	push_containers(l, b, box.top, 0, document.nest_closes(b))
+	append(&work.decor, ..mark)
+}
+
+// The x of the line between each two columns of a table, in its frame
+// (`table_frame`): in temporary memory.
+@(private)
+column_lines :: proc(x: f32, widths: []f32, pad_x: f32) -> []f32 {
+	lines := make([]f32, max(len(widths) - 1, 0), context.temp_allocator)
+	cx := x
+	for &line_x, col in lines {
+		cx += widths[col] + 2 * pad_x
+		line_x = cx
+	}
+	return lines
+}
+
+// The lines down a table and the bars of its quotes, in its frame
+// (`table_frame`), down to `bottom`.
+@(private)
+frame_down_to :: proc(work: ^Work, box: Box, b: ^document.Block, bottom: f32) {
+	for &d in work.decor[box.decor_first:][FRAME_AROUND:table_frame_count(b)] {
+		d.h = bottom - d.y
+	}
+}
+
+// True when the frame of a table (`table_frame`) is the one of columns
+// of these widths: the table has these widths.
+@(private)
+frame_has_widths :: proc(frame: []Decor, x: f32, columns: []f32, pad_x: f32) -> bool {
+	widths, total := columns[:len(columns) - 1], columns[len(columns) - 1]
+	if frame[FRAME_HEAD].x != x || frame[FRAME_HEAD].w != total {
+		return false
+	}
+	// After the two records of the background of the header and the
+	// line around the table.
+	for line_x, col in column_lines(x, widths, pad_x) {
+		if frame[FRAME_LINES + col].x != line_x {
+			return false
+		}
+	}
+	return true
+}
+
+// The first text of a cell of a table in its box: after the ones of the
+// mark of a list item. Each cell has one text, in the order of the cells.
+@(private)
+first_cell_para :: proc(work: ^Work, box: Box) -> int {
+	first := box.para_first
+	for first < box.para_end && work.paras[first].src == nil {
+		first += 1
+	}
+	return first
+}
+
+// Where the records of a row of a table start in its box, and the top of
+// the row (the box and the task are the caller's). Each row but the last
+// ends with its rule, a line of the grid as wide as the frame
+// (`place_table`). For a row after the first, down to the last row with
+// records.
+@(private)
+row_start :: proc(work: ^Work, box: Box, b: ^document.Block, row: int) -> (at: Cut) {
+	assert(row > 0)
+	at.para = first_cell_para(work, box) + row * b.columns
+	// The lines of the texts come in their order.
+	lo, hi := box.line_first, box.line_end
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if int(work.lines[mid].para) < at.para {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	at.line = lo
+	frame := work.decor[box.decor_first]
+	rules := 0
+	for i in box.decor_first + table_frame_count(b) ..< box.decor_end {
+		d := work.decor[i]
+		if d.kind == .Grid && d.h == 1 && d.x == frame.x && d.w == frame.w && d.radius == 0 {
+			rules += 1
+			if rules == row {
+				at.decor, at.top = i + 1, d.y + 1
+				return
+			}
+		}
+	}
+	panic("a row of a table with no records")
+}
+
+// A change of one table to one table whose first rows, last rows, or
+// both are the same (`document.Change.rows_head`): the records of those
+// rows stay, and only the rows between them are laid out again, as an
+// edit gives them (the rows that are not the same at the start and at
+// the end, as the lines of a text are found). The rows below move by
+// what the new rows are higher, as the blocks below a changed block do
+// (`remake_blocks`). A table in progress keeps the rows above the
+// change, and goes on from there.
+//
+// Returns false, with nothing changed, where that is not the table of a
+// new layout: its first row changed (the header has the frame's
+// background), the widths of its columns are other ones, it has no
+// records, or it does not measure its cells. The caller then makes all of
+// the block again.
+@(private)
+remake_rows :: proc(l: ^Layout, index, slot: int, change: document.Change) -> bool {
+	part := &l.parts[index]
+	b := &l.doc.parts[index].blocks[slot]
+	// The last row has no rule (the line around the table closes it), so
+	// a row that is the last one before the change or after it is laid
+	// out again: it gets its rule, or loses it.
+	if b.kind != .Table {
+		return false
+	}
+	keep := min(change.rows_head, change.rows_was - 1, table_rows(b) - 1)
+	if keep <= 0 || slot >= len(part.boxes) || !table_measured(l, b) {
+		return false
+	}
+	// The table before the change measured its cells too.
+	if l.cells == .Many && change.rows_was * b.columns < TABLE_FEW {
+		return false
+	}
+	left, right := nest_x(l, b)
+	x := l.column_x + left
+	width := l.column - left - right
+	// The widths of the columns from all of the cells, as a new layout
+	// makes them. The cells shaped for them are known to the later rows;
+	// their shaped texts are not kept.
+	shaped := make([dynamic]Shaped_Cell, context.temp_allocator)
+	widths, narrow := table_widths(l, index, b, width, &shaped)
+	shaped_texts_free(shaped[:])
+	pad_x, _ := cell_pad(l)
+	if !frame_has_widths(part.decor[part.boxes[slot].decor_first:], x - part.boxes[slot].code_x, widths, pad_x) {
+		delete(widths)
+		return false
+	}
+	open_for_work(l, index)
+	defer free_all(context.temp_allocator)
+	part = open_part(l)
+	work, below := &l.work, &l.below
+	was := part^
+	box := work.boxes[slot]
+	tasks := tasks_before(work, slot + 1)
+	progress := Table_Progress{columns = widths, narrow = narrow, shaped = slice.clone(shaped[:]), wraps = TABLE_WRAPS_CHECKED}
+	if slot == blocks_done(part) {
+		// A table in progress: the rows above the change stay; the
+		// layout goes on from the first one that changed, as far as the
+		// caller wants it.
+		next := min(keep, was.next)
+		head := row_start(work, box, b, next)
+		head.box, head.task = slot + 1, tasks
+		cut_work(work, below, head, {line = len(work.lines), para = len(work.paras)}, false)
+		l.y, l.next = head.top, next
+		frame_down_to(work, box, b, l.y)
+		boxed := &work.boxes[slot]
+		boxed.bottom, boxed.line_end, boxed.decor_end, boxed.para_end = l.y, head.line, head.decor, head.para
+		part.live_first, part.live_end = min(was.live_first, head.line), min(was.live_end, head.line)
+		table_progress_delete(&part.table)
+		part.table = progress
+		part.table.wraps = was.table.wraps
+		show_work(l)
+		cells_of(work, boxed^, b)
+		end_work(l)
+		return true
+	}
+	// A table with all its rows: the records of the rows that changed go,
+	// and the ones below them, and of the blocks below, wait in `below`.
+	head := row_start(work, box, b, keep)
+	frame_bottom := box.top + work.decor[box.decor_first + FRAME_AROUND].h
+	// From the end of the rows of the change on: the rows that are the
+	// same at the end, or the end of the table, whose last row has no rule.
+	rest := Cut{line = box.line_end, decor = box.decor_end, para = box.para_end, top = frame_bottom}
+	if change.rows_tail > 0 {
+		rest = row_start(work, box, b, change.rows_was - change.rows_tail)
+	}
+	head.box, rest.box, head.task, rest.task = slot + 1, slot + 1, tasks, tasks
+	cut_work(work, below, head, rest, true)
+	show_work(l)
+	part.live_first, part.live_end = min(was.live_first, head.line), min(was.live_end, head.line)
+	// The rows between, as the steps of a table in progress lay them out.
+	l.y, l.in_block, l.next = head.top, true, keep
+	part.table = progress
+	place_table(l, b, x, width, max(f32), table_rows(b) - change.rows_tail)
+	table_progress_delete(&part.table)
+	show_work(l)
+	if first, end := trim(l, part, head.line, len(work.lines)); first < end {
+		note_live(part, first, end)
+	}
+	// The records below again, as much lower as the new rows are higher.
+	down := l.y - rest.top
+	lines, decor, paras := put_below(l, part, rest, down, was)
+	frame_down_to(work, box, b, frame_bottom + down)
+	boxed := &work.boxes[slot]
+	boxed.bottom += down
+	// The cards of the alerts that end at the table keep their padding
+	// below it (`finish_containers`).
+	set_container_bottoms(work.decor[box.decor_first:box.decor_end + decor], b, document.nest_closes(b), frame_bottom + down, boxed.bottom)
+	boxed.line_end += lines
+	boxed.decor_end += decor
+	boxed.para_end += paras
+	cells_of(work, boxed^, b)
+	l.y, l.in_block, l.next, l.figure = was.y + down, was.in_block, was.next, was.figure
+	part.table = was.table
+	end_work(l)
+	return true
+}
+
+// Gives the texts of the cells of a table their cells in the block: the
+// rows that a change kept have the cells of the table before it, which
+// are freed.
+@(private)
+cells_of :: proc(work: ^Work, box: Box, b: ^document.Block) {
+	first := first_cell_para(work, box)
+	for &para, i in work.paras[first:box.para_end] {
+		para.src = &b.cells[i]
+	}
+}

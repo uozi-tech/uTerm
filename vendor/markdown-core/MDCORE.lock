@@ -1,0 +1,35 @@
+# Markdown 核心（markdown-core）的二进制清单。二进制不进版本库：`make mdcore`（scripts/fetch-mdcore.sh）按这份清单取 zip、
+# 校验 sha256、解到 Packages/MarkdownCore/BinaryTarget/；取不到 zip（或这里的源码和出 zip 时的不一样）时退到
+# scripts/build-mdcore.sh，用 Odin 从本目录的源码现编（约 1 分钟）。格式是 key=value，一行一项，# 开头的是注释；
+# 键名不要改，脚本和单测都按键名读。
+#
+# 换上游提交、加减补丁时一起改：源码（scripts/sync-markdown-core.sh）、mdcore_version、source_sha256、zip 与它的 sha256。
+# 步骤见 UTERM-PATCHES.md「升级步骤」。
+
+# 版本串：上游提交 + 我们补丁的最大编号（p0 = 没有补丁；补丁在 patches/，清单见 UTERM-PATCHES.md）。
+mdcore_version=markdown-core-137c73c7+p0001
+
+# 来源（只做记录，脚本不联网）。上游仓库是整个 App，我们只取它的 markdown-core/ 子目录。
+upstream_repo=https://github.com/pluk-inc/markdown-preview
+upstream_commit=137c73c715e79ecda4da0d6e7bd0280d443094c7
+# 编这一版用过的 Odin（`odin version`）。不一致时 build-mdcore.sh 只提示，不拦。
+odin_version=dev-2026-12:709b1cf51
+# 只编 arm64（没有 Intel 用户，同 App 的 ARCHS）；最低系统同工程的 MACOSX_DEPLOYMENT_TARGET。
+archs=arm64
+macos_deployment_target=26.0
+
+# 公式排版的预编静态库（上游随仓库带着、源码在 pkg/ratex，Rust）。这是上游的输入、不是我们的构建产物，所以随源码一起
+# vendor 进来、原样不改（双架构）；build.sh 编的时候 lipo -thin 只取 arm64。这里记它的 sha256，build-mdcore.sh 编前核对。
+ratex_lib_sha256=9a96a54058f2b43d6663c1fd7fee5366b29fd1067985d1d86cb2a136808518f5
+
+# 本目录源码（不含 *.md、LICENSE 与这份清单）的摘要，算法见 scripts/fetch-mdcore.sh 的 source_hash。
+# zip 是从这一份源码编的；源码变了（打了补丁）而 zip 没换时，make mdcore 不用 zip、改为现编。
+source_sha256=29e49a5b8db35123f618ed0db9709a4ee6ef67a40a0442fc1dbbbf8ffcc08d94
+
+# MDCore.xcframework（libmdcore.a + mdcore.h + module.modulemap，模块名 MDCore），只有 macos-arm64 一个 slice。
+mdcore_zip=MDCore-137c73c7-p0001.xcframework.zip
+mdcore_sha256=0f0efc78936a6907f14b2c4d5822cc7e36a4f709067d67ba6ababa4e53462576
+mdcore_dir=MDCore.xcframework
+
+# 不发布二进制：zip 只给维护者本机用（环境变量 UTERM_MDCORE_ARTIFACTS 指向的目录），脚本不联网下载。
+# 别人的机器上没有 zip，make mdcore 用 Odin（brew install odin）从源码现编。

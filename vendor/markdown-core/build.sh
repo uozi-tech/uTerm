@@ -1,0 +1,96 @@
+#!/bin/sh
+# Builds libmdcore.a, the Markdown core: the Odin source in src/, the
+# extensions in extensions/ with their libraries in pkg/ (the diagram
+# library), the parser in pkg/md4c, and the layout of formulas in
+# pkg/ratex.
+#
+#   markdown-core/build.sh <output directory>
+#
+# The "Build Markdown Core" phase of the app target runs this before the
+# link, with Xcode's ARCHS and MACOSX_DEPLOYMENT_TARGET in the environment.
+# It needs the Odin compiler (`brew install odin`) and Xcode's C and Metal
+# compilers.
+set -eu
+
+OUT="${1:?usage: build.sh <output directory>}"
+SRC="$(cd "$(dirname "$0")" && pwd)"
+LIB="$OUT/libmdcore.a"
+ARCHS="${ARCHS:-$(uname -m)}"
+MIN_OS="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
+STAMP="$OUT/libmdcore.stamp"
+# The file list is part of the stamp, so a deleted source file also rebuilds.
+# Tests and their data (`*_test.odin`, `testdata/`, the oracle of the
+# diagram library) do not change the library, so they are not in the stamp.
+STATE="$ARCHS $MIN_OS $(cd "$SRC" && find src pkg extensions -type f -not -path 'pkg/ratex/target/*' \
+    -not -name '*_test.odin' -not -path '*/testdata/*' -not -path 'pkg/diagram/oracle/*' | sort | tr '\n' ' ')"
+
+# Skip the build when nothing changed: same sources, same architectures.
+# Only files are compared: a new test file changes the time of its folder,
+# and the file list above has each added or deleted source file.
+if [ -f "$LIB" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$STATE" ] &&
+   [ -z "$(find "$SRC/src" "$SRC/pkg" "$SRC/extensions" "$SRC/include" "$SRC/build.sh" -type f -newer "$LIB" -not -path '*/pkg/ratex/target/*' \
+       -not -name '*_test.odin' -not -path '*/testdata/*' -not -path '*/pkg/diagram/oracle/*' -print -quit)" ]; then
+    exit 0
+fi
+
+# Xcode runs build phases without Homebrew on the PATH.
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if ! command -v odin >/dev/null; then
+    echo "error: the Odin compiler is required to build the Markdown core. Install it with: brew install odin" >&2
+    exit 1
+fi
+
+# The Metal backend embeds the compiled shaders, so they are built into a
+# copy of the source folder and the repository stays free of build output.
+WORK="$OUT/mdcore-build"
+rm -rf "$WORK"
+mkdir -p "$WORK"
+# A file that is saved while the build runs must count as newer than the
+# library, so the library gets the time of this moment.
+touch "$WORK/started"
+cp -R "$SRC/src" "$WORK/src"
+# The extensions and their libraries, beside it, as in the repository: the
+# composition file imports "../extensions/<name>", and an extension
+# imports "../../src/extension" and "../../pkg/<library>". Copies, not
+# links, so each package has one path.
+mkdir -p "$WORK/pkg"
+cp -R "$SRC/extensions" "$WORK/extensions"
+cp -R "$SRC/pkg/diagram" "$WORK/pkg/diagram"
+# The fonts of the formulas are bytes of the program: the source reads
+# them from pkg/ratex/fonts, two folders up from its package.
+mkdir -p "$WORK/pkg/ratex"
+cp -R "$SRC/pkg/ratex/fonts" "$WORK/pkg/ratex/fonts"
+xcrun -sdk macosx metal -O2 -mmacosx-version-min="$MIN_OS" \
+    "$SRC/src/renderer/shaders/quad.metal" -o "$WORK/src/renderer/quad.metallib"
+
+set --
+for arch in $ARCHS; do
+    case "$arch" in
+        arm64) target=darwin_arm64 ;;
+        x86_64) target=darwin_amd64 ;;
+        *) echo "error: the Markdown core has no build for $arch" >&2; exit 1 ;;
+    esac
+    # uTerm patch 0001: keep only file names in source code locations, so
+    # the library carries no paths of the machine that built it.
+    odin build "$WORK/src" -build-mode:static -no-entry-point -o:speed \
+        -source-code-locations:filename \
+        -target:"$target" -minimum-os-version:"$MIN_OS" -out:"$WORK/odin-$arch.a"
+    # The parser, with its public names changed so that a host app with
+    # its own copy has no symbol conflict.
+    for file in md4c entity; do
+        xcrun -sdk macosx clang -c -O2 -arch "$arch" -mmacosx-version-min="$MIN_OS" \
+            -Dmd_parse=mdcore_md_parse -Dentity_lookup=mdcore_entity_lookup \
+            -Dmd_footnote_label_hash=mdcore_md_footnote_label_hash \
+            -Dmd_footnote_label_same=mdcore_md_footnote_label_same \
+            "$SRC/pkg/md4c/$file.c" -o "$WORK/$file-$arch.o"
+    done
+    # The layout of the formulas: a library that is in the repository
+    # (pkg/ratex/README.md), so this build needs no Rust.
+    lipo -thin "$arch" "$SRC/pkg/ratex/lib/libmdcore_math.a" -output "$WORK/math-$arch.a"
+    libtool -static -no_warning_for_no_symbols -o "$WORK/libmdcore-$arch.a" \
+        "$WORK/odin-$arch.a" "$WORK/md4c-$arch.o" "$WORK/entity-$arch.o" "$WORK/math-$arch.a"
+    set -- "$@" "$WORK/libmdcore-$arch.a"
+done
+lipo -create "$@" -output "$LIB"
+touch -r "$WORK/started" "$LIB"
+echo "$STATE" > "$STAMP"

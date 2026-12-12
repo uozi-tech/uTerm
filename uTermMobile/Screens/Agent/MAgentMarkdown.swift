@@ -26,14 +26,19 @@ extension MarkdownStyle {
         if let style = mobileStyles[key] { return style }
         var style = makeMobile()
         if loose {
-            style.headingTopSpacing = (major: 12, minor: 6)
-            style.blockSpacing = 12
-            style.listItemSpacing = 7
+            // 行距 5（正文 15 行高约 23）；段距、列表、引用、表格格子、行内代码按 markdown-core 的正文字号倍数推导，同 Mac 的
+            // `.transcript`（`MarkdownStyle.withBodyRatios`）。代码块是 iOS 自己的（`MarkdownCodeBlockView`），不认 `codeBlock`。
             style.lineSpacing = 5
+            style = style.withBodyRatios(body: mobileBodySize)
+            // 行内代码照样跟着「文字大小」缩放。
+            style.inlineCodeFont = M.mono(mobileBodySize * MarkdownBodyRatios.codeSize)
         }
         mobileStyles[key] = style
         return style
     }
+
+    /// iOS 记录的正文字号（`makeMobile` 的 `bodyFont`）。
+    private static let mobileBodySize: CGFloat = 15
 
     private struct MobileStyleKey: Hashable {
         var textSize: DynamicTypeSize
@@ -58,7 +63,7 @@ extension MarkdownStyle {
             inlineCodeBackground: M.panelHi,
             tableHeaderBackground: .clear,
             cornerRadius: MRadius.xs,
-            bodyFont: M.sans(15),
+            bodyFont: M.sans(mobileBodySize),
             inlineCodeFont: M.mono(15),
             headingSizes: [24, 20, 18, 16, 15, 15],
             headingTopSpacing: (major: 6, minor: 2),

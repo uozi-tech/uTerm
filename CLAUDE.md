@@ -27,6 +27,18 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
 - `vendor/libjuice`：上游 `paullouisageneau/libjuice` v1.7.4，纯 C 的 ICE（打洞），MPL-2.0，带一处本地补丁（触发检查立即发，`src/agent.c` 里标着 `uTerm patch #1`）。vendor 的原因：上游只有 CMake，这里手写 `Package.swift` 接进两个 App。升级步骤与合规说明见 `vendor/libjuice/UTERM-PATCHES.md`。
 - `vendor/kcp`：上游 `skywind3000/kcp` 2.1.1，纯 C 的可靠重传（公网直连上跑控制消息和终端，视频不走它），MIT，代码未改。vendor 的原因同上。两端版本不同可能不兼容，升级算协议变更，见 `vendor/kcp/UTERM-PATCHES.md`。
 - `vendor/uterm-zstd`：上游 `facebook/zstd` v1.5.7，**只有解压部分**（`lib/common` + `lib/decompress` 里解压用的 9 个 `.c` 与头文件，arm64 代码段约 63 KB），BSD，代码未改（`MANIFEST.sha256` 逐个核对）。vendor 的原因：Codex CLI 把 7 天没动过的会话记录压成 `.jsonl.zst`，「历史会话」要在 App 里解开，Apple 的 Compression 框架没有 zstd，依赖闭包里也没有。手写 `Package.swift`（product `CZstd`）接进两个 App。升级见 `vendor/uterm-zstd/UTERM-PATCHES.md`。目录不能叫 `zstd`（与 uTable 的远程 `facebook/zstd` 包身份冲突，`uozi.xcworkspace` 解析失败）。
+- `vendor/markdown-core`：上游 `pluk-inc/markdown-preview`（MIT）的 `markdown-core/` 子目录，钉在 `137c73c7`（2026-12-11）：Odin 写的
+  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。会话记录以后整份画成一个 Metal 文档用它，
+  **现在只接进来、界面没用**。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
+  `pkg/ratex/lib/libmdcore_math.a` 照上游原样带着（双架构，编时只取 arm64）。**二进制不进版本库**：`make mdcore`（`scripts/fetch-mdcore.sh`，
+  自测 `scripts/fetch-mdcore.test.sh`）按 `vendor/markdown-core/MDCORE.lock` 从 `UTERM_MDCORE_ARTIFACTS` 取 zip、核 sha256、解到
+  `Packages/MarkdownCore/BinaryTarget/MDCore.xcframework`；取不到 zip、或源码和出 zip 时的不一样（清单的 `source_sha256`）就用 Odin 现编
+  （`make mdcore-build` = `scripts/build-mdcore.sh`，约 1 分钟，要 `brew install odin`，`UTERM_MDCORE_NO_BUILD=1` 关掉）；只编 arm64、最低 macOS 26.0。
+  `make build` / `archive` / `test*` / `archive-mobile` / `gallery` 都先依赖它。Swift 侧是本地包 `Packages/MarkdownCore`（`import MarkdownCore`
+  转出 `MDCore`），**只链进 macOS 主程序 `uTerm`**：iOS 等阶段 5 加切片，测试 target 不声明它（同 USSHStack 的理由），用宿主 App 里的那份。
+  它带的 Rust `compiler_builtins` 和 GhosttyKit 里 Zig 的 compiler-rt 有 177 个同名内建函数，都是 weak / private extern，链接不冲突；
+  md4c 的公开符号由上游 `build.sh` 改名成 `mdcore_*`，和 swift-markdown 的 cmark 不撞。补丁清单、升级步骤、合规见
+  `vendor/markdown-core/UTERM-PATCHES.md`，编法见同目录的 `BUILD.md`。
 
 ### SSH 栈（USSHKit / USSHCore / NIOSSH）在 uAppKit 里
 

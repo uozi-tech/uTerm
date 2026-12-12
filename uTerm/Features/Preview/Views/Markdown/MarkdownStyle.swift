@@ -52,4 +52,86 @@ struct MarkdownStyle {
     var tableFontSize: CGFloat?
     /// 开放式表格表头下面那道线；nil = `border`。行与行之间是 `divider`。
     var tableHeaderRule: Color?
+    /// 列表内容离列表左边界多远（符号在这一截里靠右，和内容之间空 8）。nil = 按最宽的符号留位置（符号贴左、往里 4）。
+    var listIndent: CGFloat?
+    /// 引用块的文字离竖线左边多远（竖线宽 3 也在里面）。nil = 13（竖线 3 + 空 10）。
+    var quoteIndent: CGFloat?
+    /// 表格上面的空（只认排进文本视图的开放式表格）。nil = 同 `blockSpacing`。
+    var tableSpacing: CGFloat?
+    /// 带顶栏的代码块（`ChatCodeBlock`，只 Mac）的字号、行高、内边距、圆角；nil = 它自己的默认值（侧栏对话）。
+    var codeBlock: CodeBlockMetrics?
+
+    nonisolated struct CodeBlockMetrics: Equatable {
+        var fontSize: CGFloat
+        /// 行高是字号的几倍。
+        var lineHeight: CGFloat
+        var padding: CGFloat
+        var cornerRadius: CGFloat
+    }
+}
+
+/// 列表的排法（两端的 `MDBlockView.listView` 与 Mac 的 `MarkdownAttributedBuilder` 共用）：整体往里 4，符号和内容之间空 8。
+nonisolated enum MarkdownListLayout {
+    static let inset: CGFloat = 4
+    static let markerGap: CGFloat = 8
+}
+
+/// markdown-core（`vendor/markdown-core`，会话记录以后的 Metal 渲染）的版式比例：间距、缩进、代码与表格的大小都是正文字号的倍数，
+/// 照它的 `src/base/base.odin` 的 `metrics` 与 `src/layout/layout.odin` 的常量。记录现在的排版（TextKit / SwiftUI）
+/// 按同一组比例推导（`MarkdownStyle.withBodyRatios`），换成 Metal 之后两条路看起来一样。
+nonisolated enum MarkdownBodyRatios {
+    /// 段前（段落与段落之间）。
+    static let paragraph: CGFloat = 0.8
+    /// 列表项之间。
+    static let listItem: CGFloat = 0.2
+    /// 列表一层的缩进。
+    static let listIndent: CGFloat = 1.6
+    /// 引用一层的缩进。
+    static let quoteIndent: CGFloat = 1.5
+    /// 表格上面的空。
+    static let largeBlock: CGFloat = 1.6
+    /// 代码（行内与代码块）的字号。
+    static let codeSize: CGFloat = 0.9
+    /// 代码块的行高（代码字号的倍数）。
+    static let codeLineHeight: CGFloat = 1.3
+    /// 标题上面的空 = 正文 × 0.6 + 标题字号 × 0.5（`layout.odin` 的 `space_above`）。
+    static let headingAboveBody: CGFloat = 0.6
+    static let headingAboveSelf: CGFloat = 0.5
+    /// 表格格子的内边距：左右、上下。
+    static let cellPaddingX: CGFloat = 0.75
+    static let cellPaddingY: CGFloat = 0.5
+    /// 代码块的内边距、圆角（点，不随字号）。
+    static let codePadding: CGFloat = 16
+    static let codeRadius: CGFloat = 16
+}
+
+extension MarkdownStyle {
+    /// 按正文字号推导间距、缩进、代码与表格的大小（`MarkdownBodyRatios`）。正文字号、行距（`lineSpacing`）、标题字号由调用方先定好。
+    ///
+    /// markdown-core 的空是在「行框」之间量的：行框 = 正文 × 行高倍数，字在行框里上下居中。这里的间距是在字本身的行高之间量的
+    /// （TextKit 段前距 = 间距 − 行距，SwiftUI 的 `VStack` 间距），行框比字多出的那截就是 `lineSpacing`。所以两段文字之间
+    /// 要再加一份 `lineSpacing`（上一段的下半截、下一段的上半截），文字与表格之间加半份。
+    func withBodyRatios(body: CGFloat) -> MarkdownStyle {
+        typealias R = MarkdownBodyRatios
+        var style = self
+        let leading = lineSpacing
+        style.blockSpacing = body * R.paragraph + leading
+        style.listItemSpacing = body * R.listItem + leading
+        // 标题：markdown-core 在标题上面空「正文 × 0.6 + 标题 × 0.5」，这里多留的空 = 那一截 − 段间距。
+        // 大标题按 h2 算（记录里最常见的节标题），小标题按 h3。
+        func headingExtra(_ level: Int) -> CGFloat {
+            let size = headingSizes[min(level - 1, headingSizes.count - 1)]
+            let above = body * R.headingAboveBody + size * R.headingAboveSelf + leading / 2
+            return max(0, (above - style.blockSpacing).rounded())
+        }
+        style.headingTopSpacing = (major: headingExtra(2), minor: headingExtra(3))
+        style.listIndent = body * R.listIndent
+        style.quoteIndent = body * R.quoteIndent
+        style.tableSpacing = body * R.largeBlock + leading / 2
+        style.tableCellPadding = (vertical: body * R.cellPaddingY, horizontal: body * R.cellPaddingX)
+        style.inlineCodeFont = .system(size: body * R.codeSize, design: .monospaced)
+        style.codeBlock = CodeBlockMetrics(fontSize: body * R.codeSize, lineHeight: R.codeLineHeight,
+                                           padding: R.codePadding, cornerRadius: R.codeRadius)
+        return style
+    }
 }

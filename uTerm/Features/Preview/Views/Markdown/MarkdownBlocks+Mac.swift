@@ -42,47 +42,44 @@ extension MarkdownStyle {
     }()
 
     /// Code 标签页的记录（`AgentTranscriptMarkdown` 的默认值）：正文 14（`AgentTranscriptStyle.proseFont`），
-    /// 行距、段距、列表项之间留出呼吸（行高 1.5）。记录一段常常很长、带标题、列表和表格，挤在一起读不下去
-    /// （2026-11-29、2026-12-11 用户三次反馈「太挤」「字太小」）。行内代码小一号、底色左右留空；表格行高放宽；
-    /// 标题都不小于正文。
+    /// 行高 21（1.5 倍）。记录一段常常很长、带标题、列表和表格，挤在一起读不下去（2026-11-29、2026-12-11 用户三次反馈
+    /// 「太挤」「字太小」）。段距、列表、引用、表格、代码的大小按 markdown-core 的「正文字号倍数」推导
+    /// （`withBodyRatios`，2026-12-12 用户定：和以后的 Metal 渲染对齐）；标题都不小于正文。
     static let transcript: MarkdownStyle = {
         var style = MarkdownStyle.chat
         // 正文 14pt、行高 21（SF Pro 14pt 本身行高 17，再加 4）：照 Claude Code Desktop（正文 14/20、长文 1.4～1.6 倍），
-        // 取 1.5 倍（2026-12-12 用户定「14 配 21」）。原来 14.5pt 加 7 的行距约 24，偏松。段距、列表间距跟着收一点。
+        // 取 1.5 倍（2026-12-12 用户定「14 配 21」）。
         style.headingSizes = [20, 17.5, 16, 14.5, 14, 14]
-        style.headingTopSpacing = (major: 18, minor: 10)
-        style.blockSpacing = 14
-        style.listItemSpacing = 8
         style.lineSpacing = 4
-        style.inlineCodeFont = .system(size: 13, design: .monospaced)
+        style = style.withBodyRatios(body: transcriptBodySize)
         style.inlineCodePadding = 4
-        // 表格、图片的圆角跟代码块（`ChatCodeBlock`）一样圆，不显得方正（2026-12-11 用户报「太方正」）。
-        style.cornerRadius = 10
+        // 表格、图片的圆角跟代码块一样圆，不显得方正（2026-12-11 用户报「太方正」）。
+        style.cornerRadius = style.codeBlock?.cornerRadius ?? style.cornerRadius
         // 代码块、表头不垫灰底，只留边框与分隔线（2026-12-11 用户定：记录里的内容块用边框，不用灰底）。行内代码照旧垫底。
         style.codeBlockBackground = .clear
         style.tableHeaderBackground = .clear
         // 行内代码的底色淡一档（表格里一格一块，深了一片灰），表格里的也画成圆角小块。
         style.inlineCodeBackground = UD.inputBgSoft
         style.tableCodeChips = true
-        // 表格照 Codex：开放式、字小一号（正文的 0.875）。
+        // 表格照 Codex：开放式、字小一号（正文的 0.875）。格子的内边距按正文推导（上下 0.5、左右 0.75，列间是两份左右）。
         style.opensTables = true
         style.tableFontSize = 12.25
         style.tableHeaderRule = UD.borderHi
         style.divider = UD.border
-        style.tableCellPadding = (vertical: 8, horizontal: 12)
         return style
     }()
 
-    /// 控制台的聊天（工作流的报告、计划）：比记录读得久，字大一号、行距与段距再放宽。
-    /// 正文字号由外面的 `.font` 给（`ConsoleMarkdown`），这里管间距；标题都不小于正文的 14。
+    /// 记录的正文字号（同 `AgentTranscriptStyle.proseFont`）。
+    static let transcriptBodySize: CGFloat = 14
+
+    /// 控制台的聊天（工作流的报告、计划）：比记录读得久，标题大一号、行距再放宽。
+    /// 正文字号由外面的 `.font` 给（`ConsoleMarkdown.fontSize`），间距照记录的比例按它和这里的行距重新推导；标题都不小于正文的 14。
     static let console: MarkdownStyle = {
         var style = MarkdownStyle.transcript
         style.headingSizes = [22, 19, 17, 15, 14, 14]
-        style.headingTopSpacing = (major: 14, minor: 8)
-        style.blockSpacing = 14
-        style.listItemSpacing = 7
         style.lineSpacing = 6.5
-        style.inlineCodeFont = .system(size: 13, design: .monospaced)
+        style = style.withBodyRatios(body: ConsoleMarkdown.fontSize)
+        style.cornerRadius = style.codeBlock?.cornerRadius ?? style.cornerRadius
         return style
     }()
 }

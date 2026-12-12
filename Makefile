@@ -63,7 +63,7 @@ BUILD_NUMBER_ARG = UTERM_BUILD_NUMBER=$(BUILD_NUMBER)
 
 .PHONY: help gallery gallery-diff test-fast test-relay-e2e test-weak-network relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
-	engine engine-build check-engine holder test-holder test-holder-e2e build test test-mobile check-cli check-skills check-cloudkit-schema clean install \
+	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e build test test-mobile check-cli check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
 
 help::
@@ -74,6 +74,7 @@ help::
 	@printf '%s\n' '  make set-version VERSION=x.y.z         Set the semantic version'
 	@printf '%s\n' '  make bump-patch|bump-minor|bump-major  Increment the semantic version'
 	@printf '%s\n' '  make engine                            Put the Ghostty xcframeworks into vendor/libghostty-spm/BinaryTarget'
+	@printf '%s\n' '  make mdcore                            Put MDCore.xcframework (vendor/markdown-core) into Packages/MarkdownCore/BinaryTarget'
 	@printf '%s\n' '  make build                             Build the macOS app in Release mode'
 	@printf '%s\n' '  make test                              Run tests with xcodebuild'
 	@printf '%s\n' '  make test-mobile                       Run uTermMobileTests on an iOS Simulator'
@@ -163,6 +164,26 @@ engine-build:
 check-engine:
 	@scripts/fetch-ghostty-engine.sh --check
 
+# Markdown 核心（vendor/markdown-core，会话记录以后的 Metal 渲染）：MDCore.xcframework 不进版本库，按
+# vendor/markdown-core/MDCORE.lock 取 zip、校验 sha256、解到 Packages/MarkdownCore/BinaryTarget/；已是清单要的那一份（或本机
+# 用同一份源码现编过）时什么都不做，所以和 engine 一样挂在每个会编工程的目标前面。zip 从 UTERM_MDCORE_ARTIFACTS=<目录> 取
+# （维护者的目录在 internal/config.mk）；取不到 zip、或源码和出 zip 时的不一样（fetch 脚本退出码 3）就用 Odin 现编
+# （约 1 分钟，要 brew install odin），设 UTERM_MDCORE_NO_BUILD=1 就不退、直接失败。
+mdcore:
+	@rc=0; scripts/fetch-mdcore.sh || rc=$$?; \
+	if [ $$rc -eq 3 ] && [ -z "$$UTERM_MDCORE_NO_BUILD" ]; then \
+		echo "取不到 Markdown 核心的 zip，改为从源码现编（make mdcore-build）"; \
+		scripts/build-mdcore.sh; \
+	else exit $$rc; fi
+
+# 从 vendor/markdown-core 现编，装进 BinaryTarget/。出 zip：make mdcore-build MDCORE_BUILD_ARGS='--pack <目录>'。
+mdcore-build:
+	@scripts/build-mdcore.sh $(MDCORE_BUILD_ARGS)
+
+# 只核不取。
+check-mdcore:
+	@scripts/fetch-mdcore.sh --check
+
 # 主机上的会话保持进程（holder/，Go）：编出 linux amd64 / arm64，压好放进 App 的资源目录（不进版本库）。
 # 源码没变时什么都不做，所以和 engine 一样挂在每个会编工程的目标前面。需要 Go。
 holder:
@@ -176,7 +197,7 @@ test-holder:
 test-holder-e2e:
 	holder/scripts/e2e.sh
 
-build: engine holder
+build: engine mdcore holder
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -186,7 +207,7 @@ build: engine holder
 		$(SIGNING_ARGS) \
 		build
 
-test: engine holder
+test: engine mdcore holder
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -196,7 +217,7 @@ test: engine holder
 		test
 
 # 并行全量，失败用例再串行复核一遍，见 scripts/test-parallel.sh。
-test-fast: engine holder
+test-fast: engine mdcore holder
 	scripts/test-parallel.sh "$(SCHEME)" "$(DESTINATION)" "$(TEST_WORKERS)" \
 		-project "$(PROJECT)" \
 		-configuration "$(TEST_CONFIGURATION)" \
@@ -205,7 +226,7 @@ test-fast: engine holder
 		$(PACKAGE_ARGS)
 
 # 起一个真实的 uterm-relay 跑经它的端到端用例。中继自身的测试：cd relay && GOWORK=off go test ./...
-test-relay-e2e: engine holder
+test-relay-e2e: engine mdcore holder
 	scripts/test-relay-e2e.sh \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -215,7 +236,7 @@ test-relay-e2e: engine holder
 		-enableCodeCoverage NO \
 		$(PACKAGE_ARGS)
 
-test-weak-network: engine holder
+test-weak-network: engine mdcore holder
 	scripts/test-weak-network.sh \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -245,7 +266,7 @@ relay-dist:
 	@[ -n "$(UTERM_RELAY_BASE_URL)" ] || printf '%s\n' "note: UTERM_RELAY_BASE_URL is empty; install.sh will ask for it at run time."
 	@printf '%s\n' "Built uterm-relay $(RELAY_VERSION) in $(RELAY_DIST)"
 
-test-mobile-fast: engine holder
+test-mobile-fast: engine mdcore holder
 	scripts/test-parallel.sh "$(MOBILE_SCHEME)" "$(MOBILE_DESTINATION)" "$(MOBILE_TEST_WORKERS)" \
 		-project "$(PROJECT)" \
 		-configuration "$(TEST_CONFIGURATION)" \
@@ -256,7 +277,7 @@ test-mobile-fast: engine holder
 # iOS/iPadOS：宿主是 uTermMobile.app，跑在模拟器上。测试 bundle 靠 TEST_HOST 取符号，
 # Frameworks 阶段是空的（见 uTermMobileTests/README.md）。
 # 不要加 CODE_SIGNING_ALLOWED=NO —— 模拟器走 ad-hoc 签名，entitlements 不挡路。
-test-mobile: engine holder
+test-mobile: engine mdcore holder
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(MOBILE_SCHEME)" \
@@ -284,7 +305,7 @@ $(SYNC_STRINGS_TOOL): scripts/sync-strings.swift
 	mkdir -p "$(dir $@)"
 	swiftc -O -o "$@" "$<"
 
-sync-strings-build: engine holder
+sync-strings-build: engine mdcore holder
 	xcodebuild build -quiet \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -325,7 +346,7 @@ check-cli:
 # 技能构建产物闸：app 包内 Resources/Skills/ 下的文档（SKILL.md 与 references）与两份 utermctl 必须与仓库文件
 # 逐字节一致（构建阶段「Copy utermctl CLI and Skills」没漏、没坏），外加安装 / 自动对齐的
 # 行为测试 —— 只有这两个测试类挡着。发版前跑一次（release skill 已接进去）。
-check-skills: check-cli engine holder
+check-skills: check-cli engine mdcore holder
 	xcodebuild build-for-testing \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -352,7 +373,7 @@ GALLERY_DIR ?= $(BUILD_DIR)/ui-gallery/latest
 GALLERY_RESULT := $(BUILD_DIR)/ui-gallery/run.xcresult
 GALLERY_FILTER ?=
 GALLERY_ARTIFACT ?=
-gallery: engine holder
+gallery: engine mdcore holder
 	rm -rf "$(GALLERY_DIR)" "$(GALLERY_RESULT)" && mkdir -p "$(GALLERY_DIR)"
 	xcodebuild build-for-testing \
 		-project "$(PROJECT)" \

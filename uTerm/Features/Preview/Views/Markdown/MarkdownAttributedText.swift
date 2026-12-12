@@ -79,12 +79,17 @@ nonisolated struct MarkdownTextKitStyle: Hashable {
     /// 行内代码底色左右各让出的空（`MarkdownStyle.inlineCodePadding`）。
     var inlineCodePadding: CGFloat
     var quoteBar: NSColor
+    /// 列表内容的缩进、引用的缩进、表格上面的空（`MarkdownStyle` 的同名项）；nil = 原来的排法。
+    var listIndent: CGFloat?
+    var quoteIndent: CGFloat?
+    var tableSpacing: CGFloat?
     /// 正文里的文件路径也做成链接（`EnvironmentValues.markdownPathLinks`）。
     var pathLinks: Bool
     /// 开放式表格（`MarkdownStyle.opensTables`）排进文本视图时的字体、间距与线；nil = 表格不排进文本视图。
     var table: Table?
 
-    /// 数值同 `MDBlockView.openTableView`：表头上下 0.5 em、格子上下 0.625 em、列间 1.5 em，代码是旁边字的 0.92。
+    /// 数值同 `MDBlockView.openTableView`：上下内边距、列间按 `MarkdownStyle.tableCellPadding`（列间是两份左右内边距），
+    /// 代码是旁边字的 0.92。
     struct Table: Hashable {
         var font: NSFont
         var headerFont: NSFont
@@ -120,14 +125,18 @@ nonisolated struct MarkdownTextKitStyle: Hashable {
         inlineCodeBackground = color(style.inlineCodeBackground)
         inlineCodePadding = style.inlineCodePadding
         quoteBar = color(style.border)
+        listIndent = style.listIndent
+        quoteIndent = style.quoteIndent
+        tableSpacing = style.tableSpacing
         self.pathLinks = pathLinks
         if style.opensTables {
             let size = style.tableFontSize ?? bodyFont.pointSize
             table = Table(font: .monospacedDigitSystemFont(ofSize: size, weight: .regular),
                           headerFont: .monospacedDigitSystemFont(ofSize: size, weight: .semibold),
                           codeFont: .monospacedSystemFont(ofSize: size * 0.92, weight: .regular),
-                          gutter: (size * 1.5).rounded(), headerPadding: (size * 0.5).rounded(),
-                          cellPadding: (size * 0.625).rounded(),
+                          gutter: (style.tableCellPadding.horizontal * 2).rounded(),
+                          headerPadding: style.tableCellPadding.vertical.rounded(),
+                          cellPadding: style.tableCellPadding.vertical.rounded(),
                           headerRule: color(style.tableHeaderRule ?? style.border), rule: color(style.divider))
         }
     }
@@ -164,9 +173,9 @@ struct MarkdownAttributedBuilder {
     /// 前面那个垫字之前再放一个零宽空格（U+200B），不带底色、不占宽：代码前面照样能折行，不然中文里代码前一个字会被一起拽到下一行。
     nonisolated static let inlineCodeBreak = "\u{200B}"
     private static let quoteIndent: CGFloat = 13
-    /// 列表：整体往里 4，符号和内容之间空 8（同 `MDBlockView.listView`）。
-    private static let listInset: CGFloat = 4
-    private static let markerGap: CGFloat = 8
+    /// 列表：整体往里、符号和内容之间的空（同 `MDBlockView.listView`）。
+    private static let listInset = MarkdownListLayout.inset
+    private static let markerGap = MarkdownListLayout.markerGap
 
     private let style: MarkdownTextKitStyle
     private let output = NSMutableAttributedString()
@@ -216,7 +225,7 @@ struct MarkdownAttributedBuilder {
         case let quote as BlockQuote:
             let outer = indent
             quoteBars.append(indent)
-            indent += Self.quoteIndent
+            indent += style.quoteIndent ?? Self.quoteIndent
             blocks(Array(quote.blockChildren), spacing: style.blockSpacing)
             quoteBars.removeLast()
             indent = outer
@@ -235,7 +244,8 @@ struct MarkdownAttributedBuilder {
         let rows = [Array(markup.head.cells)] + markup.body.rows.map { Array($0.cells) }
         let columns = rows.map(\.count).max() ?? 0
         guard columns > 0 else { return }
-        let gap = pendingGap
+        // 前面有字时表格上面空得多一些（`MarkdownStyle.tableSpacing`）；一段的开头是表格时照旧（上面的空归外面的 `VStack`）。
+        let gap = output.length > 0 ? style.tableSpacing ?? pendingGap : pendingGap
         pendingGap = 0
 
         let table = NSTextTable()
@@ -296,14 +306,18 @@ struct MarkdownAttributedBuilder {
 
     private mutating func list(_ items: [ListItem], ordered: Bool) {
         let labels = items.indices.map { ordered ? "\($0 + 1)." : "•" }
-        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: style.bodyFont]).width }.max() ?? 0
+        let widths = labels.map { ($0 as NSString).size(withAttributes: [.font: style.bodyFont]).width }
+        let widest = widths.max() ?? 0
         let outer = indent
         let markerX = outer + Self.listInset
         indent = markerX + widest.rounded(.up) + Self.markerGap
+        // 给了缩进（`MarkdownStyle.listIndent`）：内容在这一截之后（符号太宽时再往里），符号靠右、和内容之间空 `markerGap`。
+        if let listIndent = style.listIndent { indent = max(indent, (outer + listIndent).rounded()) }
         for (index, item) in items.enumerated() {
             if index > 0 { pendingGap = style.listItemSpacing }
             let waiting = markers.count
-            markers.append((labels[index], markerX))
+            let x = style.listIndent == nil ? markerX : (indent - Self.markerGap - widths[index]).rounded(.down)
+            markers.append((labels[index], x))
             blocks(Array(item.blockChildren), spacing: style.listItemSpacing)
             // 空的列表项：符号也要写出来。
             if markers.count > waiting { paragraph(NSAttributedString(), allowsEmpty: true) }

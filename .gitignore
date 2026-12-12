@@ -43,3 +43,6 @@ Config/Local.xcconfig
 # internal/setup.sh 建的符号链接：发版 skill、内部 CLAUDE 说明
 .claude/skills/release
 CLAUDE.local.md
+
+# Markdown 核心（vendor/markdown-core）的二进制不进版本库：make mdcore 按 vendor/markdown-core/MDCORE.lock 取或现编到这里
+Packages/MarkdownCore/BinaryTarget/

@@ -1,0 +1,13 @@
+--- a/build.sh
++++ b/build.sh
+@@ -70,7 +70,10 @@
+         x86_64) target=darwin_amd64 ;;
+         *) echo "error: the Markdown core has no build for $arch" >&2; exit 1 ;;
+     esac
++    # uTerm patch 0001: keep only file names in source code locations, so
++    # the library carries no paths of the machine that built it.
+     odin build "$WORK/src" -build-mode:static -no-entry-point -o:speed \
++        -source-code-locations:filename \
+         -target:"$target" -minimum-os-version:"$MIN_OS" -out:"$WORK/odin-$arch.a"
+     # The parser, with its public names changed so that a host app with
+     # its own copy has no symbol conflict.

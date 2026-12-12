@@ -48,6 +48,7 @@
 		555353484B49540000000012 /* USSHKit in Frameworks */ = {isa = PBXBuildFile; productRef = 555353484B49540000000002 /* USSHKit */; };
 		5549505345430000000000A2 /* UIPSecKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5549505345430000000000A1 /* UIPSecKit */; };
 		55535348535441434B000011 /* USSHStack in Frameworks */ = {isa = PBXBuildFile; productRef = 55535348535441434B000001 /* USSHStack */; };
+		4D44434F5245000000000011 /* MarkdownCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4D44434F5245000000000001 /* MarkdownCore */; };
 		55535348535441434B000012 /* USSHStack in Frameworks */ = {isa = PBXBuildFile; productRef = 55535348535441434B000002 /* USSHStack */; };
 		55535348535441434B000013 /* USSHStack in Embed Frameworks */ = {isa = PBXBuildFile; productRef = 55535348535441434B000001 /* USSHStack */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		55535348535441434B000014 /* USSHStack in Frameworks */ = {isa = PBXBuildFile; productRef = 55535348535441434B000003 /* USSHStack */; };
@@ -917,6 +918,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				55535348535441434B000011 /* USSHStack in Frameworks */,
+				4D44434F5245000000000011 /* MarkdownCore in Frameworks */,
 				5544455349474E0000000011 /* UDesignKit in Frameworks */,
 				5550414E45540000000011 /* UPaneTree in Frameworks */,
 				4147454E544B495400000011 /* AgentKit in Frameworks */,
@@ -1238,6 +1240,7 @@
 				55535348535441434B000020 /* Embed Frameworks */,
 				CFCFCFCF000000000000F0F1 /* Set Build Number */,
 				CFCFCFCF000000000000F0F5 /* Copy utermctl CLI and Skills */,
+				4D44434F52450000000000B0 /* Copy Markdown Core Licenses */,
 				DBBA0F7D575A176953DE3806 /* Embed Background Login Item */,
 				5348454C4C0000000000000C /* Embed Shell Agent */,
 			);
@@ -1260,6 +1263,7 @@
 			name = uTerm;
 			packageProductDependencies = (
 				55535348535441434B000001 /* USSHStack */,
+				4D44434F5245000000000001 /* MarkdownCore */,
 				5544455349474E0000000001 /* UDesignKit */,
 				5550414E45540000000001 /* UPaneTree */,
 				4147454E544B495400000001 /* AgentKit */,
@@ -1411,6 +1415,7 @@
 				5A53544400000000000000A0 /* XCLocalSwiftPackageReference "vendor/uterm-zstd" */,
 				4748535400000000000000A0 /* XCLocalSwiftPackageReference "vendor/libghostty-spm" */,
 				55535348535441434B0000A0 /* XCLocalSwiftPackageReference "Packages/USSHStack" */,
+				4D44434F52450000000000A0 /* XCLocalSwiftPackageReference "Packages/MarkdownCore" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 85D6BEF02FBC4E7E00FC90D8 /* Products */;
@@ -1689,6 +1694,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "# build = git commit count + Config/BuildNumberOffset (offset exists because a 2026-09-11 history rewrite dropped merge commits below an already-published build; only ever raise it).\n# UTERM_BUILD_NUMBER (the Makefile passes it) pins one number for the whole build: every target runs this phase at its own time, so a commit landing mid-build used to stamp the app and its embedded helpers differently.\nif [ -n \"${UTERM_BUILD_NUMBER:-}\" ]; then\n  buildNumber=\"$UTERM_BUILD_NUMBER\"\nelse\n  count=$(git -C \"$SRCROOT\" rev-list --count HEAD 2>/dev/null || echo 1)\n  offset=$(cat \"$SRCROOT/Config/BuildNumberOffset\" 2>/dev/null || echo 0)\n  buildNumber=$((count + offset))\nfi\nplist=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\nif [ -f \"$plist\" ]; then\n  /usr/libexec/PlistBuddy -c \"Set :CFBundleVersion $buildNumber\" \"$plist\"\nfi\n";
+		};
+		4D44434F52450000000000B0 /* Copy Markdown Core Licenses */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Markdown Core Licenses";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n# The Markdown core (vendor/markdown-core) is linked into the app: its licenses ship with it.\n# MIT asks for the notice in every copy; the KaTeX fonts compiled into it are under the SIL OFL 1.1,\n# which asks for the copyright notice and the license text with every copy of the fonts.\nsrc=\"${SRCROOT}/vendor/markdown-core\"\ndst=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Licenses/markdown-core\"\nmkdir -p \"$dst\"\nput() {\n  cmp -s \"$1\" \"$dst/$2\" || /bin/cp -f \"$1\" \"$dst/$2\"\n  /bin/chmod 644 \"$dst/$2\"\n}\nput \"$src/LICENSE\" markdown-core-LICENSE.txt\nput \"$src/pkg/md4c/LICENSE.md\" md4c-LICENSE.txt\nput \"$src/pkg/diagram/LICENSE\" pele-LICENSE.txt\nput \"$src/extensions/syntax/LICENSE\" highlight.js-LICENSE.txt\nput \"$src/pkg/ratex/licenses/RaTeX-LICENSE.txt\" RaTeX-LICENSE.txt\nput \"$src/pkg/ratex/licenses/KaTeX-fonts-NOTICE.txt\" KaTeX-fonts-NOTICE.txt\nput \"$src/pkg/ratex/licenses/SIL-OFL-1.1.txt\" SIL-OFL-1.1.txt\n";
 		};
 		CFCFCFCF000000000000F0F5 /* Copy utermctl CLI and Skills */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -2650,6 +2674,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/USSHStack;
 		};
+		4D44434F52450000000000A0 /* XCLocalSwiftPackageReference "Packages/MarkdownCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MarkdownCore;
+		};
 		5A53544400000000000000A0 /* XCLocalSwiftPackageReference "vendor/uterm-zstd" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "vendor/uterm-zstd";
@@ -2954,6 +2982,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 5541504B0000000000000000 /* XCRemoteSwiftPackageReference "uAppKit" */;
 			productName = USSHKit;
+		};
+		4D44434F5245000000000001 /* MarkdownCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4D44434F52450000000000A0 /* XCLocalSwiftPackageReference "Packages/MarkdownCore" */;
+			productName = MarkdownCore;
 		};
 		55535348535441434B000001 /* USSHStack */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -174,7 +174,11 @@ final class MarkdownSelectableTextTests: XCTestCase {
         let outer = try paragraphStyle(text, at: "外层"), inner = try paragraphStyle(text, at: "里层")
         XCTAssertGreaterThan(outer.headIndent, outer.firstLineHeadIndent, "折行的那几行比符号靠里")
         XCTAssertEqual(outer.tabStops.first?.location, outer.headIndent, "符号后面跳到内容的左边界")
-        XCTAssertEqual(inner.firstLineHeadIndent, outer.headIndent + 4, accuracy: 0.01, "里层的符号在外层内容下面再进去一点")
+        let indent = try XCTUnwrap(MarkdownStyle.console.listIndent)
+        XCTAssertEqual(outer.headIndent, indent.rounded(), accuracy: 0.01, "内容在一层缩进处（正文 × 1.6）")
+        XCTAssertEqual(inner.headIndent, outer.headIndent + indent.rounded(), accuracy: 0.01, "里层再进一层")
+        XCTAssertGreaterThan(inner.firstLineHeadIndent, outer.headIndent, "里层的符号在外层内容下面再进去一点")
+        XCTAssertEqual(inner.tabStops.first?.location, inner.headIndent, "符号靠右、后面跳到内容的左边界")
         XCTAssertEqual(try paragraphStyle(text, at: "后面").headIndent, 0)
     }
 

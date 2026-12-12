@@ -178,10 +178,12 @@ struct MDBlockView: View {
     private func listView(items: [ListItem], ordered: Bool) -> some View {
         VStack(alignment: .leading, spacing: style.listItemSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: MarkdownListLayout.markerGap) {
                     Text(verbatim: ordered ? "\(idx + 1)." : "•")
                         .font(style.bodyFont ?? inheritedFont)
                         .foregroundStyle(style.textMuted)
+                        // 给了缩进（`MarkdownStyle.listIndent`）：符号在这一截里靠右，内容从缩进处起（同 `MarkdownAttributedBuilder.list`）。
+                        .frame(minWidth: markerColumn, alignment: .trailing)
                     VStack(alignment: .leading, spacing: style.listItemSpacing) {
                         ForEach(Array(item.blockChildren.enumerated()), id: \.offset) { _, child in
                             MDBlockView(block: child, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
@@ -190,7 +192,13 @@ struct MDBlockView: View {
                 }
             }
         }
-        .padding(.leading, 4)
+        .padding(.leading, MarkdownListLayout.inset)
+    }
+
+    /// 列表符号那一列的宽度：缩进减去往里的 4 和符号后的空。没给缩进时 0（符号多宽占多宽）。
+    private var markerColumn: CGFloat {
+        guard let indent = style.listIndent else { return 0 }
+        return max(0, indent - MarkdownListLayout.inset - MarkdownListLayout.markerGap)
     }
 
     @ViewBuilder
@@ -202,7 +210,7 @@ struct MDBlockView: View {
                     MDBlockView(block: c, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
                 }
             }
-            .padding(.leading, 10)
+            .padding(.leading, (style.quoteIndent ?? 13) - 3)
             .foregroundStyle(style.textMuted)
         }
     }
@@ -216,11 +224,12 @@ struct MDBlockView: View {
         }
     }
 
-    /// 开放式表格（`MarkdownStyle.opensTables`）：数值照 Codex 聊天里的表格——表头上下 0.5 em、格子上下 0.625 em，
-    /// 列间 1.5 em，表头加粗、下面一道 `border`，行间一道更浅的线，最后一行下面不画。
+    /// 开放式表格（`MarkdownStyle.opensTables`）：样子照 Codex 聊天里的表格——上下内边距按 `tableCellPadding`，
+    /// 列间两份左右内边距，表头加粗、下面一道 `border`，行间一道更浅的线，最后一行下面不画。
     private func openTableView(_ tbl: MarkdownTable) -> some View {
         let size = style.tableFontSize ?? 14
-        let gutter = size * 1.5
+        let gutter = (style.tableCellPadding.horizontal * 2).rounded()
+        let padding = style.tableCellPadding.vertical.rounded()
         let rows = Array(tbl.body.rows)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: gutter) {
@@ -228,7 +237,7 @@ struct MDBlockView: View {
                     tableCell(cell).frame(maxWidth: .infinity, alignment: .leading).fontWeight(.semibold)
                 }
             }
-            .padding(.vertical, size * 0.5)
+            .padding(.vertical, padding)
             .overlay(alignment: .bottom) { Rectangle().fill(style.tableHeaderRule ?? style.border).frame(height: 1) }
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 HStack(alignment: .firstTextBaseline, spacing: gutter) {
@@ -236,7 +245,7 @@ struct MDBlockView: View {
                         tableCell(cell).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.vertical, size * 0.625)
+                .padding(.vertical, padding)
                 .overlay(alignment: .bottom) {
                     if index < rows.count - 1 { Rectangle().fill(style.divider).frame(height: 1) }
                 }

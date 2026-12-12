@@ -21,7 +21,7 @@ struct ChatCodeBlock: View {
 
     private var trimmed: String { code.trimmingCharacters(in: .newlines) }
     private var containerShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Self.containerCornerRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: style.codeBlock?.cornerRadius ?? Self.containerCornerRadius, style: .continuous)
     }
 
     var body: some View {
@@ -69,7 +69,8 @@ struct ChatCodeBlock: View {
             // 全窗的 tooltip 区域，一条回复里七八个代码块就是七八块常驻区域。
             .help(whenHovering: isHovering, String(localized: "拷贝代码"))
         }
-        .padding(.horizontal, 10)
+        // 语言名和下面的代码左边对齐。
+        .padding(.horizontal, style.codeBlock?.padding ?? ChatCodeBody.defaultPadding)
         .padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(style.border).frame(height: 1) }
     }
@@ -85,7 +86,7 @@ struct ChatCodeBlock: View {
 }
 
 /// 代码块的正文：流式中纯等宽，落定后高亮。输入只有代码、语言、是否流式、样式，父视图的悬停 / 拷贝状态变了不重算。
-private struct ChatCodeBody: View {
+struct ChatCodeBody: View {
     let code: String
     let language: String?
     let isStreaming: Bool
@@ -93,34 +94,49 @@ private struct ChatCodeBody: View {
     /// 这门语言的高亮查询在后台编译好了一次就加一：让 body 重算、换成上了色的。
     @State private var warmed = 0
 
+    /// 侧栏对话的代码块：字号 12、默认行高、内边距 10。记录的按正文推导（`MarkdownStyle.codeBlock`）。
+    static let defaultFontSize: CGFloat = 12
+    static let defaultPadding: CGFloat = 10
+
     var body: some View {
         let _ = warmed
+        let metrics = style.codeBlock
+        let size = metrics?.fontSize ?? Self.defaultFontSize
         ScrollView(.horizontal) {
             Group {
                 if isStreaming {
                     Text(code)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.system(size: size, design: .monospaced))
                         .foregroundStyle(style.textPrimary)
                 } else if CodeHighlighter.isReady(language: language) {
-                    Text(CodeHighlighter.attributed(code: code, language: language))
+                    Text(CodeHighlighter.attributed(code: code, language: language, size: metrics?.fontSize))
                 } else {
                     // 启动后第一次碰到这门语言：编译它的高亮查询要几十到几百毫秒（Swift 最慢），不在主线程上等——
                     // 打开一份带 Swift 代码块的记录曾为此卡住大半秒。先画不上色的（字体一样、大小不变），编译好再上色。
-                    Text(CodeHighlighter.plain(code))
+                    Text(CodeHighlighter.plain(code, size: metrics?.fontSize))
                         .task(id: language) {
                             await CodeHighlighter.warmUp(language: language)
                             warmed += 1
                         }
                 }
             }
+            .lineSpacing(metrics.map { Self.lineSpacing(size: $0.fontSize, lineHeight: $0.lineHeight) } ?? 0)
             // 代码和预格式化诊断依赖列对齐；窄侧边栏中应横向滚动，不应把行尾
             // emoji 折到下一行。
             .fixedSize(horizontal: true, vertical: false)
             .textSelection(.enabled)
-            .padding(10)
+            .padding(metrics?.padding ?? Self.defaultPadding)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // 代码永远从左往右排：从右到左的界面语言下也左起、横向滚动从行首开始（顶栏照常跟界面镜像）。
         .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+extension ChatCodeBody {
+    /// 行高到字号的 `lineHeight` 倍要在字本身的行高之外加多少行距（等宽字的自然行高约 1.2 倍）。
+    static func lineSpacing(size: CGFloat, lineHeight: CGFloat) -> CGFloat {
+        let font = CodeHighlighter.font(size: size)
+        return max(0, size * lineHeight - NSLayoutManager().defaultLineHeight(for: font))
     }
 }
