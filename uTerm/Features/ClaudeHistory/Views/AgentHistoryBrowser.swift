@@ -1787,6 +1787,8 @@ struct AgentTranscriptPane: View {
     var onOpenPart: (AgentHistorySessionFile) -> Void = { _ in }
 
     @Environment(\.agentHistoryHeaderDivider) private var showsHeaderDivider
+    /// 记录整份画成一个 Metal 文档（原型，默认关）。
+    @AppStorage(DefaultsKey.transcriptMetalRenderer) private var usesMetalRenderer = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1794,7 +1796,12 @@ struct AgentTranscriptPane: View {
             if showsHeaderDivider { Rectangle().fill(UD.border).frame(height: 1) }
             AgentTranscriptBanners(transcript: transcript, continuation: continuation,
                                    onJumpToLatest: onJumpToLatest, onOpenPart: onOpenPart)
-            AgentTranscriptMessages(transcript: transcript, onOpenSubagent: onOpenSubagent)
+            // 第一页回来之前（读取中、出错）照旧由 `AgentTranscriptMessages` 画那一行。
+            if usesMetalRenderer, !transcript.items.isEmpty {
+                AgentTranscriptMetalMessages(transcript: transcript)
+            } else {
+                AgentTranscriptMessages(transcript: transcript, onOpenSubagent: onOpenSubagent)
+            }
         }
     }
 

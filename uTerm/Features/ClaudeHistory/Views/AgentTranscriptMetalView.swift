@@ -1,0 +1,549 @@
+import AppKit
+import MarkdownCore
+import QuartzCore
+import SwiftUI
+
+/// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，阶段 3 的原型，只 Mac）。开关
+/// `DefaultsKey.transcriptMetalRenderer`（默认关、设置里没有，`defaults write` 打开），关着时照旧是 `AgentTranscriptMessages`。
+///
+/// 文档由 `AgentTranscriptDocument` 拼；这里只管宿主：`NSScrollView` 里一块和页面一样高的空视图（`TranscriptPageArea`）
+/// 接鼠标、给滚动条一个高度，上面盖一块和视口一样大的 `CAMetalLayer`（`TranscriptPageCanvas`）跟着滚动挪，核心往里画当前那一屏。
+/// 做法照上游 markdown-preview 的 `NativeRendererView`（MIT），只抄了排版、画帧、滚动、选字、⌘C、点链接这几样，
+/// 没有编辑（光标、输入法）、图片、图表、代码块的按钮。
+///
+/// 还没有的（阶段 4）：你说的话的气泡、工具行的图标与出错标记的样子、悬停按钮、子代理入口、搜索命中高亮、新消息提示、
+/// 跟随实时输出时的动画、右键菜单。
+struct AgentTranscriptMetalMessages: View {
+    let transcript: AgentTranscriptModel
+
+    var body: some View {
+        // 读这几样，条目变了（往前加页、接上新消息）SwiftUI 才来更新。
+        AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items)
+    }
+}
+
+private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
+    let transcript: AgentTranscriptModel
+    let items: [AgentTranscriptItem]
+    @Environment(\.openURL) private var openURL
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> AgentTranscriptMetalView {
+        let view = AgentTranscriptMetalView(frame: .zero)
+        let coordinator = context.coordinator
+        view.onLink = { [weak coordinator] link in coordinator?.linkClicked(link) }
+        view.onNearTop = { [weak coordinator] in coordinator?.nearTop() }
+        coordinator.view = view
+        return view
+    }
+
+    func updateNSView(_ view: AgentTranscriptMetalView, context: Context) {
+        context.coordinator.openURL = openURL
+        context.coordinator.update(transcript: transcript, items: items)
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var view: AgentTranscriptMetalView?
+        var openURL: OpenURLAction?
+        private weak var transcript: AgentTranscriptModel?
+        private var transcriptID: ObjectIdentifier?
+        private var items: [AgentTranscriptItem] = []
+        private var document: AgentTranscriptDocument?
+
+        func update(transcript: AgentTranscriptModel, items: [AgentTranscriptItem]) {
+            let id = ObjectIdentifier(transcript)
+            guard id != transcriptID || items != self.items, let view else { return }
+            let isNew = id != transcriptID
+            let expanded = isNew ? [] : document?.expanded ?? []
+            self.transcript = transcript
+            transcriptID = id
+            self.items = items
+            let layout = AgentTranscriptLayout(items: items) { transcript.subagentLink(for: $0) == nil }
+            let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: .current)
+            self.document = document
+            // 新打开的停在最后一条；接上了新消息、原来就在底下的跟着到底；往前加了一页的，核心把读者看着的字留在原处。
+            view.setMarkdown(document.markdown, isNewDocument: isNew, scrollsToEnd: isNew || view.isAtEnd)
+        }
+
+        func linkClicked(_ link: String) {
+            if let key = AgentTranscriptDocument.expansionKey(fromLink: link) {
+                guard var document, let edit = document.toggle(key) else { return }
+                self.document = document
+                view?.replace(edit)
+            } else if let url = URL(string: link) {
+                openURL?(url)
+            }
+        }
+
+        /// 滚到了顶上附近：往前读一页。
+        func nearTop() {
+            guard let transcript, !transcript.reachedStart, !transcript.isLoading else { return }
+            transcript.setFollowsTail(false)
+            Task { await transcript.loadEarlier() }
+        }
+    }
+}
+
+// MARK: - 宿主视图
+
+@MainActor
+final class AgentTranscriptMetalView: NSView {
+    /// 核心的渲染器。`deinit` 里要读，所以是 unsafe。
+    nonisolated(unsafe) private var ctx: UnsafeMutableRawPointer?
+    nonisolated(unsafe) private var renderLoop: AgentTranscriptRenderLoop!
+    private let scrollView = NSScrollView()
+    fileprivate let page = TranscriptPageArea()
+    private let canvas = TranscriptPageCanvas()
+    private(set) var hasDocument = false
+    private var laidOutSize = NSSize.zero
+    private var laidOutScale = 0.0
+    /// 下一次排版完停到末尾。
+    private var pendingEnd = false
+    private var styleIsStale = false
+    /// 用户自己滚过（滚轮、拖滚动条）：之后滚到顶上附近才往前读。打开时程序滚到底不算。
+    private var userScrolled = false
+    /// 字体要活到核心拿走为止（核心自己留一份引用）；留着也方便下一次给样式。
+    private var fonts: [NSFont] = []
+
+    /// 点了链接（文档里原样的目标）。
+    var onLink: ((String) -> Void)?
+    /// 用户滚到了页面顶上附近。
+    var onNearTop: (() -> Void)?
+    /// 这份文档的第一帧在主线程上画完的时刻（`CACurrentMediaTime`），探针量打开耗时用。换文档清零。
+    private(set) var firstFrameTime: CFTimeInterval?
+    /// 主线程上画了几帧（显示链接画的不算），测试用。
+    private(set) var mainThreadFrames = 0
+    /// ⌘C 写到哪块剪贴板（测试换成自己的，不动用户的剪贴板）。
+    var pasteboard: NSPasteboard = .general
+    /// 核心画的那一层（测试读回像素用）。
+    var canvasLayer: TranscriptMetalLayer { canvas.metalLayer }
+
+    /// 核心手里的 Markdown 原文。
+    var sourceText: String {
+        var length = 0
+        guard let source = mdcore_source(ctx, &length) else { return "" }
+        return String(decoding: UnsafeRawBufferPointer(start: source, count: length), as: UTF8.self)
+    }
+
+    /// 页面在文档坐标里的范围（顶和高）。
+    var pageFrame: NSRect { page.frame }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
+        renderLoop = AgentTranscriptRenderLoop(ctx: ctx)
+        renderLoop.didChangeLayout = { [weak self] in self?.updatePageArea() }
+        giveStyleToCore()
+
+        page.owner = self
+        scrollView.frame = bounds
+        scrollView.autoresizingMask = [.width, .height]
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.documentView = page
+        page.addSubview(canvas)
+        addSubview(scrollView)
+        placeCanvas()
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(pageDidScroll),
+                                               name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(userWillScroll),
+                                               name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        renderLoop.stop()
+        mdcore_destroy(ctx)
+    }
+
+    // MARK: 文档
+
+    /// 换上一篇 Markdown。同一份记录的新文字（接上了新消息、往前加了一页）核心只重排变了的块、留住读者的位置；
+    /// `isNewDocument` 是另一份记录：清掉选区。`scrollsToEnd`：排完停到末尾。
+    func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool) {
+        var text = markdown
+        text.makeContiguousUTF8()
+        text.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { chars in
+                if let base = chars.baseAddress {
+                    mdcore_set_markdown(ctx, base, chars.count)
+                } else {
+                    "".withCString { mdcore_set_markdown(ctx, $0, 0) }
+                }
+            }
+        }
+        if isNewDocument {
+            mdcore_select_none(ctx)
+            firstFrameTime = nil
+            userScrolled = false
+        }
+        hasDocument = true
+        if scrollsToEnd { pendingEnd = true }
+        relayout(force: true)
+    }
+
+    /// 换掉文档里的一段（展开、收起一行）。
+    func replace(_ edit: AgentTranscriptDocument.Edit) {
+        var text = edit.text
+        text.makeContiguousUTF8()
+        text.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { chars in
+                "".withCString { empty in
+                    mdcore_replace_text(ctx, edit.start, edit.end, chars.baseAddress ?? empty, chars.count)
+                }
+            }
+        }
+        setNeedsDraw()
+    }
+
+    /// 视口停在页面底上（差几个点也算）。
+    var isAtEnd: Bool {
+        guard hasDocument else { return true }
+        return scrollY >= page.frame.maxY - visibleHeight - 4
+    }
+
+    // MARK: 排版与画帧
+
+    private var scrollY: CGFloat { scrollView.contentView.bounds.origin.y }
+    private var visibleHeight: CGFloat { scrollView.contentView.bounds.height }
+    private var hasPageToDraw: Bool { hasDocument && window != nil && bounds.width > 0 && bounds.height > 0 }
+
+    private func clamped(_ y: CGFloat) -> CGFloat {
+        Self.clamped(y, top: page.frame.minY, height: page.frame.height, viewHeight: visibleHeight)
+    }
+
+    nonisolated private static func clamped(_ y: CGFloat, top: CGFloat, height: CGFloat, viewHeight: CGFloat) -> CGFloat {
+        min(max(top, y), max(top, top + height - viewHeight))
+    }
+
+    /// 画布盖在页面露出来的那一块上，和视图一样大，跟着滚动挪，在屏幕上不动。
+    private func placeCanvas() {
+        let frame = NSRect(x: 0, y: scrollY, width: bounds.width, height: bounds.height)
+        if canvas.frame != frame { canvas.frame = frame }
+    }
+
+    @objc private func pageDidScroll() {
+        placeCanvas()
+        mdcore_note_scroll(ctx, scrollY)
+        setNeedsDraw()
+        if userScrolled, hasDocument, scrollY - page.frame.minY < 600 { onNearTop?() }
+    }
+
+    @objc private func userWillScroll() {
+        userScrolled = true
+    }
+
+    private func setNeedsDraw() {
+        guard hasPageToDraw else { return }
+        renderLoop.requestFrame(at: scrollY)
+    }
+
+    /// 页面在核心里的范围（顶和高）给滚动视图。核心排了估高的部分后，顶不一定是 0，露着的字的位置不变。
+    fileprivate func updatePageArea() {
+        var top = 0.0, height = 0.0
+        _ = mdcore_page_area(ctx, &top, &height)
+        let frame = NSRect(x: 0, y: top, width: bounds.width, height: max(height, visibleHeight, 1))
+        guard page.frame != frame else { return }
+        page.frame = frame
+        page.setBoundsOrigin(frame.origin)
+        placeCanvas()
+    }
+
+    /// 把尺寸给核心、画一帧。同一个尺寸不重复给。
+    private func relayout(force: Bool = false) {
+        if force { laidOutSize = .zero }
+        if styleIsStale {
+            styleIsStale = false
+            giveStyleToCore()
+            laidOutSize = .zero
+        }
+        guard hasPageToDraw else { return }
+        let scale = Double(window?.backingScaleFactor ?? 2)
+        guard bounds.size != laidOutSize || scale != laidOutScale else { return }
+        laidOutSize = bounds.size
+        laidOutScale = scale
+        let size = bounds.size
+        let offset = scrollY
+        let viewHeight = visibleHeight
+        let toEnd = pendingEnd
+        pendingEnd = false
+        drawNow { [ctx] in
+            mdcore_resize(ctx, size.width, size.height, scale)
+            // 停到末尾：先把最后几屏排准（没排过的部分高度是估的），底才是真的底。
+            if toEnd { mdcore_layout_end(ctx) }
+            var top = 0.0, height = 0.0
+            _ = mdcore_page_area(ctx, &top, &height)
+            return Self.clamped(toEnd ? top + height : offset, top: top, height: height, viewHeight: viewHeight)
+        }
+    }
+
+    /// 在主线程上马上画一帧（第一帧、新尺寸：要和窗口一起出现）。`before` 给要画的位置，滚动视图跟着去。
+    private func drawNow(before: (() -> Double?)? = nil) {
+        guard hasPageToDraw else { return }
+        mdcore_note_scroll(ctx, scrollY)
+        let drawn = renderLoop.frameNow(at: scrollY, before: before)
+        mainThreadFrames += 1
+        if firstFrameTime == nil { firstFrameTime = CACurrentMediaTime() }
+        updatePageArea()
+        if abs(drawn - scrollY) > 0.01 {
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(drawn)))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            if abs(drawn - scrollY) > 0.5 { setNeedsDraw() }
+        }
+    }
+
+    override func updateLayer() {}
+
+    override func layout() {
+        relayout()
+        super.layout()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        placeCanvas()
+        relayout()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        relayout()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(followDisplay),
+                                                   name: NSWindow.didChangeScreenNotification, object: window)
+            followDisplay()
+            relayout()
+        } else {
+            renderLoop.releaseDrawables()
+        }
+    }
+
+    @objc private func followDisplay() {
+        guard let number = window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return }
+        renderLoop.setDisplay(CGDirectDisplayID(number.uint32Value))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        styleIsStale = true
+        needsLayout = true
+    }
+
+    // MARK: 样式
+
+    /// 和现在的记录同一组数（`MarkdownStyle.transcript`、`AgentTranscriptStyle`）：正文 14、行高 21（1.5 倍），
+    /// 一栏最宽 780、两边至少留 28。核心画字不做字体平滑，是有意的（用户嫌平滑太粗）。
+    private func giveStyleToCore() {
+        let size = MarkdownStyle.transcriptBodySize
+        let body = NSFont.systemFont(ofSize: size)
+        let bold = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let heading = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let code = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        fonts = [body, bold, heading, code]
+        let appearance = effectiveAppearance
+        func resolved(_ color: NSColor) -> mdcore_color {
+            var result = mdcore_color(r: 0, g: 0, b: 0, a: 255)
+            appearance.performAsCurrentDrawingAppearance {
+                guard let rgb = color.usingColorSpace(.sRGB) else { return }
+                func byte(_ value: CGFloat) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
+                result = mdcore_color(r: byte(rgb.redComponent), g: byte(rgb.greenComponent), b: byte(rgb.blueComponent),
+                                      a: byte(rgb.alphaComponent))
+            }
+            return result
+        }
+        var style = mdcore_style()
+        style.body_size = Double(size)
+        style.line_height = 1.5
+        style.column_width = 780
+        style.page_padding = 28
+        style.text = resolved(.labelColor)
+        style.secondary = resolved(.secondaryLabelColor)
+        style.link = resolved(.linkColor)
+        style.code_background = resolved(.quaternarySystemFill)
+        style.code_border = resolved(.separatorColor)
+        style.code_block = resolved(.quinarySystemFill)
+        style.rule = resolved(.separatorColor)
+        style.quote_bar = resolved(.tertiaryLabelColor)
+        style.selection = resolved(.selectedTextBackgroundColor)
+        style.selection_edge = resolved(.controlAccentColor)
+        style.find = resolved(.findHighlightColor)
+        style.find_active = resolved(.findHighlightColor)
+        style.token = style.selection
+        style.token_hover = style.selection
+        style.body_font = UnsafeRawPointer(Unmanaged.passUnretained(body).toOpaque())
+        style.bold_font = UnsafeRawPointer(Unmanaged.passUnretained(bold).toOpaque())
+        style.heading_font = UnsafeRawPointer(Unmanaged.passUnretained(heading).toOpaque())
+        style.code_font = UnsafeRawPointer(Unmanaged.passUnretained(code).toOpaque())
+        withExtendedLifetime(fonts) { mdcore_set_style(ctx, &style) }
+    }
+
+    // MARK: 鼠标、选字、拷贝
+
+    fileprivate func link(at point: NSPoint) -> String? {
+        var length = 0
+        guard hasDocument, let target = mdcore_link_at(ctx, point.x, point.y, &length) else { return nil }
+        return String(decoding: UnsafeRawBufferPointer(start: target, count: length), as: UTF8.self)
+    }
+
+    /// 页面上的一次按下 / 拖动（`mdcore_mouse` 的 phase：0 按下、1 拖动、2 双击、3 三击）。坐标是核心的文档坐标。
+    fileprivate func pointer(at point: NSPoint, phase: Int32) {
+        if phase != 1 { window?.makeFirstResponder(self) }
+        mdcore_mouse(ctx, point.x, point.y, phase)
+        setNeedsDraw()
+    }
+
+    fileprivate func updatePointerShape(at point: NSPoint) {
+        guard hasDocument else { return }
+        switch mdcore_pointer_shape(ctx, point.x, point.y, nil, nil) {
+        case MDCORE_POINTER_LINK: NSCursor.pointingHand.set()
+        case MDCORE_POINTER_TEXT: NSCursor.iBeam.set()
+        case MDCORE_POINTER_BUSY: break
+        default: NSCursor.arrow.set()
+        }
+    }
+
+    /// 选中的字（照页面上显示的样子，不是 Markdown 源码）。
+    var selectedText: String? {
+        guard hasDocument, mdcore_has_selection(ctx) else { return nil }
+        var length = 0
+        guard let text = mdcore_selection_text(ctx, &length) else { return nil }
+        return String(decoding: UnsafeRawBufferPointer(start: text, count: length), as: UTF8.self)
+    }
+
+    @objc func copy(_ sender: Any?) {
+        guard let text = selectedText else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    override func selectAll(_ sender: Any?) {
+        guard hasDocument else { return }
+        mdcore_select_all(ctx)
+        setNeedsDraw()
+    }
+
+    fileprivate func autoscroll(for event: NSEvent) {
+        page.autoscroll(with: event)
+    }
+}
+
+extension AgentTranscriptMetalView: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(copy(_:)) { return selectedText != nil }
+        if menuItem.action == #selector(selectAll(_:)) { return hasDocument }
+        return true
+    }
+}
+
+/// 画布：一块 `CAMetalLayer`，核心往里画。不接鼠标（下面的页面接）。
+private final class TranscriptPageCanvas: NSView {
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    var metalLayer: TranscriptMetalLayer {
+        // swiftlint:disable:next force_cast
+        layer as! TranscriptMetalLayer
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func makeBackingLayer() -> CALayer {
+        let layer = TranscriptMetalLayer()
+        // 三个：屏上一个、合成器手里一个、正在画的一个（上游实测两个时滚动每帧都要等）。
+        layer.maximumDrawableCount = 3
+        layer.isOpaque = false
+        return layer
+    }
+
+    override func updateLayer() {}
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// 滚动视图的文档视图：和页面一样高的一块空白，给滚动条一个高度、接页面上的鼠标。坐标就是核心的文档坐标。
+private final class TranscriptPageArea: NSView {
+    weak var owner: AgentTranscriptMetalView?
+    private var downPoint: NSPoint?
+    private var downLink: String?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func mouseMoved(with event: NSEvent) {
+        owner?.updatePointerShape(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        owner?.updatePointerShape(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        downPoint = point
+        downLink = owner?.link(at: point)
+        owner?.pointer(at: point, phase: event.clickCount >= 2 ? Int32(min(event.clickCount, 3)) : 0)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let down = downPoint, abs(point.x - down.x) + abs(point.y - down.y) >= 3 { downLink = nil }
+        owner?.autoscroll(for: event)
+        owner?.pointer(at: convert(event.locationInWindow, from: nil), phase: 1)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        defer {
+            downPoint = nil
+            downLink = nil
+        }
+        guard let down = downPoint, abs(point.x - down.x) + abs(point.y - down.y) < 3,
+              event.clickCount == 1, let link = downLink else { return }
+        owner?.onLink?(link)
+    }
+}
+
+/// 画布的层。测试要读回画出来的像素时打开 `keepsLastDrawable`（再把 `framebufferOnly` 关掉），记下核心最后取的那个画面。
+nonisolated final class TranscriptMetalLayer: CAMetalLayer {
+    nonisolated(unsafe) var keepsLastDrawable = false
+    nonisolated(unsafe) private(set) var lastDrawable: (any CAMetalDrawable)?
+
+    override func nextDrawable() -> (any CAMetalDrawable)? {
+        let drawable = super.nextDrawable()
+        if keepsLastDrawable, let drawable { lastDrawable = drawable }
+        return drawable
+    }
+}
