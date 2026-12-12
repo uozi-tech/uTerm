@@ -455,7 +455,20 @@ enum UICatalogCodeMode {
                 """), timestamp: date.addingTimeInterval(-500)),
             AgentTranscriptItem(id: "c-login.u2", kind: .userText("按第一条改吧，顺便看看订单列表的慢查询。"),
                                 timestamp: date.addingTimeInterval(-120)),
-            AgentTranscriptItem(id: "c-login.a3", kind: .assistantText("改好了，`TestLoginTimeout` 现在能过。订单列表慢是因为 `orders.created_at` 没有索引。"),
+            // 带表格（格里有行内代码）与代码块：看表格的圆角、格里代码的圆角小块、代码块只描边不垫灰底。
+            AgentTranscriptItem(id: "c-login.a3", kind: .assistantText("""
+                改好了，`TestLoginTimeout` 现在能过。订单列表慢是因为 `orders.created_at` 没有索引：
+
+                | 查询 | 耗时 | 用到的索引 |
+                |---|---|---|
+                | `ListOrders` | 1.8 s | 无 |
+                | `ListOrders`（加索引后） | 12 ms | `idx_orders_created_at` |
+                | `CountOrders` | 40 ms | `orders_pkey`, `idx_orders_user` |
+
+                ```sql
+                CREATE INDEX CONCURRENTLY idx_orders_created_at ON orders (created_at DESC);
+                ```
+                """),
                                 timestamp: date),
             // 最后一次回答的用量：标题旁「上下文 …」（Claude Code 的记录不写窗口多大，只有 token 数）。
             AgentTranscriptItem(id: "c-login.a3u", kind: .usage(AgentTurnUsage(model: "claude-opus-5-5", contextTokens: 232_006,

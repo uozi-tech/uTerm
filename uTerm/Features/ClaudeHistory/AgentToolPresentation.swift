@@ -71,6 +71,42 @@ nonisolated struct AgentToolPresentation: Equatable, Sendable {
         }
     }
 
+    // MARK: 展开里给什么
+
+    /// 结果值不值得在展开里给：计划、进展这类的回执（「OK」「Plan updated」）与只有一句「成功」的不给，
+    /// 出错的、带图的照给。（2026-12-11 用户报计划清单下面挂一个「OK」潦草。）
+    func showsResult(_ result: AgentToolResult) -> Bool {
+        if result.isError || result.imageCount > 0 { return true }
+        let text = result.content.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return false }
+        if kind == .plan || kind == .progress { return false }
+        let bare = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!。！ "))
+        return !Self.acknowledgements.contains(bare)
+    }
+
+    private static let acknowledgements: Set<String> = [
+        "ok", "okay", "success", "succeeded", "successful", "done", "true", "updated", "plan updated", "completed",
+    ]
+
+    /// 计划的一步：展开里画成清单（图标 + 标题），不是一段带 ✓ 的文字。
+    struct ChecklistItem: Equatable, Sendable {
+        enum Mark: Equatable, Sendable { case done, active, pending }
+        let mark: Mark
+        let title: String
+    }
+
+    /// 计划的展开内容拆成清单（`AgentPlanSteps.checklist` 的格式）；不是清单为 nil。
+    var checklist: [ChecklistItem]? {
+        guard kind == .plan, !detailIsCode, !detail.isEmpty else { return nil }
+        var items: [ChecklistItem] = []
+        for line in detail.split(separator: "\n", omittingEmptySubsequences: true) {
+            let marks: [(String, ChecklistItem.Mark)] = [("✓ ", .done), ("▸ ", .active), ("○ ", .pending)]
+            guard let (prefix, mark) = marks.first(where: { line.hasPrefix($0.0) }) else { return nil }
+            items.append(ChecklistItem(mark: mark, title: String(line.dropFirst(prefix.count))))
+        }
+        return items.isEmpty ? nil : items
+    }
+
     // MARK: 分类
 
     private static let kinds: [String: Kind] = {

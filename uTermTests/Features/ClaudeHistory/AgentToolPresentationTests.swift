@@ -69,4 +69,29 @@ final class AgentToolPresentationTests: XCTestCase {
         let separator = String(localized: "、", comment: "并列项之间的分隔符")
         XCTAssertEqual(AgentToolPresentation.groupSummary(items), ["\(run) ×2", read, edit].joined(separator: separator))
     }
+
+    /// 计划下面挂一个「OK」、命令只回一句「success」显得潦草（2026-12-11 用户报）：这类回执不给，出错的照给。
+    func testTrivialAcknowledgementsAreHidden() {
+        func result(_ text: String, error: Bool = false) -> AgentToolResult {
+            AgentToolResult(toolUseID: nil, content: AgentClippedText(text, limit: 1_000), isError: error, imageCount: 0)
+        }
+        let plan = AgentToolPresentation(call("update_steps", "1/3 · 部署", input: "✓ 改配置\n▸ 部署\n○ 核验"))
+        XCTAssertFalse(plan.showsResult(result("Plan updated, keep going with the next step.")))
+        XCTAssertTrue(plan.showsResult(result("steps must not be empty", error: true)))
+
+        let shell = AgentToolPresentation(call("Bash", "make"))
+        XCTAssertFalse(shell.showsResult(result("OK\n")))
+        XCTAssertFalse(shell.showsResult(result("  ")))
+        XCTAssertFalse(shell.showsResult(result("Success.")))
+        XCTAssertTrue(shell.showsResult(result("OK: 3 files changed")))
+    }
+
+    func testPlanExpandsIntoAChecklist() {
+        let plan = AgentToolPresentation(call("update_steps", "1/3 · 部署", input: "✓ 改配置\n▸ 部署\n○ 核验"))
+        XCTAssertEqual(plan.checklist, [
+            .init(mark: .done, title: "改配置"), .init(mark: .active, title: "部署"), .init(mark: .pending, title: "核验"),
+        ])
+        XCTAssertNil(AgentToolPresentation(call("Bash", "ls")).checklist)
+        XCTAssertNil(AgentToolPresentation(call("update_plan", #"{"plan":1}"#)).checklist, "认不出的计划照原样给")
+    }
 }

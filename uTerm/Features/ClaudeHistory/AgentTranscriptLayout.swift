@@ -75,6 +75,33 @@ nonisolated struct AgentTranscriptLayout: Sendable {
         let hasGapAbove: Bool
 
         var id: String { entry.id }
+
+        /// 这一行在 Mac 的记录里至少多高（点，含行间距）：只会估低，决定打开时整段排几行用（`eagerTailStart`）。
+        /// 文字按一行一百个字、每行 18 点算（实际一行最多五十来个汉字、行高二十多点）。
+        var estimatedMinimumHeight: Double {
+            let spacing = 8.0
+            switch entry {
+            case .tools:
+                return 24 + spacing
+            case .item(let item):
+                switch item.kind {
+                case .userText(let text), .assistantText(let text):
+                    return Self.minimumTextHeight(text) + spacing
+                case .usage:
+                    return 0
+                default:
+                    return 20 + spacing
+                }
+            }
+        }
+
+        private static func minimumTextHeight(_ text: String) -> Double {
+            var lines = 0
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                lines += max(1, (line.count + 99) / 100)
+            }
+            return Double(max(1, lines)) * 18
+        }
     }
 
     let rows: [Row]
@@ -126,9 +153,23 @@ nonisolated struct AgentTranscriptLayout: Sendable {
     /// 末尾整段排（不进懒栈）的那一段从第几行起，见 `AgentTranscriptMessages`。`itemID` 是打开时读进来的那一页的第一条
     /// （`AgentTranscriptModel.tailStartID`），从它所在的那一行起；nil、找不到就是全部。这一段最多 `limit` 行：
     /// 实时跟随接了很久之后，前面的行退回懒栈。
-    func eagerTailStart(from itemID: String?, limit: Int = AgentTranscriptLimits.eagerTailRows) -> Int {
+    ///
+    /// 也不必整页都排：照 Codex 的做法，只有底下那一两屏要量准（打开时停在最后一条靠的是它），更上面的行进懒栈，
+    /// 滚上去再排。从末尾往上把每行「至少多高」（`estimatedMinimumHeight`，只会估低）加起来，够 `heightBudget`
+    /// 且不少于 `minimumRows` 行就停。估低了只会多排几行，不会让视口里出现懒栈的行。原来整页都排：Antigravity 的第一页
+    /// 常有六七十到近百行，第一次打开在主线程排 0.1～0.5 秒（2026-12-11 用户报「点了之后过好一会才显示」）。
+    func eagerTailStart(from itemID: String?, limit: Int = AgentTranscriptLimits.eagerTailRows,
+                        heightBudget: Double = AgentTranscriptLimits.eagerTailHeight,
+                        minimumRows: Int = AgentTranscriptLimits.eagerTailMinimumRows) -> Int {
         let start = itemID.flatMap { id in rows.firstIndex { $0.entry.contains(id) } } ?? 0
-        return max(start, rows.count - max(0, limit))
+        let floor = max(start, rows.count - max(0, limit))
+        var cut = rows.count
+        var height = 0.0
+        while cut > floor, height < heightBudget || rows.count - cut < minimumRows {
+            cut -= 1
+            height += rows[cut].estimatedMinimumHeight
+        }
+        return cut
     }
 
     /// 要露出这条消息：它在折起来的组里就把那一组展开。返回要滚到的那一行。

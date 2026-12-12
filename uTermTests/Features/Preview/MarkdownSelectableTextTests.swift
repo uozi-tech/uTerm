@@ -242,9 +242,10 @@ final class MarkdownSelectableTextTests: XCTestCase {
                        accuracy: 0.5)
     }
 
-    /// 选中的底色只盖字，不把行与行之间放宽出来的空包进去（2026-12-11 用户报「选中的时候高亮会把行间距包裹」）。
-    /// 选区和 `.backgroundColor` 走同一条 `fillBackgroundRectArray`，这里用后者画进位图，量第一行字底下的那条缝。
-    func test_selection_background_leaves_the_line_spacing_uncovered() throws {
+    /// 选中的底色照浏览器：行距一半在字上、一半在字下，几行连成一片、字在中间。
+    /// 2026-12-11 用户先报「高亮把行距包裹」（TextKit 把行距全放在每行下面，字贴着底色顶），只盖字之后又成了一条条
+    /// （同日报「渲染得很奇怪」）。选区和 `.backgroundColor` 走同一条 `fillBackgroundRectArray`，这里用后者画进位图量。
+    func test_selection_background_centers_the_line_spacing_around_the_text() throws {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 8
         let text = String(repeating: "选中的高亮不该把行距包进去，", count: 6)
@@ -260,11 +261,12 @@ final class MarkdownSelectableTextTests: XCTestCase {
         var firstLine = NSRange()
         let used = layout.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: &firstLine)
         let fragment = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let lastUsed = layout.lineFragmentUsedRect(forGlyphAt: layout.numberOfGlyphs - 1, effectiveRange: nil)
         XCTAssertLessThan(NSMaxRange(firstLine), layout.numberOfGlyphs, "要折成几行")
         XCTAssertGreaterThanOrEqual(fragment.maxY - (used.maxY - paragraph.lineSpacing), paragraph.lineSpacing - 0.5,
                                     "行矩形里带着行距")
 
-        let size = NSSize(width: 200, height: ceil(layout.usedRect(for: container).height) + 4)
+        let size = NSSize(width: 200, height: ceil(layout.usedRect(for: container).height) + 24)
         let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
                                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -278,13 +280,16 @@ final class MarkdownSelectableTextTests: XCTestCase {
 
         func isFilled(_ y: CGFloat) -> Bool { (rep.colorAt(x: 20, y: Int(y))?.alphaComponent ?? 0) > 0.5 }
         XCTAssertTrue(isFilled(used.minY + 4), "字上有底色")
-        XCTAssertFalse(isFilled(fragment.maxY - 2), "行距那条缝里没有底色")
+        XCTAssertTrue(isFilled(fragment.maxY - 2), "行与行之间连成一片，没有一条条的缝")
+        XCTAssertTrue(isFilled(lastUsed.maxY + 2), "最后一行字底下也留出半个行距")
+        XCTAssertFalse(isFilled(lastUsed.maxY + paragraph.lineSpacing / 2 + 2), "只留半个，不拖一整截")
     }
 
-    /// 记录比侧栏对话松：行高约 1.6 倍、段与段之间、列表项之间都留出空，表格行不挤。
+    /// 记录比侧栏对话松：正文 14pt 行高 21（1.5 倍，2026-12-12 用户定）、段与段之间、列表项之间都留出空，表格行不挤。
     func test_transcript_is_roomier_than_the_side_chat() {
         let transcript = MarkdownStyle.transcript, chat = MarkdownStyle.chat
-        XCTAssertGreaterThanOrEqual(transcript.lineSpacing, 6)
+        XCTAssertEqual(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 14)) + transcript.lineSpacing, 21)
+        XCTAssertGreaterThan(transcript.lineSpacing, chat.lineSpacing)
         XCTAssertGreaterThan(transcript.blockSpacing, chat.blockSpacing)
         XCTAssertGreaterThan(transcript.listItemSpacing, chat.listItemSpacing)
         XCTAssertGreaterThan(transcript.tableCellPadding.vertical, chat.tableCellPadding.vertical)
@@ -417,5 +422,104 @@ final class MarkdownSelectableTextTests: XCTestCase {
         view.rootView = root(.dark)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertGreaterThan(try brightness(), 0.6, "深色下是浅色的字")
+    }
+    // MARK: 记录里的表格
+
+    private static let tableMessage = """
+        前面一段。
+
+        | 方案 | 说明 |
+        | --- | --- |
+        | 降低预算 | 把 `eagerTailHeight` 降到一屏多一点 |
+        | 不动 | — |
+
+        后面一段。
+        """
+
+    private func hostTranscript(_ text: String, width: CGFloat = 600) async throws -> (NSWindow, NSView) {
+        let root = AgentTranscriptMarkdown(text: text, style: .transcript)
+            .textSelection(.enabled)
+            .frame(width: width, height: 400, alignment: .topLeading)
+        let view = NSHostingView(rootView: root)
+        let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: width, height: 400), contentView: view,
+                                      key: false, placement: .transparentOnScreen(cursorAt: ProbeWindow.mouseBlindOrigin))
+        window.isReleasedWhenClosed = false
+        try await Task.sleep(for: .milliseconds(300))
+        view.layoutSubtreeIfNeeded()
+        return (window, view)
+    }
+
+    /// 记录里的表格和前后的文字排进同一个文本视图，不再是一格一个（带代码的格子是好几个）SwiftUI 的 `Text`。
+    /// 原来打开一份带表格的记录，主线程大半花在建这些视图上（2026-12-11 用户报「点了之后过好一会才显示 Markdown」：
+    /// 一条 14 行表格的回答 204 个 NSView、87 ms → 7 个、23 ms）。视图数钉在这里：再长出一格一个视图就是退回去了。
+    func test_transcript_tables_are_laid_out_in_the_text_view() async throws {
+        let blocks = Array(Document(parsing: Self.tableMessage).blockChildren)
+        XCTAssertEqual(MarkdownTextSegment.split(blocks, tablesAsText: true).count, 1)
+        XCTAssertEqual(MarkdownTextSegment.split(blocks).count, 3, "别的皮肤（带外框的表格）照旧各画各的")
+
+        let (window, view) = try await hostTranscript(Self.tableMessage)
+        defer { window.close() }
+        let views = textViews(in: view).filter { $0 is MarkdownTextView }
+        XCTAssertEqual(views.count, 1)
+        let text = try XCTUnwrap(views.first)
+        for piece in ["前面一段。", "方案", "eagerTailHeight", "不动", "后面一段。"] {
+            XCTAssertTrue(text.string.contains(piece), "少了「\(piece)」")
+        }
+        func count(_ view: NSView) -> Int { 1 + view.subviews.reduce(0) { $0 + count($1) } }
+        XCTAssertLessThanOrEqual(count(view), 8, "表格不再一格一个视图")
+
+        // 量出来的高度就是文本视图排出来的高度，表格在里面也一样。
+        let layout = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
+        layout.ensureLayout(for: container)
+        XCTAssertEqual(text.frame.height, layout.usedRect(for: container).height.rounded(.up) + text.textContainerOrigin.y,
+                       accuracy: 0.5)
+        // 两列各占一半：第二列的字从中线往右。
+        let left = layout.boundingRect(forGlyphRange: layout.glyphRange(
+            forCharacterRange: (text.string as NSString).range(of: "降低预算"), actualCharacterRange: nil), in: container)
+        let right = layout.boundingRect(forGlyphRange: layout.glyphRange(
+            forCharacterRange: (text.string as NSString).range(of: "把"), actualCharacterRange: nil), in: container)
+        XCTAssertEqual(left.minX, 0, accuracy: 1, "第一列贴左")
+        XCTAssertGreaterThan(right.minX, 300)
+        XCTAssertEqual(left.minY, right.minY, accuracy: 6, "同一行的格子在同一行上")
+    }
+
+    /// 窄列里开头就是一段排不下一行的代码：代码从第一行排起，不在它前面折行空出一行。
+    func test_a_cell_starting_with_long_code_has_no_empty_first_line() async throws {
+        let (window, view) = try await hostTranscript("""
+            | # | 位置 | 说明 |
+            |---|---|---|
+            | 1 | `CodeHighlighter.attributed(code:language:)withAVeryLongNameThatWraps` | 后台编译 |
+            """, width: 420)
+        defer { window.close() }
+        let text = try XCTUnwrap(textViews(in: view).first { $0 is MarkdownTextView })
+        let layout = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
+        layout.ensureLayout(for: container)
+        func top(_ needle: String) -> CGFloat {
+            layout.boundingRect(forGlyphRange: layout.glyphRange(
+                forCharacterRange: (text.string as NSString).range(of: needle), actualCharacterRange: nil), in: container).minY
+        }
+        XCTAssertEqual(top("CodeHigh"), top("后台编译"), accuracy: 6, "代码和同一行别的格子的第一行齐")
+    }
+
+    /// 选区能从表格前面一直选到后面；拷出来一行表格是一行，格子之间是制表符。
+    func test_copying_a_transcript_table_keeps_rows_on_one_line() async throws {
+        let (window, view) = try await hostTranscript(Self.tableMessage)
+        defer { window.close() }
+        let text = try XCTUnwrap(textViews(in: view).first { $0 is MarkdownTextView })
+        text.selectAll(nil)
+        XCTAssertEqual(copied(from: text),
+                       "前面一段。\n方案\t说明\n降低预算\t把 eagerTailHeight 降到一屏多一点\n不动\t—\n后面一段。")
+    }
+
+    /// 带表格的文字没有「不折行的宽度」（列按容器宽度分）：不限宽时要一个有限的、够宽的数，外面给多宽占多宽。
+    func test_unconstrained_size_with_a_table_is_finite() {
+        let style = MarkdownTextKitStyle(.transcript, environment: EnvironmentValues())
+        let built = MarkdownAttributedBuilder.build(Array(Document(parsing: Self.tableMessage).blockChildren), style: style)
+        let content = MarkdownTextContent(text: built.text, topInset: built.topInset)
+        XCTAssertTrue(content.hasTable)
+        let natural = content.fittingSize(width: nil)
+        XCTAssertEqual(natural.width, MarkdownTextContent.tableIdealWidth)
+        XCTAssertLessThan(natural.height, 400)
+        XCTAssertFalse(MarkdownTextContent(text: build("一句短话"), topInset: 0).hasTable)
     }
 }

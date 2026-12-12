@@ -11,11 +11,13 @@ nonisolated enum MarkdownTextSegment {
     case text([Markup])
     case block(Markup)
 
-    static func split(_ blocks: [Markup]) -> [MarkdownTextSegment] {
+    /// `tablesAsText`：顶层的表格也排进文本视图（开放式表格，`MarkdownStyle.opensTables`；`MarkdownAttributedBuilder` 用
+    /// TextKit 的表格排），选区能连着表格前后的文字。列表、引用里夹着的表格照旧由 `MDBlockView` 画。
+    static func split(_ blocks: [Markup], tablesAsText: Bool = false) -> [MarkdownTextSegment] {
         var result: [MarkdownTextSegment] = []
         var run: [Markup] = []
         for block in blocks {
-            if isText(block) {
+            if isText(block) || (tablesAsText && block is Markdown.Table) {
                 run.append(block)
             } else if draws(block) {
                 if !run.isEmpty { result.append(.text(run)); run = [] }
@@ -79,6 +81,20 @@ nonisolated struct MarkdownTextKitStyle: Hashable {
     var quoteBar: NSColor
     /// 正文里的文件路径也做成链接（`EnvironmentValues.markdownPathLinks`）。
     var pathLinks: Bool
+    /// 开放式表格（`MarkdownStyle.opensTables`）排进文本视图时的字体、间距与线；nil = 表格不排进文本视图。
+    var table: Table?
+
+    /// 数值同 `MDBlockView.openTableView`：表头上下 0.5 em、格子上下 0.625 em、列间 1.5 em，代码是旁边字的 0.92。
+    struct Table: Hashable {
+        var font: NSFont
+        var headerFont: NSFont
+        var codeFont: NSFont
+        var gutter: CGFloat
+        var headerPadding: CGFloat
+        var cellPadding: CGFloat
+        var headerRule: NSColor
+        var rule: NSColor
+    }
 
     /// `font` 是外面给的字体（`\.font`），`fontContext` 是 `\.fontResolutionContext`。颜色按 `colorScheme` 解。
     @MainActor
@@ -105,6 +121,15 @@ nonisolated struct MarkdownTextKitStyle: Hashable {
         inlineCodePadding = style.inlineCodePadding
         quoteBar = color(style.border)
         self.pathLinks = pathLinks
+        if style.opensTables {
+            let size = style.tableFontSize ?? bodyFont.pointSize
+            table = Table(font: .monospacedDigitSystemFont(ofSize: size, weight: .regular),
+                          headerFont: .monospacedDigitSystemFont(ofSize: size, weight: .semibold),
+                          codeFont: .monospacedSystemFont(ofSize: size * 0.92, weight: .regular),
+                          gutter: (size * 1.5).rounded(), headerPadding: (size * 0.5).rounded(),
+                          cellPadding: (size * 0.625).rounded(),
+                          headerRule: color(style.tableHeaderRule ?? style.border), rule: color(style.divider))
+        }
     }
 
     @MainActor
@@ -154,6 +179,8 @@ struct MarkdownAttributedBuilder {
     private var quoteBars: [CGFloat] = []
     /// 第一段是标题时它上面留的空：TextKit 不给第一段加段前距，交给文本视图自己留。
     private var topInset: CGFloat = 0
+    /// 表格里的行内代码用的字体（比正文里的小）；nil = 用 `style.inlineCodeFont`。
+    private var codeFont: NSFont?
 
     static func build(_ blocks: [Markup], style: MarkdownTextKitStyle) -> (text: NSAttributedString, topInset: CGFloat) {
         var builder = MarkdownAttributedBuilder(style: style)
@@ -193,8 +220,77 @@ struct MarkdownAttributedBuilder {
             blocks(Array(quote.blockChildren), spacing: style.blockSpacing)
             quoteBars.removeLast()
             indent = outer
+        case let table as Markdown.Table:
+            self.table(table)
         default:
             break
+        }
+    }
+
+    /// 开放式表格：TextKit 的表格（`NSTextTable`），一格一段。列等宽；表头加粗、下面一道深一点的线，行与行之间一道浅线，
+    /// 最后一行下面不画。样子照 `MDBlockView.openTableView`；原来那一套每格是一个（带圆角小块时是好几个）SwiftUI 的 `Text`，
+    /// 一张十几行的表要建几百个视图，打开一份带表格的记录主线程大半花在这上面。
+    private mutating func table(_ markup: Markdown.Table) {
+        guard let look = style.table else { return }
+        let rows = [Array(markup.head.cells)] + markup.body.rows.map { Array($0.cells) }
+        let columns = rows.map(\.count).max() ?? 0
+        guard columns > 0 else { return }
+        let gap = pendingGap
+        pendingGap = 0
+
+        let table = NSTextTable()
+        table.numberOfColumns = columns
+        table.layoutAlgorithm = .fixedLayoutAlgorithm
+        table.collapsesBorders = true
+        table.hidesEmptyCells = false
+        table.setContentWidth(100, type: .percentageValueType)
+
+        // 格子里最后一行字下面 TextKit 还带一份行距，下内边距里扣掉它：线离字的距离同原来（表头上下 0.5 em、格子上下 0.625 em）。
+        // 内边距都取整：带小数的话线落不到像素上，一道线画成三个像素高。
+        let headerSpacing = min(style.lineSpacing, max(0, look.headerPadding - 1))
+        let rowBottom = max(0, (look.cellPadding - style.lineSpacing).rounded())
+        for (rowIndex, cells) in rows.enumerated() {
+            let isHeader = rowIndex == 0
+            let isLast = rowIndex == rows.count - 1
+            for column in 0..<columns {
+                let block = NSTextTableBlock(table: table, startingRow: rowIndex, rowSpan: 1,
+                                             startingColumn: column, columnSpan: 1)
+                block.setContentWidth(100 / CGFloat(columns), type: .percentageValueType)
+                block.verticalAlignment = .baselineAlignment
+                // 列与列之间空一截，第一列贴左、最后一列贴右。
+                block.setWidth(column == 0 ? 0 : look.gutter / 2, type: .absoluteValueType, for: .padding, edge: .minX)
+                block.setWidth(column == columns - 1 ? 0 : look.gutter / 2, type: .absoluteValueType, for: .padding, edge: .maxX)
+                // 表格前面有字时，和它之间的空也算在表头的上内边距里（表头上面没有线，看不出区别；TextKit 不认合并边线的表格的外边距）。
+                let above = isHeader && output.length > 0 ? max(0, gap - style.lineSpacing).rounded() : 0
+                block.setWidth((isHeader ? look.headerPadding : look.cellPadding) + above, type: .absoluteValueType,
+                               for: .padding, edge: .minY)
+                // 最后一行留足整份：后面那一段的段前距是按「间距 − 行距」算的。
+                block.setWidth(isLast ? look.cellPadding : isHeader ? 0 : rowBottom, type: .absoluteValueType,
+                               for: .padding, edge: .maxY)
+                if !isLast {
+                    block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                    block.setBorderColor(isHeader ? look.headerRule : look.rule, for: .maxY)
+                }
+
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.textBlocks = [block]
+                paragraph.lineSpacing = isHeader ? headerSpacing : style.lineSpacing
+                let attributes: [NSAttributedString.Key: Any] = [.font: isHeader ? look.headerFont : look.font,
+                                                                 .foregroundColor: style.body]
+                codeFont = look.codeFont
+                let content = NSMutableAttributedString(attributedString: column < cells.count
+                    ? Self.droppingLeadingBreak(inline(Array(cells[column].children), attributes)) : NSAttributedString())
+                codeFont = nil
+                // 空的格子也要占一段（段落样式挂在字上）：放一个零宽空格。
+                if content.length == 0 { content.append(NSAttributedString(string: "\u{200B}", attributes: attributes)) }
+                content.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: content.length))
+                if output.length > 0 {
+                    output.append(NSAttributedString(string: "\n", attributes: [.font: look.font]))
+                } else {
+                    topInset = gap
+                }
+                output.append(content)
+            }
         }
     }
 
@@ -243,7 +339,7 @@ struct MarkdownAttributedBuilder {
                                            attributes: [.font: style.bodyFont, .foregroundColor: style.muted]))
         }
         markers.removeAll()
-        line.append(content)
+        line.append(Self.droppingLeadingBreak(content))
         let whole = NSRange(location: 0, length: line.length)
         line.addAttribute(.paragraphStyle, value: paragraph, range: whole)
         if !quoteBars.isEmpty {
@@ -251,6 +347,14 @@ struct MarkdownAttributedBuilder {
             line.addAttribute(.markdownQuoteBarColor, value: style.quoteBar, range: whole)
         }
         output.append(line)
+    }
+
+    /// 一段、一格的开头就是行内代码：去掉它前面那个给折行用的零宽空格（`inlineCodeBreak`）。前面没有字，留着的话
+    /// 代码一行排不下时会在它后面折，平白空出第一行（窄的表格列里常见）。
+    private static func droppingLeadingBreak(_ content: NSAttributedString) -> NSAttributedString {
+        guard content.string.hasPrefix(inlineCodeBreak) else { return content }
+        let length = (inlineCodeBreak as NSString).length
+        return content.attributedSubstring(from: NSRange(location: length, length: content.length - length))
     }
 
     // MARK: 行内
@@ -271,7 +375,8 @@ struct MarkdownAttributedBuilder {
                 result.append(inline(Array(emphasis.children), adding(.italic, to: attributes)))
             case let code as InlineCode:
                 var attributes = attributes
-                attributes[.font] = style.inlineCodeFont
+                let codeFont = codeFont ?? style.inlineCodeFont
+                attributes[.font] = codeFont
                 attributes[.foregroundColor] = style.heading
                 attributes[.markdownInlineCode] = style.inlineCodeBackground
                 attributes = linked(attributes, MarkdownAutolink.inlineCode(code.code, paths: style.pathLinks)?.url)
@@ -282,7 +387,7 @@ struct MarkdownAttributedBuilder {
                 // 两头各垫一个零宽的字，字距撑出「内边距 + 和旁边的字之间的空」；底色由 `MarkdownLayoutManager` 只画到内边距。
                 var spacer = attributes
                 spacer[.kern] = style.inlineCodePadding + Self.inlineCodeGap
-                result.append(NSAttributedString(string: Self.inlineCodeBreak, attributes: [.font: style.inlineCodeFont]))
+                result.append(NSAttributedString(string: Self.inlineCodeBreak, attributes: [.font: codeFont]))
                 result.append(NSAttributedString(string: Self.inlineCodeSpacer, attributes: spacer))
                 result.append(NSAttributedString(string: code.code, attributes: attributes))
                 result.append(NSAttributedString(string: Self.inlineCodeSpacer, attributes: spacer))

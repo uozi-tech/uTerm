@@ -209,10 +209,50 @@ struct MDBlockView: View {
 
     @ViewBuilder
     private func tableView(_ tbl: MarkdownTable) -> some View {
+        if style.opensTables {
+            openTableView(tbl)
+        } else {
+            boxedTableView(tbl)
+        }
+    }
+
+    /// 开放式表格（`MarkdownStyle.opensTables`）：数值照 Codex 聊天里的表格——表头上下 0.5 em、格子上下 0.625 em，
+    /// 列间 1.5 em，表头加粗、下面一道 `border`，行间一道更浅的线，最后一行下面不画。
+    private func openTableView(_ tbl: MarkdownTable) -> some View {
+        let size = style.tableFontSize ?? 14
+        let gutter = size * 1.5
+        let rows = Array(tbl.body.rows)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: gutter) {
+                ForEach(Array(tbl.head.cells.enumerated()), id: \.offset) { _, cell in
+                    tableCell(cell).frame(maxWidth: .infinity, alignment: .leading).fontWeight(.semibold)
+                }
+            }
+            .padding(.vertical, size * 0.5)
+            .overlay(alignment: .bottom) { Rectangle().fill(style.tableHeaderRule ?? style.border).frame(height: 1) }
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                HStack(alignment: .firstTextBaseline, spacing: gutter) {
+                    ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+                        tableCell(cell).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.vertical, size * 0.625)
+                .overlay(alignment: .bottom) {
+                    if index < rows.count - 1 { Rectangle().fill(style.divider).frame(height: 1) }
+                }
+            }
+        }
+        .font(.system(size: size))
+        .monospacedDigit()
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func boxedTableView(_ tbl: MarkdownTable) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 ForEach(Array(tbl.head.cells.enumerated()), id: \.offset) { _, cell in
-                    MDInlineView(node: cell, style: style).frame(maxWidth: .infinity, alignment: .leading).bold()
+                    tableCell(cell).frame(maxWidth: .infinity, alignment: .leading).bold()
                 }
             }
             .padding(.vertical, style.tableCellPadding.vertical).padding(.horizontal, style.tableCellPadding.horizontal)
@@ -221,7 +261,7 @@ struct MDBlockView: View {
             ForEach(Array(tbl.body.rows.enumerated()), id: \.offset) { _, row in
                 HStack {
                     ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
-                        MDInlineView(node: cell, style: style).frame(maxWidth: .infinity, alignment: .leading)
+                        tableCell(cell).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .padding(.vertical, style.tableCellPadding.vertical).padding(.horizontal, style.tableCellPadding.horizontal)
@@ -229,7 +269,138 @@ struct MDBlockView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { RoundedRectangle(cornerRadius: style.cornerRadius).stroke(style.border, lineWidth: 0.5) }
+        // 先裁成圆角再描边：表头的底色不会在四角露出直角。
+        .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous).strokeBorder(style.border, lineWidth: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func tableCell(_ cell: Markup) -> some View {
+        if style.tableCodeChips, cell.children.contains(where: { $0 is InlineCode }) {
+            MDTableCell(node: cell, style: style)
+        } else {
+            MDInlineView(node: cell, style: style)
+        }
+    }
+}
+
+/// 表格单元格里有行内代码时：代码画成圆角小块，和前后的文字按顺序排成能折行的一串（`MarkdownStyle.tableCodeChips`）。
+/// `Text` 的底色只能是贴着字的直角块（2026-12-11 用户报表格里的代码没有圆角）。
+private struct MDTableCell: View {
+    let node: Markup
+    let style: MarkdownStyle
+
+    private enum Segment {
+        case code(String)
+        case text([Markup])
+    }
+
+    var body: some View {
+        MDFlowLayout(spacing: 4, lineSpacing: 4) {
+            ForEach(Array(Self.segments(node).enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case .code(let code):
+                    // 表格字小（`tableFontSize`）时代码跟着小：同正文里一样是旁边字的 0.92（Codex 的比例）。
+                    Text(verbatim: code)
+                        .font(style.tableFontSize.map { .system(size: $0 * 0.92, design: .monospaced) } ?? style.inlineCodeFont)
+                        .padding(.horizontal, max(style.inlineCodePadding, 3))
+                        .padding(.vertical, 1)
+                        .background {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(style.inlineCodeBackground)
+                        }
+                        .environment(\.layoutDirection, .leftToRight)
+                case .text(let nodes):
+                    MDInlineView(nodes: nodes, style: style)
+                }
+            }
+        }
+    }
+
+    /// 按顺序切成代码与文字两种段；只有空白的文字段丢掉（段与段之间有固定的空）。
+    private static func segments(_ node: Markup) -> [Segment] {
+        var segments: [Segment] = []
+        var run: [Markup] = []
+        func flush() {
+            if !run.map({ $0.format() }).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                segments.append(.text(run))
+            }
+            run = []
+        }
+        for child in node.children {
+            if let code = child as? InlineCode {
+                flush()
+                segments.append(.code(code.code))
+            } else {
+                run.append(child)
+            }
+        }
+        flush()
+        return segments
+    }
+}
+
+/// 从左往右排、排不下换行，同一行里按竖直居中对齐。
+///
+/// 每段不折行时的大小记在缓存里：外面的 `HStack` 一次布局要按几种宽度问好几遍（量弹性、再定宽），
+/// 每遍都让里面的 `Text` 重新排一次版，表格一大就成了打开记录时主线程的大头。
+private struct MDFlowLayout: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+
+    struct Cache {
+        var natural: [CGSize]
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(natural: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache = makeCache(subviews: subviews)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        arrange(width: proposal.width ?? .infinity, subviews: subviews, natural: cache.natural).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let frames = arrange(width: bounds.width, subviews: subviews, natural: cache.natural).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews, natural: [CGSize]) -> (frames: [CGRect], size: CGSize) {
+        var lines: [[(Int, CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            var size = index < natural.count ? natural[index] : subview.sizeThatFits(.unspecified)
+            // 一段比整格还宽（长文字）才按格宽再量一次，让它自己折行。
+            if size.width > width { size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            if x > 0, x + size.width > width {
+                lines.append([])
+                x = 0
+            }
+            lines[lines.count - 1].append((index, size))
+            x += size.width + spacing
+        }
+        var frames = Array(repeating: CGRect.zero, count: subviews.count)
+        var y: CGFloat = 0
+        var maxX: CGFloat = 0
+        for line in lines where !line.isEmpty {
+            let height = line.map(\.1.height).max() ?? 0
+            var lineX: CGFloat = 0
+            for (index, size) in line {
+                frames[index] = CGRect(x: lineX, y: y + (height - size.height) / 2, width: size.width, height: size.height)
+                lineX += size.width + spacing
+            }
+            maxX = max(maxX, lineX - spacing)
+            y += height + lineSpacing
+        }
+        return (frames, CGSize(width: maxX, height: max(y - lineSpacing, 0)))
     }
 }
 

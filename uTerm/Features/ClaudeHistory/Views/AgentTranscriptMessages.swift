@@ -42,7 +42,7 @@ struct AgentTranscriptMessages: View {
         // 连续的工具调用折成一行；派出了子代理的那次单独一行，入口露在外面。
         let layout = layoutCache.layout(for: transcript)
         // 末尾这一段（打开时读进来的那一页，加上之后接在末尾的）从这一行起，整段排。
-        let tailStart = layout.eagerTailStart(from: transcript.tailStartID)
+        let tailStart = layoutCache.eagerTailStart(layout, for: transcript)
         return ScrollViewReader { proxy in
             ScrollView {
                 // 末尾这一段每一行都排出来、量过，不进懒栈：懒栈里没建出来的行高度是按已建的行估的，行高不齐时
@@ -185,6 +185,8 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     var cardRadius: CGFloat
     /// 气泡、展开卡片的底色。
     var surface: Color
+    /// 气泡、展开卡片只描一圈边、不垫灰底（Mac；2026-12-11 用户定：记录里的内容块不用灰底，用边框）。
+    var outlinesBlocks: Bool
     /// 工具结果、命令输出的长行折行（Mac）；手机上横着滚。
     var wrapsLongLines: Bool
     /// 每一行（含工具组）都能右键拷贝（Mac）；手机上只有气泡长按拷贝。
@@ -205,12 +207,14 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     }
 
     #if os(macOS)
-    // 正文 14（系统默认的 13 读长回答太小，2026-12-11 用户报「字太小、太挤」），工具行、思考跟着大一号。
+    // 正文 14（行高 21，见 `MarkdownStyle.transcript`）：照 Claude Code Desktop 的正文档（2026-12-12 用户定）。
+    // 之前 13 读长回答太小、15 又显得大、14.5 偏松（2026-12-11 用户先后报）。工具行、思考大一号。
+    // 圆角都放大一档（卡片 12、气泡 18），记录里的块不显得方正。
     static let platform = AgentTranscriptStyle(
         textBump: 1, titleSize: 13, bannerShowsIcon: true, columnPadding: 28, topPadding: 18, bottomAnchorHeight: 4,
         iconWidth: 16, lineSpacing: 8, lineMinHeight: nil, rowSpacing: 12, proseInset: 6, turnGap: 18,
         proseFont: .system(size: 14), revealsChevronOnHover: true,
-        bubbleInset: 64, bubbleRadius: 14, cardRadius: 8, surface: UD.fillSoft,
+        bubbleInset: 64, bubbleRadius: 18, cardRadius: 12, surface: UD.fillSoft, outlinesBlocks: true,
         wrapsLongLines: true, copiesEveryRow: true, noticeLineLimit: 2, anchorsGrowthToEnd: true)
     #else
     // 可展开那一行：最小高度 36 加上下各 4 的内边距，点按区 44pt。
@@ -218,7 +222,7 @@ nonisolated struct AgentTranscriptStyle: Sendable {
         textBump: 1, titleSize: 14.5, bannerShowsIcon: false, columnPadding: 16, topPadding: 14, bottomAnchorHeight: 2,
         iconWidth: 15, lineSpacing: 8, lineMinHeight: 36, rowSpacing: 8, proseInset: 0, turnGap: 12, proseFont: nil,
         revealsChevronOnHover: false,
-        bubbleInset: 40, bubbleRadius: 16, cardRadius: 10, surface: UD.fillFaint,
+        bubbleInset: 40, bubbleRadius: 16, cardRadius: 10, surface: UD.fillFaint, outlinesBlocks: false,
         wrapsLongLines: false, copiesEveryRow: false, noticeLineLimit: 3, anchorsGrowthToEnd: false)
     #endif
 }
@@ -286,6 +290,39 @@ final class AgentTranscriptLayoutCache {
         links = transcript.subagentLinks
         cached = layout
         return layout
+    }
+
+    /// 末尾整段排的那一段从哪一行起（`AgentTranscriptLayout.eagerTailStart`）。按高度估的分界在打开时定一次、记住那一行：
+    /// 之后接上新消息不再重估，行不在整段排与懒栈之间来回搬（搬一次那一行就要拆了重建）。换了会话、打开时那一页变了才重定。
+    private var eagerKey: (transcript: ObjectIdentifier, tailStartID: String?)?
+    private var eagerAnchor: String?
+
+    func eagerTailStart(_ layout: AgentTranscriptLayout, for transcript: AgentTranscriptModel) -> Int {
+        let key = (transcript: ObjectIdentifier(transcript), tailStartID: transcript.tailStartID)
+        if let eagerKey, eagerKey == key, let eagerAnchor {
+            return layout.eagerTailStart(from: eagerAnchor, heightBudget: .infinity, minimumRows: 0)
+        }
+        let start = layout.eagerTailStart(from: transcript.tailStartID, heightBudget: Self.heightBudget)
+        if start < layout.rows.count {
+            eagerKey = key
+            eagerAnchor = layout.rows[start].id
+        }
+        return start
+    }
+}
+
+extension AgentTranscriptLayoutCache {
+    /// 末尾整段排的那一段估到多高就够。要量准的只有打开时视口里的那些行，视口不会比屏幕高：取最高那块屏的高度再放四分之一
+    /// （估高对代码块会略偏高，留出余量），不超过 `AgentTranscriptLimits.eagerTailHeight`。原来固定按两块 6K 屏的高度排：
+    /// 1080 点高的屏上打开一份记录要多排两三倍的行，带表格的长回答一条就是几十毫秒（2026-12-11 用户报「点了之后过好一会才显示」）。
+    static var heightBudget: Double {
+        #if os(macOS)
+        let tallest = NSScreen.screens.map(\.frame.height).max() ?? 0
+        guard tallest > 0 else { return AgentTranscriptLimits.eagerTailHeight }
+        return min(AgentTranscriptLimits.eagerTailHeight, Double(tallest) * 1.25)
+        #else
+        return AgentTranscriptLimits.eagerTailHeight
+        #endif
     }
 }
 
@@ -357,7 +394,8 @@ private struct AgentTranscriptRow: View {
                                 subtitle: text.firstLine, subtitleIsCode: false,
                                 isOpen: expansion.binding(AgentTranscriptKey.open(item.id))) {
                 // 不用斜体：中文没有斜体字形，系统硬拧出来的倾斜难读。
-                Text(verbatim: text.text + (text.isClipped ? "\n…" : ""))
+                // 去掉首尾空行：思考常以空行结尾，左边那道竖线会空拖一截。
+                Text(verbatim: text.text.trimmingCharacters(in: .whitespacesAndNewlines) + (text.isClipped ? "\n…" : ""))
                     .font(style.font(12.5))
                     .lineSpacing(4)
                     .foregroundStyle(UD.text3)
@@ -365,7 +403,7 @@ private struct AgentTranscriptRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 12)
                     .padding(.vertical, 2)
-                    .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 2) }
+                    .overlay(alignment: .leading) { Capsule().fill(UD.border).frame(width: 2.5) }
             }
         case .toolCall, .toolResult:
             AgentToolLine(item: item, subagent: subagent, onOpenSubagent: onOpenSubagent, expansion: expansion)
@@ -457,7 +495,7 @@ private struct AgentUserBubble<Content: View>: View {
             content()
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background { RoundedRectangle(cornerRadius: style.bubbleRadius, style: .continuous).fill(style.surface) }
+                .modifier(AgentBlockSurface(radius: style.bubbleRadius))
                 // 每一行都能拷贝的那一端，行上已经有了。
                 .modifier(AgentTranscriptCopyable(enabled: !style.copiesEveryRow) { copyText })
         }
@@ -511,8 +549,9 @@ private struct AgentDisclosureLine<Detail: View>: View {
                 .font(style.font(11))
                 .foregroundStyle(UD.text3)
                 .frame(width: style.iconWidth)
+            // 常规字重：中文的 medium 在这个字号看着就是粗体，一屏工具行全是粗字，压过了回答正文。
             Text(verbatim: title)
-                .font(style.font(12.5, weight: .medium))
+                .font(style.font(12.5))
                 .foregroundStyle(UD.text2)
                 .fixedSize()
             if !subtitle.isEmpty, keepsSubtitleWhenOpen || !isOpen {
@@ -544,7 +583,7 @@ private struct AgentDisclosureLine<Detail: View>: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background {
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(hovering && isExpandable && style.revealsChevronOnHover ? UD.panelHover : .clear)
         }
         .padding(.horizontal, -6)
@@ -552,7 +591,22 @@ private struct AgentDisclosureLine<Detail: View>: View {
     }
 }
 
-/// 展开后的灰底卡片。
+/// 气泡、展开卡片的外形：Mac 上描边，手机上垫底色（`AgentTranscriptStyle.outlinesBlocks`）。
+private struct AgentBlockSurface: ViewModifier {
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let style = AgentTranscriptStyle.platform
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if style.outlinesBlocks {
+            content.overlay { shape.strokeBorder(UD.border, lineWidth: 1) }
+        } else {
+            content.background { shape.fill(style.surface) }
+        }
+    }
+}
+
+/// 展开后的卡片。
 private struct AgentDetailCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
@@ -560,7 +614,7 @@ private struct AgentDetailCard<Content: View>: View {
         let style = AgentTranscriptStyle.platform
         VStack(alignment: .leading, spacing: 0, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous).fill(style.surface) }
+            .modifier(AgentBlockSurface(radius: style.cardRadius))
     }
 }
 
@@ -579,19 +633,28 @@ private struct AgentToolLine: View {
             switch item.kind {
             case .toolCall(let call):
                 let shown = AgentToolPresentation(call)
+                let result = call.result.flatMap { shown.showsResult($0) ? $0 : nil }
                 AgentDisclosureLine(systemImage: AgentToolSymbol.systemImage(for: call.name), title: shown.label,
                                     subtitle: shown.target, subtitleIsCode: shown.targetIsCode,
                                     isError: call.result?.isError == true,
-                                    isExpandable: call.result != nil || !shown.detail.isEmpty, isOpen: isOpen) {
-                    AgentDetailCard {
-                        if !shown.detail.isEmpty {
-                            AgentToolInputText(text: shown.detail, isCode: shown.detailIsCode,
-                                               isCommand: shown.kind == .shell)
-                                .padding(12)
+                                    isExpandable: result != nil || !shown.detail.isEmpty, isOpen: isOpen) {
+                    if let checklist = shown.checklist {
+                        // 计划画成清单，不垫灰底卡片。
+                        VStack(alignment: .leading, spacing: 8) {
+                            AgentPlanChecklist(items: checklist)
+                            if let result { AgentDetailCard { resultBody(result) } }
                         }
-                        if let result = call.result {
-                            if !shown.detail.isEmpty { Rectangle().fill(UD.border).frame(height: 1) }
-                            resultBody(result)
+                    } else {
+                        AgentDetailCard {
+                            if !shown.detail.isEmpty {
+                                AgentToolInputText(text: shown.detail, isCode: shown.detailIsCode,
+                                                   isCommand: shown.kind == .shell)
+                                    .padding(12)
+                            }
+                            if let result {
+                                if !shown.detail.isEmpty { Rectangle().fill(UD.border).frame(height: 1) }
+                                resultBody(result)
+                            }
                         }
                     }
                 }
@@ -620,6 +683,47 @@ private struct AgentToolLine: View {
             }
         }
         .padding(12)
+    }
+}
+
+/// 计划的展开：一步一行，做完的打勾、正在做的点亮、没做的空圈。
+private struct AgentPlanChecklist: View {
+    let items: [AgentToolPresentation.ChecklistItem]
+
+    private let style = AgentTranscriptStyle.platform
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: symbol(item.mark))
+                        .font(style.font(11))
+                        .foregroundStyle(tint(item.mark))
+                    Text(verbatim: item.title)
+                        .font(style.font(12.5))
+                        .foregroundStyle(item.mark == .done ? UD.text3 : UD.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .padding(.vertical, 2)
+    }
+
+    private func symbol(_ mark: AgentToolPresentation.ChecklistItem.Mark) -> String {
+        switch mark {
+        case .done: "checkmark.circle.fill"
+        case .active: "circle.inset.filled"
+        case .pending: "circle"
+        }
+    }
+
+    private func tint(_ mark: AgentToolPresentation.ChecklistItem.Mark) -> Color {
+        switch mark {
+        case .done: UD.success
+        case .active: UD.accent
+        case .pending: UD.text4
+        }
     }
 }
 

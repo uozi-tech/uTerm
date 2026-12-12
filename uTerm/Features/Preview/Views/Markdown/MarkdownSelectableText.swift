@@ -7,6 +7,8 @@ import SwiftUI
 /// SwiftUI 的选中出不了一个 `Text`，而 `MarkdownBlocks` 里每个段落、标题、列表项各是一个 `Text`：拖选只能选到一段、
 /// 一个列表项（2026-12-07 用户报）。这里把连着的文字块排进同一个文本视图（`MarkdownSelectableText`），选区能跨段落、
 /// 标题、列表；代码块、表格、图片卡照旧各画各的（`MDBlockView`），选区到它们那里断开。跨消息仍然选不了。
+/// 开放式表格（`MarkdownStyle.opensTables`，记录用的）例外：也排进文本视图（`MarkdownAttributedBuilder` 的表格），
+/// 不是一格一个 SwiftUI 的 `Text`——那样一张表几百个视图，打开一份带表格的记录慢在这里。
 ///
 /// 文件预览和流式的侧栏对话还是 `MarkdownBlocks`：预览一份文档上万块（一段一个文本视图撑不住），
 /// 流式每一批都整段重排。
@@ -18,7 +20,8 @@ struct MarkdownSelectableBlocks: View {
     var body: some View {
         let document = MarkdownDocumentCache.transcript.document(for: text)
         VStack(alignment: .leading, spacing: style.blockSpacing) {
-            ForEach(Array(MarkdownTextSegment.split(Array(document.blockChildren)).enumerated()), id: \.offset) { index, segment in
+            let segments = MarkdownTextSegment.split(Array(document.blockChildren), tablesAsText: style.opensTables)
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                 switch segment {
                 case .text(let blocks): MarkdownSelectableText(source: text, segment: index, blocks: blocks, style: style)
                 case .block(let block): MDBlockView(block: block, style: style)
@@ -72,9 +75,21 @@ nonisolated final class MarkdownTextContent: @unchecked Sendable {
     /// 最近量过的宽度（nil = 不限宽）。一段文字通常只按一两个宽度量。
     private var measured: [(width: CGFloat?, size: CGSize)] = []
 
+    /// 文字里有排成表格的段落（`MarkdownAttributedBuilder` 的开放式表格）。
+    let hasTable: Bool
+    static let tableIdealWidth: CGFloat = 8_192
+
     init(text: NSAttributedString, topInset: CGFloat) {
         self.text = text
         self.topInset = topInset
+        var found = false
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+            if let style = value as? NSParagraphStyle, !style.textBlocks.isEmpty {
+                found = true
+                stop.pointee = true
+            }
+        }
+        hasTable = found
     }
 
     /// 给了宽度就占满它（空白处也能起手拖选）、高度按这个宽度排出来；没给宽度就是不折行的大小
@@ -86,9 +101,10 @@ nonisolated final class MarkdownTextContent: @unchecked Sendable {
         return lock.withLock {
             if let hit = measured.first(where: { $0.width == width }) { return hit.size }
             // 不折行要多宽：按字符串量（缩进、制表位都算在内），再按这个宽度排一遍取高度，和摆出来的是同一套排版。
-            let fitted = width ?? text.boundingRect(
+            // 里面有表格（列按容器宽度的比例分）就没有「不折行的宽度」：要一个比哪块屏都宽的数，外面给多宽占多宽。
+            let fitted = width ?? (hasTable ? Self.tableIdealWidth : text.boundingRect(
                 with: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin]).width.rounded(.up)
+                options: [.usesLineFragmentOrigin]).width.rounded(.up))
             let size = CGSize(width: fitted, height: MarkdownTextMeasurer.height(of: text, width: fitted) + topInset)
             measured.append((width, size))
             if measured.count > 4 { measured.removeFirst() }
@@ -292,9 +308,33 @@ final class MarkdownTextView: NSTextView {
 
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard type == .string else { return super.writeSelection(to: pboard, type: type) }
+        let text = selectedRanges.map { plainText(in: $0.rangeValue) }.joined(separator: "\n")
+        return pboard.setString(text, forType: .string)
+    }
+
+    /// 选中的这一截拷出去的文字。表格一格是一段：同一行的格子之间换成制表符（贴进表格软件是一行一行的），行与行之间才换行。
+    private func plainText(in range: NSRange) -> String {
         let source = string as NSString
-        let text = selectedRanges.map { source.substring(with: $0.rangeValue) }.joined(separator: "\n")
-        return pboard.setString(Self.plainText(text), forType: .string)
+        guard let storage = textStorage, content?.hasTable == true else { return Self.plainText(source.substring(with: range)) }
+        func cell(at index: Int) -> NSTextTableBlock? {
+            guard index < storage.length else { return nil }
+            let style = storage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle
+            return style?.textBlocks.last as? NSTextTableBlock
+        }
+        var pieces: [String] = []
+        var start = range.location
+        var search = range
+        while search.length > 0 {
+            let found = source.range(of: "\n", range: search)
+            guard found.location != NSNotFound else { break }
+            search = NSRange(location: NSMaxRange(found), length: NSMaxRange(range) - NSMaxRange(found))
+            guard let before = cell(at: found.location), let after = cell(at: NSMaxRange(found)),
+                  before.table === after.table, before.startingRow == after.startingRow else { continue }
+            pieces.append(Self.plainText(source.substring(with: NSRange(location: start, length: found.location - start))))
+            start = NSMaxRange(found)
+        }
+        pieces.append(Self.plainText(source.substring(with: NSRange(location: start, length: NSMaxRange(range) - start))))
+        return pieces.joined(separator: "\t")
     }
 
     /// 排版用的记号换回普通文字：段内换行（U+2028）是换行，列表符号后面的制表符是一个空格，行内代码两头垫的零宽字（连同前面的零宽空格）去掉。
@@ -337,7 +377,7 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
                 let baseline = fragment.minY + self.location(forGlyphAt: part.location).y
                 let rect = NSRect(x: bounds.minX + origin.x, y: baseline - font.ascender - 1 + origin.y,
                                   width: max(bounds.width, 0), height: font.ascender - font.descender + 2)
-                NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+                NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
             }
         }
 
@@ -362,8 +402,13 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
             let last = NSMaxRange(lineGlyphs) >= self.numberOfGlyphs
             let spacing = last ? 0 : (storage.attribute(.paragraphStyle, at: self.characterIndexForGlyph(at: lineGlyphs.location),
                                                         effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
-            let top = used.minY + origin.y
-            let bottom = max(top, used.maxY - spacing + origin.y)
+            // 照浏览器的做法：行距一半在字上面、一半在字下面，底色连成一片、字在中间。TextKit 把行距整个放在每行
+            // 下面（最后一行没有），直接用行矩形填，字就贴在底色顶上、下面拖着一截（2026-12-11 用户报「高亮把行距包裹」）；
+            // 只盖字又成了一条条（同日用户报「渲染得很奇怪」）。上下各让一半行距，末行下面补回一半。
+            let gap = (storage.attribute(.paragraphStyle, at: self.characterIndexForGlyph(at: lineGlyphs.location),
+                                         effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
+            let top = used.minY - gap / 2 + origin.y
+            let bottom = max(top, used.maxY - spacing + gap / 2 + origin.y)
             for rect in rects where rect.minY < line.maxY && rect.maxY > line.minY {
                 trimmed.append(NSRect(x: rect.minX, y: top, width: rect.width, height: bottom - top))
             }

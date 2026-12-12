@@ -43,4 +43,13 @@ struct MarkdownStyle {
     var inlineCodePadding: CGFloat = 0
     /// 表格单元格的内边距。
     var tableCellPadding: (vertical: CGFloat, horizontal: CGFloat) = (4, 6)
+    /// 表格单元格里的行内代码画成圆角小块（`MDTableCell`）。关着时同正文：`Text` 的底色，直角、贴着字。
+    var tableCodeChips = false
+    /// 开放式表格（照 Codex 的聊天排版）：没有外框、没有底色，表头下一道深一点的线、行与行之间一道浅线，
+    /// 第一列贴左、列与列之间空一截；字比正文小（`tableFontSize`）。关着时是带圆角外框的表格。
+    var opensTables = false
+    /// 表格的字号；nil = 同正文。
+    var tableFontSize: CGFloat?
+    /// 开放式表格表头下面那道线；nil = `border`。行与行之间是 `divider`。
+    var tableHeaderRule: Color?
 }
