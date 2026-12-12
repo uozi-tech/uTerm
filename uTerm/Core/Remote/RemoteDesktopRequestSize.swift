@@ -4,10 +4,8 @@ import Foundation
 /// 手机向 Mac 要多大的画面（`RemoteDesktopStartRequest.maxWidth` / `maxHeight`，与方向无关）。
 ///
 /// 这个框有两个用处：接着显示器的 Mac 把屏幕等比套进去定视频尺寸；没接显示器的 Mac 按它的**宽高比**建虚拟屏
-/// （`RemoteHeadlessDisplay`）。画面不是放在整块屏幕上，是放在顶栏下面的画布里，画布比屏幕扁：按整块屏幕的
-/// 比例要，建出来的虚拟屏放进画布就左右留黑边（2026-11-15 Duo 内屏看无显示器的 mini：屏幕 1000×703.5pt，
-/// 画布约 1000×646pt，截图里画面只有 860×630pt，左右各空 70pt）。所以比例按画布来：手机上「适配屏幕」是贴边
-/// 铺满整块画布（`RemoteDesktopViewport.bleedsIntoCorners`），建出的虚拟屏正好不留黑边。
+/// （`RemoteHeadlessDisplay`）。比例按横屏时的画布算，以免虚拟屏与画布比例不同而留黑边。
+/// 手机横屏时工具栏浮在画面上，画布占满整个窗口，`barHeight` 和 `topInset` 都传 0。
 ///
 /// **大小就是画布的像素数**（2026-11-18 起，`pixelExact`）。原先要的是「比例按画布、大小不小于整块屏幕的像素」，
 /// 比画布实际显示的多出约 8%：接着显示器的 Mac 先把屏幕缩到这个尺寸，手机再缩一次才放进画布，后一次是显示层的
@@ -67,15 +65,13 @@ nonisolated struct RemoteDesktopRequestSize: Equatable, Sendable, Codable {
 
 /// 上次开屏实际要的画面尺寸，按这台设备的屏幕（视图点、现在的方向、像素倍数）记。
 ///
-/// 要多大要等全屏页排完版（顶栏多高）才量得出来，点「查看并控制屏幕」那一刻还不知道，原先要先等面板收起、全屏页
-/// 盖上来、排完版才开流（2026-11-16 Duo：点按钮之后 670 ms 才开流）。同一块屏幕、同一个方向每次都一样，记下来
-/// 下次点按钮时就开流，和界面动画同时走；全屏页量出来的不一样时，还没开始放就按量出来的改（`setRequestedSize`）。
+/// 记下全屏页排版稳定后的请求尺寸，下次点「查看并控制屏幕」时就能和界面动画同时开流。
 nonisolated enum RemoteDesktopRequestSizeMemory {
     private static let limit = 8
 
-    /// 末尾的 `#2`：2026-11-18 改成按画布的像素数要之后，以前记下的尺寸（大约多 8%）不能再用。
+    /// 横屏工具栏改为悬浮，旧尺寸扣过顶栏高度，不能再用来提前开流。
     static func key(screen: CGSize, scale: CGFloat) -> String {
-        "\(Int(screen.width.rounded()))x\(Int(screen.height.rounded()))@\(Int((scale * 100).rounded()))#2"
+        "\(Int(screen.width.rounded()))x\(Int(screen.height.rounded()))@\(Int((scale * 100).rounded()))#3"
     }
 
     static func load(screen: CGSize, scale: CGFloat,

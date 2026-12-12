@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import uTermMobile
 
-/// 远程桌面顶栏与窗口模式顶部的让位：灵动岛活动抬高 `safeAreaInsets.top` 时不把画布压矮，
+/// 远程桌面工具栏的让位：灵动岛活动抬高 `safeAreaInsets.top` 时不把工具栏往下推，
 /// 同时两端按钮仍避开屏幕圆角、普通 iPhone 竖握仍避开常驻顶边物理开孔。
 @MainActor
 final class RemoteDesktopTopInsetsTests: XCTestCase {
@@ -28,8 +28,7 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (55, 55), hasVerticalBar: false
         )
         XCTAssertEqual(idle.bar, EdgeInsets(top: 16, leading: 24, bottom: 0, trailing: 24))
-        XCTAssertEqual(idle.windowTop, 0)
-        XCTAssertEqual(liveActivity, idle, "灵动岛活动时顶栏和窗口模式高度都不应改变")
+        XCTAssertEqual(liveActivity, idle, "灵动岛活动时工具栏边距不应改变")
         XCTAssertEqual(expanded, idle)
     }
 
@@ -46,7 +45,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (55, 55), hasVerticalBar: false
         )
         XCTAssertEqual(idle.bar.top, 16)
-        XCTAssertEqual(idle.windowTop, 0)
         XCTAssertEqual(liveActivity, idle)
     }
 
@@ -57,7 +55,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (55, 55), hasVerticalBar: true
         )
         XCTAssertEqual(portrait.bar, EdgeInsets(top: 16, leading: 24, bottom: 0, trailing: 84))
-        XCTAssertEqual(portrait.windowTop, 0)
 
         let landscape = RemoteDesktopTopInsets.compute(
             idiom: .phone, screen: CGSize(width: 678, height: 466),
@@ -65,7 +62,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (55, 55), hasVerticalBar: true
         )
         XCTAssertEqual(landscape.bar, EdgeInsets(top: 16, leading: 84, bottom: 0, trailing: 24))
-        XCTAssertEqual(landscape.windowTop, 0)
     }
 
     func testDuoSplitViewUsesPhysicalScreenAndAsymmetricCorners() {
@@ -76,7 +72,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (55, 0), hasVerticalBar: false
         )
         XCTAssertEqual(splitLeft.bar, EdgeInsets(top: 16, leading: 24, bottom: 0, trailing: 14))
-        XCTAssertEqual(splitLeft.windowTop, 0)
     }
 
     // MARK: - 普通 iPhone 与 iPad
@@ -93,7 +88,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (62, 62), hasVerticalBar: false
         )
         XCTAssertEqual(idle.bar, EdgeInsets(top: 18, leading: 62, bottom: 0, trailing: 62))
-        XCTAssertEqual(idle.windowTop, 0)
         XCTAssertEqual(active, idle)
     }
 
@@ -104,9 +98,8 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (62, 62), hasVerticalBar: false
         )
         XCTAssertEqual(portrait18Pro.bar, EdgeInsets(top: 62, leading: 26, bottom: 0, trailing: 26))
-        XCTAssertEqual(portrait18Pro.windowTop, 62)
 
-        // 若灵动岛活动在竖握下把 safe.top 抬得超过物理开孔上限，也不继续压矮画布。
+        // 若灵动岛活动在竖握下把 safe.top 抬得超过物理开孔上限，也不继续下移工具栏。
         let expanded = RemoteDesktopTopInsets.compute(
             idiom: .phone, screen: CGSize(width: 402, height: 874),
             safe: UIEdgeInsets(top: 88, left: 0, bottom: 34, right: 0),
@@ -120,7 +113,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (47.33, 47.33), hasVerticalBar: false
         )
         XCTAssertEqual(notch.bar.top, 47)
-        XCTAssertEqual(notch.windowTop, 47)
     }
 
     func testSquarePhoneAndIPadIgnoreTopSafeArea() {
@@ -130,7 +122,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (0, 0), hasVerticalBar: false
         )
         XCTAssertEqual(se.bar, EdgeInsets(top: 6, leading: 14, bottom: 0, trailing: 14))
-        XCTAssertEqual(se.windowTop, 0)
 
         let ipad = RemoteDesktopTopInsets.compute(
             idiom: .pad, screen: CGSize(width: 1032, height: 1376),
@@ -138,7 +129,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: (18, 18), hasVerticalBar: false
         )
         XCTAssertEqual(ipad.bar, EdgeInsets(top: 6, leading: 14, bottom: 0, trailing: 14))
-        XCTAssertEqual(ipad.windowTop, 0)
     }
 
     func testPreIOS26Fallback() {
@@ -148,7 +138,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: nil, hasVerticalBar: false
         )
         XCTAssertEqual(landscape.bar, EdgeInsets(top: 14, leading: 59, bottom: 0, trailing: 59))
-        XCTAssertEqual(landscape.windowTop, 0)
 
         let portrait = RemoteDesktopTopInsets.compute(
             idiom: .phone, screen: CGSize(width: 393, height: 852),
@@ -156,7 +145,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: nil, hasVerticalBar: false
         )
         XCTAssertEqual(portrait.bar, EdgeInsets(top: 59, leading: 24, bottom: 0, trailing: 24))
-        XCTAssertEqual(portrait.windowTop, 59)
 
         // 直角屏（无底部 Home 条安全区）在旧系统也不当作顶边物理开孔。
         let se = RemoteDesktopTopInsets.compute(
@@ -165,7 +153,6 @@ final class RemoteDesktopTopInsetsTests: XCTestCase {
             topCorners: nil, hasVerticalBar: false
         )
         XCTAssertEqual(se.bar.top, 14)
-        XCTAssertEqual(se.windowTop, 0)
     }
 
     // MARK: - 圆角几何校验

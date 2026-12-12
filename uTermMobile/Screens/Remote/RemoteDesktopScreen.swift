@@ -47,8 +47,8 @@ struct RemoteDesktopScreen: View {
     @State private var pickingPhoto = false
     /// 正在选「只看哪一个窗口」。
     @State private var pickingWindow = false
-    /// 只看一个窗口时工具栏默认收着，点角上的按钮才浮出来。
-    @State private var windowBarShown = false
+    /// 横屏或只看一个窗口时工具栏默认收着，点角上的按钮才浮出来。
+    @State private var floatingBarShown = false
     /// 画布（顶栏下面那块）此刻的点尺寸：只看一个窗口时请 Mac 把窗口调成这么大。
     /// 画面那一格（全局坐标）与窗口底边：键盘条、软键盘弹起时画面按它们算出的高度适配（`RemoteDesktopKeyboardLift`）。
     @State private var canvasSlot = CGRect.zero
@@ -100,16 +100,11 @@ struct RemoteDesktopScreen: View {
         case working
         case failed(String)
     }
-    /// 顶栏与窗口模式顶边要让出的距离（按屏幕圆角与常驻物理开孔算，见 `ScreenCornerInsetsReader`）。
+    /// 工具栏要让出的距离（按屏幕圆角与常驻物理开孔算，见 `ScreenCornerInsetsReader`）。
     @State private var topInsets = RemoteDesktopTopInsets.default
     private var barInsets: EdgeInsets { topInsets.bar }
     /// 整块屏幕的大小（和 `topInsets` 同一个探针读的）。
     @State private var screenSize: CGSize?
-    /// 顶栏除去顶边距（`barInsets.top`）的高度：画布上沿离屏幕顶边的距离减顶边距。
-    @State private var barRowHeight: CGFloat = 0
-    /// 画布的位置量出来过没有。窗口模式下顶上那一行可以是 0 高（无常驻顶边开孔时画面贴屏幕顶边），
-    /// 不能再拿「顶栏高度大于 0」当成「排过版了」。
-    @State private var canvasMeasured = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     @Environment(\.mAccent) private var accent
@@ -118,15 +113,12 @@ struct RemoteDesktopScreen: View {
         GeometryReader { geometry in
             // 顶栏、画面、键盘条自上而下排：顶栏让开屏幕圆角（以及普通手机竖握时的常驻物理开孔），
             // 不跟随灵动岛活动动态抬高顶部安全区；软键盘弹起时键盘条贴着键盘，画面不缩、整块往上挪到键盘条上面
-            // （见画面那一格）。只有黑底铺满整屏。
+            // （见画面那一格）。
             let barWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
                 - barInsets.leading - barInsets.trailing
             VStack(spacing: 0) {
-                if windowMode {
-                    // 只看一个窗口：顶栏不占一行（Mac 窗口自己的标题栏就在最上面），无常驻顶边物理开孔时
-                    // 画面直接贴屏幕顶边，不随灵动岛活动缩高度；工具栏收成角上的小按钮，点开时浮在画面上（见 `windowBar`）。
-                    Color.clear.frame(height: topInsets.windowTop)
-                } else {
+                // 窗口模式和横屏都让画面贴到屏幕顶边，只有浮动工具栏需要避开圆角和开孔。
+                if !usesFloatingBar {
                     topBar(width: barWidth)
                 }
                 // 画面那一格。键盘条、软键盘弹起时这一格变矮，画面却照旧按它们都收着时的大小排（这一格的上沿到窗口底边，
@@ -157,12 +149,7 @@ struct RemoteDesktopScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // 整列从屏幕顶边排起：这一格上沿离屏幕顶边多远，顶栏就多高。
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slot in
-                    canvasSlot = slot
-                    barRowHeight = max(0, slot.minY - barInsets.top)
-                    canvasMeasured = true
-                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvasSlot = $0 }
                 .overlay(alignment: .top) { pasteToast }
                 if keyBarShown, let session, session.canControl {
                     RemoteDesktopKeyBar(keys: keys, keyboardShown: $keyboardVisible, paste: pasteActions(session)) {
@@ -171,9 +158,10 @@ struct RemoteDesktopScreen: View {
                 }
             }
             .overlay(alignment: .top) {
-                if windowMode { windowBar(width: barWidth) }
+                if usesFloatingBar { floatingBar(width: barWidth) }
             }
-            .onChange(of: windowMode) { _, _ in windowBarShown = false }
+            .onChange(of: usesFloatingBar) { _, _ in floatingBarShown = false }
+            .onChange(of: windowMode) { _, _ in floatingBarShown = false }
             // 整列铺满屏幕，顶栏的边距按离屏幕边缘的绝对距离给（`barInsets`），不与安全区混算。
             // 画面左右也就铺满：有的机型（Duo 外屏竖握）把一侧摄像头算成整条安全区，让出去就白白少两成宽度，
             // 开孔压住画面一角可以接受。只忽略容器安全区，软键盘弹起时整列照样排到键盘上方（键盘条贴着键盘），
@@ -198,7 +186,7 @@ struct RemoteDesktopScreen: View {
                 // 画布按窗口模式的排版算（顶栏不占行）：从整个屏幕换过去时，窗口一次就调成排版换完之后的大小，
                 // 不用等排版变了再调第二次。
                 if let session {
-                    RemoteDesktopWindowPicker(session: session, canvasSize: windowCanvasSize(windowTop: topInsets.windowTop))
+                    RemoteDesktopWindowPicker(session: session, canvasSize: screenSize ?? canvasSize)
                 }
             }
             .onChange(of: pickedPhoto) { _, item in
@@ -206,7 +194,7 @@ struct RemoteDesktopScreen: View {
                 pickedPhoto = nil
                 Task { await pastePhoto(item) }
             }
-            // 等屏幕和顶栏量出来再开（第一次排版之后就有）：要多大的画面按画布算。
+            // 量出完整窗口大小就能开流，横屏时工具栏不占画布高度。
             .task(id: requestedSize != nil) {
                 guard session == nil, let requestedSize else { return }
                 let scenes = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
@@ -227,11 +215,7 @@ struct RemoteDesktopScreen: View {
         .onChange(of: canvasSize) { _, size in refitWindowWhenSettled(size) }
         .onChange(of: requestedSize) { _, size in
             rememberRequestedSizeWhenSettled(size)
-            // 状态栏藏起来后安全区才变、顶栏跟着变矮：还没开流就按新的要。已经在放（或正在重连）的
-            // 不动，不然 Mac 上的虚拟屏跟着换尺寸、窗口来回搬。
-            // 点按钮时就开了流的（`startedEarly`）用的是上次量好的最终尺寸，不跟着排版途中的中间值改：
-            // 中间值（状态栏还在时顶栏更高）一发过去，Mac 就把虚拟屏换成别的比例（2026-11-16 Duo：
-            // 1280×828 → 1280×900，多等 342 ms，画面上下留黑边）。
+            // 排版途中尺寸有变，只更新还没开流的新会话，避免 Mac 上的虚拟屏跟着换尺寸。
             guard let size, let session, !startedEarly else { return }
             switch session.state {
             case .idle, .connecting, .failed, .ended: session.setRequestedSize(width: size.width, height: size.height)
@@ -338,14 +322,6 @@ struct RemoteDesktopScreen: View {
         return canvasSize
     }
 
-    /// 窗口模式下画布有多大：现在就是窗口模式时即 `canvasSize`；还在看整个屏幕时，把顶栏那一行换成窗口模式的
-    /// 顶边让位（无常驻物理开孔时为 0）算出来。
-    private func windowCanvasSize(windowTop: CGFloat) -> CGSize {
-        guard !windowMode, canvasSize.width > 0, canvasSize.height > 0 else { return canvasSize }
-        let barRow = barInsets.top + barRowHeight
-        return CGSize(width: canvasSize.width, height: canvasSize.height + max(0, barRow - windowTop))
-    }
-
     /// 画布大小变了（转屏、折叠屏开合）：正在看一个调过大小的窗口时，等它稳住再请 Mac 按新的画布调一次。
     /// 键盘条、软键盘弹起收起不改画布大小（画面往上挪，见画面那一格；2026-11-30 user 定），窗口也就不跟着调。
     /// 之前（2026-11-18）是窗口跟着缩到键盘上面那块画布里。
@@ -364,10 +340,7 @@ struct RemoteDesktopScreen: View {
         }
     }
 
-    /// 记下这块屏幕要多大，下次点按钮时就能开流（`RemoteDesktopRequestSizeMemory`）。等它在屏幕上稳住
-    /// `sizeMemorySettle` 才记：排版途中会先量出中间值（状态栏还在、顶栏更高），关页时状态栏回来又量出一个，
-    /// 都只停几百毫秒。每量一次就记、或离开时才记，记下的都可能是这种值（2026-11-16 Duo：横屏记成 2853×2007，
-    /// 也就是整块屏幕的比例，Mac 按它建出 1280×900 的屏，左右留黑边）。
+    /// 等转屏或开合后的尺寸稳住再记，下次点按钮时就能开流（见 RemoteDesktopRequestSizeMemory）。
     private func rememberRequestedSizeWhenSettled(_ size: RemoteDesktopRequestSize?) {
         sizeMemoryTask?.cancel()
         guard let size, let screenSize else { return }
@@ -382,12 +355,11 @@ struct RemoteDesktopScreen: View {
     private static let sizeMemorySettle: Duration = .seconds(1)
     static let refitSettle: Duration = .milliseconds(250)
 
-    /// 向 Mac 要多大的画面：顶栏下面那块画布的像素数（见 `RemoteDesktopRequestSize`）。
-    /// 屏幕或顶栏还没量出来时为 nil。窗口模式下顶栏不占行，量出过画布的位置就算数。
+    /// 即使竖握开流，也按转到横屏后的画布要画面。横屏时工具栏浮在画面上，不扣高度。
     private var requestedSize: RemoteDesktopRequestSize? {
-        guard let screenSize, windowMode ? canvasMeasured : barRowHeight > 0 else { return nil }
-        return .fitting(screen: screenSize, scale: displayScale, barHeight: barInsets.top + barRowHeight,
-                        topInset: barInsets.top, pixelExact: client.supportsDesktopRegion)
+        guard let screenSize else { return nil }
+        return .fitting(screen: screenSize, scale: displayScale, barHeight: 0, topInset: 0,
+                        pixelExact: client.supportsDesktopRegion)
     }
 
     // MARK: - 顶栏
@@ -402,8 +374,11 @@ struct RemoteDesktopScreen: View {
     /// 此刻是不是触摸屏模式：只在窗口模式下有（整个屏幕太大，手指点不准，放大后单指还要用来挪指针）。
     private var touchMode: Bool { windowMode && windowTouchMode }
 
-    /// 只看一个窗口时的工具栏：收着时是右上角一个小按钮；点开后整条浮在画面上沿（不占排版的地方，画布大小不变，
-    /// Mac 上的窗口也就不用跟着重调）。
+    /// 用包含键盘区域的窗口大小判断横竖，避免竖握时弹出键盘让顶栏跟着收起。
+    private var usesFloatingBar: Bool {
+        windowMode || (screenSize.map { $0.width > $0.height } ?? false)
+    }
+
     /// 画面按多高适配：键盘条、软键盘收着时就是这一格（nil）。
     private var fitHeight: CGFloat? {
         RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom)
@@ -414,8 +389,8 @@ struct RemoteDesktopScreen: View {
         CGSize(width: canvasSlot.width, height: fitHeight ?? canvasSlot.height)
     }
 
-    @ViewBuilder private func windowBar(width barWidth: CGFloat) -> some View {
-        if windowBarShown {
+    @ViewBuilder private func floatingBar(width barWidth: CGFloat) -> some View {
+        if floatingBarShown {
             // 底色不透明：半透明时下面亮的 Mac 画面透上来，整条发灰，按钮的浅色底和它混在一起分不出来
             // （2026-11-18 user：「按钮的配色很灾难」）。和看整个屏幕时的顶栏同一个黑底。
             topBar(width: barWidth)
@@ -425,7 +400,7 @@ struct RemoteDesktopScreen: View {
         } else {
             HStack {
                 Spacer()
-                Button { windowBarShown = true } label: {
+                Button { floatingBarShown = true } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.white)
@@ -501,8 +476,8 @@ struct RemoteDesktopScreen: View {
                     MMenu { moreActions } label: { barIcon("ellipsis") }
                         .accessibilityLabel("更多")
                 }
-                if windowMode {
-                    barButton("chevron.up") { windowBarShown = false }
+                if usesFloatingBar {
+                    barButton("chevron.up") { floatingBarShown = false }
                         .accessibilityLabel("收起工具栏")
                 }
             }
@@ -1059,17 +1034,10 @@ struct RemoteDesktopNoticeCard<Buttons: View>: View {
     }
 }
 
-/// 远程桌面顶栏与窗口模式顶部的让位（都是离屏幕边缘的绝对距离）。
-///
-/// 顶边**不跟随**动态的 `safeAreaInsets.top`：这一屏隐藏了状态栏，但灵动岛有实时活动时系统会把
-/// `safeAreaInsets.top`（以及 `safeArea(cornerAdaptation: .vertical)`）撑大；跟着它走会把画布压矮、
-/// 触发窗口模式重调 Mac 窗口，横屏下还会把偏矮的尺寸写进 `RemoteDesktopRequestSizeMemory`。
-/// 改按屏幕顶角的物理圆角算让位（iOS 26 起用 `containerConcentric`，更早系统用固定值）；只有顶边正中
-/// 有常驻物理硬件开孔的姿态（普通灵动岛 / 刘海 iPhone 竖握）才让开开孔，且上限钉在物理开孔高度。
+/// 远程桌面工具栏离屏幕边缘的距离。两端按钮避开圆角，普通 iPhone 竖握还要避开灵动岛或刘海。
+/// 窗口模式和横屏的画布不使用这些边距，灵动岛活动也不会触发 Mac 窗口重调。
 nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
     var bar: EdgeInsets
-    /// 窗口模式下画布顶边要让出的高度：无常驻顶边物理开孔时为 0，画布直接贴屏幕顶边。
-    var windowTop: CGFloat
 
     /// 顶栏两端按钮的圆角半径（与 `barIcon` 的 `RoundedRectangle(cornerRadius: 8)` 一致）。
     static let buttonCorner: CGFloat = 8
@@ -1082,15 +1050,14 @@ nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
     static let cornerClearanceTop: CGFloat = 14
     static let cornerClearanceSide: CGFloat = 24
     /// 普通 iPhone 竖握时顶边物理开孔安全区的上限（iPhone 16/17/18 Pro 为 62pt）：
-    /// 灵动岛活动或横幅把安全区抬得更高时，不再继续压矮画布。
+    /// 灵动岛活动或横幅把安全区抬得更高时，不再继续下移工具栏。
     static let maxFixedTopCutout: CGFloat = 62
     /// 屏幕圆角沿 45° 对角线往里收的比例：1 − √2/2 ≈ 0.2929。
     /// R = 55pt（Duo）→ 顶 16pt、侧 24pt，与系统在无灵动岛时给的圆角适配一致。
     private static let cornerDiagonalFactor: CGFloat = 1 - sqrt(0.5)
 
     static let `default` = RemoteDesktopTopInsets(
-        bar: EdgeInsets(top: cornerClearanceTop, leading: cornerClearanceSide, bottom: 0, trailing: cornerClearanceSide),
-        windowTop: 0
+        bar: EdgeInsets(top: cornerClearanceTop, leading: cornerClearanceSide, bottom: 0, trailing: cornerClearanceSide)
     )
 
     /// 避开半径为 `radius` 的屏幕顶角所需的顶边距。
@@ -1145,11 +1112,11 @@ nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
                              leading: max(safe.left, leadingClearance),
                              bottom: 0,
                              trailing: max(safe.right, trailingClearance))
-        return RemoteDesktopTopInsets(bar: bar, windowTop: fixedTop)
+        return RemoteDesktopTopInsets(bar: bar)
     }
 }
 
-/// 读出屏幕顶角圆角与侧边安全区，算出远程桌面顶栏与窗口模式的顶边让位（见 `RemoteDesktopTopInsets`）。
+/// 读出屏幕顶角圆角与侧边安全区，算出远程桌面工具栏的边距（见 `RemoteDesktopTopInsets`）。
 ///
 /// 铺满全屏、不接触摸，只在布局 / 安全区 / 竖栏特征变化时回报；顺带报整块屏幕的大小
 /// （向 Mac 要多大的画面要用，`RemoteDesktopRequestSize`）。

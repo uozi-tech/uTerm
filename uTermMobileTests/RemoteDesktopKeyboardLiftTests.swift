@@ -49,7 +49,8 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
     }
 
     /// 挂在宿主 App 的主窗口上（软键盘只给 key window 弹），返回窗口与画布。
-    private func mount(keyBar: Bool, window windowID: UInt32?) async throws -> (UIWindow, RemoteDesktopCanvasView) {
+    private func mount(keyBar: Bool, window windowID: UInt32?,
+                       fitWindow: Bool = false) async throws -> (UIWindow, RemoteDesktopCanvasView) {
         restore?()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try XCTUnwrap(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
@@ -57,9 +58,9 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         let client = RemoteMacClient(macName: "MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 9),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
         let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964)
-        session.showGalleryWindow(try picture(width: 1512, height: 982), windowID: windowID,
-                                  title: windowID == nil ? nil : "prod-web-01",
-                                  pointSize: CGSize(width: 1512, height: 982))
+        let size = fitWindow ? window.bounds.size : CGSize(width: 1512, height: 982)
+        session.showGalleryWindow(try picture(width: Int(size.width), height: Int(size.height)), windowID: windowID,
+                                  title: windowID == nil ? nil : "prod-web-01", pointSize: size)
         window.rootViewController = UIHostingController(rootView: RemoteDesktopScreen(
             client: client, started: session, initialWindow: windowID, keyBar: keyBar, onClose: {}))
         window.makeKeyAndVisible()
@@ -71,6 +72,36 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(keyBar ? 1_500 : 900))
         window.layoutIfNeeded()
         return (window, try XCTUnwrap(canvas(in: window), "远程桌面画布"))
+    }
+
+    /// 直板 iPhone 竖握时，灵动岛或刘海只影响工具栏，按设备比例适配的窗口画面应贴到上下边缘。
+    func testFittedWindowFillsScreenWithKeyboardHidden() async throws {
+        let (window, canvas) = try await mount(keyBar: false, window: 1, fitWindow: true)
+        let frame = canvas.convert(canvas.pictureFrame, to: window)
+        XCTAssertEqual(frame.minY, window.bounds.minY, accuracy: 1)
+        XCTAssertEqual(frame.maxY, window.bounds.maxY, accuracy: 1)
+        XCTAssertEqual(frame.width, window.bounds.width, accuracy: 1)
+    }
+
+    func testWholeScreenToolbarFloatsOnlyInLandscape() async throws {
+        let (window, canvas) = try await mount(keyBar: false, window: nil)
+        let scene = try XCTUnwrap(window.windowScene)
+        guard window.traitCollection.userInterfaceIdiom == .phone, window.bounds.height > window.bounds.width else {
+            throw XCTSkip("需要竖握的 iPhone")
+        }
+        let portraitTop = canvas.convert(canvas.bounds, to: window).minY
+        XCTAssertGreaterThan(portraitTop, window.safeAreaInsets.top)
+
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+        try await Task.sleep(for: .seconds(1))
+        guard window.bounds.width > window.bounds.height else { throw XCTSkip("系统未允许转到横屏") }
+        let landscape = canvas.convert(canvas.bounds, to: window)
+        XCTAssertEqual(landscape.minY, window.bounds.minY, accuracy: 1)
+        XCTAssertEqual(landscape.height, window.bounds.height, accuracy: 1)
+
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(canvas.convert(canvas.bounds, to: window).minY, portraitTop, accuracy: 1)
     }
 
     private func checkLifted(window windowID: UInt32?) async throws {
