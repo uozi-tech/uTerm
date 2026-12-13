@@ -309,7 +309,7 @@ struct AgentRateLimitRow: View {
                 }
             }
             if let readAt {
-                Text(AgentHistoryText.usageAsOf(readAt))
+                Text(AgentHistoryText.rateLimitReadAt(readAt))
                     .font(style.font(10.5))
                     .foregroundStyle(UD.text4)
             }

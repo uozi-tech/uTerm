@@ -687,6 +687,13 @@ enum AgentHistoryText {
                comment: "用量明细：这是哪一次回答时的数")
     }
 
+    /// 额度明细里某一行自己的读数时间（比整份的「截至」旧不少时才写，`AgentAccountLimits.staleReadingTime`）。
+    /// 不用「截至」：这一行常常排在最后，和下面整份的「截至」挨着，两行一样的说法看着像写重了。
+    static func rateLimitReadAt(_ date: Date) -> String {
+        String(localized: "这一项更新于 \(date.formatted(.dateTime.month().day().hour().minute()))",
+               comment: "额度明细：这一行的数是另一次读到的、比整份旧，这是它自己的读取时间")
+    }
+
     /// 子代理的记录里，派它的那一方交给它的话（不是你说的）。
     static var subagentTask: String {
         String(localized: "任务", comment: "子代理记录里，派它的那一方交给它的话")
