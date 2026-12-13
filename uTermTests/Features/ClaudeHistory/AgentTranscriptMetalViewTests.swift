@@ -277,6 +277,44 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         XCTAssertNil(view.codeCopyFrameForTesting, "移开了拷贝还在")
     }
 
+    /// 读屏（VoiceOver）看得见 Metal 画的记录：页面下面是记录的各项，看得见的那几项在屏幕上的位置落在窗口里；
+    /// 按下工具行的展开三角就展开了，元素表跟着换（多出展开的内容），没变的项还是同一个元素。
+    func testVoiceOverSeesTheRowsAndExpandsThem() async throws {
+        let view = AgentTranscriptMetalView(frame: .zero)
+        let window = host(view, size: NSSize(width: 720, height: 900))
+        defer { window.orderOut(nil) }
+        final class Box { var document: AgentTranscriptDocument; init(_ document: AgentTranscriptDocument) { self.document = document } }
+        let box = Box(AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items(answers: 1)).rows))
+        view.artLookup = { box.document.art(forAddress: $0) }
+        view.accessibilityEntries = { box.document.accessibilityEntries() }
+        view.onKey = { key in
+            if let edit = box.document.toggle(key) { view.replace(edit) }
+        }
+        view.setMarkdown(box.document.markdown, isNewDocument: true, scrollsToEnd: false)
+        try await Task.sleep(for: .milliseconds(400))
+
+        let children = view.accessibilityChildrenForTesting.compactMap { $0 as? NSAccessibilityElement }
+        XCTAssertGreaterThanOrEqual(children.count, 4, "读屏看不见记录的各项")
+        let question = try XCTUnwrap(children.first { $0.accessibilityLabel() == "你" })
+        XCTAssertEqual(question.accessibilityRole(), .staticText)
+        XCTAssertEqual(question.accessibilityValue() as? String, "第 0 个问题：这个函数做什么？")
+        let frame = question.accessibilityFrame()
+        XCTAssertGreaterThan(frame.height, 4)
+        XCTAssertTrue(window.frame.insetBy(dx: -1, dy: -1).contains(frame), "第一句不在窗口里：\(frame) / \(window.frame)")
+        XCTAssertTrue(children.contains { ($0.accessibilityValue() as? String)?.contains("Zebra") == true })
+
+        let tool = try XCTUnwrap(children.first { $0.accessibilityRole() == .disclosureTriangle })
+        XCTAssertEqual(tool.isAccessibilityExpanded(), false)
+        XCTAssertTrue(tool.accessibilityPerformPress())
+        let after = view.accessibilityChildrenForTesting.compactMap { $0 as? NSAccessibilityElement }
+        XCTAssertTrue(after.contains { $0 === tool }, "按下的那一项还是同一个元素")
+        XCTAssertEqual(tool.isAccessibilityExpanded(), true)
+        XCTAssertGreaterThan(after.count, children.count, "展开后多出了内容")
+        XCTAssertTrue(after.contains { ($0.accessibilityValue() as? String)?.contains("$ ls -la") == true },
+                      "展开的命令念得到：\(after.compactMap { $0.accessibilityValue() as? String })")
+        XCTAssertTrue(after.contains { $0 === question })
+    }
+
     /// 比一栏宽的表格、没折行的长代码行能横着滚（2026-12-13 用户报表格超宽时滚不动）：触控板横着划、Shift + 滚轮
     /// 落在块上就横着滚那一块，到头停住；竖着划照旧竖着滚，不被块截走。
     func testWideTableAndLongCodeScrollSideways() async throws {

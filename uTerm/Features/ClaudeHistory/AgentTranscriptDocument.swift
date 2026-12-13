@@ -30,6 +30,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         /// 你说的话贴身要多宽（点，正文字体量的）：大于 0 就画成靠右的气泡（核心补丁 #2，`> [!uterm-you-<宽>]`），
         /// 0 = 放进引用块（没有量字的地方：测试、iOS）。Mac 的量法在 `AgentTranscriptArtDrawing.bubbleWidth`。
         var bubbleWidth: @Sendable (String) -> Int = { _ in 0 }
+        /// 读屏念你说的话之前的那个称呼。
+        var you: String = "你"
 
         /// 测试与没有界面语言要求的地方：中文原文。
         static let plain = Labels(
@@ -50,6 +52,67 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         }
     }
 
+    /// 读屏（VoiceOver）的一项，按文档的顺序：一句话、一行工具调用（可展开的是展开三角）、展开出来的内容、按钮……
+    /// Metal 画出来的页面读屏看不见，由宿主照这张表给出元素（`AgentTranscriptMetalView`）。
+    nonisolated struct AccessibilityEntry: Equatable, Sendable {
+        nonisolated enum Role: Equatable, Sendable {
+            /// 一段字（消息、展开的内容、计划的一步）。
+            case text
+            /// 淡字的提示（通知、图片、上下文已压缩……）。
+            case note
+            /// 点了做一件事（显示全部、子代理入口、加载更早的消息）。
+            case button
+            /// 点了展开、收起。
+            case disclosure(isOpen: Bool)
+        }
+
+        /// 换了文档（展开一行、接上新消息）还是同一个编号：读屏的焦点留在原处。
+        let id: String
+        /// 在整篇里占的字节：定位用（工具组里的一项是它那一项，其余是整行）。
+        let range: Range<Int>
+        let role: Role
+        /// 谁说的（你说的话是「你」），其余空。
+        let label: String
+        let text: String
+        /// 按下去交给宿主的键（同点行内图：展开、收起、打开子代理、加载更早 / 更晚）。
+        let key: String?
+    }
+
+    /// 一行里读屏的一项，位置由文档按行、按项算（`Writer` 记下）。
+    fileprivate nonisolated struct Spoken: Sendable {
+        /// 工具组里的那一项（条目 ID）；nil = 整行。
+        var item: String?
+        var role: AccessibilityEntry.Role
+        var label = ""
+        var text: String
+        var key: String?
+        /// 字是 Markdown（消息）：给读屏之前去掉标记。去标记要把整段过一遍，等读屏要了才做。
+        var isMarkdown = false
+
+        init(item: String?, role: AccessibilityEntry.Role, label: String = "", text: String, key: String? = nil,
+             isMarkdown: Bool = false) {
+            self.item = item
+            self.role = role
+            self.label = label
+            self.text = text
+            self.key = key
+            self.isMarkdown = isMarkdown
+        }
+
+        /// 一张行内图念成什么。
+        init(art: AgentTranscriptArt, item: String?) {
+            let role: AccessibilityEntry.Role
+            if art.key != nil {
+                if case .line = art.kind { role = .disclosure(isOpen: art.isOpen) } else { role = .button }
+            } else if art.isNote || art.kind == .divider {
+                role = .note
+            } else {
+                role = .text
+            }
+            self.init(item: item, role: role, text: art.plainText, key: art.key)
+        }
+    }
+
     /// 换掉一段：`start..<end` 是换之前那篇里的字节，`text` 是换上去的。
     nonisolated struct Edit: Equatable, Sendable {
         let start: Int
@@ -60,6 +123,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     private(set) var rowIDs: [String]
     /// 每一行的 Markdown（含后面的空行）。
     private(set) var parts: [String]
+    /// 每一行里读屏的几项。
+    private var spoken: [[Spoken]]
     /// 每一段从第几个字节起（`parts` 的前缀和，从第一行算起，不含顶上那一行），多一个元素 = 所有行的长度。
     private var starts: [Int]
     private(set) var edges: Edges
@@ -95,6 +160,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         keyRows = [:]
         art = [:]
         itemSpans = [:]
+        spoken = []
+        spoken.reserveCapacity(rows.count)
         topPart = ""
         bottomPart = ""
         starts = []
@@ -157,6 +224,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     /// 记下第几行写出来的键、行内图、每条消息的位置。
     private mutating func noteRow(_ index: Int, writer: Writer) {
         for key in writer.keys { keyRows[key] = index }
+        if index < spoken.count { spoken[index] = writer.spoken } else { spoken.append(writer.spoken) }
         art.merge(writer.art) { old, _ in old }
         switch rows[index].entry {
         case .item(let item):
@@ -216,6 +284,33 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         case .tools(let group):
             return group.items.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
+    }
+
+    /// 读屏的各项，按文档的顺序（顶上那一行、每一行、底下那一行）。消息的字这时才去掉 Markdown 标记。
+    func accessibilityEntries() -> [AccessibilityEntry] {
+        var entries: [AccessibilityEntry] = []
+        func add(_ piece: Spoken, id: String, range: Range<Int>) {
+            let text = piece.isMarkdown ? Markup.spoken(piece.text) : piece.text
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            entries.append(AccessibilityEntry(id: id, range: range, role: piece.role, label: piece.label, text: text,
+                                              key: piece.key))
+        }
+        if let top = edges.top { add(Spoken(art: top, item: nil), id: Self.earlierKey, range: 0..<topBytes) }
+        for (index, pieces) in spoken.enumerated() {
+            let row = topBytes + starts[index]..<topBytes + starts[index + 1]
+            var counts: [String: Int] = [:]
+            for piece in pieces {
+                let scope = piece.item ?? ""
+                let number = counts[scope, default: 0]
+                counts[scope] = number + 1
+                add(piece, id: "\(rowIDs[index])/\(scope)/\(number)", range: piece.item.flatMap(range(ofItem:)) ?? row)
+            }
+        }
+        if let bottom = edges.bottom {
+            let start = topBytes + (starts.last ?? 0)
+            add(Spoken(art: bottom, item: nil), id: Self.laterKey, range: start..<start + bottomPart.utf8.count)
+        }
+        return entries
     }
 
     // MARK: 行内图
@@ -280,6 +375,15 @@ private nonisolated struct Writer {
     var art: [String: AgentTranscriptArt] = [:]
     /// 工具组展开时每次调用那一项在这一行里占的字节（相对这一行的开头）。
     var itemRanges: [String: Range<Int>] = [:]
+    /// 这一行里读屏的几项，按顺序。
+    var spoken: [AgentTranscriptDocument.Spoken] = []
+    /// 正在写工具组里的哪一项（读屏的项记在它名下）。
+    private var currentItem: String?
+
+    /// 记下读屏的一段字。
+    private mutating func speak(_ text: String, label: String = "", isMarkdown: Bool = false) {
+        spoken.append(.init(item: currentItem, role: .text, label: label, text: text, isMarkdown: isMarkdown))
+    }
 
     mutating func write(_ row: AgentTranscriptLayout.Row) {
         switch row.entry {
@@ -296,10 +400,13 @@ private nonisolated struct Writer {
             let body = Markup.closingFences(value)
             let width = labels.bubbleWidth(value)
             text = width > 0 ? Markup.quote("[!\(AgentTranscriptDocument.bubbleType)\(width)]\n" + body) : Markup.quote(body)
+            speak(value, label: labels.you, isMarkdown: true)
         case .assistantText(let value):
             text = Markup.closingFences(value)
+            speak(value, isMarkdown: true)
         case .command(let command):
             text = Markup.quote(Markup.fence(command))
+            speak(command)
         case .commandOutput(let output):
             let key = AgentTranscriptDocument.openKey(item.id)
             text = disclosure(key: key, symbol: "text.alignleft", title: labels.output, subtitle: output.firstLine,
@@ -314,6 +421,7 @@ private nonisolated struct Writer {
             if expanded.contains(key) {
                 let body = thinking.text.trimmingCharacters(in: .whitespacesAndNewlines) + (thinking.isClipped ? "\n…" : "")
                 text += "\n\n" + Markup.quote(Markup.closingFences(body))
+                speak(body, isMarkdown: true)
             }
         case .toolCall, .toolResult:
             text = toolLine(item)
@@ -351,7 +459,9 @@ private nonisolated struct Writer {
                     line += "\n\n" + checklist.map { picture(AgentTranscriptArt(step: $0)) }.joined(separator: "\n\n")
                 } else if !shown.detail.isEmpty {
                     // 命令前面带一个 `$`，同现在的记录。
-                    line += "\n\n" + Markup.fence(shown.kind == .shell ? "$ " + shown.detail : shown.detail)
+                    let detail = shown.kind == .shell ? "$ " + shown.detail : shown.detail
+                    line += "\n\n" + Markup.fence(detail)
+                    speak(detail)
                 }
                 if let result { line += "\n\n" + clipped(result.content, id: item.id) }
             }
@@ -376,7 +486,9 @@ private nonisolated struct Writer {
         guard expanded.contains(key) else { return }
         var list: [String] = []
         var cursor = text.utf8.count + 2
+        defer { currentItem = nil }
         for item in group.items {
+            currentItem = item.id
             let line = toolLine(item)
             // 列表项里的后续几行缩进两格，才算在这一项里面（展开的代码块）。
             let entry = "- " + line.split(separator: "\n", omittingEmptySubsequences: false)
@@ -397,7 +509,9 @@ private nonisolated struct Writer {
         let preview = content.preview(lines: AgentTranscriptLimits.previewLines,
                                       characters: AgentTranscriptLimits.previewCharacters)
         let showsAll = expanded.contains(key) || preview.count >= content.text.count
-        var text = Markup.fence(showsAll ? content.text : preview)
+        let shown = showsAll ? content.text : preview
+        speak(shown)
+        var text = Markup.fence(shown)
         if !showsAll {
             text += "\n\n" + picture(AgentTranscriptArt(kind: .action, symbol: "", title: labels.showAll(content.text.count),
                                                          key: key))
@@ -431,6 +545,7 @@ private nonisolated struct Writer {
     private mutating func picture(_ item: AgentTranscriptArt) -> String {
         let id = item.id
         art[id] = item
+        spoken.append(.init(art: item, item: currentItem))
         return "![\(Markup.escaped(item.plainText))](\(AgentTranscriptDocument.artScheme):\(id))"
     }
 }
@@ -562,6 +677,15 @@ nonisolated enum AgentTranscriptMarkup {
         return String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
     }
 
+    /// 给读屏的字：去掉行内的 Markdown 标记（加粗、链接、行内代码……），换行照留。解析不了就原样给。
+    static func spoken(_ markdown: String) -> String {
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible)
+        guard let attributed = try? AttributedString(markdown: markdown, options: options) else { return markdown }
+        return String(attributed.characters)
+    }
+
     /// 行内代码：反引号比内容里最长的一串多一个；内容挨着反引号时两边各垫一个空格。
     static func codeSpan(_ text: String) -> String {
         let ticks = String(repeating: "`", count: longestRun(of: "`", in: text) + 1)
@@ -665,6 +789,7 @@ extension AgentTranscriptDocument.Labels {
             subagentEntry: AgentHistoryText.subagentEntry,
             // 同 `AgentHistoryText.showAll` / `clippedNote` 的键（那两个在主线程上，这里的闭包不在）。
             showAll: { count in String(localized: "显示全部（\(count) 字）") },
-            clippedNote: { text in String(localized: "内容太长，只显示前 \(text.text.count) 字（共 \(text.totalCount) 字）。") })
+            clippedNote: { text in String(localized: "内容太长，只显示前 \(text.text.count) 字（共 \(text.totalCount) 字）。") },
+            you: String(localized: "你"))
     }
 }

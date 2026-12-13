@@ -94,7 +94,9 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
         let view = AgentTranscriptMetalView(frame: .zero)
         let coordinator = context.coordinator
         view.onLink = { [weak coordinator] link in coordinator?.linkClicked(link) }
-        view.onArt = { [weak coordinator] art in coordinator?.artClicked(art) }
+        view.onArt = { [weak coordinator] art in art.key.map { coordinator?.keyPressed($0) } }
+        view.onKey = { [weak coordinator] key in coordinator?.keyPressed(key) }
+        view.accessibilityEntries = { [weak coordinator] in coordinator?.accessibilityEntries() ?? [] }
         view.rowText = { [weak coordinator] offset in coordinator?.rowText(atByte: offset) }
         view.onNearTop = { [weak coordinator] in coordinator?.nearTop() }
         view.onUserScroll = { [weak coordinator] atEnd in coordinator?.userScrolled(atEnd: atEnd) }
@@ -212,9 +214,13 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
             return document.plainText(ofRow: row)
         }
 
-        /// 点了一行（行内图）：子代理入口打开那份记录，最上最下那一行往前 / 往后读一页，能展开的展开、收起。
-        func artClicked(_ art: AgentTranscriptArt) {
-            guard let key = art.key else { return }
+        /// 读屏的各项（`AgentTranscriptDocument.accessibilityEntries`）。
+        func accessibilityEntries() -> [AgentTranscriptDocument.AccessibilityEntry] {
+            document?.accessibilityEntries() ?? []
+        }
+
+        /// 点了一行（行内图，或读屏按下了它）：子代理入口打开那份记录，最上最下那一行往前 / 往后读一页，能展开的展开、收起。
+        func keyPressed(_ key: String) {
             if key == AgentTranscriptDocument.earlierKey {
                 guard let transcript else { return }
                 // 要往前看：不再跟着末尾走（内容不满一屏时点「加载更早」也不会被拽回底部）。
@@ -291,6 +297,15 @@ final class AgentTranscriptMetalView: NSView {
     var onLink: ((String) -> Void)?
     /// 点了一行宿主画的行内图。
     var onArt: ((AgentTranscriptArt) -> Void)?
+    /// 读屏按下了一项（它的键，同点行内图）。
+    var onKey: ((String) -> Void)?
+    /// 读屏的各项（由协调器按文档给），文档变了才重新要。
+    var accessibilityEntries: (() -> [AgentTranscriptDocument.AccessibilityEntry])?
+    /// 文档每变一次加一：读屏的元素表按它作废。
+    private var documentGeneration = 0
+    private var accessibilityCache: (generation: Int, elements: [TranscriptAccessibilityElement])?
+    /// 编号 → 元素：文档变了同一项还是同一个元素，读屏的焦点不丢。
+    private var accessibilityElementsByID: [String: TranscriptAccessibilityElement] = [:]
     /// 源码里的一个字节落在哪一行，给那一行的字（右键「拷贝文字」）。
     var rowText: ((Int) -> String?)?
     /// 图片地址 → 宿主画的行内图（`AgentTranscriptDocument.art(forAddress:)`）。
@@ -457,6 +472,7 @@ final class AgentTranscriptMetalView: NSView {
             centeredRange = nil
         }
         hasDocument = true
+        documentGeneration += 1
         if scrollsToEnd { pendingEnd = true }
         relayout(force: true)
     }
@@ -472,6 +488,9 @@ final class AgentTranscriptMetalView: NSView {
                 }
             }
         }
+        documentGeneration += 1
+        // 展开、收起了一行：读屏重新读元素表（展开的内容多出来几项）。
+        NSAccessibility.post(element: page, notification: .layoutChanged)
         setNeedsDraw()
     }
 
@@ -1042,6 +1061,39 @@ final class AgentTranscriptMetalView: NSView {
         hoverCode(at: nil)
     }
 
+    // MARK: 读屏
+
+    /// 页面上读屏的元素，按文档的顺序；文档没变就用上一次的。
+    fileprivate func transcriptAccessibilityElements() -> [TranscriptAccessibilityElement] {
+        if let cache = accessibilityCache, cache.generation == documentGeneration { return cache.elements }
+        let entries = hasDocument ? accessibilityEntries?() ?? [] : []
+        var next: [String: TranscriptAccessibilityElement] = [:]
+        let elements = entries.map { entry in
+            let element = accessibilityElementsByID[entry.id] ?? TranscriptAccessibilityElement(owner: self)
+            element.entry = entry
+            element.setAccessibilityParent(page)
+            next[entry.id] = element
+            return element
+        }
+        accessibilityElementsByID = next
+        accessibilityCache = (documentGeneration, elements)
+        return elements
+    }
+
+    /// 源码里这一段在屏幕上的位置（读屏画框、找元素用）。还没排到的块核心这时排出来，页面可能因此变高。
+    fileprivate func accessibilityScreenFrame(of range: Range<Int>) -> NSRect {
+        guard hasDocument, let window else { return .zero }
+        var top = 0.0, bottom = 0.0
+        guard mdcore_range_place(ctx, range.lowerBound, range.upperBound, &top, &bottom) else { return .zero }
+        updatePageArea()
+        let width = columnWidth
+        let rect = NSRect(x: (bounds.width - width) / 2, y: top, width: width, height: max(bottom - top, 1))
+        return window.convertToScreen(page.convert(rect, to: nil))
+    }
+
+    /// 测试用：页面给读屏的子元素。
+    var accessibilityChildrenForTesting: [Any] { page.accessibilityChildren() ?? [] }
+
     /// 选中的字（照页面上显示的样子，不是 Markdown 源码）。
     var selectedText: String? {
         guard hasDocument, mdcore_has_selection(ctx) else { return nil }
@@ -1395,6 +1447,9 @@ private final class TranscriptPageArea: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        // 读屏：页面是一组，组里是记录的各项（Metal 画的字读屏看不见，由宿主照文档给出）。
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self))
     }
@@ -1404,6 +1459,12 @@ private final class TranscriptPageArea: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         owner?.contextMenu(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        // 名字别叫 accessibilityRows：那是 NSView 自己的（表格的行），会叫到它那个去。
+        let entries: [Any] = owner?.transcriptAccessibilityElements() ?? []
+        return entries + (super.accessibilityChildren() ?? [])
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -1449,6 +1510,49 @@ private final class TranscriptPageArea: NSView {
         } else if let art = downArt {
             owner?.onArt?(art)
         }
+    }
+}
+
+/// 读屏的一项（`AgentTranscriptDocument.AccessibilityEntry`）：一段字、一个按钮、一个展开三角。位置按它在源码里那一段现算。
+nonisolated private final class TranscriptAccessibilityElement: NSAccessibilityElement {
+    // 读屏只在主线程上问（AppKit 的辅助功能接口），元素也只在主线程上建、改。
+    nonisolated(unsafe) private weak var owner: AgentTranscriptMetalView?
+
+    nonisolated(unsafe) var entry: AgentTranscriptDocument.AccessibilityEntry? {
+        didSet {
+            guard let entry, entry != oldValue else { return }
+            switch entry.role {
+            case .text, .note:
+                setAccessibilityRole(.staticText)
+                setAccessibilityLabel(entry.label.isEmpty ? nil : entry.label)
+                setAccessibilityValue(entry.text)
+            case .button:
+                setAccessibilityRole(.button)
+                setAccessibilityLabel(entry.text)
+                setAccessibilityValue(nil)
+            case .disclosure(let isOpen):
+                setAccessibilityRole(.disclosureTriangle)
+                setAccessibilityLabel(entry.text)
+                setAccessibilityValue(NSNumber(value: isOpen ? 1 : 0))
+                setAccessibilityExpanded(isOpen)
+            }
+        }
+    }
+
+    init(owner: AgentTranscriptMetalView) {
+        self.owner = owner
+        super.init()
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        guard let range = entry?.range, let owner else { return .zero }
+        return MainActor.assumeIsolated { owner.accessibilityScreenFrame(of: range) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let key = entry?.key, let owner else { return false }
+        MainActor.assumeIsolated { owner.onKey?(key) }
+        return true
     }
 }
 

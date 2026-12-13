@@ -200,6 +200,45 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         XCTAssertTrue(bytes(document, first).hasPrefix("- !["))
     }
 
+    /// 读屏（VoiceOver）的各项：按文档顺序；你说的话带「你」、消息去掉 Markdown 标记；工具行是展开三角，
+    /// 展开后多出它的内容、三角报已展开，前后各项的编号不变（读屏焦点留在原处）；顶上、底下那一行是按钮。
+    func testAccessibilityEntriesFollowTheDocument() throws {
+        let layout = sampleLayout()
+        let earlier = AgentTranscriptArt(kind: .edge, symbol: "arrow.up", title: "加载更早的消息",
+                                         key: AgentTranscriptDocument.earlierKey)
+        var document = AgentTranscriptDocument(rows: layout.rows, edges: .init(top: earlier))
+        let before = document.accessibilityEntries()
+        XCTAssertEqual(before.first?.role, .button)
+        XCTAssertEqual(before.first?.key, AgentTranscriptDocument.earlierKey)
+        let you = try XCTUnwrap(before.first { $0.label == "你" })
+        XCTAssertEqual(you.role, .text)
+        XCTAssertEqual(you.text, "第一句话\n第二行")
+        XCTAssertEqual(you.range, document.range(ofRow: "u1"))
+        let answer = try XCTUnwrap(before.first { $0.text.contains("加粗") })
+        XCTAssertFalse(answer.text.contains("**"), "消息去掉了 Markdown 标记：\(answer.text)")
+        let group = try XCTUnwrap(before.first { $0.key == "t1.group" })
+        XCTAssertEqual(group.role, .disclosure(isOpen: false))
+        XCTAssertEqual(before.filter { $0.range == document.range(ofRow: "t1") }.count, 1, "组收着只有一行")
+        let failed = try XCTUnwrap(before.last { $0.key == "t3.open" })
+        XCTAssertTrue(failed.text.contains("出错"), "出错的工具行念出「出错」：\(failed.text)")
+        // 每一项都落在文档里，按顺序。
+        for (earlierEntry, later) in zip(before, before.dropFirst()) {
+            XCTAssertLessThanOrEqual(earlierEntry.range.lowerBound, later.range.lowerBound)
+        }
+
+        _ = try XCTUnwrap(document.toggle("t1.group"))
+        let opened = document.accessibilityEntries()
+        XCTAssertEqual(opened.first { $0.key == "t1.group" }?.role, .disclosure(isOpen: true))
+        XCTAssertEqual(opened.first { $0.key == "t1.group" }?.id, group.id, "同一行还是同一个编号")
+        XCTAssertEqual(opened.first { $0.label == "你" }?.id, you.id)
+        let second = try XCTUnwrap(opened.first { $0.key == "t2.open" })
+        XCTAssertEqual(second.range, document.range(ofItem: "t2"), "组里的一项定位到它那一项")
+        _ = try XCTUnwrap(document.toggle("t2.open"))
+        let detail = document.accessibilityEntries()
+        XCTAssertTrue(detail.contains { $0.role == .text && $0.text.contains("file1") && $0.range == document.range(ofItem: "t2") },
+                      "展开的结果念得到：\(detail.map(\.text))")
+    }
+
     func testToggleReplacesOnlyThatRowAndShiftsTheRest() throws {
         let layout = sampleLayout()
         var document = AgentTranscriptDocument(rows: layout.rows)
