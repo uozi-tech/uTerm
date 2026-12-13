@@ -2,6 +2,7 @@ import AppKit
 import MarkdownCore
 import QuartzCore
 import SwiftUI
+import UDesignKit
 
 /// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，阶段 3 的原型，只 Mac）。开关
 /// `DefaultsKey.transcriptMetalRenderer`（默认关、设置里没有，`defaults write` 打开），关着时照旧是 `AgentTranscriptMessages`。
@@ -74,7 +75,9 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
             transcriptID = id
             self.items = items
             let layout = AgentTranscriptLayout(items: items) { transcript.subagentLink(for: $0) == nil }
-            let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: .current,
+            var labels = AgentTranscriptDocument.Labels.current
+            labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
+            let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: labels,
                                                    subagents: subagentEntries(items, transcript: transcript))
             self.document = document
             view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
@@ -501,7 +504,7 @@ final class AgentTranscriptMetalView: NSView {
         style.secondary = resolved(.secondaryLabelColor)
         style.link = resolved(.linkColor)
         style.code_background = resolved(.quaternarySystemFill)
-        style.code_border = resolved(.separatorColor)
+        style.code_border = resolved(NSColor(UD.border))
         style.code_block = resolved(.quinarySystemFill)
         style.rule = resolved(.separatorColor)
         style.quote_bar = resolved(.tertiaryLabelColor)
@@ -511,6 +514,8 @@ final class AgentTranscriptMetalView: NSView {
         style.find_active = resolved(.findHighlightColor)
         style.token = style.selection
         style.token_hover = style.selection
+        // 你说的话的气泡（核心补丁 #2）：垫这一栏的底色（不透明，描边才画满一圈），同现在的记录只描边、不铺灰底。
+        style.bubble = resolved(NSColor(UD.card))
         style.body_font = UnsafeRawPointer(Unmanaged.passUnretained(body).toOpaque())
         style.bold_font = UnsafeRawPointer(Unmanaged.passUnretained(bold).toOpaque())
         style.heading_font = UnsafeRawPointer(Unmanaged.passUnretained(heading).toOpaque())

@@ -48,6 +48,26 @@ alert_kind :: proc(type: string) -> Alert_Kind {
 	return .Note
 }
 
+// uTerm patch #2: the width that the type of the bubble of a message of
+// the user in a transcript gives ("uterm-you-320", of any case): the
+// width of its text in points, which the host measured. 0 for another
+// type. The kind of such an alert is a note (an unknown type).
+BUBBLE_TYPE :: "uterm-you-"
+
+bubble_of_type :: proc(type: string) -> u16 {
+	if len(type) <= len(BUBBLE_TYPE) || !strings.equal_fold(type[:len(BUBBLE_TYPE)], BUBBLE_TYPE) {
+		return 0
+	}
+	width := 0
+	for c in transmute([]u8)type[len(BUBBLE_TYPE):] {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		width = min(width * 10 + int(c - '0'), 65535)
+	}
+	return u16(max(width, 1))
+}
+
 // The other names of the kinds, as Obsidian has them.
 @(private)
 ALERT_OTHER_NAMES := [?]struct {

@@ -40,10 +40,20 @@ Markdown 核心：Odin 写的，md4c 解析 + CoreText 排版 + Metal 画字，C
   （`/Users/<名字>/…/build/mdcore-build/…` 和 `/opt/homebrew/Cellar/odin/…`），会跟着 App 发出去。改成只留文件名，
   出错信息照样看得出是哪个文件哪一行。核对：`strings -a libmdcore.a | grep -c /Users/` 为 0。
 
+- **0002 `transcript-bubble`**（`src/document/{document,alerts,parse}.odin`、`src/base/base.odin`、`src/layout/{alerts,layout}.odin`、
+  `include/mdcore.h`）：会话记录里你说的话画成靠右的气泡。写法是提示块，种类 `uterm-you-<宽>`（`> [!uterm-you-320]`，宽度是宿主
+  用正文字体量的那段话贴身要的点数，`AgentTranscriptArtDrawing.bubbleWidth`）：
+  - 卡片靠一栏右边，宽 = 宿主给的宽 + 左右内边距 14，左边至少空 64；上下内边距 9、圆角 18。
+  - 标签那一行不显示、不占高，也没有自己的卡片片段，正文第一块的片段往上伸过内边距、带上圆角，整个气泡是一块卡片。
+  - 卡片的底色是样式新加的 `bubble`（不透明，描边才画满一圈），描边照提示块用 `code_border`。
+  - 解析时把宽度记在块的 `Shape.bubble` 上、标签块记 `Shape.bubble_title`；`nest_x`、`push_containers`、`alert_room`
+    按它排。`Shape` 因此大了 8 字节（56 → 64），一个分区放不下 59 块，`PART_BLOCKS` 改成 58（只影响核心内部的分区粒度）。
+  - 只认最外层的那个 `uterm-you-…`；种类名对核心是「未知种类」，样子按提示（note）走的地方都被上面这几处盖掉了。
+
 `build.sh` 其余原样用：它本来就按环境变量 `ARCHS`、`MACOSX_DEPLOYMENT_TARGET` 编，输出目录由参数给；单架构时它出的是只含一个架构的
 胖文件，`build-mdcore.sh` 拆回普通静态库。
 
-以后要改核心（阶段 4 的用户气泡、占位图的位置等）照这个格式加 `0002-…`，`mdcore_version` 跟着改，`source_sha256` 重算，重出 zip。
+以后要改核心照这个格式加下一个编号，`mdcore_version` 跟着改，`source_sha256` 重算，重出 zip。
 
 ## 升级步骤
 

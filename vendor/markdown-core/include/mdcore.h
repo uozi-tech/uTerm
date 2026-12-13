@@ -97,6 +97,13 @@ typedef struct {
     // take one of these, and a quote the soft color of text. A color with
     // alpha 0 takes the core's own one (GitHub's, on a light page).
     mdcore_color alert[7];
+    // uTerm patch #2: the fill of the bubble of a message of the user in a
+    // transcript, an alert of the type "uterm-you-<width>" whose card stands
+    // at the right of the column, as wide as its text (<width> points, which
+    // the host measured; at most the column less 64 points), with its title
+    // hidden, the line of code_border around it, and round corners of 18
+    // points. Opaque, so the line goes all around. Alpha 0: code_block.
+    mdcore_color bubble;
 } mdcore_style;
 
 // Sets the reader style. Call mdcore_resize after it to lay the document

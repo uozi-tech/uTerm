@@ -16,6 +16,20 @@ enum AgentTranscriptArtDrawing {
     /// 子代理入口、计划清单缩进到标题文字下面（同现在的记录展开内容的缩进）。
     fileprivate static var detailIndent: CGFloat { style.detailIndent }
 
+    /// 你说的话贴身要多宽（点）：每一行按正文字体量，取最宽的，多给 4 点不让最后一个字因为舍入折下去。
+    /// 长消息（贴进来的日志）、有代码块或表格的不量，给一个大数，核心按一栏能给的最宽画（同现在的记录，1500 字节以上不量）。
+    nonisolated static func bubbleWidth(_ text: String) -> Int {
+        let full = 4000
+        guard text.utf8.count <= 1_500, !text.contains("```"), !text.contains("~~~"), !text.contains("|") else { return full }
+        let font = NSFont.systemFont(ofSize: MarkdownStyle.transcriptBodySize)
+        var widest: CGFloat = 0
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let width = NSAttributedString(string: String(line), attributes: [.font: font]).size().width
+            widest = max(widest, width)
+        }
+        return min(Int(widest.rounded(.up)) + 4, full)
+    }
+
     /// 这一行占多大（点）。分隔线横贯一栏。
     static func size(of art: AgentTranscriptArt, maxWidth: CGFloat) -> CGSize {
         let pieces = Pieces(art: art)

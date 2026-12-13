@@ -112,6 +112,10 @@ Parser :: struct {
 	nest:         [dynamic]Nest_Open,
 	// The alert that opened last, until its first block, its title.
 	alert:        Alert_Open,
+	// uTerm patch #2: the width of the bubble that is open (`Shape.bubble`),
+	// and how many containers were open with it: it ends with that one.
+	bubble:       u16,
+	bubble_nest:  int,
 	item_marker:  Marker, // marker of the list item that has no block yet
 	item_number:  int,
 	item_mark:    int, // a task: the byte offset of its mark in the source; 0 for no task
@@ -395,6 +399,8 @@ open_text :: proc(p: ^Parser, kind: Block_Kind, level := 0) {
 		if p.block.marker == .None {
 			p.block.marker = .Alert
 			p.block.number = alert_number(p.alert.kind, p.alert.fold, p.alert.type)
+			// uTerm patch #2: the title of the bubble does not show.
+			p.block.bubble_title = p.bubble > 0 && len(p.nest) == p.bubble_nest
 		}
 	}
 }
@@ -430,7 +436,7 @@ nest_close :: proc(p: ^Parser) {
 @(private)
 start_block :: proc(p: ^Parser, kind: Block_Kind) -> Block {
 	b := Block {
-		shape = {kind = kind, list_depth = len(p.lists), quote_depth = p.quote, },
+		shape = {kind = kind, list_depth = len(p.lists), quote_depth = p.quote, bubble = p.bubble},
 		source = p.at,
 		done = len(p.lists) > 0 && p.lists[len(p.lists) - 1].done,
 		item = len(p.lists) > 0 ? p.lists[len(p.lists) - 1].item : 0,
@@ -621,6 +627,10 @@ enter_block :: proc "c" (type: Md_Block, detail: rawptr, userdata: rawptr) -> c.
 			fold    = alert.fold == '-' ? .Closed : alert.fold == '+' ? .Open : .None,
 			waits   = true,
 		}
+		// uTerm patch #2: the bubble of a message of the user, the outer one.
+		if width := bubble_of_type(p.alert.type); width > 0 && p.bubble == 0 {
+			p.bubble, p.bubble_nest = width, len(p.nest)
+		}
 	case .Ul:
 		p.list_start = len(p.lists) == 0
 		append(&p.lists, List{})
@@ -731,6 +741,10 @@ leave_block :: proc "c" (type: Md_Block, detail: rawptr, userdata: rawptr) -> c.
 		close_text(p)
 		p.quote -= 1
 		nest_close(p)
+		// uTerm patch #2: the bubble ends with its alert.
+		if p.bubble > 0 && len(p.nest) == p.bubble_nest {
+			p.bubble = 0
+		}
 		pop(&p.nest)
 		p.alert = {}
 	case .Ul, .Ol:

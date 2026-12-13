@@ -141,6 +141,10 @@ Style :: struct {
 	// kinds take one of these: `layout.alert_color`). Alpha 0: the core's
 	// own one.
 	alert:           [7]Color,
+	// uTerm patch #2: the fill of the bubble of a message of the user in a
+	// transcript (`layout.bubble_card`), with the line of `code_border`
+	// around it. Alpha 0: `code_block`.
+	bubble:          Color,
 }
 
 // Sizes that follow the body size, as in the app's reader style sheet.

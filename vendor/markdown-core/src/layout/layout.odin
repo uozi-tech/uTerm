@@ -309,6 +309,10 @@ Layout :: struct {
 	// one before it: the bars of its quotes that go on from that block
 	// reach through it (`push_containers`).
 	gap:            f32,
+	// uTerm patch #2: the block that is laid out is the first one after
+	// the title of its bubble, which has no record: the card of the bubble
+	// starts at it (`push_containers`).
+	bubble_opens:   bool,
 	// The steps of the icons of alerts, made the first time that each
 	// shows (`alert_icon`).
 	icons:          [ICONS][]base.Step,
@@ -1450,7 +1454,10 @@ place_marker :: proc(l: ^Layout, b: ^document.Block, x, y, line_height: f32, tex
 	}
 	if b.marker == .Alert {
 		// The icon; the title is laid out as the text of the block.
-		place_alert_icon(l, b, x, y)
+		// uTerm patch #2: none for the title of a bubble.
+		if !b.bubble_title {
+			place_alert_icon(l, b, x, y)
+		}
 		return
 	}
 	label := marker_text(l, l.open, len(l.work.boxes) - 1)
@@ -1504,7 +1511,8 @@ empty_height :: proc(l: ^Layout) -> f32 {
 // from the size of its text, with no shaping.
 @(private)
 estimate_block :: proc(l: ^Layout, block: int, b: ^document.Block) -> f32 {
-	if block_hidden(l, block, b) {
+	// uTerm patch #2: the title of a bubble does not show either.
+	if block_hidden(l, block, b) || b.bubble_title {
 		return 0
 	}
 	first := block == 0
@@ -1584,11 +1592,18 @@ nest_x :: proc(l: ^Layout, b: ^document.Block) -> (left, right: f32) {
 		return
 	}
 	quotes := 0
+	bubble := bubble_level(b)
 	for level in 0 ..< document.nest_depth(b) {
 		#partial switch level_kind(b, level, quotes) {
 		case .Alert:
-			left += ALERT_PAD_X
-			right += ALERT_PAD_X
+			// uTerm patch #2: the card of a bubble stands at the right.
+			if level == bubble {
+				left += bubble_shift(l, b, level) + BUBBLE_PAD_X
+				right += BUBBLE_PAD_X
+			} else {
+				left += ALERT_PAD_X
+				right += ALERT_PAD_X
+			}
 			quotes += 1
 		case .Quote:
 			left += l.m.quote_indent
@@ -1684,7 +1699,25 @@ push_containers :: proc(l: ^Layout, b: ^document.Block, top, height: f32, closes
 		if level >= depth - closes {
 			corners += {.Bottom_Left, .Bottom_Right}
 		}
-		if kind == .Alert {
+		if kind == .Alert && level == bubble_level(b) {
+			// uTerm patch #2: the card of a bubble, at the right of its room.
+			// Its title shows nothing and has no slice: the block after it
+			// starts the card, over the padding above it, round at the top.
+			card := bubble_card(b, right - x)
+			x = right - card
+			if b.bubble_title {
+				x += BUBBLE_PAD_X
+				right -= BUBBLE_PAD_X
+				continue
+			}
+			if l.bubble_opens {
+				gap = BUBBLE_PAD_Y
+				corners += {.Top_Left, .Top_Right}
+			}
+			append(&l.work.decor, Decor{x = x, y = top - gap, w = card, h = height + gap, color = bubble_fill(l), radius = BUBBLE_RADIUS, corners = corners, kind = .Card})
+			x += BUBBLE_PAD_X
+			right -= BUBBLE_PAD_X
+		} else if kind == .Alert {
 			append(&l.work.decor, Decor{x = x, y = top - gap, w = right - x, h = height + gap, color = l.style.code_background, radius = CODE_RADIUS, corners = corners, kind = .Card})
 			x += ALERT_PAD_X
 			right -= ALERT_PAD_X
@@ -1715,15 +1748,18 @@ alert_room :: proc(b: ^document.Block, level, closes: int) -> (above, below: f32
 		return
 	}
 	depth := min(document.nest_depth(b), document.NEST_MOST)
+	bubble := bubble_level(b)
 	for inner in level ..< depth {
 		if document.nest_at(b, inner) != .Alert {
 			continue
 		}
+		// uTerm patch #2: a bubble has its own padding.
+		pad: f32 = inner == bubble ? BUBBLE_PAD_Y : ALERT_PAD_Y
 		if inner >= document.nest_depth(b) - document.nest_opens(b) {
-			above += ALERT_PAD_Y
+			above += pad
 		}
 		if inner >= document.nest_depth(b) - closes {
-			below += ALERT_PAD_Y
+			below += pad
 		}
 	}
 	return
@@ -1836,13 +1872,16 @@ advance :: proc(l: ^Layout, index: int, until: f32, until_slot: int) -> bool {
 		if !l.in_block {
 			// The first block of the document has no space above it.
 			l.gap = index > 0 || slot > 0 ? space_above(l, b, heading_size, is_figure) : 0
+			// uTerm patch #2: the first block of a bubble after its title.
+			l.bubble_opens = block > 0 && bubble_level(b) >= 0 && document.block_at(l.doc, block - 1).bubble_title
 			// The cards of the alerts that start at the block: the space
 			// of a large block above each, and their padding above it.
 			// The block right after the title of an alert is near it.
 			if above, _ := alert_room(b, 0, closes); above > 0 {
 				l.gap = max(l.gap, index > 0 || slot > 0 ? l.m.large_block : 0) + above
 			} else if after_title(l, index, slot, b) {
-				l.gap = ALERT_TITLE_GAP
+				// uTerm patch #2: the title of a bubble does not show.
+				l.gap = document.block_at(l.doc, block - 1).bubble_title ? 0 : ALERT_TITLE_GAP
 			}
 			l.y += l.gap
 			// The block has a box from here on: its estimate goes out of
@@ -1921,6 +1960,10 @@ advance :: proc(l: ^Layout, index: int, until: f32, until_slot: int) -> bool {
 				para := make_para(l, &b.text, 0, len(b.text.bytes), look)
 				l.y = place_para(l, para, x + CODE_PAD, top + CODE_PAD, max(width - 2 * CODE_PAD, ROOM_LEAST)) + CODE_PAD
 				work.decor[card].h = l.y - top
+				break
+			}
+			// uTerm patch #2: the title of a bubble does not show: no line.
+			if b.marker == .Alert && b.bubble_title {
 				break
 			}
 			if b.marker == .Alert {

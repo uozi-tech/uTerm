@@ -71,7 +71,7 @@ extension MarkdownStyle {
     }()
 
     /// 记录的正文字号（同 `AgentTranscriptStyle.proseFont`）。
-    static let transcriptBodySize: CGFloat = 14
+    nonisolated static let transcriptBodySize: CGFloat = 14
 
     /// 控制台的聊天（工作流的报告、计划）：比记录读得久，标题大一号、行距再放宽。
     /// 正文字号由外面的 `.font` 给（`ConsoleMarkdown.fontSize`），间距照记录的比例按它和这里的行距重新推导；标题都不小于正文的 14。

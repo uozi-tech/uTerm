@@ -140,6 +140,8 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
             AgentTranscriptItem(id: "p1", kind: .toolCall(AgentToolCall(
                 toolUseID: "p1", name: "update_steps", summary: "2/3 · 接上行内图", result: nil,
                 input: "✓ 量滚动\n▸ 接上行内图，工具行、思考、通知都由宿主画成一张图交给核心，样子和现在的记录一样\n○ 气泡"))),
+            AgentTranscriptItem(id: "u-multi", kind: .userText("两件事：\n\n- 气泡要靠右\n- 宽度贴着字\n\n另外 `make test` 也跑一下。")),
+            AgentTranscriptItem(id: "u-long", kind: .userText(String(repeating: "这是一段很长的话，用来看气泡撑满一栏时折行的样子。", count: 6))),
             AgentTranscriptItem(id: "mid", kind: .assistantText("接着派一个子代理去看测试。")),
             call("s1", "Agent", "看看测试"),
             AgentTranscriptItem(id: "out", kind: .commandOutput(AgentClippedText(
@@ -207,8 +209,11 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
             view.canvasLayer.keepsLastDrawable = true
             let window = host(view, size: NSSize(width: 900, height: 1300))
             defer { window.orderOut(nil) }
+            var labels = AgentTranscriptDocument.Labels.plain
+            labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
             var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: snapshotItems()).rows,
-                                                   expanded: ["p1.open", "out.open"], subagents: ["s1": "general · 12 KB"])
+                                                   expanded: ["p1.open", "out.open"], labels: labels,
+                                                   subagents: ["s1": "general · 12 KB"])
             let edit = try XCTUnwrap(document.toggle("t2.open"))
             let art = document.art
             view.artLookup = { address in art[String(address.dropFirst("uterm-art:".count))] }

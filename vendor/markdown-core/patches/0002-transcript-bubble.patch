@@ -1,0 +1,344 @@
+--- a/include/mdcore.h
++++ b/include/mdcore.h
+@@ -97,6 +97,13 @@
+     // take one of these, and a quote the soft color of text. A color with
+     // alpha 0 takes the core's own one (GitHub's, on a light page).
+     mdcore_color alert[7];
++    // uTerm patch #2: the fill of the bubble of a message of the user in a
++    // transcript, an alert of the type "uterm-you-<width>" whose card stands
++    // at the right of the column, as wide as its text (<width> points, which
++    // the host measured; at most the column less 64 points), with its title
++    // hidden, the line of code_border around it, and round corners of 18
++    // points. Opaque, so the line goes all around. Alpha 0: code_block.
++    mdcore_color bubble;
+ } mdcore_style;
+ 
+ // Sets the reader style. Call mdcore_resize after it to lay the document
+--- a/src/base/base.odin
++++ b/src/base/base.odin
+@@ -141,6 +141,10 @@
+ 	// kinds take one of these: `layout.alert_color`). Alpha 0: the core's
+ 	// own one.
+ 	alert:           [7]Color,
++	// uTerm patch #2: the fill of the bubble of a message of the user in a
++	// transcript (`layout.bubble_card`), with the line of `code_border`
++	// around it. Alpha 0: `code_block`.
++	bubble:          Color,
+ }
+ 
+ // Sizes that follow the body size, as in the app's reader style sheet.
+--- a/src/document/alerts.odin
++++ b/src/document/alerts.odin
+@@ -48,6 +48,26 @@
+ 	return .Note
+ }
+ 
++// uTerm patch #2: the width that the type of the bubble of a message of
++// the user in a transcript gives ("uterm-you-320", of any case): the
++// width of its text in points, which the host measured. 0 for another
++// type. The kind of such an alert is a note (an unknown type).
++BUBBLE_TYPE :: "uterm-you-"
++
++bubble_of_type :: proc(type: string) -> u16 {
++	if len(type) <= len(BUBBLE_TYPE) || !strings.equal_fold(type[:len(BUBBLE_TYPE)], BUBBLE_TYPE) {
++		return 0
++	}
++	width := 0
++	for c in transmute([]u8)type[len(BUBBLE_TYPE):] {
++		if c < '0' || c > '9' {
++			return 0
++		}
++		width = min(width * 10 + int(c - '0'), 65535)
++	}
++	return u16(max(width, 1))
++}
++
+ // The other names of the kinds, as Obsidian has them.
+ @(private)
+ ALERT_OTHER_NAMES := [?]struct {
+--- a/src/document/document.odin
++++ b/src/document/document.odin
+@@ -251,12 +251,21 @@
+ 	// (`Document.reveal`), as a block of HTML shows as its source there.
+ 	// A layout draws the figure of such a block only while this is false.
+ 	as_code:     bool,
++	// uTerm patch #2: the width of the text of the bubble of a message of
++	// the user in a transcript that the block is in, in points: an alert
++	// of the type "uterm-you-<width>" (`bubble_of_type`), whose card
++	// stands at the right, as wide as that text (`layout.bubble_card`).
++	// 0 for none. The outer such alert of the block only.
++	bubble:      u16,
++	// uTerm patch #2: the block is the title of that bubble (the line of
++	// its tag), which does not show.
++	bubble_title: bool,
+ }
+ 
+ // The containers of a block took the room of a heading level that was
+ // an `int`: a part of the document has room for its blocks
+ // (`PART_ROOM`), so a shape is no larger.
+-#assert(size_of(Shape) == 56)
++#assert(size_of(Shape) == 64)
+ 
+ Block :: struct {
+ 	// What a layout reads: the shape and the texts. Two blocks that are
+@@ -395,7 +404,9 @@
+ // part from its top, so another number moves the cost of a jump. With
+ // a block of 176 bytes a part is a little over 10 KB, for which the
+ // system's allocator gives `PART_ROOM`.
+-PART_BLOCKS :: 59
++// uTerm patch #2: 58, not 59: a block is 8 bytes larger for the bubble
++// (`Shape.bubble`), and 59 of them are more than `PART_ROOM`.
++PART_BLOCKS :: 58
+ 
+ // The size of the system's allocator that a part is in (its sizes
+ // there are 10, 12, 14, 16, and 20 KB), less the few bytes that the
+--- a/src/document/parse.odin
++++ b/src/document/parse.odin
+@@ -112,6 +112,10 @@
+ 	nest:         [dynamic]Nest_Open,
+ 	// The alert that opened last, until its first block, its title.
+ 	alert:        Alert_Open,
++	// uTerm patch #2: the width of the bubble that is open (`Shape.bubble`),
++	// and how many containers were open with it: it ends with that one.
++	bubble:       u16,
++	bubble_nest:  int,
+ 	item_marker:  Marker, // marker of the list item that has no block yet
+ 	item_number:  int,
+ 	item_mark:    int, // a task: the byte offset of its mark in the source; 0 for no task
+@@ -395,6 +399,8 @@
+ 		if p.block.marker == .None {
+ 			p.block.marker = .Alert
+ 			p.block.number = alert_number(p.alert.kind, p.alert.fold, p.alert.type)
++			// uTerm patch #2: the title of the bubble does not show.
++			p.block.bubble_title = p.bubble > 0 && len(p.nest) == p.bubble_nest
+ 		}
+ 	}
+ }
+@@ -430,7 +436,7 @@
+ @(private)
+ start_block :: proc(p: ^Parser, kind: Block_Kind) -> Block {
+ 	b := Block {
+-		shape = {kind = kind, list_depth = len(p.lists), quote_depth = p.quote, },
++		shape = {kind = kind, list_depth = len(p.lists), quote_depth = p.quote, bubble = p.bubble},
+ 		source = p.at,
+ 		done = len(p.lists) > 0 && p.lists[len(p.lists) - 1].done,
+ 		item = len(p.lists) > 0 ? p.lists[len(p.lists) - 1].item : 0,
+@@ -620,6 +626,10 @@
+ 			type    = attribute(alert.type),
+ 			fold    = alert.fold == '-' ? .Closed : alert.fold == '+' ? .Open : .None,
+ 			waits   = true,
++		}
++		// uTerm patch #2: the bubble of a message of the user, the outer one.
++		if width := bubble_of_type(p.alert.type); width > 0 && p.bubble == 0 {
++			p.bubble, p.bubble_nest = width, len(p.nest)
+ 		}
+ 	case .Ul:
+ 		p.list_start = len(p.lists) == 0
+@@ -731,6 +741,10 @@
+ 		close_text(p)
+ 		p.quote -= 1
+ 		nest_close(p)
++		// uTerm patch #2: the bubble ends with its alert.
++		if p.bubble > 0 && len(p.nest) == p.bubble_nest {
++			p.bubble = 0
++		}
+ 		pop(&p.nest)
+ 		p.alert = {}
+ 	case .Ul, .Ol:
+--- a/src/layout/alerts.odin
++++ b/src/layout/alerts.odin
+@@ -7,6 +7,61 @@
+ import "core:math"
+ import "core:strings"
+ 
++// uTerm patch #2: the bubble of a message of the user in a transcript
++// (`document.Shape.bubble`): the card of its alert stands at the right of
++// its room, as wide as its text with its padding, and leaves at least
++// `BUBBLE_INSET` at the left; the title does not show.
++BUBBLE_PAD_X :: 14.0
++BUBBLE_PAD_Y :: 9.0
++BUBBLE_RADIUS :: 18.0
++BUBBLE_INSET :: 64.0
++
++// The level of the containers of a block that is its bubble: its outer
++// alert. -1 for a block in no bubble.
++bubble_level :: proc(b: ^document.Block) -> int {
++	if b.bubble == 0 {
++		return -1
++	}
++	for level in 0 ..< min(document.nest_depth(b), document.NEST_MOST) {
++		if document.nest_at(b, level) == .Alert {
++			return level
++		}
++	}
++	return -1
++}
++
++// The width of the card of the bubble of a block in a room.
++bubble_card :: proc(b: ^document.Block, room: f32) -> f32 {
++	least := f32(ROOM_LEAST) + 2 * BUBBLE_PAD_X
++	return clamp(f32(b.bubble) + 2 * BUBBLE_PAD_X, least, max(room - BUBBLE_INSET, least))
++}
++
++// How far the card of the bubble of a block stands right of where its
++// room starts: the room is the column less the containers outside it.
++bubble_shift :: proc(l: ^Layout, b: ^document.Block, level: int) -> f32 {
++	outer: f32
++	quotes := 0
++	for at in 0 ..< level {
++		switch level_kind(b, at, quotes) {
++		case .Item:
++			outer += l.m.list_indent
++		case .Quote:
++			outer += l.m.quote_indent
++			quotes += 1
++		case .Alert:
++			outer += 2 * ALERT_PAD_X
++			quotes += 1
++		case .None:
++		}
++	}
++	room := l.column - outer
++	return room - bubble_card(b, room)
++}
++
++bubble_fill :: proc(l: ^Layout) -> base.Color {
++	return l.style.bubble.a != 0 ? l.style.bubble : l.style.code_block
++}
++
+ // The title of an alert: a step below the size of body text, semibold,
+ // in one line of the height of its size, as the web page has it
+ // (`.markdown-alert-title`: 0.87em, line-height 1).
+--- a/src/layout/layout.odin
++++ b/src/layout/layout.odin
+@@ -309,6 +309,10 @@
+ 	// one before it: the bars of its quotes that go on from that block
+ 	// reach through it (`push_containers`).
+ 	gap:            f32,
++	// uTerm patch #2: the block that is laid out is the first one after
++	// the title of its bubble, which has no record: the card of the bubble
++	// starts at it (`push_containers`).
++	bubble_opens:   bool,
+ 	// The steps of the icons of alerts, made the first time that each
+ 	// shows (`alert_icon`).
+ 	icons:          [ICONS][]base.Step,
+@@ -1450,7 +1454,10 @@
+ 	}
+ 	if b.marker == .Alert {
+ 		// The icon; the title is laid out as the text of the block.
+-		place_alert_icon(l, b, x, y)
++		// uTerm patch #2: none for the title of a bubble.
++		if !b.bubble_title {
++			place_alert_icon(l, b, x, y)
++		}
+ 		return
+ 	}
+ 	label := marker_text(l, l.open, len(l.work.boxes) - 1)
+@@ -1504,7 +1511,8 @@
+ // from the size of its text, with no shaping.
+ @(private)
+ estimate_block :: proc(l: ^Layout, block: int, b: ^document.Block) -> f32 {
+-	if block_hidden(l, block, b) {
++	// uTerm patch #2: the title of a bubble does not show either.
++	if block_hidden(l, block, b) || b.bubble_title {
+ 		return 0
+ 	}
+ 	first := block == 0
+@@ -1584,11 +1592,18 @@
+ 		return
+ 	}
+ 	quotes := 0
++	bubble := bubble_level(b)
+ 	for level in 0 ..< document.nest_depth(b) {
+ 		#partial switch level_kind(b, level, quotes) {
+ 		case .Alert:
+-			left += ALERT_PAD_X
+-			right += ALERT_PAD_X
++			// uTerm patch #2: the card of a bubble stands at the right.
++			if level == bubble {
++				left += bubble_shift(l, b, level) + BUBBLE_PAD_X
++				right += BUBBLE_PAD_X
++			} else {
++				left += ALERT_PAD_X
++				right += ALERT_PAD_X
++			}
+ 			quotes += 1
+ 		case .Quote:
+ 			left += l.m.quote_indent
+@@ -1684,7 +1699,25 @@
+ 		if level >= depth - closes {
+ 			corners += {.Bottom_Left, .Bottom_Right}
+ 		}
+-		if kind == .Alert {
++		if kind == .Alert && level == bubble_level(b) {
++			// uTerm patch #2: the card of a bubble, at the right of its room.
++			// Its title shows nothing and has no slice: the block after it
++			// starts the card, over the padding above it, round at the top.
++			card := bubble_card(b, right - x)
++			x = right - card
++			if b.bubble_title {
++				x += BUBBLE_PAD_X
++				right -= BUBBLE_PAD_X
++				continue
++			}
++			if l.bubble_opens {
++				gap = BUBBLE_PAD_Y
++				corners += {.Top_Left, .Top_Right}
++			}
++			append(&l.work.decor, Decor{x = x, y = top - gap, w = card, h = height + gap, color = bubble_fill(l), radius = BUBBLE_RADIUS, corners = corners, kind = .Card})
++			x += BUBBLE_PAD_X
++			right -= BUBBLE_PAD_X
++		} else if kind == .Alert {
+ 			append(&l.work.decor, Decor{x = x, y = top - gap, w = right - x, h = height + gap, color = l.style.code_background, radius = CODE_RADIUS, corners = corners, kind = .Card})
+ 			x += ALERT_PAD_X
+ 			right -= ALERT_PAD_X
+@@ -1715,15 +1748,18 @@
+ 		return
+ 	}
+ 	depth := min(document.nest_depth(b), document.NEST_MOST)
++	bubble := bubble_level(b)
+ 	for inner in level ..< depth {
+ 		if document.nest_at(b, inner) != .Alert {
+ 			continue
+ 		}
++		// uTerm patch #2: a bubble has its own padding.
++		pad: f32 = inner == bubble ? BUBBLE_PAD_Y : ALERT_PAD_Y
+ 		if inner >= document.nest_depth(b) - document.nest_opens(b) {
+-			above += ALERT_PAD_Y
++			above += pad
+ 		}
+ 		if inner >= document.nest_depth(b) - closes {
+-			below += ALERT_PAD_Y
++			below += pad
+ 		}
+ 	}
+ 	return
+@@ -1836,13 +1872,16 @@
+ 		if !l.in_block {
+ 			// The first block of the document has no space above it.
+ 			l.gap = index > 0 || slot > 0 ? space_above(l, b, heading_size, is_figure) : 0
++			// uTerm patch #2: the first block of a bubble after its title.
++			l.bubble_opens = block > 0 && bubble_level(b) >= 0 && document.block_at(l.doc, block - 1).bubble_title
+ 			// The cards of the alerts that start at the block: the space
+ 			// of a large block above each, and their padding above it.
+ 			// The block right after the title of an alert is near it.
+ 			if above, _ := alert_room(b, 0, closes); above > 0 {
+ 				l.gap = max(l.gap, index > 0 || slot > 0 ? l.m.large_block : 0) + above
+ 			} else if after_title(l, index, slot, b) {
+-				l.gap = ALERT_TITLE_GAP
++				// uTerm patch #2: the title of a bubble does not show.
++				l.gap = document.block_at(l.doc, block - 1).bubble_title ? 0 : ALERT_TITLE_GAP
+ 			}
+ 			l.y += l.gap
+ 			// The block has a box from here on: its estimate goes out of
+@@ -1923,6 +1962,10 @@
+ 				work.decor[card].h = l.y - top
+ 				break
+ 			}
++			// uTerm patch #2: the title of a bubble does not show: no line.
++			if b.marker == .Alert && b.bubble_title {
++				break
++			}
+ 			if b.marker == .Alert {
+ 				// The title of an alert, after its icon (`place_marker`),
+ 				// in the color of its kind.

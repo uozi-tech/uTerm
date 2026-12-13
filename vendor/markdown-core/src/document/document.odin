@@ -251,12 +251,21 @@ Shape :: struct {
 	// (`Document.reveal`), as a block of HTML shows as its source there.
 	// A layout draws the figure of such a block only while this is false.
 	as_code:     bool,
+	// uTerm patch #2: the width of the text of the bubble of a message of
+	// the user in a transcript that the block is in, in points: an alert
+	// of the type "uterm-you-<width>" (`bubble_of_type`), whose card
+	// stands at the right, as wide as that text (`layout.bubble_card`).
+	// 0 for none. The outer such alert of the block only.
+	bubble:      u16,
+	// uTerm patch #2: the block is the title of that bubble (the line of
+	// its tag), which does not show.
+	bubble_title: bool,
 }
 
 // The containers of a block took the room of a heading level that was
 // an `int`: a part of the document has room for its blocks
 // (`PART_ROOM`), so a shape is no larger.
-#assert(size_of(Shape) == 56)
+#assert(size_of(Shape) == 64)
 
 Block :: struct {
 	// What a layout reads: the shape and the texts. Two blocks that are
@@ -395,7 +404,9 @@ def_name :: proc(def: ^Def, text: []u8) {
 // part from its top, so another number moves the cost of a jump. With
 // a block of 176 bytes a part is a little over 10 KB, for which the
 // system's allocator gives `PART_ROOM`.
-PART_BLOCKS :: 59
+// uTerm patch #2: 58, not 59: a block is 8 bytes larger for the bubble
+// (`Shape.bubble`), and 59 of them are more than `PART_ROOM`.
+PART_BLOCKS :: 58
 
 // The size of the system's allocator that a part is in (its sizes
 // there are 10, 12, 14, 16, and 20 KB), less the few bytes that the

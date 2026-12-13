@@ -7,6 +7,61 @@ import "../text"
 import "core:math"
 import "core:strings"
 
+// uTerm patch #2: the bubble of a message of the user in a transcript
+// (`document.Shape.bubble`): the card of its alert stands at the right of
+// its room, as wide as its text with its padding, and leaves at least
+// `BUBBLE_INSET` at the left; the title does not show.
+BUBBLE_PAD_X :: 14.0
+BUBBLE_PAD_Y :: 9.0
+BUBBLE_RADIUS :: 18.0
+BUBBLE_INSET :: 64.0
+
+// The level of the containers of a block that is its bubble: its outer
+// alert. -1 for a block in no bubble.
+bubble_level :: proc(b: ^document.Block) -> int {
+	if b.bubble == 0 {
+		return -1
+	}
+	for level in 0 ..< min(document.nest_depth(b), document.NEST_MOST) {
+		if document.nest_at(b, level) == .Alert {
+			return level
+		}
+	}
+	return -1
+}
+
+// The width of the card of the bubble of a block in a room.
+bubble_card :: proc(b: ^document.Block, room: f32) -> f32 {
+	least := f32(ROOM_LEAST) + 2 * BUBBLE_PAD_X
+	return clamp(f32(b.bubble) + 2 * BUBBLE_PAD_X, least, max(room - BUBBLE_INSET, least))
+}
+
+// How far the card of the bubble of a block stands right of where its
+// room starts: the room is the column less the containers outside it.
+bubble_shift :: proc(l: ^Layout, b: ^document.Block, level: int) -> f32 {
+	outer: f32
+	quotes := 0
+	for at in 0 ..< level {
+		switch level_kind(b, at, quotes) {
+		case .Item:
+			outer += l.m.list_indent
+		case .Quote:
+			outer += l.m.quote_indent
+			quotes += 1
+		case .Alert:
+			outer += 2 * ALERT_PAD_X
+			quotes += 1
+		case .None:
+		}
+	}
+	room := l.column - outer
+	return room - bubble_card(b, room)
+}
+
+bubble_fill :: proc(l: ^Layout) -> base.Color {
+	return l.style.bubble.a != 0 ? l.style.bubble : l.style.code_block
+}
+
 // The title of an alert: a step below the size of body text, semibold,
 // in one line of the height of its size, as the web page has it
 // (`.markdown-alert-title`: 0.87em, line-height 1).

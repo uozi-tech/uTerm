@@ -27,6 +27,9 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var subagentEntry: String = "查看子代理的记录"
         var showAll: @Sendable (Int) -> String = { "显示全部（\($0) 字）" }
         var clippedNote: @Sendable (AgentClippedText) -> String = { "内容太长，只显示前 \($0.text.count) 字（共 \($0.totalCount) 字）。" }
+        /// 你说的话贴身要多宽（点，正文字体量的）：大于 0 就画成靠右的气泡（核心补丁 #2，`> [!uterm-you-<宽>]`），
+        /// 0 = 放进引用块（没有量字的地方：测试、iOS）。Mac 的量法在 `AgentTranscriptArtDrawing.bubbleWidth`。
+        var bubbleWidth: @Sendable (String) -> Int = { _ in 0 }
 
         /// 测试与没有界面语言要求的地方：中文原文。
         static let plain = Labels(
@@ -155,6 +158,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     static func fullKey(_ itemID: String) -> String { "\(itemID).full" }
 
     static let artScheme = "uterm-art"
+    /// 气泡的提示块种类（核心补丁 #2）：后面接宽度。
+    static let bubbleType = "uterm-you-"
 
     /// 图片地址是行内图的话给出它画什么。
     func art(forAddress address: String) -> AgentTranscriptArt? {
@@ -209,7 +214,9 @@ private nonisolated struct Writer {
     private mutating func write(_ item: AgentTranscriptItem) {
         switch item.kind {
         case .userText(let value):
-            text = Markup.quote(Markup.closingFences(value))
+            let body = Markup.closingFences(value)
+            let width = labels.bubbleWidth(value)
+            text = width > 0 ? Markup.quote("[!\(AgentTranscriptDocument.bubbleType)\(width)]\n" + body) : Markup.quote(body)
         case .assistantText(let value):
             text = Markup.closingFences(value)
         case .command(let command):
