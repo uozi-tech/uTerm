@@ -1,3 +1,4 @@
+import Metal
 import SwiftUI
 import UIKit
 import XCTest
@@ -6,8 +7,8 @@ import XCTest
 /// 历史会话标签里对话正文的滚动手感（同 Mac 的 `ClaudeTranscriptScrollProbeTests`）：真窗口、按 16ms 一步改 `contentOffset`
 /// 往回翻，每一步截图比对「画面实际走了多少」和「这一步挪了多少」，同时看内容总高度在滚动中变不变。
 ///
-/// 原因同 Mac：行里的 Markdown 改前在 `onAppear` 才解析，懒栈给还没出现过的行按空文档量高，往回翻时行一出现才长到真实高度，
-/// 视口里的内容跟着跳。改法见 `AgentTranscriptMarkdown`（iOS 那份在 `ClaudeHistoryTab.swift`）。
+/// 记录整份画成一个 Metal 文档（`AgentTranscriptMetalView+iOS.swift`），截图读回核心画的那一帧。没排过的部分高度是估的，
+/// 滚到时核心排准、页面变高，读者看着的字留在原处，所以这里不断言内容总高度不变，只看画面跟不跟着走。
 /// 记录是手写的假数据（长 Markdown、代码块、工具调用、短行混排），不读用户真实记录。模拟器 60Hz，这里不断言帧率。
 @MainActor
 final class ClaudeTranscriptScrollProbeTests: XCTestCase {
@@ -56,9 +57,12 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         _ = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) { !transcript.items.isEmpty }
         while !transcript.reachedStart { await transcript.loadEarlier() }
 
+        TranscriptMetalLayer.readableForTests = true
+        addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
         let cpu = ProbeMetrics.threadCPUSeconds()
         let start = CACurrentMediaTime()
-        let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), rootView:
+        // 窗口要真的上屏：全透明的窗口系统不合成，Metal 的画面还不回来，核心等不到空的画面就跳过几帧（量到过停三步再一下跳两百点）。
+        let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), placement: .visibleOnScreen, rootView:
             ClaudeHistoryBrowser(history: model, canResume: false, isActive: false, onResume: { _ in }))
         host.view.layoutIfNeeded()
         let firstLayout = (CACurrentMediaTime() - start) * 1000
@@ -82,8 +86,10 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
 
     // MARK: 画面
 
-    /// 截滚动视图左边一条，每一行（点）压成两个数：墨量与按横坐标加权的墨量。
+    /// 视口左边一条（16～316 点），每一行（点）压成两个数：墨量与按横坐标加权的墨量。Metal 的画面读回核心最后取的画面，
+    /// 按不透明度算（先等画到当前位置）。
     private func rowSignature(_ scroll: UIScrollView) -> [(ink: Double, weighted: Double)] {
+        if let metal = scroll.superview as? AgentTranscriptMetalView { return metalRowSignature(metal, height: Int(scroll.bounds.height)) }
         let width = 300, height = Int(scroll.bounds.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -103,6 +109,41 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
                 let v = 1 - (Double(p[0]) + Double(p[1]) + Double(p[2])) / 765
                 ink += v
                 weighted += v * Double(x % 97) / 40
+            }
+            return (ink, weighted)
+        }
+    }
+
+    private var metalQueue: MTLCommandQueue?
+
+    private func metalRowSignature(_ view: AgentTranscriptMetalView, height: Int) -> [(ink: Double, weighted: Double)] {
+        let deadline = CACurrentMediaTime() + 0.25
+        while !view.frameIsCurrent, CACurrentMediaTime() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+        }
+        let layer = view.canvasLayer
+        guard let texture = layer.lastDrawable?.texture, let device = layer.device else { return [] }
+        if metalQueue == nil { metalQueue = device.makeCommandQueue() }
+        let rowBytes = texture.width * 4
+        guard let queue = metalQueue, let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder(),
+              let buffer = device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared) else { return [] }
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                  destinationBytesPerImage: rowBytes * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let scale = Double(texture.height) / Double(max(height, 1))
+        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
+        return (0 ..< height).map { row in
+            let y = min(Int(Double(row) * scale), texture.height - 1)
+            var ink = 0.0, weighted = 0.0
+            for point in stride(from: 16, to: 316, by: 4) {
+                let x = min(Int(Double(point) * scale), texture.width - 1)
+                let v = Double(pixels[y * rowBytes + x * 4 + 3]) / 255
+                ink += v
+                weighted += v * Double((point - 16) % 97) / 40
             }
             return (ink, weighted)
         }
@@ -218,7 +259,6 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
             XCTAssertEqual(reading.reversals, 0, "\(name)：画面往相反的方向退了")
             XCTAssertEqual(reading.jumps, 0, "\(name)：画面比挪的多走 / 少走了 24pt 以上")
             XCTAssertEqual(reading.unmatched, 0, "\(name)：画面整屏换了内容")
-            XCTAssertEqual(reading.heightChanges, 0, "\(name)：滚动中内容总高度变了（懒栈在改估高）")
         }
     }
 }

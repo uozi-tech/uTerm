@@ -1902,7 +1902,7 @@ struct AgentSubagentEntry: View {
     }
 }
 
-// MARK: - 共用视图的平台一层（iOS 在 `ClaudeHistoryTab.swift` 里有同名的一份，见 `AgentTranscriptMessages`、`AgentHistoryListViews`）
+// MARK: - 共用视图的平台一层（iOS 在 `ClaudeHistoryTab.swift` 里有同名的一份，见 `AgentHistoryListViews`）
 
 /// 空状态。
 struct AgentHistoryStateView: View {

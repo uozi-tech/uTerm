@@ -267,37 +267,6 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
             + (distance.map { "最后一条的底边在视口底边上面 \($0)pt" } ?? "最后一条没建出来（在视口外面）"))
     }
 
-    /// 整段排的那一段（`tailStartID` 往后）就是打开时读进来的那一页：往前加页不把更早的行算进来。
-    func testTailStartStaysOnTheFirstOpenedPageWhenEarlierPagesLoad() async throws {
-        var lines: [String] = []
-        // 一页按字节读（至少一块 256 KB）：垫上够长的工具输出，记录才分得成几页。
-        for turn in 0..<60 {
-            lines += shortTurn(turn)
-            lines.append(ClaudeFixture.assistant(ClaudeFixture.toolUse(id: "big-\(turn)", name: "Bash", input: #"{"command":"cat app.log"}"#),
-                                                 uuid: "bc-\(turn)"))
-            lines.append(ClaudeFixture.toolResult(id: "big-\(turn)", text: String(repeating: "-rw-r--r-- 1 deploy deploy 0 app.log\n", count: 400)))
-        }
-        let sftp = MockSFTP()
-        await sftp.setFile(path, data: ClaudeFixture.file(lines), mtime: Date())
-        let file = AgentHistorySessionFile(sessionID: ClaudeFixture.sessionID,
-                                           project: AgentHistoryProject(id: project, path: "\(root)/\(project)", modifiedAt: nil),
-                                           path: path, size: 0, modifiedAt: Date())
-        let transcript = AgentTranscriptModel(file: file, pager: ClaudeTranscriptPager(provider: sftp, path: path))
-        XCTAssertNil(transcript.tailStartID)
-        await transcript.loadEarlier()
-        let firstPage = transcript.items.map(\.id)
-        XCTAssertEqual(transcript.tailStartID, firstPage.first)
-        XCTAssertFalse(transcript.reachedStart, "要有更早的页可加")
-
-        await transcript.loadEarlier()
-        let all = transcript.items.map(\.id)
-        XCTAssertGreaterThan(all.count, firstPage.count, "没加上更早的一页")
-        let start = try XCTUnwrap(transcript.tailStartID.flatMap { all.firstIndex(of: $0) }, "末尾那一段的第一条不在对话里了")
-        XCTAssertGreaterThan(start, 0, "更早的那一页被算进了末尾那一段")
-        // 第一页开头落单的工具结果会挂到更早那页的调用上（那一条就没了），其余的一条不少、一条不多。
-        XCTAssertEqual(Array(all[start...]), firstPage.filter(Set(all).contains))
-    }
-
     /// 从搜索命中处打开：停在命中的那一条上（它在视口里），不是末尾。第一页回来之前滚动视图还没挂，挂上时要滚过去。
     func testOpensAtSearchHitWhenFirstPageArrivesAfterMount() async throws {
         let hitText = "命中的就是这一句"

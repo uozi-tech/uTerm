@@ -265,7 +265,7 @@ nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sen
     }
 
     func start() {
-        DispatchQueue.main.async { [self] in
+        onMain { [self] in
             if link == nil {
                 let link = CADisplayLink(target: self, selector: #selector(step))
                 // ProMotion 的屏上跟到 120 Hz（同终端的滚动）。
@@ -278,9 +278,13 @@ nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sen
     }
 
     func stop() {
-        DispatchQueue.main.async { [self] in
-            link?.isPaused = true
-        }
+        onMain { [self] in link?.isPaused = true }
+    }
+
+    /// 链接只在主线程上动。已经在主线程上（滚动、换文档时要帧）就当场做：派到主队列要等这一轮主线程忙完，
+    /// 停下的链接晚一拍才转，滚动开头那几帧画不出来（探针量到过往回翻时画面停三步再一下跳两百点）。
+    private func onMain(_ body: @escaping () -> Void) {
+        if Thread.isMainThread { body() } else { DispatchQueue.main.async(execute: body) }
     }
 
     @objc private func step() {
@@ -299,7 +303,7 @@ nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sen
 
     /// 不再用了（画帧循环停下）：`CADisplayLink` 强持着它的 target，不拆掉就放不掉。
     func invalidate() {
-        DispatchQueue.main.async { [self] in
+        onMain { [self] in
             link?.invalidate()
             link = nil
         }

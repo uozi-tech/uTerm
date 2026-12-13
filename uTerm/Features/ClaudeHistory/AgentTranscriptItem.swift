@@ -372,13 +372,6 @@ nonisolated enum AgentTranscriptLimits {
     /// 一页至少攒够多少条，或者读满多少字节就停。
     static let pageItems = 40
     static let pageBytes = 2 * 1024 * 1024
-    /// 对话末尾整段排（不进懒栈）的最多多少行，见 `AgentTranscriptLayout.eagerTailStart`。打开一份对话要付这么多行的
-    /// 排版（全是长 Markdown 时一行几毫秒）；也不能太少：这一段得比视口高（一行最矮二十几点），打开时视口里才没有懒栈的行。
-    static let eagerTailRows = 160
-    /// 末尾整段排的那一段估到多高就够（点）：两块最高的屏（6K 屏缩放后约一千九百点）。见 `AgentTranscriptLayout.eagerTailStart`。
-    static let eagerTailHeight = 4_000.0
-    /// 末尾整段排的那一段至少几行。
-    static let eagerTailMinimumRows = 8
     /// 切走之后留着的对话最多几份（`AgentHistoryModel.recentTranscripts`）。
     static let keptTranscripts = 6
     /// 条目多过这个数的不留（跟了很久、往前翻了很多页的）：占内存，切回来整份重排也慢。

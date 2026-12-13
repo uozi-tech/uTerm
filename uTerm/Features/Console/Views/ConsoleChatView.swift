@@ -103,7 +103,7 @@ struct ConsoleChatView: View {
                             }
                     }
                     // 跟到底时滚到这里。底部留白就是它本身：锚点下面再垫 padding，`scrollTo(_, anchor: .bottom)`
-                    // 就永远差这一截（同 `AgentTranscriptMessages`）。
+                    // 就永远差这一截。
                     Color.clear.frame(height: 4).id(Self.bottomID)
                 }
                 .frame(maxWidth: Self.columnWidth)

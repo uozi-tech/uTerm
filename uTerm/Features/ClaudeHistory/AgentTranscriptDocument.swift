@@ -780,7 +780,7 @@ nonisolated enum AgentTranscriptMarkup {
 private typealias Markup = AgentTranscriptMarkup
 
 extension AgentTranscriptDocument.Labels {
-    /// 界面语言下的文案：和现在的记录（`AgentTranscriptMessages`、`AgentHistoryText`）是同一批键。
+    /// 界面语言下的文案：和 `AgentHistoryText` 是同一批键。
     @MainActor static var current: Self {
         Self(
             thinking: String(localized: "思考"), output: String(localized: "输出"), result: String(localized: "结果"),
