@@ -4,12 +4,12 @@ import Foundation
 /// 拿的就是这一篇。同时记下每一行（`AgentTranscriptLayout.Row`）在源码里占哪一段（UTF-8 字节，`mdcore.h` 的偏移都按字节），
 /// 展开、收起一行时只把那一段换掉（`mdcore_replace_text`），核心只重排改了的块。
 ///
-/// 现在是原型（阶段 3），各种行先都用 Markdown 表达，样子不求和现在的记录一样：
+/// 各种行：
 /// - 回答：原文照放。
-/// - 你说的话、命令：放进引用块（核心把引用里的字画成次要色；气泡等补丁，阶段 4）。
-/// - 工具调用、思考、命令输出、压缩摘要：一行字，开头的「▸ 标题」是链接 `uterm://expand/<键>`，点了展开；
+/// - 你说的话、命令：放进引用块（核心把引用里的字画成次要色；气泡等补丁，阶段 4 第 2 步）。
+/// - 工具调用、思考、命令输出、压缩摘要、通知、图片、太大没读的：宿主画的一张行内图（`AgentTranscriptArt`，
+///   `![这一行的字](uterm-art:<编号>)`），和现在的记录那一行一个样（图标、小一号的灰字、出错的胶囊）。可展开的点了图展开，
 ///   展开的内容是代码块（思考是引用块）。工具组展开成一个列表，每次调用一项，各自还能展开。
-/// - 通知、图片、太大没读的：一行普通字。
 ///
 /// 行与行之间空一行。每一段（这一行的 Markdown 加后面的空行）首尾相接、铺满整篇，区间按顺序排着。
 nonisolated struct AgentTranscriptDocument: Sendable {
@@ -24,6 +24,9 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var failed: String
         var toolGroup: @Sendable (Int) -> String
         var oversized: @Sendable (Int) -> String
+        var subagentEntry: String = "查看子代理的记录"
+        var showAll: @Sendable (Int) -> String = { "显示全部（\($0) 字）" }
+        var clippedNote: @Sendable (AgentClippedText) -> String = { "内容太长，只显示前 \($0.text.count) 字（共 \($0.totalCount) 字）。" }
 
         /// 测试与没有界面语言要求的地方：中文原文。
         static let plain = Labels(
@@ -48,22 +51,31 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     private(set) var expanded: Set<String>
     /// 键 → 用到它的那一行（第几行）。
     private var keyRows: [String: Int]
+    /// 文档里的行内图：编号（`uterm-art:` 后面那段）→ 画什么。收起再展开留着旧的，编号由内容算出、同样的图同一个编号。
+    private(set) var art: [String: AgentTranscriptArt]
     private let rows: [AgentTranscriptLayout.Row]
     private let labels: Labels
+    /// 派子代理的调用（条目 ID）→ 入口上的第二句（类型 · 大小）。有的才画入口（`AgentHistoryModel.subagentLink`）。
+    private let subagents: [String: String]
 
-    init(rows: [AgentTranscriptLayout.Row], expanded: Set<String> = [], labels: Labels = .plain) {
+    /// `subagents`：派子代理的调用（条目 ID）→ 入口上的第二句（类型 · 大小，可以是空串）。
+    init(rows: [AgentTranscriptLayout.Row], expanded: Set<String> = [], labels: Labels = .plain,
+         subagents: [String: String] = [:]) {
         self.rows = rows
         self.labels = labels
+        self.subagents = subagents
         self.expanded = expanded
         rowIDs = rows.map(\.id)
         parts = []
         parts.reserveCapacity(rows.count)
         keyRows = [:]
+        art = [:]
         for (index, row) in rows.enumerated() {
-            var writer = Writer(labels: labels, expanded: expanded)
+            var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
             writer.write(row)
             parts.append(writer.text + "\n\n")
             for key in writer.keys { keyRows[key] = index }
+            art.merge(writer.art) { old, _ in old }
         }
         starts = Self.prefixSums(parts)
     }
@@ -94,12 +106,13 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     mutating func toggle(_ key: String) -> Edit? {
         guard let index = keyRows[key] else { return nil }
         if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
-        var writer = Writer(labels: labels, expanded: expanded)
+        var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
         writer.write(rows[index])
         let text = writer.text + "\n\n"
         let edit = Edit(start: starts[index], end: starts[index + 1], text: text)
         parts[index] = text
         for key in writer.keys { keyRows[key] = index }
+        art.merge(writer.art) { old, _ in old }
         let delta = text.utf8.count - (edit.end - edit.start)
         if delta != 0 {
             for later in (index + 1)..<starts.count { starts[later] += delta }
@@ -116,6 +129,38 @@ nonisolated struct AgentTranscriptDocument: Sendable {
             starts.append(total)
         }
         return starts
+    }
+
+    /// 一行的字（右键「拷贝文字」），同现在的记录：一条消息的 `plainText`，工具组是每次调用的接起来。
+    func plainText(ofRow id: String) -> String? {
+        guard let index = rowIDs.firstIndex(of: id) else { return nil }
+        switch rows[index].entry {
+        case .item(let item):
+            return item.plainText
+        case .tools(let group):
+            return group.items.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+    }
+
+    // MARK: 行内图
+
+    /// 子代理入口那一行的键（点了打开那份记录）：`subagent:<条目 ID>`。
+    static func subagentKey(_ itemID: String) -> String { "subagent:\(itemID)" }
+
+    static func subagentItemID(fromKey key: String) -> String? {
+        key.hasPrefix("subagent:") ? String(key.dropFirst("subagent:".count)) : nil
+    }
+
+    /// 长内容「显示全部」的键，同现在的记录（`AgentTranscriptKey.full`）。
+    static func fullKey(_ itemID: String) -> String { "\(itemID).full" }
+
+    static let artScheme = "uterm-art"
+
+    /// 图片地址是行内图的话给出它画什么。
+    func art(forAddress address: String) -> AgentTranscriptArt? {
+        let prefix = "\(Self.artScheme):"
+        guard address.hasPrefix(prefix) else { return nil }
+        return art[String(address.dropFirst(prefix.count))]
     }
 
     // MARK: 链接
@@ -145,9 +190,12 @@ nonisolated struct AgentTranscriptDocument: Sendable {
 private nonisolated struct Writer {
     let labels: AgentTranscriptDocument.Labels
     let expanded: Set<String>
+    let subagents: [String: String]
     var text = ""
     /// 这一行用到的展开键。
     var keys: [String] = []
+    /// 这一行的行内图（编号 → 画什么）。
+    var art: [String: AgentTranscriptArt] = [:]
 
     mutating func write(_ row: AgentTranscriptLayout.Row) {
         switch row.entry {
@@ -168,13 +216,15 @@ private nonisolated struct Writer {
             text = Markup.quote(Markup.fence(command))
         case .commandOutput(let output):
             let key = AgentTranscriptDocument.openKey(item.id)
-            text = disclosure(key: key, title: labels.output, subtitle: output.firstLine, subtitleIsCode: true)
-            if expanded.contains(key) { text += "\n\n" + Markup.fence(output.text) }
+            text = disclosure(key: key, symbol: "text.alignleft", title: labels.output, subtitle: output.firstLine,
+                              subtitleIsCode: true)
+            if expanded.contains(key) { text += "\n\n" + clipped(output, id: item.id) }
         case .notice(let value):
-            text = Markup.escaped(Markup.oneLine(value))
+            text = picture(AgentTranscriptArt(symbol: "bell", title: Markup.oneLine(value), isNote: true))
         case .thinking(let thinking):
             let key = AgentTranscriptDocument.openKey(item.id)
-            text = disclosure(key: key, title: labels.thinking, subtitle: thinking.firstLine, subtitleIsCode: false)
+            text = disclosure(key: key, symbol: "brain", title: labels.thinking, subtitle: thinking.firstLine,
+                              subtitleIsCode: false)
             if expanded.contains(key) {
                 let body = thinking.text.trimmingCharacters(in: .whitespacesAndNewlines) + (thinking.isClipped ? "\n…" : "")
                 text += "\n\n" + Markup.quote(Markup.closingFences(body))
@@ -182,20 +232,21 @@ private nonisolated struct Writer {
         case .toolCall, .toolResult:
             text = toolLine(item)
         case .image:
-            text = Markup.escaped(labels.image)
+            text = picture(AgentTranscriptArt(symbol: "photo", title: labels.image, isNote: true))
         case .compactSummary(let summary):
             let key = AgentTranscriptDocument.openKey(item.id)
-            text = "---\n\n" + Markup.escaped(labels.contextCompacted) + "\n\n"
-                + disclosure(key: key, title: labels.compactSummary, subtitle: summary.firstLine, subtitleIsCode: false)
-            if expanded.contains(key) { text += "\n\n" + Markup.fence(summary.text) }
+            text = picture(AgentTranscriptArt(kind: .divider, symbol: "", title: labels.contextCompacted)) + "\n\n"
+                + disclosure(key: key, symbol: "rectangle.compress.vertical", title: labels.compactSummary,
+                             subtitle: summary.firstLine, subtitleIsCode: false)
+            if expanded.contains(key) { text += "\n\n" + clipped(summary, id: item.id) }
         case .oversized(let bytes):
-            text = Markup.escaped(labels.oversized(bytes))
+            text = picture(AgentTranscriptArt(symbol: "exclamationmark.circle", title: labels.oversized(bytes), isNote: true))
         case .usage:
             text = ""
         }
     }
 
-    /// 一次工具调用：一行，展开是参数与结果（代码块）。`indent` 给工具组的列表项用。
+    /// 一次工具调用：一行，展开是参数与结果（代码块）。
     private mutating func toolLine(_ item: AgentTranscriptItem) -> String {
         let key = AgentTranscriptDocument.openKey(item.id)
         switch item.kind {
@@ -205,19 +256,26 @@ private nonisolated struct Writer {
             // 结果值不值得给（`showsResult`）要把整份结果过一遍：有参数可展开、又没展开的，不必看。
             let result = isOpen || shown.detail.isEmpty ? call.result.flatMap { shown.showsResult($0) ? $0 : nil } : nil
             let expandable = !shown.detail.isEmpty || result != nil
-            var line = expandable
-                ? disclosure(key: key, title: shown.label, subtitle: shown.target, subtitleIsCode: shown.targetIsCode)
-                : Markup.escaped(shown.label) + subtitle(shown.target, isCode: shown.targetIsCode)
-            if call.result?.isError == true { line += " · **" + Markup.escaped(labels.failed) + "**" }
+            var line = disclosure(key: expandable ? key : nil, symbol: AgentToolSymbol.systemImage(for: call.name),
+                                  title: shown.label, subtitle: shown.target, subtitleIsCode: shown.targetIsCode,
+                                  isError: call.result?.isError == true)
             if expandable, isOpen {
-                let detail = [shown.detail, result?.content.text ?? ""].filter { !$0.isEmpty }
-                line += "\n\n" + Markup.fence(detail.joined(separator: "\n\n"))
+                if let checklist = shown.checklist {
+                    // 计划画成清单：一步一行，做完的打勾、正在做的点亮、没做的空圈。
+                    line += "\n\n" + checklist.map { picture(AgentTranscriptArt(step: $0)) }.joined(separator: "\n\n")
+                } else if !shown.detail.isEmpty {
+                    // 命令前面带一个 `$`，同现在的记录。
+                    line += "\n\n" + Markup.fence(shown.kind == .shell ? "$ " + shown.detail : shown.detail)
+                }
+                if let result { line += "\n\n" + clipped(result.content, id: item.id) }
             }
+            if subagents[item.id] != nil { line += "\n\n" + subagentEntry(item.id) }
             return line
         case .toolResult(let result):
-            var line = disclosure(key: key, title: labels.result, subtitle: result.content.firstLine, subtitleIsCode: true)
-            if result.isError { line += " · **" + Markup.escaped(labels.failed) + "**" }
-            if expanded.contains(key) { line += "\n\n" + Markup.fence(result.content.text) }
+            var line = disclosure(key: key, symbol: "arrow.turn.down.right", title: labels.result,
+                                  subtitle: result.content.firstLine, subtitleIsCode: true, isError: result.isError,
+                                  mirrorsIcon: true)
+            if expanded.contains(key) { line += "\n\n" + clipped(result.content, id: item.id) }
             return line
         default:
             return ""
@@ -227,8 +285,8 @@ private nonisolated struct Writer {
     /// 连续几次工具调用：一行，展开是列表，每次调用一项（各自还能展开）。
     private mutating func writeGroup(_ group: AgentToolGroup) {
         let key = group.expansionKey
-        text = disclosure(key: key, title: labels.toolGroup(group.items.count), subtitle: group.summary, subtitleIsCode: false)
-        if group.hasError { text += " · **" + Markup.escaped(labels.failed) + "**" }
+        text = disclosure(key: key, symbol: "square.stack.3d.up", title: labels.toolGroup(group.items.count),
+                          subtitle: group.summary, subtitleIsCode: false, isError: group.hasError, keepsSubtitleWhenOpen: true)
         guard expanded.contains(key) else { return }
         var list: [String] = []
         for item in group.items {
@@ -241,18 +299,142 @@ private nonisolated struct Writer {
         text += "\n\n" + list.joined(separator: "\n")
     }
 
-    /// 可展开的一行：「▸ 标题」是展开链接，后面跟灰字摘要。
-    private mutating func disclosure(key: String, title: String, subtitle: String, subtitleIsCode: Bool) -> String {
+    /// 长文字展开后的内容：先给前几行（代码块），下面「显示全部（N 字）」，点了才给全部（仍有上限，超了注明）。
+    private mutating func clipped(_ content: AgentClippedText, id: String) -> String {
+        let key = AgentTranscriptDocument.fullKey(id)
         keys.append(key)
-        let marker = expanded.contains(key) ? "▾" : "▸"
-        return "[\(marker) \(Markup.escaped(title))](\(AgentTranscriptDocument.link(forKey: key)))"
-            + self.subtitle(subtitle, isCode: subtitleIsCode)
+        let preview = content.preview(lines: AgentTranscriptLimits.previewLines,
+                                      characters: AgentTranscriptLimits.previewCharacters)
+        let showsAll = expanded.contains(key) || preview.count >= content.text.count
+        var text = Markup.fence(showsAll ? content.text : preview)
+        if !showsAll {
+            text += "\n\n" + picture(AgentTranscriptArt(kind: .action, symbol: "", title: labels.showAll(content.text.count),
+                                                         key: key))
+        } else if content.isClipped {
+            text += "\n\n" + picture(AgentTranscriptArt(symbol: "", title: labels.clippedNote(content), isNote: true))
+        }
+        return text
     }
 
-    private func subtitle(_ value: String, isCode: Bool) -> String {
-        let line = Markup.oneLine(value)
-        guard !line.isEmpty else { return "" }
-        return " · " + (isCode ? Markup.codeSpan(line) : Markup.escaped(line))
+    /// 派子代理的调用下面那个入口：点了打开子代理的记录。
+    private mutating func subagentEntry(_ itemID: String) -> String {
+        picture(AgentTranscriptArt(kind: .entry, symbol: "arrow.turn.down.right", title: labels.subagentEntry,
+                                   subtitle: subagents[itemID] ?? "", key: AgentTranscriptDocument.subagentKey(itemID),
+                                   mirrorsIcon: true))
+    }
+
+    /// 一行（可展开的话点了展开）：宿主画的行内图。`key` 为 nil = 不能展开。
+    private mutating func disclosure(key: String?, symbol: String, title: String, subtitle: String, subtitleIsCode: Bool,
+                                     isError: Bool = false, keepsSubtitleWhenOpen: Bool = false,
+                                     mirrorsIcon: Bool = false) -> String {
+        if let key { keys.append(key) }
+        let isOpen = key.map(expanded.contains) ?? false
+        return picture(AgentTranscriptArt(
+            symbol: symbol, title: title,
+            subtitle: isOpen && !keepsSubtitleWhenOpen ? "" : Markup.oneLine(subtitle),
+            subtitleIsCode: subtitleIsCode, isError: isError, key: key, isOpen: isOpen, mirrorsIcon: mirrorsIcon,
+            failedLabel: isError ? labels.failed : ""))
+    }
+
+    /// 一张行内图：替代文字是这一行的字（选中拷贝时拷出来的就是它）。
+    private mutating func picture(_ item: AgentTranscriptArt) -> String {
+        let id = item.id
+        art[id] = item
+        return "![\(Markup.escaped(item.plainText))](\(AgentTranscriptDocument.artScheme):\(id))"
+    }
+}
+
+/// 记录里由宿主画的一行（文档里是一张行内图）：图标、标题、灰字摘要、出错的胶囊、展开箭头，样子同现在的记录
+/// （`AgentDisclosureLine`）。两端共用的纯值；怎么画在 Mac 的 `AgentTranscriptArtDrawing`。
+nonisolated struct AgentTranscriptArt: Hashable, Sendable {
+    nonisolated enum Kind: Hashable, Sendable {
+        /// 一行：图标、标题、摘要。
+        case line
+        /// 横贯一栏的分隔线，中间一句字（「上下文已压缩」）。
+        case divider
+        /// 强调色的一句可点的字（「显示全部（N 字）」）。
+        case action
+        /// 子代理入口：淡强调色底的小块，「↳ 查看子代理的记录 · 类型 · 大小 ›」。
+        case entry
+        /// 计划清单的一步：做完的打勾、正在做的点亮、没做的空圈。
+        case step(AgentToolPresentation.ChecklistItem.Mark)
+    }
+
+    var kind: Kind = .line
+    /// SF Symbols 的名字；空 = 不画图标。
+    var symbol: String
+    var title: String
+    var subtitle: String = ""
+    var subtitleIsCode = false
+    var isError = false
+    /// 点了展开、收起哪一块；nil = 不能展开。
+    var key: String?
+    var isOpen = false
+    /// 图标有方向（「↳ 结果」）：从右到左的界面语言下镜像。
+    var mirrorsIcon = false
+    /// 通知、图片、太大没读的：字小一号、更淡，没有可点的样子。
+    var isNote = false
+    /// 出错的胶囊上的字。
+    var failedLabel: String = ""
+
+    var isExpandable: Bool { key != nil }
+
+    init(kind: Kind = .line, symbol: String, title: String, subtitle: String = "", subtitleIsCode: Bool = false,
+         isError: Bool = false, key: String? = nil, isOpen: Bool = false, mirrorsIcon: Bool = false, isNote: Bool = false,
+         failedLabel: String = "") {
+        self.kind = kind
+        self.symbol = symbol
+        self.title = title
+        self.subtitle = subtitle
+        self.subtitleIsCode = subtitleIsCode
+        self.isError = isError
+        self.key = key
+        self.isOpen = isOpen
+        self.mirrorsIcon = mirrorsIcon
+        self.isNote = isNote
+        self.failedLabel = failedLabel
+    }
+
+    /// 计划清单的一步。
+    init(step: AgentToolPresentation.ChecklistItem) {
+        let symbol = switch step.mark {
+        case .done: "checkmark.circle.fill"
+        case .active: "circle.inset.filled"
+        case .pending: "circle"
+        }
+        self.init(kind: .step(step.mark), symbol: symbol, title: step.title)
+    }
+
+    /// 拷贝时这一行的字。
+    var plainText: String {
+        var parts = [title]
+        if !subtitle.isEmpty { parts.append(subtitle) }
+        if isError, !failedLabel.isEmpty { parts.append(failedLabel) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// 由内容算出的编号（FNV-1a 64 位，十六进制）：同样的图同一个编号，地址只有字母数字。
+    var id: String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        func mix(_ text: String) {
+            for byte in text.utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x0000_0100_0000_01b3
+            }
+            hash ^= 0x1F
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        switch kind {
+        case .line: mix("l")
+        case .divider: mix("d")
+        case .action: mix("a")
+        case .entry: mix("e")
+        case .step(let mark): mix("s\(mark)")
+        }
+        mix(symbol); mix(title); mix(subtitle); mix(key ?? "")
+        mix([subtitleIsCode, isError, isOpen, mirrorsIcon, isNote].map { $0 ? "1" : "0" }.joined())
+        mix(failedLabel)
+        return String(hash, radix: 16)
     }
 }
 
@@ -384,6 +566,10 @@ extension AgentTranscriptDocument.Labels {
             },
             oversized: { bytes in
                 String(localized: "这条记录太大（\(Int64(bytes).formatted(.byteCount(style: .file)))），没有显示")
-            })
+            },
+            subagentEntry: AgentHistoryText.subagentEntry,
+            // 同 `AgentHistoryText.showAll` / `clippedNote` 的键（那两个在主线程上，这里的闭包不在）。
+            showAll: { count in String(localized: "显示全部（\(count) 字）") },
+            clippedNote: { text in String(localized: "内容太长，只显示前 \(text.text.count) 字（共 \(text.totalCount) 字）。") })
     }
 }

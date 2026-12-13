@@ -120,6 +120,81 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         XCTAssertEqual(view.sourceText, AgentTranscriptDocument(rows: layout.rows).markdown)
     }
 
+    /// 截图用：各种行都来一条（工具组、出错的调用、思考、通知、命令输出、压缩摘要、图片）。
+    private func snapshotItems() -> [AgentTranscriptItem] {
+        var items = items(answers: 3)
+        func call(_ id: String, _ name: String, _ summary: String, error: Bool = false) -> AgentTranscriptItem {
+            let result = AgentToolResult(toolUseID: id, content: AgentClippedText("done\nmore", limit: 100), isError: error,
+                                         imageCount: 0)
+            return AgentTranscriptItem(id: id, kind: .toolCall(AgentToolCall(toolUseID: id, name: name, summary: summary,
+                                                                              result: result)))
+        }
+        items.insert(contentsOf: [
+            AgentTranscriptItem(id: "th", kind: .thinking(AgentClippedText("先看一下目录结构\n再决定改哪里", limit: 1000))),
+            call("g1", "Read", "/Users/me/project/Sources/App/AgentTranscriptDocument.swift"),
+            call("g2", "Grep", "mdcore_image_wanted"),
+            call("g3", "Bash", "make test", error: true),
+            AgentTranscriptItem(id: "n1", kind: .notice("已切换到 Opus 模型")),
+            AgentTranscriptItem(id: "cs", kind: .compactSummary(AgentClippedText("前面聊了渲染器的选型。", limit: 1000))),
+            AgentTranscriptItem(id: "img", kind: .image),
+            AgentTranscriptItem(id: "p1", kind: .toolCall(AgentToolCall(
+                toolUseID: "p1", name: "update_steps", summary: "2/3 · 接上行内图", result: nil,
+                input: "✓ 量滚动\n▸ 接上行内图，工具行、思考、通知都由宿主画成一张图交给核心，样子和现在的记录一样\n○ 气泡"))),
+            AgentTranscriptItem(id: "mid", kind: .assistantText("接着派一个子代理去看测试。")),
+            call("s1", "Agent", "看看测试"),
+            AgentTranscriptItem(id: "out", kind: .commandOutput(AgentClippedText(
+                (1...30).map { "build step \($0)" }.joined(separator: "\n"), limit: 10_000))),
+        ], at: items.count - 1)
+        return items
+    }
+
+    /// 宿主画的行内图（工具行）交给了核心：查图的函数给了尺寸，核心要像素时画出来、页面上看得见。
+    func testToolRowsAreDrawnByTheHost() async throws {
+        let view = AgentTranscriptMetalView(frame: .zero)
+        view.canvasLayer.framebufferOnly = false
+        view.canvasLayer.keepsLastDrawable = true
+        let window = host(view)
+        defer { window.orderOut(nil) }
+        let document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: snapshotItems()).rows)
+        var asked: Set<String> = []
+        view.artLookup = { address in
+            asked.insert(address)
+            return document.art(forAddress: address)
+        }
+        view.setMarkdown(document.markdown, isNewDocument: true, scrollsToEnd: true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while asked.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(asked.isEmpty, "核心没向宿主要行内图")
+        XCTAssertTrue(asked.allSatisfy { document.art(forAddress: $0) != nil }, "要的都是文档里的图：\(asked)")
+        // 末尾一屏里有工具行：点在第一张图上能认出它。
+        try await Task.sleep(for: .milliseconds(300))
+        let (inked, total) = try inkedPixels(view.canvasLayer)
+        XCTAssertGreaterThan(inked, total / 200)
+    }
+
+    /// 右键：没选中字时是「拷贝文字」，拷的是点到的那一行；选中了字就是拷贝选中的字。
+    func testRightClickCopiesTheRow() async throws {
+        let view = AgentTranscriptMetalView(frame: .zero)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("transcript-metal-test-\(UUID().uuidString)"))
+        view.pasteboard = pasteboard
+        let window = host(view)
+        defer { window.orderOut(nil) }
+        let document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items(answers: 2)).rows)
+        view.rowText = { offset in document.rowID(atByte: offset).flatMap(document.plainText(ofRow:)) }
+        view.setMarkdown(document.markdown, isNewDocument: true, scrollsToEnd: true)
+        try await Task.sleep(for: .milliseconds(300))
+        // 视口底下是最后一句回答。
+        let point = NSPoint(x: view.pageFrame.minX + 140, y: view.pageFrame.maxY - 40)
+        let menu = try XCTUnwrap(view.contextMenuForTesting(at: point))
+        XCTAssertEqual(menu.items.map(\.title), ["拷贝文字"])
+        let item = try XCTUnwrap(menu.items.first)
+        _ = (item.target as AnyObject?)?.perform(item.action, with: item)
+        XCTAssertEqual(pasteboard.string(forType: .string), "最后一句回答 Zebra。")
+
+        view.selectAll(nil)
+        XCTAssertEqual(view.contextMenuForTesting(at: point)?.items.map(\.title), ["拷贝"])
+    }
+
     /// 画出来的样子存成 PNG（浅色、深色各一张）看排版。默认跳过：`TEST_RUNNER_UTERM_METAL_SHOT_DIR=<目录>` 打开（空串 = 测试宿主的临时目录，宿主带沙盒、别处写不进）。
     func testSnapshotForLooking() throws {
         guard let directory = ProcessInfo.processInfo.environment["UTERM_METAL_SHOT_DIR"] else {
@@ -130,12 +205,16 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
             view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.canvasLayer.framebufferOnly = false
             view.canvasLayer.keepsLastDrawable = true
-            let window = host(view, size: NSSize(width: 900, height: 900))
+            let window = host(view, size: NSSize(width: 900, height: 1300))
             defer { window.orderOut(nil) }
-            var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items(answers: 3)).rows)
+            var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: snapshotItems()).rows,
+                                                   expanded: ["p1.open", "out.open"], subagents: ["s1": "general · 12 KB"])
+            let edit = try XCTUnwrap(document.toggle("t2.open"))
+            let art = document.art
+            view.artLookup = { address in art[String(address.dropFirst("uterm-art:".count))] }
             view.setMarkdown(document.markdown, isNewDocument: true, scrollsToEnd: true)
-            view.replace(try XCTUnwrap(document.toggle("t2.open")))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            _ = edit
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
             let texture = try XCTUnwrap(view.canvasLayer.lastDrawable?.texture)
             let device = try XCTUnwrap(view.canvasLayer.device)
             let rowBytes = texture.width * 4

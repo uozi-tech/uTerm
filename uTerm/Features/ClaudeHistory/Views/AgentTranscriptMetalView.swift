@@ -11,20 +11,25 @@ import SwiftUI
 /// 做法照上游 markdown-preview 的 `NativeRendererView`（MIT），只抄了排版、画帧、滚动、选字、⌘C、点链接这几样，
 /// 没有编辑（光标、输入法）、图片、图表、代码块的按钮。
 ///
-/// 还没有的（阶段 4）：你说的话的气泡、工具行的图标与出错标记的样子、悬停按钮、子代理入口、搜索命中高亮、新消息提示、
-/// 跟随实时输出时的动画、右键菜单。
+/// 工具行、思考、通知这些单行由宿主画成行内图（`AgentTranscriptArtDrawing`），核心按尺寸排版、要像素时现画。
+///
+/// 还没有的（阶段 4）：你说的话的气泡、悬停效果、子代理入口、搜索命中高亮、新消息提示、跟随实时输出时的动画、右键菜单。
 struct AgentTranscriptMetalMessages: View {
     let transcript: AgentTranscriptModel
+    var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
 
     var body: some View {
-        // 读这几样，条目变了（往前加页、接上新消息）SwiftUI 才来更新。
-        AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items)
+        // 读这几样，条目变了（往前加页、接上新消息、对上了子代理的记录）SwiftUI 才来更新。
+        AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items,
+                                          subagentCount: transcript.subagentLinks.count, onOpenSubagent: onOpenSubagent)
     }
 }
 
 private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
     let transcript: AgentTranscriptModel
     let items: [AgentTranscriptItem]
+    let subagentCount: Int
+    let onOpenSubagent: (AgentSubagentLink) -> Void
     @Environment(\.openURL) private var openURL
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -33,6 +38,8 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
         let view = AgentTranscriptMetalView(frame: .zero)
         let coordinator = context.coordinator
         view.onLink = { [weak coordinator] link in coordinator?.linkClicked(link) }
+        view.onArt = { [weak coordinator] art in coordinator?.artClicked(art) }
+        view.rowText = { [weak coordinator] offset in coordinator?.rowText(atByte: offset) }
         view.onNearTop = { [weak coordinator] in coordinator?.nearTop() }
         coordinator.view = view
         return view
@@ -40,21 +47,25 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
 
     func updateNSView(_ view: AgentTranscriptMetalView, context: Context) {
         context.coordinator.openURL = openURL
-        context.coordinator.update(transcript: transcript, items: items)
+        context.coordinator.onOpenSubagent = onOpenSubagent
+        context.coordinator.update(transcript: transcript, items: items, subagentCount: subagentCount)
     }
 
     @MainActor
     final class Coordinator {
         weak var view: AgentTranscriptMetalView?
         var openURL: OpenURLAction?
+        var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
         private weak var transcript: AgentTranscriptModel?
         private var transcriptID: ObjectIdentifier?
         private var items: [AgentTranscriptItem] = []
+        private var subagentCount = 0
         private var document: AgentTranscriptDocument?
 
-        func update(transcript: AgentTranscriptModel, items: [AgentTranscriptItem]) {
+        func update(transcript: AgentTranscriptModel, items: [AgentTranscriptItem], subagentCount: Int) {
             let id = ObjectIdentifier(transcript)
-            guard id != transcriptID || items != self.items, let view else { return }
+            guard id != transcriptID || items != self.items || subagentCount != self.subagentCount, let view else { return }
+            self.subagentCount = subagentCount
             let start = CACurrentMediaTime()
             defer { view.updateDurations.append((CACurrentMediaTime() - start) * 1000) }
             let isNew = id != transcriptID
@@ -63,10 +74,43 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
             transcriptID = id
             self.items = items
             let layout = AgentTranscriptLayout(items: items) { transcript.subagentLink(for: $0) == nil }
-            let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: .current)
+            let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: .current,
+                                                   subagents: subagentEntries(items, transcript: transcript))
             self.document = document
+            view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
             // 新打开的停在最后一条；接上了新消息、原来就在底下的跟着到底；往前加了一页的，核心把读者看着的字留在原处。
             view.setMarkdown(document.markdown, isNewDocument: isNew, scrollsToEnd: isNew || view.isAtEnd)
+        }
+
+        /// 派子代理的调用（对上了它的记录的）→ 入口上的第二句（类型 · 大小）。
+        private func subagentEntries(_ items: [AgentTranscriptItem], transcript: AgentTranscriptModel) -> [String: String] {
+            guard !transcript.subagentLinks.isEmpty else { return [:] }
+            var entries: [String: String] = [:]
+            for item in items {
+                guard case .toolCall(let call) = item.kind, let link = transcript.subagentLink(for: call) else { continue }
+                entries[item.id] = AgentHistoryText.subagentEntryDetail(link)
+            }
+            return entries
+        }
+
+        /// 右键「拷贝文字」：点的地方（源码里的字节）落在哪一行，给那一行的字。
+        func rowText(atByte offset: Int) -> String? {
+            guard let document, let row = document.rowID(atByte: offset) else { return nil }
+            return document.plainText(ofRow: row)
+        }
+
+        /// 点了一行（行内图）：子代理入口打开那份记录，能展开的展开、收起。
+        func artClicked(_ art: AgentTranscriptArt) {
+            guard let key = art.key else { return }
+            if let itemID = AgentTranscriptDocument.subagentItemID(fromKey: key) {
+                guard let item = items.first(where: { $0.id == itemID }), case .toolCall(let call) = item.kind,
+                      let link = transcript?.subagentLink(for: call) else { return }
+                onOpenSubagent(link)
+                return
+            }
+            guard var document, let edit = document.toggle(key) else { return }
+            self.document = document
+            view?.replace(edit)
         }
 
         func linkClicked(_ link: String) {
@@ -111,6 +155,14 @@ final class AgentTranscriptMetalView: NSView {
 
     /// 点了链接（文档里原样的目标）。
     var onLink: ((String) -> Void)?
+    /// 点了一行宿主画的行内图。
+    var onArt: ((AgentTranscriptArt) -> Void)?
+    /// 源码里的一个字节落在哪一行，给那一行的字（右键「拷贝文字」）。
+    var rowText: ((Int) -> String?)?
+    /// 图片地址 → 宿主画的行内图（`AgentTranscriptDocument.art(forAddress:)`）。
+    var artLookup: ((String) -> AgentTranscriptArt?)?
+    /// 上次答行内图尺寸时的栏宽：栏宽变了就让核心重要尺寸（一行最宽到栏宽，摘要截得不一样）。
+    private var artColumnWidth: CGFloat = 0
     /// 用户滚到了页面顶上附近。
     var onNearTop: (() -> Void)?
     /// 这份文档的第一帧在主线程上画完的时刻（`CACurrentMediaTime`），探针量打开耗时用。换文档清零。
@@ -150,6 +202,7 @@ final class AgentTranscriptMetalView: NSView {
         ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
         renderLoop = AgentTranscriptRenderLoop(ctx: ctx)
         renderLoop.didChangeLayout = { [weak self] in self?.updatePageArea() }
+        renderLoop.wantsImages = { [weak self] in self?.answerImageRequests() }
         giveStyleToCore()
 
         page.owner = self
@@ -289,6 +342,10 @@ final class AgentTranscriptMetalView: NSView {
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
         laidOutSize = bounds.size
         laidOutScale = scale
+        if artColumnWidth != 0, artColumnWidth != columnWidth {
+            artColumnWidth = 0
+            mdcore_forget_images(ctx)
+        }
         let size = bounds.size
         let offset = scrollY
         let viewHeight = visibleHeight
@@ -358,7 +415,59 @@ final class AgentTranscriptMetalView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         styleIsStale = true
+        // 行内图的颜色随外观：丢掉旧像素，核心重要一遍。
+        mdcore_forget_images(ctx)
         needsLayout = true
+    }
+
+    // MARK: 行内图
+
+    /// 一栏的宽（同 `giveStyleToCore`：最宽 780、两边至少留 28）。
+    private var columnWidth: CGFloat { max(min(780, bounds.width - 56), 1) }
+
+    /// 答核心要的图片：尺寸一次答完（这些块一起重排），像素当场画（几毫秒）。不认识的地址答「没有图」。
+    private func answerImageRequests() {
+        guard hasDocument else { return }
+        var length = 0, pixelWidth = 0, pixelHeight = 0
+        var sizes: [(address: String, size: CGSize)] = []
+        let maxWidth = columnWidth
+        while let bytes = mdcore_image_wanted(ctx, &length, &pixelWidth, &pixelHeight) {
+            let address = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
+            let art = artLookup?(address)
+            guard pixelWidth > 0, pixelHeight > 0 else {
+                sizes.append((address, art.map { AgentTranscriptArtDrawing.size(of: $0, maxWidth: maxWidth) } ?? .zero))
+                continue
+            }
+            guard let art else { continue }
+            let size = AgentTranscriptArtDrawing.size(of: art, maxWidth: maxWidth)
+            guard let drawn = AgentTranscriptArtDrawing.pixels(of: art, size: size, pixelWidth: pixelWidth,
+                                                               pixelHeight: pixelHeight, appearance: effectiveAppearance)
+            else { continue }
+            drawn.bytes.withUnsafeBytes { pixels in
+                mdcore_set_image_pixels(ctx, bytes, length, pixels.baseAddress, pixelWidth, pixelHeight, drawn.bytesPerRow)
+            }
+        }
+        artColumnWidth = maxWidth
+        if !sizes.isEmpty {
+            let names = sizes.map { strdup($0.address) }
+            defer { names.forEach { free($0) } }
+            let answers = zip(sizes, names).map { entry, name in
+                mdcore_image_size(address: name, length: entry.address.utf8.count, width: entry.size.width,
+                                  height: entry.size.height, pixels_wide: 0)
+            }
+            mdcore_set_image_sizes(ctx, answers, answers.count)
+            updatePageArea()
+        }
+        setNeedsDraw()
+    }
+
+    /// 点下去的地方是一行宿主画的行内图的话给出它。
+    fileprivate func art(at point: NSPoint) -> AgentTranscriptArt? {
+        guard hasDocument else { return nil }
+        var image = mdcore_image()
+        guard mdcore_image_at(ctx, point.x, point.y, &image), let address = image.address else { return nil }
+        let text = String(decoding: UnsafeRawBufferPointer(start: address, count: image.address_length), as: UTF8.self)
+        return artLookup?(text)
     }
 
     // MARK: 样式
@@ -426,6 +535,10 @@ final class AgentTranscriptMetalView: NSView {
 
     fileprivate func updatePointerShape(at point: NSPoint) {
         guard hasDocument else { return }
+        if art(at: point)?.isExpandable == true {
+            NSCursor.pointingHand.set()
+            return
+        }
         switch mdcore_pointer_shape(ctx, point.x, point.y, nil, nil) {
         case MDCORE_POINTER_LINK: NSCursor.pointingHand.set()
         case MDCORE_POINTER_TEXT: NSCursor.iBeam.set()
@@ -452,6 +565,35 @@ final class AgentTranscriptMetalView: NSView {
         guard hasDocument else { return }
         mdcore_select_all(ctx)
         setNeedsDraw()
+    }
+
+    /// 右键：选中了字就是拷贝选中的字，没选中就是「拷贝文字」拷这一行（同现在的记录）。
+    fileprivate func contextMenu(at point: NSPoint) -> NSMenu? {
+        guard hasDocument else { return nil }
+        let menu = NSMenu()
+        if selectedText != nil {
+            menu.addItem(withTitle: String(localized: "拷贝"), action: #selector(copy(_:)), keyEquivalent: "").target = self
+            return menu
+        }
+        // 点在哪一行：把光标放到离这一点最近的字上，读它在源码里的位置，再拿走光标。
+        guard mdcore_caret_set(ctx, point.x, point.y) else { return nil }
+        let offset = mdcore_caret_offset(ctx)
+        mdcore_caret_clear(ctx)
+        guard offset >= 0, let text = rowText?(offset), !text.isEmpty else { return nil }
+        let item = NSMenuItem(title: String(localized: "拷贝文字"), action: #selector(copyRowText(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = text
+        menu.addItem(item)
+        return menu
+    }
+
+    /// 测试用：这一点的右键菜单（坐标是页面坐标）。
+    func contextMenuForTesting(at point: NSPoint) -> NSMenu? { contextMenu(at: point) }
+
+    @objc private func copyRowText(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
     fileprivate func autoscroll(for event: NSEvent) {
@@ -517,6 +659,7 @@ private final class TranscriptPageArea: NSView {
     weak var owner: AgentTranscriptMetalView?
     private var downPoint: NSPoint?
     private var downLink: String?
+    private var downArt: AgentTranscriptArt?
 
     override var isFlipped: Bool { true }
 
@@ -528,6 +671,10 @@ private final class TranscriptPageArea: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        owner?.contextMenu(at: convert(event.locationInWindow, from: nil))
+    }
 
     override func mouseMoved(with event: NSEvent) {
         owner?.updatePointerShape(at: convert(event.locationInWindow, from: nil))
@@ -541,12 +688,16 @@ private final class TranscriptPageArea: NSView {
         let point = convert(event.locationInWindow, from: nil)
         downPoint = point
         downLink = owner?.link(at: point)
+        downArt = downLink == nil ? owner?.art(at: point).flatMap { $0.isExpandable ? $0 : nil } : nil
         owner?.pointer(at: point, phase: event.clickCount >= 2 ? Int32(min(event.clickCount, 3)) : 0)
     }
 
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if let down = downPoint, abs(point.x - down.x) + abs(point.y - down.y) >= 3 { downLink = nil }
+        if let down = downPoint, abs(point.x - down.x) + abs(point.y - down.y) >= 3 {
+            downLink = nil
+            downArt = nil
+        }
         owner?.autoscroll(for: event)
         owner?.pointer(at: convert(event.locationInWindow, from: nil), phase: 1)
     }
@@ -556,10 +707,14 @@ private final class TranscriptPageArea: NSView {
         defer {
             downPoint = nil
             downLink = nil
+            downArt = nil
         }
-        guard let down = downPoint, abs(point.x - down.x) + abs(point.y - down.y) < 3,
-              event.clickCount == 1, let link = downLink else { return }
-        owner?.onLink?(link)
+        guard let down = downPoint, abs(point.x - down.x) + abs(point.y - down.y) < 3, event.clickCount == 1 else { return }
+        if let link = downLink {
+            owner?.onLink?(link)
+        } else if let art = downArt {
+            owner?.onArt?(art)
+        }
     }
 }
 

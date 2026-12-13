@@ -61,13 +61,83 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         XCTAssertEqual(user, "> 第一句话\n> 第二行\n\n", "你说的话放进引用块")
         let prose = bytes(document, try XCTUnwrap(document.range(ofRow: "a1")))
         XCTAssertEqual(prose, "## 标题\n\n正文 **加粗**，含中文与 emoji 🙂。\n\n", "回答原文照放")
+        // 工具组、出错的调用、思考：一行一张宿主画的行内图，替代文字是这一行的字，地址查得到画什么。
         let group = bytes(document, try XCTUnwrap(document.range(ofRow: "t1")))
-        XCTAssertTrue(group.hasPrefix("[▸ 2 次工具调用](uterm://expand/t1.group)"), group)
-        let failed = bytes(document, try XCTUnwrap(document.range(ofRow: "t3")))
-        XCTAssertTrue(failed.contains("[▸ "), failed)
-        XCTAssertTrue(failed.contains("**出错**"), "出错的调用标出来：\(failed)")
+        let groupArt = try art(in: group, of: document)
+        XCTAssertEqual(groupArt.key, "t1.group")
+        XCTAssertEqual(groupArt.symbol, "square.stack.3d.up")
+        XCTAssertTrue(group.hasPrefix("![2 次工具调用"), group)
+        let failed = try art(in: bytes(document, try XCTUnwrap(document.range(ofRow: "t3"))), of: document)
+        XCTAssertTrue(failed.isError, "出错的调用标出来")
+        XCTAssertTrue(failed.plainText.hasSuffix(" · 出错"), failed.plainText)
         let thinking = bytes(document, try XCTUnwrap(document.range(ofRow: "th")))
-        XCTAssertTrue(thinking.hasPrefix("[▸ 思考](uterm://expand/th.open) · 先想一想"), thinking)
+        XCTAssertTrue(thinking.hasPrefix("![思考 · 先想一想](uterm-art:"), thinking)
+        XCTAssertEqual(try art(in: thinking, of: document).key, "th.open")
+    }
+
+    /// 一段里第一张行内图画什么。
+    private func art(in markdown: String, of document: AgentTranscriptDocument) throws -> AgentTranscriptArt {
+        let start = try XCTUnwrap(markdown.range(of: "](uterm-art:"))
+        let end = try XCTUnwrap(markdown[start.upperBound...].firstIndex(of: ")"))
+        let address = "uterm-art:" + markdown[start.upperBound..<end]
+        return try XCTUnwrap(document.art(forAddress: address), address)
+    }
+
+    /// 长输出先给前 6 行，下面「显示全部（N 字）」，点了给全部；命令前面带 `$`。
+    func testLongOutputShowsAPreviewThenAll() throws {
+        let long = (1...40).map { "line \($0)" }.joined(separator: "\n")
+        var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: [call("t1", summary: "make", output: long)]).rows)
+        let open = try XCTUnwrap(document.toggle("t1.open")).text
+        XCTAssertTrue(open.contains("```\n$ make\n```"), "命令前面带 $：\(open)")
+        XCTAssertTrue(open.contains("line 6\n```"), "先给前 6 行：\(open)")
+        XCTAssertFalse(open.contains("line 7"), open)
+        let showAll = try art(in: String(open[try XCTUnwrap(open.range(of: "![显示全部")).lowerBound...]), of: document)
+        XCTAssertEqual(showAll.key, "t1.full")
+        XCTAssertEqual(showAll.kind, .action)
+        let all = try XCTUnwrap(document.toggle("t1.full")).text
+        XCTAssertTrue(all.contains("line 40\n```"), all)
+        XCTAssertFalse(all.contains("![显示全部"), all)
+    }
+
+    /// 计划展开成清单（一步一张图），派子代理的调用下面有入口、点了打开那份记录。
+    func testPlanChecklistAndSubagentEntry() throws {
+        let plan = AgentTranscriptItem(id: "p1", kind: .toolCall(AgentToolCall(
+            toolUseID: "p1", name: "update_steps", summary: "1/3 · 部署", result: nil, input: "✓ 改配置\n▸ 部署\n○ 核验")))
+        let spawn = call("s1", "Agent", summary: "看看测试")
+        // 中间隔一句回答，两次调用不归成一组。
+        var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: [plan, answer("a1"), spawn]).rows,
+                                               subagents: ["s1": "general · 12 KB"])
+        let open = try XCTUnwrap(document.toggle("p1.open")).text
+        let steps = open.components(separatedBy: "](uterm-art:").dropFirst().compactMap { tail -> AgentTranscriptArt? in
+            guard let end = tail.firstIndex(of: ")") else { return nil }
+            return document.art(forAddress: "uterm-art:" + tail[..<end])
+        }.filter { if case .step = $0.kind { true } else { false } }
+        XCTAssertEqual(steps.map(\.title), ["改配置", "部署", "核验"])
+        XCTAssertEqual(steps.map(\.symbol), ["checkmark.circle.fill", "circle.inset.filled", "circle"])
+
+        let row = bytes(document, try XCTUnwrap(document.range(ofRow: "s1")))
+        let entry = try art(in: String(row[try XCTUnwrap(row.range(of: "![查看子代理的记录")).lowerBound...]), of: document)
+        XCTAssertEqual(entry.kind, .entry)
+        XCTAssertEqual(entry.subtitle, "general · 12 KB")
+        XCTAssertEqual(entry.key.flatMap(AgentTranscriptDocument.subagentItemID(fromKey:)), "s1")
+        XCTAssertNil(document.toggle(try XCTUnwrap(entry.key)), "入口不是展开")
+    }
+
+    func testRowPlainTextForCopy() {
+        let document = AgentTranscriptDocument(rows: sampleLayout().rows)
+        XCTAssertEqual(document.plainText(ofRow: "u1"), "第一句话\n第二行")
+        XCTAssertEqual(document.plainText(ofRow: "t1"), "Bash ls -la\nfile1\nfile2\n\nRead /tmp/a.swift\nfile1\nfile2",
+                       "工具组是每次调用的接起来")
+        XCTAssertNil(document.plainText(ofRow: "nope"))
+    }
+
+    func testSameArtHasTheSameAddress() {
+        let a = AgentTranscriptArt(symbol: "terminal", title: "运行命令", subtitle: "ls", key: "t1.open")
+        XCTAssertEqual(a.id, AgentTranscriptArt(symbol: "terminal", title: "运行命令", subtitle: "ls", key: "t1.open").id)
+        var open = a
+        open.isOpen = true
+        XCTAssertNotEqual(a.id, open.id, "展开着的箭头不同，是另一张图")
+        XCTAssertTrue(a.id.allSatisfy { $0.isHexDigit }, a.id)
     }
 
     func testToggleReplacesOnlyThatRowAndShiftsTheRest() throws {
@@ -79,8 +149,8 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         let edit = try XCTUnwrap(document.toggle("t1.group"))
         XCTAssertEqual(edit.start, groupRange.lowerBound)
         XCTAssertEqual(edit.end, groupRange.upperBound)
-        XCTAssertTrue(edit.text.hasPrefix("[▾ 2 次工具调用]"), "展开后箭头朝下：\(edit.text)")
-        XCTAssertTrue(edit.text.contains("\n- [▸ "), "展开成列表，每次调用一项：\(edit.text)")
+        XCTAssertTrue(try art(in: edit.text, of: document).isOpen, "展开后箭头朝下：\(edit.text)")
+        XCTAssertTrue(edit.text.contains("\n- ![读取"), "展开成列表，每次调用一项：\(edit.text)")
 
         // 把这段换上去，得到的就是展开后的整篇。
         var bytesBefore = Array(before.utf8)
@@ -108,7 +178,8 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         let layout = AgentTranscriptLayout(items: [call("t1", output: "has ``` inside")])
         var document = AgentTranscriptDocument(rows: layout.rows)
         let edit = try XCTUnwrap(document.toggle("t1.open"))
-        XCTAssertTrue(edit.text.contains("\n\n````\nls -la\n\nhas ``` inside\n````"), "围栏比内容里的反引号长：\(edit.text)")
+        XCTAssertTrue(edit.text.contains("\n\n```\n$ ls -la\n```"), "命令一块、前面带 $：\(edit.text)")
+        XCTAssertTrue(edit.text.contains("\n\n````\nhas ``` inside\n````"), "结果一块，围栏比内容里的反引号长：\(edit.text)")
     }
 
     func testRebuildKeepsExpansion() {

@@ -1798,7 +1798,7 @@ struct AgentTranscriptPane: View {
                                    onJumpToLatest: onJumpToLatest, onOpenPart: onOpenPart)
             // 第一页回来之前（读取中、出错）照旧由 `AgentTranscriptMessages` 画那一行。
             if usesMetalRenderer, !transcript.items.isEmpty {
-                AgentTranscriptMetalMessages(transcript: transcript)
+                AgentTranscriptMetalMessages(transcript: transcript, onOpenSubagent: onOpenSubagent)
             } else {
                 AgentTranscriptMessages(transcript: transcript, onOpenSubagent: onOpenSubagent)
             }

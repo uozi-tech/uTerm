@@ -13,6 +13,9 @@ import MarkdownCore
 nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
     /// 画完一帧、排版变了（核心排了没排过的部分），在主线程上调。
     nonisolated(unsafe) var didChangeLayout: (@MainActor () -> Void)?
+    /// 画完一帧、核心要图片（行内图的尺寸或像素），在主线程上调；一次没答完之前不重复派。
+    nonisolated(unsafe) var wantsImages: (@MainActor () -> Void)?
+    nonisolated(unsafe) private var imagesPending = false
 
     private static let idleTicksBeforeStop = 30
 
@@ -123,6 +126,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         lock.unlock()
         frameLock.unlock()
         if firstOfTurn { resumeAfterTransaction() }
+        noteImageRequests()
         return y
     }
 
@@ -194,8 +198,26 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         let changed = revision != lastRevision
         lastRevision = revision
         lock.unlock()
+        noteImageRequests()
         guard changed else { return }
         DispatchQueue.main.async { [weak self] in self?.didChangeLayout?() }
+    }
+
+    /// 核心要图片就到主线程上去答（画帧之后看；同一时刻只派一次）。
+    func noteImageRequests() {
+        guard mdcore_wants_images(ctx) else { return }
+        lock.lock()
+        let first = !imagesPending
+        imagesPending = true
+        lock.unlock()
+        guard first else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            lock.lock()
+            imagesPending = false
+            lock.unlock()
+            wantsImages?()
+        }
     }
 
     private func stopIfIdle() {

@@ -230,6 +230,7 @@
 				Features/Agent/Views/AssistantView.swift,
 				Features/ClaudeHistory/Views/AgentHistoryBrowser.swift,
 				Features/ClaudeHistory/Views/AgentHistoryLocalFiles.swift,
+				Features/ClaudeHistory/Views/AgentTranscriptArtDrawing.swift,
 				Features/ClaudeHistory/Views/AgentTranscriptMetalView.swift,
 				Features/ClaudeHistory/Views/AgentTranscriptRenderLoop.swift,
 				Features/ClaudeHistory/Views/ClaudeHistoryWindow.swift,
