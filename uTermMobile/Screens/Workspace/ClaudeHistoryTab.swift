@@ -1024,7 +1024,8 @@ private struct ClaudeTranscriptView: View {
             header
             AgentTranscriptBanners(transcript: transcript, continuation: continuation,
                                    onJumpToLatest: onJumpToLatest, onOpenPart: onOpenPart)
-            AgentTranscriptMessages(transcript: transcript, onOpenSubagent: onOpenSubagent)
+            // 整份记录画成一个 Metal 文档（同 Mac，`AgentTranscriptMetalMessages`）。
+            AgentTranscriptMetalMessages(transcript: transcript, onOpenSubagent: onOpenSubagent)
         }
     }
 

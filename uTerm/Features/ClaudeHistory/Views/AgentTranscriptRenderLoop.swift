@@ -306,3 +306,17 @@ nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sen
     }
 }
 #endif
+
+/// 画布的层。测试要读回画出来的像素时打开 `keepsLastDrawable`（再把 `framebufferOnly` 关掉），记下核心最后取的那个画面。
+nonisolated final class TranscriptMetalLayer: CAMetalLayer {
+    /// 之后新建的画布一开始就可读回（测试经 SwiftUI 挂视图、拿不到建好之前的层时用）。
+    nonisolated(unsafe) static var readableForTests = false
+    nonisolated(unsafe) var keepsLastDrawable = false
+    nonisolated(unsafe) private(set) var lastDrawable: (any CAMetalDrawable)?
+
+    override func nextDrawable() -> (any CAMetalDrawable)? {
+        let drawable = super.nextDrawable()
+        if keepsLastDrawable, let drawable { lastDrawable = drawable }
+        return drawable
+    }
+}
