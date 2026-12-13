@@ -38,6 +38,18 @@ nonisolated struct AgentTranscriptDocument: Sendable {
             toolGroup: { "\($0) 次工具调用" }, oversized: { "这条记录太大（\($0) 字节），没有显示" })
     }
 
+    /// 记录最上、最下的一行（不属于任何一条消息）：顶上「加载更早的消息」/ 读取中 / 出错重试，底下「加载更晚的消息」、
+    /// 没有可显示的消息。nil = 没有那一行。由宿主按模型的状态给（`AgentTranscriptMetalMessages`）。
+    nonisolated struct Edges: Equatable, Sendable {
+        var top: AgentTranscriptArt?
+        var bottom: AgentTranscriptArt?
+
+        init(top: AgentTranscriptArt? = nil, bottom: AgentTranscriptArt? = nil) {
+            self.top = top
+            self.bottom = bottom
+        }
+    }
+
     /// 换掉一段：`start..<end` 是换之前那篇里的字节，`text` 是换上去的。
     nonisolated struct Edit: Equatable, Sendable {
         let start: Int
@@ -48,8 +60,16 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     private(set) var rowIDs: [String]
     /// 每一行的 Markdown（含后面的空行）。
     private(set) var parts: [String]
-    /// 每一段从第几个字节起（`parts` 的前缀和），多一个元素 = 全篇的长度。
+    /// 每一段从第几个字节起（`parts` 的前缀和，从第一行算起，不含顶上那一行），多一个元素 = 所有行的长度。
     private var starts: [Int]
+    private(set) var edges: Edges
+    /// 顶上、底下那一行的 Markdown（含后面的空行；没有就是空串）。
+    private var topPart: String
+    private var bottomPart: String
+    /// 顶上那一行占的字节：每一行在整篇里的位置都往后挪这么多。
+    private var topBytes: Int { topPart.utf8.count }
+    /// 每条消息在哪一行（第几行），工具组里的那几次调用还记着它在这一行里占哪一段（相对这一行的开头）；单条的为 nil = 整行。
+    private var itemSpans: [String: (row: Int, range: Range<Int>?)]
     /// 展开了哪些（键见 `AgentTranscriptDocument.openKey` / `AgentToolGroup.expansionKey`）。
     private(set) var expanded: Set<String>
     /// 键 → 用到它的那一行（第几行）。
@@ -63,39 +83,93 @@ nonisolated struct AgentTranscriptDocument: Sendable {
 
     /// `subagents`：派子代理的调用（条目 ID）→ 入口上的第二句（类型 · 大小，可以是空串）。
     init(rows: [AgentTranscriptLayout.Row], expanded: Set<String> = [], labels: Labels = .plain,
-         subagents: [String: String] = [:]) {
+         subagents: [String: String] = [:], edges: Edges = Edges()) {
         self.rows = rows
         self.labels = labels
         self.subagents = subagents
         self.expanded = expanded
+        self.edges = edges
         rowIDs = rows.map(\.id)
         parts = []
         parts.reserveCapacity(rows.count)
         keyRows = [:]
         art = [:]
+        itemSpans = [:]
+        topPart = ""
+        bottomPart = ""
+        starts = []
         for (index, row) in rows.enumerated() {
             var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
             writer.write(row)
             parts.append(writer.text + "\n\n")
-            for key in writer.keys { keyRows[key] = index }
-            art.merge(writer.art) { old, _ in old }
+            noteRow(index, writer: writer)
         }
         starts = Self.prefixSums(parts)
+        topPart = edgePart(edges.top)
+        bottomPart = edgePart(edges.bottom)
     }
 
     /// 整篇。
-    var markdown: String { parts.joined() }
-    var byteCount: Int { starts.last ?? 0 }
+    var markdown: String { topPart + parts.joined() + bottomPart }
+    var byteCount: Int { topBytes + (starts.last ?? 0) + bottomPart.utf8.count }
 
     /// 这一行在整篇里占的字节。
     func range(ofRow id: String) -> Range<Int>? {
         guard let index = rowIDs.firstIndex(of: id) else { return nil }
-        return starts[index]..<starts[index + 1]
+        return topBytes + starts[index]..<topBytes + starts[index + 1]
     }
 
-    /// 这个字节落在哪一行。
+    /// 这一条消息在整篇里占的字节：单条的是它那一行；在工具组里的是组展开后它那一项（组收着时是整个组那一行）。
+    func range(ofItem id: String) -> Range<Int>? {
+        guard let span = itemSpans[id] else { return nil }
+        let rowStart = topBytes + starts[span.row]
+        guard let inner = span.range, inner.upperBound <= parts[span.row].utf8.count
+        else { return rowStart..<topBytes + starts[span.row + 1] }
+        return rowStart + inner.lowerBound..<rowStart + inner.upperBound
+    }
+
+    /// 换上顶上、底下那一行（读取中、出错、读完了……）。返回要换掉的几段，按给的顺序换（先底下、再顶上，前面的不挪后面的位置）。
+    mutating func setEdges(_ new: Edges) -> [Edit] {
+        guard new != edges else { return [] }
+        var edits: [Edit] = []
+        if new.bottom != edges.bottom {
+            let text = edgePart(new.bottom)
+            let start = topBytes + (starts.last ?? 0)
+            edits.append(Edit(start: start, end: start + bottomPart.utf8.count, text: text))
+            bottomPart = text
+        }
+        if new.top != edges.top {
+            let text = edgePart(new.top)
+            edits.append(Edit(start: 0, end: topBytes, text: text))
+            topPart = text
+        }
+        edges = new
+        return edits
+    }
+
+    /// 顶上、底下那一行的 Markdown：一张行内图加空行。
+    private mutating func edgePart(_ edge: AgentTranscriptArt?) -> String {
+        guard let edge else { return "" }
+        art[edge.id] = edge
+        return "![\(Markup.escaped(edge.plainText))](\(Self.artScheme):\(edge.id))\n\n"
+    }
+
+    /// 记下第几行写出来的键、行内图、每条消息的位置。
+    private mutating func noteRow(_ index: Int, writer: Writer) {
+        for key in writer.keys { keyRows[key] = index }
+        art.merge(writer.art) { old, _ in old }
+        switch rows[index].entry {
+        case .item(let item):
+            itemSpans[item.id] = (index, nil)
+        case .tools(let group):
+            for item in group.items { itemSpans[item.id] = (index, writer.itemRanges[item.id]) }
+        }
+    }
+
+    /// 这个字节落在哪一行（顶上、底下那一行不算）。
     func rowID(atByte offset: Int) -> String? {
-        guard offset >= 0, offset < byteCount else { return nil }
+        let offset = offset - topBytes
+        guard offset >= 0, offset < (starts.last ?? 0), !rowIDs.isEmpty else { return nil }
         // 最后一个不大于 offset 的起点。
         var low = 0, high = rowIDs.count - 1
         while low < high {
@@ -112,10 +186,9 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
         writer.write(rows[index])
         let text = writer.text + "\n\n"
-        let edit = Edit(start: starts[index], end: starts[index + 1], text: text)
+        let edit = Edit(start: topBytes + starts[index], end: topBytes + starts[index + 1], text: text)
         parts[index] = text
-        for key in writer.keys { keyRows[key] = index }
-        art.merge(writer.art) { old, _ in old }
+        noteRow(index, writer: writer)
         let delta = text.utf8.count - (edit.end - edit.start)
         if delta != 0 {
             for later in (index + 1)..<starts.count { starts[later] += delta }
@@ -156,6 +229,10 @@ nonisolated struct AgentTranscriptDocument: Sendable {
 
     /// 长内容「显示全部」的键，同现在的记录（`AgentTranscriptKey.full`）。
     static func fullKey(_ itemID: String) -> String { "\(itemID).full" }
+
+    /// 记录最上那一行「加载更早的消息」/「重试」、最下那一行「加载更晚的消息」的键（`Edges`）。
+    static let earlierKey = "edge:earlier"
+    static let laterKey = "edge:later"
 
     static let artScheme = "uterm-art"
     /// 气泡的提示块种类（核心补丁 #2）：后面接宽度。
@@ -201,6 +278,8 @@ private nonisolated struct Writer {
     var keys: [String] = []
     /// 这一行的行内图（编号 → 画什么）。
     var art: [String: AgentTranscriptArt] = [:]
+    /// 工具组展开时每次调用那一项在这一行里占的字节（相对这一行的开头）。
+    var itemRanges: [String: Range<Int>] = [:]
 
     mutating func write(_ row: AgentTranscriptLayout.Row) {
         switch row.entry {
@@ -296,12 +375,17 @@ private nonisolated struct Writer {
                           subtitle: group.summary, subtitleIsCode: false, isError: group.hasError, keepsSubtitleWhenOpen: true)
         guard expanded.contains(key) else { return }
         var list: [String] = []
+        var cursor = text.utf8.count + 2
         for item in group.items {
             let line = toolLine(item)
             // 列表项里的后续几行缩进两格，才算在这一项里面（展开的代码块）。
-            list.append("- " + line.split(separator: "\n", omittingEmptySubsequences: false)
+            let entry = "- " + line.split(separator: "\n", omittingEmptySubsequences: false)
                 .enumerated().map { $0.offset == 0 ? String($0.element) : ($0.element.isEmpty ? "" : "  " + $0.element) }
-                .joined(separator: "\n"))
+                .joined(separator: "\n")
+            let length = entry.utf8.count
+            itemRanges[item.id] = cursor..<cursor + length
+            cursor += length + 1
+            list.append(entry)
         }
         text += "\n\n" + list.joined(separator: "\n")
     }
@@ -365,6 +449,9 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         case entry
         /// 计划清单的一步：做完的打勾、正在做的点亮、没做的空圈。
         case step(AgentToolPresentation.ChecklistItem.Mark)
+        /// 记录最上、最下那一行，居中：`subtitle` 是一句警示（出错），`title` 是一个按钮（可点：`key`），
+        /// `isNote` 的标题是一句淡字（没有可显示的消息）；标题空、不是淡字 = 读取中（一个省略号）。
+        case edge
     }
 
     var kind: Kind = .line
@@ -437,6 +524,7 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         case .action: mix("a")
         case .entry: mix("e")
         case .step(let mark): mix("s\(mark)")
+        case .edge: mix("g")
         }
         mix(symbol); mix(title); mix(subtitle); mix(key ?? "")
         mix([subtitleIsCode, isError, isOpen, mirrorsIcon, isNote].map { $0 ? "1" : "0" }.joined())

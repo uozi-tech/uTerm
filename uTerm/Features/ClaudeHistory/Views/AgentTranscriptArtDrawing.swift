@@ -30,9 +30,12 @@ enum AgentTranscriptArtDrawing {
         return min(Int(widest.rounded(.up)) + 4, full)
     }
 
-    /// 这一行占多大（点）。分隔线横贯一栏。
+    /// 这一行占多大（点）。分隔线、记录最上最下那一行横贯一栏。
     static func size(of art: AgentTranscriptArt, maxWidth: CGFloat) -> CGSize {
         let pieces = Pieces(art: art)
+        if art.kind == .edge {
+            return CGSize(width: max(maxWidth, 1), height: ceil(pieces.height(width: maxWidth) + verticalPadding * 2))
+        }
         if art.kind == .divider {
             return CGSize(width: max(maxWidth, 1), height: ceil(pieces.lineHeight + verticalPadding * 2))
         }
@@ -102,9 +105,59 @@ enum AgentTranscriptArtDrawing {
             pieces.title.draw(with: NSRect(x: x, y: rect.minY, width: rect.width - x, height: rect.height),
                               options: [.usesLineFragmentOrigin])
             return
+        case .edge:
+            drawEdge(pieces, art: art, in: rect)
         case .line, .action:
             drawLine(pieces, art: art, from: 0, in: rect, spacing: style.lineSpacing)
         }
+    }
+
+    /// 记录最上、最下那一行：居中，一句警示（出错）、一个按钮（同 `AgentHistoryActionButton`，次要按钮的样子），
+    /// 或者一句淡字、一个省略号（读取中）。
+    private static func drawEdge(_ pieces: Pieces, art: AgentTranscriptArt, in rect: CGRect) {
+        let middle = rect.midY
+        let button = pieces.edgeButtonSize
+        let warning = pieces.edgeWarningWidth(room: rect.width - (button.width > 0 ? button.width + 10 : 0))
+        let total = warning + (warning > 0 && button.width > 0 ? 10 : 0) + button.width
+        var x = max((rect.width - total) / 2, 0)
+        if warning > 0, let subtitle = pieces.subtitle {
+            if let mark = pieces.warningMark {
+                mark.draw(in: CGRect(x: x, y: middle - mark.size.height / 2, width: mark.size.width,
+                                     height: mark.size.height).integral)
+                x += mark.size.width + 6
+            }
+            let height = subtitle.size().height
+            let room = warning - (pieces.warningMark.map { $0.size.width + 6 } ?? 0)
+            subtitle.draw(with: NSRect(x: x, y: middle - height / 2, width: room, height: height),
+                          options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            x += room + 10
+        }
+        if art.isNote || button.width == 0 {
+            // 淡字或读取中：只有字 / 省略号，没有按钮的框。
+            if let icon = pieces.icon, art.title.isEmpty {
+                icon.draw(in: CGRect(x: (rect.width - icon.size.width) / 2, y: middle - icon.size.height / 2,
+                                     width: icon.size.width, height: icon.size.height).integral)
+            } else if !art.title.isEmpty {
+                let size = pieces.title.size()
+                pieces.title.draw(at: NSPoint(x: (rect.width - size.width) / 2, y: middle - size.height / 2))
+            }
+            return
+        }
+        let box = NSRect(x: x, y: middle - button.height / 2, width: button.width, height: button.height)
+        let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        NSColor(UD.fillSoft).setFill()
+        path.fill()
+        NSColor(UD.border).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        var inner = box.minX + 10
+        if let icon = pieces.icon {
+            icon.draw(in: CGRect(x: inner, y: middle - icon.size.height / 2, width: icon.size.width,
+                                 height: icon.size.height).integral)
+            inner += icon.size.width + 5
+        }
+        let size = pieces.title.size()
+        pieces.title.draw(at: NSPoint(x: inner, y: middle - size.height / 2))
     }
 
     /// 一行：图标、标题、摘要（放不下截尾）、出错的胶囊、箭头。
@@ -169,12 +222,34 @@ enum AgentTranscriptArtDrawing {
         var subtitle: NSAttributedString?
         var badge: NSAttributedString?
         var chevron: NSImage?
+        /// 记录最上、最下那一行的警示符号（出错）。
+        var warningMark: NSImage?
+        private var isNote = false
 
         init(art: AgentTranscriptArt) {
             let style = AgentTranscriptArtDrawing.style
             let bump = style.textBump
             kind = art.kind
+            isNote = art.isNote
             switch art.kind {
+            case .edge:
+                if art.isNote {
+                    title = Self.text(art.title, ReadingFont.nsFont(size: 11 + bump), UD.text3)
+                } else if art.title.isEmpty {
+                    // 读取中。
+                    title = NSAttributedString()
+                    icon = Self.symbol("ellipsis", size: 13, weight: .semibold, color: NSColor(UD.text3))
+                } else {
+                    title = Self.text(art.title, NSFont.systemFont(ofSize: 12, weight: .medium), UD.text)
+                    if !art.symbol.isEmpty {
+                        icon = Self.symbol(art.symbol, size: 10.5, weight: .semibold, color: NSColor(UD.text2))
+                    }
+                }
+                if !art.subtitle.isEmpty {
+                    warningMark = Self.symbol("exclamationmark.triangle.fill", size: 11.5, weight: .medium,
+                                              color: NSColor(UD.caution))
+                    subtitle = Self.text(art.subtitle, NSFont.systemFont(ofSize: 11.5), UD.caution, truncates: true)
+                }
             case .divider:
                 title = Self.text(art.title, NSFont.systemFont(ofSize: 11 + bump, weight: .medium), UD.text3)
             case .action:
@@ -242,9 +317,26 @@ enum AgentTranscriptArtDrawing {
                 return max(ceil(bounds.height), lineHeight)
             case .entry:
                 return lineHeight + 8
+            case .edge:
+                // 按钮 24 高；淡字上下多空一截（同现在的记录 `.padding(.vertical, 24)` 减掉行间距）。
+                return isNote ? lineHeight + 24 : max(24, lineHeight)
             default:
                 return lineHeight
             }
+        }
+
+        /// 记录最上、最下那一行的按钮多大；没有按钮（淡字、读取中）为零。
+        var edgeButtonSize: CGSize {
+            guard !isNote, title.length > 0 else { return .zero }
+            let iconWidth = icon.map { $0.size.width + 5 } ?? 0
+            return CGSize(width: ceil(10 + iconWidth + title.size().width + 10), height: 24)
+        }
+
+        /// 警示那一句占多宽（符号加字，最宽到 `room`）。
+        func edgeWarningWidth(room: CGFloat) -> CGFloat {
+            guard let subtitle else { return 0 }
+            let natural = (warningMark.map { $0.size.width + 6 } ?? 0) + subtitle.size().width
+            return max(min(natural, room), 0)
         }
 
         var badgeWidth: CGFloat { badge.map { $0.size().width + 10 + AgentTranscriptArtDrawing.style.lineSpacing } ?? 0 }

@@ -5445,6 +5445,32 @@ mdcore_heading_top :: proc "c" (handle: rawptr, index: c.long, y: ^f64) -> bool 
 	return ok
 }
 
+// See the header. uTerm patch #3.
+@(export)
+mdcore_range_place :: proc "c" (handle: rawptr, start, end: c.long, top, bottom: ^f64) -> bool {
+	context = runtime.default_context()
+	ctx := cast(^Ctx)handle
+	context.temp_allocator = ctx.temp
+	hold(ctx)
+	if !ctx.layout_valid || ctx.doc.count == 0 {
+		return false
+	}
+	// The reader's place, before a part gets another height.
+	take_place(ctx)
+	fold_slide_end(ctx)
+	size := len(ctx.doc.source)
+	from := clamp(int(start), 0, size)
+	to := clamp(int(end) - 1, from, size)
+	first := document.block_at_offset(&ctx.doc, from)
+	last := document.block_at_offset(&ctx.doc, to)
+	y0, y1, changed, ok := layout.block_range(&ctx.page, first, last)
+	if changed {
+		layout_changed(ctx)
+	}
+	top^, bottom^ = y0, y1
+	return ok
+}
+
 // See the header.
 @(export)
 mdcore_note_at :: proc "c" (handle: rawptr, x, y: f64, number: ^c.long, definition: ^bool) -> bool {

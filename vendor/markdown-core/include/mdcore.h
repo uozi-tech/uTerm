@@ -1219,6 +1219,16 @@ bool mdcore_fold_toggle(void *ctx, double x, double y, bool slide);
 // control, which selects no word with its second click.
 bool mdcore_fold_at(void *ctx, double x, double y);
 
+// uTerm patch #3. The range of the page (top and bottom, points) that
+// the blocks of a range of the source (UTF-8 bytes, `end` not in it)
+// have: from the top of the block of `start` to the bottom of the block
+// of the last byte. For a host that marks a part of the document (a row
+// of it) and scrolls to it. The core lays those blocks out, so the page
+// can be another height after this (mdcore_page_area); a block in a
+// closed alert opens. False for an empty document and while a frame
+// works on the renderer.
+bool mdcore_range_place(void *ctx, long start, long end, double *top, double *bottom);
+
 // Footnotes. A reference in the text shows as the number of its
 // footnote, and the text of a footnote has that number as its mark. The
 // text is where its definition is in the source, in a page that is read

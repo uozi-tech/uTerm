@@ -140,6 +140,66 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         XCTAssertTrue(a.id.allSatisfy { $0.isHexDigit }, a.id)
     }
 
+    /// 记录最上、最下那一行（读取中、加载更早 / 更晚）：在所有行的前后，不算任何一行；换它们只换那一段，行的区间跟着挪。
+    func testEdgesSitAroundTheRowsAndChangeOnTheirOwn() throws {
+        let layout = sampleLayout()
+        let earlier = AgentTranscriptArt(kind: .edge, symbol: "arrow.up", title: "加载更早的消息",
+                                         key: AgentTranscriptDocument.earlierKey)
+        var document = AgentTranscriptDocument(rows: layout.rows, edges: .init(top: earlier))
+        XCTAssertTrue(document.markdown.hasPrefix("![加载更早的消息](uterm-art:\(earlier.id))\n\n"), document.markdown)
+        XCTAssertEqual(document.art(forAddress: "uterm-art:\(earlier.id)"), earlier)
+        XCTAssertEqual(document.byteCount, document.markdown.utf8.count)
+        let first = try XCTUnwrap(document.range(ofRow: "u1"))
+        XCTAssertGreaterThan(first.lowerBound, 0, "第一行排在顶上那一行后面")
+        XCTAssertNil(document.rowID(atByte: 0), "顶上那一行不是哪一条消息")
+        XCTAssertEqual(document.rowID(atByte: first.lowerBound), "u1")
+        XCTAssertEqual(bytes(document, try XCTUnwrap(document.range(ofRow: "a2"))), "收尾。\n\n")
+
+        // 读取中 → 顶上换成省略号、底下加「加载更晚」：按给的顺序换上去，得到的就是新的整篇。
+        let loading = AgentTranscriptArt(kind: .edge, symbol: "", title: "")
+        let later = AgentTranscriptArt(kind: .edge, symbol: "arrow.down", title: "加载更晚的消息",
+                                       key: AgentTranscriptDocument.laterKey)
+        var source = Array(document.markdown.utf8)
+        let edits = document.setEdges(.init(top: loading, bottom: later))
+        XCTAssertEqual(edits.count, 2)
+        for edit in edits { source.replaceSubrange(edit.start..<edit.end, with: Array(edit.text.utf8)) }
+        XCTAssertEqual(String(decoding: source, as: UTF8.self), document.markdown)
+        XCTAssertEqual(document.markdown,
+                       AgentTranscriptDocument(rows: layout.rows, edges: .init(top: loading, bottom: later)).markdown)
+        XCTAssertEqual(bytes(document, try XCTUnwrap(document.range(ofRow: "a2"))), "收尾。\n\n", "行的区间跟着挪")
+        XCTAssertTrue(document.setEdges(.init(top: loading, bottom: later)).isEmpty, "没变不换")
+
+        // 展开一行照旧只换那一行（位置算上顶上那一行）。
+        let edit = try XCTUnwrap(document.toggle("t1.group"))
+        source.replaceSubrange(edit.start..<edit.end, with: Array(edit.text.utf8))
+        XCTAssertEqual(String(decoding: source, as: UTF8.self), document.markdown)
+
+        // 读到头了：顶上那一行没了。
+        for edit in document.setEdges(.init(bottom: later)) {
+            source.replaceSubrange(edit.start..<edit.end, with: Array(edit.text.utf8))
+        }
+        XCTAssertEqual(String(decoding: source, as: UTF8.self), document.markdown)
+        XCTAssertEqual(document.range(ofRow: "u1")?.lowerBound, 0)
+    }
+
+    /// 搜索命中的那一条：单条的是它那一行；在工具组里的，组展开后是它那一项（收着时是整组那一行）。
+    func testItemRangesForHighlighting() throws {
+        let layout = sampleLayout()
+        var document = AgentTranscriptDocument(rows: layout.rows)
+        XCTAssertEqual(document.range(ofItem: "a1"), document.range(ofRow: "a1"))
+        XCTAssertEqual(document.range(ofItem: "t2"), document.range(ofRow: "t1"), "组收着：整组那一行")
+        XCTAssertNil(document.range(ofItem: "nope"))
+
+        _ = try XCTUnwrap(document.toggle("t1.group"))
+        let row = try XCTUnwrap(document.range(ofRow: "t1"))
+        let second = try XCTUnwrap(document.range(ofItem: "t2"))
+        XCTAssertTrue(row.contains(second.lowerBound) && second.upperBound <= row.upperBound)
+        XCTAssertTrue(bytes(document, second).hasPrefix("- ![读取"), "是第二项那一行：\(bytes(document, second))")
+        let first = try XCTUnwrap(document.range(ofItem: "t1"))
+        XCTAssertLessThan(first.upperBound, second.lowerBound)
+        XCTAssertTrue(bytes(document, first).hasPrefix("- !["))
+    }
+
     func testToggleReplacesOnlyThatRowAndShiftsTheRest() throws {
         let layout = sampleLayout()
         var document = AgentTranscriptDocument(rows: layout.rows)

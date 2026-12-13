@@ -50,6 +50,11 @@ Markdown 核心：Odin 写的，md4c 解析 + CoreText 排版 + Metal 画字，C
     按它排。`Shape` 因此大了 8 字节（56 → 64），一个分区放不下 59 块，`PART_BLOCKS` 改成 58（只影响核心内部的分区粒度）。
   - 只认最外层的那个 `uterm-you-…`；种类名对核心是「未知种类」，样子按提示（note）走的地方都被上面这几处盖掉了。
 
+- **0003 `transcript-row-place`**（`src/layout/notes.odin`、`src/mdcore.odin`、`include/mdcore.h`）：新接口
+  `mdcore_range_place(ctx, start, end, &top, &bottom)`，给源码里一段（UTF-8 字节）的块在页面上从哪到哪（排那几块，块在收起的提示块里就展开）。
+  会话记录拿它垫搜索命中那一条的底色（画在画布下面，不挤动排版）、把命中那一条滚到视口中间。实现照 `heading_top`：
+  `block_at_offset` 找头尾两块、`lay_out_block` 两块都排完再读位置（排后一块可能挪动前一块）。
+
 `build.sh` 其余原样用：它本来就按环境变量 `ARCHS`、`MACOSX_DEPLOYMENT_TARGET` 编，输出目录由参数给；单架构时它出的是只含一个架构的
 胖文件，`build-mdcore.sh` 拆回普通静态库。
 

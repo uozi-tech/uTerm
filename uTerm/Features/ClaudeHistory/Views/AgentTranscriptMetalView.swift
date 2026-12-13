@@ -14,22 +14,77 @@ import UDesignKit
 ///
 /// 工具行、思考、通知这些单行由宿主画成行内图（`AgentTranscriptArtDrawing`），核心按尺寸排版、要像素时现画。
 ///
-/// 还没有的（阶段 4）：你说的话的气泡、悬停效果、子代理入口、搜索命中高亮、新消息提示、跟随实时输出时的动画、右键菜单。
+/// 记录最上、最下那一行（读取中、出错重试、加载更早 / 更晚、没有可显示的消息）是文档里宿主画的一行（`AgentTranscriptDocument.Edges`）；
+/// 「有新消息」是盖在上面的 SwiftUI 胶囊（同现在的记录）；搜索命中的那一条由宿主在画布下面垫一块底色（`markedRange`）。
+///
+/// 还没有的（阶段 4）：悬停效果、跟随实时输出时的动画。
 struct AgentTranscriptMetalMessages: View {
     let transcript: AgentTranscriptModel
     var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
+    @State private var control = AgentTranscriptMetalControl()
 
     var body: some View {
-        // 读这几样，条目变了（往前加页、接上新消息、对上了子代理的记录）SwiftUI 才来更新。
+        // 读这几样，条目变了（往前加页、接上新消息、对上了子代理的记录）、读取的状态变了、要滚到命中那一条时 SwiftUI 才来更新。
         AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items,
-                                          subagentCount: transcript.subagentLinks.count, onOpenSubagent: onOpenSubagent)
+                                          subagentCount: transcript.subagentLinks.count,
+                                          edges: Self.edges(of: transcript),
+                                          highlightedItemID: transcript.highlightedItemID,
+                                          focusGeneration: transcript.focusGeneration,
+                                          control: control, onOpenSubagent: onOpenSubagent)
+            .overlay(alignment: .bottom) {
+                if transcript.hasNewBelow {
+                    AgentNewMessagesPill {
+                        transcript.setFollowsTail(true)
+                        control.view?.scrollToEnd()
+                    }
+                    .padding(.bottom, 12)
+                    .transition(.opacity)
+                }
+            }
     }
+
+    /// 最上、最下那一行，照现在的记录（`AgentTranscriptLoadEarlier`、`AgentTranscriptLoadLater`、没有可显示的消息）。
+    static func edges(of transcript: AgentTranscriptModel) -> AgentTranscriptDocument.Edges {
+        var edges = AgentTranscriptDocument.Edges()
+        if let error = transcript.errorMessage {
+            edges.top = AgentTranscriptArt(kind: .edge, symbol: "", title: String(localized: "重试"), subtitle: error,
+                                           key: AgentTranscriptDocument.earlierKey)
+        } else if transcript.isLoading {
+            edges.top = AgentTranscriptArt(kind: .edge, symbol: "", title: "")
+        } else if !transcript.reachedStart {
+            edges.top = AgentTranscriptArt(kind: .edge, symbol: "arrow.up", title: String(localized: "加载更早的消息"),
+                                           key: AgentTranscriptDocument.earlierKey)
+        }
+        if !transcript.reachedEnd {
+            if transcript.isLoadingLater {
+                edges.bottom = AgentTranscriptArt(kind: .edge, symbol: "", title: "")
+            } else {
+                edges.bottom = AgentTranscriptArt(kind: .edge, symbol: "arrow.down", title: AgentHistoryText.loadLater,
+                                                  subtitle: transcript.laterErrorMessage ?? "",
+                                                  key: AgentTranscriptDocument.laterKey)
+            }
+        } else if transcript.reachedStart, transcript.errorMessage == nil, !transcript.items.contains(where: \.isDisplayed) {
+            edges.bottom = AgentTranscriptArt(kind: .edge, symbol: "", title: String(localized: "这个会话里没有可显示的消息。"),
+                                              isNote: true)
+        }
+        return edges
+    }
+}
+
+/// SwiftUI 那一侧拿得到的宿主视图（「有新消息」点了滚到底）。
+@MainActor
+final class AgentTranscriptMetalControl {
+    weak var view: AgentTranscriptMetalView?
 }
 
 private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
     let transcript: AgentTranscriptModel
     let items: [AgentTranscriptItem]
     let subagentCount: Int
+    let edges: AgentTranscriptDocument.Edges
+    let highlightedItemID: String?
+    let focusGeneration: Int
+    let control: AgentTranscriptMetalControl
     let onOpenSubagent: (AgentSubagentLink) -> Void
     @Environment(\.openURL) private var openURL
 
@@ -42,14 +97,18 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
         view.onArt = { [weak coordinator] art in coordinator?.artClicked(art) }
         view.rowText = { [weak coordinator] offset in coordinator?.rowText(atByte: offset) }
         view.onNearTop = { [weak coordinator] in coordinator?.nearTop() }
+        view.onUserScroll = { [weak coordinator] atEnd in coordinator?.userScrolled(atEnd: atEnd) }
         coordinator.view = view
+        control.view = view
         return view
     }
 
     func updateNSView(_ view: AgentTranscriptMetalView, context: Context) {
+        control.view = view
         context.coordinator.openURL = openURL
         context.coordinator.onOpenSubagent = onOpenSubagent
-        context.coordinator.update(transcript: transcript, items: items, subagentCount: subagentCount)
+        context.coordinator.update(transcript: transcript, items: items, subagentCount: subagentCount, edges: edges,
+                                   highlightedItemID: highlightedItemID, focusGeneration: focusGeneration)
     }
 
     @MainActor
@@ -62,27 +121,78 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
         private var items: [AgentTranscriptItem] = []
         private var subagentCount = 0
         private var document: AgentTranscriptDocument?
+        private var layout: AgentTranscriptLayout?
+        private var highlightedItemID: String?
+        private var focusGeneration = 0
+        /// 上一次更新时已经读到了文件末尾（从命中处往后一页页读，读完那一页之前不跟到底）。
+        private var reachedEnd = true
 
-        func update(transcript: AgentTranscriptModel, items: [AgentTranscriptItem], subagentCount: Int) {
+        func update(transcript: AgentTranscriptModel, items: [AgentTranscriptItem], subagentCount: Int,
+                    edges: AgentTranscriptDocument.Edges, highlightedItemID: String?, focusGeneration: Int) {
+            guard let view else { return }
             let id = ObjectIdentifier(transcript)
-            guard id != transcriptID || items != self.items || subagentCount != self.subagentCount, let view else { return }
-            self.subagentCount = subagentCount
-            let start = CACurrentMediaTime()
-            defer { view.updateDurations.append((CACurrentMediaTime() - start) * 1000) }
             let isNew = id != transcriptID
-            let expanded = isNew ? [] : document?.expanded ?? []
-            self.transcript = transcript
-            transcriptID = id
-            self.items = items
-            let layout = AgentTranscriptLayout(items: items) { transcript.subagentLink(for: $0) == nil }
-            var labels = AgentTranscriptDocument.Labels.current
-            labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
-            let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: labels,
-                                                   subagents: subagentEntries(items, transcript: transcript))
-            self.document = document
-            view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
-            // 新打开的停在最后一条；接上了新消息、原来就在底下的跟着到底；往前加了一页的，核心把读者看着的字留在原处。
-            view.setMarkdown(document.markdown, isNewDocument: isNew, scrollsToEnd: isNew || view.isAtEnd)
+            // 这一次换上的内容让页面变高时跟不跟到底：按换之前读没读到末尾（读完最后一页的那一次不跟，不跳过那一页）。
+            view.keepsEndOnGrowth = isNew ? transcript.reachedEnd : reachedEnd
+            if isNew || items != self.items || subagentCount != self.subagentCount {
+                let start = CACurrentMediaTime()
+                defer { view.updateDurations.append((CACurrentMediaTime() - start) * 1000) }
+                let follows = !isNew && reachedEnd && transcript.followsTail
+                self.subagentCount = subagentCount
+                var expanded = isNew ? [] : document?.expanded ?? []
+                self.transcript = transcript
+                transcriptID = id
+                self.items = items
+                let layout = AgentTranscriptLayout(items: items) { transcript.subagentLink(for: $0) == nil }
+                self.layout = layout
+                // 从命中处打开的：命中那一条在折起来的组里就先展开。
+                let revealsHit = isNew && highlightedItemID != nil
+                if revealsHit, let hit = highlightedItemID { _ = layout.reveal(hit, expanding: &expanded) }
+                var labels = AgentTranscriptDocument.Labels.current
+                labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
+                let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: labels,
+                                                       subagents: subagentEntries(items, transcript: transcript), edges: edges)
+                self.document = document
+                self.highlightedItemID = highlightedItemID
+                if isNew { self.focusGeneration = focusGeneration }
+                view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
+                // 新打开的停在最后一条（从命中处打开的停在命中那一条）；接上了新消息、跟着末尾的到底；
+                // 往前加了一页的，核心把读者看着的字留在原处。
+                view.setMarkdown(document.markdown, isNewDocument: isNew, scrollsToEnd: isNew ? !revealsHit : follows)
+                view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
+                if revealsHit, let range = view.markedRange { view.reveal(range) }
+            } else if var document, edges != document.edges {
+                for edit in document.setEdges(edges) { view.replace(edit) }
+                self.document = document
+                view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
+            }
+            reachedEnd = transcript.reachedEnd
+            view.keepsEndOnGrowth = transcript.reachedEnd
+            if highlightedItemID != self.highlightedItemID || focusGeneration != self.focusGeneration {
+                self.highlightedItemID = highlightedItemID
+                let refocus = focusGeneration != self.focusGeneration
+                self.focusGeneration = focusGeneration
+                focus(on: highlightedItemID, scrolls: refocus)
+            }
+        }
+
+        /// 高亮这一条（nil = 不高亮了）；`scrolls`：命中那一条在折起来的组里就展开，再滚到视口中间。
+        private func focus(on itemID: String?, scrolls: Bool) {
+            guard let view, var document else { return }
+            guard let itemID else {
+                view.markedRange = nil
+                return
+            }
+            if scrolls, let layout {
+                var opened: Set<String> = []
+                _ = layout.reveal(itemID, expanding: &opened)
+                for key in opened where !document.expanded.contains(key) {
+                    if let edit = document.toggle(key) { view.replace(edit) }
+                }
+                self.document = document
+            }
+            view.markedRange = document.range(ofItem: itemID)
+            if scrolls, let range = view.markedRange { view.reveal(range) }
         }
 
         /// 派子代理的调用（对上了它的记录的）→ 入口上的第二句（类型 · 大小）。
@@ -102,9 +212,21 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
             return document.plainText(ofRow: row)
         }
 
-        /// 点了一行（行内图）：子代理入口打开那份记录，能展开的展开、收起。
+        /// 点了一行（行内图）：子代理入口打开那份记录，最上最下那一行往前 / 往后读一页，能展开的展开、收起。
         func artClicked(_ art: AgentTranscriptArt) {
             guard let key = art.key else { return }
+            if key == AgentTranscriptDocument.earlierKey {
+                guard let transcript else { return }
+                // 要往前看：不再跟着末尾走（内容不满一屏时点「加载更早」也不会被拽回底部）。
+                transcript.setFollowsTail(false)
+                Task { await transcript.loadEarlier() }
+                return
+            }
+            if key == AgentTranscriptDocument.laterKey {
+                guard let transcript else { return }
+                Task { await transcript.loadLater() }
+                return
+            }
             if let itemID = AgentTranscriptDocument.subagentItemID(fromKey: key) {
                 guard let item = items.first(where: { $0.id == itemID }), case .toolCall(let call) = item.kind,
                       let link = transcript?.subagentLink(for: call) else { return }
@@ -114,6 +236,7 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
             guard var document, let edit = document.toggle(key) else { return }
             self.document = document
             view?.replace(edit)
+            view?.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
         }
 
         func linkClicked(_ link: String) {
@@ -124,6 +247,14 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
             } else if let url = URL(string: link) {
                 openURL?(url)
             }
+        }
+
+        /// 用户自己滚动（滚轮、触控板、拖滚动条）：停在底上就跟着末尾走、「有新消息」消掉；往上翻了就不跟。
+        /// 从命中处打开、后面还没读完的，滚到底再往后读一页（不自动一口气读到末尾）。
+        func userScrolled(atEnd: Bool) {
+            guard let transcript else { return }
+            if transcript.followsTail != atEnd || (atEnd && transcript.hasNewBelow) { transcript.setFollowsTail(atEnd) }
+            if atEnd, !transcript.reachedEnd { Task { await transcript.loadLater() } }
         }
 
         /// 滚到了顶上附近：往前读一页。
@@ -168,6 +299,26 @@ final class AgentTranscriptMetalView: NSView {
     private var artColumnWidth: CGFloat = 0
     /// 用户滚到了页面顶上附近。
     var onNearTop: (() -> Void)?
+    /// 用户自己滚动时报一次停在了哪：到底了没有（程序滚的不报）。
+    var onUserScroll: ((Bool) -> Void)?
+    /// 搜索命中的那一条在源码里占的字节：画布下面垫一块强调色的淡底、左边一道线（同现在的记录的 `AgentTranscriptHighlight`），
+    /// 画在一栏外面一点，不挤动排版。nil = 不垫。
+    var markedRange: Range<Int>? {
+        didSet { if markedRange != oldValue { placeMark() } }
+    }
+    private let mark = TranscriptRowMark()
+    /// 下一次排版完滚到这一段（视口中间）。
+    private var pendingReveal: Range<Int>?
+    /// 滚到了中间的那一段：上面的行要了尺寸、排准了估高的部分，它会被挤开，用户自己滚之前每次排版变了都再放回中间。
+    private var centeredRange: Range<Int>?
+    /// 最近一次滚轮事件的时刻、是不是正在拖滚动条 / 触控板在滚：这时候的滚动是用户的。
+    private var lastWheel: CFTimeInterval = 0
+    private var isLiveScrolling = false
+    /// 程序自己在滚（停到末尾、滚到命中那一条）：不当成用户滚的。
+    private var isScrollingItself = false
+    /// 页面变高时停在底上的跟着到底（行内图要了尺寸、接上了新消息、排准了估高的部分）。从命中处打开、后面还没读完时关着：
+    /// 往后读了一页不把视口拽到底（同现在的记录的 `AgentTranscriptGrowthAnchor`）。
+    var keepsEndOnGrowth = true
     /// 这份文档的第一帧在主线程上画完的时刻（`CACurrentMediaTime`），探针量打开耗时用。换文档清零。
     private(set) var firstFrameTime: CFTimeInterval?
     /// 主线程上画了几帧（显示链接画的不算），测试用。
@@ -204,7 +355,11 @@ final class AgentTranscriptMetalView: NSView {
         layerContentsRedrawPolicy = .never
         ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
         renderLoop = AgentTranscriptRenderLoop(ctx: ctx)
-        renderLoop.didChangeLayout = { [weak self] in self?.updatePageArea() }
+        renderLoop.didChangeLayout = { [weak self] in
+            self?.updatePageArea()
+            self?.recenter()
+            self?.placeMark()
+        }
         renderLoop.wantsImages = { [weak self] in self?.answerImageRequests() }
         giveStyleToCore()
 
@@ -220,15 +375,22 @@ final class AgentTranscriptMetalView: NSView {
         scrollView.verticalScrollElasticity = .none
         scrollView.horizontalScrollElasticity = .none
         scrollView.documentView = page
+        page.addSubview(mark)
         page.addSubview(canvas)
         addSubview(scrollView)
         placeCanvas()
-        scrollView.onUserScroll = { [weak self] in self?.userScrolled = true }
+        scrollView.onUserScroll = { [weak self] in
+            self?.userScrolled = true
+            self?.lastWheel = CACurrentMediaTime()
+            self?.centeredRange = nil
+        }
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(pageDidScroll),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(userWillScroll),
                                                name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        NotificationCenter.default.addObserver(self, selector: #selector(userDidScroll),
+                                               name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
     }
 
     @available(*, unavailable)
@@ -259,6 +421,8 @@ final class AgentTranscriptMetalView: NSView {
             mdcore_select_none(ctx)
             firstFrameTime = nil
             userScrolled = false
+            pendingReveal = nil
+            centeredRange = nil
         }
         hasDocument = true
         if scrollsToEnd { pendingEnd = true }
@@ -277,6 +441,75 @@ final class AgentTranscriptMetalView: NSView {
             }
         }
         setNeedsDraw()
+    }
+
+    /// 滚到页面底上（「有新消息」点了）。
+    func scrollToEnd() {
+        guard hasPageToDraw else {
+            pendingEnd = true
+            return
+        }
+        let viewHeight = visibleHeight
+        drawNow { [ctx] in
+            mdcore_layout_end(ctx)
+            var top = 0.0, height = 0.0
+            _ = mdcore_page_area(ctx, &top, &height)
+            return Self.clamped(top + height, top: top, height: height, viewHeight: viewHeight)
+        }
+    }
+
+    /// 把源码里这一段滚到视口中间（比视口高的，顶上留一截）。还没排过版的等排版时再滚。
+    func reveal(_ range: Range<Int>) {
+        centeredRange = range
+        guard hasPageToDraw, laidOutSize != .zero else {
+            pendingReveal = range
+            pendingEnd = false
+            return
+        }
+        let viewHeight = visibleHeight
+        drawNow { [ctx] in Self.revealTarget(ctx, range: range, viewHeight: viewHeight) }
+        placeMark()
+    }
+
+    /// 排版变了：滚到中间的那一段放回中间（用户还没自己滚的话）。
+    private func recenter() {
+        guard let range = centeredRange, hasPageToDraw, laidOutSize != .zero,
+              let target = Self.revealTarget(ctx, range: range, viewHeight: visibleHeight) else { return }
+        updatePageArea()
+        guard abs(target - scrollY) > 0.5 else { return }
+        isScrollingItself = true
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(target)))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        isScrollingItself = false
+        setNeedsDraw()
+    }
+
+    /// 这一段滚到视口中间时视口的顶在哪；不在文档里为 nil（不动）。
+    nonisolated private static func revealTarget(_ ctx: UnsafeMutableRawPointer?, range: Range<Int>,
+                                                 viewHeight: CGFloat) -> Double? {
+        var top = 0.0, bottom = 0.0
+        guard mdcore_range_place(ctx, range.lowerBound, range.upperBound, &top, &bottom) else { return nil }
+        var pageTop = 0.0, height = 0.0
+        _ = mdcore_page_area(ctx, &pageTop, &height)
+        let target = bottom - top > viewHeight - 48 ? top - 24 : (top + bottom) / 2 - viewHeight / 2
+        return clamped(target, top: pageTop, height: height, viewHeight: viewHeight)
+    }
+
+    /// 命中那一条的底色挪到它现在的位置（排版变了、栏宽变了之后）。
+    private func placeMark() {
+        guard let range = markedRange, hasDocument else {
+            mark.isHidden = true
+            return
+        }
+        var top = 0.0, bottom = 0.0
+        guard mdcore_range_place(ctx, range.lowerBound, range.upperBound, &top, &bottom) else {
+            mark.isHidden = true
+            return
+        }
+        let width = columnWidth
+        let frame = NSRect(x: (bounds.width - width) / 2 - 8, y: top - 5, width: width + 16, height: bottom - top + 10)
+        if mark.frame != frame { mark.frame = frame }
+        mark.isHidden = false
     }
 
     /// 视口停在页面底上（差几个点也算）。
@@ -310,10 +543,21 @@ final class AgentTranscriptMetalView: NSView {
         mdcore_note_scroll(ctx, scrollY)
         setNeedsDraw()
         if userScrolled, hasDocument, scrollY - page.frame.minY < 600 { onNearTop?() }
+        // 用户在滚（滚轮和触控板的惯性都会来滚轮事件，拖滚动条在 live scroll 里）：报一次到没到底。
+        if hasDocument, !isScrollingItself, isLiveScrolling || CACurrentMediaTime() - lastWheel < 0.3 {
+            onUserScroll?(isAtEnd)
+        }
     }
 
     @objc private func userWillScroll() {
         userScrolled = true
+        isLiveScrolling = true
+        centeredRange = nil
+    }
+
+    @objc private func userDidScroll() {
+        isLiveScrolling = false
+        if hasDocument { onUserScroll?(isAtEnd) }
     }
 
     private func setNeedsDraw() {
@@ -327,9 +571,18 @@ final class AgentTranscriptMetalView: NSView {
         _ = mdcore_page_area(ctx, &top, &height)
         let frame = NSRect(x: 0, y: top, width: bounds.width, height: max(height, visibleHeight, 1))
         guard page.frame != frame else { return }
+        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && isAtEnd
         page.frame = frame
         page.setBoundsOrigin(frame.origin)
         placeCanvas()
+        placeMark()
+        if wasAtEnd, !isAtEnd {
+            isScrollingItself = true
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(frame.maxY - visibleHeight)))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            isScrollingItself = false
+            setNeedsDraw()
+        }
     }
 
     /// 把尺寸给核心、画一帧。同一个尺寸不重复给。
@@ -353,15 +606,20 @@ final class AgentTranscriptMetalView: NSView {
         let offset = scrollY
         let viewHeight = visibleHeight
         let toEnd = pendingEnd
+        let reveal = pendingReveal
         pendingEnd = false
+        pendingReveal = nil
         drawNow { [ctx] in
             mdcore_resize(ctx, size.width, size.height, scale)
+            // 滚到命中那一条：排它所在的那几块，滚到视口中间。
+            if let reveal, let target = Self.revealTarget(ctx, range: reveal, viewHeight: viewHeight) { return target }
             // 停到末尾：先把最后几屏排准（没排过的部分高度是估的），底才是真的底。
             if toEnd { mdcore_layout_end(ctx) }
             var top = 0.0, height = 0.0
             _ = mdcore_page_area(ctx, &top, &height)
             return Self.clamped(toEnd ? top + height : offset, top: top, height: height, viewHeight: viewHeight)
         }
+        placeMark()
     }
 
     /// 在主线程上马上画一帧（第一帧、新尺寸：要和窗口一起出现）。`before` 给要画的位置，滚动视图跟着去。
@@ -373,8 +631,10 @@ final class AgentTranscriptMetalView: NSView {
         if firstFrameTime == nil { firstFrameTime = CACurrentMediaTime() }
         updatePageArea()
         if abs(drawn - scrollY) > 0.01 {
+            isScrollingItself = true
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(drawn)))
             scrollView.reflectScrolledClipView(scrollView.contentView)
+            isScrollingItself = false
             if abs(drawn - scrollY) > 0.5 { setNeedsDraw() }
         }
     }
@@ -592,6 +852,9 @@ final class AgentTranscriptMetalView: NSView {
         return menu
     }
 
+    /// 测试用：命中那一条垫的底在页面上的位置；没垫为 nil。
+    var markFrameForTesting: NSRect? { mark.isHidden ? nil : mark.frame }
+
     /// 测试用：这一点的右键菜单（坐标是页面坐标）。
     func contextMenuForTesting(at point: NSPoint) -> NSMenu? { contextMenu(at: point) }
 
@@ -622,6 +885,50 @@ private final class TranscriptScrollView: NSScrollView {
         onUserScroll?()
         super.scrollWheel(with: event)
     }
+}
+
+/// 搜索命中那一条垫的底：强调色淡底、左边一道 3 点的强调色线，圆角同卡片（`AgentTranscriptHighlight`）。在画布下面，不接鼠标。
+private final class TranscriptRowMark: NSView {
+    private let bar = CALayer()
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isHidden = true
+        layer?.cornerRadius = AgentTranscriptStyle.platform.cardRadius
+        layer?.cornerCurve = .continuous
+        bar.cornerRadius = 1.5
+        layer?.addSublayer(bar)
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor(UD.accentSoft).cgColor
+            bar.backgroundColor = NSColor(UD.accent).cgColor
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bar.frame = CGRect(x: 0, y: 0, width: 3, height: bounds.height)
+        CATransaction.commit()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// 画布：一块 `CAMetalLayer`，核心往里画。不接鼠标（下面的页面接）。

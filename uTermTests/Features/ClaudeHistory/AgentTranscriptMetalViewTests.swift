@@ -213,7 +213,14 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
             labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
             var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: snapshotItems()).rows,
                                                    expanded: ["p1.open", "out.open"], labels: labels,
-                                                   subagents: ["s1": "general · 12 KB"])
+                                                   subagents: ["s1": "general · 12 KB"],
+                                                   edges: .init(top: AgentTranscriptArt(kind: .edge, symbol: "arrow.up",
+                                                                                        title: "加载更早的消息",
+                                                                                        key: AgentTranscriptDocument.earlierKey),
+                                                                bottom: AgentTranscriptArt(kind: .edge, symbol: "arrow.down",
+                                                                                           title: "加载更晚的消息",
+                                                                                           subtitle: "连接断开了",
+                                                                                           key: AgentTranscriptDocument.laterKey)))
             let edit = try XCTUnwrap(document.toggle("t2.open"))
             let art = document.art
             view.artLookup = { address in art[String(address.dropFirst("uterm-art:".count))] }

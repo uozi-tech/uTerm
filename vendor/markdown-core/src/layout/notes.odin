@@ -256,6 +256,29 @@ block_top :: proc(l: ^Layout, block: int) -> (y: f64, changed: bool, ok: bool) {
 	return part.top + f64(part.boxes[slot].top), changed, true
 }
 
+// uTerm patch #3: the range of the page that the blocks from `first` to
+// `last` have, from the top of the first to the bottom of the last, with
+// those blocks laid out (a host that marks a part of the page and
+// scrolls to it). Both are read after both are laid out: laying out the
+// second can move the first.
+block_range :: proc(l: ^Layout, first, last: int) -> (top, bottom: f64, changed: bool, ok: bool) {
+	if l.doc == nil || first < 0 || last < first || last >= l.doc.count {
+		return
+	}
+	changed = fold_reveal(l, first)
+	changed |= fold_reveal(l, last)
+	changed |= lay_out_block(l, first)
+	changed |= lay_out_block(l, last)
+	p0, s0 := document.locate(l.doc, first)
+	p1, s1 := document.locate(l.doc, last)
+	if s0 >= len(l.parts[p0].boxes) || s1 >= len(l.parts[p1].boxes) {
+		return 0, 0, changed, false
+	}
+	top = l.parts[p0].top + f64(l.parts[p0].boxes[s0].top)
+	bottom = l.parts[p1].top + f64(l.parts[p1].boxes[s1].bottom)
+	return top, max(top, bottom), changed, true
+}
+
 // The height of the page where the text of a footnote starts: where its
 // definition is in the document.
 note_top :: proc(l: ^Layout, number: int) -> (y: f64, changed: bool, ok: bool) {

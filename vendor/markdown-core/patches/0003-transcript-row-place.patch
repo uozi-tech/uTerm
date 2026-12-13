@@ -1,0 +1,86 @@
+--- a/include/mdcore.h
++++ b/include/mdcore.h
+@@ -1218,6 +1218,16 @@
+ // mdcore_fold_toggle opens and closes: a press there is one on a
+ // control, which selects no word with its second click.
+ bool mdcore_fold_at(void *ctx, double x, double y);
++
++// uTerm patch #3. The range of the page (top and bottom, points) that
++// the blocks of a range of the source (UTF-8 bytes, `end` not in it)
++// have: from the top of the block of `start` to the bottom of the block
++// of the last byte. For a host that marks a part of the document (a row
++// of it) and scrolls to it. The core lays those blocks out, so the page
++// can be another height after this (mdcore_page_area); a block in a
++// closed alert opens. False for an empty document and while a frame
++// works on the renderer.
++bool mdcore_range_place(void *ctx, long start, long end, double *top, double *bottom);
+ 
+ // Footnotes. A reference in the text shows as the number of its
+ // footnote, and the text of a footnote has that number as its mark. The
+--- a/src/layout/notes.odin
++++ b/src/layout/notes.odin
+@@ -256,6 +256,29 @@
+ 	return part.top + f64(part.boxes[slot].top), changed, true
+ }
+ 
++// uTerm patch #3: the range of the page that the blocks from `first` to
++// `last` have, from the top of the first to the bottom of the last, with
++// those blocks laid out (a host that marks a part of the page and
++// scrolls to it). Both are read after both are laid out: laying out the
++// second can move the first.
++block_range :: proc(l: ^Layout, first, last: int) -> (top, bottom: f64, changed: bool, ok: bool) {
++	if l.doc == nil || first < 0 || last < first || last >= l.doc.count {
++		return
++	}
++	changed = fold_reveal(l, first)
++	changed |= fold_reveal(l, last)
++	changed |= lay_out_block(l, first)
++	changed |= lay_out_block(l, last)
++	p0, s0 := document.locate(l.doc, first)
++	p1, s1 := document.locate(l.doc, last)
++	if s0 >= len(l.parts[p0].boxes) || s1 >= len(l.parts[p1].boxes) {
++		return 0, 0, changed, false
++	}
++	top = l.parts[p0].top + f64(l.parts[p0].boxes[s0].top)
++	bottom = l.parts[p1].top + f64(l.parts[p1].boxes[s1].bottom)
++	return top, max(top, bottom), changed, true
++}
++
+ // The height of the page where the text of a footnote starts: where its
+ // definition is in the document.
+ note_top :: proc(l: ^Layout, number: int) -> (y: f64, changed: bool, ok: bool) {
+--- a/src/mdcore.odin
++++ b/src/mdcore.odin
+@@ -5442,6 +5442,32 @@
+ 		layout_changed(ctx)
+ 	}
+ 	y^ = top
++	return ok
++}
++
++// See the header. uTerm patch #3.
++@(export)
++mdcore_range_place :: proc "c" (handle: rawptr, start, end: c.long, top, bottom: ^f64) -> bool {
++	context = runtime.default_context()
++	ctx := cast(^Ctx)handle
++	context.temp_allocator = ctx.temp
++	hold(ctx)
++	if !ctx.layout_valid || ctx.doc.count == 0 {
++		return false
++	}
++	// The reader's place, before a part gets another height.
++	take_place(ctx)
++	fold_slide_end(ctx)
++	size := len(ctx.doc.source)
++	from := clamp(int(start), 0, size)
++	to := clamp(int(end) - 1, from, size)
++	first := document.block_at_offset(&ctx.doc, from)
++	last := document.block_at_offset(&ctx.doc, to)
++	y0, y1, changed, ok := layout.block_range(&ctx.page, first, last)
++	if changed {
++		layout_changed(ctx)
++	}
++	top^, bottom^ = y0, y1
+ 	return ok
+ }
+ 
