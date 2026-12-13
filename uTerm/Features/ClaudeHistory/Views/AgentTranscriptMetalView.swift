@@ -316,6 +316,14 @@ final class AgentTranscriptMetalView: NSView {
     private var isLiveScrolling = false
     /// 程序自己在滚（停到末尾、滚到命中那一条）：不当成用户滚的。
     private var isScrollingItself = false
+    /// 能横着滚的块（比一栏宽的表格、没折行的长代码行）：核心给的位置和滚到哪了，按 `sidewaysWindow` 那一段页面问的。
+    private var sideways: [mdcore_scrolling_code] = []
+    private var sidewaysWindow: ClosedRange<CGFloat>?
+    /// 每个能横着滚的块下面一条滚动条（核心不画），按块的编号。
+    private var sidewaysBars: [Int: TranscriptSidewaysBar] = [:]
+    /// 这一次触控板手势是横着滚哪一块（手势开始时按方向定下，之后连惯性都照它走）；nil = 竖着滚。
+    private var sidewaysGesture: Int?
+
     /// 页面变高时停在底上的跟着到底（行内图要了尺寸、接上了新消息、排准了估高的部分）。从命中处打开、后面还没读完时关着：
     /// 往后读了一页不把视口拽到底（同现在的记录的 `AgentTranscriptGrowthAnchor`）。
     var keepsEndOnGrowth = true
@@ -359,6 +367,7 @@ final class AgentTranscriptMetalView: NSView {
             self?.updatePageArea()
             self?.recenter()
             self?.placeMark()
+            self?.refreshSideways(force: true)
         }
         renderLoop.wantsImages = { [weak self] in self?.answerImageRequests() }
         giveStyleToCore()
@@ -379,6 +388,10 @@ final class AgentTranscriptMetalView: NSView {
         page.addSubview(canvas)
         addSubview(scrollView)
         placeCanvas()
+        scrollView.sidewaysScroll = { [weak self] event in
+            guard let self else { return false }
+            return scrollSideways(event, at: page.convert(event.locationInWindow, from: nil))
+        }
         scrollView.onUserScroll = { [weak self] in
             self?.userScrolled = true
             self?.lastWheel = CACurrentMediaTime()
@@ -543,6 +556,7 @@ final class AgentTranscriptMetalView: NSView {
         mdcore_note_scroll(ctx, scrollY)
         setNeedsDraw()
         if userScrolled, hasDocument, scrollY - page.frame.minY < 600 { onNearTop?() }
+        refreshSideways()
         // 用户在滚（滚轮和触控板的惯性都会来滚轮事件，拖滚动条在 live scroll 里）：报一次到没到底。
         if hasDocument, !isScrollingItself, isLiveScrolling || CACurrentMediaTime() - lastWheel < 0.3 {
             onUserScroll?(isAtEnd)
@@ -620,6 +634,7 @@ final class AgentTranscriptMetalView: NSView {
             return Self.clamped(toEnd ? top + height : offset, top: top, height: height, viewHeight: viewHeight)
         }
         placeMark()
+        refreshSideways(force: true)
     }
 
     /// 在主线程上马上画一帧（第一帧、新尺寸：要和窗口一起出现）。`before` 给要画的位置，滚动视图跟着去。
@@ -682,6 +697,116 @@ final class AgentTranscriptMetalView: NSView {
         mdcore_forget_images(ctx)
         needsLayout = true
     }
+
+    // MARK: 横着滚
+
+    /// 问核心视口上下各一屏里有哪些块能横着滚，摆好它们的滚动条。滚动时视口离开问过的那一段才再问（`force` 照问）。
+    private func refreshSideways(force: Bool = false) {
+        guard hasDocument, laidOutSize != .zero else {
+            sideways = []
+            sidewaysWindow = nil
+            placeSidewaysBars()
+            return
+        }
+        let viewHeight = visibleHeight
+        if !force, let window = sidewaysWindow, window.contains(scrollY), window.contains(scrollY + viewHeight) { return }
+        let top = scrollY - viewHeight, bottom = scrollY + viewHeight * 2
+        var buffer = [mdcore_scrolling_code](repeating: mdcore_scrolling_code(), count: 16)
+        var count = mdcore_scrolling_codes(ctx, top, bottom, &buffer, buffer.count)
+        if count > buffer.count {
+            buffer = [mdcore_scrolling_code](repeating: mdcore_scrolling_code(), count: count)
+            count = mdcore_scrolling_codes(ctx, top, bottom, &buffer, buffer.count)
+        }
+        sideways = Array(buffer.prefix(max(0, min(count, buffer.count))))
+        sidewaysWindow = top...bottom
+        placeSidewaysBars()
+    }
+
+    /// 滚动条横着占的那一段：代码块是它的卡片；表格核心给的是整个视图宽，取一栏（表格只在这一栏里横着滚）。
+    private func sidewaysSpan(_ block: mdcore_scrolling_code) -> (x: CGFloat, width: CGFloat) {
+        if block.width >= Double(bounds.width) - 1 {
+            let width = columnWidth
+            return ((bounds.width - width) / 2, width)
+        }
+        return (CGFloat(block.x), CGFloat(block.width))
+    }
+
+    private func placeSidewaysBars() {
+        var kept: Set<Int> = []
+        for block in sideways where block.most_x > 0.5 {
+            let id = block.id
+            kept.insert(id)
+            let bar = sidewaysBars[id] ?? {
+                let bar = TranscriptSidewaysBar()
+                bar.onDrag = { [weak self] fraction in self?.scrollSideways(id: id, toFraction: fraction) }
+                page.addSubview(bar, positioned: .below, relativeTo: canvas)
+                sidewaysBars[id] = bar
+                return bar
+            }()
+            let span = sidewaysSpan(block)
+            // 表格下面核心留了 20 点给滚动条；代码块贴着卡片底边里面。
+            let isTable = block.width >= Double(bounds.width) - 1
+            let barY = isTable ? CGFloat(block.y + block.height) - 16 : CGFloat(block.y + block.height) - 14
+            let frame = NSRect(x: span.x, y: barY, width: span.width, height: 12)
+            if bar.frame != frame { bar.frame = frame }
+            bar.update(offset: CGFloat(block.scroll_x), most: CGFloat(block.most_x), visible: span.width)
+        }
+        for (id, bar) in sidewaysBars where !kept.contains(id) {
+            bar.removeFromSuperview()
+            sidewaysBars[id] = nil
+        }
+        // 滚动条要盖在画布上面才看得见、拖得到。
+        for bar in sidewaysBars.values where bar.superview === page { page.addSubview(bar, positioned: .above, relativeTo: canvas) }
+    }
+
+    /// 滚轮、触控板横着滚：指针在能横着滚的块上、方向以横为主就横着滚那一块（Shift + 鼠标滚轮系统已经给成横的）。
+    /// 触控板的一次手势开始时定下方向，之后连惯性都照它走：竖着滚过表格不会被它截走。处理了返回 true。
+    fileprivate func scrollSideways(_ event: NSEvent, at point: NSPoint) -> Bool {
+        if event.phase == .mayBegin { return false }
+        let isGesture = event.phase != [] || event.momentumPhase != []
+        if !isGesture || event.phase == .began {
+            let dx = abs(event.scrollingDeltaX), dy = abs(event.scrollingDeltaY)
+            sidewaysGesture = dx > dy ? sidewaysBlock(at: point)?.id : nil
+        }
+        guard let id = sidewaysGesture, let block = sideways.first(where: { $0.id == id }) else { return false }
+        let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaX : event.scrollingDeltaX * 10
+        scrollSideways(id: id, to: CGFloat(block.scroll_x) - step)
+        if !isGesture { sidewaysGesture = nil }
+        return true
+    }
+
+    /// 页面上这一点落在哪个能横着滚的块里。
+    private func sidewaysBlock(at point: NSPoint) -> mdcore_scrolling_code? {
+        sideways.first { block in
+            block.most_x > 0.5 && point.y >= block.y && point.y < block.y + block.height
+                && point.x >= block.x && point.x < block.x + block.width
+        }
+    }
+
+    /// 把一块横着滚到 `to`（行首在原位左边多少点，0…最远）。
+    private func scrollSideways(id: Int, to: CGFloat) {
+        guard let index = sideways.firstIndex(where: { $0.id == id }) else { return }
+        let target = min(max(to, 0), CGFloat(sideways[index].most_x))
+        guard abs(target - CGFloat(sideways[index].scroll_x)) > 0.01 else { return }
+        guard mdcore_code_scroll_to(ctx, id, Double(target)) else { return }
+        sideways[index].scroll_x = Double(target)
+        let block = sideways[index]
+        sidewaysBars[id]?.update(offset: target, most: CGFloat(block.most_x), visible: sidewaysSpan(block).width)
+        setNeedsDraw()
+    }
+
+    private func scrollSideways(id: Int, toFraction fraction: CGFloat) {
+        guard let block = sideways.first(where: { $0.id == id }) else { return }
+        scrollSideways(id: id, to: fraction * CGFloat(block.most_x))
+    }
+
+    /// 测试用：视口附近能横着滚的块（编号、滚到哪、最远）。
+    var sidewaysForTesting: [(id: Int, offset: Double, most: Double, frame: NSRect)] {
+        sideways.map { ($0.id, $0.scroll_x, $0.most_x, NSRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)) }
+    }
+
+    /// 测试用：一次滚轮事件落在页面上这一点。
+    func scrollWheelForTesting(_ event: NSEvent, at point: NSPoint) -> Bool { scrollSideways(event, at: point) }
 
     // MARK: 行内图
 
@@ -880,10 +1005,100 @@ extension AgentTranscriptMetalView: NSMenuItemValidation {
 /// 记下用户自己滚过：滚轮事件（鼠标滚轮没有 phase，系统不发 `willStartLiveScroll`，只靠那个通知的话鼠标翻到顶不往前读）。
 private final class TranscriptScrollView: NSScrollView {
     var onUserScroll: (() -> Void)?
+    /// 先问宿主要不要横着滚指针下的块（宽表格、长代码行）；横着滚了就不交给竖着的滚动。
+    var sidewaysScroll: ((NSEvent) -> Bool)?
 
     override func scrollWheel(with event: NSEvent) {
+        if sidewaysScroll?(event) == true { return }
         onUserScroll?()
         super.scrollWheel(with: event)
+    }
+}
+
+/// 能横着滚的块下面那条滚动条：细的圆角滑块（悬停、拖动时加粗加深），按住拖动横着滚。轨道不画，同系统的浮层滚动条。
+private final class TranscriptSidewaysBar: NSView {
+    var onDrag: ((CGFloat) -> Void)?
+    private var offset: CGFloat = 0
+    private var most: CGFloat = 0
+    private var visible: CGFloat = 1
+    private var dragStart: (x: CGFloat, offset: CGFloat)?
+    private var isHovered = false
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func update(offset: CGFloat, most: CGFloat, visible: CGFloat) {
+        guard offset != self.offset || most != self.most || visible != self.visible else { return }
+        self.offset = offset
+        self.most = most
+        self.visible = max(visible, 1)
+        needsDisplay = true
+    }
+
+    /// 滑块：宽 = 看得见的占全部的比例，位置按滚到哪。
+    private var thumb: NSRect {
+        let total = visible + most
+        let width = max(bounds.width * visible / total, 24)
+        let x = most > 0 ? (bounds.width - width) * offset / most : 0
+        let height: CGFloat = isHovered || dragStart != nil ? 7 : 5
+        return NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = thumb
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            NSColor.labelColor.withAlphaComponent(isHovered || dragStart != nil ? 0.38 : 0.22).setFill()
+        }
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let x = convert(event.locationInWindow, from: nil).x
+        let rect = thumb
+        if !rect.insetBy(dx: 0, dy: -6).contains(NSPoint(x: x, y: rect.midY)) {
+            // 点在滑块外：滑块中心跳到这里。
+            let room = bounds.width - rect.width
+            if room > 0 { onDrag?(min(max((x - rect.width / 2) / room, 0), 1)) }
+        }
+        dragStart = (x, offset)
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragStart else { return }
+        let x = convert(event.locationInWindow, from: nil).x
+        let room = bounds.width - thumb.width
+        guard room > 0, most > 0 else { return }
+        onDrag?(min(max((start.offset / most) + (x - start.x) / room, 0), 1))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+        needsDisplay = true
     }
 }
 

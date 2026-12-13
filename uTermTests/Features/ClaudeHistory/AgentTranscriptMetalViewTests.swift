@@ -197,6 +197,52 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         XCTAssertEqual(view.contextMenuForTesting(at: point)?.items.map(\.title), ["拷贝"])
     }
 
+    /// 比一栏宽的表格、没折行的长代码行能横着滚（2026-12-13 用户报表格超宽时滚不动）：触控板横着划、Shift + 滚轮
+    /// 落在块上就横着滚那一块，到头停住；竖着划照旧竖着滚，不被块截走。
+    func testWideTableAndLongCodeScrollSideways() async throws {
+        let view = AgentTranscriptMetalView(frame: .zero)
+        let window = host(view)
+        defer { window.orderOut(nil) }
+        let header = (1...12).map { "第 \($0) 列的标题" }
+        let row = (1...12).map { "单元格 \($0) 里有一段比较长的内容" }
+        let table = "| " + header.joined(separator: " | ") + " |\n|" + String(repeating: " --- |", count: 12) + "\n| "
+            + row.joined(separator: " | ") + " |"
+        let code = "```\n" + String(repeating: "let value = compute(alpha, beta, gamma) ", count: 8) + "\n```"
+        let layout = AgentTranscriptLayout(items: [AgentTranscriptItem(id: "a", kind: .assistantText("表格：\n\n\(table)\n\n\(code)"))])
+        view.setMarkdown(AgentTranscriptDocument(rows: layout.rows).markdown, isNewDocument: true, scrollsToEnd: false)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while view.sidewaysForTesting.count < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let blocks = view.sidewaysForTesting
+        XCTAssertGreaterThanOrEqual(blocks.count, 2, "表格和长代码行都该能横着滚：\(blocks)")
+        let wide = try XCTUnwrap(blocks.first, "没有能横着滚的块")
+        XCTAssertGreaterThan(wide.most, 100, "表格比一栏宽")
+        let point = NSPoint(x: view.pageFrame.width / 2, y: wide.frame.midY)
+
+        func wheel(dx: Int, dy: Int, phase: Int64 = 0) -> NSEvent {
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0)!
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy))
+            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            return NSEvent(cgEvent: cg)!
+        }
+
+        // 横着划：往左划（内容往左）露出右边。
+        XCTAssertTrue(view.scrollWheelForTesting(wheel(dx: -120, dy: 0), at: point), "横着划没交给表格")
+        XCTAssertEqual(view.sidewaysForTesting.first { $0.id == wide.id }?.offset ?? 0, 120, accuracy: 0.5)
+        // 划过头停在最右。
+        XCTAssertTrue(view.scrollWheelForTesting(wheel(dx: -100_000, dy: 0), at: point))
+        XCTAssertEqual(view.sidewaysForTesting.first { $0.id == wide.id }?.offset ?? 0, wide.most, accuracy: 0.5)
+        // 竖着划过表格：不截走（交给竖着的滚动）。
+        XCTAssertFalse(view.scrollWheelForTesting(wheel(dx: 0, dy: -60), at: point), "竖着滚被表格截走了")
+        // 触控板手势：开始时横着就一路横着走，中途带点竖的也不换。
+        XCTAssertTrue(view.scrollWheelForTesting(wheel(dx: 50, dy: 0, phase: 1), at: point))
+        XCTAssertTrue(view.scrollWheelForTesting(wheel(dx: 10, dy: -30, phase: 2), at: point), "手势中途换了方向")
+        XCTAssertEqual(view.sidewaysForTesting.first { $0.id == wide.id }?.offset ?? 0, wide.most - 60, accuracy: 0.5)
+        // 正文上横着划：没有块，不处理。
+        XCTAssertFalse(view.scrollWheelForTesting(wheel(dx: -60, dy: 0), at: NSPoint(x: point.x, y: view.pageFrame.minY + 4)))
+    }
+
     /// 画出来的样子存成 PNG（浅色、深色各一张）看排版。默认跳过：`TEST_RUNNER_UTERM_METAL_SHOT_DIR=<目录>` 打开（空串 = 测试宿主的临时目录，宿主带沙盒、别处写不进）。
     func testSnapshotForLooking() throws {
         guard let directory = ProcessInfo.processInfo.environment["UTERM_METAL_SHOT_DIR"] else {
