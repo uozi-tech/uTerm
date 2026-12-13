@@ -17,14 +17,14 @@ struct RemoteAddressEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("自定义直连地址").font(.headline)
             Text(mac.name).lineLimit(1)
-            TextField(text: $input) { Text(verbatim: "macmini.sgponte") }
+            TextField(text: $input) { Text(verbatim: "macmini.sgponte:42863") }
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
                 #endif
-            Text("输入域名或 IP，不含端口。请先在目标 Mac 的「远程控制」中允许本设备自定义直连。留空可移除地址。")
+            Text("输入域名或 IP，默认端口为 \(String(RemoteConstants.customPort))。请先在目标 Mac 的「远程控制」中允许本设备自定义直连。留空可移除地址。")
                 .font(.callout)
                 .foregroundStyle(valid ? Color.secondary : Color.red)
                 .fixedSize(horizontal: false, vertical: true)

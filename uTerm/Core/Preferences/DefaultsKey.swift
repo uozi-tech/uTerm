@@ -89,6 +89,7 @@ nonisolated enum DefaultsKey {
     static let backgroundAllowOnDemandLaunch = "background.allowOnDemandLaunch"
 
     static let remoteEnabled = "remote.enabled"
+    static let remoteCustomPort = "remote.customPort"
     static let remoteDesktopEnabled = "remote.desktopEnabled"
     /// macOS：允许手机远程解锁锁屏并进入帘幕模式（需在远程桌面之上单独开）。
     static let remoteDesktopUnlockEnabled = "remote.desktopUnlockEnabled"

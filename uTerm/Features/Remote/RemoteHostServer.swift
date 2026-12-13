@@ -56,6 +56,8 @@ final class RemoteHostServer {
     private(set) var port: UInt16?
     private(set) var customStatus: RemoteHostAgentState.Status? = .stopped
     @ObservationIgnored private var customListener: NWListener?
+    @ObservationIgnored private(set) var customPort = RemoteConstants.customPort
+    @ObservationIgnored var onCustomPortSelected: ((UInt16, UInt16) -> Void)?
 
     /// 正在看（或控制）这台 Mac 屏幕的设备。同一时刻只有一路桌面流，后来的设备接管。
     struct DesktopViewer: Equatable {
@@ -220,9 +222,15 @@ final class RemoteHostServer {
 
     // MARK: - 起停
 
-    func start() {
+    func start(customPort: UInt16 = RemoteConstants.customPort) {
         // 远控进程在服务：设置变化由 App 侧的桥接推过去，这里不监听。
         guard agent == nil else { return }
+        if customPort != 0, self.customPort != customPort {
+            self.customPort = customPort
+            stopCustomListener()
+            // 只替换接收新连接的监听器，Bonjour 和已经通过认证的连接不受影响。
+            if listener != nil { refreshCustomListener() }
+        }
         guard listener == nil else { return }
         isRunning = true
         do {
@@ -351,30 +359,55 @@ final class RemoteHostServer {
         return peer.publicKey == publicKey && peer.allowsCustomAccess == true
     }
 
+    /// 只在用户明确要求时交给系统分配，直接保留监听器，避免探测后再绑定的竞争。
+    func chooseCustomPort() {
+        if let agent { return agent.post(.chooseCustomPort) }
+        guard case .failed = customStatus else { return }
+        stopCustomListener()
+        refreshCustomListener(choosePort: true)
+    }
+
+    private func stopCustomListener() {
+        customListener?.cancel()
+        customListener = nil
+        customStatus = .stopped
+    }
+
+    private func customListenerError(_ error: NWError) -> String {
+        if case .posix(.EADDRINUSE) = error {
+            return String(localized: "监听端口 \(String(customPort)) 已被占用")
+        }
+        return Self.describe(error)
+    }
+
     /// 与 Bonjour 的随机端口隔离。没有授权设备时不监听，取消授权也要切断已有连接。
-    private func refreshCustomListener() {
+    private func refreshCustomListener(choosePort: Bool = false) {
         for connection in connections.values where connection.isAuthorized {
             if case .customAddress = connection.origin, let id = connection.peerID, let key = connection.peerKey,
                !allowsCustomAccess(id, publicKey: key) { connection.close() }
         }
         guard isRunning, trustedPeers.contains(where: { $0.allowsCustomAccess == true }) else {
-            customListener?.cancel()
-            customListener = nil
-            customStatus = .stopped
+            stopCustomListener()
             return
         }
-        guard customListener == nil, let port = NWEndpoint.Port(rawValue: RemoteConstants.customPort) else { return }
+        guard customListener == nil, let port = NWEndpoint.Port(rawValue: customPort) else { return }
         do {
-            let listener = try NWListener(using: RemoteLink.parameters(), on: port)
+            let listener = try NWListener(using: RemoteLink.parameters(), on: choosePort ? .any : port)
             customListener = listener
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 DispatchQueue.main.async {
                     guard let self, let listener, self.customListener === listener else { return }
                     switch state {
-                    case .ready: self.customStatus = .listening
-                    case .waiting(let error): self.customStatus = .failed(Self.describe(error))
+                    case .ready:
+                        self.customStatus = .listening
+                        if choosePort, let selected = listener.port?.rawValue, selected != 0, selected != self.customPort {
+                            let previous = self.customPort
+                            self.customPort = selected
+                            self.onCustomPortSelected?(previous, selected)
+                        }
+                    case .waiting(let error): self.customStatus = .failed(self.customListenerError(error))
                     case .failed(let error):
-                        self.customStatus = .failed(Self.describe(error))
+                        self.customStatus = .failed(self.customListenerError(error))
                         listener.cancel()
                         self.customListener = nil
                     default: break
@@ -389,7 +422,7 @@ final class RemoteHostServer {
             }
             listener.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.custom"))
         } catch {
-            customStatus = .failed(error.localizedDescription)
+            customStatus = .failed((error as? NWError).map(customListenerError) ?? error.localizedDescription)
         }
     }
 

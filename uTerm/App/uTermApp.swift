@@ -133,6 +133,7 @@ struct uTermApp: App {
                                                 isTestHost: BackgroundLaunchMode.isRunningInTestHost,
                                                 isInstalled: AppInstallLocation.isCurrentInstalled,
                                                 arguments: ProcessInfo.processInfo.arguments))
+        remoteServer.onCustomPortSelected = { [remoteSettings] _, selected in remoteSettings.setCustomPort(selected) }
         remoteServer.internetAccessPolicy = { [remoteSettings] in remoteSettings.allowsInternetAccess($0) }
         remoteServer.grantInternetAccess = { [remoteSettings] in remoteSettings.internetDevices.insert($0) }
         remoteServer.vouchPolicy = { [remoteSettings] in remoteSettings.isDeviceVouchingEnabled }
@@ -220,7 +221,7 @@ struct uTermApp: App {
                     bridge.settingsChanged()
                     return
                 }
-                if settings.isEnabled { remoteServer.start() } else { remoteServer.stop() }
+                if settings.isEnabled { remoteServer.start(customPort: settings.customPort) } else { remoteServer.stop() }
                 remoteServer.updateInternetAccess(enabled: settings.isEnabled && settings.isInternetEnabled,
                                                   keepAwake: settings.keepsAwakeForInternet)
                 if !settings.isDesktopEnabled {

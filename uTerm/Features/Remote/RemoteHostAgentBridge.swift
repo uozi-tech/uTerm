@@ -468,6 +468,10 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
         case .persistRelayConfig(let data):
             server.persistRelayConfigFromAgent(data)
             return RemoteHostAppReply()
+        case .customPortSelected(let previous, let selected):
+            // 远控进程选端口期间用户可能又手动改过，不能用迟到的回执覆盖新设置。
+            if settings.customPort == previous { settings.setCustomPort(selected) }
+            return RemoteHostAppReply()
         case .grantInternetAccess(let id):
             server.grantInternetAccess(id)
             return RemoteHostAppReply()

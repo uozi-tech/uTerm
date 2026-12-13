@@ -804,19 +804,35 @@ final class RemoteMacDirectory {
         macs.first { $0.id == id } ?? nearbyMacs.first { $0.id == id } ?? otherNearbyMacs.first { $0.id == id }
     }
 
-    /// 只收主机名、IPv4 或 IPv6。端口固定，拒绝 URL、账号、端口和非法的数字地址。
+    /// 域名和 IPv4 可带 :端口。裸 IPv6 始终视为完整地址，指定端口时写成 [IPv6]:端口。
     nonisolated static func customEndpoint(_ address: String) -> NWEndpoint? {
-        guard !address.isEmpty, address.utf8.count <= 253,
-              let port = NWEndpoint.Port(rawValue: RemoteConstants.customPort) else { return nil }
-        if IPv4Address(address) == nil && IPv6Address(address) == nil {
-            let labels = address.split(separator: ".", omittingEmptySubsequences: false)
-            guard address.contains(where: \.isLetter),
+        guard !address.isEmpty, address.utf8.count <= 259 else { return nil }
+        var host = address
+        var number = RemoteConstants.customPort
+        if address.first == "[" {
+            guard let close = address.firstIndex(of: "]") else { return nil }
+            host = String(address[address.index(after: address.startIndex)..<close])
+            guard IPv6Address(host) != nil else { return nil }
+            let suffix = address[address.index(after: close)...]
+            if !suffix.isEmpty {
+                guard suffix.first == ":", let port = RemoteConstants.parseCustomPort(String(suffix.dropFirst())) else { return nil }
+                number = port
+            }
+        } else if let colon = address.firstIndex(of: ":"), IPv6Address(address) == nil {
+            guard let port = RemoteConstants.parseCustomPort(String(address[address.index(after: colon)...])) else { return nil }
+            host = String(address[..<colon])
+            number = port
+        }
+        guard let port = NWEndpoint.Port(rawValue: number) else { return nil }
+        if IPv4Address(host) == nil && IPv6Address(host) == nil {
+            let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+            guard host.utf8.count <= 253, host.contains(where: \.isLetter),
                   labels.allSatisfy({ label in
                       (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
                           && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
                   }) else { return nil }
         }
-        return .hostPort(host: NWEndpoint.Host(address), port: port)
+        return .hostPort(host: NWEndpoint.Host(host), port: port)
     }
 
     func setCustomAddress(_ input: String, for mac: Mac) throws {

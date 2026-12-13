@@ -108,6 +108,78 @@ final class RemoteHostAgentTests: XCTestCase {
         }
     }
 
+    func test_custom_port_persists_and_old_settings_use_default() throws {
+        let suite = "remote.customPort.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = RemoteControlSettings(defaults: defaults)
+        XCTAssertEqual(settings.customPort, 42862)
+        settings.setCustomPort(42863)
+        settings.setCustomPort(0)
+        XCTAssertEqual(RemoteControlSettings(defaults: defaults).customPort, 42863)
+        XCTAssertEqual(settings.agentSnapshot.customPort, 42863)
+        var old = settings.agentSnapshot
+        old.customPort = nil
+        settings.apply(old)
+        XCTAssertEqual(settings.customPort, 42862)
+        defaults.set(65536, forKey: DefaultsKey.remoteCustomPort)
+        XCTAssertEqual(RemoteControlSettings(defaults: defaults).customPort, 42862)
+    }
+
+    func test_custom_port_conflict_waits_for_user_then_binds_and_reports_the_new_port() async throws {
+        let rig = await Rig(grace: .seconds(30))
+        defer { rig.tearDown() }
+        let phone = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let id = UUID()
+        let key = try phone.localIdentity().publicKey.rawRepresentation
+        try rig.appServer.trust(RemotePeer(id: id, name: "iPhone", publicKey: key, pairedAt: Date()))
+        let host = RemotePeer(id: rig.appServer.localID, name: "Mac",
+                              publicKey: try rig.appServer.identity.localIdentity().publicKey.rawRepresentation,
+                              pairedAt: Date())
+        try phone.trust(host)
+        rig.startApp()
+        let started = await waitUntil { rig.appServer.port != nil }
+        XCTAssertTrue(started)
+        // 用普通局域网服务正在监听的端口制造真实冲突，不依赖外部服务。
+        let occupied = try XCTUnwrap(rig.appServer.port)
+        rig.settings.setCustomPort(occupied)
+        rig.bridge?.settingsChanged()
+        try await rig.appServer.setCustomAccess(id, publicKey: key, allowed: true)
+        let conflicted = await waitUntil {
+            if case .failed = rig.appServer.customStatus { return true }
+            return false
+        }
+        XCTAssertTrue(conflicted)
+        XCTAssertEqual(rig.appServer.customStatus, .failed(String(localized: "监听端口 \(String(occupied)) 已被占用")))
+        XCTAssertEqual(rig.settings.customPort, occupied)
+        XCTAssertEqual(rig.appServer.status, .listening)
+        rig.appServer.chooseCustomPort()
+        let ready = await waitUntil { rig.appServer.customStatus == .listening && rig.settings.customPort != occupied }
+        XCTAssertTrue(ready)
+        let selected = rig.settings.customPort
+        XCTAssertNotEqual(selected, 0)
+        XCTAssertEqual(rig.agentServer?.customPort, selected)
+        XCTAssertEqual(rig.appServer.port, occupied)
+        let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1:\(selected)"))
+        let client = RemoteMacClient(macName: "Mac", endpoint: endpoint, identity: phone, expectedPeer: host)
+        client.localDeviceOverride = (id, "iPhone")
+        client.updateRoutes(endpoint: nil, customEndpoint: endpoint, internetDialer: nil)
+        await client.connect()
+        XCTAssertEqual(client.state, .connected)
+        XCTAssertEqual(client.path, .customAddress)
+        // 手动换到冲突端口也只影响新的直连，已有连接、Bonjour 都不受影响。
+        rig.settings.setCustomPort(occupied)
+        rig.bridge?.settingsChanged()
+        let failedAgain = await waitUntil {
+            if case .failed = rig.appServer.customStatus { return true }
+            return false
+        }
+        XCTAssertTrue(failedAgain)
+        XCTAssertEqual(client.state, .connected)
+        XCTAssertEqual(rig.appServer.port, occupied)
+        client.disconnect()
+    }
+
     /// 真实 XPC + TCP 回环：没有中继和 Bonjour 时，固定端口只放行勾选且持有配对密钥的设备。
     func test_custom_address_requires_per_device_access_and_revokes_live_connection() async throws {
         let rig = await Rig(grace: .seconds(30))

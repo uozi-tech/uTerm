@@ -121,6 +121,7 @@ nonisolated struct RemoteHostAgentSettings: Codable, Equatable, Sendable {
     var keepAwakeForInternet = false
     /// 允许担保。可选：老 App 交来的设置没有这个键，按默认（开）算。
     var deviceVouching: Bool?
+    var customPort: UInt16?
 }
 
 nonisolated struct RemoteHostAgentSessions: Codable, Equatable, Sendable {
@@ -235,6 +236,7 @@ nonisolated enum RemoteHostAgentCommand: Codable, Sendable {
     case cancelPairingInvitation
     case rename(UUID, String)
     case customAccess(UUID, Data, Bool)
+    case chooseCustomPort
     case revoke(UUID)
     /// App 导入或清掉了中继配置（已经存好），远控进程换用这份。
     case relayConfigChanged(Data?)
@@ -291,6 +293,7 @@ nonisolated enum RemoteHostAppRequest: Codable, Sendable {
     case persistRelayConfig(Data?)
     /// 凭邀请经公网配上的设备：替它勾上「允许经公网接入」。
     case grantInternetAccess(UUID)
+    case customPortSelected(previous: UInt16, selected: UInt16)
     /// 有设备要用终端了（要会话列表、要接入、或 App 回来时还有暂停着的接入）：请 App 把上次留下的终端接回来，
     /// 接完再报 `restored`。后台唤起的 App 平时不接回（接回要开窗口），等这条请求。
     case restoreSessions

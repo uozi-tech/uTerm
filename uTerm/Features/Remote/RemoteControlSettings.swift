@@ -10,6 +10,7 @@ import Observation
 final class RemoteControlSettings {
     enum Keys {
         static let enabled = DefaultsKey.remoteEnabled
+        static let customPort = DefaultsKey.remoteCustomPort
         static let desktopEnabled = DefaultsKey.remoteDesktopEnabled
         static let desktopUnlockEnabled = DefaultsKey.remoteDesktopUnlockEnabled
         static let desktopAudioEnabled = DefaultsKey.remoteDesktopAudioEnabled
@@ -72,6 +73,16 @@ final class RemoteControlSettings {
         }
     }
 
+    /// 只保存在被控 Mac 上。0 是系统分配端口的请求，不能存成下次启动时的监听端口。
+    private(set) var customPort: UInt16
+
+    func setCustomPort(_ value: UInt16) {
+        guard value != 0, value != customPort else { return }
+        customPort = value
+        defaults.set(Int(value), forKey: Keys.customPort)
+        onChange?(self)
+    }
+
     /// 「允许经公网接入」（默认关）：Mac 注册到中继，勾选过的设备不在同一局域网也能连。
     var isInternetEnabled: Bool {
         didSet {
@@ -115,6 +126,7 @@ final class RemoteControlSettings {
 
     init(defaults: UserDefaults = RemoteLocalState.defaults) {
         self.defaults = defaults
+        customPort = RemoteConstants.parseCustomPort(String(defaults.integer(forKey: Keys.customPort))) ?? RemoteConstants.customPort
         isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
         isDesktopEnabled = defaults.object(forKey: Keys.desktopEnabled) as? Bool ?? false
         isDesktopUnlockEnabled = defaults.object(forKey: Keys.desktopUnlockEnabled) as? Bool ?? false

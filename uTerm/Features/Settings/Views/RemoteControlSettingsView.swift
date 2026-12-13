@@ -9,6 +9,7 @@ struct RemoteControlSettingsView: View {
     @Environment(RemoteHostServer.self) private var server
 
     @State private var accessError: String?
+    @State private var portText = ""
 
     var body: some View {
         SettingsScroll {
@@ -32,7 +33,15 @@ struct RemoteControlSettingsView: View {
                 RemoteCapabilitiesGroup()
                 if let status = server.customStatus {
                     SettingsGroup(title: String(localized: "自定义直连"),
-                                  footer: String(localized: "允许勾选的设备通过 Surge Ponte 或 VPN 连接。请在主控设备的「我的 Mac」中设置域名或 IP。勾选后监听 TCP \(String(RemoteConstants.customPort))。")) {
+                                  footer: String(localized: "允许勾选的设备通过 Surge Ponte 或 VPN 连接。请在主控设备的「我的 Mac」中填写地址，例如 macmini.sgponte:\(String(settings.customPort))。")) {
+                        portRow
+                        if case .failed(let message) = status {
+                            SettingsRow(label: String(localized: "连接失败"), hint: message) {
+                                UDButton(title: String(localized: "选择可用端口"), style: .secondary) {
+                                    server.chooseCustomPort()
+                                }
+                            }
+                        }
                         if server.trustedPeers.isEmpty {
                             SettingsEmptyRow(symbol: "iphone.slash", text: String(localized: "还没有配对的设备"))
                         }
@@ -48,9 +57,6 @@ struct RemoteControlSettingsView: View {
                                 }))
                             }
                         }
-                        if case .failed(let message) = status {
-                            SettingsInlineNote(tone: .danger, text: message)
-                        }
                         if let accessError { SettingsInlineNote(tone: .danger, text: accessError) }
                     }
                 }
@@ -59,5 +65,22 @@ struct RemoteControlSettingsView: View {
             RemotePairedDevicesGroup()
             RemoteMyDevicesGroup()
         }
+    }
+
+    private var portRow: some View {
+        let port = RemoteConstants.parseCustomPort(portText)
+        return SettingsRow(label: String(localized: "本机监听端口"),
+                           hint: port == nil ? String(localized: "端口需在 1–65535 之间") : nil) {
+            HStack(spacing: 8) {
+                UDTextField(placeholder: String(RemoteConstants.customPort), text: $portText,
+                            errorMessage: port == nil ? "" : nil)
+                    .frame(width: 88)
+                UDButton(title: String(localized: "保存"), style: .secondary) {
+                    if let port { settings.setCustomPort(port) }
+                }
+                .disabled(port == nil || port == settings.customPort)
+            }
+        }
+        .onChange(of: settings.customPort, initial: true) { _, port in portText = String(port) }
     }
 }

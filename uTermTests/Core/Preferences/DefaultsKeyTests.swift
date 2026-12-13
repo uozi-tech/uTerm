@@ -66,6 +66,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.remoteLocalShellEnabled, "remote.localShellEnabled"),
         (DefaultsKey.remoteSharedFolders, "remote.sharedFolders"),
         (DefaultsKey.remoteDeviceID, "remote.deviceID"),
+        (DefaultsKey.remoteCustomPort, "remote.customPort"),
         (DefaultsKey.remoteInternetEnabled, "remote.internetEnabled"),
         (DefaultsKey.remoteInternetDevices, "remote.internetDevices"),
         (DefaultsKey.remoteKeepAwakeForInternet, "remote.keepAwakeForInternet"),
@@ -159,6 +160,7 @@ final class DefaultsKeyTests: XCTestCase {
         XCTAssertEqual(RemoteControlSettings.Keys.enabled, DefaultsKey.remoteEnabled)
         XCTAssertEqual(RemoteControlSettings.Keys.desktopEnabled, DefaultsKey.remoteDesktopEnabled)
         XCTAssertEqual(RemoteControlSettings.Keys.localShellEnabled, DefaultsKey.remoteLocalShellEnabled)
+        XCTAssertEqual(RemoteControlSettings.Keys.customPort, DefaultsKey.remoteCustomPort)
         XCTAssertEqual(RemoteControlSettings.Keys.internetEnabled, DefaultsKey.remoteInternetEnabled)
         XCTAssertEqual(RemoteControlSettings.Keys.internetDevices, DefaultsKey.remoteInternetDevices)
         XCTAssertEqual(RemoteControlSettings.Keys.keepAwakeForInternet, DefaultsKey.remoteKeepAwakeForInternet)

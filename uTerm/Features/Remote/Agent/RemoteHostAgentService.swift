@@ -210,6 +210,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             do { try server.rename(id, to: name) } catch {
                 return RemoteHostAgentCommandReply(ok: false, error: error.localizedDescription)
             }
+        case .chooseCustomPort: server.chooseCustomPort()
         case .customAccess(let id, let key, let allowed):
             do { try await server.setCustomAccess(id, publicKey: key, allowed: allowed) } catch {
                 return RemoteHostAgentCommandReply(ok: false, error: error.localizedDescription)
@@ -286,6 +287,10 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             relayRevocations: revocations,
             desktopEnvironment: environment.makeDesktopEnvironment(settings),
             relayRegistrationBlock: hello.relayRegistrationBlock.flatMap(RemoteRelayRegistrationBlock.init(rawValue:)))
+        server.onCustomPortSelected = { [weak self, weak settings] previous, selected in
+            settings?.setCustomPort(selected)
+            self?.persist(.customPortSelected(previous: previous, selected: selected))
+        }
         server.internetAccessPolicy = { [weak settings] in settings?.allowsInternetAccess($0) ?? false }
         server.vouchPolicy = { [weak settings] in settings?.isDeviceVouchingEnabled ?? false }
         server.grantInternetAccess = { [weak self, weak settings] id in
@@ -323,7 +328,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
         environment.attachPanels(server)
         settings.observe { [weak server] settings in
             guard let server else { return }
-            if settings.isEnabled { server.start() } else { server.stop() }
+            if settings.isEnabled { server.start(customPort: settings.customPort) } else { server.stop() }
             server.updateInternetAccess(enabled: settings.isEnabled && settings.isInternetEnabled,
                                         keepAwake: settings.keepsAwakeForInternet)
             if !settings.isDesktopEnabled {
@@ -494,11 +499,13 @@ extension RemoteControlSettings {
         RemoteHostAgentSettings(enabled: isEnabled, desktopEnabled: isDesktopEnabled, unlockEnabled: isDesktopUnlockEnabled,
                                 audioEnabled: isDesktopAudioEnabled, localShellEnabled: isLocalShellEnabled,
                                 internetEnabled: isInternetEnabled, internetDevices: internetDevices.sorted { $0.uuidString < $1.uuidString },
-                                keepAwakeForInternet: keepsAwakeForInternet, deviceVouching: isDeviceVouchingEnabled)
+                                keepAwakeForInternet: keepsAwakeForInternet, deviceVouching: isDeviceVouchingEnabled,
+                                customPort: customPort)
     }
 
     /// 远控进程里：换成 App 报来的那份（只改变了的项，每改一项回调一次起停逻辑，与 App 里一致）。
     func apply(_ snapshot: RemoteHostAgentSettings) {
+        setCustomPort(snapshot.customPort ?? RemoteConstants.customPort)
         if isEnabled != snapshot.enabled { isEnabled = snapshot.enabled }
         if isDesktopEnabled != snapshot.desktopEnabled { isDesktopEnabled = snapshot.desktopEnabled }
         if isDesktopUnlockEnabled != snapshot.unlockEnabled { isDesktopUnlockEnabled = snapshot.unlockEnabled }

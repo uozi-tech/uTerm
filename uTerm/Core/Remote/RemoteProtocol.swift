@@ -5,8 +5,15 @@ import Foundation
 /// 服务类型必须同时写进两端 Info.plist 的 `NSBonjourServices`，否则 iOS 的浏览收不到结果、
 /// macOS 沙盒里的广播也会被拒。
 nonisolated enum RemoteConstants {
-    /// 自定义地址专用 TCP 端口，不广播 Bonjour、不接受新配对。
+    /// 自定义直连默认端口。未指定端口的旧地址继续可用。
     static let customPort: UInt16 = 42862
+
+    static func parseCustomPort(_ text: String) -> UInt16? {
+        guard (1...5).contains(text.utf8.count), text.utf8.allSatisfy({ (48...57).contains($0) }),
+              let port = UInt16(text), port != 0 else { return nil }
+        return port
+    }
+
     static let serviceType = "_uterm-remote._tcp"
     /// Bonjour TXT 记录里放 Mac 设备 ID 的键：手机按它认 Mac，不按电脑名。
     static let deviceIDKey = "id"

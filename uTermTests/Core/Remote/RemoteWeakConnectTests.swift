@@ -79,7 +79,16 @@ final class RemoteWeakConnectTests: XCTestCase {
             }
             XCTAssertEqual(port.rawValue, RemoteConstants.customPort)
         }
-        for bad in ["", "https://mac", "a:0", "a:22", "a/b", "a b", "a..b", "-mac", "300.0.0.1", "a@b"] {
+        XCTAssertEqual(RemoteMacDirectory.customEndpoint("macmini.sgponte:42863"),
+                       .hostPort(host: "macmini.sgponte", port: 42863))
+        XCTAssertEqual(RemoteMacDirectory.customEndpoint("192.168.1.20:65535"),
+                       .hostPort(host: "192.168.1.20", port: 65535))
+        XCTAssertEqual(RemoteMacDirectory.customEndpoint("[fd00::23]:1"), .hostPort(host: "fd00::23", port: 1))
+        XCTAssertEqual(RemoteMacDirectory.customEndpoint("[fd00::23]"), RemoteMacDirectory.customEndpoint("fd00::23"))
+        XCTAssertEqual(RemoteMacDirectory.customEndpoint("fd00::23:1234"), .hostPort(host: "fd00::23:1234", port: 42862))
+        for bad in ["", "https://mac", "a:0", "a:65536", "a:+22", "a:-1", "a:", ":80", "a:b:3", "a: 3",
+                    "a/b", "a b", "a..b", "-mac", "300.0.0.1", "a@b", "[mac]:22", "[::1]:0", "[::1]123",
+                    "[::1]:", "[::1", "[]:1", "127.0.0.1:80/path"] {
             XCTAssertNil(RemoteMacDirectory.customEndpoint(bad), bad)
         }
         let suite = "remote.custom.\(UUID())"

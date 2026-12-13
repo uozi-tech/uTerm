@@ -104992,7 +104992,114 @@
         }
       }
     },
+    "允许勾选的设备通过 Surge Ponte 或 VPN 连接。请在主控设备的「我的 Mac」中填写地址，例如 macmini.sgponte:%@。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسمح للأجهزة المحددة بالاتصال عبر Surge Ponte أو VPN. أدخل عنوانًا مثل macmini.sgponte:%@ في «أجهزة Mac الخاصة بي» على جهاز التحكم."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausgewählte Geräte dürfen sich über Surge Ponte oder ein VPN verbinden. Gib auf dem steuernden Gerät unter „Meine Macs“ eine Adresse wie macmini.sgponte:%@ ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow selected devices to connect via Surge Ponte or a VPN. In My Macs on the controlling device, enter an address such as macmini.sgponte:%@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que los dispositivos seleccionados se conecten mediante Surge Ponte o una VPN. En «Mis Mac» del dispositivo de control, introduce una dirección como macmini.sgponte:%@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les appareils sélectionnés peuvent se connecter via Surge Ponte ou un VPN. Dans « Mes Mac » sur l’appareil de contrôle, saisissez une adresse telle que macmini.sgponte:%@."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti ai dispositivi selezionati di connettersi tramite Surge Ponte o VPN. In “I miei Mac” sul dispositivo di controllo, inserisci un indirizzo come macmini.sgponte:%@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したデバイスから Surge Ponte または VPN 経由で接続できます。操作するデバイスの「自分の Mac」で macmini.sgponte:%@ のようにアドレスを入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 기기가 Surge Ponte 또는 VPN을 통해 연결할 수 있습니다. 제어 기기의 내 Mac에서 macmini.sgponte:%@ 형식으로 주소를 입력하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geselecteerde apparaten mogen verbinding maken via Surge Ponte of een VPN. Voer op het bedienende apparaat bij ‘Mijn Macs’ een adres in zoals macmini.sgponte:%@."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybrane urządzenia mogą łączyć się przez Surge Ponte lub VPN. W sekcji „Moje Maki” na urządzeniu sterującym wpisz adres, np. macmini.sgponte:%@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permita que os dispositivos selecionados se conectem via Surge Ponte ou VPN. Em “Meus Macs” no dispositivo de controle, digite um endereço como macmini.sgponte:%@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбранные устройства могут подключаться через Surge Ponte или VPN. В разделе «Мои Mac» на управляющем устройстве укажите адрес, например macmini.sgponte:%@."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt markerade enheter att ansluta via Surge Ponte eller VPN. Ange en adress som macmini.sgponte:%@ under Mina Mac-datorer på den styrande enheten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seçilen cihazların Surge Ponte veya VPN üzerinden bağlanmasına izin verin. Denetleyen cihazda Mac’lerim bölümüne macmini.sgponte:%@ gibi bir adres girin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вибрані пристрої можуть підключатися через Surge Ponte або VPN. У розділі «Мої Mac» на керівному пристрої вкажіть адресу, наприклад macmini.sgponte:%@."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép các thiết bị đã chọn kết nối qua Surge Ponte hoặc VPN. Trong mục Máy Mac của tôi trên thiết bị điều khiển, nhập địa chỉ như macmini.sgponte:%@."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許勾選的裝置透過 Surge Ponte 或 VPN 連線。請在主控裝置的「我的 Mac」中輸入位址，例如 macmini.sgponte:%@。"
+          }
+        }
+      }
+    },
     "允许勾选的设备通过 Surge Ponte 或 VPN 连接。请在主控设备的「我的 Mac」中设置域名或 IP。勾选后监听 TCP %@。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -348653,6 +348760,7 @@
       }
     },
     "输入域名或 IP，不含端口。请先在目标 Mac 的「远程控制」中允许本设备自定义直连。留空可移除地址。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -348754,6 +348862,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸入網域名稱或 IP，不含連接埠。請先在目標 Mac 的「遠端控制」中允許本裝置自訂直連。留空可移除位址。"
+          }
+        }
+      }
+    },
+    "输入域名或 IP，默认端口为 %@。请先在目标 Mac 的「远程控制」中允许本设备自定义直连。留空可移除地址。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أدخل اسم النطاق أو عنوان IP. المنفذ الافتراضي هو %@. اسمح أولاً لهذا الجهاز بالاتصال المباشر المخصص ضمن التحكم عن بُعد على جهاز Mac المستهدف. اترك الحقل فارغًا لإزالة العنوان."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib einen Hostnamen oder eine IP-Adresse ein. Der Standardport ist %@. Erlaube diesem Gerät zuerst auf dem Ziel-Mac unter „Fernsteuerung“ die eigene Direktverbindung. Leer lassen, um die Adresse zu entfernen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a hostname or IP address. The default port is %@. First allow this device under Custom Direct Connection in Remote Control on the target Mac. Leave blank to remove the address."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduce un dominio o una dirección IP. El puerto predeterminado es %@. Primero permite la conexión directa personalizada de este dispositivo en Control remoto en el Mac de destino. Deja el campo vacío para eliminar la dirección."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez un nom de domaine ou une adresse IP. Le port par défaut est %@. Autorisez d’abord la connexion directe personnalisée de cet appareil dans le contrôle à distance du Mac cible. Laissez le champ vide pour supprimer l’adresse."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserisci un dominio o un indirizzo IP. La porta predefinita è %@. Prima consenti la connessione diretta personalizzata di questo dispositivo in Controllo remoto sul Mac di destinazione. Lascia vuoto per rimuovere l’indirizzo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドメイン名または IP アドレスを入力します。デフォルトのポートは %@ です。先に接続先 Mac の「リモートコントロール」でこのデバイスのカスタム直接接続を許可してください。空欄にするとアドレスを削除できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도메인 이름이나 IP 주소를 입력하세요. 기본 포트는 %@입니다. 먼저 대상 Mac의 원격 제어에서 이 기기의 사용자 지정 직접 연결을 허용하세요. 비워 두면 주소가 삭제됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voer een domeinnaam of IP-adres in. De standaardpoort is %@. Sta eerst op de doel-Mac bij afstandsbediening een aangepaste directe verbinding voor dit apparaat toe. Laat leeg om het adres te verwijderen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wpisz domenę lub adres IP. Domyślny port to %@. Najpierw zezwól temu urządzeniu na bezpośrednie połączenie w ustawieniach zdalnego sterowania na docelowym Macu. Pozostaw puste, aby usunąć adres."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digite um domínio ou endereço IP. A porta padrão é %@. Primeiro, permita a conexão direta personalizada deste dispositivo em Controle Remoto no Mac de destino. Deixe em branco para remover o endereço."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите домен или IP-адрес. Порт по умолчанию — %@. Сначала разрешите этому устройству прямое подключение по адресу в настройках удалённого управления на целевом Mac. Оставьте поле пустым, чтобы удалить адрес."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ange ett domännamn eller en IP-adress. Standardporten är %@. Tillåt först anpassad direktanslutning för den här enheten under Fjärrstyrning på den Mac du vill styra. Lämna tomt för att ta bort adressen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alan adını veya IP adresini girin. Varsayılan bağlantı noktası %@. Önce hedef Mac’te Uzaktan Denetim altında bu cihaz için özel doğrudan bağlantıya izin verin. Adresi kaldırmak için boş bırakın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введіть домен або IP-адресу. Типовий порт — %@. Спочатку дозвольте цьому пристрою пряме з’єднання за адресою в налаштуваннях віддаленого керування на цільовому Mac. Залиште поле порожнім, щоб видалити адресу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhập tên miền hoặc địa chỉ IP. Cổng mặc định là %@. Trước tiên, cho phép thiết bị này kết nối trực tiếp tùy chỉnh trong phần Điều khiển từ xa trên máy Mac đích. Để trống để xóa địa chỉ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入網域名稱或 IP，預設連接埠為 %@。請先在目標 Mac 的「遠端控制」中允許本裝置自訂直連。留空可移除位址。"
           }
         }
       }
@@ -356508,6 +356722,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這一項已經處理過了，或者已轉到新的卡片上。把這台裝置上的 uTerm 更新到最新版後看得更清楚。"
+          }
+        }
+      }
+    },
+    "这一项更新于 %@" : {
+      "comment" : "额度明细：这一行的数是另一次读到的、比整份旧，这是它自己的读取时间",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تحديث هذا البند %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Wert aktualisiert %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This one updated %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este, actualizado %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celui-ci mis à jour %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo aggiornato %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この項目は %@ 更新"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 항목은 %@ 갱신"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze bijgewerkt %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten zaktualizowano %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este atualizado em %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот обновлён %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denna uppdaterad %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu %@ güncellendi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей оновлено %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục này cập nhật lúc %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這一項更新於 %@"
           }
         }
       }
@@ -381738,6 +382059,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇保留時，本機和 SSH 終端機裡的程式繼續執行，下次開啟 uTerm 時自動還原；當機和 App 更新一律保留。保持區域網路連線需要系統再授權一次（記在「uTerm 終端機」名下），只影響之後新開的本機終端機；SSH 分頁總會保留。"
+          }
+        }
+      }
+    },
+    "选择可用端口" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختيار منفذ متاح"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Freien Port wählen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Available Port"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir puerto disponible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir un port libre"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli porta libera"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "空きポートを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 가능한 포트 선택"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrije poort kiezen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz wolny port"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher porta livre"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать свободный порт"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välj ledig port"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boş bağlantı noktası seç"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вибрати вільний порт"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn cổng trống"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇可用連接埠"
           }
         }
       }

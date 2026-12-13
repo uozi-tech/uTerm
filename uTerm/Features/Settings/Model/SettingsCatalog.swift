@@ -132,6 +132,8 @@ nonisolated enum SettingsCatalog {
              kind: .toggle, key: DefaultsKey.remoteLocalShellEnabled, syncScope: .local, platforms: .macOS),
         Item(id: "remote.desktop", section: .remote, group: "远程桌面", title: "允许远程桌面",
              kind: .toggle, key: DefaultsKey.remoteDesktopEnabled, syncScope: .local, platforms: .macOS),
+        Item(id: "remote.customPort", section: .remote, group: "自定义直连", title: "本机监听端口",
+             kind: .number, key: DefaultsKey.remoteCustomPort, syncScope: .local, platforms: .macOS),
         Item(id: "remote.customAccess", section: .remote, group: "自定义直连", title: "自定义直连",
              kind: .toggle, key: nil, syncScope: .none, platforms: .macOS),
         Item(id: "remote.relayConfig", section: .remote, group: "公网接入", title: "中继",
