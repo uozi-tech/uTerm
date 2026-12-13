@@ -289,6 +289,42 @@ final class MarkdownSelectableTextTests: XCTestCase {
         XCTAssertFalse(isFilled(lastUsed.maxY + paragraph.lineSpacing / 2 + 2), "只留半个，不拖一整截")
     }
 
+    /// 选中的底色只到行尾的字，不往右铺到文本框边上（2026-12-12 用户报「为什么会选到空白」）。系统把选中的换行符
+    /// 画成从行尾一直填到行矩形右边；浏览器只盖到字的末尾。
+    func test_selection_stops_at_the_end_of_the_text_on_each_line() throws {
+        let view = MarkdownTextView.make()
+        let width: CGFloat = 400
+        view.frame = NSRect(x: 0, y: 0, width: width, height: 120)
+        view.textContainer?.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        view.textStorage?.setAttributedString(NSAttributedString(string: "短的一行。\n第二段也短。\n", attributes: [
+            .font: NSFont.systemFont(ofSize: 14),
+        ]))
+        view.selectedTextAttributes = [.backgroundColor: NSColor.red]
+        view.setSelectedRange(NSRange(location: 0, length: view.string.utf16.count))
+        let layout = try XCTUnwrap(view.layoutManager)
+        layout.ensureLayout(for: try XCTUnwrap(view.textContainer))
+        let used = layout.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil)
+        XCTAssertLessThan(used.maxX, width / 2, "第一行的字只占左边一小截")
+
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / width
+        // 文本视图不画底，有颜色的只有选中底色和字；取字顶上方一点，避开字形。窗口不在前台时选中色是灰的，只看有没有颜色。
+        func isSelected(_ x: CGFloat) -> Bool {
+            (rep.colorAt(x: Int(x * scale), y: Int((used.minY + 1) * scale))?.alphaComponent ?? 0) > 0.5
+        }
+        XCTAssertTrue(isSelected(used.minX + 2), "字上有选中底色")
+        XCTAssertFalse(isSelected(used.maxX + 20), "行尾以后不铺底色")
+        XCTAssertFalse(isSelected(width - 10), "不铺到文本框右边")
+    }
+
+    /// 表格的字比正文小一点，但不小到费眼（2026-12-12 用户报「表格的字有点小」：12.25 → 13）。
+    func test_transcript_table_text_is_13pt() throws {
+        XCTAssertEqual(MarkdownStyle.transcript.tableFontSize, 13)
+        let textKit = MarkdownTextKitStyle(.transcript, environment: EnvironmentValues())
+        XCTAssertEqual(try XCTUnwrap(textKit.table).font.pointSize, 13)
+    }
+
     /// 记录比侧栏对话松：正文 14pt 行高 21（1.5 倍，2026-12-12 用户定）、段与段之间、列表项之间都留出空，表格行不挤。
     func test_transcript_is_roomier_than_the_side_chat() {
         let transcript = MarkdownStyle.transcript, chat = MarkdownStyle.chat

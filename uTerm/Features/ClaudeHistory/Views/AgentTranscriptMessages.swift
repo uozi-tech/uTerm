@@ -79,6 +79,7 @@ struct AgentTranscriptMessages: View {
                 .padding(.horizontal, style.columnPadding)
                 .padding(.top, style.topPadding)
                 .frame(maxWidth: .infinity)
+                .scrollBounceOff()
             }
             .agentHistoryScrollChrome()
             // 打开时停在最后一条；内容不满一屏时从顶上排起——只写 `.bottom` 的话短对话会贴着底、上面空一大片。
@@ -212,7 +213,7 @@ nonisolated struct AgentTranscriptStyle: Sendable {
 
     #if os(macOS)
     // 正文 14（行高 21，见 `MarkdownStyle.transcript`）：照 Claude Code Desktop 的正文档（2026-12-12 用户定），
-    // 字重同它细一档（`ReadingFont`：SF 380 + 苹方细体，同日用户报偏粗）。
+    // 拉丁字母的字重同它细一档（`ReadingFont`：SF 380，中文苹方常规；同日用户报偏粗，细体又太轻）。
     // 之前 13 读长回答太小、15 又显得大、14.5 偏松（2026-12-11 用户先后报）。工具行、思考大一号。
     // 圆角都放大一档（卡片 12、气泡 18），记录里的块不显得方正。
     static let platform = AgentTranscriptStyle(

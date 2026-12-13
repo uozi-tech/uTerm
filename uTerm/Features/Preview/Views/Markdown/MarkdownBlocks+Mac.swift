@@ -61,9 +61,10 @@ extension MarkdownStyle {
         // 行内代码的底色淡一档（表格里一格一块，深了一片灰），表格里的也画成圆角小块。
         style.inlineCodeBackground = UD.inputBgSoft
         style.tableCodeChips = true
-        // 表格照 Codex：开放式、字小一号（正文的 0.875）。格子的内边距按正文推导（上下 0.5、左右 0.75，列间是两份左右）。
+        // 表格照 Codex：开放式、字比正文小一点。格子的内边距按正文推导（上下 0.5、左右 0.75，列间是两份左右）。
+        // 原来照 Codex 取正文的 0.875（12.25），2026-12-12 用户报「表格的字有点小」，改 13。
         style.opensTables = true
-        style.tableFontSize = 12.25
+        style.tableFontSize = 13
         style.tableHeaderRule = UD.borderHi
         style.divider = UD.border
         return style

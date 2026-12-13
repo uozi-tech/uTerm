@@ -348,6 +348,9 @@ final class MarkdownTextView: NSTextView {
 
 /// 画 TextKit 自己不画的两样：行内代码的底色（只垫字的高度）、引用块左边的竖线。
 nonisolated final class MarkdownLayoutManager: NSLayoutManager {
+    /// 选中空行时画的那一小截有多宽。
+    private static let emptyLineMark: CGFloat = 4
+
     /// 正在画的这一轮的原点：`fillBackgroundRectArray` 拿到的矩形已经平移过，按行切的时候要同样平移。
     private var drawingOrigin = NSPoint.zero
 
@@ -386,7 +389,7 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
 
     /// 选中的底色（和 `.backgroundColor`）按行画、只盖字的高度：系统按整个行矩形填，行距放宽以后底色把行与行之间的空
     /// 也包进去，几行连成一整块（2026-12-11 用户报）。每一行从字顶画到字底（行矩形减去下面的行距；段距本来就不在里面），
-    /// 横向范围照系统给的。
+    /// 横向从系统给的起点画到这一行字的末尾。
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
                                           forCharacterRange charRange: NSRange, color: NSColor) {
         guard let storage = textStorage, rectCount > 0, charRange.length > 0 else {
@@ -396,6 +399,7 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
         let rects = Array(UnsafeBufferPointer(start: rectArray, count: rectCount))
         let origin = drawingOrigin
         var trimmed: [NSRect] = []
+        var matched = false
         let glyphs = glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
         enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, lineGlyphs, _ in
             let line = fragment.offsetBy(dx: origin.x, dy: origin.y)
@@ -409,14 +413,22 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
                                          effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
             let top = used.minY - gap / 2 + origin.y
             let bottom = max(top, used.maxY - spacing + gap / 2 + origin.y)
+            // 右边只到这一行字的末尾：选中换行符时系统一直填到行矩形右边，浏览器不填（2026-12-12 用户报「为什么会选到空白」）。
+            // 空行没有字，留一小截，让人看得出它也选中了。
+            let end = used.maxX + origin.x
             for rect in rects where rect.minY < line.maxY && rect.maxY > line.minY {
-                trimmed.append(NSRect(x: rect.minX, y: top, width: rect.width, height: bottom - top))
+                matched = true
+                let right = min(rect.maxX, max(end, rect.minX + Self.emptyLineMark))
+                guard right > rect.minX else { continue }
+                trimmed.append(NSRect(x: rect.minX, y: top, width: right - rect.minX, height: bottom - top))
             }
         }
-        guard !trimmed.isEmpty else {
+        // 只选了行尾换行符那一截时，裁完什么都不剩，也不画；对不上任何一行（不该发生）才交给系统。
+        guard matched else {
             super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
             return
         }
+        guard !trimmed.isEmpty else { return }
         trimmed.withUnsafeBufferPointer { buffer in
             super.fillBackgroundRectArray(buffer.baseAddress!, count: buffer.count, forCharacterRange: charRange, color: color)
         }

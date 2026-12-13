@@ -41,6 +41,7 @@ struct MarkdownRenderer: View {
                     maxBlocks: effectiveLimit,
                     moreBlocks: $blockLimit)
                     .padding(.vertical, 4)
+                    .scrollBounceOff()
             }
             .onChange(of: jump) { _, jump in
                 guard let jump else { return }
