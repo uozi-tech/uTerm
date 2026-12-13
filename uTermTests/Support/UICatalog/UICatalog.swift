@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import Metal
 import SwiftData
 import SwiftUI
 import UDesignKit
@@ -8,7 +9,8 @@ import UDesignKit
 // 移植自 uTable 的界面画廊（uTable `72756fd`，`uTableTests/Support/UICatalog`）。
 // 差别：uTerm 的测试宿主带沙盒，图写不到仓库里 —— 每张图同时挂成 XCTAttachment，
 // `make gallery` 从 xcresult 里导出来再拼页；终端画面是 Ghostty 在渲染线程上画进 IOSurface 的，
-// `cacheDisplay` 拍不到，渲染器单独把 surface 那一帧贴回去。
+// `cacheDisplay` 拍不到，渲染器单独把 surface 那一帧贴回去。Code 标签页的会话记录（Metal，markdown-core）同理：
+// 读回画布最后取的那个画面，贴回它的位置。
 
 /// 界面画廊的**目录**：uTerm 每一个窗口 / 派生界面一条记录。
 ///
@@ -206,6 +208,10 @@ enum UICatalogRenderer {
                        emit: (String, Data) -> Void) async -> Shot {
         var shot = Shot(entry: entry)
         let t0 = Date()
+        // Metal 画的会话记录：画布最后一个画面留着、可读回（截图时贴回去）。
+        let readable = TranscriptMetalLayer.readableForTests
+        TranscriptMetalLayer.readableForTests = true
+        defer { TranscriptMetalLayer.readableForTests = readable }
         for theme in themes {
             do {
                 // 终端配色、UD 动态色都跟 App 的外观走：两路都设（同 AppAppearanceSync）。
@@ -229,6 +235,7 @@ enum UICatalogRenderer {
                     await settle(host, limit: .milliseconds(1500))
                 }
                 if entry.live { await waitForTerminalFrames(in: host) }
+                await waitForMetalTranscripts(in: host)
                 try? await Task.sleep(for: .milliseconds(200))
                 host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
                 let name = "\(fileStem(entry.id))--\(theme.name).png"
@@ -302,6 +309,54 @@ enum UICatalogRenderer {
         }
     }
 
+    // MARK: Metal 画的会话记录
+
+    static func metalTranscripts(in root: NSView) -> [AgentTranscriptMetalView] {
+        var out: [AgentTranscriptMetalView] = []
+        func walk(_ v: NSView) {
+            if let t = v as? AgentTranscriptMetalView { out.append(t); return }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        return out.filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil && $0.bounds.width > 4 }
+    }
+
+    /// 等每份 Metal 记录画到了当前的滚动位置（排版、图片应答之后还会再画几帧，等它停一下）。
+    static func waitForMetalTranscripts(in host: NSView, timeout: TimeInterval = 4) async {
+        let views = metalTranscripts(in: host)
+        guard !views.isEmpty else { return }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if views.allSatisfy({ $0.frameIsCurrent && $0.canvasLayer.lastDrawable != nil }) { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+    }
+
+    /// 画布最后取的那个画面（BGRA、预乘，透明底），读回成图。
+    static func metalImage(_ view: AgentTranscriptMetalView) -> CGImage? {
+        let layer = view.canvasLayer
+        guard let texture = layer.lastDrawable?.texture, let device = layer.device,
+              let queue = device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
+              let blit = commands.makeBlitCommandEncoder() else { return nil }
+        let rowBytes = texture.width * 4
+        guard let buffer = device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared) else { return nil }
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                  destinationBytesPerImage: rowBytes * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let data = Data(bytes: buffer.contents(), count: rowBytes * texture.height)
+        guard let provider = CGDataProvider(data: data as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        return CGImage(width: texture.width, height: texture.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: rowBytes, space: space, bitmapInfo: info, provider: provider, decode: nil,
+                       shouldInterpolate: true, intent: .defaultIntent)
+    }
+
     private static func surfaceImage(_ view: GhosttySurfaceView) -> CGImage? {
         guard let surface = GhosttyFrameWatch.currentSurface(of: view) else { return nil }
         let image = CIImage(ioSurface: surface)
@@ -338,6 +393,7 @@ enum UICatalogRenderer {
         }
         view.cacheDisplay(in: view.bounds, to: rep)
         let terminals = terminalViews(in: view)
+        let transcripts = metalTranscripts(in: view)
         // 红绿灯不在宿主视图里（在窗口的标题栏视图上），单独拍了贴到同一位置。
         let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         let lights: [NSButton] = buttonTypes.compactMap {
@@ -345,7 +401,7 @@ enum UICatalogRenderer {
             return b
         }
         var out = rep
-        if (!overlays.isEmpty || !terminals.isEmpty || !lights.isEmpty),
+        if (!overlays.isEmpty || !terminals.isEmpty || !transcripts.isEmpty || !lights.isEmpty),
            let canvas = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh,
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
@@ -365,6 +421,16 @@ enum UICatalogRenderer {
                 let scale = t.window?.backingScaleFactor ?? 2
                 let w = CGFloat(image.width) / scale, h = CGFloat(image.height) / scale
                 ctx?.cgContext.draw(image, in: CGRect(x: rect.minX, y: rect.maxY - h, width: w, height: h))
+                ctx?.cgContext.restoreGState()
+            }
+            // Metal 画的会话记录：画布盖满记录视图（看得见的那一屏），画面贴回它的位置，叠在背景上。
+            for t in transcripts {
+                guard let image = metalImage(t) else { continue }
+                var rect = t.convert(t.bounds, to: view)
+                if view.isFlipped { rect.origin.y = view.bounds.height - rect.maxY }
+                ctx?.cgContext.saveGState()
+                ctx?.cgContext.clip(to: rect)
+                ctx?.cgContext.draw(image, in: rect)
                 ctx?.cgContext.restoreGState()
             }
             for b in lights {
