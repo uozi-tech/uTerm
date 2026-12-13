@@ -4,20 +4,22 @@ import QuartzCore
 import SwiftUI
 import UDesignKit
 
-/// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，阶段 3 的原型，只 Mac）。开关
-/// `DefaultsKey.transcriptMetalRenderer`（默认关、设置里没有，`defaults write` 打开），关着时照旧是 `AgentTranscriptMessages`。
+/// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，只 Mac）。开关
+/// `DefaultsKey.transcriptMetalRenderer`（默认开、设置里没有，`defaults write` 关掉），关着时是旧的 `AgentTranscriptMessages`。
 ///
 /// 文档由 `AgentTranscriptDocument` 拼；这里只管宿主：`NSScrollView` 里一块和页面一样高的空视图（`TranscriptPageArea`）
 /// 接鼠标、给滚动条一个高度，上面盖一块和视口一样大的 `CAMetalLayer`（`TranscriptPageCanvas`）跟着滚动挪，核心往里画当前那一屏。
 /// 做法照上游 markdown-preview 的 `NativeRendererView`（MIT），只抄了排版、画帧、滚动、选字、⌘C、点链接这几样，
-/// 没有编辑（光标、输入法）、图片、图表、代码块的按钮。
+/// 没有编辑（光标、输入法）、图片、图表。
 ///
 /// 工具行、思考、通知这些单行由宿主画成行内图（`AgentTranscriptArtDrawing`），核心按尺寸排版、要像素时现画。
 ///
 /// 记录最上、最下那一行（读取中、出错重试、加载更早 / 更晚、没有可显示的消息）是文档里宿主画的一行（`AgentTranscriptDocument.Edges`）；
 /// 「有新消息」是盖在上面的 SwiftUI 胶囊（同现在的记录）；搜索命中的那一条由宿主在画布下面垫一块底色（`markedRange`）。
 ///
-/// 还没有的（阶段 4）：悬停效果、跟随实时输出时的动画。
+/// 读屏（VoiceOver）看不见 Metal 画的字：文档给出各项（`AgentTranscriptDocument.accessibilityEntries`），这里挂成元素。
+///
+/// 还没有的：悬停时整行的淡底色（行内图画不到自己外面）、跟随实时输出时的动画。
 struct AgentTranscriptMetalMessages: View {
     let transcript: AgentTranscriptModel
     var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }

@@ -75,8 +75,9 @@ nonisolated enum DefaultsKey {
     static let agentHistoryPinnedSessionsModified = "agentHistory.pinnedSessionsModified"
     /// Code 标签页新开会话上一次用的编码工具（`AgentHistoryTool` 的原始值）。只存本机，不进同步。
     static let codeNewSessionTool = "code.newSessionTool"
-    /// macOS：Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，`AgentTranscriptMetalView`，阶段 3 的原型）。
-    /// 默认关、设置里没有，`defaults write com.uozi.uTerm code.transcriptMetalRenderer -bool YES` 打开。只存本机，不进同步。
+    /// macOS：Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，`AgentTranscriptMetalView`）。
+    /// 默认开；设置里没有，旧的记录视图（`AgentTranscriptMessages`）留一个版本作退路：
+    /// `defaults write com.uozi.uTerm code.transcriptMetalRenderer -bool NO` 换回去。只存本机，不进同步。
     static let transcriptMetalRenderer = "code.transcriptMetalRenderer"
     /// iOS 键盘条面板里的启动命令 / 提示词 / 斜杠命令（`TerminalPhrases` 的 JSON，空串 = 默认值）。
     static let terminalKeyBarPhrases = "terminalKeyBar.phrases"

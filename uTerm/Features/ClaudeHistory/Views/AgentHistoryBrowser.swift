@@ -1787,8 +1787,8 @@ struct AgentTranscriptPane: View {
     var onOpenPart: (AgentHistorySessionFile) -> Void = { _ in }
 
     @Environment(\.agentHistoryHeaderDivider) private var showsHeaderDivider
-    /// 记录整份画成一个 Metal 文档（原型，默认关）。
-    @AppStorage(DefaultsKey.transcriptMetalRenderer) private var usesMetalRenderer = false
+    /// 记录整份画成一个 Metal 文档（默认开；关了用旧的记录视图，留一个版本作退路）。
+    @AppStorage(DefaultsKey.transcriptMetalRenderer) private var usesMetalRenderer = true
 
     var body: some View {
         VStack(spacing: 0) {
