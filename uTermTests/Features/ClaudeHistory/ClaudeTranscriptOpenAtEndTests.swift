@@ -11,9 +11,9 @@ import XCTest
 /// 找画它的那个视图，看它的底边是不是贴着视口的底。
 ///
 /// 假对话的行高故意不齐（真实会话就是这样：工具调用折成一行二十几点高，一条长回答上千点）。行高整齐的对话估得准，
-/// 这个问题露不出来。改法见 `AgentTranscriptMessages`：末尾那一段不进懒栈。
+/// 这个问题露不出来。（之前的 SwiftUI 记录：末尾那一段不进懒栈。）
 ///
-/// 新的 Metal 记录（默认）也照这几种打开一遍：它的字不在视图里，最后一条的位置读它给读屏的元素（`accessibilityFrame`）。
+/// 记录是 Metal 画的（`AgentTranscriptMetalView`）：字不在视图里，最后一条的位置读它给读屏的元素（`accessibilityFrame`）。
 @MainActor
 final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
     private let root = "/home/user/.claude/projects"
@@ -154,26 +154,14 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
         distanceAboveViewportBottom(of: Self.lastLine, in: scroll)
     }
 
-    /// 这段文字的底边离视口底边多远。能选中的文字（`.textSelection(.enabled)`）在 AppKit 这边各有一个视图，
-    /// 文字在它的辅助功能值里；懒栈回收了的行，视图还在、是藏着的。
+    /// 这段文字的底边离视口底边多远（读屏元素在屏幕上的位置，窗口坐标 y 朝上）；没找到为 nil。
     private func distanceAboveViewportBottom(of text: String, in scroll: NSScrollView) -> CGFloat? {
-        guard let document = scroll.documentView else { return nil }
+        guard let document = scroll.documentView, let window = scroll.window else { return nil }
         let viewport = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
         var found: CGFloat?
-        func walk(_ view: NSView) {
-            if let value = view.accessibilityValue() as? String, value.contains(text), !view.isHiddenOrHasHiddenAncestor {
-                // 窗口坐标 y 朝上。
-                found = view.convert(view.bounds, to: nil).minY - viewport.minY
-            }
-            for sub in view.subviews { walk(sub) }
-        }
-        walk(document)
-        // Metal 记录：字画在画布上，读屏的元素带着每一项在屏幕上的位置。
-        if found == nil, let window = scroll.window {
-            for case let element as NSAccessibilityElement in document.accessibilityChildren() ?? [] {
-                guard let value = element.accessibilityValue() as? String, value.contains(text) else { continue }
-                found = window.convertFromScreen(element.accessibilityFrame()).minY - viewport.minY
-            }
+        for case let element as NSAccessibilityElement in document.accessibilityChildren() ?? [] {
+            guard let value = element.accessibilityValue() as? String, value.contains(text) else { continue }
+            found = window.convertFromScreen(element.accessibilityFrame()).minY - viewport.minY
         }
         return found
     }
@@ -192,20 +180,10 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
         case mountedWithContent
     }
 
-    /// 换渲染的那份一次性设置（`metal`：Metal 记录；否则旧的记录视图）。
-    private func renderer(metal: Bool) throws -> UserDefaults {
-        let suite = "transcript-open-at-end-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.set(metal, forKey: DefaultsKey.transcriptMetalRenderer)
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        return defaults
-    }
-
     /// 打开一份对话，等它停稳，返回最后一条离视口底边多远。
-    private func open(_ shape: Shape, size: NSSize, opening: Opening, metal: Bool = false) async throws -> CGFloat? {
+    private func open(_ shape: Shape, size: NSSize, opening: Opening) async throws -> CGFloat? {
         let lines = lines(shape)
         let rect = NSRect(origin: .zero, size: size)
-        let defaults = try renderer(metal: metal)
         let host: NSView
         var history: AgentHistoryModel?
         switch opening {
@@ -218,8 +196,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
             for _ in 0..<400 where model.visibleFiles.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
             // 没选会话时这一层是空的，给它定好尺寸（App 里外面那层撑满；不定的话宿主视图缩成 0，量什么都是 0）。
             host = NSHostingView(rootView: AgentHistoryTranscriptStack(history: model, onResume: { _ in })
-                .frame(width: size.width, height: size.height)
-                .defaultAppStorage(defaults))
+                .frame(width: size.width, height: size.height))
             history = model
         case .firstPageAfterMount, .mountedWithContent:
             let sftp = MockSFTP()
@@ -230,8 +207,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
             let transcript = AgentTranscriptModel(file: file, pager: ClaudeTranscriptPager(provider: sftp, path: path))
             if opening == .mountedWithContent { await transcript.loadEarlier() }
             host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {})
-                .frame(width: size.width, height: size.height)
-                .defaultAppStorage(defaults))
+                .frame(width: size.width, height: size.height))
             if opening == .firstPageAfterMount {
                 Task {
                     try? await Task.sleep(for: .milliseconds(300))
@@ -257,7 +233,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
         }
         try? await Task.sleep(for: .milliseconds(300))
         let scroll = try XCTUnwrap(transcriptScroll(host), "对话的滚动视图没挂出来")
-        XCTAssertEqual(scroll.superview is AgentTranscriptMetalView, metal, "挂上去的不是要量的那种渲染")
+        XCTAssertTrue(scroll.superview is AgentTranscriptMetalView, "挂上去的不是 Metal 记录")
         distance = lastLineAboveViewportBottom(scroll)
         let visible = scroll.documentVisibleRect
         print("[transcript-open] \(shape.rawValue) \(opening.rawValue) \(Int(size.width))x\(Int(size.height))："
@@ -267,12 +243,12 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
     }
 
     /// 各种行高分布、两种窗口尺寸都打开一遍；没停在最后一条的列出来。
-    private func assertOpensAtEnd(_ opening: Opening, shapes: [Shape] = Shape.allCases, metal: Bool = false,
+    private func assertOpensAtEnd(_ opening: Opening, shapes: [Shape] = Shape.allCases,
                                   file: StaticString = #filePath, line: UInt = #line) async throws {
         var misses: [String] = []
         for shape in shapes {
             for size in [NSSize(width: 1200, height: 700), NSSize(width: 760, height: 460)] {
-                let distance = try await open(shape, size: size, opening: opening, metal: metal)
+                let distance = try await open(shape, size: size, opening: opening)
                 if !isAtEnd(distance) {
                     misses.append("\(shape.rawValue) \(Int(size.width))×\(Int(size.height))："
                         + (distance.map { "最后一条的底边在视口底边上面 \($0)pt" } ?? "最后一条没建出来（在视口外面）"))
@@ -324,14 +300,6 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
 
     /// 从搜索命中处打开：停在命中的那一条上（它在视口里），不是末尾。第一页回来之前滚动视图还没挂，挂上时要滚过去。
     func testOpensAtSearchHitWhenFirstPageArrivesAfterMount() async throws {
-        try await opensAtSearchHit(metal: false)
-    }
-
-    func testMetalOpensAtSearchHitWhenFirstPageArrivesAfterMount() async throws {
-        try await opensAtSearchHit(metal: true)
-    }
-
-    private func opensAtSearchHit(metal: Bool) async throws {
         let hitText = "命中的就是这一句"
         var lines: [String] = []
         for turn in 0..<8 { lines += shortTurn(turn) }
@@ -352,10 +320,8 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
                                               opensAt: "\(offset).0")
         let size = NSSize(width: 1200, height: 700)
         let rect = NSRect(origin: .zero, size: size)
-        let defaults = try renderer(metal: metal)
         let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {})
-            .frame(width: size.width, height: size.height)
-            .defaultAppStorage(defaults))
+            .frame(width: size.width, height: size.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
@@ -382,25 +348,5 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
 
     func testOpensAtLastMessageWhenMountedWithContent() async throws {
         try await assertOpensAtEnd(.mountedWithContent)
-    }
-
-    // MARK: Metal 记录（默认）
-
-    func testMetalOpensAtLastMessageWhenItIsMuchTallerThanEarlierRows() async throws {
-        let distance = try await open(.tallTail, size: NSSize(width: 1200, height: 700), opening: .firstPageAfterMount, metal: true)
-        XCTAssertTrue(isAtEnd(distance), "打开后没停在最后一条："
-            + (distance.map { "最后一条的底边在视口底边上面 \($0)pt" } ?? "最后一条没找到"))
-    }
-
-    func testMetalOpensAtLastMessageWhenFirstPageArrivesAfterMount() async throws {
-        try await assertOpensAtEnd(.firstPageAfterMount, metal: true)
-    }
-
-    func testMetalOpensAtLastMessageWhenSelectedThroughHistoryModel() async throws {
-        try await assertOpensAtEnd(.selectedInHistory, metal: true)
-    }
-
-    func testMetalOpensAtLastMessageWhenMountedWithContent() async throws {
-        try await assertOpensAtEnd(.mountedWithContent, metal: true)
     }
 }

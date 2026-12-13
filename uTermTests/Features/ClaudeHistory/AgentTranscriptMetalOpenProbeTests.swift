@@ -3,12 +3,9 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 探针（默认跳过）：打开 Code 标签页的会话记录要多久，两种渲染（现在的 SwiftUI + TextKit，和 Metal 原型
-/// `AgentTranscriptMetalView`）比一比。读这台 Mac 的真实记录（只读），开关：
+/// 探针（默认跳过）：打开 Code 标签页的会话记录（Metal，`AgentTranscriptMetalView`）要多久。读这台 Mac 的真实记录（只读），开关：
 ///
 /// - `TEST_RUNNER_UTERM_CLAUDE_HISTORY_LOCAL=1` 才跑。
-/// - `TEST_RUNNER_UTERM_PROBE_RENDERER=metal` 用 Metal 原型，不给就是现在的渲染。开关经 `.defaultAppStorage` 交给一份
-///   一次性的设置，不动正式版的设置。
 ///
 /// 两个用例：
 /// - `testClickTimeline`：真的 `CodeTabView`，合成的鼠标点侧栏的行，量「松手 → 新记录的字出现」（字出现 = 记录的文字视图 /
@@ -57,19 +54,10 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         }
     }
 
-    private var usesMetal: Bool { ProcessInfo.processInfo.environment["UTERM_PROBE_RENDERER"] == "metal" }
-    private var rendererName: String { usesMetal ? "metal" : "swiftui" }
+    private let rendererName = "metal"
 
     private func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         (view as? T).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) }
-    }
-
-    /// 一次性的设置：开关按 `UTERM_PROBE_RENDERER` 设。
-    private func probeDefaults() throws -> (UserDefaults, String) {
-        let suite = "transcript-metal-probe-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.set(usesMetal, forKey: DefaultsKey.transcriptMetalRenderer)
-        return (defaults, suite)
     }
 
     /// 记录的字出现了没有：现在的渲染看有没有新建、有高度的文字视图；Metal 看文档的第一帧画了没有。
@@ -85,14 +73,11 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
     }
 
     private func textViews(in host: NSView) -> [NSView] {
-        usesMetal ? views(AgentTranscriptMetalView.self, in: host) : views(MarkdownTextView.self, in: host)
+        views(AgentTranscriptMetalView.self, in: host)
     }
 
     private func textShown(in host: NSView, watch: TextWatch) -> Bool {
-        if usesMetal {
-            return views(AgentTranscriptMetalView.self, in: host).contains { ($0.firstFrameTime ?? 0) > watch.since && $0.window != nil }
-        }
-        return views(MarkdownTextView.self, in: host).contains { !watch.old.contains(ObjectIdentifier($0)) && $0.frame.height > 0 }
+        views(AgentTranscriptMetalView.self, in: host).contains { ($0.firstFrameTime ?? 0) > watch.since && $0.window != nil }
     }
 
     private func sendMouse(_ type: NSEvent.EventType, window: NSWindow, at point: NSPoint) throws {
@@ -162,9 +147,11 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         defer { client.invalidate() }
         let source = AgentHistorySources.make(tools: AgentHistoryTool.allCases,
                                               provider: RemoteMacFileProvider.localShellAgent(client: client))
-        let (defaults, suite) = try probeDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         let model = AgentHistoryModel(source: source, preferredDirectory: nil, followsCurrentProject: false)
+        // 置顶存进一份一次性的设置，不动正式版的。
+        let suite = "transcript-metal-probe-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         model.pins = AgentHistoryPins(host: .local, defaults: defaults)
         await model.start()
         XCTAssertEqual(model.phase, .ready)
@@ -174,7 +161,6 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         let rect = NSRect(x: 0, y: 0, width: 1400, height: 900)
         let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: model) },
                                                        terminal: { _, _ in EmptyView() })
-            .defaultAppStorage(defaults)
             .frame(width: rect.width, height: rect.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, key: true, placement: .transparentOnScreen)
@@ -240,15 +226,12 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         defer { client.invalidate() }
         let source = AgentHistorySources.make(tools: AgentHistoryTool.allCases,
                                               provider: RemoteMacFileProvider.localShellAgent(client: client))
-        let (defaults, suite) = try probeDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         let model = AgentHistoryModel(source: source, preferredDirectory: nil, followsCurrentProject: false)
         await model.start()
         var waited = 0
         while model.files.isEmpty, waited < 200 { try await Task.sleep(for: .milliseconds(50)); waited += 1 }
         let rect = NSRect(x: 0, y: 0, width: 1100, height: 860)
         let host = NSHostingView(rootView: AgentHistoryTranscriptStack(history: model, onResume: { _ in })
-            .defaultAppStorage(defaults)
             .frame(width: rect.width, height: rect.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)

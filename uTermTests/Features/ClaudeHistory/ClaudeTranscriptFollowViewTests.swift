@@ -4,7 +4,7 @@ import XCTest
 @testable import uTerm
 
 /// 实时跟随在真视图里的滚动：停在底部时新内容来了跟着到底；往上翻着时不动位置（已有内容不跳）、底部亮「有新消息」。
-/// 对话挂在屏内透明窗口里（`ProbeWindow`），记录是手写的假数据。新的 Metal 记录（默认）和旧的记录视图（退路）各量一遍。
+/// 对话挂在屏内透明窗口里（`ProbeWindow`），记录是手写的假数据。
 @MainActor
 final class ClaudeTranscriptFollowViewTests: XCTestCase {
     private let root = "/home/user/.claude/projects"
@@ -29,15 +29,6 @@ final class ClaudeTranscriptFollowViewTests: XCTestCase {
     }
 
     func testFollowsAtBottomAndHoldsPositionWhenScrolledUp() async throws {
-        try await followsAtBottomAndHoldsPosition(metal: true)
-    }
-
-    /// 同上，旧的记录视图（关了 Metal 时的退路）。
-    func testOldViewFollowsAtBottomAndHoldsPositionWhenScrolledUp() async throws {
-        try await followsAtBottomAndHoldsPosition(metal: false)
-    }
-
-    private func followsAtBottomAndHoldsPosition(metal: Bool) async throws {
         var lines: [String] = []
         for turn in 0..<30 {
             lines.append(ClaudeFixture.userText("第 \(turn) 个问题：这一步该怎么做？", uuid: "u-\(turn)"))
@@ -53,19 +44,13 @@ final class ClaudeTranscriptFollowViewTests: XCTestCase {
         while !transcript.reachedStart { await transcript.loadEarlier() }
 
         let rect = NSRect(x: 0, y: 0, width: 760, height: 460)
-        let suite = "transcript-follow-view-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.set(metal, forKey: DefaultsKey.transcriptMetalRenderer)
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                               onResume: {})
-            .defaultAppStorage(defaults))
+                                                               onResume: {}))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
         await settle()
         let scroll = try XCTUnwrap(host.firstScrollView())
-        XCTAssertEqual(scroll.superview is AgentTranscriptMetalView, metal, "挂上去的不是要量的那种渲染")
         XCTAssertLessThan(distanceFromBottom(scroll), 4, "打开时停在最后一条")
 
         var turn = 100

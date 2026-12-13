@@ -285,7 +285,8 @@ final class AgentHistoryRecentTranscriptsTests: XCTestCase {
         XCTAssertFalse(Stack.holds(presented: second, current: failed, waitedOut: nil))
     }
 
-    /// 挂真的视图：读第一页之前只有「读取中」那一行、没有滚动视图，所以「右边有没有滚动视图」就是「画的是不是一份有内容的对话」。
+    /// 挂真的视图：读第一页之前 Metal 记录里只有最上那一行省略号（读屏念不出东西），所以「记录里有没有读屏念得出的项」
+    /// 就是「画的是不是一份有内容的对话」。
     func testDetailKeepsShowingContentAcrossAFastSwitchAndShowsLoadingAfterTheHoldLimit() async throws {
         let (model, sftp, files) = try await makeModel(count: 3)
         try await open(files[0], in: model)
@@ -295,6 +296,10 @@ final class AgentHistoryRecentTranscriptsTests: XCTestCase {
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
+        func showsContent() -> Bool {
+            guard let view = host.firstScrollView()?.superview as? AgentTranscriptMetalView else { return false }
+            return view.accessibilityChildrenForTesting.contains { $0 is NSAccessibilityElement }
+        }
         func settle() {
             host.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
@@ -302,7 +307,7 @@ final class AgentHistoryRecentTranscriptsTests: XCTestCase {
         settle()
         try await Task.sleep(for: .milliseconds(50))
         settle()
-        XCTAssertNotNil(host.firstScrollView(), "第一份对话挂上了")
+        XCTAssertTrue(showsContent(), "第一份对话挂上了")
 
         // 换一份，第一页还没回来：右边还是有内容的那份，不是「读取中」。
         await sftp.holdStat(files[1].path)
@@ -310,7 +315,7 @@ final class AgentHistoryRecentTranscriptsTests: XCTestCase {
         let second = try XCTUnwrap(model.transcript)
         settle()
         XCTAssertFalse(second.hasFirstPage)
-        XCTAssertNotNil(host.firstScrollView(), "新的一页没回来就换成了「读取中」：会闪")
+        XCTAssertTrue(showsContent(), "新的一页没回来就换成了「读取中」：会闪")
 
         // 很快回来了：直接换成新的那份。
         await sftp.releaseStat(files[1].path)
@@ -318,30 +323,30 @@ final class AgentHistoryRecentTranscriptsTests: XCTestCase {
         settle()
         try await Task.sleep(for: .milliseconds(50))
         settle()
-        XCTAssertNotNil(host.firstScrollView())
+        XCTAssertTrue(showsContent())
 
         // 读得慢（超过 `holdLimit`）：不一直停在旧的上面，露出「读取中」；回来之后照常显示。
         await sftp.holdStat(files[2].path)
         model.select(files[2])
         let third = try XCTUnwrap(model.transcript)
         settle()
-        XCTAssertNotNil(host.firstScrollView())
+        XCTAssertTrue(showsContent())
         try await Task.sleep(for: AgentHistoryTranscriptStack.holdLimit + .milliseconds(250))
         settle()
-        XCTAssertNil(host.firstScrollView(), "等过头了还垫着旧的：用户以为点了没反应")
+        XCTAssertFalse(showsContent(), "等过头了还垫着旧的：用户以为点了没反应")
         await sftp.releaseStat(files[2].path)
         await waitUntil { third.hasFirstPage }
         settle()
         try await Task.sleep(for: .milliseconds(50))
         settle()
-        XCTAssertNotNil(host.firstScrollView())
+        XCTAssertTrue(showsContent())
 
         // 切回看过的那份：内容当场就在。
         model.select(files[0])
         settle()
         try await Task.sleep(for: .milliseconds(50))
         settle()
-        XCTAssertNotNil(host.firstScrollView())
+        XCTAssertTrue(showsContent())
         XCTAssertTrue(try XCTUnwrap(model.transcript).hasFirstPage)
     }
 }

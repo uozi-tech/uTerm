@@ -30,13 +30,8 @@ final class AgentTranscriptMetalSurroundingsTests: XCTestCase {
 
     private func mount(_ transcript: AgentTranscriptModel) async throws -> (NSWindow, AgentTranscriptMetalView, NSScrollView) {
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let suite = "transcript-metal-surroundings-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.set(true, forKey: DefaultsKey.transcriptMetalRenderer)
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                               onResume: {})
-            .defaultAppStorage(defaults))
+                                                               onResume: {}))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         try await Task.sleep(for: .milliseconds(600))

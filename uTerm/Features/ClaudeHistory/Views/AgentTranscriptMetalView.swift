@@ -4,8 +4,7 @@ import QuartzCore
 import SwiftUI
 import UDesignKit
 
-/// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，只 Mac）。开关
-/// `DefaultsKey.transcriptMetalRenderer`（默认开、设置里没有，`defaults write` 关掉），关着时是旧的 `AgentTranscriptMessages`。
+/// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core，只 Mac；iOS 还是 `AgentTranscriptMessages`，阶段 5 换）。
 ///
 /// 文档由 `AgentTranscriptDocument` 拼；这里只管宿主：`NSScrollView` 里一块和页面一样高的空视图（`TranscriptPageArea`）
 /// 接鼠标、给滚动条一个高度，上面盖一块和视口一样大的 `CAMetalLayer`（`TranscriptPageCanvas`）跟着滚动挪，核心往里画当前那一屏。

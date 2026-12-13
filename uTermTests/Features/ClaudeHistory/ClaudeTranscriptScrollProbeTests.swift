@@ -68,23 +68,18 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
     }
 
 
-    /// `metal`：记录交给 Metal 原型（`AgentTranscriptMetalView`）画，开关经一份一次性的设置交给 `AgentTranscriptPane`。
-    private func mount(_ transcript: AgentTranscriptModel, metal: Bool = false) async throws -> (NSWindow, NSScrollView) {
+    /// 记录交给 Metal（`AgentTranscriptMetalView`）画，画布的画面留着、读得回来（量画面用）。
+    private func mount(_ transcript: AgentTranscriptModel) async throws -> (NSWindow, NSScrollView) {
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let suite = "transcript-scroll-probe-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.set(metal, forKey: DefaultsKey.transcriptMetalRenderer)
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        TranscriptMetalLayer.readableForTests = metal
+        TranscriptMetalLayer.readableForTests = true
         addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
         let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                               onResume: {})
-            .defaultAppStorage(defaults))
+                                                               onResume: {}))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         try? await Task.sleep(for: .milliseconds(800))
         let scroll = try XCTUnwrap(host.firstScrollView())
-        XCTAssertEqual(scroll.superview is AgentTranscriptMetalView, metal, "挂上去的不是要量的那种渲染")
+        XCTAssertTrue(scroll.superview is AgentTranscriptMetalView, "挂上去的不是 Metal 记录")
         return (window, scroll)
     }
 
@@ -97,24 +92,9 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
 
     // MARK: 画面
 
-    /// 截滚动视图左边一条，每一行（点）压成两个数：墨量与按横坐标加权的墨量。正文是左对齐的，这一条里几乎每行都有字。
+    /// 视口左边一条，每一行（点）压成两个数：墨量与按横坐标加权的墨量。正文是左对齐的，这一条里几乎每行都有字。
     private func rowSignature(_ scroll: NSScrollView) -> [(ink: Double, weighted: Double)] {
-        if let metal = scroll.superview as? AgentTranscriptMetalView { return metalRowSignature(metal) }
-        let rect = NSRect(x: 18, y: 0, width: 320, height: scroll.bounds.height)
-        guard let rep = scroll.bitmapImageRepForCachingDisplay(in: rect) else { return [] }
-        scroll.cacheDisplay(in: rect, to: rep)
-        let scale = Double(rep.pixelsHigh) / Double(rect.height)
-        return (0 ..< Int(rect.height)).map { row in
-            let y = Int(Double(row) * scale)
-            var ink = 0.0, weighted = 0.0
-            for x in stride(from: 0, to: rep.pixelsWide, by: 6) {
-                guard let c = rep.colorAt(x: x, y: y) else { continue }
-                let v = 1 - (c.redComponent + c.greenComponent + c.blueComponent) / 3
-                ink += v
-                weighted += v * Double(x % 97) / 40
-            }
-            return (ink, weighted)
-        }
+        (scroll.superview as? AgentTranscriptMetalView).map(metalRowSignature) ?? []
     }
 
     /// Metal 画的那一帧（`cacheDisplay` 拍不到）：读回核心最后取的画面，同一条（左边 18～338pt），按不透明度算墨量。
@@ -387,23 +367,6 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         for line in reading.log.prefix(24) { print("[transcript-scroll]   \(line)") }
     }
 
-    /// 真实 AX 树里按标题找按钮（懒栈的行挂在 `AccessibilityLazyLayoutNode` 下，要走 `AnyObject` 动态派发）。
-    private func axButton(titled title: String, in root: NSView) -> AnyObject? {
-        var out: AnyObject?
-        var visited = 0
-        func find(_ node: Any) {
-            guard out == nil, visited < 20_000 else { return }
-            visited += 1
-            let element = node as AnyObject
-            let texts = [element.accessibilityLabel?(), element.accessibilityTitle?()].compactMap { $0 }
-            if texts.contains(where: { $0.contains(title) }) { out = element; return }
-            for child in (element.accessibilityChildren?() ?? []) { find(child) }
-            if out == nil, let view = node as? NSView { view.subviews.forEach(find) }
-        }
-        find(root)
-        return out
-    }
-
     // MARK: 用例
 
     /// 打开一份对话（挂上去到第一屏画完）要多久：每段 Markdown 改成在 body 里同步解析之后，这一下多付了解析的钱。
@@ -434,17 +397,8 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
 
     /// 打开时停在最后一条，往回翻一长段、再往下翻回来：画面要跟着手指走，不跳、不倒退、不整屏换。
     func testScrollFollowsFingersWithoutJumps() async throws {
-        try await scrollFollowsFingers(metal: false)
-    }
-
-    /// 同上，Metal 原型（markdown-core 整份一个文档）。
-    func testMetalScrollFollowsFingersWithoutJumps() async throws {
-        try await scrollFollowsFingers(metal: true)
-    }
-
-    private func scrollFollowsFingers(metal: Bool) async throws {
         let transcript = try await makeTranscript(turns: 30)
-        let (window, scroll) = try await mount(transcript, metal: metal)
+        let (window, scroll) = try await mount(transcript)
         defer { window.orderOut(nil) }
         XCTAssertTrue(ProbeWindow.blindsRealMouse(window))
         print("[transcript-scroll] items \(transcript.items.count) document \(Int(scroll.documentView?.bounds.height ?? 0))")
@@ -467,7 +421,7 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
     func testMetalLoadingEarlierPagesWhileScrollingStaysSmooth() async throws {
         let transcript = try await makeTranscript(turns: 60, loadsAll: false, outputBytes: 12_000)
         XCTAssertFalse(transcript.reachedStart, "要有更早的页可加")
-        let (window, scroll) = try await mount(transcript, metal: true)
+        let (window, scroll) = try await mount(transcript)
         defer { window.orderOut(nil) }
         let count = transcript.items.count
         let toTop = await replay((0 ..< 40).map { _ in stroke(direction: 1, peak: 240, events: 10) }, on: scroll, window: window,
@@ -480,45 +434,5 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         XCTAssertEqual(toTop.reversals, 0)
         XCTAssertEqual(toTop.jumps, 0)
         XCTAssertEqual(toTop.unmatched, 0)
-    }
-
-    /// 只读了最后一页、翻到顶上再往前加一页（同「加载更早的消息」，这里直接调模型）：已经在看的内容不动，接着往回翻也不跳。
-    func testLoadingEarlierPageKeepsPositionAndStaysSmooth() async throws {
-        let transcript = try await makeTranscript(turns: 60, loadsAll: false, outputBytes: 12_000)
-        XCTAssertFalse(transcript.reachedStart, "要有更早的页可加")
-        let (window, scroll) = try await mount(transcript)
-        defer { window.orderOut(nil) }
-
-        let toTop = await replay((0 ..< 40).map { _ in stroke(direction: 1, peak: 240, events: 10) }, on: scroll, window: window)
-        report("翻到顶", toTop)
-        XCTAssertLessThan(topOffset(scroll), 1, "没翻到顶")
-        XCTAssertEqual(toTop.jumps, 0, "翻到顶的路上画面跳了")
-        XCTAssertEqual(toTop.unmatched, 0, "翻到顶的路上画面整屏换了")
-
-        // 顶上的回弹落定了再截。
-        try? await Task.sleep(for: .milliseconds(800))
-        let before = rowSignature(scroll)
-        let count = transcript.items.count
-        // 走真按钮（`loadEarlier` 那条路记下原来最上面那条、加完滚回它）。AX 树一打开就关不掉，所以放在量完滚动之后。
-        AccessibilityTreeForTests.enable(for: self)
-        try? await Task.sleep(for: .milliseconds(300))
-        let button = try XCTUnwrap(axButton(titled: "加载更早的消息", in: try XCTUnwrap(window.contentView)),
-                                   "找不到「加载更早的消息」")
-        XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
-        try? await Task.sleep(for: .milliseconds(800))
-        window.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThan(transcript.items.count, count, "没加上更早的一页")
-        let shift = visualShift(before, rowSignature(scroll))
-        print("[transcript-scroll] 加一页 \(count)→\(transcript.items.count) 条，画面走了 \(shift.map { "\($0)" } ?? "整屏换")，top \(Int(topOffset(scroll)))")
-        // 按钮那条路是 `scrollTo(原来最上面那条, anchor: .top)`：它顶到视口顶边，原来压在它上面的按钮那一截（约 80pt）让出去，
-        // 画面整体上移这一截，是设计如此；要防的是整屏换到别处（改前懒栈新加的行先按空文档量高，加完再长）。
-        let moved = try XCTUnwrap(shift, "往前加了一页，画面整屏换到了别处")
-        XCTAssertLessThanOrEqual(abs(moved), 100, "往前加了一页，正在看的内容挪远了")
-
-        let more = await replay((0 ..< 8).map { _ in stroke(direction: 1) }, on: scroll, window: window)
-        report("加页后接着往回翻", more)
-        XCTAssertEqual(more.reversals, 0)
-        XCTAssertEqual(more.jumps, 0)
-        XCTAssertEqual(more.unmatched, 0)
     }
 }
