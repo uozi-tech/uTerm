@@ -1,5 +1,6 @@
 import AppKit
 import CoreVideo
+import QuartzCore
 import MarkdownCore
 
 /// 会话记录 Metal 文档（`AgentTranscriptMetalView`）的画帧循环：显示器每刷新一次，在显示链接的线程上画一帧，不占主线程。
@@ -27,6 +28,9 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
     nonisolated(unsafe) private var idleTicks = 0
     nonisolated(unsafe) private var windowFramePending = false
     nonisolated(unsafe) private var lastRevision = -1
+    /// 最后画完的那一帧的位置；每帧画了多久（毫秒，最近 4096 帧）。测试用。
+    nonisolated(unsafe) private var drawnY = Double.nan
+    nonisolated(unsafe) private var durations: [Double] = []
     /// 一整帧从取位置到画完都拿着：链接的一帧和主线程的一帧不同时画。
     private let frameLock = NSLock()
 
@@ -72,6 +76,31 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         start()
     }
 
+    /// 画面已经是这个位置、没有等着画的帧（测试读回像素前等它）。
+    func hasDrawn(at y: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !wantsFrame && !windowFramePending && abs(drawnY - y) < 0.5
+    }
+
+    /// 取走记下的每帧耗时（毫秒）。
+    func takeDrawDurations() -> [Double] {
+        lock.lock()
+        defer { lock.unlock() }
+        let taken = durations
+        durations = []
+        return taken
+    }
+
+    private func record(y: Double, since start: CFTimeInterval) {
+        let ms = (CACurrentMediaTime() - start) * 1000
+        lock.lock()
+        drawnY = y
+        if durations.count >= 4096 { durations.removeFirst(1024) }
+        durations.append(ms)
+        lock.unlock()
+    }
+
     /// 在主线程上马上画一帧（先跑 `before`，它可以给出要画的位置），跟着这一轮的事务上屏。返回画的位置。
     @discardableResult
     func frameNow(at offset: Double, before: (() -> Double?)? = nil) -> Double {
@@ -84,7 +113,9 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         lock.lock()
         scrollY = y
         lock.unlock()
+        let start = CACurrentMediaTime()
         autoreleasepool { mdcore_draw_with_window(ctx, y) }
+        record(y: y, since: start)
         lock.lock()
         let firstOfTurn = !windowFramePending
         windowFramePending = true
@@ -155,7 +186,9 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         idleTicks = 0
         let y = scrollY
         lock.unlock()
+        let start = CACurrentMediaTime()
         autoreleasepool { mdcore_draw(ctx, y) }
+        record(y: y, since: start)
         let revision = mdcore_layout_revision(ctx)
         lock.lock()
         let changed = revision != lastRevision

@@ -55,6 +55,8 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
         func update(transcript: AgentTranscriptModel, items: [AgentTranscriptItem]) {
             let id = ObjectIdentifier(transcript)
             guard id != transcriptID || items != self.items, let view else { return }
+            let start = CACurrentMediaTime()
+            defer { view.updateDurations.append((CACurrentMediaTime() - start) * 1000) }
             let isNew = id != transcriptID
             let expanded = isNew ? [] : document?.expanded ?? []
             self.transcript = transcript
@@ -93,7 +95,7 @@ final class AgentTranscriptMetalView: NSView {
     /// 核心的渲染器。`deinit` 里要读，所以是 unsafe。
     nonisolated(unsafe) private var ctx: UnsafeMutableRawPointer?
     nonisolated(unsafe) private var renderLoop: AgentTranscriptRenderLoop!
-    private let scrollView = NSScrollView()
+    private let scrollView = TranscriptScrollView()
     fileprivate let page = TranscriptPageArea()
     private let canvas = TranscriptPageCanvas()
     private(set) var hasDocument = false
@@ -119,6 +121,13 @@ final class AgentTranscriptMetalView: NSView {
     var pasteboard: NSPasteboard = .general
     /// 核心画的那一层（测试读回像素用）。
     var canvasLayer: TranscriptMetalLayer { canvas.metalLayer }
+
+    /// 画面已经画到当前滚动位置（测试读回像素前等它）。
+    var frameIsCurrent: Bool { renderLoop.hasDrawn(at: scrollY) }
+    /// 每次换上新条目（拼文档 + 交给核心 + 主线程上画的那一帧）在主线程上花了多久（毫秒），测试用。
+    var updateDurations: [Double] = []
+    /// 取走画帧循环记下的每帧耗时（毫秒），测试用。
+    func takeDrawDurations() -> [Double] { renderLoop.takeDrawDurations() }
 
     /// 核心手里的 Markdown 原文。
     var sourceText: String {
@@ -151,10 +160,14 @@ final class AgentTranscriptMetalView: NSView {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.automaticallyAdjustsContentInsets = false
+        // 滚到头不回弹（2026-12-12 用户要求，同现在的记录与 Markdown 预览）。
+        scrollView.verticalScrollElasticity = .none
+        scrollView.horizontalScrollElasticity = .none
         scrollView.documentView = page
         page.addSubview(canvas)
         addSubview(scrollView)
         placeCanvas()
+        scrollView.onUserScroll = { [weak self] in self?.userScrolled = true }
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(pageDidScroll),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
@@ -454,6 +467,16 @@ extension AgentTranscriptMetalView: NSMenuItemValidation {
     }
 }
 
+/// 记下用户自己滚过：滚轮事件（鼠标滚轮没有 phase，系统不发 `willStartLiveScroll`，只靠那个通知的话鼠标翻到顶不往前读）。
+private final class TranscriptScrollView: NSScrollView {
+    var onUserScroll: (() -> Void)?
+
+    override func scrollWheel(with event: NSEvent) {
+        onUserScroll?()
+        super.scrollWheel(with: event)
+    }
+}
+
 /// 画布：一块 `CAMetalLayer`，核心往里画。不接鼠标（下面的页面接）。
 private final class TranscriptPageCanvas: NSView {
     override var isFlipped: Bool { true }
@@ -475,6 +498,10 @@ private final class TranscriptPageCanvas: NSView {
 
     override func makeBackingLayer() -> CALayer {
         let layer = TranscriptMetalLayer()
+        if TranscriptMetalLayer.readableForTests {
+            layer.framebufferOnly = false
+            layer.keepsLastDrawable = true
+        }
         // 三个：屏上一个、合成器手里一个、正在画的一个（上游实测两个时滚动每帧都要等）。
         layer.maximumDrawableCount = 3
         layer.isOpaque = false
@@ -538,6 +565,8 @@ private final class TranscriptPageArea: NSView {
 
 /// 画布的层。测试要读回画出来的像素时打开 `keepsLastDrawable`（再把 `framebufferOnly` 关掉），记下核心最后取的那个画面。
 nonisolated final class TranscriptMetalLayer: CAMetalLayer {
+    /// 之后新建的画布一开始就可读回（测试经 SwiftUI 挂视图、拿不到建好之前的层时用）。
+    nonisolated(unsafe) static var readableForTests = false
     nonisolated(unsafe) var keepsLastDrawable = false
     nonisolated(unsafe) private(set) var lastDrawable: (any CAMetalDrawable)?
 
