@@ -903,6 +903,8 @@ mdcore_set_style :: proc "c" (handle: rawptr, style: ^base.Style) {
 	}
 	style_release(&ctx.style)
 	ctx.style = fresh
+	// uTerm patch #4.
+	ctx.gpu.glyph_weight = f32(max(fresh.glyph_weight, 0))
 	ctx.layout_valid = false
 }
 

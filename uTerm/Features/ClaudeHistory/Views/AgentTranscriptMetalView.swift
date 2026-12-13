@@ -324,6 +324,17 @@ final class AgentTranscriptMetalView: NSView {
     /// 这一次触控板手势是横着滚哪一块（手势开始时按方向定下，之后连惯性都照它走）；nil = 竖着滚。
     private var sidewaysGesture: Int?
 
+    /// 字画得重多少（核心补丁 #4，`mdcore_style.glyph_weight`）：核心不做字体平滑、按灰度覆盖率画，同样的字重看着比
+    /// AppKit 画的细；2026-12-13 用户报「字体可以稍微加粗一点点」。中日韩字（苹方常规与中等之间没有别的档）一起加粗。
+    nonisolated static let defaultGlyphWeight = 0.25
+    var glyphWeight = AgentTranscriptMetalView.defaultGlyphWeight {
+        didSet {
+            guard glyphWeight != oldValue else { return }
+            styleIsStale = true
+            needsLayout = true
+        }
+    }
+
     /// 页面变高时停在底上的跟着到底（行内图要了尺寸、接上了新消息、排准了估高的部分）。从命中处打开、后面还没读完时关着：
     /// 往后读了一页不把视口拽到底（同现在的记录的 `AgentTranscriptGrowthAnchor`）。
     var keepsEndOnGrowth = true
@@ -901,6 +912,7 @@ final class AgentTranscriptMetalView: NSView {
         style.token_hover = style.selection
         // 你说的话的气泡（核心补丁 #2）：垫这一栏的底色（不透明，描边才画满一圈），同现在的记录只描边、不铺灰底。
         style.bubble = resolved(NSColor(UD.card))
+        style.glyph_weight = glyphWeight
         style.body_font = UnsafeRawPointer(Unmanaged.passUnretained(body).toOpaque())
         style.bold_font = UnsafeRawPointer(Unmanaged.passUnretained(bold).toOpaque())
         style.heading_font = UnsafeRawPointer(Unmanaged.passUnretained(heading).toOpaque())

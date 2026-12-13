@@ -55,6 +55,12 @@ Markdown 核心：Odin 写的，md4c 解析 + CoreText 排版 + Metal 画字，C
   会话记录拿它垫搜索命中那一条的底色（画在画布下面，不挤动排版）、把命中那一条滚到视口中间。实现照 `heading_top`：
   `block_at_offset` 找头尾两块、`lay_out_block` 两块都排完再读位置（排后一块可能挪动前一块）。
 
+- **0004 `transcript-glyph-weight`**（`src/renderer/shaders/quad.metal`、`src/renderer/metal_darwin.odin`、`src/base/base.odin`、
+  `src/mdcore.odin`、`include/mdcore.h`）：样式新加 `glyph_weight`，灰度字形（不含彩色 emoji）每个像素的覆盖率取
+  `1 / (1 + glyph_weight)` 次方，笔画边缘深一点、字稍粗一点，拉丁字母和中日韩字一起（苹方常规与中等之间没有别的档，
+  靠字重做不到「一点点」）。核心不做字体平滑、按覆盖率画，同样的字重看着比 AppKit 画的细；2026-12-13 用户报
+  「字体可以稍微加粗一点点」，宿主给 0.25。值经 `Uniforms.fade.y`（原来没用）进着色器，0 = 原样。
+
 `build.sh` 其余原样用：它本来就按环境变量 `ARCHS`、`MACOSX_DEPLOYMENT_TARGET` 编，输出目录由参数给；单架构时它出的是只含一个架构的
 胖文件，`build-mdcore.sh` 拆回普通静态库。
 

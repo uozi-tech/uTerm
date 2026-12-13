@@ -197,6 +197,48 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         XCTAssertEqual(view.contextMenuForTesting(at: point)?.items.map(\.title), ["拷贝"])
     }
 
+    /// 字画得重一点（核心补丁 #4，2026-12-13 用户报「字体可以稍微加粗一点点」）：同一页，默认字重比不加时墨多，
+    /// 又不是粗一档（多出来的在一成以内）。
+    /// 核心最后画的那一帧所有像素的不透明度加起来（墨有多少）。
+    private func alphaSum(_ layer: TranscriptMetalLayer) throws -> Double {
+        let texture = try XCTUnwrap(layer.lastDrawable?.texture)
+        let device = try XCTUnwrap(layer.device)
+        let rowBytes = texture.width * 4
+        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
+        let commands = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())
+        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                  destinationBytesPerImage: rowBytes * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
+        return stride(from: 3, to: rowBytes * texture.height, by: 4).reduce(0.0) { $0 + Double(pixels[$1]) }
+    }
+
+    func testGlyphWeightDrawsSlightlyHeavierText() async throws {
+        func ink(weight: Double) async throws -> Double {
+            let view = AgentTranscriptMetalView(frame: .zero)
+            view.glyphWeight = weight
+            view.canvasLayer.framebufferOnly = false
+            view.canvasLayer.keepsLastDrawable = true
+            let window = host(view)
+            defer { window.orderOut(nil) }
+            let layout = AgentTranscriptLayout(items: items(answers: 2))
+            view.setMarkdown(AgentTranscriptDocument(rows: layout.rows).markdown, isNewDocument: true, scrollsToEnd: true)
+            try await Task.sleep(for: .milliseconds(300))
+            return try alphaSum(view.canvasLayer)
+        }
+        let plain = try await ink(weight: 0)
+        let heavier = try await ink(weight: AgentTranscriptMetalView.defaultGlyphWeight)
+        print("[metal-weight] 不加 \(plain)，默认 \(heavier)，多 \(String(format: "%.1f", (heavier / plain - 1) * 100))%")
+        XCTAssertGreaterThan(plain, 0)
+        XCTAssertGreaterThan(heavier, plain * 1.02, "默认字重没让字重一点")
+        XCTAssertLessThan(heavier, plain * 1.15, "加得太多，不是「一点点」")
+    }
+
     /// 比一栏宽的表格、没折行的长代码行能横着滚（2026-12-13 用户报表格超宽时滚不动）：触控板横着划、Shift + 滚轮
     /// 落在块上就横着滚那一块，到头停住；竖着划照旧竖着滚，不被块截走。
     func testWideTableAndLongCodeScrollSideways() async throws {
@@ -248,8 +290,14 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         guard let directory = ProcessInfo.processInfo.environment["UTERM_METAL_SHOT_DIR"] else {
             throw XCTSkip("没设 UTERM_METAL_SHOT_DIR")
         }
-        for dark in [false, true] {
+        // `UTERM_METAL_GLYPH_WEIGHTS=0,0.2,0.35` 各出一张浅色的比字重（文件名带字重）。
+        let weights = ProcessInfo.processInfo.environment["UTERM_METAL_GLYPH_WEIGHTS"]?
+            .split(separator: ",").compactMap { Double($0) }
+        let runs: [(dark: Bool, weight: Double?)] = weights.map { $0.map { (false, Optional($0)) } }
+            ?? [(false, nil), (true, nil)]
+        for (dark, weight) in runs {
             let view = AgentTranscriptMetalView(frame: .zero)
+            if let weight { view.glyphWeight = weight }
             view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.canvasLayer.framebufferOnly = false
             view.canvasLayer.keepsLastDrawable = true
@@ -303,7 +351,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
                                               bytesPerRow: rowBytes, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-            let url = URL(fileURLWithPath: directory.isEmpty ? NSTemporaryDirectory() : directory).appendingPathComponent("transcript-metal\(dark ? "-dark" : "").png")
+            let url = URL(fileURLWithPath: directory.isEmpty ? NSTemporaryDirectory() : directory).appendingPathComponent("transcript-metal\(dark ? "-dark" : "")\(weight.map { "-w\($0)" } ?? "").png")
             let rep = NSBitmapImageRep(cgImage: image)
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
             print("[metal-shot] \(url.path)")

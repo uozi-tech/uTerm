@@ -15,7 +15,7 @@ struct Instance {
 struct Uniforms {
     float2 viewport;       // px
     float2 scroll;         // px, from the origin of the display list
-    float2 fade;           // x: how much of each quad shows, 0 to 1; y: not used
+    float2 fade;           // x: how much of each quad shows, 0 to 1; y: uTerm patch #4, the weight of the gray glyphs
 };
 
 struct VOut {
@@ -30,6 +30,7 @@ struct VOut {
     uint corners [[flat]];
     uint kind [[flat]];
     float fade [[flat]];
+    float weight [[flat]];     // uTerm patch #4
 };
 
 vertex VOut vs_main(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -52,6 +53,7 @@ vertex VOut vs_main(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.corners = i.kind == 0 ? uint(i.uvsize.y) : 0;
     o.kind = i.kind;
     o.fade = u.fade.x;
+    o.weight = u.fade.y;
     return o;
 }
 
@@ -60,7 +62,12 @@ fragment float4 fs_main(VOut in [[stage_in]],
                         texture2d<float> color [[texture(1)]],
                         texture2d<float> picture [[texture(2)]]) {
     if (in.kind == 1) {
-        float a = gray.read(uint2(in.uv)).r * in.color.a;
+        float coverage = gray.read(uint2(in.uv)).r;
+        // uTerm patch #4: the edges of the strokes darker, the text a little bolder.
+        if (in.weight > 0.0) {
+            coverage = pow(coverage, 1.0 / (1.0 + in.weight));
+        }
+        float a = coverage * in.color.a;
         return float4(in.color.rgb * a, a) * in.fade;
     }
     if (in.kind == 2) {

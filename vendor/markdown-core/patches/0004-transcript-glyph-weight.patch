@@ -1,0 +1,110 @@
+--- a/include/mdcore.h
++++ b/include/mdcore.h
+@@ -104,6 +104,11 @@
+     // hidden, the line of code_border around it, and round corners of 18
+     // points. Opaque, so the line goes all around. Alpha 0: code_block.
+     mdcore_color bubble;
++    // uTerm patch #4: how much heavier the text is drawn, 0 for as the font
++    // has it. The coverage of each pixel of a glyph (not of an emoji) goes
++    // to the power 1 / (1 + glyph_weight): the edges of the strokes get
++    // darker, and all text a little bolder (0.2: a little).
++    double glyph_weight;
+ } mdcore_style;
+ 
+ // Sets the reader style. Call mdcore_resize after it to lay the document
+--- a/src/base/base.odin
++++ b/src/base/base.odin
+@@ -145,6 +145,12 @@
+ 	// transcript (`layout.bubble_card`), with the line of `code_border`
+ 	// around it. Alpha 0: `code_block`.
+ 	bubble:          Color,
++	// uTerm patch #4: how much heavier the text is drawn, 0 for as the
++	// font has it: the shader takes the coverage of a pixel of a glyph to
++	// the power 1 / (1 + this), so the edges of each stroke get darker
++	// and the text a little bolder, Latin and CJK alike (PingFang has no
++	// weight between Regular and Medium).
++	glyph_weight:    f64,
+ }
+ 
+ // Sizes that follow the body size, as in the app's reader style sheet.
+--- a/src/mdcore.odin
++++ b/src/mdcore.odin
+@@ -903,6 +903,8 @@
+ 	}
+ 	style_release(&ctx.style)
+ 	ctx.style = fresh
++	// uTerm patch #4.
++	ctx.gpu.glyph_weight = f32(max(fresh.glyph_weight, 0))
+ 	ctx.layout_valid = false
+ }
+ 
+--- a/src/renderer/metal_darwin.odin
++++ b/src/renderer/metal_darwin.odin
+@@ -25,7 +25,7 @@
+ Uniforms :: struct {
+ 	viewport: [2]f32,
+ 	scroll:   [2]f32,
+-	fade:     [2]f32, // x: how much of each quad shows, 0 to 1; y: not used
++	fade:     [2]f32, // x: how much of each quad shows, 0 to 1; y: uTerm patch #4, the weight of the gray glyphs
+ }
+ 
+ // A frame that shows a part of the page moved up: the page from `cut`
+@@ -136,6 +136,8 @@
+ 
+ Renderer :: struct {
+ 	layer:         ^CA.MetalLayer,
++	// uTerm patch #4: `Style.glyph_weight`, for the shader (`Uniforms.fade.y`).
++	glyph_weight:  f32,
+ 	width, height: f32, // points
+ 	scale:         f32,
+ 	page_width:    f32, // points from the left that the page is drawn in
+@@ -553,7 +555,7 @@
+ 			uniforms := Uniforms {
+ 				viewport = {f.width * f.scale, f.height * f.scale},
+ 				scroll   = {0, band.scroll},
+-				fade     = {1, 0},
++				fade     = {1, f.glyph_weight},
+ 			}
+ 			MTL.RenderCommandEncoder_setScissorRects_slice(enc, {MTL.ScissorRect{y = band.y, width = width, height = band.end - band.y}})
+ 			enc->setVertexBytes(&uniforms, size_of(Uniforms), 1)
+--- a/src/renderer/shaders/quad.metal
++++ b/src/renderer/shaders/quad.metal
+@@ -15,7 +15,7 @@
+ struct Uniforms {
+     float2 viewport;       // px
+     float2 scroll;         // px, from the origin of the display list
+-    float2 fade;           // x: how much of each quad shows, 0 to 1; y: not used
++    float2 fade;           // x: how much of each quad shows, 0 to 1; y: uTerm patch #4, the weight of the gray glyphs
+ };
+ 
+ struct VOut {
+@@ -30,6 +30,7 @@
+     uint corners [[flat]];
+     uint kind [[flat]];
+     float fade [[flat]];
++    float weight [[flat]];     // uTerm patch #4
+ };
+ 
+ vertex VOut vs_main(uint vid [[vertex_id]], uint iid [[instance_id]],
+@@ -52,6 +53,7 @@
+     o.corners = i.kind == 0 ? uint(i.uvsize.y) : 0;
+     o.kind = i.kind;
+     o.fade = u.fade.x;
++    o.weight = u.fade.y;
+     return o;
+ }
+ 
+@@ -60,7 +62,12 @@
+                         texture2d<float> color [[texture(1)]],
+                         texture2d<float> picture [[texture(2)]]) {
+     if (in.kind == 1) {
+-        float a = gray.read(uint2(in.uv)).r * in.color.a;
++        float coverage = gray.read(uint2(in.uv)).r;
++        // uTerm patch #4: the edges of the strokes darker, the text a little bolder.
++        if (in.weight > 0.0) {
++            coverage = pow(coverage, 1.0 / (1.0 + in.weight));
++        }
++        float a = coverage * in.color.a;
+         return float4(in.color.rgb * a, a) * in.fade;
+     }
+     if (in.kind == 2) {

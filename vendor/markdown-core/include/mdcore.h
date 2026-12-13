@@ -104,6 +104,11 @@ typedef struct {
     // hidden, the line of code_border around it, and round corners of 18
     // points. Opaque, so the line goes all around. Alpha 0: code_block.
     mdcore_color bubble;
+    // uTerm patch #4: how much heavier the text is drawn, 0 for as the font
+    // has it. The coverage of each pixel of a glyph (not of an emoji) goes
+    // to the power 1 / (1 + glyph_weight): the edges of the strokes get
+    // darker, and all text a little bolder (0.2: a little).
+    double glyph_weight;
 } mdcore_style;
 
 // Sets the reader style. Call mdcore_resize after it to lay the document

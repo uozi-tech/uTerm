@@ -25,7 +25,7 @@ foreign libobjc {
 Uniforms :: struct {
 	viewport: [2]f32,
 	scroll:   [2]f32,
-	fade:     [2]f32, // x: how much of each quad shows, 0 to 1; y: not used
+	fade:     [2]f32, // x: how much of each quad shows, 0 to 1; y: uTerm patch #4, the weight of the gray glyphs
 }
 
 // A frame that shows a part of the page moved up: the page from `cut`
@@ -136,6 +136,8 @@ PICTURES_KEPT :: 64 * 1024 * 1024
 
 Renderer :: struct {
 	layer:         ^CA.MetalLayer,
+	// uTerm patch #4: `Style.glyph_weight`, for the shader (`Uniforms.fade.y`).
+	glyph_weight:  f32,
 	width, height: f32, // points
 	scale:         f32,
 	page_width:    f32, // points from the left that the page is drawn in
@@ -553,7 +555,7 @@ frame_draw :: proc(f: ^Frame, with_window: bool, drawable: Drawable) {
 			uniforms := Uniforms {
 				viewport = {f.width * f.scale, f.height * f.scale},
 				scroll   = {0, band.scroll},
-				fade     = {1, 0},
+				fade     = {1, f.glyph_weight},
 			}
 			MTL.RenderCommandEncoder_setScissorRects_slice(enc, {MTL.ScissorRect{y = band.y, width = width, height = band.end - band.y}})
 			enc->setVertexBytes(&uniforms, size_of(Uniforms), 1)

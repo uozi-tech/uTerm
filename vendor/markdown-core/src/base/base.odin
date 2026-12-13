@@ -145,6 +145,12 @@ Style :: struct {
 	// transcript (`layout.bubble_card`), with the line of `code_border`
 	// around it. Alpha 0: `code_block`.
 	bubble:          Color,
+	// uTerm patch #4: how much heavier the text is drawn, 0 for as the
+	// font has it: the shader takes the coverage of a pixel of a glyph to
+	// the power 1 / (1 + this), so the edges of each stroke get darker
+	// and the text a little bolder, Latin and CJK alike (PingFang has no
+	// weight between Regular and Medium).
+	glyph_weight:    f64,
 }
 
 // Sizes that follow the body size, as in the app's reader style sheet.
