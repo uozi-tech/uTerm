@@ -21,10 +21,15 @@
    `libmdcore.a`。M5 Pro 上约 50 秒。
 3. 单架构时把 `build.sh` 出的胖文件拆回普通静态库（`lipo -thin`）。
 4. 核对 `mdcore.h` 里声明的每个 `mdcore_*` 在库里都有定义。
-5. 头文件和 `module.modulemap` 放进 `Headers/MDCore/`，`xcodebuild -create-xcframework` 出 `MDCore.xcframework`，装进
+5. iOS（上游没有，脚本里照 `build.sh` 的步骤编）：真机（`iphoneos`）、模拟器（`iphonesimulator`）各一份，最低系统是清单的
+   `ios_deployment_target`。着色器用那个平台的 SDK 编（macOS 的 metallib 在 iOS 上读不了），`odin build -subtarget:iphone` /
+   `iphonesimulator`，md4c 用那个平台的 clang 编；公式库没有 iOS 版（本机的 cargo 没有 iOS 的标准库），换成
+   `scripts/mdcore/math_stub.c`：排版一律失败、失败说明是公式源码，iOS 上公式画成 LaTeX 原文。两份各约 1 分钟。
+6. 头文件和 `module.modulemap` 放进 `Headers/MDCore/`，`xcodebuild -create-xcframework` 把三份（macos-arm64、ios-arm64、
+   ios-arm64-simulator）出成一个 `MDCore.xcframework`，装进
    `Packages/MarkdownCore/BinaryTarget/`，stamp 记 `local-build <mdcore_version> <源码摘要>`。
 
-产物：`libmdcore.a` 约 14 MB（arm64，没 strip；主程序链接时按用到的部分取）。
+产物：`libmdcore.a` macOS 约 14 MB、iOS 两份各约 10 MB（arm64，没 strip；主程序链接时按用到的部分取）。
 
 ## 出 zip（换清单用）
 

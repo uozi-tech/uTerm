@@ -33,9 +33,10 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
   `pkg/ratex/lib/libmdcore_math.a` 照上游原样带着（双架构，编时只取 arm64）。**二进制不进版本库**：`make mdcore`（`scripts/fetch-mdcore.sh`，
   自测 `scripts/fetch-mdcore.test.sh`）按 `vendor/markdown-core/MDCORE.lock` 从 `UTERM_MDCORE_ARTIFACTS` 取 zip、核 sha256、解到
   `Packages/MarkdownCore/BinaryTarget/MDCore.xcframework`；取不到 zip、或源码和出 zip 时的不一样（清单的 `source_sha256`）就用 Odin 现编
-  （`make mdcore-build` = `scripts/build-mdcore.sh`，约 1 分钟，要 `brew install odin`，`UTERM_MDCORE_NO_BUILD=1` 关掉）；只编 arm64、最低 macOS 26.0。
+  （`make mdcore-build` = `scripts/build-mdcore.sh`，约 3 分钟，要 `brew install odin`，`UTERM_MDCORE_NO_BUILD=1` 关掉）；只编 arm64，
+  macOS 26.0 + iOS 18.0（真机、模拟器；上游只编 macOS，iOS 的步骤在我们的脚本里，公式库没有 iOS 版、换成 `scripts/mdcore/math_stub.c`，公式画成源码）。
   `make build` / `archive` / `test*` / `archive-mobile` / `gallery` 都先依赖它。Swift 侧是本地包 `Packages/MarkdownCore`（`import MarkdownCore`
-  转出 `MDCore`），**只链进 macOS 主程序 `uTerm`**：iOS 等阶段 5 加切片，测试 target 不声明它（同 USSHStack 的理由），用宿主 App 里的那份。
+  转出 `MDCore`），**只链进两个 App（`uTerm`、`uTermMobile`）**，测试 target 不声明它（同 USSHStack 的理由），用宿主 App 里的那份。
   它带的 Rust `compiler_builtins` 和 GhosttyKit 里 Zig 的 compiler-rt 有 177 个同名内建函数，都是 weak / private extern，链接不冲突；
   md4c 的公开符号由上游 `build.sh` 改名成 `mdcore_*`，和 swift-markdown 的 cmark 不撞。补丁清单、升级步骤、合规见
   `vendor/markdown-core/UTERM-PATCHES.md`，编法见同目录的 `BUILD.md`。
