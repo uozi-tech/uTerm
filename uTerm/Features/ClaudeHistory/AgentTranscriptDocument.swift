@@ -30,6 +30,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         /// 你说的话贴身要多宽（点，正文字体量的）：大于 0 就画成靠右的气泡（核心补丁 #2，`> [!uterm-you-<宽>]`），
         /// 0 = 放进引用块（没有量字的地方：测试、iOS）。Mac 的量法在 `AgentTranscriptArtDrawing.bubbleWidth`。
         var bubbleWidth: @Sendable (String) -> Int = { _ in 0 }
+        /// 一行命令（行内代码）放进气泡贴身要多宽，同上；0 = 照旧放进引用块。
+        var codeBubbleWidth: @Sendable (String) -> Int = { _ in 0 }
         /// 读屏念你说的话之前的那个称呼。
         var you: String = "你"
 
@@ -405,7 +407,11 @@ private nonisolated struct Writer {
             text = Markup.closingFences(value)
             speak(value, isMarkdown: true)
         case .command(let command):
-            text = Markup.quote(Markup.fence(command))
+            // 同现在的记录：放进你说的话那种气泡，等宽字。一行的是行内代码、贴身宽；几行的是代码块、一栏宽。
+            let oneLine = !command.contains("\n")
+            let width = oneLine ? labels.codeBubbleWidth(command) : labels.bubbleWidth("```")
+            let body = oneLine ? Markup.codeSpan(command) : Markup.fence(command)
+            text = width > 0 ? Markup.quote("[!\(AgentTranscriptDocument.bubbleType)\(width)]\n" + body) : Markup.quote(Markup.fence(command))
             speak(command)
         case .commandOutput(let output):
             let key = AgentTranscriptDocument.openKey(item.id)

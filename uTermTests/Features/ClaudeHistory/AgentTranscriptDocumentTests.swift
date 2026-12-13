@@ -239,6 +239,23 @@ final class AgentTranscriptDocumentTests: XCTestCase {
                       "展开的结果念得到：\(detail.map(\.text))")
     }
 
+    /// 命令（`/review`）同你说的话放进气泡：一行的是行内代码、按它量的贴身宽；几行的是代码块、一栏宽；
+    /// 没有量字的地方（宽度 0）照旧放进引用块。
+    func testCommandSitsInTheBubble() {
+        let rows = AgentTranscriptLayout(items: [
+            AgentTranscriptItem(id: "c1", kind: .command("/review")),
+            AgentTranscriptItem(id: "c2", kind: .command("make\ntest")),
+        ]).rows
+        var labels = AgentTranscriptDocument.Labels.plain
+        labels.codeBubbleWidth = { _ in 72 }
+        labels.bubbleWidth = { _ in 4000 }
+        let markdown = AgentTranscriptDocument(rows: rows, labels: labels).markdown
+        XCTAssertTrue(markdown.contains("> [!uterm-you-72]\n> `/review`\n\n"), markdown)
+        XCTAssertTrue(markdown.contains("> [!uterm-you-4000]\n> ```\n> make\n> test\n> ```"), markdown)
+        let plain = AgentTranscriptDocument(rows: rows).markdown
+        XCTAssertTrue(plain.hasPrefix("> ```\n> /review\n> ```"), plain)
+    }
+
     func testToggleReplacesOnlyThatRowAndShiftsTheRest() throws {
         let layout = sampleLayout()
         var document = AgentTranscriptDocument(rows: layout.rows)

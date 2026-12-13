@@ -154,6 +154,7 @@ private struct AgentTranscriptMetalRepresentable: NSViewRepresentable {
                 if revealsHit, let hit = highlightedItemID { _ = layout.reveal(hit, expanding: &expanded) }
                 var labels = AgentTranscriptDocument.Labels.current
                 labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
+                labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0) }
                 let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: labels,
                                                        subagents: subagentEntries(items, transcript: transcript), edges: edges)
                 self.document = document

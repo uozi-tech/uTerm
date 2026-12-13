@@ -30,6 +30,16 @@ enum AgentTranscriptArtDrawing {
         return min(Int(widest.rounded(.up)) + 4, full)
     }
 
+    /// 命令（`/review`）放进气泡时贴身要多宽：一行行内代码，按核心画行内代码的字（等宽、正文的 0.9）量，
+    /// 加上代码底色两边的留白（核心的 `CODE_SPAN_SIDE` + `CODE_SPAN_GAP`，核心算进行宽：不加就折成两行）。
+    nonisolated static func codeBubbleWidth(_ command: String) -> Int {
+        let size = MarkdownStyle.transcriptBodySize * 0.9
+        let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let width = NSAttributedString(string: command, attributes: [.font: font]).size().width
+        let side = (size * 0.2).rounded() + size * 0.08
+        return min(Int((width + side * 2).rounded(.up)) + 1, 4000)
+    }
+
     /// 这一行占多大（点）。分隔线、记录最上最下那一行横贯一栏。
     static func size(of art: AgentTranscriptArt, maxWidth: CGFloat) -> CGSize {
         let pieces = Pieces(art: art)
