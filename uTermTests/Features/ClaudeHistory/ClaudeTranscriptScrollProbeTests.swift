@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import SwiftUI
 import XCTest
 @testable import uTerm
@@ -67,27 +68,38 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
     }
 
 
-    private func mount(_ transcript: AgentTranscriptModel) async throws -> (NSWindow, NSScrollView) {
+    /// `metal`：记录交给 Metal 原型（`AgentTranscriptMetalView`）画，开关经一份一次性的设置交给 `AgentTranscriptPane`。
+    private func mount(_ transcript: AgentTranscriptModel, metal: Bool = false) async throws -> (NSWindow, NSScrollView) {
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
+        let suite = "transcript-scroll-probe-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(metal, forKey: DefaultsKey.transcriptMetalRenderer)
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        TranscriptMetalLayer.readableForTests = metal
+        addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
         let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                               onResume: {}))
+                                                               onResume: {})
+            .defaultAppStorage(defaults))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         try? await Task.sleep(for: .milliseconds(800))
         let scroll = try XCTUnwrap(host.firstScrollView())
+        XCTAssertEqual(scroll.superview is AgentTranscriptMetalView, metal, "挂上去的不是要量的那种渲染")
         return (window, scroll)
     }
 
     private func topOffset(_ scroll: NSScrollView) -> CGFloat {
         let visible = scroll.documentVisibleRect
-        let height = scroll.documentView?.bounds.height ?? 0
-        return (scroll.documentView?.isFlipped ?? true) ? visible.minY : height - visible.maxY
+        let bounds = scroll.documentView?.bounds ?? .zero
+        // Metal 的页面顶不一定是 0（核心排了估高的部分后挪顶），按文档视图自己的范围算。
+        return (scroll.documentView?.isFlipped ?? true) ? visible.minY - bounds.minY : bounds.maxY - visible.maxY
     }
 
     // MARK: 画面
 
     /// 截滚动视图左边一条，每一行（点）压成两个数：墨量与按横坐标加权的墨量。正文是左对齐的，这一条里几乎每行都有字。
     private func rowSignature(_ scroll: NSScrollView) -> [(ink: Double, weighted: Double)] {
+        if let metal = scroll.superview as? AgentTranscriptMetalView { return metalRowSignature(metal) }
         let rect = NSRect(x: 18, y: 0, width: 320, height: scroll.bounds.height)
         guard let rep = scroll.bitmapImageRepForCachingDisplay(in: rect) else { return [] }
         scroll.cacheDisplay(in: rect, to: rep)
@@ -103,6 +115,97 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
             }
             return (ink, weighted)
         }
+    }
+
+    /// Metal 画的那一帧（`cacheDisplay` 拍不到）：读回核心最后取的画面，同一条（左边 18～338pt），按不透明度算墨量。
+    /// 核心在显示链接的线程上画，先等画面停稳（连读两次一样）。
+    private func metalRowSignature(_ view: AgentTranscriptMetalView) -> [(ink: Double, weighted: Double)] {
+        // 先等画帧循环画到当前位置（最多 250ms）：截到的是这一下的画面，不是上一帧。慢的那一帧另外按耗时记。
+        let deadline = CACurrentMediaTime() + 0.25
+        while !view.frameIsCurrent, CACurrentMediaTime() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+        }
+        let layer = view.canvasLayer
+        guard let device = layer.device, let queue = metalQueue(device) else { return [] }
+        var previous: [UInt8]?
+        for _ in 0 ..< 30 {
+            guard let texture = layer.lastDrawable?.texture else { Thread.sleep(forTimeInterval: 0.01); continue }
+            let rowBytes = texture.width * 4
+            guard let buffer = device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared),
+                  let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder() else { return [] }
+            blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                      sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                      to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                      destinationBytesPerImage: rowBytes * texture.height)
+            blit.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+            let bytes = Array(UnsafeBufferPointer(start: buffer.contents().bindMemory(to: UInt8.self, capacity: buffer.length),
+                                                  count: buffer.length))
+            if let previous, previous == bytes {
+                lastMetalFrames = (lastMetalFrames.current, (bytes, texture.width, texture.height))
+                let scale = Double(texture.height) / Double(view.bounds.height)
+                let left = Int(18 * scale), right = min(texture.width, Int(338 * scale))
+                return (0 ..< Int(view.bounds.height)).map { row in
+                    let y = min(texture.height - 1, Int(Double(row) * scale))
+                    var ink = 0.0, weighted = 0.0
+                    for x in stride(from: left, to: right, by: 6) {
+                        let v = Double(bytes[y * rowBytes + x * 4 + 3]) / 255
+                        ink += v
+                        weighted += v * Double((x - left) % 97) / 40
+                    }
+                    return (ink, weighted)
+                }
+            }
+            previous = bytes
+            Thread.sleep(forTimeInterval: 0.008)
+        }
+        return []
+    }
+
+    /// 最近两次读回的 Metal 画面（上一次、这一次），整屏换时存成图看。
+    private var lastMetalFrames: (previous: ([UInt8], Int, Int)?, current: ([UInt8], Int, Int)?) = (nil, nil)
+
+    private func saveMetalFrames(_ label: String) {
+        for (name, frame) in [("before", lastMetalFrames.previous), ("after", lastMetalFrames.current)] {
+            guard let (bytes, width, height) = frame else { continue }
+            var copy = bytes
+            // 画面是 BGRA，premultiplied；垫一层白底再存。
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                       bytesPerRow: width * 4, bitsPerPixel: 32)!
+            copy.withUnsafeMutableBufferPointer { src in
+                let dst = rep.bitmapData!
+                for i in stride(from: 0, to: width * height * 4, by: 4) {
+                    let a = Int(src[i + 3])
+                    dst[i] = UInt8(Int(src[i + 2]) + 255 - a)
+                    dst[i + 1] = UInt8(Int(src[i + 1]) + 255 - a)
+                    dst[i + 2] = UInt8(Int(src[i]) + 255 - a)
+                    dst[i + 3] = 255
+                }
+            }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-\(label)-\(name).png")
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+            print("[transcript-scroll]   存了 \(url.path)")
+        }
+    }
+
+    private var metalQueues: [ObjectIdentifier: MTLCommandQueue] = [:]
+    private func metalQueue(_ device: MTLDevice) -> MTLCommandQueue? {
+        if let queue = metalQueues[ObjectIdentifier(device)] { return queue }
+        let queue = device.makeCommandQueue()
+        metalQueues[ObjectIdentifier(device)] = queue
+        return queue
+    }
+
+    /// 滚动条滑块顶边在轨道上的位置、滑块长（点；轨道按视口高算）。读真的滚动条（SwiftUI 的滚动视图也有一个，叠在上面）。
+    private func knob(_ scroll: NSScrollView) -> (top: CGFloat, length: CGFloat) {
+        let track = scroll.documentVisibleRect.height
+        if let scroller = scroll.verticalScroller {
+            let length = track * scroller.knobProportion
+            return (CGFloat(scroller.doubleValue) * (track - length), length)
+        }
+        return (0, track)
     }
 
     /// 画面从 `a` 到 `b` 往下走了多少点（正 = 内容往下 = 在看更早的）。只比有墨的行（空白行跟什么都对得上）。
@@ -161,8 +264,13 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         /// 滚动中文档高度变了几次（懒栈改估高）、累计多少。
         var heightChanges = 0
         var heightDelta: CGFloat = 0
+        /// 滚动条滑块比手指该带它走的多走 / 少走 6pt 以上（看得见的跳）的次数、单次最大。
+        var knobJumps = 0
+        var knobJumpMax: CGFloat = 0
         /// 每个事件之后交付一次布局与绘制的主线程耗时。
         var frameMs: [Double] = []
+        /// Metal：画帧循环每帧画了多久（毫秒，显示链接的线程上）。
+        var drawMs: [Double] = []
         var log: [String] = []
 
         var p50: Double { ProbeMetrics.percentile(frameMs, 0.5) }
@@ -170,20 +278,35 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         var overBudget: Double { frameMs.isEmpty ? 0 : Double(frameMs.filter { $0 > 8.33 }.count) / Double(frameMs.count) * 100 }
 
         var description: String {
-            String(format: "采样 %d · 手指 %.0fpt 画面 %.0fpt · 倒退 %d · 跳 %d 次 共 %.0fpt 最大 %.0fpt · 整屏换 %d · 文档高变 %d 次 共 %.0fpt · 帧 p50 %.2fms p95 %.2fms 超 8.33ms %.1f%%",
+            let draws = drawMs.isEmpty ? "" : String(format: " · Metal 画帧 %d 帧 p50 %.2fms p95 %.2fms 最长 %.2fms 超 8.33ms %d 帧",
+                drawMs.count, ProbeMetrics.percentile(drawMs, 0.5), ProbeMetrics.percentile(drawMs, 0.95), drawMs.max() ?? 0,
+                drawMs.filter { $0 > 8.33 }.count)
+            return String(format: "采样 %d · 手指 %.0fpt 画面 %.0fpt · 倒退 %d · 跳 %d 次 共 %.0fpt 最大 %.0fpt · 整屏换 %d · 文档高变 %d 次 共 %.0fpt · 滑块跳 %d 次 最大 %.0fpt · 帧 p50 %.2fms p95 %.2fms 超 8.33ms %.1f%%",
                    samples, fingers, travelled, reversals, jumps, jumpTotal, jumpMax, unmatched, heightChanges, heightDelta,
-                   p50, p95, overBudget)
+                   knobJumps, knobJumpMax, p50, p95, overBudget) + draws
         }
     }
 
-    private func replay(_ strokes: [[(delta: Int, phase: Int64)]], on scroll: NSScrollView, window: NSWindow) async -> Reading {
+    /// `itemCount`：给了就在条目数变了（往前加了一页）的那一下不算滑块跳：文档长了一截，滑块本该挪。
+    private func replay(_ strokes: [[(delta: Int, phase: Int64)]], on scroll: NSScrollView, window: NSWindow,
+                        itemCount: (() -> Int)? = nil) async -> Reading {
+        let metal = scroll.superview as? AgentTranscriptMetalView
+        _ = metal?.takeDrawDurations()
+        var previousCount = itemCount?() ?? 0
         var reading = Reading()
         var previousRows = rowSignature(scroll)
         var previousTop = topOffset(scroll)
         var previousHeight = scroll.documentView?.bounds.height ?? 0
+        var previousKnob = knob(scroll)
         for (delta, phase) in strokes.joined() {
             let start = CACurrentMediaTime()
-            scroll.scrollWheel(with: wheel(delta, phase: phase))
+            if scroll.superview is AgentTranscriptMetalView {
+                // AppKit 的滚动视图收到带 phase 的 began 会进自己的跟踪循环、从窗口队列里取后面的事件，直接调不动它；
+                // 不带 phase 的连续滚轮事件它当场照位移滚。
+                if delta != 0 { scroll.scrollWheel(with: wheel(delta, phase: 0)) }
+            } else {
+                scroll.scrollWheel(with: wheel(delta, phase: phase))
+            }
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
             reading.frameMs.append((CACurrentMediaTime() - start) * 1000)
@@ -213,6 +336,21 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
                 reading.heightDelta += abs(height - previousHeight)
             }
             let atEdge = top < 1 || height - top - scroll.documentVisibleRect.height < 1
+            let count = itemCount?() ?? 0
+            let pageAdded = count != previousCount
+            previousCount = count
+            // 滑块：按上一刻的文档高与位置算，手指这一下该把它带走多少，和它实际走的比。
+            let currentKnob = knob(scroll)
+            let span = previousHeight - scroll.documentVisibleRect.height
+            let expectedMove = span > 0 ? -CGFloat(delta) / span * (scroll.documentVisibleRect.height - previousKnob.length) : 0
+            let knobOff = abs((currentKnob.top - previousKnob.top) - expectedMove)
+            if !atEdge, delta != 0, !pageAdded, knobOff > 6 {
+                reading.knobJumps += 1
+                reading.knobJumpMax = max(reading.knobJumpMax, knobOff)
+                reading.log.append(String(format: "滑块跳：%.0f→%.0f（该走 %.1f）文档高 %.0f→%.0f", previousKnob.top, currentKnob.top,
+                                          expectedMove, previousHeight, height))
+            }
+            previousKnob = currentKnob
             if let shift = visualShift(previousRows, rows) {
                 reading.travelled += abs(shift)
                 let finger = CGFloat(delta)
@@ -227,16 +365,20 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
                 let off = shift == 0 && coordinate == 0 ? 0 : abs(shift - finger)
                 if !atEdge, off > 24 {
                     reading.jumps += 1; reading.jumpTotal += off; reading.jumpMax = max(reading.jumpMax, off)
-                    reading.log.append(String(format: "跳：手指 %.0f 画面 %.0f 坐标 %.0f 文档高 %.0f→%.0f", finger, shift,
-                                              previousTop - top, previousHeight, height))
+                    reading.log.append(String(format: "跳：手指 %.0f 画面 %.0f 坐标 %.0f 文档高 %.0f→%.0f 顶 %.0f%@", finger, shift,
+                                              previousTop - top, previousHeight, height, top, pageAdded ? " 加了一页" : ""))
                 }
             } else {
-                reading.unmatched += 1
-                reading.log.append(String(format: "整屏换：手指 %d 坐标 %.0f 文档高 %.0f→%.0f", delta, previousTop - top,
-                                          previousHeight, height))
+                if scroll.superview is AgentTranscriptMetalView { saveMetalFrames("unmatched-\(reading.unmatched)") }
+                // 顶边、底边上那一下不算（同跳与倒退）：坐标被截住，Metal 的页面顶可能落在半个像素上（-0.4 之类），
+                // 前后两帧字的栅格位置不同，比不齐（2026-12-13 存图核过，内容只是照坐标平移）。
+                if !atEdge { reading.unmatched += 1 }
+                reading.log.append(String(format: "整屏换：手指 %d 坐标 %.0f 文档高 %.0f→%.0f 顶 %.0f%@ 截图行 %d→%d", delta, previousTop - top,
+                                          previousHeight, height, top, pageAdded ? " 加了一页" : "", previousRows.count, rows.count))
             }
             previousRows = rows; previousTop = top; previousHeight = height
         }
+        if let metal { reading.drawMs = metal.takeDrawDurations() }
         return reading
     }
 
@@ -292,8 +434,17 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
 
     /// 打开时停在最后一条，往回翻一长段、再往下翻回来：画面要跟着手指走，不跳、不倒退、不整屏换。
     func testScrollFollowsFingersWithoutJumps() async throws {
+        try await scrollFollowsFingers(metal: false)
+    }
+
+    /// 同上，Metal 原型（markdown-core 整份一个文档）。
+    func testMetalScrollFollowsFingersWithoutJumps() async throws {
+        try await scrollFollowsFingers(metal: true)
+    }
+
+    private func scrollFollowsFingers(metal: Bool) async throws {
         let transcript = try await makeTranscript(turns: 30)
-        let (window, scroll) = try await mount(transcript)
+        let (window, scroll) = try await mount(transcript, metal: metal)
         defer { window.orderOut(nil) }
         XCTAssertTrue(ProbeWindow.blindsRealMouse(window))
         print("[transcript-scroll] items \(transcript.items.count) document \(Int(scroll.documentView?.bounds.height ?? 0))")
@@ -308,7 +459,27 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
             XCTAssertEqual(reading.reversals, 0, "\(name)：画面往手指相反的方向退了")
             XCTAssertEqual(reading.jumps, 0, "\(name)：画面比手指多走 / 少走了 24pt 以上")
             XCTAssertEqual(reading.unmatched, 0, "\(name)：画面整屏换了内容")
+            XCTAssertEqual(reading.knobJumps, 0, "\(name)：滚动条滑块跳了")
         }
+    }
+
+    /// Metal：只读了最后一页，一路翻到顶（滚到顶上附近自己往前读一页，没有按钮），画面和滚动条都不跳。
+    func testMetalLoadingEarlierPagesWhileScrollingStaysSmooth() async throws {
+        let transcript = try await makeTranscript(turns: 60, loadsAll: false, outputBytes: 12_000)
+        XCTAssertFalse(transcript.reachedStart, "要有更早的页可加")
+        let (window, scroll) = try await mount(transcript, metal: true)
+        defer { window.orderOut(nil) }
+        let count = transcript.items.count
+        let toTop = await replay((0 ..< 40).map { _ in stroke(direction: 1, peak: 240, events: 10) }, on: scroll, window: window,
+                                  itemCount: { transcript.items.count })
+        report("一路往回翻（Metal）", toTop)
+        let metalView = try XCTUnwrap(scroll.superview as? AgentTranscriptMetalView)
+        print("[transcript-scroll] 条目 \(count)→\(transcript.items.count)，读到头 \(transcript.reachedStart)，换条目主线程耗时 "
+            + metalView.updateDurations.map { String(format: "%.1fms", $0) }.joined(separator: " / "))
+        XCTAssertGreaterThan(transcript.items.count, count, "翻到顶上没有往前读")
+        XCTAssertEqual(toTop.reversals, 0)
+        XCTAssertEqual(toTop.jumps, 0)
+        XCTAssertEqual(toTop.unmatched, 0)
     }
 
     /// 只读了最后一页、翻到顶上再往前加一页（同「加载更早的消息」，这里直接调模型）：已经在看的内容不动，接着往回翻也不跳。
