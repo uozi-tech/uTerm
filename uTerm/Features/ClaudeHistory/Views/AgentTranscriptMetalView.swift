@@ -297,6 +297,12 @@ final class AgentTranscriptMetalView: NSView {
     var artLookup: ((String) -> AgentTranscriptArt?)?
     /// 上次答行内图尺寸时的栏宽：栏宽变了就让核心重要尺寸（一行最宽到栏宽，摘要截得不一样）。
     private var artColumnWidth: CGFloat = 0
+    /// 给过核心像素的行内图（地址 → 核心要的像素尺寸）：悬停时按这个尺寸重画一张换上去。
+    private var artPixels: [String: (width: Int, height: Int)] = [:]
+    /// 指针下面那一行可展开的行内图的地址（露出箭头）。
+    private var hoveredArt: String?
+    /// 指针下面的代码块的「拷贝」按钮（同 `ChatCodeBlock` 的顶栏按钮，核心不画）。
+    private let codeCopy = TranscriptCodeCopyButton()
     /// 用户滚到了页面顶上附近。
     var onNearTop: (() -> Void)?
     /// 用户自己滚动时报一次停在了哪：到底了没有（程序滚的不报）。
@@ -397,6 +403,8 @@ final class AgentTranscriptMetalView: NSView {
         scrollView.documentView = page
         page.addSubview(mark)
         page.addSubview(canvas)
+        page.addSubview(codeCopy)
+        codeCopy.onCopy = { [weak self] id in self?.copyCode(id) }
         addSubview(scrollView)
         placeCanvas()
         scrollView.sidewaysScroll = { [weak self] event in
@@ -625,6 +633,7 @@ final class AgentTranscriptMetalView: NSView {
         laidOutScale = scale
         if artColumnWidth != 0, artColumnWidth != columnWidth {
             artColumnWidth = 0
+            artPixels = [:]
             mdcore_forget_images(ctx)
         }
         let size = bounds.size
@@ -705,6 +714,7 @@ final class AgentTranscriptMetalView: NSView {
         super.viewDidChangeEffectiveAppearance()
         styleIsStale = true
         // 行内图的颜色随外观：丢掉旧像素，核心重要一遍。
+        artPixels = [:]
         mdcore_forget_images(ctx)
         needsLayout = true
     }
@@ -840,8 +850,10 @@ final class AgentTranscriptMetalView: NSView {
             guard let art else { continue }
             let size = AgentTranscriptArtDrawing.size(of: art, maxWidth: maxWidth)
             guard let drawn = AgentTranscriptArtDrawing.pixels(of: art, size: size, pixelWidth: pixelWidth,
-                                                               pixelHeight: pixelHeight, appearance: effectiveAppearance)
+                                                               pixelHeight: pixelHeight, appearance: effectiveAppearance,
+                                                               hovered: address == hoveredArt)
             else { continue }
+            artPixels[address] = (pixelWidth, pixelHeight)
             drawn.bytes.withUnsafeBytes { pixels in
                 mdcore_set_image_pixels(ctx, bytes, length, pixels.baseAddress, pixelWidth, pixelHeight, drawn.bytesPerRow)
             }
@@ -861,12 +873,84 @@ final class AgentTranscriptMetalView: NSView {
     }
 
     /// 点下去的地方是一行宿主画的行内图的话给出它。
-    fileprivate func art(at point: NSPoint) -> AgentTranscriptArt? {
+    fileprivate func art(at point: NSPoint) -> AgentTranscriptArt? { artHit(at: point)?.art }
+
+    private func artHit(at point: NSPoint) -> (address: String, art: AgentTranscriptArt)? {
         guard hasDocument else { return nil }
         var image = mdcore_image()
         guard mdcore_image_at(ctx, point.x, point.y, &image), let address = image.address else { return nil }
         let text = String(decoding: UnsafeRawBufferPointer(start: address, count: image.address_length), as: UTF8.self)
-        return artLookup?(text)
+        return artLookup?(text).map { (text, $0) }
+    }
+
+    /// 指针移到了这一行可展开的行内图上（nil = 移开了）：旧的那张换回不带箭头的，新的换成露出箭头的。
+    fileprivate func hoverArt(_ address: String?) {
+        guard address != hoveredArt else { return }
+        let old = hoveredArt
+        hoveredArt = address
+        if let old { repaintArt(old) }
+        if let address { repaintArt(address) }
+    }
+
+    /// 按核心上次要的像素尺寸重画一张行内图换上去（悬停露出、收起箭头）；核心还没要过像素的不动，要的时候照悬停画。
+    private func repaintArt(_ address: String) {
+        guard let art = artLookup?(address), let pixels = artPixels[address], artColumnWidth > 0 else { return }
+        let size = AgentTranscriptArtDrawing.size(of: art, maxWidth: artColumnWidth)
+        guard let drawn = AgentTranscriptArtDrawing.pixels(of: art, size: size, pixelWidth: pixels.width,
+                                                           pixelHeight: pixels.height, appearance: effectiveAppearance,
+                                                           hovered: address == hoveredArt) else { return }
+        var name = address
+        name.makeContiguousUTF8()
+        name.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { chars in
+                drawn.bytes.withUnsafeBytes { buffer in
+                    mdcore_set_image_frame(ctx, chars.baseAddress, chars.count, buffer.baseAddress, pixels.width,
+                                           pixels.height, drawn.bytesPerRow)
+                }
+            }
+        }
+        setNeedsDraw()
+    }
+
+    /// 测试用：指针下面那一行露出了箭头的行内图（地址）。
+    var hoveredArtForTesting: String? { hoveredArt }
+
+    // MARK: 代码块的拷贝按钮
+
+    /// 指针在代码块上：卡片右上角露出「拷贝」；离开代码块就收起来。核心正忙（-1）时照旧。
+    fileprivate func hoverCode(at point: NSPoint?) {
+        guard let point, hasDocument else {
+            codeCopy.hide()
+            return
+        }
+        var block = mdcore_code_block()
+        switch mdcore_code_block_at(ctx, point.x, point.y, &block) {
+        case 1:
+            let size = codeCopy.fittingSize
+            codeCopy.show(id: block.id, frame: NSRect(x: block.x + block.width - size.width - 8, y: block.y + 6,
+                                                      width: size.width, height: size.height))
+        case 0:
+            if !codeCopy.frame.contains(point) { codeCopy.hide() }
+        default:
+            break
+        }
+    }
+
+    private func copyCode(_ id: Int) {
+        var length = 0
+        guard let bytes = mdcore_code_text(ctx, id, &length) else { return }
+        let text = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
+        pasteboard.clearContents()
+        pasteboard.setString(text.trimmingCharacters(in: .newlines), forType: .string)
+        NSAccessibility.post(element: self, notification: .announcementRequested,
+                             userInfo: [.announcement: String(localized: "已拷贝代码"), .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    /// 测试用：代码块的拷贝按钮露着没有、在哪；按一下。
+    var codeCopyFrameForTesting: NSRect? { codeCopy.isHidden ? nil : codeCopy.frame }
+    func pressCodeCopyForTesting() { codeCopy.press() }
+    func hoverForTesting(at point: NSPoint?) {
+        if let point { updatePointerShape(at: point) } else { pointerLeft() }
     }
 
     // MARK: 样式
@@ -937,7 +1021,10 @@ final class AgentTranscriptMetalView: NSView {
 
     fileprivate func updatePointerShape(at point: NSPoint) {
         guard hasDocument else { return }
-        if art(at: point)?.isExpandable == true {
+        hoverCode(at: point)
+        let hit = artHit(at: point)
+        hoverArt(hit?.art.isExpandable == true && hit?.art.kind == .line ? hit?.address : nil)
+        if hit?.art.isExpandable == true {
             NSCursor.pointingHand.set()
             return
         }
@@ -947,6 +1034,12 @@ final class AgentTranscriptMetalView: NSView {
         case MDCORE_POINTER_BUSY: break
         default: NSCursor.arrow.set()
         }
+    }
+
+    /// 指针离开了页面：收起悬停露出的箭头和拷贝按钮。
+    fileprivate func pointerLeft() {
+        hoverArt(nil)
+        hoverCode(at: nil)
     }
 
     /// 选中的字（照页面上显示的样子，不是 Markdown 源码）。
@@ -1114,6 +1207,104 @@ private final class TranscriptSidewaysBar: NSView {
     }
 }
 
+/// 代码块右上角的「拷贝」（同 `ChatCodeBlock` 顶栏的按钮）：灰字带图标，按了一下变成绿的「已拷贝」，1.2 秒后复原。
+/// 盖在画布上面，跟着页面滚。
+private final class TranscriptCodeCopyButton: NSView {
+    var onCopy: ((Int) -> Void)?
+    private var id = 0
+    private var copied = false
+    private var resetTask: Task<Void, Never>?
+    private let label = NSTextField(labelWithString: "")
+    private let icon = NSImageView()
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isHidden = true
+        layer?.cornerRadius = 6
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = .systemFont(ofSize: 10.5)
+        addSubview(icon)
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 22),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        refresh()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(id: Int, frame: NSRect) {
+        if id != self.id { copied = false; refresh() }
+        self.id = id
+        if self.frame != frame { self.frame = frame }
+        isHidden = false
+    }
+
+    func hide() { isHidden = true }
+
+    func press() {
+        onCopy?(id)
+        copied = true
+        refresh()
+        resetTask?.cancel()
+        resetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled, let self else { return }
+            copied = false
+            refresh()
+        }
+    }
+
+    private func refresh() {
+        let color = copied ? NSColor(UD.success) : NSColor(UD.text3)
+        label.stringValue = copied ? String(localized: "已拷贝") : String(localized: "拷贝")
+        label.textColor = color
+        let configuration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        icon.image = NSImage(systemSymbolName: copied ? "checkmark" : "doc.on.doc", accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+        setAccessibilityLabel(copied ? String(localized: "已拷贝代码") : String(localized: "拷贝代码"))
+        needsDisplay = true
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor(UD.card).cgColor
+            layer?.borderColor = NSColor(UD.border).cgColor
+        }
+        layer?.borderWidth = 1
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { press() }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        press()
+        return true
+    }
+}
+
 /// 搜索命中那一条垫的底：强调色淡底、左边一道 3 点的强调色线，圆角同卡片（`AgentTranscriptHighlight`）。在画布下面，不接鼠标。
 private final class TranscriptRowMark: NSView {
     private let bar = CALayer()
@@ -1221,6 +1412,10 @@ private final class TranscriptPageArea: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         owner?.updatePointerShape(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        owner?.pointerLeft()
     }
 
     override func mouseDown(with event: NSEvent) {

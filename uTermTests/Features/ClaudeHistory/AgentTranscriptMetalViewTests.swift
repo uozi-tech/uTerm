@@ -239,6 +239,44 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         XCTAssertLessThan(heavier, plain * 1.15, "加得太多，不是「一点点」")
     }
 
+    /// 悬停（同现在的记录）：指针移到可展开的工具行上露出箭头，移开收起；移到代码块上右上角露出「拷贝」，按了拷的是代码。
+    func testHoverShowsChevronAndCodeCopy() async throws {
+        let view = AgentTranscriptMetalView(frame: .zero)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("transcript-metal-hover-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        view.pasteboard = pasteboard
+        let window = host(view, size: NSSize(width: 720, height: 900))
+        defer { window.orderOut(nil) }
+        let document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items(answers: 1)).rows)
+        view.artLookup = { document.art(forAddress: $0) }
+        view.setMarkdown(document.markdown, isNewDocument: true, scrollsToEnd: false)
+        try await Task.sleep(for: .milliseconds(400))
+        let left = view.pageFrame.minX + (view.pageFrame.width - min(780, view.pageFrame.width - 56)) / 2 + 30
+        var toolPoint: NSPoint?
+        var codePoint: NSPoint?
+        for y in stride(from: view.pageFrame.minY, to: view.pageFrame.maxY, by: 3) {
+            let point = NSPoint(x: left, y: y)
+            view.hoverForTesting(at: point)
+            if toolPoint == nil, view.hoveredArtForTesting != nil { toolPoint = point }
+            if codePoint == nil, view.codeCopyFrameForTesting != nil { codePoint = point }
+        }
+        let tool = try XCTUnwrap(toolPoint, "指针移过工具行没露出箭头")
+        view.hoverForTesting(at: tool)
+        XCTAssertNotNil(view.hoveredArtForTesting)
+        view.hoverForTesting(at: nil)
+        XCTAssertNil(view.hoveredArtForTesting, "移开了箭头还在")
+
+        let code = try XCTUnwrap(codePoint, "指针移过代码块没露出拷贝")
+        view.hoverForTesting(at: code)
+        let button = try XCTUnwrap(view.codeCopyFrameForTesting)
+        XCTAssertLessThan(abs(button.maxX - (view.pageFrame.width - (view.pageFrame.width - min(780, view.pageFrame.width - 56)) / 2)), 16,
+                          "拷贝按钮不在卡片右边：\(button)")
+        view.pressCodeCopyForTesting()
+        XCTAssertEqual(pasteboard.string(forType: .string), "let x = 0")
+        view.hoverForTesting(at: nil)
+        XCTAssertNil(view.codeCopyFrameForTesting, "移开了拷贝还在")
+    }
+
     /// 比一栏宽的表格、没折行的长代码行能横着滚（2026-12-13 用户报表格超宽时滚不动）：触控板横着划、Shift + 滚轮
     /// 落在块上就横着滚那一块，到头停住；竖着划照旧竖着滚，不被块截走。
     func testWideTableAndLongCodeScrollSideways() async throws {

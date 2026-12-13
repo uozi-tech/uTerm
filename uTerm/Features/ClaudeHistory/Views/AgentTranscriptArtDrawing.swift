@@ -45,8 +45,9 @@ enum AgentTranscriptArtDrawing {
     }
 
     /// 画成核心要的像素：自上而下的行，每个像素 BGRA、颜色乘过 alpha（sRGB）。
+    /// `hovered`：指针在这一行上，可展开的行露出箭头（同 `AgentDisclosureLine` 悬停时）；箭头的位置一直留着，尺寸不变。
     static func pixels(of art: AgentTranscriptArt, size: CGSize, pixelWidth: Int, pixelHeight: Int,
-                       appearance: NSAppearance) -> (bytes: [UInt8], bytesPerRow: Int)? {
+                       appearance: NSAppearance, hovered: Bool = false) -> (bytes: [UInt8], bytesPerRow: Int)? {
         guard pixelWidth > 0, pixelHeight > 0, size.width > 0, size.height > 0 else { return nil }
         let bytesPerRow = pixelWidth * 4
         var bytes = [UInt8](repeating: 0, count: bytesPerRow * pixelHeight)
@@ -63,7 +64,7 @@ enum AgentTranscriptArtDrawing {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = graphics
             appearance.performAsCurrentDrawingAppearance {
-                draw(art, in: CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: verticalPadding))
+                draw(art, in: CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: verticalPadding), hovered: hovered)
             }
             NSGraphicsContext.restoreGraphicsState()
             return true
@@ -73,8 +74,8 @@ enum AgentTranscriptArtDrawing {
 
     // MARK: 画
 
-    private static func draw(_ art: AgentTranscriptArt, in rect: CGRect) {
-        let pieces = Pieces(art: art)
+    private static func draw(_ art: AgentTranscriptArt, in rect: CGRect, hovered: Bool) {
+        let pieces = Pieces(art: art, hovered: hovered)
         let middle = rect.midY
         switch art.kind {
         case .divider:
@@ -207,7 +208,7 @@ enum AgentTranscriptArtDrawing {
             badge.draw(at: NSPoint(x: x + 5, y: middle - size.height / 2))
             x += capsule.width
         }
-        if let chevron = pieces.chevron {
+        if let chevron = pieces.chevron, pieces.showsChevron {
             x += spacing
             chevron.draw(in: CGRect(x: x, y: middle - chevron.size.height / 2, width: chevron.size.width,
                                     height: chevron.size.height).integral)
@@ -221,12 +222,14 @@ enum AgentTranscriptArtDrawing {
         var title: NSAttributedString
         var subtitle: NSAttributedString?
         var badge: NSAttributedString?
+        /// 箭头：可展开的行一直留着它的位置（量宽度时算进去），展开着或悬停时才画。
         var chevron: NSImage?
+        var showsChevron = true
         /// 记录最上、最下那一行的警示符号（出错）。
         var warningMark: NSImage?
         private var isNote = false
 
-        init(art: AgentTranscriptArt) {
+        init(art: AgentTranscriptArt, hovered: Bool = false) {
             let style = AgentTranscriptArtDrawing.style
             let bump = style.textBump
             kind = art.kind
@@ -283,9 +286,11 @@ enum AgentTranscriptArtDrawing {
                 if art.isError, !art.failedLabel.isEmpty {
                     badge = Self.text(art.failedLabel, NSFont.systemFont(ofSize: 10.5 + bump, weight: .medium), UD.danger)
                 }
-                // 箭头：展开着的才画（朝下）；悬停时出现的那种等悬停接上（阶段 4 第 4 步）。
-                if art.isExpandable, art.isOpen {
-                    chevron = Self.symbol("chevron.down", size: 9 + bump, weight: .semibold, color: NSColor(UD.text4))
+                // 箭头：展开着的朝下；收着的朝前、悬停时才画（同 `AgentDisclosureLine`）。
+                if art.isExpandable {
+                    chevron = Self.symbol(art.isOpen ? "chevron.down" : "chevron.forward", size: 9 + bump, weight: .semibold,
+                                          color: NSColor(UD.text4))
+                    showsChevron = art.isOpen || hovered
                 }
             }
         }
