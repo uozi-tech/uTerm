@@ -137,9 +137,7 @@ actor AntigravityHistorySource: AgentHistorySource {
             let infos = (try? await index.conversations(root: rootPath, provider: provider)) ?? [:]
             for entry in entries where (entry.isDirectory || entry.isSymlink) && Self.isConversationName(entry.name) {
                 let info = infos[entry.name]
-                // 派生的子代理会话（`parent_conversation_id` / `agent_name` 非空或 `nesting_depth > 0`，
-                // 如 browser / research 及 `run_workflow` 派出的 `self`）同 Claude Code / Codex 不作为顶层会话列进侧栏。
-                if info?.isSubagent == true { continue }
+                guard Self.listsAtTopLevel(info, origin: root.origin) else { continue }
                 found.append(Conversation(id: entry.name, root: rootPath, origin: root.origin,
                                           modifiedAt: info?.lastModified ?? entry.modifiedAt, info: info))
                 if root.origin == .cli { cliIDs.insert(entry.name.lowercased()) }
@@ -152,6 +150,18 @@ actor AntigravityHistorySource: AgentHistorySource {
             $0.isInstalled = hasCLI
         }
         return found
+    }
+
+    /// 会话列不列进侧栏。同 Claude Code / Codex，只列人开的会话：
+    /// - 派生的子代理（`isSubagent`：browser / research、`run_workflow` 派出的 `self` 等）不列；
+    /// - 命令行数据目录里没有标题的不列：那是 `agy -p`（print 模式，别的工具拿它跑审查之类）起的，摘要库里和顶层会话
+    ///   一样（没有 `agent_name`、父会话，深度 0），但 Antigravity 只给交互的会话起标题。交互会话在标题生成前的几秒里也不列，
+    ///   标题写进摘要库后下一次重列就出现。桌面版没有 print 模式，没标题的照列（老会话）。
+    /// 摘要库里没有这个会话（读不到、还没写进去）时不知道它怎么起的，照列。
+    nonisolated static func listsAtTopLevel(_ info: AntigravityConversationInfo?, origin: Origin) -> Bool {
+        guard let info else { return true }
+        if info.isSubagent { return false }
+        return origin != .cli || info.title != nil
     }
 
     /// 目录名能当会话 ID 用：不是隐藏目录，没有控制字符（搜索时它要进命令）。
@@ -361,7 +371,7 @@ actor AntigravityHistorySource: AgentHistorySource {
 
     // MARK: 子会话
 
-    // 派生的子代理会话（`isSubagent`，如 browser / research / `run_workflow` 的 `self`）在 `listConversations()` 中已从顶层列表过滤掉；
+    // 派生的子代理会话（`isSubagent`，如 browser / research / `run_workflow` 的 `self`）在 `listConversations()` 中已从顶层列表过滤掉（`listsAtTopLevel`）；
     // 这里暂不把它们反挂回父会话的某次调用，直接返回空。
 
     func subagents(of target: AgentTranscriptTarget) async throws -> [AgentSubagentFile] { [] }

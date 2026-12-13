@@ -242,7 +242,8 @@ final class AntigravityHistorySourceTests: XCTestCase {
     // MARK: 继续 / 新开
 
     func testOnlyCLISessionsCanBeResumed() async throws {
-        let index = FakeAntigravityIndex(byRoot: [F.cliRoot: [F.sessionID(2): AntigravityConversationInfo(workspace: F.workspace)]])
+        let index = FakeAntigravityIndex(byRoot: [F.cliRoot: [
+            F.sessionID(2): AntigravityConversationInfo(title: "命令行会话", workspace: F.workspace)]])
         let sftp = await F.host([S(index: 1, data: F.file(F.conversation("桌面版"))),
                                  S(index: 2, data: F.file(F.conversation("命令行")), root: F.cliRoot)])
         let source = AntigravityHistorySource(provider: sftp, index: index)
@@ -298,6 +299,31 @@ final class AntigravityHistorySourceTests: XCTestCase {
         let sessions = await source.allSessions(in: projects)
         XCTAssertEqual(sessions.map(\.sessionID), [F.sessionID(6), F.sessionID(1)],
                        "所有子代理（含 run_workflow 的 self）均被排除，顶层用户会话保留")
+    }
+
+    /// `agy -p`（print 模式，别的工具用它跑审查之类）起的会话：摘要库里是顶层（没有 `agent_name`、`parent`、深度 0），
+    /// 但 Antigravity 不给它起标题；交互的命令行会话都有标题。这类同 Claude Code 的 `sdk-cli` 不列。
+    /// 桌面版的数据目录里没标题的顶层会话照列（老会话、标题还没生成的）。
+    func testCLIPrintModeConversationsAreExcludedFromTopLevelListing() async throws {
+        let index = FakeAntigravityIndex(byRoot: [
+            F.cliRoot: [
+                F.sessionID(1): AntigravityConversationInfo(title: "Workflow 输入框键盘无法收起", workspace: F.workspace),
+                F.sessionID(2): AntigravityConversationInfo(title: nil, workspace: F.workspace),
+                F.sessionID(3): AntigravityConversationInfo(title: nil, workspace: F.workspace),
+            ],
+            F.appRoot: [F.sessionID(4): AntigravityConversationInfo(title: nil, workspace: F.workspace)],
+        ])
+        let sftp = await F.host([
+            S(index: 1, data: F.file(F.conversation("Code 视图里的键盘收不起来")), age: 30, root: F.cliRoot),
+            S(index: 2, data: F.file(F.conversation("You are the cross-reviewer for a Go backtest.")), age: 2, root: F.cliRoot),
+            S(index: 3, data: F.file(F.conversation("/plan Read-only code cross review.")), age: 1, root: F.cliRoot),
+            S(index: 4, data: F.file(F.conversation("桌面版没标题的会话")), age: 10),
+            // 摘要库里没有这一条（库读不到、还没写进去）：不知道是怎么起的，照列。
+            S(index: 5, data: F.file(F.conversation("摘要库里没有")), age: 20, root: F.cliRoot),
+        ])
+        let source = AntigravityHistorySource(provider: sftp, index: index)
+        let sessions = await source.allSessions(in: try await source.projects())
+        XCTAssertEqual(Set(sessions.map(\.sessionID)), [F.sessionID(1), F.sessionID(4), F.sessionID(5)])
     }
 
     /// 摘要库后来才写入 AI 标题（`transcript_full.jsonl` 未变）时，局部刷新 `sessions(in:)` 必须重读摘要库并立刻更新标题。
