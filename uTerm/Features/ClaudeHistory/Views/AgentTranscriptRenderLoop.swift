@@ -1,13 +1,16 @@
-import AppKit
-import CoreVideo
-import QuartzCore
+import Foundation
 import MarkdownCore
+import QuartzCore
+#if os(macOS)
+import CoreVideo
+#endif
 
 /// 会话记录 Metal 文档（`AgentTranscriptMetalView`）的画帧循环：显示器每刷新一次，在显示链接的线程上画一帧，不占主线程。
-/// 只 Mac。改写自上游 markdown-preview 的 `NativeRenderLoop`（MIT，`vendor/markdown-core/LICENSE`），去掉了键盘滚动的动画、
-/// 不等刷新的「早一帧」：原型只要「主线程说要哪个位置的一帧，显示链接的线程画最新的那个」。
+/// 两端共用。改写自上游 markdown-preview 的 `NativeRenderLoop`（MIT，`vendor/markdown-core/LICENSE`），去掉了键盘滚动的动画、
+/// 不等刷新的「早一帧」：只要「主线程说要哪个位置的一帧，显示链接的线程画最新的那个」。
 ///
-/// - 时钟用 `CVDisplayLink`：AppKit 给视图的显示链接在 120 Hz 的屏上只有 60 次（上游实测）。
+/// - 时钟（`TranscriptDisplayClock`）：Mac 用 `CVDisplayLink`（AppKit 给视图的显示链接在 120 Hz 的屏上只有 60 次，上游实测）；
+///   iOS 用主线程上的 `CADisplayLink`，每一拍把画帧交给自己的队列（画帧要等空着的画面，不能占主线程）。
 /// - 主线程上要和窗口一起出现的一帧（第一帧、改尺寸）走 `frameNow`，跟着主线程这一轮的 Core Animation 事务上屏；
 ///   这一轮结束前链接不画（否则新的一帧先上屏、又被旧的盖掉）。
 nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
@@ -20,7 +23,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
     private static let idleTicksBeforeStop = 30
 
     nonisolated(unsafe) private let ctx: UnsafeMutableRawPointer?
-    nonisolated(unsafe) private var link: CVDisplayLink?
+    nonisolated(unsafe) private var link: TranscriptDisplayClock?
     private let queue = DispatchQueue(label: "uterm.transcript-metal", qos: .userInteractive)
 
     private let lock = NSLock()
@@ -39,21 +42,15 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
 
     init(ctx: UnsafeMutableRawPointer?) {
         self.ctx = ctx
-        var link: CVDisplayLink?
-        CVDisplayLinkCreateWithActiveCGDisplays(&link)
-        self.link = link
-        if let link {
-            CVDisplayLinkSetOutputHandler(link) { [weak self] _, _, _, _, _ in
-                self?.tick()
-                return kCVReturnSuccess
-            }
-        }
+        link = TranscriptDisplayClock(queue: queue)
+        link?.onTick = { [weak self] in self?.tick() }
     }
 
+    #if os(macOS)
     func setDisplay(_ display: CGDirectDisplayID) {
-        guard let link else { return }
-        CVDisplayLinkSetCurrentCGDisplay(link, display)
+        link?.setDisplay(display)
     }
+    #endif
 
     /// 停下，等正在画的那一帧。返回后这个循环不再碰核心。不能在链接的线程上调。
     func stop() {
@@ -61,7 +58,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         isRunning = false
         wantsFrame = false
         lock.unlock()
-        if let link { CVDisplayLinkStop(link) }
+        link?.invalidate()
         queue.sync {}
     }
 
@@ -155,7 +152,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
             queue.async { [self] in tick() }
             return
         }
-        if !wasRunning { CVDisplayLinkStart(link) }
+        if !wasRunning { link.start() }
     }
 
     /// 显示器的一次刷新（链接的线程）。
@@ -225,6 +222,87 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         let idle = isRunning && !wantsFrame
         if idle { isRunning = false } else { idleTicks = 0 }
         lock.unlock()
-        if idle, let link { CVDisplayLinkStop(link) }
+        if idle { link?.stop() }
     }
 }
+
+/// 画帧循环的时钟：显示器每刷新一次叫一次 `onTick`，不在主线程上。`start` / `stop` 在主线程上调。
+#if os(macOS)
+nonisolated private final class TranscriptDisplayClock: @unchecked Sendable {
+    nonisolated(unsafe) var onTick: (() -> Void)?
+    private let link: CVDisplayLink
+
+    /// 没有显示器（建不出链接）为 nil：画帧循环改为请求一帧就在队列上画一帧。
+    init?(queue: DispatchQueue) {
+        var link: CVDisplayLink?
+        CVDisplayLinkCreateWithActiveCGDisplays(&link)
+        guard let link else { return nil }
+        self.link = link
+        CVDisplayLinkSetOutputHandler(link) { [weak self] _, _, _, _, _ in
+            self?.onTick?()
+            return kCVReturnSuccess
+        }
+    }
+
+    func setDisplay(_ display: CGDirectDisplayID) { CVDisplayLinkSetCurrentCGDisplay(link, display) }
+    func start() { CVDisplayLinkStart(link) }
+    func stop() { CVDisplayLinkStop(link) }
+    /// 不再用了（画帧循环停下）。
+    func invalidate() { CVDisplayLinkStop(link) }
+}
+#else
+nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sendable {
+    nonisolated(unsafe) var onTick: (() -> Void)?
+    private let queue: DispatchQueue
+    nonisolated(unsafe) private var link: CADisplayLink?
+    /// 上一拍交给队列的还没画完：这一拍不再交（画得慢时不排一串）。
+    private let lock = NSLock()
+    nonisolated(unsafe) private var ticking = false
+
+    init?(queue: DispatchQueue) {
+        self.queue = queue
+        super.init()
+    }
+
+    func start() {
+        DispatchQueue.main.async { [self] in
+            if link == nil {
+                let link = CADisplayLink(target: self, selector: #selector(step))
+                // ProMotion 的屏上跟到 120 Hz（同终端的滚动）。
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                link.add(to: .main, forMode: .common)
+                self.link = link
+            }
+            link?.isPaused = false
+        }
+    }
+
+    func stop() {
+        DispatchQueue.main.async { [self] in
+            link?.isPaused = true
+        }
+    }
+
+    @objc private func step() {
+        lock.lock()
+        let busy = ticking
+        ticking = true
+        lock.unlock()
+        guard !busy else { return }
+        queue.async { [self] in
+            onTick?()
+            lock.lock()
+            ticking = false
+            lock.unlock()
+        }
+    }
+
+    /// 不再用了（画帧循环停下）：`CADisplayLink` 强持着它的 target，不拆掉就放不掉。
+    func invalidate() {
+        DispatchQueue.main.async { [self] in
+            link?.invalidate()
+            link = nil
+        }
+    }
+}
+#endif
