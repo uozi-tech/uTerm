@@ -4,7 +4,6 @@ import UDesignKit
 
 /// 设置 › 远程控制 › 已配对的设备：已信任设备列表（可撤销）。配对入口是页面第一组的「连接手机」。
 struct RemotePairedDevicesGroup: View {
-    @Environment(RemoteControlSettings.self) private var settings
     @Environment(RemoteHostServer.self) private var server
     /// 正在改名的设备与输入框里的字。
     @State private var renaming: RemotePeer?
@@ -23,12 +22,7 @@ struct RemotePairedDevicesGroup: View {
     }
 
     var body: some View {
-        SettingsGroup(title: String(localized: "已配对的设备"),
-                      footer: String(localized: "配对过的设备才能连接这台 Mac：在这里扫码或审批，或者打开上面的开关，由同一个人已配对的设备替它开通。同一 Apple ID 本身不算数。撤销后这台设备要重新配对。")) {
-            SettingsRow(label: String(localized: "允许已配对的设备开通主人的其它设备"),
-                        hint: String(localized: "比如配对过的 iPhone 可以替同一个人的 iPad 开通，不用再到这台 Mac 上配对。新设备只能拿到 iPhone 已有的权限，每次开通都会通知你。")) {
-                UDToggle(Bindable(settings).isDeviceVouchingEnabled)
-            }
+        SettingsGroup(title: String(localized: "已配对的设备")) {
             if server.trustedPeers.isEmpty {
                 SettingsEmptyRow(symbol: "iphone.slash", text: String(localized: "还没有配对的设备"))
             } else {

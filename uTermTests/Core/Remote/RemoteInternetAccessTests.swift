@@ -365,15 +365,43 @@ final class RemoteInternetAccessTests: XCTestCase {
         XCTAssertFalse(settings.allowsInternetAccess(id))
         settings.isEnabled = true
         settings.isInternetEnabled = true
-        XCTAssertFalse(settings.allowsInternetAccess(id), "总开关开了设备也要单独勾选")
+        XCTAssertTrue(settings.allowsInternetAccess(id), "配对即授权：开着公网接入就不再逐台勾选")
+        settings.isInternetEnabled = false
+        XCTAssertFalse(settings.allowsInternetAccess(id), "公网接入关了就不行")
+        settings.isInternetEnabled = true
         settings.internetDevices.insert(id)
-        XCTAssertTrue(settings.allowsInternetAccess(id))
         settings.isEnabled = false
         XCTAssertFalse(settings.allowsInternetAccess(id), "远控总开关关了就全关")
 
         let reloaded = RemoteControlSettings(defaults: defaults)
         XCTAssertTrue(reloaded.isInternetEnabled)
         XCTAssertEqual(reloaded.internetDevices, [id])
+    }
+
+    /// 2026-12：打开远程控制时本机终端与远程桌面默认一起开；已经在用的 Mac 保持原样。
+    func test_capabilities_default_on_for_new_users_and_stay_off_for_existing_ones() {
+        func fresh() -> (UserDefaults, String) {
+            let suite = "remote.capabilities.test.\(UUID().uuidString)"
+            return (UserDefaults(suiteName: suite)!, suite)
+        }
+        let (new, newSuite) = fresh()
+        defer { new.removePersistentDomain(forName: newSuite) }
+        let newSettings = RemoteControlSettings(defaults: new)
+        XCTAssertTrue(newSettings.isDesktopEnabled)
+        XCTAssertTrue(newSettings.isLocalShellEnabled)
+        XCTAssertFalse(newSettings.isEnabled, "总开关仍然默认关")
+        XCTAssertFalse(newSettings.isDesktopUnlockEnabled, "远程解锁仍然要单独开")
+
+        let (existing, existingSuite) = fresh()
+        defer { existing.removePersistentDomain(forName: existingSuite) }
+        existing.set(true, forKey: DefaultsKey.remoteEnabled)
+        existing.set(true, forKey: DefaultsKey.remoteDesktopEnabled)
+        let existingSettings = RemoteControlSettings(defaults: existing)
+        XCTAssertTrue(existingSettings.isDesktopEnabled, "自己开过的照旧")
+        XCTAssertFalse(existingSettings.isLocalShellEnabled, "老用户没动过的那一项保持关")
+        XCTAssertFalse(RemoteControlSettings(defaults: existing).isLocalShellEnabled, "再启动一次也一样")
+        existingSettings.isLocalShellEnabled = true
+        XCTAssertTrue(RemoteControlSettings(defaults: existing).isLocalShellEnabled, "之后自己打开能存住")
     }
 
     func test_internet_rate_control_starts_low_with_room_to_grow() {

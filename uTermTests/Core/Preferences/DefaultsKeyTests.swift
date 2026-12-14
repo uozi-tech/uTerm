@@ -64,6 +64,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.remoteCurtainMutedOutputs, "remote.curtainMutedOutputs"),
         (DefaultsKey.remoteDesktopAudioMacs, "remote.desktopAudioMacs"),
         (DefaultsKey.remoteLocalShellEnabled, "remote.localShellEnabled"),
+        (DefaultsKey.remoteCapabilityDefaultsMigrated, "remote.capabilityDefaultsMigrated"),
         (DefaultsKey.providerSkipsLocalConfirm, "provider.skipsLocalConfirm"),
         (DefaultsKey.remoteSharedFolders, "remote.sharedFolders"),
         (DefaultsKey.remoteDeviceID, "remote.deviceID"),

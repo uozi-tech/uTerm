@@ -12,6 +12,9 @@ struct RemoteMacSection: View {
     @State private var pairing = false
     /// 向导收完之后要做的事：打开刚配上的那台 Mac 的面板。两个 sheet 不能同时换，在向导的 `onDismiss` 里执行。
     @State private var afterWizard = MAfterDismiss()
+    /// 「我的设备」（设备组）与不指定 Mac 的网络诊断，从组头菜单打开。
+    @State private var showingDevices = false
+    @State private var showingDiagnostics = false
     /// Mac 面板收完之后要盖的全屏页（远程桌面、文件、接管终端）：在面板的 `onDismiss` 里执行，不按固定延时。
     @State private var afterMacSheet = MAfterDismiss()
     @State private var diagnosing: RemoteMacDirectory.Mac?
@@ -33,9 +36,9 @@ struct RemoteMacSection: View {
         VStack(spacing: 12) {
             if directory.macs.isEmpty {
                 // 还没有 Mac：一张卡片，主按钮进配对向导。有了 Mac 之后入口收到组头右侧。
-                MInsetGroup(header: String(localized: "我的 Mac")) { pairingCard }
+                MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: moreMenu) { pairingCard }
             } else {
-                MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: pairButton) {
+                MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: moreMenu) {
                     ForEach(directory.macs) { mac in
                         macRow(mac, last: mac.id == directory.macs.last?.id)
                     }
@@ -110,6 +113,22 @@ struct RemoteMacSection: View {
                     }
             }
         }
+        .sheet(isPresented: $showingDevices) {
+            NavigationStack {
+                RemoteMyDevicesScreen()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成") { showingDevices = false } }
+                    }
+            }
+        }
+        .sheet(isPresented: $showingDiagnostics) {
+            NavigationStack {
+                RemoteNetworkDiagnosticsScreen()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { showingDiagnostics = false } }
+                    }
+            }
+        }
         .sheet(isPresented: $pairing, onDismiss: {
             directory.refreshPaired()
             let action = afterWizard.take()
@@ -144,14 +163,21 @@ struct RemoteMacSection: View {
         .padding(16)
     }
 
-    /// 组头右侧的入口：进配对向导（附近的 Mac、扫描二维码、粘贴链接）。
-    private var pairButton: some View {
-        Button { pairing = true } label: {
-            Label(String(localized: "配对 Mac"), systemImage: "plus")
-                .font(M.sans(13, weight: .medium))
+    /// 组头右侧的菜单：配对 Mac（进向导）、我的设备（设备组）、网络诊断。后两样以前在「设置 › 远程控制」里，
+    /// 现在跟着「我的 Mac」走。
+    private var moreMenu: some View {
+        MMenu {
+            Button { pairing = true } label: { Label("配对 Mac", systemImage: "plus") }
+            Button { showingDevices = true } label: { Label("我的设备", systemImage: "iphone") }
+            Button { showingDiagnostics = true } label: { Label("网络诊断", systemImage: "stethoscope") }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 17))
                 .foregroundStyle(accent)
+                .frame(minWidth: 32, minHeight: 28)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .accessibilityLabel(Text("更多"))
     }
 
     /// 局域网里在就不写（最常见、不用提醒），否则写走哪条路（`RemoteMacDirectory.Mac.reachabilityLabel`）。

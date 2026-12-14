@@ -78,10 +78,11 @@ nonisolated enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 「通用」放的是启动与更新、「命令行与技能」是本机 IPC，两者只有 macOS 有；其余两端都有。
+    /// 「通用」放的是启动与更新、「命令行与技能」是本机 IPC、「远程控制」是别的设备控制这台 Mac 的设置，
+    /// 三者只有 macOS 有；其余两端都有。
     var availability: Availability {
         switch self {
-        case .general, .cli: return .macOS
+        case .general, .cli, .remote: return .macOS
         default: return .both
         }
     }

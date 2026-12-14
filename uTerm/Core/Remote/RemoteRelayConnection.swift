@@ -105,7 +105,7 @@ nonisolated enum RemoteRelayError: LocalizedError, Equatable {
         case .closed: return String(localized: "连接已断开")
         case .rejected: return String(localized: "中继没有接受这份配置（成员密钥不对、配置不属于这台中继，或版本不一致），需要重新导入")
         case .macOffline: return String(localized: "Mac 不在线。它可能已睡眠，或者没有打开「允许经公网接入」")
-        case .notAllowed: return String(localized: "这台设备还不能经公网连接。在 Mac 的「设置 › 远程控制」里的「允许经公网连接的设备」中勾选它")
+        case .notAllowed: return String(localized: "Mac 未允许此设备经公网连接")
         case .notConfigured: return String(localized: "还没有配置中继")
         case .certificateExpired:
             return String(localized: "这台 Mac 给的中继授权已过期（很久没连过它）。在同一网络里连一次这台 Mac，或重新扫码配对，就会自动续上")

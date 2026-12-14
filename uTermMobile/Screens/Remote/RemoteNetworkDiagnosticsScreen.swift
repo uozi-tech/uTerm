@@ -3,7 +3,7 @@ import UIKit
 
 /// 网络诊断：对一台 Mac 把局域网、IPv6 直连、IPv4 直连、中继各测一遍，给出「实际会走哪条路、多快」。
 ///
-/// 每条路都强制只走自己，不看「只走公网」（那是正式连接的开发者选项，在 设置 › 远程控制）。
+/// 每条路都强制只走自己，不看「只走公网」（那是正式连接的开发者选项，开关就在这一页的「这台手机」里）。
 /// 入口：设置 › 远程控制 › 网络诊断；主机页「我的 Mac」那一行的长按菜单（带上那台 Mac）。
 /// 网络诊断页往下推的两页。这一页既被设置栈推进来、也挂在「我的 Mac」诊断 sheet 自己的栈里，目的地登记在本页上。
 enum NetworkDiagnosticsRoute: Hashable {
@@ -108,10 +108,10 @@ struct RemoteNetworkDiagnosticsScreen: View {
     private var environmentGroup: some View {
         MInsetGroup(header: String(localized: "这台手机")) {
             MInsetRow(icon: "globe", label: String(localized: "网络"), value: model.network)
-            MInsetRow(icon: "link", label: String(localized: "中继"), value: relayName ?? String(localized: "未配置"), last: !directory.internetOnly)
-            if directory.internetOnly {
-                MInsetRow(icon: "forward", label: String(localized: "只走公网"), value: String(localized: "已打开"), last: true)
-            }
+            MInsetRow(icon: "link", label: String(localized: "中继"), value: relayName ?? String(localized: "未配置"))
+            // 开发者选项：正式连接也不走局域网（在家里复现外出时的情况）。切换即断开重连；这一页的检测不受它影响。
+            MInsetRow(icon: "forward", label: String(localized: "只走公网"), last: true,
+                      trailing: MSwitch(String(localized: "只走公网"), on: Bindable(directory).internetOnly))
         }
     }
 

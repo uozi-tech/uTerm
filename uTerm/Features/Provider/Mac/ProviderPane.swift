@@ -3,11 +3,13 @@ import SwiftUI
 import UDesignKit
 
 /// 欢迎窗口里的「Provider」：各个 Provider 给这台设备列出的目标，一个 Provider 一段，一个目标一张卡片，
-/// 点卡片打开它的屏幕窗口。添加、重新授权、移除 Provider 在「设置 › 远程控制」里。
+/// 点卡片打开它的屏幕窗口。添加、重新授权、移除 Provider 在齿轮后面的管理面板里（`ProviderSettingsGroup`）。
 struct ProviderPane: View {
     @Environment(ProviderDirectory.self) private var directory
     @Environment(\.openWindow) private var openWindow
     @State private var refreshing = false
+    /// 账户管理面板（添加、重新授权、移除）开着。
+    @State private var managing = false
 
     var body: some View {
         Group {
@@ -30,6 +32,9 @@ struct ProviderPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(UD.panel)
+        .sheet(isPresented: $managing) {
+            RemoteManageSheet(title: String(localized: "管理 Provider")) { ProviderSettingsGroup() }
+        }
         // 目录自己按间隔限流（协议第 4 节：至多每 60 秒一次）。
         .task { await directory.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -107,10 +112,7 @@ struct ProviderPane: View {
         openWindow(value: ProviderViewerWindowID(rowID: row.id))
     }
 
-    private func openSettings() {
-        UserDefaults.standard.set(SettingsSection.remote.rawValue, forKey: SettingsTabSelection.key)
-        openWindow(id: SettingsWindow.id)
-    }
+    private func openSettings() { managing = true }
 }
 
 /// 一个目标的卡片：种类图标（右下角的角标是可不可用）、名字、分组与说明。打不开的灰掉，点了没反应。

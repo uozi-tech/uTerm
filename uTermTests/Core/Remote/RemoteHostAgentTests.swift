@@ -181,7 +181,8 @@ final class RemoteHostAgentTests: XCTestCase {
     }
 
     /// 真实 XPC + TCP 回环：没有中继和 Bonjour 时，固定端口只放行勾选且持有配对密钥的设备。
-    func test_custom_address_requires_per_device_access_and_revokes_live_connection() async throws {
+    /// 配对即授权（2026-12）：配对过的设备不用再逐台放行就能经固定端口连；撤销配对立刻断开。
+    func test_custom_address_serves_paired_devices_and_revoking_cuts_the_connection() async throws {
         let rig = await Rig(grace: .seconds(30))
         defer { rig.tearDown() }
         let phone = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
@@ -195,12 +196,9 @@ final class RemoteHostAgentTests: XCTestCase {
         rig.startApp()
         let started = await waitUntil { rig.appServer.port != nil }
         XCTAssertTrue(started)
-        XCTAssertEqual(rig.appServer.customStatus, .stopped)
-        try await rig.appServer.setCustomAccess(id, publicKey: key, allowed: true)
-        let ready = await waitUntil {
-            rig.appServer.customStatus == .listening && rig.appServer.knownPeer(id: id)?.allowsCustomAccess == true
-        }
-        XCTAssertTrue(ready, "\(String(describing: rig.appServer.customStatus))")
+        let ready = await waitUntil { rig.appServer.customStatus == .listening }
+        XCTAssertTrue(ready, "有配对过的设备就监听固定端口：\(String(describing: rig.appServer.customStatus))")
+        XCTAssertNil(rig.appServer.knownPeer(id: id)?.allowsCustomAccess, "不靠逐台开关")
         let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1"))
         let stale = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
         let client = RemoteMacClient(macName: "Mac", endpoint: stale, identity: phone, expectedPeer: host)
@@ -234,17 +232,13 @@ final class RemoteHostAgentTests: XCTestCase {
         XCTAssertFalse(mismatch.canAutoReconnect)
         XCTAssertNotEqual(mismatch.state, .connected)
 
-        try await rig.appServer.setCustomAccess(id, publicKey: key, allowed: false)
-        let revoked = await waitUntil {
-            client.state != .connected && rig.appServer.customStatus == .stopped
-                && rig.appServer.knownPeer(id: id)?.allowsCustomAccess == nil
-        }
-        XCTAssertTrue(revoked)
+        rig.appServer.revoke(id)
+        let revoked = await waitUntil { client.state != .connected && rig.appServer.customStatus == .stopped }
+        XCTAssertTrue(revoked, "撤销配对：连接断开；一台配对的设备都没有了，端口不再监听")
         XCTAssertEqual(rig.appServer.status, .listening)
-        XCTAssertTrue(rig.appServer.identity.recognizes(id: id, publicKey: key))
     }
 
-    /// 2026-12 用户反馈：手机填了自定义地址、Mac 没放行这台设备时，手机只看到「远程控制已断开」，不知道为什么。
+    /// 2026-12 用户反馈：手机填了自定义地址、Mac 不认这台设备时，手机只看到「远程控制已断开」，不知道为什么。
     /// Mac 要回一句拒绝，手机据此说明原因；这不是配对被拒，还能照常走别的路。
     func test_custom_address_refusal_tells_the_phone_why() async throws {
         let rig = await Rig(grace: .seconds(30))
@@ -252,7 +246,7 @@ final class RemoteHostAgentTests: XCTestCase {
         let host = RemotePeer(id: rig.appServer.localID, name: "Mac",
                               publicKey: try rig.appServer.identity.localIdentity().publicKey.rawRepresentation,
                               pairedAt: Date())
-        // 两台配对过的设备：只放行第一台（端口因此在监听），第二台没放行。
+        // Mac 上配对着另一台设备（端口因此在监听）；这台手机记着 Mac，Mac 那边却没有它（被撤销过）。
         let allowed = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
         let allowedID = UUID()
         let allowedKey = try allowed.localIdentity().publicKey.rawRepresentation
@@ -260,12 +254,11 @@ final class RemoteHostAgentTests: XCTestCase {
         let phone = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
         let phoneID = UUID()
         let phoneKey = try phone.localIdentity().publicKey.rawRepresentation
-        try rig.appServer.trust(RemotePeer(id: phoneID, name: "iPhone", publicKey: phoneKey, pairedAt: Date()))
+        _ = phoneKey
         try phone.trust(host)
         rig.startApp()
         let started = await waitUntil { rig.appServer.port != nil }
         XCTAssertTrue(started)
-        try await rig.appServer.setCustomAccess(allowedID, publicKey: allowedKey, allowed: true)
         let listening = await waitUntil { rig.appServer.customStatus == .listening }
         XCTAssertTrue(listening)
 
@@ -276,7 +269,7 @@ final class RemoteHostAgentTests: XCTestCase {
         client.updateRoutes(endpoint: nil, customEndpoint: endpoint, internetDialer: nil)
         await client.connect()
         guard case .failed(let message) = client.state else {
-            return XCTFail("没放行的设备不该连上：\(client.state)")
+            return XCTFail("Mac 不认的设备不该连上：\(client.state)")
         }
         XCTAssertTrue(message.contains("自定义地址"), "要说明是自定义地址没被允许，而不是「已断开」：\(message)")
         XCTAssertEqual(client.customAddressFailure, message)

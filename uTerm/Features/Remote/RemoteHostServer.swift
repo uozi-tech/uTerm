@@ -354,9 +354,10 @@ final class RemoteHostServer {
         try trust(peer)
     }
 
+    /// 配对即授权（2026-12）：配对过的设备都能经固定端口连，不再逐台放行（`RemotePeer.allowsCustomAccess` 留着不读）。
     func allowsCustomAccess(_ id: UUID, publicKey: Data) -> Bool {
         guard isRunning, let peer = knownPeer(id: id) else { return false }
-        return peer.publicKey == publicKey && peer.allowsCustomAccess == true
+        return peer.publicKey == publicKey
     }
 
     /// 只在用户明确要求时交给系统分配，直接保留监听器，避免探测后再绑定的竞争。
@@ -380,13 +381,13 @@ final class RemoteHostServer {
         return Self.describe(error)
     }
 
-    /// 与 Bonjour 的随机端口隔离。没有授权设备时不监听，取消授权也要切断已有连接。
+    /// 与 Bonjour 的随机端口隔离。一台配对过的设备都没有时不监听；撤销配对也要切断它已有的连接。
     private func refreshCustomListener(choosePort: Bool = false) {
         for connection in connections.values where connection.isAuthorized {
             if case .customAddress = connection.origin, let id = connection.peerID, let key = connection.peerKey,
                !allowsCustomAccess(id, publicKey: key) { connection.close() }
         }
-        guard isRunning, trustedPeers.contains(where: { $0.allowsCustomAccess == true }) else {
+        guard isRunning, !trustedPeers.isEmpty else {
             stopCustomListener()
             return
         }

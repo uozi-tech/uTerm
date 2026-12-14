@@ -32,8 +32,7 @@ final class RemoteControlSettings {
         }
     }
 
-    /// 「允许远程桌面」：在远控总开关之上再单独开一次（默认关）。看屏幕、动鼠标键盘比接管终端
-    /// 交出去的更多，不能因为开了终端远控就顺带打开。
+    /// 「允许远程桌面」（默认开，见 `freezeCapabilitiesForExistingUsers`）：不想让配对的设备看屏幕、动鼠标键盘就关掉。
     var isDesktopEnabled: Bool {
         didSet {
             guard isDesktopEnabled != oldValue else { return }
@@ -63,8 +62,7 @@ final class RemoteControlSettings {
         }
     }
 
-    /// 「允许手机打开本机终端」：手机能在这台 Mac 上开一个登录 shell（默认关）。那是这个用户账户的全部
-    /// 权限，比接管已经开着的终端更大，也单独开一次。
+    /// 「允许手机打开本机终端」（默认开）：手机能在这台 Mac 上开一个登录 shell，也管远程文件与命令。
     var isLocalShellEnabled: Bool {
         didSet {
             guard isLocalShellEnabled != oldValue else { return }
@@ -83,7 +81,7 @@ final class RemoteControlSettings {
         onChange?(self)
     }
 
-    /// 「允许经公网接入」（默认关）：Mac 注册到中继，勾选过的设备不在同一局域网也能连。
+    /// 「允许经公网接入」（默认关）：Mac 注册到中继，配对过的设备不在同一局域网也能连。
     var isInternetEnabled: Bool {
         didSet {
             guard isInternetEnabled != oldValue else { return }
@@ -92,7 +90,7 @@ final class RemoteControlSettings {
         }
     }
 
-    /// 允许经公网接入的设备。不因为配对过就自动有：要在设置里逐台打开。
+    /// 以前逐台勾选的「允许经公网连接的设备」。现在不再决定谁能连（见 `allowsInternetAccess`），只照旧存取。
     var internetDevices: Set<UUID> {
         didSet {
             guard internetDevices != oldValue else { return }
@@ -120,22 +118,36 @@ final class RemoteControlSettings {
         }
     }
 
+    /// 配对即授权（2026-12）：开着公网接入时，配对过的设备都能经公网连，不再逐台勾选。是不是配对过的设备由调用方
+    /// 核对（信令与握手都先认身份），这里只看两个开关。`internetDevices` 留着不读：旧版远控进程的快照里还有它。
     func allowsInternetAccess(_ id: UUID) -> Bool {
-        isEnabled && isInternetEnabled && internetDevices.contains(id)
+        isEnabled && isInternetEnabled
     }
 
     init(defaults: UserDefaults = RemoteLocalState.defaults) {
         self.defaults = defaults
+        Self.freezeCapabilitiesForExistingUsers(defaults)
         customPort = RemoteConstants.parseCustomPort(String(defaults.integer(forKey: Keys.customPort))) ?? RemoteConstants.customPort
         isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
-        isDesktopEnabled = defaults.object(forKey: Keys.desktopEnabled) as? Bool ?? false
+        isDesktopEnabled = defaults.object(forKey: Keys.desktopEnabled) as? Bool ?? true
         isDesktopUnlockEnabled = defaults.object(forKey: Keys.desktopUnlockEnabled) as? Bool ?? false
         isDesktopAudioEnabled = defaults.object(forKey: Keys.desktopAudioEnabled) as? Bool ?? true
-        isLocalShellEnabled = defaults.object(forKey: Keys.localShellEnabled) as? Bool ?? false
+        isLocalShellEnabled = defaults.object(forKey: Keys.localShellEnabled) as? Bool ?? true
         isInternetEnabled = defaults.object(forKey: Keys.internetEnabled) as? Bool ?? false
         internetDevices = Set((defaults.stringArray(forKey: Keys.internetDevices) ?? []).compactMap(UUID.init(uuidString:)))
         keepsAwakeForInternet = defaults.object(forKey: Keys.keepAwakeForInternet) as? Bool ?? false
         isDeviceVouchingEnabled = defaults.object(forKey: Keys.deviceVouching) as? Bool ?? true
+    }
+
+    /// 2026-12 起本机终端与远程桌面默认开（打开远程控制就能用，不用再逐项找开关）。已经开着远程控制的 Mac 不跟着变：
+    /// 这两项没动过的，在第一次用新版本启动时写成原来的默认值「关」。只做一次。
+    private static func freezeCapabilitiesForExistingUsers(_ defaults: UserDefaults) {
+        guard defaults.object(forKey: DefaultsKey.remoteCapabilityDefaultsMigrated) == nil else { return }
+        defaults.set(true, forKey: DefaultsKey.remoteCapabilityDefaultsMigrated)
+        guard defaults.object(forKey: Keys.enabled) as? Bool == true else { return }
+        for key in [Keys.desktopEnabled, Keys.localShellEnabled] where defaults.object(forKey: key) == nil {
+            defaults.set(false, forKey: key)
+        }
     }
 
     /// 开关变化时回调（起停 `RemoteHostServer`）。设置后立即回调一次，与持久化状态对齐。

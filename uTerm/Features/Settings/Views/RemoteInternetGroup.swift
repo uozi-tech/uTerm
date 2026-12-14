@@ -27,7 +27,7 @@ struct RemoteInternetGroup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             SettingsGroup(title: String(localized: "公网接入"),
-                          footer: String(localized: "打开后，这台 Mac 会注册到中继，允许的设备不在同一局域网也能连接。优先直连，打不通时经中继转发，内容全程端到端加密。Mac 睡眠时会与中继断开，手机无法远程唤醒它。同一 Apple ID 的手机经 iCloud 钥匙串自动拿到中继配置，其他手机扫二维码或用「分享到我的设备」。")) {
+                          footer: String(localized: "跨网络连接。Mac 睡眠时不可用。")) {
                 if let block = server.relayRegistrationBlock {
                     SettingsRow(label: String(localized: "中继注册", comment: "设置项：中继注册状态"), hint: RemoteControlPresentation.relayRegistrationBlockHint(block)) {
                         SettingsStatusLabel(symbol: "hammer.fill", tone: .warning,
@@ -49,7 +49,7 @@ struct RemoteInternetGroup: View {
                     relayManagementRows(config)
                 }
                 if server.relayConfig != nil {
-                    SettingsRow(label: String(localized: "允许经公网接入"), hint: String(localized: "不在同一局域网的设备也能连接")) {
+                    SettingsRow(label: String(localized: "允许经公网接入")) {
                         UDToggle(Bindable(settings).isInternetEnabled)
                     }
                 }
@@ -71,24 +71,6 @@ struct RemoteInternetGroup: View {
                     // 「保持唤醒」只拦闲置睡眠，合盖照样睡（系统规则，App 拦不住），紧贴开关说清楚。
                     SettingsInlineNote(tone: .muted,
                                        text: String(localized: "合盖仍会睡眠。要合盖使用，请接上电源和外接显示器。"))
-                }
-            }
-
-            if server.relayConfig != nil, settings.isInternetEnabled {
-                SettingsGroup(title: String(localized: "允许经公网连接的设备"),
-                              footer: String(localized: "配对过的设备不会自动获得公网权限，要在这里逐台打开。")) {
-                    if server.internetAccessCandidates.isEmpty {
-                        SettingsEmptyRow(symbol: "iphone.slash", text: String(localized: "还没有可以放行的设备"))
-                    }
-                    ForEach(server.internetAccessCandidates) { peer in
-                        let allowed = settings.internetDevices.contains(peer.id)
-                        SettingsListRow(icon: settingsDeviceSymbol(for: peer),
-                                        tint: allowed ? UD.accent : UD.text3,
-                                        title: peer.displayName,
-                                        subtitle: allowed ? String(localized: "可经公网连接") : String(localized: "未允许")) {
-                            UDToggle(Bindable(settings).internetDevices[contains: peer.id])
-                        }
-                    }
                 }
             }
         }

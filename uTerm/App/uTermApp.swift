@@ -452,6 +452,8 @@ struct uTermApp: App {
                 .environment(providerDirectory)
                 .environment(remoteSettings)
                 .environment(remoteServer)
+                .environment(deviceGroupService)
+                .environment(providerEnrollment)
                 .bootstrapsAppServices(bootstrapAppServices)
         }
         .modelContainer(modelContainer)

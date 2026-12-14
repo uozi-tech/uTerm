@@ -90,7 +90,7 @@ struct RemoteAddressEditor: View {
                 Text(fieldError).font(.footnote).foregroundStyle(UD.danger)
             }
             #endif
-            Text("输入域名或 IP，默认端口为 \(String(RemoteConstants.customPort))。请先在目标 Mac 的「远程控制」中允许本设备自定义直连。留空可移除地址。")
+            Text("域名或 IP，默认端口 \(String(RemoteConstants.customPort))。留空则移除。")
                 #if os(macOS)
                 .font(UD.font(12))
                 #else

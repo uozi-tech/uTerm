@@ -17,7 +17,7 @@ struct SettingsScreen: View {
 
     /// 根页的分区顺序（品牌卡与「动作」之后）。iOS 可用的每个分区恰好出现一次（`MobileSettingsSectionsTests` 钉住）。
     static let sectionOrder: [SettingsSection] = [
-        .appearance, .terminal, .providers, .connection, .security, .sync, .remote, .diagnostics, .about,
+        .appearance, .terminal, .providers, .connection, .security, .sync, .diagnostics, .about,
     ]
 
     /// 行尾的数量徽标。走 `fetchCount` 不物化对象（见 `LibraryCounts`），代价是没有自动订阅，
@@ -118,11 +118,11 @@ struct SettingsScreen: View {
         case .sync:        SettingsSyncSection(cloudStatus: syncStatus,
                                                diagnosticsSubtitle: syncDiagSub,
                                                showDiagnostics: { showSyncDiag = true })
-        case .remote:      SettingsRemoteSection()
         case .diagnostics: SettingsDiagnosticsSection()
         case .about:       SettingsAboutSection()
-        case .general, .cli:
-            // 只有 macOS 有（启动 / 更新、本机命令行接口）。
+        case .general, .cli, .remote:
+            // 只有 macOS 有（启动 / 更新、本机命令行接口、被控端的远程控制设置）。iOS 上远程控制相关的入口
+            // 跟着对象走：我的设备与网络诊断在主机页「我的 Mac」，Provider 在它自己的标签页。
             EmptyView()
         }
     }

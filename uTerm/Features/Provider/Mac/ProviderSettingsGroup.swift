@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 设置 › 远程控制 › Provider：添加 / 重新授权 / 移除 Provider，以及打开前要不要验证本机。
+/// 「Provider」页的管理面板（`ProviderPane` 的齿轮）：添加 / 重新授权 / 移除 Provider，以及打开前要不要验证本机。
 /// 添加的那几步在 App 级的 `ProviderEnrollment` 里：切走这一页、或从 `uterm://provider` 链接进来，进度都还在。
 /// 预览与截图用例里没有注入时整组不显示。
 struct ProviderSettingsGroup: View {

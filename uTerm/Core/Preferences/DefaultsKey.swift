@@ -100,6 +100,8 @@ nonisolated enum DefaultsKey {
     /// iOS：看桌面时要声音的 Mac（设备 ID）。
     static let remoteDesktopAudioMacs = "remote.desktopAudioMacs"
     static let remoteLocalShellEnabled = "remote.localShellEnabled"
+    /// macOS：「本机终端与远程桌面默认开」这次默认值变更处理过了（老用户没动过的两项已写成关）。只在本机。
+    static let remoteCapabilityDefaultsMigrated = "remote.capabilityDefaultsMigrated"
     /// 打开 Provider 的可控制会话之前不做本机验证（默认做）。只在本机，不同步。
     static let providerSkipsLocalConfirm = "provider.skipsLocalConfirm"
     /// macOS：本机（主控端）共享给各台被控 Mac 的文件夹（JSON：Mac 的 id → 路径与读写权限）。只在本机，不同步。

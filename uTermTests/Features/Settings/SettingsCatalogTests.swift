@@ -116,6 +116,6 @@ final class SettingsCatalogTests: XCTestCase {
     }
 
     func testMacOnlySections() {
-        XCTAssertEqual(SettingsSection.allCases.filter { $0.availability == .macOS }, [.general, .cli])
+        XCTAssertEqual(SettingsSection.allCases.filter { $0.availability == .macOS }, [.general, .remote, .cli])
     }
 }
