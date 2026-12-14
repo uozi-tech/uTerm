@@ -590,7 +590,6 @@ final class ConsoleChatHubTests: XCTestCase {
         let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: choicePlan(hideOrKeep)),
                                               files: []))
         XCTAssertFalse(hub.planAnswer(itemID: card.id, key: "probe_config", text: "  \n "), "空的不收")
-        XCTAssertFalse(hub.planAnswer(itemID: card.id, key: "pr#9", text: "先别合"), "没有选项的项没有「其他」")
         XCTAssertFalse(hub.planAnswer(itemID: card.id, key: "nope", text: "x"))
         var events = await hub.poll(cursor: 0, waitSeconds: 0).events
         XCTAssertEqual(events, [])
@@ -623,6 +622,44 @@ final class ConsoleChatHubTests: XCTestCase {
         let old = try XCTUnwrap(hub.items.first { $0.id == card.id }?.itemStates?["probe_config"])
         XCTAssertEqual(old.status, ConsoleWire.ItemStatus.superseded)
         XCTAssertEqual(old.answer, "先隐藏，\n下个大版本再删 ```x```")
+    }
+
+    /// 用户提的（2026-12-14）：没有选项的项上「改措辞」换成「其他」，不直接改草稿，写下想法交给 Claude。
+    /// 这一项算处理过了（按钮收起、等 Claude），但消息里说清楚这**不是批准**：草稿不能照原样发，改完要回到待批。
+    /// Claude 换上新草稿、改回待批之后，照样能批准，也能再写一次。
+    func testOwnAnswerOnAPlainItemIsNotAnApprovalAndComesBackPending() async throws {
+        let hub = makeHub()
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-7", title: "Reply", items: [
+                ConsolePlanItem(key: "discussion#161", summary: "回复 #161", draft: "The link works."),
+                ConsolePlanItem(key: "issue#5", summary: "关掉", contested: true),
+            ])), files: []))
+        XCTAssertTrue(hub.planAnswer(itemID: card.id, key: "discussion#161", text: "语气再客气一点，顺便感谢他"))
+        hub.planAction(itemID: card.id, key: "discussion#161", action: .approve)
+        var events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.map(\.kind), [ConsoleWire.EventKind.message], "写过想法之后「批准」不再发：等 Claude 改完")
+        let text = try XCTUnwrap(events.first?.text)
+        XCTAssertTrue(text.hasPrefix("[plan-answer] discussion#161 plan=plan-7\n"), text)
+        XCTAssertTrue(text.contains("NOT an approval"), text)
+        XCTAssertTrue(text.contains("status pending"), text)
+        XCTAssertTrue(text.hasSuffix("```\n语气再客气一点，顺便感谢他\n```"), text)
+        XCTAssertFalse(ConsoleWire.planAnswerText(key: "k", planID: "p", answer: "a").contains("NOT an approval"),
+                       "要选的项上的答复还是原来那段说明：那是决定，照做")
+        XCTAssertEqual(hub.items.last?.itemStates?["discussion#161"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.approved, answer: "语气再客气一点，顺便感谢他"))
+
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-7", itemKey: "discussion#161", status: ConsoleWire.ItemStatus.pending,
+            draft: "Thanks for checking! The link works.")), files: [])
+        let state = try XCTUnwrap(hub.items.last?.itemStates?["discussion#161"])
+        XCTAssertEqual(state.status, ConsoleWire.ItemStatus.pending)
+        XCTAssertEqual(state.draft, "Thanks for checking! The link works.")
+        hub.planAction(itemID: card.id, key: "discussion#161", action: .approve)
+        events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(events.last?.action, ConsoleWire.PlanAction.approve.rawValue)
+
+        // 有争议、没有选项的项只剩「其他 / 跳过」：想法照收。
+        XCTAssertTrue(hub.planAnswer(itemID: card.id, key: "issue#5", text: "先别关，等他回复"))
     }
 
     /// 有争议的项选项按不了，「其他」也一样（卡片上整组选项是灰的）；太长的答复截断。

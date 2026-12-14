@@ -278,21 +278,24 @@ final class ConsoleChatHub {
         changed()
     }
 
-    /// 要选的项不按选项、自己写怎么处理（卡片上的「其他」）。算这一项处理过了（同按了一个选项），答复记在这一项上，
-    /// 之后不能再选。有争议的项、没有选项的项、已经处理过的项、空的答复都不收（返回 false）。
-    /// 交给 Claude 的是一条普通消息，原因见 `ConsoleWire.planAnswerText`。
+    /// 不批准、也不按选项，自己写怎么处理这一项（卡片上的「其他」）。算这一项处理过了，答复记在这一项上，之后不能再按。
+    /// 要选的项有争议时整组选项按不了，「其他」也一样；没有选项的项有争议时照收（它本来就只剩「其他 / 跳过」）。
+    /// 已经处理过的项、空的答复不收（返回 false）。交给 Claude 的是一条普通消息，原因见 `ConsoleWire.planAnswerText`。
+    /// 没有选项的项上写的想法**不算批准草稿**：Claude 照着改完草稿要把这一项改回待批（说明在消息里）。
     @discardableResult
     func planAnswer(itemID: String, key: String, text: String) -> Bool {
         guard let index = items.firstIndex(where: { $0.id == itemID }), let plan = items[index].plan,
               let planItem = plan.items.first(where: { $0.key == key }), ConsoleWire.isPlanItemKey(key),
-              planItem.isChoice, planItem.contested != true, let answer = ConsoleWire.planAnswer(text) else { return false }
+              !(planItem.isChoice && planItem.contested == true),
+              let answer = ConsoleWire.planAnswer(text) else { return false }
         let previous = items[index].itemStates?[key]
         guard (previous?.status ?? ConsoleWire.ItemStatus.pending) == ConsoleWire.ItemStatus.pending else { return false }
         var states = items[index].itemStates ?? [:]
         states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.approved, draft: previous?.draft, answer: answer)
         items[index].itemStates = states
         let messageID = ConsoleChatItem.newID()
-        let message = ConsoleWire.planAnswerText(key: key, planID: plan.planID, answer: answer)
+        let message = ConsoleWire.planAnswerText(key: key, planID: plan.planID, answer: answer,
+                                                 choice: planItem.isChoice)
         let sentAt = ControlProtocol.iso8601(now())
         inbox.enqueue { seq in
             ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.message, messageID: messageID, text: message, sentAt: sentAt)

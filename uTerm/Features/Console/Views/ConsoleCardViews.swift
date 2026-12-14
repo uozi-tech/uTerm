@@ -2,13 +2,12 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 计划卡片：每一项一行，带「批准 / 跳过 / 改措辞」；要在几样里选一样的项是一排选项按钮（代替「批准」）。
+/// 计划卡片：每一项一行，带「批准 / 跳过 / 其他」；要在几样里选一样的项是一排选项按钮（代替「批准」）。
 /// 点按钮发一个 `plan_action` 给 Claude，不在这里执行任何事：批准的是「做哪几项」，真正的操作由 Claude 照它的规则
 /// 去做，做完回 `update_plan_item` 改这一项的状态。
 struct ConsolePlanCardView: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
-    @State private var editing: ConsolePlanItem?
     /// 正在给哪一项写自己的答复（「其他」）。
     @State private var answering: ConsolePlanItem?
 
@@ -35,12 +34,8 @@ struct ConsolePlanCardView: View {
                     Rectangle().fill(UD.border).frame(height: 1)
                     ConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key],
                                        onAction: { action, option in
-                                           if action == .edit {
-                                               editing = planItem
-                                           } else {
-                                               hub.planAction(itemID: item.id, key: planItem.key, action: action,
-                                                              option: option)
-                                           }
+                                           hub.planAction(itemID: item.id, key: planItem.key, action: action,
+                                                          option: option)
                                        },
                                        onOther: { answering = planItem })
                         .padding(.horizontal, 16)
@@ -49,14 +44,8 @@ struct ConsolePlanCardView: View {
             }
             .background(UD.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UD.border) }
-            .sheet(item: $editing) { planItem in
-                ConsoleDraftEditor(planItem: planItem,
-                                   current: item.itemStates?[planItem.key]?.draft ?? planItem.draft ?? "") { text in
-                    hub.planAction(itemID: item.id, key: planItem.key, action: .edit, editedDraft: text)
-                }
-            }
             .sheet(item: $answering) { planItem in
-                ConsoleDraftEditor(planItem: planItem, current: "", purpose: .answer) { text in
+                ConsoleAnswerEditor(planItem: planItem) { text in
                     hub.planAnswer(itemID: item.id, key: planItem.key, text: text)
                 }
             }
@@ -80,7 +69,7 @@ private struct ConsolePlanItemRow: View {
     let state: ConsoleItemState?
     /// 按了什么；`choose` 带选项 id。
     let onAction: (ConsoleWire.PlanAction, String?) -> Void
-    /// 按了选项最后那一行「其他」：打开输入框自己写。
+    /// 按了「其他」（选项最后那一行，或没有选项的项「跳过」左边的按钮）：打开输入框自己写。
     let onOther: () -> Void
     @State private var expanded = false
 
@@ -183,9 +172,9 @@ private struct ConsolePlanItemRow: View {
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 6) {
-            if draft != nil {
-                UDButton(title: String(localized: "改措辞", comment: "计划卡片：修改要发出的草稿"), style: .ghost,
-                         height: 24) { onAction(.edit, nil) }
+            // 要选的项的「其他」在选项最后一行。不直接改草稿：写下想法，Claude 来改（2026-12-14 用户提）。
+            if !planItem.isChoice {
+                UDButton(title: ConsoleCopy.otherOption, style: .ghost, height: 24, action: onOther)
             }
             UDButton(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), style: .secondary,
                      height: 24) { onAction(.skip, nil) }
@@ -300,60 +289,42 @@ private struct ConsoleStatusBadge: View {
     }
 }
 
-/// 改措辞：改完交给 Claude 替换这一项的草稿（不算批准）。自己写答复（「其他」）用的也是它：从空的写起，
-/// 交出去就算这一项处理过了。
-private struct ConsoleDraftEditor: View {
-    enum Purpose {
-        case wording, answer
-    }
-
+/// 自己写怎么处理这一项（「其他」）：从空的写起，交出去就算这一项处理过了。
+private struct ConsoleAnswerEditor: View {
     let planItem: ConsolePlanItem
-    let current: String
-    var purpose = Purpose.wording
     let onSubmit: (String) -> Void
     @State private var text = ""
+    @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            switch purpose {
-            case .wording:
-                Text("改措辞").font(.headline)
+            Text(ConsoleCopy.otherOptionDetail).font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: planItem.key).font(.system(size: 11, design: .monospaced)).foregroundStyle(UD.text3)
-            case .answer:
-                Text(ConsoleCopy.otherOptionDetail).font(.headline)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: planItem.key).font(.system(size: 11, design: .monospaced)).foregroundStyle(UD.text3)
-                    Text(planItem.summary).font(.system(size: 12.5)).foregroundStyle(UD.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(planItem.summary).font(.system(size: 12.5)).foregroundStyle(UD.text2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             TextEditor(text: $text)
-                // 草稿是要原样发出去的英文（等宽，看得清空白）；答复是写给 Claude 的话。
-                .font(.system(size: purpose == .wording ? 12.5 : 13, design: purpose == .wording ? .monospaced : .default))
-                .frame(minWidth: 520, minHeight: purpose == .wording ? 240 : 120)
+                .font(.system(size: 13))
+                .focused($focused)
+                .frame(minWidth: 520, minHeight: 120)
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(UD.inputBg, in: RoundedRectangle(cornerRadius: 8))
-            Group {
-                switch purpose {
-                case .wording: Text("改措辞不等于批准：Claude 换上新草稿后，这一项仍然等你批准。")
-                case .answer: Text(ConsoleCopy.otherOptionHint)
-                }
-            }
-            .font(UD.caption).foregroundStyle(UD.text3)
+            Text(ConsoleCopy.otherOptionHint).font(UD.caption).foregroundStyle(UD.text3)
             HStack {
                 Spacer()
                 UDButton(title: String(localized: "取消"), style: .secondary) { dismiss() }
-                UDButton(title: String(localized: "交给 Claude", comment: "改措辞：提交新草稿")) {
+                UDButton(title: String(localized: "交给 Claude", comment: "计划卡片：提交自己写的答复")) {
                     onSubmit(text)
                     dismiss()
                 }
-                .disabled(!ConsoleDraftEdit.isSubmittable(text, current: current))
+                .disabled(ConsoleWire.planAnswer(text) == nil)
             }
         }
         .padding(18)
-        .onAppear { text = current }
+        .onAppear { focused = true }
     }
 }
 

@@ -196,7 +196,7 @@ nonisolated public struct ConsoleOutgoingFile: Codable, Sendable, Equatable {
     }
 }
 
-/// 一份待批准的计划。每一项一行，带「批准 / 跳过 / 改措辞」；要在几样里选一样的项带选项按钮（`options`）。
+/// 一份待批准的计划。每一项一行，带「批准 / 跳过 / 其他」；要在几样里选一样的项带选项按钮（`options`）。
 nonisolated public struct ConsolePlanCard: Codable, Sendable, Equatable {
     public var planID: String
     public var title: String
@@ -215,7 +215,7 @@ nonisolated public struct ConsolePlanItem: Codable, Sendable, Equatable, Identif
     public var summary: String
     /// 证据、风险等补充说明（Markdown）。
     public var detail: String?
-    /// 要发出去的英文草稿（Markdown）。「改措辞」改的就是它。
+    /// 要发出去的英文草稿（Markdown）。
     public var draft: String?
     /// 要在几样里选一样（2…`ConsoleWire.maxPlanOptions` 个）：每个选项一个按钮，代替「批准」。没有就是普通的一项
     /// （批准 = 做，跳过 = 不做）。
@@ -293,7 +293,7 @@ nonisolated public struct ConsoleCardUpdate: Codable, Sendable, Equatable {
     /// 选了哪个选项（维护者打字回答时由 Claude 补上；卡片上没有的不认）。
     public var option: String?
     /// 改这一项的「有争议」：`false` = Claude 核实完了、解除（「批准」/ 选项按钮回来），`true` = 标上。nil 不动。
-    /// 有争议的项卡片上只有「改措辞 / 跳过」，不解除的话这一项只能被跳过（2026-12-04 用户报）。
+    /// 有争议的项卡片上只有「其他 / 跳过」，不解除的话这一项只能被跳过（2026-12-04 用户报）。
     public var contested: Bool?
 
     public init(planID: String, itemKey: String, status: String, note: String? = nil, draft: String? = nil,
@@ -337,7 +337,7 @@ nonisolated public enum ConsoleWire {
     /// 一项最多几个选项（桥接的 `MAX_PLAN_OPTIONS`）；选项按钮上的标题最长多少字符（`MAX_OPTION_LABEL`）。
     public static let maxPlanOptions = 4
     public static let maxPlanOptionLabel = 40
-    /// 要选的项上自己写的答复（卡片上的「其他」）最长多少字符。
+    /// 自己写的答复（卡片上的「其他」）最长多少字符。
     public static let maxPlanAnswerLength = 4000
 
     /// 自己写的答复：去掉首尾空白，空的不收，太长的截断。
@@ -349,13 +349,26 @@ nonisolated public enum ConsoleWire {
     /// 自己写的答复交给 Claude 的那条消息。走普通消息（`EventKind.message`）而不是 `plan_action`：桥接遇到不认识的
     /// 按钮动作直接丢掉，而升级 App 之后控制台里跑着的还是旧桥接；普通消息哪一版桥接都照送，说明跟着消息一起走，
     /// 不靠桥接的 `instructions`（旧的里面没有这一条）。答复放在代码块里，里面的 ``` 换掉（同桥接对改措辞的处理）。
-    public static func planAnswerText(key: String, planID: String, answer: String) -> String {
-        """
+    public static func planAnswerText(key: String, planID: String, answer: String, choice: Bool = true) -> String {
+        // 没有选项的项（卡片上是「其他 / 跳过 / 批准」）：写的是想法，不是批准。多半是要改草稿，改完得回到待批。
+        let explanation = choice
+            ? """
+            For this item the maintainer did not press one of the options on the card; they wrote their own answer \
+            (below). It is their decision for the item: carry it out as written, then report the outcome on the card \
+            with update_plan_item, like after an option press. If it is a question, or it cannot be carried out as \
+            written, answer in chat instead and set the item back to pending (or put the decision on a new card).
+            """
+            : """
+            For this item the maintainer did not press Approve; they wrote what they want instead (below). It is NOT \
+            an approval of the item as it stands: do not carry out the item or send its current draft. If they ask for \
+            changes to what will be sent or done, revise it, then put the new draft on the card with update_plan_item \
+            and status pending, so they can approve it. If they decide on a different action, carry that out and \
+            report the outcome with update_plan_item. If it is a question, or it cannot be done as written, answer in \
+            chat and set the item back to pending.
+            """
+        return """
         [plan-answer] \(key) plan=\(planID)
-        For this item the maintainer did not press one of the options on the card; they wrote their own answer \
-        (below). It is their decision for the item: carry it out as written, then report the outcome on the card \
-        with update_plan_item, like after an option press. If it is a question, or it cannot be carried out as \
-        written, answer in chat instead and set the item back to pending (or put the decision on a new card).
+        \(explanation)
 
         ```
         \(answer.replacingOccurrences(of: "```", with: "'''"))

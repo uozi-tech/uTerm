@@ -6,7 +6,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Code 标签页详情里的一个控制台（配对的 Mac 上常驻的 Claude Code）：顶栏（返回、名字与状态、起停）、聊天、输入区。
-/// 聊天里的计划卡片能批准 / 跳过 / 改措辞，权限确认能允许 / 拒绝，同 Mac 的控制台；都经远控链路交给 Mac 办，
+/// 聊天里的计划卡片能批准 / 跳过 / 写自己的想法（「其他」），权限确认能允许 / 拒绝，同 Mac 的控制台；都经远控链路交给 Mac 办，
 /// 状态以 Mac 推回来的为准（`ConsoleRemoteChat`）。顶栏的「终端」接入 Mac 上那个 shell（同接管普通终端），换掉聊天显示；
 /// Mac 没报 shell（没在跑、旧版本）时没有这个开关。
 struct MobileConsoleView: View {
@@ -965,11 +965,10 @@ private struct MobileConsoleFileChip: View {
 
 // MARK: - 计划卡片
 
-/// 计划卡片：每一项一行，带「批准 / 跳过 / 改措辞」。按钮只是告诉 Claude 做哪几项（同 Mac 的 `ConsolePlanCardView`）。
+/// 计划卡片：每一项一行，带「批准 / 跳过 / 其他」。按钮只是告诉 Claude 做哪几项（同 Mac 的 `ConsolePlanCardView`）。
 private struct MobileConsolePlanCard: View {
     let item: ConsoleChatItem
     let chat: ConsoleRemoteChat
-    @State private var editing: ConsolePlanItem?
     /// 正在给哪一项写自己的答复（「其他」）。
     @State private var answering: ConsolePlanItem?
 
@@ -999,13 +998,9 @@ private struct MobileConsolePlanCard: View {
                     Rectangle().fill(M.divider).frame(height: 1)
                     MobileConsolePlanItemRow(planItem: planItem, state: item.itemStates?[planItem.key],
                                              onAction: { action, option in
-                                                 if action == .edit {
-                                                     editing = planItem
-                                                 } else {
-                                                     Task {
-                                                         await chat.planAction(item: item, key: planItem.key,
-                                                                               action: action, option: option)
-                                                     }
+                                                 Task {
+                                                     await chat.planAction(item: item, key: planItem.key,
+                                                                           action: action, option: option)
                                                  }
                                              },
                                              onOther: { answering = planItem })
@@ -1014,14 +1009,8 @@ private struct MobileConsolePlanCard: View {
             }
             .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.border) }
-            .sheet(item: $editing) { planItem in
-                MobileConsoleDraftEditor(planItem: planItem,
-                                         current: item.itemStates?[planItem.key]?.draft ?? planItem.draft ?? "") { text in
-                    Task { await chat.planAction(item: item, key: planItem.key, action: .edit, draft: text) }
-                }
-            }
             .sheet(item: $answering) { planItem in
-                MobileConsoleDraftEditor(planItem: planItem, current: "", purpose: .answer) { text in
+                MobileConsoleAnswerEditor(planItem: planItem) { text in
                     Task { await chat.planAnswer(item: item, key: planItem.key, text: text) }
                 }
             }
@@ -1124,9 +1113,9 @@ private struct MobileConsolePlanItemRow: View {
             if isPending {
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    if draft != nil {
-                        MBtn(title: String(localized: "改措辞", comment: "计划卡片：修改要发出的草稿"), kind: .secondary,
-                             height: M.minTarget) { onAction(.edit, nil) }
+                    // 要选的项的「其他」在选项最后一行。不直接改草稿：写下想法，Claude 来改。
+                    if !planItem.isChoice {
+                        MBtn(title: ConsoleCopy.otherOption, kind: .secondary, height: M.minTarget, action: onOther)
                             .fixedSize()
                     }
                     MBtn(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), kind: .secondary, height: M.minTarget) {
@@ -1206,69 +1195,42 @@ private struct MobileConsolePlanOptions: View {
     }
 }
 
-/// 改措辞：改完交给 Claude 替换这一项的草稿（不算批准）。自己写答复（「其他」）用的也是它：从空的写起，
-/// 交出去就算这一项处理过了。
-private struct MobileConsoleDraftEditor: View {
-    enum Purpose {
-        case wording, answer
-    }
-
+/// 自己写怎么处理这一项（「其他」）：从空的写起，交出去就算这一项处理过了。
+private struct MobileConsoleAnswerEditor: View {
     let planItem: ConsolePlanItem
-    let purpose: Purpose
     let onSubmit: (String) -> Void
-    /// 打开时的草稿（没改就不让交）。
-    private let current: String
-    /// 打开时是当前的草稿；只在这里初始化一次。
-    @State private var text: String
+    @State private var text = ""
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
-
-    init(planItem: ConsolePlanItem, current: String, purpose: Purpose = .wording, onSubmit: @escaping (String) -> Void) {
-        self.planItem = planItem
-        self.purpose = purpose
-        self.onSubmit = onSubmit
-        self.current = current
-        _text = State(initialValue: current)
-    }
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: planItem.key).font(M.mono(12.5)).foregroundStyle(M.text3)
-                if purpose == .answer {
-                    Text(verbatim: planItem.summary).font(M.sans(14)).foregroundStyle(M.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(verbatim: planItem.summary).font(M.sans(14)).foregroundStyle(M.text2)
+                    .fixedSize(horizontal: false, vertical: true)
                 TextEditor(text: $text)
-                    // 草稿是要原样发出去的英文（等宽，看得清空白）；答复是写给 Claude 的话。
-                    .font(purpose == .wording ? M.mono(14) : M.sans(15))
+                    .font(M.sans(15))
                     .focused($focused)
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(M.inputBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                switch purpose {
-                case .wording:
-                    Text("改措辞不等于批准：Claude 换上新草稿后，这一项仍然等你批准。")
-                        .font(M.sans(12.5)).foregroundStyle(M.text3)
-                case .answer:
-                    Text(ConsoleCopy.otherOptionHint).font(M.sans(12.5)).foregroundStyle(M.text3)
-                }
+                Text(ConsoleCopy.otherOptionHint).font(M.sans(12.5)).foregroundStyle(M.text3)
             }
             .padding(16)
-            // 答复从空的写起：一打开就能打字。改措辞先看原文，不抢键盘。
-            .onAppear { focused = purpose == .answer }
-            .navigationTitle(purpose == .wording ? Text("改措辞") : Text(ConsoleCopy.otherOptionDetail))
+            .onAppear { focused = true }
+            .navigationTitle(Text(ConsoleCopy.otherOptionDetail))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "交给 Claude", comment: "改措辞：提交新草稿")) {
+                    Button(String(localized: "交给 Claude", comment: "计划卡片：提交自己写的答复")) {
                         onSubmit(text)
                         dismiss()
                     }
-                    .disabled(!ConsoleDraftEdit.isSubmittable(text, current: current))
+                    .disabled(ConsoleWire.planAnswer(text) == nil)
                 }
             }
         }
