@@ -30,7 +30,8 @@ struct ProviderViewerWindow: View {
                 RemoteDesktopEmptyWindow(title: targetName, message: unavailable)
             }
         }
-        .remoteDesktopWindowChrome(title: String(localized: "\(targetName) 的屏幕"))
+        // 目标可能是竖着的手机：窗口要能比看 Mac 屏幕时窄得多，不然两边全是黑边。
+        .remoteDesktopWindowChrome(title: String(localized: "\(targetName) 的屏幕"), minWidth: 400, minHeight: 320)
         .background {
             ProviderWindowStateObserver { miniaturized in
                 model?.session.setBackgrounded(miniaturized)

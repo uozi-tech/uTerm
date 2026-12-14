@@ -211,15 +211,22 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     /// 拿到（或换了）那台屏幕的尺寸：把窗口高度对上它的比例（宽度不动，放不下就按屏幕高度缩宽度），画面上下不留黑边。
     /// 同一块屏幕只对一次，之后用户怎么拉都不再管。全屏时不动。
+    ///
+    /// 那块屏幕转了向（竖 ↔ 横，iOS 虚拟机转屏、显示器竖过来）时窗口跟着转：长边还是原来那么长。
+    /// 只按宽度对的话，竖着的窗口里横过来的画面会缩成一小条。
     private func fitWindowOnce() {
         guard session.windowFit == nil, fittedFor != viewport.contentSize,
               let window, !window.styleMask.contains(.fullScreen), bounds.width > 0,
               let screen = window.screen ?? NSScreen.main else { return }
+        let turned = fittedFor.map { Self.isPortrait($0) != Self.isPortrait(viewport.contentSize) } ?? false
         fittedFor = viewport.contentSize
         let target = Self.fittedFrame(window: window.frame, canvas: bounds.size, display: viewport.contentSize,
-                                      visible: screen.visibleFrame, margin: Self.fittedMargin(corners: viewport.corners))
+                                      visible: screen.visibleFrame, margin: Self.fittedMargin(corners: viewport.corners),
+                                      turned: turned)
         if target != window.frame { window.setFrame(target, display: true, animate: true) }
     }
+
+    nonisolated static func isPortrait(_ size: CGSize) -> Bool { size.height > size.width }
 
     /// 对窗口比例时给画面留的窄边：画布四角有圆角（贴着窗口底边，见 `windowCorners`）时，对好之后画面的角
     /// 一定落在弧线里，`RemoteDesktopCornerFit` 会让出窄边，窗口就把它算进去。
@@ -228,11 +235,17 @@ final class RemoteDesktopCanvasNSView: NSView {
     }
 
     /// 窗口要多大，画布扣掉四边各 `margin` 的窄边后才正好是那台屏幕的比例。上沿不动；超出可见区时等比缩小宽度。
+    ///
+    /// `turned`：那块屏幕刚转了向。这时从画布原来的高度起算宽度（长边不变），比可见区宽就缩到可见区，
+    /// 左边不动、右边伸出可见区时往左挪回来。
     nonisolated static func fittedFrame(window: CGRect, canvas: CGSize, display: CGSize, visible: CGRect,
-                                        margin: CGFloat = 0) -> CGRect {
+                                        margin: CGFloat = 0, turned: Bool = false) -> CGRect {
         guard canvas.width > margin * 2, display.width > 0, display.height > 0 else { return window }
         let chrome = CGSize(width: window.width - canvas.width, height: window.height - canvas.height)
         var width = canvas.width
+        if turned, canvas.height > margin * 2 {
+            width = max(margin * 2 + 1, min(canvas.height, visible.width - chrome.width))
+        }
         var height = ((width - margin * 2) * display.height / display.width + margin * 2).rounded()
         let maxHeight = window.maxY - visible.minY - chrome.height
         if height > maxHeight, maxHeight > margin * 2 {
@@ -240,7 +253,9 @@ final class RemoteDesktopCanvasNSView: NSView {
             width = ((height - margin * 2) * display.width / display.height + margin * 2).rounded()
         }
         let size = CGSize(width: width + chrome.width, height: height + chrome.height)
-        return CGRect(x: window.minX, y: window.maxY - size.height, width: size.width, height: size.height)
+        var x = window.minX
+        if turned { x = max(visible.minX, min(x, visible.maxX - size.width)) }
+        return CGRect(x: x, y: window.maxY - size.height, width: size.width, height: size.height)
     }
 
     override func layout() {

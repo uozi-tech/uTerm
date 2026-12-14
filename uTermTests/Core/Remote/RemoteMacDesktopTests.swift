@@ -102,6 +102,45 @@ final class RemoteMacDesktopTests: XCTestCase {
         XCTAssertEqual(tall.height - 38, (tall.width * 1920 / 1080).rounded(), accuracy: 1)
     }
 
+    func test_window_turns_with_the_screen_and_keeps_its_long_side() {
+        // 竖着的 iOS 虚拟机（744×1133 点）：窗口 657×1038，顶栏 38，画布 657×1000。转成横屏后窗口跟着横过来，
+        // 画布 1000×657，长边还是 1000；只按宽度对的话会缩成 657×431。
+        let visible = CGRect(x: 0, y: 0, width: 1512, height: 1100)
+        let portrait = CGRect(x: 100, y: 50, width: 657, height: 1038)
+        let turned = RemoteDesktopCanvasNSView.fittedFrame(window: portrait, canvas: CGSize(width: 657, height: 1000),
+                                                           display: CGSize(width: 1133, height: 744), visible: visible,
+                                                           turned: true)
+        XCTAssertEqual(turned, CGRect(x: 100, y: 50 + 1038 - 695, width: 1000, height: 657 + 38))
+        // 再转回竖屏：回到原来的大小。
+        let back = RemoteDesktopCanvasNSView.fittedFrame(window: turned, canvas: CGSize(width: 1000, height: 657),
+                                                         display: CGSize(width: 744, height: 1133), visible: visible,
+                                                         turned: true)
+        XCTAssertEqual(back.width, 657)
+        XCTAssertEqual(back.height, 1038, accuracy: 1, "高度按比例取整，来回差不出一个点")
+        XCTAssertEqual(back.maxY, turned.maxY, "上沿不动")
+
+        // 贴着屏幕右边的窗口横过来会伸出去：往左挪回可见区里；比可见区还宽就缩到可见区。
+        let atEdge = CGRect(x: 800, y: 50, width: 657, height: 1038)
+        let moved = RemoteDesktopCanvasNSView.fittedFrame(window: atEdge, canvas: CGSize(width: 657, height: 1000),
+                                                          display: CGSize(width: 1133, height: 744), visible: visible,
+                                                          turned: true)
+        XCTAssertEqual(moved.maxX, visible.maxX)
+        XCTAssertEqual(moved.width, 1000)
+        let small = CGRect(x: 0, y: 0, width: 900, height: 1100)
+        let capped = RemoteDesktopCanvasNSView.fittedFrame(window: portrait, canvas: CGSize(width: 657, height: 1000),
+                                                           display: CGSize(width: 1133, height: 744), visible: small,
+                                                           turned: true)
+        XCTAssertEqual(capped.width, 900)
+        XCTAssertEqual(capped.minX, 0)
+
+        XCTAssertTrue(RemoteDesktopCanvasNSView.isPortrait(CGSize(width: 744, height: 1133)))
+        XCTAssertFalse(RemoteDesktopCanvasNSView.isPortrait(CGSize(width: 1133, height: 744)))
+        // 没转向（同是横屏换了分辨率）：照旧只按宽度对。
+        let same = RemoteDesktopCanvasNSView.fittedFrame(window: turned, canvas: CGSize(width: 1000, height: 657),
+                                                         display: CGSize(width: 1600, height: 900), visible: visible)
+        XCTAssertEqual(same.width, turned.width)
+    }
+
     func test_shortcut_capture_only_while_this_window_has_the_keyboard() {
         func should(_ enabled: Bool = true, app: Bool = true, key: Bool = true, focused: Bool = true,
                     control: Bool = true) -> Bool {

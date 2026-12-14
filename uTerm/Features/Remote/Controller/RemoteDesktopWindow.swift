@@ -169,7 +169,7 @@ struct RemoteDesktopEmptyWindow: View {
 
 extension View {
     /// 屏幕窗口的外框：整窗黑底、固定深色、内容顶到标题栏里、⌘W 只关这扇窗口。
-    func remoteDesktopWindowChrome(title: String) -> some View {
+    func remoteDesktopWindowChrome(title: String, minWidth: CGFloat = 640, minHeight: CGFloat = 420) -> some View {
         ignoresSafeArea(.container, edges: .top)
             .background(Color.black)
             .environment(\.colorScheme, .dark)
@@ -178,7 +178,7 @@ extension View {
             .background { WindowTitleBinding(title: title) }
             // ⌘W 关这扇窗口，不发给那台 Mac（本机窗口的监听比画布先拿到按键）。
             .background { WorkspaceCloseShortcutInstaller { window in window.performClose(nil) } }
-            .frame(minWidth: 640, minHeight: 420)
+            .frame(minWidth: minWidth, minHeight: minHeight)
     }
 }
 
@@ -197,19 +197,45 @@ struct RemoteDesktopDarkWindowAppearance: NSViewRepresentable {
     func updateNSView(_ view: PinView, context: Context) {}
 }
 
+/// 顶栏的排版：标题居中，按钮靠右。窗口窄、按钮多（竖着的 iOS 虚拟机）时居中的标题会和按钮叠在一起，
+/// 这时标题改成跟在红绿灯后面，放不下就截断。
 private struct RemoteDesktopTitleBar<Title: View, Trailing: View>: View {
     @ViewBuilder var title: () -> Title
     @ViewBuilder var trailing: () -> Trailing
 
+    @State private var trailingWidth: CGFloat = 0
+
+    /// 标题居中时两边各让出多少：至少让开红绿灯，按钮比它宽就让开按钮。
+    private var sideInset: CGFloat { max(Self.trafficLights, trailingWidth + 16) }
+
+    private static var trafficLights: CGFloat { 120 }
+    /// 居中的标题至少要有这么宽才居中，不然只剩一两个字。
+    nonisolated static func centersTitle(barWidth: CGFloat, sideInset: CGFloat) -> Bool {
+        barWidth - sideInset * 2 >= 140
+    }
+
     var body: some View {
-        ZStack {
-            title()
-                .padding(.horizontal, 120)
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
-                trailing()
+        GeometryReader { proxy in
+            let centered = Self.centersTitle(barWidth: proxy.size.width, sideInset: sideInset)
+            ZStack {
+                if centered {
+                    title()
+                        .padding(.horizontal, sideInset)
+                }
+                HStack(spacing: 6) {
+                    if !centered {
+                        title()
+                            .padding(.leading, 78)
+                            .layoutPriority(-1)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 6) { trailing() }
+                        .fixedSize()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { trailingWidth = $0 }
+                }
+                .padding(.trailing, 10)
             }
-            .padding(.trailing, 10)
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .frame(height: 38)
         .frame(maxWidth: .infinity)
