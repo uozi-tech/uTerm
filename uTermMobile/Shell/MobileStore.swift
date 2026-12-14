@@ -106,6 +106,7 @@ final class MobileStore {
     var remoteDesktop: MRemoteDesktopRequest?
 
     /// Provider 的目标（主机页 Provider 分组发起）。根视图以全屏覆盖呈现，与 `remoteDesktop` 互不相干。
+    /// 只经 `openProviderViewer` 写入（它过订阅门禁）；根视图的绑定只用来在关掉时清空。
     var providerViewer: MProviderViewerRequest?
 
     /// 打开体验主机（主机页的体验卡发起）。工作区消费：已有同类标签就带到前台。
@@ -212,5 +213,16 @@ final class MobileStore {
             return
         }
         remoteDesktop = request
+    }
+
+    /// 看 Provider 的目标（全屏覆盖呈现）。和看 Mac 的屏幕一样要订阅：没订阅时先弹订阅页，买成功后再跑一次。
+    /// `prepare` 在放行之后才跑（本机验证、建查看器）；返回 nil = 没通过验证或建不出来，什么都不打开。
+    /// 门禁排在本机验证前面：没订阅的人不该先被要一次面容 ID 再看到订阅页。
+    func openProviderViewer(_ prepare: @escaping @MainActor () async -> ProviderViewerModel?) {
+        guard admits({ [weak self] in self?.openProviderViewer(prepare) }) else { return }
+        Task { [weak self] in
+            guard let model = await prepare() else { return }
+            self?.providerViewer = MProviderViewerRequest(model: model)
+        }
     }
 }

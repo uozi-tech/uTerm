@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 主机页「我的 Mac」下面：每个添加过的 Provider 一组，列出它给的目标。能打开的点了先过本机验证，
-/// 再全屏打开查看器（`MobileStore.providerViewer`）；打不开的（不可用、只是还没授权、需要更新的 uTerm）变灰、点了没反应。
+/// 主机页「我的 Mac」下面：每个添加过的 Provider 一组，列出它给的目标。能打开的点了先过订阅门禁与本机验证，
+/// 再全屏打开查看器（`MobileStore.openProviderViewer`）；打不开的（不可用、只是还没授权、需要更新的 uTerm）变灰、点了没反应。
 struct ProviderTargetsSection: View {
     /// 可选：样式画廊、探针等直接渲染主机页的地方不注入它，那时整块不显示。
     @Environment(ProviderDirectory.self) private var injected: ProviderDirectory?
@@ -84,12 +84,13 @@ struct ProviderTargetsSection: View {
 
     private func open(_ row: ProviderDirectory.Row, directory: ProviderDirectory) {
         guard row.canOpen, opening == nil, let store else { return }
-        opening = row.id
-        Task {
+        store.openProviderViewer {
+            // 订阅页买成功后会再跑一次：这时可能已经有一行在开了。
+            guard opening == nil else { return nil }
+            opening = row.id
             defer { opening = nil }
-            guard await directory.confirmOpening(row.target),
-                  let model = directory.makeViewer(for: row, options: ProviderViewerOptions.current()) else { return }
-            store.providerViewer = MProviderViewerRequest(model: model)
+            guard await directory.confirmOpening(row.target) else { return nil }
+            return directory.makeViewer(for: row, options: ProviderViewerOptions.current())
         }
     }
 }
