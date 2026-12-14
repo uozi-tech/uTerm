@@ -15,7 +15,7 @@ struct RemoteConnectHistoryScreen: View {
         ScrollView {
             VStack(spacing: 0) {
                 if records.isEmpty {
-                    Text("还没有连接记录。连接一次 Mac 或打开它的屏幕后，这里会列出每一步的耗时。")
+                    Text("还没有连接记录。")
                         .font(M.sans(13)).foregroundStyle(M.text3)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24).padding(.vertical, 40)

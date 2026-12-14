@@ -36,7 +36,7 @@ struct ProviderScreen: View {
                     sections(directory)
                 } else {
                     MEmptyState(icon: "display", title: String(localized: "还没有添加 Provider"),
-                                message: String(localized: "Provider 是一个网络服务，列出你可以远程查看和控制的 Mac 与 iOS 虚拟机。添加之后，它给你的目标会出现在这里。"),
+                                message: String(localized: "Provider 列出你可以远程查看和控制的 Mac 与 iOS 虚拟机。"),
                                 actionTitle: injected == nil ? nil : String(localized: "添加 Provider"),
                                 action: injected == nil ? nil : { manage() })
                 }
@@ -86,7 +86,7 @@ struct ProviderScreen: View {
                 notice(section, directory: directory)
                 if section.rows.isEmpty {
                     if section.account.isAuthorized {
-                        Text("这个 Provider 没有给你任何目标")
+                        Text("这个 Provider 没有可用的目标")
                             .font(M.sans(13)).foregroundStyle(M.text4)
                             .frame(maxWidth: .infinity).padding(.vertical, 16)
                     }
@@ -113,7 +113,7 @@ struct ProviderScreen: View {
         } else if let problem {
             ProviderNoticeCard(title: problem)
         } else if section.unreachable {
-            ProviderNoticeCard(title: String(localized: "现在连不上这个 Provider，列出的是上次取到的目标。"))
+            ProviderNoticeCard(title: String(localized: "无法连接这个 Provider，以下为上次获取的目标。"))
         }
     }
 

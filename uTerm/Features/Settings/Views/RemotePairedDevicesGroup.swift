@@ -49,7 +49,7 @@ struct RemotePairedDevicesGroup: View {
                 renaming = nil
             }
         } message: { _ in
-            Text("只改这台 Mac 上显示的名称；留空则恢复为设备上报的名称。")
+            Text("仅更改这台 Mac 上显示的名称。留空恢复原名。")
         }
         .alert("无法重命名设备", item: $renameError) { _ in
             Button("好", role: .cancel) { renameError = nil }
@@ -67,8 +67,8 @@ struct RemotePairedDevicesGroup: View {
             Button("取消", role: .cancel) {}
         } message: { pending in
             Text(pending.familyCount == nil
-                 ? String(localized: "撤销后这台设备不能再连接这台 Mac，要回到这台 Mac 上重新配对。", comment: "撤销配对的确认说明")
-                 : String(localized: "撤销后这几台设备都不能再连接这台 Mac，要回到这台 Mac 上重新配对。", comment: "撤销同一组设备的确认说明"))
+                 ? String(localized: "撤销后，这台设备需重新配对才能连接。", comment: "撤销配对的确认说明")
+                 : String(localized: "撤销后，这些设备需重新配对才能连接。", comment: "撤销同一组设备的确认说明"))
         }
     }
 

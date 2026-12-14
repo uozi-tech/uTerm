@@ -9,7 +9,7 @@ enum RemoteVouchNotifier {
         content.title = vouch.isFromDeviceGroup(hostID: hostID)
             ? String(localized: "设备组里的「\(vouch.deviceName)」现在可以远程控制这台 Mac")
             : String(localized: "「\(vouch.voucherName)」为「\(vouch.deviceName)」开通了远程控制")
-        content.body = String(localized: "「\(vouch.deviceName)」现在可以连接这台 Mac。不认识的话，到「设置 › 远程控制 › 已配对的设备」里撤销它。")
+        content.body = String(localized: "「\(vouch.deviceName)」已可连接这台 Mac。如非本人设备，在「设置 › 远程控制 › 已配对的设备」中撤销。")
         let request = UNNotificationRequest(identifier: "remote.vouch.\(vouch.deviceID.uuidString)", content: content,
                                             trigger: nil)
         Task {

@@ -64,7 +64,7 @@ private struct ProviderSettingsContent: View {
             }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("这台设备在这个 Provider 上的授权会被撤销，它的目标从列表里消失。以后要用得重新添加。")
+            Text("这台设备的授权将被撤销，目标不再列出。")
         }
     }
 
@@ -208,7 +208,7 @@ private struct ProviderSettingsContent: View {
                     .font(M.mono(12))
                     .foregroundStyle(M.text3)
             }
-            Text("在浏览器里确认页面上的代码与下面一致，然后批准这台设备。批准后回到这里即可。")
+            Text("在浏览器中确认页面上的代码与下方一致，然后批准这台设备。")
                 .font(M.sans(13))
                 .foregroundStyle(M.text2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -243,7 +243,7 @@ private struct ProviderSettingsContent: View {
 
     private var confirmGroup: some View {
         let biometry = MobileBiometry.describe()
-        return MInsetGroup(footer: String(localized: "打开可以控制的目标之前，先用面容 ID、触控 ID 或设备密码确认是你本人；五分钟内不再重复验证。这是这台设备自己的保护，Provider 看不到也代替不了。只能观看的目标不验证。")) {
+        return MInsetGroup(footer: String(localized: "打开可控制的目标前验证身份，五分钟内不重复验证。")) {
             MInsetRow(icon: biometry.icon, label: String(localized: "控制前验证本机"), last: true,
                       trailing: MSwitch(String(localized: "控制前验证本机"), on: Bindable(directory).requiresLocalConfirm))
         }

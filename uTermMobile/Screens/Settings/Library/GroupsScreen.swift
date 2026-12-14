@@ -25,7 +25,7 @@ struct GroupsScreen: View {
         return Group {
             if groups.isEmpty {
                 MEmptyState(icon: "folder-tag", title: String(localized: "还没有分组"),
-                            message: String(localized: "把主机按环境（prod / dev）或项目归类，便于查找。"),
+                            message: String(localized: "按环境或项目归类主机。"),
                             actionTitle: String(localized: "新建分组"), action: { creating = true })
             } else {
                 ScrollView {

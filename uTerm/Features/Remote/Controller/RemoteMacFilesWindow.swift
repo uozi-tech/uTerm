@@ -183,7 +183,7 @@ private struct RemoteMacFilesContent: View {
             RemoteMacProgressView(text: String(localized: "正在读取主目录…"))
         case .unsupported:
             RemoteMacStateView(systemImage: "arrow.up.circle", title: String(localized: "那台 Mac 上的 uTerm 版本太旧"),
-                               detail: String(localized: "把那台 Mac 上的 uTerm 更新到最新版，就能在这里浏览它的文件。"))
+                               detail: String(localized: "请将那台 Mac 上的 uTerm 更新到最新版。"))
         case .failed(let message):
             RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "无法读取文件"),
                                detail: message) {

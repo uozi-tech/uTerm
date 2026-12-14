@@ -10,7 +10,7 @@ extension RemoteLocalShellOpener {
         }, open: { [weak settings, weak registry] directory in
             guard let settings, let registry else { return .failure(Failure(message: String(localized: "uTerm 正在退出"))) }
             guard settings.isLocalShellEnabled else {
-                return .failure(Failure(message: String(localized: "Mac 上没有打开「允许打开本机终端」。在 Mac 的 uTerm 里打开「设置 › 远程控制」。")))
+                return .failure(Failure(message: String(localized: "Mac 未开启「允许打开本机终端」。在 Mac 的「设置 › 远程控制 › 高级」中开启。")))
             }
             guard let open = registry.openLocalShell, let sessionID = open(directory) else {
                 return .failure(Failure(message: String(localized: "Mac 上的 uTerm 还没准备好打开窗口，稍后再试")))

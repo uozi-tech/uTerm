@@ -247,7 +247,7 @@ struct RemoteMacSheet: View {
             Button("关闭", role: .destructive) { client.closeSessionOnMac(session.id) }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("这个终端会在「\(client.macName)」上关闭，里面正在运行的程序也会结束。")
+            Text("终端将在「\(client.macName)」上关闭，其中运行的程序随之结束。")
         }
     }
 
@@ -362,7 +362,7 @@ struct RemoteMacSheet: View {
             section(String(localized: "屏幕", comment: "Mac 面板分组：远程桌面")) {
                 if client.supportsDesktop {
                     // 分隔线交给 List（`last: true` 关掉行自带的）。
-                    MInsetRow(icon: "display", label: String(localized: "查看并控制屏幕"), sub: String(localized: "像触控板一样操作"),
+                    MInsetRow(icon: "display", label: String(localized: "查看并控制屏幕"),
                               chevron: true, last: true) {
                         openDesktop()
                     }
@@ -378,7 +378,7 @@ struct RemoteMacSheet: View {
             }
             section(String(localized: "文件", comment: "Mac 面板分组：浏览文件")) {
                 if client.supportsFiles {
-                    MInsetRow(icon: "folder", label: String(localized: "浏览文件"), sub: String(localized: "Mac 上的文件"), chevron: true, last: true) {
+                    MInsetRow(icon: "folder", label: String(localized: "浏览文件"), chevron: true, last: true) {
                         openFiles()
                     }
                 } else {
@@ -387,7 +387,7 @@ struct RemoteMacSheet: View {
             }
             section(String(localized: "Mac 上的终端")) {
                 if client.sessions.isEmpty {
-                    MInsetRow(icon: "term", label: String(localized: "Mac 上没有已连接的终端"), sub: String(localized: "在 Mac 上打开一个终端后会出现在这里"), last: true)
+                    MInsetRow(icon: "term", label: String(localized: "Mac 上没有已连接的终端"), last: true)
                 } else {
                     // Mac 的 Code 标签页每台主机收成一行（里面的会话接管后也是手机上那台主机的 Code 标签页），排在它在 Mac 上的位置。
                     let rows = RemoteMacSessionRow.rows(sessions: client.sessions, codeTabs: client.codeTabs)

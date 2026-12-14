@@ -30,14 +30,14 @@ struct RemoteRelayAgentPromptBlock: View {
                 SettingsInlineNote(tone: .warning, text: text)
             }
             if !missingPrerequisites.isEmpty {
-                SettingsRow(label: String(localized: "命令行与技能"), hint: String(localized: "打开「启用命令行接口」与「允许执行命令与写入」，并给所用的 AI 工具安装 uterm 技能")) {
+                SettingsRow(label: String(localized: "命令行与技能")) {
                     UDButton(title: String(localized: "前往", comment: "前往对应设置页"), style: .secondary) {
                         UserDefaults.standard.set(SettingsSection.cli.rawValue, forKey: SettingsTabSelection.key)
                     }
                 }
             }
             if purpose == .deploy, !exec.isEmpty {
-                SettingsRow(label: String(localized: "装在哪台主机"), hint: String(localized: "也可以不选，让 AI 先问你")) {
+                SettingsRow(label: String(localized: "装在哪台主机")) {
                     SettingsPicker(selection: $hostID,
                                    options: [(UUID?.none, String(localized: "让 AI 问我"))]
                                        + exec.map { (Optional($0.id), $0.name) },
@@ -55,7 +55,7 @@ struct RemoteRelayAgentPromptBlock: View {
                     .padding(12)
                     .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
                 HStack {
-                    Text("贴给 Claude Code、Codex 等装了 uterm 技能的 AI 工具。提示词里没有密钥，配置由 uTerm 自己从主机读取。")
+                    Text("粘贴到已安装 uterm 技能的 AI 工具中。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(UD.text3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -99,10 +99,10 @@ struct RemoteRelayAgentPromptBlock: View {
 
     private var missingPrerequisites: [String] {
         var missing: [String] = []
-        if !control.isEnabled { missing.append(String(localized: "命令行接口没有启用：AI 工具无法连接 uTerm。")) }
-        if !control.allowMutations { missing.append(String(localized: "「允许执行命令与写入」未打开：AI 无法在主机上安装中继，也无法导入配置。")) }
+        if !control.isEnabled { missing.append(String(localized: "未启用命令行接口。")) }
+        if !control.allowMutations { missing.append(String(localized: "未开启「允许执行命令与写入」。")) }
         let installed = skills.availableTargets.contains { skills.status(for: $0) == .installed }
-        if skills.didLoad, !installed { missing.append(String(localized: "还没有给任何 AI 工具安装 uterm 技能。")) }
+        if skills.didLoad, !installed { missing.append(String(localized: "尚未给 AI 工具安装 uterm 技能。")) }
         return missing
     }
 }

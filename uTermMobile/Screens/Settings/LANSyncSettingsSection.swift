@@ -9,7 +9,7 @@ struct LANSyncSettingsSection: View {
     @State private var draftCode = ""
 
     var body: some View {
-        MInsetGroup(header: String(localized: "局域网接收"), footer: String(localized: "手机与 Mac 需连接同一 Wi-Fi。Mac 发起全量加密同步后，需在这里确认才会覆盖本机数据；密码、私钥和 API Key 会随本次加密会话传输。")) {
+        MInsetGroup(header: String(localized: "局域网接收"), footer: String(localized: "Mac 发起同步后，需在此确认才会覆盖本机数据。")) {
             MInsetRow(icon: "wifi", label: String(localized: "接收状态"), sub: lanSync.status.label,
                       value: String(localized: "前台监听"), last: false)
             // 点按后在弹窗里输入：行内常驻的数字键盘没有「完成」键，聚焦后键盘关不掉（实机反馈）。
@@ -113,6 +113,6 @@ private struct MobileLANSyncHost: ViewModifier {
     }
 
     private static func pendingOfferMessage(_ offer: LANSyncOffer) -> String {
-        String(localized: "设备：\(offer.deviceName)\n配置与历史记录：\(offer.recordCount) 条\n偏好设置：\(offer.preferenceCount) 项\n敏感凭据：\(offer.secretCount) 项\n\n确认后本机数据将与这台 Mac 完全一致：本机有、Mac 上没有的主机、密钥、命令与对话记录会被删除，并经 iCloud 同步到你的其他设备。")
+        String(localized: "设备：\(offer.deviceName)\n配置与历史记录：\(offer.recordCount) 条\n偏好设置：\(offer.preferenceCount) 项\n敏感凭据：\(offer.secretCount) 项\n\n确认后，本机有而 Mac 上没有的数据将被删除，并经 iCloud 同步到其他设备。")
     }
 }

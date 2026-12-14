@@ -107,7 +107,7 @@ extension RemoteDesktopSession {
         guard case .streaming = state, supportsUnlock, screen.locked else { return .none }
         if watchOnly { return .caption(String(localized: "\(macName) 已锁定。旁观时不能解锁，要解锁先点「接管」。")) }
         if screen.unlockAvailable { return .unlock }
-        return .caption(String(localized: "\(macName) 已锁定。在它的「设置 › 远程控制」里打开「允许远程解锁」（并授予「辅助功能」权限）后，可以在这里解锁。"))
+        return .caption(String(localized: "\(macName) 已锁定。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此解锁。"))
     }
 
     /// 屏上有系统验证框时显示什么。和锁屏提示一样只在画面正在传时显示；锁着时先解锁。
@@ -119,10 +119,10 @@ extension RemoteDesktopSession {
             return .caption(String(localized: "\(macName) 在等验证身份。旁观时不能替它处理，要处理先点「接管」。"))
         }
         guard screen.unlockAvailable else {
-            return .caption(String(localized: "\(macName) 在等验证身份。在它的「设置 › 远程控制」里打开「允许远程解锁」（并授予「辅助功能」权限）后，可以在这里替它填入登录密码。"))
+            return .caption(String(localized: "\(macName) 在等验证身份。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此输入登录密码。"))
         }
         return .actionable(prompt: prompt, title: prompt.kind.bannerTitle(macName: macName),
-                           message: String(localized: "指纹没法远程按。可以让它改用登录密码，或取消这个请求。"))
+                           message: String(localized: "无法远程使用触控 ID。可改用登录密码，或取消此请求。"))
     }
 
     /// 顶栏名字后面的一行状态。`controlling`：正常可控时写什么（手机写「触控板模式」，Mac 窗口不写字）。
@@ -259,12 +259,12 @@ extension RemoteDesktopAuthPromptResult.Outcome {
     nonisolated var failureMessage: String? {
         switch self {
         case .accepted, .cancelled: return nil
-        case .rejected: return String(localized: "密码不对，那个验证框还在，请重试。")
-        case .gone: return String(localized: "那个验证框已经关了。")
-        case .notFocused: return String(localized: "没能把验证框切到前台，密码没有输入（免得打进别的 App）。可以在画面上点一下那个框再试。")
-        case .noPasswordField: return String(localized: "那个框不收密码（可能只是个提示，或只认指纹），密码没有输入。请在画面上直接处理它。")
+        case .rejected: return String(localized: "密码不正确，请重试。")
+        case .gone: return String(localized: "验证框已关闭。")
+        case .notFocused: return String(localized: "验证框未能切到前台，密码未输入。请在画面上点按验证框后重试。")
+        case .noPasswordField: return String(localized: "此验证框不接受密码，密码未输入。请在画面上直接处理。")
         case .notAllowed: return String(localized: "Mac 当前不允许远程填写密码。")
-        case .timedOut: return String(localized: "等不到结果，请看一下画面再试。")
+        case .timedOut: return String(localized: "未收到结果。请查看画面后重试。")
         }
     }
 }
@@ -276,8 +276,8 @@ extension RemoteDesktopUnlockResult.Outcome {
     nonisolated var failureMessage: String? {
         switch self {
         case .unlocked, .notLocked: return nil
-        case .stillLocked: return String(localized: "输完密码 Mac 仍是锁着的：密码可能不对，也可能没输进锁屏，请重试。")
-        case .inputBlocked: return String(localized: "Mac 上有截图等程序占着键盘，密码没有输入。请先让它退出再试。")
+        case .stillLocked: return String(localized: "Mac 仍处于锁定状态。密码可能不正确，请重试。")
+        case .inputBlocked: return String(localized: "Mac 上有程序占用键盘，密码未输入。请退出该程序后重试。")
         case .timedOut: return String(localized: "解锁超时，请重试。")
         case .notAllowed: return String(localized: "Mac 当前不允许远程解锁。")
         }

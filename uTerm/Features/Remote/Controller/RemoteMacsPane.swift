@@ -87,7 +87,7 @@ struct RemoteMacsPane: View {
             Button("忘记", role: .destructive) { directory.forget(mac) }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("这台 Mac 不再出现在这里，再连要重新配对。它上面的终端不受影响。")
+            Text("忘记后需重新配对才能连接。那台 Mac 上的终端不受影响。")
         }
     }
 
@@ -126,7 +126,7 @@ struct RemoteMacsPane: View {
                     .help(Text("连接手机"))
                     .accessibilityLabel(Text("连接手机"))
                 UDIconButton(systemImage: "plus") { pasting = true }
-                    .help(Text("配对其他 Mac：粘贴邀请链接，或从同一局域网里挑一台不在你 iCloud 账户里的 Mac。"))
+                    .help(Text("配对其他 Mac"))
                     .accessibilityLabel(Text("配对其他 Mac"))
             }
             .padding(.leading, ServerRowLayout.contentPadding)
@@ -294,7 +294,7 @@ private struct RemoteMacDetailPanel: View {
             header
             statusLine.padding(.top, 6)
             if isNearby {
-                Text("同一局域网里、和这台 Mac 登录同一个 iCloud 账户、还没配对的 Mac。点「配对」后在那台 Mac 上输入这里显示的 6 位数。")
+                Text("点「配对」后，在那台 Mac 上输入此处显示的 6 位数。")
                     .font(.system(size: 12))
                     .foregroundStyle(UD.text3)
                     .lineSpacing(3)
@@ -429,14 +429,14 @@ struct RemoteMacsEmptyState: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(UD.text)
                 .padding(.top, 16)
-            Text("打开另一台 Mac 上的终端。每台 Mac 第一次连接都要配对，配对是单向的：这里配上的 Mac 不能反过来控制这台。")
+            Text("配对后可打开另一台 Mac 的终端、屏幕与文件。配对是单向的。")
                 .font(.system(size: 12.5))
                 .foregroundStyle(UD.text3)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .frame(maxWidth: 380)
                 .padding(.top, 8)
-            Text("同一局域网里、和这台 Mac 登录同一个 iCloud 账户并打开了远程控制的 Mac 会自动出现在这里。其他 Mac 不会自动出现，点下面的按钮配对。")
+            Text("同一局域网内登录同一 iCloud 账户的 Mac 会自动出现。")
                 .font(.system(size: 12))
                 .foregroundStyle(UD.text4)
                 .multilineTextAlignment(.center)
@@ -476,7 +476,7 @@ struct RemotePairingOtherMacSheet: View {
                 } else if !text.isEmpty {
                     SettingsInlineNote(tone: .warning, text: String(localized: "这不是 uTerm 的邀请链接。"))
                 } else {
-                    Text("在那台 Mac 的「设置 › 远程控制」里显示邀请并拷贝链接，粘贴到这里。不在同一网络也能用。")
+                    Text("在那台 Mac 上点「连接手机」并拷贝链接，粘贴到此处。")
                         .font(.system(size: 12))
                         .foregroundStyle(UD.text3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -565,8 +565,8 @@ struct RemotePairingOtherMacSheet: View {
     /// 「附近的其他 Mac」下面那句说明（两端同一句话的 Mac 版）。
     static func nearbyNote(isEmpty: Bool) -> String {
         isEmpty
-            ? String(localized: "同一局域网里没有找到其他打开了远程控制的 Mac。和这台 Mac 登录同一个 iCloud 账户的 Mac 会直接出现在「附近的 Mac」里。")
-            : String(localized: "同一局域网里打开了远程控制、不在你 iCloud 账户里的 Mac。点「配对…」后在那台 Mac 上输入窗口里显示的 6 位数。")
+            ? String(localized: "未在局域网中发现其他开启远程控制的 Mac。")
+            : String(localized: "点「配对…」后，在那台 Mac 上输入窗口中显示的 6 位数。")
     }
 
     private func pair() {

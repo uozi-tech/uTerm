@@ -24,7 +24,7 @@ struct RemoteSharedFoldersSection: View {
                     .accessibilityLabel("添加共享文件夹")
             }
             if roots.isEmpty {
-                Text("没有共享。添加之后，那台 Mac 终端里的程序可以读取这些文件夹里的文件。")
+                Text("共享后，那台 Mac 终端里的程序可读取文件夹中的文件。")
                     .font(.system(size: 12))
                     .foregroundStyle(UD.text3)
                     .lineSpacing(3)
@@ -82,7 +82,7 @@ private struct RemoteSharedFolderRow: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help(root.writable ? "那台 Mac 可以改这个文件夹里的东西" : "那台 Mac 只能读")
+            .help(root.writable ? "那台 Mac 可修改此文件夹的内容" : "那台 Mac 仅可读取")
             UDIconButton(systemImage: "xmark", size: 20, action: onRemove)
                 .help("不再共享")
                 .accessibilityLabel("不再共享 \(root.path)")

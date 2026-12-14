@@ -98,7 +98,7 @@ struct ControlScreenGrantView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(UD.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("它会截取那台 Mac 的屏幕、移动鼠标、点按与打字，直到它退出、闲置 15 分钟，或你点「停止」。那台 Mac 上会一直显示提示条。")
+                    Text("它可截取屏幕并操作键盘鼠标，直到退出、闲置 15 分钟或你点「停止」。")
                         .font(.system(size: 12))
                         .foregroundStyle(UD.text2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -113,7 +113,7 @@ struct ControlScreenGrantView: View {
                 UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(.deny) }
                 UDButton(title: String(localized: "允许并观看", comment: "允许程序操作远程 Mac 的屏幕，并在本机打开那台 Mac 的屏幕旁观"),
                          style: .secondary) { answer(.allowAndWatch) }
-                    .help(String(localized: "允许，并在这台 Mac 上打开它的屏幕，只看不操作；要自己操作时点窗口顶上的「接管」"))
+                    .help(String(localized: "允许，并在这台 Mac 上旁观。点「接管」可自行操作。"))
                 UDButton(title: String(localized: "允许", comment: "允许程序操作远程 Mac 的屏幕"), style: .primary) { answer(.allow) }
             }
         }
@@ -138,7 +138,7 @@ struct ControlScreenGrantView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(UD.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("系统授权框会改变那台 Mac 的隐私设置，确认是你想要的再允许。只放行这一次操作。")
+                    Text("此操作会更改那台 Mac 的隐私设置。仅允许这一次。")
                         .font(.system(size: 12))
                         .foregroundStyle(UD.text2)
                         .fixedSize(horizontal: false, vertical: true)

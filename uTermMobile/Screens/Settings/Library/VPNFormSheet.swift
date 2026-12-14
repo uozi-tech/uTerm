@@ -125,8 +125,7 @@ struct VPNFormSheet: View {
     // MARK: - 分组
 
     @ViewBuilder private var credentialGroup: some View {
-        MInsetGroup(header: String(localized: "登录"),
-                    footer: String(localized: "密钥和密码只保存在钥匙串，经 iCloud 钥匙串同步。")) {
+        MInsetGroup(header: String(localized: "登录")) {
             switch draft.kind {
             case .ikev2SharedSecret:
                 secure(String(localized: "共享密钥"), $draft.sharedSecret)
@@ -158,7 +157,7 @@ struct VPNFormSheet: View {
 
     private var trustGroup: some View {
         MInsetGroup(header: String(localized: "服务器证书"),
-                    footer: String(localized: "服务器证书不是公共机构签发的时，导入签发它的根证书，或者点「测试连接」核对后信任它。")) {
+                    footer: String(localized: "证书非公共机构签发时，导入其根证书，或在「测试连接」中核对后信任。")) {
             MInsetRow(label: String(localized: "根证书"),
                       sub: draft.trustedCertificate.flatMap(VPNCertificateSummary.subject(der:))
                           ?? String(localized: "使用系统信任的证书"),
@@ -204,8 +203,8 @@ struct VPNFormSheet: View {
 
     private var deletePrompt: String {
         let count = vpn.map { VPNProfileStore(context: context).hosts(using: $0.id).count } ?? 0
-        guard count > 0 else { return String(localized: "删除这个 VPN？它的密钥和证书会从钥匙串里一并删掉。") }
-        return String(localized: "有 \(count) 台主机用它做前置 VPN，删掉后这些主机改为直接连接。它的密钥和证书会从钥匙串里一并删掉。")
+        guard count > 0 else { return String(localized: "删除这个 VPN？其密钥和证书将一并删除。") }
+        return String(localized: "有 \(count) 台主机使用此 VPN，删除后将改为直接连接。其密钥和证书将一并删除。")
     }
 
     // MARK: - 行

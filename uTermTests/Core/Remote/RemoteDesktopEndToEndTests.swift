@@ -100,7 +100,7 @@ final class RemoteDesktopEndToEndTests: XCTestCase {
         mac.enabled = false
         await session.start()
         guard case .failed(let message) = session.state else { return XCTFail("应被拒：\(session.state)") }
-        XCTAssertTrue(message.contains("没有打开远程桌面"), message)
+        XCTAssertTrue(message.contains("未开启远程桌面"), message)
         XCTAssertEqual(client.state, .connected)
         XCTAssertTrue(mac.sources.isEmpty, "被拒时不该开采集")
 

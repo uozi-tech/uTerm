@@ -52,7 +52,7 @@ struct FingerprintsView: View {
             } header: {
                 Text("已知主机 · \(hosts.count)")
             } footer: {
-                Text("首次连接或主机密钥变化时，uTerm 会要求你确认指纹后才信任。左滑可删除。")
+                Text("左滑可删除。")
             }
         }
         .scrollContentBackground(.hidden)

@@ -19,5 +19,5 @@ nonisolated enum ConnectionPresentation {
 
 extension LogLevel {
     /// 设置页「日志等级」的说明（两端同一句）。
-    nonisolated static let settingsHint = String(localized: "运行时立即生效；低于此等级的日志不会写入系统日志。")
+    nonisolated static let settingsHint = String(localized: "低于此等级的日志不写入系统日志。")
 }

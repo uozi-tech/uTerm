@@ -65,6 +65,6 @@ struct RemoteControlBanner: View {
         .padding(.horizontal, 12)
         .frame(height: 28)
         .background(UD.accentSoft)
-        .help("终端正按 \(deviceName) 的尺寸运行；断开后恢复按窗格大小")
+        .help("终端按 \(deviceName) 的尺寸运行，断开后恢复。")
     }
 }

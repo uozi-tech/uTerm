@@ -72,7 +72,7 @@ final class RemoteControlPresentationTests: XCTestCase {
     }
 
     func testHints() {
-        XCTAssertTrue(RemoteControlPresentation.relayHint(nil).contains("uterm 技能"))
+        XCTAssertTrue(RemoteControlPresentation.relayHint(nil).contains("中继"))
         XCTAssertTrue(RemoteConnectPhoneCopy.caption(hasRelay: true, enabledHere: false).contains("10 分钟"))
         XCTAssertFalse(RemoteConnectPhoneCopy.caption(hasRelay: true, enabledHere: false).contains("局域网"))
         XCTAssertTrue(RemoteConnectPhoneCopy.caption(hasRelay: false, enabledHere: true).contains("局域网"),

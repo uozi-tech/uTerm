@@ -11,7 +11,7 @@ struct AppearanceSettingsView: View {
             SettingsPageHeader(title: String(localized: "外观", comment: "设置分区"), subtitle: String(localized: "主题、强调色与界面语言"))
 
             SettingsGroup(title: String(localized: "外观", comment: "设置分区"),
-                          footer: String(localized: "主题与强调色立即生效，终端配色随主题自动切换深 / 浅；语言重启 uTerm 后生效。")) {
+                          footer: String(localized: "语言在重启 uTerm 后生效。")) {
                 SettingsRow(label: String(localized: "主题", comment: "外观主题")) {
                     UDSegmented(
                         selection: $appearancePreferenceRaw.rawValue(AppearancePreference.self, default: .system),

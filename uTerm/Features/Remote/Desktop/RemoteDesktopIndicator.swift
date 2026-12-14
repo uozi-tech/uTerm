@@ -208,8 +208,8 @@ struct RemoteDesktopIndicatorView: View {
     }
 
     static func help(_ viewer: RemoteHostServer.DesktopViewer) -> String {
-        if viewer.isWatching { return String(localized: "只看画面，不会操作这台 Mac。点「断开」立即结束") }
-        return viewer.canControl ? String(localized: "手机可以移动鼠标、点按与打字。点「断开」立即结束")
-                                 : String(localized: "手机只能查看，不能操作。点「断开」立即结束")
+        if viewer.isWatching { return String(localized: "仅观看画面，不能操作这台 Mac") }
+        return viewer.canControl ? String(localized: "可移动鼠标、点按和输入")
+                                 : String(localized: "仅可查看，不能操作")
     }
 }

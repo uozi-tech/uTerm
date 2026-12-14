@@ -18,15 +18,15 @@ nonisolated enum RemotePairingCopy {
         String(localized: "在「\(macName)」上输入这 6 位数")
     }
 
-    static let controllerDetail = String(localized: "那台 Mac 会弹出输入框，输对就配对好了。")
+    static let controllerDetail = String(localized: "那台 Mac 会弹出输入框，输入正确后完成配对。")
 
     static func panelTitle(_ deviceName: String) -> String {
         String(localized: "「\(deviceName)」请求远程控制这台 Mac")
     }
 
-    static let panelDetail = String(localized: "输入它屏幕上显示的 6 位数。输对就允许它，之后再连不用确认。")
+    static let panelDetail = String(localized: "输入该设备上显示的 6 位数。配对后再次连接无需确认。")
 
     static func panelWrong(attemptsLeft: Int) -> String {
-        String(localized: "不对，还能再试 \(attemptsLeft) 次。")
+        String(localized: "数字有误，还可重试 \(attemptsLeft) 次。")
     }
 }

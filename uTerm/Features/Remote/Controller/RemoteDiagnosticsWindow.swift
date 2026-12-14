@@ -66,7 +66,7 @@ struct RemoteDiagnosticsContent: View {
     var body: some View {
         SettingsScroll {
             SettingsPageHeader(title: String(localized: "网络诊断"),
-                               subtitle: String(localized: "把局域网、IPv6 直连、IPv4 直连和中继各测一遍，看连这台 Mac 实际会走哪条路、有多快。每条路都只走自己，不影响正在用的连接。"))
+                               subtitle: String(localized: "分别检测局域网、IPv6 直连、IPv4 直连和中继，不影响现有连接。"))
             targetGroup
             runGroup
             if !model.shown.isEmpty { resultsGroup }
@@ -119,7 +119,7 @@ struct RemoteDiagnosticsContent: View {
             }
             if directory.internetOnly {
                 SettingsRow(label: String(localized: "只走公网"),
-                            hint: String(localized: "正式连接会跳过局域网；诊断照样测局域网。"), icon: "globe") {
+                            hint: String(localized: "实际连接不使用局域网，诊断仍会检测。"), icon: "globe") {
                     Text("已打开").font(.system(size: 12.5)).foregroundStyle(UD.text2)
                 }
             }
@@ -148,7 +148,7 @@ struct RemoteDiagnosticsContent: View {
                 .settingsRowPadding()
             } else {
                 SettingsRow(label: String(localized: "开始检测"),
-                            hint: String(localized: "\(modes.count) 条路，每条 \(rounds) 轮，约需 \(Self.estimate(modes: modes.count, rounds: rounds))。")) {
+                            hint: String(localized: "\(modes.count) 条路径，每条 \(rounds) 轮，约需 \(Self.estimate(modes: modes.count, rounds: rounds))。")) {
                     UDButton(title: String(localized: "开始", comment: "开始检测")) { run() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(mac == nil || modes.isEmpty)
@@ -192,20 +192,19 @@ struct RemoteDiagnosticsContent: View {
     // MARK: - 设置
 
     private var settingsGroup: some View {
-        SettingsGroup(title: String(localized: "检测设置"),
-                      footer: String(localized: "局域网走 Bonjour 找到的地址；IPv6 / IPv4 直连只用公网地址打洞；中继这条路由中继转发。两台 Mac 在同一个局域网里也不影响直连和中继的结果。")) {
+        SettingsGroup(title: String(localized: "检测设置")) {
             ForEach(RemotePathProbeMode.allCases, id: \.self) { mode in
                 SettingsRow(label: mode.label) {
                     UDToggle($probeSkips[enabled: mode])
                 }
                 .disabled(model.isRunning)
             }
-            SettingsRow(label: String(localized: "每条路跑几轮")) {
+            SettingsRow(label: String(localized: "每条路径的轮数")) {
                 SettingsNumberField(value: $rounds, width: 56, minValue: 1, maxValue: 10, suffix: String(localized: "轮"))
             }
             .disabled(model.isRunning)
-            SettingsRow(label: String(localized: "备注"), hint: String(localized: "记进每条结果，如「公司 Wi-Fi ↔ 家里电信」。")) {
-                UDTextField(placeholder: String(localized: "可不填"), text: $note)
+            SettingsRow(label: String(localized: "备注"), hint: String(localized: "随结果保存，如「公司 Wi-Fi ↔ 家里电信」。")) {
+                UDTextField(placeholder: String(localized: "选填"), text: $note)
                     .frame(width: 200)
             }
         }
@@ -215,7 +214,7 @@ struct RemoteDiagnosticsContent: View {
 
     private var historyGroup: some View {
         SettingsGroup(title: String(localized: "历史记录"),
-                      footer: String(localized: "只存在这台 Mac 上，留最近 300 条结果。")) {
+                      footer: String(localized: "仅保存在这台 Mac 上，保留最近 300 条。")) {
             SettingsRow(label: model.historyCount == 0 ? String(localized: "还没有记录")
                         : String(localized: "共 \(model.historyCount) 条结果")) {
                 HStack(spacing: 6) {

@@ -133,14 +133,14 @@ enum RemoteDeviceGroupCopy {
     // MARK: 邀请（不在同一 Apple ID 的设备，`RemoteDeviceGroup+Invite.swift`）
 
     static let inviteHeader = String(localized: "其他 Apple ID 的设备")
-    static let inviteFooter = String(localized: "未登录同一 Apple ID、或未开启 iCloud 钥匙串的设备不会出现在上方，可用邀请加入。加入时仍需核对 6 位验证码。")
+    static let inviteFooter = String(localized: "通过邀请加入，加入时仍需核对 6 位验证码。")
     static let inviteAction = String(localized: "邀请设备…")
     static let inviteRowTitle = String(localized: "邀请其他 Apple ID 的设备")
     static let joinWithInviteRowTitle = String(localized: "用邀请加入")
     static let inviteTitle = String(localized: "邀请设备加入")
 
     static func inviteCaption(minutes: Int) -> String {
-        String(localized: "在要加入的设备上用 uTerm 扫描二维码，或打开此链接。对方会显示 6 位验证码，在本机输入即可。邀请 \(minutes) 分钟内有效。")
+        String(localized: "在待加入的设备上扫描二维码或打开链接，再在本机输入其显示的验证码。\(minutes) 分钟内有效。")
     }
 
     static let inviteLANOnly = String(localized: "本机未设置默认中继，对方需与本机连接同一局域网。")

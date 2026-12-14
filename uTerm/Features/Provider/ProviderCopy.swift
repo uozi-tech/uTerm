@@ -5,14 +5,14 @@ import Foundation
 nonisolated enum ProviderCopy {
     /// 添加时必须说清的一句（协议开头）：这条路不是端到端加密的。
     static var trustNotice: String {
-        String(localized: "画面与输入经由 Provider，运行它的人看得到。只添加你信任的 Provider。")
+        String(localized: "画面与输入对 Provider 的运营者可见。仅添加信任的 Provider。")
     }
 
     static func availability(_ availability: ProviderTarget.Availability) -> String {
         if availability.isReady { return String(localized: "可用", comment: "远程目标的状态") }
         switch availability.code {
-        case "offline": return String(localized: "连不上", comment: "远程目标的状态")
-        case "not_ready": return String(localized: "还没就绪", comment: "远程目标的状态")
+        case "offline": return String(localized: "离线", comment: "远程目标的状态")
+        case "not_ready": return String(localized: "未就绪", comment: "远程目标的状态")
         case "needs_attention": return String(localized: "需要管理员处理", comment: "远程目标的状态")
         default: return String(localized: "暂不可用", comment: "远程目标的状态")
         }
@@ -34,13 +34,13 @@ nonisolated enum ProviderCopy {
 
     static func stopped(_ reason: ProviderStopReason) -> String {
         switch reason {
-        case .needsAuthorization: return String(localized: "这台设备的授权已失效，请在设置里重新授权。")
+        case .needsAuthorization: return String(localized: "这台设备的授权已失效，请重新授权。")
         case .needsNewerApp: return String(localized: "这个目标需要更新的 uTerm。")
-        case .targetGone: return String(localized: "这个目标不在了，或你已没有它的权限。")
-        case .busy: return String(localized: "已有别处在看这个目标，同时观看的数量满了。")
-        case .needsAdmin: return String(localized: "Provider 一侧需要管理员处理。")
-        case .captureUnavailable: return String(localized: "这个目标的画面现在采集不了。")
-        case .noCodec: return String(localized: "Provider 编不出这台设备能解的视频。")
+        case .targetGone: return String(localized: "目标已不存在，或你无权访问。")
+        case .busy: return String(localized: "同时观看此目标的数量已达上限。")
+        case .needsAdmin: return String(localized: "需要 Provider 管理员处理。")
+        case .captureUnavailable: return String(localized: "暂时无法采集此目标的画面。")
+        case .noCodec: return String(localized: "Provider 不支持这台设备可解码的视频格式。")
         case .credentialRejected: return String(localized: "连接凭据被拒绝。")
         case .failed: return String(localized: "连接失败。")
         }
@@ -49,10 +49,10 @@ nonisolated enum ProviderCopy {
     static func error(_ error: Error) -> String {
         guard let error = error as? ProviderError else { return error.localizedDescription }
         switch error {
-        case .unreachable(let detail): return String(localized: "连不上 Provider：\(detail)")
+        case .unreachable(let detail): return String(localized: "无法连接 Provider：\(detail)")
         case .needsNewerApp: return needsNewerApp
         case .needsAuthorization: return stopped(.needsAuthorization)
-        case .malformed: return String(localized: "Provider 的应答不合协议。")
+        case .malformed: return String(localized: "Provider 的响应无效。")
         case .canceled: return String(localized: "已取消", comment: "操作被取消")
         case .rejected(let status, let code, let message, _):
             switch code {
@@ -74,8 +74,8 @@ nonisolated enum ProviderCopy {
     static func unlock(_ result: ProviderUnlockResult) -> String? {
         switch result.outcome {
         case "ok", "skipped": return nil
-        case "no_account": return String(localized: "Provider 没有这个目标的登录凭据，请自己输入密码。")
-        default: return String(localized: "没能自动解锁，请自己输入密码。")
+        case "no_account": return String(localized: "Provider 没有此目标的登录凭据，请手动输入密码。")
+        default: return String(localized: "自动解锁失败，请手动输入密码。")
         }
     }
 

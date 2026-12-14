@@ -837,7 +837,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
         mac.enabled = false
         var list = try await client.desktopWindows()
         XCTAssertTrue(list.windows.isEmpty)
-        XCTAssertTrue(list.message?.contains("没有打开远程桌面") == true, list.message ?? "nil")
+        XCTAssertTrue(list.message?.contains("未开启远程桌面") == true, list.message ?? "nil")
         mac.enabled = true
         mac.screenAuthorized = false
         list = try await client.desktopWindows()

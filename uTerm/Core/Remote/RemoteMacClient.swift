@@ -199,7 +199,7 @@ final class RemoteMacClient: Identifiable {
         await connect()
         guard state == .connected, let link else { throw connectionFailure }
         guard supportsConsoles else {
-            throw RemoteAttachError.rejected(String(localized: "这台 Mac 上的 uTerm 版本太旧，不能远程使用控制台。把 Mac 上的 uTerm 更新到最新版后再试"))
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持远程控制台。请先更新。"))
         }
         let reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteConsoleReply, Error>) in
             consoleWaiters[request.requestID] = continuation
@@ -242,7 +242,7 @@ final class RemoteMacClient: Identifiable {
         await connect()
         guard state == .connected, let link else { throw connectionFailure }
         guard supportsCodeTabActions else {
-            throw RemoteAttachError.rejected(String(localized: "这台 Mac 上的 uTerm 版本太旧，不能在它的 Code 标签页里开会话。把 Mac 上的 uTerm 更新到最新版后再试"))
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持在 Code 标签页中开会话。请先更新。"))
         }
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UUID, Error>) in
             codeTabActionWaiters[action.requestID] = continuation
@@ -1157,7 +1157,7 @@ final class RemoteMacClient: Identifiable {
             throw connectionFailure
         }
         guard supportsSiblingRevoke else {
-            throw RemoteAttachError.rejected(String(localized: "这台 Mac 上的 uTerm 版本太旧，不能替你撤销。把 Mac 上的 uTerm 更新到最新版，或到那台 Mac 上撤销"))
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持代为撤销。请先更新，或在那台 Mac 上撤销。"))
         }
         let request = RemoteSiblingRevokeRequest(requestID: UUID(), deviceID: deviceID, publicKey: publicKey)
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteSiblingRevokeResult, Error>) in
@@ -1174,7 +1174,7 @@ final class RemoteMacClient: Identifiable {
             throw connectionFailure
         }
         guard supportsDeviceVouch else {
-            throw RemoteAttachError.rejected(String(localized: "这台 Mac 上的 uTerm 版本太旧，不能替别的设备开通。把 Mac 上的 uTerm 更新到最新版，或在那台设备上单独配对"))
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持为其他设备开通。请先更新，或在该设备上单独配对。"))
         }
         let request = RemoteVouchRequest(requestID: UUID(), deviceID: device.id, name: device.name, model: device.model,
                                          platform: device.platform, publicKey: device.publicKey)
@@ -1198,7 +1198,7 @@ final class RemoteMacClient: Identifiable {
             throw connectionFailure
         }
         guard supportsDesktopWindows else {
-            throw RemoteAttachError.rejected(String(localized: "这台 Mac 上的 uTerm 版本太旧，不支持窗口模式。把 Mac 上的 uTerm 更新到最新版"))
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持窗口模式。请先更新。"))
         }
         let request = RemoteDesktopWindowListRequest(requestID: UUID())
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteDesktopWindowList, Error>) in
@@ -1237,7 +1237,7 @@ final class RemoteMacClient: Identifiable {
     /// SSH 会话传成了服务器上的文件（`.file`，路径由调用方粘进终端）。
     func sendTerminalImage(_ image: TerminalImage, over attachment: RemoteAttachment) async throws -> TerminalImageDelivery {
         guard supportsTerminalImage else {
-            throw TerminalImageError.unsupported(String(localized: "这台 Mac 上的 uTerm 版本太旧，不支持往终端里贴图片。把 Mac 上的 uTerm 更新到最新版后再试"))
+            throw TerminalImageError.unsupported(String(localized: "Mac 上的 uTerm 版本太旧，不支持向终端粘贴图片。请先更新。"))
         }
         guard image.data.count <= RemoteTerminalImageRequest.maxImageBytes else {
             throw TerminalImageError.unsupported(String(localized: "图片太大"))
@@ -1279,7 +1279,7 @@ final class RemoteMacClient: Identifiable {
             throw connectionFailure
         }
         guard supportsLocalShell else {
-            throw RemoteAttachError.rejected(String(localized: "这台 Mac 上的 uTerm 版本太旧，不能新建本机终端。把 Mac 上的 uTerm 更新到最新版后再试"))
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持新建本机终端。请先更新。"))
         }
         let requestID = UUID()
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UUID, Error>) in
@@ -1327,7 +1327,7 @@ extension RemoteMacClient {
             throw RemoteFileError(.unreachable, reason)
         }
         guard supportsFiles else {
-            throw RemoteFileError(.unsupported, String(localized: "这台 Mac 上的 uTerm 版本太旧，不支持远程访问文件。把 Mac 上的 uTerm 更新到最新版后再试"))
+            throw RemoteFileError(.unsupported, String(localized: "Mac 上的 uTerm 版本太旧，不支持远程访问文件。请先更新。"))
         }
         return try await fileWaiters.exchange(payload, id: id, timeout: timeout, peer: "Mac") { payload in
             link.send(RemoteMessage(.fileRequest, channel: RemoteConstants.fileChannel, payload: payload))
@@ -1357,7 +1357,7 @@ extension RemoteMacClient {
         let scope = access.scope() ?? RemoteFileScope(roots: [])
         // 什么都没共享时，只有「问共享了什么」照常回（回一个空列表）。
         if scope.roots.isEmpty, request.op != .roots {
-            refuse(RemoteFileError(.disabled, String(localized: "那台 Mac 没有给这台 Mac 共享任何文件夹。要读写它上面的文件，得由用户在那台 Mac 的 uTerm「动作 › 我的 Mac」里选中这台 Mac，添加共享文件夹")))
+            refuse(RemoteFileError(.disabled, String(localized: "那台 Mac 未向这台 Mac 共享文件夹。请用户在那台 Mac 的「我的 Mac」页选中这台 Mac，添加共享文件夹。")))
             return
         }
         if request.op.isMutation, request.op != .write {
@@ -1485,7 +1485,7 @@ nonisolated enum RemoteComputerUseClientError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .macTooOld:
-            return String(localized: "那台 Mac 上的 uTerm 版本太旧，不支持让程序操作屏幕。把那台 Mac 上的 uTerm 更新到最新版")
+            return String(localized: "那台 Mac 上的 uTerm 版本太旧，不支持程序操作屏幕。请先更新。")
         case .openFailed(_, let message):
             return message
         case .closed(let reason):
@@ -1587,7 +1587,7 @@ nonisolated enum RemoteDesktopError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .macTooOld: return String(localized: "这台 Mac 上的 uTerm 版本太旧，不支持远程桌面。把 Mac 上的 uTerm 更新到最新版后再试")
+        case .macTooOld: return String(localized: "Mac 上的 uTerm 版本太旧，不支持远程桌面。请先更新。")
         }
     }
 }

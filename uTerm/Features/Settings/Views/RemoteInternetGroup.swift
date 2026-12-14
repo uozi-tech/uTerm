@@ -40,7 +40,7 @@ struct RemoteInternetGroup: View {
                         .settingsDivider(inset: nil)
                 }
                 if showsRelayCode, let url = server.relayConfig?.url {
-                    SettingsCenteredBlock(caption: String(localized: "这份配置含成员密钥，二维码只给自己的设备扫。")) {
+                    SettingsCenteredBlock(caption: String(localized: "配置含成员密钥，仅供自己的设备扫描。")) {
                         PairingQRCode(text: url.absoluteString)
                     }
                     .settingsDivider(inset: nil)
@@ -65,7 +65,7 @@ struct RemoteInternetGroup: View {
                             }
                         }
                     }
-                    SettingsRow(label: String(localized: "保持唤醒", comment: "不让 Mac 睡眠"), hint: String(localized: "公网接入期间不让 Mac 闲置睡眠")) {
+                    SettingsRow(label: String(localized: "保持唤醒", comment: "不让 Mac 睡眠")) {
                         UDToggle(Bindable(settings).keepsAwakeForInternet)
                     }
                     // 「保持唤醒」只拦闲置睡眠，合盖照样睡（系统规则，App 拦不住），紧贴开关说清楚。
@@ -84,7 +84,7 @@ struct RemoteInternetGroup: View {
             Button("更新") { startUpdate() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会在「\(managedHost?.name ?? "")」上下载新版本并重启中继。正在经中继的连接会断开几秒，之后自动重连。")
+            Text("将在「\(managedHost?.name ?? "")」上更新并重启中继，现有连接会短暂断开。")
         }
         .fileImporter(isPresented: $importingRelayConfig, allowedContentTypes: [.json]) { result in
             importRelayConfig(result)
@@ -103,7 +103,7 @@ struct RemoteInternetGroup: View {
             Button("移除", role: .destructive) { removeRelay() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会关掉公网接入，并删掉这台 Mac 上的中继配置（含成员密钥）。之后要重新导入配置才能经公网连接。")
+            Text("将关闭公网接入，并删除这台 Mac 上的中继配置。")
         }
     }
 
@@ -161,7 +161,7 @@ struct RemoteInternetGroup: View {
     /// 已配中继时：所在主机、版本与更新、测试结果。
     @ViewBuilder private func relayManagementRows(_ config: RemoteRelayConfig) -> some View {
         if choosingManagedHost {
-            SettingsRow(label: String(localized: "所在主机", comment: "中继装在哪台主机上"), hint: String(localized: "中继装在哪台已保存的主机上。uTerm 用它来更新中继")) {
+            SettingsRow(label: String(localized: "所在主机", comment: "中继装在哪台主机上"), hint: String(localized: "用于更新中继")) {
                 SettingsPicker(selection: managedHostSelection(for: config),
                                options: [(UUID?.none, String(localized: "不指定"))]
                                    + profiles.filter { !$0.sftpOnly }.map { (Optional($0.id), $0.name) },

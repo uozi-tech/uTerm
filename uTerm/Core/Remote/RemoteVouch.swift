@@ -137,11 +137,11 @@ nonisolated enum RemoteVouchPolicy {
             // 公钥对得上就是已经认识的；对不上要到 Mac 上重新配对，不能借担保替换钥匙。
             return existing.publicKey == request.publicKey
                 ? .alreadyTrusted
-                : .rejected(String(localized: "这台设备换过钥匙（可能重装过 uTerm），要到 Mac 上重新配对"))
+                : .rejected(String(localized: "这台设备的身份已变更。请在 Mac 上重新配对。"))
         }
         // Mac 上撤销过的设备不能借担保回来：那是 Mac 主人的决定。
         guard !isBlocked else {
-            return .rejected(String(localized: "这台设备在这台 Mac 上被撤销过，要到 Mac 上重新配对"))
+            return .rejected(String(localized: "这台设备已被这台 Mac 撤销。请在 Mac 上重新配对。"))
         }
         guard enabled else {
             return .notAllowed(String(localized: "这台 Mac 没有允许已配对的设备为它主人的其它设备开通"))

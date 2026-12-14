@@ -14,7 +14,7 @@ struct VPNsScreen: View {
         Group {
             if vpns.isEmpty {
                 MEmptyState(icon: "vpn", title: String(localized: "还没有 VPN"),
-                            message: String(localized: "有的主机只能经公司或机房的 IPSec VPN 连到。在这里加上 VPN，再在主机表单的「前置 VPN」里选它：连接时 uTerm 自己建隧道，不用先打开系统的 VPN。"),
+                            message: String(localized: "添加后，在主机表单的「前置 VPN」中选择。"),
                             actionTitle: String(localized: "新建 VPN"), action: { creating = true })
             } else {
                 ScrollView {
@@ -27,7 +27,7 @@ struct VPNsScreen: View {
                                           onTap: { editing = vpn })
                             }
                         }
-                        Text("连这些 VPN 后面的主机时 uTerm 自己建隧道，只有 uTerm 的连接走它，不改这台设备的网络设置；最后一个连接断开 30 秒后自动断开。")
+                        Text("仅 uTerm 的连接经过 VPN，不改动设备的网络设置。")
                             .font(M.sans(12)).foregroundStyle(M.text4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 22).padding(.top, 2)

@@ -36,7 +36,7 @@ private struct DebugLayoutDiagnosticsGroup: View {
     @AppStorage(MLayoutDiagnostics.key) private var layoutDiagnostics = false
 
     var body: some View {
-        MInsetGroup(header: String(localized: "调试"), footer: String(localized: "在屏幕左下角显示安全区、状态栏保留区与终端视图几何，供截图排查布局。仅 Debug 构建可见。")) {
+        MInsetGroup(header: String(localized: "调试"), footer: String(localized: "显示安全区与终端视图的几何，仅 Debug 构建可见。")) {
             MInsetRow(label: String(localized: "布局诊断"), last: true,
                       trailing: MSwitch(String(localized: "布局诊断"), on: $layoutDiagnostics))
         }

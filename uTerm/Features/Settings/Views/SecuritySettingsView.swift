@@ -19,19 +19,19 @@ struct SecuritySettingsView: View {
             SettingsPageHeader(title: String(localized: "安全", comment: "设置分区"), subtitle: String(localized: "应用锁与密钥"))
 
             SettingsGroup(title: String(localized: "应用锁", comment: "设置分组：应用锁"),
-                          footer: String(localized: "开启前先验证一次；下次启动 uTerm 时要求触控 ID 或登录密码。")) {
+                          footer: String(localized: "启动 uTerm 时要求触控 ID 或登录密码。")) {
                 SettingsRow(label: String(localized: "启动时验证身份")) {
                     UDToggle($appLock.isOnSwitch)
                 }
             }
             SettingsGroup(title: String(localized: "密钥、分组与指纹"),
-                          footer: String(localized: "密钥与分组经 iCloud 同步到你的其他设备；删除已知主机指纹后，下次连接该主机会重新确认。")) {
+                          footer: String(localized: "删除主机指纹后，下次连接需重新确认。")) {
                 SettingsListRow(icon: "key.fill", tint: UD.warning, title: String(localized: "SSH 密钥"),
-                                subtitle: String(localized: "\(counts.keys) 个密钥 · 生成、导入与查看")) {
+                                subtitle: String(localized: "\(counts.keys) 个密钥")) {
                     UDButton(title: String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { openWindow(id: "keys") }
                 }
                 SettingsListRow(icon: "tag.fill", tint: UD.info, title: String(localized: "主机分组"),
-                                subtitle: String(localized: "\(counts.groups) 个分组 · 建分组、改名、调整顺序")) {
+                                subtitle: String(localized: "\(counts.groups) 个分组")) {
                     UDButton(title: String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { openWindow(id: "groups") }
                 }
                 SettingsListRow(icon: "checkmark.shield.fill", tint: UD.success, title: String(localized: "已知主机指纹"),

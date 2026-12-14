@@ -311,7 +311,7 @@ final class RemoteHostServer {
     /// Bonjour 广播注册报 NoAuth（-65555），手机就发现不了这台 Mac。
     private static func describe(_ error: NWError) -> String {
         if case .dns(let code) = error, code == DNSServiceErrorType(kDNSServiceErr_NoAuth) {
-            return String(localized: "macOS 没有允许 uTerm 使用本地网络。在「系统设置 › 隐私与安全性 › 本地网络」里打开 uTerm，再重新打开这个开关。")
+            return String(localized: "macOS 未允许 uTerm 使用本地网络。在「系统设置 › 隐私与安全性 › 本地网络」中开启 uTerm，然后重新开启远程控制。")
         }
         return error.localizedDescription
     }

@@ -41,17 +41,15 @@ enum SyncStatusPresentation {
         }
     }
 
-    /// 「iCloud 同步」行的说明。
-    static func cloudHint(loggedIn: Bool) -> String {
-        loggedIn
-            ? String(localized: "iCloud 在后台独立同步；局域网同步在同一 Wi-Fi 下由 Mac 主动发起并加密传输。")
-            : String(localized: "未登录 iCloud，跨设备同步只能走下面的局域网通道。")
+    /// 「iCloud 同步」行的说明：只在没登录时有。
+    static func cloudHint(loggedIn: Bool) -> String? {
+        loggedIn ? nil : String(localized: "未登录 iCloud，仅可使用局域网同步。")
     }
 
     /// 「同步诊断」行的副标题：能看细节时一句话提示有没有出错，否则直接报基础状态。
     /// 整段错误原文不放这里（CloudKit 的错误动辄三行，会把右侧按钮挤没），进「查看事件…」弹窗看。
     static func diagnosticsSubtitle(status: CloudKitSyncStatus, lastError: String?) -> String {
         guard status.isCloudActive else { return status.label }
-        return lastError == nil ? String(localized: "查看最近同步事件 · 拷贝日志") : String(localized: "最近一次同步出错，点「查看事件…」看详情与日志")
+        return lastError == nil ? String(localized: "查看最近同步事件 · 拷贝日志") : String(localized: "最近一次同步出错")
     }
 }

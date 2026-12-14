@@ -123,7 +123,7 @@ struct ControlScreenGrantIndicatorView: View {
                     .shadow(color: .black.opacity(0.16), radius: RemoteDesktopIndicatorView.shadowRadius,
                             y: RemoteDesktopIndicatorView.shadowOffset) }
                 .fixedSize()
-                .help("本机的程序在经远程控制操作那台 Mac。点「停止」立即结束，下次它再要用会重新问你")
+                .help("本机的程序正在操作那台 Mac。点「停止」立即结束。")
             }
         }
         .padding(RemoteDesktopIndicatorView.shadowInsets)

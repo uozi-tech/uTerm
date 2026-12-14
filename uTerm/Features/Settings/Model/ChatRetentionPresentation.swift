@@ -24,9 +24,6 @@ nonisolated enum ChatRetentionPresentation {
             case .macOS: return String(localized: "填 0 表示不清理。对话会一直累积，并占用 iCloud 配额。")
             }
         }
-        switch platform {
-        case .iOS: return String(localized: "超过该天数未更新的 AI 对话会在启动时清理，连同其中的消息。该设置与 Mac 同步。")
-        case .macOS: return String(localized: "超过该天数未更新的 AI 对话会在启动时清理，连同其中的消息。快捷命令的执行日志固定保留 30 天。")
-        }
+        return String(localized: "超过该天数未更新的 AI 对话在启动时清理。")
     }
 }

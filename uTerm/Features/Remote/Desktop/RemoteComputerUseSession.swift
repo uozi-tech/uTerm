@@ -215,7 +215,7 @@ final class RemoteComputerUseSession {
 
     nonisolated static var secureInputError: RemoteComputerUseError {
         RemoteComputerUseError(code: RemoteComputerUseError.Code.secureInput,
-                               message: String(localized: "Mac 上开着安全输入（多半是密码框），不替程序打字。请用户自己输入"))
+                               message: String(localized: "Mac 已开启安全输入，程序不能输入文字。请用户自行输入。"))
     }
 
     let channel: UInt32
@@ -333,7 +333,7 @@ final class RemoteComputerUseSession {
         }
         guard environment.isEnabled() else {
             return fail(RemoteComputerUseError.Code.desktopDisabled,
-                        String(localized: "Mac 上没有打开远程桌面。在那台 Mac 的 uTerm 里打开「设置 › 远程控制」中的「允许远程桌面」。"))
+                        String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
         if let windowID = target.windowID {
             guard let window = environment.window(windowID) else {
@@ -357,7 +357,7 @@ final class RemoteComputerUseSession {
                 if changed, request.action.injectsInput || isFocus(request.action) {
                     reply.target = targetInfo
                     return fail(RemoteComputerUseError.Code.displayChanged,
-                                String(localized: "那台 Mac 的显示器换了（多半是有人开或关了远程桌面），先重新截图再操作"))
+                                String(localized: "那台 Mac 的显示器已变更。请重新截图后再操作。"))
                 }
             }
         }
@@ -435,12 +435,12 @@ final class RemoteComputerUseSession {
     }
 
     static var noControlMessage: String {
-        String(localized: "那台 Mac 上的「uTerm 远程控制」还没有「辅助功能」权限，只能截图。请用户在那台 Mac 的 uTerm「设置 › 远程控制」里授权。")
+        String(localized: "那台 Mac 未授予「辅助功能」权限，仅可截图。请用户在那台 Mac 的「设置 › 远程控制」中授权。")
     }
 
     nonisolated static var consentPromptError: RemoteComputerUseError {
         RemoteComputerUseError(code: RemoteComputerUseError.Code.consentPrompt,
-                               message: String(localized: "那台 Mac 屏上有一个系统授权框，点了会改变它的隐私设置。这次操作要用户在 uTerm 里确认"))
+                               message: String(localized: "那台 Mac 上有系统授权框，操作会更改隐私设置。需要用户在 uTerm 中确认。"))
     }
 
     /// 注入前的拒绝条件（写死，不是开关）。`consentConfirmed`：主控端的人确认过这一个动作，只跳过系统授权框那一条。
@@ -450,11 +450,11 @@ final class RemoteComputerUseSession {
         }
         if environment.isScreenLocked() {
             return RemoteComputerUseError(code: RemoteComputerUseError.Code.screenLocked,
-                                          message: String(localized: "那台 Mac 停在锁屏界面上。程序不能解锁，请用户自己解锁"))
+                                          message: String(localized: "那台 Mac 已锁定。程序不能解锁，请用户自行解锁。"))
         }
         if environment.authPromptOnScreen() {
             return RemoteComputerUseError(code: RemoteComputerUseError.Code.authPrompt,
-                                          message: String(localized: "那台 Mac 上有一个系统验证框（Touch ID 或密码）。程序不能替人验证，请用户自己处理"))
+                                          message: String(localized: "那台 Mac 上有系统验证框。程序不能代为验证，请用户自行处理。"))
         }
         if !consentConfirmed, environment.consentPromptBounds() != nil {
             return Self.consentPromptError

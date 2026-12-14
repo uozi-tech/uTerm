@@ -24,7 +24,7 @@ struct KeysScreen: View {
         return Group {
             if keys.isEmpty {
                 MEmptyState(icon: "key", title: String(localized: "密钥库为空"),
-                            message: String(localized: "生成新的 SSH 密钥，或导入已有私钥。私钥保存在钥匙串，开启 iCloud 钥匙串后会同步到你的其他设备。"),
+                            message: String(localized: "生成新的 SSH 密钥，或导入已有私钥。"),
                             actionTitle: String(localized: "生成密钥"), action: { generating = true },
                             secondaryTitle: String(localized: "导入密钥"), secondaryIcon: "import",
                             secondaryAction: { importing = true })
@@ -44,7 +44,7 @@ struct KeysScreen: View {
                                           onTap: { detail = key })
                             }
                         }
-                        Text("\(keys.count) 个密钥 · 私钥保存在钥匙串，经 iCloud 钥匙串同步")
+                        Text("\(keys.count) 个密钥")
                             .font(M.sans(12)).foregroundStyle(M.text4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 22).padding(.top, 2)
@@ -128,7 +128,7 @@ struct KeyDetailSheet: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("删除此密钥").font(M.sans(14, weight: .semibold)).foregroundStyle(M.danger)
-                        Text("密钥将从钥匙串删除，经 iCloud 钥匙串同步的设备上也会删除；使用此密钥的 \(usedBy.count) 台主机将无法连接。")
+                        Text("使用此密钥的 \(usedBy.count) 台主机将无法连接，其他设备上的密钥也会删除。")
                             .font(M.sans(12.5)).foregroundStyle(M.text2).lineSpacing(2)
                         MBtn(title: String(localized: "删除密钥"), icon: "trash", kind: .dangerTint, height: 42) { pendingDelete = true }
                             .fixedSize().padding(.top, 4)

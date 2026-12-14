@@ -33,7 +33,7 @@ struct ProvidersScreen: View {
         Group {
             if providers.isEmpty {
                 MEmptyState(icon: "spark", title: String(localized: "还没有模型服务"),
-                            message: String(localized: "添加 Anthropic 或 OpenAI 兼容服务，Agent 就能协助你操作主机。"),
+                            message: String(localized: "添加 Anthropic 或 OpenAI 兼容服务后即可使用 Agent。"),
                             actionTitle: String(localized: "添加模型服务"), action: { adding = true })
             } else {
                 list
@@ -100,7 +100,7 @@ struct ProvidersScreen: View {
                     ProviderManagement.move(providers, fromOffsets: source, toOffset: destination, in: context)
                 }
             } footer: {
-                Text("顺序即 Agent 模型菜单里的分组顺序。具体用哪个模型，在 Agent 输入区的模型菜单里切换——那里列出所有服务的全部可用模型。")
+                Text("顺序即 Agent 模型菜单中的分组顺序。")
             }
         }
         .scrollContentBackground(.hidden)
@@ -178,8 +178,8 @@ struct ProviderEditScreen: View {
                     Label(error, systemImage: "xmark.octagon.fill")
                         .foregroundStyle(M.danger)
                 } else {
-                    Text(draft.hasKey ? "已设置 API Key。保存在钥匙串，经 iCloud 钥匙串端到端加密同步。"
-                                      : "尚未设置 API Key。保存在钥匙串，请求时只发送给该服务。")
+                    Text(draft.hasKey ? "已设置 API Key。"
+                                      : "尚未设置 API Key。")
                         .foregroundStyle(draft.hasKey ? M.text3 : M.warning)
                 }
             }
@@ -206,7 +206,7 @@ struct ProviderEditScreen: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("钥匙串里的 API Key 一并删除，经 iCloud 同步的设备上也会删除。")
+            Text("API Key 将一并删除，其他设备上也会删除。")
         }
         .onDisappear {
             guard deleteOnDisappear else { return }
@@ -261,7 +261,7 @@ struct NewProviderSheet: View {
                         Label(keySaveError, systemImage: "xmark.octagon.fill")
                             .foregroundStyle(M.danger)
                     } else {
-                        Text("保存在钥匙串（经 iCloud 钥匙串端到端加密同步），请求时仅发送给该服务。")
+                        Text("API Key 仅发送给该服务。")
                     }
                 }
                 .listRowBackground(M.card)
@@ -407,7 +407,7 @@ private struct ProviderDiagnosticsSection: View {
         } header: {
             Text("诊断")
         } footer: {
-            Text("模型不在这里选：Agent 输入区的模型菜单会列出所有服务的全部可用模型（取自各自的 /v1/models）。")
+            Text("模型在 Agent 输入区的模型菜单中选择。")
         }
         .listRowBackground(M.card)
     }

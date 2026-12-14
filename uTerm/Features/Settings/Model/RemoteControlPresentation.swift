@@ -52,9 +52,9 @@ enum RemoteControlPresentation {
 
     static func relayHint(_ config: RemoteRelayConfig?) -> String {
         if let config {
-            return String(localized: "\(config.name)（\(config.endpointDescription)）。这份配置含成员密钥，二维码只给自己的设备扫。")
+            return String(localized: "\(config.name)（\(config.endpointDescription)）。配置含成员密钥，仅供自己的设备扫描。")
         }
-        return String(localized: "跨网络控制需要在你自己的主机上运行中继：可以让 AI 经 uterm 技能装到已保存的主机上，或导入 uterm-relay 生成的配置文件。")
+        return String(localized: "在自己的主机上运行中继后，可跨网络连接。")
     }
 
     /// 已配中继那一行的副标题：名字 · 地址 · 版本（知道时）。
@@ -67,13 +67,13 @@ enum RemoteControlPresentation {
     static func relayUpdateHint(running: String?, host: String?) -> String {
         switch (running, host) {
         case let (running?, host?):
-            return String(localized: "正在运行 \(running)。会在「\(host)」上下载、校验后替换并重启，新版本起不来会自动换回。")
+            return String(localized: "正在运行 \(running)。将在「\(host)」上更新并重启中继。")
         case let (nil, host?):
-            return String(localized: "会在「\(host)」上下载、校验后替换并重启，新版本起不来会自动换回。")
+            return String(localized: "将在「\(host)」上更新并重启中继。")
         case let (running?, nil):
-            return String(localized: "正在运行 \(running)。尚未指定中继所在的主机：在「更多操作」菜单里选「指定所在主机…」，或让 AI 更新。")
+            return String(localized: "正在运行 \(running)。尚未指定所在主机。在「更多操作」中选「指定所在主机…」，或让 AI 更新。")
         case (nil, nil):
-            return String(localized: "尚未指定中继所在的主机：在「更多操作」菜单里选「指定所在主机…」，或让 AI 更新。")
+            return String(localized: "尚未指定所在主机。在「更多操作」中选「指定所在主机…」，或让 AI 更新。")
         }
     }
 
@@ -88,7 +88,7 @@ enum RemoteControlPresentation {
         case .running: return Note(tone: .muted, text: String(localized: "正在更新中继…"))
         case .finished(let text): return Note(tone: .success, text: text)
         case .openedTerminal:
-            return Note(tone: .warning, text: String(localized: "这台主机的 sudo 需要密码，已打开终端窗口运行更新命令，在那里输入密码。"))
+            return Note(tone: .warning, text: String(localized: "sudo 需要密码。在已打开的终端窗口中输入。"))
         case .failed(let text): return Note(tone: .danger, text: String(localized: "更新失败：\(text)"))
         }
     }
@@ -127,7 +127,7 @@ enum RemoteControlPresentation {
     static func relayStatusHint(_ state: RemoteRelayHostLink.State?) -> String? {
         switch state {
         case .failed(let message): return message
-        case .superseded: return String(localized: "另一台机器用这台 Mac 的身份注册了中继。稍后会自动再试，也可以现在重新连接。")
+        case .superseded: return String(localized: "另一台设备以这台 Mac 的身份注册了中继，稍后自动重试。")
         default: return nil
         }
     }
@@ -143,9 +143,9 @@ enum RemoteControlPresentation {
     static func relayRegistrationBlockHint(_ block: RemoteRelayRegistrationBlock) -> String {
         switch block {
         case .developmentBuild:
-            return String(localized: "这个 uTerm 不在「应用程序」文件夹里，不会以这台 Mac 的身份注册中继，以免顶替已安装的 uTerm。")
+            return String(localized: "此 uTerm 不在「应用程序」文件夹中，不注册中继。")
         case .testHost:
-            return String(localized: "这是跑测试用的 uTerm，不连接中继，也不读写已安装的 uTerm 的远程控制设置。")
+            return String(localized: "测试用的 uTerm 不连接中继。")
         }
     }
 

@@ -29,7 +29,7 @@ private struct ProviderSettingsContent: View {
 
     var body: some View {
         SettingsGroup(title: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
-                      footer: String(localized: "Provider 是一项服务：它告诉 uTerm 你可以控制哪些远程设备，并转送它们的画面和你的输入。添加后它的目标出现在「Provider」页里。每台设备各自授权，移除时会通知 Provider 撤销这台设备。")) {
+                      footer: String(localized: "Provider 列出你可远程控制的设备，并转送画面与输入。")) {
             ForEach(directory.accounts) { account in
                 accountRow(account)
                 if let problem = directory.problems[account.id] {
@@ -39,7 +39,7 @@ private struct ProviderSettingsContent: View {
             }
             enrollmentRows
             SettingsRow(label: String(localized: "控制前验证本机"),
-                        hint: String(localized: "打开能控制的目标之前，先用 Touch ID 或这台 Mac 的登录密码确认是你本人，五分钟内不再问。这是这台 Mac 自己的保护，与 Provider 无关。")) {
+                        hint: String(localized: "打开可控制的目标前验证触控 ID 或登录密码，五分钟内有效。")) {
                 UDToggle(Binding(get: { confirmsLocally }, set: { value in
                     confirmsLocally = value
                     directory.requiresLocalConfirm = value
@@ -59,7 +59,7 @@ private struct ProviderSettingsContent: View {
             }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("这台设备在这个 Provider 上的授权会被撤销，它的目标也会从列表里消失。要再用就得重新添加并授权。")
+            Text("这台设备的授权将被撤销，目标从列表中移除。")
         }
     }
 
@@ -142,7 +142,7 @@ private struct ProviderSettingsContent: View {
     }
 
     private func approvalBlock(userCode: String, url: URL?, host: String, name: String) -> some View {
-        SettingsCenteredBlock(caption: String(localized: "在浏览器里登录「\(name)」（\(host)），核对页面上的代码与这里一致后批准。批准之前这里会一直等着。")) {
+        SettingsCenteredBlock(caption: String(localized: "在浏览器中登录「\(name)」（\(host)），核对代码一致后批准。")) {
             VStack(spacing: 12) {
                 Text(userCode)
                     .font(.system(size: 26, weight: .semibold, design: .monospaced))

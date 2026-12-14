@@ -1031,7 +1031,7 @@ nonisolated enum RemoteDesktopPasteFileError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .macTooOld: return String(localized: "这台 Mac 上的 uTerm 版本太旧，不能粘贴视频。把 Mac 上的 uTerm 更新到最新版")
+        case .macTooOld: return String(localized: "Mac 上的 uTerm 版本太旧，不支持粘贴视频。请先更新。")
         case .unreadable: return String(localized: "无法读取这个视频")
         case .tooLarge: return String(localized: "视频太大，一次最多粘贴 4 GB")
         }

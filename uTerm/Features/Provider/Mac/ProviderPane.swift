@@ -53,7 +53,7 @@ struct ProviderPane: View {
             UDRefreshButton(isRefreshing: refreshing, size: 22, label: Text("刷新列表")) { refresh() }
                 .help(Text("刷新列表"))
             UDIconButton(systemImage: "gearshape") { openSettings() }
-                .help(Text("管理 Provider：添加、重新授权或移除。"))
+                .help(Text("管理 Provider"))
                 .accessibilityLabel(Text("管理 Provider"))
         }
         .padding(.leading, 16)
@@ -74,12 +74,12 @@ struct ProviderPane: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(UD.caution)
                         .help(directory.problems[section.account.id]
-                              ?? String(localized: "连不上这个 Provider，列出的是上次取到的目标。"))
+                              ?? String(localized: "无法连接此 Provider，显示的是上次获取的目标。"))
                 }
                 Spacer(minLength: 0)
             }
             if section.rows.isEmpty {
-                Text("这个 Provider 没有给这台设备列出任何目标。")
+                Text("此 Provider 未向这台设备提供目标。")
                     .font(.system(size: 12))
                     .foregroundStyle(UD.text3)
             } else {
@@ -191,7 +191,7 @@ private struct ProviderPaneEmptyState: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(UD.text)
                 .padding(.top, 16)
-            Text("Provider 是一个网络服务，列出你可以远程查看和控制的 Mac 与 iOS 虚拟机。添加之后，它给你的目标会出现在这里。")
+            Text("添加 Provider 后，可远程查看和控制它提供的 Mac 与 iOS 虚拟机。")
                 .font(.system(size: 12.5))
                 .foregroundStyle(UD.text3)
                 .multilineTextAlignment(.center)

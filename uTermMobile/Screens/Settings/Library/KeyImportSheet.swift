@@ -34,7 +34,7 @@ struct KeyImportSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("粘贴私钥内容，或从文件导入。私钥保存在钥匙串，开启 iCloud 钥匙串后会同步到你的其他设备。")
+                    Text("粘贴私钥内容，或从文件导入。")
                         .font(M.sans(13)).foregroundStyle(M.text3).lineSpacing(2)
 
                     MField(label: String(localized: "名称"), hint: String(localized: "留空则用文件名或 imported-key")) {

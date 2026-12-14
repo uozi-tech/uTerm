@@ -53,7 +53,7 @@ enum ConsoleRemote {
     static func perform(_ request: RemoteConsoleRequest, store: ConsoleProfileStore = .shared,
                         runtime: ConsoleRuntime = .shared, allowed: Bool) async -> RemoteConsoleReply {
         guard allowed else {
-            return .failure(request, String(localized: "Mac 上没有打开「允许打开本机终端」。在 Mac 的 uTerm 里打开「设置 › 远程控制」。"))
+            return .failure(request, String(localized: "Mac 未开启「允许打开本机终端」。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
         guard let action = request.knownAction else {
             return .failure(request, String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试"))

@@ -138,7 +138,7 @@ struct TerminalPhrasesScreen: View {
 
     private var rejectionTitle: String {
         switch rejection {
-        case .duplicate: String(localized: "这一组里已经有这条了")
+        case .duplicate: String(localized: "这一组已有这条短语")
         case .multiline: String(localized: "短语只能有一行")
         case .tooLong: String(localized: "短语太长")
         case .full: String(localized: "这一组已经满了")
@@ -148,9 +148,9 @@ struct TerminalPhrasesScreen: View {
 
     private var rejectionMessage: String {
         switch rejection {
-        case .multiline: String(localized: "换行会让命令在半截就提交。")
+        case .multiline: String(localized: "换行会使命令提前提交。")
         case .tooLong: String(localized: "一条最多 \(TerminalPhrases.maxLength) 个字符。")
-        case .full: String(localized: "一组最多 \(TerminalPhrases.maxPerKind) 条，先删掉几条不用的。")
+        case .full: String(localized: "一组最多 \(TerminalPhrases.maxPerKind) 条，请先删除几条。")
         case .duplicate, .added, .empty, nil: ""
         }
     }
@@ -167,8 +167,8 @@ private extension TerminalPhraseKind {
 
     var footer: String {
         switch self {
-        case .launch: String(localized: "在 shell 里启动 AI 命令行，点一下输入并回车。没在跑 AI 命令行时排在面板最前面。")
-        case .prompt: String(localized: "点一下发送并提交；长按可以只填入、不发送。")
+        case .launch: String(localized: "轻点即输入并回车，用于启动 AI 命令行。")
+        case .prompt: String(localized: "轻点发送并提交，长按仅填入。")
         case .slash: String(localized: "Claude Code 与 Codex 的斜杠命令。")
         }
     }

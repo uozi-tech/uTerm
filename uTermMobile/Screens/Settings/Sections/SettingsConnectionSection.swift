@@ -25,6 +25,6 @@ struct SettingsConnectionSection: View {
     }
 
     private var vpnSummary: String {
-        vpns.isEmpty ? String(localized: "连主机之前先建 IPSec VPN") : String(localized: "\(vpns.count) 个 VPN")
+        vpns.isEmpty ? String(localized: "连接主机前先建立 IPSec VPN") : String(localized: "\(vpns.count) 个 VPN")
     }
 }

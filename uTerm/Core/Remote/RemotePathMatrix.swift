@@ -274,7 +274,7 @@ nonisolated struct RemoteRelayProbe: Sendable {
         defer { transport.cancel() }
         let meter = RemoteStreamEchoMeter(transport: transport)
         guard await meter.start() else {
-            result.failure = String(localized: "中继接上了但字节流起不来")
+            result.failure = String(localized: "已连上中继，但无法传输数据")
             return result
         }
         result.setupMillis = Self.millis(since: started)
@@ -319,7 +319,7 @@ nonisolated enum RemoteRelayProbeError: LocalizedError {
     case noAnswer
 
     var errorDescription: String? {
-        String(localized: "\(Int(RemoteRelayProbe.signalTimeout)) 秒内没等到 Mac 回复（信令超时，或 Mac 版本不支持中继诊断）")
+        String(localized: "Mac 在 \(Int(RemoteRelayProbe.signalTimeout)) 秒内没有回复")
     }
 }
 

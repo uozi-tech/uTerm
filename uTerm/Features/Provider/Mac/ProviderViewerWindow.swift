@@ -54,7 +54,7 @@ struct ProviderViewerWindow: View {
             row = directory.row(id: rowID)
         }
         guard let row else {
-            unavailable = String(localized: "这个目标不在了，或你已没有它的权限。")
+            unavailable = String(localized: "目标已不存在，或你无权访问。")
             return
         }
         guard row.canOpen else {

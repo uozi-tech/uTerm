@@ -24,10 +24,10 @@ struct KeyGenSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("私钥保存在钥匙串，开启 iCloud 钥匙串后会同步到你的其他设备；拷贝公钥后，把它添加到主机的 ~/.ssh/authorized_keys。")
+                    Text("生成后，将公钥添加到主机的 ~/.ssh/authorized_keys。")
                         .font(M.sans(13)).foregroundStyle(M.text3).lineSpacing(2)
 
-                    MField(label: String(localized: "名称"), hint: String(localized: "在 uTerm 内引用")) {
+                    MField(label: String(localized: "名称")) {
                         MInput(text: $name, placeholder: String(localized: "例如：default"))
                     }
                     MField(label: String(localized: "类型")) {

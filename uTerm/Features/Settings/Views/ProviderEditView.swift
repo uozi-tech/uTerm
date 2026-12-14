@@ -19,7 +19,7 @@ struct ProviderEditView: View {
     /// "Only unstyled text can be used with help(_:)"
     /// 已知 String 类型走 StringProtocol overload 跳过 markdown 解析。
     private let baseURLHelpText: String =
-        String(localized: "只填到域名（和端口），不含 /v1 等路径。OpenAI 兼容端点同理，如 https://api.deepseek.com、http://localhost:11434。")
+        String(localized: "只填域名和端口，不含 /v1 等路径。")
 
     /// Base URL 必填；远程端点须 HTTPS，loopback 开发服务可用 HTTP。
     private var baseURLError: String? {
@@ -105,8 +105,8 @@ private struct ProviderKeySections: View {
         }
 
         SettingsGroup(title: String(localized: "诊断", comment: "设置分区"),
-                      footer: String(localized: "在 Agent 输入区的模型菜单里切换模型 —— 那里列出所有服务的全部可用模型（取自各自的 /v1/models）。")) {
-            SettingsRow(label: String(localized: "测试连接"), hint: String(localized: "用上面的 Base URL 与 API Key 请求一次模型列表")) {
+                      footer: String(localized: "模型在 Agent 输入区的模型菜单中切换。")) {
+            SettingsRow(label: String(localized: "测试连接")) {
                 HStack(spacing: 10) {
                     if draft.testInFlight {
                         UDIndeterminateBar()
@@ -127,7 +127,7 @@ private struct ProviderKeySections: View {
 
     private var keyFootnote: String {
         draft.hasKey
-            ? String(localized: "钥匙串里已有 API Key。粘贴新 Key 并保存会替换它。")
-            : String(localized: "尚未设置 API Key。粘贴后点「保存」写入钥匙串。")
+            ? String(localized: "已保存 API Key。保存新 Key 会替换它。")
+            : String(localized: "尚未设置 API Key。")
     }
 }

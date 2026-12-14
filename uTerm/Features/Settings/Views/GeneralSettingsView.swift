@@ -19,21 +19,20 @@ struct GeneralSettingsView: View {
                                subtitle: appUpdater.isAvailable ? String(localized: "启动、文件与更新") : String(localized: "启动与文件"))
 
             SettingsGroup(title: String(localized: "启动", comment: "设置分组：App 启动行为")) {
-                SettingsRow(label: String(localized: "启动时", comment: "设置项：App 启动时显示什么"),
-                            hint: String(localized: "打开 uTerm 时首先展示的页面")) {
+                SettingsRow(label: String(localized: "启动时", comment: "设置项：App 启动时显示什么")) {
                     UDSegmented(
                         selection: $startupBehaviorRaw.rawValue(StartupBehavior.self, default: .welcome),
                         options: StartupBehavior.allCases.map { ($0, $0.localizedLabel) })
                 }
                 SettingsRow(label: String(localized: "恢复终端会话"),
-                            hint: String(localized: "启动时重新加载上次工作区的标签页与分屏布局")) {
+                            hint: String(localized: "恢复上次的标签页与分屏布局")) {
                     UDToggle($restoreTerminalSession)
                 }
             }
 
             SettingsGroup(title: String(localized: "文件", comment: "设置分组：远程文件的编辑")) {
                 SettingsRow(label: String(localized: "自动保存", comment: "设置项：编辑远程文件后自动写回主机"),
-                            hint: String(localized: "改了远程文件，停下一秒就写回主机。文件在你打开后被别处改过时不覆盖，等你决定；关掉后用 ⌘S 保存")) {
+                            hint: String(localized: "停止输入一秒后写回主机。文件已被别处修改时不覆盖。")) {
                     UDToggle($editorAutoSave)
                 }
             }

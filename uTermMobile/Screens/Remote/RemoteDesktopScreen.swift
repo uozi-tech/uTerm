@@ -848,9 +848,9 @@ struct RemoteDesktopScreen: View {
     private func lockMessage(_ session: RemoteDesktopSession) -> String {
         if case .failed(let reason) = unlockPhase { return reason }
         return vaultHasPassword
-            ? String(localized: "用\(Self.biometryLead)取出已保存的密码解锁。解锁后 Mac 屏幕会变黑，Mac 本机的键盘和鼠标暂停使用。",
+            ? String(localized: "用\(Self.biometryLead)解锁。解锁后 Mac 屏幕变黑，本机键盘和鼠标暂停使用。",
                      comment: "%@ 是面容 ID / 触控 ID 等名称（中文界面下末尾自带空格，其他语言不带，译文自己留空格）")
-            : String(localized: "输入这台 Mac 的登录密码。解锁后 Mac 屏幕会变黑，Mac 本机的键盘和鼠标暂停使用。密码只保存在这台手机上。")
+            : String(localized: "输入这台 Mac 的登录密码。解锁后 Mac 屏幕变黑，本机键盘和鼠标暂停使用。")
     }
 
     private var vaultHasPassword: Bool { hasSavedPassword }
@@ -866,7 +866,7 @@ struct RemoteDesktopScreen: View {
                     SecureField("登录密码", text: $passwordDraft)
                         .textContentType(.password)
                 } footer: {
-                    Text("密码只保存在这台手机的钥匙串里，不会同步到 iCloud，取用时需要\(Self.biometryLead)验证。",
+                    Text("密码仅保存在这台手机，使用时需\(Self.biometryLead)验证。",
                          comment: "%@ 是面容 ID / 触控 ID 等名称（中文界面下末尾自带空格，其他语言不带，译文自己留空格）")
                 }
                 .listRowBackground(M.card)

@@ -47,8 +47,7 @@ struct TerminalSettingsView: View {
                 }
             }
             SettingsGroup(title: String(localized: "行为", comment: "设置分组：终端行为")) {
-                SettingsRow(label: String(localized: "历史行数", comment: "终端回滚缓冲区行数"),
-                            hint: String(localized: "保留在内存中的回滚缓冲区行数")) {
+                SettingsRow(label: String(localized: "历史行数", comment: "终端回滚缓冲区行数")) {
                     SettingsNumberField(value: $scrollback, width: 96, suffix: String(localized: "行"))
                 }
                 SettingsRow(label: String(localized: "选中即拷贝")) {
@@ -56,7 +55,7 @@ struct TerminalSettingsView: View {
                 }
             }
             SettingsGroup(title: String(localized: "退出与重启"),
-                          footer: String(localized: "选择保留时，本机和 SSH 终端里的程序继续运行，下次打开 uTerm 时自动恢复；崩溃和应用更新一律保留。保持局域网连接需要系统再授权一次（记在「uTerm 终端」名下），只影响之后新开的本机终端；SSH 标签页总会保留。")) {
+                          footer: String(localized: "选择「保留」时，终端里的程序继续运行，下次打开 uTerm 时恢复。")) {
                 SettingsRow(label: String(localized: "退出 uTerm 时")) {
                     UDSegmented(selection: $quitBehavior, options: [
                         (value: TerminalQuitPolicy.Behavior.ask.rawValue, label: String(localized: "询问")),
@@ -65,7 +64,7 @@ struct TerminalSettingsView: View {
                     ])
                 }
                 SettingsRow(label: String(localized: "重启时保持本机终端的局域网连接"),
-                            hint: String(localized: "比如在本机终端里 ssh 到局域网的机器")) {
+                            hint: String(localized: "需要系统再授权一次，对新开的本机终端生效。")) {
                     UDToggle($keepsLANConnections)
                 }
             }

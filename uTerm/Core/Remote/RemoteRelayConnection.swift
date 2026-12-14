@@ -99,16 +99,16 @@ nonisolated enum RemoteRelayError: LocalizedError, Equatable {
         switch self {
         case .unreachable(let reason): return String(localized: "无法连接中继：\(reason)")
         case .refused(let reason): return Self.describe(reason)
-        case .timeout: return String(localized: "中继没有响应（网络可能刚切换或信号太差）")
-        case .noReply: return String(localized: "Mac 没有回应。它可能已睡眠、没有允许这台设备经公网连接，或者网络太差")
+        case .timeout: return String(localized: "中继没有响应。请检查网络后重试。")
+        case .noReply: return String(localized: "Mac 没有回应。可能已睡眠，或网络不稳定。")
         case .malformed: return String(localized: "中继的回应无法识别")
         case .closed: return String(localized: "连接已断开")
-        case .rejected: return String(localized: "中继没有接受这份配置（成员密钥不对、配置不属于这台中继，或版本不一致），需要重新导入")
-        case .macOffline: return String(localized: "Mac 不在线。它可能已睡眠，或者没有打开「允许经公网接入」")
+        case .rejected: return String(localized: "中继未接受此配置。请重新导入。")
+        case .macOffline: return String(localized: "Mac 不在线。可能已睡眠，或未开启「允许经公网接入」。")
         case .notAllowed: return String(localized: "Mac 未允许此设备经公网连接")
         case .notConfigured: return String(localized: "还没有配置中继")
         case .certificateExpired:
-            return String(localized: "这台 Mac 给的中继授权已过期（很久没连过它）。在同一网络里连一次这台 Mac，或重新扫码配对，就会自动续上")
+            return String(localized: "中继授权已过期。在同一局域网内连接一次这台 Mac，或重新配对。")
         }
     }
 
@@ -116,7 +116,7 @@ nonisolated enum RemoteRelayError: LocalizedError, Equatable {
         switch reason {
         case "full": return String(localized: "中继已满")
         case "offline": return String(localized: "Mac 不在线")
-        case "hostKey": return String(localized: "这台 Mac 在中继上登记的身份不一致。如果重装过 uTerm，在中继所在的主机上运行 uterm-relay forget")
+        case "hostKey": return String(localized: "Mac 在中继上登记的身份不一致。若重装过 uTerm，在中继主机上运行 uterm-relay forget。")
         case "ticket": return String(localized: "Mac 没有及时响应")
         default: return String(localized: "中继拒绝了连接（\(reason)）")
         }

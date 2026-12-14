@@ -32,7 +32,7 @@ struct SyncSettingsView: View {
             }
 
             SettingsGroup(title: String(localized: "局域网", comment: "设置分组：局域网同步"),
-                          footer: String(localized: "Mac 发现同一局域网里的 iPhone / iPad 后，点「发送同步」把全量数据发过去，对方确认后才开始传输。在 iPhone / iPad 的「局域网同步」里输入上面的配对码。")) {
+                          footer: String(localized: "在 iPhone / iPad 的「局域网同步」中输入配对码，对方确认后开始传输。")) {
                 SettingsRow(label: String(localized: "发送状态", comment: "局域网同步的发送状态")) {
                     let lan = SyncStatusPresentation.lan(lanSync.status)
                     SettingsStatusLabel(symbol: lan.symbol, tone: lan.tone, text: lanSync.status.label)

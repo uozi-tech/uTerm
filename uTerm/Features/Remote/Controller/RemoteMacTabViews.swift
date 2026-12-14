@@ -224,7 +224,7 @@ struct RemoteMacStatusView: View {
             RemoteMacProgressView(text: String(localized: "正在打开终端…"))
         case .connected:
             RemoteMacStateView(systemImage: "terminal", title: String(localized: "这台 Mac 上没有打开的终端"),
-                               detail: String(localized: "新建一个，那台 Mac 上也会弹出对应的终端窗口。")) {
+                               detail: String(localized: "新建后，那台 Mac 上会打开对应的终端窗口。")) {
                 HStack(spacing: 8) {
                     UDButton(title: newShell.preparing ? String(localized: "正在打开…") : String(localized: "新建终端")) {
                         newShell.start(model)

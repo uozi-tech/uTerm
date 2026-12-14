@@ -80,7 +80,7 @@ struct RemoteNetworkDiagnosticsScreen: View {
     @ViewBuilder private var targetGroup: some View {
         let macs = candidates
         MInsetGroup(header: String(localized: "检测哪台 Mac"),
-                    footer: macs.isEmpty ? String(localized: "还没有配对过的 Mac。同一 Apple ID 的 Mac 会自动出现，其他 Mac 可以扫码配对。") : nil) {
+                    footer: macs.isEmpty ? String(localized: "请先在「我的 Mac」中配对 Mac。") : nil) {
             if macs.isEmpty {
                 MInsetRow(icon: "mac", label: String(localized: "没有可检测的 Mac"), last: true)
             } else {
@@ -164,7 +164,7 @@ struct RemoteNetworkDiagnosticsScreen: View {
 
     private var settingsGroup: some View {
         MInsetGroup(header: String(localized: "检测设置"), footer: showsSettings
-                    ? String(localized: "局域网走 Bonjour 找到的地址；IPv6 / IPv4 直连只用公网地址打洞；中继经你自建的中继转发。每条路径单独测试，插着数据线、连着同一个 Wi-Fi 都不影响结果。")
+                    ? String(localized: "每条路径单独测试。")
                     : nil) {
             MInsetRow(label: String(localized: "测试项与轮数"), value: settingsSummary, last: !showsSettings,
                       trailing: MIcon(name: showsSettings ? "chev-down" : "chev", size: 14, color: M.text4,

@@ -833,7 +833,7 @@ extension RemoteHostConnection {
                 throw RemoteFileError(.unreachable, String(localized: "「\(peerName)」已经不连着这台 Mac 了"))
             }
             guard peerSharesFilesFeature else {
-                throw RemoteFileError(.unsupported, String(localized: "「\(peerName)」不提供文件（手机，或者那台 Mac 上的 uTerm 版本太旧）"))
+                throw RemoteFileError(.unsupported, String(localized: "「\(peerName)」不提供文件。若它是 Mac，请更新其 uTerm。"))
             }
             return (self.link, peerName)
         }
@@ -864,7 +864,7 @@ extension RemoteHostConnection {
                 RemoteDesktopInfo(requestID: request.requestID, failure: failure, message: message))))
         }
         guard environment.isEnabled() else {
-            return reject(.disabled, String(localized: "Mac 上没有打开远程桌面。在 Mac 的 uTerm 里打开「设置 › 远程控制」中的「允许远程桌面」。"))
+            return reject(.disabled, String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
         // 旁观：只看，不注入、不回传剪贴板、不开帘幕、不远程解锁。别的设备正看着时先不开（开了会把它挤掉），让人决定。
         let watching = request.watchOnly == true
@@ -892,7 +892,7 @@ extension RemoteHostConnection {
         guard generation == desktopStartGeneration, !isClosed else { return }
         guard canCapture else {
             return reject(.screenPermission,
-                          String(localized: "Mac 上的 uTerm 还没有「屏幕录制」权限。在 Mac 的「设置 › 远程控制」里授权，并按提示重启 uTerm。"))
+                          String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
         }
         server.rememberDesktopRequest(peerID: peerID, width: request.maxWidth, height: request.maxHeight,
                                       pointScale: request.pointScale)
@@ -1045,7 +1045,7 @@ extension RemoteHostConnection {
             requestID: request.requestID, displayID: display.id,
             displayWidth: announced.bounds.width, displayHeight: announced.bounds.height,
             streamWidth: announcedSize.width, streamHeight: announcedSize.height, codec: request.codec, canControl: canControl,
-            controlNote: canControl || watching ? nil : String(localized: "Mac 上还没有给远程控制「辅助功能」权限，只能查看。在 Mac 的 uTerm「设置 › 远程控制」里授权，并按提示重新启动 uTerm，即可控制。"),
+            controlNote: canControl || watching ? nil : String(localized: "Mac 未授予「辅助功能」权限，仅可查看。在 Mac 的「设置 › 远程控制」中授权并重启 uTerm。"),
             videoDatagrams: video != nil ? true : nil,
             displays: { let all = environment.listDisplays(); return all.isEmpty ? nil : all }(),
             windowID: display.windowID, windowTitle: windowTitle,
@@ -1087,10 +1087,10 @@ extension RemoteHostConnection {
                 RemoteDesktopWindowList(requestID: request.requestID, windows: windows, message: message))))
         }
         guard environment.isEnabled() else {
-            return reply([], String(localized: "Mac 上没有打开远程桌面。在 Mac 的 uTerm 里打开「设置 › 远程控制」中的「允许远程桌面」。"))
+            return reply([], String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
         guard await environment.screenCaptureAuthorized() else {
-            return reply([], String(localized: "Mac 上的 uTerm 还没有「屏幕录制」权限。在 Mac 的「设置 › 远程控制」里授权，并按提示重启 uTerm。"))
+            return reply([], String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
         }
         reply(environment.listWindows())
     }
@@ -1294,7 +1294,7 @@ extension RemoteHostConnection {
             reply(RemoteComputerUseInfo(requestID: request.requestID, failure: failure, message: message))
         }
         guard environment.isEnabled() else {
-            return reject(.disabled, String(localized: "Mac 上没有打开远程桌面。在 Mac 的 uTerm 里打开「设置 › 远程控制」中的「允许远程桌面」。"))
+            return reject(.disabled, String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
         async let screenAuthorized = environment.screenCaptureAuthorized()
         async let postEventsAuthorized = environment.canPostEvents()
@@ -1302,7 +1302,7 @@ extension RemoteHostConnection {
         guard !isClosed else { return }
         guard canCapture else {
             return reject(.screenPermission,
-                          String(localized: "Mac 上的 uTerm 还没有「屏幕录制」权限。在 Mac 的「设置 › 远程控制」里授权，并按提示重启 uTerm。"))
+                          String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
         }
         await environment.wakeDisplay(request.displayID ?? CGMainDisplayID())
         guard !isClosed else { return }
@@ -1397,7 +1397,7 @@ extension RemoteHostConnection {
                 RemoteDesktopAudioFormat(stream: stream, codec: nil, message: message))))
         }
         guard environment.isAudioEnabled(), let makeSource = environment.makeAudioSource else {
-            return refuse(String(localized: "Mac 上没有打开「允许传输声音」。在 Mac 的 uTerm 里打开「设置 › 远程控制 › 允许传输声音」"))
+            return refuse(String(localized: "Mac 未开启「允许传输声音」。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
         let display = current.streamer.display
         let numbers = audioStreams

@@ -297,7 +297,7 @@ struct RemoteDesktopContent: View {
                     onPasteNote: { show($0) },
                     sendSystemShortcuts: sendSystemShortcuts,
                     onShortcutCaptureFailed: {
-                        show(String(localized: "在「系统设置 › 隐私与安全性 › 辅助功能」里允许 uTerm，才能把 ⌘Tab 等系统快捷键发过去"),
+                        show(String(localized: "发送 ⌘Tab 等系统快捷键，需在「系统设置 › 隐私与安全性 › 辅助功能」中允许 uTerm。"),
                              seconds: 6)
                     },
                     zoomStepToken: zoomStepToken,
@@ -381,7 +381,7 @@ struct RemoteDesktopContent: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.udPlain)
-        .help(String(localized: "改为控制这台 Mac：本机的键盘鼠标会发过去。你在操作时，程序会先让开几秒"))
+        .help(String(localized: "改为由你控制这台 Mac。操作期间程序会暂停。"))
     }
 
     private var buttons: some View {
@@ -399,7 +399,7 @@ struct RemoteDesktopContent: View {
                 }
                 if session.supportsWindows, !session.watchOnly {
                     barButton("macwindow", active: session.windowID != nil,
-                              help: session.windowID != nil ? String(localized: "窗口模式（点按换一个窗口，或回到整个屏幕）")
+                              help: session.windowID != nil ? String(localized: "窗口模式：点按切换窗口或回到整个屏幕")
                                                             : String(localized: "窗口模式")) {
                         pickingWindow = true
                     }
@@ -408,22 +408,22 @@ struct RemoteDesktopContent: View {
                 if session.canControl {
                     barButton("command", active: sendSystemShortcuts,
                               help: sendSystemShortcuts
-                                ? String(localized: "正在把 ⌘Tab、⌘空格、⌘W 等快捷键发给那台 Mac（点按改为留在本机）")
-                                : String(localized: "⌘Tab、⌘空格、⌘W 等快捷键留在本机（点按改为发给那台 Mac）")) {
+                                ? String(localized: "⌘Tab 等系统快捷键发给那台 Mac。点按改为留在本机。")
+                                : String(localized: "⌘Tab 等系统快捷键留在本机。点按改为发给那台 Mac。")) {
                         sendSystemShortcuts.toggle()
                     }
                 }
                 if session.supportsAudio {
                     barButton(session.isAudioOn ? "speaker.wave.2.fill" : "speaker.slash", active: session.isAudioOn,
                               help: session.isAudioOn ? String(localized: "关闭声音")
-                                                      : String(localized: "打开声音：在本机播放那台 Mac 的声音")) {
+                                                      : String(localized: "打开声音")) {
                         session.toggleAudio()
                     }
                 }
                 barButton(zoomLevel > 1 ? "minus.magnifyingglass" : "plus.magnifyingglass", active: zoomLevel > 1,
                           help: zoomLevel > 1
-                            ? String(localized: "已放大，画面跟着指针走（点按换下一档；触控板上双指捏合也可以）")
-                            : String(localized: "放大画面：画面跟着指针走（触控板上双指捏合也可以）")) {
+                            ? String(localized: "已放大。点按切换倍率，也可双指捏合。")
+                            : String(localized: "放大画面，也可双指捏合。")) {
                     zoomStepToken += 1
                 }
                 barButton("gauge.with.dots.needle.33percent", active: showStats,
@@ -433,8 +433,8 @@ struct RemoteDesktopContent: View {
                 if !session.watchOnly, session.screen.canToggleCurtain(supportsUnlock: session.supportsUnlock) {
                     barButton(session.screen.curtained ? "eye.slash.fill" : "eye.slash",
                               active: session.screen.curtained,
-                              help: session.screen.curtained ? String(localized: "关闭帘幕：那台 Mac 的屏幕恢复显示")
-                                                             : String(localized: "帘幕：那台 Mac 的屏幕变黑，本机键鼠暂停")) {
+                              help: session.screen.curtained ? String(localized: "关闭帘幕")
+                                                             : String(localized: "帘幕：那台 Mac 的屏幕变黑并暂停其键鼠")) {
                         session.setCurtain(!session.screen.curtained)
                     }
                 }
@@ -742,7 +742,7 @@ struct RemoteDesktopContent: View {
         if session.watchOnly, let other = session.occupiedBy, case .failed = session.state {
             // 旁观被拒：别的设备正看着那台 Mac。旁观会把它挤掉，让人决定（也可以点顶栏的「接管」，或者关掉这扇窗口）。
             notice(spinner: false, title: String(localized: "\(other) 正在看 \(client.macName) 的屏幕"),
-                   message: String(localized: "旁观会把它挤掉，它那边的远程桌面会结束。不旁观的话关掉这扇窗口即可，程序照常操作。")) {
+                   message: String(localized: "旁观将结束对方的远程桌面。关闭此窗口则不受影响。")) {
                 UDButton(title: String(localized: "仍要旁观", comment: "别的设备正看着那台 Mac 时：把它挤掉，改由这台 Mac 旁观")) {
                     Task { await model.watchAnyway() }
                 }
@@ -792,7 +792,7 @@ struct RemoteDesktopContent: View {
             bottomCaption(text)
         case .unlock:
             notice(spinner: unlocking, title: String(localized: "\(client.macName) 已锁定"),
-                   message: unlockError ?? String(localized: "输入那台 Mac 的登录密码。解锁后它的屏幕会变黑并暂停本机键鼠，密码不会保存。")) {
+                   message: unlockError ?? String(localized: "输入那台 Mac 的登录密码。解锁后进入帘幕，密码不会保存。")) {
                 if !unlocking {
                     HStack(spacing: 8) {
                         UDTextField(placeholder: String(localized: "登录密码"), text: $password, autoFocus: true,
