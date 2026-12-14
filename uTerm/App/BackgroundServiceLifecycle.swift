@@ -155,11 +155,26 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private static var pendingGroupInvitation: RemoteGroupInvitation?
+    /// 用户确认要添加的 Provider（`uterm://provider`）：交给设置的「远程控制」页走授权。冷启动时同样先存着。
+    static var openProviderLink: ((ProviderEndpoint) -> Void)? {
+        didSet {
+            guard let openProviderLink, let pending = pendingProviderLink else { return }
+            pendingProviderLink = nil
+            openProviderLink(pending)
+        }
+    }
+    private static var pendingProviderLink: ProviderEndpoint?
     private static let backgroundedWindows = BackgroundedWindows()
 
-    /// 在这里接住链接，SwiftUI 就不会为它另开一个窗口。只认配对邀请与入组邀请，别的 `uterm://` 链接不处理。
+    /// 在这里接住链接，SwiftUI 就不会为它另开一个窗口。只认配对邀请、入组邀请与 Provider 链接，别的 `uterm://` 链接不处理。
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
+            if let endpoint = ProviderEndpoint.fromLink(url) {
+                Self.showGUI()
+                // 链接谁都能发：先让用户看清是哪台主机、经它走的画面与输入对方看得到，点了「添加」才开始授权。
+                DispatchQueue.main.async { Self.confirmProviderLink(endpoint) }
+                continue
+            }
             if let invitation = RemoteGroupInvitation(scanned: url.absoluteString) {
                 Self.showGUI()
                 if let open = Self.openGroupInvitation {
@@ -176,6 +191,20 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
             } else {
                 Self.pendingPairingLink = invitation
             }
+        }
+    }
+
+    private static func confirmProviderLink(_ endpoint: ProviderEndpoint) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "添加 Provider「\(endpoint.host)」？")
+        alert.informativeText = ProviderCopy.trustNotice
+        alert.addButton(withTitle: String(localized: "添加", comment: "添加 Provider 的按钮"))
+        alert.addButton(withTitle: String(localized: "取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let openProviderLink {
+            openProviderLink(endpoint)
+        } else {
+            pendingProviderLink = endpoint
         }
     }
 

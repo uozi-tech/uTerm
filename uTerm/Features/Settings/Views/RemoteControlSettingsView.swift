@@ -2,7 +2,7 @@ import SwiftUI
 import UDesignKit
 
 /// 设置 · 远程控制：总开关与监听状态、能力（本机终端 / 远程桌面及其授权）、公网接入与放行的设备、
-/// 已配对的设备（可撤销）。从「高级」里拆出来单独成页：项多、而且都是要用户明确打开的权限。
+/// 已配对的设备（可撤销）、Provider（`Features/Provider/Mac/ProviderSettingsGroup`）。从「高级」里拆出来单独成页：项多、而且都是要用户明确打开的权限。
 /// 各组在同目录的 `Remote*Group.swift` 里；状态文案与图标在 `RemoteControlPresentation`。
 struct RemoteControlSettingsView: View {
     @Environment(RemoteControlSettings.self) private var settings
@@ -64,6 +64,7 @@ struct RemoteControlSettingsView: View {
             }
             RemotePairedDevicesGroup()
             RemoteMyDevicesGroup()
+            ProviderSettingsGroup()
         }
     }
 

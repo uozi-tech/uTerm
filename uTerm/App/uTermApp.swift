@@ -49,6 +49,10 @@ struct uTermApp: App {
     private let deviceGroupPrompt: RemoteDeviceGroupPrompt?
     /// 本机共享给被控 Mac 的文件夹：那台 Mac 终端里的程序可以经远控链路反过来读写它们。
     @State private var remoteFileSharing = RemoteFileSharingStore()
+    /// 用户添加的 Provider 与它们的目标（「我的 Mac」列表、查看器窗口、设置共用一份）。
+    @State private var providerDirectory: ProviderDirectory
+    /// 添加 Provider 的进度放在 App 级：切走设置页、或从 `uterm://provider` 链接进来，等批准的那一步都还在。
+    @State private var providerEnrollment: ProviderEnrollment
     /// 配对审批面板。独立 NSPanel，无窗口的后台模式下也能弹。
     private let remotePairingPrompt: RemotePairingPrompt?
     private let remoteDesktopIndicator: RemoteDesktopIndicator?
@@ -143,6 +147,9 @@ struct uTermApp: App {
         remoteServer.onDeviceVouched = { [localID = remoteServer.localID] in RemoteVouchNotifier.post($0, hostID: localID) }
         _remoteSettings = State(initialValue: remoteSettings)
         _remoteServer = State(initialValue: remoteServer)
+        let providers = ProviderDirectory()
+        _providerDirectory = State(initialValue: providers)
+        _providerEnrollment = State(initialValue: ProviderEnrollment(directory: providers))
         // 远控服务跑在常驻的远控进程里（App 更新、崩溃时远控连接不断）：配对审批框与被控指示条也由它显示。
         // 不能用时（开发构建、测试宿主、用户关了它的后台运行）照旧跑在 App 里。
         // 注册放到第一次要连时（远控打开时）：系统会提示「添加了后台项目」，没开远控的人不该看到。注册不上会退回 App 内服务。
@@ -306,6 +313,12 @@ struct uTermApp: App {
             UserDefaults.standard.set(SettingsSection.remote.rawValue, forKey: SettingsTabSelection.key)
             open(id: SettingsWindow.id)
         }
+        // 用户在确认框里看过主机名、点了「添加」：开设置的「远程控制」页，在那里显示核对码。
+        UTermLifecycleDelegate.openProviderLink = { [providerEnrollment] endpoint in
+            UserDefaults.standard.set(SettingsSection.remote.rawValue, forKey: SettingsTabSelection.key)
+            open(id: SettingsWindow.id)
+            providerEnrollment.start(endpoint: endpoint) { NSWorkspace.shared.open($0) }
+        }
         RemoteRelayUpdateMonitor.openSettings = {
             UTermLifecycleDelegate.showGUI()
             open(id: SettingsWindow.id)
@@ -436,6 +449,7 @@ struct uTermApp: App {
                 .environment(terminalRegistry)
                 .environment(remoteMacs)
                 .environment(remoteFileSharing)
+                .environment(providerDirectory)
                 .bootstrapsAppServices(bootstrapAppServices)
         }
         .modelContainer(modelContainer)
@@ -648,6 +662,20 @@ struct uTermApp: App {
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 
+        // Provider 的一个目标一个窗口：黑底、一条细栏，同远程 Mac 的屏幕窗口。
+        WindowGroup(for: ProviderViewerWindowID.self) { $windowID in
+            ProviderViewerWindow(windowID: windowID)
+                .modifier(LocaleOverride(locale: currentLocale))
+                .modifier(TitlebarDragRegion())
+                .appLockGate(lockModel)
+                .environment(providerDirectory)
+                .bootstrapsAppServices(bootstrapAppServices)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 780)
+        .restorationBehavior(.disabled)
+        .routesNewWindowToWelcome()
+
         // 一台远程 Mac 的网络诊断：各条路逐一测，看实际会走哪条。
         WindowGroup(for: RemoteDiagnosticsWindowID.self) { $windowID in
             RemoteDiagnosticsWindowView(windowID: windowID)
@@ -737,6 +765,8 @@ struct uTermApp: App {
                 .environment(remoteMacs)
                 .environment(deviceGroupService)
                 .environment(terminalRegistry)
+                .environment(providerDirectory)
+                .environment(providerEnrollment)
                 .bootstrapsAppServices(bootstrapAppServices)
         }
         .windowStyle(.hiddenTitleBar)

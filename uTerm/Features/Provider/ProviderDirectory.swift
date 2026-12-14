@@ -30,6 +30,13 @@ final class ProviderDirectory {
     private(set) var catalogs: [UUID: ProviderCatalogSnapshot] = [:]
     /// 最近一次取目录时发现要用户处理的问题（授权没了、需要更新的 uTerm）。
     private(set) var problems: [UUID: String] = [:]
+    /// 正在取目录（刷新按钮转圈用）。
+    private(set) var isRefreshing = false
+    /// 打开可控制的会话之前要不要验这台设备的主人。默认要；这是本机自己的保护，Provider 验证不了。
+    /// 存成属性而不是每次读偏好：界面上的开关要跟着它变。
+    var requiresLocalConfirm: Bool {
+        didSet { defaults.set(!requiresLocalConfirm, forKey: DefaultsKey.providerSkipsLocalConfirm) }
+    }
 
     @ObservationIgnored private let store: ProviderAccountStore
     @ObservationIgnored private let cache: ProviderCatalogCache
@@ -55,6 +62,7 @@ final class ProviderDirectory {
         self.transport = transport
         self.defaults = defaults
         self.authenticator = authenticator
+        requiresLocalConfirm = !defaults.bool(forKey: DefaultsKey.providerSkipsLocalConfirm)
         reload()
     }
 
@@ -103,8 +111,10 @@ final class ProviderDirectory {
         lastRefresh = Date()
         let task = Task { await self.refreshAll() }
         refreshing = task
+        isRefreshing = true
         await task.value
         refreshing = nil
+        isRefreshing = false
     }
 
     private func refreshAll() async {
@@ -164,12 +174,6 @@ final class ProviderDirectory {
     }
 
     // MARK: - 打开之前的本机验证
-
-    /// 打开可控制的会话之前要不要验这台设备的主人。默认要；这是本机自己的保护，Provider 验证不了。
-    var requiresLocalConfirm: Bool {
-        get { !defaults.bool(forKey: DefaultsKey.providerSkipsLocalConfirm) }
-        set { defaults.set(!newValue, forKey: DefaultsKey.providerSkipsLocalConfirm) }
-    }
 
     /// 这个目标现在能不能打开：只看的不验；能控制的验一次，五分钟内不再验。设备上什么验证方式都没有时放行。
     func confirmOpening(_ target: ProviderTarget) async -> Bool {
