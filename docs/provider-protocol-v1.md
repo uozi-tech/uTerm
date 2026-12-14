@@ -99,7 +99,7 @@ idempotency-key:<Idempotency-Key 的值>
 
 2. **批准。** 客户端在系统浏览器里打开 `verificationUriComplete`，同时显示 `userCode` 供用户核对。用户在 Provider 的网页上登录并批准这台设备；怎么登录、要不要更强的确认，是 Provider 的事。
 
-3. **换令牌。** 客户端每 `intervalSeconds` 秒 `POST <base>/v1/device/token`，请求体 `{"deviceCode": "…"}`，同样用这把密钥签名、不带令牌，带 `Idempotency-Key`。一个设备码的整个轮询用同一个 `Idempotency-Key`：批准之后的那次应答丢了，重发还能拿到同一对令牌。
+3. **换令牌。** 客户端每 `intervalSeconds` 秒 `POST <base>/v1/device/token`，请求体 `{"deviceCode": "…"}`，同样用这把密钥签名、不带令牌，带 `Idempotency-Key`。一个设备码的整个轮询用同一个 `Idempotency-Key`：批准之后的那次应答丢了，重发仍能拿到一对可用的令牌。Provider 可以回同一对，也可以另发一对并让没送到的那一对作废；客户端只认最后收到的那一对。换了 `Idempotency-Key` 再发，已用掉的设备码答 410。
    - 428 `AUTHORIZATION_PENDING`：还没批准，继续等。
    - 403 `AUTHORIZATION_DENIED`、410 `AUTHORIZATION_EXPIRED`：结束，回到第 1 步要用户重新发起。
    - 200：
@@ -119,9 +119,9 @@ idempotency-key:<Idempotency-Key 的值>
 
 4. **此后的每个请求**带 `Authorization: Bearer <accessToken>` 与 3.1 的签名头。
 
-5. **刷新。** 访问令牌快到期时 `POST <base>/v1/device/refresh`：`Authorization: Bearer <refreshToken>`，带签名头与 `Idempotency-Key`，没有请求体。应答与第 3 步的 200 相同，两个令牌都换新，旧的作废。同一个 `Idempotency-Key` 重发得到同一对令牌，所以应答丢了不会把设备锁在外面；客户端在确认新令牌已存进钥匙串之前不换 `Idempotency-Key`。
+5. **刷新。** 访问令牌快到期时 `POST <base>/v1/device/refresh`：`Authorization: Bearer <refreshToken>`，带签名头与 `Idempotency-Key`，没有请求体。应答与第 3 步的 200 相同，两个令牌都换新，旧的作废。应答丢了的话，客户端用同一个刷新令牌、同一个 `Idempotency-Key` 重发，仍会得到一对可用的令牌（同样可以是同一对，也可以是另发的一对），所以不会把设备锁在外面；这样的重发 Provider 至少认 10 分钟。客户端在确认新令牌已存进钥匙串之前不换 `Idempotency-Key`，换了之后旧的刷新令牌就不再被接受。
 
-6. **撤销本机。** `DELETE <base>/v1/device`，带访问令牌、签名头与 `Idempotency-Key`，应答 204。客户端随后删掉本机的密钥与令牌；请求发不出去时本机照删，Provider 一侧留给它的运营者清理。
+6. **撤销本机。** `DELETE <base>/v1/device`，带访问令牌、签名头与 `Idempotency-Key`，应答 204。客户端随后删掉本机的密钥与令牌；请求发不出去时本机照删，Provider 一侧留给它的运营者清理。重发时 Provider 可能已经不认这台设备而答 401，客户端把它当作已撤销。
 
 令牌对客户端是不透明的字符串，存在钥匙串里、不同步。有效期由 Provider 定，客户端只看应答里的两个到期时刻。
 
@@ -208,6 +208,7 @@ idempotency-key:<Idempotency-Key 的值>
 }
 ```
 
+- 请求里 `want` 必须有 `screen`，可以再有 `input`；`transports` 列出客户端会的传输，Provider 从中选一种，一种都不会就答 400 `UNSUPPORTED_TRANSPORT`。
 - `transport` 是带标签的联合，版本 1 只有 `framed-ws-v1`（第 6、7 节）。客户端遇到不认识的取值就说「这个目标需要更新的 uTerm」。
 - `screen.url`、`input.url` 必须是 `wss://`，主机可以与 `<base>` 不同。客户端不拼地址，也不往上加查询串。
 - `subprotocols` 是连接凭据，对客户端不透明：打开 WebSocket 时原样作为 `Sec-WebSocket-Protocol` 提出，要求服务端选中第一项，否则按打开失败处理。凭据不进 URL。客户端不把它写进日志。
