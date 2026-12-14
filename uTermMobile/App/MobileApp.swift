@@ -27,6 +27,8 @@ struct MobileApp: App {
     @State private var remoteMacs = RemoteMacDirectory.mobile(relayStore: TestHostEnvironment.isActive ? nil : RemoteRelayConfigStore())
     /// 「我的设备」（设备组）：前台时一直读名册，别的设备想加入时弹输码单子（`RemoteGroupJoinHandler`）。全 App 一个。
     @State private var deviceGroupService = RemoteDeviceGroupService()
+    /// 添加过的 Provider 与它们的目标。全 App 一份：主机页的列表、设置页、链接处理都读它。
+    @State private var providers = ProviderDirectory()
     /// 订阅（uTerm Pro）。门禁在 `MobileStore` 的各个「开始用」入口上；测试宿主里视为已订阅。
     @State private var subscriptions = SubscriptionStore.live()
     @Environment(\.scenePhase) private var scenePhase
@@ -66,9 +68,11 @@ struct MobileApp: App {
                 .modifier(RemotePairingLinkHandler())
                 .modifier(RemoteGroupJoinHandler())
                 .modifier(RemoteGroupInviteLinkHandler())
+                .modifier(ProviderLinkHandler())
                 .environment(lanSync)
                 .environment(remoteMacs)
                 .environment(deviceGroupService)
+                .environment(providers)
                 // 只在前台读名册；退到后台就停，回来接着。测试宿主里不跑（名册在内存，跑了也只会干扰用例）。
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     guard !TestHostEnvironment.isActive else { return }

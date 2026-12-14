@@ -92,6 +92,14 @@ struct MobileRootView: View {
                 .environment(\.mAccent, M.accent)
                 .tint(M.accent)
         }
+        // Provider 的目标：看 / 控制 Mac 桌面或 iOS 虚拟机，全屏覆盖（横竖屏都可用）。
+        .fullScreenCover(item: $store.providerViewer) { request in
+            ProviderViewerScreen(model: request.model) {
+                store.providerViewer = nil
+            }
+                .environment(\.mAccent, M.accent)
+                .tint(M.accent)
+        }
         // 主机密钥信任弹层：连接遇到首次 / 变化的密钥时，覆盖所有标签居中呈现。
         .overlay {
             if let challenge = hostKeyRelay.pendingChallenge {

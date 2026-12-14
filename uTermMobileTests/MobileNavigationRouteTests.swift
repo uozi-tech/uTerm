@@ -68,6 +68,7 @@ final class MobileNavigationRouteTests: XCTestCase {
                                             dataStore: LANSyncDataStore(container: c)))
             .environment(RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())))
             .environment(RemoteDeviceGroupService(makeModel: { _ in nil }, makeFastChannel: { _, _ in nil }))
+            .environment(ProviderDirectory())
             .modelContainer(c)
     }
 
@@ -84,6 +85,7 @@ final class MobileNavigationRouteTests: XCTestCase {
         case .groups:             String(localized: "分组")
         case .fingerprints:       String(localized: "已知主机指纹")
         case .myDevices:          String(localized: "我的设备")
+        case .remoteProviders:    "Provider"
         case .networkDiagnostics: String(localized: "网络诊断")
         }
     }

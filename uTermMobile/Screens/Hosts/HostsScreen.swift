@@ -77,6 +77,7 @@ struct HostsScreen: View {
                 .padding(.horizontal, 16)
 
                 RemoteMacSection()
+                ProviderTargetsSection()
 
                 // 体验主机：没有主机时始终显示。有主机后只给没订阅的人留在「全部」里（同步来的主机要订阅才能连，
                 // 体验主机是他们唯一能用的）；订阅了又有主机就不再显示。权益还没读出来时按已订阅算，免得卡片闪一下又消失。

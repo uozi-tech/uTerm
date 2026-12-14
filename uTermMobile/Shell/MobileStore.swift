@@ -58,6 +58,13 @@ struct MRemoteDesktopRequest: Identifiable {
     var windowID: UInt32? = nil
 }
 
+/// 一次打开 Provider 的目标（主机页 Provider 分组发起），全屏覆盖呈现。查看器模型由发起处建好，
+/// 关掉全屏页时由查看器自己 `close()`。
+struct MProviderViewerRequest: Identifiable {
+    let id = UUID()
+    let model: ProviderViewerModel
+}
+
 /// 全局 UI 状态（Pinia 等价物）。导航、当前标签、活动会话目标。
 /// `@Observable` —— SwiftUI 自动追踪读取依赖。
 @MainActor
@@ -97,6 +104,9 @@ final class MobileStore {
 
     /// 远程桌面（Mac 面板「屏幕」发起）。根视图以全屏覆盖呈现。
     var remoteDesktop: MRemoteDesktopRequest?
+
+    /// Provider 的目标（主机页 Provider 分组发起）。根视图以全屏覆盖呈现，与 `remoteDesktop` 互不相干。
+    var providerViewer: MProviderViewerRequest?
 
     /// 打开体验主机（主机页的体验卡发起）。工作区消费：已有同类标签就带到前台。
     var demoRequest: MDemoRequest?
