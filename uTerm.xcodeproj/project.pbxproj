@@ -394,6 +394,7 @@
 				Features/Remote/RemoteHostSessions.swift,
 				Features/Remote/RemoteLocalShellOpener.swift,
 				"Features/Remote/RemoteLocalShellOpener+Live.swift",
+				Features/Remote/RemoteConnectPhoneSheet.swift,
 				Features/Remote/RemotePairingPanel.swift,
 				Features/Remote/RemotePasteboard.swift,
 				Features/Remote/RemoteRegistrySessions.swift,

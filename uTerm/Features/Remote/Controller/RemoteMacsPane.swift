@@ -12,6 +12,8 @@ struct RemoteMacsPane: View {
     @Environment(RemoteMacDirectory.self) private var directory
     @Environment(\.openWindow) private var openWindow
     @State private var pasting = false
+    /// 「连接手机」面板（让手机接入这台 Mac）开着。
+    @State private var connectingPhone = false
     /// 打开链接带来的邀请：预先填进粘贴框。
     @State private var linkText = ""
     @State private var forgetting: RemoteMacDirectory.Mac?
@@ -62,6 +64,7 @@ struct RemoteMacsPane: View {
             takePendingInvitation()
         }
         .onChange(of: directory.pendingInvitation) { _, _ in takePendingInvitation() }
+        .sheet(isPresented: $connectingPhone) { RemoteConnectPhoneSheet() }
         .sheet(item: $editingAddress) { mac in
             RemoteAddressEditor(mac: mac, directory: directory)
         }
@@ -111,6 +114,9 @@ struct RemoteMacsPane: View {
                 sectionTitle("已配对")
                 Spacer()
                 // 列表头只放一个图标钮（同表单头的关闭钮），说明放悬停提示；空态里才是带字的大按钮。
+                UDIconButton(systemImage: "iphone") { connectingPhone = true }
+                    .help(Text("连接手机"))
+                    .accessibilityLabel(Text("连接手机"))
                 UDIconButton(systemImage: "plus") { pasting = true }
                     .help(Text("配对其他 Mac：粘贴邀请链接，或从同一局域网里挑一台不在你 iCloud 账户里的 Mac。"))
                     .accessibilityLabel(Text("配对其他 Mac"))

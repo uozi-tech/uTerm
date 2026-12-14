@@ -2,20 +2,18 @@ import SwiftUI
 
 /// 主机页的「我的 Mac」：配对过的 Mac，在线的点进 `RemoteMacSheet`；下面「附近的 Mac」列局域网里还没配对、
 /// 登记在同一个 iCloud 账户里的，点了同样进 `RemoteMacSheet`，先在 Mac 上输入这里显示的 6 位码。
-/// 不在这个账户里的 Mac 不自动列出来：从「扫码配对」进去，扫它的二维码，或在那一页里点「附近的其他 Mac」挑一台。
+/// 别的 Mac 从「配对 Mac」进向导（`RemotePairingWizard`）：附近的 Mac、扫描二维码、粘贴链接。
 struct RemoteMacSection: View {
     /// 可选：样式画廊、探针等直接渲染主机页的地方不注入它，那时整块不显示。
     @Environment(RemoteMacDirectory.self) private var injected: RemoteMacDirectory?
     @Environment(MobileStore.self) private var store: MobileStore?
     @State private var selected: RemoteMacDirectory.Mac?
-    @State private var scanning = false
-    /// 扫码页收完之后要做的事：打开在「附近的其他 Mac」里挑的那台的配对页，或提示配对 / 导入中继失败。
-    /// 两个 sheet 不能同时换，在扫码页的 `onDismiss` 里执行。
-    @State private var afterScanner = MAfterDismiss()
+    /// 配对向导开着。
+    @State private var pairing = false
+    /// 向导收完之后要做的事：打开刚配上的那台 Mac 的面板。两个 sheet 不能同时换，在向导的 `onDismiss` 里执行。
+    @State private var afterWizard = MAfterDismiss()
     /// Mac 面板收完之后要盖的全屏页（远程桌面、文件、接管终端）：在面板的 `onDismiss` 里执行，不按固定延时。
     @State private var afterMacSheet = MAfterDismiss()
-    /// 扫码配对 / 导入中继失败（和打开链接时同一个提示）。
-    @State private var scanFailure: ScanFailure?
     @State private var diagnosing: RemoteMacDirectory.Mac?
     @State private var editingAddress: RemoteMacDirectory.Mac?
     /// 工作区盖上过：它滑走之后晚一点再接着问中继（见 `group` 里的 `.task(id:)`）。
@@ -30,26 +28,18 @@ struct RemoteMacSection: View {
 
     private func group(_ directory: RemoteMacDirectory) -> some View {
         VStack(spacing: 12) {
-            MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: scanButton) {
-                if !directory.isActivated {
-                    MInsetRow(icon: "mac", label: String(localized: "控制我的 Mac 上的终端"), chevron: true, last: true) {
-                        directory.activate()
-                    }
-                } else if directory.macs.isEmpty {
-                    MInsetRow(icon: "mac", label: String(localized: "还没有配对的 Mac"),
-                              sub: directory.nearbyMacs.isEmpty
-                                  ? String(localized: "在登录同一个 iCloud 账户的 Mac 上打开「远程控制」，或扫 Mac 上的二维码")
-                                  : String(localized: "在下面选一台开始配对"),
-                              last: true)
-                } else {
+            if directory.macs.isEmpty {
+                // 还没有 Mac：一张卡片，主按钮进配对向导。有了 Mac 之后入口收到组头右侧。
+                MInsetGroup(header: String(localized: "我的 Mac")) { pairingCard }
+            } else {
+                MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: pairButton) {
                     ForEach(directory.macs) { mac in
                         macRow(mac, last: mac.id == directory.macs.last?.id)
                     }
                 }
             }
             if directory.isActivated, !directory.nearbyMacs.isEmpty {
-                MInsetGroup(header: String(localized: "附近的 Mac"),
-                            footer: String(localized: "同一局域网里、和这台设备登录同一个 iCloud 账户、还没配对的 Mac。点一下，在 Mac 上输入这里显示的 6 位数即可配对。")) {
+                MInsetGroup(header: String(localized: "附近的 Mac")) {
                     ForEach(directory.nearbyMacs) { mac in
                         MInsetRow(icon: "mac", label: mac.name, value: String(localized: "配对"), chevron: true,
                                   last: mac.id == directory.nearbyMacs.last?.id) {
@@ -108,34 +98,15 @@ struct RemoteMacSection: View {
                     }
             }
         }
-        .sheet(isPresented: $scanning, onDismiss: {
-            let action = afterScanner.take()
+        .sheet(isPresented: $pairing, onDismiss: {
+            directory.refreshPaired()
+            let action = afterWizard.take()
             action?()
         }) {
-            RemotePairingScanner(onScanned: { invitation in
-                scanning = false
-                // 同打开链接（`RemotePairingLinkHandler`）：保存失败要说，不能扫完什么都不发生。
-                guard let mac = try? directory.pair(with: invitation) else {
-                    afterScanner.schedule { scanFailure = .pairing }
-                    return
-                }
-                directory.pendingOpenMacID = mac.id
-                openPendingIfOnline(directory)
-            }, onRelayConfig: { config in
-                scanning = false
-                if !directory.importRelayConfig(config) {
-                    afterScanner.schedule { scanFailure = .relay }
-                }
-            }, nearby: directory, onNearby: { mac in
-                // 先收起扫码页，等它收完再弹配对页（两个 sheet 不能同时换）。
-                afterScanner.schedule { selected = mac }
-                scanning = false
-            })
-        }
-        .alert(scanFailure?.title ?? "", item: $scanFailure) { _ in
-            Button("好", role: .cancel) {}
-        } message: { _ in
-            Text("保存到钥匙串失败。")
+            // 向导里配好之后点「打开这台 Mac」：等向导收完再弹它的面板（两个 sheet 不能同时换）。
+            RemotePairingWizard(directory: directory) { mac in
+                afterWizard.schedule { selected = mac }
+            }
         }
         .onChange(of: directory.macs) { _, _ in openPendingIfOnline(directory) }
         .onChange(of: directory.pendingOpenMacID) { _, _ in openPendingIfOnline(directory) }
@@ -149,31 +120,26 @@ struct RemoteMacSection: View {
         selected = mac
     }
 
-    private enum ScanFailure {
-        case pairing, relay
-
-        /// `String` 而不是 `Text`：SDK 没有「`Text` 标题 + `item:` + 说明」的 `alert` 重载。
-        var title: String {
-            switch self {
-            case .pairing: String(localized: "无法配对")
-            case .relay: String(localized: "无法导入中继")
-            }
+    /// 还没有配对过 Mac 时「我的 Mac」里的那张卡片。
+    private var pairingCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("远程控制 Mac").font(M.sans(17, weight: .bold)).foregroundStyle(M.text)
+            Text("终端、屏幕与文件").font(M.sans(13)).foregroundStyle(M.text3)
+            MBtn(title: String(localized: "配对 Mac"), kind: .primary, full: true, height: 44) { pairing = true }
+                .padding(.top, 10)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
     }
 
-    /// 不自动出现的 Mac（不在同一局域网，或不在本机的 iCloud 账户里）：扫它「设置 › 远程控制」里的二维码配对；
-    /// 扫码页里另有「附近的其他 Mac」，列同一局域网里不在这个账户里的 Mac。
-    private var scanButton: some View {
-        Button { scanning = true } label: {
-            // 组头右侧地方小，英日韩用短词（Pair）；和 Mac 设置里的「扫码配对」不是一个键，那边是设置名，要和别处引用它的句子对得上。
-            Label(String(localized: "remote.mac.scanButton", defaultValue: "扫码配对",
-                         comment: "主机页「我的 Mac」组头右侧的扫码配对按钮，地方小，用短词"),
-                  systemImage: "qrcode.viewfinder")
+    /// 组头右侧的入口：进配对向导（附近的 Mac、扫描二维码、粘贴链接）。
+    private var pairButton: some View {
+        Button { pairing = true } label: {
+            Label(String(localized: "配对 Mac"), systemImage: "plus")
                 .font(M.sans(13, weight: .medium))
                 .foregroundStyle(accent)
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(Text("扫码配对"))
     }
 
     /// 局域网里在就不写（最常见、不用提醒），否则写走哪条路（`RemoteMacDirectory.Mac.reachabilityLabel`）。
@@ -571,33 +537,23 @@ struct MacWindowListPage: View {
     @State private var windows: [RemoteDesktopWindowSummary] = []
     @State private var note: String?
     @State private var loading = true
+    @State private var query = ""
 
     var body: some View {
         List {
             Section {
-                if loading, windows.isEmpty {
-                    MInsetRow(icon: "window", iconColor: M.text3, label: String(localized: "正在读取窗口…"), last: true)
-                } else if windows.isEmpty {
-                    MInsetRow(icon: "window", iconColor: M.text3,
-                              label: note ?? String(localized: "那台 Mac 上此刻没有可以单独看的窗口。"), wraps: true, last: true)
-                } else {
-                    ForEach(windows, id: \.id) { window in
-                        MInsetRow(icon: "window", label: window.menuTitle, sub: window.menuDetail, subMono: false,
-                                  chevron: true, last: true) {
-                            onOpen(window.id)
-                        }
-                    }
+                NavigationLink {
+                    RemoteWindowOptionsPage(supportsFront: client.supportsDesktopWindowFront,
+                                            supportsInput: client.supportsDesktopWindowInput)
+                } label: {
+                    Text("窗口选项").foregroundStyle(M.text)
                 }
-            } header: {
-                Text("Mac 上的窗口")
-            } footer: {
-                if let note, !windows.isEmpty { Text(verbatim: note) }
             }
-            .listRowInsets(EdgeInsets())
             .listRowBackground(M.card)
-            RemoteWindowOptionSections(supportsFront: client.supportsDesktopWindowFront,
-                                       supportsInput: client.supportsDesktopWindowInput)
+            RemoteWindowGroupSections(windows: windows, query: query, selectedID: nil,
+                                      loading: loading, note: note, onPick: onOpen)
         }
+        .remoteWindowSearch($query, enabled: RemoteDesktopWindowGrouping.needsSearch(windows))
         .scrollContentBackground(.hidden)
         .background(M.canvas)
         .navigationTitle("窗口模式")

@@ -73,7 +73,11 @@ final class RemoteControlPresentationTests: XCTestCase {
 
     func testHints() {
         XCTAssertTrue(RemoteControlPresentation.relayHint(nil).contains("uterm 技能"))
-        XCTAssertTrue(RemoteControlPresentation.pairingHint(hasInvitation: true).contains("10 分钟"))
-        XCTAssertTrue(RemoteControlPresentation.pairingHint(hasInvitation: false).contains("扫码配对"))
+        XCTAssertTrue(RemoteConnectPhoneCopy.caption(hasRelay: true, enabledHere: false).contains("10 分钟"))
+        XCTAssertFalse(RemoteConnectPhoneCopy.caption(hasRelay: true, enabledHere: false).contains("局域网"))
+        XCTAssertTrue(RemoteConnectPhoneCopy.caption(hasRelay: false, enabledHere: true).contains("局域网"),
+                      "邀请没带中继：说明只能在同一局域网里用")
+        XCTAssertTrue(RemoteConnectPhoneCopy.caption(hasRelay: false, enabledHere: true).contains("已开启远程控制"),
+                      "由面板打开了总开关：要说一声")
     }
 }

@@ -66,6 +66,7 @@ enum MGlyph {
         case "network":    return "network"
         case "diag":       return "stethoscope"
         case "gift":       return "gift"
+        case "qr":         return "qrcode.viewfinder"
         default:           return "circle"
         }
     }

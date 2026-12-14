@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 设置 › 远程控制 › 已配对的设备：扫码配对（开着远程控制时）与已信任设备列表（可撤销）。
+/// 设置 › 远程控制 › 已配对的设备：已信任设备列表（可撤销）。配对入口是页面第一组的「连接手机」。
 struct RemotePairedDevicesGroup: View {
     @Environment(RemoteControlSettings.self) private var settings
     @Environment(RemoteHostServer.self) private var server
@@ -25,29 +25,6 @@ struct RemotePairedDevicesGroup: View {
     var body: some View {
         SettingsGroup(title: String(localized: "已配对的设备"),
                       footer: String(localized: "配对过的设备才能连接这台 Mac：在这里扫码或审批，或者打开上面的开关，由同一个人已配对的设备替它开通。同一 Apple ID 本身不算数。撤销后这台设备要重新配对。")) {
-            if settings.isEnabled {
-                SettingsListRow(icon: "qrcode", tint: UD.accent, title: String(localized: "扫码配对"),
-                                subtitle: RemoteControlPresentation.pairingHint(hasInvitation: server.pairingInvitation != nil)) {
-                    if server.pairingInvitation == nil {
-                        UDButton(title: String(localized: "显示二维码"), style: .secondary) { server.showPairingInvitation() }
-                    } else {
-                        HStack(spacing: 8) {
-                            UDButton(title: String(localized: "拷贝链接"), style: .secondary) {
-                                guard let invitation = server.pairingInvitation else { return }
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(invitation.url.absoluteString, forType: .string)
-                            }
-                            UDButton(title: String(localized: "收起", comment: "收起展开的内容"), style: .secondary) { server.cancelPairingInvitation() }
-                        }
-                    }
-                }
-                if let invitation = server.pairingInvitation {
-                    SettingsCenteredBlock(caption: RemoteControlPresentation.invitationCaption(relayName: invitation.relay?.name)) {
-                        PairingQRCode(text: invitation.url.absoluteString)
-                    }
-                    .settingsDivider(inset: nil)
-                }
-            }
             SettingsRow(label: String(localized: "允许已配对的设备开通主人的其它设备"),
                         hint: String(localized: "比如配对过的 iPhone 可以替同一个人的 iPad 开通，不用再到这台 Mac 上配对。新设备只能拿到 iPhone 已有的权限，每次开通都会通知你。")) {
                 UDToggle(Bindable(settings).isDeviceVouchingEnabled)

@@ -450,6 +450,8 @@ struct uTermApp: App {
                 .environment(remoteMacs)
                 .environment(remoteFileSharing)
                 .environment(providerDirectory)
+                .environment(remoteSettings)
+                .environment(remoteServer)
                 .bootstrapsAppServices(bootstrapAppServices)
         }
         .modelContainer(modelContainer)

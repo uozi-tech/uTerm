@@ -10,6 +10,7 @@ struct RemoteControlSettingsView: View {
 
     @State private var accessError: String?
     @State private var portText = ""
+    @State private var connectingPhone = false
 
     var body: some View {
         SettingsScroll {
@@ -19,6 +20,9 @@ struct RemoteControlSettingsView: View {
                           footer: String(localized: "打开后，同一局域网里配对过的设备可以接入这台 Mac 上已打开的终端，接入期间终端按对方的尺寸运行。每台设备第一次连接都要配对，同一 Apple ID 本身不算数：在这台 Mac 上核对 6 位数字后点「允许」、扫二维码，或由同一个人已配对的设备替它开通。")) {
                 SettingsRow(label: String(localized: "允许手机远程控制")) {
                     UDToggle(Bindable(settings).isEnabled)
+                }
+                SettingsRow(label: String(localized: "连接手机")) {
+                    UDButton(title: String(localized: "显示二维码"), style: .secondary) { connectingPhone = true }
                 }
                 if settings.isEnabled {
                     SettingsRow(label: String(localized: "状态", comment: "设置项：当前状态"),
@@ -66,6 +70,7 @@ struct RemoteControlSettingsView: View {
             RemoteMyDevicesGroup()
             ProviderSettingsGroup()
         }
+        .sheet(isPresented: $connectingPhone) { RemoteConnectPhoneSheet() }
     }
 
     private var portRow: some View {

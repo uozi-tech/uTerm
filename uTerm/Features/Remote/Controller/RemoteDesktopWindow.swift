@@ -275,6 +275,9 @@ struct RemoteDesktopContent: View {
     @State private var windowChoices: [RemoteDesktopWindowSummary] = []
     @State private var windowNote: String?
     @State private var loadingWindows = false
+    @State private var windowQuery = ""
+    /// 弹层里换到「窗口选项」那一页（点齿轮进、点返回出）。
+    @State private var showingWindowOptions = false
     /// 放大镜：点一下换一档（画布自己记倍数，这里只留着给按钮高亮）。
     @State private var zoomStepToken = 0
     @State private var zoomLevel: CGFloat = 1
@@ -470,59 +473,110 @@ struct RemoteDesktopContent: View {
         .accessibilityLabel(Text("切换显示器"))
     }
 
-    /// 选「只看哪一个窗口」：打开时向那台 Mac 要一次列表，并与移动端共用窗口适配、独立键鼠与置顶选项。
+    /// 选「只看哪一个窗口」：打开时向那台 Mac 要一次列表，窗口按 App 分组；选项在齿轮后面的那一页。
     private var windowPicker: some View {
         VStack(alignment: .leading, spacing: 0) {
-            windowRow(title: String(localized: "整个屏幕"), detail: nil, selected: session.windowID == nil) { chooseWindow(nil) }
-            Divider().padding(.vertical, 4)
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("把窗口调成这里的大小", isOn: $fitsWindow)
-                if session.supportsWindowInput {
-                    Toggle("独立键鼠", isOn: $independentWindowInput)
-                }
-                if session.supportsWindowFront {
-                    Toggle("看着时保持在最前", isOn: $keepsWindowFront)
-                }
-            }
-            .toggleStyle(.checkbox)
-            .font(UD.font(12))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .onChange(of: fitsWindow) { _, _ in applyWindowOptions() }
-            .onChange(of: independentWindowInput) { _, _ in applyWindowOptions() }
-            .onChange(of: keepsWindowFront) { _, _ in applyWindowOptions() }
-            Divider().padding(.vertical, 4)
-            if loadingWindows, windowChoices.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在读取窗口…").font(UD.font(12)).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10).padding(.vertical, 8)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(windowChoices, id: \.id) { window in
-                        windowRow(title: window.menuTitle, detail: window.menuDetail,
-                                  selected: session.windowID == window.id) { chooseWindow(window.id) }
-                    }
-                }
-            }
-            .frame(maxHeight: 340)
-            if let windowNote {
-                Text(verbatim: windowNote).font(UD.font(11.5)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-            } else if !loadingWindows, windowChoices.isEmpty {
-                Text("那台 Mac 上此刻没有可以单独看的窗口。").font(UD.font(11.5)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
+            if showingWindowOptions {
+                windowOptions
+            } else {
+                windowChoiceList
             }
         }
         .padding(6)
         .frame(width: 320)
         .task { await loadWindows() }
+        .onDisappear { showingWindowOptions = false; windowQuery = "" }
     }
 
-    private func windowRow(title: String, detail: String?, selected: Bool, action: @escaping () -> Void) -> some View {
+    @ViewBuilder private var windowChoiceList: some View {
+        HStack(spacing: 0) {
+            windowRow(title: String(localized: "整个屏幕"), detail: nil, selected: session.windowID == nil) { chooseWindow(nil) }
+            Button { showingWindowOptions = true } label: {
+                Image(systemName: "gearshape").font(.system(size: 12.5)).frame(width: 28, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.udPlain)
+            .help(String(localized: "窗口选项"))
+            .accessibilityLabel(Text("窗口选项"))
+        }
+        if RemoteDesktopWindowGrouping.needsSearch(windowChoices) {
+            UDSearchField(text: $windowQuery, placeholder: String(localized: "搜索 App 或窗口"), showsHotkeyChip: false)
+                .padding(.horizontal, 6).padding(.top, 4)
+        }
+        Divider().padding(.vertical, 4)
+        let groups = RemoteDesktopWindowGrouping.groups(windowChoices, matching: windowQuery)
+        if loadingWindows, windowChoices.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在读取窗口…").font(UD.font(12)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(groups) { group in
+                    Text(verbatim: group.app).font(UD.font(11, weight: .semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+                    ForEach(group.windows, id: \.id) { window in
+                        windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
+                                  selected: session.windowID == window.id) { chooseWindow(window.id) }
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 340)
+        if let windowNote {
+            Text(verbatim: windowNote).font(UD.font(11.5)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+        } else if !loadingWindows, groups.isEmpty {
+            Group {
+                if windowChoices.isEmpty { Text("没有可单独查看的窗口") } else { Text("没有匹配的窗口") }
+            }
+            .font(UD.font(11.5)).foregroundStyle(.secondary)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder private var windowOptions: some View {
+        Button { showingWindowOptions = false } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.backward").font(.system(size: 10.5, weight: .semibold))
+                Text("窗口选项").font(UD.font(12.5, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.udPlain)
+        Divider().padding(.vertical, 4)
+        VStack(alignment: .leading, spacing: 8) {
+            windowOption("适应屏幕大小", "结束后恢复原尺寸", isOn: $fitsWindow)
+            if session.supportsWindowFront {
+                windowOption("保持在最前", "会打断 Mac 前的使用者", isOn: $keepsWindowFront)
+            }
+            if session.supportsWindowInput {
+                windowOption("独立键鼠", "不移动 Mac 的指针", isOn: $independentWindowInput)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .onChange(of: fitsWindow) { _, _ in applyWindowOptions() }
+        .onChange(of: independentWindowInput) { _, _ in applyWindowOptions() }
+        .onChange(of: keepsWindowFront) { _, _ in applyWindowOptions() }
+    }
+
+    private func windowOption(_ title: LocalizedStringKey, _ detail: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(UD.font(12.5))
+                Text(detail).font(UD.font(11)).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func windowRow(title: String, detail: String?, trailing: String? = nil, selected: Bool,
+                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark").font(.system(size: 10.5, weight: .semibold)).opacity(selected ? 1 : 0)
@@ -533,6 +587,9 @@ struct RemoteDesktopContent: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let trailing {
+                    Text(verbatim: trailing).font(UD.font(11)).monospacedDigit().foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             .contentShape(Rectangle())
