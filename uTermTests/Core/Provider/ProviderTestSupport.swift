@@ -36,23 +36,22 @@ final class ProviderTestMailbox<Value: Sendable>: @unchecked Sendable {
     var snapshot: [Value] { lock.withLock { items } }
 }
 
-extension XCTestCase {
-    /// 等一个异步结果，超时就让用例失败而不是把整套测试挂住。
-    func within<T: Sendable>(_ seconds: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line,
-                             _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T?.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
-                return nil
-            }
-            defer { group.cancelAll() }
-            guard let first = try await group.next(), let value = first else {
-                XCTFail("没有在 \(seconds) 秒内等到结果", file: file, line: line)
-                throw CancellationError()
-            }
-            return value
+/// 等一个异步结果，超时就让用例失败而不是把整套测试挂住。
+/// 是自由函数而不是 `XCTestCase` 的方法：主线程上的用例调方法要把用例对象送出去，Swift 6 不让。
+func within<T: Sendable>(_ seconds: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line,
+                         _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+    try await withThrowingTaskGroup(of: T?.self) { group in
+        group.addTask { try await operation() }
+        group.addTask {
+            try await Task.sleep(for: .seconds(seconds))
+            return nil
         }
+        defer { group.cancelAll() }
+        guard let first = try await group.next(), let value = first else {
+            XCTFail("没有在 \(seconds) 秒内等到结果", file: file, line: line)
+            throw CancellationError()
+        }
+        return value
     }
 }
 
