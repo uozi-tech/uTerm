@@ -18,6 +18,8 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
     nonisolated(unsafe) var didChangeLayout: (@MainActor () -> Void)?
     /// 画完一帧、核心要图片（行内图的尺寸或像素），在主线程上调；一次没答完之前不重复派。
     nonisolated(unsafe) var wantsImages: (@MainActor () -> Void)?
+    /// 测试用：记下每一帧画的位置（和画布层的 `frameLog` 是同一个，对上每个画面什么时候上屏）。
+    nonisolated(unsafe) var frameLog: TranscriptFrameLog?
     nonisolated(unsafe) private var imagesPending = false
 
     private static let idleTicksBeforeStop = 30
@@ -114,6 +116,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         scrollY = y
         lock.unlock()
         let start = CACurrentMediaTime()
+        frameLog?.drew(y)
         autoreleasepool { mdcore_draw_with_window(ctx, y) }
         record(y: y, since: start)
         lock.lock()
@@ -188,6 +191,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
         let y = scrollY
         lock.unlock()
         let start = CACurrentMediaTime()
+        frameLog?.drew(y)
         autoreleasepool { mdcore_draw(ctx, y) }
         record(y: y, since: start)
         let revision = mdcore_layout_revision(ctx)
@@ -317,10 +321,53 @@ nonisolated final class TranscriptMetalLayer: CAMetalLayer {
     nonisolated(unsafe) static var readableForTests = false
     nonisolated(unsafe) var keepsLastDrawable = false
     nonisolated(unsafe) private(set) var lastDrawable: (any CAMetalDrawable)?
+    /// 测试用：每个画面画的位置和上屏的时刻。
+    nonisolated(unsafe) var frameLog: TranscriptFrameLog?
 
     override func nextDrawable() -> (any CAMetalDrawable)? {
         let drawable = super.nextDrawable()
         if keepsLastDrawable, let drawable { lastDrawable = drawable }
+        if let frameLog, let drawable { frameLog.took(drawable) }
         return drawable
+    }
+}
+
+/// 测试用：每个画面画的是哪个位置、什么时候上的屏（量滚动时一帧不落、画面和滚动在不在同一拍）。
+/// 画面有时先取后画（链接先等空画面），有时画的时候才取（主线程上的一帧），两种顺序都配得上。
+nonisolated final class TranscriptFrameLog: @unchecked Sendable {
+    struct Frame { var y: Double?; var presented: CFTimeInterval = 0 }
+    private let lock = NSLock()
+    nonisolated(unsafe) private var frames: [Frame] = []
+    nonisolated(unsafe) private var pendingY: Double?
+
+    func drew(_ y: Double) {
+        lock.lock()
+        if let last = frames.indices.last, frames[last].y == nil { frames[last].y = y } else { pendingY = y }
+        lock.unlock()
+    }
+
+    func took(_ drawable: any CAMetalDrawable) {
+        lock.lock()
+        let index = frames.count
+        frames.append(Frame(y: pendingY))
+        pendingY = nil
+        lock.unlock()
+        // 模拟器上没有上屏回调：那里不记上屏时刻（量帧节奏要真机）。
+        #if !targetEnvironment(simulator)
+        drawable.addPresentedHandler { [weak self] presented in
+            guard let self else { return }
+            lock.lock()
+            frames[index].presented = presented.presentedTime
+            lock.unlock()
+        }
+        #endif
+    }
+
+    /// 上了屏的画面，按上屏时刻排。
+    var presented: [(y: Double, time: CFTimeInterval)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return frames.compactMap { frame in frame.y.flatMap { frame.presented > 0 ? ($0, frame.presented) : nil } }
+            .sorted { $0.time < $1.time }
     }
 }

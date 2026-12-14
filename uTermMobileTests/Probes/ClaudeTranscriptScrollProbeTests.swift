@@ -121,6 +121,8 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         while !view.frameIsCurrent, CACurrentMediaTime() < deadline {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
         }
+        // 滚动的那一拍是当场画的（跟着事务上屏），`frameIsCurrent` 马上就真，GPU 可能还没画完：等两拍再读。
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
         let layer = view.canvasLayer
         guard let texture = layer.lastDrawable?.texture, let device = layer.device else { return [] }
         if metalQueue == nil { metalQueue = device.makeCommandQueue() }

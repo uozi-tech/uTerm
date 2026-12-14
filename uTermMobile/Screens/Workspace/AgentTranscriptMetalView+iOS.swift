@@ -68,17 +68,22 @@ final class AgentTranscriptMetalView: UIView {
     private(set) var firstFrameTime: CFTimeInterval?
     var canvasLayer: TranscriptMetalLayer { canvas.metalLayer }
     var frameIsCurrent: Bool { renderLoop.hasDrawn(at: scrollY) }
+    /// 测试用：开始记每一帧画的位置与上屏时刻。
+    func logFrames() -> TranscriptFrameLog {
+        let log = TranscriptFrameLog()
+        canvas.metalLayer.frameLog = log
+        renderLoop.frameLog = log
+        return log
+    }
+    var scrollViewForTesting: UIScrollView { scrollView }
+    /// 测试用：取走记下的每帧耗时（毫秒）。
+    var drawDurationsForTesting: [Double] { renderLoop.takeDrawDurations() }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
         renderLoop = AgentTranscriptRenderLoop(ctx: ctx)
-        renderLoop.didChangeLayout = { [weak self] in
-            self?.updatePageArea()
-            self?.recenter()
-            self?.placeMark()
-            self?.refreshSideways(force: true)
-        }
+        renderLoop.didChangeLayout = { [weak self] in self?.layoutChanged() }
         renderLoop.wantsImages = { [weak self] in self?.answerImageRequests() }
 
         scrollView.frame = bounds
@@ -277,6 +282,23 @@ final class AgentTranscriptMetalView: UIView {
         renderLoop.requestFrame(at: scrollY)
     }
 
+    /// 滚动的这一拍当场画、跟着这一轮的事务和滚动一起上屏。交给显示链接的线程画的话，上屏和 UIKit 提交滚动不同拍：
+    /// 120Hz 下真机量到掉三分之一的帧、画面时而落后一拍时而两拍（抖）。画一帧不到 1ms，放主线程上不碍事。
+    private func drawInStep() {
+        guard hasPageToDraw, laidOutSize != .zero else { return setNeedsDraw() }
+        let revision = mdcore_layout_revision(ctx)
+        renderLoop.frameNow(at: scrollY)
+        if mdcore_layout_revision(ctx) != revision { layoutChanged() }
+    }
+
+    /// 核心排了没排过的部分（页面高度、位置可能都变了）。
+    private func layoutChanged() {
+        updatePageArea()
+        recenter()
+        placeMark()
+        refreshSideways(force: true)
+    }
+
     /// 页面在核心里的范围给滚动视图：内容坐标就是文档坐标，顶用负的内边距抵掉。
     private func updatePageArea() {
         var top = 0.0, height = 0.0
@@ -409,7 +431,7 @@ final class AgentTranscriptMetalView: UIView {
         guard abs(target - CGFloat(sideways[index].scroll_x)) > 0.01 else { return }
         guard mdcore_code_scroll_to(ctx, id, Double(target)) else { return }
         sideways[index].scroll_x = Double(target)
-        setNeedsDraw()
+        drawInStep()
     }
 
     @objc private func pannedSideways(_ gesture: UIPanGestureRecognizer) {
@@ -690,7 +712,7 @@ extension AgentTranscriptMetalView: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         placeCanvas()
         mdcore_note_scroll(ctx, scrollY)
-        setNeedsDraw()
+        if isScrollingItself { setNeedsDraw() } else { drawInStep() }
         if userScrolled, hasDocument, scrollY - pageTop < 600 { onNearTop?() }
         refreshSideways()
         codeCopy.hide()
