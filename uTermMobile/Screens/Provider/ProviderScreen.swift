@@ -152,7 +152,7 @@ struct ProviderTargetCard: View {
         let dimmed = !row.canOpen
         let tint = dimmed ? M.text3 : accent
         let large = dynamicTypeSize.isAccessibilitySize
-        let caption = Self.caption(row.target)
+        let caption = row.cardCaption
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
@@ -162,6 +162,13 @@ struct ProviderTargetCard: View {
                         .frame(width: 38, height: 38)
                         .background(tint.opacity(0.12))
                         .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
+                        .overlay(alignment: .bottomTrailing) {
+                            // 可不可用：图标右下角的角标，外面一圈卡面色和图标的底分开。
+                            MDot(color: row.canOpen ? M.success : M.text4, size: 10)
+                                .padding(2)
+                                .background(M.card, in: Circle())
+                                .offset(x: 4, y: 4)
+                        }
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.target.name)
@@ -185,20 +192,6 @@ struct ProviderTargetCard: View {
                         MIcon(name: "chev", size: 14, color: M.text4, weight: .semibold)
                     }
                 }
-                HStack(spacing: 6) {
-                    MDot(color: row.canOpen ? M.success : M.text4, size: 7)
-                        .accessibilityHidden(true)
-                    Text(Self.statusLine(row))
-                        .font(M.sans(12))
-                        .foregroundStyle(M.text3)
-                        .lineLimit(large ? nil : (gridColumns > 1 ? 1 : 2))
-                    Spacer(minLength: 6)
-                    if !row.target.canControl {
-                        MChip(text: String(localized: "只能观看", comment: "远程目标的权限"), icon: "eye")
-                    }
-                }
-                // 有没有「只能观看」的标记都一样高：同一排的卡片底边对齐。
-                .frame(minHeight: 24)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -209,6 +202,8 @@ struct ProviderTargetCard: View {
         .buttonStyle(MPressStyle())
         .disabled(!row.canOpen || opening)
         .accessibilityElement(children: .combine)
+        // 角标是给眼睛看的：读屏靠这一句知道可不可用。
+        .accessibilityValue(Text(row.status))
     }
 
     nonisolated static func symbol(for target: ProviderTarget) -> String {
@@ -219,17 +214,6 @@ struct ProviderTargetCard: View {
         }
     }
 
-    /// 名字下面那一行：分组与说明，都没有就不画。
-    nonisolated static func caption(_ target: ProviderTarget) -> String? {
-        let parts = [target.group, target.detail].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    /// 状态行。能打开但只能观看时，「只能观看」已经由旁边的标记说了，这一行只写可用。
-    static func statusLine(_ row: ProviderDirectory.Row) -> String {
-        row.canOpen && !row.target.canControl ? ProviderCopy.availability(.ready) : row.status
-    }
 }
 
 /// 分组里账户出了问题的那一条，和卡片同底色。

@@ -32,19 +32,17 @@ final class ProviderScreenTests: XCTestCase {
         XCTAssertEqual(ProviderViewerStream.adjusted(options, expensive: false), options)
     }
 
-    func testViewOnlyCardLeavesTheMarkToTheChip() {
-        let watchOnly = target(privilege: "view")
-        XCTAssertEqual(ProviderTargetCard.statusLine(row(watchOnly)), ProviderCopy.availability(.ready))
-        XCTAssertEqual(ProviderTargetCard.statusLine(row(watchOnly, status: "offline", canOpen: false)), "offline",
-                       "打不开时照旧写原因")
-        XCTAssertEqual(ProviderTargetCard.statusLine(row(target())), "status")
-    }
-
-    func testCaptionJoinsGroupAndDetailWhenPresent() {
-        XCTAssertNil(ProviderTargetCard.caption(target()))
-        XCTAssertNil(ProviderTargetCard.caption(target(group: " ", detail: "")))
-        XCTAssertEqual(ProviderTargetCard.caption(target(group: "Lab")), "Lab")
-        XCTAssertEqual(ProviderTargetCard.caption(target(group: "Lab", detail: "iOS 27")), "Lab · iOS 27")
+    /// 卡片上不再有状态行：可不可用是图标上的角标，名字下面那一行只说角标说不了的。
+    func testCardCaptionSaysWhatTheBadgeCannot() {
+        XCTAssertNil(row(target()).cardCaption, "可用、能控制、没有说明：这一行空着，不写「可用」")
+        XCTAssertNil(row(target(group: " ", detail: "")).cardCaption)
+        XCTAssertEqual(row(target(group: "Lab")).cardCaption, "Lab")
+        XCTAssertEqual(row(target(group: "Lab", detail: "iOS 27")).cardCaption, "Lab · iOS 27")
+        let viewOnly = String(localized: "只能观看", comment: "远程目标的权限")
+        XCTAssertEqual(row(target(privilege: "view")).cardCaption, viewOnly)
+        XCTAssertEqual(row(target(privilege: "view", group: "Lab")).cardCaption, "\(viewOnly) · Lab")
+        XCTAssertEqual(row(target(group: "Lab"), status: "offline", canOpen: false).cardCaption, "offline",
+                       "打不开时写原因")
     }
 
     func testProviderLinkSwitchesToTheProviderTab() throws {

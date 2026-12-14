@@ -113,7 +113,7 @@ struct ProviderPane: View {
     }
 }
 
-/// 一个目标的卡片：种类图标、名字、分组与说明、状态。打不开的灰掉，点了没反应。
+/// 一个目标的卡片：种类图标（右下角的角标是可不可用）、名字、分组与说明。打不开的灰掉，点了没反应。
 private struct ProviderTargetCard: View {
     let row: ProviderDirectory.Row
     let onOpen: () -> Void
@@ -128,16 +128,22 @@ private struct ProviderTargetCard: View {
         }
     }
 
-    /// 分组与说明并成一行。都没有时这一行也留着：同一排的卡片要一样高。
-    private var subtitle: String {
-        [row.target.group, row.target.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
+    /// 名字下面那一行。没有内容时这一行也留着：同一排的卡片要一样高。
+    private var subtitle: String { row.cardCaption ?? "" }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: UD.Layout.cardRadius, style: .continuous)
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 0) {
                 SettingsListIcon.symbol(symbol, row.canOpen ? UD.accent : UD.text4)
+                    .overlay(alignment: .bottomTrailing) {
+                        // 角标外面一圈卡面色，和图标的底分开。
+                        Circle()
+                            .fill(row.canOpen ? UD.success : UD.text4)
+                            .frame(width: 9, height: 9)
+                            .overlay { Circle().strokeBorder(UD.panel, lineWidth: 2).padding(-2) }
+                            .offset(x: 3, y: 3)
+                    }
                 Text(row.target.name)
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(UD.text)
@@ -151,17 +157,6 @@ private struct ProviderTargetCard: View {
                     .truncationMode(.tail)
                     .padding(.top, 2)
                     .accessibilityHidden(subtitle.isEmpty)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(row.canOpen ? UD.success : UD.text4)
-                        .frame(width: 6, height: 6)
-                    Text(row.status)
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text3)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .padding(.top, 10)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -173,9 +168,11 @@ private struct ProviderTargetCard: View {
         .disabled(!row.canOpen)
         .opacity(row.canOpen ? 1 : 0.55)
         .onHover { hover = $0 }
-        // 状态带着 Provider 给的原因时一行放不下：悬停看全文。
+        // 打不开的原因一行放不下时：悬停看全文。
         .help(row.canOpen ? row.target.detail ?? "" : row.status)
         .accessibilityElement(children: .combine)
+        // 角标是给眼睛看的：读屏靠这一句知道可不可用。
+        .accessibilityValue(Text(row.status))
     }
 }
 

@@ -14,6 +14,18 @@ final class ProviderDirectory {
 
         var id: String { account.id.uuidString + "/" + entry.id }
         var target: ProviderTarget { entry.target }
+
+        /// 卡片上名字下面那一行。能打开时是分组与说明，只能观看的在最前面说一声；打不开时是原因。
+        /// 可不可用本身由图标上的角标表示，这里不写「可用」。
+        var cardCaption: String? {
+            guard canOpen else { return status }
+            var parts: [String] = []
+            if !target.canControl { parts.append(String(localized: "只能观看", comment: "远程目标的权限")) }
+            parts += [target.group, target.detail]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
     }
 
     /// 一个账户在列表里的一段。
