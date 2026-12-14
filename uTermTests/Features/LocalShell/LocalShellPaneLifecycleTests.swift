@@ -294,7 +294,7 @@ final class LocalShellPaneLifecycleTests: XCTestCase {
 
         let descriptor = LocalShellTerminalArea.descriptor(for: pane)
         XCTAssertEqual(descriptor.title, "vim")
-        XCTAssertEqual(descriptor.help, "正在被手机接管")
+        XCTAssertEqual(descriptor.help, "iPhone 正在接管", "提示里写的是接管它的那台设备的名字")
         XCTAssertEqual(descriptor.icon, .system("iphone"))
     }
 
