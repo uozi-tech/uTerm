@@ -437,6 +437,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
              contentFraction: currentContentFraction)
         }
         if state.hasHeldRaw {
+            // 只读这张图来重新缩一份，不改它。
+            nonisolated(unsafe) let frame = frame
             refineWorkQueue.async { [weak self] in
                 completion(self?.refinedImage(of: frame))
             }
@@ -473,13 +475,15 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
                 completion(nil)
                 return
             }
+            // 截图回调交来的这一张只在下面这一处读。
+            nonisolated(unsafe) let still = bgra
             self.refineWorkQueue.async {
                 let isActive = self.lock.withLock { self.stream != nil }
                 guard isActive else {
                     completion(nil)
                     return
                 }
-                completion(self.convertStillBGRAto444(bgra, targetW: targetW, targetH: targetH, region: nil, crop: nil))
+                completion(self.convertStillBGRAto444(still, targetW: targetW, targetH: targetH, region: nil, crop: nil))
             }
         }
     }

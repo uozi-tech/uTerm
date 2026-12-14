@@ -1166,6 +1166,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         refineFetchInFlight = true
         source.fetchRefinedImage(of: baseFrame.image) { [weak self] rescaled in
             guard let self else { return }
+            // 这张图交过来之后采集那一头不再碰它，换到连接队列上只有这里用。
+            nonisolated(unsafe) let rescaled = rescaled
             self.link.queue.async {
                 self.refineFetchInFlight = false
                 guard !self.isStopped, self.isLive, !self.isPaused, self.retargetHold == nil,

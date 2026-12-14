@@ -66,7 +66,9 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
 
     /// 把画面还给系统（看不见的视图）。在自己的队列上：它要等正在画的那一帧。
     func releaseDrawables() {
-        queue.async { [ctx] in autoreleasepool { mdcore_release_drawables(ctx) } }
+        // 核心的句柄只在这条队列上用（见 `stop` 的 `queue.sync`），带过去是安全的。
+        nonisolated(unsafe) let ctx = ctx
+        queue.async { autoreleasepool { mdcore_release_drawables(ctx) } }
     }
 
     /// 下一次刷新画这个位置的一帧；还没画的旧请求被新的替掉。
@@ -238,21 +240,59 @@ nonisolated private final class TranscriptDisplayClock: @unchecked Sendable {
 
     /// 没有显示器（建不出链接）为 nil：画帧循环改为请求一帧就在队列上画一帧。
     init?(queue: DispatchQueue) {
+        guard let link = Self.calls.make() else { return nil }
+        self.link = link
+        Self.calls.setHandler(link) { [weak self] in self?.onTick?() }
+    }
+
+    func setDisplay(_ display: CGDirectDisplayID) { Self.calls.setDisplay(link, display) }
+    func start() { Self.calls.start(link) }
+    func stop() { Self.calls.stop(link) }
+    /// 不再用了（画帧循环停下）。
+    func invalidate() { Self.calls.stop(link) }
+
+    // 一个没有状态的类型，谁读都一样。
+    nonisolated(unsafe) private static let calls: any TranscriptDisplayLinkCalls.Type = TranscriptDisplayLinkLegacy.self
+}
+
+/// `CVDisplayLink` 的那几个调用。它在 macOS 15 标了弃用；替它的 `CADisplayLink` 只在加它的 run loop 上回调，
+/// 而这里要的是一个不在主线程上的时钟（主线程忙着排版时画面照样跟着刷新走），换过去得另养一条带 run loop 的线程。
+/// 换之前弃用的调用都收在这个协议的实现里：实现整个标成弃用，编译器就不为里面的每一处各报一次；
+/// 外面经协议调，行为和直接调一样。
+nonisolated private protocol TranscriptDisplayLinkCalls {
+    static func make() -> CVDisplayLink?
+    static func setHandler(_ link: CVDisplayLink, _ tick: @escaping @Sendable () -> Void)
+    static func setDisplay(_ link: CVDisplayLink, _ display: CGDirectDisplayID)
+    static func start(_ link: CVDisplayLink)
+    static func stop(_ link: CVDisplayLink)
+}
+
+nonisolated private enum TranscriptDisplayLinkLegacy: TranscriptDisplayLinkCalls {
+    @available(macOS, deprecated: 15.0)
+    static func make() -> CVDisplayLink? {
         var link: CVDisplayLink?
         CVDisplayLinkCreateWithActiveCGDisplays(&link)
-        guard let link else { return nil }
-        self.link = link
-        CVDisplayLinkSetOutputHandler(link) { [weak self] _, _, _, _, _ in
-            self?.onTick?()
+        return link
+    }
+
+    @available(macOS, deprecated: 15.0)
+    static func setHandler(_ link: CVDisplayLink, _ tick: @escaping @Sendable () -> Void) {
+        CVDisplayLinkSetOutputHandler(link) { _, _, _, _, _ in
+            tick()
             return kCVReturnSuccess
         }
     }
 
-    func setDisplay(_ display: CGDirectDisplayID) { CVDisplayLinkSetCurrentCGDisplay(link, display) }
-    func start() { CVDisplayLinkStart(link) }
-    func stop() { CVDisplayLinkStop(link) }
-    /// 不再用了（画帧循环停下）。
-    func invalidate() { CVDisplayLinkStop(link) }
+    @available(macOS, deprecated: 15.0)
+    static func setDisplay(_ link: CVDisplayLink, _ display: CGDirectDisplayID) {
+        CVDisplayLinkSetCurrentCGDisplay(link, display)
+    }
+
+    @available(macOS, deprecated: 15.0)
+    static func start(_ link: CVDisplayLink) { CVDisplayLinkStart(link) }
+
+    @available(macOS, deprecated: 15.0)
+    static func stop(_ link: CVDisplayLink) { CVDisplayLinkStop(link) }
 }
 #else
 nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sendable {
