@@ -238,8 +238,14 @@ final class RemoteHostConnection {
                     throw RemoteProtocolError.pairingRejected
                 }
                 try await waitForKeyConfirmation()
-                guard !isClosed, server.allowsCustomAccess(peer.deviceID, publicKey: peer.staticKey) else {
-                    throw RemoteProtocolError.pairingRejected
+                guard !isClosed else { throw RemoteProtocolError.pairingRejected }
+                guard server.allowsCustomAccess(peer.deviceID, publicKey: peer.staticKey) else {
+                    // 回一句「拒绝」再断开：对方已经证明了身份，知道是被这台 Mac 拒绝的才能给用户说明原因；
+                    // 直接断开的话对方只看到「已断开」。
+                    AppLogger.info("远控：拒绝未放行的设备经自定义地址连接", category: RemoteLog.category)
+                    link.send(RemoteMessage(.pairing, payload: Data([RemotePairingState.rejected.rawValue])),
+                              thenClose: RemoteProtocolError.pairingRejected)
+                    return
                 }
                 try rememberRecognized(peer)
                 authorize(.trusted)

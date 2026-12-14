@@ -16,6 +16,9 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
     /// 断线重连的进度：true = 断了正在重连（这期间的输入发不出去），false = 接回了。界面据此提示。
     nonisolated let reconnecting: AsyncStream<Bool>
     private let reconnectingContinuation: AsyncStream<Bool>.Continuation
+    /// 自动重连上一次为什么没连上（Mac 关了远程控制、不在线、超时……）；接回时发 nil。界面写在重连横幅里。
+    nonisolated let reconnectFailure: AsyncStream<String?>
+    private let reconnectFailureContinuation: AsyncStream<String?>.Continuation
     private let outputContinuation: AsyncStream<TerminalOutputItem>.Continuation
     /// 正在收的那张快照（分段到达）。只在连接队列上读写。
     private nonisolated let snapshotAssembly = SnapshotAssembly()
@@ -48,6 +51,7 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
         (outputItems, outputContinuation) = AsyncStream<TerminalOutputItem>.makeStream()
         (exitStream, exitContinuation) = AsyncStream<Void>.makeStream()
         (reconnecting, reconnectingContinuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        (reconnectFailure, reconnectFailureContinuation) = AsyncStream<String?>.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     func connect() async throws {
@@ -153,6 +157,7 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
         guard !isClosed else { return }
         isClosed = true
         reconnectingContinuation.finish()
+        reconnectFailureContinuation.finish()
         reconnectTask?.cancel()
         reconnectTask = nil
         if let attachment {
@@ -210,12 +215,14 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
             guard !Task.isCancelled, !isClosed else { break }
             do {
                 try await attach()
+                reconnectFailureContinuation.yield(nil)
                 break
             } catch RemoteAttachError.rejected(let message) {
                 end(message)
                 break
             } catch {
                 failures += 1
+                reconnectFailureContinuation.yield(error.localizedDescription)
             }
         }
         reconnectTask = nil
@@ -224,6 +231,7 @@ actor RemoteTerminalBackend: TerminalImageReceiving, TerminalVideoReceiving {
     private func end(_ reason: String) {
         isClosed = true
         reconnectingContinuation.finish()
+        reconnectFailureContinuation.finish()
         let note = "\r\n\u{1b}[2m[\(reason.isEmpty ? "远程会话已结束" : reason)]\u{1b}[0m\r\n"
         outputContinuation.yield(.bytes(Data(note.utf8)))
         exitContinuation.yield(())

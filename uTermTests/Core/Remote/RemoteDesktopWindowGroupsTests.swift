@@ -43,3 +43,19 @@ final class RemoteDesktopWindowGroupsTests: XCTestCase {
         XCTAssertEqual(window(1, "Xcode", "main.swift").sizeText, "800×600")
     }
 }
+
+/// 连不上时给用户看的原因（离线页、改走别的线路的提示）。
+final class RemoteMacOfflineCopyTests: XCTestCase {
+    func test_offline_reason_mentions_relay_only_when_configured() {
+        XCTAssertTrue(RemoteMacOfflineCopy.reason(hasRelay: true).contains("中继上"))
+        XCTAssertTrue(RemoteMacOfflineCopy.reason(hasRelay: false).contains("未配置中继"))
+        XCTAssertTrue(RemoteMacOfflineCopy.checklist(hasRelay: true).contains("公网接入"))
+        XCTAssertFalse(RemoteMacOfflineCopy.checklist(hasRelay: false).contains("公网接入"))
+    }
+
+    func test_fallback_note_names_the_cause_and_the_route_in_use() {
+        let note = RemoteMacRouteCopy.fellBack(from: "Mac 未允许此设备经自定义地址连接", to: "中继")
+        XCTAssertTrue(note.contains("Mac 未允许此设备经自定义地址连接"))
+        XCTAssertTrue(note.contains("中继"))
+    }
+}

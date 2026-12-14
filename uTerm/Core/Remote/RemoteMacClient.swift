@@ -134,6 +134,9 @@ final class RemoteMacClient: Identifiable {
     /// 上次失败时在什么网络、停在哪一步，如「蜂窝网络 · 经中继联系 Mac」。和 `state` 的失败原因分开放，
     /// 原因的文字保持稳定（测试与重试判断都按它）。
     private(set) var failureContext: String?
+    /// 这次建连里自定义地址那条路为什么没走通（被 Mac 拒绝、连不上、超时）。之后改走别的路连上时界面据此提示一句
+    ///（`routeNote`）；没试过自定义地址、或就是经它连上的，为 nil。
+    private(set) var customAddressFailure: String?
     /// 失败后正在自动重试（`connectInteractively`）：界面不显示失败页，显示「正在重试」。
     private(set) var isAutoRetrying = false
 
@@ -478,6 +481,7 @@ final class RemoteMacClient: Identifiable {
         defer { connectTask = nil }
         state = .connecting
         failureContext = nil
+        customAddressFailure = nil
         connectAttempts = isAutoRetrying ? connectAttempts + 1 : 1
         let trace = RemoteConnectTrace(kind: .connect, macName: macName, attempt: connectAttempts) { [weak self] stage in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.stageChanged(stage) } }
@@ -507,6 +511,7 @@ final class RemoteMacClient: Identifiable {
                 handshakeKeys: nil, path: route)
             let limit = local ? localNetworkLimit : Duration.seconds(6)
             await attempt(dialed, trace: trace, establishLimit: hasFallback ? limit : nil)
+            if !local, case .failed(let message) = state { customAddressFailure = message }
             guard isFailed, !failureIsPermanent, !deadlinePassed(trace) else { return }
             guard internetDialer != nil || (local && customEndpoint != nil) else { return }
             state = .connecting
@@ -768,6 +773,13 @@ final class RemoteMacClient: Identifiable {
         case .awaitingApproval:
             state = .awaitingApproval(pendingCode)
         case .rejected:
+            // 自定义地址上被拒：Mac 没有放行这台设备走这条路，不是配对被拒。说明原因，还有别的路（中继）就接着试。
+            if path == .customAddress {
+                failureIsPermanent = false
+                state = .failed(String(localized: "Mac 未允许此设备经自定义地址连接"))
+                resumeOutcome()
+                return
+            }
             pairingRefused = true
             failureIsPermanent = true
             state = .failed(RemoteProtocolError.pairingRejected.localizedDescription)

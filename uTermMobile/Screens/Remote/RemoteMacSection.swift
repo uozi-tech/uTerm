@@ -16,6 +16,9 @@ struct RemoteMacSection: View {
     @State private var afterMacSheet = MAfterDismiss()
     @State private var diagnosing: RemoteMacDirectory.Mac?
     @State private var editingAddress: RemoteMacDirectory.Mac?
+    /// 点了一台不在线的 Mac：说明原因的那一页。它收完之后要弹的下一页（面板、诊断、地址）记在 `afterOffline`。
+    @State private var offline: RemoteMacDirectory.Mac?
+    @State private var afterOffline = MAfterDismiss()
     /// 工作区盖上过：它滑走之后晚一点再接着问中继（见 `group` 里的 `.task(id:)`）。
     @State private var returningFromWorkspace = false
     @Environment(\.mAccent) private var accent
@@ -88,6 +91,15 @@ struct RemoteMacSection: View {
         .sheet(item: $editingAddress) { mac in
             RemoteAddressEditor(mac: mac, directory: directory)
         }
+        .sheet(item: $offline, onDismiss: {
+            let action = afterOffline.take()
+            action?()
+        }) { mac in
+            RemoteMacOfflineSheet(macID: mac.id, directory: directory,
+                                  onOnline: { online in afterOffline.schedule { selected = online } },
+                                  onDiagnose: { target in afterOffline.schedule { diagnosing = target } },
+                                  onEditAddress: { target in afterOffline.schedule { editingAddress = target } })
+        }
         .sheet(item: $diagnosing) { mac in
             NavigationStack {
                 RemoteNetworkDiagnosticsScreen(preferredMacID: mac.id)
@@ -150,7 +162,7 @@ struct RemoteMacSection: View {
     private func macRow(_ mac: RemoteMacDirectory.Mac, last: Bool) -> some View {
         MInsetRow(icon: "mac", iconColor: mac.canConnect ? nil : M.text3, label: mac.name,
                   value: rowValue(mac), chevron: true, last: last) {
-            if mac.canConnect { selected = mac } else { editingAddress = mac }
+            if mac.canConnect { selected = mac } else { offline = mac }
         }
             .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.list)) {
                 if mac.source == .paired {
@@ -245,13 +257,20 @@ struct RemoteMacSheet: View {
     /// 这条连接走哪条路、延迟多少。中继上卡顿时用户一眼能看出原因。
     @ViewBuilder private var pathBadge: some View {
         if let path = client.path {
-            HStack(spacing: 6) {
-                Text(path.label)
-                if let millis = client.roundTripMillis { Text("\(millis) ms") }
+            VStack(spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(path.label)
+                    if let millis = client.roundTripMillis { Text("\(millis) ms") }
+                }
+                // 填了自定义地址却走了别的路：说一声，不然用户以为直连生效了。
+                if let note = client.routeNote {
+                    Text(verbatim: note).foregroundStyle(M.warning).multilineTextAlignment(.center)
+                }
             }
             .font(M.sans(12))
             .foregroundStyle(M.text3)
             .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
         }
     }
 

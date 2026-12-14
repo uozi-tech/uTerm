@@ -244,6 +244,46 @@ final class RemoteHostAgentTests: XCTestCase {
         XCTAssertTrue(rig.appServer.identity.recognizes(id: id, publicKey: key))
     }
 
+    /// 2026-12 用户反馈：手机填了自定义地址、Mac 没放行这台设备时，手机只看到「远程控制已断开」，不知道为什么。
+    /// Mac 要回一句拒绝，手机据此说明原因；这不是配对被拒，还能照常走别的路。
+    func test_custom_address_refusal_tells_the_phone_why() async throws {
+        let rig = await Rig(grace: .seconds(30))
+        defer { rig.tearDown() }
+        let host = RemotePeer(id: rig.appServer.localID, name: "Mac",
+                              publicKey: try rig.appServer.identity.localIdentity().publicKey.rawRepresentation,
+                              pairedAt: Date())
+        // 两台配对过的设备：只放行第一台（端口因此在监听），第二台没放行。
+        let allowed = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let allowedID = UUID()
+        let allowedKey = try allowed.localIdentity().publicKey.rawRepresentation
+        try rig.appServer.trust(RemotePeer(id: allowedID, name: "iPad", publicKey: allowedKey, pairedAt: Date()))
+        let phone = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let phoneID = UUID()
+        let phoneKey = try phone.localIdentity().publicKey.rawRepresentation
+        try rig.appServer.trust(RemotePeer(id: phoneID, name: "iPhone", publicKey: phoneKey, pairedAt: Date()))
+        try phone.trust(host)
+        rig.startApp()
+        let started = await waitUntil { rig.appServer.port != nil }
+        XCTAssertTrue(started)
+        try await rig.appServer.setCustomAccess(allowedID, publicKey: allowedKey, allowed: true)
+        let listening = await waitUntil { rig.appServer.customStatus == .listening }
+        XCTAssertTrue(listening)
+
+        let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1"))
+        let client = RemoteMacClient(macName: "Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                     identity: phone, expectedPeer: host)
+        client.localDeviceOverride = (phoneID, "iPhone")
+        client.updateRoutes(endpoint: nil, customEndpoint: endpoint, internetDialer: nil)
+        await client.connect()
+        guard case .failed(let message) = client.state else {
+            return XCTFail("没放行的设备不该连上：\(client.state)")
+        }
+        XCTAssertTrue(message.contains("自定义地址"), "要说明是自定义地址没被允许，而不是「已断开」：\(message)")
+        XCTAssertEqual(client.customAddressFailure, message)
+        XCTAssertTrue(client.canAutoReconnect, "不是配对被拒：别的路通了还能连")
+        XCTAssertTrue(rig.appServer.pairingRequests.isEmpty, "固定端口上不弹审批")
+    }
+
     func test_app_leaving_and_returning_keeps_phone_link_and_resumes_terminal() async throws {
         let rig = await Rig(grace: .seconds(30))
         defer { rig.tearDown() }

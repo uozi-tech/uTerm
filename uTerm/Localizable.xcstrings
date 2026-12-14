@@ -63563,6 +63563,112 @@
         }
       }
     },
+    "Mac 当前离线" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جهاز Mac غير متصل حاليًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac ist offline"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac Is Offline"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Mac está desconectado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le Mac est hors ligne"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il Mac non è in linea"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac はオフラインです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac이 오프라인입니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac is offline"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac jest offline"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac está offline"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac сейчас не в сети"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac är offline"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac şu anda çevrimdışı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac зараз не в мережі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy Mac hiện ngoại tuyến"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 目前離線"
+          }
+        }
+      }
+    },
     "Mac 拒绝了屏幕会话" : {
       "localizations" : {
         "ar" : {
@@ -64195,6 +64301,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mac 未允許開通，需單獨配對"
+          }
+        }
+      }
+    },
+    "Mac 未允许此设备经自定义地址连接" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جهاز Mac لا يسمح لهذا الجهاز بالاتصال عبر العنوان المخصص"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Mac erlaubt diesem Gerät keine Verbindung über die Adresse für Direktverbindung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Mac doesn’t allow this device to connect via the custom address"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Mac no permite que este dispositivo se conecte mediante la dirección de conexión directa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le Mac n’autorise pas cet appareil à se connecter via l’adresse de connexion directe"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il Mac non consente a questo dispositivo di connettersi tramite l’indirizzo di connessione diretta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac はこのデバイスが直接接続先のアドレス経由で接続することを許可していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac이 이 기기의 사용자 지정 주소를 통한 연결을 허용하지 않습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac staat dit apparaat niet toe om via het adres voor directe verbinding te verbinden"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac nie zezwala temu urządzeniu na połączenie przez adres połączenia bezpośredniego"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac não permite que este dispositivo se conecte pelo endereço de conexão direta"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac не разрешает этому устройству подключаться по адресу прямого подключения"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac tillåter inte att den här enheten ansluter via direktanslutningsadressen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac, bu aygıtın doğrudan bağlantı adresi üzerinden bağlanmasına izin vermiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac не дозволяє цьому пристрою підключатися за адресою прямого з’єднання"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy Mac không cho phép thiết bị này kết nối qua địa chỉ kết nối trực tiếp"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 未允許此裝置經自訂位址連線"
           }
         }
       }
@@ -178530,6 +178742,112 @@
         }
       }
     },
+    "局域网中未找到这台 Mac，且未配置中继" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُعثر على هذا الـ Mac على الشبكة المحلية، ولم يتم إعداد خادم ترحيل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Mac wurde im lokalen Netzwerk nicht gefunden und es ist kein Relay konfiguriert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac wasn’t found on the local network, and no relay is configured"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró este Mac en la red local y no hay ningún relay configurado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce Mac est introuvable sur le réseau local et aucun relais n’est configuré"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo Mac non è stato trovato sulla rete locale e nessun relay è configurato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルネットワーク上にこの Mac が見つからず、リレーも設定されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 네트워크에서 이 Mac을 찾을 수 없으며 릴레이가 구성되어 있지 않습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze Mac is niet gevonden op het lokale netwerk en er is geen relay geconfigureerd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie znaleziono tego Maca w sieci lokalnej i nie skonfigurowano żadnego Relay"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este Mac não foi encontrado na rede local e nenhum relay está configurado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот Mac не найден в локальной сети, а релей не настроен"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här Mac-datorn hittades inte på det lokala nätverket och inget relä är konfigurerat"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac yerel ağda bulunamadı ve yapılandırılmış bir aktarıcı (relay) yok"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей Mac не знайдено в локальній мережі, а релей не налаштовано"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tìm thấy máy Mac này trên mạng cục bộ và chưa cấu hình máy chủ chuyển tiếp (Relay)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域網路中找不到這台 Mac，且未設定中繼"
+          }
+        }
+      }
+    },
     "局域网同步、用手机远程控制这台 Mac 都要用到。" : {
       "localizations" : {
         "ar" : {
@@ -179268,6 +179586,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "區域網路同步配對碼不正確或認證失敗"
+          }
+        }
+      }
+    },
+    "局域网和中继上都未找到这台 Mac" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُعثر على هذا الـ Mac على الشبكة المحلية ولا على خادم الترحيل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Mac wurde weder im lokalen Netzwerk noch über das Relay gefunden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac wasn’t found on the local network or the relay"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró este Mac ni en la red local ni en el relay"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce Mac est introuvable sur le réseau local comme sur le relais"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo Mac non è stato trovato né sulla rete locale né sul relay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルネットワーク上にもリレー上にもこの Mac が見つかりません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 네트워크와 릴레이 어디에서도 이 Mac을 찾을 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze Mac is niet gevonden op het lokale netwerk en ook niet op de relay"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie znaleziono tego Maca ani w sieci lokalnej, ani na Relay"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este Mac não foi encontrado na rede local nem no relay"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот Mac не найден ни в локальной сети, ни на релее"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här Mac-datorn hittades varken på det lokala nätverket eller på reläet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac ne yerel ağda ne de aktarıcıda (relay) bulunamadı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей Mac не знайдено ні в локальній мережі, ні на релеї"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tìm thấy máy Mac này trên mạng cục bộ lẫn máy chủ chuyển tiếp (Relay)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域網路和中繼上都找不到這台 Mac"
           }
         }
       }
@@ -312274,6 +312698,218 @@
         }
       }
     },
+    "确认 Mac 已唤醒、uTerm 已开启远程控制，并与此设备在同一局域网。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تأكد من أن جهاز Mac في وضع الاستيقاظ، وأن التحكم عن بُعد مشغّل في uTerm، وأن الـ Mac على الشبكة المحلية نفسها مع هذا الجهاز."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stelle sicher, dass der Mac aktiv ist, die Fernsteuerung in uTerm aktiviert ist und sich der Mac im selben lokalen Netzwerk wie dieses Gerät befindet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Make sure the Mac is awake, Remote Control is turned on in uTerm, and the Mac is on the same local network as this device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asegúrate de que el Mac esté activo, de que el control remoto esté activado en uTerm y de que el Mac esté en la misma red local que este dispositivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez que le Mac est réactivé, que le contrôle à distance est activé dans uTerm et que le Mac est sur le même réseau local que cet appareil."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assicurati che il Mac sia attivo, che il controllo remoto sia attivo in uTerm e che il Mac sia sulla stessa rete locale di questo dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac がスリープ解除されていて、uTerm のリモート操作がオンになっており、このデバイスと同じローカルネットワーク上にあることを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac이 깨어 있고, uTerm에서 원격 제어가 켜져 있으며, 이 기기와 같은 로컬 네트워크에 있는지 확인하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controleer of de Mac actief is, bediening op afstand is ingeschakeld in uTerm en de Mac zich op hetzelfde lokale netwerk bevindt als dit apparaat."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upewnij się, że Mac jest wybudzony, w uTerm włączono zdalne sterowanie, a Mac jest w tej samej sieci lokalnej co to urządzenie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifique se o Mac está ativo, se o controle remoto está ativado no uTerm e se o Mac está na mesma rede local que este dispositivo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убедитесь, что Mac не спит, в uTerm включено удалённое управление и Mac находится в той же локальной сети, что и это устройство."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontrollera att Mac är vaken, att fjärrstyrning är aktiverad i uTerm och att Mac är på samma lokala nätverk som den här enheten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac’in uyanık olduğundan, uTerm’de Uzaktan Kontrol’ün açık olduğundan ve Mac’in bu aygıtla aynı yerel ağda olduğundan emin olun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переконайтеся, що Mac не спить, в uTerm увімкнено віддалене керування і Mac перебуває в тій самій локальній мережі, що й цей пристрій."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy đảm bảo máy Mac đang thức, uTerm đã bật Điều khiển từ xa và máy Mac ở cùng mạng cục bộ với thiết bị này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請確認 Mac 已喚醒、uTerm 已開啟遠端控制，並與此裝置位於同一區域網路。"
+          }
+        }
+      }
+    },
+    "确认 Mac 已唤醒、uTerm 已开启远程控制；跨网络连接还需开启公网接入。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تأكد من أن جهاز Mac في وضع الاستيقاظ وأن التحكم عن بُعد مشغّل في uTerm. للاتصال عبر شبكات مختلفة، يجب أيضًا تشغيل «الوصول عبر الإنترنت»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stelle sicher, dass der Mac aktiv ist und die Fernsteuerung in uTerm aktiviert ist. Für netzwerkübergreifende Verbindungen muss außerdem „Internetzugriff“ aktiviert sein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Make sure the Mac is awake and Remote Control is turned on in uTerm. To connect across networks, Internet Access must also be turned on."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asegúrate de que el Mac esté activo y de que el control remoto esté activado en uTerm. Para conectarte entre redes, también debe estar activado «Acceso por Internet»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez que le Mac est réactivé et que le contrôle à distance est activé dans uTerm. Pour une connexion entre réseaux, « Accès Internet » doit aussi être activé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assicurati che il Mac sia attivo e che il controllo remoto sia attivo in uTerm. Per connetterti tra reti diverse, deve essere attivo anche “Accesso tramite Internet”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac がスリープ解除されていて、uTerm のリモート操作がオンになっていることを確認してください。別のネットワークから接続するには、「インターネット経由の接続」もオンにする必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac이 깨어 있고 uTerm에서 원격 제어가 켜져 있는지 확인하세요. 다른 네트워크에서 연결하려면 ‘인터넷 접속’도 켜야 합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controleer of de Mac actief is en bediening op afstand is ingeschakeld in uTerm. Voor verbindingen tussen netwerken moet ook ‘Internettoegang’ zijn ingeschakeld."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upewnij się, że Mac jest wybudzony, a w uTerm włączono zdalne sterowanie. Do połączeń między sieciami musi być też włączona opcja „Dostęp przez internet”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifique se o Mac está ativo e se o controle remoto está ativado no uTerm. Para conectar entre redes, “Acesso pela internet” também precisa estar ativado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убедитесь, что Mac не спит и в uTerm включено удалённое управление. Для подключения из другой сети также должен быть включён «Доступ через интернет»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontrollera att Mac är vaken och att fjärrstyrning är aktiverad i uTerm. För anslutning mellan nätverk måste även ”Internetåtkomst” vara aktiverat."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac’in uyanık olduğundan ve uTerm’de Uzaktan Kontrol’ün açık olduğundan emin olun. Ağlar arası bağlantı için “İnternet Erişimi” de açık olmalıdır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переконайтеся, що Mac не спить і в uTerm увімкнено віддалене керування. Для підключення з іншої мережі також має бути ввімкнено «Доступ через інтернет»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy đảm bảo máy Mac đang thức và uTerm đã bật Điều khiển từ xa. Để kết nối khác mạng, cần bật thêm “Truy cập Internet”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請確認 Mac 已喚醒、uTerm 已開啟遠端控制；跨網路連線還需開啟網際網路接入。"
+          }
+        }
+      }
+    },
     "确认密钥算法为 RSA、Ed25519 或 ECDSA；如果仍失败，可用 ssh-keygen -y -f <key> 检查该私钥。" : {
       "localizations" : {
         "ar" : {
@@ -337379,6 +338015,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動檢查更新"
+          }
+        }
+      }
+    },
+    "自定义地址不可用（%@），已改用%@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العنوان المخصص غير متاح (%1$@)، تم التحويل إلى: %2$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse für Direktverbindung nicht verfügbar (%1$@); gewechselt zu: %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom address unavailable (%1$@); switched to %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección de conexión directa no disponible (%1$@); se usa en su lugar: %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse de connexion directe indisponible (%1$@) ; connexion via : %2$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indirizzo di connessione diretta non disponibile (%1$@); ora in uso: %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接接続先のアドレスを利用できないため（%1$@）、%2$@に切り替えました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 지정 주소를 사용할 수 없어(%1$@) %2$@(으)로 전환했습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adres voor directe verbinding niet beschikbaar (%1$@); overgeschakeld naar: %2$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adres połączenia bezpośredniego niedostępny (%1$@); używane połączenie: %2$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endereço de conexão direta indisponível (%1$@); usando em seu lugar: %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Адрес прямого подключения недоступен (%1$@); используется: %2$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direktanslutningsadressen är inte tillgänglig (%1$@); använder i stället: %2$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doğrudan bağlantı adresi kullanılamıyor (%1$@); şuna geçildi: %2$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Адреса прямого з’єднання недоступна (%1$@); використовується: %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Địa chỉ kết nối trực tiếp không khả dụng (%1$@); đã chuyển sang: %2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂位址無法使用（%1$@），已改用%2$@"
           }
         }
       }

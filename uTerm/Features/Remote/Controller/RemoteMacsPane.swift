@@ -294,6 +294,10 @@ private struct RemoteMacDetailPanel: View {
                     .padding(.top, 18)
             } else {
                 metaGrid.padding(.top, 22)
+                // 填了自定义地址却走了别的路：说一声，不然用户以为直连生效了。
+                if let note = connectedClient?.routeNote {
+                    SettingsInlineNote(tone: .warning, text: note).padding(.top, UD.Space.xl)
+                }
                 if mac.source == .paired {
                     UDButton(title: String(localized: "自定义直连地址"), style: .link,
                              systemImage: "network", action: onEditAddress)
