@@ -314,6 +314,7 @@ final class ProviderViewerModelTests: XCTestCase {
         XCTAssertEqual(width, 640, "解好的画面交给了画布接上的显示回调")
         XCTAssertTrue(session.canPaste)
         XCTAssertFalse(session.prefersDirectTouch)
+        XCTAssertTrue(session.pictureCarriesPointer, "Mac 目标的指针画在画面里：界面不再显示本机的")
         XCTAssertEqual(session.externalActions, [])
 
         session.send(.move(x: 0.5, y: 0.25))
@@ -355,6 +356,7 @@ final class ProviderViewerModelTests: XCTestCase {
             ProviderViewerModel(target: target, broker: broker, connector: connector, options: options)
         }
         XCTAssertTrue(session.prefersDirectTouch, "还没连上就知道是触摸屏")
+        XCTAssertFalse(session.pictureCarriesPointer)
         XCTAssertEqual(session.externalActions, [], "不能控制时不给按钮")
         await session.start()
         _ = try await within { await screen.expect("start") }
@@ -375,6 +377,54 @@ final class ProviderViewerModelTests: XCTestCase {
                          (message["down"] as? Bool).map { $0 ? "↓" : "↑" } ?? ""].joined())
         }
         XCTAssertEqual(sent, ["touchdown", "touchup", "hardwarehome↓", "hardwarehome↑", "texthi"])
+        session.stop()
+    }
+
+    /// 目标说自己能转向：工具栏多出向左 / 向右两个按钮，点了发 `rotate`；Provider 回 `error` 就是没转成，告诉人一声。
+    func testDesktopSessionTurnsATargetThatCanRotate() async throws {
+        let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
+        let broker = ProviderFakeBroker()
+        broker.profile = "touch"
+        let connector = RoutingConnector(screen: [screen], input: [input])
+        let target = target(kind: "ios-vm", features: ["screen", "touch", "hardware", "rotate"])
+        let session = ProviderDesktopSource.session(target: target, maxWidth: 1179, maxHeight: 2556, maxFrameRate: nil) { options in
+            ProviderViewerModel(target: target, broker: broker, connector: connector, options: options)
+        }
+        var notes: [String] = []
+        session.onNote = { notes.append($0) }
+        await session.start()
+        _ = try await within { await screen.expect("start") }
+        let stream = try await realStream(width: 400, height: 640)
+        screen.feed(stream.config)
+        screen.feed(stream.key)
+        try await poll { session.canControl }
+        XCTAssertEqual(session.externalActions.map(\.id),
+                       ["home", "power", "rotate.left", "rotate.right", "volumeUp", "volumeDown"])
+
+        // 没发过 `rotate` 时的 `error` 没有可以告诉人的。
+        input.feed(.text(#"{"t":"error","message":"input: bad message"}"#))
+        // 等它被读走：读在另一个任务里，不等的话它可能排到 `rotate` 之后才到。
+        try await Task.sleep(for: .milliseconds(200))
+        session.send(.button(.left, down: true, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        session.perform(session.externalActions[3])
+        var sent: [String] = []
+        for _ in 0..<2 {
+            let message = ProviderTestMessage(try await within { await input.sent.take() })
+            sent.append(message.type + (message["direction"] as? String ?? ""))
+        }
+        XCTAssertEqual(sent, ["touch", "rotateright"])
+        XCTAssertEqual(notes, [])
+
+        input.feed(.text(#"{"t":"error","message":"the app in front does not turn that way"}"#))
+        try await poll { !notes.isEmpty }
+        XCTAssertEqual(notes.count, 1, "没转成：说一声")
+        input.feed(.text(#"{"t":"error","message":"again"}"#))
+        // 转向时那一头自己放开了手指：这里也当它已经抬起，迟到的抬起不再发，发出去的是下一次按下。
+        session.send(.button(.left, down: false, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        session.send(.button(.left, down: true, clickCount: 1, x: 0.25, y: 0.25, modifiers: []))
+        let next = ProviderTestMessage(try await within { await input.sent.take() })
+        XCTAssertEqual(next.type + (next["phase"] as? String ?? ""), "touchdown")
+        XCTAssertEqual(notes.count, 1, "一次旋转只说一次")
         session.stop()
     }
 

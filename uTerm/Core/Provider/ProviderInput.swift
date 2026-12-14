@@ -6,6 +6,8 @@ nonisolated enum ProviderInputMessage: Equatable, Sendable {
     enum Button: String, Sendable { case left, right, middle }
     enum TouchPhase: String, Sendable { case down, move, up, cancel }
     enum Hardware: String, Sendable { case home, power, volumeUp, volumeDown }
+    /// `left` 是逆时针。
+    enum Turn: String, Sendable { case left, right }
 
     // `pointer` 档
     case move(x: Double, y: Double)
@@ -17,6 +19,8 @@ nonisolated enum ProviderInputMessage: Equatable, Sendable {
     case touch(TouchPhase, x: Double, y: Double)
     case hardware(Hardware, down: Bool)
     case text(String)
+    /// 把目标的界面转四分之一圈（目标的 `features` 里有 `rotate` 才发）。
+    case rotate(Turn)
     // 两档都有
     /// `code` 是 W3C 的 `KeyboardEvent.code`，见 `ProviderKeyCode`。
     case key(code: String, down: Bool)
@@ -53,6 +57,8 @@ nonisolated enum ProviderInputMessage: Equatable, Sendable {
             fields = ["t": "hardware", "name": name.rawValue, "down": down]
         case .text(let text):
             fields = ["t": "text", "text": text]
+        case .rotate(let direction):
+            fields = ["t": "rotate", "direction": direction.rawValue]
         case .key(let code, let down):
             fields = ["t": "key", "code": code, "down": down]
         case .release:
@@ -192,6 +198,8 @@ actor ProviderInputChannel {
     private let lease: ProviderSessionLease
     private let connector: any ProviderSocketConnector
     private let onState: @Sendable (ProviderInputState) async -> Void
+    /// Provider 没接受某条消息（协议 7.1 的 `error`），带它给的说明。连接照留。
+    private let onRefusal: @Sendable (String) async -> Void
     private let sleep: @Sendable (TimeInterval) async throws -> Void
 
     private var socket: (any ProviderSocket)?
@@ -202,10 +210,12 @@ actor ProviderInputChannel {
 
     init(lease: ProviderSessionLease, connector: any ProviderSocketConnector = ProviderURLSessionConnector(),
          onState: @escaping @Sendable (ProviderInputState) async -> Void,
+         onRefusal: @escaping @Sendable (String) async -> Void = { _ in },
          sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.lease = lease
         self.connector = connector
         self.onState = onState
+        self.onRefusal = onRefusal
         self.sleep = sleep
     }
 
@@ -225,6 +235,7 @@ actor ProviderInputChannel {
     private struct Hello: Decodable {
         var t: String?
         var display: [Double]?
+        var message: String?
     }
 
     func run() async {
@@ -285,12 +296,17 @@ actor ProviderInputChannel {
 
     private func serve(_ socket: any ProviderSocket, profile: ProviderInputProfile) async {
         await onState(.ready(profile: profile, display: nil))
-        // 读：只关心握手后的那条 `hello` 与连接什么时候断。`error` 是给人看日志用的，这里不处理。
-        let reader = Task { [onState] in
+        // 读：握手后的那条 `hello`、Provider 没接受的消息（`error`），以及连接什么时候断。
+        let reader = Task { [onState, onRefusal] in
             while let message = try? await socket.receive() {
                 guard case .text(let text) = message,
-                      let hello = try? JSONDecoder().decode(Hello.self, from: Data(text.utf8)), hello.t == "hello",
-                      let display = hello.display, display.count == 2, display[0] > 0, display[1] > 0 else { continue }
+                      let heard = try? JSONDecoder().decode(Hello.self, from: Data(text.utf8)) else { continue }
+                if heard.t == "error" {
+                    await onRefusal(heard.message ?? "")
+                    continue
+                }
+                guard heard.t == "hello", let display = heard.display, display.count == 2,
+                      display[0] > 0, display[1] > 0 else { continue }
                 await onState(.ready(profile: profile, display: CGSize(width: display[0], height: display[1])))
             }
             socket.close()

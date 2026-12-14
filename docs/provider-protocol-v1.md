@@ -169,6 +169,7 @@ idempotency-key:<Idempotency-Key 的值>
 | `text` | 输入通道收 `text` |
 | `clipboard` | 输入通道收 `clipboard` |
 | `unlock` | 支持 5.4 的解锁动作 |
+| `rotate` | 输入通道收 `rotate`（把目标的界面转四分之一圈） |
 
 `availability.code` 是可选的小写蛇形串，客户端对认识的几个显示自己的翻译，其余显示「暂不可用」并把 `reason` 作为补充：`offline`（连不上）、`not_ready`（在启动或没在运行）、`needs_attention`（要 Provider 的管理员处理）。
 
@@ -382,9 +383,12 @@ Provider 在凭据过期后一段时间没有等到续，就把会话记为结�
 | `hardware` | `name`（`home` / `power` / `volumeUp` / `volumeDown`）、`down` | 机身按键。客户端按下与抬起各发一条；有的 Provider 只做得到整次按键，在按下时按一下、抬起不起作用，长按因此不一定有效 |
 | `key` | `code`、`down` | 外接键盘的一个键，见 7.4 |
 | `text` | `text` | 把一段文字输入到当前的输入框 |
+| `rotate` | `direction`（`left` / `right`） | 把目标的界面转四分之一圈，`left` 是逆时针。只发给 `features` 里有 `rotate` 的目标 |
 | `release` | | 结束进行中的触摸，放开按着的键 |
 
 目标转向之后画面是新的 `config`，坐标照旧以摆正后的新画面为准，换算由服务端做。转向时客户端先发 `release`，等新画面到了再接着发触摸。
+
+`rotate` 转的是目标自己的界面，不是客户端怎么摆画面。Provider 自己问目标现在朝哪边、自己放开按着的触摸与键；前台应用不支持转到的那个方向（手机的倒置、主屏幕的横屏）时，Provider 可以改转半圈。转成了就是上面说的新 `config`；哪个方向都转不了，或这个目标此刻转不了，回 `error`。客户端发过 `rotate` 之后短时间内收到的 `error` 可以当成「没转成」告诉用户。
 
 从画面边上起手的触摸（底边上划回主屏幕、顶边下拉）要不要当成系统的边缘手势，由 Provider 判断，客户端照常发坐标，不另作标记。手指按着时又来一个 `down`，Provider 先替它抬起再按下；没有手指按着时的 `move` 回 `error`。
 

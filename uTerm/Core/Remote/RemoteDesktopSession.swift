@@ -1525,6 +1525,8 @@ protocol RemoteDesktopExternalSource: AnyObject {
     func paste(_ content: RemoteDesktopPaste) throws
     /// 目标是触摸屏：点哪里就是哪里，手机的画布不用触控板式的指针。
     var prefersDirectTouch: Bool { get }
+    /// 目标自己的指针已经画在画面里。界面这时不再显示本机的指针：两个指针大小、快慢都不一样，叠不到一起。
+    var pictureCarriesPointer: Bool { get }
     /// 目标自己的实体键，两端的工具栏各画成一个按钮。
     var actions: [RemoteDesktopExternalAction] { get }
     func perform(_ action: RemoteDesktopExternalAction)
@@ -1540,6 +1542,7 @@ nonisolated struct RemoteDesktopExternalAction: Identifiable, Equatable, Sendabl
 extension RemoteDesktopSession {
     var isExternal: Bool { external != nil }
     var prefersDirectTouch: Bool { external?.prefersDirectTouch ?? false }
+    var pictureCarriesPointer: Bool { external?.pictureCarriesPointer ?? false }
     /// 此刻工具栏上该有的额外按钮；不能控制时一个也没有。
     var externalActions: [RemoteDesktopExternalAction] { canControl ? external?.actions ?? [] : [] }
     /// 开流时要的最大像素与帧率，外部画面源照着向它那头要。

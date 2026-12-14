@@ -101,24 +101,52 @@ final class ProviderDesktopSource: RemoteDesktopExternalSource {
 
     var prefersDirectTouch: Bool { profile == .touch }
 
+    /// `pointer` 档的目标把自己的指针画进了画面。
+    var pictureCarriesPointer: Bool { profile == .pointer }
+
     var actions: [RemoteDesktopExternalAction] {
-        guard profile == .touch, target.has(.hardware) else { return [] }
-        return [
-            RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.home.rawValue, symbol: "house",
-                                        title: String(localized: "主屏幕", comment: "iOS 设备的主屏幕键")),
-            RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.power.rawValue, symbol: "lock",
-                                        title: String(localized: "锁定", comment: "iOS 设备的电源键")),
-            RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.volumeUp.rawValue, symbol: "speaker.wave.3",
-                                        title: String(localized: "调高音量")),
-            RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.volumeDown.rawValue, symbol: "speaker.wave.1",
-                                        title: String(localized: "调低音量")),
-        ]
+        guard profile == .touch else { return [] }
+        var actions: [RemoteDesktopExternalAction] = []
+        if target.has(.hardware) {
+            actions += [
+                RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.home.rawValue, symbol: "house",
+                                            title: String(localized: "主屏幕", comment: "iOS 设备的主屏幕键")),
+                RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.power.rawValue, symbol: "lock",
+                                            title: String(localized: "锁定", comment: "iOS 设备的电源键")),
+            ]
+        }
+        if target.has(.rotate) {
+            actions += [
+                RemoteDesktopExternalAction(id: Self.rotatePrefix + ProviderInputMessage.Turn.left.rawValue,
+                                            symbol: "rotate.left", title: String(localized: "向左旋转")),
+                RemoteDesktopExternalAction(id: Self.rotatePrefix + ProviderInputMessage.Turn.right.rawValue,
+                                            symbol: "rotate.right", title: String(localized: "向右旋转")),
+            ]
+        }
+        if target.has(.hardware) {
+            actions += [
+                RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.volumeUp.rawValue, symbol: "speaker.wave.3",
+                                            title: String(localized: "调高音量")),
+                RemoteDesktopExternalAction(id: ProviderInputMessage.Hardware.volumeDown.rawValue, symbol: "speaker.wave.1",
+                                            title: String(localized: "调低音量")),
+            ]
+        }
+        return actions
     }
 
+    private static let rotatePrefix = "rotate."
+
     func perform(_ action: RemoteDesktopExternalAction) {
-        guard let viewer, let key = ProviderInputMessage.Hardware(rawValue: action.id) else { return }
-        viewer.send(.hardware(key, down: true))
-        viewer.send(.hardware(key, down: false))
+        guard let viewer else { return }
+        if action.id.hasPrefix(Self.rotatePrefix),
+           let direction = ProviderInputMessage.Turn(rawValue: String(action.id.dropFirst(Self.rotatePrefix.count))) {
+            // 那一头会自己放开按着的触摸与键：这里跟着忘掉。
+            translator.reset()
+            viewer.rotate(direction)
+        } else if let key = ProviderInputMessage.Hardware(rawValue: action.id) {
+            viewer.send(.hardware(key, down: true))
+            viewer.send(.hardware(key, down: false))
+        }
     }
 
     // MARK: - 状态

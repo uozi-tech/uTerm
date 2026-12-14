@@ -381,8 +381,16 @@ final class RemoteDesktopCanvasNSView: NSView {
         remoteCursorImage = cursorImage
         remoteCursor = cursorImage.flatMap(Self.cursor(from:))
         window?.invalidateCursorRects(for: self)
-        if mouseInside, session.canControl { (remoteCursor ?? .arrow).set() }
+        if mouseInside, session.canControl { controlCursor.set() }
     }
+
+    /// 能控制时本机指针在画面上的样子：那台 Mac 报来的光标形状，没报就是箭头。画面里已经画着它自己的指针时
+    /// （外部画面源）本机的不显示，只留画面里那一个。
+    private var controlCursor: NSCursor {
+        session.pictureCarriesPointer ? Self.hiddenCursor : remoteCursor ?? .arrow
+    }
+
+    private static let hiddenCursor = NSCursor(image: NSImage(size: NSSize(width: 16, height: 16)), hotSpot: .zero)
 
     private var shownCanControl: Bool?
 
@@ -395,7 +403,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         guard !first else { return }
         refreshCapture()
         window?.invalidateCursorRects(for: self)
-        if mouseInside { (canControl ? (remoteCursor ?? .arrow) : .arrow).set() }
+        if mouseInside { (canControl ? controlCursor : .arrow).set() }
         layoutContent()
     }
 
@@ -407,10 +415,10 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        guard session.canControl, let remoteCursor else { return }
+        guard session.canControl, remoteCursor != nil || session.pictureCarriesPointer else { return }
         let picture = viewport.contentFrame.intersection(bounds)
         guard !picture.isEmpty else { return }
-        addCursorRect(picture, cursor: remoteCursor)
+        addCursorRect(picture, cursor: controlCursor)
     }
 
     // MARK: - 指针

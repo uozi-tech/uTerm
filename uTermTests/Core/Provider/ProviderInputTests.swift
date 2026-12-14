@@ -20,6 +20,8 @@ final class ProviderInputTests: XCTestCase {
         XCTAssertEqual(try object(.touch(.cancel, x: 0, y: 0)), ["t": "touch", "phase": "cancel", "x": 0, "y": 0])
         XCTAssertEqual(try object(.hardware(.volumeUp, down: true)), ["t": "hardware", "name": "volumeUp", "down": true])
         XCTAssertEqual(try object(.text("hi")), ["t": "text", "text": "hi"])
+        XCTAssertEqual(try object(.rotate(.left)), ["t": "rotate", "direction": "left"])
+        XCTAssertEqual(try object(.rotate(.right)), ["t": "rotate", "direction": "right"])
         XCTAssertEqual(try object(.release), ["t": "release"])
         XCTAssertEqual(try object(.move(x: .nan, y: .infinity)), ["t": "move", "x": 0, "y": 0], "不是数的坐标不能发出去")
     }

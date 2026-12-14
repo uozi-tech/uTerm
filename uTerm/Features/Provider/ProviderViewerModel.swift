@@ -70,6 +70,7 @@ final class ProviderViewerModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var unlockTried = false
+    @ObservationIgnored private var rotatedAt: Date?
     /// 正在等自动解锁的应答。界面读 `canControl` 时要跟着它变，所以不忽略观察。
     private var unlocking = false
 
@@ -84,15 +85,19 @@ final class ProviderViewerModel {
         let pipeline = ProviderVideoPipeline { event in await relay.event?(event) }
         self.pipeline = pipeline
         stream = ProviderScreenStream(lease: lease, connector: connector, options: options, sink: pipeline)
-        channel = wantsInput ? ProviderInputChannel(lease: lease, connector: connector) { state in await relay.input?(state) } : nil
+        channel = wantsInput ? ProviderInputChannel(lease: lease, connector: connector,
+                                                    onState: { state in await relay.input?(state) },
+                                                    onRefusal: { message in await relay.refusal?(message) }) : nil
         if !wantsInput { input = .viewOnly }
         relay.event = { [weak self] event in await self?.handle(event) }
         relay.input = { [weak self] state in await self?.handle(state) }
+        relay.refusal = { [weak self] _ in await self?.refused() }
     }
 
     private final class Relay: @unchecked Sendable {
         var event: (@Sendable (ProviderStreamEvent) async -> Void)?
         var input: (@Sendable (ProviderInputState) async -> Void)?
+        var refusal: (@Sendable (String) async -> Void)?
     }
 
     /// 输入现在发得出去。
@@ -189,6 +194,23 @@ final class ProviderViewerModel {
         channel?.send(.release)
     }
 
+    /// 把目标的界面转四分之一圈。转成了画面会换成新的尺寸；没转成 Provider 回一条 `error`，见 `refused`。
+    func rotate(_ direction: ProviderInputMessage.Turn) {
+        guard canControl, target.has(.rotate) else { return }
+        rotatedAt = Date()
+        send(.rotate(direction))
+    }
+
+    /// 刚发过 `rotate`、这么久之内收到的 `error` 当成没转成（协议 7.3）。别的 `error` 没有可以告诉人的。
+    static let rotateRefusalWindow: TimeInterval = 15
+
+    private func refused() {
+        guard !closed, let rotatedAt, Date().timeIntervalSince(rotatedAt) < Self.rotateRefusalWindow else { return }
+        self.rotatedAt = nil
+        notice = String(localized: "没能旋转：前台的应用可能不支持这个方向。")
+        onChange?()
+    }
+
     // MARK: - 事件
 
     private func handle(_ event: ProviderStreamEvent) {
@@ -201,6 +223,7 @@ final class ProviderViewerModel {
             if let contentSize, contentSize != size {
                 // 目标转了向或换了显示模式：按着的触摸在新画面上已经对不上位置。
                 channel?.send(.release)
+                rotatedAt = nil
             }
             contentSize = size
             displaySize = config.displaySize
