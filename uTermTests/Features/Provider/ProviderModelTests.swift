@@ -315,6 +315,9 @@ final class ProviderViewerModelTests: XCTestCase {
         XCTAssertTrue(session.canPaste)
         XCTAssertFalse(session.prefersDirectTouch)
         XCTAssertTrue(session.pictureCarriesPointer, "Mac 目标的指针画在画面里：界面不再显示本机的")
+        session.externalMeasured(latency: RemoteDesktopLatency(p50Millis: 48, p95Millis: 90), roundTripMillis: 21)
+        XCTAssertEqual(session.statItems.first { $0.kind == .latency }?.value, "48")
+        XCTAssertEqual(session.statItems.first { $0.kind == .network }?.value, "21", "读数条上的网络往返用画面源量到的")
         XCTAssertEqual(session.externalActions, [])
 
         session.send(.move(x: 0.5, y: 0.25))

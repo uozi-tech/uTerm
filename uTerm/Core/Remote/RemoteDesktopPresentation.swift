@@ -144,7 +144,7 @@ extension RemoteDesktopSession {
     /// 读数：延迟放最前（最先要看的是「点一下多久见到结果」），紧接着网络往返对照看是不是链路慢，
     /// 其余是排查用的分项，开着声音时接上声音缓冲。
     var statItems: [RemoteDesktopStat] {
-        RemoteDesktopStat.items(latency: latency, networkMillis: client.roundTripMillis,
+        RemoteDesktopStat.items(latency: latency, networkMillis: externalRoundTripMillis ?? client.roundTripMillis,
                                 video: stats, audio: isAudioOn ? audioStats : nil)
     }
 

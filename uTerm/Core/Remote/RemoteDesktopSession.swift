@@ -123,6 +123,8 @@ final class RemoteDesktopSession {
     @ObservationIgnored private var attachment: RemoteAttachment?
     /// 画面不经 `client` 的连接来（见文件末尾「外部画面源」）。有它时起停、输入、暂停、粘贴都交给它。
     @ObservationIgnored private let external: (any RemoteDesktopExternalSource)?
+    /// 外部画面源自己量出来的网络往返（毫秒），读数里的「网络」一项用它。nil = 没量，或不是外部画面源。
+    private(set) var externalRoundTripMillis: Int?
     /// 外部画面源要告诉人的一句话（没能自动解锁、这样东西贴不过去）。界面接上后用自己的提示条显示。
     @ObservationIgnored var onNote: (@MainActor (String) -> Void)?
     @ObservationIgnored private weak var attachedUpscaler: RemoteDesktopUpscaler?
@@ -1020,7 +1022,8 @@ final class RemoteDesktopSession {
                 if self.stats != snapshot { self.stats = snapshot }
                 let audio = self.audioReceiver.snapshot()
                 if self.audioStats != audio { self.audioStats = audio }
-                if self.latency != latency { self.latency = latency }
+                // 外部画面源的延迟由它自己量了推来（`externalMeasured`），接收端这里没有。
+                if self.external == nil, self.latency != latency { self.latency = latency }
             }
         }
     }
@@ -1575,6 +1578,13 @@ extension RemoteDesktopSession {
         guard info != shown else { return }
         info = shown
         syncUpscalerNominalSize()
+    }
+
+    /// 外部画面源量到的延迟与网络往返。没变就不写，免得读着它的界面白白重算。
+    func externalMeasured(latency measured: RemoteDesktopLatency?, roundTripMillis: Int?) {
+        guard !isStopped else { return }
+        if latency != measured { latency = measured }
+        if externalRoundTripMillis != roundTripMillis { externalRoundTripMillis = roundTripMillis }
     }
 
     func externalNote(_ text: String) {

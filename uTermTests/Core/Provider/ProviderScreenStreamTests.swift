@@ -243,6 +243,55 @@ final class ProviderScreenStreamTests: XCTestCase {
         XCTAssertEqual(sent, ["resize", "fps", "refresh", "pause"], "尺寸没变不重发；连着的输入只发一条 refresh")
     }
 
+    func testLatencyMeterUsesTheShortestRoundTripForTheClockOffset() {
+        var meter = ProviderLatencyMeter()
+        XCTAssertEqual(meter.pingIfDue(now: 100), 1)
+        XCTAssertNil(meter.pingIfDue(now: 101), "两秒一次")
+        meter.frameShown(captureMicros: 600_000_000, now: 100.2)
+        XCTAssertNil(meter.reportIfDue(now: 102), "时钟差还没估出来：不报")
+
+        // 对方的时钟比本机快 500 秒。第一次往返 200 ms，其中回程多堵了 100 ms：估出来的差偏了 50 ms。
+        meter.pong(id: 1, serverMicros: 600_050_000, now: 100.2)
+        // 第二次往返 20 ms，两程对称：估得准，之后以它为准。
+        XCTAssertEqual(meter.pingIfDue(now: 102), 2)
+        meter.pong(id: 2, serverMicros: 602_010_000, now: 102.02)
+        meter.pong(id: 2, serverMicros: 999, now: 103)
+        meter.pong(id: 9, serverMicros: 999, now: 103)
+
+        // 在对方的 602.5 秒取的帧，本机 102.56 秒解出来：60 ms。
+        meter.frameShown(captureMicros: 602_500_000, now: 102.56)
+        meter.frameShown(captureMicros: 602_600_000, now: 102.64)
+        meter.frameShown(captureMicros: 602_700_000, now: 102.90)
+        meter.frameShown(captureMicros: 0, now: 103)
+        meter.frameShown(captureMicros: 1, now: 103)
+        let measure = meter.reportIfDue(now: 103.1)
+        XCTAssertEqual(measure?.latency, RemoteDesktopLatency(p50Millis: 60, p95Millis: 200))
+        XCTAssertEqual(measure?.roundTripMillis, 20)
+        XCTAssertNil(meter.reportIfDue(now: 105), "报过就清空，没有新帧不再报")
+
+        // 本机时钟比估的快了一点：算出负数当 0。
+        meter.frameShown(captureMicros: 604_000_000, now: 103.99)
+        XCTAssertEqual(meter.reportIfDue(now: 105)?.latency?.p50Millis, 0)
+    }
+
+    func testPingFollowsTheFirstFrameAndThePongTurnsCaptureTimesIntoLatency() async throws {
+        let socket = ProviderFakeSocket()
+        let harness = start([.socket(socket)])
+        _ = try await within { await socket.expect("start") }
+        socket.feed(config(epoch: 1))
+        socket.feed(video(seq: 1, key: true))
+        let ping = try await within { await socket.expect("ping") }
+        let id = try XCTUnwrap(ping["id"] as? Int)
+        let now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+        socket.feed(ProviderTestFixture.jsonFrame(type: 7, ["id": id, "us": now]))
+        socket.feed(ProviderTestFixture.frame(type: 3, epoch: 1, seq: 2, capture: now - 40_000, payload: Data([1, 2, 3])))
+        let event = try await within { await harness.sink.wait { if case .measured = $0 { return true } else { return false } } }
+        guard case .measured(let measure) = event, let latency = measure.latency else { return XCTFail("\(event)") }
+        XCTAssertGreaterThanOrEqual(latency.p50Millis, 35)
+        XCTAssertLessThan(latency.p50Millis, 2000, "40 ms 之前取的帧，加上这台机器跑测试的耗时")
+        XCTAssertNotNil(measure.roundTripMillis)
+    }
+
     func testErrorsOpeningTheSessionAreSortedIntoStopOrRetry() async throws {
         XCTAssertEqual(ProviderScreenStream.stopReason(for: .needsAuthorization), .needsAuthorization)
         XCTAssertEqual(ProviderScreenStream.stopReason(for: .needsNewerApp), .needsNewerApp)

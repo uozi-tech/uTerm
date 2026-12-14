@@ -97,6 +97,76 @@ nonisolated enum ProviderStreamEvent: Equatable, Sendable {
     /// 暂停太久被 Provider 关掉，等 `setPaused(false)`。
     case waitingForResume
     case stopped(ProviderStopReason, notice: ProviderStreamNotice?)
+    /// 最近量到的延迟，画面在放时约每秒一次。
+    case measured(ProviderStreamMeasure)
+}
+
+/// 画面的延迟读数：从 Provider 取到这一帧到这里解出来（要先用 `ping` 估出两边时钟的差，协议 6.2），
+/// 以及到 Provider 的网络往返。
+nonisolated struct ProviderStreamMeasure: Equatable, Sendable {
+    var latency: RemoteDesktopLatency?
+    var roundTripMillis: Int?
+}
+
+/// 用 `ping` / `pong` 估两边时钟的差，再把每帧的采集时刻换成端到端延迟。
+///
+/// 时钟差取最近几次里往返最短的那一次算出来的：往返越短，「对方盖时间戳的那一刻在往返正中」这个假设错得越少。
+nonisolated struct ProviderLatencyMeter {
+    private var sentAt: [Int: Double] = [:]
+    private var nextID = 1
+    /// 最近的几次往返（秒）与各自算出的时钟差（对方的时钟减本机的，秒）。
+    private var samples: [(roundTrip: Double, offset: Double)] = []
+    private var latencies: [Double] = []
+    private var lastPing = -Double.infinity
+    private var lastReport = -Double.infinity
+
+    static let pingInterval = 2.0
+    static let reportInterval = 1.0
+    private static let sampleLimit = 8
+    private static let latencyLimit = 240
+
+    /// 该发一次 `ping` 了就返回它的 id，并记下发出的时刻。
+    mutating func pingIfDue(now: Double) -> Int? {
+        guard now - lastPing >= Self.pingInterval else { return nil }
+        lastPing = now
+        let id = nextID
+        nextID += 1
+        // 没等到 `pong` 的不留着：只认最近的两个。
+        sentAt = sentAt.filter { $0.key >= id - 1 }
+        sentAt[id] = now
+        return id
+    }
+
+    mutating func pong(id: Int, serverMicros: UInt64, now: Double) {
+        guard let sent = sentAt.removeValue(forKey: id), now >= sent else { return }
+        let roundTrip = now - sent
+        samples.append((roundTrip, Double(serverMicros) / 1e6 - (sent + roundTrip / 2)))
+        if samples.count > Self.sampleLimit { samples.removeFirst(samples.count - Self.sampleLimit) }
+    }
+
+    /// 一帧解出来了。时钟差还没估出来时不记。
+    mutating func frameShown(captureMicros: UInt64, now: Double) {
+        guard captureMicros > 0, let best = samples.min(by: { $0.roundTrip < $1.roundTrip }) else { return }
+        let latency = now + best.offset - Double(captureMicros) / 1e6
+        // 时钟差估得再准也有几毫秒的误差：算出负数就当 0；大得离谱的是时钟跳了，不记。
+        guard latency < 30 else { return }
+        latencies.append(max(0, latency))
+        if latencies.count > Self.latencyLimit { latencies.removeFirst(latencies.count - Self.latencyLimit) }
+    }
+
+    /// 到了该报的时候返回最近这一段的读数，并清空，下一段重新攒。
+    mutating func reportIfDue(now: Double) -> ProviderStreamMeasure? {
+        guard now - lastReport >= Self.reportInterval, !latencies.isEmpty else { return nil }
+        lastReport = now
+        let sorted = latencies.sorted()
+        latencies.removeAll(keepingCapacity: true)
+        func millis(_ fraction: Double) -> Int {
+            Int((sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * fraction + 0.5))] * 1000).rounded())
+        }
+        let roundTrip = samples.map(\.roundTrip).min().map { Int(($0 * 1000).rounded()) }
+        return ProviderStreamMeasure(latency: RemoteDesktopLatency(p50Millis: millis(0.5), p95Millis: millis(0.95)),
+                                     roundTripMillis: roundTrip)
+    }
 }
 
 nonisolated protocol ProviderStreamSink: Sendable {
@@ -341,6 +411,8 @@ actor ProviderScreenStream {
         var codec: RemoteVideoCodec?
         var parameterSets: [Data] = []
         var awaitingKeyframe = false
+        // 一路连接一份：重连后对方可能换了机器，时钟差要重新估。
+        var meter = ProviderLatencyMeter()
 
         while !isOver {
             let message: ProviderSocketMessage
@@ -390,6 +462,11 @@ actor ProviderScreenStream {
                             served.sawFrame = true
                             await sink.stream(.streaming)
                         }
+                        // 有画面在放才量延迟：`ping` 跟着帧走，静止时不发。
+                        let now = clock().timeIntervalSince1970
+                        meter.frameShown(captureMicros: header.captureMicros, now: now)
+                        if let id = meter.pingIfDue(now: now) { await sendControl(["t": "ping", "id": id]) }
+                        if let measure = meter.reportIfDue(now: now) { await sink.stream(.measured(measure)) }
                     } else if header.epoch == epoch, !awaitingKeyframe {
                         awaitingKeyframe = true
                         await sendControl(["t": "key"])
@@ -398,7 +475,9 @@ actor ProviderScreenStream {
                     await sendControl(["t": "ack", "seq": Int(header.seq)])
                 case .error(let notice):
                     served.notice = served.notice ?? notice
-                case .hello, .stats, .pong, .unknown:
+                case .pong(let id, let serverMicros):
+                    meter.pong(id: id, serverMicros: serverMicros, now: clock().timeIntervalSince1970)
+                case .hello, .stats, .unknown:
                     break
                 }
             }

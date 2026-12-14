@@ -59,6 +59,8 @@ final class ProviderViewerModel {
     private(set) var input: ProviderInputState = .connecting
     /// 自动解锁没成时给用户看的一句话。
     private(set) var notice: String?
+    /// 最近量到的延迟与网络往返。约每秒换一次，界面不直接读它（经 `onChange` 交给远程桌面会话的读数）。
+    @ObservationIgnored private(set) var measure: ProviderStreamMeasure?
     /// 上面这些状态变了。把它接到远程桌面会话上的那一层（`ProviderDesktopSource`）靠它跟着变。
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
 
@@ -237,6 +239,8 @@ final class ProviderViewerModel {
         case .stopped(let reason, let notice):
             phase = .stopped(reason, detail: notice?.message)
             Task { [channel] in await channel?.shutdown() }
+        case .measured(let measure):
+            self.measure = measure
         }
         onChange?()
     }

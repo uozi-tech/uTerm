@@ -177,6 +177,7 @@ final class ProviderDesktopSource: RemoteDesktopExternalSource {
             let text = [ProviderCopy.stopped(reason), detail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
             session.externalStateChanged(streamed ? .ended(text) : .failed(text))
         }
+        session.externalMeasured(latency: viewer.measure?.latency, roundTripMillis: viewer.measure?.roundTripMillis)
         if let notice = viewer.notice {
             viewer.dismissNotice()
             session.externalNote(notice)
