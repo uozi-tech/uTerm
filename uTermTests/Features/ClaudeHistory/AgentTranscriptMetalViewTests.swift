@@ -200,7 +200,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
     /// 字画得重一点（核心补丁 #4，2026-12-13 用户报「字体可以稍微加粗一点点」）：同一页，默认字重比不加时墨多，
     /// 又不是粗一档（多出来的在一成以内）。
     /// 核心最后画的那一帧所有像素的不透明度加起来（墨有多少）。
-    private func alphaSum(_ layer: TranscriptMetalLayer) throws -> Double {
+    private func inkSum(_ layer: TranscriptMetalLayer) throws -> Double {
         let texture = try XCTUnwrap(layer.lastDrawable?.texture)
         let device = try XCTUnwrap(layer.device)
         let rowBytes = texture.width * 4
@@ -215,7 +215,11 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         commands.commit()
         commands.waitUntilCompleted()
         let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
-        return stride(from: 3, to: rowBytes * texture.height, by: 4).reduce(0.0) { $0 + Double(pixels[$1]) }
+        // 墨量：不透明度减去亮度（预乘过的 BGRA）。黑字算满，浅灰的底（代码块、表头，现在是不透明的）几乎不算。
+        return stride(from: 0, to: rowBytes * texture.height, by: 4).reduce(0.0) { total, i in
+            let brightness = (Double(pixels[i]) + Double(pixels[i + 1]) + Double(pixels[i + 2])) / 3
+            return total + max(Double(pixels[i + 3]) - brightness, 0)
+        }
     }
 
     func testGlyphWeightDrawsSlightlyHeavierText() async throws {
@@ -229,7 +233,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
             let layout = AgentTranscriptLayout(items: items(answers: 2))
             view.setMarkdown(AgentTranscriptDocument(rows: layout.rows).markdown, isNewDocument: true, scrollsToEnd: true)
             try await Task.sleep(for: .milliseconds(300))
-            return try alphaSum(view.canvasLayer)
+            return try inkSum(view.canvasLayer)
         }
         let plain = try await ink(weight: 0)
         let heavier = try await ink(weight: AgentTranscriptMetalView.defaultGlyphWeight)

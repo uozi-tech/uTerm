@@ -734,6 +734,20 @@ final class AgentTranscriptMetalView: NSView {
             }
             return result
         }
+        // 半透明的灰底先叠到这一栏的底色上变成不透明的：核心画表头是一块圆角加一块方的，两块重叠的那一截会深一档。
+        func solid(_ color: NSColor) -> mdcore_color {
+            var result = mdcore_color(r: 0, g: 0, b: 0, a: 255)
+            appearance.performAsCurrentDrawingAppearance {
+                guard let top = color.usingColorSpace(.sRGB), let under = NSColor(UD.card).usingColorSpace(.sRGB) else { return }
+                let a = top.alphaComponent
+                func byte(_ over: CGFloat, _ base: CGFloat) -> UInt8 {
+                    UInt8((min(max(over * a + base * (1 - a), 0), 1) * 255).rounded())
+                }
+                result = mdcore_color(r: byte(top.redComponent, under.redComponent), g: byte(top.greenComponent, under.greenComponent),
+                                      b: byte(top.blueComponent, under.blueComponent), a: 255)
+            }
+            return result
+        }
         var style = mdcore_style()
         style.body_size = Double(size)
         style.line_height = 1.5
@@ -742,9 +756,9 @@ final class AgentTranscriptMetalView: NSView {
         style.text = resolved(.labelColor)
         style.secondary = resolved(.secondaryLabelColor)
         style.link = resolved(.linkColor)
-        style.code_background = resolved(.quaternarySystemFill)
+        style.code_background = solid(.quaternarySystemFill)
         style.code_border = resolved(NSColor(UD.border))
-        style.code_block = resolved(.quinarySystemFill)
+        style.code_block = solid(.quinarySystemFill)
         style.rule = resolved(.separatorColor)
         style.quote_bar = resolved(.tertiaryLabelColor)
         style.selection = resolved(.selectedTextBackgroundColor)

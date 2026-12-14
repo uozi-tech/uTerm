@@ -18,22 +18,27 @@ struct AgentTranscriptMetalMessages: View {
 
     var body: some View {
         // 读这几样，条目变了（往前加页、接上新消息、对上了子代理的记录）、读取的状态变了、要滚到命中那一条时 SwiftUI 才来更新。
-        AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items,
-                                          subagentCount: transcript.subagentLinks.count,
-                                          edges: Self.edges(of: transcript),
-                                          highlightedItemID: transcript.highlightedItemID,
-                                          focusGeneration: transcript.focusGeneration,
-                                          control: control, onOpenSubagent: onOpenSubagent)
-            .overlay(alignment: .bottom) {
-                if transcript.hasNewBelow {
-                    AgentNewMessagesPill {
-                        transcript.setFollowsTail(true)
-                        control.view?.scrollToEnd()
-                    }
-                    .padding(.bottom, 12)
-                    .transition(.opacity)
+        ZStack(alignment: .bottom) {
+            AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items,
+                                              subagentCount: transcript.subagentLinks.count,
+                                              edges: Self.edges(of: transcript),
+                                              highlightedItemID: transcript.highlightedItemID,
+                                              focusGeneration: transcript.focusGeneration,
+                                              control: control, onOpenSubagent: onOpenSubagent)
+                #if os(iOS)
+                // 字滚到 Home 条下面（同之前的 SwiftUI 列表），不在底下空一截；视图自己按安全区留出最后一行的位置。
+                .ignoresSafeArea(.container, edges: .bottom)
+                #endif
+            // 胶囊在安全区里面。
+            if transcript.hasNewBelow {
+                AgentNewMessagesPill {
+                    transcript.setFollowsTail(true)
+                    control.view?.scrollToEnd()
                 }
+                .padding(.bottom, 12)
+                .transition(.opacity)
             }
+        }
     }
 
     /// 最上、最下那一行，照现在的记录（`AgentTranscriptLoadEarlier`、`AgentTranscriptLoadLater`、没有可显示的消息）。

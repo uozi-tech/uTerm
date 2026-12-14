@@ -176,7 +176,7 @@ enum AgentTranscriptArtDrawing {
             return
         }
         let box = CGRect(x: x, y: middle - button.height / 2, width: button.width, height: button.height)
-        fillRounded(box.insetBy(dx: 0.5, dy: 0.5), radius: 6, UD.fillSoft)
+        // 只描边、不垫灰底（同记录里别的块）。
         strokeRounded(box.insetBy(dx: 0.5, dy: 0.5), radius: 6, UD.border, width: 1)
         var inner = box.minX + 10
         if let icon = pieces.icon {
@@ -267,9 +267,10 @@ enum AgentTranscriptArtDrawing {
                     title = NSAttributedString()
                     icon = Self.symbol("ellipsis", size: 13, weight: .semibold, color: TranscriptPlatform.color(UD.text3))
                 } else {
-                    title = Self.text(art.title, TranscriptPlatform.systemFont(size: 12, weight: .medium), UD.text)
+                    // 按钮的字、图标都淡一档（2026-12-14 用户定：「加载更早的消息」要浅一点）。
+                    title = Self.text(art.title, TranscriptPlatform.systemFont(size: 12, weight: .medium), UD.text2)
                     if !art.symbol.isEmpty {
-                        icon = Self.symbol(art.symbol, size: 10.5, weight: .semibold, color: TranscriptPlatform.color(UD.text2))
+                        icon = Self.symbol(art.symbol, size: 10.5, weight: .semibold, color: TranscriptPlatform.color(UD.text3))
                     }
                 }
                 if !art.subtitle.isEmpty {

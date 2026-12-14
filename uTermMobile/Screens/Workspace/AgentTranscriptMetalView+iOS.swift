@@ -8,8 +8,10 @@ import UIKit
 /// Mac 的同名视图在 `AgentTranscriptMetalView.swift`，接口相同）。
 ///
 /// `UIScrollView` 的内容坐标就是核心的文档坐标：页面顶（`mdcore_page_area` 的 top）不一定是 0，用负的顶部内边距
-/// 让最顶上的位置就是页面顶。和视口一样大的 `CAMetalLayer`（`TranscriptPageCanvas`）放在内容里、跟着滚动挪，
-/// 核心往里画当前那一屏。点按：链接打开、可展开的行展开、代码块右上角露出「拷贝」；长按选字（拖着改选区），
+/// 让最顶上的位置就是页面顶。和视口一样大的 `CAMetalLayer`（`TranscriptPageCanvas`）盖在滚动视图上面、不跟着挪，
+/// 核心往里画当前那一屏。（放在内容里跟着挪的话，画布的位置当拍就变、画面晚一拍才到，滚动时字来回抖；滚到的位置
+/// 不在整像素上时整块画面还被重采样、发糊。2026-12-14 用户在 Duo 上报。）视图伸到底部安全区里（Home 条下面），
+/// 能读的高是去掉那一截的，滚到底时最后一行停在 Home 条上面。点按：链接打开、可展开的行展开、代码块右上角露出「拷贝」；长按选字（拖着改选区），
 /// 松手弹出拷贝 / 全选。比一栏宽的表格、长代码行横着拖就横着滚那一块。读屏照文档给的各项挂成元素。
 final class AgentTranscriptMetalView: UIView {
     nonisolated static let defaultGlyphWeight = 0.25
@@ -36,6 +38,7 @@ final class AgentTranscriptMetalView: UIView {
     private var sideways: [mdcore_scrolling_code] = []
     private var sidewaysWindow: ClosedRange<CGFloat>?
     private var sidewaysPan: (id: Int, start: CGFloat)?
+    private let sidewaysCoast = TranscriptCoast()
     private var documentGeneration = 0
     private var accessibilityCache: (generation: Int, elements: [TranscriptAccessibilityElement])?
     private var accessibilityElementsByID: [String: TranscriptAccessibilityElement] = [:]
@@ -94,8 +97,10 @@ final class AgentTranscriptMetalView: UIView {
         mark.addSubview(bar)
         mark.clipsToBounds = true
         scrollView.addSubview(mark)
-        scrollView.addSubview(canvas)
-        scrollView.addSubview(codeCopy)
+        canvas.frame = bounds
+        canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(canvas)
+        addSubview(codeCopy)
         codeCopy.onCopy = { [weak self] id in self?.copyCode(id) }
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
@@ -241,7 +246,10 @@ final class AgentTranscriptMetalView: UIView {
     // MARK: 排版与画帧
 
     private var scrollY: CGFloat { scrollView.contentOffset.y }
-    private var visibleHeight: CGFloat { scrollView.bounds.height }
+    /// 能读的高：视口去掉底部安全区（Home 条）那一截。画布照整个视口画。
+    private var visibleHeight: CGFloat { max(scrollView.bounds.height - bottomInset, 1) }
+    private var bottomInset: CGFloat { safeAreaInsets.bottom }
+    private var laidOutBottomInset: CGFloat = -1
     private var hasPageToDraw: Bool { hasDocument && window != nil && bounds.width > 0 && bounds.height > 0 }
     private var columnPadding: CGFloat { AgentTranscriptStyle.platform.columnPadding }
     private var columnWidth: CGFloat { max(min(780, bounds.width - columnPadding * 2), 1) }
@@ -261,8 +269,7 @@ final class AgentTranscriptMetalView: UIView {
     }
 
     private func placeCanvas() {
-        let frame = CGRect(x: 0, y: scrollY, width: bounds.width, height: bounds.height)
-        if canvas.frame != frame { canvas.frame = frame }
+        if canvas.frame != bounds { canvas.frame = bounds }
     }
 
     private func setNeedsDraw() {
@@ -274,13 +281,17 @@ final class AgentTranscriptMetalView: UIView {
     private func updatePageArea() {
         var top = 0.0, height = 0.0
         _ = mdcore_page_area(ctx, &top, &height)
-        guard top != pageTop || height != pageHeight || scrollView.contentSize.width != bounds.width else { return }
+        guard top != pageTop || height != pageHeight || scrollView.contentSize.width != bounds.width
+            || laidOutBottomInset != bottomInset else { return }
         let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && isAtEnd
         pageTop = top
         pageHeight = height
+        laidOutBottomInset = bottomInset
         isScrollingItself = true
         scrollView.contentInset = UIEdgeInsets(top: -top, left: 0, bottom: 0, right: 0)
-        scrollView.contentSize = CGSize(width: bounds.width, height: top + max(height, visibleHeight, 1))
+        scrollView.verticalScrollIndicatorInsets.bottom = bottomInset
+        scrollView.contentSize = CGSize(width: bounds.width,
+                                        height: top + max(height + bottomInset, scrollView.bounds.height, 1))
         isScrollingItself = false
         placeCanvas()
         placeMark()
@@ -335,6 +346,11 @@ final class AgentTranscriptMetalView: UIView {
             scroll(to: drawn)
             if abs(drawn - scrollY) > 0.5 { setNeedsDraw() }
         }
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        updatePageArea()
     }
 
     override func layoutSubviews() {
@@ -399,11 +415,25 @@ final class AgentTranscriptMetalView: UIView {
     @objc private func pannedSideways(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
+            sidewaysCoast.stop()
             let point = gesture.location(in: scrollView)
             sidewaysPan = sidewaysBlock(at: point).map { ($0.id, CGFloat($0.scroll_x)) }
         case .changed:
             guard let pan = sidewaysPan else { return }
             scrollSideways(id: pan.id, to: pan.start - gesture.translation(in: scrollView).x)
+        case .ended:
+            // 松手照速度滑一段，减速同 `UIScrollView` 的默认值（之前松手就停，用户嫌卡）。
+            if let pan = sidewaysPan {
+                let id = pan.id
+                sidewaysCoast.start(velocity: -gesture.velocity(in: scrollView).x) { [weak self] step in
+                    guard let self, let block = sideways.first(where: { $0.id == id }) else { return false }
+                    let from = CGFloat(block.scroll_x)
+                    scrollSideways(id: id, to: from + step)
+                    let now = sideways.first(where: { $0.id == id }).map { CGFloat($0.scroll_x) } ?? from
+                    return abs(now - from) > 0.01
+                }
+            }
+            sidewaysPan = nil
         default:
             sidewaysPan = nil
         }
@@ -543,8 +573,9 @@ final class AgentTranscriptMetalView: UIView {
             codeCopy.hide()
             return
         }
+        // 按钮盖在画布上面（自己的坐标），滚动时收起，所以按当时的位置摆一次就行。
         let size = codeCopy.intrinsicContentSize
-        codeCopy.show(id: block.id, frame: CGRect(x: block.x + block.width - size.width - 8, y: block.y + 6,
+        codeCopy.show(id: block.id, frame: CGRect(x: block.x + block.width - size.width - 8, y: block.y + 6 - scrollY,
                                                   width: size.width, height: size.height))
     }
 
@@ -573,6 +604,15 @@ final class AgentTranscriptMetalView: UIView {
             func byte(_ value: CGFloat) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
             return mdcore_color(r: byte(r), g: byte(g), b: byte(b), a: byte(a))
         }
+        // 半透明的灰底先叠到这一栏的底色上变成不透明的：核心画表头是一块圆角加一块方的，两块重叠的那一截会深一档
+        // （2026-12-14 用户报表头上下两种灰）。
+        func solid(_ color: UIColor) -> mdcore_color {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
+            color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+            UIColor(UD.card).resolvedColor(with: traits).getRed(&br, green: &bg, blue: &bb, alpha: &ba)
+            return resolved(UIColor(red: r * a + br * (1 - a), green: g * a + bg * (1 - a), blue: b * a + bb * (1 - a), alpha: 1))
+        }
         var style = mdcore_style()
         style.body_size = Double(size)
         style.line_height = 1.5
@@ -581,9 +621,9 @@ final class AgentTranscriptMetalView: UIView {
         style.text = resolved(.label)
         style.secondary = resolved(.secondaryLabel)
         style.link = resolved(.link)
-        style.code_background = resolved(.tertiarySystemFill)
+        style.code_background = solid(.tertiarySystemFill)
         style.code_border = resolved(UIColor(UD.border))
-        style.code_block = resolved(.quaternarySystemFill)
+        style.code_block = solid(.quaternarySystemFill)
         style.rule = resolved(.separator)
         style.quote_bar = resolved(.tertiaryLabel)
         style.selection = resolved(UIColor.tintColor.withAlphaComponent(0.25))
@@ -681,6 +721,45 @@ extension AgentTranscriptMetalView: UIGestureRecognizerDelegate {
         }
         let velocity = pan.velocity(in: scrollView)
         return abs(velocity.x) > abs(velocity.y) && sidewaysBlock(at: pan.location(in: scrollView)) != nil
+    }
+}
+
+/// 松手后的惯性：每一拍按速度挪一段，速度照 `UIScrollView.DecelerationRate.normal`（每毫秒 0.998）衰减；
+/// `step` 返回 false（到头了）或速度够小就停。
+private final class TranscriptCoast: NSObject {
+    private var link: CADisplayLink?
+    private var velocity: CGFloat = 0
+    private var last: CFTimeInterval = 0
+    private var step: ((CGFloat) -> Bool)?
+
+    func start(velocity: CGFloat, step: @escaping (CGFloat) -> Bool) {
+        stop()
+        guard abs(velocity) > 60 else { return }
+        self.velocity = velocity
+        self.step = step
+        last = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        step = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let elapsed = min(max(now - last, 0), 0.05)
+        last = now
+        let distance = velocity * CGFloat(elapsed)
+        velocity *= pow(0.998, CGFloat(elapsed * 1000))
+        guard abs(velocity) > 20, step?(distance) == true else {
+            stop()
+            return
+        }
     }
 }
 

@@ -137,6 +137,106 @@ final class AgentTranscriptMetalMobileTests: XCTestCase {
     }
 }
 
+extension AgentTranscriptMetalMobileTests {
+    /// 读回核心最后画的那一帧（BGRA，带不透明度）。
+    private func frame(_ layer: TranscriptMetalLayer) throws -> (bytes: [UInt8], width: Int, height: Int) {
+        let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
+        let device = try XCTUnwrap(layer.device)
+        let rowBytes = texture.width * 4
+        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
+        let queue = try XCTUnwrap(device.makeCommandQueue())
+        let commands = try XCTUnwrap(queue.makeCommandBuffer())
+        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                  destinationBytesPerImage: rowBytes * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
+        return (Array(UnsafeBufferPointer(start: pixels, count: rowBytes * texture.height)), texture.width, texture.height)
+    }
+
+    /// 挂一个视图、喂一篇 Markdown，等第一帧画完。
+    private func mounted(_ markdown: String, size: CGSize = CGSize(width: 390, height: 700), bottomInset: CGFloat = 0,
+                         toEnd: Bool = false) async throws -> (UIWindow, AgentTranscriptMetalView) {
+        TranscriptMetalLayer.readableForTests = true
+        addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
+        let (window, host) = MobileProbeWindow.make(size: size, rootView: Color.clear)
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        if bottomInset > 0 {
+            host.safeAreaRegions = .all
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        }
+        let view = AgentTranscriptMetalView(frame: CGRect(origin: .zero, size: size))
+        host.view.addSubview(view)
+        host.view.layoutIfNeeded()
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: toEnd)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while view.firstFrameTime == nil || !view.frameIsCurrent, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        return (window, view)
+    }
+
+    /// 表头的灰底一个色（2026-12-14 用户报：核心画表头是一块圆角加一块方的，半透明的灰两块叠的那一截深一档）。
+    func testTableHeaderIsOneShade() async throws {
+        let body = String(repeating: "x", count: 30)
+        let (_, view) = try await mounted("开头\n\n| 表头 |\n|---:|\n| \(body) |\n| \(body) |\n")
+        let (bytes, width, height) = try frame(view.canvasLayer)
+        let scale = Double(width) / Double(view.bounds.width)
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(bytes[(y * width + x) * 4 ..< (y * width + x) * 4 + 4]) }
+        // 「开头」右边、表头的字左边（表头右对齐）：这一竖排从上往下第一个有墨的是表格的上边框，下面是空的灰底。
+        let x = Int(80 * scale)
+        var top: Int?
+        for y in 0 ..< height where pixel(x, y)[3] > 0 {
+            top = y
+            break
+        }
+        let start = try XCTUnwrap(top, "没画出表格")
+        // 边框下面 3 点（只有圆角那一块）和 20 点（两块重叠处）。
+        let near = pixel(x, start + Int(3 * scale)), far = pixel(x, start + Int(20 * scale))
+        XCTAssertGreaterThan(near[3], 0, "量到的不是表头的灰底")
+        XCTAssertEqual(near, far, "表头上下两种灰")
+    }
+
+    /// 画布盖在滚动视图上、不跟着挪，落在整像素上（2026-12-14 用户报：滚动时字抖、发糊）。
+    func testCanvasStaysPutWhileScrolling() async throws {
+        let text = (0..<80).map { "第 \($0) 段：一些正文。" }.joined(separator: "\n\n")
+        let (_, view) = try await mounted(text)
+        let scroll = try XCTUnwrap(view.subviews.first { $0 is UIScrollView } as? UIScrollView)
+        let canvas = try XCTUnwrap(view.subviews.first { $0.layer is TranscriptMetalLayer })
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + 333.37), animated: false)
+        XCTAssertEqual(canvas.frame, view.bounds, "画布跟着滚动挪了")
+    }
+
+    /// 视图伸到 Home 条下面，滚到底时最后一行停在 Home 条上面（2026-12-14 用户报：底部莫名留白）。
+    func testLastLineClearsTheHomeIndicator() async throws {
+        let text = (0..<80).map { "第 \($0) 段：一些正文。" }.joined(separator: "\n\n") + "\n\n最后一句 Zebra。"
+        let (_, view) = try await mounted(text, bottomInset: 34, toEnd: true)
+        // 真机上系统自己还有一截 Home 条，加在一起。
+        let inset = view.safeAreaInsets.bottom
+        XCTAssertGreaterThanOrEqual(inset, 34)
+        let canvas = try XCTUnwrap(view.subviews.first { $0.layer is TranscriptMetalLayer })
+        XCTAssertEqual(canvas.frame.height, view.bounds.height, "画布要画满到底")
+        XCTAssertTrue(view.isAtEnd)
+        let scroll = try XCTUnwrap(view.subviews.first { $0 is UIScrollView } as? UIScrollView)
+        let (bytes, width, height) = try frame(view.canvasLayer)
+        // 最后一行的字在 Home 条上面：底下 34 点里没有墨，往上一截有。
+        let scale = Double(height) / Double(view.bounds.height)
+        func inked(_ fromPoint: Double, _ toPoint: Double) -> Bool {
+            for y in Int(fromPoint * scale) ..< min(Int(toPoint * scale), height) {
+                for x in stride(from: 0, to: width, by: 2) where bytes[(y * width + x) * 4 + 3] > 0 { return true }
+            }
+            return false
+        }
+        XCTAssertFalse(inked(view.bounds.height - inset, view.bounds.height), "最后一行压在 Home 条下面")
+        XCTAssertTrue(inked(view.bounds.height - inset - 60, view.bounds.height - inset), "最后一行离 Home 条太远（底下留白）：\(scroll.contentOffset)")
+    }
+}
+
 private extension UIWindow {
     func convertFromScreenCoordinates(_ rect: CGRect) -> CGRect {
         convert(rect, from: screen.coordinateSpace)
