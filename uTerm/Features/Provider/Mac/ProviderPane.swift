@@ -1,0 +1,215 @@
+import AppKit
+import SwiftUI
+import UDesignKit
+
+/// 欢迎窗口里的「Provider」：各个 Provider 给这台设备列出的目标，一个 Provider 一段，一个目标一张卡片，
+/// 点卡片打开它的屏幕窗口。添加、重新授权、移除 Provider 在「设置 › 远程控制」里。
+struct ProviderPane: View {
+    @Environment(ProviderDirectory.self) private var directory
+    @Environment(\.openWindow) private var openWindow
+    @State private var refreshing = false
+
+    var body: some View {
+        Group {
+            if directory.accounts.isEmpty {
+                ProviderPaneEmptyState(onAdd: openSettings)
+            } else {
+                VStack(spacing: 0) {
+                    header
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 22) {
+                            ForEach(directory.sections) { section in
+                                sectionView(section)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(UD.panel)
+        // 目录自己按间隔限流（协议第 4 节：至多每 60 秒一次）。
+        .task { await directory.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await directory.refresh() }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("Provider", comment: "设置分组：提供远程目标的服务")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(UD.text4)
+                .tracking(0.3)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            UDRefreshButton(isRefreshing: refreshing, size: 22, label: Text("刷新列表")) { refresh() }
+                .help(Text("刷新列表"))
+            UDIconButton(systemImage: "gearshape") { openSettings() }
+                .help(Text("管理 Provider：添加、重新授权或移除。"))
+                .accessibilityLabel(Text("管理 Provider"))
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 16)
+        .frame(height: 44)
+    }
+
+    private func sectionView(_ section: ProviderDirectory.Section) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(section.account.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(UD.text)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if section.unreachable || directory.problems[section.account.id] != nil {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(UD.caution)
+                        .help(directory.problems[section.account.id]
+                              ?? String(localized: "连不上这个 Provider，列出的是上次取到的目标。"))
+                }
+                Spacer(minLength: 0)
+            }
+            if section.rows.isEmpty {
+                Text("这个 Provider 没有给这台设备列出任何目标。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(UD.text3)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 320), spacing: 12, alignment: .top)],
+                          alignment: .leading, spacing: 12) {
+                    ForEach(section.rows) { row in
+                        ProviderTargetCard(row: row) { open(row) }
+                            .contextMenu {
+                                Button("打开") { open(row) }.disabled(!row.canOpen)
+                                Divider()
+                                Button("刷新列表") { refresh() }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    private func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
+        Task {
+            await directory.refresh(force: true)
+            refreshing = false
+        }
+    }
+
+    private func open(_ row: ProviderDirectory.Row) {
+        guard row.canOpen else { return }
+        openWindow(value: ProviderViewerWindowID(rowID: row.id))
+    }
+
+    private func openSettings() {
+        UserDefaults.standard.set(SettingsSection.remote.rawValue, forKey: SettingsTabSelection.key)
+        openWindow(id: SettingsWindow.id)
+    }
+}
+
+/// 一个目标的卡片：种类图标、名字、分组与说明、状态。打不开的灰掉，点了没反应。
+private struct ProviderTargetCard: View {
+    let row: ProviderDirectory.Row
+    let onOpen: () -> Void
+
+    @State private var hover = false
+
+    private var symbol: String {
+        switch row.target.knownKind {
+        case .mac: return "desktopcomputer"
+        case .iosVM: return "iphone"
+        case nil: return "questionmark.square.dashed"
+        }
+    }
+
+    /// 分组与说明并成一行。都没有时这一行也留着：同一排的卡片要一样高。
+    private var subtitle: String {
+        [row.target.group, row.target.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: UD.Layout.cardRadius, style: .continuous)
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsListIcon.symbol(symbol, row.canOpen ? UD.accent : UD.text4)
+                Text(row.target.name)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(UD.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.top, 12)
+                Text(verbatim: subtitle.isEmpty ? " " : subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(UD.text3)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.top, 2)
+                    .accessibilityHidden(subtitle.isEmpty)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(row.canOpen ? UD.success : UD.text4)
+                        .frame(width: 6, height: 6)
+                    Text(row.status)
+                        .font(.system(size: 12))
+                        .foregroundStyle(UD.text3)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.top, 10)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background { shape.fill(hover && row.canOpen ? UD.panelHover : UD.fillFaint) }
+            .overlay { shape.strokeBorder(UD.border, lineWidth: 1) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.udPlain)
+        .disabled(!row.canOpen)
+        .opacity(row.canOpen ? 1 : 0.55)
+        .onHover { hover = $0 }
+        // 状态带着 Provider 给的原因时一行放不下：悬停看全文。
+        .help(row.canOpen ? row.target.detail ?? "" : row.status)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 还没添加任何 Provider。
+private struct ProviderPaneEmptyState: View {
+    let onAdd: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Image(systemName: "server.rack")
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(UD.text4)
+            Text("还没有添加 Provider")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(UD.text)
+                .padding(.top, 16)
+            Text("Provider 是一个网络服务，列出你可以远程查看和控制的 Mac 与 iOS 虚拟机。添加之后，它给你的目标会出现在这里。")
+                .font(.system(size: 12.5))
+                .foregroundStyle(UD.text3)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .frame(maxWidth: 380)
+                .padding(.top, 8)
+            Text(ProviderCopy.trustNotice)
+                .font(.system(size: 12))
+                .foregroundStyle(UD.text4)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .frame(maxWidth: 380)
+                .padding(.top, 10)
+            UDButton(title: String(localized: "添加 Provider…"), style: .primary, systemImage: "plus", action: onAdd)
+                .padding(.top, 22)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+    }
+}

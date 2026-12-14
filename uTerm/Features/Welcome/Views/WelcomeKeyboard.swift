@@ -60,11 +60,12 @@ nonisolated enum WelcomeKeymap {
 
 // MARK: - 侧栏可导航条目顺序（纯函数，便于单测）
 
-/// 侧栏一个可键盘跳转的目标：某个主机分区，或「快捷命令」/「我的 Mac」/「VPN」面板。
+/// 侧栏一个可键盘跳转的目标：某个主机分区，或「快捷命令」/「我的 Mac」/「Provider」/「VPN」面板。
 nonisolated enum WelcomeNavTarget: Hashable, Sendable {
     case section(NavSection)
     case quickCommands
     case remoteMacs
+    case providers
     case vpns
 }
 
@@ -85,6 +86,7 @@ nonisolated enum WelcomeSidebarNav {
         if ungroupedCount > 0 { result.append(.section(.ungrouped)) }
         result.append(.quickCommands)
         result.append(.remoteMacs)
+        result.append(.providers)
         // 前置 VPN 不往前摆：还没有 VPN 时侧栏不出这一项（从主机表单的「前置 VPN」新建）。
         if showsVPNs { result.append(.vpns) }
         return result

@@ -29,7 +29,7 @@ private struct ProviderSettingsContent: View {
 
     var body: some View {
         SettingsGroup(title: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
-                      footer: String(localized: "Provider 是一项服务：它告诉 uTerm 你可以控制哪些远程设备，并转送它们的画面和你的输入。添加后它的目标出现在「我的 Mac」里。每台设备各自授权，移除时会通知 Provider 撤销这台设备。")) {
+                      footer: String(localized: "Provider 是一项服务：它告诉 uTerm 你可以控制哪些远程设备，并转送它们的画面和你的输入。添加后它的目标出现在「Provider」页里。每台设备各自授权，移除时会通知 Provider 撤销这台设备。")) {
             ForEach(directory.accounts) { account in
                 accountRow(account)
                 if let problem = directory.problems[account.id] {

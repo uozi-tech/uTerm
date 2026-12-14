@@ -163,9 +163,14 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
     `ProviderFrame` / `ProviderScreenStream`（`framed-ws-v1`：从 avcC / hvcC 取参数集交给 `RemoteVideoDecoder`，按关闭码决定重连）、
     `ProviderInput`（`input-v1`；键一律先归成虚拟键码再经 `ProviderKeyCode` 变成 `KeyboardEvent.code`）、`ProviderSocket`
     （握手不带 `Origin` / Cookie，凭据只在子协议里）。界面模型 `Features/Provider/`：`ProviderDirectory`（账户与目录、添加与移除、
-    打开可控制目标前的本机验证）、`ProviderEnrollment`、`ProviderViewerModel`、`ProviderCopy`（状态与错误的文案，认识的错误码用自己的翻译）。
-    视图各写：Mac 在 `Features/Provider/Mac/`（mac-only，新文件要进 iOS 的排除表），iOS 在 `uTermMobile/Screens/Provider/`；
-    **别把它接到 `RemoteDesktopSession` / `RemoteMacClient` 上**，那是另一种传输。公开仓库里不写任何具体 Provider 的名字、域名。
+    打开可控制目标前的本机验证）、`ProviderEnrollment`、`ProviderViewerModel`（一次查看的会话、画面、输入）、`ProviderCopy`
+    （状态与错误的文案，认识的错误码用自己的翻译）。**屏幕界面不另写**：`ProviderDesktopSource` 实现
+    `RemoteDesktopExternalSource`，把画面与状态推给一个 `RemoteDesktopSession`（它的 `client` 是 `RemoteMacClient.standIn`，
+    只是个名字、从不建连），两端直接用远程桌面的窗口 / 页面、画布和键盘条；`ProviderDesktopInputTranslator` 把
+    `RemoteDesktopInput` 翻成 `input-v1`（补修饰键、左键当手指、滚动当拖动）。远程桌面界面里要给这类目标加东西时走
+    `session.isExternal` / `externalActions` / `prefersDirectTouch` / `onNote`，别在视图里认 Provider 的类型。
+    目标列表各占一页、一个目标一张卡片：Mac 是欢迎窗口侧栏的「Provider」（`Features/Provider/Mac/ProviderPane`，mac-only，
+    新文件要进 iOS 的排除表），iOS 是底部的「Provider」标签（`uTermMobile/Screens/Provider/`）。公开仓库里不写任何具体 Provider 的名字、域名。
     核对：`Provider*Tests`；`ProviderInteropTests`（要一个在跑的 Provider）与 `ProviderFrameTests.testRecordedSamplesDecodeWhenPresent`
     （要真机样本）平时跳过，文件头写了怎么喂。
   - 快捷命令 / 并行执行 / Agent：`QuickCommandLogic` + `QuickCommandStore`；`ParallelRunModel` / `ParallelRunTypes` /

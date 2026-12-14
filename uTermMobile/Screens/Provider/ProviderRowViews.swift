@@ -57,35 +57,33 @@ extension ProviderRow where Trailing == EmptyView {
     }
 }
 
-/// 打开查看器时向 Provider 要的画面参数。
-enum ProviderViewerOptions {
-    static func current() -> ProviderStreamOptions {
-        var options = ProviderStreamOptions()
-        options.box = screenPixels()
-        // 蜂窝网络、个人热点这类按流量计费的路上降帧率、限码率，免得看一会儿就用掉大把流量。
-        if ProviderNetworkPath.shared.isExpensive {
-            options.maxFps = 30
-            options.bitrateBps = 2_500_000
-        } else {
-            options.maxFps = 60
-        }
+/// 打开目标时向 Provider 要多大、多快的画面。
+enum ProviderViewerStream {
+    /// 本机屏幕的原生像素（长边、短边）与最高刷新率：Provider 按它缩放、不放大，横竖转屏都够用。
+    static func screenLimits() -> (long: Int, short: Int, fps: Int) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let screen = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen
+        let pixels = screen?.nativeBounds.size ?? CGSize(width: 1080, height: 1920)
+        let long = Int(max(pixels.width, pixels.height).rounded())
+        let short = Int(min(pixels.width, pixels.height).rounded())
+        return (long, short, screen?.maximumFramesPerSecond ?? 60)
+    }
+
+    /// 蜂窝网络、个人热点这类按流量计费的路上降帧率、限码率，免得看一会儿就用掉大把流量。
+    nonisolated static func adjusted(_ options: ProviderStreamOptions, expensive: Bool) -> ProviderStreamOptions {
+        guard expensive else { return options }
+        var options = options
+        options.maxFps = min(options.maxFps, expensiveMaxFps)
+        options.bitrateBps = options.bitrateBps == 0 ? expensiveBitrate : min(options.bitrateBps, expensiveBitrate)
         return options
     }
 
-    private static func screenPixels() -> ProviderPixelSize? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let screen = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen else {
-            return nil
-        }
-        let width = Int((screen.bounds.width * screen.scale).rounded())
-        let height = Int((screen.bounds.height * screen.scale).rounded())
-        guard width > 0, height > 0 else { return nil }
-        return ProviderPixelSize(width: width, height: height)
-    }
+    nonisolated static let expensiveMaxFps = 30
+    nonisolated static let expensiveBitrate = 2_500_000
 }
 
 /// 当前网络路径是不是按流量计费的。`NWPathMonitor` 要等第一次回调才有结果，所以常驻一个，
-/// 主机页的 Provider 分组一出现就让它开始监听，点开目标时已经有答案。
+/// Provider 页一出现就让它开始监听，点开目标时已经有答案。
 nonisolated final class ProviderNetworkPath: @unchecked Sendable {
     static let shared = ProviderNetworkPath()
 

@@ -33277,6 +33277,328 @@
         }
       }
     },
+    "%lld 个目标" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld أهداف"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld هدفًا"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld هدف"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld هدف"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld هدفان"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld هدف"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Ziel"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Ziele"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld target"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld targets"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld destino"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld destinos"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cible"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cibles"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld destinazione"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld destinazioni"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のターゲット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대상 %lld개"
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld doel"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld doelen"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cele"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld celów"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cel"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld celu"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld destino"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld destinos"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld цели"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld целей"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld цель"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld цели"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mål"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mål"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld hedef"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld hedef"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld цілі"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld цілей"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld ціль"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld цілі"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld mục tiêu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個目標"
+          }
+        }
+      }
+    },
     "%lld 个终端保持连接" : {
       "localizations" : {
         "ar" : {
@@ -66315,7 +66637,220 @@
         }
       }
     },
+    "Provider 是一个网络服务，列出你可以远程查看和控制的 Mac 与 iOS 虚拟机。添加之后，它给你的目标会出现在这里。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider خدمة شبكية تسرد أجهزة Mac وأجهزة iOS الافتراضية التي يمكنك عرضها والتحكم فيها عن بُعد. بعد إضافته تظهر أهدافه هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Provider ist ein Netzwerkdienst, der die Macs und virtuellen iOS-Maschinen auflistet, die du aus der Ferne ansehen und steuern kannst. Nach dem Hinzufügen erscheinen seine Ziele hier."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Provider is a network service that lists the Macs and iOS virtual machines you can view and control remotely. Once you add one, its targets appear here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider es un servicio de red que muestra los Mac y las máquinas virtuales de iOS que puedes ver y controlar de forma remota. Una vez agregado, sus destinos aparecen aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider est un service réseau qui liste les Mac et les machines virtuelles iOS que vous pouvez afficher et contrôler à distance. Une fois ajouté, ses cibles apparaissent ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider è un servizio di rete che elenca i Mac e le macchine virtuali iOS che puoi visualizzare e controllare da remoto. Dopo averlo aggiunto, le sue destinazioni compaiono qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider は、リモートで表示・操作できる Mac と iOS 仮想マシンを一覧にするネットワークサービスです。追加すると、そのターゲットがここに表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider는 원격으로 보고 제어할 수 있는 Mac과 iOS 가상 머신을 나열하는 네트워크 서비스입니다. 추가하면 대상이 여기에 나타납니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een Provider is een netwerkdienst die de Macs en virtuele iOS-machines toont die je op afstand kunt bekijken en bedienen. Na het toevoegen verschijnen de doelen ervan hier."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider to usługa sieciowa, która udostępnia listę komputerów Mac i maszyn wirtualnych iOS, które możesz zdalnie oglądać i którymi możesz sterować. Po dodaniu jej cele pojawią się tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um Provider é um serviço de rede que lista os Macs e as máquinas virtuais iOS que você pode ver e controlar remotamente. Depois de adicionado, os destinos dele aparecem aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider — это сетевой сервис, который показывает список Mac и виртуальных машин iOS, доступных вам для удалённого просмотра и управления. После добавления его цели появятся здесь."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Provider är en nätverkstjänst som listar de Mac-datorer och virtuella iOS-maskiner som du kan visa och styra på distans. När den har lagts till visas dess mål här."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider, uzaktan görüntüleyip kontrol edebileceğiniz Mac’leri ve iOS sanal makinelerini listeleyen bir ağ hizmetidir. Eklendikten sonra hedefleri burada görünür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider — це мережевий сервіс, який показує перелік Mac і віртуальних машин iOS, доступних вам для віддаленого перегляду та керування. Після додавання його цілі з’являться тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider là một dịch vụ mạng liệt kê các máy Mac và máy ảo iOS mà bạn có thể xem và điều khiển từ xa. Sau khi thêm, các mục tiêu của Provider sẽ xuất hiện ở đây."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 是一項網路服務，列出你可以遠端檢視和控制的 Mac 與 iOS 虛擬機器。加入之後，它給你的目標會出現在這裡。"
+          }
+        }
+      }
+    },
+    "Provider 是一项服务：它告诉 uTerm 你可以控制哪些远程设备，并转送它们的画面和你的输入。添加后它的目标出现在「Provider」页里。每台设备各自授权，移除时会通知 Provider 撤销这台设备。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider خدمة تُخبر uTerm بالأجهزة البعيدة التي يمكنك التحكم فيها، وتنقل شاشاتها وإدخالك. بعد إضافته تظهر أهدافه في صفحة «Provider». يُمنح الإذن لكل جهاز على حدة، وعند الإزالة يُبلَّغ Provider بإلغاء إذن هذا الجهاز."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Provider ist ein Dienst, der uTerm mitteilt, welche entfernten Geräte du steuern kannst, und ihre Bildschirme sowie deine Eingaben weiterleitet. Nach dem Hinzufügen erscheinen seine Ziele auf der Seite „Provider“. Jedes Gerät wird einzeln autorisiert; beim Entfernen wird der Provider aufgefordert, die Autorisierung dieses Geräts zu widerrufen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Provider is a service that tells uTerm which remote devices you can control, and relays their screens and your input. Once added, its targets appear on the “Provider” page. Each device is authorized separately; removing a Provider tells it to revoke this device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider es un servicio que indica a uTerm qué dispositivos remotos puedes controlar y retransmite sus pantallas y tu entrada. Una vez agregado, sus destinos aparecen en la página “Provider”. Cada dispositivo se autoriza por separado; al quitar un Provider, se le pide que revoque este dispositivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider est un service qui indique à uTerm quels appareils distants vous pouvez contrôler, et qui relaie leur écran et vos saisies. Une fois ajouté, ses cibles apparaissent sur la page « Provider ». Chaque appareil est autorisé séparément ; retirer un Provider lui demande de révoquer cet appareil."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider è un servizio che indica a uTerm quali dispositivi remoti puoi controllare e ne inoltra lo schermo e i tuoi input. Dopo averlo aggiunto, le sue destinazioni compaiono nella pagina “Provider”. Ogni dispositivo viene autorizzato separatamente; rimuovendo un Provider, gli viene chiesto di revocare questo dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider は、操作できるリモートデバイスを uTerm に伝え、その画面と入力を中継するサービスです。追加すると、そのターゲットが「Provider」ページに表示されます。認証はデバイスごとに行い、削除するとこのデバイスの取り消しが Provider に通知されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider는 제어할 수 있는 원격 기기를 uTerm에 알려 주고, 그 화면과 사용자의 입력을 중계하는 서비스입니다. 추가하면 대상이 ‘Provider’ 페이지에 나타납니다. 기기마다 따로 승인하며, 제거하면 이 기기를 해제하도록 Provider에 알립니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een Provider is een dienst die uTerm vertelt welke externe apparaten je kunt bedienen, en hun scherm en je invoer doorgeeft. Na het toevoegen verschijnen de doelen ervan op de pagina ‘Provider’. Elk apparaat wordt afzonderlijk geautoriseerd; als je een Provider verwijdert, wordt die gevraagd de autorisatie van dit apparaat in te trekken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider to usługa, która informuje uTerm, którymi urządzeniami zdalnymi możesz sterować, oraz przekazuje obraz ich ekranów i Twoje dane wejściowe. Po dodaniu jej cele pojawią się na stronie „Provider”. Każde urządzenie jest autoryzowane osobno; po usunięciu usługa Provider otrzyma prośbę o odwołanie autoryzacji tego urządzenia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um Provider é um serviço que informa ao uTerm quais dispositivos remotos você pode controlar e retransmite as telas deles e a sua entrada. Depois de adicionado, os destinos dele aparecem na página “Provider”. Cada dispositivo é autorizado separadamente; ao remover um Provider, ele é notificado para revogar este dispositivo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider — это сервис, который сообщает uTerm, какими удалёнными устройствами вы можете управлять, и передаёт изображение их экранов и ваш ввод. После добавления его цели появятся на странице «Provider». Каждое устройство авторизуется отдельно; при удалении сервис Provider получит запрос отозвать авторизацию этого устройства."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Provider är en tjänst som talar om för uTerm vilka fjärrenheter du kan styra och vidarebefordrar deras skärmar och din inmatning. När den har lagts till visas dess mål på sidan ”Provider”. Varje enhet auktoriseras separat; när du tar bort en Provider ombeds den återkalla behörigheten för den här enheten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider, kontrol edebileceğiniz uzak aygıtları uTerm’e bildiren ve bunların ekranlarını ve girişlerinizi aktaran bir hizmettir. Eklendikten sonra hedefleri “Provider” sayfasında görünür. Her aygıt ayrı ayrı yetkilendirilir; kaldırıldığında Provider’a bu aygıtın yetkisini iptal etmesi bildirilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider — це сервіс, який повідомляє uTerm, якими віддаленими пристроями ви можете керувати, і передає зображення їхніх екранів та ваше введення. Після додавання його цілі з’являться на сторінці «Provider». Кожен пристрій авторизується окремо; під час вилучення сервіс Provider отримає запит відкликати авторизацію цього пристрою."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider là một dịch vụ cho uTerm biết bạn có thể điều khiển những thiết bị từ xa nào, đồng thời chuyển tiếp màn hình của chúng và thao tác nhập của bạn. Sau khi thêm, các mục tiêu của Provider sẽ xuất hiện trên trang “Provider”. Mỗi thiết bị được cấp quyền riêng; khi xóa, Provider sẽ được thông báo để thu hồi quyền của thiết bị này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 是一項服務：它告訴 uTerm 你可以控制哪些遠端裝置，並轉送它們的畫面和你的輸入。加入後它的目標會出現在「Provider」頁面裡。每台裝置各自授權，移除時會通知 Provider 撤銷這台裝置。"
+          }
+        }
+      }
+    },
     "Provider 是一项服务：它告诉 uTerm 你可以控制哪些远程设备，并转送它们的画面和你的输入。添加后它的目标出现在「我的 Mac」里。每台设备各自授权，移除时会通知 Provider 撤销这台设备。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -116270,6 +116805,7 @@
       }
     },
     "关闭提示" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -127853,6 +128389,7 @@
       }
     },
     "剪贴板里的文字太长，没有粘贴过去。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -133274,6 +133811,7 @@
       }
     },
     "发送文字" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -149936,6 +150474,7 @@
       }
     },
     "回到这里后接着显示。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -189901,6 +190440,7 @@
     },
     "已暂停" : {
       "comment" : "远程画面暂停",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -190748,6 +191288,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "現有主機"
+          }
+        }
+      }
+    },
+    "已有别处在控制这个目标，现在只能观看。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجري التحكم في هذا الهدف بالفعل من مكان آخر؛ يمكنك العرض فقط الآن."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Ziel wird bereits an anderer Stelle gesteuert; du kannst es derzeit nur ansehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This target is already being controlled elsewhere; you can only view it for now."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino ya se está controlando en otro lugar; por ahora solo puedes verlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette cible est déjà contrôlée ailleurs ; vous pouvez seulement l’afficher pour le moment."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa destinazione è già controllata altrove; per ora puoi solo visualizzarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットはほかの場所で操作中のため、いまは閲覧のみです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상을 다른 곳에서 이미 제어하고 있어 지금은 보기만 할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit doel wordt al elders bediend; je kunt het nu alleen bekijken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten cel jest już sterowany gdzie indziej; na razie możesz go tylko oglądać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino já está sendo controlado em outro lugar; por enquanto você só pode visualizá-lo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этой целью уже управляют в другом месте; сейчас доступен только просмотр."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här målet styrs redan någon annanstans; just nu kan du bara visa det."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hedef zaten başka bir yerden kontrol ediliyor; şimdilik yalnızca görüntüleyebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цією ціллю вже керують в іншому місці; зараз доступний лише перегляд."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục tiêu này đang được điều khiển ở nơi khác; hiện bạn chỉ có thể xem."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已有其他地方在控制這個目標，現在只能觀看。"
           }
         }
       }
@@ -294675,6 +295321,112 @@
         }
       }
     },
+    "添加 Provider…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة Provider…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider hinzufügen …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Provider…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar Provider…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter un Provider…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi Provider…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider を追加…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 추가…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider toevoegen…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj Provider…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar Provider…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить Provider…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg till Provider…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider Ekle…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати Provider…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thêm Provider…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入 Provider…"
+          }
+        }
+      }
+    },
     "添加 Provider「%@」？" : {
       "localizations" : {
         "ar" : {
@@ -314403,6 +315155,7 @@
       }
     },
     "窗口回到前台后继续。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -320246,6 +320999,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "演算法"
+          }
+        }
+      }
+    },
+    "管理 Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة Provider"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider verwalten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Providers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrar Providers"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gérer les Providers"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestisci Provider"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider を管理"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 관리"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Providers beheren"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zarządzaj usługami Provider"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerenciar Providers"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление Provider"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hantera Providers"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider’ları Yönet"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керування Provider"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quản lý Provider"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理 Provider"
+          }
+        }
+      }
+    },
+    "管理 Provider：添加、重新授权或移除。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة Provider: الإضافة أو إعادة التفويض أو الإزالة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider verwalten: hinzufügen, erneut autorisieren oder entfernen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Providers: add, reauthorize, or remove."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrar Providers: agregar, volver a autorizar o quitar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gérer les Providers : ajouter, autoriser de nouveau ou retirer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestisci Provider: aggiungi, autorizza di nuovo o rimuovi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider を管理：追加、再認証、削除ができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 관리: 추가, 다시 승인 또는 제거."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Providers beheren: toevoegen, opnieuw autoriseren of verwijderen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zarządzaj usługami Provider: dodawaj, autoryzuj ponownie lub usuwaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerenciar Providers: adicionar, autorizar novamente ou remover."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление Provider: добавление, повторная авторизация или удаление."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hantera Providers: lägg till, auktorisera på nytt eller ta bort."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider’ları yönet: ekle, yeniden yetkilendir veya kaldır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керування Provider: додавання, повторна авторизація або вилучення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quản lý Provider: thêm, cấp quyền lại hoặc xóa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理 Provider：加入、重新授權或移除。"
           }
         }
       }
@@ -354287,6 +355252,7 @@
       }
     },
     "输入到目标上当前的输入框。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -360875,6 +361841,112 @@
         }
       }
     },
+    "还没有添加 Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم تُضف أي Provider بعد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch kein Provider hinzugefügt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Providers Added Yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no has agregado ningún Provider"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun Provider ajouté pour l’instant"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun Provider aggiunto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider はまだ追加されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 추가한 Provider가 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nog geen Provider toegevoegd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie dodano jeszcze żadnej usługi Provider"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum Provider adicionado ainda"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока не добавлено ни одного Provider"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen Provider har lagts till ännu"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henüz Provider Eklenmedi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ще не додано жодного Provider"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa thêm Provider nào"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還沒有加入 Provider"
+          }
+        }
+      }
+    },
     "还没有添加模型服务" : {
       "localizations" : {
         "ar" : {
@@ -366298,6 +367370,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個目標已不存在，或你已沒有它的權限。"
+          }
+        }
+      }
+    },
+    "这个目标只能粘贴文字。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن لصق النص فقط في هذا الهدف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In dieses Ziel kann nur Text eingefügt werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only text can be pasted to this target."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En este destino solo se puede pegar texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seul du texte peut être collé sur cette cible."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In questa destinazione è possibile incollare solo testo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットにはテキストのみペーストできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상에는 텍스트만 붙여넣을 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In dit doel kan alleen tekst worden geplakt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Do tego celu można wklejać tylko tekst."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só é possível colar texto neste destino."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В эту цель можно вставлять только текст."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endast text kan klistras in i det här målet."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hedefe yalnızca metin yapıştırılabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цю ціль можна вставляти лише текст."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ có thể dán văn bản vào mục tiêu này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個目標只能貼上文字。"
           }
         }
       }
@@ -372663,6 +373841,7 @@
       }
     },
     "这台设备在这个 Provider 上的授权已失效。到「设置 › 远程控制 › Provider」里重新授权。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -383960,6 +385139,7 @@
       }
     },
     "连接断开，正在重连…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -400183,6 +401363,7 @@
       }
     },
     "键盘" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -404215,6 +405396,7 @@
       }
     },
     "音量减" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -404321,6 +405503,7 @@
       }
     },
     "音量加" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

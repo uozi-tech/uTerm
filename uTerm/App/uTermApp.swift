@@ -49,7 +49,7 @@ struct uTermApp: App {
     private let deviceGroupPrompt: RemoteDeviceGroupPrompt?
     /// 本机共享给被控 Mac 的文件夹：那台 Mac 终端里的程序可以经远控链路反过来读写它们。
     @State private var remoteFileSharing = RemoteFileSharingStore()
-    /// 用户添加的 Provider 与它们的目标（「我的 Mac」列表、查看器窗口、设置共用一份）。
+    /// 用户添加的 Provider 与它们的目标（欢迎窗口的 Provider 页、屏幕窗口、设置共用一份）。
     @State private var providerDirectory: ProviderDirectory
     /// 添加 Provider 的进度放在 App 级：切走设置页、或从 `uterm://provider` 链接进来，等批准的那一步都还在。
     @State private var providerEnrollment: ProviderEnrollment

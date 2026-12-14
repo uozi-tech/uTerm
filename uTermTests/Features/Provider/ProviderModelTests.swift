@@ -273,6 +273,126 @@ final class ProviderViewerModelTests: XCTestCase {
         _ = try await within { await input.expect("release") }
     }
 
+    /// 远程桌面的界面只读 `RemoteDesktopSession`：Provider 的画面、能不能控制、停下的原因都要落到它上面，
+    /// 它交来的键鼠要变成 `input-v1` 发出去。
+    func testDesktopSessionShowsTheProviderStreamAndSendsItsInput() async throws {
+        let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
+        let broker = ProviderFakeBroker()
+        let connector = RoutingConnector(screen: [screen], input: [input])
+        let target = target()
+        var opened = 0
+        let session = ProviderDesktopSource.session(target: target, maxWidth: 3024, maxHeight: 1964, maxFrameRate: 120) { options in
+            opened += 1
+            return ProviderViewerModel(target: target, broker: broker, connector: connector, options: options)
+        }
+        XCTAssertTrue(session.isExternal)
+        XCTAssertEqual(session.client.macName, "studio")
+        let shown = ProviderTestMailbox<Int>()
+        session.receiver.setHandlers(onImage: { image, _ in shown.put(CVPixelBufferGetWidth(image)) }, onCursor: nil)
+        var notes: [String] = []
+        session.onNote = { notes.append($0) }
+
+        await session.start()
+        XCTAssertEqual(session.state, .connecting)
+        XCTAssertNotNil(session.notice(macName: "studio", showsClose: false), "连接中盖着遮罩")
+        let start = try await within { await screen.expect("start") }
+        let box = start["box"] as? [String: Any]
+        XCTAssertEqual(box?["w"] as? Int, 3024, "横竖都按长边要")
+        XCTAssertEqual(box?["h"] as? Int, 3024)
+        XCTAssertEqual(start["maxFps"] as? Int, 120)
+
+        session.send(.key(code: 0x00, down: true, modifiers: []))
+        let stream = try await realStream(width: 640, height: 400)
+        screen.feed(stream.config)
+        screen.feed(stream.key)
+        try await poll { session.canControl }
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertNil(session.notice(macName: "studio", showsClose: false))
+        XCTAssertEqual(session.info?.streamWidth, 640)
+        XCTAssertEqual(session.info?.displayWidth, 640)
+        let width = try await within { await shown.take() }
+        XCTAssertEqual(width, 640, "解好的画面交给了画布接上的显示回调")
+        XCTAssertTrue(session.canPaste)
+        XCTAssertFalse(session.prefersDirectTouch)
+        XCTAssertEqual(session.externalActions, [])
+
+        session.send(.move(x: 0.5, y: 0.25))
+        session.send(.key(code: 0x08, down: true, modifiers: [.command]))
+        session.send(.key(code: 0x08, down: false, modifiers: [.command]))
+        session.paste(.text("你好"))
+        var sent: [String] = []
+        for _ in 0..<10 {
+            let message = ProviderTestMessage(try await within { await input.sent.take() })
+            sent.append([message.type, message["code"] as? String ?? message["text"] as? String ?? "",
+                         (message["down"] as? Bool).map { $0 ? "↓" : "↑" } ?? ""].joined())
+        }
+        XCTAssertEqual(sent, ["move", "keyMetaLeft↓", "keyKeyC↓", "keyKeyC↑", "keyMetaLeft↑",
+                              "clipboard你好", "keyMetaLeft↓", "keyKeyV↓", "keyKeyV↑", "keyMetaLeft↑"],
+                       "画面到之前按的键不补发")
+        session.paste(.png(Data([1])))
+        XCTAssertEqual(notes, [ProviderDesktopPasteError.textOnly.localizedDescription])
+
+        screen.feed(.text(#"{"t":"unavailable","code":"too_many_streams","message":"two viewers already"}"#))
+        screen.finish(code: 4429)
+        try await poll { session.state.isTerminal }
+        XCTAssertEqual(session.state, .ended(ProviderCopy.stopped(.busy) + "\ntwo viewers already"),
+                       "出过画面之后停下是「已结束」")
+        XCTAssertFalse(session.canControl)
+        XCTAssertEqual(opened, 1)
+
+        session.stop()
+        XCTAssertEqual(session.state, .idle)
+        try await poll { broker.calls.contains("end") }
+    }
+
+    func testDesktopSessionOfATouchTargetOffersItsHardwareKeys() async throws {
+        let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
+        let broker = ProviderFakeBroker()
+        broker.profile = "touch"
+        let connector = RoutingConnector(screen: [screen], input: [input])
+        let target = target(kind: "ios-vm", features: ["screen", "touch", "text", "hardware"])
+        let session = ProviderDesktopSource.session(target: target, maxWidth: 1179, maxHeight: 2556, maxFrameRate: nil) { options in
+            ProviderViewerModel(target: target, broker: broker, connector: connector, options: options)
+        }
+        XCTAssertTrue(session.prefersDirectTouch, "还没连上就知道是触摸屏")
+        XCTAssertEqual(session.externalActions, [], "不能控制时不给按钮")
+        await session.start()
+        _ = try await within { await screen.expect("start") }
+        let stream = try await realStream(width: 400, height: 640)
+        screen.feed(stream.config)
+        screen.feed(stream.key)
+        try await poll { session.canControl }
+        XCTAssertEqual(session.externalActions.map(\.id), ["home", "power", "volumeUp", "volumeDown"])
+
+        session.send(.button(.left, down: true, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        session.send(.button(.left, down: false, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        session.perform(session.externalActions[0])
+        session.send(.text("hi"))
+        var sent: [String] = []
+        for _ in 0..<5 {
+            let message = ProviderTestMessage(try await within { await input.sent.take() })
+            sent.append([message.type, message["phase"] as? String ?? message["name"] as? String ?? message["text"] as? String ?? "",
+                         (message["down"] as? Bool).map { $0 ? "↓" : "↑" } ?? ""].joined())
+        }
+        XCTAssertEqual(sent, ["touchdown", "touchup", "hardwarehome↓", "hardwarehome↑", "texthi"])
+        session.stop()
+    }
+
+    func testDesktopSessionReportsAMissingAuthorizationAndCanRetry() async throws {
+        let target = target()
+        var attempts = 0
+        let session = ProviderDesktopSource.session(target: target, maxWidth: 1920, maxHeight: 1080, maxFrameRate: nil) { _ in
+            attempts += 1
+            return nil
+        }
+        await session.start()
+        XCTAssertEqual(session.state, .failed(ProviderCopy.stopped(.needsAuthorization)))
+        XCTAssertEqual(session.notice(macName: "studio", showsClose: false)?.actions, [.retry])
+        await session.start()
+        XCTAssertEqual(attempts, 2, "重试会再建一次查看器")
+        session.stop()
+    }
+
     func testTouchTargetSendsTextDirectlyAndReleasesWhenTheScreenTurns() async throws {
         let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
         let broker = ProviderFakeBroker()

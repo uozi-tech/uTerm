@@ -102,9 +102,13 @@ final class SubscriptionGateTests: XCTestCase {
         let target = ProviderTarget(id: "t1", kind: "ios-vm", name: "phone", group: nil, detail: nil, privilege: "control",
                                     features: ["screen", "touch"], availability: .ready)
         var prepared = 0
-        let prepare: @MainActor () async -> ProviderViewerModel? = {
+        let prepare: @MainActor () async -> MProviderViewerRequest? = {
             prepared += 1
-            return ProviderViewerModel(target: target, broker: IdleBroker())
+            let session = ProviderDesktopSource.session(target: target, maxWidth: 1920, maxHeight: 1080,
+                                                        maxFrameRate: 60) { _ in
+                ProviderViewerModel(target: target, broker: IdleBroker())
+            }
+            return MProviderViewerRequest(target: target, session: session)
         }
 
         store.openProviderViewer(prepare)
@@ -116,8 +120,10 @@ final class SubscriptionGateTests: XCTestCase {
         subscriptions.apply(.active(productID: SubscriptionStore.yearlyID, expires: nil))
         for _ in 0..<100 where store.providerViewer == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(prepared, 1, "买成功后接着打开")
-        XCTAssertEqual(store.providerViewer?.model.target.id, "t1")
-        store.providerViewer?.model.close()
+        XCTAssertEqual(store.providerViewer?.target.id, "t1")
+        XCTAssertEqual(store.providerViewer?.session.isExternal, true)
+        XCTAssertEqual(store.providerViewer?.session.state, .idle, "会话由全屏页出现时开，门禁与建会话这一步不开流")
+        store.providerViewer?.session.stop()
     }
 
     func testProviderViewerThatFailsToPrepareOpensNothing() async throws {
@@ -143,7 +149,7 @@ final class SubscriptionGateTests: XCTestCase {
     }
 }
 
-/// 不会被调到的会话请求：查看器建出来但不启动。
+/// 不会被调到的会话请求：会话建出来但不启动。
 private struct IdleBroker: ProviderSessionBroker {
     func openSession(targetID: String, wantsInput: Bool) async throws -> ProviderSessionGrant { throw ProviderError.canceled }
     func renewSession(_ session: String) async throws -> ProviderSessionGrant { throw ProviderError.canceled }

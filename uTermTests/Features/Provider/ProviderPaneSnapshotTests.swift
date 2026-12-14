@@ -1,0 +1,105 @@
+import AppKit
+import SwiftUI
+import UDesignKit
+import XCTest
+@testable import uTerm
+
+/// 欢迎窗口的 Provider 页渲染成 PNG，给人眼验收卡片的排版。不做断言。
+///
+/// **不进常规全量**：设置了 `UTERM_REMOTE_SHOTS=<目录>`（经 xcodebuild 写成 `TEST_RUNNER_UTERM_REMOTE_SHOTS`）
+/// 才跑，图写进临时目录的 `remote-shots/`（同 `RemoteMacControllerSnapshotTests`）。
+@MainActor
+final class ProviderPaneSnapshotTests: XCTestCase {
+    private var windows: [NSWindow] = []
+
+    override func tearDown() async throws {
+        for window in windows { window.orderOut(nil) }
+        windows.removeAll()
+    }
+
+    private func directory() throws -> URL {
+        let env = ProcessInfo.processInfo.environment
+        guard let raw = env["UTERM_REMOTE_SHOTS"] ?? env["TEST_RUNNER_UTERM_REMOTE_SHOTS"], !raw.isEmpty else {
+            throw XCTSkip("设置 UTERM_REMOTE_SHOTS=<目录> 才拍 Provider 页截图")
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-shots", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func shoot<Content: View>(_ name: String, size: NSSize, dark: Bool, into dir: URL,
+                                      @ViewBuilder content: () -> Content) async throws {
+        let host = NSHostingView(rootView: AnyView(content()
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .frame(width: size.width, height: size.height)))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
+                                      styleMask: [.borderless], contentView: host, placement: .offScreen)
+        windows.append(window)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(600))
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let fileName = "\(name)-\(dark ? "dark" : "light").png"
+        try? png.write(to: dir.appendingPathComponent(fileName))
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = fileName
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        window.orderOut(nil)
+    }
+
+    private nonisolated static func target(_ name: String, kind: String = "mac", group: String? = nil, detail: String? = nil,
+                        privilege: String = "control", ready: Bool = true) -> [String: Any] {
+        var target: [String: Any] = [
+            "id": name, "kind": kind, "name": name, "privilege": privilege, "features": ["screen", "pointer"],
+            "availability": ready ? ["state": "ready"] : ["state": "unavailable", "code": "not_ready", "reason": "booting"],
+        ]
+        target["group"] = group
+        target["detail"] = detail
+        return target
+    }
+
+    private func defaults() -> UserDefaults {
+        let name = "uTerm.tests.provider-pane-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        return UserDefaults(suiteName: name)!
+    }
+
+    func testRenderProviderPane() async throws {
+        let dir = try directory()
+        let (store, _) = try ProviderTestFixture.authorizedStore()
+        let catalog = ProviderFakeTransport.json(200, ["revision": "r1", "targets": [
+            Self.target("Studio", group: "Build", detail: "macOS 27.2 · M4 Max"),
+            Self.target("Mac mini", group: "Build", privilege: "view"),
+            Self.target("iPhone 17 Pro", kind: "ios-vm", group: "Test devices", detail: "iOS 27.1"),
+            Self.target("iPhone Air", kind: "ios-vm", group: "Test devices", ready: false),
+            Self.target("Render node 03"),
+        ]])
+        let transport = ProviderFakeTransport { _, _ in catalog }
+        let cache = ProviderCatalogCache(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("provider-pane-\(UUID().uuidString)"))
+        let filled = ProviderDirectory(store: store, cache: cache, transport: transport, defaults: defaults(),
+                                       authenticator: nil)
+        await filled.refresh()
+        let empty = ProviderDirectory(store: ProviderAccountStore(storage: RemoteMemoryStorage()), cache: cache,
+                                      transport: transport, defaults: defaults(), authenticator: nil)
+        for dark in [false, true] {
+            try await shoot("provider-pane", size: NSSize(width: 760, height: 520), dark: dark, into: dir) {
+                ProviderPane().environment(filled)
+            }
+            try await shoot("provider-pane-narrow", size: NSSize(width: 480, height: 620), dark: dark, into: dir) {
+                ProviderPane().environment(filled)
+            }
+            try await shoot("provider-pane-empty", size: NSSize(width: 760, height: 520), dark: dark, into: dir) {
+                ProviderPane().environment(empty)
+            }
+        }
+        print("PROVIDER_SHOTS_DIR=\(dir.path)")
+    }
+}

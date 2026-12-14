@@ -215,6 +215,12 @@ struct WelcomeSidebar: View {
     private var showsVPNs: Bool { vpnCount > 0 || pane == .vpns }
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openWindow) private var openWindow
+    /// 预览与截图用例里没有注入时不显示数量。
+    @Environment(ProviderDirectory.self) private var providers: ProviderDirectory?
+    private var providerTargetCount: Int? {
+        let count = providers?.sections.reduce(0) { $0 + $1.rows.count } ?? 0
+        return count > 0 ? count : nil
+    }
     @State private var draggingGroupID: PersistentIdentifier?
 
     private var sortedGroups: [ServerGroup] {
@@ -344,6 +350,16 @@ struct WelcomeSidebar: View {
                     shortcutHint: WelcomeSidebarNav.shortcutHint(for: .remoteMacs, in: navEntries)
                 )
                 .padding(.horizontal, 8)
+                // Provider 给的远程目标：和「我的 Mac」同属远程控制，各占一页。
+                UDSidebarRow(
+                    systemImage: "server.rack",
+                    label: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
+                    count: providerTargetCount,
+                    selected: pane == .providers,
+                    action: { pane = .providers },
+                    shortcutHint: WelcomeSidebarNav.shortcutHint(for: .providers, in: navEntries)
+                )
+                .padding(.horizontal, 8)
                 // 前置 VPN：主机经它连（主机表单里选），自己一组，排在最后；还没有 VPN 时不出现。
                 if showsVPNs {
                     UDSidebarSectionHeader(String(localized: "网络", comment: "侧栏分区标题：前置 VPN"))
@@ -388,6 +404,7 @@ struct WelcomeSidebar: View {
         case .hosts: .section(filter.section)
         case .quickCommands: .quickCommands
         case .remoteMacs: .remoteMacs
+        case .providers: .providers
         case .vpns: .vpns
         }
     }
@@ -402,6 +419,8 @@ struct WelcomeSidebar: View {
             pane = .quickCommands
         case .remoteMacs:
             pane = .remoteMacs
+        case .providers:
+            pane = .providers
         case .vpns:
             pane = .vpns
         }

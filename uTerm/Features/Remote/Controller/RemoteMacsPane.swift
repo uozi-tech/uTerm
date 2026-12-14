@@ -8,11 +8,8 @@ import UDesignKit
 /// 终端：送进终端窗口成为一种标签（`OpenWindowAction.openRemoteMac`，没配对的在它的占位标签里走配对）。不在这个账户里的 Mac 不自动列出来：列表头的「配对其他
 /// Mac」面板里粘贴那台 Mac 设置里拷出的邀请链接，或从同一局域网里挑一台（`RemotePairingOtherMacSheet`）。
 /// 右栏是选中那台的详情：在线状态与路径、打开终端 / 屏幕、网络诊断。「忘记」只在列表的右键菜单里。
-/// 列表末尾接着 Provider 给的目标（`ProviderTargetsSection`），它们没有详情、不参与选中。
 struct RemoteMacsPane: View {
     @Environment(RemoteMacDirectory.self) private var directory
-    /// 截图用例里没有注入时不列 Provider 的目标。
-    @Environment(ProviderDirectory.self) private var providers: ProviderDirectory?
     @Environment(\.openWindow) private var openWindow
     @State private var pasting = false
     /// 打开链接带来的邀请：预先填进粘贴框。
@@ -30,13 +27,9 @@ struct RemoteMacsPane: View {
         return allMacs.first { $0.id == selectedID }
     }
 
-    private var hasProviderTargets: Bool {
-        providers?.sections.contains { !$0.rows.isEmpty } == true
-    }
-
     var body: some View {
         Group {
-            if allMacs.isEmpty && !hasProviderTargets {
+            if allMacs.isEmpty {
                 RemoteMacsEmptyState { pasting = true }
             } else {
                 HStack(spacing: 0) {
@@ -63,11 +56,7 @@ struct RemoteMacsPane: View {
         // 切回 uTerm 时马上问一次：在别的 App 里待着的这段时间，状态多半已经旧了。
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             directory.refreshLiveStatusNow()
-            if let providers { Task { await providers.refresh() } }
         }
-        // 挂在整栏上而不是 Provider 那一段上：一台 Mac 都没有时整栏是空态，那一段不在，目录也要取。
-        // 目录自己按间隔限流（协议第 4 节：至多每 60 秒一次）。
-        .task { await providers?.refresh() }
         .onAppear {
             if directory.isActivated { directory.startBrowsing() } else { directory.activate() }
             takePendingInvitation()
@@ -144,9 +133,6 @@ struct RemoteMacsPane: View {
                     if !directory.nearbyMacs.isEmpty {
                         sectionHeader("附近的 Mac").padding(.top, 10)
                         ForEach(directory.nearbyMacs) { row($0) }
-                    }
-                    if let providers {
-                        ProviderTargetsSection(directory: providers)
                     }
                 }
                 .padding(.bottom, 12)

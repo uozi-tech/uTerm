@@ -3,45 +3,35 @@ import CoreGraphics
 import Foundation
 import Observation
 
-/// 把画面通道交来的帧解出来、送进显示层。画面通道一次只交一帧、等这里返回才确认下一帧，
+/// 把画面通道交来的帧解出来、交给显示的那一头。画面通道一次只交一帧、等这里返回才确认下一帧，
 /// 所以解码器（不是线程安全的）在这里不会被并发调用。
 nonisolated final class ProviderVideoPipeline: ProviderStreamSink, @unchecked Sendable {
+    /// 解好的一帧：画面、这一帧的字节数、解码耗时（纳秒）。
+    typealias Output = @Sendable (CVPixelBuffer, Int, UInt64) -> Void
+
     private let lock = NSLock()
     private let decoder = RemoteVideoDecoder()
-    private var renderer: RemoteDesktopRenderer?
-    /// 显示层挂上来之前解好的最近一帧：画布一出现就有画面，不必等下一次变化。
-    private var latest: CVPixelBuffer?
+    private var output: Output?
     private let onEvent: @Sendable (ProviderStreamEvent) async -> Void
 
     init(onEvent: @escaping @Sendable (ProviderStreamEvent) async -> Void) {
         self.onEvent = onEvent
     }
 
-    /// 画布出现时挂上显示层，消失时传 nil。
-    func attach(_ target: AVSampleBufferVideoRenderer?) {
-        let pending = lock.withLock { () -> (RemoteDesktopRenderer, CVPixelBuffer)? in
-            renderer = target.map(RemoteDesktopRenderer.init)
-            guard let renderer, let latest else { return nil }
-            return (renderer, latest)
-        }
-        if let (renderer, image) = pending { renderer.enqueue(image) }
+    func setOutput(_ output: Output?) {
+        lock.withLock { self.output = output }
     }
 
     func stream(_ event: ProviderStreamEvent) async {
-        if case .configured = event {
-            // 新的编码会话：尺寸可能变了，旧会话接不了新的参数集时由解码器自己重建。
-            lock.withLock { latest = nil }
-        }
         await onEvent(event)
     }
 
     func stream(frame: ProviderVideoFrame) async -> Bool {
-        guard let image = try? decoder.decode(frame.decodable) else { return false }
-        let renderer = lock.withLock { () -> RemoteDesktopRenderer? in
-            latest = image
-            return self.renderer
-        }
-        renderer?.enqueue(image)
+        let started = DispatchTime.now().uptimeNanoseconds
+        let decodable = frame.decodable
+        guard let image = try? decoder.decode(decodable) else { return false }
+        let output = lock.withLock { self.output }
+        output?(image, decodable.data.count, DispatchTime.now().uptimeNanoseconds &- started)
         return true
     }
 }
@@ -69,6 +59,8 @@ final class ProviderViewerModel {
     private(set) var input: ProviderInputState = .connecting
     /// 自动解锁没成时给用户看的一句话。
     private(set) var notice: String?
+    /// 上面这些状态变了。把它接到远程桌面会话上的那一层（`ProviderDesktopSource`）靠它跟着变。
+    @ObservationIgnored var onChange: (@MainActor () -> Void)?
 
     private let lease: ProviderSessionLease
     private let stream: ProviderScreenStream
@@ -128,7 +120,8 @@ final class ProviderViewerModel {
         channel?.send(.release)
         let tasks = tasks
         self.tasks = []
-        pipeline.attach(nil)
+        pipeline.setOutput(nil)
+        onChange = nil
         Task { [stream, channel, lease] in
             // 留一拍让上面那条 `release` 发出去；连接断开时 Provider 自己也会放开。
             try? await Task.sleep(for: .milliseconds(80))
@@ -139,8 +132,9 @@ final class ProviderViewerModel {
         }
     }
 
-    func attach(_ renderer: AVSampleBufferVideoRenderer?) {
-        pipeline.attach(renderer)
+    /// 解好的画面交给谁显示。在任意线程上被调。
+    func setOutput(_ output: ProviderVideoPipeline.Output?) {
+        pipeline.setOutput(output)
     }
 
     /// 退到后台、窗口最小化时暂停；暂停期间不续会话，Provider 因此知道没人在看。
@@ -221,11 +215,13 @@ final class ProviderViewerModel {
             phase = .stopped(reason, detail: notice?.message)
             Task { [channel] in await channel?.shutdown() }
         }
+        onChange?()
     }
 
     private func handle(_ state: ProviderInputState) {
         guard !closed else { return }
         input = state
+        onChange?()
     }
 
     /// 第一帧到了之后试一次自动解锁（协议 5.4）。等应答期间不发输入，至多 10 秒。
@@ -244,9 +240,10 @@ final class ProviderViewerModel {
                 group.cancelAll()
                 return first
             }
-            guard let self else { return }
+            guard let self, !self.closed else { return }
             self.unlocking = false
             if let result { self.notice = ProviderCopy.unlock(result) }
+            self.onChange?()
         }
     }
 
