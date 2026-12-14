@@ -183,6 +183,10 @@ nonisolated enum DefaultsKey {
     static let fileBrowserSortAscending = "fileBrowser.sortAscending"
     static let fileBrowserFoldersFirst = "fileBrowser.foldersFirst"
     static let fileBrowserShowHidden = "fileBrowser.showHidden"
+    /// iOS：免费体验期的本机记录（开始时间、见过的最晚时间；`FreeTrialTracker`）。钥匙串里另有一份，读不出来时用这份。
+    static let freeTrialLocalRecord = "subscription.freeTrial.record"
+    /// iOS：主机页「免费体验还剩 N 天」的提示上次被关掉的时间（当天不再出现）。
+    static let freeTrialReminderDismissedAt = "subscription.freeTrial.reminderDismissedAt"
 
     // MARK: - 调试开关（`defaults write` 手动设，界面上没有）
 
@@ -198,6 +202,9 @@ nonisolated enum DefaultsKey {
     /// iOS 调试（只在 Debug 构建里认）：启动参数 `-UTermSubscriptionOverride active|inactive` 固定订阅状态，
     /// 不碰 StoreKit（`SubscriptionStore.live()`）。
     static let subscriptionOverride = "UTermSubscriptionOverride"
+    /// iOS 调试（只在 Debug 构建里认）：启动参数 `-UTermTrialOverride active|ended|<剩余天数>` 固定免费体验期的状态，
+    /// 不读不写钥匙串（`SubscriptionStore.live()`）。
+    static let freeTrialOverride = "UTermTrialOverride"
     /// iOS 调试（只在 Debug 构建里认）：启动参数 `-GhosttySyncDrawDuringScroll YES|touching|moving`，系统滚动途中引擎的
     /// wakeup 要不要在主线程同步重画（libghostty-spm 补丁 #20 的 A/B，`GhosttyScrollDebugSwitch`）。
     static let ghosttySyncDrawDuringScroll = "GhosttySyncDrawDuringScroll"

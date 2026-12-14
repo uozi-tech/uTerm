@@ -109883,6 +109883,968 @@
         }
       }
     },
+    "免费体验 · 还剩 %lld 天" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الفترة التجريبية المجانية · تتبقى %lld أيام"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الفترة التجريبية المجانية · يتبقى %lld يومًا"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الفترة التجريبية المجانية · يتبقى يوم واحد"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الفترة التجريبية المجانية · يتبقى %lld يوم"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الفترة التجريبية المجانية · يتبقى يومان"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الفترة التجريبية المجانية · يتبقى %lld يوم"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kostenloser Probezeitraum · noch %lld Tag"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kostenloser Probezeitraum · noch %lld Tage"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Free Trial · %lld day left"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Free Trial · %lld days left"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Prueba gratuita · queda %lld día"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Prueba gratuita · quedan %lld días"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Essai gratuit · %lld jour restant"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Essai gratuit · %lld jours restants"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Prova gratuita · %lld giorno rimanente"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Prova gratuita · %lld giorni rimanenti"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料トライアル · 残り %lld 日"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료 체험 · %lld일 남음"
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Gratis proefperiode · nog %lld dag"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Gratis proefperiode · nog %lld dagen"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bezpłatny okres próbny · pozostały %lld dni"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bezpłatny okres próbny · pozostało %lld dni"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bezpłatny okres próbny · pozostał %lld dzień"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bezpłatny okres próbny · pozostało %lld dni"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Avaliação gratuita · resta %lld dia"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Avaliação gratuita · restam %lld dias"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Бесплатный пробный период · осталось %lld дня"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Бесплатный пробный период · осталось %lld дней"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Бесплатный пробный период · остался %lld день"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Бесплатный пробный период · осталось %lld дней"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kostnadsfri provperiod · %lld dag kvar"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kostnadsfri provperiod · %lld dagar kvar"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ücretsiz deneme · %lld gün kaldı"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ücretsiz deneme · %lld gün kaldı"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Безкоштовний пробний період · залишилося %lld дні"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Безкоштовний пробний період · залишилося %lld днів"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Безкоштовний пробний період · залишився %lld день"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Безкоштовний пробний період · залишилося %lld днів"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng thử miễn phí · còn %lld ngày"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免費試用 · 還剩 %lld 天"
+          }
+        }
+      }
+    },
+    "免费体验已结束" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهت الفترة التجريبية المجانية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kostenloser Probezeitraum beendet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free Trial Ended"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prueba gratuita finalizada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Essai gratuit terminé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova gratuita terminata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料トライアル終了"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료 체험 종료"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gratis proefperiode afgelopen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bezpłatny okres próbny zakończony"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avaliação gratuita encerrada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Бесплатный пробный период завершён"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kostnadsfri provperiod avslutad"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ücretsiz deneme sona erdi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Безкоштовний пробний період завершився"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã hết thời gian dùng thử miễn phí"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免費試用已結束"
+          }
+        }
+      }
+    },
+    "免费体验已结束，订阅后可继续使用全部功能。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهت الفترة التجريبية المجانية. اشترك لمواصلة استخدام جميع الميزات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein kostenloser Probezeitraum ist beendet. Mit einem Abo nutzt du weiterhin alle Funktionen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your free trial has ended. Subscribe to continue using all features."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu prueba gratuita ha finalizado. Suscríbete para seguir usando todas las funciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre essai gratuit est terminé. Abonnez-vous pour continuer à utiliser toutes les fonctionnalités."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La prova gratuita è terminata. Abbonati per continuare a usare tutte le funzionalità."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料トライアルは終了しました。登録すると引き続きすべての機能を使えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료 체험이 종료되었습니다. 구독하면 모든 기능을 계속 사용할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je gratis proefperiode is afgelopen. Neem een abonnement om alle functies te blijven gebruiken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bezpłatny okres próbny dobiegł końca. Zasubskrybuj, aby nadal korzystać ze wszystkich funkcji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua avaliação gratuita terminou. Assine para continuar usando todos os recursos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Бесплатный пробный период завершён. Оформите подписку, чтобы и дальше пользоваться всеми функциями."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den kostnadsfria provperioden har avslutats. Prenumerera för att fortsätta använda alla funktioner."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ücretsiz deneme süreniz sona erdi. Tüm özellikleri kullanmaya devam etmek için abone olun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Безкоштовний пробний період завершився. Оформіть підписку, щоб і далі користуватися всіма функціями."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thời gian dùng thử miễn phí đã kết thúc. Đăng ký để tiếp tục sử dụng toàn bộ tính năng."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免費試用已結束，訂閱後可繼續使用全部功能。"
+          }
+        }
+      }
+    },
+    "免费体验结束后，需订阅 uTerm Pro 才能连接主机，届时不会自动扣费；「体验主机」始终可用。订阅按 App Store 的规则自动续期，可随时取消。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد انتهاء الفترة التجريبية المجانية، يلزم الاشتراك في uTerm Pro للاتصال بالمضيفين، ولن تُفرض أي رسوم تلقائيًا. يظل «خادم تجريبي» متاحًا دائمًا. يتجدد الاشتراك تلقائيًا وفق قواعد App Store، ويمكنك إلغاؤه في أي وقت."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nach dem kostenlosen Probezeitraum ist für Verbindungen zu Hosts ein Abo von uTerm Pro erforderlich; es wird nichts automatisch abgebucht. Der „Demo-Host“ ist immer verfügbar. Abos verlängern sich automatisch nach den App-Store-Regeln und können jederzeit gekündigt werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After the free trial ends, connecting to hosts requires a uTerm Pro subscription. You won’t be charged automatically. The “Demo Host” is always available. Subscriptions renew automatically under App Store rules and can be canceled anytime."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al finalizar la prueba gratuita, necesitarás una suscripción a uTerm Pro para conectarte a hosts; no se te cobrará automáticamente. El «Host de prueba» siempre está disponible. Las suscripciones se renuevan automáticamente según las reglas del App Store y puedes cancelarlas en cualquier momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "À la fin de l’essai gratuit, un abonnement à uTerm Pro est nécessaire pour se connecter aux hôtes ; aucun montant n’est prélevé automatiquement. L’« Hôte de démo » reste toujours disponible. Les abonnements se renouvellent automatiquement selon les règles de l’App Store et peuvent être annulés à tout moment."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al termine della prova gratuita, per connetterti agli host serve un abbonamento a uTerm Pro; non verrà addebitato nulla automaticamente. “Host demo” è sempre disponibile. Gli abbonamenti si rinnovano automaticamente secondo le regole di App Store e possono essere annullati in qualsiasi momento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料トライアルの終了後、ホストに接続するには uTerm Pro への登録が必要です。終了時に自動で課金されることはありません。「体験用ホスト」はいつでも使えます。サブスクリプションは App Store の規則に従って自動更新され、いつでもキャンセルできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료 체험이 종료된 후에는 uTerm Pro를 구독해야 호스트에 연결할 수 있으며, 종료 시 자동으로 결제되지 않습니다. ‘체험용 호스트’는 언제든지 사용할 수 있습니다. 구독은 App Store 규정에 따라 자동 갱신되며 언제든지 취소할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na de gratis proefperiode heb je een abonnement op uTerm Pro nodig om verbinding te maken met hosts; er wordt niets automatisch in rekening gebracht. De “Demohost” is altijd beschikbaar. Abonnementen worden automatisch verlengd volgens de regels van de App Store en kunnen op elk moment worden geannuleerd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po zakończeniu bezpłatnego okresu próbnego łączenie z hostami wymaga subskrypcji uTerm Pro; żadna opłata nie zostanie pobrana automatycznie. Opcja „Host demo” jest zawsze dostępna. Subskrypcje odnawiają się automatycznie zgodnie z zasadami App Store i można je anulować w dowolnym momencie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Após a avaliação gratuita, é necessário assinar o uTerm Pro para se conectar a hosts; nenhuma cobrança será feita automaticamente. O “Host de demonstração” está sempre disponível. As assinaturas são renovadas automaticamente conforme as regras da App Store e podem ser canceladas a qualquer momento."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После окончания бесплатного пробного периода для подключения к хостам потребуется подписка uTerm Pro; автоматического списания средств не будет. «Демо-хост» доступен всегда. Подписка продлевается автоматически по правилам App Store, её можно отменить в любой момент."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Efter den kostnadsfria provperioden krävs en prenumeration på uTerm Pro för att ansluta till värdar; inga avgifter dras automatiskt. ”Demovärd” är alltid tillgänglig. Prenumerationer förnyas automatiskt enligt App Stores regler och kan avslutas när som helst."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ücretsiz deneme sona erdikten sonra sunuculara bağlanmak için uTerm Pro aboneliği gerekir; otomatik olarak ücret alınmaz. “Demo Sunucu” her zaman kullanılabilir. Abonelikler App Store kurallarına göre otomatik yenilenir ve istediğiniz zaman iptal edilebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Після завершення безкоштовного пробного періоду для підключення до хостів потрібна підписка uTerm Pro; автоматичного списання коштів не буде. «Демо-хост» доступний завжди. Підписка автоматично поновлюється за правилами App Store, її можна будь-коли скасувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi hết thời gian dùng thử miễn phí, bạn cần đăng ký uTerm Pro để kết nối máy chủ; bạn sẽ không bị tự động tính phí. “Máy chủ dùng thử” luôn khả dụng. Gói đăng ký tự động gia hạn theo quy định của App Store và có thể hủy bất cứ lúc nào."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免費試用結束後，需訂閱 uTerm Pro 才能連線主機，屆時不會自動扣款；「體驗主機」始終可用。訂閱按 App Store 的規則自動續訂，可隨時取消。"
+          }
+        }
+      }
+    },
+    "免费体验还剩 %lld 天" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "تتبقى %lld أيام على انتهاء الفترة التجريبية المجانية"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يتبقى %lld يومًا على انتهاء الفترة التجريبية المجانية"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يتبقى يوم واحد على انتهاء الفترة التجريبية المجانية"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يتبقى %lld يوم على انتهاء الفترة التجريبية المجانية"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يتبقى يومان على انتهاء الفترة التجريبية المجانية"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يتبقى %lld يوم على انتهاء الفترة التجريبية المجانية"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kostenloser Probezeitraum: noch %lld Tag"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kostenloser Probezeitraum: noch %lld Tage"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld day left in your free trial"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld days left in your free trial"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Queda %lld día de prueba gratuita"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Quedan %lld días de prueba gratuita"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Essai gratuit : %lld jour restant"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Essai gratuit : %lld jours restants"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Prova gratuita: %lld giorno rimanente"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Prova gratuita: %lld giorni rimanenti"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料トライアルの残り %lld 日"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료 체험 %lld일 남음"
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Nog %lld dag gratis proefperiode"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Nog %lld dagen gratis proefperiode"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozostały %lld dni bezpłatnego okresu próbnego"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozostało %lld dni bezpłatnego okresu próbnego"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozostał %lld dzień bezpłatnego okresu próbnego"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozostało %lld dni bezpłatnego okresu próbnego"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Resta %lld dia de avaliação gratuita"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restam %lld dias de avaliação gratuita"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До конца бесплатного пробного периода осталось %lld дня"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До конца бесплатного пробного периода осталось %lld дней"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До конца бесплатного пробного периода остался %lld день"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До конца бесплатного пробного периода осталось %lld дней"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld dag kvar av den kostnadsfria provperioden"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld dagar kvar av den kostnadsfria provperioden"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ücretsiz denemenin bitmesine %lld gün kaldı"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ücretsiz denemenin bitmesine %lld gün kaldı"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До кінця безкоштовного пробного періоду залишилося %lld дні"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До кінця безкоштовного пробного періоду залишилося %lld днів"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До кінця безкоштовного пробного періоду залишився %lld день"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "До кінця безкоштовного пробного періоду залишилося %lld днів"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Còn %lld ngày dùng thử miễn phí"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免費試用還剩 %lld 天"
+          }
+        }
+      }
+    },
     "兑换码" : {
       "localizations" : {
         "ar" : {
@@ -232852,6 +233814,7 @@
     },
     "改措辞" : {
       "comment" : "计划卡片：修改要发出的草稿",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -232958,6 +233921,7 @@
       }
     },
     "改措辞不等于批准：Claude 换上新草稿后，这一项仍然等你批准。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -327165,6 +328129,112 @@
         }
       }
     },
+    "结束后需订阅才能连接主机。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد انتهائها، يلزم الاشتراك للاتصال بالمضيفين."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danach ist für Verbindungen zu Hosts ein Abo erforderlich."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After it ends, connecting to hosts requires a subscription."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al finalizar, necesitarás una suscripción para conectarte a hosts."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ensuite, un abonnement est nécessaire pour se connecter aux hôtes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al termine, per connetterti agli host serve un abbonamento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了後、ホストに接続するには登録が必要です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종료 후에는 구독해야 호스트에 연결할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daarna heb je een abonnement nodig om verbinding te maken met hosts."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po jego zakończeniu łączenie z hostami wymaga subskrypcji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois disso, é necessário assinar para se conectar a hosts."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После его окончания для подключения к хостам потребуется подписка."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Därefter krävs en prenumeration för att ansluta till värdar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deneme sona erdikten sonra sunuculara bağlanmak için abonelik gerekir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Після його завершення для підключення до хостів потрібна підписка."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau đó, bạn cần đăng ký để kết nối máy chủ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結束後需訂閱才能連線主機。"
+          }
+        }
+      }
+    },
     "结果" : {
       "localizations" : {
         "ar" : {
@@ -341619,6 +342689,7 @@
       }
     },
     "订阅后可以使用全部功能；没订阅时可以用「体验主机」先试试。订阅按 App Store 的规则自动续期，可以随时在「管理订阅」里取消。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -341720,6 +342791,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "訂閱後可以使用全部功能；沒訂閱時可以用「體驗主機」先試試。訂閱按 App Store 的規則自動續訂，可以隨時在「管理訂閱」中取消。"
+          }
+        }
+      }
+    },
+    "订阅按 App Store 的规则自动续期，可随时在「管理订阅」中取消。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتجدد الاشتراك تلقائيًا وفق قواعد App Store، ويمكنك إلغاؤه في أي وقت من «إدارة الاشتراك»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abos verlängern sich automatisch nach den App-Store-Regeln und können jederzeit unter „Abo verwalten“ gekündigt werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscriptions renew automatically under App Store rules and can be canceled anytime in “Manage Subscription.”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las suscripciones se renuevan automáticamente según las reglas del App Store y puedes cancelarlas en cualquier momento desde «Administrar suscripción»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les abonnements se renouvellent automatiquement selon les règles de l'App Store et peuvent être annulés à tout moment dans « Gérer l'abonnement »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli abbonamenti si rinnovano automaticamente secondo le regole di App Store e possono essere annullati in qualsiasi momento in “Gestisci abbonamento”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブスクリプションは App Store の規則に従って自動更新され、「サブスクリプションを管理」でいつでもキャンセルできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구독은 App Store 규정에 따라 자동 갱신되며 ‘구독 관리’에서 언제든지 취소할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abonnementen worden automatisch verlengd volgens de regels van de App Store en kunnen op elk moment worden geannuleerd via “Abonnement beheren”."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subskrypcje odnawiają się automatycznie zgodnie z zasadami App Store i można je anulować w dowolnym momencie w sekcji „Zarządzaj subskrypcją”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As assinaturas são renovadas automaticamente conforme as regras da App Store e podem ser canceladas a qualquer momento em “Gerenciar assinatura”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подписка продлевается автоматически по правилам App Store, её можно отменить в любой момент в разделе «Управление подпиской»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prenumerationer förnyas automatiskt enligt App Stores regler och kan avslutas när som helst under ”Hantera prenumeration”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abonelikler App Store kurallarına göre otomatik yenilenir ve “Aboneliği Yönet” bölümünden istediğiniz zaman iptal edilebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підписка автоматично поновлюється за правилами App Store, її можна будь-коли скасувати в розділі «Керувати підпискою»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gói đăng ký tự động gia hạn theo quy định của App Store và có thể hủy bất cứ lúc nào trong “Quản lý gói đăng ký”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "訂閱按 App Store 的規則自動續訂，可隨時在「管理訂閱」中取消。"
           }
         }
       }
@@ -382909,6 +384086,112 @@
         }
       }
     },
+    "连接主机需订阅 uTerm Pro；「体验主机」始终可用。订阅按 App Store 的规则自动续期，可随时取消。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يلزم الاشتراك في uTerm Pro للاتصال بالمضيفين، ويظل «خادم تجريبي» متاحًا دائمًا. يتجدد الاشتراك تلقائيًا وفق قواعد App Store، ويمكنك إلغاؤه في أي وقت."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für Verbindungen zu Hosts ist ein Abo von uTerm Pro erforderlich; der „Demo-Host“ ist immer verfügbar. Abos verlängern sich automatisch nach den App-Store-Regeln und können jederzeit gekündigt werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting to hosts requires a uTerm Pro subscription; the “Demo Host” is always available. Subscriptions renew automatically under App Store rules and can be canceled anytime."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para conectarte a hosts necesitas una suscripción a uTerm Pro; el «Host de prueba» siempre está disponible. Las suscripciones se renuevan automáticamente según las reglas del App Store y puedes cancelarlas en cualquier momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un abonnement à uTerm Pro est nécessaire pour se connecter aux hôtes ; l’« Hôte de démo » reste toujours disponible. Les abonnements se renouvellent automatiquement selon les règles de l’App Store et peuvent être annulés à tout moment."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per connetterti agli host serve un abbonamento a uTerm Pro; “Host demo” è sempre disponibile. Gli abbonamenti si rinnovano automaticamente secondo le regole di App Store e possono essere annullati in qualsiasi momento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストに接続するには uTerm Pro への登録が必要です。「体験用ホスト」はいつでも使えます。サブスクリプションは App Store の規則に従って自動更新され、いつでもキャンセルできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트에 연결하려면 uTerm Pro를 구독해야 합니다. ‘체험용 호스트’는 언제든지 사용할 수 있습니다. 구독은 App Store 규정에 따라 자동 갱신되며 언제든지 취소할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voor verbinding met hosts heb je een abonnement op uTerm Pro nodig; de “Demohost” is altijd beschikbaar. Abonnementen worden automatisch verlengd volgens de regels van de App Store en kunnen op elk moment worden geannuleerd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Łączenie z hostami wymaga subskrypcji uTerm Pro; opcja „Host demo” jest zawsze dostępna. Subskrypcje odnawiają się automatycznie zgodnie z zasadami App Store i można je anulować w dowolnym momencie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para se conectar a hosts, é necessário assinar o uTerm Pro; o “Host de demonstração” está sempre disponível. As assinaturas são renovadas automaticamente conforme as regras da App Store e podem ser canceladas a qualquer momento."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для подключения к хостам требуется подписка uTerm Pro; «Демо-хост» доступен всегда. Подписка продлевается автоматически по правилам App Store, её можно отменить в любой момент."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En prenumeration på uTerm Pro krävs för att ansluta till värdar; ”Demovärd” är alltid tillgänglig. Prenumerationer förnyas automatiskt enligt App Stores regler och kan avslutas när som helst."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunuculara bağlanmak için uTerm Pro aboneliği gerekir; “Demo Sunucu” her zaman kullanılabilir. Abonelikler App Store kurallarına göre otomatik yenilenir ve istediğiniz zaman iptal edilebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для підключення до хостів потрібна підписка uTerm Pro; «Демо-хост» доступний завжди. Підписка автоматично поновлюється за правилами App Store, її можна будь-коли скасувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn cần đăng ký uTerm Pro để kết nối máy chủ; “Máy chủ dùng thử” luôn khả dụng. Gói đăng ký tự động gia hạn theo quy định của App Store và có thể hủy bất cứ lúc nào."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線主機需訂閱 uTerm Pro；「體驗主機」始終可用。訂閱按 App Store 的規則自動續訂，可隨時取消。"
+          }
+        }
+      }
+    },
     "连接凭据被拒绝。" : {
       "localizations" : {
         "ar" : {
@@ -407740,6 +409023,7 @@
     },
     "验证有争议，暂时不能批准。Claude 核实清楚后会解除，「批准」就会出现；你也可以在聊天里说明，或者改措辞、跳过。" : {
       "comment" : "计划卡片：有争议的项（没有选项）上的说明",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

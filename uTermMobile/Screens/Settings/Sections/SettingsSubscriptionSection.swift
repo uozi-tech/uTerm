@@ -45,7 +45,12 @@ private struct SubscriptionSettingsGroup: View {
     private var statusText: String {
         switch subscriptions.status {
         case .unknown: return String(localized: "正在读取…")
-        case .inactive: return String(localized: "未订阅")
+        case .inactive:
+            switch subscriptions.access {
+            case .trial(let daysLeft): return String(localized: "免费体验 · 还剩 \(daysLeft) 天")
+            case .trialEnded: return String(localized: "免费体验已结束")
+            default: return String(localized: "未订阅")
+            }
         case .active(SubscriptionStore.lifetimeID, _): return String(localized: "永久版")
         case .active(_, let expires?):
             return String(localized: "订阅中，\(expires.formatted(date: .abbreviated, time: .omitted)) 续期")
@@ -53,8 +58,16 @@ private struct SubscriptionSettingsGroup: View {
         }
     }
 
-    private var footer: String {
-        String(localized: "订阅后可以使用全部功能；没订阅时可以用「体验主机」先试试。订阅按 App Store 的规则自动续期，可以随时在「管理订阅」里取消。")
+    /// 订阅了的人只看到续期说明（永久版什么都不用说）；其余按有没有体验期分两种写法。
+    private var footer: String? {
+        switch subscriptions.access {
+        case .subscribed:
+            return subscriptions.isLifetime ? nil : String(localized: "订阅按 App Store 的规则自动续期，可随时在「管理订阅」中取消。")
+        case .trial, .trialEnded:
+            return String(localized: "免费体验结束后，需订阅 uTerm Pro 才能连接主机，届时不会自动扣费；「体验主机」始终可用。订阅按 App Store 的规则自动续期，可随时取消。")
+        case .unknown, .unsubscribed:
+            return String(localized: "连接主机需订阅 uTerm Pro；「体验主机」始终可用。订阅按 App Store 的规则自动续期，可随时取消。")
+        }
     }
 
     private func restore() {

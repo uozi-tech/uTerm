@@ -13,7 +13,7 @@ struct SubscriptionPaywall: View {
 
     var body: some View {
         SubscriptionStoreView(productIDs: SubscriptionStore.productIDs) {
-            SubscriptionPaywallHeader()
+            SubscriptionPaywallHeader(trialEnded: subscriptions.access == .trialEnded)
         }
         .subscriptionStoreControlStyle(.prominentPicker)
         .subscriptionStoreButtonLabel(.multiline)
@@ -68,6 +68,9 @@ struct SubscriptionPurchaseProgress: View {
 
 /// 订阅页顶部：一句话说清楚订阅包含什么。
 struct SubscriptionPaywallHeader: View {
+    /// 免费体验期刚用完的人：副标题先交代为什么到了这一页。
+    var trialEnded = false
+
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "terminal.fill")
@@ -77,7 +80,7 @@ struct SubscriptionPaywallHeader: View {
                 .background(M.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             VStack(spacing: 6) {
                 Text("uTerm Pro").font(M.sans(26, weight: .bold)).foregroundStyle(M.text)
-                Text("订阅后可以使用 uTerm 的全部功能。")
+                subtitle
                     .font(M.sans(15)).foregroundStyle(M.text2)
                     .multilineTextAlignment(.center)
             }
@@ -92,6 +95,10 @@ struct SubscriptionPaywallHeader: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 20)
+    }
+
+    private var subtitle: Text {
+        trialEnded ? Text("免费体验已结束，订阅后可继续使用全部功能。") : Text("订阅后可以使用 uTerm 的全部功能。")
     }
 
     private func feature(_ symbol: String, _ text: LocalizedStringKey) -> some View {
@@ -124,7 +131,7 @@ private struct SubscriptionPaywallPresenter: ViewModifier {
                 guard !Task.isCancelled, !subscriptions.isEntitled else { return }
                 subscriptions.paywallPresented = true
             }
-            // 订阅可能在 App 不在前台时到期 / 续上（到期不产生交易），回前台读一遍。
+            // 订阅可能在 App 不在前台时到期 / 续上（到期不产生交易），回前台读一遍；免费体验期也在这里重新判定。
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await subscriptions.refresh() } }
             }
