@@ -1579,3 +1579,12 @@ nonisolated enum RemoteDesktopError: LocalizedError, Equatable {
         }
     }
 }
+
+extension RemoteMacClient {
+    /// 不连任何 Mac 的客户端。外部画面源的会话（`RemoteDesktopExternalSource`）要一个名字给界面用，
+    /// 别的都是空的：没有能力位，也从不建连。
+    static func standIn(name: String) -> RemoteMacClient {
+        RemoteMacClient(macName: name, endpoint: .hostPort(host: .ipv4(.loopback), port: 9),
+                        identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+    }
+}

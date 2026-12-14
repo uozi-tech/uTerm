@@ -121,6 +121,10 @@ final class RemoteDesktopSession {
     /// Mac 报来的光标此刻的样子（开流时要了才有）。
     private(set) var cursorImage: RemoteDesktopCursorImage?
     @ObservationIgnored private var attachment: RemoteAttachment?
+    /// 画面不经 `client` 的连接来（见文件末尾「外部画面源」）。有它时起停、输入、暂停、粘贴都交给它。
+    @ObservationIgnored private let external: (any RemoteDesktopExternalSource)?
+    /// 外部画面源要告诉人的一句话（没能自动解锁、这样东西贴不过去）。界面接上后用自己的提示条显示。
+    @ObservationIgnored var onNote: (@MainActor (String) -> Void)?
     @ObservationIgnored private weak var attachedUpscaler: RemoteDesktopUpscaler?
     @ObservationIgnored private var pasteUploader: RemoteDesktopPasteUploader?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
@@ -140,8 +144,10 @@ final class RemoteDesktopSession {
     ///   - audioOutput: 声音放到哪里。nil = 系统扬声器（`RemoteAudioEnginePlayer`）；Mac 单测传一个不出声的。
     init(client: RemoteMacClient, maxWidth: Int, maxHeight: Int, pointScale: Double? = nil,
          maxFrameRate: Int? = nil, codec: RemoteVideoCodec = .hevc, outputPixelFormat: OSType? = nil,
-         displayID: UInt32? = nil, cursorImages: Bool = false, audioOutput: (any RemoteAudioOutput)? = nil) {
+         displayID: UInt32? = nil, cursorImages: Bool = false, audioOutput: (any RemoteAudioOutput)? = nil,
+         source: (any RemoteDesktopExternalSource)? = nil) {
         self.client = client
+        external = source
         self.pointScale = pointScale
         self.maxFrameRate = maxFrameRate
         self.displayID = displayID
@@ -216,6 +222,10 @@ final class RemoteDesktopSession {
         retryReason = nil
         openAttempt = 0
         startStatsTicker()
+        if let external {
+            external.open(self)
+            return
+        }
         var delays = RemoteMacClient.interactiveRetryDelays[...]
         while !isStopped {
             do {
@@ -245,6 +255,14 @@ final class RemoteDesktopSession {
     func stop() {
         guard !isStopped else { return }
         isStopped = true
+        if let external {
+            statsTask?.cancel()
+            statsTask = nil
+            external.close()
+            receiver.forgetExternalImage()
+            state = .idle
+            return
+        }
         finishOpenTrace(ok: false, outcome: String(localized: "已关闭"))
         attachment?.link.expectSteadyTraffic(false)
         reconnectTask?.cancel()
@@ -723,6 +741,10 @@ final class RemoteDesktopSession {
     /// 发一次输入（任意线程可调的连接发送，这里只取当前通道）。
     /// 指针移动同时经伴随 / 直连 UDP 快道发一份（带单调序号），避开局域网 Wi-Fi 上 TCP 偶发重传造成的移动粘滞。
     func send(_ input: RemoteDesktopInput) {
+        if let external {
+            if canControl { external.send(input) }
+            return
+        }
         guard let attachment, canControl else { return }
         nextInputSequence &+= 1
         let sequence = nextInputSequence
@@ -737,15 +759,25 @@ final class RemoteDesktopSession {
     }
 
     /// 能不能把手机上的图片 / 文字粘贴过去：有控制权，且 Mac 认得粘贴消息。
-    var canPaste: Bool { canControl && client.supportsDesktopPaste }
+    var canPaste: Bool { canControl && (external?.acceptsPaste ?? client.supportsDesktopPaste) }
 
     /// 把一张图片或一段文字粘贴进 Mac 当前的前台 app（Mac 写剪贴板后按 ⌘V）。
     func paste(_ content: RemoteDesktopPaste) {
+        if let external {
+            guard canPaste else { return }
+            do { try external.paste(content) } catch { onNote?(error.localizedDescription) }
+            return
+        }
         uploader()?.enqueue(content)
     }
 
     /// 同上，等内容全部交给链路才返回；发送的进度报给 `PasteProgressReporter`。不能粘贴、半路断开时抛错。
     func pasteAndWait(_ content: RemoteDesktopPaste) async throws {
+        if let external {
+            guard canPaste else { throw RemoteProtocolError.closed }
+            try external.paste(content)
+            return
+        }
         guard let uploader = uploader() else { throw RemoteProtocolError.closed }
         let sink = PasteProgressReporter.sink
         let progress: (@Sendable (Int, Int) -> Void)? = sink.map { sink in
@@ -800,6 +832,11 @@ final class RemoteDesktopSession {
     /// 新 Mac 也同样让接收端暂停：暂停消息到达之前已在路上的帧照样只回确认、不解码。
     /// 回前台（包括从 inactive 回来）总会拿到一个关键帧，与改动前每次回前台都要关键帧的行为一致。
     func setBackgrounded(_ backgrounded: Bool) {
+        if let external {
+            self.backgrounded = backgrounded
+            external.setPaused(backgrounded)
+            return
+        }
         self.backgrounded = backgrounded
         receiver.setPaused(backgrounded)
         attachment?.link.expectSteadyTraffic(!backgrounded)
@@ -1107,6 +1144,8 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         var stale = 0
     }
     private var onCursor: (@Sendable (RemoteDesktopCursor) -> Void)?
+    /// 外部画面源送来的最近一张（`showExternalImage`）：画布晚接上时补显示，不必等画面下一次变化。
+    private var externalImage: CVPixelBuffer?
     private var latestLatencyValue: RemoteDesktopLatency?
     /// App 在后台：帧照收照确认，但不解码、不渲染（见 `setPaused`）。
     private var paused = false
@@ -1145,9 +1184,12 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
     /// 渲染回调在解码队列上调用（`AVSampleBufferDisplayLayer` 可以在任意线程 enqueue）。
     func setHandlers(onImage: (@Sendable (CVPixelBuffer, RemoteDesktopFrame) -> Void)?,
                      onCursor: (@Sendable (RemoteDesktopCursor) -> Void)?) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         self.onImage = onImage
         self.onCursor = onCursor
+        let pending = externalImage
+        lock.unlock()
+        if let onImage, let pending { onImage(pending, Self.wholeFrame(of: pending)) }
     }
 
     /// App 退到后台时暂停解码，回前台恢复。
@@ -1452,10 +1494,105 @@ extension RemoteDesktopReceiver {
         lock.lock()
         let handler = onImage
         lock.unlock()
-        let frame = RemoteDesktopFrame(flags: [.keyframe], codec: .hevc, sequence: 0, captureNanos: 0,
-                                       width: UInt16(CVPixelBufferGetWidth(image)),
-                                       height: UInt16(CVPixelBufferGetHeight(image)),
-                                       parameterSets: [], data: Data())
-        handler?(image, frame)
+        handler?(image, Self.wholeFrame(of: image))
+    }
+
+    /// 一张已经解好的整块画面，在显示回调眼里是什么样的一帧。
+    fileprivate nonisolated static func wholeFrame(of image: CVPixelBuffer) -> RemoteDesktopFrame {
+        RemoteDesktopFrame(flags: [.keyframe], codec: .hevc, sequence: 0, captureNanos: 0,
+                           width: UInt16(clamping: CVPixelBufferGetWidth(image)),
+                           height: UInt16(clamping: CVPixelBufferGetHeight(image)),
+                           parameterSets: [], data: Data())
+    }
+}
+
+// MARK: - 外部画面源
+
+/// 画面与输入不走这个 App 自己的远程连接（Provider）。界面照旧只读 `RemoteDesktopSession`：起停、输入、暂停、
+/// 粘贴由会话转给它，它把状态与解好的画面推回会话（`externalStateChanged`、`externalConfigured`、
+/// `RemoteDesktopReceiver.showExternalImage`）。和上面的界面画廊一样不经 `RemoteMacClient`，
+/// 所以这种会话的 `client` 只是个名字（`RemoteMacClient.standIn`）。
+@MainActor
+protocol RemoteDesktopExternalSource: AnyObject {
+    /// 开始（或失败、结束后重新开始）供画面。
+    func open(_ session: RemoteDesktopSession)
+    func close()
+    func send(_ input: RemoteDesktopInput)
+    /// 画面没人看了（退到后台、窗口最小化）/ 又有人看了。
+    func setPaused(_ paused: Bool)
+    var acceptsPaste: Bool { get }
+    /// 贴不过去的（它只收文字，来的是图片）抛一个带说明的错。
+    func paste(_ content: RemoteDesktopPaste) throws
+    /// 目标是触摸屏：点哪里就是哪里，手机的画布不用触控板式的指针。
+    var prefersDirectTouch: Bool { get }
+    /// 目标自己的实体键，两端的工具栏各画成一个按钮。
+    var actions: [RemoteDesktopExternalAction] { get }
+    func perform(_ action: RemoteDesktopExternalAction)
+}
+
+nonisolated struct RemoteDesktopExternalAction: Identifiable, Equatable, Sendable {
+    let id: String
+    /// SF Symbol。
+    let symbol: String
+    let title: String
+}
+
+extension RemoteDesktopSession {
+    var isExternal: Bool { external != nil }
+    var prefersDirectTouch: Bool { external?.prefersDirectTouch ?? false }
+    /// 此刻工具栏上该有的额外按钮；不能控制时一个也没有。
+    var externalActions: [RemoteDesktopExternalAction] { canControl ? external?.actions ?? [] : [] }
+    /// 开流时要的最大像素与帧率，外部画面源照着向它那头要。
+    var requestedPixels: (width: Int, height: Int) { (maxWidth, maxHeight) }
+    var requestedFrameRate: Int? { maxFrameRate }
+
+    func perform(_ action: RemoteDesktopExternalAction) {
+        guard canControl else { return }
+        external?.perform(action)
+    }
+
+    /// 外部画面源的状态变了。关掉之后迟到的不理。
+    func externalStateChanged(_ new: State) {
+        guard !isStopped, state != new else { return }
+        awaitingFirstFrame = false
+        state = new
+    }
+
+    /// 外部画面源报来画面的尺寸与能不能控制。`controlNote`：只能看时底部的那句说明。
+    func externalConfigured(displaySize: CGSize, streamWidth: Int, streamHeight: Int, canControl: Bool,
+                            controlNote: String?) {
+        guard !isStopped else { return }
+        var shown = info ?? RemoteDesktopInfo(requestID: UUID())
+        shown.displayWidth = displaySize.width
+        shown.displayHeight = displaySize.height
+        shown.streamWidth = streamWidth
+        shown.streamHeight = streamHeight
+        shown.canControl = canControl
+        shown.controlNote = controlNote
+        guard info != shown else { return }
+        info = shown
+        syncUpscalerNominalSize()
+    }
+
+    func externalNote(_ text: String) {
+        guard !isStopped else { return }
+        onNote?(text)
+    }
+}
+
+extension RemoteDesktopReceiver {
+    /// 外部画面源解好的一帧：记读数，交给画布接上的显示回调。可以在任意线程调。
+    nonisolated func showExternalImage(_ image: CVPixelBuffer, bytes: Int, decodeNanos: UInt64) {
+        stats.record(bytes: bytes, decodeNanos: decodeNanos, failed: false)
+        lock.lock()
+        externalImage = image
+        let handler = onImage
+        lock.unlock()
+        handler?(image, Self.wholeFrame(of: image))
+    }
+
+    nonisolated func forgetExternalImage() {
+        lock.lock(); defer { lock.unlock() }
+        externalImage = nil
     }
 }

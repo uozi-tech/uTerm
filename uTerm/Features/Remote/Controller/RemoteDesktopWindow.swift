@@ -28,13 +28,14 @@ final class RemoteDesktopWindowModel {
     /// 连上（第一次时在那台 Mac 上核对配对数字），再开流。已经在放就什么也不做。
     func start() async {
         closed = false
-        await client.connect()
+        // 外部画面源的会话没有要连的 Mac（`client` 只是个名字），直接开流。
+        if !session.isExternal { await client.connect() }
         await startStreamIfConnected()
     }
 
     /// 连接状态变了（核对完配对、断线重连上）：还没在放就开流。
     func startStreamIfConnected() async {
-        guard !closed, client.state == .connected else { return }
+        guard !closed, session.isExternal || client.state == .connected else { return }
         switch session.state {
         case .idle, .failed, .ended: await session.start()
         case .connecting, .streaming, .reconnecting, .unsupported: break
@@ -103,29 +104,14 @@ struct RemoteDesktopWindowView: View {
                     { openWindow(value: RemoteDiagnosticsWindowID(macID: id.macID)) }
                 })
             } else {
-                VStack(spacing: 0) {
-                    RemoteDesktopTitleBar { Text(missing ? "找不到这台 Mac" : "").foregroundStyle(.white.opacity(0.9)) }
-                    Color.black.overlay {
-                        if missing {
-                            Text("它可能已被忘记。在「我的 Mac」里重新配对。")
-                                .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.7))
-                        }
-                    }
-                }
+                RemoteDesktopEmptyWindow(title: missing ? String(localized: "找不到这台 Mac") : "",
+                                         message: missing ? String(localized: "它可能已被忘记。在「我的 Mac」里重新配对。") : nil)
             }
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(Color.black)
-        .environment(\.colorScheme, .dark)
-        .background { RemoteDesktopDarkWindowAppearance() }
-        .background { WorkspaceWindowChrome(serverName: "", background: .black) }
-        .background { WindowTitleBinding(title: model.map {
+        .remoteDesktopWindowChrome(title: model.map {
             $0.session.watchOnly ? String(localized: "\($0.client.macName) 的屏幕（旁观）")
                                  : String(localized: "\($0.client.macName) 的屏幕")
-        } ?? String(localized: "屏幕")) }
-        // ⌘W 关这扇窗口，不发给那台 Mac（本机窗口的监听比画布先拿到按键）。
-        .background { WorkspaceCloseShortcutInstaller { window in window.performClose(nil) } }
-        .frame(minWidth: 640, minHeight: 420)
+        } ?? String(localized: "屏幕"))
         .task { await start() }
         .onDisappear {
             if let windowID, let watchToken {
@@ -158,6 +144,41 @@ struct RemoteDesktopWindowView: View {
         model.onTakeOver = { RemoteDesktopWatchRouter.shared.tookOver(macID: windowID.macID) }
         self.model = model
         await model.start()
+    }
+}
+
+/// 还没有画面可放时的整扇窗口（找不到要看的那台、打不开）：顶栏上一个标题，黑底上一句说明。
+struct RemoteDesktopEmptyWindow: View {
+    let title: String
+    var message: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RemoteDesktopTitleBar { Text(verbatim: title).foregroundStyle(.white.opacity(0.9)) }
+            Color.black.overlay {
+                if let message {
+                    Text(verbatim: message)
+                        .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                        .padding(24)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// 屏幕窗口的外框：整窗黑底、固定深色、内容顶到标题栏里、⌘W 只关这扇窗口。
+    func remoteDesktopWindowChrome(title: String) -> some View {
+        ignoresSafeArea(.container, edges: .top)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+            .background { RemoteDesktopDarkWindowAppearance() }
+            .background { WorkspaceWindowChrome(serverName: "", background: .black) }
+            .background { WindowTitleBinding(title: title) }
+            // ⌘W 关这扇窗口，不发给那台 Mac（本机窗口的监听比画布先拿到按键）。
+            .background { WorkspaceCloseShortcutInstaller { window in window.performClose(nil) } }
+            .frame(minWidth: 640, minHeight: 420)
     }
 }
 
@@ -265,6 +286,7 @@ struct RemoteDesktopContent: View {
         }
         .onAppear {
             session.onClipboard = { content in show(RemoteDesktopMacPasteSource.receive(content)) }
+            session.onNote = { show($0, seconds: 6) }
         }
         .onChange(of: client.state) { _, _ in Task { await model.startStreamIfConnected() } }
         .onChange(of: session.audioState) { _, state in
@@ -340,6 +362,9 @@ struct RemoteDesktopContent: View {
                     .padding(.trailing, 4)
             }
             if session.state == .streaming {
+                ForEach(session.externalActions) { action in
+                    barButton(action.symbol, active: false, help: action.title) { session.perform(action) }
+                }
                 if let displays = session.info?.displays, displays.count > 1 {
                     displayMenu(displays)
                 }
