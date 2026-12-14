@@ -6,6 +6,8 @@ import SwiftData
 /// 「运行」按钮把命令广播到目标主机（并行执行视图）。
 struct QuickCommandDetailView: View {
     let cmd: QuickCommand
+    /// 测试读：底部按钮那一行（不含上下边距）在全局坐标里的位置。
+    private let onActionRowFrame: ((CGRect) -> Void)?
     @Environment(MobileStore.self) private var store
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -20,8 +22,9 @@ struct QuickCommandDetailView: View {
     /// body 还会读已删除的模型（标题、提示里的名字），SwiftData 会直接崩（同 `HostsScreen` 里记的那次）。
     @State private var deleteOnDisappear = false
 
-    init(cmd: QuickCommand) {
+    init(cmd: QuickCommand, onActionRowFrame: ((CGRect) -> Void)? = nil) {
         self.cmd = cmd
+        self.onActionRowFrame = onActionRowFrame
         let id = cmd.id
         let cutoff = QuickCommandStore.expiryCutoff()
         _runs = Query(filter: #Predicate<QuickCommandRun> { $0.commandID == id && $0.startedAt >= cutoff },
@@ -241,11 +244,15 @@ struct QuickCommandDetailView: View {
             .buttonStyle(MPressStyle())
             .accessibilityLabel(Text("删除命令"))
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        // 两端按屏幕下面的圆角让开，下面伸进 Home 条那一截（同文件页底栏；Duo 上标签栏在侧边，原来按钮下面空着一整截）。
+        .mBottomRowPadding(16)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onActionRowFrame?($0) }
+        .padding(.vertical, 12)
         // 宽屏与上方内容同列宽，主按钮不横跨整屏。
         .mReadableColumn()
         // 底栏与画布靠底色差分区，不再叠 hairline（「线或底色差，二选一」）。
         .background(M.panel)
+        .mReclaimsBottomSafeArea()
     }
 
     // MARK: 元件

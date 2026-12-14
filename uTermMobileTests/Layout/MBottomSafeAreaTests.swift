@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import UIKit
 import XCTest
@@ -220,6 +221,33 @@ final class MBottomSafeAreaTests: XCTestCase {
     func testFilesFooterKeepsTheSmallerInsetAsIs() async throws {
         let gap = try await filesFooterBottomGap(bottomInset: 6)
         XCTAssertEqual(gap, FilesFooterBar.verticalPadding + 6, accuracy: 0.5, "安全区比要留的还小时照安全区留")
+    }
+
+    // MARK: - 快捷命令详情的底栏
+
+    /// 2026-12-14 Duo 截图：快捷命令详情「并行运行」那一行下面空着 Home 条那一整截（标签栏在侧边，底下没有别的东西）。
+    func testCommandDetailActionBarReclaimsMostOfTheHomeIndicatorInset() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let container = try MobileFixtures.modelContainer(seed: .smoke)
+        let cmd = try XCTUnwrap(try container.mainContext.fetch(FetchDescriptor<QuickCommand>()).first)
+        let probe = Probe()
+        let size = CGSize(width: 600, height: 400)
+        let (window, hosting) = MobileProbeWindow.make(
+            size: size, placement: .visibleOnScreen, isolateHost: true,
+            rootView: QuickCommandDetailView(cmd: cmd, onActionRowFrame: { probe.rowFrame = $0 })
+                .environment(MobileStore())
+                .environment(\.mAccent, M.accent)
+                .modelContainer(container))
+        hosting.safeAreaRegions = .container
+        hosting.additionalSafeAreaInsets.bottom = 34 - window.safeAreaInsets.bottom
+        hosting.view.setNeedsLayout()
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(hosting.view.safeAreaInsets.bottom, 34, accuracy: 0.5, "没设上底部安全区")
+        XCTAssertGreaterThan(probe.rowFrame.height, 0, "没量到底栏")
+        let gap = size.height - probe.rowFrame.maxY
+        XCTAssertEqual(gap, 12 + MKeyBarBottomInset.kept, accuracy: 0.5,
+                       "按钮下面只留边距 + \(MKeyBarBottomInset.kept)pt，实际 \(gap)pt")
     }
 
     /// 真弹系统键盘：键盘条整个在键盘上面（实机反馈：键盘弹起时键盘条躲到了键盘后面）。
