@@ -92,6 +92,18 @@ struct MobileRootView: View {
                 .environment(\.mAccent, M.accent)
                 .tint(M.accent)
         }
+        // Provider 的目标：看 / 控制 Mac 桌面或 iOS 虚拟机，用的是同一个远程桌面全屏页。
+        // 建好的会话交给它（`started:`），它不替外来的会话开流，这里在出现时开；关掉时由它停。
+        .fullScreenCover(item: $store.providerViewer) { request in
+            RemoteDesktopScreen(client: request.session.client, started: request.session) {
+                store.providerViewer = nil
+            }
+                .task { await request.session.start() }
+                .environment(\.mAccent, M.accent)
+                .tint(M.accent)
+        }
+        // 添加 Provider 的链接：确认后切到 Provider 标签、在那里的管理页开始添加（要用到 `store`，所以挂在这一层）。
+        .modifier(ProviderLinkHandler(store: store))
         // 主机密钥信任弹层：连接遇到首次 / 变化的密钥时，覆盖所有标签居中呈现。
         .overlay {
             if let challenge = hostKeyRelay.pendingChallenge {
@@ -201,6 +213,7 @@ struct MobileTabShell: View {
     @ViewBuilder private func tabContent(_ tab: MTab) -> some View {
         switch tab {
         case .hosts:    HostsScreen()
+        case .provider: ProviderScreen()
         case .commands: CommandsScreen()
         case .settings: SettingsScreen()
         }
@@ -209,7 +222,7 @@ struct MobileTabShell: View {
 
 // MARK: - 标签页层
 
-/// 三个标签页放在自己的宿主里。工作区全屏展开、滑完停稳之后它们被整个盖住：定住，不跟着系统的 scene 变化重排、重画；
+/// 几个标签页放在自己的宿主里。工作区全屏展开、滑完停稳之后它们被整个盖住：定住，不跟着系统的 scene 变化重排、重画；
 /// 一收起就放开（先于滑出），露出来的是此刻的布局。App 刚进后台的一小段时间也定住（见 `MFreezableHostController`）。
 ///
 /// 系统改一次 scene（转向、换深浅色；离开 App 拍切换器快照时连着做好几遍），窗口里每一层都跟着重排一遍，被盖住的也一样。
@@ -254,7 +267,7 @@ private struct MobileTabShellHost: UIViewControllerRepresentable {
     }
 }
 
-/// 宿主里的根视图：三个标签页 + 外层整份环境。
+/// 宿主里的根视图：各个标签页 + 外层整份环境。
 struct MobileTabShellRoot: View {
     let environment: EnvironmentValues
 

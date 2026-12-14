@@ -103,12 +103,13 @@ final class WelcomeSidebarNavTests: XCTestCase {
             .section(.ungrouped),
             .quickCommands,
             .remoteMacs,
+            .providers,
             .vpns,
         ])
     }
 
     func testEmptyViewAndGroupSectionsCollapse() {
-        // 无置顶/最近/分组/未分组时，只剩「快捷命令」「我的 Mac」两项（始终存在）。
+        // 无置顶/最近/分组/未分组时，只剩「快捷命令」「我的 Mac」「Provider」三项（始终存在）。
         let entries = WelcomeSidebarNav.entries(
             pinnedCount: 0,
             recentCount: 0,
@@ -117,7 +118,7 @@ final class WelcomeSidebarNavTests: XCTestCase {
             ungroupedCount: 0
         )
 
-        XCTAssertEqual(entries, [.quickCommands, .remoteMacs])
+        XCTAssertEqual(entries, [.quickCommands, .remoteMacs, .providers])
     }
 
     func testVPNEntryOnlyWhenShown() {

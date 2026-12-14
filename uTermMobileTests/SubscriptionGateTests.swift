@@ -94,6 +94,46 @@ final class SubscriptionGateTests: XCTestCase {
         XCTAssertTrue(TermTab(host: makeHost()).offersAgent)
     }
 
+    /// Provider 的目标和看 Mac 的屏幕一样要订阅；门禁排在本机验证与建查看器之前。
+    func testProviderViewerIsGatedBeforeAnythingElseRuns() async throws {
+        let subscriptions = SubscriptionStore(fixed: .inactive)
+        let store = MobileStore()
+        store.subscription = subscriptions
+        let target = ProviderTarget(id: "t1", kind: "ios-vm", name: "phone", group: nil, detail: nil, privilege: "control",
+                                    features: ["screen", "touch"], availability: .ready)
+        var prepared = 0
+        let prepare: @MainActor () async -> MProviderViewerRequest? = {
+            prepared += 1
+            let session = ProviderDesktopSource.session(target: target, maxWidth: 1920, maxHeight: 1080,
+                                                        maxFrameRate: 60) { _ in
+                ProviderViewerModel(target: target, broker: IdleBroker())
+            }
+            return MProviderViewerRequest(target: target, session: session)
+        }
+
+        store.openProviderViewer(prepare)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(prepared, 0, "没订阅时不该先要一次本机验证")
+        XCTAssertNil(store.providerViewer)
+        XCTAssertNotNil(subscriptions.paywallRequest)
+
+        subscriptions.apply(.active(productID: SubscriptionStore.yearlyID, expires: nil))
+        for _ in 0..<100 where store.providerViewer == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(prepared, 1, "买成功后接着打开")
+        XCTAssertEqual(store.providerViewer?.target.id, "t1")
+        XCTAssertEqual(store.providerViewer?.session.isExternal, true)
+        XCTAssertEqual(store.providerViewer?.session.state, .idle, "会话由全屏页出现时开，门禁与建会话这一步不开流")
+        store.providerViewer?.session.stop()
+    }
+
+    func testProviderViewerThatFailsToPrepareOpensNothing() async throws {
+        let store = MobileStore()
+        store.subscription = SubscriptionStore(fixed: .active(productID: "x", expires: nil))
+        store.openProviderViewer { nil }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(store.providerViewer, "本机验证没过就什么都不打开")
+    }
+
     func testQuickCommandRunIsGated() {
         let subscriptions = SubscriptionStore(fixed: .inactive)
         let store = MobileStore()
@@ -107,6 +147,14 @@ final class SubscriptionGateTests: XCTestCase {
         XCTAssertTrue(store.parallelSessions.isEmpty)
         XCTAssertNotNil(subscriptions.paywallRequest)
     }
+}
+
+/// 不会被调到的会话请求：会话建出来但不启动。
+private struct IdleBroker: ProviderSessionBroker {
+    func openSession(targetID: String, wantsInput: Bool) async throws -> ProviderSessionGrant { throw ProviderError.canceled }
+    func renewSession(_ session: String) async throws -> ProviderSessionGrant { throw ProviderError.canceled }
+    func endSession(_ session: String) async {}
+    func unlock(session: String) async throws -> ProviderUnlockResult { throw ProviderError.canceled }
 }
 
 /// 真的走 StoreKit（本地配置 `Config/uTerm.storekit`，不连 App Store）：买、试用资格、过期、恢复。

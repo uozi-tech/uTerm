@@ -16,6 +16,7 @@ enum SettingsRoute: Hashable, CaseIterable {
     case groups
     case fingerprints
     case myDevices
+    case remoteProviders
     case networkDiagnostics
 
     @ViewBuilder var destination: some View {
@@ -28,6 +29,7 @@ enum SettingsRoute: Hashable, CaseIterable {
         case .groups:             GroupsScreen()
         case .fingerprints:       FingerprintsView()
         case .myDevices:          RemoteMyDevicesScreen()
+        case .remoteProviders:    ProviderSettingsScreen()
         case .networkDiagnostics: RemoteNetworkDiagnosticsScreen()
         }
     }

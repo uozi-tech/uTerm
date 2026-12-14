@@ -10,6 +10,7 @@ nonisolated enum WelcomePane: Hashable, Sendable {
     case hosts
     case quickCommands
     case remoteMacs
+    case providers
     case vpns
 }
 
@@ -223,6 +224,8 @@ struct WelcomeView: View {
             QuickCommandList(hosts: displayProfiles, runner: quickCommandRunner)
         } else if pane == .remoteMacs {
             RemoteMacsPane()
+        } else if pane == .providers {
+            ProviderPane()
         } else if pane == .vpns {
             VPNPane()
         } else if displayProfiles.isEmpty {

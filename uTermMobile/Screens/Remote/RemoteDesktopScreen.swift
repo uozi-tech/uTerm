@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 /// 远程桌面：全屏看 / 控制一台 Mac 的屏幕。从 Mac 面板的「屏幕」进入。
+/// Provider 的目标也用这一页（Provider 页的卡片，会话由外部画面源供画面，见 `RemoteDesktopExternalSource`）。
 ///
 /// 画面与手势在 `RemoteDesktopCanvas`（UIKit）里；这里只管外壳：顶栏（关闭、状态、键盘、适配屏幕）、
 /// 连接状态的遮罩（连接中 / 重连中 / 失败 / 已结束 / Mac 版本太旧）、键盘条、前后台切换。
@@ -214,7 +215,8 @@ struct RemoteDesktopScreen: View {
         }
         .onChange(of: canvasSize) { _, size in refitWindowWhenSettled(size) }
         .onChange(of: requestedSize) { _, size in
-            rememberRequestedSizeWhenSettled(size)
+            // 外部画面源的会话不按这个尺寸开流，记下来反而会改掉下次看 Mac 时提前开流用的尺寸。
+            if session?.isExternal != true { rememberRequestedSizeWhenSettled(size) }
             // 排版途中尺寸有变，只更新还没开流的新会话，避免 Mac 上的虚拟屏跟着换尺寸。
             guard let size, let session, !startedEarly else { return }
             switch session.state {
@@ -243,6 +245,8 @@ struct RemoteDesktopScreen: View {
                 session.onClipboard = { content in copyFromMac(content) }
                 refreshVault()
             }
+            // 外部画面源要说的话（没能自动解锁、贴不过去）用粘贴那条提示显示，留得比粘贴结果久一点。
+            session?.onNote = { note in showPasteNote(note, seconds: 6) }
         }
         .onDisappear {
             onScreen = false
@@ -372,7 +376,8 @@ struct RemoteDesktopScreen: View {
     }
 
     /// 此刻是不是触摸屏模式：只在窗口模式下有（整个屏幕太大，手指点不准，放大后单指还要用来挪指针）。
-    private var touchMode: Bool { windowMode && windowTouchMode }
+    /// 外部画面源的目标本身是触摸屏（Provider 的 iOS 虚拟机）时一直是，没有触控板模式可切，也不算窗口模式。
+    private var touchMode: Bool { session?.prefersDirectTouch == true || (windowMode && windowTouchMode) }
 
     /// 用包含键盘区域的窗口大小判断横竖，避免竖握时弹出键盘让顶栏跟着收起。
     private var usesFloatingBar: Bool {
@@ -462,6 +467,12 @@ struct RemoteDesktopScreen: View {
                     barButton(audioOn ? "speaker.wave.2.fill" : "speaker.slash", active: audioOn) { session.toggleAudio() }
                         .accessibilityLabel(audioOn ? "关闭声音" : "打开声音")
                 }
+                if barWidth >= Self.inlineExternalActionsMinWidth {
+                    ForEach(externalActions) { action in
+                        barButton(action.symbol) { session?.perform(action) }
+                            .accessibilityLabel(Text(verbatim: action.title))
+                    }
+                }
                 barButton("arrow.down.right.and.arrow.up.left") { fitToken += 1 }
                     .accessibilityLabel("适配屏幕")
                 if session?.canControl == true {
@@ -472,8 +483,8 @@ struct RemoteDesktopScreen: View {
                     .accessibilityLabel(keyBarShown ? "收起键盘" : "弹出键盘")
                 }
                 // 不常用的（帘幕、解锁密码）收进一个菜单，顶栏只留声音、适配屏幕和键盘；粘贴在键盘条上。
-                if hasMoreActions {
-                    MMenu { moreActions } label: { barIcon("ellipsis") }
+                if hasMoreActions || (!externalActions.isEmpty && barWidth < Self.inlineExternalActionsMinWidth) {
+                    MMenu { moreActions(externalInMenu: barWidth < Self.inlineExternalActionsMinWidth) } label: { barIcon("ellipsis") }
                         .accessibilityLabel("更多")
                 }
                 if usesFloatingBar {
@@ -495,6 +506,15 @@ struct RemoteDesktopScreen: View {
 
     /// 顶栏够这么宽（已扣掉两侧让出的距离）时读数放进名字和按钮之间，不另起一行。
     static let inlineStatsMinWidth: CGFloat = 760
+    /// 顶栏够这么宽时目标的实体键（主屏幕、锁定、音量）直接排在顶栏上；窄了（竖握的手机）收进「更多」，
+    /// 不然四个按钮把名字挤得一个字都不剩。
+    static let inlineExternalActionsMinWidth: CGFloat = 520
+
+    /// 外部画面源的目标自己的实体键。只在画面正在放时给（同 Mac 的窗口）。
+    private var externalActions: [RemoteDesktopExternalAction] {
+        guard let session, session.state == .streaming else { return [] }
+        return session.externalActions
+    }
 
     private func statsStrip(_ session: RemoteDesktopSession) -> some View {
         RemoteDesktopLiveStats(session: session)
@@ -547,7 +567,16 @@ struct RemoteDesktopScreen: View {
     /// 「更多」菜单。**要矮**：横握时屏幕只有六百多点高，以前十行（两块显示器各占两行、操作方式两行、密码两行）
     /// 比屏幕还高，系统把菜单顶出屏幕外，上下都点不全（2026-11-18 Duo 录屏）。所以成组的选项收进子菜单，
     /// 两选一的做成一个带勾的开关，最多七行。
-    @ViewBuilder private var moreActions: some View {
+    @ViewBuilder private func moreActions(externalInMenu: Bool) -> some View {
+        if externalInMenu, let session, !externalActions.isEmpty {
+            Section {
+                ForEach(externalActions) { action in
+                    Button { session.perform(action) } label: {
+                        Label(action.title, systemImage: action.symbol)
+                    }
+                }
+            }
+        }
         Section {
             if let session, !displays.isEmpty {
                 // 子菜单里用系统的选择器：勾单独占一列，几块屏的名字左边对齐。
@@ -694,17 +723,17 @@ struct RemoteDesktopScreen: View {
         showPasteNote(RemoteDesktopPasteEncoding.receivedNote(content, source: "Mac", here: String(localized: "手机")))
     }
 
-    private func showPasteNote(_ text: String) {
-        showPasteNote(PasteNote(text: text))
+    private func showPasteNote(_ text: String, seconds: Double = 2.5) {
+        showPasteNote(PasteNote(text: text), seconds: seconds)
     }
 
     /// 带进度的（进行中）一直留着，直到换成结果；结果几秒后自己消失。
-    private func showPasteNote(_ note: PasteNote) {
+    private func showPasteNote(_ note: PasteNote, seconds: Double = 2.5) {
         pasteNoteTask?.cancel()
         withAnimation(.easeOut(duration: 0.15)) { pasteNote = note }
         guard note.progress == nil else { return }
         pasteNoteTask = Task {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.2)) { pasteNote = nil }
         }

@@ -1,0 +1,283 @@
+import Foundation
+import LocalAuthentication
+import Observation
+
+/// 用户添加的 Provider 与它们的目标，界面读的那一份。两端共用，经环境注入。
+@MainActor @Observable
+final class ProviderDirectory {
+    /// 列表里的一行：哪个账户的哪个目标。
+    struct Row: Identifiable, Equatable {
+        let account: ProviderAccount
+        let entry: ProviderCatalogSnapshot.Entry
+        let status: String
+        let canOpen: Bool
+
+        var id: String { account.id.uuidString + "/" + entry.id }
+        var target: ProviderTarget { entry.target }
+
+        /// 卡片上名字下面那一行。能打开时是分组与说明，只能观看的在最前面说一声；打不开时是原因。
+        /// 可不可用本身由图标上的角标表示，这里不写「可用」。
+        var cardCaption: String? {
+            guard canOpen else { return status }
+            var parts: [String] = []
+            if !target.canControl { parts.append(String(localized: "只能观看", comment: "远程目标的权限")) }
+            parts += [target.group, target.detail]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+    }
+
+    /// 一个账户在列表里的一段。
+    struct Section: Identifiable, Equatable {
+        let account: ProviderAccount
+        let rows: [Row]
+        /// 最近一次取目录没成：目标都留着，但打不开。
+        let unreachable: Bool
+
+        var id: UUID { account.id }
+    }
+
+    private(set) var accounts: [ProviderAccount] = []
+    private(set) var catalogs: [UUID: ProviderCatalogSnapshot] = [:]
+    /// 最近一次取目录时发现要用户处理的问题（授权没了、需要更新的 uTerm）。
+    private(set) var problems: [UUID: String] = [:]
+    /// 正在取目录（刷新按钮转圈用）。
+    private(set) var isRefreshing = false
+    /// 打开可控制的会话之前要不要验这台设备的主人。默认要；这是本机自己的保护，Provider 验证不了。
+    /// 存成属性而不是每次读偏好：界面上的开关要跟着它变。
+    var requiresLocalConfirm: Bool {
+        didSet { defaults.set(!requiresLocalConfirm, forKey: DefaultsKey.providerSkipsLocalConfirm) }
+    }
+
+    @ObservationIgnored private let store: ProviderAccountStore
+    @ObservationIgnored private let cache: ProviderCatalogCache
+    @ObservationIgnored private let transport: any ProviderHTTPTransport
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let authenticator: (any BiometricAuthenticator)?
+    @ObservationIgnored private var clients: [UUID: ProviderAccountClient] = [:]
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    @ObservationIgnored private var lastRefresh = Date.distantPast
+    @ObservationIgnored private var lastConfirmed: Date?
+
+    /// 列表开着时至多每这么久取一次目录（协议第 4 节）。
+    static let refreshInterval: TimeInterval = 60
+    /// 本机验证通过后这么久内不再验。
+    static let confirmGrace: TimeInterval = 5 * 60
+
+    init(store: ProviderAccountStore = .shared, cache: ProviderCatalogCache = ProviderCatalogCache(),
+         transport: any ProviderHTTPTransport = ProviderURLSessionTransport(),
+         defaults: UserDefaults = RemoteLocalState.defaults,
+         authenticator: (any BiometricAuthenticator)? = ProviderLocalState.isIsolated ? nil : SystemBiometricAuthenticator()) {
+        self.store = store
+        self.cache = cache
+        self.transport = transport
+        self.defaults = defaults
+        self.authenticator = authenticator
+        requiresLocalConfirm = !defaults.bool(forKey: DefaultsKey.providerSkipsLocalConfirm)
+        reload()
+    }
+
+    var isEmpty: Bool { accounts.isEmpty }
+
+    var sections: [Section] {
+        accounts.map { account in
+            let snapshot = catalogs[account.id] ?? ProviderCatalogSnapshot()
+            return Section(account: account, rows: snapshot.entries.map { entry in
+                Row(account: account, entry: entry, status: ProviderCopy.status(of: entry, in: snapshot),
+                    canOpen: account.isAuthorized && snapshot.canOpen(entry))
+            }, unreachable: snapshot.unreachable)
+        }
+    }
+
+    func row(id: String) -> Row? {
+        sections.lazy.flatMap(\.rows).first { $0.id == id }
+    }
+
+    /// 从存储重读账户名单，并把还没读过的目录快照从磁盘取出来。
+    func reload() {
+        accounts = store.accounts().sorted { $0.addedAt < $1.addedAt }
+        let ids = Set(accounts.map(\.id))
+        for id in ids where catalogs[id] == nil { catalogs[id] = cache.load(id) }
+        catalogs = catalogs.filter { ids.contains($0.key) }
+        clients = clients.filter { ids.contains($0.key) }
+        problems = problems.filter { ids.contains($0.key) }
+    }
+
+    func client(for accountID: UUID) -> ProviderAccountClient? {
+        if let client = clients[accountID] { return client }
+        guard let account = accounts.first(where: { $0.id == accountID }),
+              let client = ProviderAccountClient(account: account, store: store, transport: transport, client: .current) else {
+            return nil
+        }
+        clients[accountID] = client
+        return client
+    }
+
+    // MARK: - 目录
+
+    /// 打开列表、回到前台时调；`force` 是用户手动刷新。同一时刻只取一轮。
+    func refresh(force: Bool = false) async {
+        if let refreshing { return await refreshing.value }
+        guard force || Date().timeIntervalSince(lastRefresh) >= Self.refreshInterval else { return }
+        lastRefresh = Date()
+        let task = Task { await self.refreshAll() }
+        refreshing = task
+        isRefreshing = true
+        await task.value
+        refreshing = nil
+        isRefreshing = false
+    }
+
+    private func refreshAll() async {
+        await withTaskGroup(of: Void.self) { group in
+            for account in accounts where account.isAuthorized {
+                group.addTask { await self.refresh(account.id) }
+            }
+        }
+    }
+
+    private func refresh(_ accountID: UUID) async {
+        guard let client = client(for: accountID) else { return }
+        let before = catalogs[accountID] ?? ProviderCatalogSnapshot()
+        do {
+            let after = try await before.refreshed(using: client)
+            guard accounts.contains(where: { $0.id == accountID }) else { return }
+            catalogs[accountID] = after
+            problems[accountID] = nil
+            if after != before { cache.save(after, for: accountID) }
+        } catch {
+            problems[accountID] = ProviderCopy.error(error)
+            if error as? ProviderError == .needsAuthorization { reload() }
+        }
+    }
+
+    // MARK: - 添加与移除
+
+    /// 开始添加（或给已有账户重新授权）：取 `meta`、申请设备码。界面随后显示核对码、打开浏览器，
+    /// 再调 `finish`。
+    func begin(endpoint: ProviderEndpoint, reauthorizing account: ProviderAccount? = nil) async throws -> ProviderAuthorization {
+        try await ProviderAuthorization.begin(endpoint: endpoint, existing: account, client: .current, store: store,
+                                              transport: transport)
+    }
+
+    /// 等用户在浏览器里批准。批准后账户进名单，并立即取一次目录。
+    func finish(_ authorization: ProviderAuthorization) async throws {
+        let account = try await authorization.waitForApproval()
+        clients[account.id] = nil
+        reload()
+        await refresh(account.id)
+    }
+
+    /// 已经添加过这个地址的账户（同一个 Provider 不重复添加，改走重新授权）。
+    func account(for endpoint: ProviderEndpoint) -> ProviderAccount? {
+        accounts.first { $0.endpoint == endpoint }
+    }
+
+    /// 移除一个 Provider：告诉它这台设备不再用了，然后删掉本机的账户、密钥、令牌与目录。
+    func remove(_ account: ProviderAccount) async {
+        if let client = client(for: account.id) {
+            await client.revokeAndRemove()
+        } else {
+            try? store.remove(account.id)
+        }
+        cache.remove(account.id)
+        reload()
+    }
+
+    // MARK: - 打开之前的本机验证
+
+    /// 这个目标现在能不能打开：只看的不验；能控制的验一次，五分钟内不再验。设备上什么验证方式都没有时放行。
+    func confirmOpening(_ target: ProviderTarget) async -> Bool {
+        guard target.canControl, requiresLocalConfirm, let authenticator else { return true }
+        if let lastConfirmed, (0..<Self.confirmGrace).contains(Date().timeIntervalSince(lastConfirmed)) { return true }
+        switch await authenticator.authenticate(policy: .deviceOwnerAuthentication,
+                                                reason: ProviderCopy.localConfirm(target: target.name)) {
+        case .success:
+            lastConfirmed = Date()
+            return true
+        case .unavailable:
+            return true
+        case .failed, .canceled, .biometryLockout:
+            return false
+        }
+    }
+
+    /// 给一个目标建查看器。账户没了、或还没授权时返回 nil。
+    func makeViewer(for row: Row, options: ProviderStreamOptions = .init()) -> ProviderViewerModel? {
+        guard row.account.isAuthorized, let client = client(for: row.account.id) else { return nil }
+        return ProviderViewerModel(target: row.target, broker: client, options: options)
+    }
+}
+
+/// 添加一个 Provider 的那几步，设置页照着它画。
+@MainActor @Observable
+final class ProviderEnrollment {
+    enum Step: Equatable {
+        case idle
+        /// 正在取 `meta`、申请设备码。
+        case contacting
+        /// 等用户在浏览器里批准：显示核对码，给一个打开浏览器的地址。
+        case awaitingApproval(userCode: String, url: URL?, host: String, name: String)
+        case failed(String)
+        case done
+    }
+
+    private(set) var step: Step = .idle
+    @ObservationIgnored private let directory: ProviderDirectory
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    init(directory: ProviderDirectory) {
+        self.directory = directory
+    }
+
+    var isBusy: Bool {
+        switch step {
+        case .contacting, .awaitingApproval: return true
+        default: return false
+        }
+    }
+
+    /// - Parameter openBrowser: 拿到批准页的地址时调一次。
+    func start(address: String, openBrowser: @escaping @MainActor (URL) -> Void) {
+        guard let endpoint = ProviderEndpoint(address, allowsLoopbackHTTP: ProviderLocalState.isIsolated) else {
+            step = .failed(String(localized: "地址要以 https:// 开头。"))
+            return
+        }
+        start(endpoint: endpoint, openBrowser: openBrowser)
+    }
+
+    func start(endpoint: ProviderEndpoint, openBrowser: @escaping @MainActor (URL) -> Void) {
+        task?.cancel()
+        step = .contacting
+        task = Task { [directory] in
+            do {
+                let authorization = try await directory.begin(endpoint: endpoint,
+                                                              reauthorizing: directory.account(for: endpoint))
+                try Task.checkCancellation()
+                let url = authorization.grant.verificationURL
+                self.step = .awaitingApproval(userCode: authorization.grant.userCode, url: url, host: endpoint.host,
+                                              name: authorization.meta.name)
+                if let url { openBrowser(url) }
+                try await directory.finish(authorization)
+                self.step = .done
+            } catch is CancellationError {
+                self.step = .idle
+            } catch ProviderError.canceled {
+                self.step = .idle
+            } catch {
+                self.step = .failed(ProviderCopy.error(error))
+            }
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        step = .idle
+    }
+
+    func reset() {
+        if !isBusy { step = .idle }
+    }
+}

@@ -68,6 +68,7 @@ final class MobileNavigationRouteTests: XCTestCase {
                                             dataStore: LANSyncDataStore(container: c)))
             .environment(RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())))
             .environment(RemoteDeviceGroupService(makeModel: { _ in nil }, makeFastChannel: { _, _ in nil }))
+            .environment(ProviderDirectory())
             .modelContainer(c)
     }
 
@@ -84,6 +85,7 @@ final class MobileNavigationRouteTests: XCTestCase {
         case .groups:             String(localized: "分组")
         case .fingerprints:       String(localized: "已知主机指纹")
         case .myDevices:          String(localized: "我的设备")
+        case .remoteProviders:    "Provider"
         case .networkDiagnostics: String(localized: "网络诊断")
         }
     }
@@ -159,6 +161,26 @@ final class MobileNavigationRouteTests: XCTestCase {
         XCTAssertEqual(title(nav), cmd.name)
     }
 
+    /// Provider 标签的管理页登记在它自己的栈里（右上角入口、空状态的「添加 Provider」都推它）。
+    func testProviderManageRoutePushesSettings() async throws {
+        let nav = try await mountAndWait(
+            ProviderScreen(path: NavigationPath([ProviderRoute.manage(nil)]))
+                .environment(MobileStore())
+                .environment(ProviderDirectory()),
+            depth: 2)
+        XCTAssertEqual(title(nav), "Provider")
+    }
+
+    /// 添加链接（确认之后）：Provider 页一建出来就把管理页推上去，并消费掉这次请求。
+    func testProviderLinkPushesManagePageOnceTheTabIsBuilt() async throws {
+        let store = MobileStore()
+        store.openProviderLink(try XCTUnwrap(ProviderEndpoint("https://example.com")))
+        // 管理页一出现就开始添加：换成不出网的传输，免得测试真去连那个地址。
+        let directory = ProviderDirectory(transport: OfflineProviderTransport())
+        _ = try await mountAndWait(ProviderScreen().environment(store).environment(directory), depth: 2)
+        XCTAssertNil(store.providerLink)
+    }
+
     /// 文件操作单整栈隐藏导航栏（自绘页头），导航项的标题仍在。没登记目的地时 SwiftUI 会推一个没标题的占位页，
     /// 所以只数层数不够，要核标题。
     func testFileActionRoutesPushInsideTheSheetStack() async throws {
@@ -173,4 +195,8 @@ final class MobileNavigationRouteTests: XCTestCase {
             MobileProbeWindow.closeAll()
         }
     }
+}
+
+private struct OfflineProviderTransport: ProviderHTTPTransport {
+    func send(_ request: URLRequest) async throws -> ProviderHTTPResponse { throw URLError(.notConnectedToInternet) }
 }

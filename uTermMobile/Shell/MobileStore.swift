@@ -5,11 +5,13 @@ import Observation
 /// 主标签（对齐设计稿 `shared.jsx` 的 `TABS`）。终端与文件浏览不占标签：从「主机」进入，
 /// 在盖住标签栏的全屏工作区里打开（多态标签 + 分屏，见 `MobileWorkspace` / `WorkspaceScreen`）。
 enum MTab: String, CaseIterable, Identifiable {
-    case hosts, commands, settings
+    case hosts, provider, commands, settings
     var id: String { rawValue }
     var label: String {
         switch self {
         case .hosts: return String(localized: "tab.hosts", defaultValue: "主机", comment: "底部标签与主机页标题（复数：Hosts）")
+        // 专有名词，各语言都不译；和设置里那一组共用一个键。
+        case .provider: return String(localized: "Provider", comment: "设置分组：提供远程目标的服务")
         case .commands: return String(localized: "命令", comment: "底部标签")
         case .settings: return String(localized: "设置", comment: "底部标签")
         }
@@ -17,6 +19,7 @@ enum MTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .hosts: return "grid"
+        case .provider: return "display"
         case .commands: return "bolt"
         case .settings: return "gear"
         }
@@ -58,6 +61,23 @@ struct MRemoteDesktopRequest: Identifiable {
     var windowID: UInt32? = nil
 }
 
+/// 一次打开 Provider 的目标（Provider 页的卡片发起），用远程桌面的全屏页呈现。会话由发起处建好但不开始
+/// （`ProviderDesktopSource.session`），全屏页出现时开始、消失时由远程桌面页 `stop()`。
+struct MProviderViewerRequest: Identifiable {
+    let id = UUID()
+    let target: ProviderTarget
+    let session: RemoteDesktopSession
+}
+
+/// 打开了一个添加 Provider 的链接、用户也同意了：Provider 页把管理页推出来，在那里开始添加。
+struct MProviderLinkRequest: Hashable {
+    let id = UUID()
+    let endpoint: ProviderEndpoint
+
+    static func == (lhs: MProviderLinkRequest, rhs: MProviderLinkRequest) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
 /// 全局 UI 状态（Pinia 等价物）。导航、当前标签、活动会话目标。
 /// `@Observable` —— SwiftUI 自动追踪读取依赖。
 @MainActor
@@ -97,6 +117,20 @@ final class MobileStore {
 
     /// 远程桌面（Mac 面板「屏幕」发起）。根视图以全屏覆盖呈现。
     var remoteDesktop: MRemoteDesktopRequest?
+
+    /// Provider 的目标（Provider 页的卡片发起）。根视图以全屏覆盖呈现，与 `remoteDesktop` 互不相干。
+    /// 只经 `openProviderViewer` 写入（它过订阅门禁）；根视图的绑定只用来在关掉时清空。
+    var providerViewer: MProviderViewerRequest?
+
+    /// 待 Provider 页消费的添加链接（`ProviderLinkHandler` 写入，Provider 页推出管理页后清掉）。
+    var providerLink: MProviderLinkRequest?
+
+    /// 打开添加 Provider 的链接：切到 Provider 标签，由它在自己的栈里推出管理页。
+    func openProviderLink(_ endpoint: ProviderEndpoint) {
+        showWorkspace = false
+        tab = .provider
+        providerLink = MProviderLinkRequest(endpoint: endpoint)
+    }
 
     /// 打开体验主机（主机页的体验卡发起）。工作区消费：已有同类标签就带到前台。
     var demoRequest: MDemoRequest?
@@ -202,5 +236,16 @@ final class MobileStore {
             return
         }
         remoteDesktop = request
+    }
+
+    /// 看 Provider 的目标（全屏覆盖呈现）。和看 Mac 的屏幕一样要订阅：没订阅时先弹订阅页，买成功后再跑一次。
+    /// `prepare` 在放行之后才跑（本机验证、建会话）；返回 nil = 没通过验证或建不出来，什么都不打开。
+    /// 门禁排在本机验证前面：没订阅的人不该先被要一次面容 ID 再看到订阅页。
+    func openProviderViewer(_ prepare: @escaping @MainActor () async -> MProviderViewerRequest?) {
+        guard admits({ [weak self] in self?.openProviderViewer(prepare) }) else { return }
+        Task { [weak self] in
+            guard let request = await prepare() else { return }
+            self?.providerViewer = request
+        }
     }
 }

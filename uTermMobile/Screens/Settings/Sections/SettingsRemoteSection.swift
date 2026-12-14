@@ -15,6 +15,10 @@ struct SettingsRemoteSection: View {
                 MInsetRow(icon: "iphone", label: String(localized: "我的设备"), chevron: true)
             }
             .buttonStyle(MRowStyle())
+            NavigationLink(value: SettingsRoute.remoteProviders) {
+                MInsetRow(icon: "server", label: String(localized: "Provider"), chevron: true)
+            }
+            .buttonStyle(MRowStyle())
             NavigationLink(value: SettingsRoute.networkDiagnostics) {
                 MInsetRow(icon: "globe", label: String(localized: "网络诊断"), chevron: true)
             }

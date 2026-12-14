@@ -469,7 +469,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let cursorPosition = CGPoint(x: frame.minX + pointer.x * frame.width, y: frame.minY + pointer.y * frame.height)
         cursorLayer.position = cursorPosition
         remoteCursorLayer.position = cursorPosition
-        let showsCursor = session.info != nil && macCursorVisible && !touchMode
+        // 画面里已经画着目标自己的指针（外部画面源）时不另画一个。
+        let showsCursor = session.info != nil && macCursorVisible && !touchMode && !session.pictureCarriesPointer
         remoteCursorLayer.isHidden = !showsCursor || !hasRemoteCursorImage
         cursorLayer.isHidden = !showsCursor || hasRemoteCursorImage
         CATransaction.commit()
