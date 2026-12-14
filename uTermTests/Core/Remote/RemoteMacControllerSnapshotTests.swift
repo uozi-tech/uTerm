@@ -55,6 +55,26 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
         window.orderOut(nil)
     }
 
+    func testRenderRemoteAddressEditor() async throws {
+        let dir = try directory()
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let peer = RemotePeer(id: UUID(), name: "办公室 Mac mini",
+                              publicKey: try identity.localIdentity().publicKey.rawRepresentation, pairedAt: .now)
+        try identity.trust(peer)
+        let directory = RemoteMacDirectory(identity: identity, accountDevices: nil)
+        for address in ["", "macmini.sgponte:42863"] {
+            let mac = try XCTUnwrap(directory.mac(id: peer.id.uuidString))
+            try directory.setCustomAddress(address, for: mac)
+            let editor = RemoteAddressEditor(mac: mac, directory: directory)
+            let size = NSHostingView(rootView: editor).fittingSize
+            for dark in [false, true] {
+                try await shoot(address.isEmpty ? "address-empty" : "address-saved", size: size, dark: dark, into: dir) {
+                    editor
+                }
+            }
+        }
+    }
+
     func testRenderRemoteMacWindows() async throws {
         let dir = try directory()
         let suite = "RemoteMacControllerSnapshotTests.\(UUID().uuidString)"

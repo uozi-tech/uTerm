@@ -313,6 +313,23 @@ final class StyleGalleryTests: XCTestCase {
         }
     }
 
+    /// 自定义直连地址的抽屉内容，覆盖窄分屏、手机和 iPad 表单宽度。
+    func testRemoteAddressEditor() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let peer = RemotePeer(id: UUID(), name: "办公室 Mac mini", publicKey: Data(count: 32), pairedAt: .now)
+        try identity.trust(peer)
+        let directory = RemoteMacDirectory(identity: identity, accountDevices: nil)
+        let mac = try XCTUnwrap(directory.mac(id: peer.id.uuidString))
+        for device in Self.devices where ["duo-split", "iphone", "ipad"].contains(device.name) {
+            let sheet = Device(name: device.name, size: CGSize(width: min(540, device.size.width), height: 300),
+                               hSize: device.hSize)
+            try await shoot("remote-address", on: sheet) {
+                RemoteAddressEditor(mac: mac, directory: directory)
+            }
+        }
+    }
+
     /// 主机页的「我的 Mac」：一台在线（调试直连）、一台不在线（配对过的），标题右侧是扫码配对。
     func testRemoteMacSection() async throws {
         defer { MobileProbeWindow.closeAll() }

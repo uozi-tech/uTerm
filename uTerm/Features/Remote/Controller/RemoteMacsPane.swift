@@ -289,12 +289,9 @@ private struct RemoteMacDetailPanel: View {
             } else {
                 metaGrid.padding(.top, 22)
                 if mac.source == .paired {
-                    Button(action: onEditAddress) {
-                        Label("自定义直连地址", systemImage: "network")
-                    }
-                    .buttonStyle(.link)
-                    .font(.system(size: 12))
-                    .padding(.top, 14)
+                    UDButton(title: String(localized: "自定义直连地址"), style: .link,
+                             systemImage: "network", action: onEditAddress)
+                        .padding(.top, UD.Space.xl)
                 }
                 if let sharing {
                     RemoteSharedFoldersSection(mac: mac, store: sharing).padding(.top, 22)

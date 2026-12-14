@@ -340539,6 +340539,112 @@
         }
       }
     },
+    "请检查域名、IP 地址或端口（1–65535）。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحقق من اسم النطاق أو عنوان IP أو المنفذ (1–65535)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe den Hostnamen, die IP-Adresse oder den Port (1–65535)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the hostname, IP address, or port (1–65535)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba el dominio, la dirección IP o el puerto (1–65535)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez le nom de domaine, l’adresse IP ou le port (1 à 65535)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controlla il dominio, l’indirizzo IP o la porta (1–65535)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドメイン名、IP アドレス、またはポート（1～65535）を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도메인 이름, IP 주소 또는 포트(1~65535)를 확인하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controleer de domeinnaam, het IP-adres of de poort (1–65535)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdź nazwę domeny, adres IP lub port (1–65535)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifique o domínio, o endereço IP ou a porta (1 a 65535)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверьте доменное имя, IP-адрес или порт (1–65535)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontrollera domännamnet, IP-adressen eller porten (1–65535)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alan adını, IP adresini veya bağlantı noktasını (1–65535) kontrol edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірте доменне ім’я, IP-адресу або порт (1–65535)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiểm tra tên miền, địa chỉ IP hoặc cổng (1–65535)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查網域名稱、IP 位址或連接埠（1–65535）。"
+          }
+        }
+      }
+    },
     "请求不合法" : {
       "localizations" : {
         "ar" : {
