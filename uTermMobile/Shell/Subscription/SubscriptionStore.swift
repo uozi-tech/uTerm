@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import StoreKit
 
-/// iOS 版的订阅（uTerm Pro，月付 / 年付，年付带免费试用）。StoreKit 2：本机读权益、监听交易更新。
+/// iOS 版的订阅（uTerm Pro，月付 / 年付，都不带商店的免费试用）。StoreKit 2：本机读权益、监听交易更新。
 /// 另有一个只发兑换码、不在 App 里卖的买断商品（永久版，非消耗型），拿到它等于永久订阅。
 ///
 /// 规则：全部功能都在订阅里，门开在「开始用」的那一下（连主机、开文件、远控 Mac、跑快捷命令，见
