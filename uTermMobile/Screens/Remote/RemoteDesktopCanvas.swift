@@ -815,12 +815,21 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         endScroll(phase: .ended)
         let scale = max(0.01, viewport.scale)
         let speed = CGPoint(x: velocity.x / scale, y: velocity.y / scale)
-        if hypot(speed.x, speed.y) > 120 {
+        if Self.coasts(after: speed, targetIsTouchScreen: session.prefersDirectTouch) {
             momentum = speed
             momentumActive = true
             session.send(.scroll(dx: 0, dy: 0, phase: .momentumBegan))
             wake()
         }
+    }
+
+    /// 手指抬起后要不要在本机接着算惯性。
+    ///
+    /// 目标本身是触摸屏时不算：手指带着速度抬起，它自己会滑下去，这边的惯性一格也不发给它。
+    /// 算了反而坏事：惯性没「停」的那一两秒里，下一次触摸被当成停住惯性的那一下、不算点击（`touchesBegan`），
+    /// 划完马上点一个东西就没反应，得再点一次。
+    static func coasts(after speed: CGPoint, targetIsTouchScreen: Bool) -> Bool {
+        !targetIsTouchScreen && hypot(speed.x, speed.y) > 120
     }
 
     private func endScroll(phase: RemoteScrollPhase) {

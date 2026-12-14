@@ -54,6 +54,7 @@ struct RemoteDesktopScreen: View {
     /// 画面那一格（全局坐标）与窗口底边：键盘条、软键盘弹起时画面按它们算出的高度适配（`RemoteDesktopKeyboardLift`）。
     @State private var canvasSlot = CGRect.zero
     @State private var windowBottom: CGFloat = 0
+    @State private var safeBottom: CGFloat = 0
     @State private var refitTask: Task<Void, Never>?
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var windowTextScale = RemoteDesktopWindowFit.defaultTextScale
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里），不用触控板式的指针。
@@ -152,6 +153,8 @@ struct RemoteDesktopScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvasSlot = $0 }
                 .overlay(alignment: .top) { pasteToast }
+                .padding(.bottom, bottomGuard)
+                .onChange(of: geometry.safeAreaInsets.bottom, initial: true) { _, inset in safeBottom = inset }
                 if keyBarShown, let session, session.canControl {
                     RemoteDesktopKeyBar(keys: keys, keyboardShown: $keyboardVisible, paste: pasteActions(session)) {
                         session.send($0)
@@ -384,9 +387,15 @@ struct RemoteDesktopScreen: View {
         windowMode || (screenSize.map { $0.width > $0.height } ?? false)
     }
 
+    /// 画面底边要离开屏幕底边多远，见 `RemoteDesktopBottomGuard`。
+    private var bottomGuard: CGFloat {
+        RemoteDesktopBottomGuard.height(directTouch: session?.prefersDirectTouch == true,
+                                        keyboardUp: keyBarShown || keyboardVisible, safeBottom: safeBottom)
+    }
+
     /// 画面按多高适配：键盘条、软键盘收着时就是这一格（nil）。
     private var fitHeight: CGFloat? {
-        RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom)
+        RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom - bottomGuard)
     }
 
     /// 画布按多大算（窗口重调、窗口模式的初始大小）：键盘条、软键盘都收着时的那么大。
@@ -1249,6 +1258,21 @@ private struct RemoteDesktopHidesStatusBar: ViewModifier {
         } else {
             content.statusBarHidden(true)
         }
+    }
+}
+
+/// 目标本身是触摸屏（它自己也有「从底边上滑」的手势）时，画面底边不贴着这台设备的屏幕底边。
+///
+/// 贴着的话，在画面底边起手的上滑同时落在系统的主屏幕手势区里：`defersSystemGestures` 只让第一下交给应用，
+/// 几秒内再滑一次系统就把 uTerm 退到后台，而操作一台手机时连着上滑两次（回主屏幕、再调多任务）很常见。
+/// 让出 Home 条那一截之后，画面底边的起手点在手势区之上。没有 Home 条的设备（底部安全区是 0）不用让。
+nonisolated enum RemoteDesktopBottomGuard {
+    /// 竖握 34pt、横握 21pt；软键盘顶起来时底部安全区会变成键盘的高度，那不是要让的东西。
+    static let limit: CGFloat = 34
+
+    static func height(directTouch: Bool, keyboardUp: Bool, safeBottom: CGFloat) -> CGFloat {
+        guard directTouch, !keyboardUp else { return 0 }
+        return min(max(0, safeBottom), limit)
     }
 }
 
