@@ -66320,6 +66320,7 @@
     },
     "Provider 已不再列出" : {
       "comment" : "远程目标的状态",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

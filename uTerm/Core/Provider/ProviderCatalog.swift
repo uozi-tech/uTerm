@@ -2,13 +2,11 @@ import Foundation
 
 /// 一个账户的目标目录，客户端自己留的那一份（协议第 4 节）。
 ///
-/// **缺席不算删除**：Provider 连不上、或某次目录里少了一个目标时，不删它，只标成不可用。只有用户移除这个
-/// 账户时才清掉。否则 Provider 短暂出错一次，用户置顶过、习惯了位置的设备就从列表里消失又回来。
+/// **连不上不算删除**：取目录失败时留着上一次的目标，只标成不可用，否则 Provider 短暂出错一次，列表就空了又回来。
+/// Provider 答回了一份目录而其中没有某个目标，才是它不再列出这个目标：那就不再显示。
 nonisolated struct ProviderCatalogSnapshot: Codable, Equatable, Sendable {
     struct Entry: Codable, Equatable, Sendable, Identifiable {
         var target: ProviderTarget
-        /// 最近一次目录里没有它。
-        var missing: Bool = false
 
         var id: String { target.id }
     }
@@ -26,13 +24,10 @@ nonisolated struct ProviderCatalogSnapshot: Codable, Equatable, Sendable {
         case revision, etag, entries, fetchedAt
     }
 
-    /// 收下一份新目录。顺序跟着 Provider 给的走；这次没出现的旧目标排在后面，标成缺席。
+    /// 收下一份新目录：目标与顺序都以它为准，这次没出现的旧目标不再留。
     mutating func apply(_ payload: ProviderCatalogPayload, etag: String?, at date: Date) {
-        let fresh = Set(payload.targets.map(\.id))
         var seen = Set<String>()
-        var next = payload.targets.filter { seen.insert($0.id).inserted }.map { Entry(target: $0) }
-        next += entries.filter { !fresh.contains($0.id) }.map { Entry(target: $0.target, missing: true) }
-        entries = next
+        entries = payload.targets.filter { seen.insert($0.id).inserted }.map { Entry(target: $0) }
         revision = payload.revision
         self.etag = etag
         fetchedAt = date
@@ -51,12 +46,31 @@ nonisolated struct ProviderCatalogSnapshot: Codable, Equatable, Sendable {
     /// 界面上该怎么显示这个目标现在能不能用。
     func availability(of entry: Entry) -> ProviderTarget.Availability {
         if unreachable { return .init(state: "unavailable", code: "offline") }
-        if entry.missing { return .init(state: "unavailable", code: "not_listed") }
         return entry.target.availability
     }
 
     func canOpen(_ entry: Entry) -> Bool {
         availability(of: entry).isReady && entry.target.knownKind != nil && entry.target.has(.screen)
+    }
+}
+
+nonisolated extension ProviderCatalogSnapshot {
+    private struct StoredEntry: Decodable {
+        var target: ProviderTarget
+        var missing: Bool?
+    }
+
+    /// 2.9.0 把 Provider 不再列出的目标留在盘上、标成 `missing`。读旧文件时把它们丢掉：
+    /// 目录没变（304）时不会走 `apply`，不丢的话它们会当成正常目标一直留在列表里。
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        revision = try box.decodeIfPresent(String.self, forKey: .revision)
+        etag = try box.decodeIfPresent(String.self, forKey: .etag)
+        fetchedAt = try box.decodeIfPresent(Date.self, forKey: .fetchedAt)
+        entries = try (box.decodeIfPresent([StoredEntry].self, forKey: .entries) ?? [])
+            .filter { $0.missing != true }
+            .map { Entry(target: $0.target) }
     }
 }
 

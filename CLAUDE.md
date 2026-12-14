@@ -161,7 +161,7 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
     协议 `docs/provider-protocol-v1.md`。核心 `Core/Provider/`（两端共用，远控进程不编）：`ProviderSigning`（每个账户一把
     P-256 密钥，优先安全隔区；每个请求签名）、`ProviderHTTP` / `ProviderAccountClient`（设备授权、带令牌的请求、刷新；
     刷新的 `Idempotency-Key` 在请求发出前落盘、新令牌存好后才清）、`ProviderAccountStore`（账户、密钥、令牌只进本机钥匙串，
-    **不进 SwiftData、不同步**；测试宿主里走 `ProviderLocalState` 的内存存储）、`ProviderCatalog`（缺席不算删除）、
+    **不进 SwiftData、不同步**；测试宿主里走 `ProviderLocalState` 的内存存储）、`ProviderCatalog`（连不上不算删除；目录里没有了就不显示）、
     `ProviderFrame` / `ProviderScreenStream`（`framed-ws-v1`：从 avcC / hvcC 取参数集交给 `RemoteVideoDecoder`，按关闭码决定重连）、
     `ProviderInput`（`input-v1`；键一律先归成虚拟键码再经 `ProviderKeyCode` 变成 `KeyboardEvent.code`）、`ProviderSocket`
     （握手不带 `Origin` / Cookie，凭据只在子协议里）。界面模型 `Features/Provider/`：`ProviderDirectory`（账户与目录、添加与移除、

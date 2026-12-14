@@ -14,7 +14,6 @@ nonisolated enum ProviderCopy {
         case "offline": return String(localized: "连不上", comment: "远程目标的状态")
         case "not_ready": return String(localized: "还没就绪", comment: "远程目标的状态")
         case "needs_attention": return String(localized: "需要管理员处理", comment: "远程目标的状态")
-        case "not_listed": return String(localized: "Provider 已不再列出", comment: "远程目标的状态")
         default: return String(localized: "暂不可用", comment: "远程目标的状态")
         }
     }

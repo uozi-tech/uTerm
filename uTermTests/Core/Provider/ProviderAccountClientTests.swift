@@ -267,19 +267,32 @@ final class ProviderCatalogTests: XCTestCase {
                        availability: ready ? .ready : .init(state: "unavailable", code: "not_ready", reason: "booting"))
     }
 
-    func testAbsenceIsNotDeletion() {
+    func testTargetsTheProviderStopsListingAreDropped() {
         var snapshot = ProviderCatalogSnapshot()
         snapshot.apply(.init(revision: "r1", targets: [target("a"), target("b"), target("c")]), etag: "\"r1\"", at: Date())
         snapshot.apply(.init(revision: "r2", targets: [target("c"), target("a")]), etag: "\"r2\"", at: Date())
-
-        XCTAssertEqual(snapshot.entries.map(\.id), ["c", "a", "b"], "顺序跟着 Provider 走，缺席的排在后面")
-        XCTAssertEqual(snapshot.entries.map(\.missing), [false, false, true])
-        XCTAssertFalse(snapshot.canOpen(snapshot.entries[2]))
-        XCTAssertEqual(snapshot.availability(of: snapshot.entries[2]).code, "not_listed")
+        XCTAssertEqual(snapshot.entries.map(\.id), ["c", "a"], "顺序跟着 Provider 走，它不再列出的不留")
 
         snapshot.apply(.init(revision: "r3", targets: [target("b"), target("b")]), etag: nil, at: Date())
-        XCTAssertEqual(snapshot.entries.map(\.id), ["b", "c", "a"], "回来了就不再缺席；重复的编号只留一个")
-        XCTAssertEqual(snapshot.entries.map(\.missing), [false, true, true])
+        XCTAssertEqual(snapshot.entries.map(\.id), ["b"], "回来了照常显示；重复的编号只留一个")
+
+        snapshot.apply(.init(revision: "r4", targets: []), etag: nil, at: Date())
+        XCTAssertTrue(snapshot.entries.isEmpty, "一份空目录就是一个目标都不列")
+    }
+
+    func testSnapshotSavedByAnOlderVersionLosesTheTargetsItKeptAsMissing() throws {
+        let stored = """
+        {"revision":"r2","etag":"\\"r2\\"","fetchedAt":"2026-12-14T10:00:00Z","entries":[
+          {"target":{"id":"a","kind":"mac","name":"a","privilege":"control","features":["screen"],"availability":{"state":"ready"}},"missing":false},
+          {"target":{"id":"b","kind":"mac","name":"b","privilege":"control","features":["screen"],"availability":{"state":"ready"}},"missing":true},
+          {"target":{"id":"c","kind":"mac","name":"c","privilege":"control","features":["screen"],"availability":{"state":"ready"}}}
+        ]}
+        """
+        let snapshot = try ProviderJSON.decoder().decode(ProviderCatalogSnapshot.self, from: Data(stored.utf8))
+        XCTAssertEqual(snapshot.entries.map(\.id), ["a", "c"])
+        XCTAssertEqual(snapshot.etag, "\"r2\"")
+        XCTAssertNotNil(snapshot.fetchedAt)
+        XCTAssertTrue(snapshot.canOpen(snapshot.entries[1]))
     }
 
     func testUnreachableProviderKeepsEveryTargetButOpensNone() {
