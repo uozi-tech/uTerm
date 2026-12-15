@@ -542,6 +542,13 @@ struct RemoteDesktopContent: View {
         .accessibilityLabel(Text("切换显示器"))
     }
 
+    /// 窗口选择弹层的固定深色实体底（与 DesignKit 深色 `UD.overlay` `#2A2A2C` 一致）：
+    /// 远程桌面窗口本身固定深色，但 macOS 26/27 Liquid Glass 弹层默认半透明，落在远端白底画面上时会透出大面积白光、
+    /// 把浅色文字洗成白底白字；用常量深色实底同时配 `.presentationBackground` 与 `.background`，无论 App 是浅色还是
+    /// 远端画面是纯白，弹层本体与箭头都保持稳定高对比。
+    private static let pickerSurface = Color(.sRGB, red: 0x2A / 255, green: 0x2A / 255, blue: 0x2C / 255)
+    private static let pickerDivider = Color.white.opacity(0.10)
+
     /// 选「只看哪一个窗口」：打开时向那台 Mac 要一次列表，窗口按 App 分组；选项在齿轮后面的那一页。
     private var windowPicker: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -551,61 +558,71 @@ struct RemoteDesktopContent: View {
                 windowChoiceList
             }
         }
-        .padding(6)
-        .frame(width: 320)
+        .padding(8)
+        .frame(width: 340)
+        .background(Self.pickerSurface)
+        .background { RemoteDesktopDarkWindowAppearance() }
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
+        .presentationBackground(Self.pickerSurface)
         .task { await loadWindows() }
         .onDisappear { showingWindowOptions = false; windowQuery = "" }
     }
 
     @ViewBuilder private var windowChoiceList: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             windowRow(title: String(localized: "整个屏幕"), detail: nil, selected: session.windowID == nil) { chooseWindow(nil) }
-            Button { showingWindowOptions = true } label: {
-                Image(systemName: "gearshape").font(.system(size: 12.5)).frame(width: 28, height: 26).contentShape(Rectangle())
+            RemoteDesktopPickerIconButton(
+                symbol: "gearshape",
+                symbolSize: 12.5,
+                size: CGSize(width: 28, height: 28),
+                subtlePlate: false,
+                help: String(localized: "窗口选项")
+            ) {
+                showingWindowOptions = true
             }
-            .buttonStyle(.udPlain)
-            .help(String(localized: "窗口选项"))
-            .accessibilityLabel(Text("窗口选项"))
         }
         if RemoteDesktopWindowGrouping.needsSearch(windowChoices) {
             UDSearchField(text: $windowQuery, placeholder: String(localized: "搜索 App 或窗口"), showsHotkeyChip: false)
-                .padding(.horizontal, 6).padding(.top, 4)
+                .padding(.horizontal, 4).padding(.top, 6)
         }
-        Divider().padding(.vertical, 4)
+        Rectangle().fill(Self.pickerDivider).frame(height: 1)
+            .padding(.vertical, 6)
         let groups = RemoteDesktopWindowGrouping.groups(windowChoices, matching: windowQuery)
         if loadingWindows, windowChoices.isEmpty {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("正在读取窗口…").font(UD.font(12)).foregroundStyle(.secondary)
+                Text("正在读取窗口…").font(UD.font(12)).foregroundStyle(.white.opacity(0.68))
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(groups) { group in
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                     HStack(spacing: 6) {
                         RemoteDesktopWindowIconView(image: windowIcons[group.app], side: 16)
-                        Text(verbatim: group.app).font(UD.font(11, weight: .semibold)).foregroundStyle(.secondary)
+                        Text(verbatim: group.app)
+                            .font(UD.font(11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.62))
                     }
-                    .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+                    .padding(.horizontal, 8)
+                    .padding(.top, index == 0 ? 4 : 10)
+                    .padding(.bottom, 3)
                     ForEach(group.windows, id: \.id) { window in
-                        HStack(spacing: 2) {
+                        HStack(spacing: 4) {
                             windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
                                       selected: session.windowID == window.id) { chooseWindow(window.id) }
                             if session.supportsMultiStream, let macID {
-                                Button {
+                                RemoteDesktopPickerIconButton(
+                                    symbol: "arrow.up.right.square",
+                                    symbolSize: 12,
+                                    size: CGSize(width: 26, height: 26),
+                                    subtlePlate: true,
+                                    help: String(localized: "在新窗口中打开")
+                                ) {
                                     pickingWindow = false
                                     openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
-                                } label: {
-                                    Image(systemName: "arrow.up.right.square")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 24, height: 24)
-                                        .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.udPlain)
-                                .help(String(localized: "在新窗口中打开"))
-                                .accessibilityLabel(Text("在新窗口中打开"))
                             }
                         }
                     }
@@ -614,31 +631,25 @@ struct RemoteDesktopContent: View {
         }
         .frame(maxHeight: 340)
         if let windowNote {
-            Text(verbatim: windowNote).font(UD.font(11.5)).foregroundStyle(.secondary)
+            Text(verbatim: windowNote).font(UD.font(11.5)).foregroundStyle(.white.opacity(0.65))
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10).padding(.vertical, 8)
+                .padding(.horizontal, 8).padding(.vertical, 8)
         } else if !loadingWindows, groups.isEmpty {
             Group {
                 if windowChoices.isEmpty { Text("没有可单独查看的窗口") } else { Text("没有匹配的窗口") }
             }
-            .font(UD.font(11.5)).foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .font(UD.font(11.5)).foregroundStyle(.white.opacity(0.65))
+            .padding(.horizontal, 8).padding(.vertical, 8)
         }
     }
 
     @ViewBuilder private var windowOptions: some View {
-        Button { showingWindowOptions = false } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.backward").font(.system(size: 10.5, weight: .semibold))
-                Text("窗口选项").font(UD.font(12.5, weight: .semibold))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .contentShape(Rectangle())
+        RemoteDesktopPickerBackButton(title: String(localized: "窗口选项")) {
+            showingWindowOptions = false
         }
-        .buttonStyle(.udPlain)
-        Divider().padding(.vertical, 4)
-        VStack(alignment: .leading, spacing: 8) {
+        Rectangle().fill(Self.pickerDivider).frame(height: 1)
+            .padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 10) {
             windowOption("适应屏幕大小", "结束后恢复原尺寸", isOn: $fitsWindow)
             if session.supportsWindowFront {
                 windowOption("保持在最前", "会打断 Mac 前的使用者", isOn: $keepsWindowFront)
@@ -648,7 +659,7 @@ struct RemoteDesktopContent: View {
             }
         }
         .toggleStyle(.checkbox)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .onChange(of: fitsWindow) { _, _ in applyWindowOptions() }
         .onChange(of: independentWindowInput) { _, _ in applyWindowOptions() }
@@ -657,34 +668,16 @@ struct RemoteDesktopContent: View {
 
     private func windowOption(_ title: LocalizedStringKey, _ detail: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(UD.font(12.5))
-                Text(detail).font(UD.font(11)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(UD.font(12.5)).foregroundStyle(.white.opacity(0.92))
+                Text(detail).font(UD.font(11)).foregroundStyle(.white.opacity(0.58))
             }
         }
     }
 
     private func windowRow(title: String, detail: String?, trailing: String? = nil, selected: Bool,
                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark").font(.system(size: 10.5, weight: .semibold)).opacity(selected ? 1 : 0)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: title).font(UD.font(12.5)).lineLimit(1)
-                    if let detail {
-                        Text(verbatim: detail).font(UD.font(11)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-                if let trailing {
-                    Text(verbatim: trailing).font(UD.font(11)).monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        RemoteDesktopPickerRow(title: title, detail: detail, trailing: trailing, selected: selected, action: action)
     }
 
     private var desiredWindowFit: CGSize? {
@@ -752,7 +745,7 @@ struct RemoteDesktopContent: View {
                             if !item.label.isEmpty {
                                 Text(verbatim: item.label)
                                     .font(UD.font(10.5))
-                                    .foregroundStyle(.white.opacity(0.55))
+                                    .foregroundStyle(.white.opacity(0.68))
                             }
                             Text(verbatim: item.value)
                                 .font(UD.mono(11, weight: .medium))
@@ -760,12 +753,12 @@ struct RemoteDesktopContent: View {
                             if !item.unit.isEmpty {
                                 Text(verbatim: item.unit)
                                     .font(UD.mono(10))
-                                    .foregroundStyle(.white.opacity(0.55))
+                                    .foregroundStyle(.white.opacity(0.68))
                             }
                             if let detail = item.detail {
                                 Text(verbatim: detail)
                                     .font(UD.mono(10))
-                                    .foregroundStyle(.white.opacity(0.4))
+                                    .foregroundStyle(.white.opacity(0.55))
                                     .padding(.leading, 2)
                             }
                         }
@@ -777,7 +770,11 @@ struct RemoteDesktopContent: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(RemoteDesktopStat.spokenText(items))
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background { Capsule().fill(.black.opacity(0.6)) }
+            .background {
+                Capsule()
+                    .fill(.black.opacity(0.76))
+                    .overlay { Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
+            }
             .padding(10)
             .allowsHitTesting(false)
         }
@@ -1030,5 +1027,128 @@ struct RemoteDesktopContent: View {
             guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.2)) { note = nil }
         }
+    }
+}
+
+// MARK: - 窗口选择器控件
+
+private struct RemoteDesktopPickerRow: View {
+    let title: String
+    let detail: String?
+    let trailing: String?
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(UD.accent)
+                    .frame(width: 12)
+                    .opacity(selected ? 1 : 0)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: title)
+                        .font(UD.font(12.5, weight: selected ? .medium : .regular))
+                        .foregroundStyle(.white.opacity(selected || hovering ? 0.96 : 0.88))
+                        .lineLimit(1)
+                    if let detail {
+                        Text(verbatim: detail)
+                            .font(UD.font(11))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                if let trailing {
+                    Text(verbatim: trailing)
+                        .font(UD.mono(11))
+                        .foregroundStyle(.white.opacity(hovering ? 0.72 : 0.56))
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(rowBackground)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.udPlain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var rowBackground: Color {
+        if hovering { return Color.white.opacity(0.11) }
+        if selected { return UD.accent.opacity(0.18) }
+        return .clear
+    }
+}
+
+private struct RemoteDesktopPickerIconButton: View {
+    let symbol: String
+    let symbolSize: CGFloat
+    let size: CGSize
+    let subtlePlate: Bool
+    let help: String
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: symbolSize, weight: .medium))
+                .foregroundStyle(.white.opacity(hovering ? 0.96 : 0.68))
+                .frame(width: size.width, height: size.height)
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(plateFill)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.udPlain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(Text(verbatim: help))
+    }
+
+    private var plateFill: Color {
+        if hovering { return Color.white.opacity(0.16) }
+        return subtlePlate ? Color.white.opacity(0.06) : .clear
+    }
+}
+
+private struct RemoteDesktopPickerBackButton: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(hovering ? 0.96 : 0.72))
+                Text(verbatim: title)
+                    .font(UD.font(12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(hovering ? Color.white.opacity(0.10) : .clear)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.udPlain)
+        .onHover { hovering = $0 }
     }
 }
