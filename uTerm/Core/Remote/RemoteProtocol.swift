@@ -43,26 +43,33 @@ nonisolated enum RemoteConstants {
     /// 本机支持的可选能力，握手时放进 `RemoteHello.features`。协议版本号不变：老版本对端
     /// 解码时忽略这个键，新版本据此判断对端能不能做某件事（例如老 Mac 不认桌面消息，
     /// 收到会当作未知消息断开整条连接，所以手机必须先看能力再发）。
-    static let localFeatures: [String] = [RemoteFeature.desktop, RemoteFeature.desktopPaste,
-                                          RemoteFeature.desktopClipboard, RemoteFeature.desktopPasteChunks,
-                                          RemoteFeature.localShell,
-                                          RemoteFeature.localWorkspaces,
-                                          RemoteFeature.closeSession, RemoteFeature.terminalImage,
-                                          RemoteFeature.heartbeat, RemoteFeature.keyConfirmation,
-                                          RemoteFeature.relayConfig, RemoteFeature.desktopUnlock,
-                                          RemoteFeature.desktopUnlockOutcomes,
-                                          RemoteFeature.desktopPause, RemoteFeature.linkFlow, RemoteFeature.desktopAudio,
-                                          RemoteFeature.desktopAudioLossless, RemoteFeature.programStatus,
-                                          RemoteFeature.files, RemoteFeature.deviceVouch,
-                                          RemoteFeature.siblingRevoke, RemoteFeature.desktopWindows,
-                                          RemoteFeature.desktopRegion, RemoteFeature.desktopPasteFiles,
-                                          RemoteFeature.desktopWindowFront, RemoteFeature.desktopWindowRefit,
-                                          RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
-                                          RemoteFeature.desktopAuthPrompt,
-                                          RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
-                                          RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
-                                          RemoteFeature.codeTabHosts, RemoteFeature.consoles,
-                                          RemoteFeature.lanMediaDatagrams, RemoteFeature.computerUse]
+    static let localFeatures: [String] = {
+        var features: [String] = [RemoteFeature.desktop, RemoteFeature.desktopPaste,
+                                  RemoteFeature.desktopClipboard, RemoteFeature.desktopPasteChunks,
+                                  RemoteFeature.localShell,
+                                  RemoteFeature.localWorkspaces,
+                                  RemoteFeature.closeSession, RemoteFeature.terminalImage,
+                                  RemoteFeature.heartbeat, RemoteFeature.keyConfirmation,
+                                  RemoteFeature.relayConfig, RemoteFeature.desktopUnlock,
+                                  RemoteFeature.desktopUnlockOutcomes,
+                                  RemoteFeature.desktopPause, RemoteFeature.linkFlow, RemoteFeature.desktopAudio,
+                                  RemoteFeature.desktopAudioLossless, RemoteFeature.programStatus,
+                                  RemoteFeature.files, RemoteFeature.deviceVouch,
+                                  RemoteFeature.siblingRevoke, RemoteFeature.desktopWindows,
+                                  RemoteFeature.desktopRegion, RemoteFeature.desktopPasteFiles,
+                                  RemoteFeature.desktopWindowFront, RemoteFeature.desktopWindowRefit,
+                                  RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
+                                  RemoteFeature.desktopMultiStream,
+                                  RemoteFeature.desktopAuthPrompt,
+                                  RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
+                                  RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
+                                  RemoteFeature.codeTabHosts, RemoteFeature.consoles,
+                                  RemoteFeature.lanMediaDatagrams, RemoteFeature.computerUse]
+        #if os(macOS)
+        features.append(RemoteFeature.rdmaRaw)
+        #endif
+        return features
+    }()
     /// 文件服务的请求与应答都走这个通道。终端和桌面的通道号从 1 往上数，碰不到它；单独一个通道是为了让
     /// 链路排队（`RemoteLinkFlow`）把文件数据和按键、终端输出轮着发，传大文件时打字不卡。
     static let fileChannel: UInt32 = 0xFFFF_F11E
@@ -191,6 +198,9 @@ nonisolated enum RemoteFeature {
     /// 窗口列表里带各 App 的图标（`RemoteDesktopWindowList.icons`）。由主控端声明：Mac 只给声明了的主控端带图标
     ///（老主控端用不上，白占流量）；老 Mac 不发这个键，主控端照旧只显示名字。
     static let desktopWindowIcons = "desktop-window-icons"
+    /// 同一条远控连接上支持多路并发窗口流（单 Mac 同时投射多个独立窗口）。两端都要声明：老主控端按单路替换处理，
+    /// 老 Mac 收到第二个 `desktopStart` 会替换掉前一条流。
+    static let desktopMultiStream = "desktop-multi-stream"
     /// 远程桌面里过 Mac 上的系统验证框（Touch ID / 密码）：Mac 在 `desktopScreenState` 里带 `authPrompt`、
     /// 认得 `desktopAuthPrompt`；主控端认得 `authPrompt` 与 `desktopAuthPromptResult`。老 Mac 收到
     /// `desktopAuthPrompt` 会断开整条连接，所以主控端只对声明了的 Mac 发；Mac 只给声明了的主控端报框。
@@ -218,6 +228,9 @@ nonisolated enum RemoteFeature {
     /// 给程序用的屏幕操作（computer use，`docs/computer-use-bridge-plan.md`）：Mac 认得 70 / 72 / 74，回 71 / 73 / 74。
     /// 主控端只对声明了的 Mac 发：老 Mac 收到 70 会断开整条连接。
     static let computerUse = "computer-use"
+    /// 雷电 RDMA 零编码原始像素数据面（`docs/remote-thunderbolt-rdma-plan.md`）：两端均为 macOS 且在局域网直连上
+    /// 均声明时，握手后经 75–78 号消息协商 2-QP UC RDMA 会话，直接零拷贝传输原生 BGRA8 IOSurface；不通或中途断开则热回退 HEVC。
+    static let rdmaRaw = "rdma-raw-v1"
 }
 
 /// 加密信道里的一条消息：`[u8 类型][u32 通道（大端）][负载]`。
@@ -424,6 +437,24 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         case computerUseReply = 73
         /// 两个方向：结束会话（会话通道）。负载 = `RemoteComputerUseClose`（JSON）。
         case computerUseClose = 74
+        /// 两个方向（通道 0）：雷电 RDMA 零编码数据面建链要约（本地设备名、Domain GID[0]、QP0/QP1 端点参数）。
+        /// 负载 = `RemoteRDMAOffer`（JSON）。只在两端都声明 `rdma-raw-v1` 时发。
+        case rdmaOffer = 75
+        /// 两个方向（通道 0）：RDMA 数据面建链与探活结果（`accepted == true` 表示进入零编码直传，否则静默回退 HEVC）。
+        /// 负载 = `RemoteRDMAReady`（JSON）。
+        case rdmaReady = 76
+        /// Mac → 主控端（通道 0）：画面从静默期恢复时唤醒对端 RDMA 接收轮询线程（空闲 0% CPU 混合唤醒机制）。
+        /// 负载 = `RemoteRDMAWake`（JSON）。
+        case rdmaWake = 77
+        /// 两个方向（通道 0）：RDMA 数据面出错或主动拆除通知；收到后立即热回退至 HEVC，不关闭任何桌面窗口。
+        /// 负载 = `RemoteRDMATeardown`（JSON）。
+        case rdmaTeardown = 78
+        /// 主控端 → 被控端（通道 0）：经雷电 RDMA QP2 进行大文件（≥ 1 MiB）零拷贝直传的协调请求。
+        /// 负载 = `RemoteRDMABulkRequest`（JSON）。不通或忙碌时静默退回普通 `fileRequest`。
+        case rdmaBulkRequest = 79
+        /// 被控端 → 主控端（通道 0）：QP2 大文件直传的就绪/完成回复（含传输字节数与 SHA-256 校验值）。
+        /// 负载 = `RemoteRDMABulkReply`（JSON）。
+        case rdmaBulkReply = 80
     }
 
     var kind: Kind

@@ -1,0 +1,1872 @@
+#include "RDMABridgeCore.h"
+
+#include <CommonCrypto/CommonDigest.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <errno.h>
+#include <infiniband/verbs.h>
+#include <mach/mach_time.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+// Weak-import check so macOS 26.0/26.1 without librdma.dylib gracefully returns unavailable.
+extern struct ibv_device **ibv_get_device_list(int *num_devices) __attribute__((weak_import));
+
+enum {
+    RDMA_CTRL_BYTES = 256,
+    RDMA_CTRL_RX_COUNT = 16,
+    RDMA_CTRL_TX_COUNT = 4,
+    RDMA_PIPE_SLOTS = 3,
+    RDMA_MAX_STRIPS = 64,
+    RDMA_SENDER_MR_CACHE = 16,
+    RDMA_RECEIVER_POOL_MAX = 16,
+    RDMA_READY_QUEUE_MAX = 8,
+    RDMA_IDLE_SLEEP_NS = 50000000ULL, // 50 ms idle -> sleep on condvar (0% CPU)
+    RDMA_FRAME_TIMEOUT_MS = 500,
+    RDMA_DEFAULT_STRIP_BYTES = 1024 * 1024,
+    RDMA_MAX_MR_SAFE = 15728640ULL,
+    RDMA_MAX_MR_SEGMENTS = 5,
+    RDMA_MAX_FRAME_BYTES = 64 * 1024 * 1024,
+    RDMA_BULK_CHUNK_BYTES = 1024 * 1024,
+    RDMA_BULK_SLOTS = 3,
+    RDMA_BULK_ACK_BYTES = 64,
+};
+
+enum {
+    RDMA_PKT_PING = 1,
+    RDMA_PKT_PONG = 2,
+    RDMA_PKT_FRAME_BEGIN = 3,
+    RDMA_PKT_STRIP_CREDIT = 4,
+    RDMA_PKT_FRAME_ACK = 5,
+};
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint16_t type;
+    uint16_t flags;
+    uint32_t channel;
+    uint32_t slot;
+    uint32_t sequence;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bytes_per_row;
+    uint32_t pixel_format;
+    uint32_t total_bytes;
+    uint32_t strip_bytes;
+    uint32_t strip_count;
+    uint32_t credits;
+    uint32_t status;
+    uint32_t rx_micros;
+    uint64_t dirty_strip_mask;
+    uint64_t capture_nanos;
+    uint8_t reserved[RDMA_CTRL_BYTES - 76];
+} RDMACtrlPacket;
+
+_Static_assert(sizeof(RDMACtrlPacket) == RDMA_CTRL_BYTES, "RDMACtrlPacket must be exactly 256 bytes");
+
+#define RDMA_PKT_MAGIC 0x5554524Du /* 'UTRM' */
+
+typedef struct {
+    size_t start;
+    size_t end;
+    struct ibv_mr *mr;
+} RDMAMRSegment;
+
+typedef struct {
+    int count;
+    RDMAMRSegment segs[RDMA_MAX_MR_SEGMENTS];
+} RDMASegmentedMR;
+
+typedef struct {
+    IOSurfaceRef surface;
+    IOSurfaceID surface_id;
+    void *base;
+    size_t alloc_size;
+    RDMASegmentedMR smr;
+    uint64_t last_used;
+} SenderMREntry;
+
+typedef struct {
+    bool in_use;
+    uint32_t channel;
+    uint32_t slot;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bytes_per_row;
+    uint32_t pixel_format;
+    size_t alloc_size;
+    IOSurfaceRef surface;
+    void *base;
+    RDMASegmentedMR smr;
+    uint64_t last_used;
+} ReceiverSurfaceEntry;
+
+struct UTermRDMASession {
+    bool is_sender;
+    bool connected;
+    atomic_bool closed;
+    uint32_t strip_bytes;
+    uint64_t max_mr_bytes;
+
+    struct ibv_context *ctx;
+    struct ibv_pd *pd;
+    struct ibv_cq *ctrl_tx_cq;
+    struct ibv_cq *ctrl_rx_cq;
+    struct ibv_cq *pixel_cq;
+    struct ibv_qp *ctrl_qp;
+    struct ibv_qp *pixel_qp;
+    uint16_t local_lid;
+    uint32_t local_ctrl_psn;
+    uint32_t local_pixel_psn;
+    uint32_t local_bulk_psn;
+    uint8_t port_num;
+    uint8_t gid_index;
+
+    // QP2 bulk file transfer resources (isolated from QP0/QP1 video)
+    struct ibv_cq *bulk_tx_cq;
+    struct ibv_cq *bulk_rx_cq;
+    struct ibv_qp *bulk_qp;
+    bool bulk_connected;
+    uint32_t bulk_chunk_bytes;
+    uint8_t *bulk_buf;
+    struct ibv_mr *bulk_mr;
+    uint8_t *bulk_ack_buf;
+    struct ibv_mr *bulk_ack_mr;
+    pthread_mutex_t bulk_state_mutex;
+    bool bulk_busy;
+    bool bulk_rx_prepared;
+    atomic_bool bulk_rx_cancelled;
+    uint64_t bulk_token_seq;
+    uint64_t bulk_rx_token;
+    int bulk_rx_fd;
+    uint64_t bulk_rx_offset;
+    uint64_t bulk_rx_length;
+    uint64_t bulk_rx_num_chunks;
+    uint64_t bulk_rx_posted;
+
+    uint8_t *ctrl_rx_buf;
+    struct ibv_mr *ctrl_rx_mr;
+    uint8_t *ctrl_tx_buf;
+    struct ibv_mr *ctrl_tx_mr;
+    uint32_t ctrl_tx_cursor;
+
+    uint8_t *staging_buf;
+    struct ibv_mr *staging_mr;
+
+    pthread_mutex_t send_mutex;
+    SenderMREntry sender_cache[RDMA_SENDER_MR_CACHE];
+    uint64_t cache_clock;
+
+    bool rx_thread_started;
+    pthread_t rx_thread;
+    pthread_mutex_t wake_mutex;
+    pthread_cond_t wake_cond;
+    bool wake_requested;
+    uint64_t awake_until_ns;
+
+    ReceiverSurfaceEntry rx_pool[RDMA_RECEIVER_POOL_MAX];
+    uint64_t rx_pool_clock;
+
+    pthread_mutex_t queue_mutex;
+    pthread_cond_t queue_cond;
+    UTermRDMAFrameReceiveResult ready_queue[RDMA_READY_QUEUE_MAX];
+    int queue_head;
+    int queue_tail;
+    int queue_count;
+    int rx_error;
+    char rx_error_msg[128];
+};
+
+static mach_timebase_info_data_t g_tb;
+static pthread_once_t g_tb_once = PTHREAD_ONCE_INIT;
+
+static void init_timebase(void) {
+    mach_timebase_info(&g_tb);
+    if (g_tb.denom == 0) {
+        g_tb.numer = 1;
+        g_tb.denom = 1;
+    }
+}
+
+static inline uint64_t now_ns(void) {
+    pthread_once(&g_tb_once, init_timebase);
+    return (uint64_t)((__uint128_t)mach_absolute_time() * g_tb.numer / g_tb.denom);
+}
+
+static void set_err(char *buf, size_t len, const char *fmt, ...) {
+    if (!buf || len == 0) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, len, fmt, ap);
+    va_end(ap);
+}
+
+static void gid_to_hex(const union ibv_gid *g, char out[33]) {
+    for (int i = 0; i < 16; i++) {
+        snprintf(out + i * 2, 3, "%02x", g->raw[i]);
+    }
+    out[32] = '\0';
+}
+
+static int hex_to_gid(const char *hex, union ibv_gid *g) {
+    if (!hex || strlen(hex) < 32) return -EINVAL;
+    for (int i = 0; i < 16; i++) {
+        unsigned int v = 0;
+        if (sscanf(hex + i * 2, "%02x", &v) != 1) return -EINVAL;
+        g->raw[i] = (uint8_t)v;
+    }
+    return 0;
+}
+
+static int32_t port_link_gbps(const struct ibv_port_attr *pattr) {
+    int lanes = 0;
+    switch (pattr->active_width) {
+        case 1: lanes = 1; break;
+        case 2: lanes = 4; break;
+        case 4: lanes = 8; break;
+        case 8: lanes = 12; break;
+        default: lanes = 0; break;
+    }
+    double per_lane = 0;
+    switch (pattr->active_speed) {
+        case 1: per_lane = 2.5; break;
+        case 2: per_lane = 5.0; break;
+        case 4: per_lane = 10.0; break;
+        case 8: per_lane = 10.0; break;
+        case 16: per_lane = 14.0; break;
+        case 32: per_lane = 25.0; break;
+        case 64: per_lane = 50.0; break;
+        default: per_lane = 0; break;
+    }
+    if (lanes <= 0 || per_lane <= 0) return 0;
+    return (int32_t)(lanes * per_lane + 0.5);
+}
+
+static enum ibv_mtu to_ibv_mtu(uint32_t mtu) {
+    switch (mtu) {
+        case 256: return IBV_MTU_256;
+        case 512: return IBV_MTU_512;
+        case 1024: return IBV_MTU_1024;
+        case 2048: return IBV_MTU_2048;
+        default: return IBV_MTU_4096;
+    }
+}
+
+static uint32_t compute_strip_count(uint32_t total_bytes, uint32_t strip_bytes) {
+    if (total_bytes == 0 || strip_bytes == 0) return 0;
+    uint32_t raw = (total_bytes + strip_bytes - 1) / strip_bytes;
+    if (raw == 0) return 1;
+    return raw > RDMA_MAX_STRIPS ? RDMA_MAX_STRIPS : raw;
+}
+
+static uint32_t compute_strip_offset(uint32_t index, uint32_t total_bytes, uint32_t strip_bytes) {
+    if (total_bytes <= strip_bytes) return 0;
+    uint64_t off = (uint64_t)index * (uint64_t)strip_bytes;
+    uint64_t max_off = (uint64_t)(total_bytes - strip_bytes);
+    return (uint32_t)(off < max_off ? off : max_off);
+}
+
+static uint32_t build_strip_offsets(uint32_t total_bytes, uint32_t strip_bytes, uint64_t dirty_mask,
+                                    uint32_t out_offsets[RDMA_MAX_STRIPS]) {
+    uint32_t count = compute_strip_count(total_bytes, strip_bytes);
+    if (count == 0) return 0;
+    if (total_bytes <= strip_bytes) {
+        out_offsets[0] = 0;
+        return 1;
+    }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if ((dirty_mask & (1ULL << i)) != 0) {
+            out_offsets[n++] = compute_strip_offset(i, total_bytes, strip_bytes);
+        }
+    }
+    if (n == 0) {
+        for (uint32_t i = 0; i < count; i++) {
+            out_offsets[n++] = compute_strip_offset(i, total_bytes, strip_bytes);
+        }
+    }
+    return n;
+}
+
+static int post_recv_buf(struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint32_t len, uint64_t wr_id) {
+    struct ibv_sge sge = {
+        .addr = (uintptr_t)addr,
+        .length = len,
+        .lkey = mr->lkey,
+    };
+    struct ibv_recv_wr wr = {
+        .wr_id = wr_id,
+        .sg_list = &sge,
+        .num_sge = 1,
+    };
+    struct ibv_recv_wr *bad = NULL;
+    return ibv_post_recv(qp, &wr, &bad);
+}
+
+static int post_send_buf(struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint32_t len, uint64_t wr_id) {
+    struct ibv_sge sge = {
+        .addr = (uintptr_t)addr,
+        .length = len,
+        .lkey = mr->lkey,
+    };
+    struct ibv_send_wr wr = {
+        .wr_id = wr_id,
+        .sg_list = &sge,
+        .num_sge = 1,
+        .opcode = IBV_WR_SEND,
+        .send_flags = IBV_SEND_SIGNALED,
+    };
+    struct ibv_send_wr *bad = NULL;
+    return ibv_post_send(qp, &wr, &bad);
+}
+
+static int send_ctrl_packet(UTermRDMASessionRef s, const RDMACtrlPacket *pkt) {
+    uint32_t slot = s->ctrl_tx_cursor % RDMA_CTRL_TX_COUNT;
+    s->ctrl_tx_cursor++;
+    uint8_t *dst = s->ctrl_tx_buf + (size_t)slot * RDMA_CTRL_BYTES;
+    memcpy(dst, pkt, RDMA_CTRL_BYTES);
+    int rc = post_send_buf(s->ctrl_qp, s->ctrl_tx_mr, dst, RDMA_CTRL_BYTES, 0x1000ULL | slot);
+    if (rc != 0) return -EIO;
+    uint64_t deadline = now_ns() + 200000000ULL;
+    while (!atomic_load(&s->closed)) {
+        struct ibv_wc wc;
+        int n = ibv_poll_cq(s->ctrl_tx_cq, 1, &wc);
+        if (n < 0) return -EIO;
+        if (n == 0) {
+            if (now_ns() > deadline) return -ETIMEDOUT;
+            continue;
+        }
+        if (wc.status != IBV_WC_SUCCESS) return -EIO;
+        return 0;
+    }
+    return -ECANCELED;
+}
+
+/// Polls ctrl_rx_cq once; if a packet arrived, copies it to out_pkt and immediately reposts the RX slot.
+/// Returns 1 if packet received, 0 if empty, negative errno on error.
+static int poll_ctrl_packet(UTermRDMASessionRef s, RDMACtrlPacket *out_pkt) {
+    struct ibv_wc wc;
+    int n = ibv_poll_cq(s->ctrl_rx_cq, 1, &wc);
+    if (n < 0) return -EIO;
+    if (n == 0) return 0;
+    if (wc.status != IBV_WC_SUCCESS) return -EIO;
+    uint32_t slot = (uint32_t)(wc.wr_id & 0xFFU);
+    if (slot >= RDMA_CTRL_RX_COUNT) return -EPROTO;
+    uint8_t *src = s->ctrl_rx_buf + (size_t)slot * RDMA_CTRL_BYTES;
+    memcpy(out_pkt, src, RDMA_CTRL_BYTES);
+    if (post_recv_buf(s->ctrl_qp, s->ctrl_rx_mr, src, RDMA_CTRL_BYTES, slot) != 0) {
+        return -EIO;
+    }
+    if (out_pkt->magic != RDMA_PKT_MAGIC) return 0;
+    return 1;
+}
+
+static int transition_qp_to_init(struct ibv_qp *qp, uint8_t port_num) {
+    struct ibv_qp_attr qa;
+    memset(&qa, 0, sizeof(qa));
+    qa.qp_state = IBV_QPS_INIT;
+    qa.pkey_index = 0;
+    qa.port_num = port_num;
+    qa.qp_access_flags = IBV_ACCESS_LOCAL_WRITE;
+    return ibv_modify_qp(qp, &qa, IBV_QP_STATE | IBV_QP_PKEY_INDEX | IBV_QP_PORT | IBV_QP_ACCESS_FLAGS);
+}
+
+static int transition_qp_to_rtr_rts(struct ibv_qp *qp, uint8_t port_num, uint8_t sgid_index,
+                                    const union ibv_gid *peer_gid, uint32_t dest_qpn,
+                                    uint32_t rq_psn, uint32_t sq_psn, uint32_t mtu) {
+    struct ibv_qp_attr qa;
+    memset(&qa, 0, sizeof(qa));
+    qa.qp_state = IBV_QPS_RTR;
+    qa.path_mtu = to_ibv_mtu(mtu);
+    qa.dest_qp_num = dest_qpn;
+    qa.rq_psn = rq_psn;
+    qa.ah_attr.is_global = 1;
+    qa.ah_attr.grh.dgid = *peer_gid;
+    qa.ah_attr.grh.sgid_index = sgid_index;
+    qa.ah_attr.grh.hop_limit = 1;
+    qa.ah_attr.dlid = 0;
+    qa.ah_attr.port_num = port_num;
+    int rc = ibv_modify_qp(qp, &qa, IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN);
+    if (rc != 0) return rc;
+
+    memset(&qa, 0, sizeof(qa));
+    qa.qp_state = IBV_QPS_RTS;
+    qa.sq_psn = sq_psn;
+    return ibv_modify_qp(qp, &qa, IBV_QP_STATE | IBV_QP_SQ_PSN);
+}
+
+static void deregister_segmented_mr(RDMASegmentedMR *smr) {
+    if (!smr) return;
+    for (int i = 0; i < smr->count; i++) {
+        if (smr->segs[i].mr) {
+            ibv_dereg_mr(smr->segs[i].mr);
+            smr->segs[i].mr = NULL;
+        }
+    }
+    smr->count = 0;
+}
+
+/// Registers 1..RDMA_MAX_MR_SEGMENTS overlapping 16 KiB-aligned MR segments covering [0, alloc_size).
+/// Each segment is <= max_mr_bytes and consecutive segments overlap by strip_bytes so EVERY strip
+/// (including non-multiple tail strips) fits 100% inside a single MR with zero staging copy.
+static int register_segmented_mr(struct ibv_pd *pd, void *base, size_t alloc_size,
+                                 uint64_t max_mr_bytes, uint32_t strip_bytes,
+                                 RDMASegmentedMR *out_smr) {
+    memset(out_smr, 0, sizeof(*out_smr));
+    if (!pd || !base || alloc_size == 0 || alloc_size > RDMA_MAX_FRAME_BYTES) return -E2BIG;
+
+    size_t page_size = (size_t)getpagesize();
+    if (page_size < 16384) page_size = 16384;
+    size_t seg_max = (size_t)(max_mr_bytes & ~(uint64_t)(page_size - 1));
+    size_t overlap = ((size_t)strip_bytes + page_size - 1) & ~(page_size - 1);
+    if (seg_max < overlap) return -EINVAL;
+    size_t seg_step = (seg_max > overlap) ? (seg_max - overlap) : seg_max;
+    seg_step &= ~(page_size - 1);
+    if (seg_step == 0) return -EINVAL;
+
+    size_t off = 0;
+    while (off < alloc_size) {
+        if (out_smr->count >= RDMA_MAX_MR_SEGMENTS) {
+            deregister_segmented_mr(out_smr);
+            return -E2BIG;
+        }
+        size_t len = (alloc_size - off < seg_max) ? (alloc_size - off) : seg_max;
+        struct ibv_mr *mr = ibv_reg_mr(pd, (uint8_t *)base + off, len, IBV_ACCESS_LOCAL_WRITE);
+        if (!mr) {
+            deregister_segmented_mr(out_smr);
+            return -ENOMEM;
+        }
+        int idx = out_smr->count++;
+        out_smr->segs[idx].start = off;
+        out_smr->segs[idx].end = off + len;
+        out_smr->segs[idx].mr = mr;
+        if (off + len >= alloc_size) break;
+        off += seg_step;
+    }
+    return 0;
+}
+
+static struct ibv_mr *segmented_mr_for_range(const RDMASegmentedMR *smr, size_t offset, size_t len) {
+    for (int i = 0; i < smr->count; i++) {
+        if (offset >= smr->segs[i].start && offset + len <= smr->segs[i].end) {
+            return smr->segs[i].mr;
+        }
+    }
+    return NULL;
+}
+
+static void release_sender_cache(UTermRDMASessionRef s) {
+    for (int i = 0; i < RDMA_SENDER_MR_CACHE; i++) {
+        deregister_segmented_mr(&s->sender_cache[i].smr);
+        if (s->sender_cache[i].surface) {
+            CFRelease(s->sender_cache[i].surface);
+            s->sender_cache[i].surface = NULL;
+        }
+        s->sender_cache[i].surface_id = 0;
+        s->sender_cache[i].base = NULL;
+        s->sender_cache[i].alloc_size = 0;
+    }
+}
+
+static RDMASegmentedMR *sender_get_or_register_smr(UTermRDMASessionRef s, IOSurfaceRef surface,
+                                                   void *base, size_t alloc_size) {
+    IOSurfaceID sid = IOSurfaceGetID(surface);
+    s->cache_clock++;
+    int empty_idx = -1;
+    int oldest_idx = 0;
+    uint64_t oldest_time = UINT64_MAX;
+    for (int i = 0; i < RDMA_SENDER_MR_CACHE; i++) {
+        SenderMREntry *e = &s->sender_cache[i];
+        if (e->smr.count > 0 && e->surface_id == sid && e->base == base && e->alloc_size == alloc_size) {
+            e->last_used = s->cache_clock;
+            return &e->smr;
+        }
+        if (e->smr.count == 0 && empty_idx < 0) empty_idx = i;
+        if (e->smr.count > 0 && e->last_used < oldest_time) {
+            oldest_time = e->last_used;
+            oldest_idx = i;
+        }
+    }
+    int slot = empty_idx >= 0 ? empty_idx : oldest_idx;
+    SenderMREntry *target = &s->sender_cache[slot];
+    deregister_segmented_mr(&target->smr);
+    if (target->surface) {
+        CFRelease(target->surface);
+        target->surface = NULL;
+    }
+    RDMASegmentedMR smr;
+    if (register_segmented_mr(s->pd, base, alloc_size, s->max_mr_bytes, s->strip_bytes, &smr) != 0) {
+        return NULL;
+    }
+    CFRetain(surface);
+    target->surface = surface;
+    target->surface_id = sid;
+    target->base = base;
+    target->alloc_size = alloc_size;
+    target->smr = smr;
+    target->last_used = s->cache_clock;
+    return &target->smr;
+}
+
+static void release_receiver_entry(ReceiverSurfaceEntry *e) {
+    deregister_segmented_mr(&e->smr);
+    if (e->surface) {
+        CFRelease(e->surface);
+        e->surface = NULL;
+    }
+    e->base = NULL;
+    e->alloc_size = 0;
+    e->in_use = false;
+}
+
+static void release_receiver_pool(UTermRDMASessionRef s) {
+    for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
+        release_receiver_entry(&s->rx_pool[i]);
+    }
+}
+
+static ReceiverSurfaceEntry *receiver_get_or_create_surface(UTermRDMASessionRef s,
+                                                            uint32_t channel, uint32_t slot,
+                                                            uint32_t width, uint32_t height,
+                                                            uint32_t bytes_per_row,
+                                                            uint32_t pixel_format,
+                                                            uint32_t total_bytes) {
+    s->rx_pool_clock++;
+    int match_idx = -1;
+    int empty_idx = -1;
+    int oldest_idx = 0;
+    uint64_t oldest_time = UINT64_MAX;
+    for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
+        ReceiverSurfaceEntry *e = &s->rx_pool[i];
+        if (e->in_use && e->channel == channel && e->slot == slot) {
+            match_idx = i;
+            break;
+        }
+        if (!e->in_use && empty_idx < 0) empty_idx = i;
+        if (e->in_use && e->last_used < oldest_time) {
+            oldest_time = e->last_used;
+            oldest_idx = i;
+        }
+    }
+    if (match_idx >= 0) {
+        ReceiverSurfaceEntry *e = &s->rx_pool[match_idx];
+        if (e->width == width && e->height == height && e->bytes_per_row == bytes_per_row &&
+            e->pixel_format == pixel_format && e->alloc_size >= total_bytes && e->surface && e->smr.count > 0) {
+            e->last_used = s->rx_pool_clock;
+            return e;
+        }
+        release_receiver_entry(e);
+    }
+    int idx = match_idx >= 0 ? match_idx : (empty_idx >= 0 ? empty_idx : oldest_idx);
+    ReceiverSurfaceEntry *e = &s->rx_pool[idx];
+    if (e->in_use) release_receiver_entry(e);
+
+    int32_t w_val = (int32_t)width;
+    int32_t h_val = (int32_t)height;
+    int32_t bpe_val = 4;
+    int32_t bpr_val = (int32_t)bytes_per_row;
+    int32_t fmt_val = (int32_t)pixel_format;
+
+    CFNumberRef cf_w = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &w_val);
+    CFNumberRef cf_h = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &h_val);
+    CFNumberRef cf_bpe = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpe_val);
+    CFNumberRef cf_bpr = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpr_val);
+    CFNumberRef cf_fmt = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &fmt_val);
+
+    const void *keys[5] = {
+        kIOSurfaceWidth,
+        kIOSurfaceHeight,
+        kIOSurfaceBytesPerElement,
+        kIOSurfaceBytesPerRow,
+        kIOSurfacePixelFormat,
+    };
+    const void *vals[5] = { cf_w, cf_h, cf_bpe, cf_bpr, cf_fmt };
+    CFDictionaryRef props = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 5,
+                                               &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    CFRelease(cf_w);
+    CFRelease(cf_h);
+    CFRelease(cf_bpe);
+    CFRelease(cf_bpr);
+    CFRelease(cf_fmt);
+
+    IOSurfaceRef surf = IOSurfaceCreate(props);
+    CFRelease(props);
+    if (!surf) return NULL;
+
+    // Tag Display P3 color space so AVSampleBufferDisplayLayer matches ScreenCaptureKit output.
+    IOSurfaceSetValue(surf, CFSTR("IOSurfaceColorSpace"), CFSTR("kCGColorSpaceDisplayP3"));
+
+    IOSurfaceLock(surf, 0, NULL);
+    void *base = IOSurfaceGetBaseAddress(surf);
+    size_t alloc_size = IOSurfaceGetAllocSize(surf);
+    IOSurfaceUnlock(surf, 0, NULL);
+    if (!base || alloc_size < total_bytes || alloc_size > RDMA_MAX_FRAME_BYTES) {
+        CFRelease(surf);
+        return NULL;
+    }
+    RDMASegmentedMR smr;
+    if (register_segmented_mr(s->pd, base, alloc_size, s->max_mr_bytes, s->strip_bytes, &smr) != 0) {
+        CFRelease(surf);
+        return NULL;
+    }
+    e->in_use = true;
+    e->channel = channel;
+    e->slot = slot;
+    e->width = width;
+    e->height = height;
+    e->bytes_per_row = bytes_per_row;
+    e->pixel_format = pixel_format;
+    e->alloc_size = alloc_size;
+    e->surface = surf;
+    e->base = base;
+    e->smr = smr;
+    e->last_used = s->rx_pool_clock;
+    return e;
+}
+
+static void receiver_push_error(UTermRDMASessionRef s, int err, const char *msg) {
+    pthread_mutex_lock(&s->queue_mutex);
+    if (s->rx_error == 0) {
+        s->rx_error = err;
+        snprintf(s->rx_error_msg, sizeof(s->rx_error_msg), "%s", msg ? msg : "rdma rx error");
+    }
+    pthread_cond_broadcast(&s->queue_cond);
+    pthread_mutex_unlock(&s->queue_mutex);
+}
+
+static void receiver_push_frame(UTermRDMASessionRef s, const UTermRDMAFrameReceiveResult *frame) {
+    pthread_mutex_lock(&s->queue_mutex);
+    if (s->queue_count == RDMA_READY_QUEUE_MAX) {
+        // Drop oldest unconsumed frame to keep latency minimal.
+        UTermRDMAFrameReceiveResult dropped = s->ready_queue[s->queue_head];
+        if (dropped.surface) CFRelease(dropped.surface);
+        s->queue_head = (s->queue_head + 1) % RDMA_READY_QUEUE_MAX;
+        s->queue_count--;
+    }
+    s->ready_queue[s->queue_tail] = *frame;
+    s->queue_tail = (s->queue_tail + 1) % RDMA_READY_QUEUE_MAX;
+    s->queue_count++;
+    pthread_cond_signal(&s->queue_cond);
+    pthread_mutex_unlock(&s->queue_mutex);
+}
+
+static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPacket *begin) {
+    uint64_t rx_start_ns = now_ns();
+    if (begin->width == 0 || begin->height == 0 || begin->bytes_per_row == 0 ||
+        begin->total_bytes == 0 || begin->total_bytes > RDMA_MAX_FRAME_BYTES ||
+        begin->strip_bytes != s->strip_bytes) {
+        return -EINVAL;
+    }
+    ReceiverSurfaceEntry *entry = receiver_get_or_create_surface(
+        s, begin->channel, begin->slot, begin->width, begin->height,
+        begin->bytes_per_row, begin->pixel_format, begin->total_bytes);
+    if (!entry) return -ENOMEM;
+
+    uint32_t offsets[RDMA_MAX_STRIPS];
+    uint32_t num_strips = build_strip_offsets(begin->total_bytes, s->strip_bytes, begin->dirty_strip_mask, offsets);
+    if (num_strips == 0) return -EINVAL;
+
+    bool uses_staging = (begin->total_bytes < s->strip_bytes);
+    uint32_t initial_credits = num_strips < RDMA_PIPE_SLOTS ? num_strips : RDMA_PIPE_SLOTS;
+
+    IOSurfaceLock(entry->surface, 0, NULL);
+
+    // Pre-post first batch of QP1 recvs BEFORE granting strip credits to sender!
+    uint32_t posted = 0;
+    for (uint32_t i = 0; i < initial_credits; i++) {
+        void *dst = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[i]);
+        struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[i], s->strip_bytes);
+        if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | i) != 0) {
+            IOSurfaceUnlock(entry->surface, 0, NULL);
+            return -EIO;
+        }
+        posted++;
+    }
+
+    RDMACtrlPacket credit;
+    memset(&credit, 0, sizeof(credit));
+    credit.magic = RDMA_PKT_MAGIC;
+    credit.type = RDMA_PKT_STRIP_CREDIT;
+    credit.channel = begin->channel;
+    credit.slot = begin->slot;
+    credit.sequence = begin->sequence;
+    credit.credits = initial_credits;
+    int rc = send_ctrl_packet(s, &credit);
+    if (rc != 0) {
+        IOSurfaceUnlock(entry->surface, 0, NULL);
+        return rc;
+    }
+
+    uint32_t received = 0;
+    uint64_t deadline = now_ns() + (uint64_t)RDMA_FRAME_TIMEOUT_MS * 1000000ULL;
+    while (received < num_strips && !atomic_load(&s->closed)) {
+        struct ibv_wc wc;
+        int n = ibv_poll_cq(s->pixel_cq, 1, &wc);
+        if (n < 0) {
+            IOSurfaceUnlock(entry->surface, 0, NULL);
+            return -EIO;
+        }
+        if (n == 0) {
+            if (now_ns() >= deadline) {
+                IOSurfaceUnlock(entry->surface, 0, NULL);
+                return -ETIMEDOUT;
+            }
+            continue;
+        }
+        if (wc.status != IBV_WC_SUCCESS) {
+            IOSurfaceUnlock(entry->surface, 0, NULL);
+            return -EIO;
+        }
+        received++;
+        if (posted < num_strips) {
+            void *dst = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[posted]);
+            struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[posted], s->strip_bytes);
+            if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | posted) != 0) {
+                IOSurfaceUnlock(entry->surface, 0, NULL);
+                return -EIO;
+            }
+            posted++;
+            credit.credits = 1;
+            rc = send_ctrl_packet(s, &credit);
+            if (rc != 0) {
+                IOSurfaceUnlock(entry->surface, 0, NULL);
+                return rc;
+            }
+        }
+    }
+
+    if (atomic_load(&s->closed)) {
+        IOSurfaceUnlock(entry->surface, 0, NULL);
+        return -ECANCELED;
+    }
+
+    if (uses_staging) {
+        memcpy(entry->base, s->staging_buf, begin->total_bytes);
+    }
+    IOSurfaceUnlock(entry->surface, 0, NULL);
+
+    uint32_t rx_micros = (uint32_t)((now_ns() - rx_start_ns) / 1000ULL);
+    RDMACtrlPacket ack;
+    memset(&ack, 0, sizeof(ack));
+    ack.magic = RDMA_PKT_MAGIC;
+    ack.type = RDMA_PKT_FRAME_ACK;
+    ack.channel = begin->channel;
+    ack.slot = begin->slot;
+    ack.sequence = begin->sequence;
+    ack.status = 0;
+    ack.rx_micros = rx_micros;
+    ack.capture_nanos = begin->capture_nanos;
+    rc = send_ctrl_packet(s, &ack);
+    if (rc != 0) return rc;
+
+    CFRetain(entry->surface);
+    UTermRDMAFrameReceiveResult frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.channel = begin->channel;
+    frame.slot = begin->slot;
+    frame.sequence = begin->sequence;
+    frame.width = begin->width;
+    frame.height = begin->height;
+    frame.bytes_per_row = begin->bytes_per_row;
+    frame.pixel_format = begin->pixel_format;
+    frame.total_bytes = begin->total_bytes;
+    frame.transferred_bytes = num_strips * s->strip_bytes;
+    frame.capture_nanos = begin->capture_nanos;
+    frame.rx_micros = rx_micros;
+    frame.surface = entry->surface;
+    receiver_push_frame(s, &frame);
+    return 0;
+}
+
+static void *receiver_thread_main(void *arg) {
+    UTermRDMASessionRef s = (UTermRDMASessionRef)arg;
+    // Stay awake for initial 600 ms so sender's connect PING is answered immediately.
+    uint64_t last_activity = now_ns() + 550000000ULL;
+
+    while (!atomic_load(&s->closed)) {
+        RDMACtrlPacket pkt;
+        int rc = poll_ctrl_packet(s, &pkt);
+        if (rc < 0) {
+            receiver_push_error(s, rc, "RDMA control CQ poll error");
+            break;
+        }
+        if (rc > 0) {
+            last_activity = now_ns();
+            if (pkt.type == RDMA_PKT_PING) {
+                RDMACtrlPacket pong;
+                memset(&pong, 0, sizeof(pong));
+                pong.magic = RDMA_PKT_MAGIC;
+                pong.type = RDMA_PKT_PONG;
+                pong.sequence = pkt.sequence;
+                if (send_ctrl_packet(s, &pong) != 0) {
+                    receiver_push_error(s, -EIO, "RDMA PONG send failed");
+                    break;
+                }
+            } else if (pkt.type == RDMA_PKT_FRAME_BEGIN) {
+                int frc = receiver_handle_frame_begin(s, &pkt);
+                if (frc != 0) {
+                    if (!atomic_load(&s->closed)) {
+                        receiver_push_error(s, frc, "RDMA frame receive failed");
+                    }
+                    break;
+                }
+                last_activity = now_ns();
+            }
+            continue;
+        }
+
+        uint64_t now = now_ns();
+        if (now > last_activity && (now - last_activity) >= RDMA_IDLE_SLEEP_NS) {
+            pthread_mutex_lock(&s->wake_mutex);
+            if (!s->wake_requested && !atomic_load(&s->closed) && now >= s->awake_until_ns) {
+                // Sleep cleanly on condvar (0% CPU) with 500 ms fallback safety wakeup.
+                struct timespec ts;
+                struct timeval tv;
+                gettimeofday(&tv, NULL);
+                uint64_t wake_us = (uint64_t)tv.tv_usec + 500000ULL;
+                ts.tv_sec = tv.tv_sec + (time_t)(wake_us / 1000000ULL);
+                ts.tv_nsec = (long)((wake_us % 1000000ULL) * 1000ULL);
+                pthread_cond_timedwait(&s->wake_cond, &s->wake_mutex, &ts);
+            }
+            s->wake_requested = false;
+            pthread_mutex_unlock(&s->wake_mutex);
+            last_activity = now_ns();
+        }
+    }
+    return NULL;
+}
+
+bool uterm_rdma_is_runtime_available(void) {
+    return (&ibv_get_device_list != NULL);
+}
+
+UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
+                                               bool is_sender,
+                                               uint32_t strip_bytes,
+                                               UTermRDMALocalEndpoint *out_local,
+                                               char *err_buf,
+                                               size_t err_len) {
+    if (!uterm_rdma_is_runtime_available()) {
+        set_err(err_buf, err_len, "librdma unavailable on this macOS version");
+        return NULL;
+    }
+    if (!out_local) {
+        set_err(err_buf, err_len, "null out_local");
+        return NULL;
+    }
+    memset(out_local, 0, sizeof(*out_local));
+    if (strip_bytes == 0 || strip_bytes > 4 * 1024 * 1024) {
+        strip_bytes = RDMA_DEFAULT_STRIP_BYTES;
+    }
+
+    int num_devices = 0;
+    struct ibv_device **dev_list = ibv_get_device_list(&num_devices);
+    if (!dev_list || num_devices <= 0) {
+        if (dev_list) ibv_free_device_list(dev_list);
+        set_err(err_buf, err_len, "no RDMA devices found");
+        return NULL;
+    }
+
+    struct ibv_context *chosen_ctx = NULL;
+    struct ibv_port_attr chosen_pattr;
+    struct ibv_device_attr chosen_dattr;
+    char chosen_name[64] = {0};
+
+    // Pass 1: try preferred_device if given; Pass 2: first PORT_ACTIVE device.
+    for (int pass = 0; pass < 2 && !chosen_ctx; pass++) {
+        if (pass == 0 && (!preferred_device || preferred_device[0] == '\0')) continue;
+        for (int i = 0; i < num_devices; i++) {
+            const char *name = ibv_get_device_name(dev_list[i]);
+            if (!name) continue;
+            if (pass == 0 && strcmp(name, preferred_device) != 0) continue;
+            struct ibv_context *ctx = ibv_open_device(dev_list[i]);
+            if (!ctx) continue;
+            struct ibv_port_attr pattr;
+            struct ibv_device_attr dattr;
+            memset(&pattr, 0, sizeof(pattr));
+            memset(&dattr, 0, sizeof(dattr));
+            if (ibv_query_port(ctx, 1, &pattr) == 0 && pattr.state == IBV_PORT_ACTIVE &&
+                ibv_query_device(ctx, &dattr) == 0) {
+                chosen_ctx = ctx;
+                chosen_pattr = pattr;
+                chosen_dattr = dattr;
+                snprintf(chosen_name, sizeof(chosen_name), "%s", name);
+                break;
+            }
+            ibv_close_device(ctx);
+        }
+    }
+    ibv_free_device_list(dev_list);
+
+    if (!chosen_ctx) {
+        set_err(err_buf, err_len, "no active Thunderbolt RDMA port found");
+        return NULL;
+    }
+
+    UTermRDMASessionRef s = (UTermRDMASessionRef)calloc(1, sizeof(struct UTermRDMASession));
+    if (!s) {
+        ibv_close_device(chosen_ctx);
+        set_err(err_buf, err_len, "out of memory");
+        return NULL;
+    }
+    s->is_sender = is_sender;
+    atomic_init(&s->closed, false);
+    s->strip_bytes = strip_bytes;
+    uint64_t hw_mr = chosen_dattr.max_mr_size > 0 ? chosen_dattr.max_mr_size : RDMA_MAX_MR_SAFE;
+    s->max_mr_bytes = hw_mr < RDMA_MAX_MR_SAFE ? hw_mr : RDMA_MAX_MR_SAFE;
+    s->ctx = chosen_ctx;
+    s->port_num = 1;
+    s->gid_index = 0;
+    s->local_lid = chosen_pattr.lid;
+
+    pthread_mutex_init(&s->send_mutex, NULL);
+    pthread_mutex_init(&s->wake_mutex, NULL);
+    pthread_cond_init(&s->wake_cond, NULL);
+    pthread_mutex_init(&s->queue_mutex, NULL);
+    pthread_cond_init(&s->queue_cond, NULL);
+    pthread_mutex_init(&s->bulk_state_mutex, NULL);
+    s->bulk_rx_fd = -1;
+
+    s->pd = ibv_alloc_pd(s->ctx);
+    s->ctrl_tx_cq = s->pd ? ibv_create_cq(s->ctx, 64, NULL, NULL, 0) : NULL;
+    s->ctrl_rx_cq = s->pd ? ibv_create_cq(s->ctx, 64, NULL, NULL, 0) : NULL;
+    s->pixel_cq = s->pd ? ibv_create_cq(s->ctx, 512, NULL, NULL, 0) : NULL;
+    if (!s->pd || !s->ctrl_tx_cq || !s->ctrl_rx_cq || !s->pixel_cq) {
+        set_err(err_buf, err_len, "failed to allocate PD/CQs (errno=%d)", errno);
+        uterm_rdma_session_close(s);
+        return NULL;
+    }
+
+    struct ibv_qp_init_attr qia;
+    memset(&qia, 0, sizeof(qia));
+    qia.send_cq = s->ctrl_tx_cq;
+    qia.recv_cq = s->ctrl_rx_cq;
+    qia.cap.max_send_wr = 64;
+    qia.cap.max_recv_wr = 64;
+    qia.cap.max_send_sge = 1;
+    qia.cap.max_recv_sge = 1;
+    qia.qp_type = IBV_QPT_UC;
+    s->ctrl_qp = ibv_create_qp(s->pd, &qia);
+
+    memset(&qia, 0, sizeof(qia));
+    qia.send_cq = s->pixel_cq;
+    qia.recv_cq = s->pixel_cq;
+    qia.cap.max_send_wr = is_sender ? 128 : 4;
+    qia.cap.max_recv_wr = is_sender ? 4 : 128;
+    qia.cap.max_send_sge = 1;
+    qia.cap.max_recv_sge = 1;
+    qia.qp_type = IBV_QPT_UC;
+    s->pixel_qp = ibv_create_qp(s->pd, &qia);
+    if (!s->ctrl_qp || !s->pixel_qp) {
+        set_err(err_buf, err_len, "failed to create 2 UC QPs (errno=%d)", errno);
+        uterm_rdma_session_close(s);
+        return NULL;
+    }
+
+    // Apple Silicon Thunderbolt RDMA requires 16 KiB page-aligned MR addresses and page-sized lengths.
+    size_t page_size = (size_t)getpagesize();
+    if (page_size < 16384) page_size = 16384;
+    size_t ctrl_rx_bytes = ((size_t)RDMA_CTRL_RX_COUNT * RDMA_CTRL_BYTES + page_size - 1) & ~(page_size - 1);
+    size_t ctrl_tx_bytes = ((size_t)RDMA_CTRL_TX_COUNT * RDMA_CTRL_BYTES + page_size - 1) & ~(page_size - 1);
+    size_t staging_bytes = ((size_t)s->strip_bytes + page_size - 1) & ~(page_size - 1);
+    if (posix_memalign((void **)&s->ctrl_rx_buf, page_size, ctrl_rx_bytes) != 0 ||
+        posix_memalign((void **)&s->ctrl_tx_buf, page_size, ctrl_tx_bytes) != 0 ||
+        posix_memalign((void **)&s->staging_buf, page_size, staging_bytes) != 0) {
+        set_err(err_buf, err_len, "failed to allocate RDMA buffers");
+        uterm_rdma_session_close(s);
+        return NULL;
+    }
+    memset(s->ctrl_rx_buf, 0, ctrl_rx_bytes);
+    memset(s->ctrl_tx_buf, 0, ctrl_tx_bytes);
+    memset(s->staging_buf, 0, staging_bytes);
+
+    s->ctrl_rx_mr = ibv_reg_mr(s->pd, s->ctrl_rx_buf, ctrl_rx_bytes, IBV_ACCESS_LOCAL_WRITE);
+    s->ctrl_tx_mr = ibv_reg_mr(s->pd, s->ctrl_tx_buf, ctrl_tx_bytes, IBV_ACCESS_LOCAL_WRITE);
+    s->staging_mr = ibv_reg_mr(s->pd, s->staging_buf, staging_bytes, IBV_ACCESS_LOCAL_WRITE);
+    if (!s->ctrl_rx_mr || !s->ctrl_tx_mr || !s->staging_mr) {
+        set_err(err_buf, err_len, "failed to register control/staging MRs (errno=%d)", errno);
+        uterm_rdma_session_close(s);
+        return NULL;
+    }
+
+    if (transition_qp_to_init(s->ctrl_qp, s->port_num) != 0 ||
+        transition_qp_to_init(s->pixel_qp, s->port_num) != 0) {
+        set_err(err_buf, err_len, "failed to move QPs to INIT (errno=%d)", errno);
+        uterm_rdma_session_close(s);
+        return NULL;
+    }
+
+    // Pre-post all 16 QP0 RX buffers BEFORE moving to RTR!
+    for (uint32_t i = 0; i < RDMA_CTRL_RX_COUNT; i++) {
+        uint8_t *slot_buf = s->ctrl_rx_buf + (size_t)i * RDMA_CTRL_BYTES;
+        if (post_recv_buf(s->ctrl_qp, s->ctrl_rx_mr, slot_buf, RDMA_CTRL_BYTES, i) != 0) {
+            set_err(err_buf, err_len, "failed to pre-post QP0 recv buffers");
+            uterm_rdma_session_close(s);
+            return NULL;
+        }
+    }
+
+    union ibv_gid gid;
+    memset(&gid, 0, sizeof(gid));
+    if (ibv_query_gid(s->ctx, s->port_num, s->gid_index, &gid) != 0) {
+        set_err(err_buf, err_len, "ibv_query_gid(0) failed (errno=%d)", errno);
+        uterm_rdma_session_close(s);
+        return NULL;
+    }
+
+    s->local_ctrl_psn = arc4random() & 0x00FFFFFFU;
+    s->local_pixel_psn = arc4random() & 0x00FFFFFFU;
+
+    // Optional QP2 (bulk file transfer): best-effort so desktop QP0/QP1 always works even if QP2 is unavailable.
+    s->bulk_tx_cq = ibv_create_cq(s->ctx, 64, NULL, NULL, 0);
+    s->bulk_rx_cq = ibv_create_cq(s->ctx, 64, NULL, NULL, 0);
+    if (s->bulk_tx_cq && s->bulk_rx_cq) {
+        memset(&qia, 0, sizeof(qia));
+        qia.send_cq = s->bulk_tx_cq;
+        qia.recv_cq = s->bulk_rx_cq;
+        qia.cap.max_send_wr = 64;
+        qia.cap.max_recv_wr = 64;
+        qia.cap.max_send_sge = 1;
+        qia.cap.max_recv_sge = 1;
+        qia.qp_type = IBV_QPT_UC;
+        s->bulk_qp = ibv_create_qp(s->pd, &qia);
+    }
+    if (s->bulk_qp) {
+        size_t bulk_bytes = (size_t)RDMA_BULK_SLOTS * RDMA_BULK_CHUNK_BYTES;
+        size_t bulk_ack_bytes = page_size;
+        if (posix_memalign((void **)&s->bulk_buf, page_size, bulk_bytes) == 0 &&
+            posix_memalign((void **)&s->bulk_ack_buf, page_size, bulk_ack_bytes) == 0) {
+            memset(s->bulk_buf, 0, bulk_bytes);
+            memset(s->bulk_ack_buf, 0, bulk_ack_bytes);
+            s->bulk_mr = ibv_reg_mr(s->pd, s->bulk_buf, bulk_bytes, IBV_ACCESS_LOCAL_WRITE);
+            s->bulk_ack_mr = ibv_reg_mr(s->pd, s->bulk_ack_buf, bulk_ack_bytes, IBV_ACCESS_LOCAL_WRITE);
+        }
+        if (s->bulk_mr && s->bulk_ack_mr && transition_qp_to_init(s->bulk_qp, s->port_num) == 0) {
+            s->bulk_chunk_bytes = RDMA_BULK_CHUNK_BYTES;
+            s->local_bulk_psn = arc4random() & 0x00FFFFFFU;
+            out_local->bulk_qpn = s->bulk_qp->qp_num;
+            out_local->bulk_psn = s->local_bulk_psn;
+            out_local->bulk_chunk_bytes = s->bulk_chunk_bytes;
+        } else {
+            if (s->bulk_ack_mr) { ibv_dereg_mr(s->bulk_ack_mr); s->bulk_ack_mr = NULL; }
+            if (s->bulk_mr) { ibv_dereg_mr(s->bulk_mr); s->bulk_mr = NULL; }
+            free(s->bulk_ack_buf); s->bulk_ack_buf = NULL;
+            free(s->bulk_buf); s->bulk_buf = NULL;
+            ibv_destroy_qp(s->bulk_qp); s->bulk_qp = NULL;
+        }
+    }
+
+    snprintf(out_local->device_name, sizeof(out_local->device_name), "%s", chosen_name);
+    out_local->port_num = s->port_num;
+    out_local->gid_index = s->gid_index;
+    gid_to_hex(&gid, out_local->gid_hex);
+    out_local->control_qpn = s->ctrl_qp->qp_num;
+    out_local->control_psn = s->local_ctrl_psn;
+    out_local->pixel_qpn = s->pixel_qp->qp_num;
+    out_local->pixel_psn = s->local_pixel_psn;
+    out_local->mtu = 4096;
+    out_local->strip_bytes = s->strip_bytes;
+    out_local->max_mr_bytes = s->max_mr_bytes;
+    out_local->link_gbps = port_link_gbps(&chosen_pattr);
+    return s;
+}
+
+int uterm_rdma_session_connect(UTermRDMASessionRef s,
+                               const UTermRDMAPeerEndpoint *peer,
+                               uint32_t probe_timeout_ms,
+                               char *err_buf,
+                               size_t err_len) {
+    if (!s || !peer) {
+        set_err(err_buf, err_len, "invalid arguments");
+        return -EINVAL;
+    }
+    union ibv_gid peer_gid;
+    if (hex_to_gid(peer->gid_hex, &peer_gid) != 0) {
+        set_err(err_buf, err_len, "invalid peer GID hex");
+        return -EINVAL;
+    }
+
+    if (transition_qp_to_rtr_rts(s->ctrl_qp, s->port_num, s->gid_index, &peer_gid,
+                                 peer->control_qpn, peer->control_psn, s->local_ctrl_psn, peer->mtu) != 0) {
+        set_err(err_buf, err_len, "control QP RTR/RTS failed (errno=%d)", errno);
+        return -EIO;
+    }
+    if (transition_qp_to_rtr_rts(s->pixel_qp, s->port_num, s->gid_index, &peer_gid,
+                                 peer->pixel_qpn, peer->pixel_psn, s->local_pixel_psn, peer->mtu) != 0) {
+        set_err(err_buf, err_len, "pixel QP RTR/RTS failed (errno=%d)", errno);
+        return -EIO;
+    }
+    if (s->bulk_qp && peer->bulk_qpn != 0) {
+        if (transition_qp_to_rtr_rts(s->bulk_qp, s->port_num, s->gid_index, &peer_gid,
+                                     peer->bulk_qpn, peer->bulk_psn, s->local_bulk_psn, peer->mtu) == 0) {
+            s->bulk_connected = true;
+        }
+    }
+    s->connected = true;
+
+    if (!s->is_sender) {
+        if (pthread_create(&s->rx_thread, NULL, receiver_thread_main, s) != 0) {
+            set_err(err_buf, err_len, "failed to start RDMA receiver thread");
+            return -errno;
+        }
+        s->rx_thread_started = true;
+        return 0;
+    }
+
+    // Sender executes a fast QP0 PING/PONG probe to confirm physical Thunderbolt RDMA peer reachability.
+    uint32_t timeout_ms = probe_timeout_ms > 0 ? probe_timeout_ms : 350;
+    uint64_t end_ns = now_ns() + (uint64_t)timeout_ms * 1000000ULL;
+    uint32_t seq = 1;
+    while (now_ns() < end_ns && !atomic_load(&s->closed)) {
+        RDMACtrlPacket ping;
+        memset(&ping, 0, sizeof(ping));
+        ping.magic = RDMA_PKT_MAGIC;
+        ping.type = RDMA_PKT_PING;
+        ping.sequence = seq++;
+        int rc = send_ctrl_packet(s, &ping);
+        if (rc != 0) {
+            set_err(err_buf, err_len, "RDMA probe PING send failed (%d)", rc);
+            return rc;
+        }
+        uint64_t step_deadline = now_ns() + 20000000ULL; // 20 ms per attempt
+        if (step_deadline > end_ns) step_deadline = end_ns;
+        while (now_ns() < step_deadline && !atomic_load(&s->closed)) {
+            RDMACtrlPacket reply;
+            int prc = poll_ctrl_packet(s, &reply);
+            if (prc < 0) {
+                set_err(err_buf, err_len, "RDMA probe poll error (%d)", prc);
+                return prc;
+            }
+            if (prc > 0 && reply.type == RDMA_PKT_PONG) {
+                return 0;
+            }
+        }
+    }
+    set_err(err_buf, err_len, "RDMA peer probe timed out (peers not linked on Thunderbolt RDMA)");
+    return -ETIMEDOUT;
+}
+
+int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
+                                    IOSurfaceRef surface,
+                                    const UTermRDMAFrameSendParams *params,
+                                    UTermRDMAFrameSendResult *out_result,
+                                    char *err_buf,
+                                    size_t err_len) {
+    if (!s || !surface || !params || !out_result || !s->is_sender || !s->connected) {
+        set_err(err_buf, err_len, "RDMA sender session not ready");
+        return -EINVAL;
+    }
+    memset(out_result, 0, sizeof(*out_result));
+
+    pthread_mutex_lock(&s->send_mutex);
+    if (atomic_load(&s->closed)) {
+        pthread_mutex_unlock(&s->send_mutex);
+        return -ECANCELED;
+    }
+
+    IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL);
+    void *base = IOSurfaceGetBaseAddress(surface);
+    size_t alloc_size = IOSurfaceGetAllocSize(surface);
+    if (!base || params->total_bytes == 0 || params->total_bytes > alloc_size || alloc_size > RDMA_MAX_FRAME_BYTES) {
+        IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+        pthread_mutex_unlock(&s->send_mutex);
+        set_err(err_buf, err_len, "IOSurface size %zu exceeds RDMA frame limit %u", alloc_size,
+                (unsigned int)RDMA_MAX_FRAME_BYTES);
+        return -E2BIG;
+    }
+
+    uint32_t offsets[RDMA_MAX_STRIPS];
+    uint32_t num_strips = build_strip_offsets(params->total_bytes, s->strip_bytes, params->dirty_strip_mask, offsets);
+    if (num_strips == 0) {
+        IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+        pthread_mutex_unlock(&s->send_mutex);
+        return -EINVAL;
+    }
+
+    bool uses_staging = (params->total_bytes < s->strip_bytes);
+    RDMASegmentedMR *surface_smr = NULL;
+    if (uses_staging) {
+        memcpy(s->staging_buf, base, params->total_bytes);
+    } else {
+        surface_smr = sender_get_or_register_smr(s, surface, base, alloc_size);
+        if (!surface_smr) {
+            IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+            pthread_mutex_unlock(&s->send_mutex);
+            set_err(err_buf, err_len, "ibv_reg_mr failed for IOSurface (errno=%d)", errno);
+            return -ENOMEM;
+        }
+    }
+
+    RDMACtrlPacket begin;
+    memset(&begin, 0, sizeof(begin));
+    begin.magic = RDMA_PKT_MAGIC;
+    begin.type = RDMA_PKT_FRAME_BEGIN;
+    begin.channel = params->channel;
+    begin.slot = params->slot;
+    begin.sequence = params->sequence;
+    begin.width = params->width;
+    begin.height = params->height;
+    begin.bytes_per_row = params->bytes_per_row;
+    begin.pixel_format = params->pixel_format;
+    begin.total_bytes = params->total_bytes;
+    begin.strip_bytes = s->strip_bytes;
+    begin.strip_count = num_strips;
+    begin.dirty_strip_mask = params->dirty_strip_mask;
+    begin.capture_nanos = params->capture_nanos;
+
+    int rc = send_ctrl_packet(s, &begin);
+    if (rc != 0) {
+        IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+        pthread_mutex_unlock(&s->send_mutex);
+        set_err(err_buf, err_len, "failed to send FRAME_BEGIN (%d)", rc);
+        return rc;
+    }
+
+    uint64_t deadline = now_ns() + (uint64_t)RDMA_FRAME_TIMEOUT_MS * 1000000ULL;
+    uint32_t credits = 0;
+    uint32_t sent = 0;
+    uint32_t send_completed = 0;
+    bool got_ack = false;
+    uint32_t rx_micros = 0;
+
+    while (!got_ack && !atomic_load(&s->closed)) {
+        // Transmit strips up to available receiver credits.
+        while (sent < num_strips && credits > 0) {
+            void *src = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)base + offsets[sent]);
+            struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(surface_smr, offsets[sent], s->strip_bytes);
+            if (!mr || post_send_buf(s->pixel_qp, mr, src, s->strip_bytes, 0x3000ULL | sent) != 0) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "pixel strip post_send failed");
+                goto done;
+            }
+            sent++;
+            credits--;
+        }
+
+        // Drain completed local pixel TX completions.
+        if (send_completed < sent) {
+            struct ibv_wc wc;
+            int pn = ibv_poll_cq(s->pixel_cq, 1, &wc);
+            if (pn < 0) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "pixel TX CQ poll error");
+                goto done;
+            }
+            if (pn > 0) {
+                if (wc.status != IBV_WC_SUCCESS) {
+                    rc = -EIO;
+                    set_err(err_buf, err_len, "pixel TX WC error status=%d", (int)wc.status);
+                    goto done;
+                }
+                send_completed++;
+            }
+        }
+
+        // Check incoming credits / ACK on QP0.
+        RDMACtrlPacket ctrl;
+        int crc = poll_ctrl_packet(s, &ctrl);
+        if (crc < 0) {
+            rc = crc;
+            set_err(err_buf, err_len, "control RX poll error (%d)", crc);
+            goto done;
+        }
+        if (crc > 0) {
+            if (ctrl.type == RDMA_PKT_STRIP_CREDIT && ctrl.sequence == params->sequence) {
+                credits += ctrl.credits;
+            } else if (ctrl.type == RDMA_PKT_FRAME_ACK && ctrl.sequence == params->sequence) {
+                rx_micros = ctrl.rx_micros;
+                got_ack = true;
+            }
+            continue;
+        }
+
+        if (now_ns() >= deadline) {
+            rc = -ETIMEDOUT;
+            set_err(err_buf, err_len, "RDMA frame send timed out waiting for credit/ACK");
+            goto done;
+        }
+    }
+
+    // Drain any remaining local TX completions before unlocking IOSurface.
+    while (send_completed < sent && !atomic_load(&s->closed)) {
+        struct ibv_wc wc;
+        int pn = ibv_poll_cq(s->pixel_cq, 1, &wc);
+        if (pn < 0) {
+            rc = -EIO;
+            break;
+        }
+        if (pn > 0) {
+            if (wc.status != IBV_WC_SUCCESS) {
+                rc = -EIO;
+                break;
+            }
+            send_completed++;
+        } else if (now_ns() >= deadline) {
+            rc = -ETIMEDOUT;
+            break;
+        }
+    }
+
+    if (rc == 0) {
+        out_result->rx_micros = rx_micros;
+        out_result->transferred_bytes = num_strips * s->strip_bytes;
+    }
+
+done:
+    IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+    pthread_mutex_unlock(&s->send_mutex);
+    return rc;
+}
+
+int uterm_rdma_session_receive_frame(UTermRDMASessionRef s,
+                                     uint32_t timeout_ms,
+                                     UTermRDMAFrameReceiveResult *out_frame,
+                                     char *err_buf,
+                                     size_t err_len) {
+    if (!s || !out_frame || s->is_sender) {
+        set_err(err_buf, err_len, "invalid RDMA receiver session");
+        return -EINVAL;
+    }
+    memset(out_frame, 0, sizeof(*out_frame));
+
+    pthread_mutex_lock(&s->queue_mutex);
+    if (s->queue_count == 0 && s->rx_error == 0 && !atomic_load(&s->closed) && timeout_ms > 0) {
+        struct timespec ts;
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        uint64_t total_us = (uint64_t)tv.tv_usec + (uint64_t)timeout_ms * 1000ULL;
+        ts.tv_sec = tv.tv_sec + (time_t)(total_us / 1000000ULL);
+        ts.tv_nsec = (long)((total_us % 1000000ULL) * 1000ULL);
+        pthread_cond_timedwait(&s->queue_cond, &s->queue_mutex, &ts);
+    }
+
+    if (s->queue_count > 0) {
+        *out_frame = s->ready_queue[s->queue_head];
+        s->queue_head = (s->queue_head + 1) % RDMA_READY_QUEUE_MAX;
+        s->queue_count--;
+        pthread_mutex_unlock(&s->queue_mutex);
+        return 1;
+    }
+
+    if (atomic_load(&s->closed)) {
+        pthread_mutex_unlock(&s->queue_mutex);
+        set_err(err_buf, err_len, "RDMA session closed");
+        return -ECANCELED;
+    }
+    if (s->rx_error != 0) {
+        int err = s->rx_error;
+        set_err(err_buf, err_len, "%s", s->rx_error_msg);
+        pthread_mutex_unlock(&s->queue_mutex);
+        return err;
+    }
+    pthread_mutex_unlock(&s->queue_mutex);
+    return 0;
+}
+
+void uterm_rdma_session_wake(UTermRDMASessionRef s) {
+    if (!s) return;
+    pthread_mutex_lock(&s->wake_mutex);
+    s->wake_requested = true;
+    s->awake_until_ns = now_ns() + RDMA_IDLE_SLEEP_NS;
+    pthread_cond_signal(&s->wake_cond);
+    pthread_mutex_unlock(&s->wake_mutex);
+}
+
+static void sha256_to_hex(const unsigned char digest[CC_SHA256_DIGEST_LENGTH], char out[65]) {
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        snprintf(out + i * 2, 3, "%02x", digest[i]);
+    }
+    out[64] = '\0';
+}
+
+static ssize_t pread_exact(int fd, uint8_t *buf, size_t len, uint64_t offset) {
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = pread(fd, buf + done, len - done, (off_t)(offset + done));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) break;
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
+static int pwrite_exact(int fd, const uint8_t *buf, size_t len, uint64_t offset) {
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = pwrite(fd, buf + done, len - done, (off_t)(offset + done));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -errno;
+        }
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+int uterm_rdma_bulk_prepare_receive(UTermRDMASessionRef s,
+                                    int fd,
+                                    uint64_t offset,
+                                    uint64_t length,
+                                    uint64_t *out_token,
+                                    char *err_buf,
+                                    size_t err_len) {
+    if (!s || fd < 0 || length == 0 || !out_token) {
+        set_err(err_buf, err_len, "invalid bulk prepare arguments");
+        return -EINVAL;
+    }
+    pthread_mutex_lock(&s->bulk_state_mutex);
+    if (atomic_load(&s->closed) || !s->bulk_connected || !s->bulk_qp) {
+        pthread_mutex_unlock(&s->bulk_state_mutex);
+        set_err(err_buf, err_len, "RDMA QP2 bulk lane unavailable");
+        return -ENOTCONN;
+    }
+    if (s->bulk_busy) {
+        pthread_mutex_unlock(&s->bulk_state_mutex);
+        set_err(err_buf, err_len, "RDMA QP2 bulk lane busy");
+        return -EBUSY;
+    }
+    int dup_fd = dup(fd);
+    if (dup_fd < 0) {
+        int e = errno;
+        pthread_mutex_unlock(&s->bulk_state_mutex);
+        set_err(err_buf, err_len, "dup(fd) failed (%d)", e);
+        return -e;
+    }
+    uint64_t chunk = s->bulk_chunk_bytes;
+    uint64_t num_chunks = (length + chunk - 1) / chunk;
+    uint64_t initial = num_chunks < RDMA_BULK_SLOTS ? num_chunks : RDMA_BULK_SLOTS;
+    for (uint64_t i = 0; i < initial; i++) {
+        uint8_t *slot_buf = s->bulk_buf + (size_t)(i % RDMA_BULK_SLOTS) * (size_t)chunk;
+        if (post_recv_buf(s->bulk_qp, s->bulk_mr, slot_buf, (uint32_t)chunk, 0x5000ULL | (i % RDMA_BULK_SLOTS)) != 0) {
+            close(dup_fd);
+            s->bulk_connected = false;
+            pthread_mutex_unlock(&s->bulk_state_mutex);
+            set_err(err_buf, err_len, "failed to pre-post QP2 bulk recv");
+            return -EIO;
+        }
+    }
+    s->bulk_busy = true;
+    s->bulk_rx_prepared = true;
+    atomic_store(&s->bulk_rx_cancelled, false);
+    s->bulk_token_seq++;
+    s->bulk_rx_token = s->bulk_token_seq;
+    s->bulk_rx_fd = dup_fd;
+    s->bulk_rx_offset = offset;
+    s->bulk_rx_length = length;
+    s->bulk_rx_num_chunks = num_chunks;
+    s->bulk_rx_posted = initial;
+    *out_token = s->bulk_rx_token;
+    pthread_mutex_unlock(&s->bulk_state_mutex);
+    return 0;
+}
+
+int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
+                                   uint64_t token,
+                                   uint32_t timeout_ms,
+                                   UTermRDMABulkResult *out_result,
+                                   char *err_buf,
+                                   size_t err_len) {
+    if (!s || !out_result) {
+        set_err(err_buf, err_len, "invalid bulk finish arguments");
+        return -EINVAL;
+    }
+    memset(out_result, 0, sizeof(*out_result));
+
+    int fd = -1;
+    uint64_t cur_offset = 0;
+    uint64_t remaining = 0;
+    uint64_t total_len = 0;
+    uint64_t num_chunks = 0;
+    uint64_t posted = 0;
+    uint32_t chunk = 0;
+
+    pthread_mutex_lock(&s->bulk_state_mutex);
+    if (!s->bulk_busy || !s->bulk_rx_prepared || s->bulk_rx_token != token) {
+        pthread_mutex_unlock(&s->bulk_state_mutex);
+        set_err(err_buf, err_len, "no matching prepared bulk receive");
+        return -ENOENT;
+    }
+    fd = s->bulk_rx_fd;
+    cur_offset = s->bulk_rx_offset;
+    remaining = s->bulk_rx_length;
+    total_len = s->bulk_rx_length;
+    num_chunks = s->bulk_rx_num_chunks;
+    posted = s->bulk_rx_posted;
+    chunk = s->bulk_chunk_bytes;
+    s->bulk_rx_prepared = false;
+    s->bulk_rx_fd = -1;
+    pthread_mutex_unlock(&s->bulk_state_mutex);
+
+    uint64_t per_chunk_timeout_ns = (uint64_t)(timeout_ms > 0 ? timeout_ms : 5000) * 1000000ULL;
+    CC_SHA256_CTX sha;
+    CC_SHA256_Init(&sha);
+
+    uint64_t received = 0;
+    uint32_t ack_tx_cursor = 0;
+    int rc = 0;
+    uint64_t deadline = now_ns() + per_chunk_timeout_ns;
+
+    while (received < num_chunks && !atomic_load(&s->closed) && !atomic_load(&s->bulk_rx_cancelled)) {
+        struct ibv_wc wc;
+        int n = ibv_poll_cq(s->bulk_rx_cq, 1, &wc);
+        if (n < 0) {
+            rc = -EIO;
+            set_err(err_buf, err_len, "QP2 bulk_rx_cq poll error");
+            break;
+        }
+        if (n == 0) {
+            if (now_ns() >= deadline) {
+                rc = -ETIMEDOUT;
+                set_err(err_buf, err_len, "QP2 bulk receive timed out");
+                break;
+            }
+            continue;
+        }
+        if (wc.status != IBV_WC_SUCCESS) {
+            rc = -EIO;
+            set_err(err_buf, err_len, "QP2 bulk receive WC error status=%d", (int)wc.status);
+            break;
+        }
+        uint32_t slot = (uint32_t)(wc.wr_id & 0x3U);
+        if (slot >= RDMA_BULK_SLOTS) {
+            rc = -EPROTO;
+            set_err(err_buf, err_len, "QP2 invalid rx slot");
+            break;
+        }
+        uint8_t *slot_buf = s->bulk_buf + (size_t)slot * (size_t)chunk;
+        size_t valid_bytes = remaining < chunk ? (size_t)remaining : (size_t)chunk;
+        CC_SHA256_Update(&sha, slot_buf, (CC_LONG)valid_bytes);
+        int wrc = pwrite_exact(fd, slot_buf, valid_bytes, cur_offset);
+        if (wrc != 0) {
+            rc = wrc;
+            set_err(err_buf, err_len, "pwrite failed (%d)", wrc);
+            break;
+        }
+        cur_offset += valid_bytes;
+        remaining -= valid_bytes;
+        received++;
+        deadline = now_ns() + per_chunk_timeout_ns;
+
+        // Re-post this 1 MiB RX slot BEFORE sending ACK so sender always sees a posted RX buffer.
+        if (posted < num_chunks) {
+            if (post_recv_buf(s->bulk_qp, s->bulk_mr, slot_buf, chunk, 0x5000ULL | slot) != 0) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "failed to repost QP2 bulk recv");
+                break;
+            }
+            posted++;
+        }
+
+        // Send exact 64 B credit/ACK on QP2 TX (total ACKs sent == num_chunks).
+        uint32_t ack_slot = ack_tx_cursor % 4;
+        ack_tx_cursor++;
+        uint8_t *ack_dst = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
+        uint64_t *ack_words = (uint64_t *)ack_dst;
+        ack_words[0] = RDMA_PKT_MAGIC;
+        ack_words[1] = received;
+        if (post_send_buf(s->bulk_qp, s->bulk_ack_mr, ack_dst, RDMA_BULK_ACK_BYTES, 0x7000ULL | ack_slot) != 0) {
+            rc = -EIO;
+            set_err(err_buf, err_len, "QP2 ACK post_send failed");
+            break;
+        }
+        // Wait for local 64 B ACK TX completion (~1-2 us).
+        uint64_t ack_dl = now_ns() + 200000000ULL;
+        while (!atomic_load(&s->closed)) {
+            struct ibv_wc twc;
+            int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
+            if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "QP2 ACK TX completion error");
+                break;
+            }
+            if (tn > 0) break;
+            if (now_ns() >= ack_dl) {
+                rc = -ETIMEDOUT;
+                set_err(err_buf, err_len, "QP2 ACK TX timed out");
+                break;
+            }
+        }
+        if (rc != 0) break;
+    }
+
+    if ((atomic_load(&s->closed) || atomic_load(&s->bulk_rx_cancelled)) && rc == 0) {
+        rc = -ECANCELED;
+        set_err(err_buf, err_len, "RDMA bulk receive cancelled");
+    }
+
+    close(fd);
+    pthread_mutex_lock(&s->bulk_state_mutex);
+    if (rc != 0) {
+        // Disable QP2 on partial failure so leftover WQEs never corrupt subsequent transfers.
+        s->bulk_connected = false;
+    }
+    s->bulk_busy = false;
+    pthread_mutex_unlock(&s->bulk_state_mutex);
+
+    if (rc == 0) {
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256_Final(digest, &sha);
+        out_result->bytes_transferred = total_len;
+        sha256_to_hex(digest, out_result->sha256_hex);
+    }
+    return rc;
+}
+
+void uterm_rdma_bulk_cancel_receive(UTermRDMASessionRef s, uint64_t token) {
+    if (!s) return;
+    int fd = -1;
+    pthread_mutex_lock(&s->bulk_state_mutex);
+    if (s->bulk_busy && s->bulk_rx_token == token) {
+        atomic_store(&s->bulk_rx_cancelled, true);
+        if (s->bulk_rx_prepared) {
+            fd = s->bulk_rx_fd;
+            s->bulk_rx_fd = -1;
+            s->bulk_rx_prepared = false;
+            s->bulk_busy = false;
+            // Pre-posted RX WQEs remain on bulk_qp -> disable QP2 cleanly to avoid length mismatch later.
+            s->bulk_connected = false;
+        }
+    }
+    pthread_mutex_unlock(&s->bulk_state_mutex);
+    if (fd >= 0) close(fd);
+}
+
+int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
+                            int fd,
+                            uint64_t offset,
+                            uint64_t length,
+                            uint32_t timeout_ms,
+                            UTermRDMABulkResult *out_result,
+                            char *err_buf,
+                            size_t err_len) {
+    if (!s || fd < 0 || length == 0 || !out_result) {
+        set_err(err_buf, err_len, "invalid bulk send arguments");
+        return -EINVAL;
+    }
+    memset(out_result, 0, sizeof(*out_result));
+
+    uint32_t chunk = 0;
+    pthread_mutex_lock(&s->bulk_state_mutex);
+    if (atomic_load(&s->closed) || !s->bulk_connected || !s->bulk_qp) {
+        pthread_mutex_unlock(&s->bulk_state_mutex);
+        set_err(err_buf, err_len, "RDMA QP2 bulk lane unavailable");
+        return -ENOTCONN;
+    }
+    if (s->bulk_busy) {
+        pthread_mutex_unlock(&s->bulk_state_mutex);
+        set_err(err_buf, err_len, "RDMA QP2 bulk lane busy");
+        return -EBUSY;
+    }
+    s->bulk_busy = true;
+    chunk = s->bulk_chunk_bytes;
+    pthread_mutex_unlock(&s->bulk_state_mutex);
+
+    uint64_t num_chunks = (length + chunk - 1) / chunk;
+    uint64_t initial = num_chunks < RDMA_BULK_SLOTS ? num_chunks : RDMA_BULK_SLOTS;
+    uint64_t ack_posted = 0;
+    int rc = 0;
+
+    // Pre-post exact min(3, num_chunks) 64 B ACK RX buffers BEFORE sending chunk 0!
+    for (uint64_t i = 0; i < initial; i++) {
+        uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)(i % RDMA_BULK_SLOTS) * RDMA_BULK_ACK_BYTES;
+        if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf, RDMA_BULK_ACK_BYTES, 0x6000ULL | (i % RDMA_BULK_SLOTS)) != 0) {
+            rc = -EIO;
+            set_err(err_buf, err_len, "failed to pre-post QP2 ACK recv");
+            break;
+        }
+        ack_posted++;
+    }
+
+    CC_SHA256_CTX sha;
+    CC_SHA256_Init(&sha);
+
+    uint64_t sent = 0;
+    uint64_t acked = 0;
+    uint64_t credits = initial;
+    uint64_t tx_inflight = 0;
+    uint64_t cur_offset = offset;
+    uint64_t remaining = length;
+    uint64_t per_chunk_timeout_ns = (uint64_t)(timeout_ms > 0 ? timeout_ms : 5000) * 1000000ULL;
+    uint64_t deadline = now_ns() + per_chunk_timeout_ns;
+
+    while (rc == 0 && acked < num_chunks && !atomic_load(&s->closed)) {
+        while (sent < num_chunks && credits > 0) {
+            uint32_t slot = (uint32_t)(sent % RDMA_BULK_SLOTS);
+            uint8_t *slot_buf = s->bulk_buf + (size_t)slot * (size_t)chunk;
+            size_t want = remaining < chunk ? (size_t)remaining : (size_t)chunk;
+            ssize_t got = pread_exact(fd, slot_buf, want, cur_offset);
+            if (got != (ssize_t)want) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "pread short read (%zd/%zu)", got, want);
+                break;
+            }
+            if (want < chunk) {
+                memset(slot_buf + want, 0, chunk - want);
+            }
+            CC_SHA256_Update(&sha, slot_buf, (CC_LONG)want);
+            if (post_send_buf(s->bulk_qp, s->bulk_mr, slot_buf, chunk, 0x8000ULL | slot) != 0) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "QP2 bulk chunk post_send failed");
+                break;
+            }
+            cur_offset += want;
+            remaining -= want;
+            sent++;
+            credits--;
+            tx_inflight++;
+        }
+        if (rc != 0) break;
+
+        if (tx_inflight > 0) {
+            struct ibv_wc twc;
+            int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
+            if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "QP2 bulk TX completion error");
+                break;
+            }
+            if (tn > 0) tx_inflight--;
+        }
+
+        struct ibv_wc rwc;
+        int rn = ibv_poll_cq(s->bulk_rx_cq, 1, &rwc);
+        if (rn < 0) {
+            rc = -EIO;
+            set_err(err_buf, err_len, "QP2 ACK RX poll error");
+            break;
+        }
+        if (rn > 0) {
+            if (rwc.status != IBV_WC_SUCCESS) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "QP2 ACK RX WC error status=%d", (int)rwc.status);
+                break;
+            }
+            uint32_t ack_slot = (uint32_t)(rwc.wr_id & 0x3U);
+            acked++;
+            credits++;
+            deadline = now_ns() + per_chunk_timeout_ns;
+            if (ack_posted < num_chunks) {
+                uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
+                if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf, RDMA_BULK_ACK_BYTES, 0x6000ULL | ack_slot) != 0) {
+                    rc = -EIO;
+                    set_err(err_buf, err_len, "failed to repost QP2 ACK recv");
+                    break;
+                }
+                ack_posted++;
+            }
+            continue;
+        }
+
+        if (now_ns() >= deadline) {
+            rc = -ETIMEDOUT;
+            set_err(err_buf, err_len, "QP2 bulk send timed out waiting for ACK");
+            break;
+        }
+    }
+
+    while (rc == 0 && tx_inflight > 0 && !atomic_load(&s->closed)) {
+        struct ibv_wc twc;
+        int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
+        if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
+            rc = -EIO;
+            break;
+        }
+        if (tn > 0) tx_inflight--;
+        else if (now_ns() >= deadline) { rc = -ETIMEDOUT; break; }
+    }
+
+    if ((atomic_load(&s->closed) || atomic_load(&s->bulk_rx_cancelled)) && rc == 0) {
+        rc = -ECANCELED;
+        set_err(err_buf, err_len, "RDMA bulk receive cancelled");
+    }
+
+    pthread_mutex_lock(&s->bulk_state_mutex);
+    if (rc != 0) s->bulk_connected = false;
+    s->bulk_busy = false;
+    pthread_mutex_unlock(&s->bulk_state_mutex);
+
+    if (rc == 0) {
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256_Final(digest, &sha);
+        out_result->bytes_transferred = length;
+        sha256_to_hex(digest, out_result->sha256_hex);
+    }
+    return rc;
+}
+
+void uterm_rdma_session_close(UTermRDMASessionRef s) {
+    if (!s) return;
+    atomic_store(&s->closed, true);
+
+    pthread_mutex_lock(&s->wake_mutex);
+    s->wake_requested = true;
+    pthread_cond_broadcast(&s->wake_cond);
+    pthread_mutex_unlock(&s->wake_mutex);
+
+    pthread_mutex_lock(&s->queue_mutex);
+    pthread_cond_broadcast(&s->queue_cond);
+    pthread_mutex_unlock(&s->queue_mutex);
+
+    if (s->rx_thread_started) {
+        pthread_join(s->rx_thread, NULL);
+        s->rx_thread_started = false;
+    }
+
+    pthread_mutex_lock(&s->send_mutex);
+    release_sender_cache(s);
+    pthread_mutex_unlock(&s->send_mutex);
+
+    release_receiver_pool(s);
+
+    pthread_mutex_lock(&s->queue_mutex);
+    while (s->queue_count > 0) {
+        UTermRDMAFrameReceiveResult f = s->ready_queue[s->queue_head];
+        if (f.surface) CFRelease(f.surface);
+        s->queue_head = (s->queue_head + 1) % RDMA_READY_QUEUE_MAX;
+        s->queue_count--;
+    }
+    pthread_mutex_unlock(&s->queue_mutex);
+
+    if (s->bulk_rx_fd >= 0) {
+        close(s->bulk_rx_fd);
+        s->bulk_rx_fd = -1;
+    }
+    if (s->bulk_qp) ibv_destroy_qp(s->bulk_qp);
+    if (s->bulk_rx_cq) ibv_destroy_cq(s->bulk_rx_cq);
+    if (s->bulk_tx_cq) ibv_destroy_cq(s->bulk_tx_cq);
+    if (s->bulk_ack_mr) ibv_dereg_mr(s->bulk_ack_mr);
+    if (s->bulk_mr) ibv_dereg_mr(s->bulk_mr);
+    free(s->bulk_ack_buf);
+    free(s->bulk_buf);
+
+    if (s->pixel_qp) ibv_destroy_qp(s->pixel_qp);
+    if (s->ctrl_qp) ibv_destroy_qp(s->ctrl_qp);
+    if (s->pixel_cq) ibv_destroy_cq(s->pixel_cq);
+    if (s->ctrl_rx_cq) ibv_destroy_cq(s->ctrl_rx_cq);
+    if (s->ctrl_tx_cq) ibv_destroy_cq(s->ctrl_tx_cq);
+    if (s->staging_mr) ibv_dereg_mr(s->staging_mr);
+    if (s->ctrl_tx_mr) ibv_dereg_mr(s->ctrl_tx_mr);
+    if (s->ctrl_rx_mr) ibv_dereg_mr(s->ctrl_rx_mr);
+    free(s->staging_buf);
+    free(s->ctrl_tx_buf);
+    free(s->ctrl_rx_buf);
+    if (s->pd) ibv_dealloc_pd(s->pd);
+    if (s->ctx) ibv_close_device(s->ctx);
+
+    pthread_mutex_destroy(&s->bulk_state_mutex);
+    pthread_cond_destroy(&s->queue_cond);
+    pthread_mutex_destroy(&s->queue_mutex);
+    pthread_cond_destroy(&s->wake_cond);
+    pthread_mutex_destroy(&s->wake_mutex);
+    pthread_mutex_destroy(&s->send_mutex);
+    free(s);
+}

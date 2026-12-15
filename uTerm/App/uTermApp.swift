@@ -145,6 +145,7 @@ struct uTermApp: App {
             remoteSettings.isEnabled && remoteSettings.isDeviceVouchingEnabled
         }
         remoteServer.onDeviceVouched = { [localID = remoteServer.localID] in RemoteVouchNotifier.post($0, hostID: localID) }
+        remoteServer.rdmaBridge = LocalShellService.shared.client
         _remoteSettings = State(initialValue: remoteSettings)
         _remoteServer = State(initialValue: remoteServer)
         let providers = ProviderDirectory()

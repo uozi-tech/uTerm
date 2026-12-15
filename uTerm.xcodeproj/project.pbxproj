@@ -632,6 +632,7 @@
 				Core/Remote/RemotePathDialer.swift,
 				Core/Remote/RemoteProgramStatus.swift,
 				Core/Remote/RemoteProtocol.swift,
+				Core/Remote/RemoteRDMADataPlane.swift,
 				Core/Remote/RemoteRelayCertificateRenewal.swift,
 				Core/Remote/RemoteRelayClient.swift,
 				Core/Remote/RemoteRelayConfig.swift,
@@ -709,6 +710,10 @@
 			membershipExceptions = (
 				main.swift,
 				ShellAgentServer.swift,
+				RDMABridgeCore.h,
+				RDMABridgeCore.c,
+				"uTermShellAgent-Bridging-Header.h",
+				RDMASessionManager.swift,
 			);
 			target = 52484F53540000000000000E /* uTermRemoteHost */;
 		};
@@ -717,6 +722,10 @@
 			membershipExceptions = (
 				main.swift,
 				ShellAgentServer.swift,
+				RDMABridgeCore.h,
+				RDMABridgeCore.c,
+				"uTermShellAgent-Bridging-Header.h",
+				RDMASessionManager.swift,
 			);
 			target = 85D6BEEE2FBC4E7E00FC90D8 /* uTerm */;
 		};
@@ -2157,12 +2166,19 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/uTermShellAgent-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-weak-lrdma",
+					"-framework",
+					IOSurface,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID).ShellAgent";
 				PRODUCT_NAME = uTermShellAgent;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "uTermShellAgent/uTermShellAgent-Bridging-Header.h";
 				SWIFT_VERSION = 6.0;
 			};
 			name = Debug;
@@ -2176,12 +2192,19 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/uTermShellAgent-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-weak-lrdma",
+					"-framework",
+					IOSurface,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID).ShellAgent";
 				PRODUCT_NAME = uTermShellAgent;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "uTermShellAgent/uTermShellAgent-Bridging-Header.h";
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;

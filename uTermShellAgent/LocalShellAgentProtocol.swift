@@ -1,4 +1,5 @@
 import Foundation
+import IOSurface
 
 /// 本机 shell 辅助程序（`uTermShellAgent.xpc`）的约定。
 ///
@@ -47,6 +48,269 @@ nonisolated enum LocalShellAgent {
     /// 用户在本机终端里 ⌘ 点了一个路径（绝对路径）：文件用系统默认的 App 打开，目录与不该直接打开的东西在 Finder 里显示
     /// （规则见 `LocalPathOpenPolicy`）。沙盒里的主程序看不到主目录，打开也得在这边做。回 false = 不存在或打不开。
     func openLocalPath(_ path: String, reply: @escaping @Sendable (Bool) -> Void)
+    /// 查询本机雷电 RDMA 状态与端口信息（`rdma_ctl status` 与 `ibv_devinfo -v`）。
+    /// 主程序在沙盒里调不了这些系统工具，由辅助程序查询后以 JSON 编码的 `LocalRDMADiagnostics` 返回。
+    func rdmaDiagnostics(reply: @escaping @Sendable (Data) -> Void)
+    /// 准备一条 2-QP UC 雷电 RDMA 会话（进入 INIT 并预挂 QP0 接收缓冲），返回 JSON 编码的 `LocalRDMASessionEndpoint`。
+    func rdmaPrepareSession(id: String, preferredDevice: String?, isSender: Bool, stripBytes: Int,
+                            reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// 将已准备好的 RDMA 会话迁至 RTR → RTS；发送端附带 QP0 PING/PONG 物理可达探活，接收端启动混合唤醒轮询线程。
+    func rdmaConnectSession(id: String, peerEndpoint: Data, probeTimeoutMillis: Int,
+                            reply: @escaping @Sendable (String?) -> Void)
+    /// 经 RDMA QP1 零拷贝发送一张 `IOSurface` 的脏条带（`header` 为 JSON 编码的 `LocalRDMAFrameHeader`），
+    /// 返回 JSON 编码的 `LocalRDMASendResult`。
+    func rdmaSendFrame(id: String, surface: IOSurface, header: Data,
+                       reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// 等待接收端收到下一帧完整 RDMA `IOSurface`（超时且会话存活返回 `(nil, nil, nil)`，出错返回错误文案）。
+    func rdmaReceiveNextFrame(id: String, timeoutMillis: Int,
+                              reply: @escaping @Sendable (IOSurface?, Data?, String?) -> Void)
+    /// 唤醒进入空闲休眠（0% CPU）的 RDMA 接收轮询线程。
+    func rdmaWakeSession(id: String)
+    /// 关闭并释放指定 RDMA 会话占用的 QP / CQ / MR 与 `IOSurface` 池。
+    func rdmaCloseSession(id: String, reply: @escaping @Sendable () -> Void)
+    /// QP2 大文件直传接收阶段 1：预挂 1 MiB 接收缓冲，支持传入沙盒已打开的 `handle` 或无沙盒解析的 `path`，返回传输令牌。
+    func rdmaBulkPrepareReceive(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
+                                reply: @escaping @Sendable (UInt64, String?) -> Void)
+    /// QP2 大文件直传接收阶段 2：收齐全部数据块写入文件并计算 SHA-256，返回 JSON 编码的 `LocalRDMABulkTransferResult`。
+    func rdmaBulkFinishReceive(id: String, token: UInt64, timeoutMillis: Int,
+                               reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// 取消已预挂但对端协调失败的 QP2 接收任务。
+    func rdmaBulkCancelReceive(id: String, token: UInt64)
+    /// QP2 大文件直传发送：按 1 MiB 流水线读取文件并发送，返回 JSON 编码的 `LocalRDMABulkTransferResult`。
+    func rdmaBulkSend(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64, timeoutMillis: Int,
+                      reply: @escaping @Sendable (Data?, String?) -> Void)
+}
+
+/// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。
+nonisolated struct LocalRDMASessionEndpoint: Codable, Equatable, Sendable {
+    var deviceName: String
+    var portNum: UInt8 = 1
+    var gidIndex: UInt8 = 0
+    var gidHex: String
+    var controlQPN: UInt32
+    var controlPSN: UInt32
+    var pixelQPN: UInt32
+    var pixelPSN: UInt32
+    var mtu: Int = 4096
+    var stripBytes: Int = 1024 * 1024
+    var maxMRBytes: UInt64 = 15_728_640
+    var linkGbps: Int? = nil
+    var bulkQPN: UInt32? = nil
+    var bulkPSN: UInt32? = nil
+    var bulkChunkBytes: Int? = nil
+}
+
+/// QP2 大文件直传完成后的统计与 SHA-256 校验值。
+nonisolated struct LocalRDMABulkTransferResult: Codable, Equatable, Sendable {
+    var bytesTransferred: UInt64
+    var sha256Hex: String
+}
+
+/// XPC 与 `uTermShellAgent` 之间传递的一帧 RDMA 像素元数据。
+nonisolated struct LocalRDMAFrameHeader: Codable, Equatable, Sendable {
+    var channel: UInt32
+    var slot: UInt32
+    var sequence: UInt32
+    var width: Int
+    var height: Int
+    var bytesPerRow: Int
+    var pixelFormat: UInt32
+    var totalBytes: Int
+    var dirtyStripMask: UInt64
+    var captureNanos: UInt64
+    var rxMicros: UInt32 = 0
+    var transferredBytes: Int = 0
+}
+
+/// RDMA 单帧发送完成后的对端接收耗时与实际传输字节数。
+nonisolated struct LocalRDMASendResult: Codable, Equatable, Sendable {
+    var rxMicros: UInt32
+    var transferredBytes: Int
+}
+
+/// 经 XPC 在沙盒与无沙盒辅助进程之间零拷贝传递 `IOSurface` 用的并发封装盒。
+nonisolated struct LocalRDMASurfaceBox: @unchecked Sendable {
+    let surface: IOSurface
+}
+
+/// XPC 与 `uTermShellAgent` 间 RDMA 桥接调用的错误。
+nonisolated enum LocalRDMABridgeError: LocalizedError, Sendable {
+    case unavailable(String)
+    case failed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable(let message), .failed(let message): return message
+        }
+    }
+}
+
+/// 主程序（`LocalShellAgentClient`）与远控进程（`RemoteHostFileClient`）共用的 RDMA XPC 桥接抽象，方便单测注入。
+nonisolated protocol LocalRDMABridgeClient: AnyObject, Sendable {
+    func rdmaDiagnostics() async -> LocalRDMADiagnostics?
+    func rdmaPrepareSession(id: UUID, preferredDevice: String?, isSender: Bool,
+                            stripBytes: Int) async throws -> LocalRDMASessionEndpoint
+    func rdmaConnectSession(id: UUID, peerEndpoint: LocalRDMASessionEndpoint,
+                            probeTimeoutMillis: Int) async throws
+    func rdmaSendFrame(id: UUID, surface: LocalRDMASurfaceBox, header: LocalRDMAFrameHeader) async throws -> LocalRDMASendResult
+    func rdmaReceiveNextFrame(id: UUID, timeoutMillis: Int) async throws -> (surface: LocalRDMASurfaceBox, header: LocalRDMAFrameHeader)?
+    func rdmaWakeSession(id: UUID)
+    func rdmaCloseSession(id: UUID) async
+    func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64
+    func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult
+    func rdmaBulkCancelReceive(id: UUID, token: UInt64)
+    func rdmaBulkSend(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
+                      timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult
+}
+
+nonisolated extension LocalRDMABridgeClient {
+    func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64 {
+        throw LocalRDMABridgeError.unavailable("QP2 bulk transfer unsupported")
+    }
+    func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+        throw LocalRDMABridgeError.unavailable("QP2 bulk transfer unsupported")
+    }
+    func rdmaBulkCancelReceive(id: UUID, token: UInt64) {}
+    func rdmaBulkSend(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
+                      timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+        throw LocalRDMABridgeError.unavailable("QP2 bulk transfer unsupported")
+    }
+}
+
+/// 本机一个雷电 RDMA 端口的诊断信息（来自 `ibv_devinfo -v`）。
+nonisolated struct LocalRDMAPortInfo: Codable, Equatable, Sendable, Identifiable {
+    var id: String { deviceName }
+    var deviceName: String
+    var isActive: Bool
+    var linkGbps: Int?
+    var width: String?
+    var speedPerLaneGbps: Double?
+    var maxQP: Int?
+    var maxMRBytes: UInt64?
+    var domainGID: String?
+}
+
+/// 本机雷电 RDMA 状态与端口列表。
+nonisolated struct LocalRDMADiagnostics: Codable, Equatable, Sendable {
+    var supported: Bool
+    var enabled: Bool
+    var ports: [LocalRDMAPortInfo]
+
+    var activePorts: [LocalRDMAPortInfo] {
+        ports.filter(\.isActive)
+    }
+
+    var inactivePortCount: Int {
+        ports.reduce(0) { $0 + ($1.isActive ? 0 : 1) }
+    }
+
+    /// 本机所有 RDMA 端口上报过的最大链路速率（Gbps），例如未连接的雷电 5 端口报 `8X × 10.0 Gbps = 80`。
+    var maxReportedPortGbps: Int? {
+        ports.compactMap(\.linkGbps).max()
+    }
+
+    /// 已连接但协商速率低于本机最大端口速率的端口（例如在支持 80 Gbps 的机器上只跑到 40 Gbps，通常是线缆瓶颈）。
+    var cableUpgradeCandidate: LocalRDMAPortInfo? {
+        guard let maxGbps = maxReportedPortGbps else { return nil }
+        return activePorts.first { port in
+            guard let gbps = port.linkGbps else { return false }
+            return gbps < maxGbps
+        }
+    }
+
+    /// 解析 `/usr/bin/rdma_ctl status` 与 `/usr/bin/ibv_devinfo -v` 的输出。
+    static func parse(statusOutput: String?, devinfoOutput: String?) -> LocalRDMADiagnostics {
+        let normalizedStatus = statusOutput?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let ports = parseDevinfo(devinfoOutput)
+        let enabled = normalizedStatus == "enabled"
+        let supported = enabled || normalizedStatus == "disabled" || !ports.isEmpty
+        return LocalRDMADiagnostics(supported: supported, enabled: enabled, ports: ports)
+    }
+
+    private struct PortBuilder {
+        var deviceName: String
+        var isActive = false
+        var width: String?
+        var lanes: Int?
+        var speedPerLaneGbps: Double?
+        var maxQP: Int?
+        var maxMRBytes: UInt64?
+        var domainGID: String?
+
+        func build() -> LocalRDMAPortInfo {
+            let linkGbps: Int?
+            if let lanes, let speedPerLaneGbps {
+                linkGbps = Int((Double(lanes) * speedPerLaneGbps).rounded())
+            } else {
+                linkGbps = nil
+            }
+            return LocalRDMAPortInfo(
+                deviceName: deviceName,
+                isActive: isActive,
+                linkGbps: linkGbps,
+                width: width,
+                speedPerLaneGbps: speedPerLaneGbps,
+                maxQP: maxQP,
+                maxMRBytes: maxMRBytes,
+                domainGID: domainGID
+            )
+        }
+    }
+
+    private static func parseDevinfo(_ output: String?) -> [LocalRDMAPortInfo] {
+        guard let output, !output.isEmpty else { return [] }
+        var ports: [LocalRDMAPortInfo] = []
+        var current: PortBuilder?
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if key == "hca_id" {
+                if let built = current?.build() { ports.append(built) }
+                current = value.isEmpty ? nil : PortBuilder(deviceName: value)
+                continue
+            }
+            guard current != nil else { continue }
+            switch key {
+            case "max_mr_size":
+                current?.maxMRBytes = parseUInt64(value)
+            case "max_qp":
+                current?.maxQP = Int(value)
+            case "state":
+                current?.isActive = value.contains("PORT_ACTIVE")
+            case "active_width":
+                if let token = value.split(whereSeparator: \.isWhitespace).first.map(String.init), !token.isEmpty {
+                    current?.width = token
+                    if token.lowercased().hasSuffix("x"), let lanes = Int(token.dropLast()), lanes > 0 {
+                        current?.lanes = lanes
+                    }
+                }
+            case "active_speed":
+                if let first = value.split(whereSeparator: \.isWhitespace).first,
+                   let speed = Double(first),
+                   value.lowercased().contains("gbps") {
+                    current?.speedPerLaneGbps = speed
+                }
+            default:
+                if key.hasPrefix("GID["), key.hasSuffix("]") {
+                    let index = key.dropFirst(4).dropLast().trimmingCharacters(in: .whitespaces)
+                    if index == "0", current?.domainGID == nil, !value.isEmpty {
+                        current?.domainGID = value
+                    }
+                }
+            }
+        }
+        if let built = current?.build() { ports.append(built) }
+        return ports
+    }
+
+    private static func parseUInt64(_ raw: String) -> UInt64? {
+        if raw.hasPrefix("0x") || raw.hasPrefix("0X") {
+            return UInt64(raw.dropFirst(2), radix: 16)
+        }
+        return UInt64(raw)
+    }
 }
 
 /// 本机终端里 ⌘ 点一个路径怎么处理。终端里的文字谁都能写（`cat` 一个下载来的文件、程序的输出），点一下不能变成

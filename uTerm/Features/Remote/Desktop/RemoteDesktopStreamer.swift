@@ -87,6 +87,8 @@ nonisolated struct RemoteCapturedFrame: @unchecked Sendable {
     var change: Double? = nil
     /// 这一帧画的是哪一块（nil = 整块），写进视频帧头。
     var region: RemoteDesktopRegion? = nil
+    /// 本帧变化矩形（像素坐标），供雷电 RDMA 零编码直传计算脏条带掩码；nil 表示全帧。
+    var dirtyRects: [CGRect]? = nil
 }
 
 /// 量相邻两张采集帧变了多少：在亮度平面（单平面格式就是整张图）上按 100×100 的格子抽字节，数有几成不一样。
@@ -345,12 +347,19 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 建出来的时刻与第一帧发没发（日志：开流到第一帧要多久）。
     private let createdNanos = DispatchTime.now().uptimeNanoseconds
     private var sentFirstFrame = false
+    /// 雷电 RDMA 零编码发送通道（就绪且帧格式/体积满足单 MR 时绕过硬编直传；失败自动热回退 HEVC）。
+    private let rdmaSender: RemoteRDMASenderChannel?
+    private var rdmaInFlight = false
+    private var rdmaPendingFrame: RemoteCapturedFrame?
+    private var rdmaSequence: UInt32 = 0
 
     init(link: RemoteLink, channel: UInt32, codec: RemoteVideoCodec, width: Int, height: Int,
          display: RemoteDesktopDisplay, sidecarRefine: Bool = false, chroma444: Bool = false,
          fullFrameRate: Int = 60, sendsLatency: Bool = false,
          path: RemoteLinkPath = .localNetwork,
-         video: (any RemoteVideoDatagramChannel)? = nil, source: any RemoteDesktopFrameSource,
+         video: (any RemoteVideoDatagramChannel)? = nil,
+         rdmaSender: RemoteRDMASenderChannel? = nil,
+         source: any RemoteDesktopFrameSource,
          injector: (any RemoteDesktopInputSink)?, cursorLocation: (@Sendable () -> CGPoint?)?,
          clipboard: (any RemoteDesktopClipboardSource)? = nil,
          humanInput: RemoteHumanInputClock? = nil,
@@ -368,6 +377,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.fullFrameRate = max(30, fullFrameRate)
         self.sendsLatency = sendsLatency
         self.video = video
+        self.rdmaSender = rdmaSender
         self.source = source
         self.injector = injector
         self.cursorLocation = cursorLocation
@@ -409,7 +419,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 guard let self else { return }
                 let frame = RemoteCapturedFrame(image: image, captureNanos: nanos,
                                                 change: self.changeProbe.measure(image),
-                                                region: RemoteFrameRegionTag.region(of: image))
+                                                region: RemoteFrameRegionTag.region(of: image),
+                                                dirtyRects: RemoteFrameDirtyRectsTag.rects(of: image))
                 self.link.queue.async { self.captured(frame) }
             },
             onStop: { [weak self] error in
@@ -452,6 +463,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         link.queue.async {
             self.isStopped = true
             self.isLive = false
+            self.rdmaInFlight = false
+            self.rdmaPendingFrame = nil
+            self.rdmaSender?.resetChannel(self.channel)
             self.link.setFlowDrainHandler(nil)
             self.video?.stopVideoSending()
             self.injector?.releaseButtons()
@@ -620,10 +634,32 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         }
     }
 
+    /// RDMA 数据面中途拆除时调用：立即清掉 RDMA 在途状态，强制补发一帧 HEVC 关键帧实现无感热回退。
+    func rdmaDidTeardown() {
+        link.queue.async { [self] in
+            guard !self.isStopped else { return }
+            self.rdmaInFlight = false
+            self.rdmaPendingFrame = nil
+            self.forceKeyframe = true
+            self.awaitingRecovery = true
+            if self.isLive, !self.isPaused, let frame = self.lastFrame {
+                self.offer(frame)
+            }
+        }
+    }
+
     private func offer(_ frame: RemoteCapturedFrame) {
         // 暂停期间所有「补一帧」的入口（关键帧请求、丢帧恢复、码控重送）都落到这里：一律不编，恢复时统一补关键帧。
         // 换尺寸途中也不编：手里留着的是旧尺寸的画面，放开时第一张就是新尺寸的关键帧。
         guard !isPaused, retargetHold == nil else { return }
+        if let rdmaSender, frame.region == nil, rdmaSender.canSend(pixelBuffer: frame.image) {
+            if rdmaInFlight {
+                rdmaPendingFrame = frame
+                return
+            }
+            sendViaRDMA(frame, sender: rdmaSender)
+            return
+        }
         syncTransportBacklog()
         let now = DispatchTime.now().uptimeNanoseconds
         let (submit, congested) = pacer.offer(frame, now: now)
@@ -637,6 +673,49 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             encode(sequence, frame, refine: false)
         }
         pump()
+    }
+
+    private func sendViaRDMA(_ frame: RemoteCapturedFrame, sender: RemoteRDMASenderChannel) {
+        rdmaInFlight = true
+        rdmaSequence &+= 1
+        let sequence = rdmaSequence
+        let channel = self.channel
+        let link = self.link
+        sender.sendFrame(channel: channel, sequence: sequence, image: frame.image,
+                         dirtyRects: frame.dirtyRects, captureNanos: frame.captureNanos, link: link) { [weak self] result in
+            guard let self else { return }
+            self.link.queue.async {
+                self.rdmaInFlight = false
+                guard !self.isStopped else { return }
+                switch result {
+                case .success(let sent):
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    if !self.sentFirstFrame {
+                        self.sentFirstFrame = true
+                        AppLogger.notice("远程桌面：首帧经雷电 RDMA 零编码发出（开流后 \((now &- self.createdNanos) / 1_000_000) ms，"
+                                         + "\(sent.transferredBytes / 1024) KB，对端收齐 \(sent.rxMicros) µs）",
+                                         category: RemoteLog.category)
+                    }
+                    self.refined = true
+                    self.stats.recordFrame(bytes: sent.transferredBytes, encodeNanos: 0, keyframe: false, refine: false)
+                    self.stats.recordAck(latencyNanos: now &- frame.captureNanos, decodeMicros: sent.rxMicros)
+                    self.logRateIfDue(now: now)
+                    if let next = self.rdmaPendingFrame {
+                        self.rdmaPendingFrame = nil
+                        self.offer(next)
+                    }
+                case .failure:
+                    // RDMA 失败：无缝热回退至 HEVC，重送当前或最新一帧关键帧，不关闭桌面窗口。
+                    let fallback = self.rdmaPendingFrame ?? self.lastFrame ?? frame
+                    self.rdmaPendingFrame = nil
+                    self.forceKeyframe = true
+                    self.awaitingRecovery = true
+                    if self.isLive, !self.isPaused {
+                        self.offer(fallback)
+                    }
+                }
+            }
+        }
     }
 
     /// 能编就把留着的帧编出去；卡在帧间隔上就到点再来。
@@ -1141,6 +1220,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 此外，若主流曾因滚动出现高 QP 模糊或降过编码分辨率，即使屏幕仍有 `< 0.5%` 的光标/状态栏微帧在跳，
     /// 只要大面积运动已停止满 `microStillRefineDelayNanos`（500 ms），也允许补发一张旁路精修恢复全屏清晰文字。
     private func refineIfStill(now: UInt64) {
+        if rdmaSender?.isActive == true { return }
         let bitrateAllowsRefine = sidecarRefine
             ? (rate.bitrate > rate.config.minBitrate || !rate.hasCongested)
             : (rate.bitrate >= Self.refineMinBitrate)
@@ -1808,19 +1888,31 @@ nonisolated final class RemoteDesktopStreamerStats: @unchecked Sendable {
     }
 }
 
-/// 连接队列上的桌面消息分发：确认、输入、关键帧请求直接交给当前的发送端，不经主线程。
+/// 连接队列上的桌面消息分发：确认、输入、关键帧请求直接交给对应通道的发送端，不经主线程。
 /// 发送端只在开流成功后挂上来，所以「没通过配对的连接发桌面输入」在这里自然落空。
 nonisolated final class RemoteDesktopRoute: @unchecked Sendable {
     private let queue: DispatchQueue
-    /// 只在 `queue` 上读写。
-    private var streamer: RemoteDesktopStreamer?
+    /// 只在 `queue` 上读写（按通道号支持同一连接上的多路并发桌面流）。
+    private var streamers: [UInt32: RemoteDesktopStreamer] = [:]
 
     init(queue: DispatchQueue) {
         self.queue = queue
     }
 
+    func add(_ streamer: RemoteDesktopStreamer) {
+        queue.async { self.streamers[streamer.channel] = streamer }
+    }
+
+    func remove(channel: UInt32) {
+        queue.async { self.streamers.removeValue(forKey: channel) }
+    }
+
+    /// 兼容旧单路调用：设置唯一发送端或清空。
     func set(_ streamer: RemoteDesktopStreamer?) {
-        queue.async { self.streamer = streamer }
+        queue.async {
+            self.streamers.removeAll()
+            if let streamer { self.streamers[streamer.channel] = streamer }
+        }
     }
 
     /// 在连接队列上调用。返回 true = 这是桌面流的消息，已处理（或已按通道不符丢弃）。
@@ -1828,7 +1920,7 @@ nonisolated final class RemoteDesktopRoute: @unchecked Sendable {
         switch message.kind {
         case .desktopAck, .desktopInput, .desktopKeyframe, .desktopPaste, .desktopPasteChunk, .desktopVideoLost,
              .desktopPause, .desktopRegion, .desktopPasteFile:
-            if let streamer, streamer.channel == message.channel { streamer.handle(message) }
+            streamers[message.channel]?.handle(message)
             return true
         default:
             return false

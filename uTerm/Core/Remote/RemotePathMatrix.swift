@@ -37,6 +37,7 @@ nonisolated struct RemoteLANTarget: Sendable {
     let macName: String
     let endpoint: NWEndpoint
     let expectedPeer: RemotePeer?
+    var preferWired = false
 }
 
 /// 一条路跑一次的结果。不含 IP 地址。
@@ -58,6 +59,8 @@ nonisolated struct RemotePathProbeResult: Codable, Equatable, Identifiable, Send
     var roundTripMillis: Double?
     var roundTripP95Millis: Double?
     var lossPercent: Int?
+    /// 局域网连接实际走到的本机网卡名，如 `bridge0`、`en0`。
+    var interfaceName: String? = nil
 
     var summaryLine: String {
         let time = date.formatted(.iso8601)
@@ -86,6 +89,8 @@ nonisolated struct RemotePathProbeSummary: Equatable, Sendable {
     var medianRoundTripMillis: Double?
     var medianP95Millis: Double?
     var meanLossPercent: Int?
+    /// 成功轮次里最常走到的局域网网卡名（平票按字母序），如 `bridge0`。
+    var interfaceName: String? = nil
 
     static func summarize(_ results: [RemotePathProbeResult]) -> [RemotePathProbeSummary] {
         RemotePathProbeMode.allCases.compactMap { mode in
@@ -97,12 +102,21 @@ nonisolated struct RemotePathProbeSummary: Equatable, Sendable {
                 return sorted.isEmpty ? nil : sorted[sorted.count / 2]
             }
             let losses = ok.compactMap(\.lossPercent)
+            var interfaceCounts: [String: Int] = [:]
+            for name in ok.compactMap(\.interfaceName) where !name.isEmpty {
+                interfaceCounts[name, default: 0] += 1
+            }
+            let interfaceName = interfaceCounts.max { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value < rhs.value }
+                return lhs.key > rhs.key
+            }?.key
             return RemotePathProbeSummary(
                 mode: mode, attempts: runs.count, successes: ok.count,
                 medianSetupMillis: median(ok.compactMap(\.setupMillis)),
                 medianRoundTripMillis: median(ok.compactMap(\.roundTripMillis)),
                 medianP95Millis: median(ok.compactMap(\.roundTripP95Millis)),
-                meanLossPercent: losses.isEmpty ? nil : losses.reduce(0, +) / losses.count)
+                meanLossPercent: losses.isEmpty ? nil : losses.reduce(0, +) / losses.count,
+                interfaceName: interfaceName)
         }
     }
 
@@ -131,7 +145,9 @@ nonisolated struct RemotePathProbeSummary: Equatable, Sendable {
         let p50 = RemotePathProbeResult.format(medianRoundTripMillis)
         let p95 = RemotePathProbeResult.format(medianP95Millis)
         let loss = meanLossPercent.map { "\($0)%" } ?? "-"
-        return String(localized: "\(mode.label)：成功 \(successes)/\(attempts)，建立 \(setup)，往返 p50 \(p50) p95 \(p95)，丢包 \(loss)")
+        let base = String(localized: "\(mode.label)：成功 \(successes)/\(attempts)，建立 \(setup)，往返 p50 \(p50) p95 \(p95)，丢包 \(loss)")
+        if let interfaceName { return "\(base) (\(interfaceName))" }
+        return base
     }
 }
 
@@ -201,7 +217,7 @@ struct RemoteLANProbe {
         var result = RemotePathProbeResult(mode: .localNetwork)
         let client = RemoteMacClient(macName: target.macName, endpoint: target.endpoint, identity: identity,
                                      expectedPeer: target.expectedPeer)
-        client.updateRoutes(endpoint: target.endpoint, internetDialer: nil)
+        client.updateRoutes(endpoint: target.endpoint, preferWiredLocalNetwork: target.preferWired, internetDialer: nil)
         defer { client.disconnect() }
         let started = DispatchTime.now()
         let connecting = Task { await client.connect() }
@@ -226,11 +242,14 @@ struct RemoteLANProbe {
             result.failure = String(localized: "超时", comment: "网络诊断失败原因")
             return result
         }
+        let iface = client.activeInterfaceName
         result.setupMillis = RemoteRelayProbe.millis(since: started)
         let measured = await client.measureRoundTrips(count: pings)
         let percentiles = RemoteRoundTrips.percentiles(measured.millis.sorted())
+        let resolvedIface = iface ?? client.activeInterfaceName
         result.connected = true
-        result.selectedPair = String(localized: "TCP 局域网")
+        result.interfaceName = resolvedIface
+        result.selectedPair = resolvedIface.map { "TCP (\($0))" } ?? String(localized: "TCP 局域网")
         result.roundTripMillis = percentiles.p50
         result.roundTripP95Millis = percentiles.p95
         result.lossPercent = measured.lost * 100 / max(1, pings)

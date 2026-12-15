@@ -62,7 +62,7 @@ final class RemoteHostServer {
     /// 正在看（或控制）这台 Mac 屏幕的设备。同一时刻只有一路桌面流，后来的设备接管。
     struct DesktopViewer: Equatable {
         let connection: UUID
-        let channel: UInt32
+        var channel: UInt32
         var deviceName: String
         let canControl: Bool
         /// 收到过输入：从「查看」升级成「控制」（Mac 上的指示据此改字）。
@@ -74,6 +74,8 @@ final class RemoteHostServer {
     }
 
     private(set) var desktopViewer: DesktopViewer?
+    /// 当前持有桌面流的这条连接上所有活跃桌面通道（多窗口并发时 > 1）。
+    private var activeDesktopChannels: Set<UInt32> = []
 
     /// 正在操作这台 Mac 屏幕的程序（computer use）：每条连接至多一个，可以来自不同设备，和人的远程桌面
     /// （`desktopViewer`）互不影响。
@@ -134,6 +136,9 @@ final class RemoteHostServer {
     @ObservationIgnored var consoleActions: RemoteConsoleActor = .unavailable
     /// 远控文件请求（列目录、读写、搜索、跑命令）的落点。和 `localShellOpener` 一样由 app 在启动时接上。
     @ObservationIgnored var fileAccess: RemoteFileAccess = .unavailable
+    /// 雷电 RDMA 零编码 XPC 桥接（App 内是 `LocalShellService.shared.client`，远控进程里是 `RemoteHostFileClient.shared`）。
+    /// nil 时不发起 RDMA 协商（测试默认 nil，除非用例显式注入）。
+    @ObservationIgnored var rdmaBridge: (any LocalRDMABridgeClient)? = nil
     /// 手机看会话列表、接入之前要等它：Mac 刚重启时本机终端还没接回来。另见 `RemoteHostSessions.waitUntilRestored`。
     @ObservationIgnored var sessionRestoration: (@MainActor () async -> Void)?
 
@@ -1160,15 +1165,25 @@ final class RemoteHostServer {
 
     // MARK: - 桌面
 
-    /// 某个连接开了桌面流：之前在看的另一台设备收到「已被接管」并结束它的桌面流。
+    /// 某个连接开了桌面流：之前在看的另一台设备收到「已被接管」并结束它的全部桌面流；
+    /// 同一条连接并发开多个窗口流时互不挤掉，共享同一位 `desktopViewer`。
     func claimDesktop(connection: RemoteHostConnection, channel: UInt32, canControl: Bool, watching: Bool = false) {
-        if let previous = desktopViewer,
-           previous.connection != connection.id || previous.channel != channel,
-           let holder = connections[previous.connection] {
-            holder.stopDesktop(channel: previous.channel, notify: true, reason: String(localized: "已被 \(connection.peerName) 接管"))
+        if let previous = desktopViewer, previous.connection != connection.id {
+            activeDesktopChannels.removeAll()
+            if let holder = connections[previous.connection] {
+                holder.stopAllDesktops(notify: true, reason: String(localized: "已被 \(connection.peerName) 接管"))
+            }
         }
-        desktopViewer = DesktopViewer(connection: connection.id, channel: channel, deviceName: connection.peerName,
-                                      canControl: canControl, isWatching: watching)
+        let existing = desktopViewer?.connection == connection.id ? desktopViewer : nil
+        activeDesktopChannels.insert(channel)
+        desktopViewer = DesktopViewer(
+            connection: connection.id,
+            channel: existing?.channel ?? channel,
+            deviceName: connection.peerName,
+            canControl: (existing?.canControl ?? false) || canControl,
+            isControlling: existing?.isControlling ?? false,
+            hasAudio: existing?.hasAudio ?? false,
+            isWatching: (existing?.isWatching ?? true) && watching)
         desktopEnvironment.displaysInUse(true)
         updateActivity()
     }
@@ -1237,14 +1252,20 @@ final class RemoteHostServer {
     }
 
     func releaseDesktop(connection: RemoteHostConnection, channel: UInt32) {
-        guard let viewer = desktopViewer, viewer.connection == connection.id, viewer.channel == channel else { return }
-        desktopViewer = nil
-        desktopEnvironment.displaysInUse(false)
-        updateActivity()
+        guard let viewer = desktopViewer, viewer.connection == connection.id,
+              activeDesktopChannels.remove(channel) != nil || viewer.channel == channel else { return }
+        if activeDesktopChannels.isEmpty {
+            desktopViewer = nil
+            desktopEnvironment.displaysInUse(false)
+            updateActivity()
+        } else if viewer.channel == channel, let remaining = activeDesktopChannels.first {
+            desktopViewer?.channel = remaining
+        }
     }
 
     func desktopInputStarted(connection: RemoteHostConnection, channel: UInt32) {
-        guard let viewer = desktopViewer, viewer.connection == connection.id, viewer.channel == channel,
+        guard let viewer = desktopViewer, viewer.connection == connection.id,
+              activeDesktopChannels.contains(channel) || viewer.channel == channel,
               !viewer.isControlling else { return }
         desktopViewer?.isControlling = true
     }
@@ -1257,7 +1278,8 @@ final class RemoteHostServer {
     }
 
     func desktopAudioChanged(connection: RemoteHostConnection, channel: UInt32, on: Bool) {
-        guard let viewer = desktopViewer, viewer.connection == connection.id, viewer.channel == channel,
+        guard let viewer = desktopViewer, viewer.connection == connection.id,
+              activeDesktopChannels.contains(channel) || viewer.channel == channel,
               viewer.hasAudio != on else { return }
         desktopViewer?.hasAudio = on
     }
@@ -1273,11 +1295,12 @@ final class RemoteHostServer {
     func endDesktop(reason: String) {
         if let agent { return agent.post(.endDesktop(reason)) }
         guard let viewer = desktopViewer, let holder = connections[viewer.connection] else {
+            activeDesktopChannels.removeAll()
             desktopViewer = nil
             updateActivity()
             return
         }
-        holder.stopDesktop(channel: viewer.channel, notify: true, reason: reason)
+        holder.stopAllDesktops(notify: true, reason: reason)
     }
 
     // MARK: - 程序的屏幕会话（computer use）
@@ -1535,6 +1558,7 @@ extension RemoteHostServer {
         connectedPeerIDs = []
         pairingRequests = []
         pairingInvitation = nil
+        activeDesktopChannels.removeAll()
         desktopViewer = nil
         agentViewers = []
         mirroredRelayState = nil

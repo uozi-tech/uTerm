@@ -1,12 +1,13 @@
 import Darwin
 import Foundation
+import IOSurface
 import os
 
 /// 辅助程序本体：收连接（只认 uTerm 主程序）、拉起 holder、替主程序连 holder 的 socket。
 ///
 /// 这里不留任何会话状态：会话归 holder，socket 目录就是真值。所以这个进程随 uTerm 退出也不影响任何 shell。
 nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, LocalShellAgentProtocol, @unchecked Sendable {
-    static let version = "8"
+    static let version = "10"
     /// 等 holder 开始监听的上限。正常几毫秒。
     private static let spawnWaitSeconds = 5.0
     /// 控制通道在 holder 和 `uterm-ssh` 里的 fd 号。0/1/2 之后第一个，holder 自己开的 fd 都排在它后面。
@@ -95,6 +96,176 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 reply(false)
             }
         }
+    }
+
+    func rdmaDiagnostics(reply: @escaping @Sendable (Data) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let rdmaCtlPath = "/usr/bin/rdma_ctl"
+            let devinfoPath = "/usr/bin/ibv_devinfo"
+            guard FileManager.default.isExecutableFile(atPath: rdmaCtlPath) else {
+                let unsupported = LocalRDMADiagnostics(supported: false, enabled: false, ports: [])
+                reply((try? JSONEncoder().encode(unsupported)) ?? Data())
+                return
+            }
+            let statusOutput = Self.runProbeCommand(rdmaCtlPath, arguments: ["status"], timeout: 2.0)
+            let isEnabled = statusOutput?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "enabled"
+            let devinfoOutput: String? = if isEnabled, FileManager.default.isExecutableFile(atPath: devinfoPath) {
+                Self.runProbeCommand(devinfoPath, arguments: ["-v"], timeout: 2.0)
+            } else {
+                nil
+            }
+            let diagnostics = LocalRDMADiagnostics.parse(statusOutput: statusOutput, devinfoOutput: devinfoOutput)
+            reply((try? JSONEncoder().encode(diagnostics)) ?? Data())
+        }
+    }
+
+    func rdmaPrepareSession(id: String, preferredDevice: String?, isSender: Bool, stripBytes: Int,
+                            reply: @escaping @Sendable (Data?, String?) -> Void) {
+        RDMASessionManager.shared.prepare(id: id, preferredDevice: preferredDevice, isSender: isSender,
+                                          stripBytes: stripBytes, reply: reply)
+    }
+
+    func rdmaConnectSession(id: String, peerEndpoint: Data, probeTimeoutMillis: Int,
+                            reply: @escaping @Sendable (String?) -> Void) {
+        RDMASessionManager.shared.connect(id: id, peerEndpointData: peerEndpoint,
+                                          probeTimeoutMillis: probeTimeoutMillis, reply: reply)
+    }
+
+    func rdmaSendFrame(id: String, surface: IOSurface, header: Data,
+                       reply: @escaping @Sendable (Data?, String?) -> Void) {
+        RDMASessionManager.shared.sendFrame(id: id, surface: surface, headerData: header, reply: reply)
+    }
+
+    func rdmaReceiveNextFrame(id: String, timeoutMillis: Int,
+                              reply: @escaping @Sendable (IOSurface?, Data?, String?) -> Void) {
+        RDMASessionManager.shared.receiveNextFrame(id: id, timeoutMillis: timeoutMillis, reply: reply)
+    }
+
+    func rdmaWakeSession(id: String) {
+        RDMASessionManager.shared.wake(id: id)
+    }
+
+    func rdmaCloseSession(id: String, reply: @escaping @Sendable () -> Void) {
+        RDMASessionManager.shared.close(id: id, reply: reply)
+    }
+
+    func rdmaBulkPrepareReceive(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
+                                reply: @escaping @Sendable (UInt64, String?) -> Void) {
+        RDMASessionManager.shared.bulkPrepareReceive(id: id, handle: handle, path: path,
+                                                     offset: offset, length: length, reply: reply)
+    }
+
+    func rdmaBulkFinishReceive(id: String, token: UInt64, timeoutMillis: Int,
+                               reply: @escaping @Sendable (Data?, String?) -> Void) {
+        RDMASessionManager.shared.bulkFinishReceive(id: id, token: token, timeoutMillis: timeoutMillis, reply: reply)
+    }
+
+    func rdmaBulkCancelReceive(id: String, token: UInt64) {
+        RDMASessionManager.shared.bulkCancelReceive(id: id, token: token)
+    }
+
+    func rdmaBulkSend(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64, timeoutMillis: Int,
+                      reply: @escaping @Sendable (Data?, String?) -> Void) {
+        RDMASessionManager.shared.bulkSend(id: id, handle: handle, path: path,
+                                           offset: offset, length: length, timeoutMillis: timeoutMillis, reply: reply)
+    }
+
+    /// 跑一个只读探测命令并收标准输出（带总时长上限）。
+    ///
+    /// 本进程把 `SIGCHLD` 设成了忽略（防止 holder 留僵尸），不能靠 `Process.waitUntilExit()` / `waitpid`：
+    /// 用 `posix_spawn` + 管道读到 EOF + `RemoteFileService.ExitWatch`（kqueue `NOTE_EXITSTATUS`），超时则整组 `SIGKILL`。
+    private static func runProbeCommand(_ executable: String, arguments: [String], timeout: TimeInterval) -> String? {
+        var pipeEnds: [Int32] = [-1, -1]
+        guard pipe(&pipeEnds) == 0 else { return nil }
+        let readEnd = pipeEnds[0]
+        let writeEnd = pipeEnds[1]
+        defer { close(readEnd) }
+        _ = fcntl(readEnd, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(readEnd, F_SETFL, O_NONBLOCK)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        var noSignals = sigset_t()
+        sigemptyset(&noSignals)
+        var allSignals = sigset_t()
+        sigfillset(&allSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        posix_spawnattr_setsigdefault(&attributes, &allSignals)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_START_SUSPENDED))
+
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, writeEnd, 1)
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+
+        let argv = [executable] + arguments
+        let cArguments = argv.map { strdup($0) } + [nil]
+        let cEnvironment = RemoteFileService.defaultEnvironment().map { strdup($0) } + [nil]
+        defer {
+            cArguments.forEach { free($0) }
+            cEnvironment.forEach { free($0) }
+        }
+
+        var pid: pid_t = 0
+        let spawned = posix_spawn(&pid, executable, &actions, &attributes, cArguments, cEnvironment)
+        close(writeEnd)
+        guard spawned == 0 else { return nil }
+
+        let watch = RemoteFileService.ExitWatch(pid)
+        defer { watch.close() }
+        kill(pid, SIGCONT)
+
+        let deadline = Date().addingTimeInterval(timeout)
+        let maxBytes = 256 * 1024
+        var output = Data()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        var timedOut = false
+        var status: Int32 = 0
+        var exited = false
+        var exitedAt: Date?
+
+        while true {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                timedOut = true
+                break
+            }
+            var descriptor = pollfd(fd: readEnd, events: Int16(POLLIN), revents: 0)
+            let waitMs = Int32(max(1, min(100, Int(remaining * 1000))))
+            let ready = poll(&descriptor, 1, waitMs)
+            if ready > 0 {
+                let got = Darwin.read(readEnd, &buffer, buffer.count)
+                if got > 0 {
+                    if output.count < maxBytes {
+                        output.append(contentsOf: buffer[0..<min(got, maxBytes - output.count)])
+                    }
+                    continue
+                }
+                if got == 0 { break }
+                if errno != EAGAIN, errno != EINTR { break }
+            }
+            if !exited, watch.exited(status: &status) {
+                exited = true
+                exitedAt = Date()
+            }
+            if let exitedAt, Date().timeIntervalSince(exitedAt) > 0.2 { break }
+        }
+
+        if timedOut {
+            if !exited {
+                kill(-pid, SIGKILL)
+                _ = watch.exited(status: &status, wait: 0.2)
+            }
+            return nil
+        }
+        if !exited {
+            _ = watch.exited(status: &status, wait: 0.2)
+        }
+        return String(decoding: output, as: UTF8.self)
     }
 
     func openSession(namespace: String, id: String, directory shellDirectory: String?, columns: Int, rows: Int, ownsResponsibility: Bool,

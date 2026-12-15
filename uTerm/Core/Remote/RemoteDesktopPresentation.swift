@@ -145,7 +145,8 @@ extension RemoteDesktopSession {
     /// 其余是排查用的分项，开着声音时接上声音缓冲。
     var statItems: [RemoteDesktopStat] {
         RemoteDesktopStat.items(latency: latency, networkMillis: externalRoundTripMillis ?? client.roundTripMillis,
-                                video: stats, audio: isAudioOn ? audioStats : nil)
+                                video: stats, audio: isAudioOn ? audioStats : nil,
+                                isRDMA: isUsingRDMA, rdmaLinkGbps: client.rdmaLinkGbps)
     }
 
     /// 要多大的画面：按本机屏幕的像素（长边、短边，与方向无关），至少 1080p——放大看细节时还有余量。
@@ -158,7 +159,7 @@ extension RemoteDesktopSession {
 
 /// 读数里的一项：小标题、数值、单位各自分开，两端按自己的版式画（数值亮、标题和单位暗），不再拼成一整串。
 nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
-    enum Kind: Sendable { case latency, network, frameRate, bitrate, decode, audio }
+    enum Kind: Sendable { case rdma, latency, network, frameRate, bitrate, decode, audio }
 
     /// 数值要不要变色提醒。
     enum Level: Sendable {
@@ -189,12 +190,33 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
         millis >= latencyPoorMillis ? .poor : millis >= latencyWarningMillis ? .warning : .normal
     }
 
+    /// 雷电 RDMA 零编码无损模式标记文案（不含链路速率）。
+    static var rdmaBadgeLabel: String {
+        String(localized: "RDMA 无损", comment: "远程桌面：经雷电 RDMA 零编码无损直传画面时的状态标记")
+    }
+
+    /// 雷电 RDMA 零编码无损模式完整标记：有协商速率时附带速率（如 `RDMA 无损 · 80G`）。
+    static func rdmaBadgeText(linkGbps: Int? = nil) -> String {
+        if let linkGbps, linkGbps > 0 {
+            return "\(rdmaBadgeLabel) · \(linkGbps)G"
+        }
+        return rdmaBadgeLabel
+    }
+
     /// 按当前读数排出各项。老 Mac 不报画面延迟、首次 ping 还没回来、没开声音时，对应的项不出现。
     /// 帧率与码率不变色：画面不动时本来就只有几帧、几十 kbps，低不代表有问题。
+    /// 雷电 RDMA 零编码直传时（`isRDMA == true`）：在最前附带无损标记，超过 1000 Mbps 的码率换算为 Gbps，
+    /// 原「解码」项改标为「RDMA」（实际统计的是零编码单帧传输耗时 `rxMicros`）。
     static func items(latency: RemoteDesktopLatency?, networkMillis: Int? = nil,
                       video: RemoteDesktopReceiverStats.Snapshot,
-                      audio: RemoteAudioReceiver.Snapshot?) -> [RemoteDesktopStat] {
+                      audio: RemoteAudioReceiver.Snapshot?,
+                      isRDMA: Bool = false,
+                      rdmaLinkGbps: Int? = nil) -> [RemoteDesktopStat] {
         var items: [RemoteDesktopStat] = []
+        if isRDMA {
+            items.append(RemoteDesktopStat(kind: .rdma, label: "",
+                                           value: rdmaBadgeText(linkGbps: rdmaLinkGbps), unit: ""))
+        }
         if let latency {
             items.append(RemoteDesktopStat(kind: .latency, label: String(localized: "延迟"),
                                            value: String(latency.p50Millis), unit: "ms",
@@ -208,9 +230,18 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
         }
         items.append(RemoteDesktopStat(kind: .frameRate, label: String(localized: "帧率"),
                                        value: String(format: "%.0f", video.framesPerSecond), unit: "fps"))
+        let bitrateValue: String
+        let bitrateUnit: String
+        if isRDMA, video.megabitsPerSecond >= 1000 {
+            bitrateValue = String(format: "%.2f", video.megabitsPerSecond / 1000)
+            bitrateUnit = "Gbps"
+        } else {
+            bitrateValue = String(format: "%.1f", video.megabitsPerSecond)
+            bitrateUnit = "Mbps"
+        }
         items.append(RemoteDesktopStat(kind: .bitrate, label: String(localized: "码率"),
-                                       value: String(format: "%.1f", video.megabitsPerSecond), unit: "Mbps"))
-        items.append(RemoteDesktopStat(kind: .decode, label: String(localized: "解码"),
+                                       value: bitrateValue, unit: bitrateUnit))
+        items.append(RemoteDesktopStat(kind: .decode, label: isRDMA ? "RDMA" : String(localized: "解码"),
                                        value: String(format: "%.1f", video.decodeMillis), unit: "ms",
                                        level: video.decodeMillis >= decodeWarningMillis ? .warning : .normal))
         if let audio {
@@ -228,7 +259,10 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
     /// 读屏时念的一句。
     static func spokenText(_ items: [RemoteDesktopStat]) -> String {
         items.map { item in
-            [item.label, item.value, item.unit, item.detail].compactMap(\.self).joined(separator: " ")
+            [item.label, item.value, item.unit, item.detail]
+                .compactMap(\.self)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
         }.joined(separator: String(localized: "，", comment: "读屏文字里各段之间的分隔符"))
     }
 }

@@ -474,9 +474,13 @@ extension ControlHandler {
             try validate(ranges, size: size)
             context.setTotal(size)
             do {
-                try await RemoteMacTransfer.download(path: target, size: size, ranges: ranges, window: window, perform: perform,
-                                                     sink: { offset, data in try RemoteMacFileProvider.pwriteAll(fd, data, at: offset) },
-                                                     onPiece: onPiece)
+                if ranges == nil, await provider.tryBulkDownload(remotePath: target, localFD: fd, offset: 0, length: size) {
+                    onPiece(RemoteMacTransfer.Range(offset: 0, length: size))
+                } else {
+                    try await RemoteMacTransfer.download(path: target, size: size, ranges: ranges, window: window, perform: perform,
+                                                         sink: { offset, data in try RemoteMacFileProvider.pwriteAll(fd, data, at: offset) },
+                                                         onPiece: onPiece)
+                }
             } catch let error as RemoteMacLocalFileError where error.direction == .write {
                 throw ControlFailure(code: .local_write_failed, message: error.message)
             }
@@ -495,9 +499,13 @@ extension ControlHandler {
                 _ = try await send(create, Data())
             }
             do {
-                try await RemoteMacTransfer.upload(path: target, size: size, ranges: ranges, window: window, perform: perform,
-                                                   source: { offset, length in try RemoteMacFileProvider.preadAll(fd, at: offset, length: length) },
-                                                   onPiece: onPiece)
+                if ranges == nil, await provider.tryBulkUpload(localFD: fd, remotePath: target, offset: 0, length: size) {
+                    onPiece(RemoteMacTransfer.Range(offset: 0, length: size))
+                } else {
+                    try await RemoteMacTransfer.upload(path: target, size: size, ranges: ranges, window: window, perform: perform,
+                                                       source: { offset, length in try RemoteMacFileProvider.preadAll(fd, at: offset, length: length) },
+                                                       onPiece: onPiece)
+                }
             } catch let error as RemoteMacLocalFileError where error.direction == .read {
                 throw ControlFailure(code: .local_read_failed, message: error.message)
             }

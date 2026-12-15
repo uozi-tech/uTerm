@@ -34,6 +34,8 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
         }
         /// 以本进程的身份申请「辅助功能」（`requestPostEvents`）。
         var requestPostEvents: @MainActor () async -> Void = { await RemoteDesktopPermissions.requestPostEvents() }
+        /// 雷电 RDMA 零编码 XPC 桥接（正式环境为 `RemoteHostFileClient.shared`，测试默认 nil）。
+        var rdmaBridge: (any LocalRDMABridgeClient)? = nil
     }
 
     private let environment: Environment
@@ -291,6 +293,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             settings?.setCustomPort(selected)
             self?.persist(.customPortSelected(previous: previous, selected: selected))
         }
+        server.rdmaBridge = environment.rdmaBridge
         server.internetAccessPolicy = { [weak settings] in settings?.allowsInternetAccess($0) ?? false }
         server.vouchPolicy = { [weak settings] in settings?.isDeviceVouchingEnabled ?? false }
         server.grantInternetAccess = { [weak self, weak settings] id in

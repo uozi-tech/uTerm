@@ -52,6 +52,8 @@ final class RemoteDesktopSession {
     private(set) var info: RemoteDesktopInfo?
     /// 每秒刷新一次的读数（帧率、码率、解码耗时），给界面上的小字用。
     private(set) var stats = RemoteDesktopReceiverStats.Snapshot()
+    /// 当前是否正在经雷电 RDMA 零编码原始像素直收画面（热回退 HEVC 后自动复位为 false）。
+    private(set) var isUsingRDMA = false
     /// Mac 上拷贝的文字回传过来了（手机控制桌面时，Mac 认得 `desktopClipboard` 才会发）。界面在这里写系统
     /// 剪贴板并提示；共享目录里不碰 `UIPasteboard`，Mac 单测才能端到端驱动。
     @ObservationIgnored var onClipboard: (@MainActor (RemoteDesktopClipboard) -> Void)?
@@ -138,6 +140,10 @@ final class RemoteDesktopSession {
     @ObservationIgnored private var lastBarrierInputSequence: UInt32 = 0
     /// App 在后台。重连开出的新流在 Mac 那边从不暂停起步，开好后要按它再暂停一次。
     @ObservationIgnored private var backgrounded = false
+    /// 本会话在共享连接上登记快判据（`expectSteadyTraffic`）与 UDP 视频数据报通道所有权时用的唯一令牌。
+    @ObservationIgnored private let steadyTrafficToken = UUID()
+    @ObservationIgnored private let datagramOwnerID = UUID()
+    @ObservationIgnored private let autoRestoreAudio: Bool
 
     /// - Parameters:
     ///   - maxWidth/maxHeight: 想要的视频最大像素（与方向无关，Mac 按显示器的横竖套）。
@@ -146,13 +152,20 @@ final class RemoteDesktopSession {
     ///   - audioOutput: 声音放到哪里。nil = 系统扬声器（`RemoteAudioEnginePlayer`）；Mac 单测传一个不出声的。
     init(client: RemoteMacClient, maxWidth: Int, maxHeight: Int, pointScale: Double? = nil,
          maxFrameRate: Int? = nil, codec: RemoteVideoCodec = .hevc, outputPixelFormat: OSType? = nil,
-         displayID: UInt32? = nil, cursorImages: Bool = false, audioOutput: (any RemoteAudioOutput)? = nil,
+         displayID: UInt32? = nil, windowID: UInt32? = nil, windowFit: CGSize? = nil,
+         windowKeepFront: Bool = false, windowIndependentInput: Bool = true,
+         autoRestoreAudio: Bool = true, cursorImages: Bool = false, audioOutput: (any RemoteAudioOutput)? = nil,
          source: (any RemoteDesktopExternalSource)? = nil) {
         self.client = client
         external = source
         self.pointScale = pointScale
         self.maxFrameRate = maxFrameRate
         self.displayID = displayID
+        self.windowID = windowID
+        self.windowFit = windowFit
+        self.windowKeepFront = windowKeepFront
+        self.windowIndependentInput = windowIndependentInput
+        self.autoRestoreAudio = autoRestoreAudio
         self.wantsCursorImages = cursorImages
         self.maxWidth = maxWidth
         self.maxHeight = maxHeight
@@ -162,6 +175,8 @@ final class RemoteDesktopSession {
         audioReceiver = RemoteAudioReceiver(config: client.path == .relay ? .relay : .direct)
         self.audioOutput = audioOutput ?? RemoteAudioEnginePlayer()
     }
+
+    var supportsMultiStream: Bool { !isExternal && client.supportsDesktopMultiStream }
 
     /// 改要的尺寸：下一次开流（第一次、手动重试、重连）按它要，已经在放的流不动。手机要等顶栏和屏幕圆角
     /// 量出来才知道画布多大（`RemoteDesktopRequestSize`），会话可能已经在建连了。
@@ -266,7 +281,7 @@ final class RemoteDesktopSession {
             return
         }
         finishOpenTrace(ok: false, outcome: String(localized: "已关闭"))
-        attachment?.link.expectSteadyTraffic(false)
+        attachment?.link.expectSteadyTraffic(false, token: steadyTrafficToken)
         reconnectTask?.cancel()
         reconnectTask = nil
         statsTask?.cancel()
@@ -277,6 +292,7 @@ final class RemoteDesktopSession {
         }
         attachment = nil
         receiver.detach()
+        client.releaseVideoDatagram(owner: datagramOwnerID)
         stopAudioPlayback()
         audioReceiver.reset()
         state = .idle
@@ -501,6 +517,9 @@ final class RemoteDesktopSession {
                 default:
                     receiver.receive(message, from: link, generation: current)
                 }
+            },
+            onRawFrame: { image, metadata in
+                receiver.receiveRawRDMA(image, metadata: metadata, generation: current)
             }
         )
         let wantsChroma444 = codec == .hevc && RemoteVideoDecoder.supportsHEVC444TenBitHardwareDecode
@@ -525,14 +544,17 @@ final class RemoteDesktopSession {
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
         let attached: RemoteAttachment
         let info: RemoteDesktopInfo
+        let ownsDatagrams = client.claimVideoDatagram(owner: datagramOwnerID)
+        let prepareVideo: ((any RemoteVideoDatagramChannel, RemoteLink) -> Void)? = ownsDatagrams ? { video, link in
+            receiver.attachVideo(video, link: link, generation: current)
+            // 视频走数据报时声音也走数据报（Mac 那边同样按这条路选）。
+            video.startAudioReceiving { payload, _ in audioReceiver.receive(frame: payload) }
+        } : nil
         do {
-            (attached, info) = try await client.startDesktop(request, sink: sink, prepareVideo: { video, link in
-                receiver.attachVideo(video, link: link, generation: current)
-                // 视频走数据报时声音也走数据报（Mac 那边同样按这条路选）。
-                video.startAudioReceiving { payload, _ in audioReceiver.receive(frame: payload) }
-            })
+            (attached, info) = try await client.startDesktop(request, sink: sink, prepareVideo: prepareVideo)
         } catch {
             receiver.detach()
+            if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
             trace.end(startStep, ok: false, detail: error.localizedDescription)
             finishOpenTrace(ok: false, outcome: error.localizedDescription)
             throw error
@@ -540,11 +562,13 @@ final class RemoteDesktopSession {
         trace.end(startStep, ok: info.failure == nil, detail: client.path?.label)
         guard current == generation, !isStopped else {
             receiver.detach()
+            if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
             if info.failure == nil { client.stopDesktop(attached) }
             return
         }
         if info.failure != nil {
             receiver.detach()
+            if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
             let message = info.message ?? String(localized: "Mac 拒绝了远程桌面请求")
             if info.failure == .occupied, watching {
                 occupiedBy = info.occupiedBy ?? String(localized: "另一台设备")
@@ -556,8 +580,13 @@ final class RemoteDesktopSession {
         // 拿到死连接不能落成 `.streaming` 并退出重连循环，抛出去接着重连。
         guard channelCloses == closesBefore, client.isCurrentConnectedLink(attached.link) else {
             receiver.detach()
+            if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
             finishOpenTrace(ok: false, outcome: RemoteProtocolError.closed.localizedDescription)
             throw RemoteProtocolError.closed
+        }
+        if ownsDatagrams, info.videoDatagrams != true {
+            receiver.detach()
+            client.releaseVideoDatagram(owner: datagramOwnerID)
         }
         if firstImageGeneration == current {
             // 第一帧比开流回复先到（数据报视频）：画面已经有了。
@@ -573,7 +602,7 @@ final class RemoteDesktopSession {
         attachment = attached
         receiver.attach(link: attached.link, channel: attached.channel, generation: current)
         // 流在走、有人在看：静默断开几秒内就要发现（见 `RemoteLink.expectSteadyTraffic`）。
-        attached.link.expectSteadyTraffic(!backgrounded)
+        attached.link.expectSteadyTraffic(!backgrounded, token: steadyTrafficToken)
         occupiedBy = nil
         state = .streaming
         // 开流前画布就放大着（重连、换显示器）：新的流从整块起步，把想要的那一块补发过去。
@@ -581,7 +610,7 @@ final class RemoteDesktopSession {
         // 后台里重连上的（一般是回前台前最后那几秒）：新流照样请 Mac 停下，别在没人看时推满码率。
         if backgrounded { sendPause(true) }
         // 重连后重新要声音：Mac 那边的声音流随旧的桌面流一起结束了。第一次开流时，上次看这台 Mac 开着声音就照样打开。
-        if wantsAudio { requestAudio(true) } else { restoreAudioIfWanted() }
+        if wantsAudio { requestAudio(true) } else if autoRestoreAudio { restoreAudioIfWanted() }
     }
 
     /// 只看一个窗口时画面对应的范围变了：点尺寸换掉（画布的比例与「1 点多大」跟着变），占比交给画布裁切。
@@ -702,9 +731,10 @@ final class RemoteDesktopSession {
         channelCloses += 1
         finishOpenTrace(ok: false, outcome: reason)
         awaitingFirstFrame = false
-        attachment?.link.expectSteadyTraffic(false)
+        attachment?.link.expectSteadyTraffic(false, token: steadyTrafficToken)
         attachment = nil
         receiver.detach()
+        client.releaseVideoDatagram(owner: datagramOwnerID)
         if ended {
             state = .ended(reason.isEmpty ? String(localized: "远程桌面已结束") : reason)
             return
@@ -841,7 +871,7 @@ final class RemoteDesktopSession {
         }
         self.backgrounded = backgrounded
         receiver.setPaused(backgrounded)
-        attachment?.link.expectSteadyTraffic(!backgrounded)
+        attachment?.link.expectSteadyTraffic(!backgrounded, token: steadyTrafficToken)
         if backgrounded {
             sendPause(true)
         } else {
@@ -1018,8 +1048,10 @@ final class RemoteDesktopSession {
                 if self.state.isTerminal { return }
                 let snapshot = receiver.stats.snapshot()
                 let latency = receiver.latestLatency
+                let usingRDMA = receiver.isReceivingRDMA
                 // 读数没变（画面静止、连接中）就不写：`@Observable` 每次赋值都通知，读着它的界面会白白重算。
                 if self.stats != snapshot { self.stats = snapshot }
+                if self.isUsingRDMA != usingRDMA { self.isUsingRDMA = usingRDMA }
                 let audio = self.audioReceiver.snapshot()
                 if self.audioStats != audio { self.audioStats = audio }
                 // 外部画面源的延迟由它自己量了推来（`externalMeasured`），接收端这里没有。
@@ -1152,6 +1184,13 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
     private var latestLatencyValue: RemoteDesktopLatency?
     /// App 在后台：帧照收照确认，但不解码、不渲染（见 `setPaused`）。
     private var paused = false
+    /// 最近一帧是否来自雷电 RDMA 零编码直传。
+    private var receivingRDMA = false
+
+    var isReceivingRDMA: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return receivingRDMA
+    }
 
     /// Mac 最近报的画面往返。
     var latestLatency: RemoteDesktopLatency? {
@@ -1233,6 +1272,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         lock.lock()
         self.generation = generation
         link = nil
+        receivingRDMA = false
         lock.unlock()
         decodeQueue.async {
             self.decoder.invalidate()
@@ -1425,6 +1465,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         stats.record(bytes: payload.count, decodeNanos: elapsed, failed: image == nil)
         if image != nil { receiveCounts.decoded += 1 } else { receiveCounts.failed += 1 }
         if let image {
+            lock.lock(); receivingRDMA = false; lock.unlock()
             handler?(image, frame)
             lock.lock()
             let first = onFirstImage
@@ -1449,6 +1490,34 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             }
             requestKeyframe(force: false)
         }
+    }
+
+    /// 雷电 RDMA 零编码收到一张完整的原始 `IOSurface`（已零拷贝包装为 `CVPixelBuffer`）：
+    /// 不经过 `VideoToolbox` 硬解，直接送入画布渲染回调并记录传输读数。
+    func receiveRawRDMA(_ image: CVPixelBuffer, metadata: RemoteRDMAFrameMetadata, generation: Int) {
+        lock.lock()
+        let current = generation == self.generation
+        let handler = onImage
+        let paused = self.paused
+        if current && !paused { receivingRDMA = true }
+        lock.unlock()
+        guard current else { return }
+        if paused {
+            stats.recordSkipped()
+            return
+        }
+        stats.record(bytes: metadata.transferredBytes, decodeNanos: UInt64(metadata.rxMicros) * 1000, failed: false)
+        handler?(image, Self.wholeFrame(of: image))
+        lock.lock()
+        let first = onFirstImage
+        let trace = firstImageTrace
+        onFirstImage = nil
+        firstImageTrace = nil
+        lock.unlock()
+        if let trace {
+            trace.event(String(localized: "首帧经雷电 RDMA 零编码收齐（\(metadata.transferredBytes / 1024) KB，传输 \(String(metadata.rxMicros)) µs）"))
+        }
+        first?()
     }
 
     /// 向 Mac 要关键帧。`force` = 不受限频约束（回到前台这类明确的时刻）。

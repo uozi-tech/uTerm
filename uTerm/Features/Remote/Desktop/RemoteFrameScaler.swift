@@ -628,3 +628,37 @@ nonisolated enum RemoteFrameRegionTag {
         return RemoteDesktopRegion(x: values[0], y: values[1], width: values[2], height: values[3])
     }
 }
+
+/// 采集帧本轮真正发生像素变化的矩形列表（像素坐标）：挂在帧上供雷电 RDMA 零编码发送端计算 `dirtyStripMask`。
+nonisolated enum RemoteFrameDirtyRectsTag {
+    private static var key: CFString { "com.uozi.uTerm.remote.frameDirtyRects" as CFString }
+
+    static func set(_ rects: [CGRect]?, on image: CVPixelBuffer) {
+        guard let rects, !rects.isEmpty else {
+            CVBufferRemoveAttachment(image, key)
+            return
+        }
+        var flat: [Double] = []
+        flat.reserveCapacity(rects.count * 4)
+        for rect in rects {
+            flat.append(Double(rect.origin.x))
+            flat.append(Double(rect.origin.y))
+            flat.append(Double(rect.size.width))
+            flat.append(Double(rect.size.height))
+        }
+        CVBufferSetAttachment(image, key, flat as CFArray, .shouldNotPropagate)
+    }
+
+    static func rects(of image: CVPixelBuffer) -> [CGRect]? {
+        guard let flat = CVBufferCopyAttachment(image, key, nil) as? [Double],
+              !flat.isEmpty, flat.count.isMultiple(of: 4) else { return nil }
+        var result: [CGRect] = []
+        result.reserveCapacity(flat.count / 4)
+        var index = 0
+        while index + 3 < flat.count {
+            result.append(CGRect(x: flat[index], y: flat[index + 1], width: flat[index + 2], height: flat[index + 3]))
+            index += 4
+        }
+        return result
+    }
+}

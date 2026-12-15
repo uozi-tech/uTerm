@@ -115,15 +115,48 @@ actor RemoteMacFileProvider: SFTPProviding {
     /// 发一条请求、等应答。两个方向各有一份：主控端经 `RemoteMacClient` 发给被控的 Mac，
     /// 被控的 Mac 经 `RemoteHostConnection` 反过来发给主控端。
     typealias Send = @Sendable (RemoteFileRequest, Data, Duration?) async throws -> (reply: RemoteFileReply, body: Data)
+    /// 可选的雷电 RDMA QP2 大文件直传加速通道（≥ 1 MiB 连续文件）；返回 false 时无缝回退普通 TCP 分块传输。
+    typealias BulkDownload = @Sendable (_ remotePath: String, _ localFD: Int32, _ offset: UInt64, _ length: UInt64) async -> Bool
+    typealias BulkUpload = @Sendable (_ localFD: Int32, _ remotePath: String, _ offset: UInt64, _ length: UInt64) async -> Bool
+
+    /// 触发雷电 RDMA QP2 大文件直传的最小体积阈值（1 MiB）。
+    static let rdmaBulkThresholdBytes: Int64 = 1024 * 1024
 
     private let send: Send
+    private let bulkDownload: BulkDownload?
+    private let bulkUpload: BulkUpload?
 
-    init(send: @escaping Send) {
+    init(send: @escaping Send, bulkDownload: BulkDownload? = nil, bulkUpload: BulkUpload? = nil) {
         self.send = send
+        self.bulkDownload = bulkDownload
+        self.bulkUpload = bulkUpload
     }
 
     init(client: RemoteMacClient) {
         self.send = { request, body, timeout in try await client.performFile(request, body: body, timeout: timeout) }
+        #if os(macOS)
+        self.bulkDownload = { remotePath, localFD, offset, length in
+            await client.rdmaDownloadFile(remotePath: remotePath, localFD: localFD, offset: offset, length: length)
+        }
+        self.bulkUpload = { localFD, remotePath, offset, length in
+            await client.rdmaUploadFile(localFD: localFD, remotePath: remotePath, offset: offset, length: length)
+        }
+        #else
+        self.bulkDownload = nil
+        self.bulkUpload = nil
+        #endif
+    }
+
+    /// 尝试经雷电 RDMA QP2 下载 `[offset, offset + length)` 到 `localFD`；不满足条件或失败返回 false 退回 TCP。
+    nonisolated func tryBulkDownload(remotePath: String, localFD: Int32, offset: Int64, length: Int64) async -> Bool {
+        guard length >= Self.rdmaBulkThresholdBytes, offset >= 0, let bulkDownload else { return false }
+        return await bulkDownload(remotePath, localFD, UInt64(offset), UInt64(length))
+    }
+
+    /// 尝试经雷电 RDMA QP2 上传 `localFD` 的 `[offset, offset + length)` 到 `remotePath`；失败返回 false 退回 TCP。
+    nonisolated func tryBulkUpload(localFD: Int32, remotePath: String, offset: Int64, length: Int64) async -> Bool {
+        guard length >= Self.rdmaBulkThresholdBytes, offset >= 0, let bulkUpload else { return false }
+        return await bulkUpload(localFD, remotePath, UInt64(offset), UInt64(length))
     }
 
     /// 任意一条文件请求（`SFTPProviding` 之外的搜索、改文件、跑命令都从这里走）。
@@ -194,9 +227,13 @@ actor RemoteMacFileProvider: SFTPProviding {
         var fdOpen = true
         defer { if fdOpen { Darwin.close(fd) } }
         let progress = ProgressCounter(total: size, report: onProgress)
-        try await RemoteMacTransfer.download(path: remotePath, size: size, perform: performer,
-                                             sink: { offset, data in try Self.pwriteAll(fd, data, at: offset) },
-                                             onPiece: { progress.add($0.length) })
+        if await tryBulkDownload(remotePath: remotePath, localFD: fd, offset: 0, length: size) {
+            progress.add(size)
+        } else {
+            try await RemoteMacTransfer.download(path: remotePath, size: size, perform: performer,
+                                                 sink: { offset, data in try Self.pwriteAll(fd, data, at: offset) },
+                                                 onPiece: { progress.add($0.length) })
+        }
         if Darwin.fsync(fd) != 0, errno != ENOTSUP {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
@@ -226,13 +263,14 @@ actor RemoteMacFileProvider: SFTPProviding {
         defer { Darwin.close(fd) }
         var info = Darwin.stat()
         guard fstat(fd, &info) == 0 else { throw RemoteFileError(.failed, String(localized: "本地文件读不了属性")) }
-        try await uploadReplacing(toRemotePath, size: Int64(info.st_size), onProgress: onProgress) { offset, length in
+        try await uploadReplacing(toRemotePath, size: Int64(info.st_size), localFD: fd, onProgress: onProgress) { offset, length in
             try Self.preadAll(fd, at: offset, length: length)
         }
     }
 
     /// 传到同目录的临时文件，传完改名换上去：读的人看不到半截内容，中途失败原文件还在。
-    private func uploadReplacing(_ path: String, size: Int64, onProgress: (@Sendable (TransferProgress) -> Void)?,
+    private func uploadReplacing(_ path: String, size: Int64, localFD: Int32? = nil,
+                                 onProgress: (@Sendable (TransferProgress) -> Void)?,
                                  source: @escaping @Sendable (Int64, Int) throws -> Data) async throws {
         let directory = (path as NSString).deletingLastPathComponent
         let name = (path as NSString).lastPathComponent
@@ -242,8 +280,12 @@ actor RemoteMacFileProvider: SFTPProviding {
         _ = try await perform(create)
         let progress = ProgressCounter(total: size, report: onProgress)
         do {
-            try await RemoteMacTransfer.upload(path: temporary, size: size, perform: performer, source: source,
-                                               onPiece: { progress.add($0.length) })
+            if let localFD, await tryBulkUpload(localFD: localFD, remotePath: temporary, offset: 0, length: size) {
+                progress.add(size)
+            } else {
+                try await RemoteMacTransfer.upload(path: temporary, size: size, perform: performer, source: source,
+                                                   onPiece: { progress.add($0.length) })
+            }
             var rename = RemoteFileRequest(op: .rename, path: temporary)
             rename.newPath = path
             rename.options = [RemoteFileOption.replace]

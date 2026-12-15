@@ -16,9 +16,59 @@ final class RemoteHostConnection {
     private let link: RemoteLink
     private unowned let server: RemoteHostServer
     private let pump: RemoteOutputPump
+    /// 同一条连接最多同时推多少个独立窗口流（受 Media Engine 硬编并发约束）。
+    static let maxConcurrentWindowStreams = 8
+
+    private enum DesktopStreamTargetKey: Hashable {
+        case fullDisplay
+        case window(UInt32)
+    }
+
+    private final class DesktopStreamSlot {
+        let channel: UInt32
+        let streamer: RemoteDesktopStreamer
+        let windowID: UInt32?
+        let canControl: Bool
+        let watching: Bool
+        let wantsCursorImages: Bool
+        let ownsPointer: Bool
+        let usesDatagrams: Bool
+        var windowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?
+        var frontTask: Task<Void, Never>?
+        var refitTask: Task<Void, Never>?
+        var fitWaitTask: Task<Void, Never>?
+        var pendingFit: CGSize?
+
+        init(channel: UInt32, streamer: RemoteDesktopStreamer, windowID: UInt32?, canControl: Bool, watching: Bool,
+             wantsCursorImages: Bool, ownsPointer: Bool, usesDatagrams: Bool,
+             windowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?) {
+            self.channel = channel
+            self.streamer = streamer
+            self.windowID = windowID
+            self.canControl = canControl
+            self.watching = watching
+            self.wantsCursorImages = wantsCursorImages
+            self.ownsPointer = ownsPointer
+            self.usesDatagrams = usesDatagrams
+            self.windowStream = windowStream
+        }
+
+        func cancelTasks() {
+            frontTask?.cancel()
+            frontTask = nil
+            refitTask?.cancel()
+            refitTask = nil
+            fitWaitTask?.cancel()
+            fitWaitTask = nil
+            pendingFit = nil
+        }
+    }
+
     private let desktopRoute: RemoteDesktopRoute
-    /// 当前的桌面流（同一连接最多一路）。
-    private var desktop: (channel: UInt32, streamer: RemoteDesktopStreamer)?
+    /// 当前活跃的桌面流（支持同一连接并发多路独立窗口流，按通道号索引）。
+    private var desktops: [UInt32: DesktopStreamSlot] = [:]
+    /// 当前占用共享 UDP/P2P 视频数据报通道的桌面流通道号（同一连接最多 1 路走数据报，其余并发流走可靠通道）。
+    private var activeVideoDatagramChannel: UInt32?
     /// 当前桌面流上的声音（手机打开了扬声器才有）。
     private var audio: RemoteAudioStreamer?
     /// 程序的屏幕会话（computer use，同一连接最多一个）。和桌面流互不相干。
@@ -67,21 +117,20 @@ final class RemoteHostConnection {
     private var peerSendsHeartbeat = false
     /// 手机认得 `desktopClipboard`（老手机收到会当未知消息断开整条连接）。
     private var peerTakesClipboard = false
-    /// 为当前这条桌面流调过大小的窗口和它原来的位置：流结束时放回去。
-    var desktopWindowRestore: (id: UInt32, frame: CGRect)?
-    /// 停流后等一小会儿再把窗口放回去的那个任务。主控端转屏、折叠时是「停流 → 按新尺寸再开」，两条消息前后脚到：
+    /// 为桌面流调过大小的窗口和它们原来的位置（按窗口号索引）：流结束时放回去。
+    var desktopWindowRestores: [UInt32: CGRect] = [:]
+    /// 兼容旧单窗口测试断言。
+    var desktopWindowRestore: (id: UInt32, frame: CGRect)? {
+        get { desktopWindowRestores.first.map { ($0.key, $0.value) } }
+        set {
+            desktopWindowRestores.removeAll()
+            if let newValue { desktopWindowRestores[newValue.id] = newValue.frame }
+        }
+    }
+    /// 停流后等一小会儿再把窗口放回去的任务（按窗口号索引）。主控端转屏、折叠时是「停流 → 按新尺寸再开」，两条消息前后脚到：
     /// 立刻还原的话，还原和新的调大小是两个互不相干的异步动作，谁后落地不一定——还原落在后面，窗口就回到原来的
     /// 大尺寸，画面等于没适配（2026-11-17 真机）。所以先等着，新的开流来了就取消，接着用同一份原位置。
-    private var windowRestoreTask: Task<Void, Never>?
-    /// 看着一个窗口、主控端要它保持在最前时：隔一会儿看一眼，它的 App 不在最前了就重新提上来。
-    private var windowFrontTask: Task<Void, Never>?
-    /// 正在看的那个窗口（能控制时才记）和主控端要的像素框：原地换尺寸时用。
-    private var desktopWindowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?
-    /// 原地换尺寸一次只做一个，后来的排在后面。
-    private var windowRefitTask: Task<Void, Never>?
-    /// 窗口没调成要的大小、而 Mac 锁着屏（开流时，或看着时换尺寸）：等着调好的那个任务和要调成的大小（见 `awaitWindowFit`）。
-    private var windowFitWait: Task<Void, Never>?
-    private var pendingWindowFit: CGSize?
+    private var windowRestoreTasks: [UInt32: Task<Void, Never>] = [:]
     static let windowFrontInterval: Duration = .seconds(1)
     static let windowRestoreGrace: Duration = .milliseconds(600)
     /// 等窗口调好时多久看一次锁屏状态（读会话字典，零点几毫秒）。解开了马上调。
@@ -102,6 +151,12 @@ final class RemoteHostConnection {
     private var peerSupportsAuthPrompt = false
     /// 主控端认得窗口列表里的 App 图标（`desktop-window-icons`）。
     private var peerSupportsWindowIcons = false
+    /// 主控端支持同一连接并发多路窗口流（`desktop-multi-stream`）。
+    private var peerSupportsMultiStream = false
+    /// 主控端声明支持雷电 RDMA 零编码数据面（`rdma-raw-v1`）。
+    private var peerSupportsRDMARaw = false
+    /// 本条局域网连接上的雷电 RDMA 零编码发送通道（支持本连接多路并发窗口流共享；不通或拆除后自动热回退 HEVC）。
+    private var rdmaSender: RemoteRDMASenderChannel?
     /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
     private var authPromptWatch: Task<Void, Never>?
     private var lastAuthPrompt: RemoteDesktopAuthPrompt?
@@ -130,8 +185,8 @@ final class RemoteHostConnection {
     /// 接入的耗时记账（落盘日志）：从收到请求到回出结果，含等终端接回、经 XPC 交给 App、钉尺寸。按通道号认。
     private var attachTally = RemoteAttachTally()
     private var attachKeys: [UInt32: UUID] = [:]
-    /// 每次开流 +1，授权查询回来时用它认出自己是不是最后一次请求（见 `startDesktop`）。
-    private var desktopStartGeneration: UInt32 = 0
+    /// 按目标（整屏或指定窗口号）记录最近一次开流代数：并发开不同窗口互不打断，同一目标的后发者胜。
+    private var desktopStartGenerations: [DesktopStreamTargetKey: UInt32] = [:]
     private var attachments: [UInt32: Attachment] = [:]
 
     private struct Attachment {
@@ -222,6 +277,8 @@ final class RemoteHostConnection {
             peerSupportsUnlockOutcomes = peer.supports(RemoteFeature.desktopUnlockOutcomes)
             peerSupportsAuthPrompt = peer.supports(RemoteFeature.desktopAuthPrompt)
             peerSupportsWindowIcons = peer.supports(RemoteFeature.desktopWindowIcons)
+            peerSupportsMultiStream = peer.supports(RemoteFeature.desktopMultiStream)
+            peerSupportsRDMARaw = peer.supports(RemoteFeature.rdmaRaw)
             peerSupportsAudio = peer.supports(RemoteFeature.desktopAudio)
             peerSupportsAudioLossless = peer.supports(RemoteFeature.desktopAudioLossless)
             peerTakesProgramStatus = peer.supports(RemoteFeature.programStatus)
@@ -388,6 +445,27 @@ final class RemoteHostConnection {
         if peerSendsHeartbeat || origin.isInternet { link.startSilenceWatch(limit: server.peerSilenceLimit) }
         server.connectionAuthorized(self)
         sendRelayConfigIfAllowed()
+        startRDMANegotiationIfEligible()
+    }
+
+    private func startRDMANegotiationIfEligible() {
+        guard origin.path == .localNetwork,
+              peerSupportsRDMARaw,
+              server.localFeatures.contains(RemoteFeature.rdmaRaw),
+              let bridge = server.rdmaBridge else { return }
+        let sender = RemoteRDMASenderChannel(bridge: bridge) { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.rdmaDidTeardown() }
+            }
+        }
+        rdmaSender = sender
+        sender.startNegotiation(link: link)
+    }
+
+    private func rdmaDidTeardown() {
+        for slot in desktops.values {
+            slot.streamer.rdmaDidTeardown()
+        }
     }
 
     /// 把中继配置交给勾选过公网接入的设备。之后它在外面也连得上。
@@ -538,6 +616,32 @@ final class RemoteHostConnection {
             session.handle(request)
         case .computerUseClose:
             stopComputerUse(channel: message.channel, reason: .released, notify: false)
+        case .rdmaOffer:
+            guard let offer = try? RemoteJSON.decode(RemoteRDMAOffer.self, from: message.payload) else { return }
+            rdmaSender?.handlePeerOffer(offer, link: link)
+        case .rdmaReady:
+            guard let ready = try? RemoteJSON.decode(RemoteRDMAReady.self, from: message.payload) else { return }
+            rdmaSender?.handlePeerReady(ready)
+        case .rdmaTeardown:
+            guard let teardown = try? RemoteJSON.decode(RemoteRDMATeardown.self, from: message.payload) else { return }
+            rdmaSender?.handlePeerTeardown(teardown)
+        case .rdmaWake, .rdmaBulkReply:
+            break
+        case .rdmaBulkRequest:
+            guard let request = try? RemoteJSON.decode(RemoteRDMABulkRequest.self, from: message.payload) else { return }
+            let op: RemoteFileOp = request.direction == .download ? .read : .write
+            if let refusal = server.fileAccess.refusal(op) {
+                link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(
+                    RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: refusal.message))))
+                return
+            }
+            server.noteRemoteInput()
+            guard let rdmaSender else {
+                link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(
+                    RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: "RDMA inactive"))))
+                return
+            }
+            rdmaSender.handleBulkRequest(request, link: link)
         case .desktopAck, .desktopInput, .desktopKeyframe, .desktopPaste, .desktopPasteChunk, .desktopVideoLost,
              .desktopPause, .desktopRegion, .desktopPasteFile:
             // 已在连接队列上交给发送端（`RemoteDesktopRoute`），不会走到这里。
@@ -775,6 +879,8 @@ final class RemoteHostConnection {
     private func didClose(_ error: Error?) {
         guard !isClosed else { return }
         isClosed = true
+        rdmaSender?.close()
+        rdmaSender = nil
         let unanswered = attachTally.reset()
         attachKeys.removeAll()
         if isAuthorized {
@@ -789,22 +895,22 @@ final class RemoteHostConnection {
         for channel in Array(attachments.keys) {
             detach(channel: channel, notify: false)
         }
-        if let desktop {
-            stopDesktop(channel: desktop.channel, notify: false)
-        }
+        stopAllDesktops(notify: false)
         if let computerUse {
             stopComputerUse(channel: computerUse.channel, reason: .targetGone, notify: false)
         }
-        windowRestoreTask?.cancel()
-        windowRestoreTask = nil
-        windowFrontTask?.cancel()
-        windowFrontTask = nil
-        cancelWindowFitWait()
-        if let pending = desktopWindowRestore {
+        for task in windowRestoreTasks.values { task.cancel() }
+        windowRestoreTasks.removeAll()
+        if !desktopWindowRestores.isEmpty {
             // 调过大小的窗口：连接断了马上放回去，不等了。
-            desktopWindowRestore = nil
+            let pendingRestores = desktopWindowRestores
+            desktopWindowRestores.removeAll()
             let server = self.server
-            Task { await Self.restoreFittedWindow(pending, server: server) }
+            Task {
+                for (id, frame) in pendingRestores {
+                    await Self.restoreFittedWindow((id, frame), server: server)
+                }
+            }
         }
         server.connectionClosed(self)
     }
@@ -849,25 +955,38 @@ extension RemoteHostConnection {
 // MARK: - 桌面
 
 extension RemoteHostConnection {
-    var desktopStats: RemoteDesktopStreamerStats? { desktop?.streamer.stats }
+    var desktopStats: RemoteDesktopStreamerStats? {
+        (desktops.values.first { $0.windowID == nil } ?? desktops.values.first)?.streamer.stats
+    }
 
     /// 开桌面流：查开关与授权 → 定视频尺寸 → 建发送端并开始采集 → 在连接队列上先回「开流成功」再推第一帧。
     /// 被拒（没开开关、没屏幕录制授权、采集起不来）时回一条带 `failure` 的 `desktopStarted`，连接不断。
     ///
     /// 授权查询要等 tccd（见 `RemoteDesktopPermissions`），在主线程外跑；等的这几十毫秒里可能又来了一次开流
-    /// 或连接断了，所以回来后只有最后一次请求、且连接还在才继续。
+    /// 或连接断了，所以回来后只有同一目标的最后一次请求、且连接还在才继续。
     fileprivate func startDesktop(_ request: RemoteDesktopStartRequest) async {
         let channel = nextChannel
         nextChannel &+= 1
-        desktopStartGeneration &+= 1
-        let generation = desktopStartGeneration
+        let targetKey: DesktopStreamTargetKey = request.windowID.map { .window($0) } ?? .fullDisplay
+        let generation = (desktopStartGenerations[targetKey] ?? 0) &+ 1
+        desktopStartGenerations[targetKey] = generation
         let environment = server.desktopEnvironment
         func reject(_ failure: RemoteDesktopInfo.Failure, _ message: String) {
             link.send(RemoteMessage(.desktopStarted, channel: channel, payload: RemoteJSON.encode(
                 RemoteDesktopInfo(requestID: request.requestID, failure: failure, message: message))))
         }
+        func isCurrentRequest() -> Bool {
+            desktopStartGenerations[targetKey] == generation && !isClosed
+        }
         guard environment.isEnabled() else {
             return reject(.disabled, String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
+        }
+        // 多窗口并发上限：新开独立窗口且不是替换已有窗口时校验上限。
+        if peerSupportsMultiStream, let requestedWindowID = request.windowID {
+            let activeWindowCount = desktops.values.filter { $0.windowID != nil && $0.windowID != requestedWindowID }.count
+            if activeWindowCount >= Self.maxConcurrentWindowStreams {
+                return reject(.captureFailed, String(localized: "同时查看的远程窗口数量已达上限"))
+            }
         }
         // 旁观：只看，不注入、不回传剪贴板、不开帘幕、不远程解锁。别的设备正看着时先不开（开了会把它挤掉），让人决定。
         let watching = request.watchOnly == true
@@ -892,17 +1011,20 @@ extension RemoteHostConnection {
         // 旁观的这一路当作不能控制：不建注入器、不调窗口大小、不提窗口、不回传剪贴板，帘幕与解锁也不给它。
         let canControl = canPostEvents && !watching
         let authorizedAt = millis()
-        guard generation == desktopStartGeneration, !isClosed else { return }
+        guard isCurrentRequest() else { return }
         guard canCapture else {
             return reject(.screenPermission,
                           String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
         }
-        server.rememberDesktopRequest(peerID: peerID, width: request.maxWidth, height: request.maxHeight,
-                                      pointScale: request.pointScale)
-        environment.setPreferredRefreshRate(request.maxFrameRate)
-        await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
+        // 已有活跃流时再开副窗口流，不要重设无头虚拟屏以免扰动现有画面。
+        if desktops.isEmpty || request.windowID == nil {
+            server.rememberDesktopRequest(peerID: peerID, width: request.maxWidth, height: request.maxHeight,
+                                          pointScale: request.pointScale)
+            environment.setPreferredRefreshRate(request.maxFrameRate)
+            await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
+        }
         let preparedAt = millis()
-        guard generation == desktopStartGeneration, !isClosed else { return }
+        guard isCurrentRequest() else { return }
         guard var display = environment.display(request.displayID) ?? environment.display(nil) else {
             return reject(.captureFailed, String(localized: "找不到 Mac 的显示器"))
         }
@@ -914,26 +1036,39 @@ extension RemoteHostConnection {
         if let awake = environment.display(request.displayID) ?? environment.display(nil) { display = awake }
         AppLogger.notice("远程桌面开流计时：授权 \(authorizedAt) ms · 准备显示器 \(preparedAt) ms · 显示器就绪 \(millis()) ms",
                          category: RemoteLog.category)
-        guard generation == desktopStartGeneration, !isClosed else { return }
+        guard isCurrentRequest() else { return }
         // 只看一个窗口：先把它提到最前（盖住的窗口点不到，有时也采不到），再按它此刻的位置和大小当采集目标。
         var windowTitle: String?
-        // 上一条流调过大小的窗口：这次还是它、还要调，就留着它最初的位置（结束时还原到那儿）；否则现在就还原。
-        // 停流时排着的那次还原先取消：要不要还原、什么时候还原，从这里起由这次开流定，和下面的调大小排着队来。
-        windowRestoreTask?.cancel()
-        windowRestoreTask = nil
-        windowFrontTask?.cancel()
-        windowFrontTask = nil
-        cancelWindowFitWait()
-        if let pending = desktopWindowRestore, pending.id != request.windowID || request.windowFit == nil {
-            desktopWindowRestore = nil
-            await Self.restoreFittedWindow(pending, server: server)
-            guard generation == desktopStartGeneration, !isClosed else { return }
+        // 需要被这次开流替换的旧槽位：老客户端一律替换全部；多流客户端只替换同目标（整屏换整屏、同窗口换同窗口）。
+        let replacedSlots: [DesktopStreamSlot] = if !peerSupportsMultiStream {
+            Array(desktops.values)
+        } else if let requestedWindowID = request.windowID {
+            desktops.values.filter { $0.windowID == requestedWindowID }
+        } else {
+            desktops.values.filter { $0.windowID == nil }
+        }
+        // 停流宽限期内的还原任务：若这次还是同一个窗口且继续调大小，取消它的延时还原并沿用原位置；否则被替换的窗口立即还原。
+        if let windowID = request.windowID {
+            windowRestoreTasks.removeValue(forKey: windowID)?.cancel()
+            if request.windowFit == nil, let oldFrame = desktopWindowRestores.removeValue(forKey: windowID) {
+                await Self.restoreFittedWindow((windowID, oldFrame), server: server)
+                guard isCurrentRequest() else { return }
+            }
+        }
+        if !peerSupportsMultiStream {
+            for (restoredID, oldFrame) in desktopWindowRestores where restoredID != request.windowID {
+                windowRestoreTasks.removeValue(forKey: restoredID)?.cancel()
+                desktopWindowRestores.removeValue(forKey: restoredID)
+                await Self.restoreFittedWindow((restoredID, oldFrame), server: server)
+                guard isCurrentRequest() else { return }
+            }
         }
         // 上一条连接没能放回去的同一个窗口（锁着屏时断开）：这次接着调它，结束时放回它最初的位置，
         // 而不是上一次留下的手机大小；也别让解锁后的那次还原把正在看的窗口改走。
         if let windowID = request.windowID, request.windowFit != nil, canControl,
-           let frame = server.takePendingWindowRestore(windowID), desktopWindowRestore == nil {
-            desktopWindowRestore = (windowID, frame)
+           desktopWindowRestores[windowID] == nil,
+           let frame = server.takePendingWindowRestore(windowID) {
+            desktopWindowRestores[windowID] = frame
         }
         // 独立键鼠：输入直接投给窗口所在的进程，不动 Mac 上的指针，也就不用把窗口提到最前、把 App 变成当前 App。
         let independentInput = request.windowID != nil && request.windowIndependentInput == true && canControl
@@ -950,10 +1085,10 @@ extension RemoteHostConnection {
                 if let fit = request.windowFit,
                    let original = await environment.fitWindow(windowID, CGSize(width: fit.width, height: fit.height)) {
                     resized = true
-                    if desktopWindowRestore == nil { desktopWindowRestore = (windowID, original) }
+                    if desktopWindowRestores[windowID] == nil { desktopWindowRestores[windowID] = original }
                 }
             }
-            guard generation == desktopStartGeneration, !isClosed else { return }
+            guard isCurrentRequest() else { return }
             guard let window = environment.window(windowID) else {
                 return reject(.captureFailed, String(localized: "找不到要看的窗口，它可能已经关闭或挪到了别的桌面"))
             }
@@ -976,9 +1111,9 @@ extension RemoteHostConnection {
         let announcedSize = awaitedFit == nil ? size : RemoteDesktopGeometry.streamSize(
             displayPixels: CGSize(width: announced.pixelWidth, height: announced.pixelHeight),
             maxWidth: request.maxWidth, maxHeight: request.maxHeight)
-        if let current = desktop {
+        for old in replacedSlots {
             // 换流：调过大小的窗口上面已经处理过了（还原，或留给新的这条流），这里不再还原。
-            stopDesktop(channel: current.channel, notify: false, restoresWindow: false)
+            stopDesktop(channel: old.channel, notify: false, restoresWindow: false)
         }
         let device = peerName
         // 新手机（能解旁路精修帧）+ HEVC：10-bit 主流 + 旁路精修。老手机照旧，免得它把旁路帧当主流解。
@@ -986,10 +1121,15 @@ extension RemoteHostConnection {
         let sidecar = request.codec == .hevc && request.sidecarRefine == true
         let chroma444 = !origin.path.isInternet && request.codec == .hevc && request.chroma444 == true
             && environment.supportsChroma444 && RemoteVideoEncoder.supportsHEVC444HardwareEncode(tenBit: sidecar)
-        if request.videoDatagrams == true, link.videoChannel == nil {
+        if request.videoDatagrams == true, activeVideoDatagramChannel == nil, link.videoChannel == nil {
             await link.waitForCompanionVideo(limit: .milliseconds(80))
         }
-        let video = request.videoDatagrams == true ? link.videoChannel : nil
+        if let rdmaSender {
+            await rdmaSender.waitForNegotiation(limit: .milliseconds(80))
+        }
+        // 同一连接上的 UDP/P2P 视频数据报通道只给一路使用，其余并发流走可靠通道避免互踩。
+        let video: (any RemoteVideoDatagramChannel)? = (request.videoDatagrams == true && activeVideoDatagramChannel == nil)
+            ? link.videoChannel : nil
         let injector = canControl ? environment.makeInjector(display, independentInput) : nil
         // 按进程投递时 Mac 上的指针不动：主控端的指针跟着注入器自己记的位置走，形状也不取 Mac 上那个指针的。
         let ownsPointer = injector?.virtualPointer != nil
@@ -1004,13 +1144,17 @@ extension RemoteHostConnection {
         let negotiatedFrameRate = RemoteEncoderCapabilities.negotiatedFrameRate(
             codec: request.codec, width: size.width, height: size.height, tenBit: sidecar, chroma444: streamChroma444,
             requestedMax: request.maxFrameRate)
+        let rdmaZeroCodec = rdmaSender?.isActive == true
+            && RemoteRDMAGeometry.supportsZeroCodec(width: size.width, height: size.height)
         let captureOptions = RemoteCaptureOptions(tenBit: sidecar, chroma444: streamChroma444,
                                                   stillChroma444: chroma444 && sidecar,
-                                                  frameRate: negotiatedFrameRate)
+                                                  frameRate: negotiatedFrameRate,
+                                                  preferRawBGRA: rdmaZeroCodec)
         let streamer = RemoteDesktopStreamer(
             link: link, channel: channel, codec: request.codec, width: size.width, height: size.height, display: display,
             sidecarRefine: sidecar, chroma444: chroma444, fullFrameRate: captureOptions.frameRate,
             sendsLatency: request.latencyStats == true, path: origin.path, video: video,
+            rdmaSender: rdmaSender,
             source: environment.buildSource(display: display, width: size.width, height: size.height, options: captureOptions),
             injector: injector,
             cursorLocation: pointerLocation,
@@ -1036,14 +1180,18 @@ extension RemoteHostConnection {
             // 在开采集之前挂上：之后采到的帧一张都漏不出去。
             streamer.holdUntilWindowFits()
         }
-        desktop = (channel, streamer)
-        desktopRoute.set(streamer)
+        let slot = DesktopStreamSlot(
+            channel: channel, streamer: streamer, windowID: display.windowID, canControl: canControl, watching: watching,
+            wantsCursorImages: request.cursorImages == true, ownsPointer: ownsPointer, usesDatagrams: video != nil,
+            windowStream: display.windowID.flatMap { canControl ? ($0, request.maxWidth, request.maxHeight) : nil })
+        desktops[channel] = slot
+        if video != nil { activeVideoDatagramChannel = channel }
+        desktopRoute.add(streamer)
         if let windowID = display.windowID, request.windowKeepFront == true, canControl {
             keepWindowFront(windowID, channel: channel)
         }
-        desktopWindowStream = display.windowID.flatMap { canControl ? ($0, request.maxWidth, request.maxHeight) : nil }
         server.claimDesktop(connection: self, channel: channel, canControl: canControl, watching: watching)
-        setupScreenControl(channel: channel)
+        setupScreenControl()
         let info = RemoteDesktopInfo(
             requestID: request.requestID, displayID: display.id,
             displayWidth: announced.bounds.width, displayHeight: announced.bounds.height,
@@ -1054,27 +1202,28 @@ extension RemoteHostConnection {
             windowID: display.windowID, windowTitle: windowTitle,
             chroma444: chroma444 ? true : nil,
             frameRate: captureOptions.frameRate,
-            watchOnly: watching ? true : nil)
+            watchOnly: watching ? true : nil,
+            rdmaRaw: rdmaZeroCodec ? true : nil)
         AppLogger.info("远程桌面：\(device) 开始\(watching ? "旁观" : "查看")，\(size.width)×\(size.height) \(request.codec.rawValue)"
-                       + "\(chroma444 ? " 4:4:4" : "") \(captureOptions.frameRate)fps，可控制 \(canControl)",
+                       + "\(chroma444 ? " 4:4:4" : "") \(captureOptions.frameRate)fps，可控制 \(canControl)（并发 \(self.desktops.count) 路）",
                        category: RemoteLog.category)
         Task {
             do {
                 try await streamer.start()
             } catch {
-                guard desktop?.channel == channel else { return }
+                guard desktops[channel]?.streamer === streamer else { return }
                 stopDesktop(channel: channel, notify: false)
                 reject(.captureFailed, String(localized: "Mac 上的屏幕采集无法启动：\(error.localizedDescription)"))
                 return
             }
-            guard desktop?.channel == channel, !isClosed else {
+            guard desktops[channel]?.streamer === streamer, !isClosed else {
                 streamer.stop()
                 return
             }
             streamer.activate(started: RemoteMessage(.desktopStarted, channel: channel, payload: RemoteJSON.encode(info)))
             // 初始锁屏状态、光标形状排在 `desktopStarted` 之后发：对端要先靠它绑定通道，才接得到后续消息。
-            sendScreenState()
-            if request.cursorImages == true, !ownsPointer { startCursorShapes(channel: channel) }
+            sendScreenState(to: channel)
+            if request.cursorImages == true, !ownsPointer { syncCursorShapes(pushInitialTo: channel) }
         }
         if let awaitedFit, let windowID = display.windowID {
             awaitWindowFit(awaitedFit, windowID: windowID, channel: channel)
@@ -1109,35 +1258,36 @@ extension RemoteHostConnection {
     }
 
     /// 主控端的画布变了（转屏、键盘弹出收起）：不停流，把正在看的窗口改成新的大小，流原地换尺寸
-    /// （`RemoteDesktopStreamer.retarget`）。排着队做，前一次没改完时不抢。
+    /// （`RemoteDesktopStreamer.retarget`）。每个通道各自排队，前一次没改完时不抢。
     private func refitDesktopWindow(_ fit: RemoteDesktopFit, channel: UInt32) {
-        if windowFitWait != nil, desktop?.channel == channel {
+        guard let slot = desktops[channel] else { return }
+        if slot.fitWaitTask != nil {
             // 还在等锁屏解开后调大小：换成新要的大小，到时候按它调。
-            pendingWindowFit = CGSize(width: fit.width, height: fit.height)
+            slot.pendingFit = CGSize(width: fit.width, height: fit.height)
             return
         }
-        let previous = windowRefitTask
-        windowRefitTask = Task { [weak self] in
+        let previous = slot.refitTask
+        slot.refitTask = Task { [weak self] in
             await previous?.value
             await self?.performWindowRefit(fit, channel: channel)
         }
     }
 
     private func performWindowRefit(_ fit: RemoteDesktopFit, channel: UInt32) async {
-        guard !isClosed, let current = desktop, current.channel == channel, let target = desktopWindowStream else { return }
+        guard !isClosed, let slot = desktops[channel], let target = slot.windowStream else { return }
         let environment = server.desktopEnvironment
         let clock = ContinuousClock()
         let started = clock.now
         // 改窗口大小到新尺寸的第一帧之间的过渡画面一张都不送，主控端停在上一张上，等新的到了一次换完。
-        current.streamer.holdForRetarget()
+        slot.streamer.holdForRetarget()
         let fitSize = CGSize(width: fit.width, height: fit.height)
         let original = await environment.fitWindow(target.windowID, fitSize)
         // 第一次改它的大小时记下原来的位置，结束时还原到那儿。
-        if let original, desktopWindowRestore == nil {
-            desktopWindowRestore = (target.windowID, original)
+        if let original, desktopWindowRestores[target.windowID] == nil {
+            desktopWindowRestores[target.windowID] = original
         }
-        guard !isClosed, desktop?.channel == channel, let window = environment.window(target.windowID) else {
-            current.streamer.cancelRetargetHold()
+        guard !isClosed, desktops[channel] === slot, let window = environment.window(target.windowID) else {
+            slot.streamer.cancelRetargetHold()
             return
         }
         let size = RemoteDesktopGeometry.streamSize(
@@ -1145,7 +1295,7 @@ extension RemoteHostConnection {
             maxWidth: target.maxWidth, maxHeight: target.maxHeight)
         AppLogger.info("远程桌面：改窗口大小 \(RemoteConnectTrace.millis(clock.now - started)) ms，流原地换成 \(size.width)×\(size.height)",
                        category: RemoteLog.category)
-        current.streamer.retarget(display: window.display, width: size.width, height: size.height)
+        slot.streamer.retarget(display: window.display, width: size.width, height: size.height)
         // 看着的时候 Mac 锁了屏、手机这时弹出 / 收起键盘：辅助功能改不动，画面照旧按窗口现在的大小走（留黑边），
         // 等解锁了再调（2026-11-27 真机：以前解锁后没人再调，下次连上来窗口还是这一次的大小）。
         if original == nil, environment.isScreenLocked(),
@@ -1157,38 +1307,31 @@ extension RemoteHostConnection {
         }
     }
 
-    /// 开流时窗口没调成要的大小、Mac 又锁着屏（2026-11-25 真机：锁屏 + 息屏时接管 Claude 的窗口，窗口还是
-    /// 2304×1204 的原尺寸，手机上下两大条黑边）。辅助功能在锁屏时改不动别的 App 的窗口：那次 37 ms 就失败返回，
-    /// 解锁后不会有人再去调。所以画面先冻住（`RemoteDesktopStreamer.holdUntilWindowFits`），隔一会儿看一眼：
-    /// 解锁了就调，调成了把流原地换成新尺寸，主控端看到的第一帧就是调好的；解锁后还是调不成（App 不让改）就按窗口
-    /// 实际的大小放行，不再等。还锁着时也每隔 `windowFitLockedRetry` 试一次，刚醒来那一下调不动的这样也能接上。
-    /// 解锁后头几次也常常调不动（2026-11-27 真机），所以解锁后再试 `RemoteWindowFitWait.unlockGrace` 才放弃。
-    ///
-    /// 看着的时候锁了屏、原地换尺寸没调成（`performWindowRefit`）也走这里：那时画面没冻住，照旧按窗口现在的大小走。
-    ///
-    /// 不改走虚拟屏：把窗口挪到虚拟屏上同样要靠辅助功能挪窗口，锁屏时一样挪不动。
     private func awaitWindowFit(_ fit: CGSize, windowID: UInt32, channel: UInt32) {
-        windowFitWait?.cancel()
-        pendingWindowFit = fit
-        windowFitWait = Task { [weak self] in
+        guard let slot = desktops[channel] else { return }
+        slot.fitWaitTask?.cancel()
+        slot.pendingFit = fit
+        slot.fitWaitTask = Task { [weak self, weak slot] in
             let clock = ContinuousClock()
             var lastTry = clock.now
             // 这段等待里最近一次看到解锁的时刻：解锁后头几次常常还调不动，再试 `RemoteWindowFitWait.unlockGrace`。
             var unlockedAt: ContinuousClock.Instant?
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.windowFitPollInterval)
-                guard !Task.isCancelled, let self, !self.isClosed, self.desktop?.channel == channel else { return }
+                guard !Task.isCancelled, let self, let slot, !self.isClosed, self.desktops[channel] === slot else { return }
                 let environment = self.server.desktopEnvironment
                 let locked = environment.isScreenLocked()
                 guard !locked || clock.now - lastTry >= Self.windowFitLockedRetry else { continue }
                 lastTry = clock.now
-                let target = self.pendingWindowFit ?? fit
+                let target = slot.pendingFit ?? fit
                 let original = await environment.fitWindow(windowID, target)
-                guard !Task.isCancelled, !self.isClosed, let current = self.desktop, current.channel == channel else { return }
-                if let original, self.desktopWindowRestore == nil { self.desktopWindowRestore = (windowID, original) }
+                guard !Task.isCancelled, !self.isClosed, self.desktops[channel] === slot else { return }
+                if let original, self.desktopWindowRestores[windowID] == nil {
+                    self.desktopWindowRestores[windowID] = original
+                }
                 guard let window = environment.window(windowID) else {
                     // 窗口没了：放开，采集那头自己会停。
-                    self.finishWindowFitWait(streamer: current.streamer, window: nil)
+                    self.finishWindowFitWait(slot: slot, window: nil)
                     return
                 }
                 let stillLocked = environment.isScreenLocked()
@@ -1202,7 +1345,7 @@ extension RemoteHostConnection {
                 AppLogger.notice("远程桌面：\(locked ? "锁屏时" : "解锁后")窗口调到了 \(Int(window.display.bounds.width))×"
                                  + "\(Int(window.display.bounds.height)) 点（要 \(Int(target.width))×\(Int(target.height))），开始发画面",
                                  category: RemoteLog.category)
-                self.finishWindowFitWait(streamer: current.streamer, window: window.display)
+                self.finishWindowFitWait(slot: slot, window: window.display)
                 return
             }
         }
@@ -1216,38 +1359,33 @@ extension RemoteHostConnection {
     }
 
     /// 不等了：流原地换成窗口现在的大小（`retarget` 放开冻结，下一张新尺寸的画面就是第一帧）。
-    private func finishWindowFitWait(streamer: RemoteDesktopStreamer, window: RemoteDesktopDisplay?) {
-        windowFitWait = nil
-        pendingWindowFit = nil
+    private func finishWindowFitWait(slot: DesktopStreamSlot, window: RemoteDesktopDisplay?) {
+        slot.fitWaitTask = nil
+        slot.pendingFit = nil
         guard let window else {
-            streamer.cancelRetargetHold()
+            slot.streamer.cancelRetargetHold()
             return
         }
-        if let target = desktopWindowStream {
+        if let target = slot.windowStream {
             let size = RemoteDesktopGeometry.streamSize(
                 displayPixels: CGSize(width: window.pixelWidth, height: window.pixelHeight),
                 maxWidth: target.maxWidth, maxHeight: target.maxHeight)
-            streamer.retarget(display: window, width: size.width, height: size.height)
+            slot.streamer.retarget(display: window, width: size.width, height: size.height)
         } else {
-            streamer.cancelRetargetHold()
+            slot.streamer.cancelRetargetHold()
         }
-    }
-
-    private func cancelWindowFitWait() {
-        windowFitWait?.cancel()
-        windowFitWait = nil
-        pendingWindowFit = nil
     }
 
     /// 这条流还在的时候把窗口保持在最前：每隔 `windowFrontInterval` 看一眼，它的 App 不是当前 App 了就再提一次。
     /// 被别的 App 盖住的窗口 macOS 不让它重绘，画面就停在最后一帧（2026-11-18 user 反馈）。
     private func keepWindowFront(_ windowID: UInt32, channel: UInt32) {
-        windowFrontTask?.cancel()
-        windowFrontTask = Task { [weak self] in
+        guard let slot = desktops[channel] else { return }
+        slot.frontTask?.cancel()
+        slot.frontTask = Task { [weak self, weak slot] in
             var raises = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.windowFrontInterval)
-                guard !Task.isCancelled, let self, !self.isClosed, self.desktop?.channel == channel else { return }
+                guard !Task.isCancelled, let self, let slot, !self.isClosed, self.desktops[channel] === slot else { return }
                 let environment = self.server.desktopEnvironment
                 guard !environment.windowAppIsFront(windowID) else { continue }
                 raises += 1
@@ -1260,30 +1398,40 @@ extension RemoteHostConnection {
         }
     }
 
+    /// 结束当前连接上的全部桌面流（被别的设备接管、Mac 上解除帘幕、或点击断开）。
+    func stopAllDesktops(notify: Bool, reason: String = "", restoresWindow: Bool = true) {
+        for channel in Array(desktops.keys) {
+            stopDesktop(channel: channel, notify: notify, reason: reason, restoresWindow: restoresWindow)
+        }
+    }
+
     /// 结束桌面流。`notify` = 告诉手机（Mac 上断开、被别的设备接管、采集停了）。
     func stopDesktop(channel: UInt32, notify: Bool, reason: String = "", restoresWindow: Bool = true) {
-        guard let current = desktop, current.channel == channel else { return }
-        windowFrontTask?.cancel()
-        windowFrontTask = nil
-        cancelWindowFitWait()
-        desktopWindowStream = nil
-        if restoresWindow, desktopWindowRestore != nil {
+        guard let slot = desktops.removeValue(forKey: channel) else { return }
+        slot.cancelTasks()
+        if restoresWindow, let windowID = slot.windowID, desktopWindowRestores[windowID] != nil {
             // 为这条流调过大小的窗口放回去——等一小会儿，主控端马上按新尺寸再开同一个窗口时就不用折腾了。
-            windowRestoreTask?.cancel()
-            windowRestoreTask = Task { [weak self] in
+            windowRestoreTasks[windowID]?.cancel()
+            windowRestoreTasks[windowID] = Task { [weak self] in
                 try? await Task.sleep(for: Self.windowRestoreGrace)
-                guard !Task.isCancelled, let self, let pending = self.desktopWindowRestore else { return }
-                self.desktopWindowRestore = nil
-                self.windowRestoreTask = nil
-                await Self.restoreFittedWindow(pending, server: self.server)
+                guard !Task.isCancelled, let self,
+                      let frame = self.desktopWindowRestores.removeValue(forKey: windowID) else { return }
+                self.windowRestoreTasks.removeValue(forKey: windowID)
+                await Self.restoreFittedWindow((windowID, frame), server: self.server)
             }
         }
-        stopAudio(notify: nil)
-        desktop = nil
-        desktopRoute.set(nil)
-        current.streamer.stop()
-        stopCursorShapes()
-        teardownScreenControl()
+        if audio?.channel == channel {
+            stopAudio(notify: nil)
+        }
+        if activeVideoDatagramChannel == channel {
+            activeVideoDatagramChannel = nil
+        }
+        desktopRoute.remove(channel: channel)
+        slot.streamer.stop()
+        syncCursorShapes(pushInitialTo: nil)
+        if desktops.isEmpty {
+            teardownScreenControl()
+        }
         server.releaseDesktop(connection: self, channel: channel)
         if notify {
             link.send(RemoteMessage(.closed, channel: channel, payload: Data(reason.utf8)))
@@ -1369,22 +1517,34 @@ extension RemoteHostConnection {
 // MARK: - 光标形状
 
 extension RemoteHostConnection {
-    /// 每 100 ms 看一眼系统光标，形状变了才发（一张几 KB 的 PNG）。主控端拿它当本机光标，I 形、调整大小这些都对得上。
-    func startCursorShapes(channel: UInt32) {
-        stopCursorShapes()
+    /// 每 100 ms 看一眼系统光标，形状变了才推给所有要光标形状的桌面通道。
+    func syncCursorShapes(pushInitialTo initialChannel: UInt32?) {
+        let wantsChannels = desktops.values.filter { $0.wantsCursorImages && !$0.ownsPointer }.map(\.channel)
+        guard !wantsChannels.isEmpty else {
+            stopCursorShapes()
+            return
+        }
         let environment = server.desktopEnvironment
         guard let signature = environment.cursorSignature, let image = environment.cursorImage else { return }
-        let tick: @MainActor () -> Void = { [weak self] in
-            guard let self, self.desktop?.channel == channel, let current = signature(),
-                  current != self.lastCursorSignature else { return }
-            self.lastCursorSignature = current
-            guard let shape = image() else { return }
-            self.link.send(RemoteMessage(.desktopCursorImage, channel: channel, payload: RemoteJSON.encode(shape)))
+        if cursorShapeTimer == nil {
+            let tick: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
+                let channels = self.desktops.values.filter { $0.wantsCursorImages && !$0.ownsPointer }.map(\.channel)
+                guard !channels.isEmpty, let current = signature(), current != self.lastCursorSignature else { return }
+                self.lastCursorSignature = current
+                guard let shape = image() else { return }
+                let payload = RemoteJSON.encode(shape)
+                for ch in channels {
+                    self.link.send(RemoteMessage(.desktopCursorImage, channel: ch, payload: payload))
+                }
+            }
+            tick()
+            let timer = Timer(timeInterval: 0.1, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
+            RunLoop.main.add(timer, forMode: .common)
+            cursorShapeTimer = timer
+        } else if let initialChannel, desktops[initialChannel] != nil, let shape = image() {
+            link.send(RemoteMessage(.desktopCursorImage, channel: initialChannel, payload: RemoteJSON.encode(shape)))
         }
-        tick()
-        let timer = Timer(timeInterval: 0.1, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
-        RunLoop.main.add(timer, forMode: .common)
-        cursorShapeTimer = timer
     }
 
     func stopCursorShapes() {
@@ -1400,7 +1560,7 @@ extension RemoteHostConnection {
     /// 手机打开了扬声器：开一条声音流。先发格式，之后的声音包按它解。开不起来（Mac 上关了开关、编码器或采集起不来）
     /// 回一条没有编码的格式，带上原因，桌面流不受影响。
     fileprivate func startAudio(_ request: RemoteDesktopAudioRequest, channel: UInt32, generation: Int) async {
-        guard generation == audioRequestGeneration, let current = desktop, current.channel == channel,
+        guard generation == audioRequestGeneration, let current = desktops[channel],
               peerSupportsAudio else { return }
         stopAudio(notify: nil)
         let stream = audioStreams.next()
@@ -1433,7 +1593,7 @@ extension RemoteHostConnection {
         do {
             let format = try await streamer.start()
             // 等采集起来的这段时间里，桌面流可能结束了、声音可能又被关了。
-            guard audio === streamer, desktop?.channel == channel, !isClosed else {
+            guard audio === streamer, desktops[channel] != nil, !isClosed else {
                 streamer.stop()
                 return
             }
@@ -1486,13 +1646,13 @@ extension RemoteHostConnection {
 // MARK: - 远程解锁与帘幕
 
 extension RemoteHostConnection {
-    /// 开桌面流后（手机支持远程解锁时）：点亮显示器、推一次锁屏状态、挂锁屏状态监听、接本机解除帘幕的出口。
-    func setupScreenControl(channel: UInt32) {
+    /// 开桌面流后（手机支持远程解锁时）：挂锁屏状态监听、接本机解除帘幕的出口（多流并发时幂等只挂一次）。
+    func setupScreenControl() {
         // 不看开关：开关关着也要推锁屏状态，手机才能显示「已锁定、未开启远程解锁」并在开关打开后立刻可用。
-        guard peerSupportsUnlock, let controller = server.screenController else { return }
+        guard peerSupportsUnlock, let controller = server.screenController, lockObservers.isEmpty else { return }
         controller.onLocalCurtainRelease = { [weak self] in
-            guard let self, let channel = self.desktop?.channel else { return }
-            self.stopDesktop(channel: channel, notify: true, reason: String(localized: "已在 Mac 上解除帘幕"))
+            guard let self, !self.desktops.isEmpty else { return }
+            self.stopAllDesktops(notify: true, reason: String(localized: "已在 Mac 上解除帘幕"))
         }
         let center = DistributedNotificationCenter.default()
         for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
@@ -1553,9 +1713,15 @@ extension RemoteHostConnection {
         remotelyUnlocked = false
     }
 
-    /// 把当前锁屏 / 帘幕 / 安全输入状态推给手机。
-    func sendScreenState() {
-        guard peerSupportsUnlock, let channel = desktop?.channel, let controller = server.screenController else { return }
+    /// 把当前锁屏 / 帘幕 / 安全输入状态推给主控端（传通道只推给那一路，不传则广播给当前全部桌面流）。
+    func sendScreenState(to targetChannel: UInt32? = nil) {
+        guard peerSupportsUnlock, let controller = server.screenController else { return }
+        let channels: [UInt32] = if let targetChannel {
+            desktops[targetChannel] != nil ? [targetChannel] : []
+        } else {
+            Array(desktops.keys)
+        }
+        guard !channels.isEmpty else { return }
         let secure = controller.isSecureInputActive
         lastSecureInput = secure
         var state = RemoteDesktopScreenState(
@@ -1567,13 +1733,16 @@ extension RemoteHostConnection {
             state.authPrompt = reportableAuthPrompt(controller)
             lastAuthPrompt = state.authPrompt
         }
-        link.send(RemoteMessage(.desktopScreenState, channel: channel, payload: RemoteJSON.encode(state)))
+        let payload = RemoteJSON.encode(state)
+        for ch in channels {
+            link.send(RemoteMessage(.desktopScreenState, channel: ch, payload: payload))
+        }
     }
 
     /// 发请求的这条连接正是在看屏幕、能控制的那一路（另一台已配对的手机没开桌面流，不能替它解锁）。
     private func ownsControllingDesktop(channel: UInt32) -> Bool {
-        guard desktop?.channel == channel, let viewer = server.desktopViewer else { return false }
-        return viewer.connection == id && viewer.channel == channel && viewer.canControl
+        guard let slot = desktops[channel], slot.canControl, let viewer = server.desktopViewer else { return false }
+        return viewer.connection == id && viewer.canControl
     }
 
     private func canUnlockRemotely(channel: UInt32) -> Bool {
@@ -1599,10 +1768,12 @@ extension RemoteHostConnection {
             let attempt = await controller.unlock(password: password) { controller.setCurtain(true) }
             let success = attempt == .unlocked
             unlockInFlight = false
-            guard !isClosed, desktop?.channel == channel else {
-                // 手机在解锁过程中走了：解开了就锁回去，别把已解锁的桌面晾在那里。
-                if success { controller.lockScreen() }
-                if controller.isCurtained != wasCurtained { controller.setCurtain(wasCurtained) }
+            guard !isClosed, desktops[channel] != nil else {
+                // 手机在解锁过程中走了：所有流都没了就锁回去，别把已解锁的桌面晾在那里。
+                if desktops.isEmpty {
+                    if success { controller.lockScreen() }
+                    if controller.isCurtained != wasCurtained { controller.setCurtain(wasCurtained) }
+                }
                 return
             }
             if success {
@@ -1640,7 +1811,7 @@ extension RemoteHostConnection {
             authPromptInFlight = false
             if attempt == .noPasswordField { nonPasswordAuthPrompts.insert(request.promptID) }
             AppLogger.notice("远程桌面：验证框回应结果 \(String(describing: attempt))", category: RemoteLog.category)
-            guard !isClosed, desktop?.channel == channel else { return }
+            guard !isClosed, desktops[channel] != nil else { return }
             reply(Self.authPromptOutcome(attempt))
             sendScreenState()
         }

@@ -10,6 +10,9 @@ nonisolated struct RemoteCaptureOptions: Equatable, Sendable {
     /// 主流跑低延迟 10-bit 4:2:0 时，静止旁路精修是否从原始 BGRA 采集重出 10-bit 4:4:4 全色度画面。
     var stillChroma444: Bool = false
     var frameRate: Int = 60
+    /// 雷电 RDMA 零编码数据面就绪时，优先直接输出原生 `BGRA8` `IOSurface` 供 RDMA 零拷贝直传；
+    /// 超出单 MR 大小上限或 RDMA 拆除时由编码器无缝接手 HEVC。
+    var preferRawBGRA: Bool = false
 }
 
 /// 远程桌面在 Mac 上依赖的外部能力：开关、授权、显示器、采集、注入。
@@ -145,7 +148,7 @@ struct RemoteDesktopEnvironment {
             makeStreamSource: { display, width, height, options in
                 ScreenCaptureFrameSource(display: display, width: width, height: height, tenBit: options.tenBit,
                                          chroma444: options.chroma444, stillChroma444: options.stillChroma444,
-                                         frameRate: options.frameRate)
+                                         frameRate: options.frameRate, preferRawBGRA: options.preferRawBGRA)
             },
             makeInjector: { display, independent in RemoteEventInjector.live(display: display, independent: independent) },
             cursorLocation: { CGEvent(source: nil)?.location },

@@ -90,6 +90,10 @@ final class RemoteMacDirectory {
     /// Bonjour 此刻看到的、带设备 ID 的 Mac：设备 ID → (电脑名, 端点)。网络诊断测局域网用它。
     /// 要被观察：「只走公网」打开时 `macs` 不随它变，诊断页的「局域网」标记全靠它刷新。
     private var discovered: [UUID: (name: String, endpoint: NWEndpoint)] = [:]
+    /// Bonjour 在有线 / 雷电接口（`.wiredEthernet`）上也发现到的 Mac 设备 ID，建连时优先走有线。
+    @ObservationIgnored private var discoveredWired: Set<UUID> = []
+    /// Bonjour 此刻看到每台 Mac 所在的本机局域网接口名（有线 / 雷电在前，去重），供网络诊断页显示。
+    private var discoveredInterfaces: [UUID: [String]] = [:]
     /// 正式连接认的局域网 Mac：「只走公网」打开时为空。
     @ObservationIgnored private var online: [UUID: (name: String, endpoint: NWEndpoint)] = [:]
     @ObservationIgnored private var clients: [String: RemoteMacClient] = [:]
@@ -195,6 +199,14 @@ final class RemoteMacDirectory {
     ///（拿到之后连接本身是 `@Observable`，连上 / 断开 / 往返都会刷新）。
     func existingClient(macID: String) -> RemoteMacClient? { clients[macID] }
 
+    /// 这台 Mac 已有的远控连接（没有返回 nil，不新建）。
+    func activeClient(for mac: Mac) -> RemoteMacClient? { clients[mac.id] }
+
+    /// Bonjour 此刻看到这台 Mac 所在的局域网接口名（有线 / 雷电优先）。
+    func localNetworkInterfaces(for mac: Mac) -> [String] {
+        mac.deviceID.flatMap { discoveredInterfaces[$0] } ?? []
+    }
+
     /// 有连着的 Mac（iOS 退到后台时据此申请一段后台时间）。
     var hasConnectedClients: Bool {
         clients.values.contains { $0.state == .connected }
@@ -286,11 +298,23 @@ final class RemoteMacDirectory {
 
     /// 只认 TXT 里带设备 ID 的结果；电脑名只拿来显示。没有设备 ID 的（老版本 Mac）不认。
     private func update(_ results: Set<NWBrowser.Result>) {
-        setDiscovered(Self.onlineMacs(results.compactMap { result in
+        var entries: [(name: String, deviceID: String?, endpoint: NWEndpoint)] = []
+        var wiredCandidates: [(deviceID: String?, isWired: Bool)] = []
+        var interfaceCandidates: [(deviceID: String?, name: String, isWired: Bool)] = []
+        for result in results {
             guard case .service(let name, _, _, _) = result.endpoint,
-                  case .bonjour(let txt) = result.metadata else { return nil }
-            return (name, txt[RemoteConstants.deviceIDKey], result.endpoint)
-        }))
+                  case .bonjour(let txt) = result.metadata else { continue }
+            let deviceID = txt[RemoteConstants.deviceIDKey]
+            entries.append((name, deviceID, result.endpoint))
+            wiredCandidates.append((deviceID, result.interfaces.contains { $0.type == .wiredEthernet }))
+            for interface in result.interfaces {
+                interfaceCandidates.append((deviceID, interface.name, interface.type == .wiredEthernet))
+            }
+        }
+        discoveredWired = Self.wiredDeviceIDs(wiredCandidates)
+        let interfaces = Self.interfaceNames(interfaceCandidates)
+        if interfaces != discoveredInterfaces { discoveredInterfaces = interfaces }
+        setDiscovered(Self.onlineMacs(entries))
     }
 
     /// Bonjour 此刻看到的 Mac 换了一批（测试直接调它，`NWBrowser.Result` 造不出来）。
@@ -354,6 +378,31 @@ final class RemoteMacDirectory {
         return online
     }
 
+    nonisolated static func wiredDeviceIDs(_ results: [(deviceID: String?, isWired: Bool)]) -> Set<UUID> {
+        var ids: Set<UUID> = []
+        for result in results where result.isWired {
+            if let id = result.deviceID.flatMap(UUID.init(uuidString:)) {
+                ids.insert(id)
+            }
+        }
+        return ids
+    }
+
+    nonisolated static func interfaceNames(_ results: [(deviceID: String?, name: String, isWired: Bool)]) -> [UUID: [String]] {
+        var grouped: [UUID: [String: Bool]] = [:]
+        for result in results {
+            guard let id = result.deviceID.flatMap(UUID.init(uuidString:)),
+                  !result.name.isEmpty else { continue }
+            grouped[id, default: [:]][result.name] = (grouped[id]?[result.name] ?? false) || result.isWired
+        }
+        return grouped.mapValues { byName in
+            byName.sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value }
+                return lhs.key < rhs.key
+            }.map(\.key)
+        }
+    }
+
     /// 某台 Mac 的远控客户端（同一台 Mac 复用同一个，标签之间共用一条连接）。只对在线的 Mac 调。
     func client(for mac: Mac) -> RemoteMacClient {
         let client: RemoteMacClient
@@ -389,6 +438,8 @@ final class RemoteMacDirectory {
         for relay in relayClients.values { Task { await relay.networkChanged() } }
         if !discovered.isEmpty || browser != nil {
             discovered = [:]
+            discoveredWired = []
+            if !discoveredInterfaces.isEmpty { discoveredInterfaces = [:] }
             online = [:]
             rebuild()
             if isActivated, snapshot.hasLocalNetwork { restartBrowsing() }
@@ -506,7 +557,8 @@ final class RemoteMacDirectory {
         guard let peer = mac.expectedPeer, let deviceID = mac.deviceID else { return nil }
         var runner = RemotePathMatrixRunner(identity: identity, localID: RemoteLocalDevice.id())
         if let found = discovered[deviceID] {
-            runner.lan = RemoteLANTarget(macName: found.name, endpoint: found.endpoint, expectedPeer: peer)
+            runner.lan = RemoteLANTarget(macName: found.name, endpoint: found.endpoint, expectedPeer: peer,
+                                         preferWired: discoveredWired.contains(deviceID))
         }
         if let relay = relayClient(for: mac) {
             if mac.isOnRelay {
@@ -520,7 +572,9 @@ final class RemoteMacDirectory {
 
     private func updateRoutes(_ client: RemoteMacClient, for mac: Mac) {
         let custom = mac.customAddress.flatMap(Self.customEndpoint)
-        client.updateRoutes(endpoint: mac.endpoint, customEndpoint: custom, internetDialer: internetDialer(for: mac))
+        let preferWired = !internetOnly && mac.deviceID.map { discoveredWired.contains($0) } == true
+        client.updateRoutes(endpoint: mac.endpoint, customEndpoint: custom,
+                            preferWiredLocalNetwork: preferWired, internetDialer: internetDialer(for: mac))
         if let relay = relayClient(for: mac) {
             client.prewarmInternet = { Task { _ = try? await relay.warmUp() } }
         } else {

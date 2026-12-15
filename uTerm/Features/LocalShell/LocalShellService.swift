@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import IOSurface
 import Observation
 
 /// 本机 shell 的入口：到辅助程序的 XPC 客户端，以及设置页用的健康检查。
@@ -48,7 +49,7 @@ nonisolated enum LocalShellError: LocalizedError {
 }
 
 /// 到辅助程序的 XPC 连接。任意线程可调；连接断了下次调用时重建（系统会按需把辅助程序拉起来）。
-nonisolated final class LocalShellAgentClient: @unchecked Sendable {
+nonisolated final class LocalShellAgentClient: LocalRDMABridgeClient, @unchecked Sendable {
     private let lock = NSLock()
     private var connection: NSXPCConnection?
 
@@ -178,6 +179,179 @@ nonisolated final class LocalShellAgentClient: @unchecked Sendable {
             }
             agent.openLocalPath(path) { once.resume(returning: $0) }
         }) ?? false
+    }
+
+    /// 查询本机雷电 RDMA 状态与端口信息（由不带沙盒的辅助程序执行）。辅助程序连不上或解码失败时回 nil。
+    func rdmaDiagnostics() async -> LocalRDMADiagnostics? {
+        guard let data = try? await withCheckedThrowingContinuation({ (continuation: CheckedContinuation<Data, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalShellError.agentUnavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalShellError.agentUnavailable(String(localized: "无法建立连接")))
+                return
+            }
+            agent.rdmaDiagnostics { once.resume(returning: $0) }
+        }) else { return nil }
+        return try? JSONDecoder().decode(LocalRDMADiagnostics.self, from: data)
+    }
+
+    func rdmaPrepareSession(id: UUID, preferredDevice: String?, isSender: Bool,
+                            stripBytes: Int) async throws -> LocalRDMASessionEndpoint {
+        let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
+                return
+            }
+            agent.rdmaPrepareSession(id: id.uuidString, preferredDevice: preferredDevice,
+                                     isSender: isSender, stripBytes: stripBytes) { data, error in
+                if let data {
+                    once.resume(returning: data)
+                } else {
+                    once.resume(throwing: LocalRDMABridgeError.failed(error ?? "RDMA prepare failed"))
+                }
+            }
+        }
+        return try JSONDecoder().decode(LocalRDMASessionEndpoint.self, from: data)
+    }
+
+    func rdmaConnectSession(id: UUID, peerEndpoint: LocalRDMASessionEndpoint,
+                            probeTimeoutMillis: Int) async throws {
+        let encoded = try JSONEncoder().encode(peerEndpoint)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
+                return
+            }
+            agent.rdmaConnectSession(id: id.uuidString, peerEndpoint: encoded,
+                                     probeTimeoutMillis: probeTimeoutMillis) { error in
+                if let error {
+                    once.resume(throwing: LocalRDMABridgeError.failed(error))
+                } else {
+                    once.resume(returning: ())
+                }
+            }
+        }
+    }
+
+    func rdmaSendFrame(id: UUID, surface: LocalRDMASurfaceBox,
+                       header: LocalRDMAFrameHeader) async throws -> LocalRDMASendResult {
+        let encoded = try JSONEncoder().encode(header)
+        let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
+                return
+            }
+            agent.rdmaSendFrame(id: id.uuidString, surface: surface.surface, header: encoded) { data, error in
+                if let data {
+                    once.resume(returning: data)
+                } else {
+                    once.resume(throwing: LocalRDMABridgeError.failed(error ?? "RDMA send failed"))
+                }
+            }
+        }
+        return try JSONDecoder().decode(LocalRDMASendResult.self, from: data)
+    }
+
+    func rdmaReceiveNextFrame(id: UUID,
+                              timeoutMillis: Int) async throws -> (surface: LocalRDMASurfaceBox, header: LocalRDMAFrameHeader)? {
+        let result = try await withCheckedThrowingContinuation {
+            (continuation: CheckedContinuation<(LocalRDMASurfaceBox, Data)?, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
+                return
+            }
+            agent.rdmaReceiveNextFrame(id: id.uuidString, timeoutMillis: timeoutMillis) { surface, headerData, error in
+                if let surface, let headerData {
+                    once.resume(returning: (LocalRDMASurfaceBox(surface: surface), headerData))
+                } else if let error {
+                    once.resume(throwing: LocalRDMABridgeError.failed(error))
+                } else {
+                    once.resume(returning: nil)
+                }
+            }
+        }
+        guard let (box, headerData) = result else { return nil }
+        let header = try JSONDecoder().decode(LocalRDMAFrameHeader.self, from: headerData)
+        return (box, header)
+    }
+
+    func rdmaWakeSession(id: UUID) {
+        proxy(onError: { _ in })?.rdmaWakeSession(id: id.uuidString)
+    }
+
+    func rdmaCloseSession(id: UUID) async {
+        _ = try? await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { _ in once.resume(returning: ()) }) else {
+                once.resume(returning: ())
+                return
+            }
+            agent.rdmaCloseSession(id: id.uuidString) {
+                once.resume(returning: ())
+            }
+        }
+    }
+
+    func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64 {
+        try await withCheckedThrowingContinuation { continuation in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
+                return
+            }
+            agent.rdmaBulkPrepareReceive(id: id.uuidString, handle: handle, path: path, offset: offset, length: length) { token, error in
+                if let error {
+                    once.resume(throwing: LocalRDMABridgeError.failed(error))
+                } else {
+                    once.resume(returning: token)
+                }
+            }
+        }
+    }
+
+    func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+        let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
+                return
+            }
+            agent.rdmaBulkFinishReceive(id: id.uuidString, token: token, timeoutMillis: timeoutMillis) { data, error in
+                if let data {
+                    once.resume(returning: data)
+                } else {
+                    once.resume(throwing: LocalRDMABridgeError.failed(error ?? "RDMA bulk receive failed"))
+                }
+            }
+        }
+        return try JSONDecoder().decode(LocalRDMABulkTransferResult.self, from: data)
+    }
+
+    func rdmaBulkCancelReceive(id: UUID, token: UInt64) {
+        proxy(onError: { _ in })?.rdmaBulkCancelReceive(id: id.uuidString, token: token)
+    }
+
+    func rdmaBulkSend(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
+                      timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+        let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            let once = LocalShellOnce(continuation)
+            guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
+                once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
+                return
+            }
+            agent.rdmaBulkSend(id: id.uuidString, handle: handle, path: path, offset: offset, length: length,
+                               timeoutMillis: timeoutMillis) { data, error in
+                if let data {
+                    once.resume(returning: data)
+                } else {
+                    once.resume(throwing: LocalRDMABridgeError.failed(error ?? "RDMA bulk send failed"))
+                }
+            }
+        }
+        return try JSONDecoder().decode(LocalRDMABulkTransferResult.self, from: data)
     }
 
     func listSessions(namespace: String) async throws -> [UUID] {

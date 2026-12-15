@@ -37,6 +37,7 @@ enum RemoteHostAgentMain {
             terminate: {
                 // 交给 launchd：正常退出不会被 KeepAlive 拉起，App 下一次连接时按需启动（届时就是包里的新版本）。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exit(0) }
-            })
+            },
+            rdmaBridge: RemoteHostFileClient.shared)
     }
 }

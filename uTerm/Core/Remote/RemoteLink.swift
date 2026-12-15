@@ -118,14 +118,18 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     private var lastPingSent = DispatchTime(uptimeNanoseconds: 0)
     private var livenessTimer: DispatchSourceTimer?
     /// 开着远程桌面：数据本该一直在走，静默断开要几秒内发现，不能等 20 秒判死（见 `expectSteadyTraffic`）。
-    private var steadyTraffic = false
+    /// 按调用方令牌计数，多路并发桌面流时关掉其中一路不会误关其余流的快判据。
+    private static let defaultSteadyTrafficToken = UUID()
+    private var steadyTrafficTokens: Set<UUID> = []
+    private var steadyTraffic: Bool { !steadyTrafficTokens.isEmpty }
     /// 配对授权通过后由被控端开启：收到 `.ping` 直接在 `link.queue` 上回 `.pong`，不经主线程，消除主线程繁忙引起的往返抖动与误判重连。
     private var autoPong = false
     private var heartbeatConfig: RemoteHeartbeat?
 
     /// 终端流量很小又讲究回显延迟，远程桌面确认与键鼠输入同样走这条连接：关 Nagle（`noDelay`），
     /// 标 `interactiveVideo`（Wi-Fi WMM `AC_VI` 交互视频优先级，抑制无线驱动后台聚合延迟），并开 keepalive 及早发现对端消失。
-    static func parameters() -> NWParameters {
+    /// `requiredInterfaceType` 用于局域网有线 / 雷电桥（`.wiredEthernet`）优先试连，避免系统服务顺序把直连流量导回 Wi-Fi。
+    static func parameters(requiredInterfaceType: NWInterface.InterfaceType? = nil) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.enableKeepalive = true
@@ -135,6 +139,9 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         tcp.connectionTimeout = 8
         let params = NWParameters(tls: nil, tcp: tcp)
         params.serviceClass = .interactiveVideo
+        if let requiredInterfaceType {
+            params.requiredInterfaceType = requiredInterfaceType
+        }
         return params
     }
 
@@ -697,14 +704,21 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     /// `activeQuietPing` 就 ping，ping 发出后 `activeReplyLimit`（往返长时按 3 倍往返放宽）内一个字节都没收到就判死。
     /// 判据是「一个字节都没收到」而不是「pong 晚到」：拥塞的中继上 pong 排在视频后面，但字节一直在到。
     /// 只在开着屏幕时这么做：平时（只开着终端）按 5 秒 ping、20 秒判死，不多唤醒蜂窝射频。
-    func expectSteadyTraffic(_ on: Bool) {
+    func expectSteadyTraffic(_ on: Bool, token: UUID = RemoteLink.defaultSteadyTrafficToken) {
         queue.async { [self] in
-            guard !self.isClosed, self.steadyTraffic != on else { return }
-            self.steadyTraffic = on
+            guard !self.isClosed else { return }
+            let wasOn = self.steadyTraffic
+            if on {
+                self.steadyTrafficTokens.insert(token)
+            } else {
+                self.steadyTrafficTokens.remove(token)
+            }
+            let isOn = self.steadyTraffic
+            guard wasOn != isOn else { return }
             // 平时 5 秒才 ping 一次：刚切进来时上一次回音可能已经过了好几秒，从现在起算（快判据照常生效）。
-            if on { self.lastReplyReceived = .now() }
+            if isOn { self.lastReplyReceived = .now() }
             guard let heartbeat = self.heartbeatConfig, let timer = self.livenessTimer else { return }
-            let interval = on ? heartbeat.activeTick : heartbeat.pingInterval / 3
+            let interval = isOn ? heartbeat.activeTick : heartbeat.pingInterval / 3
             timer.schedule(deadline: .now() + interval, repeating: interval,
                            leeway: .milliseconds(max(1, Int(interval * 100))))
         }

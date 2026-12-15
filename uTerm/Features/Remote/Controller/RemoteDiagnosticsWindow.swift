@@ -25,7 +25,9 @@ struct RemoteDiagnosticsWindowView: View {
                 .frame(height: 38)
                 .frame(maxWidth: .infinity)
                 .background { WindowDragHandle(fill: WS.canvasNSColor) }
-            RemoteDiagnosticsContent(model: model, macID: windowID?.macID)
+            RemoteDiagnosticsContent(model: model, macID: windowID?.macID) {
+                await LocalShellService.shared.client.rdmaDiagnostics()
+            }
                 .udCard()
                 .padding(.horizontal, UD.Layout.cardInset)
                 .padding(.bottom, UD.Layout.cardInset)
@@ -51,6 +53,7 @@ struct RemoteDiagnosticsWindowView: View {
 struct RemoteDiagnosticsContent: View {
     let model: RemotePathDiagnosticsModel
     let macID: String?
+    var loadRDMA: (@Sendable () async -> LocalRDMADiagnostics?)? = nil
 
     @Environment(RemoteMacDirectory.self) private var directory
     @AppStorage(DefaultsKey.remoteIceProbeNote) private var note = ""
@@ -58,6 +61,7 @@ struct RemoteDiagnosticsContent: View {
     /// 跳过的路（逗号分隔）。存跳过的而不是要测的：以后加了新路，默认就会测。
     @AppStorage(DefaultsKey.remotePathMatrixSkippedModes) private var probeSkips = RemotePathProbeSkips(rawValue: "")
     @State private var relayName: String?
+    @State private var rdma: LocalRDMADiagnostics?
     @State private var showsHistory = false
     @State private var history: [[RemotePathProbeResult]] = []
     @State private var copied = false
@@ -68,6 +72,7 @@ struct RemoteDiagnosticsContent: View {
             SettingsPageHeader(title: String(localized: "网络诊断"),
                                subtitle: String(localized: "分别检测局域网、IPv6 直连、IPv4 直连和中继，不影响现有连接。"))
             targetGroup
+            if let rdma { rdmaGroup(rdma) }
             runGroup
             if !model.shown.isEmpty { resultsGroup }
             settingsGroup
@@ -79,6 +84,9 @@ struct RemoteDiagnosticsContent: View {
             relayName = directory.relayServerName()
             model.reloadHistory()
             await model.refreshNetwork()
+        }
+        .task {
+            if let loadRDMA { rdma = await loadRDMA() }
         }
         .alert("清空全部诊断记录？", isPresented: $confirmsClear) {
             Button("清空", role: .destructive) {
@@ -111,6 +119,34 @@ struct RemoteDiagnosticsContent: View {
                 SettingsEmptyRow(symbol: "desktopcomputer",
                                  text: String(localized: "这台 Mac 还没配对，或已被忘记。先在「我的 Mac」里配对。"))
             }
+            if let mac, let active = directory.activeClient(for: mac), active.state == .connected {
+                SettingsRow(label: String(localized: "当前连接"), icon: "link") {
+                    HStack(spacing: 4) {
+                        if let label = active.path?.label {
+                            Text(label).font(.system(size: 12.5)).foregroundStyle(UD.text2)
+                        }
+                        if let iface = active.activeInterfaceName, !iface.isEmpty {
+                            if active.path != nil {
+                                Text(verbatim: "·").font(.system(size: 12.5)).foregroundStyle(UD.text3)
+                            }
+                            Text(iface).font(UD.mono(12)).foregroundStyle(UD.text2)
+                        } else if active.path == nil {
+                            Text(String(localized: "已连接")).font(.system(size: 12.5)).foregroundStyle(UD.text2)
+                        }
+                    }
+                }
+            }
+            if let mac {
+                let ifaces = directory.localNetworkInterfaces(for: mac)
+                if !ifaces.isEmpty {
+                    SettingsRow(label: String(localized: "局域网接口"), icon: "cable.connector") {
+                        Text(ifaces.joined(separator: ", "))
+                            .font(UD.mono(12))
+                            .foregroundStyle(UD.text2)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
             SettingsRow(label: String(localized: "这台 Mac 的网络"), icon: "network") {
                 Text(model.network).font(.system(size: 12.5)).foregroundStyle(UD.text2)
             }
@@ -128,6 +164,80 @@ struct RemoteDiagnosticsContent: View {
 
     nonisolated static func reachability(_ mac: RemoteMacDirectory.Mac, onLAN: Bool) -> String {
         mac.reachabilityLabel(.routes, onLocalNetwork: onLAN)
+    }
+
+    // MARK: - 雷电 RDMA
+
+    private func rdmaGroup(_ rdma: LocalRDMADiagnostics) -> some View {
+        SettingsGroup(title: String(localized: "雷电 RDMA"), footer: Self.rdmaInactiveFooter(rdma)) {
+            SettingsRow(label: String(localized: "状态"), icon: "bolt.horizontal") {
+                HStack(spacing: 6) {
+                    if rdma.supported {
+                        Circle()
+                            .fill(rdma.enabled ? UD.success : UD.text4)
+                            .frame(width: 7, height: 7)
+                    }
+                    Text(Self.rdmaStatusText(rdma))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(UD.text2)
+                }
+            }
+            ForEach(rdma.activePorts) { port in
+                rdmaPortRow(port, rdma: rdma)
+            }
+        }
+    }
+
+    private func rdmaPortRow(_ port: LocalRDMAPortInfo, rdma: LocalRDMADiagnostics) -> some View {
+        let upgradeHint = Self.rdmaCableHint(port: port, in: rdma)
+        let statusText = port.linkGbps.map { String(localized: "已连接 · \($0) Gbps") }
+            ?? String(localized: "已连接")
+        return HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(port.deviceName)
+                    .font(UD.mono(12.5))
+                    .foregroundStyle(UD.text)
+                    .textSelection(.enabled)
+                if let upgradeHint {
+                    Text(upgradeHint)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(UD.text3)
+                        .lineSpacing(1.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(UD.success)
+                    .frame(width: 7, height: 7)
+                Text(statusText)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(UD.text2)
+            }
+            .layoutPriority(1)
+        }
+        .settingsRowPadding()
+    }
+
+    nonisolated static func rdmaStatusText(_ rdma: LocalRDMADiagnostics) -> String {
+        guard rdma.supported else { return String(localized: "当前设备不支持") }
+        return rdma.enabled ? String(localized: "已启用") : String(localized: "未启用")
+    }
+
+    nonisolated static func rdmaCableHint(port: LocalRDMAPortInfo, in rdma: LocalRDMADiagnostics) -> String? {
+        guard port == rdma.cableUpgradeCandidate,
+              let gbps = port.linkGbps,
+              let maxGbps = rdma.maxReportedPortGbps else { return nil }
+        return String(localized: "当前 \(gbps) Gbps，更换雷电 5 线缆可达 \(maxGbps) Gbps")
+    }
+
+    nonisolated static func rdmaInactiveFooter(_ rdma: LocalRDMADiagnostics) -> String? {
+        guard rdma.inactivePortCount > 0 else { return nil }
+        if rdma.activePorts.isEmpty {
+            return String(localized: "\(rdma.inactivePortCount) 个端口未连接")
+        }
+        return String(localized: "其余 \(rdma.inactivePortCount) 个端口未连接")
     }
 
     // MARK: - 运行
@@ -315,6 +425,13 @@ private struct RemoteDiagnosticsSummaryRow: View {
                     metric("p95", RemotePathProbeSummary.millis(summary.medianP95Millis))
                     metric("丢包", summary.meanLossPercent.map { "\($0)%" })
                 }
+            }
+            if summary.mode == .localNetwork, let iface = summary.interfaceName {
+                Text(iface)
+                    .font(UD.mono(11.5))
+                    .foregroundStyle(UD.text3)
+                    .padding(.leading, 17)
+                    .textSelection(.enabled)
             }
             if !failures.isEmpty {
                 Text(failures).font(.system(size: 11.5)).foregroundStyle(UD.text3)

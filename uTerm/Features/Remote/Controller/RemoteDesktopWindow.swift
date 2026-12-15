@@ -3,10 +3,13 @@ import Observation
 import SwiftUI
 import UDesignKit
 
-/// 远程 Mac 屏幕窗口的身份：一台 Mac 最多一个（同一个值再开会带出已有的那个）。
+/// 远程 Mac 屏幕窗口的身份：`windowID == nil` 为整屏（一台 Mac 最多一个）；`windowID != nil` 为独立投射的单窗口，
+/// 同一台 Mac 可同时打开多扇独立窗口。
 nonisolated struct RemoteDesktopWindowID: Codable, Hashable, Sendable {
     /// `RemoteMacDirectory.Mac.id`。
     let macID: String
+    /// 非 nil 时该窗口独立投射远端这个窗口。
+    var windowID: UInt32? = nil
 }
 
 /// 屏幕窗口的状态：连那台 Mac（与它的终端窗口共用一条连接），连上后开一路画面。
@@ -15,14 +18,23 @@ nonisolated struct RemoteDesktopWindowID: Codable, Hashable, Sendable {
 final class RemoteDesktopWindowModel {
     let client: RemoteMacClient
     let session: RemoteDesktopSession
+    /// 是否是以独立单窗口模式打开（从窗口选择器弹出独立窗口）。
+    let isStandaloneWindow: Bool
     @ObservationIgnored private var closed = false
 
-    init(client: RemoteMacClient, session: RemoteDesktopSession? = nil) {
+    init(client: RemoteMacClient, session: RemoteDesktopSession? = nil,
+         windowID: UInt32? = nil, windowFit: CGSize? = nil,
+         windowKeepFront: Bool = false, windowIndependentInput: Bool = true) {
         self.client = client
+        self.isStandaloneWindow = windowID != nil
         let size = Self.requestedPixels()
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
-        self.session = session ?? RemoteDesktopSession(client: client, maxWidth: size.width, maxHeight: size.height,
-                                                       pointScale: size.scale, maxFrameRate: maxFPS, cursorImages: true)
+        self.session = session ?? RemoteDesktopSession(
+            client: client, maxWidth: size.width, maxHeight: size.height,
+            pointScale: size.scale, maxFrameRate: maxFPS,
+            windowID: windowID, windowFit: windowFit,
+            windowKeepFront: windowKeepFront, windowIndependentInput: windowIndependentInput,
+            autoRestoreAudio: windowID == nil, cursorImages: true)
     }
 
     /// 连上（第一次时在那台 Mac 上核对配对数字），再开流。已经在放就什么也不做。
@@ -100,7 +112,7 @@ struct RemoteDesktopWindowView: View {
     var body: some View {
         Group {
             if let model {
-                RemoteDesktopContent(model: model, onDiagnose: windowID.map { id in
+                RemoteDesktopContent(model: model, macID: windowID?.macID, onDiagnose: windowID.map { id in
                     { openWindow(value: RemoteDiagnosticsWindowID(macID: id.macID)) }
                 })
             } else {
@@ -108,10 +120,7 @@ struct RemoteDesktopWindowView: View {
                                          message: missing ? String(localized: "它可能已被忘记。在「我的 Mac」里重新配对。") : nil)
             }
         }
-        .remoteDesktopWindowChrome(title: model.map {
-            $0.session.watchOnly ? String(localized: "\($0.client.macName) 的屏幕（旁观）")
-                                 : String(localized: "\($0.client.macName) 的屏幕")
-        } ?? String(localized: "屏幕"))
+        .remoteDesktopWindowChrome(title: windowTitle)
         .task { await start() }
         .onDisappear {
             if let windowID, let watchToken {
@@ -122,6 +131,16 @@ struct RemoteDesktopWindowView: View {
             model.close()
             if let windowID { directory.releaseClient(macID: windowID.macID) }
         }
+    }
+
+    private var windowTitle: String {
+        guard let model else { return String(localized: "屏幕") }
+        if model.isStandaloneWindow, let title = model.session.info?.windowTitle, !title.isEmpty {
+            return "\(title) · \(model.client.macName)"
+        }
+        return model.session.watchOnly
+            ? String(localized: "\(model.client.macName) 的屏幕（旁观）")
+            : String(localized: "\(model.client.macName) 的屏幕")
     }
 
     private func start() async {
@@ -135,15 +154,26 @@ struct RemoteDesktopWindowView: View {
             missing = true
             return
         }
-        // 授权面板上点「允许并观看」开的：从旁观起步；授权结束时由 router 关掉（还在旁观的话）。
-        let dismiss = self.dismiss
-        let registered = RemoteDesktopWatchRouter.shared.windowOpened(macID: windowID.macID) { dismiss() }
-        watchToken = registered.token
-        let model = RemoteDesktopWindowModel(client: directory.acquireClient(for: mac))
-        model.session.setWatchOnly(registered.watching)
-        model.onTakeOver = { RemoteDesktopWatchRouter.shared.tookOver(macID: windowID.macID) }
-        self.model = model
-        await model.start()
+        let acquired = directory.acquireClient(for: mac)
+        if let targetWindowID = windowID.windowID {
+            let defaults = UserDefaults.standard
+            let keepFront = defaults.bool(forKey: DefaultsKey.remoteDesktopWindowKeepFront)
+            let independent = defaults.object(forKey: DefaultsKey.remoteDesktopWindowIndependentInput) as? Bool ?? true
+            let model = RemoteDesktopWindowModel(client: acquired, windowID: targetWindowID,
+                                                 windowKeepFront: keepFront, windowIndependentInput: independent)
+            self.model = model
+            await model.start()
+        } else {
+            // 授权面板上点「允许并观看」开的：从旁观起步；授权结束时由 router 关掉（还在旁观的话）。
+            let dismiss = self.dismiss
+            let registered = RemoteDesktopWatchRouter.shared.windowOpened(macID: windowID.macID) { dismiss() }
+            watchToken = registered.token
+            let model = RemoteDesktopWindowModel(client: acquired)
+            model.session.setWatchOnly(registered.watching)
+            model.onTakeOver = { RemoteDesktopWatchRouter.shared.tookOver(macID: windowID.macID) }
+            self.model = model
+            await model.start()
+        }
     }
 }
 
@@ -251,8 +281,12 @@ extension RemoteDesktopTitleBar where Trailing == EmptyView {
 
 struct RemoteDesktopContent: View {
     @Bindable var model: RemoteDesktopWindowModel
+    /// 所属 Mac ID：多窗口模式下用于从窗口选择器新开独立窗口。
+    var macID: String? = nil
     /// 连不上时给的「网络诊断」入口；nil 不显示。
     var onDiagnose: (() -> Void)?
+
+    @Environment(\.openWindow) private var openWindow
 
     @State private var note: String?
     @State private var noteTask: Task<Void, Never>?
@@ -331,12 +365,17 @@ struct RemoteDesktopContent: View {
     private var title: some View {
         HStack(spacing: 7) {
             Circle().fill(statusDot).frame(width: 7, height: 7)
-            Text(client.macName)
+            Text(model.isStandaloneWindow
+                 ? (session.info?.windowTitle.flatMap { $0.isEmpty ? nil : "\($0) · \(client.macName)" } ?? client.macName)
+                 : client.macName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.9))
                 .lineLimit(1)
             if session.watchOnly {
                 watchBadge
+            }
+            if session.state == .streaming, session.isUsingRDMA {
+                rdmaBadge
             }
             if let statusText, !(session.watchOnly && session.state == .streaming) {
                 Text(statusText)
@@ -362,6 +401,35 @@ struct RemoteDesktopContent: View {
         .padding(.vertical, 3)
         .background { Capsule().fill(UD.accent) }
         .accessibilityElement(children: .combine)
+    }
+
+    /// 经雷电 RDMA 零编码无损直传画面时的顶栏标记（仅在实际走 RDMA 时显示）。
+    private var rdmaBadge: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "bolt.horizontal.fill")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(UD.success)
+            Text(verbatim: RemoteDesktopStat.rdmaBadgeLabel)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+            if let gbps = client.rdmaLinkGbps, gbps > 0 {
+                Text(verbatim: "· \(gbps)G")
+                    .font(UD.mono(10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background {
+            Capsule()
+                .fill(UD.success.opacity(0.14))
+                .overlay { Capsule().strokeBorder(UD.success.opacity(0.28), lineWidth: 0.5) }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: RemoteDesktopStat.rdmaBadgeText(linkGbps: client.rdmaLinkGbps)))
     }
 
     /// 旁观时顶栏右边的「接管」：点了才把本机的键鼠发过去（重开一次这一路画面）。
@@ -521,8 +589,25 @@ struct RemoteDesktopContent: View {
                     }
                     .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
                     ForEach(group.windows, id: \.id) { window in
-                        windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
-                                  selected: session.windowID == window.id) { chooseWindow(window.id) }
+                        HStack(spacing: 2) {
+                            windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
+                                      selected: session.windowID == window.id) { chooseWindow(window.id) }
+                            if session.supportsMultiStream, let macID {
+                                Button {
+                                    pickingWindow = false
+                                    openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+                                } label: {
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 24, height: 24)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.udPlain)
+                                .help(String(localized: "在新窗口中打开"))
+                                .accessibilityLabel(Text("在新窗口中打开"))
+                            }
+                        }
                     }
                 }
             }
@@ -653,21 +738,36 @@ struct RemoteDesktopContent: View {
             let items = session.statItems
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 ForEach(items) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(item.label)
-                            .font(UD.font(10.5))
-                            .foregroundStyle(.white.opacity(0.55))
-                        Text(item.value)
-                            .font(UD.mono(11, weight: .medium))
-                            .foregroundStyle(Self.statColor(item.level))
-                        Text(item.unit)
-                            .font(UD.mono(10))
-                            .foregroundStyle(.white.opacity(0.55))
-                        if let detail = item.detail {
-                            Text(detail)
-                                .font(UD.mono(10))
-                                .foregroundStyle(.white.opacity(0.4))
-                                .padding(.leading, 2)
+                    if item.kind == .rdma {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Image(systemName: "bolt.horizontal.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(UD.success)
+                            Text(verbatim: item.value)
+                                .font(UD.font(10.5, weight: .semibold))
+                                .foregroundStyle(UD.success)
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            if !item.label.isEmpty {
+                                Text(verbatim: item.label)
+                                    .font(UD.font(10.5))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            Text(verbatim: item.value)
+                                .font(UD.mono(11, weight: .medium))
+                                .foregroundStyle(Self.statColor(item.level))
+                            if !item.unit.isEmpty {
+                                Text(verbatim: item.unit)
+                                    .font(UD.mono(10))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            if let detail = item.detail {
+                                Text(verbatim: detail)
+                                    .font(UD.mono(10))
+                                    .foregroundStyle(.white.opacity(0.4))
+                                    .padding(.leading, 2)
+                            }
                         }
                     }
                 }

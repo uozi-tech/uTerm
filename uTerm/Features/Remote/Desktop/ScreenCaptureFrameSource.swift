@@ -37,6 +37,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private let chroma444: Bool
     /// 主流输出 10-bit 4:2:0 时，静止精修是否从保留的最新原始 BGRA 采集重出 10-bit 4:4:4（`xf44`）。
     private let stillChroma444: Bool
+    /// 雷电 RDMA 零编码数据面活跃时，尺寸在单 MR 上限内直接让 SCStream 零拷贝输出 `32BGRA` `IOSurface`。
+    private let preferRawBGRA: Bool
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.capture", qos: .userInteractive)
     private let refineWorkQueue = DispatchQueue(label: "com.uozi.uTerm.remote.refine", qos: .userInitiated)
     private let lock = NSLock()
@@ -91,7 +93,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     static let listingRetry: Duration = .milliseconds(25)
 
     init(display: RemoteDesktopDisplay, width: Int, height: Int, tenBit: Bool, chroma444: Bool = false,
-         stillChroma444: Bool = false, frameRate: Int = 60) {
+         stillChroma444: Bool = false, frameRate: Int = 60, preferRawBGRA: Bool = false) {
         self.display = display
         self.width = width
         self.height = height
@@ -99,6 +101,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         self.chroma444 = chroma444
         self.stillChroma444 = stillChroma444 && !chroma444
         self.frameRate = frameRate
+        self.preferRawBGRA = preferRawBGRA
         governor = Self.makeGovernor(frameRate: frameRate)
     }
 
@@ -152,12 +155,15 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     }
 
     private func makeScalers(displayPixels: CGSize, width: Int, height: Int) -> ScalerBundle {
-        let outputFormat = Self.outputPixelFormat(tenBit: tenBit, chroma444: chroma444)
+        let useRawBGRA = preferRawBGRA && RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height)
+        let outputFormat = useRawBGRA ? kCVPixelFormatType_32BGRA
+            : Self.outputPixelFormat(tenBit: tenBit, chroma444: chroma444)
         let capture = RemoteDesktopGeometry.captureSize(displayPixels: displayPixels, stream: (width, height))
         // SCStream 原生只出 BGRA / l10r / 420v / 420f / x420，不出 4:4:4 的 xf44 / 444f；
         // 当主流跑 4:2:0 且采集尺寸正好等于视频尺寸（1:1 原生/虚拟屏）时，运动期直接让 SCStream 硬件零拷贝出 x420，
         // 省掉每帧 21 MB BGRA 合成与 VTPixelTransferSession 转换开销；静止满 300 ms 触发旁路精修时再按需经 SCScreenshotManager 单拍一张无损 BGRA 转 xf44。
-        let needsScaler = capture != (width, height) || chroma444
+        // 雷电 RDMA 零编码模式（`useRawBGRA`）1:1 采集时直接由 SCStream 零拷贝吐出 `32BGRA` `IOSurface`。
+        let needsScaler = capture != (width, height) || (!useRawBGRA && chroma444)
         let scaler = needsScaler ? RemoteFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
         let metalScaler = scaler != nil ? RemoteMetalLanczosScaler(width: width, height: height, outputFormat: outputFormat) : nil
         let fastScaler = scaler != nil ? RemoteFastFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
@@ -337,6 +343,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             previousSurfaceSeed = currentSeed
             if unchanged { return }
             adjustRate(dirtyFraction: 1, stream: stream, now: nanos)
+            deliver(captured, nanos: nanos, dirtyRects: nil)
+            return
         } else {
             let rects = (attachments.first?[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0) }
             let fraction = rects.map { RemoteCaptureRateGovernor.dirtyFraction($0, frameSize: captureFrameSize) }
@@ -359,12 +367,13 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             previousCapture = captured
             previousSurfaceSeed = currentSeed
             adjustRate(dirtyFraction: fraction, stream: stream, now: nanos)
+            deliver(captured, nanos: nanos, dirtyRects: rects)
+            return
         }
-        deliver(captured, nanos: nanos)
     }
 
     /// 把一张原始采集缩成视频尺寸（按区域取时只取那一块）交出去。在 `queue` 上。
-    private func deliver(_ captured: CVPixelBuffer, nanos: UInt64) {
+    private func deliver(_ captured: CVPixelBuffer, nanos: UInt64, dirtyRects: [CGRect]? = nil) {
         var image = captured
         var crop: CGRect?
         var usedFastDownscale = false
@@ -393,6 +402,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             image = scaled
             lastCapture = captured
         }
+        RemoteFrameDirtyRectsTag.set(scaler == nil ? dirtyRects : nil, on: image)
         lock.lock()
         let handler = onFrame
         if scaler != nil {

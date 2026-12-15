@@ -1,3 +1,4 @@
+import CoreVideo
 import CryptoKit
 import Foundation
 @preconcurrency import Network
@@ -14,15 +15,19 @@ nonisolated final class RemoteChannelSink: @unchecked Sendable {
     /// 桌面通道的视频帧、光标与剪贴板（`desktopFrame` / `desktopCursor` / `desktopClipboard`）原样交给它，连同它来自的那条连接
     ///（接收端要在同一条连接上回确认，而这时开流的调用可能还没返回）。终端通道不用。
     let onMessage: (@Sendable (RemoteMessage, RemoteLink) -> Void)?
+    /// 雷电 RDMA 零编码数据面收到的原始 `IOSurface` 像素帧：跳过硬解直接送入显示管线。
+    let onRawFrame: (@Sendable (CVPixelBuffer, RemoteRDMAFrameMetadata) -> Void)?
 
     init(onOutput: @escaping @Sendable (Data) -> Void,
          onSnapshot: (@Sendable (_ piece: Data, _ isFirst: Bool, _ isLast: Bool) -> Void)? = nil,
          onClosed: @escaping @Sendable (_ reason: String, _ sessionEnded: Bool) -> Void,
-         onMessage: (@Sendable (RemoteMessage, RemoteLink) -> Void)? = nil) {
+         onMessage: (@Sendable (RemoteMessage, RemoteLink) -> Void)? = nil,
+         onRawFrame: (@Sendable (CVPixelBuffer, RemoteRDMAFrameMetadata) -> Void)? = nil) {
         self.onOutput = onOutput
         self.onSnapshot = onSnapshot
         self.onClosed = onClosed
         self.onMessage = onMessage
+        self.onRawFrame = onRawFrame
     }
 }
 
@@ -166,6 +171,39 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopWindowRefit: Bool { macFeatures.contains(RemoteFeature.desktopWindowRefit) }
     /// 那台 Mac 在只看一个窗口时能把输入直接投给窗口所在的进程（不动 Mac 上的指针）。
     var supportsDesktopWindowInput: Bool { macFeatures.contains(RemoteFeature.desktopWindowInput) }
+    /// 那台 Mac 允许同一条连接上并发多路独立窗口流（单 Mac 多窗口投射）。
+    var supportsDesktopMultiStream: Bool { macFeatures.contains(RemoteFeature.desktopMultiStream) }
+    /// 那台 Mac 声明支持雷电 RDMA 零编码原始像素数据面（`rdma-raw-v1`）。
+    var supportsRDMARaw: Bool { macFeatures.contains(RemoteFeature.rdmaRaw) }
+    /// 本条连接是否已连通雷电 RDMA 零编码数据面。
+    private(set) var isRDMAActive = false
+    /// 雷电 RDMA 数据面协商速率（Gbps），未激活时为 nil。
+    private(set) var rdmaLinkGbps: Int?
+    #if os(macOS)
+    /// 雷电 RDMA 零编码 XPC 桥接（默认接本机 `uTermShellAgent.xpc`，测试可替换成假件）。
+    @ObservationIgnored var rdmaBridge: (any LocalRDMABridgeClient)? = LocalShellService.shared.client
+    @ObservationIgnored private nonisolated let rdmaReceiverLock = NSLock()
+    @ObservationIgnored private nonisolated(unsafe) var rdmaReceiver: RemoteRDMAReceiverChannel?
+    @ObservationIgnored private var rdmaBulkWaiters: [UUID: CheckedContinuation<RemoteRDMABulkReply, Error>] = [:]
+    #endif
+    /// 当前连接脚下所走的本机网卡名（如 `bridge0`、`en0`、`lo0`），未连上或未知时为 nil。
+    private(set) var activeInterfaceName: String?
+    /// 当前占用共享 UDP/P2P 视频数据报通道的桌面会话令牌：数据报通道目前按单路设计，并发第二路走可靠通道避免互踩。
+    @ObservationIgnored private var videoDatagramOwner: UUID?
+
+    func claimVideoDatagram(owner: UUID) -> Bool {
+        if videoDatagramOwner == nil || videoDatagramOwner == owner {
+            videoDatagramOwner = owner
+            return true
+        }
+        return false
+    }
+
+    func releaseVideoDatagram(owner: UUID) {
+        if videoDatagramOwner == owner {
+            videoDatagramOwner = nil
+        }
+    }
     /// Mac 支持远程解锁 / 帘幕（会发 `desktopScreenState`、认得 `desktopUnlock`）。
     var supportsUnlock: Bool { macFeatures.contains(RemoteFeature.desktopUnlock) }
     /// Mac 会报屏上的系统验证框、认得 `desktopAuthPrompt`（老 Mac 收到会断开整条连接）。
@@ -412,11 +450,20 @@ final class RemoteMacClient: Identifiable {
     ///
     /// 多出一条路（局域网又找到了它、刚配好中继）是 Mac 可能连得上了的迹象：正在退避的标签马上重试。
     /// 没人看的标签在 Mac 长时间离线后最长一分钟才试一次（`RemoteReconnectPolicy`），靠这里不让 Mac 回来时干等。
-    func updateRoutes(endpoint: NWEndpoint?, customEndpoint: NWEndpoint? = nil, internetDialer: InternetDialer?) {
+    /// 本机有线 / 雷电桥（`.wiredEthernet`）上也能看到这台 Mac 时优先试有线，避免 macOS 网络服务顺序把雷电直连导回 Wi-Fi。
+    @ObservationIgnored private var preferWiredLocalNetwork = false
+    /// 有线优先试连的时限：雷电桥 / 以太网通常数毫秒完成握手，超时或不可达时立刻回退到系统默认局域网选路。
+    @ObservationIgnored var wiredLocalNetworkLimit: Duration = .milliseconds(800)
+    /// 局域网传输工厂：默认建 `NWConnection`，测试里注入以核对有线优先与回退顺序。
+    @ObservationIgnored var localTransportFactory: (@Sendable (NWEndpoint, NWInterface.InterfaceType?) -> any RemoteTransport)?
+
+    func updateRoutes(endpoint: NWEndpoint?, customEndpoint: NWEndpoint? = nil,
+                      preferWiredLocalNetwork: Bool = false, internetDialer: InternetDialer?) {
         let gainedCustom = customEndpoint != nil && self.customEndpoint != customEndpoint
         self.customEndpoint = customEndpoint
         let gainedRoute = (self.endpoint == nil && endpoint != nil) || (self.internetDialer == nil && internetDialer != nil)
         self.endpoint = endpoint
+        self.preferWiredLocalNetwork = preferWiredLocalNetwork
         self.internetDialer = internetDialer
         if gainedRoute || gainedCustom { retryGate.kick() }
     }
@@ -499,22 +546,30 @@ final class RemoteMacClient: Identifiable {
             watchdog.cancel()
             finishTrace(trace, network: network)
         }
-        // Bonjour → 自定义地址 → 打洞 / 中继。只有网络失败才换路，身份不符立即停止。
+        // Bonjour（有线 / 雷电优先，再退默认局域网）→ 自定义地址 → 打洞 / 中继。只有网络失败才换路，身份不符立即停止。
         if endpoint != nil, internetDialer != nil { prewarmInternet?() }
         for route in [RemoteLinkPath.localNetwork, .customAddress] {
             let local = route == .localNetwork
             guard let target = local ? endpoint : customEndpoint else { continue }
             guard local || expectedPeer != nil else { continue }
-            let hasFallback = internetDialer != nil || (local && customEndpoint != nil)
-            let dialed = RemoteDialedPath(
-                transport: RemoteNWTransport(connection: NWConnection(to: target, using: RemoteLink.parameters())),
-                handshakeKeys: nil, path: route)
-            let limit = local ? localNetworkLimit : Duration.seconds(6)
-            await attempt(dialed, trace: trace, establishLimit: hasFallback ? limit : nil)
-            if !local, case .failed(let message) = state { customAddressFailure = message }
-            guard isFailed, !failureIsPermanent, !deadlinePassed(trace) else { return }
-            guard internetDialer != nil || (local && customEndpoint != nil) else { return }
-            state = .connecting
+            let interfaceAttempts: [NWInterface.InterfaceType?] =
+                (local && preferWiredLocalNetwork) ? [.wiredEthernet, nil] : [nil]
+            for requiredInterface in interfaceAttempts {
+                let hasMoreLocal = requiredInterface != nil
+                let hasFallback = hasMoreLocal || internetDialer != nil || (local && customEndpoint != nil)
+                let transport = localTransportFactory?(target, requiredInterface)
+                    ?? RemoteNWTransport(connection: NWConnection(
+                        to: target, using: RemoteLink.parameters(requiredInterfaceType: requiredInterface)))
+                let dialed = RemoteDialedPath(transport: transport, handshakeKeys: nil, path: route)
+                let limit: Duration = requiredInterface != nil
+                    ? wiredLocalNetworkLimit
+                    : (local ? localNetworkLimit : Duration.seconds(6))
+                await attempt(dialed, trace: trace, establishLimit: hasFallback ? limit : nil)
+                if !local, case .failed(let message) = state { customAddressFailure = message }
+                guard isFailed, !failureIsPermanent, !deadlinePassed(trace) else { return }
+                guard hasMoreLocal || internetDialer != nil || (local && customEndpoint != nil) else { return }
+                state = .connecting
+            }
         }
         guard let internetDialer else {
             state = .failed(String(localized: "Mac 不在线"))
@@ -659,6 +714,7 @@ final class RemoteMacClient: Identifiable {
                 throw RemoteProtocolError.notPaired
             }
             handshakeDone = true
+            activeInterfaceName = link.interfaceName
             endStep(ok: true)
             peer = established.peer
             macDeviceID = established.peer.deviceID
@@ -828,6 +884,15 @@ final class RemoteMacClient: Identifiable {
         connectedAt = nil
         link = nil
         path = nil
+        activeInterfaceName = nil
+        videoDatagramOwner = nil
+        #if os(macOS)
+        closeRDMAReceiver()
+        for (_, waiter) in rdmaBulkWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
+        rdmaBulkWaiters.removeAll()
+        #endif
+        isRDMAActive = false
+        rdmaLinkGbps = nil
         roundTripMillis = nil
         sessions = []
         listedSessionIDs = nil
@@ -915,6 +980,12 @@ final class RemoteMacClient: Identifiable {
             client?.fileWaiters.deliver(message.payload)
         case .fileRequest:
             DispatchQueue.main.async { MainActor.assumeIsolated { client?.handleSharedFileRequest(message.payload, link: link) } }
+        #if os(macOS)
+        case .rdmaWake:
+            if let wake = try? RemoteJSON.decode(RemoteRDMAWake.self, from: message.payload) {
+                client?.handleRDMAWakeOnQueue(wake)
+            }
+        #endif
         case .pong:
             let precise = link.latestRoundTrip.map { $0 * 1000 }
             let millis = precise.map { Int($0.rounded()) }
@@ -1028,10 +1099,99 @@ final class RemoteMacClient: Identifiable {
         case .computerUseClose:
             let reason = (try? RemoteJSON.decode(RemoteComputerUseClose.self, from: message.payload))?.reason ?? .error
             endComputerUseChannel(message.channel, reason: reason)
+        #if os(macOS)
+        case .rdmaOffer:
+            guard path == .localNetwork, let link,
+                  let offer = try? RemoteJSON.decode(RemoteRDMAOffer.self, from: message.payload) else { return }
+            handleRDMAOffer(offer, link: link)
+        case .rdmaReady:
+            guard let link,
+                  let ready = try? RemoteJSON.decode(RemoteRDMAReady.self, from: message.payload) else { return }
+            currentRDMAReceiver()?.handleHostReady(ready, link: link)
+        case .rdmaTeardown:
+            guard let teardown = try? RemoteJSON.decode(RemoteRDMATeardown.self, from: message.payload) else { return }
+            currentRDMAReceiver()?.handleTeardown(teardown)
+        case .rdmaBulkReply:
+            guard let reply = try? RemoteJSON.decode(RemoteRDMABulkReply.self, from: message.payload) else { return }
+            rdmaBulkWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
+        #endif
         default:
             break
         }
     }
+
+    #if os(macOS)
+    private nonisolated func currentRDMAReceiver() -> RemoteRDMAReceiverChannel? {
+        rdmaReceiverLock.withLock { rdmaReceiver }
+    }
+
+    private nonisolated func handleRDMAWakeOnQueue(_ wake: RemoteRDMAWake) {
+        currentRDMAReceiver()?.handleWake(wake)
+    }
+
+    private func handleRDMAOffer(_ offer: RemoteRDMAOffer, link: RemoteLink) {
+        guard let bridge = rdmaBridge else {
+            link.send(RemoteMessage(.rdmaReady, payload: RemoteJSON.encode(
+                RemoteRDMAReady(sessionID: offer.sessionID, accepted: false, reason: "rdma_bridge_disabled"))))
+            return
+        }
+        closeRDMAReceiver()
+        let table = self.table
+        let receiver = RemoteRDMAReceiverChannel(
+            bridge: bridge,
+            onRawFrame: { channel, image, metadata in
+                table.sink(channel)?.onRawFrame?(image, metadata)
+            },
+            onStateChange: { [weak self] active, gbps in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.isRDMAActive = active
+                        self?.rdmaLinkGbps = gbps
+                    }
+                }
+            }
+        )
+        rdmaReceiverLock.withLock { rdmaReceiver = receiver }
+        receiver.handleHostOffer(offer, link: link)
+    }
+
+    private func closeRDMAReceiver() {
+        let old = rdmaReceiverLock.withLock { () -> RemoteRDMAReceiverChannel? in
+            let current = rdmaReceiver
+            rdmaReceiver = nil
+            return current
+        }
+        old?.close()
+    }
+
+    /// 经雷电 RDMA QP2 直传下载大文件到 `localFD`。返回 `true` 表示已完成且 SHA-256 校验通过，`false` 退回 TCP。
+    func rdmaDownloadFile(remotePath: String, localFD: Int32, offset: UInt64, length: UInt64) async -> Bool {
+        guard state == .connected, link != nil,
+              let receiver = currentRDMAReceiver(), receiver.isBulkActive else { return false }
+        return await receiver.downloadFile(remotePath: remotePath, localFD: localFD, offset: offset, length: length) { [weak self] request in
+            guard let self else { throw RemoteProtocolError.closed }
+            return try await self.exchangeRDMABulk(request)
+        }
+    }
+
+    /// 经雷电 RDMA QP2 直传上传 `localFD` 到远端 `remotePath`。返回 `true` 表示已完成且 SHA-256 校验通过，`false` 退回 TCP。
+    func rdmaUploadFile(localFD: Int32, remotePath: String, offset: UInt64, length: UInt64) async -> Bool {
+        guard state == .connected, link != nil,
+              let receiver = currentRDMAReceiver(), receiver.isBulkActive else { return false }
+        return await receiver.uploadFile(localFD: localFD, remotePath: remotePath, offset: offset, length: length) { [weak self] request in
+            guard let self else { throw RemoteProtocolError.closed }
+            return try await self.exchangeRDMABulk(request)
+        }
+    }
+
+    private func exchangeRDMABulk(_ request: RemoteRDMABulkRequest) async throws -> RemoteRDMABulkReply {
+        guard state == .connected, let link else { throw RemoteProtocolError.closed }
+        return try await withCheckedThrowingContinuation { continuation in
+            rdmaBulkWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.rdmaBulkRequest, payload: RemoteJSON.encode(request)))
+        }
+    }
+    #endif
 
     // MARK: - 接入
 

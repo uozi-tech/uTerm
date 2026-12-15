@@ -89,6 +89,59 @@ final class RemoteDesktopPresentationTests: XCTestCase {
                        [.normal, .normal, .warning])
     }
 
+    /// 雷电 RDMA 零编码无损读数：头部带无损标记、码率 ≥ 1000 Mbps 自动换算 Gbps、原「解码」改标为「RDMA」，
+    /// 关闭 RDMA 时保持与旧版完全一致。
+    func test_rdma_stat_items_format_gbps_badge_and_transfer_label() {
+        let highRate = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 120, megabitsPerSecond: 2456.7, decodeMillis: 0.36)
+        let rdma80 = RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 4, p95Millis: 7),
+                                             networkMillis: 1, video: highRate, audio: nil,
+                                             isRDMA: true, rdmaLinkGbps: 80)
+        XCTAssertEqual(rdma80.map(\.kind), [.rdma, .latency, .network, .frameRate, .bitrate, .decode])
+        XCTAssertEqual(rdma80[0].label, "")
+        XCTAssertEqual(rdma80[0].value, "\(RemoteDesktopStat.rdmaBadgeLabel) · 80G")
+        XCTAssertEqual(rdma80[0].unit, "")
+
+        let bitrate80 = rdma80.first { $0.kind == .bitrate }
+        XCTAssertEqual(bitrate80?.value, "2.46")
+        XCTAssertEqual(bitrate80?.unit, "Gbps")
+
+        let transfer80 = rdma80.first { $0.kind == .decode }
+        XCTAssertEqual(transfer80?.label, "RDMA")
+        XCTAssertEqual(transfer80?.value, "0.4")
+        XCTAssertEqual(transfer80?.unit, "ms")
+        XCTAssertEqual(transfer80?.level, .normal)
+
+        let spoken = RemoteDesktopStat.spokenText(rdma80)
+        XCTAssertTrue(spoken.hasPrefix("\(RemoteDesktopStat.rdmaBadgeLabel) · 80G"), spoken)
+        XCTAssertTrue(spoken.contains("2.46 Gbps"), spoken)
+        XCTAssertTrue(spoken.contains("RDMA 0.4 ms"), spoken)
+        XCTAssertFalse(spoken.contains("  "), "空 label/unit 不应留下多余空格：\(spoken)")
+
+        // 边界值：恰好 1000 Mbps 切换为 1.00 Gbps；低于 1000 Mbps（如局部脏条带或静止画面）留在 Mbps。
+        let exact1G = RemoteDesktopStat.items(latency: nil, networkMillis: nil,
+                                              video: .init(framesPerSecond: 60, megabitsPerSecond: 1000.0, decodeMillis: 17.0),
+                                              audio: nil, isRDMA: true, rdmaLinkGbps: nil)
+        XCTAssertEqual(exact1G[0].value, RemoteDesktopStat.rdmaBadgeLabel, "未知链路速率时不拼速率后缀")
+        XCTAssertEqual(exact1G.first { $0.kind == .bitrate }?.value, "1.00")
+        XCTAssertEqual(exact1G.first { $0.kind == .bitrate }?.unit, "Gbps")
+        XCTAssertEqual(exact1G.first { $0.kind == .decode }?.level, .warning, "RDMA 单帧传输超 16.67 ms 仍应标黄")
+
+        let subGig = RemoteDesktopStat.items(latency: nil, networkMillis: nil,
+                                             video: .init(framesPerSecond: 60, megabitsPerSecond: 999.9, decodeMillis: 0.2),
+                                             audio: nil, isRDMA: true, rdmaLinkGbps: 0)
+        XCTAssertEqual(subGig[0].value, RemoteDesktopStat.rdmaBadgeLabel, "0 Gbps 视为未知速率，不显示 0G")
+        XCTAssertEqual(subGig.first { $0.kind == .bitrate }?.value, "999.9")
+        XCTAssertEqual(subGig.first { $0.kind == .bitrate }?.unit, "Mbps")
+
+        // 向后兼容：isRDMA == false 时不显示 RDMA 标记，码率保持 Mbps，标签保持「解码」。
+        let legacy = RemoteDesktopStat.items(latency: nil, networkMillis: nil, video: highRate, audio: nil,
+                                             isRDMA: false, rdmaLinkGbps: 80)
+        XCTAssertEqual(legacy.map(\.kind), [.frameRate, .bitrate, .decode])
+        XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.value, "2456.7")
+        XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.unit, "Mbps")
+        XCTAssertEqual(legacy.first { $0.kind == .decode }?.label, String(localized: "解码"))
+    }
+
     func test_requested_size_is_at_least_1080p() {
         XCTAssertTrue(RemoteDesktopSession.requestedSize(longPixels: 1179, shortPixels: 639) == (1920, 1080))
         XCTAssertTrue(RemoteDesktopSession.requestedSize(longPixels: 5120, shortPixels: 2880) == (5120, 2880))
