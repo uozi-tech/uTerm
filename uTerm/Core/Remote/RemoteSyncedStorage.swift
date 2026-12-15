@@ -29,11 +29,18 @@ nonisolated struct RemoteKeychainSyncedStorage: RemoteSyncedStorage {
     }
 
     func loadAll() -> [Data] {
+        (try? loadAllOrThrow()) ?? []
+    }
+
+    /// 同 `loadAll`，但分得清「一条都没有」（空数组）和「读失败」（抛出）。
+    func loadAllOrThrow() throws -> [Data] {
         var query = base
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return [] }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
         return result as? [Data] ?? []
     }
 

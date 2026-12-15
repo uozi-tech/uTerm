@@ -157,7 +157,7 @@ private struct IdleBroker: ProviderSessionBroker {
     func unlock(session: String) async throws -> ProviderUnlockResult { throw ProviderError.canceled }
 }
 
-/// 真的走 StoreKit（本地配置 `Config/uTerm.storekit`，不连 App Store）：买、试用资格、过期、恢复。
+/// 真的走 StoreKit（本地配置 `Config/uTerm.storekit`，不连 App Store）：买、过期、恢复。
 @MainActor
 final class SubscriptionStoreKitTests: XCTestCase {
     private var session: SKTestSession!
@@ -182,9 +182,10 @@ final class SubscriptionStoreKitTests: XCTestCase {
         let products = try await Product.products(for: SubscriptionStore.productIDs)
         XCTAssertEqual(Set(products.map(\.id)), Set(SubscriptionStore.productIDs))
         let yearly = try XCTUnwrap(products.first { $0.id == SubscriptionStore.yearlyID })
-        XCTAssertEqual(yearly.subscription?.introductoryOffer?.paymentMode, .freeTrial)
-        let eligible = await yearly.subscription?.isEligibleForIntroOffer
-        XCTAssertEqual(eligible, true)
+        // 两档都不带商店的推介优惠：免费体验由 App 自己计时（`FreeTrial`），不叠加。
+        for product in products {
+            XCTAssertNil(product.subscription?.introductoryOffer, product.id)
+        }
     }
 
     func testNoPurchaseIsInactive() async {

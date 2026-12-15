@@ -2,12 +2,15 @@ import Foundation
 import Observation
 import StoreKit
 
-/// iOS 版的订阅（uTerm Pro，月付 / 年付，年付带免费试用）。StoreKit 2：本机读权益、监听交易更新。
+/// iOS 版的订阅（uTerm Pro，月付 / 年付，都不带商店的免费试用）。StoreKit 2：本机读权益、监听交易更新。
 /// 另有一个只发兑换码、不在 App 里卖的买断商品（永久版，非消耗型），拿到它等于永久订阅。
 ///
 /// 规则：全部功能都在订阅里，门开在「开始用」的那一下（连主机、开文件、远控 Mac、跑快捷命令，见
 /// `MobileStore` 里的 `admits`）。没订阅也能看主机列表（iCloud 同步来的）、改设置、用体验主机。
 /// 权益还没读出来（冷启动那几毫秒）时不拦，免得刚打开就误弹订阅页。
+///
+/// 首次启动起有一段免费体验（`FreeTrial`，App 自己计时）：这段时间门禁放行、不弹订阅页，订阅页仍然随时能从
+/// 设置里打开。体验期只影响 `isEntitled`，不算订阅：`isSubscribed` 和「买成功后接着做」都不看它。
 ///
 /// Mac 官网版是 Developer ID 分发，用不了 App Store 订阅，所以这套只在 iOS。
 @MainActor
@@ -31,7 +34,20 @@ final class SubscriptionStore {
     /// 算作 uTerm Pro 的全部商品。
     nonisolated static var entitlementIDs: [String] { productIDs + [lifetimeID] }
 
+    /// 界面要分清的几种情形。订阅了的人看不到体验期。
+    enum Access: Equatable {
+        /// 权益还没读出来。
+        case unknown
+        case subscribed
+        case trial(daysLeft: Int)
+        case trialEnded
+        /// 没订阅，也没有可说的体验期（没接体验期，或者这次判定不出来）。
+        case unsubscribed
+    }
+
     private(set) var status: Status = .unknown
+    /// 免费体验期的判定结果。nil = 没接体验期，或者还没判定。
+    private(set) var trial: FreeTrial.State?
     /// 订阅页是否在显示（根视图据此弹 sheet）。
     var paywallPresented = false
     /// 门禁拦下一个操作时换一个新值：根视图稍等片刻再弹订阅页。拦下的操作常常来自正在收起的
@@ -56,28 +72,56 @@ final class SubscriptionStore {
     @ObservationIgnored private var resolvedWaiters: [CheckedContinuation<Void, Never>] = []
     /// 固定状态（测试宿主、调试开关）：不碰 StoreKit。
     @ObservationIgnored private let fixed: Status?
+    /// 判定免费体验期（读钥匙串，在主线程之外调）。nil = 没有体验期。
+    @ObservationIgnored private let evaluateTrial: (@Sendable () -> FreeTrial.State)?
+    @ObservationIgnored private var started = false
 
-    init(fixed: Status? = nil) {
+    init(fixed: Status? = nil, trial: (@Sendable () -> FreeTrial.State)? = nil) {
         self.fixed = fixed
+        evaluateTrial = trial
         if let fixed { status = fixed }
     }
 
-    /// App 用的那一份：测试宿主里视为已订阅（现有用例不受门禁影响）；Debug 构建认启动参数
-    /// `-UTermSubscriptionOverride active|inactive`。
+    /// App 用的那一份：测试宿主里视为已订阅、没有体验期（现有用例不受门禁影响，也不往钥匙串里记东西）；
+    /// Debug 构建认启动参数 `-UTermSubscriptionOverride active|inactive` 与 `-UTermTrialOverride active|ended|<剩余天数>`。
     static func live() -> SubscriptionStore {
         if TestHostEnvironment.isActive { return SubscriptionStore(fixed: .active(productID: "test-host", expires: nil)) }
+        let trial = liveTrial()
         #if DEBUG
         switch UserDefaults.standard.string(forKey: DefaultsKey.subscriptionOverride)?.lowercased() {
-        case "active": return SubscriptionStore(fixed: .active(productID: "debug", expires: nil))
-        case "inactive": return SubscriptionStore(fixed: .inactive)
+        case "active": return SubscriptionStore(fixed: .active(productID: "debug", expires: nil), trial: trial)
+        case "inactive": return SubscriptionStore(fixed: .inactive, trial: trial)
         default: break
         }
         #endif
-        return SubscriptionStore()
+        return SubscriptionStore(trial: trial)
     }
 
-    /// 能不能直接用（订阅中，或者还没读出来）。
-    var isEntitled: Bool { status != .inactive }
+    private static func liveTrial() -> @Sendable () -> FreeTrial.State {
+        #if DEBUG
+        if let state = FreeTrial.State(override: UserDefaults.standard.string(forKey: DefaultsKey.freeTrialOverride)) {
+            return { state }
+        }
+        #endif
+        let tracker = FreeTrialTracker.live()
+        return { tracker.evaluate() }
+    }
+
+    /// 能不能直接用（订阅中、免费体验中，或者还没读出来）。
+    var isEntitled: Bool { status != .inactive || (trial?.allowsUse ?? false) }
+
+    var access: Access {
+        switch status {
+        case .unknown: return .unknown
+        case .active: return .subscribed
+        case .inactive:
+            switch trial {
+            case .active(let daysLeft): return .trial(daysLeft: daysLeft)
+            case .ended: return .trialEnded
+            case .undetermined, nil: return .unsubscribed
+            }
+        }
+    }
 
     var isSubscribed: Bool { if case .active = status { return true } else { return false } }
 
@@ -86,18 +130,27 @@ final class SubscriptionStore {
 
     /// 启动时调一次：读当前权益，之后跟着交易更新（续订、退款、别的设备买的）走。
     func start() {
-        guard fixed == nil, updatesTask == nil else { return }
-        updatesTask = Task { [weak self] in
-            for await update in Transaction.updates {
-                if case .verified(let transaction) = update { await transaction.finish() }
-                await self?.refresh()
+        guard !started else { return }
+        started = true
+        if fixed == nil {
+            updatesTask = Task { [weak self] in
+                for await update in Transaction.updates {
+                    if case .verified(let transaction) = update { await transaction.finish() }
+                    await self?.refresh()
+                }
             }
         }
         Task { await refresh() }
     }
 
     /// 重新读一遍权益（回前台、买完、恢复购买之后）。过期不会产生交易，所以回前台要读。
+    /// 免费体验期也在这里重新判定，而且排在权益之前：权益读出来时已经知道还在不在体验期。
     func refresh() async {
+        if let evaluateTrial {
+            // 要读钥匙串，不占主线程。
+            trial = await Task.detached { evaluateTrial() }.value
+            resumeWaitersIfResolved()
+        }
         guard fixed == nil else { return }
         var best: (id: String, expires: Date?)?
         for await entitlement in Transaction.currentEntitlements {
@@ -116,9 +169,7 @@ final class SubscriptionStore {
     /// 测试用：直接给一个状态（等同读到了这样的权益）。
     func apply(_ newStatus: Status) {
         status = newStatus
-        let waiters = resolvedWaiters
-        resolvedWaiters = []
-        waiters.forEach { $0.resume() }
+        resumeWaitersIfResolved()
         if isSubscribed, let action = pendingAction {
             pendingAction = nil
             paywallPresented = false
@@ -126,13 +177,23 @@ final class SubscriptionStore {
         }
     }
 
-    /// 等到权益读出来（启动时恢复上次的标签要先知道能不能连）。
+    /// 权益和体验期都判定出来了。
+    private var isResolved: Bool { status != .unknown && (evaluateTrial == nil || trial != nil) }
+
+    private func resumeWaitersIfResolved() {
+        guard isResolved else { return }
+        let waiters = resolvedWaiters
+        resolvedWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    /// 等到权益和体验期都判定出来（启动时恢复上次的标签要先知道能不能连）。
     func waitUntilResolved() async {
-        guard status == .unknown else { return }
+        guard !isResolved else { return }
         await withCheckedContinuation { resolvedWaiters.append($0) }
     }
 
-    /// 门禁：订阅中（或还没读出来）就直接做；否则弹订阅页，买成功后接着做。返回是否已经放行。
+    /// 门禁：订阅中、免费体验中（或还没读出来）就直接做；否则弹订阅页，买成功后接着做。返回是否已经放行。
     @discardableResult
     func require(_ action: @escaping () -> Void) -> Bool {
         if isEntitled {

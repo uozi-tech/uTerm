@@ -31,6 +31,8 @@ struct HostsScreen: View {
     @State private var afterDismiss = MAfterDismiss()
     /// 工具栏「标签页 N」的 N（0 = 不显示）。由 `WorkspaceReturnTracker` 在工作区滑完之后才改，见那里。
     @State private var returnTabs = 0
+    /// 「免费体验还剩 N 天」的提示上次被关掉的时间（秒，0 = 没关过）。
+    @AppStorage(DefaultsKey.freeTrialReminderDismissedAt) private var trialReminderDismissedAt = 0.0
 
     /// 不超过这么多台时不用懒加载（为什么见 `MCardList.lazy`）。更多时卡片全部常驻太贵，仍走懒加载。
     static let eagerHostLimit = 120
@@ -77,6 +79,19 @@ struct HostsScreen: View {
                 .padding(.horizontal, 16)
 
                 RemoteMacSection()
+
+                // 免费体验的最后几天提示一次，关掉后当天不再出现。订阅了的人没有 `.trial` 这个状态。
+                if case .trial(let daysLeft) = subscriptions?.access,
+                   FreeTrial.showsReminder(state: .active(daysLeft: daysLeft),
+                                           dismissedAt: trialReminderDismissedAt > 0
+                                               ? Date(timeIntervalSince1970: trialReminderDismissedAt) : nil,
+                                           now: Date()) {
+                    FreeTrialReminderCard(daysLeft: daysLeft,
+                                          onSubscribe: { subscriptions?.paywallPresented = true },
+                                          onDismiss: { trialReminderDismissedAt = Date().timeIntervalSince1970 })
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 16)
+                }
 
                 // 体验主机：没有主机时始终显示。有主机后只给没订阅的人留在「全部」里（同步来的主机要订阅才能连，
                 // 体验主机是他们唯一能用的）；订阅了又有主机就不再显示。权益还没读出来时按已订阅算，免得卡片闪一下又消失。

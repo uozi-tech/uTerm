@@ -110,6 +110,8 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.fileBrowserSortAscending, "fileBrowser.sortAscending"),
         (DefaultsKey.fileBrowserFoldersFirst, "fileBrowser.foldersFirst"),
         (DefaultsKey.fileBrowserShowHidden, "fileBrowser.showHidden"),
+        (DefaultsKey.freeTrialLocalRecord, "subscription.freeTrial.record"),
+        (DefaultsKey.freeTrialReminderDismissedAt, "subscription.freeTrial.reminderDismissedAt"),
         // 调试开关
         (DefaultsKey.sshTimingProbe, "sshTimingProbe"),
         (DefaultsKey.remoteDebugOpenDesktop, "RemoteDebugOpenDesktop"),
@@ -118,6 +120,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.remoteDebugPathMatrix, "RemoteDebugPathMatrix"),
         (DefaultsKey.debugLayoutDiagnostics, "debug.layoutDiagnostics"),
         (DefaultsKey.subscriptionOverride, "UTermSubscriptionOverride"),
+        (DefaultsKey.freeTrialOverride, "UTermTrialOverride"),
         (DefaultsKey.ghosttySyncDrawDuringScroll, "GhosttySyncDrawDuringScroll"),
         // 系统定义
         (DefaultsKey.appleActionOnDoubleClick, "AppleActionOnDoubleClick"),
