@@ -61,7 +61,7 @@ nonisolated enum ConsoleCopy {
 
     /// 有争议、没有选项的项，按钮上面那一行：为什么没有「批准」、接下来会怎样。
     static var contestedItem: String {
-        String(localized: "验证有争议，暂时不能批准。Claude 核实清楚后会解除，「批准」就会出现；你也可以在聊天里说明，或者改措辞、跳过。",
+        String(localized: "验证有争议，暂时不能批准。Claude 核实清楚后会解除，「批准」就会出现；你也可以点「其他」写下想法，或者跳过。",
                comment: "计划卡片：有争议的项（没有选项）上的说明")
     }
 
@@ -128,9 +128,9 @@ nonisolated enum ConsoleCopy {
         String(localized: "选了「\(label)」", comment: "计划卡片：选过的选项")
     }
 
-    /// 选项最后那一行「其他」：不按 Claude 给的选项，自己写怎么处理。和文件权限、网络类型的「其他」不是一个意思，单独一个键。
+    /// 「其他」：不批准、不按 Claude 给的选项，自己写怎么处理（要选的项是选项最后一行，别的项是「跳过」左边的按钮）。和文件权限、网络类型的「其他」不是一个意思，单独一个键。
     static var otherOption: String {
-        String(localized: "console.plan.other", defaultValue: "其他", comment: "计划卡片：选项最后一行，点了自己写怎么处理这一项")
+        String(localized: "console.plan.other", defaultValue: "其他", comment: "计划卡片：选项最后一行或按钮，点了自己写怎么处理这一项")
     }
 
     /// 「其他」下面那一行，也是输入框的标题。
@@ -168,7 +168,7 @@ nonisolated enum ConsoleCopy {
     }
 }
 
-/// 改措辞的规矩（两端的编辑框共用）。
+/// 旧版设备「改措辞」（`plan_action` 的 `edit`）的规矩；现在的卡片上是「其他」，不再直接改草稿。
 nonisolated enum ConsoleDraftEdit {
     /// 能不能交给 Claude：空的不交；和原来一字不差（只差首尾空白）的也不交——那不是改措辞，像是在找「批准」
     ///（2026-12-03 #2178：有争议的项没有批准按钮，原样交了一次）。

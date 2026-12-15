@@ -435807,6 +435807,113 @@
         }
       }
     },
+    "验证有争议，暂时不能批准。Claude 核实清楚后会解除，「批准」就会出现；你也可以点「其他」写下想法，或者跳过。" : {
+      "comment" : "计划卡片：有争议的项（没有选项）上的说明",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التحقق محل خلاف، لذا لا يمكن الموافقة بعد. بعد أن يتحقق Claude يُزال الخلاف ويظهر «موافقة». يمكنك أيضًا النقر على «غير ذلك» لكتابة ما تريده أو التخطي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Überprüfung ist strittig, daher kann noch nicht genehmigt werden. Sobald Claude es geprüft hat, wird die Markierung aufgehoben und „Genehmigen“ erscheint. Du kannst auch auf „Etwas anderes“ klicken und schreiben, was du möchtest, oder überspringen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verification is contested, so this can't be approved yet. Once Claude has checked it, the flag is cleared and “Approve” appears. You can also choose “Other” to write what you want, or skip it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La verificación está en disputa, así que aún no se puede aprobar. Cuando Claude lo compruebe, se quitará la marca y aparecerá «Aprobar». También puedes elegir «Otra opción» para escribir lo que quieres u omitirlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La vérification est contestée : impossible d’approuver pour l’instant. Une fois que Claude aura vérifié, la mention sera levée et « Approuver » apparaîtra. Vous pouvez aussi choisir « Autre » pour écrire ce que vous souhaitez, ou ignorer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La verifica è contestata, quindi non si può ancora approvare. Quando Claude avrà controllato, il segnale verrà rimosso e comparirà «Approva». Puoi anche scegliere «Altro» per scrivere cosa vuoi, oppure saltare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検証に異論があるため、まだ承認できません。Claude が確認し終えると解除され、「承認」が表示されます。「その他」で考えを書くか、スキップすることもできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검증에 이견이 있어 아직 승인할 수 없습니다. Claude가 확인을 마치면 해제되고 ‘승인’이 나타납니다. ‘기타’를 눌러 생각을 적거나 건너뛸 수도 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificatie is betwist, dus goedkeuren kan nog niet. Zodra Claude het heeft gecontroleerd, verdwijnt de markering en verschijnt ‘Goedkeuren’. Je kunt ook ‘Iets anders’ kiezen en opschrijven wat je wilt, of overslaan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weryfikacja jest sporna, więc nie można jeszcze zatwierdzić. Gdy Claude to sprawdzi, oznaczenie zniknie i pojawi się „Zatwierdź”. Możesz też wybrać „Inne” i napisać, czego chcesz, albo pominąć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A verificação está contestada, então ainda não dá para aprovar. Quando o Claude verificar, a marcação sai e “Aprovar” aparece. Você também pode escolher “Outra opção” para escrever o que quer, ou pular."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверка оспаривается, поэтому одобрить пока нельзя. Когда Claude всё проверит, отметка снимется и появится «Одобрить». Можно также выбрать «Другое» и написать, чего вы хотите, или пропустить."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifieringen är ifrågasatt, så det går inte att godkänna än. När Claude har kontrollerat det tas markeringen bort och ”Godkänn” visas. Du kan också välja ”Annat” och skriva vad du vill, eller hoppa över."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doğrulama tartışmalı, bu yüzden henüz onaylanamaz. Claude kontrol edince işaret kalkar ve “Onayla” görünür. Ayrıca “Diğer”i seçip ne istediğinizi yazabilir veya atlayabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірку оскаржено, тому схвалити поки не можна. Коли Claude усе перевірить, позначку буде знято й з’явиться «Схвалити». Також можна вибрати «Інше» й написати, чого ви хочете, або пропустити."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xác minh đang có mâu thuẫn nên chưa thể phê duyệt. Khi Claude kiểm tra xong, đánh dấu sẽ được gỡ và nút “Phê duyệt” sẽ xuất hiện. Bạn cũng có thể chọn “Khác” để viết điều bạn muốn, hoặc bỏ qua."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證有爭議，暫時不能批准。Claude 核實清楚後會解除，「批准」就會出現；你也可以點「其他」寫下想法，或者略過。"
+          }
+        }
+      }
+    },
     "验证有争议，暂时不能选。Claude 核实清楚后会解除；你也可以在聊天里说明，或者跳过。" : {
       "comment" : "计划卡片：有争议的项，选项按钮不能按",
       "localizations" : {
