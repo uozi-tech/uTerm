@@ -112,6 +112,10 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         /// 要选的计划项不按选项、自己写怎么处理（`item` 卡片那条记录的 id、`key` 哪一项、`text` 写的答复）。
         /// 单独一个动作而不是 `planAction` 的一种：旧版 Mac 不认，回「更新 Mac」。
         case answer
+        /// 把排着的一条（`item`）插进 Claude 正在做的这一轮。旧版 Mac 不认，回「更新 Mac」。
+        case steer
+        /// 停下 Claude 正在做的这一轮，排着的一条（`item`）马上交给它。旧版 Mac 不认，回「更新 Mac」。
+        case interrupt
     }
 
     var requestID: UUID

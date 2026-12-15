@@ -650,8 +650,22 @@ private struct MobileConsoleUserMessage: View {
                     .mContextMenu(preview: RoundedRectangle(cornerRadius: 16, style: .continuous)) { menu }
             }
             MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
+            if item.isQueued {
+                // 排着的时候一直显示：要不要插进这一轮、打断，正是这时候决定。
+                HStack(spacing: 14) {
+                    if item.attachments.isEmpty {
+                        Button(ConsoleCopy.steerMessage) { Task { await chat.steer(item: item) } }
+                            .accessibilityHint(ConsoleCopy.steerHelp)
+                    }
+                    Button(ConsoleCopy.interruptMessage) { Task { await chat.interrupt(item: item) } }
+                        .accessibilityHint(ConsoleCopy.interruptHelp)
+                }
+                .font(M.sans(13, weight: .medium)).foregroundStyle(M.accent)
+                .buttonStyle(.plain)
+            }
             HStack(spacing: 4) {
-                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
+                                                       steered: item.steered) {
                     HStack(spacing: 3) {
                         Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
                         if delivery.showsText { Text(delivery.text) }

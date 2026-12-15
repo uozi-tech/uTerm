@@ -53626,6 +53626,113 @@
         }
       }
     },
+    "Claude 正停在终端里等确认，这条插不进去，等这一轮做完再交给它" : {
+      "comment" : "控制台聊天：引导失败，Claude 在终端里等一个确认（敲字会落进确认框）",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينتظر Claude تأكيدًا في الطرفية، لذا لا يمكن إضافة هذه الرسالة الآن. ستُرسل عند انتهاء هذه الجولة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wartet im Terminal auf eine Bestätigung, daher kann die Nachricht jetzt nicht hinzugefügt werden. Sie wird nach diesem Durchgang gesendet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is waiting for a confirmation in the terminal, so this can't be added now. It will be sent when this turn ends."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude espera una confirmación en el terminal, así que no se puede añadir ahora. Se enviará cuando termine este turno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude attend une confirmation dans le terminal : ce message ne peut pas être ajouté maintenant. Il sera envoyé à la fin de ce tour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude attende una conferma nel terminale, quindi ora non si può aggiungere. Verrà inviato alla fine di questo turno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude がターミナルで確認を待っているため、今は追加できません。このターンが終わったら渡します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 터미널에서 확인을 기다리고 있어 지금은 넣을 수 없습니다. 이번 턴이 끝나면 전달합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wacht in de terminal op een bevestiging, dus dit kan nu niet worden toegevoegd. Het wordt verstuurd als deze beurt klaar is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude czeka na potwierdzenie w terminalu, więc nie można tego teraz dodać. Zostanie wysłane po zakończeniu tej tury."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude está aguardando uma confirmação no terminal, então não dá para adicionar agora. Será enviada quando este turno terminar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ждёт подтверждения в терминале, поэтому сейчас добавить нельзя. Сообщение будет отправлено, когда этот ход закончится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude väntar på en bekräftelse i terminalen, så det går inte att lägga till nu. Det skickas när omgången är klar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude terminalde bir onay bekliyor, bu yüzden şimdi eklenemez. Bu tur bitince gönderilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude чекає підтвердження в терміналі, тому зараз додати не можна. Повідомлення буде надіслано, коли цей хід завершиться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude đang chờ xác nhận trong terminal nên chưa thêm được. Tin sẽ được gửi khi lượt này kết thúc."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 正停在終端機裡等確認，這則插不進去，等這一輪做完再交給它"
+          }
+        }
+      }
+    },
     "Claude 看过原来的，已告诉它以改过的为准" : {
       "comment" : "控制台聊天：已编辑的消息，改之前 Claude 已经看过",
       "localizations" : {
@@ -81464,6 +81571,113 @@
         }
       }
     },
+    "不等 Claude 做完，现在就把这条交给它，它边做边调整" : {
+      "comment" : "控制台聊天：「插进这一轮」按钮的说明",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعطِ هذه الرسالة إلى Claude الآن بدلًا من الانتظار، ليعدّل عمله أثناء التنفيذ"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude diese Nachricht jetzt geben, statt zu warten, damit es während der Arbeit nachjustiert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Give this to Claude now instead of waiting, so it can adjust while it works"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dar este mensaje a Claude ahora en lugar de esperar, para que se ajuste mientras trabaja"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Donner ce message à Claude maintenant, sans attendre, pour qu’il s’ajuste en cours de route"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dai subito questo messaggio a Claude invece di aspettare, così si adegua mentre lavora"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude が終わるのを待たずに今すぐ渡し、作業しながら調整してもらいます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 끝날 때까지 기다리지 않고 지금 전달해 작업하면서 조정하게 합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geef dit bericht nu aan Claude in plaats van te wachten, zodat het zich tijdens het werk kan aanpassen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przekaż tę wiadomość Claude teraz, zamiast czekać, aby dostosował się w trakcie pracy"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entregar esta mensagem ao Claude agora, sem esperar, para que ele se ajuste enquanto trabalha"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Передать сообщение Claude сейчас, не дожидаясь, чтобы он учёл его по ходу работы"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ge Claude meddelandet nu i stället för att vänta, så att den kan anpassa sig medan den arbetar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beklemeden bu mesajı Claude’a şimdi ver, çalışırken uyum sağlasın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Передати повідомлення Claude зараз, не чекаючи, щоб він урахував його під час роботи"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đưa tin này cho Claude ngay thay vì chờ, để Claude điều chỉnh trong khi làm"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不等 Claude 做完，現在就把這則交給它，它邊做邊調整"
+          }
+        }
+      }
+    },
     "不经 VPN" : {
       "localizations" : {
         "ar" : {
@@ -103473,6 +103687,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "修改解鎖密碼…"
+          }
+        }
+      }
+    },
+    "停下 Claude 正在做的事，马上把这条交给它" : {
+      "comment" : "控制台聊天：「打断」按钮的说明",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أوقف ما يفعله Claude وأعطه هذه الرسالة فورًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude stoppen und ihm diese Nachricht sofort geben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop what Claude is doing and give it this message right away"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detener lo que hace Claude y darle este mensaje de inmediato"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrêter Claude et lui donner ce message immédiatement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ferma Claude e dagli subito questo messaggio"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude の作業を止めて、すぐにこのメッセージを渡します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 하던 일을 멈추고 이 메시지를 바로 전달합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop wat Claude doet en geef het dit bericht meteen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatrzymaj Claude i od razu przekaż mu tę wiadomość"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar o que o Claude está fazendo e entregar esta mensagem imediatamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановить Claude и сразу передать ему это сообщение"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppa det Claude gör och ge den meddelandet direkt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude’un yaptığını durdur ve bu mesajı hemen ver"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зупинити Claude і одразу передати йому це повідомлення"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dừng việc Claude đang làm và đưa tin này cho Claude ngay"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停下 Claude 正在做的事，馬上把這則交給它"
           }
         }
       }
@@ -185328,6 +185649,113 @@
         }
       }
     },
+    "已打断 Claude 正在做的事，排着的消息马上交给它" : {
+      "comment" : "控制台聊天：用户在排着的消息上按了「打断」，App 在终端里按了 Esc",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تمت مقاطعة Claude. ستُرسل رسائلك المنتظرة إليه الآن"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wurde unterbrochen. Deine wartenden Nachrichten gehen jetzt an Claude"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrupted Claude. Your queued messages go to it now"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se interrumpió a Claude. Tus mensajes en cola se le entregan ahora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude a été interrompu. Vos messages en attente lui sont transmis maintenant"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude è stato interrotto. I messaggi in coda gli vengono consegnati ora"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude の作業を中断しました。待機中のメッセージをすぐに渡します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude의 작업을 중단했습니다. 대기 중인 메시지를 바로 전달합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is onderbroken. Je wachtende berichten gaan nu naar Claude"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przerwano Claude. Wiadomości z kolejki trafią do niego teraz"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude foi interrompido. Suas mensagens na fila serão entregues agora"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude прерван. Сообщения из очереди передаются ему сейчас"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude avbröts. Dina köade meddelanden skickas till den nu"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude kesildi. Sıradaki mesajların şimdi iletiliyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude перервано. Повідомлення з черги передаються йому зараз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã ngắt Claude. Tin đang chờ sẽ được đưa cho Claude ngay"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已打斷 Claude 正在做的事，排著的訊息馬上交給它"
+          }
+        }
+      }
+    },
     "已执行" : {
       "comment" : "计划项状态",
       "localizations" : {
@@ -186599,6 +187027,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已授權"
+          }
+        }
+      }
+    },
+    "已插进 Claude 正在做的这一轮" : {
+      "comment" : "控制台聊天：消息经引导敲进了终端、交给了正在做事的 Claude",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُضيفت إلى جولة Claude الحالية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu Claudes aktuellem Durchgang hinzugefügt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added to Claude's current turn"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadido al turno actual de Claude"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouté au tour en cours de Claude"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiunto al turno corrente di Claude"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude の現在のターンに追加済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude의 현재 턴에 추가됨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toegevoegd aan de huidige beurt van Claude"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodano do bieżącej tury Claude"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionada ao turno atual do Claude"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавлено в текущий ход Claude"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillagt i Claudes pågående omgång"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude’un mevcut turuna eklendi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додано до поточного ходу Claude"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã thêm vào lượt hiện tại của Claude"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已插入 Claude 正在做的這一輪"
           }
         }
       }
@@ -192904,6 +193439,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "含私密金鑰的 .p12 檔案"
+          }
+        }
+      }
+    },
+    "带附件的消息不能插进 Claude 正在做的这一轮，可以打断后再交" : {
+      "comment" : "控制台聊天：引导带附件的消息",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن إضافة رسالة بمرفقات إلى جولة Claude الحالية. قاطِع بدلًا من ذلك لإرسالها الآن."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nachrichten mit Anhängen können nicht zum aktuellen Durchgang hinzugefügt werden. Unterbrich stattdessen, um sie jetzt zu senden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages with attachments can't be added to Claude's current turn. Interrupt instead to send it now."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los mensajes con adjuntos no se pueden añadir al turno actual. Interrumpe para enviarlo ahora."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les messages avec pièces jointes ne peuvent pas être ajoutés au tour en cours. Interrompez plutôt pour l’envoyer maintenant."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I messaggi con allegati non possono essere aggiunti al turno corrente. Interrompi per inviarlo subito."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添付ファイル付きのメッセージは現在のターンに追加できません。中断すればすぐに渡せます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첨부 파일이 있는 메시지는 현재 턴에 넣을 수 없습니다. 중단하면 바로 전달할 수 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Berichten met bijlagen kunnen niet aan de huidige beurt worden toegevoegd. Onderbreek om het nu te versturen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiadomości z załącznikami nie można dodać do bieżącej tury. Przerwij, aby wysłać ją teraz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensagens com anexos não podem ser adicionadas ao turno atual. Interrompa para enviá-la agora."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщение с вложениями нельзя добавить в текущий ход. Прервите Claude, чтобы отправить его сейчас."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meddelanden med bilagor kan inte läggas till i den pågående omgången. Avbryt i stället för att skicka det nu."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekli mesajlar mevcut tura eklenemez. Şimdi göndermek için kesmeyi kullan."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повідомлення з вкладеннями не можна додати до поточного ходу. Перервіть Claude, щоб надіслати його зараз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể thêm tin có tệp đính kèm vào lượt hiện tại. Hãy ngắt để gửi ngay."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帶附件的訊息不能插入 Claude 正在做的這一輪，可以打斷後再交"
           }
         }
       }
@@ -209609,6 +210251,113 @@
         }
       }
     },
+    "打断" : {
+      "comment" : "控制台聊天：排着的消息，停下 Claude 正在做的事、马上交这条",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مقاطعة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unterbrechen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrupt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrumpir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrompre"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrompi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中断"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중단"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onderbreken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przerwij"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interromper"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прервать"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avbryt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kes"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перервати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ngắt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打斷"
+          }
+        }
+      }
+    },
     "执行" : {
       "comment" : "文件权限",
       "localizations" : {
@@ -221219,6 +221968,327 @@
         }
       }
     },
+    "控制台的终端不在" : {
+      "comment" : "控制台聊天：打断 / 引导时控制台没有在跑的终端",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "طرفية وحدة التحكم لا تعمل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Terminal der Konsole läuft nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The console's terminal isn't running"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El terminal de la consola no se está ejecutando"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le terminal de la console n’est pas en cours d’exécution"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il terminale della console non è in esecuzione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールのターミナルが起動していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔의 터미널이 실행 중이 아닙니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De terminal van de console draait niet"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal konsoli nie działa"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O terminal do console não está em execução"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Терминал консоли не запущен"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolens terminal körs inte"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolun terminali çalışmıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Термінал консолі не запущено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal của bảng điều khiển không chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主控台的終端機不在"
+          }
+        }
+      }
+    },
+    "控制台的终端不在，这条没能交给 Claude，请重新发送" : {
+      "comment" : "控制台聊天：引导时桥接已经交出这条，但终端不在、没敲进去",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "طرفية وحدة التحكم لا تعمل، لذا لم تُسلَّم الرسالة إلى Claude. أرسلها مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Terminal der Konsole läuft nicht, daher wurde die Nachricht nicht an Claude übergeben. Sende sie erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The console's terminal isn't running, so this wasn't given to Claude. Send it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El terminal de la consola no se está ejecutando, así que no se entregó a Claude. Envíalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le terminal de la console n’est pas en cours d’exécution : ce message n’a pas été transmis à Claude. Renvoyez-le."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il terminale della console non è in esecuzione, quindi il messaggio non è stato consegnato a Claude. Invialo di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールのターミナルが起動していないため、Claude に渡せませんでした。もう一度送信してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔의 터미널이 실행 중이 아니어서 Claude에게 전달하지 못했습니다. 다시 보내 주세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De terminal van de console draait niet, dus dit is niet aan Claude gegeven. Verstuur het opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal konsoli nie działa, więc wiadomość nie trafiła do Claude. Wyślij ją ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O terminal do console não está em execução, então a mensagem não foi entregue ao Claude. Envie de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Терминал консоли не запущен, поэтому сообщение не передано Claude. Отправьте его ещё раз."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolens terminal körs inte, så meddelandet gavs inte till Claude. Skicka det igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolun terminali çalışmadığı için mesaj Claude’a iletilemedi. Yeniden gönder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Термінал консолі не запущено, тому повідомлення не передано Claude. Надішліть його ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal của bảng điều khiển không chạy nên tin này chưa được đưa cho Claude. Hãy gửi lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主控台的終端機不在，這則沒能交給 Claude，請重新傳送"
+          }
+        }
+      }
+    },
+    "控制台里跑的还是旧版桥接，不能插进这一轮。重启控制台后再试，或者先打断。" : {
+      "comment" : "控制台聊天：桥接太旧，不认引导",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تزال وحدة التحكم تشغّل جسرًا أقدم لا يمكنه الإضافة إلى الجولة الحالية. أعد تشغيل وحدة التحكم وحاول مرة أخرى، أو قاطِع بدلًا من ذلك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Konsole verwendet noch eine ältere Brücke, die nichts zum aktuellen Durchgang hinzufügen kann. Starte die Konsole neu und versuche es erneut, oder unterbrich stattdessen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The console is still running an older bridge that can't add to the current turn. Restart the console and try again, or interrupt instead."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La consola aún ejecuta un puente antiguo que no puede añadir al turno actual. Reinicia la consola e inténtalo de nuevo, o interrumpe."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La console utilise encore une ancienne passerelle qui ne peut pas ajouter au tour en cours. Redémarrez la console et réessayez, ou interrompez plutôt."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La console usa ancora un bridge precedente che non può aggiungere al turno corrente. Riavvia la console e riprova, oppure interrompi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールでは古いブリッジが動いているため、現在のターンに追加できません。コンソールを再起動してからやり直すか、中断してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔에서 이전 버전의 브리지가 실행 중이라 현재 턴에 넣을 수 없습니다. 콘솔을 다시 시작한 뒤 시도하거나 먼저 중단하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De console gebruikt nog een oudere brug die niets aan de huidige beurt kan toevoegen. Herstart de console en probeer opnieuw, of onderbreek."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsola używa jeszcze starszego mostu, który nie potrafi dodawać do bieżącej tury. Uruchom konsolę ponownie i spróbuj jeszcze raz albo przerwij."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O console ainda usa uma ponte antiga que não consegue adicionar ao turno atual. Reinicie o console e tente de novo, ou interrompa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В консоли работает старый мост, который не умеет добавлять в текущий ход. Перезапустите консоль и повторите или прервите Claude."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolen kör fortfarande en äldre brygga som inte kan lägga till i den pågående omgången. Starta om konsolen och försök igen, eller avbryt i stället."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsol hâlâ mevcut tura ekleme yapamayan eski bir köprü çalıştırıyor. Konsolu yeniden başlatıp tekrar dene ya da kes."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У консолі працює старий міст, який не вміє додавати до поточного ходу. Перезапустіть консоль і спробуйте ще раз або перервіть Claude."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bảng điều khiển vẫn chạy cầu nối cũ, không thêm được vào lượt hiện tại. Khởi động lại bảng điều khiển rồi thử lại, hoặc ngắt."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主控台裡跑的還是舊版橋接，不能插入這一輪。重新啟動主控台後再試，或者先打斷。"
+          }
+        }
+      }
+    },
     "控制我的 Mac 上的终端" : {
       "localizations" : {
         "ar" : {
@@ -222412,6 +223482,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提問"
+          }
+        }
+      }
+    },
+    "插进这一轮" : {
+      "comment" : "控制台聊天：排着的消息，现在就交给 Claude 正在做的这一轮（引导）",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضِف إلى هذه الجولة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu diesem Durchgang hinzufügen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add to This Turn"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir a este turno"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter à ce tour"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi a questo turno"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターンに追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 턴에 추가"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aan deze beurt toevoegen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj do tej tury"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar a este turno"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить в этот ход"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg till i den här omgången"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu tura ekle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати до цього ходу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thêm vào lượt này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "插入這一輪"
           }
         }
       }
@@ -348866,7 +350043,6 @@
       }
     },
     "输入域名或 IP，不含端口。请先在目标 Mac 的「远程控制」中允许本设备自定义直连。留空可移除地址。" : {
-      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -367661,6 +368837,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這則訊息已無法再編輯或收回"
+          }
+        }
+      }
+    },
+    "这条消息已经不在排队了" : {
+      "comment" : "控制台聊天：引导 / 打断时这条已经交给 Claude 了",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم تعد هذه الرسالة في قائمة الانتظار"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Nachricht wartet nicht mehr"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This message is no longer queued"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este mensaje ya no está en cola"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce message n’est plus en attente"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo messaggio non è più in coda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このメッセージはもう待機中ではありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 메시지는 더 이상 대기 중이 아닙니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit bericht staat niet meer in de wachtrij"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta wiadomość nie czeka już w kolejce"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta mensagem não está mais na fila"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это сообщение больше не в очереди"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meddelandet står inte längre i kö"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu mesaj artık sırada değil"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це повідомлення більше не в черзі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tin này không còn trong hàng chờ"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這則訊息已經不在排隊了"
           }
         }
       }

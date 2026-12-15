@@ -519,6 +519,52 @@ def main():
     rev.bridge.deliver(revision("x1", "delete"))
     check(len(rev_notes()) == 3 and rev.bridge.held == [], "revisions without an id or with an unknown action are dropped")
 
+    # steer (bridge 6): a held message goes into the running turn, typed by uTerm, only while
+    # Claude works on its main turn (a prompt on screen would take the keypresses)
+    steer_recorder = Recorder()
+    st = Harness(bridge_module, steer_recorder, inbox)
+    st_state = {"status": "busy", "statusUpdatedAt": 1000}
+    st.bridge.session_record = lambda: dict(st_state)
+
+    def steers():
+        return [p for p in steer_recorder.posts if p.get("kind") == "steer"]
+
+    def st_notes():
+        return [m for m in st.messages() if m.get("method") == "notifications/claude/channel"]
+    st.bridge.deliver({"kind": "message", "messageID": "s1", "text": "also look at #2226", "sentAt": "x"})
+    st.bridge.deliver({"kind": "message", "messageID": "s2", "text": "and this", "sentAt": "x",
+                       "attachments": [{"id": "f1", "name": "a.txt", "kind": "file"}]})
+    st.bridge.deliver({"kind": "message_steer", "messageID": "s1"})
+    check(steers() == [{"kind": "steer", "replyTo": "s1", "status": "steer"}]
+          and [e["messageID"] for e in st.bridge.held] == ["s2"], "busy: steered out of the queue, uTerm types it")
+    st.bridge.deliver({"kind": "message_steer", "messageID": "s2"})
+    check(steers()[-1] == {"kind": "steer", "replyTo": "s2", "status": "blocked"} and len(st.bridge.held) == 1,
+          "a message with attachments cannot be typed: stays held")
+    st.bridge.deliver({"kind": "message", "messageID": "s3", "text": "wait", "sentAt": "x"})
+    st_state["status"] = "waiting"
+    st.bridge.deliver({"kind": "message_steer", "messageID": "s3"})
+    check(steers()[-1] == {"kind": "steer", "replyTo": "s3", "status": "blocked"}
+          and [e["messageID"] for e in st.bridge.held] == ["s2", "s3"], "a prompt waits on an answer: stays held")
+    st.bridge.deliver({"kind": "message_steer", "messageID": "gone"})
+    check(len(steers()) == 3, "a message no longer held is ignored (it went out already)")
+    st_state["status"] = "idle"
+    st.bridge.deliver({"kind": "message_steer", "messageID": "s3"})
+    check(len(steers()) == 3 and st_notes() and st_notes()[0]["params"]["content"] == "and this",
+          "ready: no steer, the queue goes out as usual")
+    check(st_notes()[0]["params"]["content"] != "also look at #2226" and all(
+        n["params"]["meta"].get("message_id") != "s1" for n in st_notes()), "the steered one is never delivered twice")
+
+    class FailingRecorder(Recorder):
+        def post(self, post, fds=None):
+            if post.get("kind") == "steer":
+                raise OSError("gone")
+            super().post(post, fds)
+    sf = Harness(bridge_module, FailingRecorder(), inbox)
+    sf.bridge.session_record = lambda: {"status": "busy", "statusUpdatedAt": 1000}
+    sf.bridge.deliver({"kind": "message", "messageID": "f1", "text": "x", "sentAt": "x"})
+    sf.bridge.deliver({"kind": "message_steer", "messageID": "f1"})
+    check([e["messageID"] for e in sf.bridge.held] == ["f1"], "uTerm did not hear the steer: it stays held")
+
     # compact: Claude cannot run /compact itself; uTerm types it once the turn that asked has ended
     comp_recorder = Recorder()
     comp = Harness(bridge_module, comp_recorder, inbox)

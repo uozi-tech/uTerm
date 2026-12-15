@@ -719,7 +719,23 @@ private struct ConsoleUserMessage: View {
                     .opacity(hovering ? 1 : 0)
                     .padding(.trailing, 4)
                 }
-                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt) {
+                if item.isQueued {
+                    // 排着的时候一直显示（不等悬停）：要不要插进这一轮、打断，正是这时候决定。
+                    HStack(spacing: 8) {
+                        if hub.canSteer(item) {
+                            Button(ConsoleCopy.steerMessage) { try? hub.steer(messageID: item.id) }
+                                .help(ConsoleCopy.steerHelp)
+                        }
+                        Button(ConsoleCopy.interruptMessage) { try? hub.interrupt(messageID: item.id) }
+                            .help(ConsoleCopy.interruptHelp)
+                    }
+                    .buttonStyle(.udPlain)
+                    .foregroundStyle(UD.accent)
+                    .disabled(hub.pendingSteers.contains(item.id))
+                    .padding(.trailing, 4)
+                }
+                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
+                                                       steered: item.steered) {
                     HStack(spacing: 3) {
                         Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
                         if delivery.showsText { Text(delivery.text) }

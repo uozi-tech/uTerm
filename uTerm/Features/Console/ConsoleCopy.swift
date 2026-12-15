@@ -69,6 +69,15 @@ nonisolated enum ConsoleCopy {
 
     static var editMessage: String { String(localized: "编辑", comment: "控制台聊天：改自己发过的一条消息") }
     static var recallMessage: String { String(localized: "撤回", comment: "控制台聊天：撤回自己发过的一条消息") }
+    /// 排着的消息上的两个按钮。
+    static var steerMessage: String { String(localized: "插进这一轮", comment: "控制台聊天：排着的消息，现在就交给 Claude 正在做的这一轮（引导）") }
+    static var steerHelp: String {
+        String(localized: "不等 Claude 做完，现在就把这条交给它，它边做边调整", comment: "控制台聊天：「插进这一轮」按钮的说明")
+    }
+    static var interruptMessage: String { String(localized: "打断", comment: "控制台聊天：排着的消息，停下 Claude 正在做的事、马上交这条") }
+    static var interruptHelp: String {
+        String(localized: "停下 Claude 正在做的事，马上把这条交给它", comment: "控制台聊天：「打断」按钮的说明")
+    }
     static var editTitle: String { String(localized: "编辑消息", comment: "控制台聊天：改消息的编辑框标题") }
     static var saveEdit: String { String(localized: "保存", comment: "控制台聊天：改消息的编辑框，确认改动") }
 
@@ -106,8 +115,14 @@ nonisolated enum ConsoleCopy {
 
     /// 用户消息下面时间旁的那一点状态。nil = 不显示（Claude 的消息；旧桥接只知道取没取走、取走了就不显示）。
     /// `showsText` 为 false 时只画图标、文字作提示。
-    static func delivery(delivered: Bool?, receipt: String?) -> (symbol: String, text: String, showsText: Bool, tone: Tone)? {
-        switch receipt {
+    static func delivery(delivered: Bool?, receipt: String?, steered: Bool? = nil)
+        -> (symbol: String, text: String, showsText: Bool, tone: Tone)? {
+        if steered == true {
+            return ("arrow.turn.down.right",
+                    String(localized: "已插进 Claude 正在做的这一轮", comment: "控制台聊天：消息经引导敲进了终端、交给了正在做事的 Claude"),
+                    true, .secondary)
+        }
+        return switch receipt {
         case ConsoleWire.Receipt.read:
             ("checkmark", String(localized: "已读", comment: "控制台聊天：消息已经交给 Claude"), true, .secondary)
         case ConsoleWire.Receipt.queued:
