@@ -2,7 +2,7 @@
 
 每个发布版本面向用户的改动。macOS 版是 `uTerm`，iOS / iPadOS 版是 `uTermMobile`，两者版本号前两段一致、各自递增 patch。
 
-## uTermMobile 2.9.1 (build 1989) - 2026-12-15
+## uTermMobile 2.9.1 (build 1992) - 2026-12-15
 
 新功能
 - 首次打开起 14 天免费体验：全部功能可用，不需要先订阅，不自动扣费。
