@@ -71442,7 +71442,114 @@
         }
       }
     },
+    "Provider 协议是公开的，可照文档自行实现，或用 uterm-provider 技能交给 AI。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بروتوكول Provider مفتوح. يمكنك تنفيذه بنفسك وفقًا للوثائق، أو ترك المهمة لـ AI باستخدام مهارة uterm-provider."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Provider-Protokoll ist offen. Implementiere es anhand der Dokumentation selbst oder überlasse es mit dem uterm-provider-Skill einer KI."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Provider protocol is open. Implement it yourself from the documentation, or let an AI do it with the uterm-provider skill."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El protocolo Provider es abierto. Impleméntalo tú mismo a partir de la documentación o deja que una IA lo haga con la skill uterm-provider."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le protocole Provider est ouvert. Implémentez-le vous-même à partir de la documentation, ou confiez-le à une IA avec la skill uterm-provider."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il protocollo Provider è aperto. Implementalo tu seguendo la documentazione oppure affidalo a un'AI con la skill uterm-provider."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider プロトコルは公開されています。ドキュメントを参考に自分で実装するか、uterm-provider スキルを使って AI に任せることができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 프로토콜은 공개되어 있습니다. 문서를 참고해 직접 구현하거나 uterm-provider 스킬로 AI에게 맡길 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het Provider-protocol is open. Implementeer het zelf aan de hand van de documentatie, of laat een AI het doen met de uterm-provider-skill."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Protokół Provider jest otwarty. Zaimplementuj go samodzielnie na podstawie dokumentacji lub powierz to AI za pomocą umiejętności uterm-provider."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O protocolo Provider é aberto. Implemente-o você mesmo seguindo a documentação ou deixe uma IA fazer isso com a skill uterm-provider."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Протокол Provider открыт. Реализуйте его самостоятельно по документации или поручите это ИИ с помощью навыка uterm-provider."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider-protokollet är öppet. Implementera det själv utifrån dokumentationen, eller låt en AI göra det med färdigheten uterm-provider."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider protokolü açıktır. Belgelere göre kendiniz uygulayabilir veya uterm-provider becerisiyle bu işi yapay zekâya bırakabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Протокол Provider відкритий. Реалізуйте його самостійно за документацією або доручіть це ШІ за допомогою навички uterm-provider."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giao thức Provider là mở. Bạn có thể tự triển khai theo tài liệu hoặc giao cho AI bằng kỹ năng uterm-provider."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 協定是公開的，可依照文件自行實作，或使用 uterm-provider 技能交給 AI。"
+          }
+        }
+      }
+    },
     "Provider 协议是公开的，可照文档自行实现。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -181541,6 +181648,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "排程"
+          }
+        }
+      }
+    },
+    "实现 uTerm Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنفيذ uTerm Provider"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm Provider implementieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implement a uTerm Provider"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implementar un uTerm Provider"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implémenter un uTerm Provider"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implementa un uTerm Provider"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm Provider を実装"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm Provider 구현"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een uTerm Provider implementeren"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implementacja uTerm Provider"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implementar um uTerm Provider"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Реализация uTerm Provider"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Implementera en uTerm Provider"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm Provider uygulama"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Реалізація uTerm Provider"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Triển khai uTerm Provider"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "實作 uTerm Provider"
           }
         }
       }

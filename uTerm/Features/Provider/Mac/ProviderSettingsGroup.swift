@@ -50,7 +50,7 @@ private struct ProviderSettingsContent: View {
                 }))
             }
             SettingsRow(label: String(localized: "协议文档"),
-                        hint: String(localized: "Provider 协议是公开的，可照文档自行实现。")) {
+                        hint: String(localized: "Provider 协议是公开的，可照文档自行实现，或用 uterm-provider 技能交给 AI。")) {
                 UDButton(title: String(localized: "查看文档"), style: .secondary, systemImage: "arrow.up.right") {
                     NSWorkspace.shared.open(ProviderCopy.protocolDocURL)
                 }

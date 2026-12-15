@@ -19,9 +19,13 @@ nonisolated struct SkillDefinition: Sendable {
     /// 「前置见 uterm-run」互相引用，单独触发时模型常漏读前置，故合并。
     static let uTerm = SkillDefinition(slug: "uterm", displayName: String(localized: "uTerm 远程主机"))
 
+    /// 照公开的 Provider 协议写服务端用的：`SKILL.md` 讲实现顺序与容易错的地方，
+    /// `references/protocol.md` 是 `docs/provider-protocol-v1.md` 的原样副本（`SkillDefinitionTests` 核逐字节相同）。
+    static let uTermProvider = SkillDefinition(slug: "uterm-provider", displayName: String(localized: "实现 uTerm Provider"))
+
     /// app 内置的全部 uTerm 技能；安装界面按工具整包装这些技能。必须与仓库 `skills/`
     /// 下的目录一一对应（`SkillDefinitionTests` 校验）。
-    static let catalog: [SkillDefinition] = [.uTerm]
+    static let catalog: [SkillDefinition] = [.uTerm, .uTermProvider]
 
     /// 已并入 `uterm` 的旧技能。uTerm 建过的这些链接在对齐时一并摘掉（新包里已没有它们，
     /// 留着只会悬空），用户自己的同名文件不动。

@@ -140,6 +140,16 @@ final class SkillDefinitionTests: XCTestCase {
                       "出路二：脚本可读，用解释器跑")
     }
 
+    /// 技能里带的协议全文是 `docs/` 那份的副本：装到用户机器上的技能目录读不到仓库的 `docs/`。
+    /// 改协议文档时两份一起改（`cp docs/provider-protocol-v1.md skills/uterm-provider/references/protocol.md`）。
+    func testProviderSkillCarriesTheProtocolDocumentVerbatim() throws {
+        XCTAssertEqual(
+            try repositoryFileData("skills/uterm-provider/references/protocol.md"),
+            try repositoryFileData("docs/provider-protocol-v1.md"),
+            "技能里的协议副本落后于 docs/provider-protocol-v1.md"
+        )
+    }
+
     func testSlugsAreUnique() {
         let slugs = SkillDefinition.catalog.map(\.slug)
         XCTAssertEqual(Set(slugs).count, slugs.count)
