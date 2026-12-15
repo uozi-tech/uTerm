@@ -181,6 +181,33 @@ extension AgentTranscriptMetalMobileTests {
         return (window, view)
     }
 
+    /// 标题按对话的比例（2026-12-15 用户报偏大：核心自带一级是正文的 2 倍，iOS 上到了 34）：一级标题那行字的高度约是正文的 1.4 倍。
+    func testHeadingIsModestlyLargerThanBody() async throws {
+        let (_, view) = try await mounted("# 一级标题一级标题\n\n正文正文正文正文\n")
+        let (bytes, width, height) = try frame(view.canvasLayer)
+        // 每一行像素有没有字（左边一段），连着有字的几行是一行字。
+        var bands: [Range<Int>] = []
+        var start: Int?
+        for y in 0 ..< height {
+            var inked = false
+            for x in stride(from: 0, to: min(width, 1000), by: 2) where bytes[(y * width + x) * 4 + 3] > 60 {
+                inked = true
+                break
+            }
+            if inked, start == nil { start = y }
+            if !inked, let s = start {
+                bands.append(s ..< y)
+                start = nil
+            }
+        }
+        XCTAssertGreaterThanOrEqual(bands.count, 2, "没量到两行字：\(bands)")
+        guard bands.count >= 2 else { return }
+        let ratio = Double(bands[0].count) / Double(bands[1].count)
+        print(String(format: "[transcript-heading] 一级标题 %d 像素 · 正文 %d 像素 · %.2f 倍", bands[0].count, bands[1].count, ratio))
+        XCTAssertLessThan(ratio, 1.6, "一级标题太大")
+        XCTAssertGreaterThan(ratio, 1.2, "一级标题看不出比正文大")
+    }
+
     /// 表头的灰底一个色（2026-12-14 用户报：核心画表头是一块圆角加一块方的，半透明的灰两块叠的那一截深一档）。
     func testTableHeaderIsOneShade() async throws {
         let body = String(repeating: "x", count: 30)

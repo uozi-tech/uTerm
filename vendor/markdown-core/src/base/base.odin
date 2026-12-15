@@ -151,7 +151,14 @@ Style :: struct {
 	// and the text a little bolder, Latin and CJK alike (PingFang has no
 	// weight between Regular and Medium).
 	glyph_weight:    f64,
+	// uTerm patch #5: the size of each heading level (1 to 6) as a multiple
+	// of the body size; 0 for the core's own one (`HEADING_SCALE`).
+	heading_scale:   [6]f64,
 }
+
+// The core's own sizes of the headings, as multiples of the body size:
+// index 0 for body text, then levels 1 to 6.
+HEADING_SCALE :: [7]f32{1, 2, 1.692, 1.308, 1.154, 1, 0.846}
 
 // Sizes that follow the body size, as in the app's reader style sheet.
 Metrics :: struct {
@@ -166,11 +173,21 @@ Metrics :: struct {
 	quote_indent: f32,
 	large_block:  f32, // space above a table
 	code_size:    f32,
+	// uTerm patch #5: the sizes of the headings as multiples of `body`,
+	// index 0 for body text (`Style.heading_scale`).
+	heading:      [7]f32,
 }
 
 metrics :: proc(style: Style) -> Metrics {
 	body := f32(style.body_size)
+	heading := HEADING_SCALE
+	for scale, i in style.heading_scale {
+		if scale > 0 {
+			heading[i + 1] = f32(scale)
+		}
+	}
 	return Metrics {
+		heading = heading,
 		body = body,
 		line_height = f32(style.line_height),
 		column = f32(style.column_width),

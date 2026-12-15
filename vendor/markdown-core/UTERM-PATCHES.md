@@ -61,6 +61,11 @@ Markdown 核心：Odin 写的，md4c 解析 + CoreText 排版 + Metal 画字，C
   靠字重做不到「一点点」）。核心不做字体平滑、按覆盖率画，同样的字重看着比 AppKit 画的细；2026-12-13 用户报
   「字体可以稍微加粗一点点」，宿主给 0.25。值经 `Uniforms.fade.y`（原来没用）进着色器，0 = 原样。
 
+- **0005 `transcript-heading-scale`**（`src/base/base.odin`、`src/layout/{layout,selection}.odin`、`include/mdcore.h`）：样式新加
+  `heading_scale[6]`，一到六级标题是正文的几倍，0 = 核心自己的（2、1.692、1.308、1.154、1、0.846，写文档的比例）。
+  `HEADING_SCALE` 挪到 `base`，`Metrics.heading` 按样式算好，排版和选字读它。2026-12-15 用户报标题偏大（iOS 正文 17 时一级标题 34），
+  宿主给 1.4 / 1.25 / 1.1 / 1 / 1 / 1（`TranscriptPlatform.headingScale`）。
+
 `build.sh` 其余原样用：它本来就按环境变量 `ARCHS`、`MACOSX_DEPLOYMENT_TARGET` 编，输出目录由参数给；单架构时它出的是只含一个架构的
 胖文件，`build-mdcore.sh` 拆回普通静态库。
 

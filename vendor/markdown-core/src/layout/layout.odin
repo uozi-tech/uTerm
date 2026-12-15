@@ -60,8 +60,6 @@ cell_pad :: proc(l: ^Layout) -> (x, y: f32) {
 	return math.round(l.m.body * CELL_PAD_X), math.round(l.m.body * CELL_PAD_Y)
 }
 
-@(rodata)
-HEADING_SCALE := [7]f32{1, 2, 1.692, 1.308, 1.154, 1, 0.846}
 
 @(private)
 Font_Kind :: enum {
@@ -1521,7 +1519,7 @@ estimate_block :: proc(l: ^Layout, block: int, b: ^document.Block) -> f32 {
 	MONO_CHAR :: 0.6
 	x, right := nest_x(l, b)
 	width := max(l.column - x - right, ROOM_LEAST)
-	size := l.m.body * HEADING_SCALE[b.kind == .Heading ? b.level : 0]
+	size := l.m.body * l.m.heading[b.kind == .Heading ? b.level : 0]
 	height: f32
 	switch b.kind {
 	case .Paragraph, .Heading:
@@ -1856,7 +1854,7 @@ advance :: proc(l: ^Layout, index: int, until: f32, until_slot: int) -> bool {
 		left, right := nest_x(l, b)
 		x := l.column_x + left
 		width := l.column - left - right
-		heading_size := l.m.body * HEADING_SCALE[b.kind == .Heading ? b.level : 0]
+		heading_size := l.m.body * l.m.heading[b.kind == .Heading ? b.level : 0]
 
 		// A code block that shows as its figure (figures.odin). A figure
 		// is laid out in one step; the code under the message of one that
