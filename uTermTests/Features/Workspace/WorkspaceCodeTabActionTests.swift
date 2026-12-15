@@ -260,7 +260,8 @@ final class WorkspaceCodeTabActionTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = RemoteControlSettings(defaults: defaults)
-        XCTAssertFalse(settings.isLocalShellEnabled)
+        // 2026-12 起这个开关默认开：关掉它才是这条用例要看的情形。
+        settings.isLocalShellEnabled = false
         let actor = RemoteCodeTabActor.live(settings: settings, registry: registry)
         let action = RemoteCodeTabAction(action: .start, tab: codeID, tool: AgentHistoryTool.claude.rawValue,
                                          directory: Self.shop, server: ssh.host)

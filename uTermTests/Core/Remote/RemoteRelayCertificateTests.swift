@@ -267,7 +267,7 @@ final class RemoteRelayCertificateTests: XCTestCase {
         let expired = try root.certificate(for: UUID(), lifetime: -60)
         XCTAssertThrowsError(try RemoteRelayRequest.member(role: "client", config: expired, nonce: "bm9uY2U=")) { error in
             XCTAssertEqual(error as? RemoteRelayError, .certificateExpired)
-            XCTAssertTrue(error.localizedDescription.contains("重新扫码"), error.localizedDescription)
+            XCTAssertTrue(error.localizedDescription.contains("重新配对"), error.localizedDescription)
         }
         let request = try RemoteRelayRequest.member(role: "client", config: try root.certificate(for: UUID()),
                                                     nonce: "bm9uY2U=")

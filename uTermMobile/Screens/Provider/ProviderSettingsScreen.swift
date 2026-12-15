@@ -95,7 +95,7 @@ private struct ProviderSettingsContent: View {
     }
 
     private func accountMenu(_ account: ProviderAccount) -> some View {
-        Menu {
+        MMenu {
             if !account.isAuthorized, let endpoint = account.endpoint {
                 Button {
                     enrollment.start(endpoint: endpoint, openBrowser: openBrowser)
