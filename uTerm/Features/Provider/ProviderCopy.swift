@@ -8,6 +8,9 @@ nonisolated enum ProviderCopy {
         String(localized: "画面与输入对 Provider 的运营者可见。仅添加信任的 Provider。")
     }
 
+    /// 协议文档（公开仓库里的那一份）：自己实现 Provider 的人照它写。
+    static let protocolDocURL = URL(string: "https://github.com/uozi-tech/uTerm/blob/main/docs/provider-protocol-v1.md")!
+
     static func availability(_ availability: ProviderTarget.Availability) -> String {
         if availability.isReady { return String(localized: "可用", comment: "远程目标的状态") }
         switch availability.code {

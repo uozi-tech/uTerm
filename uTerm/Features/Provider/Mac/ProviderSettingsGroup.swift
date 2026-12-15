@@ -6,12 +6,14 @@ import UDesignKit
 /// 添加的那几步在 App 级的 `ProviderEnrollment` 里：切走这一页、或从 `uterm://provider` 链接进来，进度都还在。
 /// 预览与截图用例里没有注入时整组不显示。
 struct ProviderSettingsGroup: View {
+    /// 从「添加 Provider」进来：地址框直接拿到焦点。
+    var startsAdding = false
     @Environment(ProviderDirectory.self) private var directory: ProviderDirectory?
     @Environment(ProviderEnrollment.self) private var enrollment: ProviderEnrollment?
 
     var body: some View {
         if let directory, let enrollment {
-            ProviderSettingsContent(directory: directory, enrollment: enrollment)
+            ProviderSettingsContent(directory: directory, enrollment: enrollment, startsAdding: startsAdding)
         }
     }
 }
@@ -19,6 +21,7 @@ struct ProviderSettingsGroup: View {
 private struct ProviderSettingsContent: View {
     let directory: ProviderDirectory
     let enrollment: ProviderEnrollment
+    var startsAdding = false
 
     @State private var address = ""
     /// `requiresLocalConfirm` 存在偏好里，读它不进观察跟踪：开关的显示值另记一份。
@@ -30,6 +33,8 @@ private struct ProviderSettingsContent: View {
     var body: some View {
         SettingsGroup(title: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
                       footer: String(localized: "Provider 列出你可远程控制的设备，并转送画面与输入。")) {
+            // 添加排在最前：已有的账户再多，也不用往下滚才找得到。
+            enrollmentRows
             ForEach(directory.accounts) { account in
                 accountRow(account)
                 if let problem = directory.problems[account.id] {
@@ -37,13 +42,18 @@ private struct ProviderSettingsContent: View {
                         .settingsDivider(inset: nil)
                 }
             }
-            enrollmentRows
             SettingsRow(label: String(localized: "控制前验证本机"),
                         hint: String(localized: "打开可控制的目标前验证触控 ID 或登录密码，五分钟内有效。")) {
                 UDToggle(Binding(get: { confirmsLocally }, set: { value in
                     confirmsLocally = value
                     directory.requiresLocalConfirm = value
                 }))
+            }
+            SettingsRow(label: String(localized: "协议文档"),
+                        hint: String(localized: "Provider 协议是公开的，可照文档自行实现。")) {
+                UDButton(title: String(localized: "查看文档"), style: .secondary, systemImage: "arrow.up.right") {
+                    NSWorkspace.shared.open(ProviderCopy.protocolDocURL)
+                }
             }
         }
         .onAppear { confirmsLocally = directory.requiresLocalConfirm }
@@ -124,7 +134,7 @@ private struct ProviderSettingsContent: View {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         return SettingsRow(label: String(localized: "添加 Provider"), hint: ProviderCopy.trustNotice) {
             HStack(spacing: 8) {
-                UDTextField(placeholder: "https://", text: $address)
+                UDTextField(placeholder: "https://", text: $address, autoFocus: startsAdding)
                     .frame(width: 220)
                     .disabled(contacting)
                     .onSubmit { add() }

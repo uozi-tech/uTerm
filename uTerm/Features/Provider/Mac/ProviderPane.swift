@@ -10,11 +10,13 @@ struct ProviderPane: View {
     @State private var refreshing = false
     /// 账户管理面板（添加、重新授权、移除）开着。
     @State private var managing = false
+    /// 这一次是从「添加 Provider」打开的：地址框直接拿到焦点。
+    @State private var adding = false
 
     var body: some View {
         Group {
             if directory.accounts.isEmpty {
-                ProviderPaneEmptyState(onAdd: openSettings)
+                ProviderPaneEmptyState(onAdd: { openSettings(adding: true) })
             } else {
                 VStack(spacing: 0) {
                     header
@@ -33,7 +35,9 @@ struct ProviderPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(UD.panel)
         .sheet(isPresented: $managing) {
-            RemoteManageSheet(title: String(localized: "管理 Provider")) { ProviderSettingsGroup() }
+            RemoteManageSheet(title: String(localized: "管理 Provider")) {
+                ProviderSettingsGroup(startsAdding: adding)
+            }
         }
         // 目录自己按间隔限流（协议第 4 节：至多每 60 秒一次）。
         .task { await directory.refresh() }
@@ -52,6 +56,9 @@ struct ProviderPane: View {
             Spacer()
             UDRefreshButton(isRefreshing: refreshing, size: 22, label: Text("刷新列表")) { refresh() }
                 .help(Text("刷新列表"))
+            UDIconButton(systemImage: "plus") { openSettings(adding: true) }
+                .help(Text("添加 Provider"))
+                .accessibilityLabel(Text("添加 Provider"))
             UDIconButton(systemImage: "gearshape") { openSettings() }
                 .help(Text("管理 Provider"))
                 .accessibilityLabel(Text("管理 Provider"))
@@ -112,7 +119,10 @@ struct ProviderPane: View {
         openWindow(value: ProviderViewerWindowID(rowID: row.id))
     }
 
-    private func openSettings() { managing = true }
+    private func openSettings(adding: Bool = false) {
+        self.adding = adding
+        managing = true
+    }
 }
 
 /// 一个目标的卡片：种类图标（右下角的角标是可不可用）、名字、分组与说明。打不开的灰掉，点了没反应。
@@ -207,6 +217,10 @@ private struct ProviderPaneEmptyState: View {
                 .padding(.top, 10)
             UDButton(title: String(localized: "添加 Provider…"), style: .primary, systemImage: "plus", action: onAdd)
                 .padding(.top, 22)
+            UDButton(title: String(localized: "查看协议文档"), style: .link) {
+                NSWorkspace.shared.open(ProviderCopy.protocolDocURL)
+            }
+            .padding(.top, 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
