@@ -173,12 +173,16 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopWindowInput: Bool { macFeatures.contains(RemoteFeature.desktopWindowInput) }
     /// 那台 Mac 允许同一条连接上并发多路独立窗口流（单 Mac 多窗口投射）。
     var supportsDesktopMultiStream: Bool { macFeatures.contains(RemoteFeature.desktopMultiStream) }
+    /// 那台 Mac 支持按需新建独立 2× HiDPI 虚拟扩展屏（即使已接物理显示器也能直投副屏）。
+    var supportsDesktopVirtualDisplay: Bool { macFeatures.contains(RemoteFeature.desktopVirtualDisplay) }
     /// 那台 Mac 声明支持雷电 RDMA 零编码原始像素数据面（`rdma-raw-v1`）。
     var supportsRDMARaw: Bool { macFeatures.contains(RemoteFeature.rdmaRaw) }
     /// 本条连接是否已连通雷电 RDMA 零编码数据面。
     private(set) var isRDMAActive = false
     /// 雷电 RDMA 数据面协商速率（Gbps），未激活时为 nil。
     private(set) var rdmaLinkGbps: Int?
+    /// 雷电 RDMA QP0 实测真实往返延迟（微秒），未走 RDMA 或尚未测出时为 nil。
+    private(set) var rdmaRoundTripMicros: Int?
     #if os(macOS)
     /// 雷电 RDMA 零编码 XPC 桥接（默认接本机 `uTermShellAgent.xpc`，测试可替换成假件）。
     @ObservationIgnored var rdmaBridge: (any LocalRDMABridgeClient)? = LocalShellService.shared.client
@@ -893,6 +897,7 @@ final class RemoteMacClient: Identifiable {
         #endif
         isRDMAActive = false
         rdmaLinkGbps = nil
+        rdmaRoundTripMicros = nil
         roundTripMillis = nil
         sessions = []
         listedSessionIDs = nil
@@ -1147,12 +1152,26 @@ final class RemoteMacClient: Identifiable {
                     MainActor.assumeIsolated {
                         self?.isRDMAActive = active
                         self?.rdmaLinkGbps = gbps
+                        if !active { self?.rdmaRoundTripMicros = nil }
+                    }
+                }
+            },
+            onRTTMicros: { [weak self] micros in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.rdmaRoundTripMicros = micros
                     }
                 }
             }
         )
         rdmaReceiverLock.withLock { rdmaReceiver = receiver }
         receiver.handleHostOffer(offer, link: link)
+    }
+
+    /// 经雷电 RDMA QP0 直发远程桌面输入事件（微秒级直达，绕过 Wi-Fi TCP 抖动）。
+    @discardableResult
+    nonisolated func sendRDMAInput(channel: UInt32, sequence: UInt32, payload: Data) -> Bool {
+        currentRDMAReceiver()?.sendInput(channel: channel, sequence: sequence, payload: payload) ?? false
     }
 
     private func closeRDMAReceiver() {

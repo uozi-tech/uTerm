@@ -64,8 +64,16 @@ nonisolated enum LocalShellAgent {
     /// 等待接收端收到下一帧完整 RDMA `IOSurface`（超时且会话存活返回 `(nil, nil, nil)`，出错返回错误文案）。
     func rdmaReceiveNextFrame(id: String, timeoutMillis: Int,
                               reply: @escaping @Sendable (IOSurface?, Data?, String?) -> Void)
-    /// 唤醒进入空闲休眠（0% CPU）的 RDMA 接收轮询线程。
+    /// 唤醒进入空闲休眠的 RDMA 轮询线程。
     func rdmaWakeSession(id: String)
+    /// 主控端 → 被控端：经 RDMA QP0 直发远程桌面输入事件（1…176 字节，免 XPC 回复往返、微秒级送达）。
+    func rdmaSendInput(id: String, channel: UInt32, sequence: UInt32, payload: Data)
+    /// 被控端：等待主控端经 RDMA QP0 发来的下一条输入事件（超时返回 `(0, 0, nil, nil)`，出错返回错误文案）。
+    func rdmaReceiveNextInput(id: String, timeoutMillis: Int,
+                              reply: @escaping @Sendable (UInt32, UInt32, Data?, String?) -> Void)
+    /// 主控端：经 RDMA QP0 PING/PONG 实测雷电直连真实往返耗时（微秒；`0` 表示超时/失败）。
+    func rdmaMeasureRTT(id: String, timeoutMillis: Int,
+                        reply: @escaping @Sendable (UInt32, String?) -> Void)
     /// 关闭并释放指定 RDMA 会话占用的 QP / CQ / MR 与 `IOSurface` 池。
     func rdmaCloseSession(id: String, reply: @escaping @Sendable () -> Void)
     /// QP2 大文件直传接收阶段 1：预挂 1 MiB 接收缓冲，支持传入沙盒已打开的 `handle` 或无沙盒解析的 `path`，返回传输令牌。
@@ -107,6 +115,8 @@ nonisolated struct LocalRDMABulkTransferResult: Codable, Equatable, Sendable {
 }
 
 /// XPC 与 `uTermShellAgent` 之间传递的一帧 RDMA 像素元数据。
+/// 热路径使用 64 字节定长小端二进制编解码（`encodeWire` / `decodeWire`），消除每帧多次 JSON 序列化开销；
+/// 同时保留 `Codable` 向下兼容 JSON。
 nonisolated struct LocalRDMAFrameHeader: Codable, Equatable, Sendable {
     var channel: UInt32
     var slot: UInt32
@@ -120,17 +130,103 @@ nonisolated struct LocalRDMAFrameHeader: Codable, Equatable, Sendable {
     var captureNanos: UInt64
     var rxMicros: UInt32 = 0
     var transferredBytes: Int = 0
+
+    private static let binaryMagic: UInt32 = 0x5244_4D48 // 'RDMH'
+    private static let binarySize = 64
+
+    func encodeWire() -> Data {
+        var data = Data(count: Self.binarySize)
+        data.withUnsafeMutableBytes { raw in
+            guard let p = raw.baseAddress else { return }
+            p.storeBytes(of: Self.binaryMagic.littleEndian, toByteOffset: 0, as: UInt32.self)
+            p.storeBytes(of: channel.littleEndian, toByteOffset: 4, as: UInt32.self)
+            p.storeBytes(of: slot.littleEndian, toByteOffset: 8, as: UInt32.self)
+            p.storeBytes(of: sequence.littleEndian, toByteOffset: 12, as: UInt32.self)
+            p.storeBytes(of: UInt32(clamping: width).littleEndian, toByteOffset: 16, as: UInt32.self)
+            p.storeBytes(of: UInt32(clamping: height).littleEndian, toByteOffset: 20, as: UInt32.self)
+            p.storeBytes(of: UInt32(clamping: bytesPerRow).littleEndian, toByteOffset: 24, as: UInt32.self)
+            p.storeBytes(of: pixelFormat.littleEndian, toByteOffset: 28, as: UInt32.self)
+            p.storeBytes(of: UInt32(clamping: totalBytes).littleEndian, toByteOffset: 32, as: UInt32.self)
+            p.storeBytes(of: rxMicros.littleEndian, toByteOffset: 36, as: UInt32.self)
+            p.storeBytes(of: UInt32(clamping: transferredBytes).littleEndian, toByteOffset: 40, as: UInt32.self)
+            p.storeBytes(of: UInt32(0), toByteOffset: 44, as: UInt32.self)
+            p.storeBytes(of: dirtyStripMask.littleEndian, toByteOffset: 48, as: UInt64.self)
+            p.storeBytes(of: captureNanos.littleEndian, toByteOffset: 56, as: UInt64.self)
+        }
+        return data
+    }
+
+    static func decodeWire(_ data: Data) throws -> LocalRDMAFrameHeader {
+        if data.count == binarySize {
+            let magic = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 0, as: UInt32.self)) }
+            if magic == binaryMagic {
+                return data.withUnsafeBytes { raw in
+                    LocalRDMAFrameHeader(
+                        channel: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self)),
+                        slot: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)),
+                        sequence: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self)),
+                        width: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 16, as: UInt32.self))),
+                        height: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 20, as: UInt32.self))),
+                        bytesPerRow: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 24, as: UInt32.self))),
+                        pixelFormat: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 28, as: UInt32.self)),
+                        totalBytes: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 32, as: UInt32.self))),
+                        dirtyStripMask: UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 48, as: UInt64.self)),
+                        captureNanos: UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 56, as: UInt64.self)),
+                        rxMicros: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 36, as: UInt32.self)),
+                        transferredBytes: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 40, as: UInt32.self)))
+                    )
+                }
+            }
+        }
+        return try JSONDecoder().decode(LocalRDMAFrameHeader.self, from: data)
+    }
 }
 
-/// RDMA 单帧发送完成后的对端接收耗时与实际传输字节数。
+/// RDMA 单帧发送完成后的对端接收耗时与实际传输字节数（12 字节定长二进制编解码，免每帧 JSON 开销）。
 nonisolated struct LocalRDMASendResult: Codable, Equatable, Sendable {
     var rxMicros: UInt32
     var transferredBytes: Int
+
+    private static let binaryMagic: UInt32 = 0x5244_4D52 // 'RDMR'
+    private static let binarySize = 12
+
+    func encodeWire() -> Data {
+        var data = Data(count: Self.binarySize)
+        data.withUnsafeMutableBytes { raw in
+            guard let p = raw.baseAddress else { return }
+            p.storeBytes(of: Self.binaryMagic.littleEndian, toByteOffset: 0, as: UInt32.self)
+            p.storeBytes(of: rxMicros.littleEndian, toByteOffset: 4, as: UInt32.self)
+            p.storeBytes(of: UInt32(clamping: transferredBytes).littleEndian, toByteOffset: 8, as: UInt32.self)
+        }
+        return data
+    }
+
+    static func decodeWire(_ data: Data) throws -> LocalRDMASendResult {
+        if data.count == binarySize {
+            let magic = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 0, as: UInt32.self)) }
+            if magic == binaryMagic {
+                return data.withUnsafeBytes { raw in
+                    LocalRDMASendResult(
+                        rxMicros: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self)),
+                        transferredBytes: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)))
+                    )
+                }
+            }
+        }
+        return try JSONDecoder().decode(LocalRDMASendResult.self, from: data)
+    }
 }
 
 /// 经 XPC 在沙盒与无沙盒辅助进程之间零拷贝传递 `IOSurface` 用的并发封装盒。
 nonisolated struct LocalRDMASurfaceBox: @unchecked Sendable {
     let surface: IOSurface
+}
+
+/// 经 RDMA QP0 直传的远程桌面输入事件。
+nonisolated struct LocalRDMAInputEvent: Equatable, Sendable {
+    var channel: UInt32
+    var sequence: UInt32
+    var payload: Data
 }
 
 /// XPC 与 `uTermShellAgent` 间 RDMA 桥接调用的错误。
@@ -155,6 +251,9 @@ nonisolated protocol LocalRDMABridgeClient: AnyObject, Sendable {
     func rdmaSendFrame(id: UUID, surface: LocalRDMASurfaceBox, header: LocalRDMAFrameHeader) async throws -> LocalRDMASendResult
     func rdmaReceiveNextFrame(id: UUID, timeoutMillis: Int) async throws -> (surface: LocalRDMASurfaceBox, header: LocalRDMAFrameHeader)?
     func rdmaWakeSession(id: UUID)
+    func rdmaSendInput(id: UUID, channel: UInt32, sequence: UInt32, payload: Data)
+    func rdmaReceiveNextInput(id: UUID, timeoutMillis: Int) async throws -> LocalRDMAInputEvent?
+    func rdmaMeasureRTT(id: UUID, timeoutMillis: Int) async throws -> UInt32
     func rdmaCloseSession(id: UUID) async
     func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64
     func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult
@@ -164,6 +263,11 @@ nonisolated protocol LocalRDMABridgeClient: AnyObject, Sendable {
 }
 
 nonisolated extension LocalRDMABridgeClient {
+    func rdmaSendInput(id: UUID, channel: UInt32, sequence: UInt32, payload: Data) {}
+    func rdmaReceiveNextInput(id: UUID, timeoutMillis: Int) async throws -> LocalRDMAInputEvent? { nil }
+    func rdmaMeasureRTT(id: UUID, timeoutMillis: Int) async throws -> UInt32 {
+        throw LocalRDMABridgeError.unavailable("RDMA RTT measurement unsupported")
+    }
     func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64 {
         throw LocalRDMABridgeError.unavailable("QP2 bulk transfer unsupported")
     }

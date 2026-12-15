@@ -1,3 +1,38 @@
+/// RDMA QP0 快道输入与 TCP 可靠兜底输入双路并行的去重窗口。
+///
+/// - 主控端同时经 RDMA QP0（微秒级直达）与 TCP（100% 不丢兜底）发送离散输入（按键/点击/滚轮），
+///   使用同一套单调 `sequence`。
+/// - RDMA QP0 先到时记录 `sequence` 并立即注入；后到的 TCP 副本命中去重表直接忽略。
+/// - 若 UC QP 偶发丢包导致 RDMA 未到，TCP 兜底副本未命中去重表，照常注入，保证零丢键且零重击。
+nonisolated struct RemoteRDMAInputDeduplicator: Sendable {
+    private var appliedViaRDMA: Set<UInt32> = []
+    private var highestRDMA: UInt32 = 0
+    private var hasRDMA = false
+    private let maxWindow = 256
+
+    /// RDMA QP0 收到非 `.move` 离散输入时调用：若 TCP 尚未处理过且 RDMA 也未重复收到，返回 true 并记入去重窗。
+    mutating func shouldApplyRDMA(sequence: UInt32, latestTCP: UInt32) -> Bool {
+        if Int32(bitPattern: sequence &- latestTCP) <= 0 {
+            return false
+        }
+        guard appliedViaRDMA.insert(sequence).inserted else { return false }
+        if !hasRDMA || Int32(bitPattern: sequence &- highestRDMA) > 0 {
+            highestRDMA = sequence
+            hasRDMA = true
+        }
+        if appliedViaRDMA.count > maxWindow {
+            let cutoff = highestRDMA &- UInt32(maxWindow)
+            appliedViaRDMA = appliedViaRDMA.filter { Int32(bitPattern: $0 &- cutoff) > 0 }
+        }
+        return true
+    }
+
+    /// TCP 控制通道收到输入时调用：若该序号已由 RDMA QP0 提前注入，消费记录并返回 false。
+    mutating func shouldApplyTCP(sequence: UInt32) -> Bool {
+        appliedViaRDMA.remove(sequence) == nil
+    }
+}
+
 #if os(macOS)
 import CoreGraphics
 import CoreVideo
@@ -58,8 +93,9 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         case tornDown
     }
 
-    /// 超过该静默时长再出帧时，经 TCP 控制通道发一次 `rdmaWake`（77）唤醒对端休眠的轮询线程。
-    static let idleWakeThresholdNanos: UInt64 = 35_000_000
+    /// 超过该静默时长再出帧时，经 TCP 控制通道发一次 `rdmaWake`（77）辅助瞬时唤醒；
+    /// 配合 C 端 250 ms 纯自旋 + 0.5 ms / 4 ms 分级微睡，不再依赖易抖动的 Wi-Fi TCP 唤醒。
+    static let idleWakeThresholdNanos: UInt64 = 200_000_000
     static let defaultProbeTimeoutMillis = 350
 
     private let bridge: any LocalRDMABridgeClient
@@ -70,12 +106,16 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     private var lastSendNanos: UInt64 = 0
     private var negotiationWaiters: [CheckedContinuation<Void, Never>] = []
     private var negotiationSettled = false
+    private var inputReceiveTask: Task<Void, Never>?
+    private var onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)?
     private var onTeardown: (@Sendable () -> Void)?
 
     init(bridge: any LocalRDMABridgeClient, probeTimeoutMillis: Int = RemoteRDMASenderChannel.defaultProbeTimeoutMillis,
+         onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)? = nil,
          onTeardown: (@Sendable () -> Void)? = nil) {
         self.bridge = bridge
         self.probeTimeoutMillis = probeTimeoutMillis
+        self.onInput = onInput
         self.onTeardown = onTeardown
     }
 
@@ -108,8 +148,10 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     }
 
     /// 判定这一帧 `CVPixelBuffer` 能否直接经零拷贝 RDMA 发出（无锁重开销，适合在 `link.queue` 每帧调用）。
+    /// 支持原生 8-bit `32BGRA` 与 10-bit Display P3 `'l10r'`（同为 4 BPP，0 额外带宽）。
     func canSend(pixelBuffer: CVPixelBuffer) -> Bool {
-        guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
+        let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        guard fmt == kCVPixelFormatType_32BGRA || fmt == kCVPixelFormatType_ARGB2101010LEPacked,
               let surfaceRef = CVPixelBufferGetIOSurface(pixelBuffer)?.takeUnretainedValue() else {
             return false
         }
@@ -231,6 +273,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                     return
                 }
                 self.markNegotiationSettled()
+                self.startInputReceiveLoop(sessionID: offer.sessionID)
                 link.send(RemoteMessage(.rdmaReady, payload: RemoteJSON.encode(
                     RemoteRDMAReady(sessionID: offer.sessionID, accepted: true))))
                 AppLogger.notice("雷电 RDMA：数据面已连通（\(localEndpoint.deviceName) ↔ \(offer.deviceName)，"
@@ -300,7 +343,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             let rawMask = RemoteRDMAGeometry.dirtyStripMask(
                 dirtyRects: dirtyRects, frameHeight: height, bytesPerRow: bytesPerRow,
                 totalBytes: totalBytes, stripBytes: stripBytes)
-            var tracker = slotTrackers[channel] ?? RemoteRDMASlotTracker()
+            var tracker = slotTrackers[channel] ?? RemoteRDMASlotTracker(singleSlot: true)
             let (slot, sendMask) = tracker.nextSend(
                 width: width, height: height, bytesPerRow: bytesPerRow,
                 totalBytes: totalBytes, dirtyMask: rawMask, stripBytes: stripBytes)
@@ -401,22 +444,46 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         teardownInternal(expectedSessionID: nil, notifyPeer: nil, reason: "connection_closed", invokeCallback: false)
     }
 
+    private func startInputReceiveLoop(sessionID: UUID) {
+        guard onInput != nil else { return }
+        let task = Task.detached(priority: .high) { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled && self.isActive {
+                do {
+                    guard let event = try await self.bridge.rdmaReceiveNextInput(id: sessionID, timeoutMillis: 1000) else {
+                        continue
+                    }
+                    self.onInput?(event.channel, event.sequence, event.payload)
+                } catch {
+                    break
+                }
+            }
+        }
+        lock.withLock {
+            inputReceiveTask?.cancel()
+            inputReceiveTask = task
+        }
+    }
+
     private func teardownInternal(expectedSessionID: UUID?, notifyPeer link: RemoteLink?, reason: String,
                                   invokeCallback: Bool = true) {
-        let (closedID, callback): (UUID?, (@Sendable () -> Void)?) = lock.withLock {
+        let (closedID, callback, inputTask): (UUID?, (@Sendable () -> Void)?, Task<Void, Never>?) = lock.withLock {
             let sid: UUID?
             switch state {
             case .negotiating(let id, _), .active(let id, _, _, _, _):
-                if let expectedSessionID, id != expectedSessionID { return (nil, nil) }
+                if let expectedSessionID, id != expectedSessionID { return (nil, nil, nil) }
                 sid = id
             case .idle, .tornDown:
                 state = .tornDown
-                return (nil, nil)
+                return (nil, nil, nil)
             }
             state = .tornDown
             slotTrackers.removeAll()
-            return (sid, invokeCallback ? onTeardown : nil)
+            let t = inputReceiveTask
+            inputReceiveTask = nil
+            return (sid, invokeCallback ? onTeardown : nil, t)
         }
+        inputTask?.cancel()
         guard let closedID else {
             markNegotiationSettled()
             return
@@ -448,15 +515,19 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
     private let lock = NSLock()
     private var state: State = .idle
     private var receiveTask: Task<Void, Never>?
+    private var rttTask: Task<Void, Never>?
     private let onRawFrame: @Sendable (UInt32, CVPixelBuffer, RemoteRDMAFrameMetadata) -> Void
     private let onStateChange: @Sendable (Bool, Int?) -> Void
+    private let onRTTMicros: (@Sendable (Int?) -> Void)?
 
     init(bridge: any LocalRDMABridgeClient,
          onRawFrame: @escaping @Sendable (UInt32, CVPixelBuffer, RemoteRDMAFrameMetadata) -> Void,
-         onStateChange: @escaping @Sendable (Bool, Int?) -> Void) {
+         onStateChange: @escaping @Sendable (Bool, Int?) -> Void,
+         onRTTMicros: (@Sendable (Int?) -> Void)? = nil) {
         self.bridge = bridge
         self.onRawFrame = onRawFrame
         self.onStateChange = onStateChange
+        self.onRTTMicros = onRTTMicros
     }
 
     var isActive: Bool {
@@ -545,7 +616,27 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
             guard let self else { return }
             await self.runReceiveLoop(sessionID: sid, link: link)
         }
-        lock.withLock { receiveTask = task }
+        let probeTask: Task<Void, Never>? = onRTTMicros == nil ? nil : Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            await self.runRTTLoop(sessionID: sid)
+        }
+        lock.withLock {
+            receiveTask = task
+            rttTask = probeTask
+        }
+    }
+
+    /// 经 RDMA QP0 直发远程桌面输入事件（≤ 176 B），绕过 Wi-Fi TCP 抖动。
+    @discardableResult
+    func sendInput(channel: UInt32, sequence: UInt32, payload: Data) -> Bool {
+        guard !payload.isEmpty, payload.count <= 176 else { return false }
+        let sid: UUID? = lock.withLock {
+            if case .active(let id, _, _) = state { return id }
+            return nil
+        }
+        guard let sid else { return false }
+        bridge.rdmaSendInput(id: sid, channel: channel, sequence: sequence, payload: payload)
+        return true
     }
 
     /// 在连接队列上收到 `rdmaWake`（77）：直接跨 XPC 唤醒辅助进程里的 RDMA 接收轮询线程。
@@ -665,30 +756,43 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
         }
     }
 
+    private func runRTTLoop(sessionID: UUID) async {
+        while !Task.isCancelled && isActive {
+            if let micros = try? await bridge.rdmaMeasureRTT(id: sessionID, timeoutMillis: 150), micros > 0 {
+                onRTTMicros?(Int(micros))
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
     private func teardown(expectedSessionID: UUID?, notifyPeer link: RemoteLink?, reason: String) {
-        let (closedID, wasActive, task): (UUID?, Bool, Task<Void, Never>?) = lock.withLock {
+        let (closedID, wasActive, task, probeTask): (UUID?, Bool, Task<Void, Never>?, Task<Void, Never>?) = lock.withLock {
             let sid: UUID?
             let active: Bool
             switch state {
             case .connecting(let id, _, _):
-                if let expectedSessionID, id != expectedSessionID { return (nil, false, nil) }
+                if let expectedSessionID, id != expectedSessionID { return (nil, false, nil, nil) }
                 sid = id
                 active = false
             case .active(let id, _, _):
-                if let expectedSessionID, id != expectedSessionID { return (nil, false, nil) }
+                if let expectedSessionID, id != expectedSessionID { return (nil, false, nil, nil) }
                 sid = id
                 active = true
             case .idle, .tornDown:
                 state = .tornDown
-                return (nil, false, nil)
+                return (nil, false, nil, nil)
             }
             state = .tornDown
             let t = receiveTask
             receiveTask = nil
-            return (sid, active, t)
+            let r = rttTask
+            rttTask = nil
+            return (sid, active, t, r)
         }
         task?.cancel()
+        probeTask?.cancel()
         if wasActive {
+            onRTTMicros?(nil)
             onStateChange(false, nil)
         }
         guard let closedID else { return }

@@ -37,6 +37,12 @@ struct RemoteDesktopEnvironment {
         = { _, _ in }
     /// 有没有人在看桌面：没人了虚拟屏过一会儿拆掉，又有人来就留着。
     var displaysInUse: @MainActor (_ inUse: Bool) -> Void = { _ in }
+    /// 按需创建/获取独立虚拟扩展屏（`RemoteExtendedVirtualDisplay`），返回显示器 ID；不支持或失败返回 nil。
+    var acquireVirtualDisplay: @MainActor (_ owner: UUID, _ viewerPixels: (width: Int, height: Int),
+                                           _ pointScale: Double?, _ refreshRate: Int) async -> CGDirectDisplayID?
+        = { _, _, _, _ in nil }
+    /// 释放一个独立虚拟扩展屏使用者引用。
+    var releaseVirtualDisplay: @MainActor (_ owner: UUID) -> Void = { _ in }
     /// 此刻接着的全部显示器（主显示器在前）。
     var listDisplays: @MainActor () -> [RemoteDesktopDisplaySummary] = { [] }
     /// 此刻能单独看的窗口，最前面的在前。
@@ -121,6 +127,13 @@ struct RemoteDesktopEnvironment {
             displaysInUse: { inUse in
                 if inUse { RemoteHeadlessDisplay.cancelRelease() } else { RemoteHeadlessDisplay.scheduleRelease() }
             },
+            acquireVirtualDisplay: { owner, viewer, scale, refreshRate in
+                await RemoteExtendedVirtualDisplay.acquire(owner: owner, viewerPixels: viewer,
+                                                           pointScale: scale, refreshRate: refreshRate)
+            },
+            releaseVirtualDisplay: { owner in
+                RemoteExtendedVirtualDisplay.release(owner: owner)
+            },
             listDisplays: { RemoteDesktopEnvironment.activeDisplays() },
             listWindows: { RemoteDesktopWindows.list() },
             listWindowIcons: { RemoteDesktopWindows.appIcons() },
@@ -196,7 +209,10 @@ struct RemoteDesktopEnvironment {
             return (CGDirectDisplayID(number.uint32Value), screen.localizedName)
         }, uniquingKeysWith: { first, _ in first })
         let main = CGMainDisplayID()
-        return ids.prefix(Int(count)).map { id in
+        let extendedVirtual = RemoteExtendedVirtualDisplay.activeDisplayID
+        return ids.prefix(Int(count)).compactMap { id in
+            // 独立虚拟扩展屏由主控端「虚拟扩展屏」专用入口管理，不混在物理显示器列表里重复展示。
+            guard id != extendedVirtual else { return nil }
             let bounds = CGDisplayBounds(id)
             return RemoteDesktopDisplaySummary(id: id, name: names[id] ?? String(localized: "显示器 \(String(id))"),
                                                width: bounds.width, height: bounds.height, isMain: id == main)

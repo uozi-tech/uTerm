@@ -155,15 +155,16 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     }
 
     private func makeScalers(displayPixels: CGSize, width: Int, height: Int) -> ScalerBundle {
-        let useRawBGRA = preferRawBGRA && RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height)
-        let outputFormat = useRawBGRA ? kCVPixelFormatType_32BGRA
-            : Self.outputPixelFormat(tenBit: tenBit, chroma444: chroma444)
+        let useRawRDMA = preferRawBGRA && RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height)
+        // 雷电 RDMA 零编码模式：10-bit 通道用原生 `'l10r'`（10-bit Display P3，同为 4 BPP = 0 额外带宽），
+        // 8-bit 通道用 `32BGRA`。1:1 采集时由 SCStream 硬件零拷贝直出。
+        let outputFormat: OSType = if useRawRDMA {
+            tenBit ? kCVPixelFormatType_ARGB2101010LEPacked : kCVPixelFormatType_32BGRA
+        } else {
+            Self.outputPixelFormat(tenBit: tenBit, chroma444: chroma444)
+        }
         let capture = RemoteDesktopGeometry.captureSize(displayPixels: displayPixels, stream: (width, height))
-        // SCStream 原生只出 BGRA / l10r / 420v / 420f / x420，不出 4:4:4 的 xf44 / 444f；
-        // 当主流跑 4:2:0 且采集尺寸正好等于视频尺寸（1:1 原生/虚拟屏）时，运动期直接让 SCStream 硬件零拷贝出 x420，
-        // 省掉每帧 21 MB BGRA 合成与 VTPixelTransferSession 转换开销；静止满 300 ms 触发旁路精修时再按需经 SCScreenshotManager 单拍一张无损 BGRA 转 xf44。
-        // 雷电 RDMA 零编码模式（`useRawBGRA`）1:1 采集时直接由 SCStream 零拷贝吐出 `32BGRA` `IOSurface`。
-        let needsScaler = capture != (width, height) || (!useRawBGRA && chroma444)
+        let needsScaler = capture != (width, height) || (!useRawRDMA && chroma444)
         let scaler = needsScaler ? RemoteFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
         let metalScaler = scaler != nil ? RemoteMetalLanczosScaler(width: width, height: height, outputFormat: outputFormat) : nil
         let fastScaler = scaler != nil ? RemoteFastFrameScaler(width: width, height: height, outputFormat: outputFormat) : nil
@@ -204,15 +205,11 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         // 色域要显式给：不设时 SCK 跟着显示器自己的色域出码值（内建屏、Studio Display 都是 P3 级，
         // 外接 sRGB 屏又是 sRGB），而帧上的标注恒为 709，不随 `colorSpaceName` 变（调研 §14.3）。
         // 固定 Display P3，编码器才能标得对（见 `RemoteVideoEncoder`）。
+        let useRawRDMA = preferRawBGRA && RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height)
         configuration.colorSpaceName = CGColorSpace.displayP3
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
-        // 编码器里最多压着 2 帧、发送端再留 1 帧最新的、静止精修还要拿着最后 1 帧（要缩时还多拿 1 张原始
-        // 采集）：再留 1 张余量，否则表面池被占满时 SCK 会停住不出帧。余量从 2 张减到 1 张：5K 虚拟屏上每张
-        // 采集表面约 30 MB（10-bit），mini 上 uTerm + WindowServer 的常驻内存因此少约 60 MB。
-        // 按窗口采集时这里还拿着上一张做比对，多留 1 张。
-        // 整屏与窗口路径都持有 `previousCapture` 做未变化帧去重，加上编码器双槽、待编 `pending` 与 WindowServer 合成余量：
-        // 60Hz 给 7–8 张、120Hz 给 10 张（零拷贝 x420 每张仅约 8 MB，比旧 BGRA 6 张总内存还省一半），杜绝表面池见底每 3 拍漏 1 帧掉到 40fps。
-        configuration.queueDepth = Self.recommendedQueueDepth(frameRate: frameRate, hasScaler: scaler != nil)
+        // RDMA 零编码模式不人为限频：minimumFrameInterval = .zero 紧跟原生刷新率，queueDepth = 3 压低采集缓冲并减少 5K 显存占用。
+        configuration.minimumFrameInterval = useRawRDMA ? .zero : CMTime(value: 1, timescale: CMTimeScale(frameRate))
+        configuration.queueDepth = useRawRDMA ? 3 : Self.recommendedQueueDepth(frameRate: frameRate, hasScaler: scaler != nil)
         configuration.showsCursor = false
         configuration.scalesToFit = true
         configuration.capturesAudio = false
@@ -530,6 +527,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
 
     func noteUserInput() {
         queue.async { [self] in
+            if preferRawBGRA && RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height) { return }
             guard let rate = governor.wakeToFullRate(), let configuration else { return }
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
             let stream = lock.withLock { self.stream }
@@ -548,11 +546,12 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             let bundle = makeScalers(displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight),
                                      width: width, height: height)
             let scaler = bundle.scaler
+            let useRawRDMA = preferRawBGRA && RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height)
             configuration.width = scaler != nil ? bundle.capture.width : width
             configuration.height = scaler != nil ? bundle.capture.height : height
             configuration.pixelFormat = scaler != nil ? kCVPixelFormatType_32BGRA : bundle.outputFormat
-            configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
-            configuration.queueDepth = Self.recommendedQueueDepth(frameRate: frameRate, hasScaler: scaler != nil)
+            configuration.minimumFrameInterval = useRawRDMA ? .zero : CMTime(value: 1, timescale: CMTimeScale(frameRate))
+            configuration.queueDepth = useRawRDMA ? 3 : Self.recommendedQueueDepth(frameRate: frameRate, hasScaler: scaler != nil)
             governor = Self.makeGovernor(frameRate: frameRate)
             self.scaler = scaler
             self.metalScaler = bundle.metalScaler
@@ -692,6 +691,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     }
 
     private func adjustRate(dirtyFraction fraction: Double?, stream: SCStream, now: UInt64) {
+        // RDMA 零编码直传不启用动态降频，避免局部变化时切 30fps 的异步 updateConfiguration 抖动。
+        if preferRawBGRA && RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height) { return }
         guard let rate = governor.frame(dirtyFraction: fraction, now: now), let configuration else { return }
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
         AppLogger.debug("远程桌面：采集帧率 → \(rate) fps", category: RemoteLog.category)

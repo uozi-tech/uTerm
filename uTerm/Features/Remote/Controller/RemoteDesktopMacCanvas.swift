@@ -65,6 +65,8 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
 final class RemoteDesktopCanvasNSView: NSView {
     private let session: RemoteDesktopSession
     private let displayLayer = AVSampleBufferDisplayLayer()
+    /// 雷电 RDMA 原始像素零拷贝 `CAMetalLayer` 直出层（8-bit BGRA / 10-bit Display P3 `'l10r'`）。
+    private let metalPresenter = RemoteDesktopMetalPresenter()
     /// 画面区域：视频层放在它里面。视频帧里只有左上角一部分是内容时（只看一个窗口），视频层按比例放大，多出来的
     /// 由它裁掉。
     private let pictureLayer = CALayer()
@@ -117,6 +119,9 @@ final class RemoteDesktopCanvasNSView: NSView {
         displayLayer.videoGravity = .resize
         displayLayer.backgroundColor = NSColor.black.cgColor
         pictureLayer.addSublayer(displayLayer)
+        if let metalLayer = metalPresenter?.layer {
+            pictureLayer.addSublayer(metalLayer)
+        }
         pictureLayer.addSublayer(regionSpace)
         layer?.addSublayer(pictureLayer)
         cursorLayer.path = RemoteDesktopArrowCursor.path()
@@ -130,7 +135,8 @@ final class RemoteDesktopCanvasNSView: NSView {
         layer?.addSublayer(cursorLayer)
         cornerProbe.onChange = { [weak self] in self?.cornersChanged() }
         addSubview(cornerProbe)
-        session.attachCanvas(displayLayer, regionSpace: regionSpace, upscaler: upscaler, zoomViewport: zoomViewport) { [weak self] cursor in
+        session.attachCanvas(displayLayer, regionSpace: regionSpace, metalPresenter: metalPresenter,
+                             upscaler: upscaler, zoomViewport: zoomViewport) { [weak self] cursor in
             self?.macCursorArrived(cursor)
         }
         AppLogger.info("远程桌面画布：建立", category: RemoteLog.category)
@@ -297,6 +303,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? 2
         layer?.contentsScale = scale
+        metalPresenter?.layer.contentsScale = scale
         cursorLayer.contentsScale = scale
     }
 
@@ -349,8 +356,21 @@ final class RemoteDesktopCanvasNSView: NSView {
         let video = CGRect(x: -contentOrigin.x * videoWidth, y: -contentOrigin.y * videoHeight,
                            width: videoWidth, height: videoHeight)
         if displayLayer.frame != video { displayLayer.frame = video }
-        // 放大后画面的角早就在窗口外面了：不切圆角。
-        pictureLayer.applyRemoteDesktopCorners(zoom > 1 ? .square : viewport.pictureCorners)
+        if let metalLayer = metalPresenter?.layer, metalLayer.frame != video {
+            metalLayer.frame = video
+        }
+        // 全屏原生 RDMA 零拷贝无缩放时关闭多余叠加层与圆角裁切，让 macOS WindowServer 可将 CAMetalLayer
+        // 直接提升为 Direct-to-Display 硬件直扫（省掉 1 帧 16.67 ms 合成延迟）。
+        let directScanout = (window?.styleMask.contains(.fullScreen) == true)
+            && session.isUsingRDMA
+            && metalPresenter != nil
+            && zoom <= 1.001
+            && contentFraction == CGSize(width: 1, height: 1)
+            && contentOrigin == .zero
+        displayLayer.isHidden = directScanout
+        regionSpace.isHidden = directScanout
+        // 放大后或 Direct-to-Display 全屏直扫时不切圆角。
+        pictureLayer.applyRemoteDesktopCorners((zoom > 1 || directScanout) ? .square : viewport.pictureCorners)
         // 圆角那一步在四角都是直角时会把裁切关掉；视频层比画面区域大或有偏移时一定要裁。
         if contentFraction.width < 1 || contentFraction.height < 1 || contentOrigin != .zero {
             pictureLayer.masksToBounds = true

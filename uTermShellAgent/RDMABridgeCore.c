@@ -20,13 +20,19 @@ extern struct ibv_device **ibv_get_device_list(int *num_devices) __attribute__((
 enum {
     RDMA_CTRL_BYTES = 256,
     RDMA_CTRL_RX_COUNT = 16,
-    RDMA_CTRL_TX_COUNT = 4,
+    RDMA_CTRL_TX_COUNT = 16,
     RDMA_PIPE_SLOTS = 3,
     RDMA_MAX_STRIPS = 64,
     RDMA_SENDER_MR_CACHE = 16,
     RDMA_RECEIVER_POOL_MAX = 16,
+    RDMA_MR_CACHE_BUDGET = 84, // Hardware max_mr = 100 minus fixed control/staging/bulk MRs + margin
     RDMA_READY_QUEUE_MAX = 8,
-    RDMA_IDLE_SLEEP_NS = 50000000ULL, // 50 ms idle -> sleep on condvar (0% CPU)
+    RDMA_INPUT_QUEUE_MAX = 64,
+    // Tiered adaptive polling: eliminates the 50 ms -> 500 ms sleep cliff that caused TCP rdmaWake jitter stalls.
+    RDMA_ACTIVE_SPIN_NS = 250000000ULL,    // 0..250 ms: pure spin (0 us wake latency)
+    RDMA_WARM_WINDOW_NS = 2000000000ULL,   // 250 ms..2 s: 500 us micro-sleep (<= 0.5 ms worst-case, <0.3% CPU)
+    RDMA_WARM_SLEEP_US = 500ULL,
+    RDMA_COOL_SLEEP_US = 4000ULL,          // > 2 s idle: 4 ms sleep (<= 4 ms worst-case even without TCP wake, <0.05% CPU)
     RDMA_FRAME_TIMEOUT_MS = 500,
     RDMA_DEFAULT_STRIP_BYTES = 1024 * 1024,
     RDMA_MAX_MR_SAFE = 15728640ULL,
@@ -43,6 +49,7 @@ enum {
     RDMA_PKT_FRAME_BEGIN = 3,
     RDMA_PKT_STRIP_CREDIT = 4,
     RDMA_PKT_FRAME_ACK = 5,
+    RDMA_PKT_INPUT = 6,
 };
 
 typedef struct __attribute__((packed)) {
@@ -64,7 +71,8 @@ typedef struct __attribute__((packed)) {
     uint32_t rx_micros;
     uint64_t dirty_strip_mask;
     uint64_t capture_nanos;
-    uint8_t reserved[RDMA_CTRL_BYTES - 76];
+    uint8_t payload[UTERM_RDMA_INPUT_MAX_BYTES];
+    uint8_t reserved[RDMA_CTRL_BYTES - 76 - UTERM_RDMA_INPUT_MAX_BYTES];
 } RDMACtrlPacket;
 
 _Static_assert(sizeof(RDMACtrlPacket) == RDMA_CTRL_BYTES, "RDMACtrlPacket must be exactly 256 bytes");
@@ -154,22 +162,35 @@ struct UTermRDMASession {
     uint8_t *ctrl_tx_buf;
     struct ibv_mr *ctrl_tx_mr;
     uint32_t ctrl_tx_cursor;
+    uint32_t ctrl_tx_inflight;
+    pthread_mutex_t ctrl_tx_mutex;
 
     uint8_t *staging_buf;
     struct ibv_mr *staging_mr;
 
     pthread_mutex_t send_mutex;
     SenderMREntry sender_cache[RDMA_SENDER_MR_CACHE];
+    int sender_mr_total;
     uint64_t cache_clock;
+
+    // Sender-side active frame sync (updated lock-free by sender_ctrl_rx_thread)
+    _Atomic uint32_t active_frame_seq;
+    _Atomic uint32_t active_frame_credits;
+    _Atomic uint32_t active_frame_ack_seq;
+    _Atomic uint32_t active_frame_rx_micros;
+    _Atomic int sender_ctrl_error;
 
     bool rx_thread_started;
     pthread_t rx_thread;
+    bool sender_ctrl_thread_started;
+    pthread_t sender_ctrl_thread;
     pthread_mutex_t wake_mutex;
     pthread_cond_t wake_cond;
     bool wake_requested;
     uint64_t awake_until_ns;
 
     ReceiverSurfaceEntry rx_pool[RDMA_RECEIVER_POOL_MAX];
+    int rx_mr_total;
     uint64_t rx_pool_clock;
 
     pthread_mutex_t queue_mutex;
@@ -180,6 +201,22 @@ struct UTermRDMASession {
     int queue_count;
     int rx_error;
     char rx_error_msg[128];
+
+    // Host-side incoming QP0 input event queue (Controller -> Host)
+    pthread_mutex_t input_mutex;
+    pthread_cond_t input_cond;
+    UTermRDMAInputEvent input_queue[RDMA_INPUT_QUEUE_MAX];
+    int input_head;
+    int input_tail;
+    int input_count;
+
+    // Controller-side QP0 RTT measurement sync
+    pthread_mutex_t rtt_mutex;
+    pthread_cond_t rtt_cond;
+    uint32_t rtt_seq_counter;
+    uint32_t rtt_pending_seq;
+    uint32_t rtt_completed_seq;
+    uint32_t rtt_last_micros;
 };
 
 static mach_timebase_info_data_t g_tb;
@@ -325,26 +362,71 @@ static int post_send_buf(struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint3
     return ibv_post_send(qp, &wr, &bad);
 }
 
+/// Non-blocking pipelined QP0 control send: reclaims completed TX CQEs first and only waits
+/// if all RDMA_CTRL_TX_COUNT slots are in flight. Eliminates 50+ synchronous CQ spin-waits per 5K frame.
 static int send_ctrl_packet(UTermRDMASessionRef s, const RDMACtrlPacket *pkt) {
+    pthread_mutex_lock(&s->ctrl_tx_mutex);
+    if (atomic_load(&s->closed)) {
+        pthread_mutex_unlock(&s->ctrl_tx_mutex);
+        return -ECANCELED;
+    }
+    // Reclaim any already-completed TX CQEs without blocking.
+    while (s->ctrl_tx_inflight > 0) {
+        struct ibv_wc wcs[16];
+        int n = ibv_poll_cq(s->ctrl_tx_cq, 16, wcs);
+        if (n < 0) {
+            pthread_mutex_unlock(&s->ctrl_tx_mutex);
+            return -EIO;
+        }
+        if (n == 0) break;
+        for (int i = 0; i < n; i++) {
+            if (wcs[i].status != IBV_WC_SUCCESS) {
+                pthread_mutex_unlock(&s->ctrl_tx_mutex);
+                return -EIO;
+            }
+            if (s->ctrl_tx_inflight > 0) s->ctrl_tx_inflight--;
+        }
+    }
+    // Only spin-wait if the 16-slot TX ring is completely full.
+    if (s->ctrl_tx_inflight >= RDMA_CTRL_TX_COUNT) {
+        uint64_t deadline = now_ns() + 200000000ULL;
+        while (s->ctrl_tx_inflight >= RDMA_CTRL_TX_COUNT && !atomic_load(&s->closed)) {
+            struct ibv_wc wc;
+            int n = ibv_poll_cq(s->ctrl_tx_cq, 1, &wc);
+            if (n < 0) {
+                pthread_mutex_unlock(&s->ctrl_tx_mutex);
+                return -EIO;
+            }
+            if (n == 0) {
+                if (now_ns() > deadline) {
+                    pthread_mutex_unlock(&s->ctrl_tx_mutex);
+                    return -ETIMEDOUT;
+                }
+                continue;
+            }
+            if (wc.status != IBV_WC_SUCCESS) {
+                pthread_mutex_unlock(&s->ctrl_tx_mutex);
+                return -EIO;
+            }
+            s->ctrl_tx_inflight--;
+        }
+        if (atomic_load(&s->closed)) {
+            pthread_mutex_unlock(&s->ctrl_tx_mutex);
+            return -ECANCELED;
+        }
+    }
     uint32_t slot = s->ctrl_tx_cursor % RDMA_CTRL_TX_COUNT;
     s->ctrl_tx_cursor++;
     uint8_t *dst = s->ctrl_tx_buf + (size_t)slot * RDMA_CTRL_BYTES;
     memcpy(dst, pkt, RDMA_CTRL_BYTES);
     int rc = post_send_buf(s->ctrl_qp, s->ctrl_tx_mr, dst, RDMA_CTRL_BYTES, 0x1000ULL | slot);
-    if (rc != 0) return -EIO;
-    uint64_t deadline = now_ns() + 200000000ULL;
-    while (!atomic_load(&s->closed)) {
-        struct ibv_wc wc;
-        int n = ibv_poll_cq(s->ctrl_tx_cq, 1, &wc);
-        if (n < 0) return -EIO;
-        if (n == 0) {
-            if (now_ns() > deadline) return -ETIMEDOUT;
-            continue;
-        }
-        if (wc.status != IBV_WC_SUCCESS) return -EIO;
-        return 0;
+    if (rc != 0) {
+        pthread_mutex_unlock(&s->ctrl_tx_mutex);
+        return -EIO;
     }
-    return -ECANCELED;
+    s->ctrl_tx_inflight++;
+    pthread_mutex_unlock(&s->ctrl_tx_mutex);
+    return 0;
 }
 
 /// Polls ctrl_rx_cq once; if a packet arrived, copies it to out_pkt and immediately reposts the RX slot.
@@ -460,17 +542,27 @@ static struct ibv_mr *segmented_mr_for_range(const RDMASegmentedMR *smr, size_t 
     return NULL;
 }
 
+static void release_sender_entry(UTermRDMASessionRef s, SenderMREntry *e) {
+    if (e->smr.count > 0) {
+        s->sender_mr_total -= e->smr.count;
+        if (s->sender_mr_total < 0) s->sender_mr_total = 0;
+    }
+    deregister_segmented_mr(&e->smr);
+    if (e->surface) {
+        CFRelease(e->surface);
+        e->surface = NULL;
+    }
+    e->surface_id = 0;
+    e->base = NULL;
+    e->alloc_size = 0;
+    e->last_used = 0;
+}
+
 static void release_sender_cache(UTermRDMASessionRef s) {
     for (int i = 0; i < RDMA_SENDER_MR_CACHE; i++) {
-        deregister_segmented_mr(&s->sender_cache[i].smr);
-        if (s->sender_cache[i].surface) {
-            CFRelease(s->sender_cache[i].surface);
-            s->sender_cache[i].surface = NULL;
-        }
-        s->sender_cache[i].surface_id = 0;
-        s->sender_cache[i].base = NULL;
-        s->sender_cache[i].alloc_size = 0;
+        release_sender_entry(s, &s->sender_cache[i]);
     }
+    s->sender_mr_total = 0;
 }
 
 static RDMASegmentedMR *sender_get_or_register_smr(UTermRDMASessionRef s, IOSurfaceRef surface,
@@ -494,11 +586,24 @@ static RDMASegmentedMR *sender_get_or_register_smr(UTermRDMASessionRef s, IOSurf
     }
     int slot = empty_idx >= 0 ? empty_idx : oldest_idx;
     SenderMREntry *target = &s->sender_cache[slot];
-    deregister_segmented_mr(&target->smr);
-    if (target->surface) {
-        CFRelease(target->surface);
-        target->surface = NULL;
+    release_sender_entry(s, target);
+
+    // Enforce hardware max_mr=100 budget by evicting oldest entries if needed.
+    int needed_est = (int)((alloc_size + s->max_mr_bytes - 1) / s->max_mr_bytes) + 1;
+    if (needed_est > RDMA_MAX_MR_SEGMENTS) needed_est = RDMA_MAX_MR_SEGMENTS;
+    while (s->sender_mr_total + needed_est > RDMA_MR_CACHE_BUDGET) {
+        int evict_idx = -1;
+        uint64_t evict_time = UINT64_MAX;
+        for (int i = 0; i < RDMA_SENDER_MR_CACHE; i++) {
+            if (i != slot && s->sender_cache[i].smr.count > 0 && s->sender_cache[i].last_used < evict_time) {
+                evict_time = s->sender_cache[i].last_used;
+                evict_idx = i;
+            }
+        }
+        if (evict_idx < 0) break;
+        release_sender_entry(s, &s->sender_cache[evict_idx]);
     }
+
     RDMASegmentedMR smr;
     if (register_segmented_mr(s->pd, base, alloc_size, s->max_mr_bytes, s->strip_bytes, &smr) != 0) {
         return NULL;
@@ -510,10 +615,15 @@ static RDMASegmentedMR *sender_get_or_register_smr(UTermRDMASessionRef s, IOSurf
     target->alloc_size = alloc_size;
     target->smr = smr;
     target->last_used = s->cache_clock;
+    s->sender_mr_total += smr.count;
     return &target->smr;
 }
 
-static void release_receiver_entry(ReceiverSurfaceEntry *e) {
+static void release_receiver_entry(UTermRDMASessionRef s, ReceiverSurfaceEntry *e) {
+    if (e->smr.count > 0) {
+        s->rx_mr_total -= e->smr.count;
+        if (s->rx_mr_total < 0) s->rx_mr_total = 0;
+    }
     deregister_segmented_mr(&e->smr);
     if (e->surface) {
         CFRelease(e->surface);
@@ -522,12 +632,14 @@ static void release_receiver_entry(ReceiverSurfaceEntry *e) {
     e->base = NULL;
     e->alloc_size = 0;
     e->in_use = false;
+    e->last_used = 0;
 }
 
 static void release_receiver_pool(UTermRDMASessionRef s) {
     for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
-        release_receiver_entry(&s->rx_pool[i]);
+        release_receiver_entry(s, &s->rx_pool[i]);
     }
+    s->rx_mr_total = 0;
 }
 
 static ReceiverSurfaceEntry *receiver_get_or_create_surface(UTermRDMASessionRef s,
@@ -560,11 +672,26 @@ static ReceiverSurfaceEntry *receiver_get_or_create_surface(UTermRDMASessionRef 
             e->last_used = s->rx_pool_clock;
             return e;
         }
-        release_receiver_entry(e);
+        release_receiver_entry(s, e);
     }
     int idx = match_idx >= 0 ? match_idx : (empty_idx >= 0 ? empty_idx : oldest_idx);
     ReceiverSurfaceEntry *e = &s->rx_pool[idx];
-    if (e->in_use) release_receiver_entry(e);
+    if (e->in_use) release_receiver_entry(s, e);
+
+    int needed_est = (int)(((size_t)total_bytes + s->max_mr_bytes - 1) / s->max_mr_bytes) + 1;
+    if (needed_est > RDMA_MAX_MR_SEGMENTS) needed_est = RDMA_MAX_MR_SEGMENTS;
+    while (s->rx_mr_total + needed_est > RDMA_MR_CACHE_BUDGET) {
+        int evict_idx = -1;
+        uint64_t evict_time = UINT64_MAX;
+        for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
+            if (i != idx && s->rx_pool[i].in_use && s->rx_pool[i].last_used < evict_time) {
+                evict_time = s->rx_pool[i].last_used;
+                evict_idx = i;
+            }
+        }
+        if (evict_idx < 0) break;
+        release_receiver_entry(s, &s->rx_pool[evict_idx]);
+    }
 
     int32_t w_val = (int32_t)width;
     int32_t h_val = (int32_t)height;
@@ -627,6 +754,7 @@ static ReceiverSurfaceEntry *receiver_get_or_create_surface(UTermRDMASessionRef 
     e->base = base;
     e->smr = smr;
     e->last_used = s->rx_pool_clock;
+    s->rx_mr_total += smr.count;
     return e;
 }
 
@@ -706,8 +834,8 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
     uint32_t received = 0;
     uint64_t deadline = now_ns() + (uint64_t)RDMA_FRAME_TIMEOUT_MS * 1000000ULL;
     while (received < num_strips && !atomic_load(&s->closed)) {
-        struct ibv_wc wc;
-        int n = ibv_poll_cq(s->pixel_cq, 1, &wc);
+        struct ibv_wc wcs[4];
+        int n = ibv_poll_cq(s->pixel_cq, 4, wcs);
         if (n < 0) {
             IOSurfaceUnlock(entry->surface, 0, NULL);
             return -EIO;
@@ -719,20 +847,26 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
             }
             continue;
         }
-        if (wc.status != IBV_WC_SUCCESS) {
-            IOSurfaceUnlock(entry->surface, 0, NULL);
-            return -EIO;
-        }
-        received++;
-        if (posted < num_strips) {
-            void *dst = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[posted]);
-            struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[posted], s->strip_bytes);
-            if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | posted) != 0) {
+        uint32_t batch_reposted = 0;
+        for (int wi = 0; wi < n; wi++) {
+            if (wcs[wi].status != IBV_WC_SUCCESS) {
                 IOSurfaceUnlock(entry->surface, 0, NULL);
                 return -EIO;
             }
-            posted++;
-            credit.credits = 1;
+            received++;
+            if (posted < num_strips) {
+                void *dst = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[posted]);
+                struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[posted], s->strip_bytes);
+                if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | posted) != 0) {
+                    IOSurfaceUnlock(entry->surface, 0, NULL);
+                    return -EIO;
+                }
+                posted++;
+                batch_reposted++;
+            }
+        }
+        if (batch_reposted > 0) {
+            credit.credits = batch_reposted;
             rc = send_ctrl_packet(s, &credit);
             if (rc != 0) {
                 IOSurfaceUnlock(entry->surface, 0, NULL);
@@ -784,6 +918,110 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
     return 0;
 }
 
+/// Tiered adaptive sleep for QP0 poll threads:
+/// - 0..250 ms idle: return immediately (pure spin, 0 us latency)
+/// - 250 ms..2 s idle: wait up to 500 us on wake_cond (<= 0.5 ms worst-case even without TCP wake)
+/// - > 2 s idle: wait up to 4 ms on wake_cond (<= 4 ms worst-case, < 0.05% CPU)
+static bool wait_ctrl_idle(UTermRDMASessionRef s, uint64_t now, uint64_t last_activity) {
+    if (now <= last_activity) return false;
+    uint64_t idle_ns = now - last_activity;
+    if (idle_ns < RDMA_ACTIVE_SPIN_NS) return false;
+    uint64_t sleep_us = idle_ns < RDMA_WARM_WINDOW_NS ? RDMA_WARM_SLEEP_US : RDMA_COOL_SLEEP_US;
+
+    pthread_mutex_lock(&s->wake_mutex);
+    bool woke_by_signal = false;
+    if (!s->wake_requested && !atomic_load(&s->closed) && now >= s->awake_until_ns) {
+        struct timespec ts;
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        uint64_t wake_us = (uint64_t)tv.tv_usec + sleep_us;
+        ts.tv_sec = tv.tv_sec + (time_t)(wake_us / 1000000ULL);
+        ts.tv_nsec = (long)((wake_us % 1000000ULL) * 1000ULL);
+        pthread_cond_timedwait(&s->wake_cond, &s->wake_mutex, &ts);
+    }
+    if (s->wake_requested) {
+        woke_by_signal = true;
+        s->wake_requested = false;
+    }
+    pthread_mutex_unlock(&s->wake_mutex);
+    return woke_by_signal;
+}
+
+static void sender_push_input(UTermRDMASessionRef s, const RDMACtrlPacket *pkt) {
+    uint32_t len = pkt->total_bytes;
+    if (len == 0 || len > UTERM_RDMA_INPUT_MAX_BYTES) return;
+    pthread_mutex_lock(&s->input_mutex);
+    if (s->input_count == RDMA_INPUT_QUEUE_MAX) {
+        // Drop oldest queued input if consumer falls behind.
+        s->input_head = (s->input_head + 1) % RDMA_INPUT_QUEUE_MAX;
+        s->input_count--;
+    }
+    UTermRDMAInputEvent *slot = &s->input_queue[s->input_tail];
+    slot->channel = pkt->channel;
+    slot->sequence = pkt->sequence;
+    slot->length = len;
+    memcpy(slot->payload, pkt->payload, len);
+    s->input_tail = (s->input_tail + 1) % RDMA_INPUT_QUEUE_MAX;
+    s->input_count++;
+    pthread_cond_signal(&s->input_cond);
+    pthread_mutex_unlock(&s->input_mutex);
+}
+
+static void *sender_ctrl_rx_thread_main(void *arg) {
+    UTermRDMASessionRef s = (UTermRDMASessionRef)arg;
+    uint64_t last_activity = now_ns();
+
+    while (!atomic_load(&s->closed)) {
+        RDMACtrlPacket pkt;
+        int rc = poll_ctrl_packet(s, &pkt);
+        if (rc < 0) {
+            atomic_store(&s->sender_ctrl_error, rc);
+            pthread_mutex_lock(&s->input_mutex);
+            pthread_cond_broadcast(&s->input_cond);
+            pthread_mutex_unlock(&s->input_mutex);
+            break;
+        }
+        if (rc > 0) {
+            last_activity = now_ns();
+            if (pkt.type == RDMA_PKT_STRIP_CREDIT) {
+                if (pkt.sequence != 0 && pkt.sequence == atomic_load(&s->active_frame_seq)) {
+                    atomic_fetch_add(&s->active_frame_credits, pkt.credits);
+                }
+            } else if (pkt.type == RDMA_PKT_FRAME_ACK) {
+                if (pkt.sequence != 0 && pkt.sequence == atomic_load(&s->active_frame_seq)) {
+                    atomic_store(&s->active_frame_rx_micros, pkt.rx_micros);
+                    atomic_store(&s->active_frame_ack_seq, pkt.sequence);
+                }
+            } else if (pkt.type == RDMA_PKT_PING) {
+                RDMACtrlPacket pong;
+                memset(&pong, 0, sizeof(pong));
+                pong.magic = RDMA_PKT_MAGIC;
+                pong.type = RDMA_PKT_PONG;
+                pong.sequence = pkt.sequence;
+                pong.capture_nanos = pkt.capture_nanos;
+                if (send_ctrl_packet(s, &pong) != 0) {
+                    atomic_store(&s->sender_ctrl_error, -EIO);
+                    break;
+                }
+            } else if (pkt.type == RDMA_PKT_INPUT) {
+                sender_push_input(s, &pkt);
+            }
+            continue;
+        }
+
+        // Stay in pure spin whenever a frame send is actively in flight.
+        if (atomic_load(&s->active_frame_seq) != 0) {
+            last_activity = now_ns();
+            continue;
+        }
+
+        if (wait_ctrl_idle(s, now_ns(), last_activity)) {
+            last_activity = now_ns();
+        }
+    }
+    return NULL;
+}
+
 static void *receiver_thread_main(void *arg) {
     UTermRDMASessionRef s = (UTermRDMASessionRef)arg;
     // Stay awake for initial 600 ms so sender's connect PING is answered immediately.
@@ -804,10 +1042,23 @@ static void *receiver_thread_main(void *arg) {
                 pong.magic = RDMA_PKT_MAGIC;
                 pong.type = RDMA_PKT_PONG;
                 pong.sequence = pkt.sequence;
+                pong.capture_nanos = pkt.capture_nanos;
                 if (send_ctrl_packet(s, &pong) != 0) {
                     receiver_push_error(s, -EIO, "RDMA PONG send failed");
                     break;
                 }
+            } else if (pkt.type == RDMA_PKT_PONG) {
+                uint64_t now = now_ns();
+                uint64_t rtt_us = (pkt.capture_nanos > 0 && now > pkt.capture_nanos)
+                    ? (now - pkt.capture_nanos) / 1000ULL : 1ULL;
+                if (rtt_us == 0) rtt_us = 1;
+                pthread_mutex_lock(&s->rtt_mutex);
+                if (pkt.sequence == s->rtt_pending_seq) {
+                    s->rtt_last_micros = (uint32_t)(rtt_us > UINT32_MAX ? UINT32_MAX : rtt_us);
+                    s->rtt_completed_seq = pkt.sequence;
+                    pthread_cond_broadcast(&s->rtt_cond);
+                }
+                pthread_mutex_unlock(&s->rtt_mutex);
             } else if (pkt.type == RDMA_PKT_FRAME_BEGIN) {
                 int frc = receiver_handle_frame_begin(s, &pkt);
                 if (frc != 0) {
@@ -821,21 +1072,7 @@ static void *receiver_thread_main(void *arg) {
             continue;
         }
 
-        uint64_t now = now_ns();
-        if (now > last_activity && (now - last_activity) >= RDMA_IDLE_SLEEP_NS) {
-            pthread_mutex_lock(&s->wake_mutex);
-            if (!s->wake_requested && !atomic_load(&s->closed) && now >= s->awake_until_ns) {
-                // Sleep cleanly on condvar (0% CPU) with 500 ms fallback safety wakeup.
-                struct timespec ts;
-                struct timeval tv;
-                gettimeofday(&tv, NULL);
-                uint64_t wake_us = (uint64_t)tv.tv_usec + 500000ULL;
-                ts.tv_sec = tv.tv_sec + (time_t)(wake_us / 1000000ULL);
-                ts.tv_nsec = (long)((wake_us % 1000000ULL) * 1000ULL);
-                pthread_cond_timedwait(&s->wake_cond, &s->wake_mutex, &ts);
-            }
-            s->wake_requested = false;
-            pthread_mutex_unlock(&s->wake_mutex);
+        if (wait_ctrl_idle(s, now_ns(), last_activity)) {
             last_activity = now_ns();
         }
     }
@@ -925,11 +1162,16 @@ UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
     s->gid_index = 0;
     s->local_lid = chosen_pattr.lid;
 
+    pthread_mutex_init(&s->ctrl_tx_mutex, NULL);
     pthread_mutex_init(&s->send_mutex, NULL);
     pthread_mutex_init(&s->wake_mutex, NULL);
     pthread_cond_init(&s->wake_cond, NULL);
     pthread_mutex_init(&s->queue_mutex, NULL);
     pthread_cond_init(&s->queue_cond, NULL);
+    pthread_mutex_init(&s->input_mutex, NULL);
+    pthread_cond_init(&s->input_cond, NULL);
+    pthread_mutex_init(&s->rtt_mutex, NULL);
+    pthread_cond_init(&s->rtt_cond, NULL);
     pthread_mutex_init(&s->bulk_state_mutex, NULL);
     s->bulk_rx_fd = -1;
 
@@ -1144,6 +1386,12 @@ int uterm_rdma_session_connect(UTermRDMASessionRef s,
                 return prc;
             }
             if (prc > 0 && reply.type == RDMA_PKT_PONG) {
+                // Probe succeeded: launch dedicated host QP0 RX thread for credits, ACK, RTT PONG, and sub-ms input.
+                if (pthread_create(&s->sender_ctrl_thread, NULL, sender_ctrl_rx_thread_main, s) != 0) {
+                    set_err(err_buf, err_len, "failed to start RDMA host ctrl RX thread");
+                    return -errno;
+                }
+                s->sender_ctrl_thread_started = true;
                 return 0;
             }
         }
@@ -1220,8 +1468,15 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     begin.dirty_strip_mask = params->dirty_strip_mask;
     begin.capture_nanos = params->capture_nanos;
 
+    atomic_store(&s->active_frame_credits, 0);
+    atomic_store(&s->active_frame_ack_seq, 0);
+    atomic_store(&s->active_frame_rx_micros, 0);
+    atomic_store(&s->active_frame_seq, params->sequence);
+    uterm_rdma_session_wake(s);
+
     int rc = send_ctrl_packet(s, &begin);
     if (rc != 0) {
+        atomic_store(&s->active_frame_seq, 0);
         IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
         pthread_mutex_unlock(&s->send_mutex);
         set_err(err_buf, err_len, "failed to send FRAME_BEGIN (%d)", rc);
@@ -1254,6 +1509,11 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
             send_completed++;
         }
 
+        uint32_t new_credits = atomic_exchange(&s->active_frame_credits, 0);
+        if (new_credits > 0) {
+            credits += new_credits;
+        }
+
         // Transmit strips up to available receiver credits AND strictly < RDMA_PIPE_SLOTS local TX inflight (< 4 MiB ring).
         while (sent < num_strips && credits > 0 && (sent - send_completed) < RDMA_PIPE_SLOTS) {
             void *src = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)base + offsets[sent]);
@@ -1267,22 +1527,17 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
             credits--;
         }
 
-        // Check incoming credits / ACK on QP0.
-        RDMACtrlPacket ctrl;
-        int crc = poll_ctrl_packet(s, &ctrl);
-        if (crc < 0) {
-            rc = crc;
-            set_err(err_buf, err_len, "control RX poll error (%d)", crc);
-            goto done;
+        if (atomic_load(&s->active_frame_ack_seq) == params->sequence) {
+            rx_micros = atomic_load(&s->active_frame_rx_micros);
+            got_ack = true;
+            break;
         }
-        if (crc > 0) {
-            if (ctrl.type == RDMA_PKT_STRIP_CREDIT && ctrl.sequence == params->sequence) {
-                credits += ctrl.credits;
-            } else if (ctrl.type == RDMA_PKT_FRAME_ACK && ctrl.sequence == params->sequence) {
-                rx_micros = ctrl.rx_micros;
-                got_ack = true;
-            }
-            continue;
+
+        int ctrl_err = atomic_load(&s->sender_ctrl_error);
+        if (ctrl_err != 0) {
+            rc = ctrl_err;
+            set_err(err_buf, err_len, "control RX poll error (%d)", ctrl_err);
+            goto done;
         }
 
         if (now_ns() >= deadline) {
@@ -1318,6 +1573,7 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     }
 
 done:
+    atomic_store(&s->active_frame_seq, 0);
     IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
     pthread_mutex_unlock(&s->send_mutex);
     return rc;
@@ -1372,9 +1628,132 @@ void uterm_rdma_session_wake(UTermRDMASessionRef s) {
     if (!s) return;
     pthread_mutex_lock(&s->wake_mutex);
     s->wake_requested = true;
-    s->awake_until_ns = now_ns() + RDMA_IDLE_SLEEP_NS;
+    s->awake_until_ns = now_ns() + RDMA_ACTIVE_SPIN_NS;
     pthread_cond_signal(&s->wake_cond);
     pthread_mutex_unlock(&s->wake_mutex);
+}
+
+int uterm_rdma_session_send_input(UTermRDMASessionRef s,
+                                  uint32_t channel,
+                                  uint32_t sequence,
+                                  const uint8_t *payload,
+                                  size_t length,
+                                  char *err_buf,
+                                  size_t err_len) {
+    if (!s || !payload || length == 0 || length > UTERM_RDMA_INPUT_MAX_BYTES || s->is_sender || !s->connected) {
+        set_err(err_buf, err_len, "invalid RDMA input send arguments");
+        return -EINVAL;
+    }
+    if (atomic_load(&s->closed)) return -ECANCELED;
+    RDMACtrlPacket pkt;
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.magic = RDMA_PKT_MAGIC;
+    pkt.type = RDMA_PKT_INPUT;
+    pkt.channel = channel;
+    pkt.sequence = sequence;
+    pkt.total_bytes = (uint32_t)length;
+    memcpy(pkt.payload, payload, length);
+    int rc = send_ctrl_packet(s, &pkt);
+    if (rc != 0) {
+        set_err(err_buf, err_len, "RDMA QP0 input send failed (%d)", rc);
+    }
+    return rc;
+}
+
+int uterm_rdma_session_receive_input(UTermRDMASessionRef s,
+                                     uint32_t timeout_ms,
+                                     UTermRDMAInputEvent *out_event,
+                                     char *err_buf,
+                                     size_t err_len) {
+    if (!s || !out_event || !s->is_sender) {
+        set_err(err_buf, err_len, "invalid RDMA host input session");
+        return -EINVAL;
+    }
+    memset(out_event, 0, sizeof(*out_event));
+
+    pthread_mutex_lock(&s->input_mutex);
+    if (s->input_count == 0 && atomic_load(&s->sender_ctrl_error) == 0 && !atomic_load(&s->closed) && timeout_ms > 0) {
+        struct timespec ts;
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        uint64_t total_us = (uint64_t)tv.tv_usec + (uint64_t)timeout_ms * 1000ULL;
+        ts.tv_sec = tv.tv_sec + (time_t)(total_us / 1000000ULL);
+        ts.tv_nsec = (long)((total_us % 1000000ULL) * 1000ULL);
+        pthread_cond_timedwait(&s->input_cond, &s->input_mutex, &ts);
+    }
+
+    if (s->input_count > 0) {
+        *out_event = s->input_queue[s->input_head];
+        s->input_head = (s->input_head + 1) % RDMA_INPUT_QUEUE_MAX;
+        s->input_count--;
+        pthread_mutex_unlock(&s->input_mutex);
+        return 1;
+    }
+    pthread_mutex_unlock(&s->input_mutex);
+
+    if (atomic_load(&s->closed)) {
+        set_err(err_buf, err_len, "RDMA session closed");
+        return -ECANCELED;
+    }
+    int ctrl_err = atomic_load(&s->sender_ctrl_error);
+    if (ctrl_err != 0) {
+        set_err(err_buf, err_len, "RDMA host ctrl RX error (%d)", ctrl_err);
+        return ctrl_err;
+    }
+    return 0;
+}
+
+int uterm_rdma_session_measure_rtt(UTermRDMASessionRef s,
+                                   uint32_t timeout_ms,
+                                   uint32_t *out_rtt_micros,
+                                   char *err_buf,
+                                   size_t err_len) {
+    if (!s || !out_rtt_micros || s->is_sender || !s->connected) {
+        set_err(err_buf, err_len, "invalid RDMA RTT measure arguments");
+        return -EINVAL;
+    }
+    if (atomic_load(&s->closed)) return -ECANCELED;
+    uint32_t wait_ms = timeout_ms > 0 ? timeout_ms : 100;
+
+    pthread_mutex_lock(&s->rtt_mutex);
+    uint32_t seq = ++s->rtt_seq_counter;
+    if (seq == 0) seq = ++s->rtt_seq_counter;
+    s->rtt_pending_seq = seq;
+    pthread_mutex_unlock(&s->rtt_mutex);
+
+    // Ensure local receiver thread is spinning so PONG is handled with 0 us delay.
+    uterm_rdma_session_wake(s);
+
+    RDMACtrlPacket ping;
+    memset(&ping, 0, sizeof(ping));
+    ping.magic = RDMA_PKT_MAGIC;
+    ping.type = RDMA_PKT_PING;
+    ping.sequence = seq;
+    ping.capture_nanos = now_ns();
+    int rc = send_ctrl_packet(s, &ping);
+    if (rc != 0) {
+        set_err(err_buf, err_len, "RDMA RTT PING send failed (%d)", rc);
+        return rc;
+    }
+
+    pthread_mutex_lock(&s->rtt_mutex);
+    if (s->rtt_completed_seq != seq && !atomic_load(&s->closed)) {
+        struct timespec ts;
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        uint64_t total_us = (uint64_t)tv.tv_usec + (uint64_t)wait_ms * 1000ULL;
+        ts.tv_sec = tv.tv_sec + (time_t)(total_us / 1000000ULL);
+        ts.tv_nsec = (long)((total_us % 1000000ULL) * 1000ULL);
+        pthread_cond_timedwait(&s->rtt_cond, &s->rtt_mutex, &ts);
+    }
+    if (s->rtt_completed_seq == seq) {
+        *out_rtt_micros = s->rtt_last_micros;
+        pthread_mutex_unlock(&s->rtt_mutex);
+        return 0;
+    }
+    pthread_mutex_unlock(&s->rtt_mutex);
+    set_err(err_buf, err_len, "RDMA RTT probe timed out");
+    return atomic_load(&s->closed) ? -ECANCELED : -ETIMEDOUT;
 }
 
 static void sha256_to_hex(const unsigned char digest[CC_SHA256_DIGEST_LENGTH], char out[65]) {
@@ -1818,9 +2197,21 @@ void uterm_rdma_session_close(UTermRDMASessionRef s) {
     pthread_cond_broadcast(&s->queue_cond);
     pthread_mutex_unlock(&s->queue_mutex);
 
+    pthread_mutex_lock(&s->input_mutex);
+    pthread_cond_broadcast(&s->input_cond);
+    pthread_mutex_unlock(&s->input_mutex);
+
+    pthread_mutex_lock(&s->rtt_mutex);
+    pthread_cond_broadcast(&s->rtt_cond);
+    pthread_mutex_unlock(&s->rtt_mutex);
+
     if (s->rx_thread_started) {
         pthread_join(s->rx_thread, NULL);
         s->rx_thread_started = false;
+    }
+    if (s->sender_ctrl_thread_started) {
+        pthread_join(s->sender_ctrl_thread, NULL);
+        s->sender_ctrl_thread_started = false;
     }
 
     pthread_mutex_lock(&s->send_mutex);
@@ -1865,10 +2256,15 @@ void uterm_rdma_session_close(UTermRDMASessionRef s) {
     if (s->ctx) ibv_close_device(s->ctx);
 
     pthread_mutex_destroy(&s->bulk_state_mutex);
+    pthread_cond_destroy(&s->rtt_cond);
+    pthread_mutex_destroy(&s->rtt_mutex);
+    pthread_cond_destroy(&s->input_cond);
+    pthread_mutex_destroy(&s->input_mutex);
     pthread_cond_destroy(&s->queue_cond);
     pthread_mutex_destroy(&s->queue_mutex);
     pthread_cond_destroy(&s->wake_cond);
     pthread_mutex_destroy(&s->wake_mutex);
     pthread_mutex_destroy(&s->send_mutex);
+    pthread_mutex_destroy(&s->ctrl_tx_mutex);
     free(s);
 }

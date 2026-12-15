@@ -514,6 +514,13 @@ enum RemoteHeadlessDisplay {
         descriptor.setValue(model, forKey: "productID")
         descriptor.setValue(1, forKey: "serialNum")
         descriptor.setValue(DispatchQueue.main, forKey: "queue")
+        // Display P3 原色域坐标（与 Studio Display / MacBook Pro 内建屏一致），让 WindowServer 与 SCK 全链路按 P3 渲染。
+        if descriptor.responds(to: NSSelectorFromString("setRedPrimary:")) {
+            descriptor.setValue(NSValue(point: NSPoint(x: 0.680, y: 0.320)), forKey: "redPrimary")
+            descriptor.setValue(NSValue(point: NSPoint(x: 0.265, y: 0.690)), forKey: "greenPrimary")
+            descriptor.setValue(NSValue(point: NSPoint(x: 0.150, y: 0.060)), forKey: "bluePrimary")
+            descriptor.setValue(NSValue(point: NSPoint(x: 0.3127, y: 0.3290)), forKey: "whitePoint")
+        }
 
         let alloc = NSSelectorFromString("alloc")
         let initDisplay = NSSelectorFromString("initWithDescriptor:")
@@ -823,6 +830,178 @@ enum RemoteWindowStage {
             right = max(right, origin.x + CGDisplayBounds(id).width)
         }
         CGConfigureDisplayOrigin(config, stage, Int32(right), 0)
+        if CGCompleteDisplayConfiguration(config, .forSession) != .success { CGCancelDisplayConfiguration(config) }
+    }
+
+    private static func onlineDisplays() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetOnlineDisplayList(count, &ids, &count)
+        return Array(ids.prefix(Int(count)))
+    }
+}
+
+// MARK: - 按需独立虚拟扩展屏（主控 Mac 充当被控 Mac 的无损副屏）
+
+/// 有物理显示器的 Mac 也能按需建一块专属 2× HiDPI 虚拟扩展屏（`CGVirtualDisplay`，型号 `0x0003`）：
+///
+/// - 尺寸、宽高比与刷新率（60 / 120 Hz）1:1 匹配主控端屏幕或窗口，不干扰被控 Mac 物理主屏。
+/// - 配合雷电 RDMA 零编码直传，无需把被控 Mac 5K 物理屏整帧 47 MB 硬塞给主控端再缩放，像素体积直接降到
+///   匹配主控屏的 1:1 大小（零缩放、零编码、单帧 3–6 ms）。
+/// - 摆在现有所有显示器的最右侧，用户可直接把窗口拖进拖出；最后一个引用释放并在短暂宽限后自动拆除，不留幽灵副屏。
+@MainActor
+enum RemoteExtendedVirtualDisplay {
+    nonisolated static let model: UInt32 = 0x0003
+    /// 最后一个引用释放后等多久拆除：重连、切模式时不必反复重建。
+    nonisolated static let releaseGrace: Duration = .seconds(3)
+
+    private static var display: NSObject?
+    private static var displayID: CGDirectDisplayID = 0
+    private static var state: RemoteHeadlessDisplay.VirtualState?
+    private static var owners: Set<UUID> = []
+    private static var releaseTask: Task<Void, Never>?
+
+    /// 当前活跃的独立虚拟扩展屏 ID（未创建时为 0），供 `activeDisplays()` 过滤以免菜单重复列出。
+    static var activeDisplayID: CGDirectDisplayID { display != nil ? displayID : 0 }
+
+    /// 按主控端请求的像素与缩放倍数算出 2× HiDPI 虚拟屏点数（偶对齐，夹在合理范围内）。
+    nonisolated static func targetSize(viewerPixels: (width: Int, height: Int),
+                                       pointScale: Double?) -> RemoteHeadlessDisplay.VirtualSize {
+        let base = RemoteHeadlessDisplay.virtualSize(viewerPixels: viewerPixels, pointScale: pointScale)
+        let evenW = max(RemoteHeadlessDisplay.minimumPoints.width, (base.width + 1) & ~1)
+        let evenH = max(RemoteHeadlessDisplay.minimumPoints.height, (base.height + 1) & ~1)
+        return RemoteHeadlessDisplay.VirtualSize(
+            width: min(RemoteHeadlessDisplay.maximumPoints.width, evenW),
+            height: min(RemoteHeadlessDisplay.maximumPoints.height, evenH)
+        )
+    }
+
+    /// 获取（或按新尺寸/刷新率调整）独立虚拟扩展屏，返回可用于 `ScreenCaptureKit` 的 `CGDirectDisplayID`。
+    static func acquire(owner: UUID, viewerPixels: (width: Int, height: Int),
+                        pointScale: Double?, refreshRate: Int) async -> CGDirectDisplayID? {
+        releaseTask?.cancel()
+        releaseTask = nil
+        owners.insert(owner)
+
+        let wanted = targetSize(viewerPixels: viewerPixels, pointScale: pointScale)
+        let rate = refreshRate >= 120 ? 120 : 60
+
+        // 已建好且在最大像素范围内：原地切模式或直接复用。
+        if let existing = display, displayID != 0, let current = state {
+            if current.size == wanted && current.refreshRate == rate {
+                return displayID
+            }
+            if wanted.pixelWidth <= current.maxPixelWidth, wanted.pixelHeight <= current.maxPixelHeight,
+               let settings = RemoteHeadlessDisplay.virtualSettings(size: wanted, refreshRate: rate),
+               RemoteHeadlessDisplay.applySettings(settings, to: existing) {
+                state?.size = wanted
+                state?.refreshRate = rate
+                RemoteHeadlessDisplay.selectHiDPIMode(displayID, size: wanted, refreshRate: rate)
+                AppLogger.notice("远程桌面：虚拟扩展屏切换至 \(wanted.width)×\(wanted.height) 点（\(rate)Hz）",
+                                 category: RemoteLog.category)
+                return displayID
+            }
+            drop()
+        }
+
+        let others = onlineDisplays().map { ($0, CGDisplayBounds($0).origin) }
+        let limit = RemoteHeadlessDisplay.maxPixels(for: wanted)
+        let name = String(localized: "uTerm 扩展显示器")
+        var created: NSObject?
+        var id: CGDirectDisplayID = 0
+        autoreleasepool {
+            created = RemoteHeadlessDisplay.makeVirtualDisplay(size: wanted, maxPixels: limit, refreshRate: rate,
+                                                               name: name, model: model)
+            id = (created?.value(forKey: "displayID") as? NSNumber)?.uint32Value ?? 0
+        }
+        guard let created, id != 0 else {
+            owners.remove(owner)
+            return nil
+        }
+
+        display = created
+        displayID = id
+        state = RemoteHeadlessDisplay.VirtualState(size: wanted, maxPixelWidth: limit.width,
+                                                   maxPixelHeight: limit.height, refreshRate: rate)
+
+        var waited = 0
+        while CGDisplayIsOnline(id) == 0, waited < 40 {
+            try? await Task.sleep(for: .milliseconds(50))
+            waited += 1
+        }
+        guard CGDisplayIsOnline(id) != 0 else {
+            owners.remove(owner)
+            drop()
+            return nil
+        }
+
+        // 先提交显示器排版（保持物理主屏原位，虚拟屏放最右），再切 2× HiDPI 模式。
+        arrange(virtual: id, others: others)
+        var isHiDPI = false
+        waited = 0
+        while waited < 60 {
+            if let mode = CGDisplayCopyDisplayMode(id), mode.width > 0 {
+                if mode.width == wanted.width, mode.pixelWidth == 2 * mode.width {
+                    RemoteHeadlessDisplay.selectHiDPIMode(id, size: wanted, refreshRate: rate)
+                    isHiDPI = true
+                    break
+                }
+                if waited % 4 == 0 {
+                    RemoteHeadlessDisplay.selectHiDPIMode(id, size: wanted, refreshRate: rate)
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+            waited += 1
+        }
+        guard isHiDPI else {
+            AppLogger.notice("远程桌面：虚拟扩展屏未能切上 2× HiDPI 模式，已拆除", category: RemoteLog.category)
+            owners.remove(owner)
+            drop()
+            return nil
+        }
+
+        waited = 0
+        while waited < 30, !NSScreen.screens.contains(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+        }) {
+            try? await Task.sleep(for: .milliseconds(50))
+            waited += 1
+        }
+        let bounds = CGDisplayBounds(id)
+        AppLogger.notice("远程桌面：已创建独立虚拟扩展屏 \(wanted.width)×\(wanted.height) 点（\(wanted.pixelWidth)×\(wanted.pixelHeight) 像素，\(rate)Hz，x=\(Int(bounds.minX))）",
+                         category: RemoteLog.category)
+        return id
+    }
+
+    /// 释放一个使用者引用；无剩余使用者时等待宽限期后拆除虚拟屏。
+    static func release(owner: UUID) {
+        guard owners.remove(owner) != nil, owners.isEmpty, display != nil else { return }
+        releaseTask?.cancel()
+        releaseTask = Task {
+            try? await Task.sleep(for: releaseGrace)
+            guard !Task.isCancelled, owners.isEmpty else { return }
+            drop()
+        }
+    }
+
+    private static func drop() {
+        guard display != nil else { return }
+        autoreleasepool { display = nil }
+        displayID = 0
+        state = nil
+        AppLogger.notice("远程桌面：独立虚拟扩展屏已拆除", category: RemoteLog.category)
+    }
+
+    private static func arrange(virtual: CGDirectDisplayID, others: [(CGDirectDisplayID, CGPoint)]) {
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
+        var right: CGFloat = 0
+        for (id, origin) in others where id != virtual && CGDisplayIsOnline(id) != 0 {
+            CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y))
+            right = max(right, origin.x + CGDisplayBounds(id).width)
+        }
+        CGConfigureDisplayOrigin(config, virtual, Int32(right), 0)
         if CGCompleteDisplayConfiguration(config, .forSession) != .success { CGCancelDisplayConfiguration(config) }
     }
 

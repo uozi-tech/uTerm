@@ -146,7 +146,8 @@ extension RemoteDesktopSession {
     var statItems: [RemoteDesktopStat] {
         RemoteDesktopStat.items(latency: latency, networkMillis: externalRoundTripMillis ?? client.roundTripMillis,
                                 video: stats, audio: isAudioOn ? audioStats : nil,
-                                isRDMA: isUsingRDMA, rdmaLinkGbps: client.rdmaLinkGbps)
+                                isRDMA: isUsingRDMA, rdmaLinkGbps: client.rdmaLinkGbps,
+                                rdmaRoundTripMicros: client.rdmaRoundTripMicros)
     }
 
     /// 要多大的画面：按本机屏幕的像素（长边、短边，与方向无关），至少 1080p——放大看细节时还有余量。
@@ -211,7 +212,8 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
                       video: RemoteDesktopReceiverStats.Snapshot,
                       audio: RemoteAudioReceiver.Snapshot?,
                       isRDMA: Bool = false,
-                      rdmaLinkGbps: Int? = nil) -> [RemoteDesktopStat] {
+                      rdmaLinkGbps: Int? = nil,
+                      rdmaRoundTripMicros: Int? = nil) -> [RemoteDesktopStat] {
         var items: [RemoteDesktopStat] = []
         if isRDMA {
             items.append(RemoteDesktopStat(kind: .rdma, label: "",
@@ -223,7 +225,17 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
                                            detail: "p95 \(latency.p95Millis)",
                                            level: latencyLevel(latency.p50Millis)))
         }
-        if let networkMillis {
+        if isRDMA, let rdmaMicros = rdmaRoundTripMicros, rdmaMicros > 0 {
+            if rdmaMicros < 1000 {
+                items.append(RemoteDesktopStat(kind: .network, label: String(localized: "网络"),
+                                               value: String(rdmaMicros), unit: "µs", level: .normal))
+            } else {
+                let ms = Double(rdmaMicros) / 1000.0
+                items.append(RemoteDesktopStat(kind: .network, label: String(localized: "网络"),
+                                               value: String(format: "%.1f", ms), unit: "ms",
+                                               level: latencyLevel(Int(ms.rounded()))))
+            }
+        } else if let networkMillis {
             items.append(RemoteDesktopStat(kind: .network, label: String(localized: "网络"),
                                            value: String(networkMillis), unit: "ms",
                                            level: latencyLevel(networkMillis)))

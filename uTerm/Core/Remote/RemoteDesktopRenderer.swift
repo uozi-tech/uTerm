@@ -1,5 +1,129 @@
 import AVFoundation
 import CoreGraphics
+#if os(macOS)
+import Metal
+import QuartzCore
+#endif
+
+#if os(macOS)
+/// 雷电 RDMA 原始像素零拷贝 Metal 直出层：
+/// - 原生支持 8-bit `32BGRA`（`.bgra8Unorm`）与 10-bit Display P3 `'l10r'`（`.bgr10a2Unorm`），绑定 Display P3 色域。
+/// - 直接把收到的 `IOSurface` 零拷贝包成 `MTLTexture` 后 GPU Blit 到 `CAMetalLayer` 的独立 drawable 上屏，
+///   绕过 `AVSampleBufferDisplayLayer` / CoreMedia 管线，并保证单槽持久 `IOSurface`（`slot 0`）零撕裂。
+/// - 全屏无遮挡时 `isOpaque = true` + `framebufferOnly = true` + `maximumDrawableCount = 2` 可被 WindowServer
+///   提升为 Direct-to-Display 硬件直扫，砍掉整整 1 帧合成延迟。
+nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
+    let layer: CAMetalLayer
+    private let device: MTLDevice
+    private let commandQueue: MTLCommandQueue
+    private let lock = NSLock()
+    private var currentSize = CGSize.zero
+    private var currentFormat: MTLPixelFormat = .bgra8Unorm
+    private var active = false
+
+    init?() {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue() else { return nil }
+        self.device = device
+        self.commandQueue = queue
+        let metalLayer = CAMetalLayer()
+        metalLayer.device = device
+        metalLayer.pixelFormat = .bgra8Unorm
+        metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+        metalLayer.isOpaque = true
+        metalLayer.framebufferOnly = true
+        metalLayer.maximumDrawableCount = 2
+        metalLayer.allowsNextDrawableTimeout = true
+        metalLayer.contentsGravity = .resize
+        metalLayer.isHidden = true
+        self.layer = metalLayer
+    }
+
+    static func metalPixelFormat(for cvFormat: OSType) -> MTLPixelFormat? {
+        switch cvFormat {
+        case kCVPixelFormatType_32BGRA: return .bgra8Unorm
+        case kCVPixelFormatType_ARGB2101010LEPacked: return .bgr10a2Unorm
+        default: return nil
+        }
+    }
+
+    /// 尝试经 Metal 零拷贝呈现原始 4 BPP RDMA 帧。成功返回 `true`；非原始格式或无 `IOSurface` 返回 `false` 回退显示层。
+    @discardableResult
+    func present(_ image: CVPixelBuffer) -> Bool {
+        guard let pixelFormat = Self.metalPixelFormat(for: CVPixelBufferGetPixelFormatType(image)),
+              let surface = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() else {
+            setActive(false)
+            return false
+        }
+        let width = CVPixelBufferGetWidth(image)
+        let height = CVPixelBufferGetHeight(image)
+        guard width > 0, height > 0 else { return false }
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+        desc.usage = [.shaderRead]
+        desc.storageMode = .shared
+        guard let srcTexture = device.makeTexture(descriptor: desc, iosurface: surface, plane: 0) else {
+            return false
+        }
+
+        let targetSize = CGSize(width: width, height: height)
+        let needsConfig: Bool = lock.withLock {
+            let changed = currentSize != targetSize || currentFormat != pixelFormat || !active
+            currentSize = targetSize
+            currentFormat = pixelFormat
+            active = true
+            return changed
+        }
+        if needsConfig {
+            DispatchQueue.main.sync {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                if self.layer.pixelFormat != pixelFormat { self.layer.pixelFormat = pixelFormat }
+                if self.layer.drawableSize != targetSize { self.layer.drawableSize = targetSize }
+                if self.layer.isHidden { self.layer.isHidden = false }
+                CATransaction.commit()
+            }
+        }
+        guard let drawable = layer.nextDrawable() else { return true }
+        guard drawable.texture.width == width,
+              drawable.texture.height == height,
+              drawable.texture.pixelFormat == pixelFormat else {
+            return false
+        }
+        guard let cmd = commandQueue.makeCommandBuffer(),
+              let blit = cmd.makeBlitCommandEncoder() else {
+            return false
+        }
+        blit.copy(from: srcTexture,
+                  sourceSlice: 0, sourceLevel: 0,
+                  sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: width, height: height, depth: 1),
+                  to: drawable.texture,
+                  destinationSlice: 0, destinationLevel: 0,
+                  destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+        blit.endEncoding()
+        cmd.present(drawable)
+        cmd.commit()
+        return true
+    }
+
+    func setActive(_ isActive: Bool) {
+        let changed: Bool = lock.withLock {
+            guard active != isActive else { return false }
+            active = isActive
+            return true
+        }
+        guard changed else { return }
+        DispatchQueue.main.async {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.layer.isHidden = !isActive
+            CATransaction.commit()
+        }
+    }
+}
+#endif
 
 /// 把解好的画面送进显示层（手机与 Mac 主控端的画布共用）。
 ///
@@ -147,13 +271,38 @@ extension RemoteDesktopSession {
     /// 不给就只认整块的帧（不支持放大取区域的画布）。
     ///
     /// `upscaler`：整块的帧比屏幕上要显示的像素少时先经它放大；捏合放大超过源像素密度时，配合 `zoomViewport` 对可见区做实时/停稳超分。
+    #if os(macOS)
+    func attachCanvas(_ layer: AVSampleBufferDisplayLayer, regionSpace: CALayer? = nil,
+                      metalPresenter: RemoteDesktopMetalPresenter? = nil,
+                      upscaler: RemoteDesktopUpscaler? = nil,
+                      zoomViewport: RemoteZoomViewport? = nil,
+                      onPresent: (@Sendable () -> Void)? = nil,
+                      onCursor: @escaping @MainActor (RemoteDesktopCursor) -> Void) {
+        attachCanvasImpl(layer, regionSpace: regionSpace, metalPresenter: metalPresenter,
+                         upscaler: upscaler, zoomViewport: zoomViewport, onPresent: onPresent, onCursor: onCursor)
+    }
+    #else
     func attachCanvas(_ layer: AVSampleBufferDisplayLayer, regionSpace: CALayer? = nil,
                       upscaler: RemoteDesktopUpscaler? = nil,
                       zoomViewport: RemoteZoomViewport? = nil,
                       onPresent: (@Sendable () -> Void)? = nil,
                       onCursor: @escaping @MainActor (RemoteDesktopCursor) -> Void) {
+        attachCanvasImpl(layer, regionSpace: regionSpace,
+                         upscaler: upscaler, zoomViewport: zoomViewport, onPresent: onPresent, onCursor: onCursor)
+    }
+    #endif
+
+    private func attachCanvasImpl(_ layer: AVSampleBufferDisplayLayer, regionSpace: CALayer? = nil,
+                                  metalPresenter: AnyObject? = nil,
+                                  upscaler: RemoteDesktopUpscaler? = nil,
+                                  zoomViewport: RemoteZoomViewport? = nil,
+                                  onPresent: (@Sendable () -> Void)? = nil,
+                                  onCursor: @escaping @MainActor (RemoteDesktopCursor) -> Void) {
         let renderer = RemoteDesktopRenderer(layer.sampleBufferRenderer)
         let stage = regionSpace.map { RemoteDesktopRegionStage(space: $0) }
+        #if os(macOS)
+        let metal = metalPresenter as? RemoteDesktopMetalPresenter
+        #endif
         bindAttachedUpscaler(upscaler)
         // 送显示（连同放大）不在收帧的队列上做，见 `RemoteDesktopPresenter`。
         // 画面停下来了：滚动时原样显示的最后一张补放大一次（含放大视口下的局部超分）。
@@ -162,7 +311,12 @@ extension RemoteDesktopSession {
             settle = { image, frame in
                 let vp = zoomViewport?.state
                 let q = upscaler.qualityFactor(for: frame, image: image)
-                if frame.region == nil, vp?.needsOverlay != true,
+                #if os(macOS)
+                let isRawMetal = metal != nil && RemoteDesktopMetalPresenter.metalPixelFormat(for: CVPixelBufferGetPixelFormatType(image)) != nil
+                #else
+                let isRawMetal = false
+                #endif
+                if !isRawMetal, frame.region == nil, vp?.needsOverlay != true,
                    let sharp = upscaler.settle(image, qualityFactor: q) {
                     renderer.enqueue(sharp)
                 }
@@ -185,6 +339,9 @@ extension RemoteDesktopSession {
             let isRefine = frame.flags.contains(.refine)
             let q = upscaler?.qualityFactor(for: frame, image: image) ?? 1.0
             if let region = frame.region, let stage {
+                #if os(macOS)
+                metal?.setActive(false)
+                #endif
                 if let upscaler, let vp, vp.needsOverlay, !vp.isPinching,
                    let zoomed = upscaler.upscaleZoomed(image, imageRegion: region, viewport: vp,
                                                        qualityFactor: q, isRefine: isRefine) {
@@ -197,6 +354,14 @@ extension RemoteDesktopSession {
             }
             shape.note(image)
             let wantsOverlay = stage != nil && vp?.needsOverlay == true
+            #if os(macOS)
+            if !wantsOverlay, let metal, metal.present(image) {
+                stage?.presentedWhole()
+                onPresent?()
+                return
+            }
+            metal?.setActive(false)
+            #endif
             renderer.enqueue(wantsOverlay ? image : (upscaler?.process(image, qualityFactor: q, isRefine: isRefine) ?? image))
             if let stage, let upscaler, let vp, vp.needsOverlay {
                 if !vp.isPinching,

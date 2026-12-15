@@ -268,9 +268,11 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private var seenAckRing = [UInt32](repeating: 0, count: 128)
     private var seenAckWrite = 0
     private var seenAckSet: Set<UInt32> = []
-    /// 可靠通道按序到达的输入计数与已注入的最新输入序号（淘汰晚于 UDP 快道到达的陈旧 `.move`）。
+    /// 可靠通道按序到达的输入计数与已注入的最新输入序号（淘汰晚于 UDP / RDMA 快道到达的陈旧 `.move`）。
     private var tcpInputSequence: UInt32 = 0
     private var latestAppliedInputSequence: UInt32 = 0
+    /// 已通过 RDMA QP0 提前注入的离散输入去重窗，防止后到的 TCP 兜底副本重复触发按键/点击。
+    private var rdmaInputDedup = RemoteRDMAInputDeduplicator()
     private var lastUserInputNanos: UInt64 = 0
     private var forceKeyframe = true
     private var forceLTRRefresh = false
@@ -417,9 +419,12 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         try await source.start(
             onFrame: { [weak self] image, nanos in
                 guard let self else { return }
+                let region = RemoteFrameRegionTag.region(of: image)
+                // RDMA 零编码热路径跳过 CPU 锁 59 MB IOSurface 扫缓存行的 changeProbe，节省 ~0.5–1.5 ms/帧。
+                let skipProbe = region == nil && self.rdmaSender?.canSend(pixelBuffer: image) == true
                 let frame = RemoteCapturedFrame(image: image, captureNanos: nanos,
-                                                change: self.changeProbe.measure(image),
-                                                region: RemoteFrameRegionTag.region(of: image),
+                                                change: skipProbe ? nil : self.changeProbe.measure(image),
+                                                region: region,
                                                 dirtyRects: RemoteFrameDirtyRectsTag.rects(of: image))
                 self.link.queue.async { self.captured(frame) }
             },
@@ -497,6 +502,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         case .desktopInput:
             guard let input = try? RemoteDesktopInput(decoding: message.payload), let injector else { return }
             tcpInputSequence &+= 1
+            guard rdmaInputDedup.shouldApplyTCP(sequence: tcpInputSequence) else { return }
             let now = DispatchTime.now().uptimeNanoseconds
             if case .move = input, Int32(bitPattern: tcpInputSequence &- latestAppliedInputSequence) <= 0 {
                 return
@@ -546,6 +552,30 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    /// 经雷电 RDMA QP0 直达的输入事件（在 `link.queue` 上调用）：微秒级直接注入，避免 Wi-Fi TCP 抖动。
+    /// TCP 兜底副本随后到达时由 `rdmaInputDedup` 与 `latestAppliedInputSequence` 自动去重，兼具微秒延迟与 100% 不丢按键/点击。
+    func handleRDMAInput(sequence: UInt32, payload: Data) {
+        dispatchPrecondition(condition: .onQueue(link.queue))
+        guard !isStopped, let injector, let input = try? RemoteDesktopInput(decoding: payload) else { return }
+        if case .move = input {
+            guard Int32(bitPattern: sequence &- latestAppliedInputSequence) > 0 else { return }
+            latestAppliedInputSequence = sequence
+            registerUserInput(now: DispatchTime.now().uptimeNanoseconds)
+            injector.inject(input)
+            return
+        }
+        guard rdmaInputDedup.shouldApplyRDMA(sequence: sequence, latestTCP: tcpInputSequence) else { return }
+        if Int32(bitPattern: sequence &- latestAppliedInputSequence) > 0 {
+            latestAppliedInputSequence = sequence
+        }
+        let now = DispatchTime.now().uptimeNanoseconds
+        registerUserInput(now: now)
+        if case .scroll = input {
+            boostEncoderFrameRateForMotion(now: now)
+        }
+        injector.inject(input)
     }
 
     private func registerUserInput(now: UInt64) {
@@ -1912,6 +1942,13 @@ nonisolated final class RemoteDesktopRoute: @unchecked Sendable {
         queue.async {
             self.streamers.removeAll()
             if let streamer { self.streamers[streamer.channel] = streamer }
+        }
+    }
+
+    /// 在连接队列上处理经 RDMA QP0 直达的输入事件。
+    func handleRDMAInput(channel: UInt32, sequence: UInt32, payload: Data) {
+        queue.async {
+            self.streamers[channel]?.handleRDMAInput(sequence: sequence, payload: payload)
         }
     }
 

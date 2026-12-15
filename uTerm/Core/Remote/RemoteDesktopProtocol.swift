@@ -86,6 +86,9 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
     /// 旁观时别的设备正看着这台 Mac：true = 照样开（把它挤掉）；nil / false = Mac 回 `occupied`，让人决定。
     /// 只在 `watchOnly` 时有意义。
     var displaceViewer: Bool? = nil
+    /// 请求被控 Mac 按需建一块独立 2× HiDPI 虚拟扩展屏（匹配 `maxWidth`/`maxHeight`/`pointScale`/`maxFrameRate`），
+    /// 不干扰物理显示器，流结束自动销毁。仅发给声明了 `desktop-virtual-display` 的 Mac；老 Mac 忽略。
+    var virtualDisplay: Bool? = nil
 }
 
 /// 一个点尺寸。
@@ -161,6 +164,8 @@ nonisolated struct RemoteDesktopInfo: Codable, Equatable, Sendable {
     var occupiedBy: String? = nil
     /// 这条流启用了雷电 RDMA 零编码原始像素直传（老 Mac / HEVC 流不报，为 nil）。
     var rdmaRaw: Bool? = nil
+    /// 这条流采的是被控 Mac 按需创建的独立虚拟扩展屏（老 Mac / 物理屏不报，为 nil）。
+    var isVirtualDisplay: Bool? = nil
 }
 
 /// 主控端 → Mac：要窗口列表（`desktopWindows`，通道 0）。
@@ -1483,14 +1488,21 @@ nonisolated enum RemoteRDMAGeometry {
     }
 }
 
-/// 双缓冲（slot 0 / slot 1）发送端增量脏条带追踪器。
+/// 发送端增量脏条带追踪器（支持单持久槽位直写与双缓冲 slot 0/1 两种模式）。
 ///
-/// 每次新帧带有增量 `dirtyMask` 时，同时累积到两个槽位的待同步掩码中；选中本次目标槽位发送其累积掩码并清零，
-/// 既保证 GPU 显示与 RDMA DMA 严格双缓冲零撕裂，又保证任意槽位绝不遗漏上一帧的局部更新。
+/// - `singleSlot == true`（搭配主控端 `CAMetalLayer` 即时 blit 到独立 drawable）：始终写入 `slot 0` 持久纹理，
+///   每条脏带只发送 1 遍，省掉双缓冲重复传 2 遍的 2× 带宽税与一半 MR 占用；因发送端严格等 `FRAME_ACK`
+///   且主控端独立 drawable 上屏，仍零撕裂。
+/// - `singleSlot == false`：在 slot 0 / slot 1 间交替并累积掩码（向后兼容旧行为）。
 nonisolated struct RemoteRDMASlotTracker: Sendable {
+    let singleSlot: Bool
     private var pending: (UInt64, UInt64) = (0, 0)
     private var nextSlot: UInt32 = 0
     private var lastShape: (width: Int, height: Int, bytesPerRow: Int, totalBytes: Int)?
+
+    init(singleSlot: Bool = false) {
+        self.singleSlot = singleSlot
+    }
 
     mutating func reset() {
         pending = (0, 0)
@@ -1498,11 +1510,19 @@ nonisolated struct RemoteRDMASlotTracker: Sendable {
         lastShape = nil
     }
 
-    /// 登记一帧的尺寸与本帧脏掩码，返回本次应写入的目标槽位（0 或 1）及该槽位实际必须传输的条带掩码。
+    /// 登记一帧的尺寸与本帧脏掩码，返回本次应写入的目标槽位及该槽位实际必须传输的条带掩码。
     mutating func nextSend(width: Int, height: Int, bytesPerRow: Int, totalBytes: Int,
                            dirtyMask: UInt64, stripBytes: Int = RemoteRDMAGeometry.defaultStripBytes) -> (slot: UInt32, mask: UInt64) {
         let full = RemoteRDMAGeometry.fullMask(stripCount: RemoteRDMAGeometry.stripCount(totalBytes: totalBytes, stripBytes: stripBytes))
-        let shape = (width, height, bytesPerRow, totalBytes)
+        let shape = (width: width, height: height, bytesPerRow: bytesPerRow, totalBytes: totalBytes)
+        if singleSlot {
+            if lastShape.map({ $0 != shape }) ?? true {
+                lastShape = shape
+                return (0, full)
+            }
+            let effective = (dirtyMask & full) == 0 ? full : (dirtyMask & full)
+            return (0, effective)
+        }
         if lastShape.map({ $0 != shape }) ?? true {
             lastShape = shape
             pending = (full, full)

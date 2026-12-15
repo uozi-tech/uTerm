@@ -24,6 +24,11 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
     private let receiveQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.recv", qos: .userInteractive,
                                              attributes: .concurrent)
     private let controlQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.ctrl", qos: .userInitiated)
+    private let inputSendQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.input.tx", qos: .userInteractive)
+    private let inputReceiveQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.input.rx", qos: .userInteractive,
+                                                  attributes: .concurrent)
+    private let rttQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.rtt", qos: .userInitiated,
+                                         attributes: .concurrent)
     private let bulkQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.bulk", qos: .userInitiated,
                                           attributes: .concurrent)
     private let log = Logger(subsystem: "com.uozi.uTerm", category: "shell-agent-rdma")
@@ -137,7 +142,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 reply(nil, "RDMA session not found")
                 return
             }
-            guard let header = try? JSONDecoder().decode(LocalRDMAFrameHeader.self, from: headerData) else {
+            guard let header = try? LocalRDMAFrameHeader.decodeWire(headerData) else {
                 reply(nil, "invalid RDMA frame header")
                 return
             }
@@ -158,9 +163,9 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
             var errBuf = [CChar](repeating: 0, count: 256)
             let rc = uterm_rdma_session_send_surface(session, surfaceRef, &params, &result, &errBuf, errBuf.count)
             if rc == 0 {
-                let encoded = try? JSONEncoder().encode(
-                    LocalRDMASendResult(rxMicros: result.rx_micros, transferredBytes: Int(result.transferred_bytes))
-                )
+                let encoded = LocalRDMASendResult(
+                    rxMicros: result.rx_micros, transferredBytes: Int(result.transferred_bytes)
+                ).encodeWire()
                 reply(encoded, nil)
             } else {
                 let message = Self.cString(errBuf)
@@ -197,8 +202,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                     rxMicros: received.rx_micros,
                     transferredBytes: Int(received.transferred_bytes)
                 )
-                let data = try? JSONEncoder().encode(header)
-                reply(surface, data, nil)
+                reply(surface, header.encodeWire(), nil)
             } else if rc == 0 {
                 // 超时但会话仍健康（静默期），返回 (nil, nil, nil) 供接收循环继续等待。
                 reply(nil, nil, nil)
@@ -213,6 +217,60 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
     func wake(id: String) {
         if let session = session(id: id) {
             uterm_rdma_session_wake(session)
+        }
+    }
+
+    func sendInput(id: String, channel: UInt32, sequence: UInt32, payload: Data) {
+        guard !payload.isEmpty, payload.count <= Int(UTERM_RDMA_INPUT_MAX_BYTES) else { return }
+        inputSendQueue.async {
+            guard let session = self.session(id: id) else { return }
+            var errBuf = [CChar](repeating: 0, count: 128)
+            _ = payload.withUnsafeBytes { raw in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return Int32(-1) }
+                return uterm_rdma_session_send_input(session, channel, sequence, base, payload.count, &errBuf, errBuf.count)
+            }
+        }
+    }
+
+    func receiveNextInput(id: String, timeoutMillis: Int,
+                          reply: @escaping @Sendable (UInt32, UInt32, Data?, String?) -> Void) {
+        inputReceiveQueue.async {
+            guard let session = self.session(id: id) else {
+                reply(0, 0, nil, "RDMA session not found")
+                return
+            }
+            var event = UTermRDMAInputEvent()
+            var errBuf = [CChar](repeating: 0, count: 256)
+            let rc = uterm_rdma_session_receive_input(session, UInt32(max(10, timeoutMillis)), &event, &errBuf, errBuf.count)
+            if rc == 1 {
+                let len = min(Int(event.length), Int(UTERM_RDMA_INPUT_MAX_BYTES))
+                let data = withUnsafeBytes(of: &event.payload) { Data($0.prefix(len)) }
+                reply(event.channel, event.sequence, data, nil)
+            } else if rc == 0 {
+                reply(0, 0, nil, nil)
+            } else {
+                let message = Self.cString(errBuf)
+                reply(0, 0, nil, message.isEmpty ? "RDMA input receive failed (\(rc))" : message)
+            }
+        }
+    }
+
+    func measureRTT(id: String, timeoutMillis: Int,
+                    reply: @escaping @Sendable (UInt32, String?) -> Void) {
+        rttQueue.async {
+            guard let session = self.session(id: id) else {
+                reply(0, "RDMA session not found")
+                return
+            }
+            var rttMicros: UInt32 = 0
+            var errBuf = [CChar](repeating: 0, count: 256)
+            let rc = uterm_rdma_session_measure_rtt(session, UInt32(max(10, timeoutMillis)), &rttMicros, &errBuf, errBuf.count)
+            if rc == 0 {
+                reply(rttMicros, nil)
+            } else {
+                let message = Self.cString(errBuf)
+                reply(0, message.isEmpty ? "RDMA RTT failed (\(rc))" : message)
+            }
         }
     }
 

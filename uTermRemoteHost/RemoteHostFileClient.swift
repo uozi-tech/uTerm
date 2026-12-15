@@ -91,7 +91,7 @@ nonisolated final class RemoteHostFileClient: LocalRDMABridgeClient, @unchecked 
 
     func rdmaSendFrame(id: UUID, surface: LocalRDMASurfaceBox,
                        header: LocalRDMAFrameHeader) async throws -> LocalRDMASendResult {
-        let encoded = try JSONEncoder().encode(header)
+        let encoded = header.encodeWire()
         let result: Result<Data, Error> = await withCheckedContinuation { continuation in
             let once = RemoteOnce(continuation)
             guard let proxy = proxy(onError: { once.resume(.failure(LocalRDMABridgeError.unavailable($0.localizedDescription))) }) else {
@@ -105,7 +105,7 @@ nonisolated final class RemoteHostFileClient: LocalRDMABridgeClient, @unchecked 
                 }
             }
         }
-        return try JSONDecoder().decode(LocalRDMASendResult.self, from: try result.get())
+        return try LocalRDMASendResult.decodeWire(try result.get())
     }
 
     func rdmaReceiveNextFrame(id: UUID,
@@ -126,12 +126,52 @@ nonisolated final class RemoteHostFileClient: LocalRDMABridgeClient, @unchecked 
             }
         }
         guard let (box, headerData) = try result.get() else { return nil }
-        let header = try JSONDecoder().decode(LocalRDMAFrameHeader.self, from: headerData)
+        let header = try LocalRDMAFrameHeader.decodeWire(headerData)
         return (box, header)
     }
 
     func rdmaWakeSession(id: UUID) {
         proxy(onError: { _ in })?.rdmaWakeSession(id: id.uuidString)
+    }
+
+    func rdmaSendInput(id: UUID, channel: UInt32, sequence: UInt32, payload: Data) {
+        proxy(onError: { _ in })?.rdmaSendInput(id: id.uuidString, channel: channel, sequence: sequence, payload: payload)
+    }
+
+    func rdmaReceiveNextInput(id: UUID, timeoutMillis: Int) async throws -> LocalRDMAInputEvent? {
+        let result: Result<LocalRDMAInputEvent?, Error> = await withCheckedContinuation { continuation in
+            let once = RemoteOnce(continuation)
+            guard let proxy = proxy(onError: { once.resume(.failure(LocalRDMABridgeError.unavailable($0.localizedDescription))) }) else {
+                return once.resume(.failure(LocalRDMABridgeError.unavailable("无法连接辅助程序")))
+            }
+            proxy.rdmaReceiveNextInput(id: id.uuidString, timeoutMillis: timeoutMillis) { channel, sequence, payload, error in
+                if let payload {
+                    once.resume(.success(LocalRDMAInputEvent(channel: channel, sequence: sequence, payload: payload)))
+                } else if let error {
+                    once.resume(.failure(LocalRDMABridgeError.failed(error)))
+                } else {
+                    once.resume(.success(nil))
+                }
+            }
+        }
+        return try result.get()
+    }
+
+    func rdmaMeasureRTT(id: UUID, timeoutMillis: Int) async throws -> UInt32 {
+        let result: Result<UInt32, Error> = await withCheckedContinuation { continuation in
+            let once = RemoteOnce(continuation)
+            guard let proxy = proxy(onError: { once.resume(.failure(LocalRDMABridgeError.unavailable($0.localizedDescription))) }) else {
+                return once.resume(.failure(LocalRDMABridgeError.unavailable("无法连接辅助程序")))
+            }
+            proxy.rdmaMeasureRTT(id: id.uuidString, timeoutMillis: timeoutMillis) { micros, error in
+                if let error {
+                    once.resume(.failure(LocalRDMABridgeError.failed(error)))
+                } else {
+                    once.resume(.success(micros))
+                }
+            }
+        }
+        return try result.get()
     }
 
     func rdmaCloseSession(id: UUID) async {

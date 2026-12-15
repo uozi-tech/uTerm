@@ -3,13 +3,28 @@ import Observation
 import SwiftUI
 import UDesignKit
 
-/// 远程 Mac 屏幕窗口的身份：`windowID == nil` 为整屏（一台 Mac 最多一个）；`windowID != nil` 为独立投射的单窗口，
-/// 同一台 Mac 可同时打开多扇独立窗口。
+/// 远程 Mac 屏幕窗口的身份：`windowID == nil && !virtualDisplay` 为整屏（一台 Mac 最多一个）；
+/// `windowID != nil` 为独立投射的单窗口；`virtualDisplay == true` 为独立虚拟扩展屏窗口。
 nonisolated struct RemoteDesktopWindowID: Codable, Hashable, Sendable {
     /// `RemoteMacDirectory.Mac.id`。
     let macID: String
     /// 非 nil 时该窗口独立投射远端这个窗口。
     var windowID: UInt32? = nil
+    /// true 时该窗口以独立 2× HiDPI 虚拟扩展屏模式打开。
+    var virtualDisplay: Bool = false
+
+    init(macID: String, windowID: UInt32? = nil, virtualDisplay: Bool = false) {
+        self.macID = macID
+        self.windowID = windowID
+        self.virtualDisplay = virtualDisplay && windowID == nil
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        macID = try c.decode(String.self, forKey: .macID)
+        windowID = try c.decodeIfPresent(UInt32.self, forKey: .windowID)
+        virtualDisplay = (try c.decodeIfPresent(Bool.self, forKey: .virtualDisplay) ?? false) && windowID == nil
+    }
 }
 
 /// 屏幕窗口的状态：连那台 Mac（与它的终端窗口共用一条连接），连上后开一路画面。
@@ -20,21 +35,26 @@ final class RemoteDesktopWindowModel {
     let session: RemoteDesktopSession
     /// 是否是以独立单窗口模式打开（从窗口选择器弹出独立窗口）。
     let isStandaloneWindow: Bool
+    /// 是否是以独立虚拟扩展屏模式打开。
+    let isStandaloneVirtualDisplay: Bool
     @ObservationIgnored private var closed = false
 
     init(client: RemoteMacClient, session: RemoteDesktopSession? = nil,
+         virtualDisplay: Bool = false,
          windowID: UInt32? = nil, windowFit: CGSize? = nil,
          windowKeepFront: Bool = false, windowIndependentInput: Bool = true) {
         self.client = client
         self.isStandaloneWindow = windowID != nil
+        self.isStandaloneVirtualDisplay = virtualDisplay && windowID == nil
         let size = Self.requestedPixels()
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         self.session = session ?? RemoteDesktopSession(
             client: client, maxWidth: size.width, maxHeight: size.height,
             pointScale: size.scale, maxFrameRate: maxFPS,
+            virtualDisplay: virtualDisplay,
             windowID: windowID, windowFit: windowFit,
             windowKeepFront: windowKeepFront, windowIndependentInput: windowIndependentInput,
-            autoRestoreAudio: windowID == nil, cursorImages: true)
+            autoRestoreAudio: windowID == nil && !virtualDisplay, cursorImages: true)
     }
 
     /// 连上（第一次时在那台 Mac 上核对配对数字），再开流。已经在放就什么也不做。
@@ -138,6 +158,9 @@ struct RemoteDesktopWindowView: View {
         if model.isStandaloneWindow, let title = model.session.info?.windowTitle, !title.isEmpty {
             return "\(title) · \(model.client.macName)"
         }
+        if model.isStandaloneVirtualDisplay || model.session.isVirtualDisplay {
+            return String(localized: "\(model.client.macName) 的虚拟扩展屏")
+        }
         return model.session.watchOnly
             ? String(localized: "\(model.client.macName) 的屏幕（旁观）")
             : String(localized: "\(model.client.macName) 的屏幕")
@@ -161,6 +184,10 @@ struct RemoteDesktopWindowView: View {
             let independent = defaults.object(forKey: DefaultsKey.remoteDesktopWindowIndependentInput) as? Bool ?? true
             let model = RemoteDesktopWindowModel(client: acquired, windowID: targetWindowID,
                                                  windowKeepFront: keepFront, windowIndependentInput: independent)
+            self.model = model
+            await model.start()
+        } else if windowID.virtualDisplay {
+            let model = RemoteDesktopWindowModel(client: acquired, virtualDisplay: true)
             self.model = model
             await model.start()
         } else {
@@ -374,6 +401,9 @@ struct RemoteDesktopContent: View {
             if session.watchOnly {
                 watchBadge
             }
+            if session.state == .streaming, session.isVirtualDisplay {
+                virtualDisplayBadge
+            }
             if session.state == .streaming, session.isUsingRDMA {
                 rdmaBadge
             }
@@ -400,6 +430,28 @@ struct RemoteDesktopContent: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background { Capsule().fill(UD.accent) }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 处于独立 2× HiDPI 虚拟扩展屏模式时的顶栏标记。
+    private var virtualDisplayBadge: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "rectangle.badge.plus")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(UD.accent)
+            Text("虚拟扩展屏", comment: "远程桌面：按需创建的独立虚拟扩展屏标记")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background {
+            Capsule()
+                .fill(UD.accent.opacity(0.16))
+                .overlay { Capsule().strokeBorder(UD.accent.opacity(0.32), lineWidth: 0.5) }
+        }
+        .fixedSize()
         .accessibilityElement(children: .combine)
     }
 
@@ -463,7 +515,8 @@ struct RemoteDesktopContent: View {
                 ForEach(session.externalActions) { action in
                     barButton(action.symbol, active: false, help: action.title) { session.perform(action) }
                 }
-                if let displays = session.info?.displays, displays.count > 1 {
+                let displays = session.info?.displays ?? []
+                if displays.count > 1 || (session.supportsVirtualDisplay && !session.watchOnly) {
                     displayMenu(displays)
                 }
                 if session.supportsWindows, !session.watchOnly {
@@ -514,25 +567,47 @@ struct RemoteDesktopContent: View {
         }
     }
 
-    /// 那台 Mac 接着几块显示器时：选看哪一块（重开这路画面）。
+    /// 那台 Mac 接着多块显示器，或支持按需新建虚拟扩展屏时：切换物理显示器或虚拟扩展屏。
     private func displayMenu(_ displays: [RemoteDesktopDisplaySummary]) -> some View {
         Menu {
             ForEach(displays, id: \.id) { display in
                 Button {
                     Task { await session.switchDisplay(to: display.id) }
                 } label: {
-                    if display.id == session.info?.displayID {
+                    if !session.isVirtualDisplay, session.windowID == nil, display.id == session.info?.displayID {
                         Label(display.menuTitle, systemImage: "checkmark")
                     } else {
                         Text(display.menuTitle)
                     }
                 }
             }
+            if session.supportsVirtualDisplay, !session.watchOnly {
+                if !displays.isEmpty {
+                    Divider()
+                }
+                Button {
+                    Task { await session.switchToVirtualDisplay() }
+                } label: {
+                    if session.isVirtualDisplay {
+                        Label(String(localized: "虚拟扩展屏"), systemImage: "checkmark")
+                    } else {
+                        Label(String(localized: "虚拟扩展屏"), systemImage: "rectangle.badge.plus")
+                    }
+                }
+                if session.supportsMultiStream, let macID, !model.isStandaloneVirtualDisplay {
+                    Button {
+                        openWindow(value: RemoteDesktopWindowID(macID: macID, virtualDisplay: true))
+                    } label: {
+                        Label(String(localized: "在新窗口中打开虚拟扩展屏"), systemImage: "macwindow.badge.plus")
+                    }
+                }
+            }
         } label: {
             Image(systemName: "display.2")
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(session.isVirtualDisplay ? .white : .white.opacity(0.6))
                 .frame(width: 28, height: 24)
+                .background(Color.white.opacity(session.isVirtualDisplay ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)

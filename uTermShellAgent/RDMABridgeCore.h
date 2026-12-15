@@ -115,8 +115,45 @@ int uterm_rdma_session_receive_frame(UTermRDMASessionRef _Nonnull session,
                                      char *_Nullable err_buf,
                                      size_t err_len);
 
-/// Wakes a sleeping receiver poll thread immediately (called on rdmaWake control message).
+/// Wakes a sleeping poll thread immediately (called on rdmaWake control message or local TX start).
 void uterm_rdma_session_wake(UTermRDMASessionRef _Nonnull session);
+
+enum {
+    UTERM_RDMA_INPUT_MAX_BYTES = 176,
+};
+
+typedef struct {
+    uint32_t channel;
+    uint32_t sequence;
+    uint32_t length;
+    uint8_t payload[UTERM_RDMA_INPUT_MAX_BYTES];
+} UTermRDMAInputEvent;
+
+/// Controller -> Host: sends a RemoteDesktopInput binary payload (1..176 B) over RDMA QP0 (~5 us).
+/// Returns 0 on success, negative errno on failure.
+int uterm_rdma_session_send_input(UTermRDMASessionRef _Nonnull session,
+                                  uint32_t channel,
+                                  uint32_t sequence,
+                                  const uint8_t *_Nonnull payload,
+                                  size_t length,
+                                  char *_Nullable err_buf,
+                                  size_t err_len);
+
+/// Host: blocks up to timeout_ms waiting for the next QP0 input event from Controller.
+/// Returns 1 when an event was delivered, 0 on timeout (session still alive), or negative errno on close/error.
+int uterm_rdma_session_receive_input(UTermRDMASessionRef _Nonnull session,
+                                     uint32_t timeout_ms,
+                                     UTermRDMAInputEvent *_Nonnull out_event,
+                                     char *_Nullable err_buf,
+                                     size_t err_len);
+
+/// Controller: measures real Thunderbolt RDMA QP0 round-trip latency via PING/PONG in microseconds.
+/// Returns 0 on success (writes *out_rtt_micros >= 1), negative errno on timeout/error.
+int uterm_rdma_session_measure_rtt(UTermRDMASessionRef _Nonnull session,
+                                   uint32_t timeout_ms,
+                                   uint32_t *_Nonnull out_rtt_micros,
+                                   char *_Nullable err_buf,
+                                   size_t err_len);
 
 typedef struct {
     uint64_t bytes_transferred;

@@ -140,6 +140,21 @@ final class RemoteDesktopPresentationTests: XCTestCase {
         XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.value, "2456.7")
         XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.unit, "Mbps")
         XCTAssertEqual(legacy.first { $0.kind == .decode }?.label, String(localized: "解码"))
+
+        // 实测 RDMA QP0 微秒级往返：替代可能走 Wi-Fi 的 TCP networkMillis，直接显示 µs（≥ 1000 µs 换算 ms）。
+        let rdmaMicros = RemoteDesktopStat.items(latency: nil, networkMillis: 48, video: highRate, audio: nil,
+                                                 isRDMA: true, rdmaLinkGbps: 40, rdmaRoundTripMicros: 14)
+        let netUs = rdmaMicros.first { $0.kind == .network }
+        XCTAssertEqual(netUs?.value, "14")
+        XCTAssertEqual(netUs?.unit, "µs")
+        XCTAssertEqual(netUs?.level, .normal)
+
+        let rdmaMs = RemoteDesktopStat.items(latency: nil, networkMillis: 48, video: highRate, audio: nil,
+                                             isRDMA: true, rdmaLinkGbps: 40, rdmaRoundTripMicros: 1250)
+        let netMs = rdmaMs.first { $0.kind == .network }
+        XCTAssertEqual(netMs?.value, "1.2")
+        XCTAssertEqual(netMs?.unit, "ms")
+        XCTAssertEqual(netMs?.level, .normal)
     }
 
     func test_requested_size_is_at_least_1080p() {

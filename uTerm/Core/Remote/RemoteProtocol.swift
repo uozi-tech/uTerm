@@ -60,6 +60,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopWindowFront, RemoteFeature.desktopWindowRefit,
                                   RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
                                   RemoteFeature.desktopMultiStream,
+                                  RemoteFeature.desktopVirtualDisplay,
                                   RemoteFeature.desktopAuthPrompt,
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
@@ -201,6 +202,9 @@ nonisolated enum RemoteFeature {
     /// 同一条远控连接上支持多路并发窗口流（单 Mac 同时投射多个独立窗口）。两端都要声明：老主控端按单路替换处理，
     /// 老 Mac 收到第二个 `desktopStart` 会替换掉前一条流。
     static let desktopMultiStream = "desktop-multi-stream"
+    /// 被控 Mac 支持按需新建一块独立 2× HiDPI 虚拟扩展屏（`CGVirtualDisplay`），即使已接物理显示器也能为主控端
+    /// 1:1 匹配尺寸与刷新率直投（配合雷电 RDMA 可把另一台 Mac 当零延迟无损副屏）。老 Mac 忽略 `virtualDisplay` 键。
+    static let desktopVirtualDisplay = "desktop-virtual-display"
     /// 远程桌面里过 Mac 上的系统验证框（Touch ID / 密码）：Mac 在 `desktopScreenState` 里带 `authPrompt`、
     /// 认得 `desktopAuthPrompt`；主控端认得 `authPrompt` 与 `desktopAuthPromptResult`。老 Mac 收到
     /// `desktopAuthPrompt` 会断开整条连接，所以主控端只对声明了的 Mac 发；Mac 只给声明了的主控端报框。

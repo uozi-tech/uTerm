@@ -307,6 +307,119 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertFalse(denied)
     }
 
+    func test_rdma_input_deduplicator_handles_fast_rdma_loss_and_stale_order() {
+        var dedup = RemoteRDMAInputDeduplicator()
+
+        // RDMA 先到（seq 1）→ 注入；随后 TCP 兜底副本到达（seq 1）→ 丢弃，不重复触发。
+        XCTAssertTrue(dedup.shouldApplyRDMA(sequence: 1, latestTCP: 0))
+        XCTAssertFalse(dedup.shouldApplyRDMA(sequence: 1, latestTCP: 0), "重复 RDMA 包不二次注入")
+        XCTAssertFalse(dedup.shouldApplyTCP(sequence: 1), "已由 RDMA 注入，TCP 兜底副本应去重")
+
+        // UC 偶发丢包（seq 2 未走 RDMA）→ TCP 到达时照常注入，不丢按键。
+        XCTAssertTrue(dedup.shouldApplyTCP(sequence: 2))
+        // 若迟到的 seq 2 RDMA 包晚于 TCP 才到，直接忽略。
+        XCTAssertFalse(dedup.shouldApplyRDMA(sequence: 2, latestTCP: 2))
+
+        // 窗口超过 256 自动裁剪，不无限增长。
+        for seq in UInt32(10)...UInt32(400) {
+            XCTAssertTrue(dedup.shouldApplyRDMA(sequence: seq, latestTCP: 2))
+        }
+        XCTAssertFalse(dedup.shouldApplyTCP(sequence: 400))
+    }
+
+    func test_rdma_qp0_fast_input_deduplicates_with_tcp_and_measures_rtt() async throws {
+        let pipe = MockRDMAPipe()
+        let hostBridge = MockRDMABridge(deviceName: "rdma_en4", linkGbps: 40, pipe: pipe, rttMicros: 12)
+        let controllerBridge = MockRDMABridge(deviceName: "rdma_en2", linkGbps: 40, pipe: pipe, rttMicros: 12)
+
+        let mac = FakeDesktopMac()
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac Studio", localID: UUID(), advertises: false,
+                                      desktopEnvironment: mac.environment())
+        server.rdmaBridge = hostBridge
+        server.start()
+        defer { server.stop() }
+        let serverReady = await waitUntil { server.port != nil }
+        XCTAssertTrue(serverReady)
+
+        let clientIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                    publicKey: try clientIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(
+            macName: "测试 Mac Studio",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+            identity: clientIdentity)
+        client.rdmaBridge = controllerBridge
+        defer { client.disconnect() }
+
+        await client.connect()
+        XCTAssertEqual(client.state, .connected)
+        let rttReady = await waitUntil { client.isRDMAActive && client.rdmaRoundTripMicros == 12 }
+        XCTAssertTrue(rttReady, "RDMA 激活后应通过 QP0 实测出微秒级 RTT")
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 1920, maxHeight: 1200, autoRestoreAudio: false)
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertTrue(session.isUsingRDMA)
+
+        let keyDown = RemoteDesktopInput.key(code: 36, down: true, modifiers: [])
+        let keyUp = RemoteDesktopInput.key(code: 36, down: false, modifiers: [])
+        session.send(.move(x: 0.25, y: 0.5))
+        session.send(keyDown)
+        session.send(keyUp)
+
+        let receivedAll = await waitUntil {
+            mac.injector.all.filter { $0 == keyDown }.count == 1 && mac.injector.all.filter { $0 == keyUp }.count == 1
+        }
+        XCTAssertTrue(receivedAll)
+        // 留出时间让 TCP 兜底副本也抵达，确认去重不会导致按键被双击。
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(mac.injector.all.filter { $0 == keyDown }.count, 1, "QP0 与 TCP 双发不应重复注入按键")
+        XCTAssertEqual(mac.injector.all.filter { $0 == keyUp }.count, 1, "QP0 与 TCP 双发不应重复注入抬键")
+    }
+
+    func test_rdma_binary_wire_header_single_slot_tracker_and_metal_10bit_formats() throws {
+        // 1) 64B 定长二进制头往返编码 + 旧 JSON 向后兼容
+        let hdr = LocalRDMAFrameHeader(
+            channel: 3, slot: 0, sequence: 42,
+            width: 5120, height: 2880, bytesPerRow: 20480,
+            pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
+            totalBytes: 58_982_400, dirtyStripMask: 0x0000_0000_0000_00A5,
+            captureNanos: 123_456_789_012, rxMicros: 3400, transferredBytes: 4 * 1024 * 1024
+        )
+        let bin = hdr.encodeWire()
+        XCTAssertEqual(bin.count, 64)
+        XCTAssertEqual(try LocalRDMAFrameHeader.decodeWire(bin), hdr)
+        let legacyJSON = try JSONEncoder().encode(hdr)
+        XCTAssertEqual(try LocalRDMAFrameHeader.decodeWire(legacyJSON), hdr)
+
+        let res = LocalRDMASendResult(rxMicros: 420, transferredBytes: 2 * 1024 * 1024)
+        let resBin = res.encodeWire()
+        XCTAssertEqual(resBin.count, 12)
+        XCTAssertEqual(try LocalRDMASendResult.decodeWire(resBin), res)
+        XCTAssertEqual(try LocalRDMASendResult.decodeWire(try JSONEncoder().encode(res)), res)
+
+        // 2) 单槽位持久纹理脏条带追踪：消除双缓冲 2× 重复传带宽税
+        var tracker = RemoteRDMASlotTracker(singleSlot: true)
+        let first = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: 9600, totalBytes: 15_360_000, dirtyMask: 0b0010)
+        XCTAssertEqual(first.slot, 0)
+        XCTAssertEqual(first.mask, RemoteRDMAGeometry.fullMask(stripCount: 15), "首帧应传全屏")
+        let second = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: 9600, totalBytes: 15_360_000, dirtyMask: 0b0010)
+        XCTAssertEqual(second.slot, 0)
+        XCTAssertEqual(second.mask, 0b0010, "单槽位仅发本帧脏条带")
+        let third = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: 9600, totalBytes: 15_360_000, dirtyMask: 0b1000)
+        XCTAssertEqual(third.slot, 0)
+        XCTAssertEqual(third.mask, 0b1000, "不再重发上一帧的 0b0010 条带（省 50% 局部更新带宽）")
+
+        // 3) CAMetalLayer 原生支持 8-bit BGRA 与 10-bit Display P3 'l10r'，拒绝 4:2:0 以便回退 AVSampleBufferDisplayLayer
+        XCTAssertEqual(RemoteDesktopMetalPresenter.metalPixelFormat(for: kCVPixelFormatType_32BGRA), .bgra8Unorm)
+        XCTAssertEqual(RemoteDesktopMetalPresenter.metalPixelFormat(for: kCVPixelFormatType_ARGB2101010LEPacked), .bgr10a2Unorm)
+        XCTAssertNil(RemoteDesktopMetalPresenter.metalPixelFormat(for: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))
+    }
+
     // MARK: - 夹具
 
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () async -> Bool) async -> Bool {
@@ -369,12 +482,46 @@ private final class RDMATestLockedBox<Value>: @unchecked Sendable {
     }
 }
 
-/// 内存内双向 RDMA 帧管道，把 Host 的 `rdmaSendFrame` 零拷贝投递给 Controller 的 `rdmaReceiveNextFrame`。
+/// 内存内双向 RDMA 帧 + QP0 输入管道，把 Host 的 `rdmaSendFrame` 零拷贝投递给 Controller，并把 Controller 的 `rdmaSendInput` 投给 Host。
 private final class MockRDMAPipe: @unchecked Sendable {
     private let lock = NSLock()
     private var queue: [(LocalRDMASurfaceBox, LocalRDMAFrameHeader)] = []
     private var waiters: [CheckedContinuation<(LocalRDMASurfaceBox, LocalRDMAFrameHeader)?, Error>] = []
+    private var inputQueue: [LocalRDMAInputEvent] = []
+    private var inputWaiters: [CheckedContinuation<LocalRDMAInputEvent?, Error>] = []
     private var closed = false
+
+    func pushInput(_ event: LocalRDMAInputEvent) {
+        let waiter: CheckedContinuation<LocalRDMAInputEvent?, Error>? = lock.withLock {
+            if !inputWaiters.isEmpty {
+                return inputWaiters.removeFirst()
+            }
+            inputQueue.append(event)
+            return nil
+        }
+        waiter?.resume(returning: event)
+    }
+
+    func popInput(timeoutMillis: Int) async throws -> LocalRDMAInputEvent? {
+        if let immediate = lock.withLock({ () -> LocalRDMAInputEvent? in
+            guard !inputQueue.isEmpty else { return nil }
+            return inputQueue.removeFirst()
+        }) {
+            return immediate
+        }
+        let isClosed = lock.withLock { closed }
+        if isClosed { throw LocalRDMABridgeError.unavailable("closed") }
+        return try await withCheckedThrowingContinuation { continuation in
+            let immediateClosed = lock.withLock { () -> Bool in
+                if closed { return true }
+                inputWaiters.append(continuation)
+                return false
+            }
+            if immediateClosed {
+                continuation.resume(throwing: LocalRDMABridgeError.unavailable("closed"))
+            }
+        }
+    }
 
     func push(surface: LocalRDMASurfaceBox, header: LocalRDMAFrameHeader) {
         let waiter: CheckedContinuation<(LocalRDMASurfaceBox, LocalRDMAFrameHeader)?, Error>? = lock.withLock {
@@ -409,14 +556,22 @@ private final class MockRDMAPipe: @unchecked Sendable {
     }
 
     func close() {
-        let pending = lock.withLock { () -> [CheckedContinuation<(LocalRDMASurfaceBox, LocalRDMAFrameHeader)?, Error>] in
+        let (pending, pendingInputs) = lock.withLock {
+            () -> ([CheckedContinuation<(LocalRDMASurfaceBox, LocalRDMAFrameHeader)?, Error>],
+                   [CheckedContinuation<LocalRDMAInputEvent?, Error>]) in
             closed = true
             let list = waiters
             waiters.removeAll()
             queue.removeAll()
-            return list
+            let inList = inputWaiters
+            inputWaiters.removeAll()
+            inputQueue.removeAll()
+            return (list, inList)
         }
         for w in pending {
+            w.resume(throwing: LocalRDMABridgeError.unavailable("closed"))
+        }
+        for w in pendingInputs {
             w.resume(throwing: LocalRDMABridgeError.unavailable("closed"))
         }
     }
@@ -475,6 +630,7 @@ private final class MockRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     let linkGbps: Int
     let pipe: MockRDMAPipe
     let bulkPipe: MockRDMABulkPipe?
+    let rttMicros: UInt32
     private let lock = NSLock()
     private var _failConnect = false
     private var _failNextSend = false
@@ -492,11 +648,12 @@ private final class MockRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     }
     var sentFramesCount: Int { lock.withLock { _sentFramesCount } }
 
-    init(deviceName: String, linkGbps: Int, pipe: MockRDMAPipe, bulkPipe: MockRDMABulkPipe? = nil) {
+    init(deviceName: String, linkGbps: Int, pipe: MockRDMAPipe, bulkPipe: MockRDMABulkPipe? = nil, rttMicros: UInt32 = 15) {
         self.deviceName = deviceName
         self.linkGbps = linkGbps
         self.pipe = pipe
         self.bulkPipe = bulkPipe
+        self.rttMicros = rttMicros
     }
 
     func rdmaDiagnostics() async -> LocalRDMADiagnostics? {
@@ -566,6 +723,18 @@ private final class MockRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     }
 
     func rdmaWakeSession(id: UUID) {}
+
+    func rdmaSendInput(id: UUID, channel: UInt32, sequence: UInt32, payload: Data) {
+        pipe.pushInput(LocalRDMAInputEvent(channel: channel, sequence: sequence, payload: payload))
+    }
+
+    func rdmaReceiveNextInput(id: UUID, timeoutMillis: Int) async throws -> LocalRDMAInputEvent? {
+        try await pipe.popInput(timeoutMillis: timeoutMillis)
+    }
+
+    func rdmaMeasureRTT(id: UUID, timeoutMillis: Int) async throws -> UInt32 {
+        rttMicros
+    }
 
     func rdmaCloseSession(id: UUID) async {
         pipe.close()

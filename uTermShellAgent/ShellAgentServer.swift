@@ -145,6 +145,20 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         RDMASessionManager.shared.wake(id: id)
     }
 
+    func rdmaSendInput(id: String, channel: UInt32, sequence: UInt32, payload: Data) {
+        RDMASessionManager.shared.sendInput(id: id, channel: channel, sequence: sequence, payload: payload)
+    }
+
+    func rdmaReceiveNextInput(id: String, timeoutMillis: Int,
+                              reply: @escaping @Sendable (UInt32, UInt32, Data?, String?) -> Void) {
+        RDMASessionManager.shared.receiveNextInput(id: id, timeoutMillis: timeoutMillis, reply: reply)
+    }
+
+    func rdmaMeasureRTT(id: String, timeoutMillis: Int,
+                        reply: @escaping @Sendable (UInt32, String?) -> Void) {
+        RDMASessionManager.shared.measureRTT(id: id, timeoutMillis: timeoutMillis, reply: reply)
+    }
+
     func rdmaCloseSession(id: String, reply: @escaping @Sendable () -> Void) {
         RDMASessionManager.shared.close(id: id, reply: reply)
     }

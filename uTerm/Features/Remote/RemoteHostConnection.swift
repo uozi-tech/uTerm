@@ -21,6 +21,7 @@ final class RemoteHostConnection {
 
     private enum DesktopStreamTargetKey: Hashable {
         case fullDisplay
+        case virtualDisplay
         case window(UInt32)
     }
 
@@ -28,6 +29,7 @@ final class RemoteHostConnection {
         let channel: UInt32
         let streamer: RemoteDesktopStreamer
         let windowID: UInt32?
+        let virtualDisplayOwnerID: UUID?
         let canControl: Bool
         let watching: Bool
         let wantsCursorImages: Bool
@@ -39,12 +41,14 @@ final class RemoteHostConnection {
         var fitWaitTask: Task<Void, Never>?
         var pendingFit: CGSize?
 
-        init(channel: UInt32, streamer: RemoteDesktopStreamer, windowID: UInt32?, canControl: Bool, watching: Bool,
+        init(channel: UInt32, streamer: RemoteDesktopStreamer, windowID: UInt32?,
+             virtualDisplayOwnerID: UUID? = nil, canControl: Bool, watching: Bool,
              wantsCursorImages: Bool, ownsPointer: Bool, usesDatagrams: Bool,
              windowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?) {
             self.channel = channel
             self.streamer = streamer
             self.windowID = windowID
+            self.virtualDisplayOwnerID = virtualDisplayOwnerID
             self.canControl = canControl
             self.watching = watching
             self.wantsCursorImages = wantsCursorImages
@@ -453,11 +457,18 @@ final class RemoteHostConnection {
               peerSupportsRDMARaw,
               server.localFeatures.contains(RemoteFeature.rdmaRaw),
               let bridge = server.rdmaBridge else { return }
-        let sender = RemoteRDMASenderChannel(bridge: bridge) { [weak self] in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.rdmaDidTeardown() }
+        let desktopRoute = self.desktopRoute
+        let sender = RemoteRDMASenderChannel(
+            bridge: bridge,
+            onInput: { channel, sequence, payload in
+                desktopRoute.handleRDMAInput(channel: channel, sequence: sequence, payload: payload)
+            },
+            onTeardown: { [weak self] in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.rdmaDidTeardown() }
+                }
             }
-        }
+        )
         rdmaSender = sender
         sender.startNegotiation(link: link)
     }
@@ -967,7 +978,13 @@ extension RemoteHostConnection {
     fileprivate func startDesktop(_ request: RemoteDesktopStartRequest) async {
         let channel = nextChannel
         nextChannel &+= 1
-        let targetKey: DesktopStreamTargetKey = request.windowID.map { .window($0) } ?? .fullDisplay
+        let targetKey: DesktopStreamTargetKey = if let w = request.windowID {
+            .window(w)
+        } else if request.virtualDisplay == true {
+            .virtualDisplay
+        } else {
+            .fullDisplay
+        }
         let generation = (desktopStartGenerations[targetKey] ?? 0) &+ 1
         desktopStartGenerations[targetKey] = generation
         let environment = server.desktopEnvironment
@@ -1016,16 +1033,34 @@ extension RemoteHostConnection {
             return reject(.screenPermission,
                           String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
         }
-        // 已有活跃流时再开副窗口流，不要重设无头虚拟屏以免扰动现有画面。
-        if desktops.isEmpty || request.windowID == nil {
+        // 按需独立虚拟扩展屏：即使本机已接物理显示器，也为主控端新建一块 1:1 匹配尺寸的 2× HiDPI 虚拟屏。
+        let wantsVirtualDisplay = request.virtualDisplay == true && request.windowID == nil
+        var acquiredVirtualOwnerID: UUID?
+        var requestedDisplayID = request.displayID
+        if wantsVirtualDisplay {
+            let ownerID = UUID()
+            if let virtualID = await environment.acquireVirtualDisplay(
+                ownerID, (request.maxWidth, request.maxHeight), request.pointScale, request.maxFrameRate ?? 60
+            ) {
+                acquiredVirtualOwnerID = ownerID
+                requestedDisplayID = virtualID
+            } else {
+                return reject(.captureFailed, String(localized: "无法在这台 Mac 上创建虚拟扩展屏"))
+            }
+        } else if desktops.isEmpty || request.windowID == nil {
+            // 已有活跃流时再开副窗口流，不要重设无头虚拟屏以免扰动现有画面。
             server.rememberDesktopRequest(peerID: peerID, width: request.maxWidth, height: request.maxHeight,
                                           pointScale: request.pointScale)
             environment.setPreferredRefreshRate(request.maxFrameRate)
             await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
         }
         let preparedAt = millis()
-        guard isCurrentRequest() else { return }
-        guard var display = environment.display(request.displayID) ?? environment.display(nil) else {
+        guard isCurrentRequest() else {
+            if let ownerID = acquiredVirtualOwnerID { environment.releaseVirtualDisplay(ownerID) }
+            return
+        }
+        guard var display = environment.display(requestedDisplayID) ?? (wantsVirtualDisplay ? nil : environment.display(nil)) else {
+            if let ownerID = acquiredVirtualOwnerID { environment.releaseVirtualDisplay(ownerID) }
             return reject(.captureFailed, String(localized: "找不到 Mac 的显示器"))
         }
         // 息屏时先把显示器叫醒再采集，否则 ScreenCaptureKit 找不到它。等的这会儿可能又来了新请求或断了。
@@ -1033,19 +1068,26 @@ extension RemoteHostConnection {
         await environment.wakeDisplay(display.id)
         // 叫醒时系统可能换掉这块屏（无显示器的 Mac：睡着时放掉的虚拟屏、睡着的占位屏醒来都换成新号）。
         // 按醒来后的再取一次，别拿着已经撤掉的号去采。
-        if let awake = environment.display(request.displayID) ?? environment.display(nil) { display = awake }
+        if let awake = environment.display(requestedDisplayID) ?? (wantsVirtualDisplay ? nil : environment.display(nil)) {
+            display = awake
+        }
         AppLogger.notice("远程桌面开流计时：授权 \(authorizedAt) ms · 准备显示器 \(preparedAt) ms · 显示器就绪 \(millis()) ms",
                          category: RemoteLog.category)
-        guard isCurrentRequest() else { return }
+        guard isCurrentRequest() else {
+            if let ownerID = acquiredVirtualOwnerID { environment.releaseVirtualDisplay(ownerID) }
+            return
+        }
         // 只看一个窗口：先把它提到最前（盖住的窗口点不到，有时也采不到），再按它此刻的位置和大小当采集目标。
         var windowTitle: String?
-        // 需要被这次开流替换的旧槽位：老客户端一律替换全部；多流客户端只替换同目标（整屏换整屏、同窗口换同窗口）。
+        // 需要被这次开流替换的旧槽位：老客户端一律替换全部；多流客户端只替换同目标（整屏换整屏、虚拟屏换虚拟屏、同窗口换同窗口）。
         let replacedSlots: [DesktopStreamSlot] = if !peerSupportsMultiStream {
             Array(desktops.values)
         } else if let requestedWindowID = request.windowID {
             desktops.values.filter { $0.windowID == requestedWindowID }
+        } else if wantsVirtualDisplay {
+            desktops.values.filter { $0.virtualDisplayOwnerID != nil }
         } else {
-            desktops.values.filter { $0.windowID == nil }
+            desktops.values.filter { $0.windowID == nil && $0.virtualDisplayOwnerID == nil }
         }
         // 停流宽限期内的还原任务：若这次还是同一个窗口且继续调大小，取消它的延时还原并沿用原位置；否则被替换的窗口立即还原。
         if let windowID = request.windowID {
@@ -1181,7 +1223,9 @@ extension RemoteHostConnection {
             streamer.holdUntilWindowFits()
         }
         let slot = DesktopStreamSlot(
-            channel: channel, streamer: streamer, windowID: display.windowID, canControl: canControl, watching: watching,
+            channel: channel, streamer: streamer, windowID: display.windowID,
+            virtualDisplayOwnerID: acquiredVirtualOwnerID,
+            canControl: canControl, watching: watching,
             wantsCursorImages: request.cursorImages == true, ownsPointer: ownsPointer, usesDatagrams: video != nil,
             windowStream: display.windowID.flatMap { canControl ? ($0, request.maxWidth, request.maxHeight) : nil })
         desktops[channel] = slot
@@ -1203,7 +1247,8 @@ extension RemoteHostConnection {
             chroma444: chroma444 ? true : nil,
             frameRate: captureOptions.frameRate,
             watchOnly: watching ? true : nil,
-            rdmaRaw: rdmaZeroCodec ? true : nil)
+            rdmaRaw: rdmaZeroCodec ? true : nil,
+            isVirtualDisplay: acquiredVirtualOwnerID != nil ? true : nil)
         AppLogger.info("远程桌面：\(device) 开始\(watching ? "旁观" : "查看")，\(size.width)×\(size.height) \(request.codec.rawValue)"
                        + "\(chroma444 ? " 4:4:4" : "") \(captureOptions.frameRate)fps，可控制 \(canControl)（并发 \(self.desktops.count) 路）",
                        category: RemoteLog.category)
@@ -1428,6 +1473,9 @@ extension RemoteHostConnection {
         }
         desktopRoute.remove(channel: channel)
         slot.streamer.stop()
+        if let virtualOwnerID = slot.virtualDisplayOwnerID {
+            server.desktopEnvironment.releaseVirtualDisplay(virtualOwnerID)
+        }
         syncCursorShapes(pushInitialTo: nil)
         if desktops.isEmpty {
             teardownScreenControl()

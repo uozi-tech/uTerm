@@ -101,6 +101,8 @@ final class RemoteDesktopSession {
     private let maxFrameRate: Int?
     /// 要看的显示器（nil = 那台 Mac 的主显示器）。`switchDisplay` 改它再重开流。
     private(set) var displayID: UInt32?
+    /// 是否请求被控 Mac 按需建一块独立 2× HiDPI 虚拟扩展屏（`RemoteExtendedVirtualDisplay`）。
+    private(set) var usesVirtualDisplay = false
     /// 只看这一个窗口（nil = 整块显示器）。`switchWindow` 改它再重开流。
     private(set) var windowID: UInt32?
     /// 只看一个窗口时，请 Mac 先把窗口调成这么大（点）。nil = 不动窗口。
@@ -152,7 +154,7 @@ final class RemoteDesktopSession {
     ///   - audioOutput: 声音放到哪里。nil = 系统扬声器（`RemoteAudioEnginePlayer`）；Mac 单测传一个不出声的。
     init(client: RemoteMacClient, maxWidth: Int, maxHeight: Int, pointScale: Double? = nil,
          maxFrameRate: Int? = nil, codec: RemoteVideoCodec = .hevc, outputPixelFormat: OSType? = nil,
-         displayID: UInt32? = nil, windowID: UInt32? = nil, windowFit: CGSize? = nil,
+         displayID: UInt32? = nil, virtualDisplay: Bool = false, windowID: UInt32? = nil, windowFit: CGSize? = nil,
          windowKeepFront: Bool = false, windowIndependentInput: Bool = true,
          autoRestoreAudio: Bool = true, cursorImages: Bool = false, audioOutput: (any RemoteAudioOutput)? = nil,
          source: (any RemoteDesktopExternalSource)? = nil) {
@@ -161,6 +163,7 @@ final class RemoteDesktopSession {
         self.pointScale = pointScale
         self.maxFrameRate = maxFrameRate
         self.displayID = displayID
+        self.usesVirtualDisplay = virtualDisplay && windowID == nil
         self.windowID = windowID
         self.windowFit = windowFit
         self.windowKeepFront = windowKeepFront
@@ -177,6 +180,8 @@ final class RemoteDesktopSession {
     }
 
     var supportsMultiStream: Bool { !isExternal && client.supportsDesktopMultiStream }
+    var supportsVirtualDisplay: Bool { !isExternal && client.supportsDesktopVirtualDisplay }
+    var isVirtualDisplay: Bool { info?.isVirtualDisplay == true }
 
     /// 改要的尺寸：下一次开流（第一次、手动重试、重连）按它要，已经在放的流不动。手机要等顶栏和屏幕圆角
     /// 量出来才知道画布多大（`RemoteDesktopRequestSize`），会话可能已经在建连了。
@@ -300,8 +305,21 @@ final class RemoteDesktopSession {
 
     /// 换一块显示器看：停掉当前这路，按新的 id 重开（Mac 那边换采集源与注入坐标系）。
     func switchDisplay(to id: UInt32) async {
-        guard id != info?.displayID || windowID != nil else { return }
+        guard id != info?.displayID || windowID != nil || usesVirtualDisplay else { return }
         displayID = id
+        usesVirtualDisplay = false
+        windowID = nil
+        windowFit = nil
+        stop()
+        await start()
+    }
+
+    /// 切换到按需新建的独立 2× HiDPI 虚拟扩展屏（不干扰被控 Mac 的物理主屏）。
+    func switchToVirtualDisplay() async {
+        guard supportsVirtualDisplay else { return }
+        guard !usesVirtualDisplay || windowID != nil || info?.isVirtualDisplay != true else { return }
+        displayID = nil
+        usesVirtualDisplay = true
         windowID = nil
         windowFit = nil
         stop()
@@ -327,6 +345,7 @@ final class RemoteDesktopSession {
         // 还是这个窗口、画面正放着，只是换个大小（转屏、键盘弹出收起）：留着上一张画面，不盖「正在连接」。
         if id != nil, id == windowID, state == .streaming, !awaitingFirstFrame { beginRetarget() }
         windowID = id
+        if id != nil { usesVirtualDisplay = false }
         windowFit = fit
         windowKeepFront = keepFront
         windowIndependentInput = independentInput
@@ -538,7 +557,9 @@ final class RemoteDesktopSession {
                                                 chroma444: wantsChroma444 ? true : nil,
                                                 maxFrameRate: maxFrameRate,
                                                 watchOnly: watching ? true : nil,
-                                                displaceViewer: watching && displacesViewer ? true : nil)
+                                                displaceViewer: watching && displacesViewer ? true : nil,
+                                                virtualDisplay: usesVirtualDisplay && windowID == nil
+                                                    && client.supportsDesktopVirtualDisplay ? true : nil)
         let wasConnected = client.state == .connected
         let closesBefore = channelCloses
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
@@ -597,6 +618,7 @@ final class RemoteDesktopSession {
             awaitingFirstFrame = true
         }
         self.info = info
+        self.isUsingRDMA = info.rdmaRaw == true && client.isRDMAActive
         applyPendingGeometry()
         syncUpscalerNominalSize()
         attachment = attached
@@ -780,6 +802,12 @@ final class RemoteDesktopSession {
         guard let attachment, canControl else { return }
         nextInputSequence &+= 1
         let sequence = nextInputSequence
+        let payload = input.encoded()
+        #if os(macOS)
+        if client.isRDMAActive {
+            client.sendRDMAInput(channel: attachment.channel, sequence: sequence, payload: payload)
+        }
+        #endif
         if case let .move(x, y) = input {
             receiver.activeVideoChannel?.sendDesktopPointerMove(
                 sequence: sequence, barrierSequence: lastBarrierInputSequence,
@@ -787,7 +815,7 @@ final class RemoteDesktopSession {
         } else {
             lastBarrierInputSequence = sequence
         }
-        attachment.link.send(RemoteMessage(.desktopInput, channel: attachment.channel, payload: input.encoded()))
+        attachment.link.send(RemoteMessage(.desktopInput, channel: attachment.channel, payload: payload))
     }
 
     /// 能不能把手机上的图片 / 文字粘贴过去：有控制权，且 Mac 认得粘贴消息。
@@ -1048,7 +1076,7 @@ final class RemoteDesktopSession {
                 if self.state.isTerminal { return }
                 let snapshot = receiver.stats.snapshot()
                 let latency = receiver.latestLatency
-                let usingRDMA = receiver.isReceivingRDMA
+                let usingRDMA = receiver.isReceivingRDMA || (self.awaitingFirstFrame && self.info?.rdmaRaw == true && self.client.isRDMAActive)
                 // 读数没变（画面静止、连接中）就不写：`@Observable` 每次赋值都通知，读着它的界面会白白重算。
                 if self.stats != snapshot { self.stats = snapshot }
                 if self.isUsingRDMA != usingRDMA { self.isUsingRDMA = usingRDMA }
@@ -1507,7 +1535,8 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             return
         }
         stats.record(bytes: metadata.transferredBytes, decodeNanos: UInt64(metadata.rxMicros) * 1000, failed: false)
-        handler?(image, Self.wholeFrame(of: image))
+        // RDMA 传的是原始无损像素，标记 `.refine` 让画布免去多余的静止精修/锐化重算。
+        handler?(image, Self.wholeFrame(of: image, flags: .refine))
         lock.lock()
         let first = onFirstImage
         let trace = firstImageTrace
@@ -1570,8 +1599,9 @@ extension RemoteDesktopReceiver {
     }
 
     /// 一张已经解好的整块画面，在显示回调眼里是什么样的一帧。
-    fileprivate nonisolated static func wholeFrame(of image: CVPixelBuffer) -> RemoteDesktopFrame {
-        RemoteDesktopFrame(flags: [.keyframe], codec: .hevc, sequence: 0, captureNanos: 0,
+    fileprivate nonisolated static func wholeFrame(of image: CVPixelBuffer,
+                                                   flags: RemoteDesktopFrame.Flags = [.keyframe]) -> RemoteDesktopFrame {
+        RemoteDesktopFrame(flags: flags, codec: .hevc, sequence: 0, captureNanos: 0,
                            width: UInt16(clamping: CVPixelBufferGetWidth(image)),
                            height: UInt16(clamping: CVPixelBufferGetHeight(image)),
                            parameterSets: [], data: Data())

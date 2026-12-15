@@ -7,14 +7,112 @@ import XCTest
 @MainActor
 final class RemoteDesktopMultiStreamTests: XCTestCase {
 
-    func test_window_id_distinguishes_fullscreen_and_standalone_windows() {
+    func test_window_id_distinguishes_fullscreen_and_standalone_windows() throws {
         let full = RemoteDesktopWindowID(macID: "mac-1")
         let win42 = RemoteDesktopWindowID(macID: "mac-1", windowID: 42)
         let win43 = RemoteDesktopWindowID(macID: "mac-1", windowID: 43)
+        let virt = RemoteDesktopWindowID(macID: "mac-1", virtualDisplay: true)
         XCTAssertNil(full.windowID)
+        XCTAssertFalse(full.virtualDisplay)
+        XCTAssertTrue(virt.virtualDisplay)
         XCTAssertNotEqual(full, win42)
         XCTAssertNotEqual(win42, win43)
+        XCTAssertNotEqual(full, virt)
         XCTAssertEqual(win42, RemoteDesktopWindowID(macID: "mac-1", windowID: 42))
+
+        // 老版本持久化的 JSON 不含 virtualDisplay 字段，必须向后兼容解码为 false。
+        let legacyJSON = Data(#"{"macID":"mac-1","windowID":42}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(RemoteDesktopWindowID.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy, win42)
+        XCTAssertFalse(decodedLegacy.virtualDisplay)
+
+        // 独立虚拟屏可完整往返编码解码。
+        let encodedVirt = try JSONEncoder().encode(virt)
+        XCTAssertEqual(try JSONDecoder().decode(RemoteDesktopWindowID.self, from: encodedVirt), virt)
+    }
+
+    func test_extended_virtual_display_target_size_matches_retina_controller() {
+        let mbp14 = RemoteExtendedVirtualDisplay.targetSize(viewerPixels: (3024, 1964), pointScale: 2.0)
+        XCTAssertEqual(mbp14.width, 1512)
+        XCTAssertEqual(mbp14.height, 982)
+        XCTAssertEqual(mbp14.pixelWidth, 3024)
+        XCTAssertEqual(mbp14.pixelHeight, 1964)
+
+        // 奇数点自动偶对齐且不低于下限。
+        let odd = RemoteExtendedVirtualDisplay.targetSize(viewerPixels: (2562, 1602), pointScale: 2.0)
+        XCTAssertEqual(odd.width % 2, 0)
+        XCTAssertEqual(odd.height % 2, 0)
+    }
+
+    func test_virtual_display_stream_acquires_coexists_and_releases_owner() async throws {
+        let mac = FakeDesktopMac()
+        var env = mac.environment()
+        let virtualID: CGDirectDisplayID = 9903
+        var extraDisplays: [CGDirectDisplayID: RemoteDesktopDisplay] = [:]
+        var acquiredOwners: [UUID] = []
+        var releasedOwners: [UUID] = []
+        env.acquireVirtualDisplay = { owner, pixels, scale, _ in
+            acquiredOwners.append(owner)
+            let sz = RemoteExtendedVirtualDisplay.targetSize(viewerPixels: pixels, pointScale: scale)
+            extraDisplays[virtualID] = RemoteDesktopDisplay(
+                id: virtualID,
+                bounds: CGRect(x: 2560, y: 0, width: CGFloat(sz.width), height: CGFloat(sz.height)),
+                pixelWidth: sz.pixelWidth,
+                pixelHeight: sz.pixelHeight)
+            return virtualID
+        }
+        env.releaseVirtualDisplay = { owner in
+            releasedOwners.append(owner)
+        }
+        let baseDisplay = env.display
+        env.display = { requested in
+            if let requested, let extra = extraDisplays[requested] { return extra }
+            return baseDisplay(requested)
+        }
+
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false,
+                                      desktopEnvironment: env)
+        server.start()
+        let ready = await waitUntil { server.port != nil }
+        XCTAssertTrue(ready)
+        defer { server.stop() }
+
+        let phoneIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                    publicKey: try phoneIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(
+            macName: "测试 Mac",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+            identity: phoneIdentity)
+        defer { client.disconnect() }
+        await client.connect()
+        XCTAssertEqual(client.state, .connected)
+        XCTAssertTrue(client.supportsDesktopVirtualDisplay)
+
+        let physical = RemoteDesktopSession(client: client, maxWidth: 1920, maxHeight: 1200)
+        let virtual = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964,
+                                           pointScale: 2.0, maxFrameRate: 120,
+                                           virtualDisplay: true, autoRestoreAudio: false)
+        defer { physical.stop(); virtual.stop() }
+
+        await physical.start()
+        await virtual.start()
+        XCTAssertEqual(physical.state, .streaming)
+        XCTAssertEqual(virtual.state, .streaming)
+        XCTAssertFalse(physical.isVirtualDisplay)
+        XCTAssertTrue(virtual.isVirtualDisplay)
+        XCTAssertEqual(virtual.info?.displayID, virtualID)
+        XCTAssertEqual(acquiredOwners.count, 1)
+
+        // 关闭虚拟扩展屏窗口应释放对应 owner，且物理屏流保持不受影响。
+        virtual.stop()
+        let released = await waitUntil { releasedOwners.count == 1 }
+        XCTAssertTrue(released)
+        XCTAssertEqual(releasedOwners, acquiredOwners)
+        XCTAssertEqual(physical.state, .streaming)
     }
 
     func test_streams_two_independent_windows_concurrently_on_same_connection() async throws {
