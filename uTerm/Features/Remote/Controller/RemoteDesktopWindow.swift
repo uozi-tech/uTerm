@@ -276,6 +276,7 @@ struct RemoteDesktopContent: View {
     @State private var windowNote: String?
     @State private var loadingWindows = false
     @State private var windowQuery = ""
+    @State private var windowIcons = RemoteDesktopWindowIcons()
     /// 弹层里换到「窗口选项」那一页（点齿轮进、点返回出）。
     @State private var showingWindowOptions = false
     /// 放大镜：点一下换一档（画布自己记倍数，这里只留着给按钮高亮）。
@@ -514,8 +515,11 @@ struct RemoteDesktopContent: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(groups) { group in
-                    Text(verbatim: group.app).font(UD.font(11, weight: .semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+                    HStack(spacing: 6) {
+                        RemoteDesktopWindowIconView(image: windowIcons[group.app], side: 16)
+                        Text(verbatim: group.app).font(UD.font(11, weight: .semibold)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
                     ForEach(group.windows, id: \.id) { window in
                         windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
                                   selected: session.windowID == window.id) { chooseWindow(window.id) }
@@ -637,6 +641,7 @@ struct RemoteDesktopContent: View {
             let list = try await client.desktopWindows()
             windowChoices = list.windows
             windowNote = list.message
+            windowIcons = RemoteDesktopWindowIcons(list)
         } catch {
             windowNote = error.localizedDescription
         }

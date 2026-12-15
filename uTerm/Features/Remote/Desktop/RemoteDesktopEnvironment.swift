@@ -38,6 +38,8 @@ struct RemoteDesktopEnvironment {
     var listDisplays: @MainActor () -> [RemoteDesktopDisplaySummary] = { [] }
     /// 此刻能单独看的窗口，最前面的在前。
     var listWindows: @MainActor () -> [RemoteDesktopWindowSummary] = { [] }
+    /// 这些窗口所属 App 的图标（PNG），键是 App 名。只在主控端要图标时才调。
+    var listWindowIcons: @MainActor () -> [String: Data] = { [:] }
     /// 只看一个窗口时的采集目标（把窗口当成一块「显示器」，`windowID` 不为 nil）和窗口标题。窗口没了返回 nil。
     var window: @MainActor (_ id: UInt32) -> (display: RemoteDesktopDisplay, title: String)? = { _ in nil }
     /// 把窗口提到最前（要「辅助功能」授权）。点击只会落到最上面的窗口上，被盖住的窗口点不到。
@@ -118,6 +120,7 @@ struct RemoteDesktopEnvironment {
             },
             listDisplays: { RemoteDesktopEnvironment.activeDisplays() },
             listWindows: { RemoteDesktopWindows.list() },
+            listWindowIcons: { RemoteDesktopWindows.appIcons() },
             window: { id in
                 RemoteDesktopWindows.target(id: id).map { ($0.display, $0.entry.title.isEmpty ? $0.entry.app : $0.entry.title) }
             },

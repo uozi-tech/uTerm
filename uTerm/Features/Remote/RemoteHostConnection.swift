@@ -100,6 +100,8 @@ final class RemoteHostConnection {
     private var unlockInFlight = false
     /// 对端认得屏上验证框的报告与回应（`desktop-auth-prompt`）。
     private var peerSupportsAuthPrompt = false
+    /// 主控端认得窗口列表里的 App 图标（`desktop-window-icons`）。
+    private var peerSupportsWindowIcons = false
     /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
     private var authPromptWatch: Task<Void, Never>?
     private var lastAuthPrompt: RemoteDesktopAuthPrompt?
@@ -219,6 +221,7 @@ final class RemoteHostConnection {
             peerSupportsUnlock = peer.supports(RemoteFeature.desktopUnlock)
             peerSupportsUnlockOutcomes = peer.supports(RemoteFeature.desktopUnlockOutcomes)
             peerSupportsAuthPrompt = peer.supports(RemoteFeature.desktopAuthPrompt)
+            peerSupportsWindowIcons = peer.supports(RemoteFeature.desktopWindowIcons)
             peerSupportsAudio = peer.supports(RemoteFeature.desktopAudio)
             peerSupportsAudioLossless = peer.supports(RemoteFeature.desktopAudioLossless)
             peerTakesProgramStatus = peer.supports(RemoteFeature.programStatus)
@@ -1092,7 +1095,17 @@ extension RemoteHostConnection {
         guard await environment.screenCaptureAuthorized() else {
             return reply([], String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
         }
-        reply(environment.listWindows())
+        let windows = environment.listWindows()
+        guard !isClosed else { return }
+        // 图标只给认得它的主控端；只带列表里出现的 App。
+        var icons: [String: Data]?
+        if peerSupportsWindowIcons {
+            let apps = Set(windows.map(\.app))
+            let found = environment.listWindowIcons().filter { apps.contains($0.key) }
+            icons = found.isEmpty ? nil : found
+        }
+        link.send(RemoteMessage(.desktopWindowList, payload: RemoteJSON.encode(
+            RemoteDesktopWindowList(requestID: request.requestID, windows: windows, message: nil, icons: icons))))
     }
 
     /// 主控端的画布变了（转屏、键盘弹出收起）：不停流，把正在看的窗口改成新的大小，流原地换尺寸

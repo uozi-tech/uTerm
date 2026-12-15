@@ -47,6 +47,46 @@ nonisolated enum RemoteDesktopWindows {
 
     static func list() -> [RemoteDesktopWindowSummary] { listable(onScreenEntries()) }
 
+    // MARK: - App 图标
+
+    /// 图标边长（像素）。主控端按 18–20 点画，3 倍屏下约 60 像素。
+    static let iconPixels = 64
+    /// 最多带多少个 App 的图标（一个约几 KB，整条列表要放进一帧）。
+    static let iconLimit = 48
+
+    /// 能单独看的窗口各自所属 App 的图标：按 App 名取（同名的取最前面那个窗口的进程），PNG。取不到的不在结果里。
+    @MainActor
+    static func appIcons(for entries: [Entry]) -> [String: Data] {
+        let listed = Set(listable(entries).map(\.id))
+        var icons: [String: Data] = [:]
+        for entry in entries where listed.contains(entry.id) && icons[entry.app] == nil && !entry.app.isEmpty {
+            guard icons.count < iconLimit else { break }
+            guard let image = NSRunningApplication(processIdentifier: entry.pid)?.icon,
+                  let png = png(of: image, pixels: iconPixels) else { continue }
+            icons[entry.app] = png
+        }
+        return icons
+    }
+
+    @MainActor
+    static func appIcons() -> [String: Data] { appIcons(for: onScreenEntries()) }
+
+    /// 把图标画成 `pixels` 见方的 PNG。
+    @MainActor
+    static func png(of image: NSImage, pixels: Int) -> Data? {
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        rep.size = NSSize(width: pixels, height: pixels)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+
     /// 一个窗口此刻的那一行；窗口没了返回 nil。
     static func entry(id: UInt32) -> Entry? {
         guard let raw = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[String: Any]] else {

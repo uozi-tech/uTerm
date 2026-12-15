@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import uTerm
 
@@ -57,5 +58,54 @@ final class RemoteMacOfflineCopyTests: XCTestCase {
         let note = RemoteMacRouteCopy.fellBack(from: "Mac 未允许此设备经自定义地址连接", to: "中继")
         XCTAssertTrue(note.contains("Mac 未允许此设备经自定义地址连接"))
         XCTAssertTrue(note.contains("中继"))
+    }
+}
+
+/// 窗口列表里的 App 图标（2026-12 用户反馈：窗口模式最好能有应用的图标）。
+@MainActor
+final class RemoteDesktopWindowIconTests: XCTestCase {
+    /// 老 Mac 的回复里没有 `icons`：照常解码，图标集是空的，选择器只显示名字。
+    func test_list_from_an_older_mac_decodes_without_icons() throws {
+        let json = #"{"requestID":"7B0B6F0C-8B55-4E55-9C7B-0E5C1D0A9B11","windows":[{"id":1,"app":"Xcode","title":"a","width":800,"height":600}]}"#
+        let list = try RemoteJSON.decode(RemoteDesktopWindowList.self, from: Data(json.utf8))
+        XCTAssertNil(list.icons)
+        XCTAssertTrue(RemoteDesktopWindowIcons(list).isEmpty)
+        XCTAssertNil(RemoteDesktopWindowIcons(list)["Xcode"])
+    }
+
+    func test_icons_round_trip_and_decode_by_app_name() throws {
+        let image = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
+            NSColor.systemBlue.setFill()
+            rect.fill()
+            return true
+        }
+        let png = try XCTUnwrap(RemoteDesktopWindows.png(of: image, pixels: RemoteDesktopWindows.iconPixels))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual(rep.pixelsWide, 64)
+        XCTAssertEqual(rep.pixelsHigh, 64)
+        XCTAssertLessThan(png.count, 32 * 1024, "一个图标几 KB，几十个 App 也放得进一帧")
+
+        let list = RemoteDesktopWindowList(requestID: UUID(), windows: [], message: nil, icons: ["Xcode": png, "坏的": Data([1, 2, 3])])
+        let decoded = try RemoteJSON.decode(RemoteDesktopWindowList.self, from: RemoteJSON.encode(list))
+        XCTAssertEqual(decoded.icons?["Xcode"], png)
+        let icons = RemoteDesktopWindowIcons(decoded)
+        XCTAssertNotNil(icons["Xcode"])
+        XCTAssertNil(icons["坏的"], "解不开的图标当没有")
+    }
+
+    /// 只给能单独看的窗口取图标：菜单栏项、太小的窗口所属的 App 不取；这个进程自己有图标。
+    func test_icons_cover_only_listable_windows() {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        func entry(_ id: UInt32, _ app: String, layer: Int = 0, size: CGSize = CGSize(width: 800, height: 600)) -> RemoteDesktopWindows.Entry {
+            RemoteDesktopWindows.Entry(id: id, pid: pid, app: app, title: "", bounds: CGRect(origin: .zero, size: size),
+                                       layer: layer, alpha: 1)
+        }
+        let icons = RemoteDesktopWindows.appIcons(for: [
+            entry(1, "测试宿主"),
+            entry(2, "测试宿主"),
+            entry(3, "状态栏", layer: 25),
+            entry(4, "小面板", size: CGSize(width: 100, height: 40)),
+        ])
+        XCTAssertEqual(Set(icons.keys), ["测试宿主"])
     }
 }

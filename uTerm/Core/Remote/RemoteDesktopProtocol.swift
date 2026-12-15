@@ -171,6 +171,9 @@ nonisolated struct RemoteDesktopWindowList: Codable, Equatable, Sendable {
     var windows: [RemoteDesktopWindowSummary]
     /// 列不出来时给人看的原因（没开远程桌面、没有屏幕录制授权）。
     var message: String? = nil
+    /// 各 App 的图标（PNG），键是 `RemoteDesktopWindowSummary.app`。可选：老 Mac 不发，Mac 也只给声明了
+    /// `desktop-window-icons` 的主控端发；取不到图标的 App 不在里面。
+    var icons: [String: Data]? = nil
 }
 
 /// 一个窗口的简介：给主控端的「只看一个窗口」菜单用。

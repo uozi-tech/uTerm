@@ -57,7 +57,8 @@ nonisolated enum RemoteConstants {
                                           RemoteFeature.siblingRevoke, RemoteFeature.desktopWindows,
                                           RemoteFeature.desktopRegion, RemoteFeature.desktopPasteFiles,
                                           RemoteFeature.desktopWindowFront, RemoteFeature.desktopWindowRefit,
-                                          RemoteFeature.desktopWindowInput, RemoteFeature.desktopAuthPrompt,
+                                          RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
+                                          RemoteFeature.desktopAuthPrompt,
                                           RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                           RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
                                           RemoteFeature.codeTabHosts, RemoteFeature.consoles,
@@ -187,6 +188,9 @@ nonisolated enum RemoteFeature {
     /// 只看一个窗口时输入能直接投给窗口所在的进程（不动 Mac 上的指针）：开流请求里的 `windowIndependentInput` 生效。
     /// 老 Mac 不认这个键（照旧走全局输入通道），主控端据此决定显不显示那个开关。
     static let desktopWindowInput = "desktop-window-input"
+    /// 窗口列表里带各 App 的图标（`RemoteDesktopWindowList.icons`）。由主控端声明：Mac 只给声明了的主控端带图标
+    ///（老主控端用不上，白占流量）；老 Mac 不发这个键，主控端照旧只显示名字。
+    static let desktopWindowIcons = "desktop-window-icons"
     /// 远程桌面里过 Mac 上的系统验证框（Touch ID / 密码）：Mac 在 `desktopScreenState` 里带 `authPrompt`、
     /// 认得 `desktopAuthPrompt`；主控端认得 `authPrompt` 与 `desktopAuthPromptResult`。老 Mac 收到
     /// `desktopAuthPrompt` 会断开整条连接，所以主控端只对声明了的 Mac 发；Mac 只给声明了的主控端报框。

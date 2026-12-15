@@ -26,6 +26,12 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(list.windows[0].menuDetail, "Xcode · 951×639")
         XCTAssertEqual(list.windows[1].menuTitle, "Google Chrome", "没标题的窗口用 App 名")
         XCTAssertEqual(list.windows[1].menuDetail, "1200×800")
+        XCTAssertNil(list.icons, "Mac 没取到图标时不带这个键")
+
+        // 图标随列表来，只带列表里出现的 App。
+        mac.windowIcons = ["Xcode": Data([0x89, 0x50]), "已经退出的 App": Data([1])]
+        let withIcons = try await client.desktopWindows()
+        XCTAssertEqual(withIcons.icons.map { Set($0.keys) }, ["Xcode"])
 
         // 2. 先看整块显示器，再换成只看 42 号窗口：重开流，Mac 先把它提到最前，采集目标是那个窗口。
         let session = RemoteDesktopSession(client: client, maxWidth: 2007, maxHeight: 2853)

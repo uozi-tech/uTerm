@@ -18,6 +18,7 @@ struct RemoteDesktopWindowPicker: View {
     @State private var note: String?
     @State private var loading = true
     @State private var query = ""
+    @State private var icons = RemoteDesktopWindowIcons()
 
     var body: some View {
         NavigationStack {
@@ -45,7 +46,7 @@ struct RemoteDesktopWindowPicker: View {
                 }
                 .listRowBackground(M.card)
                 RemoteWindowGroupSections(windows: windows, query: query, selectedID: session.windowID,
-                                          loading: loading, note: note) { choose($0) }
+                                          loading: loading, note: note, icons: icons) { choose($0) }
             }
             // 底色和卡片用 App 自己的颜色，不用系统默认的半透明材质：这个弹层盖在 Mac 的画面上，
             // 半透明时下面亮的画面透上来，深色模式下整块发灰、字看不清。
@@ -90,6 +91,7 @@ struct RemoteDesktopWindowPicker: View {
             let list = try await session.client.desktopWindows()
             windows = list.windows
             note = list.message
+            icons = RemoteDesktopWindowIcons(list)
         } catch {
             note = error.localizedDescription
         }
@@ -115,6 +117,8 @@ struct RemoteWindowGroupSections: View {
     let loading: Bool
     /// Mac 列不出来时给的原因，或请求本身失败的原因。
     let note: String?
+    /// 各 App 的图标；老 Mac 不发，这时只显示名字。
+    var icons = RemoteDesktopWindowIcons()
     let onPick: (UInt32) -> Void
 
     var body: some View {
@@ -142,7 +146,11 @@ struct RemoteWindowGroupSections: View {
                         row(window)
                     }
                 } header: {
-                    Text(verbatim: group.app).textCase(nil)
+                    HStack(spacing: 6) {
+                        RemoteDesktopWindowIconView(image: icons[group.app])
+                        Text(verbatim: group.app)
+                    }
+                    .textCase(nil)
                 } footer: {
                     if let note, group.id == groups.last?.id { Text(verbatim: note) }
                 }

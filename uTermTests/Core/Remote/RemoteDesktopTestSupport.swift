@@ -724,6 +724,8 @@ final class FakeDesktopMac {
     private(set) var openedDisplays: [UInt32] = []
     /// 能单独看的窗口：号 → 位置（全局坐标，点）。按 2 倍屏算像素。
     var windows: [(id: UInt32, app: String, title: String, bounds: CGRect)] = []
+    /// 假装的 App 图标（键是 App 名）。
+    var windowIcons: [String: Data] = [:]
     /// 每次开流采的是哪个窗口（nil = 整块显示器）。
     private(set) var openedWindows: [UInt32?] = []
     /// 被提到最前的窗口（按顺序）。
@@ -846,6 +848,7 @@ final class FakeDesktopMac {
                                                width: $0.bounds.width, height: $0.bounds.height)
                 }
             },
+            listWindowIcons: { [weak self] in self?.windowIcons ?? [:] },
             window: { [weak self] id in
                 guard let self, let window = self.windows.first(where: { $0.id == id }) else { return nil }
                 let display = RemoteDesktopDisplay(id: self.display.id, bounds: window.bounds,

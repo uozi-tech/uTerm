@@ -583,6 +583,7 @@ struct MacWindowListPage: View {
     @State private var note: String?
     @State private var loading = true
     @State private var query = ""
+    @State private var icons = RemoteDesktopWindowIcons()
 
     var body: some View {
         List {
@@ -596,7 +597,7 @@ struct MacWindowListPage: View {
             }
             .listRowBackground(M.card)
             RemoteWindowGroupSections(windows: windows, query: query, selectedID: nil,
-                                      loading: loading, note: note, onPick: onOpen)
+                                      loading: loading, note: note, icons: icons, onPick: onOpen)
         }
         .remoteWindowSearch($query, enabled: RemoteDesktopWindowGrouping.needsSearch(windows))
         .scrollContentBackground(.hidden)
@@ -614,6 +615,7 @@ struct MacWindowListPage: View {
             let list = try await client.desktopWindows()
             windows = list.windows
             note = list.message
+            icons = RemoteDesktopWindowIcons(list)
         } catch {
             note = error.localizedDescription
         }
