@@ -12,7 +12,7 @@ nonisolated struct RemoteDesktopWindowGroup: Equatable, Identifiable, Sendable {
 
 nonisolated enum RemoteDesktopWindowGrouping {
     /// 窗口多于这个数才给搜索框。
-    static let searchThreshold = 8
+    static let searchThreshold = 6
 
     static func needsSearch(_ windows: [RemoteDesktopWindowSummary]) -> Bool {
         windows.count > searchThreshold
