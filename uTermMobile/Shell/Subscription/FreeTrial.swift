@@ -73,7 +73,8 @@ nonisolated struct FreeTrialTracker: Sendable {
 
     /// App 用的那一份：iCloud 钥匙串 + 本机偏好。
     static func live() -> FreeTrialTracker {
-        let keychain = RemoteKeychainSyncedStorage(service: FreeTrial.keychainService)
+        // 经 `RemoteLocalState` 取：测试宿主里是内存存储，不碰正式版的钥匙串（`RemoteLocalStateLintTests` 拦直接用钥匙串的写法）。
+        let keychain = RemoteLocalState.syncedStorage(service: FreeTrial.keychainService)
         return FreeTrialTracker(
             now: { Date() },
             readSynced: { try keychain.loadAllOrThrow() },
