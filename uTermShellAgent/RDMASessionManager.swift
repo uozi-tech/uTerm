@@ -10,8 +10,15 @@ import os
 nonisolated final class RDMASessionManager: @unchecked Sendable {
     static let shared = RDMASessionManager()
 
+    private struct SessionEntry {
+        let ref: UTermRDMASessionRef
+        let deviceName: String
+        let order: UInt64
+    }
+
     private let lock = NSLock()
-    private var sessions: [String: UTermRDMASessionRef] = [:]
+    private var sessions: [String: SessionEntry] = [:]
+    private var nextOrder: UInt64 = 0
     private let sendQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.send", qos: .userInteractive,
                                           attributes: .concurrent)
     private let receiveQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.rdma.recv", qos: .userInteractive,
@@ -36,23 +43,32 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
             }
             var local = UTermRDMALocalEndpoint()
             var errBuf = [CChar](repeating: 0, count: 256)
-            let created: UTermRDMASessionRef? = {
+            func attemptPrepare() -> UTermRDMASessionRef? {
+                local = UTermRDMALocalEndpoint()
+                errBuf = [CChar](repeating: 0, count: 256)
                 if let preferredDevice, !preferredDevice.isEmpty {
                     return preferredDevice.withCString { cName in
                         uterm_rdma_session_prepare(cName, isSender, UInt32(max(0, stripBytes)), &local, &errBuf, errBuf.count)
                     }
                 }
                 return uterm_rdma_session_prepare(nil, isSender, UInt32(max(0, stripBytes)), &local, &errBuf, errBuf.count)
-            }()
+            }
+            var created = attemptPrepare()
+            if created == nil, let evicted = self.evictOldestSession(matchingDevice: preferredDevice) {
+                self.log.notice("RDMA 端口 QP 满额（max_qp=3），释放旧会话 \(evicted.id.prefix(8), privacy: .public)（\(evicted.deviceName, privacy: .public)）后重试")
+                uterm_rdma_session_close(evicted.ref)
+                created = attemptPrepare()
+            }
             guard let session = created else {
                 let message = Self.cString(errBuf)
                 self.log.info("RDMA prepare 失败：\(message, privacy: .public)")
                 reply(nil, message.isEmpty ? "RDMA prepare failed" : message)
                 return
             }
-            self.storeSession(id: id, session: session)
+            let deviceName = Self.fixedCString(local.device_name)
+            self.storeSession(id: id, session: session, deviceName: deviceName)
             let endpoint = LocalRDMASessionEndpoint(
-                deviceName: Self.fixedCString(local.device_name),
+                deviceName: deviceName,
                 portNum: local.port_num,
                 gidIndex: local.gid_index,
                 gidHex: Self.fixedCString(local.gid_hex),
@@ -328,15 +344,32 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
     }
 
     private func session(id: String) -> UTermRDMASessionRef? {
-        lock.withLock { sessions[id] }
+        lock.withLock { sessions[id]?.ref }
     }
 
-    private func storeSession(id: String, session: UTermRDMASessionRef) {
-        lock.withLock { sessions[id] = session }
+    private func storeSession(id: String, session: UTermRDMASessionRef, deviceName: String) {
+        lock.withLock {
+            nextOrder &+= 1
+            sessions[id] = SessionEntry(ref: session, deviceName: deviceName, order: nextOrder)
+        }
     }
 
     private func removeSession(id: String) -> UTermRDMASessionRef? {
-        lock.withLock { sessions.removeValue(forKey: id) }
+        lock.withLock { sessions.removeValue(forKey: id)?.ref }
+    }
+
+    /// 当单端口 `max_qp = 3` 被重连前尚未断开的旧会话占满时，淘汰同端口（或全局最旧）会话以回收 QP 名额。
+    private func evictOldestSession(matchingDevice deviceName: String?) -> (id: String, ref: UTermRDMASessionRef, deviceName: String)? {
+        lock.withLock {
+            let candidates = sessions.filter { _, entry in
+                guard let deviceName, !deviceName.isEmpty else { return true }
+                return entry.deviceName == deviceName
+            }
+            let pool = candidates.isEmpty ? sessions : candidates
+            guard let oldest = pool.min(by: { $0.value.order < $1.value.order }) else { return nil }
+            sessions.removeValue(forKey: oldest.key)
+            return (oldest.key, oldest.value.ref, oldest.value.deviceName)
+        }
     }
 
     private static func cString(_ buf: [CChar]) -> String {
