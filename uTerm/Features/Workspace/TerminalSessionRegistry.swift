@@ -12,6 +12,14 @@ nonisolated enum TerminalWindowKind {
     static let terminal = "terminal"
 }
 
+/// 谁要开本机终端（`TerminalSessionRegistry.openLocalShell`）。
+nonisolated enum LocalShellRequester: Sendable {
+    /// 这台 Mac 上的人（菜单、历史会话窗口）。
+    case local
+    /// 远端设备（手机、另一台 Mac）：Mac 前可能没有人，不弹应用锁的验证。
+    case remote
+}
+
 /// 一条跨窗口可见的终端会话。字段与 `ControlTerminalSnapshot` 一一对应
 /// （那边是线上形状：UUID 变字符串、Date 变 ISO8601）。
 ///
@@ -94,7 +102,8 @@ final class TerminalSessionRegistry {
     /// 开一个本机终端（工作目录为参数，nil = 主目录）：有本机终端窗口就加一个标签进去，没有才开窗口。返回**会话** id（预先定好的），
     /// 调用方用 `waitForSession(id:)` 等它登记——窗口里可能已经有别的会话，不能按窗口等。
     /// 注入方式与 `openTerminal` 相同；手机远控的「新建本机终端」用它。
-    var openLocalShell: (@MainActor (String?) -> UUID?)?
+    /// 第二个参数说明是谁要的：远端（`.remote`）要的不在这台 Mac 上弹应用锁的验证，见 `AppLockGate.mountsContentWhileLocked`。
+    var openLocalShell: (@MainActor (String?, LocalShellRequester) -> UUID?)?
 
     /// 会话本体的弱引用槽（读屏 / 注入要拿到它）。
     @ObservationIgnored private var sessions: [UUID: WeakSessionBox] = [:]

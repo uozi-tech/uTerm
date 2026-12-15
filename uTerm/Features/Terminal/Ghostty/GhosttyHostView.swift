@@ -249,6 +249,7 @@ final class GhosttyContainerView: NSView {
     /// 浏览的文件列表。其它终端除外：切标签时旧终端可能还没卸载，它的焦点就是要交过来的。
     static func canTakeFocus(from responder: NSResponder?) -> Bool {
         if responder is GhosttySurfaceView { return true }
+        if responder is AppLockKeyShield { return false }   // 应用锁着、窗口替远端开着：键盘不给终端
         return !(responder is NSTextInputClient || responder is NSTableView)
     }
 

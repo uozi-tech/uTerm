@@ -39,7 +39,7 @@ extension RemoteCodeTabActor {
     private static func openWindow(directory: String?, registry: TerminalSessionRegistry)
         async -> Result<LocalShellCodeTabActions.OpenedWindow, RemoteLocalShellOpener.Failure> {
         let waitSeconds = RemoteLocalShellOpener.waitSeconds
-        guard let open = registry.openLocalShell, let paneID = open(directory) else {
+        guard let open = registry.openLocalShell, let paneID = open(directory, .remote) else {
             return .failure(.init(message: String(localized: "Mac 上的 uTerm 还没准备好打开窗口，稍后再试")))
         }
         let failure = RemoteLocalShellOpener.Failure(

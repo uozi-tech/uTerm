@@ -52,6 +52,59 @@ final class AppLockModelTests: XCTestCase {
         XCTAssertTrue(model.isUnlocked)
     }
 
+    // MARK: - 远端要终端时让掉首验（用户报：远程访问 Mac 上的终端时，被控机弹出 Touch ID）
+
+    func testDeferredInitialAuthDoesNotPrompt() async {
+        let (model, fake) = makeModel(outcomes: [.success])
+        model.deferInitialAuth()
+        await model.startInitialAuthIfNeeded()   // 远端开的窗口挂上应用锁时走这里
+        XCTAssertEqual(fake.callCount, 0, "Mac 前可能没有人：不弹 Touch ID")
+        XCTAssertEqual(model.state, .locked)
+    }
+
+    func testUserReopenResumesDeferredInitialAuth() async {
+        let (model, fake) = makeModel(outcomes: [.success])
+        model.deferInitialAuth()
+        await model.startInitialAuthIfNeeded()
+        await model.resumeDeferredInitialAuth()
+        XCTAssertEqual(fake.callCount, 1)
+        XCTAssertEqual(model.state, .unlocked)
+        await model.resumeDeferredInitialAuth()
+        XCTAssertEqual(fake.callCount, 1, "只补一次")
+    }
+
+    func testResumeWithoutDeferralDoesNothing() async {
+        let (model, fake) = makeModel(outcomes: [.canceled])
+        await model.startInitialAuthIfNeeded()
+        XCTAssertEqual(fake.callCount, 1)
+        await model.resumeDeferredInitialAuth()
+        XCTAssertEqual(fake.callCount, 1, "本人已经被问过，再打开 uTerm 不重弹（同改动之前）")
+    }
+
+    func testDeferAfterInitialAuthStartedIsNoop() async {
+        let (model, fake) = makeModel(outcomes: [.canceled])
+        await model.startInitialAuthIfNeeded()
+        model.deferInitialAuth()
+        await model.resumeDeferredInitialAuth()
+        XCTAssertEqual(fake.callCount, 1)
+    }
+
+    func testDeferWhenUnlockedIsNoop() async {
+        let (model, fake) = makeModel(requireAuth: false)
+        model.deferInitialAuth()
+        await model.resumeDeferredInitialAuth()
+        XCTAssertEqual(fake.callCount, 0)
+        XCTAssertTrue(model.isUnlocked)
+    }
+
+    func testManualUnlockClearsDeferral() async {
+        let (model, fake) = makeModel(outcomes: [.success])
+        model.deferInitialAuth()
+        await model.authenticate()               // 本人点了锁屏上的「解锁」
+        await model.resumeDeferredInitialAuth()
+        XCTAssertEqual(fake.callCount, 1)
+    }
+
     func testBiometricsSuccessUsesBiometricsOnlyPolicy() async {
         let (model, fake) = makeModel(availability: .biometrics, outcomes: [.success])
         await model.authenticate()

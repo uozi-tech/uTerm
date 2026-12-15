@@ -55,6 +55,8 @@ final class AppLockModel {
     private let authenticator: BiometricAuthenticator
     private let reason: String
     private var didStartInitialAuth = false
+    /// 首验让给了远端的请求（`deferInitialAuth()`），等本人打开 uTerm 时再验（`resumeDeferredInitialAuth()`）。
+    private var isInitialAuthDeferred = false
     /// 验证代次：`relock()` 与每次 `authenticate()` 都递增，晚到的验证结果对不上就丢弃。
     /// 否则退到后台时系统取消验证的 `.canceled` 会在 relock 之后落地、把状态写成 `.failed`，
     /// 回前台的自动验证（只认 `.locked`）就不再弹；更糟的是一次晚到的 `.success` 会直接解锁。
@@ -95,16 +97,34 @@ final class AppLockModel {
         await authenticate()
     }
 
+    /// 这次露出界面是远端要的（手机、另一台 Mac 要开本机终端）：Mac 前可能没有人，不在这台 Mac 上自动弹验证。
+    /// 只管还没验过的首验——本人已经被问过（成败都算），之后就靠锁屏上的「解锁」按钮。
+    func deferInitialAuth() {
+        guard !didStartInitialAuth, state == .locked else { return }
+        didStartInitialAuth = true
+        isInitialAuthDeferred = true
+    }
+
+    /// 本人打开了 uTerm（点 Dock、再次启动）：补上被远端请求让掉的那次首验。没让过就什么都不做。
+    func resumeDeferredInitialAuth() async {
+        guard isInitialAuthDeferred else { return }
+        isInitialAuthDeferred = false
+        didStartInitialAuth = false
+        await startInitialAuthIfNeeded()
+    }
+
     /// iOS：从后台回前台时重新上锁（macOS 仅冷启动，用不到）。把状态拨回 `.locked`
     /// 并重置首验 guard，让下一次 `startInitialAuthIfNeeded()` 能再触发一次系统验证。
     func relock() {
         authGeneration &+= 1
         state = .locked
         didStartInitialAuth = false
+        isInitialAuthDeferred = false
     }
 
     /// 触发一次验证（锁屏「解锁」按钮也调它重试）。
     func authenticate() async {
+        isInitialAuthDeferred = false   // 本人点了「解锁」：让掉的首验算补上了
         authGeneration &+= 1
         let generation = authGeneration
         state = .authenticating

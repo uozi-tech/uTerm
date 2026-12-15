@@ -177,6 +177,8 @@ final class TerminalContainerViewTests: XCTestCase {
         XCTAssertTrue(GhosttyContainerView.canTakeFocus(from: makeSession().ghostty.view), "别的终端：焦点就是要交过来的")
         XCTAssertFalse(GhosttyContainerView.canTakeFocus(from: NSTextView()))
         XCTAssertFalse(GhosttyContainerView.canTakeFocus(from: NSTableView()))
+        XCTAssertFalse(GhosttyContainerView.canTakeFocus(from: AppLockKeyShield()),
+                       "应用锁着、替远端挂着内容的窗口：键盘不给终端")
     }
 
     /// 走真实的 SwiftUI 挂载路径：本机终端窗口按 `.id` 换标签，工作区按活动门切活动组。

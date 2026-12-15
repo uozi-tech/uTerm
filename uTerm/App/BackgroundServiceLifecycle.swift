@@ -136,6 +136,8 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
     var dockMenu: DockMenuController?
     /// 欢迎窗关掉后它的视图就卸载了，所以入口不能挂在欢迎窗自己身上。
     static var openWelcome: (() -> Void)?
+    /// 本人重新打开了 uTerm（点 Dock、在访达里再开一次）。由 `uTermApp` 装好：补上让给远端的应用锁首验。
+    static var onUserReopen: (@MainActor () -> Void)?
     /// 打开 `uterm://pair` 邀请链接（另一台 Mac 设置里拷出的）：交给「我的 Mac」窗口确认。由 `uTermApp` 装好；
     /// 冷启动时链接可能比它先到，先存着，装上时再交。
     static var openPairingLink: ((RemotePairingInvitation) -> Void)? {
@@ -234,6 +236,7 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         precondition(BackgroundLaunchMode.reopenPresentation == .foreground)
+        Self.onUserReopen?()
         // showGUI 处理完就返回 false：返回 true 时 AppKit 还会走默认流程，可能再还原一个窗口或多开一个。
         // 例外是一扇窗口都拿不出来（后台隐藏启动时 SwiftUI 不建初始窗口，开窗入口也就没装上）：这时让 AppKit
         // 走默认流程，SwiftUI 会开欢迎窗，它的视图出现时装上入口、接回终端。

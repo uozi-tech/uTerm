@@ -163,6 +163,8 @@ struct uTermApp: App {
         remoteDesktopIndicator = showsRemotePanels ? RemoteDesktopIndicator(server: remoteServer) : nil
         // 命令行里的程序要看 / 操作配对过的 Mac 的屏幕：每次一问的面板与「正在操作」指示条。点「允许」时 uTerm 锁着就先解锁。
         let screenGrants = ControlScreenGrants()
+        // 远端要终端时让掉了首验（`AppLockRemoteAccess`）：本人点 Dock、再次打开 uTerm 时补上。
+        UTermLifecycleDelegate.onUserReopen = { Task { await lock.resumeDeferredInitialAuth() } }
         screenGrants.confirmUnlocked = {
             if !lock.isUnlocked { await lock.authenticate() }
             return lock.isUnlocked
@@ -210,6 +212,11 @@ struct uTermApp: App {
             remoteMacs.fileSharing = { [remoteFileSharing] macID in remoteFileSharing.access(for: macID) }
             remoteMacs.onForget = { [remoteFileSharing] macID in remoteFileSharing.removeAll(for: macID) }
             let restoration: @MainActor () async -> Void = {
+                // 后台唤起、还没露过界面：是远端要接回终端（App 自己在前台时一启动就接回，不走这里），别在这台 Mac 上弹
+                // Touch ID，接回的窗口锁着也挂内容（`AppLockRemoteAccess`）。
+                if BackgroundLaunchMode.shouldStartHidden, !UTermLifecycleDelegate.hasShownGUI {
+                    AppLockRemoteAccess.shared.begin(lock)
+                }
                 // 后台唤起、开窗入口还没装上（窗口在视图出现前就藏起来了）：先露出界面，入口装上后才接得回终端。
                 // 装上了的话不必：接回时有会话才开窗口（开窗口时会露出界面）。
                 if BackgroundLaunchMode.shouldStartHidden, !LocalShellRestorer.shared.isInstalled {
@@ -332,9 +339,13 @@ struct uTermApp: App {
             await SSHSessionRestorer.shared.windowsOpened()
             return TerminalWindowRouter.shared.openTab(serverID: serverID) { open(value: $0) }
         }
-        terminalRegistry.openLocalShell = { directory in
+        let lock = lockModel
+        terminalRegistry.openLocalShell = { directory, requester in
+            // 远端要的：别在这台 Mac 上弹 Touch ID（Mac 前可能没有人，远端也按不了）。先让掉首验再露出界面——
+            // 露出时接回的旧窗口也会挂上应用锁，它们一挂上就会去验。新窗口锁着也挂内容，shell 照起。
+            if requester == .remote { AppLockRemoteAccess.shared.begin(lock) }
             UTermLifecycleDelegate.revealForNewWindow()
-            return open.newLocalShell(directory: directory)
+            return open.newLocalShell(directory: directory, forRemote: requester == .remote)
         }
         // 点了控制台的通知：切到本机终端窗口的 Code 标签页、选中那个控制台。
         ConsoleNotifier.openConsole = { id in
@@ -343,6 +354,7 @@ struct uTermApp: App {
         }
         // 上次退出时留下的本机终端接回来。`open` 只能在 Scene 环境里拿到，所以在这里装；后台隐藏启动时等 GUI 打开。
         LocalShellRestorer.shared.install { windowID, firstPaneID in
+            AppLockRemoteAccess.shared.admitIfActive(windowID)
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: LocalShellWindowID(id: windowID, firstPaneID: firstPaneID))
         }
@@ -353,6 +365,7 @@ struct uTermApp: App {
                 return Set(profiles.map(\.id))
             },
             openWindow: { kind, windowID, serverID in
+                AppLockRemoteAccess.shared.admitIfActive(windowID)
                 UTermLifecycleDelegate.revealForNewWindow()
                 if kind == TerminalWindowKind.workspace {
                     open(value: WorkspaceWindowID(id: windowID, serverID: serverID))
@@ -371,7 +384,6 @@ struct uTermApp: App {
             ConsoleRuntime.shared.restoreIfNeeded()
         }
         let context = modelContainer.mainContext
-        let lock = lockModel
         // 不走 showGUI：它在没有窗口时会多开一个欢迎窗口。
         lifecycleDelegate.dockMenu = DockMenuController(
             isLocked: { !lock.isUnlocked },
@@ -523,7 +535,7 @@ struct uTermApp: App {
                 .modifier(AppAppearanceSync(preference: currentAppearance))
                 .modifier(LocaleOverride(locale: currentLocale))
                 .modifier(TitlebarDragRegion())
-                .appLockGate(lockModel)
+                .appLockGate(lockModel, mountsContentWhileLocked: AppLockRemoteAccess.shared.mountsWhileLocked(windowID?.id))
                 .environment(forwardingCoordinator)
                 .environment(controlSettings)
                 .environment(terminalRegistry)
@@ -604,7 +616,7 @@ struct uTermApp: App {
                 .modifier(AppAppearanceSync(preference: currentAppearance))
                 .modifier(LocaleOverride(locale: currentLocale))
                 .modifier(TitlebarDragRegion())
-                .appLockGate(lockModel)
+                .appLockGate(lockModel, mountsContentWhileLocked: AppLockRemoteAccess.shared.mountsWhileLocked(termID?.id))
                 .environment(forwardingCoordinator)
                 .environment(controlSettings)
                 .environment(terminalRegistry)

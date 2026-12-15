@@ -77,7 +77,7 @@ enum ClaudeHistoryResume {
     static let connectTimeout: Duration = .seconds(30)
 
     static func local(command: String, directory: String, registry: TerminalSessionRegistry) {
-        guard let open = registry.openLocalShell, let paneID = open(directory) else { return }
+        guard let open = registry.openLocalShell, let paneID = open(directory, .local) else { return }
         // 加进已有本机终端窗口的标签马上就在；新开窗口的要等窗口搭起来、会话登记上。
         if let pane = LocalShellWindowRouter.shared.allPanes.first(where: { $0.id == paneID }) {
             pane.session.startTrackedRun(command, inSubshell: false)

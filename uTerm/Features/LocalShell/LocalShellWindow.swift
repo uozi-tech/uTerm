@@ -844,8 +844,12 @@ extension OpenWindowAction {
     /// 手机、命令行发起的直接走这里：Mac 前可能没有人，不能弹框挡住。
     @MainActor
     @discardableResult
-    func newLocalShell(directory: String? = nil) -> UUID {
-        LocalShellWindowRouter.shared.openShell(directory: directory) { self(value: $0) }
+    func newLocalShell(directory: String? = nil, forRemote: Bool = false) -> UUID {
+        LocalShellWindowRouter.shared.openShell(directory: directory) { windowID in
+            // 替远端开的窗口应用锁着也挂内容（盖着锁屏），不然 shell 要等这台 Mac 前有人解锁才起来。
+            if forRemote { AppLockRemoteAccess.shared.admit(windowID.id) }
+            self(value: windowID)
+        }
     }
 }
 
