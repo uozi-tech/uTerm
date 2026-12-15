@@ -1236,8 +1236,26 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     uint32_t rx_micros = 0;
 
     while (!got_ack && !atomic_load(&s->closed)) {
-        // Transmit strips up to available receiver credits.
-        while (sent < num_strips && credits > 0) {
+        // Always drain ALL completed local pixel TX CQEs first so Apple's 1024-entry TX ring is reclaimed immediately.
+        while (send_completed < sent) {
+            struct ibv_wc wc;
+            int pn = ibv_poll_cq(s->pixel_cq, 1, &wc);
+            if (pn < 0) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "pixel TX CQ poll error");
+                goto done;
+            }
+            if (pn == 0) break;
+            if (wc.status != IBV_WC_SUCCESS) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "pixel TX WC error status=%d", (int)wc.status);
+                goto done;
+            }
+            send_completed++;
+        }
+
+        // Transmit strips up to available receiver credits AND strictly < RDMA_PIPE_SLOTS local TX inflight (< 4 MiB ring).
+        while (sent < num_strips && credits > 0 && (sent - send_completed) < RDMA_PIPE_SLOTS) {
             void *src = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)base + offsets[sent]);
             struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(surface_smr, offsets[sent], s->strip_bytes);
             if (!mr || post_send_buf(s->pixel_qp, mr, src, s->strip_bytes, 0x3000ULL | sent) != 0) {
@@ -1247,25 +1265,6 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
             }
             sent++;
             credits--;
-        }
-
-        // Drain completed local pixel TX completions.
-        if (send_completed < sent) {
-            struct ibv_wc wc;
-            int pn = ibv_poll_cq(s->pixel_cq, 1, &wc);
-            if (pn < 0) {
-                rc = -EIO;
-                set_err(err_buf, err_len, "pixel TX CQ poll error");
-                goto done;
-            }
-            if (pn > 0) {
-                if (wc.status != IBV_WC_SUCCESS) {
-                    rc = -EIO;
-                    set_err(err_buf, err_len, "pixel TX WC error status=%d", (int)wc.status);
-                    goto done;
-                }
-                send_completed++;
-            }
         }
 
         // Check incoming credits / ACK on QP0.
@@ -1699,7 +1698,21 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
     uint64_t deadline = now_ns() + per_chunk_timeout_ns;
 
     while (rc == 0 && acked < num_chunks && !atomic_load(&s->closed)) {
-        while (sent < num_chunks && credits > 0) {
+        // Always drain ALL local bulk TX CQEs before posting new 1 MiB sends so TX ring never hits 1024-entry full!
+        while (tx_inflight > 0) {
+            struct ibv_wc twc;
+            int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
+            if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "QP2 bulk TX completion error");
+                break;
+            }
+            if (tn == 0) break;
+            tx_inflight--;
+        }
+        if (rc != 0) break;
+
+        while (sent < num_chunks && credits > 0 && tx_inflight < RDMA_BULK_SLOTS) {
             uint32_t slot = (uint32_t)(sent % RDMA_BULK_SLOTS);
             uint8_t *slot_buf = s->bulk_buf + (size_t)slot * (size_t)chunk;
             size_t want = remaining < chunk ? (size_t)remaining : (size_t)chunk;
@@ -1725,17 +1738,6 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
             tx_inflight++;
         }
         if (rc != 0) break;
-
-        if (tx_inflight > 0) {
-            struct ibv_wc twc;
-            int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
-            if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
-                rc = -EIO;
-                set_err(err_buf, err_len, "QP2 bulk TX completion error");
-                break;
-            }
-            if (tn > 0) tx_inflight--;
-        }
 
         struct ibv_wc rwc;
         int rn = ibv_poll_cq(s->bulk_rx_cq, 1, &rwc);
