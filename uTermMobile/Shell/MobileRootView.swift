@@ -267,13 +267,24 @@ private struct MobileTabShellHost: UIViewControllerRepresentable {
     }
 }
 
-/// 宿主里的根视图：各个标签页 + 外层整份环境。
+/// 宿主里的根视图：各个标签页 + 外层整份环境，外观除外：用宿主自己此刻的（定住期间就是定住的那个）。
+///
+/// 换主题时外层的环境先到（已经是深色），宿主的 trait 后到。外观也照外层的写，里面的标签控制器在第一步就更新，
+/// 从宿主读到的还是浅色；等 trait 变了，环境里的值没再变，它不会更新第二次，几个标签页就一直停在旧外观，
+/// 要被工作区盖住一次再露出来才跟上（用户反馈，iPad，2026-12-15 录屏）。用宿主自己的，两样同时变。
 struct MobileTabShellRoot: View {
     let environment: EnvironmentValues
+    @Environment(\.colorScheme) private var hostScheme
 
     var body: some View {
         MobileTabShell()
-            .environment(\.self, environment)
+            .environment(\.self, shellEnvironment)
+    }
+
+    private var shellEnvironment: EnvironmentValues {
+        var values = environment
+        values.colorScheme = hostScheme
+        return values
     }
 }
 

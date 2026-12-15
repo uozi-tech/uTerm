@@ -11,6 +11,8 @@ final class CoveredLayersFreezeTests: XCTestCase {
     @Observable
     final class Stage {
         var size: CGSize
+        /// 设置里的外观（`nil` = 跟随系统）。
+        var appearance: ColorScheme?
         init(_ size: CGSize) { self.size = size }
     }
 
@@ -22,6 +24,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
             content
                 .frame(width: stage.size.width, height: stage.size.height)
                 .frame(width: 1100, height: 1100, alignment: .topLeading)
+                .preferredColorScheme(stage.appearance)
         }
     }
 
@@ -146,6 +149,74 @@ final class CoveredLayersFreezeTests: XCTestCase {
         XCTAssertEqual(shell.bounds.size.width, 900, accuracy: 1, "收起工作区：露出来的是此刻的尺寸")
         XCTAssertEqual(shell.bounds.size.height, 440, accuracy: 1)
         XCTAssertEqual(Set(styles()), [flipped], "露出来的是此刻的外观")
+    }
+
+    /// 设置里换主题：标签页这一层当场跟上，不用等它被工作区盖住一次再露出来。
+    /// 用户反馈（iPad，2026-12-15 录屏）：选了深色，状态栏和弹出的抽屉都变了，主机页、设置页还是浅色；
+    /// 打开一次终端再返回才变深，之后再选浅色又不动。
+    func testTabShellFollowsAppearancePreference() async throws {
+        for size in [CGSize(width: 1032, height: 1000), CGSize(width: 440, height: 900)] {
+            let mounted = try await mountShell(size)
+            let (host, store, stage) = (mounted.host, mounted.store, mounted.stage)
+            let shell = try XCTUnwrap(tabShellView(in: host.view), "找不到标签页外壳的视图")
+            func check(_ scheme: ColorScheme, _ step: String) {
+                let wanted: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+                // 两层宿主（标签页、工作区）里在窗口上的每个控制器。
+                var stale: [String] = []
+                func walk(_ controller: UIViewController) {
+                    guard controller.viewIfLoaded?.window != nil else { return }
+                    if controller.traitCollection.userInterfaceStyle != wanted { stale.append("\(type(of: controller))") }
+                    controller.children.forEach(walk)
+                }
+                walk(host)
+                XCTAssertEqual(stale, [], "\(Int(size.width))pt，\(step)：这些控制器停在旧外观")
+                XCTAssertEqual(isDark(shell), scheme == .dark, "\(Int(size.width))pt，\(step)：画出来的底色")
+            }
+            for (tab, scheme) in [(MTab.hosts, ColorScheme.dark), (.settings, .light), (.settings, .dark), (.settings, .light)] {
+                store.tab = tab
+                await settle(host)
+                stage.appearance = scheme
+                await settle(host, .milliseconds(500))
+                check(scheme, "\(tab) 选 \(scheme)")
+            }
+            // 开过一次终端（定住、放开）之后再换也一样；盖着的时候换，露出来就是新外观。
+            store.showWorkspace = true
+            await settle(host, WorkspaceLayer.slideSettle + .milliseconds(400))
+            stage.appearance = .dark
+            await settle(host, .milliseconds(500))
+            store.showWorkspace = false
+            await settle(host, .milliseconds(500))
+            check(.dark, "盖着时选 dark，收起之后")
+            for scheme in [ColorScheme.light, .dark] {
+                stage.appearance = scheme
+                await settle(host, .milliseconds(500))
+                check(scheme, "开过终端之后选 \(scheme)")
+            }
+            // 跟随系统：系统换外观也当场跟上。
+            stage.appearance = nil
+            for scheme in [ColorScheme.light, .dark, .light] {
+                mounted.window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+                await settle(host, .milliseconds(500))
+                check(scheme, "跟随系统，系统换成 \(scheme)")
+            }
+            MobileProbeWindow.closeAll()
+        }
+    }
+
+    /// 画出来的底色是不是深色：左下角一小块（避开标签条、卡片）。
+    private func isDark(_ view: UIView) -> Bool {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let spot = CGPoint(x: 4, y: view.bounds.height * 0.6)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in
+            view.drawHierarchy(in: CGRect(x: -spot.x, y: -spot.y, width: view.bounds.width, height: view.bounds.height),
+                               afterScreenUpdates: true)
+        }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        if let cg = image.cgImage { context?.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1)) }
+        return pixel[0] < 128
     }
 
     /// App 刚进后台的一小段时间：系统为切换器拍快照，把窗口转向、换外观各做一遍再改回。人在工作区里时，
