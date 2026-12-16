@@ -56,7 +56,10 @@ final class RemoteDesktopSession {
     private(set) var performanceHistory: [RemoteDesktopPerformanceSample] = []
     /// 当前是否正在经雷电 RDMA 零编码原始像素直收画面（热回退 HEVC 后自动复位为 false）。
     private(set) var isUsingRDMA = false
-    /// Mac 上拷贝的文字回传过来了（手机控制桌面时，Mac 认得 `desktopClipboard` 才会发）。界面在这里写系统
+    /// 窗口模式当前投影 App 的顶部系统菜单栏快照（由 `desktopMenuSnapshot` 推送，供主控端原生菜单栏镜像）。
+    private(set) var menuSnapshot: RemoteDesktopMenuSnapshot?
+    /// 懒加载的深层子菜单回填回调。
+    @ObservationIgnored var onMenuSubmenuUpdate: (@MainActor (_ path: [Int], _ items: [RemoteDesktopMenuItem]) -> Void)?
     /// 剪贴板并提示；共享目录里不碰 `UIPasteboard`，Mac 单测才能端到端驱动。
     @ObservationIgnored var onClipboard: (@MainActor (RemoteDesktopClipboard) -> Void)?
     /// 用户点开屏幕的时刻。第一次开流时记进时间线：「点按钮 → 开流」这段界面上的等待不在开屏时间线里。
@@ -304,6 +307,7 @@ final class RemoteDesktopSession {
         stopAudioPlayback()
         audioReceiver.reset()
         performanceHistory = []
+        menuSnapshot = nil
         state = .idle
     }
 
@@ -411,10 +415,15 @@ final class RemoteDesktopSession {
     /// 那台 Mac 能不能把输入直接投给正在看的窗口（不动 Mac 上的指针）。
     var supportsWindowInput: Bool { client.supportsDesktopWindowInput }
 
-    /// 画布大小变了（转屏、折叠屏开合）：正在看一个调过大小的窗口时，按新的画布再调一次。差不到 8 点不动。
-    func refitWindow(to size: CGSize) async {
-        guard windowID != nil, let current = windowFit, size.width > 0, size.height > 0,
-              abs(current.width - size.width) >= 8 || abs(current.height - size.height) >= 8 else { return }
+    /// 画布大小变了（转屏、折叠屏开合、或 Mac 原生无边框单窗口拖拽改尺寸）：按新的画布原地调一次远端窗口大小。差不到 4 点不动。
+    ///
+    /// `allowInitialFit` 为 true（原生无边框单窗口模式）时，即使开流时未传 `windowFit`，拖动本地窗口四边也会直接
+    /// 经 `desktopWindowRefit`（59 号）不断流热调远端窗口大小。
+    func refitWindow(to size: CGSize, allowInitialFit: Bool = false) async {
+        let baseline: CGSize? = windowFit ?? (allowInitialFit ? info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) } : nil)
+        let threshold: CGFloat = allowInitialFit ? 4 : 8
+        guard windowID != nil, let current = baseline, size.width >= 200, size.height >= 150,
+              abs(current.width - size.width) >= threshold || abs(current.height - size.height) >= threshold else { return }
         // 新的 Mac：不停流，请它原地换（改窗口大小、改采集参数、重建编码器），画面接着来，新的点尺寸和像素数随
         // `desktopGeometry` 到。省掉停流再开的来回和重开采集的一百多毫秒。老 Mac 照旧停流再开。
         if client.supportsDesktopWindowRefit, state == .streaming, !awaitingFirstFrame, let attachment {
@@ -429,6 +438,22 @@ final class RemoteDesktopSession {
 
     /// 那台 Mac 的 uTerm 支不支持只看一个窗口。
     var supportsWindows: Bool { client.supportsDesktopWindows }
+    /// 那台 Mac 支不支持原生系统菜单栏实时镜像（`desktop-window-menu`）。
+    var supportsWindowMenu: Bool { client.supportsDesktopWindowMenu && windowID != nil && canControl }
+
+    /// 向被控端请求当前投影 App 的顶部菜单栏（`path == nil`）或按需懒加载某一级子菜单（`path != nil`）。
+    func requestWindowMenu(path: [Int]? = nil) {
+        guard supportsWindowMenu, state == .streaming, let attachment else { return }
+        attachment.link.send(RemoteMessage(.desktopMenuRequest, channel: attachment.channel,
+                                           payload: RemoteJSON.encode(RemoteDesktopMenuRequest(path: path))))
+    }
+
+    /// 在远端原地触发对应路径的菜单项（`AXPress`，不移动远端鼠标）。
+    func invokeWindowMenu(path: [Int], expectedTitle: String) {
+        guard supportsWindowMenu, state == .streaming, let attachment else { return }
+        attachment.link.send(RemoteMessage(.desktopMenuInvoke, channel: attachment.channel,
+                                           payload: RemoteJSON.encode(RemoteDesktopMenuInvoke(path: path, expectedTitle: expectedTitle))))
+    }
 
     /// 能不能在那台 Mac 上打开别的 App：它认得这个请求，而且这边控制得了它（只能看时不行）。
     var supportsApps: Bool { client.supportsDesktopApps && supportsWindows && canControl }
@@ -531,6 +556,18 @@ final class RemoteDesktopSession {
                     guard let update = try? RemoteJSON.decode(RemoteDesktopGeometryUpdate.self, from: message.payload) else { return }
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { self?.geometryArrived(update, generation: current) }
+                    }
+                case .desktopMenuSnapshot:
+                    guard let snapshot = try? RemoteJSON.decode(RemoteDesktopMenuSnapshot.self, from: message.payload) else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, current == self.generation else { return }
+                            if let path = snapshot.path {
+                                self.onMenuSubmenuUpdate?(path, snapshot.items)
+                            } else {
+                                self.menuSnapshot = snapshot
+                            }
+                        }
                     }
                 case .desktopAudioFrame:
                     audioReceiver.receive(frame: message.payload)

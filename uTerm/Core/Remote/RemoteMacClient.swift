@@ -175,6 +175,7 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopMultiStream: Bool { macFeatures.contains(RemoteFeature.desktopMultiStream) }
     /// 那台 Mac 支持按需新建独立 2× HiDPI 虚拟扩展屏（即使已接物理显示器也能直投副屏）。
     var supportsDesktopVirtualDisplay: Bool { macFeatures.contains(RemoteFeature.desktopVirtualDisplay) }
+    var supportsDesktopWindowMenu: Bool { macFeatures.contains(RemoteFeature.desktopWindowMenu) }
     /// 那台 Mac 声明支持雷电 RDMA 零编码原始像素数据面（`rdma-raw-v1`）。
     var supportsRDMARaw: Bool { macFeatures.contains(RemoteFeature.rdmaRaw) }
     /// 本条连接是否已连通雷电 RDMA 零编码数据面。
@@ -965,7 +966,7 @@ final class RemoteMacClient: Identifiable {
                 table.sink(message.channel)?.onSnapshot?(piece.data, piece.isFirst, piece.isLast)
             }
         case .desktopFrame, .desktopCursor, .desktopClipboard, .desktopLatency, .desktopScreenState, .desktopUnlockResult,
-             .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame, .desktopGeometry, .desktopAuthPromptResult:
+             .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame, .desktopGeometry, .desktopMenuSnapshot, .desktopAuthPromptResult:
             table.sink(message.channel)?.onMessage?(message, link)
         case .desktopStarted:
             // 同 `attached`：在队列上先绑定通道，紧随其后的第一帧（关键帧）才不会丢。

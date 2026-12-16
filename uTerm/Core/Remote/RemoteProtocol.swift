@@ -61,6 +61,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
                                   RemoteFeature.desktopMultiStream,
                                   RemoteFeature.desktopVirtualDisplay,
+                                  RemoteFeature.desktopWindowMenu,
                                   RemoteFeature.desktopAuthPrompt, RemoteFeature.desktopApps,
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
@@ -205,6 +206,9 @@ nonisolated enum RemoteFeature {
     /// 被控 Mac 支持按需新建一块独立 2× HiDPI 虚拟扩展屏（`CGVirtualDisplay`），即使已接物理显示器也能为主控端
     /// 1:1 匹配尺寸与刷新率直投（配合雷电 RDMA 可把另一台 Mac 当零延迟无损副屏）。老 Mac 忽略 `virtualDisplay` 键。
     static let desktopVirtualDisplay = "desktop-virtual-display"
+    /// 独立窗口投影支持原生 macOS 顶部菜单栏实时镜像（`AXMenuBar` ↔ `NSApp.mainMenu`）：认得 `desktopMenuRequest` /
+    /// `desktopMenuSnapshot` / `desktopMenuInvoke`（85–87 号）。老 Mac 忽略，不发菜单请求。
+    static let desktopWindowMenu = "desktop-window-menu"
     /// 远程桌面里过 Mac 上的系统验证框（Touch ID / 密码）：Mac 在 `desktopScreenState` 里带 `authPrompt`、
     /// 认得 `desktopAuthPrompt`；主控端认得 `authPrompt` 与 `desktopAuthPromptResult`。老 Mac 收到
     /// `desktopAuthPrompt` 会断开整条连接，所以主控端只对声明了的 Mac 发；Mac 只给声明了的主控端报框。
@@ -471,6 +475,14 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         case desktopAppLaunch = 83
         /// Mac → 主控端（通道 0）：打开的结果。负载 = `RemoteDesktopAppLaunchResult`（JSON）。
         case desktopAppLaunchResult = 84
+        /// 主控端 → Mac（桌面通道）：拉取当前投影窗口所属 App 的原生系统菜单栏（或按 `path` 懒加载子菜单）。
+        /// 负载 = `RemoteDesktopMenuRequest`（JSON）。只发给声明了 `desktop-window-menu` 的 Mac。
+        case desktopMenuRequest = 85
+        /// Mac → 主控端（桌面通道）：菜单栏或指定子菜单的实时快照。负载 = `RemoteDesktopMenuSnapshot`（JSON）。
+        case desktopMenuSnapshot = 86
+        /// 主控端 → Mac（桌面通道）：在远端原地触发对应路径的菜单项（`AXPress`，不移动远端鼠标）。
+        /// 负载 = `RemoteDesktopMenuInvoke`（JSON）。
+        case desktopMenuInvoke = 87
     }
 
     var kind: Kind

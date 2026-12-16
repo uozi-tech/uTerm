@@ -89,6 +89,10 @@ nonisolated enum LocalShellAgent {
     /// QP2 大文件直传发送：按 1 MiB 流水线读取文件并发送，返回 JSON 编码的 `LocalRDMABulkTransferResult`。
     func rdmaBulkSend(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64, timeoutMillis: Int,
                       reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// 阶段 3：拉起独立 Dock & ⌘Tab 窗口投影代理进程（`Helpers/uTermWindowProxy.app`），
+    /// 返回与代理进程直连的匿名内核 socketpair 控制端 `FileHandle` 及子进程 PID（无额外端口、主进程退出即自动清理）。
+    func spawnWindowProxy(appName: String, macName: String,
+                          reply: @escaping @Sendable (FileHandle?, Int32, String?) -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。

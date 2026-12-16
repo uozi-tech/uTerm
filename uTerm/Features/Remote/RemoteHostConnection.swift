@@ -601,6 +601,12 @@ final class RemoteHostConnection {
         case .desktopWindowRefit:
             guard let fit = try? RemoteJSON.decode(RemoteDesktopFit.self, from: message.payload) else { return }
             refitDesktopWindow(fit, channel: message.channel)
+        case .desktopMenuRequest:
+            guard let req = try? RemoteJSON.decode(RemoteDesktopMenuRequest.self, from: message.payload) else { return }
+            handleDesktopMenuRequest(req, channel: message.channel)
+        case .desktopMenuInvoke:
+            guard let inv = try? RemoteJSON.decode(RemoteDesktopMenuInvoke.self, from: message.payload) else { return }
+            handleDesktopMenuInvoke(inv, channel: message.channel)
         case .desktopUnlock:
             guard var request = try? RemoteJSON.decode(RemoteDesktopUnlockRequest.self, from: message.payload) else { return }
             let password = request.password
@@ -667,7 +673,7 @@ final class RemoteHostConnection {
              .desktopCursor, .desktopClipboard, .desktopLatency, .localShellOpened, .terminalImageResult, .localWorkspaces,
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
-             .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
+             .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
              .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply:
             break
         }
@@ -1248,6 +1254,7 @@ extension RemoteHostConnection {
         }
         server.claimDesktop(connection: self, channel: channel, canControl: canControl, watching: watching)
         setupScreenControl()
+        let owner = display.windowID.flatMap { environment.windowOwner($0) }
         let info = RemoteDesktopInfo(
             requestID: request.requestID, displayID: display.id,
             displayWidth: announced.bounds.width, displayHeight: announced.bounds.height,
@@ -1260,7 +1267,10 @@ extension RemoteHostConnection {
             frameRate: captureOptions.frameRate,
             watchOnly: watching ? true : nil,
             rdmaRaw: rdmaZeroCodec ? true : nil,
-            isVirtualDisplay: acquiredVirtualOwnerID != nil ? true : nil)
+            isVirtualDisplay: acquiredVirtualOwnerID != nil ? true : nil,
+            appName: owner?.app,
+            appPID: owner.map { Int32($0.pid) },
+            appIconPNG: owner?.iconPNG)
         AppLogger.info("远程桌面：\(device) 开始\(watching ? "旁观" : "查看")，\(size.width)×\(size.height) \(request.codec.rawValue)"
                        + "\(chroma444 ? " 4:4:4" : "") \(captureOptions.frameRate)fps，可控制 \(canControl)（并发 \(self.desktops.count) 路）",
                        category: RemoteLog.category)
@@ -1378,6 +1388,24 @@ extension RemoteHostConnection {
         slot.refitTask = Task { [weak self] in
             await previous?.value
             await self?.performWindowRefit(fit, channel: channel)
+        }
+    }
+
+    private func handleDesktopMenuRequest(_ request: RemoteDesktopMenuRequest, channel: UInt32) {
+        guard let slot = desktops[channel], let windowID = slot.windowID else { return }
+        let environment = server.desktopEnvironment
+        Task { [weak self] in
+            guard let snapshot = await environment.readWindowMenu(windowID, request.path) else { return }
+            guard let self, !self.isClosed, self.desktops[channel] === slot else { return }
+            self.link.send(RemoteMessage(.desktopMenuSnapshot, channel: channel, payload: RemoteJSON.encode(snapshot)))
+        }
+    }
+
+    private func handleDesktopMenuInvoke(_ invoke: RemoteDesktopMenuInvoke, channel: UInt32) {
+        guard let slot = desktops[channel], let windowID = slot.windowID, !slot.watching else { return }
+        let environment = server.desktopEnvironment
+        Task {
+            _ = await environment.invokeWindowMenu(windowID, invoke.path, invoke.expectedTitle)
         }
     }
 

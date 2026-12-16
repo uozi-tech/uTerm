@@ -256,6 +256,166 @@ final class RemoteDesktopMultiStreamTests: XCTestCase {
         XCTAssertTrue(evicted)
     }
 
+    func test_native_window_drag_policy_and_1to1_geometry() {
+        let bounds = CGRect(x: 0, y: 0, width: 900, height: 640)
+        // 左上角红绿灯区不拦截拖动
+        XCTAssertFalse(RemoteNativeWindowDragPolicy.isTitlebarDragCandidate(point: CGPoint(x: 24, y: 14), bounds: bounds))
+        // 标题栏空白区可触发拖动判定，内容区不拦截
+        XCTAssertTrue(RemoteNativeWindowDragPolicy.isTitlebarDragCandidate(point: CGPoint(x: 260, y: 14), bounds: bounds))
+        XCTAssertFalse(RemoteNativeWindowDragPolicy.isTitlebarDragCandidate(point: CGPoint(x: 260, y: 80), bounds: bounds))
+        // ⌥ 拖移任意位置立即生效，普通 ⌘+⌥ 不误触
+        XCTAssertTrue(RemoteNativeWindowDragPolicy.shouldImmediateDrag(modifiers: [.option]))
+        XCTAssertFalse(RemoteNativeWindowDragPolicy.shouldImmediateDrag(modifiers: [.option, .command]))
+        // 4pt 拖动阈值：点击不误判为拖动，拖超过 4pt 才进窗口拖动
+        XCTAssertFalse(RemoteNativeWindowDragPolicy.exceededDragThreshold(from: CGPoint(x: 100, y: 14), to: CGPoint(x: 102, y: 15)))
+        XCTAssertTrue(RemoteNativeWindowDragPolicy.exceededDragThreshold(from: CGPoint(x: 100, y: 14), to: CGPoint(x: 105, y: 14)))
+
+        // 1:1 真实点数对齐：放得下时一像素不缩
+        let exact = RemoteNativeWindowGeometry.localContentSize(
+            remotePoints: CGSize(width: 900, height: 640),
+            visibleScreen: CGSize(width: 2304, height: 1260))
+        XCTAssertEqual(exact, CGSize(width: 900, height: 640))
+
+        // 超过本机可见屏时等比收敛
+        let clamped = RemoteNativeWindowGeometry.localContentSize(
+            remotePoints: CGSize(width: 3000, height: 1500),
+            visibleScreen: CGSize(width: 1500, height: 1000))
+        XCTAssertEqual(clamped, CGSize(width: 1500, height: 750))
+
+        // 改尺寸保持左上角锚定（maxY 不变）并夹在可见屏内
+        let anchored = RemoteNativeWindowGeometry.frameKeepingTopLeft(
+            currentFrame: CGRect(x: 200, y: 400, width: 900, height: 600),
+            targetFrameSize: CGSize(width: 1100, height: 700),
+            visibleScreen: CGRect(x: 0, y: 40, width: 2304, height: 1220))
+        XCTAssertEqual(anchored.minX, 200)
+        XCTAssertEqual(anchored.maxY, 1000)
+        XCTAssertEqual(anchored.size, CGSize(width: 1100, height: 700))
+    }
+
+    func test_phase2_window_menu_mirror_end_to_end_and_modifiers() async throws {
+        // AX 修饰键位掩码映射（0 = 仅 ⌘，bit0=⇧，bit1=⌥，bit2=⌃，bit3=无 ⌘）
+        XCTAssertEqual(RemoteMenuBarSwitcher.modifierFlags(from: RemoteWindowMenuMirror.mapAXModifiers(0, hasKeyEquivalent: true)), [.command])
+        XCTAssertEqual(RemoteMenuBarSwitcher.modifierFlags(from: RemoteWindowMenuMirror.mapAXModifiers(1, hasKeyEquivalent: true)), [.shift, .command])
+        XCTAssertEqual(RemoteMenuBarSwitcher.modifierFlags(from: RemoteWindowMenuMirror.mapAXModifiers(2 | 8, hasKeyEquivalent: true)), [.option])
+        XCTAssertEqual(RemoteMenuBarSwitcher.modifierFlags(from: RemoteWindowMenuMirror.mapAXModifiers(0, hasKeyEquivalent: false)), NSEvent.ModifierFlags())
+
+        // 端到端菜单镜像（desktopMenuRequest 85 -> desktopMenuSnapshot 86 -> desktopMenuInvoke 87）
+        let mac = FakeDesktopMac()
+        mac.windows = [(id: 88, app: "Xcode", title: "uTerm.xcodeproj", bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))]
+        var env = mac.environment()
+        env.windowOwner = { _ in (app: "Xcode", pid: 4242, iconPNG: Data([0x89, 0x50, 0x4E, 0x47])) }
+        let invoked = LockedInvocations()
+        env.readWindowMenu = { _, path in
+            if let path, path == [2, 1] {
+                return RemoteDesktopMenuSnapshot(appName: "Xcode", path: path, items: [
+                    RemoteDesktopMenuItem(title: "Swift 文件…", path: [2, 1, 0], keyEquivalent: "n", modifiers: 8),
+                ])
+            }
+            return RemoteDesktopMenuSnapshot(appName: "Xcode", path: nil, items: [
+                RemoteDesktopMenuItem(title: "Xcode", path: [1], hasSubmenu: true, children: [
+                    RemoteDesktopMenuItem(title: "设置…", path: [1, 0], keyEquivalent: ",", modifiers: 8),
+                ]),
+                RemoteDesktopMenuItem(title: "文件", path: [2], hasSubmenu: true, children: [
+                    RemoteDesktopMenuItem(title: "新建", path: [2, 1], hasSubmenu: true),
+                ]),
+            ])
+        }
+        env.invokeWindowMenu = { windowID, path, title in
+            invoked.record((windowID, path, title))
+            return true
+        }
+
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false,
+                                      desktopEnvironment: env)
+        server.start()
+        defer { server.stop() }
+        let ready = await waitUntil { server.port != nil }
+        XCTAssertTrue(ready)
+
+        let phoneIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                    publicKey: try phoneIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(
+            macName: "测试 Mac",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+            identity: phoneIdentity)
+        defer { client.disconnect() }
+        await client.connect()
+        XCTAssertTrue(client.supportsDesktopWindowMenu)
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 1600, maxHeight: 1000,
+                                           windowID: 88, windowIndependentInput: true, autoRestoreAudio: false)
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(session.info?.appName, "Xcode")
+        XCTAssertEqual(session.info?.appPID, 4242)
+        XCTAssertNotNil(session.info?.appIconPNG)
+
+        // 1. 拉取顶层菜单栏
+        session.requestWindowMenu(path: nil)
+        let gotTop = await waitUntil { session.menuSnapshot?.appName == "Xcode" }
+        XCTAssertTrue(gotTop)
+        let snap = try XCTUnwrap(session.menuSnapshot)
+        let nsMenu = RemoteMenuBarSwitcher.shared.buildMainMenu(
+            from: snap, macName: "Mac Studio",
+            extraAppActions: [.init(title: "关闭投影窗口") {}])
+        XCTAssertEqual(nsMenu.items.count, 2)
+        XCTAssertEqual(nsMenu.items[0].title, "Xcode")
+        XCTAssertEqual(nsMenu.items[1].title, "文件")
+
+        // 2. 懒加载深层子菜单
+        var lazySub: [RemoteDesktopMenuItem]?
+        session.onMenuSubmenuUpdate = { path, items in
+            if path == [2, 1] { lazySub = items }
+        }
+        session.requestWindowMenu(path: [2, 1])
+        let gotSub = await waitUntil { lazySub?.first?.title == "Swift 文件…" }
+        XCTAssertTrue(gotSub)
+
+        // 3. 远程原地触发菜单项
+        session.invokeWindowMenu(path: [1, 0], expectedTitle: "设置…")
+        let gotInvoke = await waitUntil { invoked.count == 1 }
+        XCTAssertTrue(gotInvoke)
+        XCTAssertEqual(invoked.last?.0, 88)
+        XCTAssertEqual(invoked.last?.1, [1, 0])
+        XCTAssertEqual(invoked.last?.2, "设置…")
+    }
+
+    func test_phase3_window_proxy_wire_framing_over_socketpair() throws {
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        defer { close(fds[0]); close(fds[1]) }
+
+        // 1. 零拷贝 20B IOSurface 帧头往返
+        let surfHdr = WindowProxyWire.SurfaceFrameHeader(
+            surfaceID: 123456, width: 4608, height: 2592,
+            pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked, generation: 99)
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[0], kind: .frameSurface, payload: surfHdr.encode()))
+        let receivedSurf = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[1]))
+        XCTAssertEqual(receivedSurf.0, .frameSurface)
+        XCTAssertEqual(WindowProxyWire.SurfaceFrameHeader.decode(receivedSurf.1), surfHdr)
+
+        // 2. 元数据 + 键鼠事件往返
+        let meta = WindowProxyWire.Metadata(
+            appName: "Antigravity", macName: "Mac Studio", windowTitle: "uTerm",
+            displayWidth: 1440, displayHeight: 900, iconPNG: Data([1, 2, 3]),
+            isRDMA: true, rdmaLinkGbps: 40, canControl: true)
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[0], kind: .metadata, payload: try JSONEncoder().encode(meta)))
+        let receivedMeta = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[1]))
+        XCTAssertEqual(receivedMeta.0, .metadata)
+        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.Metadata.self, from: receivedMeta.1), meta)
+
+        let keyEv = WindowProxyWire.InputEvent.key(code: 36, down: true, modifiersRaw: 8)
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[1], kind: .input, payload: try JSONEncoder().encode(keyEv)))
+        let receivedEv = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[0]))
+        XCTAssertEqual(receivedEv.0, .input)
+        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.InputEvent.self, from: receivedEv.1), keyEv)
+    }
+
     // MARK: - 夹具
 
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () async -> Bool) async -> Bool {
@@ -288,4 +448,16 @@ final class RemoteDesktopMultiStreamTests: XCTestCase {
         XCTAssertEqual(client.state, .connected)
         return (server, mac, client)
     }
+}
+
+private final class LockedInvocations: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(UInt32, [Int], String)] = []
+
+    func record(_ item: (UInt32, [Int], String)) {
+        lock.withLock { entries.append(item) }
+    }
+
+    var count: Int { lock.withLock { entries.count } }
+    var last: (UInt32, [Int], String)? { lock.withLock { entries.last } }
 }

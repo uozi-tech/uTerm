@@ -23,6 +23,10 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
     var focusToken = 0
     /// 放大倍数变了（外面的按钮据此高亮）。
     var onZoomChanged: (CGFloat) -> Void = { _ in }
+    /// 原生无边框单窗口模式：开窗 1:1 真实点数对齐、拖顶栏空白区或 ⌥+拖移本地窗、双边拖拽实时 refit。
+    var nativeWindowMode = false
+    /// 原生模式下本地窗口拖拽改尺寸结束/节流后触发，请远端不断流改大小。
+    var onNativeWindowResize: (CGSize) -> Void = { _ in }
 
     func makeNSView(context: Context) -> RemoteDesktopCanvasNSView {
         RemoteDesktopCanvasNSView(session: session)
@@ -33,6 +37,8 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
         view.onShortcutCaptureFailed = onShortcutCaptureFailed
         view.sendSystemShortcuts = sendSystemShortcuts
         view.onZoomChanged = onZoomChanged
+        view.onNativeWindowResize = onNativeWindowResize
+        view.update(nativeWindowMode: nativeWindowMode)
         if view.zoomStepToken != zoomStepToken {
             view.zoomStepToken = zoomStepToken
             view.stepZoom()
@@ -97,6 +103,13 @@ final class RemoteDesktopCanvasNSView: NSView {
     var zoomStepToken = 0
     var focusToken = 0
     var onZoomChanged: (CGFloat) -> Void = { _ in }
+    var onNativeWindowResize: (CGSize) -> Void = { _ in }
+    private var nativeWindowMode = false
+    private var syncedNativeSize: CGSize?
+    /// 原生模式顶部标题区按下待判定「点击 vs 拖移本地窗口」的暂存事件。
+    private var pendingWindowDragDown: NSEvent?
+    private var pendingWindowDragOrigin: CGPoint?
+    private var liveResizeRefitWorkItem: DispatchWorkItem?
     static let maxZoom: CGFloat = 8
     private let cursorLayer = CAShapeLayer()
     var onPasteNote: (String) -> Void = { _ in }
@@ -159,6 +172,8 @@ final class RemoteDesktopCanvasNSView: NSView {
                            name: NSWindow.didResignKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(windowChangedScreen),
                            name: NSWindow.didChangeScreenNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowDidEndLiveResize),
+                           name: NSWindow.didEndLiveResizeNotification, object: nil)
         for name in [NSWindow.didBecomeKeyNotification, NSApplication.didBecomeActiveNotification,
                      NSApplication.didResignActiveNotification] {
             center.addObserver(self, selector: #selector(focusChanged), name: name, object: nil)
@@ -180,6 +195,10 @@ final class RemoteDesktopCanvasNSView: NSView {
         NotificationCenter.default.removeObserver(self)
         regionScheduler.cancel()
         zoomViewport.cancel()
+        liveResizeRefitWorkItem?.cancel()
+        liveResizeRefitWorkItem = nil
+        pendingWindowDragDown = nil
+        pendingWindowDragOrigin = nil
         stopVBlankSync()
         metalPresenter?.setTargetSizeChangedHandler(nil)
         session.detachCanvas()
@@ -218,7 +237,21 @@ final class RemoteDesktopCanvasNSView: NSView {
         pictureLayer.add(fade, forKey: "remoteResizeFade")
     }
 
-    /// 画面总是整块适配进窗口（留黑边，不裁不拉伸）。
+    func update(nativeWindowMode enabled: Bool) {
+        guard enabled != nativeWindowMode else { return }
+        nativeWindowMode = enabled
+        syncedNativeSize = nil
+        pendingWindowDragDown = nil
+        pendingWindowDragOrigin = nil
+        layer?.backgroundColor = enabled ? NSColor.clear.cgColor : NSColor.black.cgColor
+        displayLayer.backgroundColor = enabled ? NSColor.clear.cgColor : NSColor.black.cgColor
+        if enabled, viewport.contentSize != CGSize(width: 16, height: 10) {
+            syncNativeWindowSize(to: viewport.contentSize)
+        }
+        needsLayout = true
+    }
+
+    /// 画面总是整块适配进窗口（留黑边，不裁不拉伸）；原生无边框单窗口模式下则精确 1:1 对齐真实逻辑点尺寸。
     func update(displaySize: CGSize?) {
         guard let size = displaySize, size.width > 0, size.height > 0, size != viewport.contentSize else { return }
         let hadPreviousContent = session.state == .streaming && !session.awaitingFirstFrame
@@ -226,8 +259,66 @@ final class RemoteDesktopCanvasNSView: NSView {
         viewport.contentSize = size
         if hadPreviousContent { addResizeFade() }
         applyFit()
-        fitWindowOnce()
+        if nativeWindowMode {
+            syncNativeWindowSize(to: size)
+        } else {
+            fitWindowOnce()
+        }
         refreshCapture()
+    }
+
+    /// 原生无边框单窗口模式：把本地 `NSWindow` 内容区精确对齐为远端窗口的 1:1 真实点数（左上角不动；超出可见屏则收敛并请远端同步缩）。
+    private func syncNativeWindowSize(to remotePoints: CGSize) {
+        guard let window, !window.styleMask.contains(.fullScreen), !window.inLiveResize,
+              let screen = window.screen ?? NSScreen.main else { return }
+        let target = RemoteNativeWindowGeometry.localContentSize(
+            remotePoints: remotePoints,
+            visibleScreen: screen.visibleFrame.size
+        )
+        if let prev = syncedNativeSize,
+           abs(prev.width - target.width) < 1.5, abs(prev.height - target.height) < 1.5 {
+            return
+        }
+        syncedNativeSize = target
+        let currentContent = window.contentRect(forFrameRect: window.frame).size
+        guard abs(currentContent.width - target.width) >= 1.5
+            || abs(currentContent.height - target.height) >= 1.5 else { return }
+        let newFrame = RemoteNativeWindowGeometry.frameKeepingTopLeft(
+            currentFrame: window.frame,
+            targetFrameSize: window.frameRect(forContentRect: CGRect(origin: .zero, size: target)).size,
+            visibleScreen: screen.visibleFrame
+        )
+        window.setFrame(newFrame, display: true, animate: false)
+        // 若远端窗口比当前屏幕还大而被钳制，顺带通知远端适配到钳制后的可见尺寸。
+        if target.width + 2 < remotePoints.width || target.height + 2 < remotePoints.height {
+            onNativeWindowResize(target)
+        }
+    }
+
+    @objc private func windowDidEndLiveResize(_ note: Notification) {
+        guard (note.object as? NSWindow) === window, nativeWindowMode else { return }
+        liveResizeRefitWorkItem?.cancel()
+        liveResizeRefitWorkItem = nil
+        let size = bounds.size
+        guard size.width >= 200, size.height >= 150 else { return }
+        syncedNativeSize = size
+        onNativeWindowResize(size)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard nativeWindowMode, let window, window.inLiveResize,
+              newSize.width >= 200, newSize.height >= 150 else { return }
+        liveResizeRefitWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.nativeWindowMode else { return }
+            let sz = self.bounds.size
+            guard sz.width >= 200, sz.height >= 150 else { return }
+            self.syncedNativeSize = sz
+            self.onNativeWindowResize(sz)
+        }
+        liveResizeRefitWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(110), execute: item)
     }
 
     /// 上次按哪块屏幕的尺寸对过窗口。
@@ -303,6 +394,8 @@ final class RemoteDesktopCanvasNSView: NSView {
     /// macOS 27 起用系统的同心圆角（探针视图与画布同框，全屏时也会给出屏幕自己的圆角）；
     /// macOS 26 没有这个接口：窗口模式下画布贴着窗口底边就按 `legacyWindowCornerRadius` 算，全屏按直角。
     private func windowCorners() -> RemoteDesktopCornerRadii {
+        // 原生无边框单窗口模式：外框已贴合真实窗口比例，无需内缩留黑边。
+        if nativeWindowMode { return .square }
         if #available(macOS 27.0, *), let radii = cornerProbe.effectiveCornerRadii {
             // 探针视图不翻转：top 是屏幕上方。
             return RemoteDesktopCornerRadii(topLeft: radii.topLeft, topRight: radii.topRight,
@@ -484,16 +577,52 @@ final class RemoteDesktopCanvasNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) { pointerMoved(event) }
-    override func mouseDragged(with event: NSEvent) { pointerMoved(event) }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let downEvent = pendingWindowDragDown, let origin = pendingWindowDragOrigin {
+            let current = location(of: event)
+            if RemoteNativeWindowDragPolicy.exceededDragThreshold(from: origin, to: current) {
+                pendingWindowDragDown = nil
+                pendingWindowDragOrigin = nil
+                window?.performDrag(with: downEvent)
+                return
+            }
+            return
+        }
+        pointerMoved(event)
+    }
+
     override func rightMouseDragged(with event: NSEvent) { pointerMoved(event) }
     override func otherMouseDragged(with event: NSEvent) { pointerMoved(event) }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if nativeWindowMode, let window, !window.styleMask.contains(.fullScreen) {
+            let point = location(of: event)
+            if RemoteNativeWindowDragPolicy.shouldImmediateDrag(modifiers: event.modifierFlags) {
+                window.performDrag(with: event)
+                return
+            }
+            if RemoteNativeWindowDragPolicy.isTitlebarDragCandidate(point: point, bounds: bounds) {
+                pendingWindowDragDown = event
+                pendingWindowDragOrigin = point
+                return
+            }
+        }
         buttonEvent(event)
     }
 
-    override func mouseUp(with event: NSEvent) { buttonEvent(event) }
+    override func mouseUp(with event: NSEvent) {
+        if let downEvent = pendingWindowDragDown {
+            pendingWindowDragDown = nil
+            pendingWindowDragOrigin = nil
+            // 原地点击（未拖动超过阈值）：完整补发按下 + 抬起给远端标题栏控件/标签页。
+            buttonEvent(downEvent)
+            buttonEvent(event)
+            return
+        }
+        buttonEvent(event)
+    }
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         buttonEvent(event)
@@ -741,4 +870,75 @@ final class RemoteDesktopCornerProbeView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// 原生无边框单窗口模式的「标题栏拖移 vs 点击」纯判定规则。
+nonisolated enum RemoteNativeWindowDragPolicy {
+    /// 远端窗口顶部标题栏热区高度（避开标签页主点击区，覆盖原生 macOS 28pt 标题栏上半区）。
+    static let titlebarHeight: CGFloat = 26
+    /// 远端窗口左上角红绿灯让位宽度（点这里直接作用到远端红绿灯，不拦截）。
+    static let trafficLightInset: CGFloat = 76
+    /// 拖动超过该距离才进入本机窗口拖动；小于该距离抬起则按普通点击补发给远端。
+    static let dragThresholdPoints: CGFloat = 4
+
+    static func shouldImmediateDrag(modifiers: NSEvent.ModifierFlags) -> Bool {
+        let relevant = modifiers.intersection([.option, .command, .control, .shift])
+        return relevant == .option
+    }
+
+    static func isTitlebarDragCandidate(point: CGPoint, bounds: CGRect) -> Bool {
+        point.y >= 0 && point.y <= titlebarHeight && point.x >= trafficLightInset && point.x <= bounds.width - 8
+    }
+
+    static func exceededDragThreshold(from origin: CGPoint, to current: CGPoint) -> Bool {
+        hypot(current.x - origin.x, current.y - origin.y) >= dragThresholdPoints
+    }
+}
+
+/// 原生无边框单窗口模式的 1:1 点对点尺寸计算（AppKit 左下角原点坐标系）。
+nonisolated enum RemoteNativeWindowGeometry {
+    static let minimumContentSize = CGSize(width: 240, height: 180)
+
+    /// 优先精确保持 1:1 真实逻辑点数；只有远端窗口比本机可见屏还大时才等比收敛到可见屏内。
+    static func localContentSize(remotePoints: CGSize, visibleScreen: CGSize) -> CGSize {
+        let w = max(minimumContentSize.width, remotePoints.width.rounded())
+        let h = max(minimumContentSize.height, remotePoints.height.rounded())
+        guard visibleScreen.width > minimumContentSize.width,
+              visibleScreen.height > minimumContentSize.height else {
+            return CGSize(width: w, height: h)
+        }
+        let maxW = visibleScreen.width
+        let maxH = visibleScreen.height
+        if w <= maxW && h <= maxH {
+            return CGSize(width: w, height: h)
+        }
+        let scale = min(maxW / w, maxH / h)
+        return CGSize(
+            width: max(minimumContentSize.width, (w * scale).rounded()),
+            height: max(minimumContentSize.height, (h * scale).rounded())
+        )
+    }
+
+    /// 改窗口尺寸时保持左上角不动（AppKit 坐标系下 `maxY` 不变），再夹回可见屏幕内避免超出底部或右侧。
+    static func frameKeepingTopLeft(currentFrame: CGRect, targetFrameSize: CGSize,
+                                    visibleScreen: CGRect) -> CGRect {
+        let topY = currentFrame.maxY
+        var x = currentFrame.minX
+        var y = topY - targetFrameSize.height
+        if x + targetFrameSize.width > visibleScreen.maxX {
+            x = visibleScreen.maxX - targetFrameSize.width
+        }
+        if x < visibleScreen.minX {
+            x = visibleScreen.minX
+        }
+        if y < visibleScreen.minY {
+            y = visibleScreen.minY
+        }
+        if y + targetFrameSize.height > visibleScreen.maxY {
+            y = visibleScreen.maxY - targetFrameSize.height
+        }
+        return CGRect(x: x.rounded(), y: y.rounded(),
+                      width: targetFrameSize.width.rounded(),
+                      height: targetFrameSize.height.rounded())
+    }
 }

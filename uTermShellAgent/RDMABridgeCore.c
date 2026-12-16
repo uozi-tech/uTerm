@@ -741,15 +741,16 @@ static ReceiverSurfaceEntry *receiver_get_or_create_surface(UTermRDMASessionRef 
     CFNumberRef cf_bpr = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpr_val);
     CFNumberRef cf_fmt = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &fmt_val);
 
-    const void *keys[5] = {
+    const void *keys[6] = {
         kIOSurfaceWidth,
         kIOSurfaceHeight,
         kIOSurfaceBytesPerElement,
         kIOSurfaceBytesPerRow,
         kIOSurfacePixelFormat,
+        CFSTR("IOSurfaceIsGlobal"),
     };
-    const void *vals[5] = { cf_w, cf_h, cf_bpe, cf_bpr, cf_fmt };
-    CFDictionaryRef props = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 5,
+    const void *vals[6] = { cf_w, cf_h, cf_bpe, cf_bpr, cf_fmt, kCFBooleanTrue };
+    CFDictionaryRef props = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 6,
                                                &kCFTypeDictionaryKeyCallBacks,
                                                &kCFTypeDictionaryValueCallBacks);
     CFRelease(cf_w);

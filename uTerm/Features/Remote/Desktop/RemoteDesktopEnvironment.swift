@@ -68,6 +68,12 @@ struct RemoteDesktopEnvironment {
     var fitWindow: @MainActor (_ id: UInt32, _ size: CGSize) async -> CGRect? = { _, _ in nil }
     /// 把调过大小的窗口放回原来的位置和大小。放回去了（或窗口没了）返回 true，改不动返回 false。
     var restoreWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> Bool = { _, _ in true }
+    /// 只看一个窗口时取其所属 App 名称、远端 PID 与 128px PNG 图标（供主控端原生菜单栏与独立 Dock 代理进程用）。
+    var windowOwner: @MainActor (_ id: UInt32) -> (app: String, pid: pid_t, iconPNG: Data?)? = { _ in nil }
+    /// 抓取该窗口所属 App 的顶部系统菜单栏快照（`path == nil` 顶层 + 一级子菜单；`path != nil` 按需懒加载子菜单）。
+    var readWindowMenu: @MainActor (_ windowID: UInt32, _ path: [Int]?) async -> RemoteDesktopMenuSnapshot? = { _, _ in nil }
+    /// 在远端原地触发对应路径的菜单项（`AXPress`，不移动远端鼠标）。
+    var invokeWindowMenu: @MainActor (_ windowID: UInt32, _ path: [Int], _ expectedTitle: String) async -> Bool = { _, _, _ in false }
     var makeSource: @MainActor (_ display: RemoteDesktopDisplay, _ width: Int, _ height: Int, _ tenBit: Bool)
         -> any RemoteDesktopFrameSource
     /// 带完整协商参数（4:4:4 色度、120 fps 帧率）的采集源构造入口；未设置时退回 `makeSource`（兼容既有测试假件）。
@@ -164,6 +170,18 @@ struct RemoteDesktopEnvironment {
                 let done = await Task.detached { RemoteDesktopWindows.restore(id: id, frame: frame) }.value
                 RemoteWindowStage.restored(id: id)
                 return done
+            },
+            windowOwner: { id in
+                guard let entry = RemoteDesktopWindows.entry(id: id) else { return nil }
+                let iconPNG = NSRunningApplication(processIdentifier: entry.pid)?.icon
+                    .flatMap { RemoteDesktopWindows.png(of: $0, pixels: 128) }
+                return (entry.app, entry.pid, iconPNG)
+            },
+            readWindowMenu: { id, path in
+                await Task.detached { RemoteWindowMenuMirror.snapshot(windowID: id, path: path) }.value
+            },
+            invokeWindowMenu: { id, path, expectedTitle in
+                await Task.detached { RemoteWindowMenuMirror.invoke(windowID: id, path: path, expectedTitle: expectedTitle) }.value
             },
             makeSource: { display, width, height, tenBit in
                 ScreenCaptureFrameSource(display: display, width: width, height: height, tenBit: tenBit)

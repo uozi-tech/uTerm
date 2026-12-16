@@ -137,6 +137,10 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopSendSystemShortcuts = "remote.desktop.sendSystemShortcuts"
     /// macOS：远程桌面性能探针是否展开为完整实时仪表盘（false = 单行紧凑胶囊）。
     static let remoteDesktopStatsExpanded = "remote.desktop.statsExpanded"
+    /// macOS：独立投影单窗口时默认使用无边框 1:1 原生窗口模式（去掉 uTerm 顶栏与双红绿灯，支持双向实时缩放）。
+    static let remoteDesktopNativeWindowMode = "remote.desktop.nativeWindowMode"
+    /// macOS：从窗口选择器新开独立 App 窗口时，默认以独立 Dock 图标与 ⌘Tab 代理 App（`uTermWindowProxy.app`）启动。
+    static let remoteDesktopIndependentDockApp = "remote.desktop.independentDockApp"
     /// iOS：远程桌面只看一个窗口时，请 Mac 把那个窗口调成手机画布的大小（默认开）。
     static let remoteDesktopFitWindow = "remote.desktop.fitWindow"
     /// iOS：调窗口大小时字要多大（`RemoteDesktopWindowFit.textScales` 里的一个，1 = 和在 Mac 上一样大；

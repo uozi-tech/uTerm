@@ -204,6 +204,66 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                                            offset: offset, length: length, timeoutMillis: timeoutMillis, reply: reply)
     }
 
+    static let windowProxyExecutable = "uTermWindowProxy.app/Contents/MacOS/uTermWindowProxy"
+
+    func spawnWindowProxy(appName: String, macName: String,
+                          reply: @escaping @Sendable (FileHandle?, Int32, String?) -> Void) {
+        queue.async {
+            do {
+                let executable = try self.helper(Self.windowProxyExecutable)
+                var fds: [Int32] = [-1, -1]
+                guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
+                    reply(nil, 0, "socketpair failed: \(String(cString: strerror(errno)))")
+                    return
+                }
+                let parentFD = fds[0]
+                let childFD = fds[1]
+                var noSigPipe: Int32 = 1
+                var bufSize: Int32 = 4 * 1024 * 1024
+                _ = setsockopt(parentFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+                _ = setsockopt(childFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+                _ = setsockopt(parentFD, SOL_SOCKET, SO_SNDBUF, &bufSize, socklen_t(MemoryLayout<Int32>.size))
+                _ = setsockopt(childFD, SOL_SOCKET, SO_RCVBUF, &bufSize, socklen_t(MemoryLayout<Int32>.size))
+                _ = fcntl(parentFD, F_SETFD, FD_CLOEXEC)
+
+                var actions: posix_spawn_file_actions_t?
+                posix_spawn_file_actions_init(&actions)
+                defer { posix_spawn_file_actions_destroy(&actions) }
+                posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+                posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
+                posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+                posix_spawn_file_actions_adddup2(&actions, childFD, Self.childControlFD)
+
+                var attributes: posix_spawnattr_t?
+                posix_spawnattr_init(&attributes)
+                defer { posix_spawnattr_destroy(&attributes) }
+                posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+                let args = [executable, "--app", appName, "--mac", macName]
+                let cArgs = args.map { strdup($0) } + [nil]
+                let env = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
+                let cEnv = env.map { strdup($0) } + [nil]
+                defer {
+                    cArgs.forEach { free($0) }
+                    cEnv.forEach { free($0) }
+                }
+
+                var pid: pid_t = 0
+                let rc = posix_spawn(&pid, executable, &actions, &attributes, cArgs, cEnv)
+                close(childFD)
+                guard rc == 0 else {
+                    close(parentFD)
+                    reply(nil, 0, "posix_spawn failed: \(String(cString: strerror(rc)))")
+                    return
+                }
+                self.log.notice("起独立窗口代理进程 pid=\(pid) app=\(appName, privacy: .public) mac=\(macName, privacy: .public)")
+                reply(FileHandle(fileDescriptor: parentFD, closeOnDealloc: true), pid, nil)
+            } catch {
+                reply(nil, 0, error.localizedDescription)
+            }
+        }
+    }
+
     /// 跑一个只读探测命令并收标准输出（带总时长上限）。
     ///
     /// 本进程把 `SIGCHLD` 设成了忽略（防止 holder 留僵尸），不能靠 `Process.waitUntilExit()` / `waitpid`：
