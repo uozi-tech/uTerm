@@ -699,6 +699,11 @@ private struct ConsoleUserMessage: View {
     @State private var hovering = false
     @State private var editing = false
 
+    /// 排着的消息上的按钮：做不成（比如终端里刚停在确认上）就在聊天里说一声为什么。
+    private func perform(_ action: () throws -> Void) {
+        do { try action() } catch { hub.note(error.localizedDescription) }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 80)
@@ -744,21 +749,26 @@ private struct ConsoleUserMessage: View {
                 }
                 if item.isQueued {
                     // 排着的时候一直显示（不等悬停）：要不要插进这一轮、打断，正是这时候决定。
+                    // 能不能按由 hub 算好写在记录上（`steerable` / `interruptible`），同手机；按下去做不成的原因记进聊天。
                     HStack(spacing: 8) {
-                        if hub.canSteer(item) {
-                            Button(ConsoleCopy.steerMessage) { try? hub.steer(messageID: item.id) }
+                        if item.attachments.isEmpty, ConsoleWire.bridgeHandlesSteering(hub.bridge?.version) {
+                            Button(ConsoleCopy.steerMessage) { perform { try hub.steer(messageID: item.id) } }
                                 .help(ConsoleCopy.steerHelp)
+                                .disabled(item.steerable == false)
+                                .opacity(item.steerable == false ? 0.4 : 1)
                         }
-                        Button(ConsoleCopy.interruptMessage) { try? hub.interrupt(messageID: item.id) }
+                        Button(ConsoleCopy.interruptMessage) { perform { try hub.interrupt(messageID: item.id) } }
                             .help(ConsoleCopy.interruptHelp)
+                            .disabled(item.interruptible == false)
+                            .opacity(item.interruptible == false ? 0.4 : 1)
                     }
                     .buttonStyle(.udPlain)
                     .foregroundStyle(UD.accent)
-                    .disabled(hub.pendingSteers.contains(item.id))
                     .padding(.trailing, 4)
                 }
                 if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
-                                                       steered: item.steered) {
+                                                       steered: item.steered, leftInTerminal: item.leftInTerminal,
+                                                       dropped: item.dropped) {
                     HStack(spacing: 3) {
                         Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
                         if delivery.showsText { Text(delivery.text) }

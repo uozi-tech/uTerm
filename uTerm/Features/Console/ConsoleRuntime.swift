@@ -80,8 +80,14 @@ final class ConsoleRuntime {
         guard store.profile(id) != nil else { return nil }
         let hub = makeHub(id)
         hub.typeCompact = { [weak self] keep in self?.typeCompact(keep, into: id) ?? false }
-        hub.typeSteer = { [weak self] text in self?.typeSteer(text, into: id) ?? false }
+        hub.typeSteer = { [weak self] text, hold in
+            await self?.typeSteer(text, into: id, hold: hold) ?? .notTyped(.terminalGone)
+        }
         hub.interruptTurn = { [weak self] in self?.interruptTurn(in: id) ?? false }
+        hub.terminalAwaitsAnswer = { [weak self] in
+            guard let session = self?.instances[id]?.pane.session else { return false }
+            return Self.awaitsAnswer(session)
+        }
         hubs[id] = hub
         return hub
     }
@@ -106,20 +112,63 @@ final class ConsoleRuntime {
 
     /// 引导：把用户排着的一条敲进控制台的终端，插进 Claude 正在做的这一轮（Claude Code 把这一轮里敲的话当成用户说的，
     /// 在两次工具调用之间交给它）。文字按粘贴送（括号粘贴），多行也不会被回车提前送出；再隔一会儿按回车，同 `/compact`。
-    /// 桥接只在 Claude 做主线那一轮、终端里没有等回答的提示时才交来。返回有没有终端可敲。
-    func typeSteer(_ text: String, into id: UUID) -> Bool {
-        guard let instance = instances[id], state(for: id) == .running else { return false }
+    ///
+    /// **绝不替用户答任何确认**：桥接说可以敲的那一刻 Claude 在做主线那一轮，但之后随时可能弹出权限确认——那时敲的字落进
+    /// 确认框，回车选中默认的「Yes」。所以粘贴之前、回车之前各核一次，核完紧接着按（中间不让出主线程）：终端画面
+    /// （`awaitsAnswer`）、聊天里没答的权限确认与 Claude Code 自己记的会话状态（`hold`，hub 那一半），有一样不对就不按。
+    /// 粘贴之前不对：什么都没敲，这条照旧排着。粘贴之后、回车之前不对：文字留在输入框里不动——清它要再按键，那些键这时
+    /// 同样会落进确认框——交给用户在终端里发出或清掉（hub 记下，在那之前不再往终端里敲别的）。
+    ///
+    /// 剩下的窗口：核完到 Claude Code 读到这一下之间（本机进程间转一手，毫秒级），以及 Claude Code 弹出确认到它把
+    /// OSC 7501 / 会话文件写出来之间。这两段里弹出的确认，这一下仍会落进去。
+    func typeSteer(_ text: String, into id: UUID,
+                   hold: @escaping @MainActor () -> ConsoleSteerHold?) async -> ConsoleSteerOutcome {
+        guard let instance = instances[id], state(for: id) == .running else { return .notTyped(.terminalGone) }
         let session = instance.pane.session
-        Task {
-            do {
-                try await session.injectInput("\u{1b}[200~" + text + "\u{1b}[201~")
-                try await Task.sleep(for: Self.compactEnterDelay)
-                try await session.injectInput("\r")
-            } catch {
-                Self.logger.error("typing a steer failed: \(error.localizedDescription, privacy: .public)")
+        let check: @MainActor () -> ConsoleSteerHold? = { [weak self] in
+            guard let self, self.instances[id]?.pane.session === session, self.state(for: id) == .running else {
+                return .terminalGone
             }
+            if Self.awaitsAnswer(session) { return .awaitingAnswer }
+            return hold()
         }
-        return true
+        if let reason = check() { return .notTyped(reason) }
+        do {
+            try await session.injectInput("\u{1b}[200~" + text + "\u{1b}[201~")
+        } catch {
+            Self.logger.error("typing a steer failed: \(error.localizedDescription, privacy: .public)")
+            return .notTyped(.terminalGone)
+        }
+        try? await Task.sleep(for: Self.compactEnterDelay)
+        if let reason = check() { return .leftInInput(reason) }
+        do {
+            try await session.injectInput("\r")
+        } catch {
+            Self.logger.error("pressing Enter for a steer failed: \(error.localizedDescription, privacy: .public)")
+            return .leftInInput(.terminalGone)
+        }
+        return .sent
+    }
+
+    /// 终端此刻停在等回答的提示上：Claude Code 用 OSC 7501 报了 `blocked`（权限、问题、登录），或者画面上是它的选项菜单
+    /// （`screenShowsChoice`，没报 7501 时的兜底）。这时按下去的键都落进那个提示。
+    static func awaitsAnswer(_ session: TerminalSession) -> Bool {
+        session.programStatus?.state == .blocked || screenShowsChoice(session.shadow.viewportText())
+    }
+
+    /// 画面上有 Claude Code 的选项菜单：某一行是指针 + 编号的选项（`❯ 1. Yes`，前面可能带框线）。权限确认、问题、
+    /// 计划确认、启动时的开发 channel 确认都是这个样子。宁可认错（不按），不可漏认。
+    nonisolated static func screenShowsChoice(_ text: String) -> Bool {
+        text.split(separator: "\n").contains { line in
+            let trimmed = line.drop { " \t│┃║|".contains($0) }
+            guard let pointer = trimmed.first, "❯›".contains(pointer) else { return false }
+            let rest = trimmed.dropFirst().drop { $0 == " " }
+            let digits = rest.prefix { $0.isASCII && $0.isNumber }
+            guard (1...2).contains(digits.count) else { return false }
+            let after = rest.dropFirst(digits.count)
+            guard let mark = after.first, ".)".contains(mark) else { return false }
+            return after.dropFirst().first == " "
+        }
     }
 
     /// 打断：在控制台的终端里按一下 Esc，Claude Code 停下这一轮（只按一下：连按两下是回退菜单）。

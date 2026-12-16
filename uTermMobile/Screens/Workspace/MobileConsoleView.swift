@@ -676,20 +676,26 @@ private struct MobileConsoleUserMessage: View {
             MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
             if item.isQueued {
                 // 排着的时候一直显示：要不要插进这一轮、打断，正是这时候决定。
+                // 能不能按由 Mac 算好写在记录上（`steerable` / `interruptible`）；旧版 Mac 不写，照旧都能按，做不成时它回原因。
                 HStack(spacing: 14) {
                     if item.attachments.isEmpty {
                         Button(ConsoleCopy.steerMessage) { Task { await chat.steer(item: item) } }
                             .accessibilityHint(ConsoleCopy.steerHelp)
+                            .disabled(item.steerable == false)
+                            .opacity(item.steerable == false ? 0.4 : 1)
                     }
                     Button(ConsoleCopy.interruptMessage) { Task { await chat.interrupt(item: item) } }
                         .accessibilityHint(ConsoleCopy.interruptHelp)
+                        .disabled(item.interruptible == false)
+                        .opacity(item.interruptible == false ? 0.4 : 1)
                 }
                 .font(M.sans(13, weight: .medium)).foregroundStyle(M.accent)
                 .buttonStyle(.plain)
             }
             HStack(spacing: 4) {
                 if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
-                                                       steered: item.steered) {
+                                                       steered: item.steered, leftInTerminal: item.leftInTerminal,
+                                                       dropped: item.dropped) {
                     HStack(spacing: 3) {
                         Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
                         if delivery.showsText { Text(delivery.text) }

@@ -67,14 +67,18 @@ nonisolated public struct ConsoleBridgeHello: Codable, Sendable, Equatable {
     /// 桥接进程启动时读进内存的脚本内容摘要（SHA-256 前 16 位十六进制）。App 拿它和包里自带的那份比，
     /// 不一致（或旧桥接没报）说明 App 升级过、跑着的还是旧脚本。
     public var digest: String?
+    /// 桥接服务的那个 Claude Code 的进程号（桥接的父进程，桥接 7 起）。App 按它读 `~/.claude/sessions/<pid>.json`，
+    /// 在往终端里按回车之前自己核一次 Claude 的状态（`ConsoleChatHub.steerHold`）。
+    public var claudePid: Int32?
 
     public init(version: String, pid: Int32? = nil, transport: String? = nil, session: String? = nil,
-                digest: String? = nil) {
+                digest: String? = nil, claudePid: Int32? = nil) {
         self.version = version
         self.pid = pid
         self.transport = transport
         self.session = session
         self.digest = digest
+        self.claudePid = claudePid
     }
 }
 
@@ -158,10 +162,13 @@ nonisolated public struct ConsolePost: Codable, Sendable, Equatable {
     public var status: String?
     /// `receipt`：用户的哪几条消息到了哪一步（桥接 2 起）。
     public var receipt: ConsoleReceipt?
+    /// `steer` 回 `blocked` 时为什么（`ConsoleWire.SteerBlock`，桥接 7 起）。
+    public var reason: String?
 
     public init(kind: String, text: String? = nil, replyTo: String? = nil, files: [ConsoleOutgoingFile]? = nil,
                 plan: ConsolePlanCard? = nil, update: ConsoleCardUpdate? = nil,
-                permission: ConsolePermissionRequest? = nil, status: String? = nil, receipt: ConsoleReceipt? = nil) {
+                permission: ConsolePermissionRequest? = nil, status: String? = nil, receipt: ConsoleReceipt? = nil,
+                reason: String? = nil) {
         self.kind = kind
         self.text = text
         self.replyTo = replyTo
@@ -171,6 +178,7 @@ nonisolated public struct ConsolePost: Codable, Sendable, Equatable {
         self.permission = permission
         self.status = status
         self.receipt = receipt
+        self.reason = reason
     }
 }
 
@@ -386,18 +394,43 @@ nonisolated public enum ConsoleWire {
         /// 用户要把排着的一条（`messageID`）插进 Claude 正在做的这一轮（桥接 6 起）。桥接看 Claude 的状态：在做主线的那一轮
         /// 就把它从攒着的里拿掉、回 `steer`（App 敲进终端）；停在等回答的提示上回 `blocked`（照旧排着）；已经空了就照常交。
         public static let messageSteer = "message_steer"
+        /// App 对桥接交来要敲的那条做了什么（桥接 7 起）：`messageID`，`action` 是 `SteerResult`。
+        public static let messageSteerResult = "message_steer_result"
+    }
+
+    /// `message_steer_result` 的 `action`。
+    public enum SteerResult {
+        /// 什么都没敲（敲之前核到 Claude 停在确认上、状态变了）：桥接放回攒着的原处，这一轮做完照常交。
+        public static let kept = "kept"
+        /// 敲进去、按了回车。
+        public static let sent = "sent"
+        /// 粘贴进去了，回车没按（按之前核到状态变了）：文字留在终端的输入框里等用户处理，桥接在会话记录里看它发没发出。
+        public static let pasted = "pasted"
     }
 
     /// 桥接回的 `steer`（`ConsolePost.status`）。
     public enum Steer {
         /// 拿出来了，App 敲进终端。
         public static let steer = "steer"
-        /// 终端里停在等回答的提示上（或者这条带附件，敲不进去）：照旧排着。
+        /// 这时插不进去，照旧排着；为什么在 `ConsolePost.reason`（`SteerBlock`，桥接 7 起）。
         public static let blocked = "blocked"
     }
 
-    /// 从这一版起桥接认 `message_steer`。
-    public static let firstBridgeWithSteering = 6
+    /// 桥接回 `blocked` 的原因（`ConsolePost.reason`，桥接 7 起；更早的不带）。
+    public enum SteerBlock {
+        /// 终端里停在等回答的提示上（权限确认、问题）：敲字会落进那个提示。
+        public static let prompt = "prompt"
+        /// 带附件，敲不进终端。
+        public static let attachments = "attachments"
+        /// 刚把上一条交给 Claude，它还没接手、马上开始新的一轮。
+        public static let pickup = "pickup"
+        /// 读不到 Claude 的状态。
+        public static let unknown = "unknown"
+    }
+
+    /// 从这一版起桥接认 `message_steer`，并且在 hello 里报 `claudePid`、认 `message_steer_result`。App 要在按回车前自己读
+    /// Claude 的会话状态，所以「插进这一轮」要 7（6 只在没发版的构建里出现过）。
+    public static let firstBridgeWithSteering = 7
 
     public static func bridgeHandlesSteering(_ version: String?) -> Bool {
         guard let version, let number = Int(version.trimmingCharacters(in: .whitespaces)) else { return false }

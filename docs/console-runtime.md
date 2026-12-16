@@ -147,20 +147,45 @@
   App 一侧（`ConsoleChatHub.edit` / `recall`）：改过的记 `edited`、撤回的记 `recalled`（文字换成「（已撤回）」给不认这个字段的旧版
   设备看，附件文件删掉），第 3 种另记 `revisedAfterRead`，界面据此说 Claude 看没看过原文。桥接拿到了但版本 < 5（不认这个事件）时
   菜单不出、硬做报 `bridgeTooOld`。设备经远控请求 `edit` / `recall`（旧版 Mac 回「不认识这个操作」）。只改文字，附件不能单独增删。
-- **排着的消息：插进这一轮 / 打断**（2026-12-15 用户要的；插进这一轮要桥接 6）：回执是 `queued` 的消息下面一直显示两个按钮
+- **排着的消息：插进这一轮 / 打断**（2026-12-15 用户要的；插进这一轮要桥接 7）：回执是 `queued` 的消息下面一直显示两个按钮
   （Mac 在时间那一行，iOS 在气泡下面；手机经远控请求的新动作 `steer` / `interrupt`，旧版 Mac 回「不认识这个操作」）。
+  能不能按由 Mac 的 `ConsoleChatHub` 判断（`steerBlocker` / `interruptBlocker`），结果写在记录上（`steerable` / `interruptible`，
+  不排着时为 nil），两端界面照着置灰，远控请求走同一套判断；旧版 Mac 不写这两个字段，设备上照旧都能按、做不成时 Mac 回原因。
   - **打断**：App 往控制台的终端里按一下 Esc（只按一下：连按两下是 Claude Code 的回退菜单），Claude Code 停下这一轮、状态回到
-    `idle`，桥接照常把排着的交给它，一条一轮。哪一版桥接都行。终端里正好停在权限确认上时，这一下等于拒绝。
+    `idle`，桥接照常把排着的交给它，一条一轮。哪一版桥接都行。
+    - 等着答的确认还在时不按（`awaitingAnswer`）：这时的 Esc 等于拒绝。认法两样：聊天里有没答的权限卡片、且它之后 Claude 没接过
+      用户的消息（接过就说明提示早过去了，只是终端那边答的、卡片没收起来——过时的卡片在上面答一下就放开，Claude Code 丢掉晚到的回答）；
+      终端此刻停在提示上（`ConsoleRuntime.awaitsAnswer`：OSC 7501 报 `blocked`，或画面上有 `❯ 1.` 这样的选项菜单）。
+    - 按过之后不再按（`justInterrupted`）：等到 Claude 接手排着的消息（回执 `read`）再缓 2 秒，一直没接手的话 10 秒后放开
+      （2026-12-16 审查：以前连点几下就连发几个 Esc，第二下赶上 Claude 刚接手，打断的是处理这条消息的那一轮）。
   - **插进这一轮**：一轮进行中送到的 channel 消息会被标成不可信的外部数据（见上一条），所以不走 channel，由 App 敲进终端：
     Claude Code 把一轮里敲的话当成用户说的，在两次工具调用之间交给它。只有桥接知道 Claude 这时在干什么，所以 App 先发事件
-    `message_steer`（`messageID`），桥接看会话状态：`busy`（主线那一轮在做）就把这条从攒着的里拿掉、回 `console-post steer`
-    （`replyTo` 那条、`status` = `steer`），App 敲进去（括号粘贴送文字、隔 0.5 秒按回车，`ConsoleRuntime.typeSteer`），这条记已读、
-    `steered`（「已插进 Claude 正在做的这一轮」）；`waiting` / `blocked`（终端里停在等回答的提示上，敲字会落进确认框）、或者这条带附件
-    （敲不进去）回 `status` = `blocked`，照旧排着，聊天里说一声；已经空下来就照常交（App 收到已读回执就不再等）。桥接没把 `steer`
+    `message_steer`（`messageID`），桥接看会话状态：`busy`（主线那一轮在做）就把这条从攒着的里拿出来（另记在 `steering`）、回
+    `console-post steer`（`replyTo` 那条、`status` = `steer`）；否则照旧攒着、回 `status` = `blocked` 和原因 `reason`（桥接 7 起）：
+    `prompt`（`waiting` / `blocked`，停在等回答的提示上）、`attachments`（带附件，敲不进去）、`pickup`（刚交出上一条、Claude 还没接手，
+    以前这种情况聊天里也说成「在等确认」）、`unknown`。已经空下来就照常交（App 收到已读回执就不再等）。桥接没把 `steer`
     发出去时这条留在攒着的里。App 只照办自己要过的那条，敲的是自己存的原文，不用桥接给的文字。
-  - 敲进去的文字头上一行 `[uterm-chat message_id=<id>]`（`ConsoleWire.steerText`，去掉 ESC 等控制字符），桥接 6 的 `instructions`
+  - **绝不替用户答确认**（2026-12-16 审查：以前桥接说可以之后，App 粘贴、隔 0.5 秒照按回车；这期间弹出的权限确认会被回车选中默认的
+    「Yes」）。App 粘贴之前、回车之前各核一次，核完紧接着按（`ConsoleRuntime.typeSteer`）：终端画面（同上「打断」的认法）、
+    聊天里没答的权限卡片、Claude Code 自己记的会话状态必须还是 `busy`（App 按桥接 hello 报的 `claudePid` 直接读
+    `~/.claude/sessions/<pid>.json`，`ConsoleChatHub.steerHold`）。有一样不对就不按，结果回给桥接（事件 `message_steer_result`，
+    `action`）：
+    - 粘贴之前就不对：什么都没敲（`kept`），桥接放回攒着的原处，这一轮做完照常交；聊天里说一声。
+    - 粘贴之后、回车之前不对（`pasted`）：文字留在输入框里不动——清它要再按键，那些键这时同样会落进确认框——记录上记
+      `leftInTerminal`（「已粘贴进控制台的终端，还没发出」），聊天里说清楚要用户在终端里发出或清掉。在那之前不再往终端里敲任何东西
+      （另一条引导、`/compact`）：会和它拼成一段。桥接在会话记录里看到这条（用户消息的文字带 `[uterm-chat message_id=…]`，
+      工具输出、Claude 自己的话、子代理的不算，`submitted_steers`）就回已读，App 放开；用户清掉了的话撤回那条消息即可放开。
+    - 都对（`sent`）：这条记已读、`steered`（「已插进 Claude 正在做的这一轮」）。
+    - 剩下的窗口：核完到 Claude Code 读到这一下之间（本机进程间转一手，毫秒级），以及 Claude Code 弹出确认到它写出 OSC 7501 /
+      会话文件之间。这两段里弹出的确认，这一下仍会落进去；Claude Code 不提供原子的「只在没有对话框时提交」，消不掉。
+  - 等桥接回话、正在往终端里敲的那条不能改、不能撤回（`ConsoleMessageRevisionError.steering`）：以前撤回后桥接回 `steer`，
+    App 照样把「（已撤回）」敲进终端。
+  - 敲进去的文字头上一行 `[uterm-chat message_id=<id>]`（`ConsoleWire.steerText`，去掉 ESC 等控制字符），桥接的 `instructions`
     要 Claude 把它当成维护者在聊天里说的、照样用 `reply` 回在聊天里。
-  - 旧桥接（< 6）不认这个事件：Mac 不显示「插进这一轮」，手机按了 Mac 回错误让人重启控制台或者先打断。
+  - 旧桥接（< 7，没报 `claudePid`）：Mac 不显示「插进这一轮」，手机按了 Mac 回错误让人重启控制台或者先打断。6 只在没发版的构建里有过。
+- **控制台重启时排着的消息**（2026-12-16 审查）：攒着的消息只在桥接进程的内存里，shell 收掉（`bridgeEnded`）或换了桥接进程
+  （hello 的 `pid` 变了：终端里 `/mcp` 重连）时跟着没了。记录上还「排着」的、留在旧终端输入框里的，改记 `dropped`
+  （「控制台重启了，这条没交给 Claude，请重新发送」），两个按钮收掉。App 自己重启后第一次 hello 不算（接回的还是原来的桥接）。
 - 权限：Claude Code 发 `notifications/claude/channel/permission_request` → `console-post permission_request` → 聊天里一张
   「允许 / 拒绝」卡片 → `permission_verdict` 事件 → `notifications/claude/channel/permission`。终端那边先答了的话 Claude Code
   丢掉晚到的回答（文档没写会不会通知 channel，所以卡片可能还留着，点了也无效）。

@@ -218,6 +218,8 @@ def main():
     expected_digest = hashlib.sha256(open(BRIDGE_PATH, "rb").read()).hexdigest()[:16]
     check(bridge_module.BRIDGE_DIGEST == expected_digest and len(expected_digest) == 16, "script digest matches file")
     check(fake.hellos and fake.hellos[-1].get("digest") == expected_digest, "hello carries script digest")
+    check(fake.hellos and fake.hellos[-1].get("claudePid") == os.getppid(),
+          "hello carries the pid of the Claude Code it serves (its parent)")
 
     # reply with a file
     attachment = os.path.join(tmp, "report.txt")
@@ -519,8 +521,8 @@ def main():
     rev.bridge.deliver(revision("x1", "delete"))
     check(len(rev_notes()) == 3 and rev.bridge.held == [], "revisions without an id or with an unknown action are dropped")
 
-    # steer (bridge 6): a held message goes into the running turn, typed by uTerm, only while
-    # Claude works on its main turn (a prompt on screen would take the keypresses)
+    # steer (bridge 6, reasons and results 7): a held message goes into the running turn, typed by uTerm,
+    # only while Claude works on its main turn (a prompt on screen would take the keypresses)
     steer_recorder = Recorder()
     st = Harness(bridge_module, steer_recorder, inbox)
     st_state = {"status": "busy", "statusUpdatedAt": 1000}
@@ -536,14 +538,15 @@ def main():
                        "attachments": [{"id": "f1", "name": "a.txt", "kind": "file"}]})
     st.bridge.deliver({"kind": "message_steer", "messageID": "s1"})
     check(steers() == [{"kind": "steer", "replyTo": "s1", "status": "steer"}]
-          and [e["messageID"] for e in st.bridge.held] == ["s2"], "busy: steered out of the queue, uTerm types it")
+          and [e["messageID"] for e in st.bridge.held] == ["s2"] and list(st.bridge.steering) == ["s1"],
+          "busy: taken out of the queue for uTerm to type, watched until uTerm says what it did")
     st.bridge.deliver({"kind": "message_steer", "messageID": "s2"})
-    check(steers()[-1] == {"kind": "steer", "replyTo": "s2", "status": "blocked"} and len(st.bridge.held) == 1,
-          "a message with attachments cannot be typed: stays held")
+    check(steers()[-1] == {"kind": "steer", "replyTo": "s2", "status": "blocked", "reason": "attachments"}
+          and len(st.bridge.held) == 1, "a message with attachments cannot be typed: stays held, says why")
     st.bridge.deliver({"kind": "message", "messageID": "s3", "text": "wait", "sentAt": "x"})
     st_state["status"] = "waiting"
     st.bridge.deliver({"kind": "message_steer", "messageID": "s3"})
-    check(steers()[-1] == {"kind": "steer", "replyTo": "s3", "status": "blocked"}
+    check(steers()[-1] == {"kind": "steer", "replyTo": "s3", "status": "blocked", "reason": "prompt"}
           and [e["messageID"] for e in st.bridge.held] == ["s2", "s3"], "a prompt waits on an answer: stays held")
     st.bridge.deliver({"kind": "message_steer", "messageID": "gone"})
     check(len(steers()) == 3, "a message no longer held is ignored (it went out already)")
@@ -554,6 +557,69 @@ def main():
     check(st_notes()[0]["params"]["content"] != "also look at #2226" and all(
         n["params"]["meta"].get("message_id") != "s1" for n in st_notes()), "the steered one is never delivered twice")
 
+    # just handed a message over, Claude has not picked it up yet: not "a prompt" (2026-12-16: the chat said
+    # Claude waited on a confirmation when it was only about to start the next turn)
+    pk_recorder = Recorder()
+    pk = Harness(bridge_module, pk_recorder, inbox)
+    pk_state = {"status": "idle", "statusUpdatedAt": 1000}
+    pk.bridge.session_record = lambda: dict(pk_state)
+    pk.bridge.deliver({"kind": "message", "messageID": "p1", "text": "first", "sentAt": "x"})
+    pk.bridge.deliver({"kind": "message", "messageID": "p2", "text": "second", "sentAt": "x"})
+    pk.bridge.deliver({"kind": "message_steer", "messageID": "p2"})
+    pk_steers = [p for p in pk_recorder.posts if p.get("kind") == "steer"]
+    check(pk_steers == [{"kind": "steer", "replyTo": "p2", "status": "blocked", "reason": "pickup"}],
+          "waiting for Claude to pick up the previous message: blocked for that reason, not a prompt")
+
+    # uTerm's result: "kept" puts it back where it was, "sent" forgets it, "pasted" is watched in the transcript
+    rs_recorder = Recorder()
+    rs = Harness(bridge_module, rs_recorder, inbox)
+    rs_state = {"status": "busy", "statusUpdatedAt": 1000, "sessionId": "S9"}
+    rs.bridge.session_record = lambda: dict(rs_state)
+    rs.bridge.turn_ended_at = lambda _session: None
+    for mid in ("r1", "r2", "r3"):
+        rs.bridge.deliver({"kind": "message", "messageID": mid, "text": "text " + mid, "sentAt": "x"})
+    rs.bridge.deliver({"kind": "message_steer", "messageID": "r2"})
+    rs.bridge.deliver({"kind": "message_steer_result", "messageID": "r2", "action": "kept"})
+    check([e["messageID"] for e in rs.bridge.held] == ["r1", "r2", "r3"] and not rs.bridge.steering,
+          "kept: held again in its place")
+    rs.bridge.deliver({"kind": "message_steer", "messageID": "r1"})
+    rs.bridge.deliver({"kind": "message_steer_result", "messageID": "r1", "action": "sent"})
+    check(not rs.bridge.steering and [e["messageID"] for e in rs.bridge.held] == ["r2", "r3"],
+          "sent: forgotten, never delivered again")
+    rs.bridge.deliver({"kind": "message_steer", "messageID": "r3"})
+    rs.bridge.deliver({"kind": "message_steer_result", "messageID": "r3", "action": "pasted"})
+    seen = {"ids": set()}
+    rs.bridge.submitted_steers = lambda session, ids: {i for i in ids if i in seen["ids"]} if session == "S9" else set()
+    rs.bridge.watch_steers()
+    check("r3" in rs.bridge.steering and not [p for p in rs_recorder.posts if p.get("kind") == "receipt"
+                                              and p["receipt"]["state"] == "read"],
+          "pasted: left in the input box, watched")
+    seen["ids"].add("r3")
+    rs.bridge.watch_steers()
+    check(not rs.bridge.steering and {"messageIDs": ["r3"], "state": "read"} in
+          [p["receipt"] for p in rs_recorder.posts if p.get("kind") == "receipt"],
+          "the maintainer sent it from the terminal: read receipt, no longer watched")
+    rs.bridge.deliver({"kind": "message", "messageID": "r4", "text": "x", "sentAt": "x"})
+    rs.bridge.deliver({"kind": "message_steer", "messageID": "r4"})
+    rs.bridge.deliver({"kind": "message_revision", "messageID": "r4", "action": "recall"})
+    check("r4" not in rs.bridge.steering, "a recalled one is no longer watched")
+
+    # the transcript says which steered messages reached Claude as typed words
+    sp_projects = os.path.join(tmp, "steer-projects")
+    os.makedirs(os.path.join(sp_projects, "-srv"))
+    with open(os.path.join(sp_projects, "-srv", "S7.jsonl"), "w") as handle:
+        for row in [
+            {"type": "user", "message": {"content": "[uterm-chat message_id=a-1] look at #2"}},
+            {"type": "user", "message": {"content": [{"type": "text", "text": "x [uterm-chat message_id=b-2] y"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "[uterm-chat message_id=c-3]"}]}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "[uterm-chat message_id=d-4]"}]}},
+            {"type": "user", "isSidechain": True, "message": {"content": "[uterm-chat message_id=e-5]"}},
+        ]:
+            handle.write(json.dumps(row) + "\n")
+    found = bridge_module.submitted_steers("S7", ["a-1", "b-2", "c-3", "d-4", "e-5", "f-6"], sp_projects)
+    check(found == {"a-1", "b-2"}, "typed user text counts; tool output, Claude's own words and subagents do not")
+    check(bridge_module.submitted_steers(None, ["a-1"], sp_projects) == set(), "no session: nothing found")
+
     class FailingRecorder(Recorder):
         def post(self, post, fds=None):
             if post.get("kind") == "steer":
@@ -563,7 +629,8 @@ def main():
     sf.bridge.session_record = lambda: {"status": "busy", "statusUpdatedAt": 1000}
     sf.bridge.deliver({"kind": "message", "messageID": "f1", "text": "x", "sentAt": "x"})
     sf.bridge.deliver({"kind": "message_steer", "messageID": "f1"})
-    check([e["messageID"] for e in sf.bridge.held] == ["f1"], "uTerm did not hear the steer: it stays held")
+    check([e["messageID"] for e in sf.bridge.held] == ["f1"] and not sf.bridge.steering,
+          "uTerm did not hear the steer: it stays held")
 
     # compact: Claude cannot run /compact itself; uTerm types it once the turn that asked has ended
     comp_recorder = Recorder()

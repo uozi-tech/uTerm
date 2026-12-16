@@ -47,6 +47,15 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     var revisedAfterRead: Bool?
     /// 用户的消息：排着的时候用户选了「引导」，App 把它敲进了控制台的终端，插进 Claude 正在做的那一轮（`receipt` 同时记已读）。
     var steered: Bool?
+    /// 用户的消息：选了「插进这一轮」，App 已经把它粘贴进控制台终端的输入框，但按回车之前核到 Claude 的状态变了（停在确认上、
+    /// 这一轮结束了），没有替用户按。文字留在输入框里等用户在终端里发出或清掉（`receipt` 清空，桥接看到发出后回已读）。
+    var leftInTerminal: Bool?
+    /// 用户的消息：排着的时候控制台重启了（桥接连同攒着的消息一起没了），没交给 Claude，要重新发送。
+    var dropped: Bool?
+    /// 排着的消息上「插进这一轮」「打断」此刻能不能按（Mac 的 `ConsoleChatHub` 算好写在记录上，两端界面照着置灰；
+    /// 不排着时为 nil）。旧版 Mac 不写，设备上就照旧都能按，做不成时 Mac 回原因。
+    var steerable: Bool?
+    var interruptible: Bool?
 
     init(id: String = ConsoleChatItem.newID(), date: Date = Date(), role: Role, kind: Kind, text: String,
          attachments: [ConsoleStoredAttachment] = [], replyTo: String? = nil, delivered: Bool? = nil,

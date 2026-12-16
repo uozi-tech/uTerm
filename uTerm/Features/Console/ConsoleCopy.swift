@@ -115,12 +115,24 @@ nonisolated enum ConsoleCopy {
 
     /// 用户消息下面时间旁的那一点状态。nil = 不显示（Claude 的消息；旧桥接只知道取没取走、取走了就不显示）。
     /// `showsText` 为 false 时只画图标、文字作提示。
-    static func delivery(delivered: Bool?, receipt: String?, steered: Bool? = nil)
-        -> (symbol: String, text: String, showsText: Bool, tone: Tone)? {
+    static func delivery(delivered: Bool?, receipt: String?, steered: Bool? = nil, leftInTerminal: Bool? = nil,
+                         dropped: Bool? = nil) -> (symbol: String, text: String, showsText: Bool, tone: Tone)? {
         if steered == true {
             return ("arrow.turn.down.right",
                     String(localized: "已插进 Claude 正在做的这一轮", comment: "控制台聊天：消息经引导敲进了终端、交给了正在做事的 Claude"),
                     true, .secondary)
+        }
+        if dropped == true {
+            return ("exclamationmark.circle",
+                    String(localized: "控制台重启了，这条没交给 Claude，请重新发送",
+                           comment: "控制台聊天：消息排着的时候控制台重启，消息丢了"),
+                    true, .warning)
+        }
+        if leftInTerminal == true, receipt != ConsoleWire.Receipt.read {
+            return ("keyboard",
+                    String(localized: "已粘贴进控制台的终端，还没发出",
+                           comment: "控制台聊天：插进这一轮时粘贴进了终端的输入框，但没有按回车，等用户在终端里处理"),
+                    true, .warning)
         }
         return switch receipt {
         case ConsoleWire.Receipt.read:

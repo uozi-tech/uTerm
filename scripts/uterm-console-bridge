@@ -33,7 +33,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-BRIDGE_VERSION = "6"
+BRIDGE_VERSION = "7"
 
 
 def script_digest(path=None):
@@ -448,7 +448,9 @@ class UTermTransport:
             sock.close()
 
     def hello(self, session=None):
-        hello = {"version": BRIDGE_VERSION, "pid": os.getpid(), "transport": self.name}
+        # claudePid (bridge 7): the Claude Code this bridge serves (stdio MCP servers are its children). uTerm
+        # reads its ~/.claude/sessions/<pid>.json itself right before pressing Enter for a steered message.
+        hello = {"version": BRIDGE_VERSION, "pid": os.getpid(), "claudePid": os.getppid(), "transport": self.name}
         if BRIDGE_DIGEST:
             hello["digest"] = BRIDGE_DIGEST
         if session:
@@ -532,29 +534,7 @@ def main_turn_ended_at(session_id, projects_dir=None, tail_bytes=262144):
     "end_turn" once the turn is over; a user record (a prompt, a tool result) means a turn
     is running. Returns that record's time (epoch seconds).
     """
-    if not isinstance(session_id, str) or not session_id or "/" in session_id:
-        return None
-    projects_dir = projects_dir or os.path.join(os.path.expanduser("~"), ".claude", "projects")
-    candidates = []
-    try:
-        for name in os.listdir(projects_dir):
-            path = os.path.join(projects_dir, name, session_id + ".jsonl")
-            if os.path.isfile(path):
-                candidates.append(path)
-    except OSError:
-        return None
-    if not candidates:
-        return None
-    path = max(candidates, key=os.path.getmtime)
-    try:
-        with open(path, "rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            size = handle.tell()
-            handle.seek(max(0, size - tail_bytes))
-            lines = handle.read().splitlines()
-    except OSError:
-        return None
-    for raw in reversed(lines):
+    for raw in reversed(transcript_tail(session_id, projects_dir, tail_bytes)):
         try:
             record = json.loads(raw)
         except ValueError:
@@ -570,6 +550,72 @@ def main_turn_ended_at(session_id, projects_dir=None, tail_bytes=262144):
             message = record.get("message") or {}
             return _record_time(record) if message.get("stop_reason") == "end_turn" else None
     return None
+
+
+def transcript_tail(session_id, projects_dir=None, tail_bytes=262144):
+    """The last lines (bytes) of this session's main-loop transcript, or [] when there is none."""
+    if not isinstance(session_id, str) or not session_id or "/" in session_id:
+        return []
+    projects_dir = projects_dir or os.path.join(os.path.expanduser("~"), ".claude", "projects")
+    candidates = []
+    try:
+        for name in os.listdir(projects_dir):
+            path = os.path.join(projects_dir, name, session_id + ".jsonl")
+            if os.path.isfile(path):
+                candidates.append(path)
+    except OSError:
+        return []
+    if not candidates:
+        return []
+    path = max(candidates, key=os.path.getmtime)
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - tail_bytes))
+            return handle.read().splitlines()
+    except OSError:
+        return []
+
+
+def steer_marker(message_id):
+    """The head of a steered message as uTerm types it (`ConsoleWire.steerText`)."""
+    clean = "".join(c for c in message_id if c.isascii() and (c.isalnum() or c == "-"))
+    return "[uterm-chat message_id=%s]" % clean
+
+
+def submitted_steers(session_id, message_ids, projects_dir=None, tail_bytes=262144):
+    """Which of these steered messages have reached Claude as the maintainer's words (bridge 7).
+
+    uTerm pastes a steered message into the terminal and presses Enter only if Claude still
+    works on its turn; otherwise the text stays in the input box until the maintainer sends or
+    clears it there. A main-loop user record with typed text (not a tool result: a tool could
+    print the marker) that carries the marker says it went in.
+    """
+    markers = {message_id: steer_marker(message_id).encode("utf-8") for message_id in message_ids}
+    found = set()
+    for raw in transcript_tail(session_id, projects_dir, tail_bytes):
+        hits = [m for m, marker in markers.items() if m not in found and marker in raw]
+        if not hits:
+            continue
+        try:
+            record = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") != "user" or record.get("isSidechain"):
+            continue
+        content = (record.get("message") or {}).get("content")
+        if isinstance(content, str):
+            texts = [content]
+        elif isinstance(content, list):
+            texts = [part.get("text") or "" for part in content
+                     if isinstance(part, dict) and part.get("type") == "text"]
+        else:
+            texts = []
+        for message_id in hits:
+            if any(steer_marker(message_id) in text for text in texts):
+                found.add(message_id)
+    return found
 
 
 def _record_time(record):
@@ -590,6 +636,10 @@ READY_STATUSES = ("idle", "shell")
 PICKUP_SECONDS = 10.0
 # How often to look at the status while something is held.
 HOLD_POLL_SECONDS = 1
+# While a steered message may sit in the terminal's input box, look for it in the transcript
+# this often, and give up after this long.
+STEER_WATCH_SECONDS = 3
+STEER_WATCH_LIMIT_SECONDS = 6 * 3600
 # /compact takes its instructions on the same input line.
 MAX_COMPACT_KEEP = 1000
 
@@ -617,6 +667,11 @@ class Bridge:
         self.delivered_at = None
         # A /compact Claude asked for (`compact` tool): (keep, requested at), typed once its turn has ended.
         self.pending_compact = None
+        # Messages handed to uTerm to type into the turn (bridge 7), by message id: {"event", "index",
+        # "since"}. uTerm says what became of each ("message_steer_result"); until it is seen in the
+        # transcript they are watched there (the text may sit in the terminal's input box).
+        self.steering = {}
+        self.submitted_steers = submitted_steers
         self.session_record = claude_session_record
         self.turn_ended_at = main_turn_ended_at
         self.transport = transport
@@ -883,7 +938,10 @@ class Bridge:
                         log("connected (%s)" % self.transport.name)
                     greeted = True
                     reported_session = session
-                wait = HOLD_POLL_SECONDS if self.held or self.pending_compact else POLL_SECONDS
+                if self.held or self.pending_compact:
+                    wait = HOLD_POLL_SECONDS
+                else:
+                    wait = STEER_WATCH_SECONDS if self.steering else POLL_SECONDS
                 result = self.transport.poll(cursor, wait)
                 events = result.get("events") or []
                 if events:
@@ -891,6 +949,7 @@ class Bridge:
                 cursor = int(result.get("cursor", cursor))
                 self.flush_held()
                 self.flush_compact()
+                self.watch_steers()
                 backoff = 1.0
             except (BridgeError, OSError, ValueError) as error:
                 if greeted:
@@ -914,6 +973,8 @@ class Bridge:
                 self.apply_revision(event)
             elif kind == "message_steer":
                 self.steer(event)
+            elif kind == "message_steer_result":
+                self.steer_result(event)
             elif kind == "permission_verdict":
                 request_id = event.get("requestID") or ""
                 behavior = event.get("behavior")
@@ -942,6 +1003,8 @@ class Bridge:
             return
         if action == "edit" and not (event.get("text") or "").strip():
             return
+        if action == "recall":
+            self.steering.pop(message_id, None)
         self.held = [item for item in self.held
                      if not (item.get("kind") == "message_revision" and item.get("messageID") == message_id)]
         for index, item in enumerate(self.held):
@@ -954,13 +1017,16 @@ class Bridge:
         self.held.append(event)
 
     def steer(self, event):
-        """The maintainer wants a held message in the turn Claude is working on (bridge 6).
+        """The maintainer wants a held message in the turn Claude is working on (bridge 6, reasons 7).
 
         A channel message mid-turn would be marked untrusted, so uTerm types it into the
         terminal instead; only this side knows whether that is safe now. Busy with the main
-        turn: drop it here and tell uTerm to type it ("steer"). At a prompt that waits on an
-        answer (waiting / blocked): keypresses would land in that prompt, so keep it held and
-        say so ("blocked"). Ready, or no longer held: it goes out (or went out) as usual.
+        turn: take it out of the held ones and tell uTerm to type it ("steer"); uTerm checks again
+        right before each keypress and says what it did ("message_steer_result"). Otherwise keep it
+        held and say why ("blocked" + reason): "prompt" (waiting / blocked: keypresses would land in
+        that prompt), "attachments" (cannot be typed), "pickup" (just handed Claude the message
+        before, its turn is about to start), "unknown". Ready, or no longer held: it goes out (or
+        went out) as usual.
         """
         message_id = event.get("messageID") or ""
         index = next((i for i, item in enumerate(self.held)
@@ -969,15 +1035,65 @@ class Bridge:
             return
         record = self.session_record()
         status = record.get("status") if record else None
-        state = "steer" if status == "busy" and not self.held[index].get("attachments") else "blocked"
+        reason = None
+        if self.held[index].get("attachments"):
+            reason = "attachments"
+        elif status in ("waiting", "blocked"):
+            reason = "prompt"
+        elif status in READY_STATUSES:
+            reason = "pickup"
+        elif status != "busy":
+            reason = "unknown"
+        post = {"kind": "steer", "replyTo": message_id, "status": "blocked" if reason else "steer"}
+        if reason:
+            post["reason"] = reason
         try:
-            self.transport.post({"kind": "steer", "replyTo": message_id, "status": state})
+            self.transport.post(post)
         except (BridgeError, OSError) as error:
             # uTerm never heard: the message stays held and goes out when the turn ends.
             log("could not post a steer: %s" % error)
             return
-        if state == "steer":
-            del self.held[index]
+        if not reason:
+            self.steering[message_id] = {"event": self.held.pop(index), "index": index, "since": time.time()}
+
+    def steer_result(self, event):
+        """What uTerm did with a message it was asked to type (bridge 7).
+
+        "kept": it typed nothing (a prompt came up, Claude's status changed): the message is held
+        again where it was and goes out when the turn ends. "sent": typed and Enter pressed.
+        "pasted": typed, but Enter was not pressed (the state changed in between): the text waits
+        in the input box for the maintainer, watched in the transcript (`watch_steers`).
+        """
+        message_id = event.get("messageID") or ""
+        entry = self.steering.get(message_id)
+        if not entry:
+            return
+        action = event.get("action")
+        if action == "kept":
+            del self.steering[message_id]
+            self.held.insert(min(entry["index"], len(self.held)), entry["event"])
+        elif action == "sent":
+            del self.steering[message_id]
+
+    def watch_steers(self):
+        """Tell uTerm ("read") when a steered message shows up in the transcript as the maintainer's words.
+
+        For one left in the input box this is how uTerm learns that the maintainer sent it there,
+        and stops holding back further typing into the terminal.
+        """
+        if not self.steering or self.transport is None:
+            return
+        now = time.time()
+        for message_id in [m for m, e in self.steering.items() if now - e["since"] > STEER_WATCH_LIMIT_SECONDS]:
+            del self.steering[message_id]
+        record = self.session_record()
+        session = record.get("sessionId") if record else None
+        found = self.submitted_steers(session, list(self.steering)) if self.steering else set()
+        if not found:
+            return
+        for message_id in found:
+            self.steering.pop(message_id, None)
+        self.post_receipt(sorted(found), "read")
 
     def deliver_revision(self, event):
         meta = self.base_meta(event)
