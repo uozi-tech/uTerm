@@ -222,6 +222,70 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         }
     }
 
+    /// 每级标题那行字的高度是正文的几倍（读回核心画的那一帧，量同一串汉字的墨高）。
+    private func headingRatios() async throws -> [Double] {
+        let view = AgentTranscriptMetalView(frame: .zero)
+        view.canvasLayer.framebufferOnly = false
+        view.canvasLayer.keepsLastDrawable = true
+        let window = host(view, size: NSSize(width: 720, height: 900))
+        defer { window.orderOut(nil) }
+        let line = "新版本更新说明"
+        view.setMarkdown("# \(line)\n\n## \(line)\n\n### \(line)\n\n\(line)\n", isNewDocument: true, scrollsToEnd: false)
+        try await Task.sleep(for: .milliseconds(400))
+        let bands = try inkBands(view.canvasLayer)
+        XCTAssertEqual(bands.count, 4, "没量到四行字：\(bands)")
+        guard bands.count == 4 else { return [] }
+        print("[transcript-heading-mac] 一二三级与正文墨高 \(bands)")
+        return bands.prefix(3).map { Double($0) / Double(bands[3]) }
+    }
+
+    /// 读回最后一帧，从上往下每段连着有字的像素行有多高。
+    private func inkBands(_ layer: TranscriptMetalLayer) throws -> [Int] {
+        let texture = try XCTUnwrap(layer.lastDrawable?.texture)
+        let device = try XCTUnwrap(layer.device)
+        let rowBytes = texture.width * 4
+        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
+        let commands = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())
+        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                  destinationBytesPerImage: rowBytes * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
+        var bands: [Int] = []
+        var start: Int?
+        for y in 0 ..< texture.height {
+            var inked = false
+            for x in stride(from: 0, to: texture.width, by: 2) where pixels[y * rowBytes + x * 4 + 3] > 100 {
+                inked = true
+                break
+            }
+            if inked, start == nil { start = y }
+            if !inked, let s = start {
+                bands.append(y - s)
+                start = nil
+            }
+        }
+        return bands
+    }
+
+    /// 标题按对话界面的比例（2026-12-16 用户报：二级标题还是太大；当时量到一级 1.38、二级 1.23、三级 1.08 倍）：
+    /// 一级不到 1.3 倍、二级不到 1.2 倍、三级不到 1.1 倍，一级比二级大、二级比三级大。
+    func testHeadingsAreOnlyALittleLargerThanBody() async throws {
+        let ratios = try await headingRatios()
+        guard ratios.count == 3 else { return }
+        print(String(format: "[transcript-heading-mac] 一级 %.2f 倍 · 二级 %.2f 倍 · 三级 %.2f 倍", ratios[0], ratios[1], ratios[2]))
+        XCTAssertLessThan(ratios[0], 1.3, "一级标题太大")
+        XCTAssertLessThan(ratios[1], 1.2, "二级标题太大")
+        XCTAssertLessThan(ratios[2], 1.1, "三级标题太大")
+        XCTAssertGreaterThan(ratios[0], ratios[1], "一级要比二级大")
+        XCTAssertGreaterThan(ratios[1], ratios[2], "二级要比三级大")
+        XCTAssertGreaterThanOrEqual(ratios[2], 1.0, "三级不比正文小")
+    }
+
     func testGlyphWeightDrawsSlightlyHeavierText() async throws {
         func ink(weight: Double) async throws -> Double {
             let view = AgentTranscriptMetalView(frame: .zero)
