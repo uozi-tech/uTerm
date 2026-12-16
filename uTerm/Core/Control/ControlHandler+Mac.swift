@@ -532,6 +532,16 @@ extension ControlHandler {
             } catch let error as RemoteMacLocalFileError where error.direction == .write {
                 throw ControlFailure(code: .local_write_failed, message: error.message)
             }
+            // QP2 的分块 SHA-256 只证明线上的字节没被改坏、每次 pwrite 没报错，不证明文件最终大小对：传完核一次。
+            if usedRDMABulk {
+                var info = Darwin.stat()
+                guard fstat(fd, &info) == 0 else {
+                    throw ControlFailure(code: .local_read_failed, message: String(localized: "读不了本地文件的属性：\(String(cString: strerror(errno)))"))
+                }
+                guard Int64(info.st_size) == size else {
+                    throw ControlFailure(code: .operation_failed, message: String(localized: "\(target)：传完之后远端是 \(String(size)) 字节，本地是 \(String(Int64(info.st_size))) 字节"))
+                }
+            }
         } else {
             var info = Darwin.stat()
             guard fstat(fd, &info) == 0 else {
@@ -558,12 +568,10 @@ extension ControlHandler {
             } catch let error as RemoteMacLocalFileError where error.direction == .read {
                 throw ControlFailure(code: .local_read_failed, message: error.message)
             }
-            // RDMA QP2 已在落盘完成后做完精确字节数与分块 SHA-256 双向核验，省掉一次多余的 TCP stat 往返。
-            if !usedRDMABulk {
-                let remote = try await stat(target, send).size
-                guard remote == size else {
-                    throw ControlFailure(code: .operation_failed, message: String(localized: "\(target)：传完之后远端是 \(String(remote)) 字节，本地是 \(String(size)) 字节"))
-                }
+            // 两条路都核远端大小：QP2 的分块 SHA-256 是两端各自对线上字节算的，证明不了文件最终大小对。
+            let remote = try await stat(target, send).size
+            guard remote == size else {
+                throw ControlFailure(code: .operation_failed, message: String(localized: "\(target)：传完之后远端是 \(String(remote)) 字节，本地是 \(String(size)) 字节"))
             }
         }
         let seconds = Date().timeIntervalSince(started)

@@ -1417,7 +1417,8 @@ nonisolated public struct ControlTransferResult: Codable, Sendable, Equatable {
     public var seconds: Double
     /// 用了几条 SFTP 通道。
     public var channels: Int
-    /// 若本趟经雷电 RDMA QP2 零拷贝完成且已在传输层双向核验过分块 Merkle SHA-256，置 `true` 省去 CLI 二次全量哈希。
+    /// `true`：这一趟走了雷电 RDMA QP2，两端对线上字节算的分块 SHA-256 一致、写入无错，且传完后 stat 大小一致
+    /// （命令行据此省掉一次全量哈希）。不代表已落盘：两条路都不做 fsync。
     public var rdmaVerified: Bool?
 
     public init(path: String, bytes: Int64, totalBytes: Int64, seconds: Double, channels: Int, rdmaVerified: Bool? = nil) {
