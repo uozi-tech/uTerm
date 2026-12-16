@@ -274,7 +274,7 @@ final class SkillDefinitionTests: XCTestCase {
         let documented = [
             "ping", "hosts", "keys", "host-key", "trust", "run", "run-many",
             "quick-commands", "quick-run", "sftp", "forward", "terminals",
-            "terminal", "disconnect", "relay", "macs", "mac",
+            "terminal", "disconnect", "relay", "provider", "macs", "mac",
         ]
         for name in documented {
             XCTAssertTrue(

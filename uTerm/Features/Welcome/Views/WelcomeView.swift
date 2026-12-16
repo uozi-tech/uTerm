@@ -32,6 +32,7 @@ struct WelcomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(HostKeyChallengeRelay.self) private var launchRelay
     @Environment(RemoteMacDirectory.self) private var remoteMacs
+    @Environment(ProviderEnrollment.self) private var providerEnrollment: ProviderEnrollment?
     @Query(sort: \ServerProfile.sortOrder) private var allProfiles: [ServerProfile]
     @Query private var groups: [ServerGroup]
 
@@ -195,6 +196,10 @@ struct WelcomeView: View {
         // 打开了 uterm://pair 邀请链接：切到「我的 Mac」，由面板接走邀请弹出确认框。
         .onChange(of: remoteMacs.pendingInvitation, initial: true) { _, invitation in
             if invitation != nil { pane = .remoteMacs }
+        }
+        // 从链接或命令行添加 Provider：切到「Provider」，由它打开管理面板确认、显示核对码。
+        .onChange(of: providerEnrollment?.needsAttention, initial: true) { _, needed in
+            if needed == true { pane = .providers }
         }
         .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleConfigDrop(providers)

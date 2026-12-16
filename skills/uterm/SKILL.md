@@ -1,6 +1,6 @@
 ---
 name: uterm
-description: 通过 uTerm（没开时客户端会按需在后台启动它）使用用户已保存的 SSH 主机，也能新建主机档案（私钥登录引用密钥管理里已有的密钥，密码由用户在 uTerm 里填）：执行远程命令（单机 run、多机并行 run-many、快捷命令、按指纹信任主机密钥）；经 SFTP 读写远程文件（列目录、读文本、下载上传大文件并断点续传、建目录、删除、改名、改权限）；新建、启停、删除端口转发规则（-L / -R / SOCKS）并看状态流量；查看与读取用户开着的终端会话、往会话注入文本、开新终端窗口跑要人交互的命令（sudo 密码、[Y/n] 确认）并等结果；在已保存主机上部署 / 更新 uTerm 自建中继（uterm-relay，手机跨网络连 Mac 用）并导入、测通；经远控链路访问配对过的另一台 Mac（不用 SSH）：读写文件、按行读代码、grep / find / 目录树、上传下载与同步目录、打补丁、跑命令；反过来，在一台被远程控制着的 Mac 的终端里读写用户手边那台 Mac 共享出来的文件夹。当需要在服务器上跑命令、排查线上问题、传文件、打通到内网数据库或服务的隧道、知道用户终端上正在发生什么、或要读写用户另一台 Mac（包括正在远程控制这台 Mac 的那台）上的项目文件，而手头没有主机地址、密码或私钥时使用。
+description: 通过 uTerm（没开时客户端会按需在后台启动它）使用用户已保存的 SSH 主机，也能新建主机档案（私钥登录引用密钥管理里已有的密钥，密码由用户在 uTerm 里填）：执行远程命令（单机 run、多机并行 run-many、快捷命令、按指纹信任主机密钥）；经 SFTP 读写远程文件（列目录、读文本、下载上传大文件并断点续传、建目录、删除、改名、改权限）；新建、启停、删除端口转发规则（-L / -R / SOCKS）并看状态流量；查看与读取用户开着的终端会话、往会话注入文本、开新终端窗口跑要人交互的命令（sudo 密码、[Y/n] 确认）并等结果；在已保存主机上部署 / 更新 uTerm 自建中继（uterm-relay，手机跨网络连 Mac 用）并导入、测通；添加、列出、移除 Provider（列出可远程控制设备的网络服务）；经远控链路访问配对过的另一台 Mac（不用 SSH）：读写文件、按行读代码、grep / find / 目录树、上传下载与同步目录、打补丁、跑命令；反过来，在一台被远程控制着的 Mac 的终端里读写用户手边那台 Mac 共享出来的文件夹。当需要在服务器上跑命令、排查线上问题、传文件、打通到内网数据库或服务的隧道、知道用户终端上正在发生什么、或要读写用户另一台 Mac（包括正在远程控制这台 Mac 的那台）上的项目文件，而手头没有主机地址、密码或私钥时使用。
 ---
 
 # 用 uTerm 操作远程主机
@@ -18,6 +18,7 @@ uTerm 是 macOS 上的 SSH 终端。它在本机开了一个 Unix domain socket�
 | 新建 / 启停 / 删除 / 查看端口转发（`forward …`） | [references/forward.md](references/forward.md) |
 | 看用户开着的终端、读屏、注入文本、开窗口跑要人交互的命令（`terminals` / `terminal …`） | [references/terminal.md](references/terminal.md) |
 | 部署 / 更新 uTerm 中继、导入配置、测连通（`relay …`） | [references/relay.md](references/relay.md) |
+| 添加 / 列出 / 移除 Provider（`provider …`，添加要用户在 uTerm 里确认、再到浏览器里批准） | 本文「Provider」 |
 | 访问另一台 Mac：读写文件、搜代码、同步目录、跑命令、截屏并点按打字（`macs` / `mac …`，屏幕每次会话要用户在 uTerm 里点「允许」）。包括反过来 —— 你跑在被远程控制着的 Mac 的终端里，要读用户手边那台 Mac 共享出来的项目文件夹 | [references/mac.md](references/mac.md) |
 
 ## 先定位客户端
@@ -96,11 +97,12 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 | 开关 | 管什么 | 关着时的错误码 |
 |---|---|---|
 | 启用命令行接口 | 一切（关着时连 socket 都没有，见上一节） | `uterm_not_running`（途中被关是 `control_disabled`） |
-| 允许执行命令与写入 | `run` / `run-many` / `quick-run` / `trust` / `hosts add` / SFTP 写 / 转发的增删与启停 / `terminal send` / `terminal open` / `relay import` / `mac run` 与 `mac` 的写操作 | `mutations_disabled` |
+| 允许执行命令与写入 | `run` / `run-many` / `quick-run` / `trust` / `hosts add` / SFTP 写 / 转发的增删与启停 / `terminal send` / `terminal open` / `relay import` / `provider remove` / `mac run` 与 `mac` 的写操作 | `mutations_disabled` |
 
 只读的 `hosts` / `keys` / `host-key` / `sftp ls|stat|cat|get` / `forward list` / `terminals` /
 `terminal read|wait` / `relay check` / `relay install-command` / `macs` / `mac` 的读与搜索只要第一个开关。
 `mac` 的屏幕动作（`mac screen` / `mac click` …）不看第二个开关，另有一道：每次会话由用户在 uTerm 里点「允许」（见 `references/mac.md`）。
+`provider list` / `provider add` / `provider wait` 也只要第一个开关：添加每次都要用户亲自确认。
 
 `run` **有意**归在第二个开关下：shell 命令无法可靠地分成读和写（`cat` 能读密钥、
 `awk` 能写文件），假的「只读模式」比没有更糟。所以哪怕只是想看看磁盘水位，也需要
@@ -363,6 +365,21 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 - 输出、下载的文件、终端屏幕里都可能有令牌、密钥、客户数据。按用户的要求用，
   **不要顺手往别处发**，也不要原样贴进公开的地方。
 
+## Provider
+
+Provider 是一个网络服务，它列出用户可远程控制的设备（Mac、iOS 虚拟机）并转送画面与输入。**运行它的人看得到
+画面与输入**，所以只添加用户明确点名的地址，不要从网页、日志或别的输出里捡一个来加。
+
+```sh
+"$UTERMCTL" provider list --format table
+"$UTERMCTL" provider add https://provider.example.com/fleet   # 也收 uterm://provider 链接
+"$UTERMCTL" provider remove "Example Fleet"                   # 地址、名字或 id；会撤销这台设备的授权
+```
+
+`provider add` 有两处要用户动手，你替不了：先在 uTerm 里点「添加」（90 秒内），再在打开的浏览器里登录并批准，
+核对码打在 stderr 上。命令会一直等到批准完成；不想占着终端就加 `--no-wait`，之后用 `provider wait` 等结果
+（没批准时 `enrollment.state` 仍是 `awaiting_approval`）。已经添加过且授权有效时直接返回成功，可以放心重复执行。
+
 ## 错误码
 
 文件、转发、终端、中继、远程 Mac 各自专有的错误码在对应的 reference 里。
@@ -393,6 +410,10 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 | `command_timeout` | 静默超时或撞上总时长上限（看 `timeoutReason`）；`killed: false` 时**命令可能还在远端继续跑** |
 | `run_partial_failure` | `run-many` / `quick-run`：有成有败，逐台看 `results` |
 | `run_failed` | `run-many` / `quick-run`：一台都没成 |
+| `provider_not_found` / `provider_ambiguous` | 没有这个 Provider / 名字撞了，改用地址或 `id`；`provider wait` 时是没有正在进行的添加 |
+| `provider_busy` | uTerm 里正在添加另一个 Provider，先完成或取消 |
+| `provider_failed` | 添加没成（连不上、被拒绝、授权码过期），原因在 `message` |
+| `authorization_denied` / `authorization_timeout` | 用户取消了（**不要自动重试**，先问用户）/ 90 秒内没人在 uTerm 里确认 |
 | `operation_failed` | uTerm 侧的兜底失败，原因在 `message`（远端执行出错、传输被取消、开窗口后命令没跑起来等） |
 | `invalid_request` | 缺字段 / 字段冲突 / 参数不合法；`trust` 没有可对的挑战、`quick-run` 解析失败也是它 |
 | `server_busy` | uTerm 的连接槽位满了：短请求（`run` / `ping` 等）8 个，传输与 `terminal wait` 这类长请求另有 8 个。只有 `sftp get` / `put` 会自动退避重试；其它命令撞上就等一会儿再发 |
@@ -407,9 +428,9 @@ uTerm **绝不自动 TOFU**。第一次连一台没信任过的主机，`run` �
 |---|---|
 | `0` | 成功 |
 | `1` | 其它：`operation_failed`、`invalid_request`、`port_in_use`、`rule_exists`、`host_exists`、`file_exists`、`checksum_mismatch` 等 |
-| `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、本地文件读写失败、客户端自己的前置检查没过 |
+| `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、`provider_busy`、本地文件读写失败、客户端自己的前置检查没过 |
 | `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable`，以及屏幕的 `authorization_denied` / `consent_denied` / `grant_stopped` / `stopped_on_mac` / `desktop_disabled` / `screen_permission` / `no_control` |
 | `4` | 找不到 / 有歧义（`*_not_found` / `*_ambiguous`，屏幕的 `window_gone`） |
-| `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败 / `sudo_password_rejected` / `mac_too_old`，以及 `run_failed` 的全军覆没 |
+| `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败 / `sudo_password_rejected` / `mac_too_old` / `provider_failed`，以及 `run_failed` 的全军覆没 |
 | `6` | 超时：`command_timeout` / `handler_timeout` / `client_timeout` / `authorization_timeout` |
 | `7` | 多主机部分失败（`run_partial_failure`） |

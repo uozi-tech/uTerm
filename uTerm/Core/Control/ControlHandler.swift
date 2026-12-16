@@ -53,6 +53,8 @@ final class ControlHandler {
         var relay: (any ControlRelayManaging)? = nil
         /// 配对过的 Mac（`macs` / `mac-*`）。测试里可以不给，这组动作就回 `app_not_ready`。
         var macs: (any ControlRemoteMacs)? = nil
+        /// 用户添加的 Provider（`provider-*`）。测试里可以不给，这组动作就回 `app_not_ready`。
+        var providers: ControlProviders? = nil
     }
 
     /// `ControlServer` 默认 requestHandler 指向的实例。app 起来后调 `attach(_:)` 注入依赖；
@@ -72,7 +74,8 @@ final class ControlHandler {
         pool: any ControlConnectionPooling,
         registry: TerminalSessionRegistry,
         relay: (any ControlRelayManaging)? = nil,
-        macs: (any ControlRemoteMacs)? = nil
+        macs: (any ControlRemoteMacs)? = nil,
+        providers: ControlProviders? = nil
     ) {
         dependencies = Dependencies(
             settings: settings,
@@ -81,7 +84,8 @@ final class ControlHandler {
             pool: pool,
             registry: registry,
             relay: relay,
-            macs: macs
+            macs: macs,
+            providers: providers
         )
     }
 
@@ -147,6 +151,8 @@ final class ControlHandler {
                 return try await handleRelay(request, deps)
             case .mac:
                 return try await handleMac(request, deps)
+            case .provider:
+                return try await handleProvider(request, deps)
             case .misc:
                 return try await handleMisc(request, deps)
             case .console:

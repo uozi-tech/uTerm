@@ -166,6 +166,19 @@ DEFAULT_PAYLOADS = {
                                         "problems": ["UDP 47310 没有回应"]}},
                     "message": "TCP 通 · 认证 通 · UDP 不通"},
     "relay-install-command": {"message": "curl -fsSL https://dl.example.com/relay/install.sh | sudo sh -s -- 'update'"},
+    "provider-list": {"providers": [{"id": "5E0B6E0C-0000-4000-8000-000000000001", "name": "Example Fleet",
+                                     "address": "https://provider.example.com/fleet", "authorized": True,
+                                     "account": "jacky", "targets": 3, "ready": 2}]},
+    "provider-add": {"message": "在浏览器中登录「Example Fleet」，核对代码 ABCD-2345 一致后批准。",
+                     "enrollment": {"state": "awaiting_approval", "address": "https://provider.example.com/fleet",
+                                    "userCode": "ABCD-2345",
+                                    "approvalURL": "https://provider.example.com/authorize?user_code=ABCD-2345"}},
+    "provider-wait": {"message": "已添加「Example Fleet」。",
+                      "enrollment": {"state": "added", "address": "https://provider.example.com/fleet"},
+                      "providers": [{"id": "5E0B6E0C-0000-4000-8000-000000000001", "name": "Example Fleet",
+                                     "address": "https://provider.example.com/fleet", "authorized": True,
+                                     "targets": 3, "ready": 2}]},
+    "provider-remove": {"message": "已移除「Example Fleet」"},
 }
 
 
@@ -910,6 +923,21 @@ def exercise(server, root, rejecting):
           "relay install-command 原样打印命令（不是 JSON）")
     run_cli(server, ["relay", "install-command"])
     check("args" not in last(server) and "mode" not in last(server), "relay install-command 缺省不带参数（服务端按 install）")
+    proc = run_cli(server, ["provider", "list", "--format", "table"])
+    equal(last(server)["action"], "provider-list", "provider list")
+    check("Example Fleet" in proc.stdout and "provider.example.com" in proc.stdout, "provider list 表格")
+    proc = run_cli(server, ["provider", "add", "https://provider.example.com/fleet", "--no-wait"])
+    equal(last(server)["action"], "provider-add", "provider add --no-wait 只发一次请求")
+    equal(last(server)["provider"], "https://provider.example.com/fleet", "provider add 带地址")
+    equal(json.loads(proc.stdout)["enrollment"]["userCode"], "ABCD-2345", "provider add --no-wait 原样回核对码")
+    proc = run_cli(server, ["provider", "add", "https://provider.example.com/fleet"])
+    equal(last(server)["action"], "provider-wait", "provider add 接着等浏览器里批准")
+    check("ABCD-2345" in proc.stderr and "user_code=ABCD-2345" in proc.stderr, "核对码与批准地址打在 stderr")
+    check(len(proc.stderr.strip().splitlines()) == 3, "核对码自己占一行（实得 %r）" % proc.stderr)
+    equal(json.loads(proc.stdout)["enrollment"]["state"], "added", "stdout 只有最后的结果")
+    run_cli(server, ["provider", "remove", "Example Fleet"])
+    equal(last(server)["action"], "provider-remove", "provider remove")
+    equal(last(server)["provider"], "Example Fleet", "provider remove 带名字")
 
     print("格式化")
     proc = run_cli(server, ["hosts", "--format", "table"])

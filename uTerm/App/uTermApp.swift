@@ -150,7 +150,8 @@ struct uTermApp: App {
         _remoteServer = State(initialValue: remoteServer)
         let providers = ProviderDirectory()
         _providerDirectory = State(initialValue: providers)
-        _providerEnrollment = State(initialValue: ProviderEnrollment(directory: providers))
+        let enrollment = ProviderEnrollment(directory: providers)
+        _providerEnrollment = State(initialValue: enrollment)
         // 远控服务跑在常驻的远控进程里（App 更新、崩溃时远控连接不断）：配对审批框与被控指示条也由它显示。
         // 不能用时（开发构建、测试宿主、用户关了它的后台运行）照旧跑在 App 里。
         // 注册放到第一次要连时（远控打开时）：系统会提示「添加了后台项目」，没开远控的人不该看到。注册不上会退回 App 内服务。
@@ -191,7 +192,8 @@ struct uTermApp: App {
                 forwardingCoordinator: forwardingCoordinator,
                 registry: terminalRegistry,
                 relay: remoteServer,
-                macs: ControlMacSessions(directory: remoteMacs, host: remoteServer, screenGrants: screenGrants)
+                macs: ControlMacSessions(directory: remoteMacs, host: remoteServer, screenGrants: screenGrants),
+                providers: ControlProviders(directory: providers, enrollment: enrollment)
             )
             LaunchForwardingBootstrap.start(
                 modelContainer: modelContainer,
@@ -321,11 +323,10 @@ struct uTermApp: App {
             UserDefaults.standard.set(SettingsSection.remote.rawValue, forKey: SettingsTabSelection.key)
             open(id: SettingsWindow.id)
         }
-        // 用户在确认框里看过主机名、点了「添加」：开设置的「远程控制」页，在那里显示核对码。
+        // 确认与核对码都在「Provider」页的管理面板里：欢迎窗看到 `needsAttention` 会切过去、打开它。
         UTermLifecycleDelegate.openProviderLink = { [providerEnrollment] endpoint in
-            UserDefaults.standard.set(SettingsSection.remote.rawValue, forKey: SettingsTabSelection.key)
-            open(id: SettingsWindow.id)
-            providerEnrollment.start(endpoint: endpoint) { NSWorkspace.shared.open($0) }
+            providerEnrollment.ask(endpoint: endpoint) { NSWorkspace.shared.open($0) }
+            open(id: "welcome")
         }
         RemoteRelayUpdateMonitor.openSettings = {
             UTermLifecycleDelegate.showGUI()
@@ -417,7 +418,8 @@ struct uTermApp: App {
         forwardingCoordinator: ForwardingCoordinator,
         registry: TerminalSessionRegistry,
         relay: any ControlRelayManaging,
-        macs: any ControlRemoteMacs
+        macs: any ControlRemoteMacs,
+        providers: ControlProviders
     ) {
         let handler = ControlHandler.shared
         handler.attach(ControlHandler.Dependencies(
@@ -427,7 +429,8 @@ struct uTermApp: App {
             pool: ControlConnectionPool.shared,
             registry: registry,
             relay: relay,
-            macs: macs
+            macs: macs,
+            providers: providers
         ))
         settings.observe { settings in
             if settings.isEnabled {

@@ -314,6 +314,8 @@ final class ControlProtocolTests: XCTestCase {
             .forwardStart, .forwardStop, .forwardAdd, .forwardRemove,
             .terminalSend, .terminalOpen,
             .relayImport,
+            // 添加每次都要用户在 uTerm 里点头，不看这个开关；移除会撤销授权。
+            .providerRemove,
             // 远程 Mac：跑命令与一切写操作。`mac-xattr` 读写共用一个动作，写在 handler 里补判。
             .macRun, .macPut, .macMkdir, .macRm, .macRmdir, .macMv, .macChmod,
             .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macTouch,
@@ -356,6 +358,7 @@ final class ControlProtocolTests: XCTestCase {
     /// `terminal-wait` 一等就是几分钟，占长连接槽位，不挤 `run` / `ping`。
     func testTerminalWaitOccupiesALongLivedSlot() throws {
         XCTAssertTrue(ControlProtocol.occupiesLongLivedSlot(.terminalWait))
+        XCTAssertTrue(ControlProtocol.occupiesLongLivedSlot(.providerWait), "等人批准可能要几分钟")
         XCTAssertTrue(ControlProtocol.occupiesLongLivedSlot(.sftpGet))
         XCTAssertFalse(ControlProtocol.occupiesLongLivedSlot(.terminalRead))
         XCTAssertFalse(ControlAction.terminalWait.requiresMutation)

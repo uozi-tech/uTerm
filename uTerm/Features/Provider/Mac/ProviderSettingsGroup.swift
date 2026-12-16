@@ -118,6 +118,8 @@ private struct ProviderSettingsContent: View {
 
     @ViewBuilder private var enrollmentRows: some View {
         switch enrollment.step {
+        case .confirming(let host):
+            confirmBlock(host: host)
         case .awaitingApproval(let userCode, let url, let host, let name):
             approvalBlock(userCode: userCode, url: url, host: host, name: name)
         case .idle, .contacting, .done:
@@ -149,6 +151,24 @@ private struct ProviderSettingsContent: View {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !enrollment.isBusy else { return }
         enrollment.start(address: trimmed, openBrowser: openBrowser)
+    }
+
+    private func confirmBlock(host: String) -> some View {
+        SettingsCenteredBlock(caption: ProviderCopy.trustNotice) {
+            VStack(spacing: 12) {
+                Text("添加 Provider「\(host)」？")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(UD.text)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                HStack(spacing: 8) {
+                    UDButton(title: String(localized: "取消"), style: .secondary) { enrollment.cancel() }
+                    UDButton(title: String(localized: "添加", comment: "添加 Provider 的按钮"), style: .primary) {
+                        enrollment.confirm()
+                    }
+                }
+            }
+        }
     }
 
     private func approvalBlock(userCode: String, url: URL?, host: String, name: String) -> some View {

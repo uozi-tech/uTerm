@@ -165,7 +165,7 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
     `ProviderFrame` / `ProviderScreenStream`（`framed-ws-v1`：从 avcC / hvcC 取参数集交给 `RemoteVideoDecoder`，按关闭码决定重连）、
     `ProviderInput`（`input-v1`；键一律先归成虚拟键码再经 `ProviderKeyCode` 变成 `KeyboardEvent.code`）、`ProviderSocket`
     （握手不带 `Origin` / Cookie，凭据只在子协议里）。界面模型 `Features/Provider/`：`ProviderDirectory`（账户与目录、添加与移除、
-    打开可控制目标前的本机验证）、`ProviderEnrollment`、`ProviderViewerModel`（一次查看的会话、画面、输入）、`ProviderCopy`
+    打开可控制目标前的本机验证）、`ProviderEnrollment`（从链接或命令行来的先停在 `.confirming`，用户点头才联系对方；`utermctl provider …` 经 `ControlProviders` 走同一条路）、`ProviderViewerModel`（一次查看的会话、画面、输入）、`ProviderCopy`
     （状态与错误的文案，认识的错误码用自己的翻译）。**屏幕界面不另写**：`ProviderDesktopSource` 实现
     `RemoteDesktopExternalSource`，把画面与状态推给一个 `RemoteDesktopSession`（它的 `client` 是 `RemoteMacClient.standIn`，
     只是个名字、从不建连），两端直接用远程桌面的窗口 / 页面、画布和键盘条；`ProviderDesktopInputTranslator` 把

@@ -369,6 +369,8 @@ nonisolated enum ControlNotice {
     static let awaitingApproval = "awaiting_approval"
     /// 那台 Mac 屏上有系统授权框：在等用户在 uTerm 里确认这一个动作。
     static let awaitingConsent = "awaiting_consent"
+    /// 在等用户在 uTerm 里确认要不要添加这个 Provider。
+    static let awaitingProviderConfirm = "awaiting_provider_confirm"
 }
 
 private extension String {

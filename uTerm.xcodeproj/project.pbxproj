@@ -210,6 +210,7 @@
 				"Core/Control/ControlHandler+HostsAdd.swift",
 				"Core/Control/ControlHandler+Mac.swift",
 				"Core/Control/ControlHandler+MacScreen.swift",
+				"Core/Control/ControlHandler+Provider.swift",
 				"Core/Control/ControlHandler+Relay.swift",
 				"Core/Control/ControlHandler+Run.swift",
 				"Core/Control/ControlHandler+SFTP.swift",

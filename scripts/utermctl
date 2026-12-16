@@ -550,6 +550,66 @@ TRANSLATIONS = {
         "最多等幾秒，預設 90，上限 1800；沒跑完回 state=running",
         "最大待ち時間（秒）。既定 90、上限 1800。終わっていなければ state=running を返す",
         "최대 대기 시간(초), 기본 90, 최대 1800. 끝나지 않으면 state=running 반환"),
+    "Provider（列出可远程控制的设备的网络服务）：列出、添加、移除": (
+        "Providers (network services that list devices you can control remotely): list, add, remove",
+        "Provider（列出可遠端控制裝置的網路服務）：列出、加入、移除",
+        "Provider（遠隔操作できるデバイスを一覧にするネットワークサービス）：一覧、追加、削除",
+        "Provider(원격 제어할 수 있는 기기를 나열하는 네트워크 서비스): 목록, 추가, 제거"),
+    "列出添加过的 Provider 与授权状态": (
+        "List the Providers you added and whether this device is authorized",
+        "列出已加入的 Provider 與授權狀態",
+        "追加済みの Provider と認可状態を一覧表示",
+        "추가한 Provider와 승인 상태 나열"),
+    "添加 Provider：在 uTerm 里确认主机，再到浏览器里批准这台设备": (
+        "Add a Provider: confirm the host in uTerm, then approve this device in the browser",
+        "加入 Provider：在 uTerm 裡確認主機，再到瀏覽器裡核准這台裝置",
+        "Provider を追加：uTerm でホストを確認し、ブラウザでこのデバイスを承認",
+        "Provider 추가: uTerm에서 호스트를 확인한 뒤 브라우저에서 이 기기를 승인"),
+    "Provider 的 https:// 地址，或 uterm://provider 链接": (
+        "The Provider's https:// address, or a uterm://provider link",
+        "Provider 的 https:// 位址，或 uterm://provider 連結",
+        "Provider の https:// アドレス、または uterm://provider リンク",
+        "Provider의 https:// 주소 또는 uterm://provider 링크"),
+    "拿到核对码就返回，不等浏览器里批准": (
+        "Return once the code is available, without waiting for the approval in the browser",
+        "拿到核對碼就返回，不等瀏覽器裡核准",
+        "確認コードを受け取ったら戻り、ブラウザでの承認を待たない",
+        "확인 코드를 받으면 바로 반환하고 브라우저 승인을 기다리지 않음"),
+    "等正在进行的添加在浏览器里批准": (
+        "Wait for the Provider being added to be approved in the browser",
+        "等進行中的加入在瀏覽器裡核准",
+        "進行中の追加がブラウザで承認されるのを待つ",
+        "진행 중인 추가가 브라우저에서 승인되기를 기다림"),
+    "最多等几秒，默认 60，封顶 600": (
+        "Maximum seconds to wait; default 60, max 600",
+        "最多等幾秒，預設 60，上限 600",
+        "最大待ち時間（秒）。既定 60、上限 600",
+        "최대 대기 시간(초), 기본 60, 최대 600"),
+    "撤销这台设备的授权并移除 Provider": (
+        "Revoke this device's authorization and remove the Provider",
+        "撤銷這台裝置的授權並移除 Provider",
+        "このデバイスの認可を取り消して Provider を削除",
+        "이 기기의 승인을 취소하고 Provider 제거"),
+    "Provider 的地址、名字或 id": (
+        "The Provider's address, name or id",
+        "Provider 的位址、名稱或 id",
+        "Provider のアドレス、名前、または id",
+        "Provider의 주소, 이름 또는 id"),
+    "等待你在 uTerm 里确认添加这个 Provider（90 秒内）…": (
+        "Waiting for you to confirm adding this Provider in uTerm (within 90 seconds)…",
+        "等待你在 uTerm 裡確認加入這個 Provider（90 秒內）…",
+        "uTerm でこの Provider の追加を確認するのを待っています（90 秒以内）…",
+        "uTerm에서 이 Provider 추가를 확인하기를 기다리는 중(90초 이내)…"),
+    "核对码：{code}": (
+        "Code: {code}",
+        "核對碼：{code}",
+        "確認コード：{code}",
+        "확인 코드: {code}"),
+    "浏览器没有打开时，访问 {url}": (
+        "If the browser did not open, go to {url}",
+        "瀏覽器沒有開啟時，前往 {url}",
+        "ブラウザが開かない場合は {url} を開く",
+        "브라우저가 열리지 않으면 {url}에 접속"),
     "自建中继：安装命令、导入配置、测试连通": (
         "Self-hosted relay: install command, import config, test connectivity",
         "自架中繼：安裝指令、匯入設定、測試連線",
@@ -2151,6 +2211,19 @@ def build_parser():
                    help=_("给要输 sudo 密码的终端用（curl … | sudo sh）；缺省是 root 直接跑、其他用户 sudo -n 的版本"))
     p.add_argument("argv", nargs="*", help=_("-- 之后是安装脚本的参数，缺省 install；例：-- update"))
 
+    # --- provider ---
+    provider = sub.add_parser("provider", parents=[shared], help=_("Provider（列出可远程控制的设备的网络服务）：列出、添加、移除"))
+    provider_sub = provider.add_subparsers(dest="provider_action", required=True)
+    provider_sub.add_parser("list", parents=[shared], help=_("列出添加过的 Provider 与授权状态"))
+    p = provider_sub.add_parser("add", parents=[shared],
+                                help=_("添加 Provider：在 uTerm 里确认主机，再到浏览器里批准这台设备"))
+    p.add_argument("provider", metavar="address", help=_("Provider 的 https:// 地址，或 uterm://provider 链接"))
+    p.add_argument("--no-wait", action="store_true", help=_("拿到核对码就返回，不等浏览器里批准"))
+    p = provider_sub.add_parser("wait", parents=[shared], help=_("等正在进行的添加在浏览器里批准"))
+    p.add_argument("--wait", type=float, help=_("最多等几秒，默认 60，封顶 600"))
+    p = provider_sub.add_parser("remove", parents=[shared], help=_("撤销这台设备的授权并移除 Provider"))
+    p.add_argument("provider", metavar="provider", help=_("Provider 的地址、名字或 id"))
+
     p = add("disconnect", _("松开命令行连接池对主机的持有"))
     p.add_argument("--host", "-H", help=_("不给就释放全部"))
 
@@ -2491,7 +2564,7 @@ def host_spec(args):
 
 def resolved_action(args):
     """把 `sftp ls` / `forward list` / `terminal read` 拼成协议里的 kebab action。"""
-    for group in ("hosts", "sftp", "forward", "terminal", "relay", "mac"):
+    for group in ("hosts", "sftp", "forward", "terminal", "relay", "provider", "mac"):
         leaf = getattr(args, group + "_action", None)
         if args.action == group and leaf:
             return "%s-%s" % (group, leaf)
@@ -2564,6 +2637,7 @@ def make_request(args):
         ("text", "text"),
         ("fingerprint", "fingerprint"),
         ("wait", "waitSeconds"),
+        ("provider", "provider"),
     ):
         value = getattr(args, field, None)
         if value is not None and value != "":
@@ -2747,6 +2821,9 @@ def show_notice(notice):
     elif notice == "awaiting_consent":
         sys.stderr.write(terminal_safe(_("那台 Mac 屏上有系统授权框：等待你在这台 Mac 的 uTerm 里确认这次操作（90 秒内）…")) + "\n")
         sys.stderr.flush()
+    elif notice == "awaiting_provider_confirm":
+        sys.stderr.write(terminal_safe(_("等待你在 uTerm 里确认添加这个 Provider（90 秒内）…")) + "\n")
+        sys.stderr.flush()
 
 
 def read_response(sock, on_progress=None):
@@ -2873,6 +2950,10 @@ def exit_code_for(response):
                 "authorization_denied", "consent_denied", "grant_stopped", "stopped_on_mac",
                 "desktop_disabled", "screen_permission", "no_control"):
         return EXIT_GATED
+    if code == "provider_busy":
+        return EXIT_LOCAL
+    if code == "provider_failed":
+        return EXIT_REMOTE
     if code == "window_gone":
         return EXIT_NOT_FOUND
     if code == "mac_too_old":
@@ -4244,6 +4325,7 @@ TABLES = [
     ("quickCommands", ["name", "command", "serverNames", "lastRunAt", "id"]),
     ("results", ["host", "exitCode", "timedOut", "truncated", "durationMs",
                  "errorCode", "errorMessage"]),
+    ("providers", ["name", "address", "authorized", "account", "ready", "targets", "problem", "id"]),
 ]
 
 
@@ -4390,6 +4472,27 @@ def relay_output(response, fmt):
     return (response.get("message") or "") + "\n\n" + table
 
 
+def add_provider(args):
+    """`provider add`：uTerm 停在「等浏览器里批准」就先回核对码，打到 stderr 上，再等到出结果。"""
+    response = send_request(make_request(args))
+    if args.no_wait:
+        return response
+    shown = None
+    while response.get("ok") and (response.get("enrollment") or {}).get("state") == "awaiting_approval":
+        enrollment = response["enrollment"]
+        if enrollment.get("userCode") != shown:
+            shown = enrollment.get("userCode")
+            lines = [response.get("message") or "", _("核对码：{code}").format(code=shown)]
+            if enrollment.get("approvalURL"):
+                lines.append(_("浏览器没有打开时，访问 {url}").format(url=enrollment["approvalURL"]))
+            # 逐行消毒：`terminal_safe` 会把换行也当成要处理的空白。
+            for line in lines:
+                sys.stderr.write(terminal_safe(line) + "\n")
+            sys.stderr.flush()
+        response = send_request(new_request("provider-wait", waitSeconds=60))
+    return response
+
+
 def render(response, fmt, args):
     if not response.get("ok"):
         # run-many / quick-run 失败时 results 才是有用的东西（逐台的 errorCode），
@@ -4487,6 +4590,10 @@ def main():
         return exit_code_for(response)
     if is_screen_leaf(args):
         response = save_screenshot(send_request(make_screen_request(args)), args)
+        emit(render(response, fmt, args))
+        return exit_code_for(response)
+    if action == "provider-add":
+        response = add_provider(args)
         emit(render(response, fmt, args))
         return exit_code_for(response)
     request = make_mac_request(args) if action.startswith("mac-") else make_request(args)

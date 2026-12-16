@@ -34,7 +34,7 @@ Provider 是一个网络服务，它告诉 uTerm「这个账户能远程控制�
 - `name`：给人看的名字，客户端用它作这个 Provider 账户的默认显示名。
 - `protocolVersions` 里没有 1、或 `transports` 里没有客户端会的传输时，客户端在添加时就说「这个 Provider 需要更新的 uTerm」，不留到连接时。
 
-添加入口有两个：在设置里填地址；或打开链接 `uterm://provider?v=1&u=<base，百分号编码>`（Provider 的网页可以把它做成二维码给手机扫）。打开链接只是把地址填好，客户端要显示主机名并等用户确认，之后才取 `meta`、开始设备授权。
+添加入口有两个：在设置里填地址；或打开链接 `uterm://provider?v=1&u=<base，百分号编码>`（Provider 的网页可以把它做成二维码给手机扫）。打开链接只是把地址填好，客户端要显示主机名并等用户确认，之后才取 `meta`、开始设备授权。macOS 上 Provider 自己的命令行工具也可以调 `utermctl provider add <base>`：效果与打开链接相同，另外会等到批准完成并把结果交回。
 
 ## 3. 设备授权
 

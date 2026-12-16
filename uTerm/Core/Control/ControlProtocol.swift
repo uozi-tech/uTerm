@@ -82,6 +82,18 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
     /// 密码的终端版）。安装脚本放在哪是构建配置，技能文档里不写死地址；没配时报 `relay_release_unavailable`。
     case relayInstallCommand = "relay-install-command"
 
+    // MARK: Provider
+
+    /// 列出添加过的 Provider 与授权状态。令牌与密钥不出应用。
+    case providerList = "provider-list"
+    /// 添加一个 Provider（地址在 `provider` 里）：用户在 uTerm 里确认主机，之后在浏览器里批准这台设备。
+    /// 停在「等浏览器里批准」就返回核对码；结果用 `provider-wait` 等。每次都要人点「添加」，所以不看改动开关。
+    case providerAdd = "provider-add"
+    /// 等正在进行的那次添加出结果。
+    case providerWait = "provider-wait"
+    /// 撤销这台设备的授权并移除一个 Provider。
+    case providerRemove = "provider-remove"
+
     // MARK: 收尾
 
     /// 松开 CLI 连接池对某主机的 exec / SFTP 持有。
@@ -169,7 +181,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .sftpPut, .sftpMkdir, .sftpRm, .sftpRmdir, .sftpMv, .sftpChmod,
              .forwardStart, .forwardStop, .forwardAdd, .forwardRemove,
              .terminalSend, .terminalOpen,
-             .relayImport,
+             .relayImport, .providerRemove,
              .macRun, .macPut, .macMkdir, .macRm, .macRmdir, .macMv, .macChmod,
              .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macTouch:
             return true
@@ -178,6 +190,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .forwardList,
              .terminals, .terminalRead, .terminalWait,
              .relayCheck, .relayInstallCommand,
+             .providerList, .providerAdd, .providerWait,
              .disconnect,
              .macs, .macLs, .macStat, .macCat, .macGet, .macRead, .macGrep, .macFind, .macTree,
              .macHash, .macDu, .macDf, .macReadlink, .macXattr, .macWaitChange, .macShares,
@@ -214,6 +227,8 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
             return .terminal
         case .relayImport, .relayCheck, .relayInstallCommand:
             return .relay
+        case .providerList, .providerAdd, .providerWait, .providerRemove:
+            return .provider
         case .ping, .disconnect:
             return .misc
         case .macs, .macRun, .macLs, .macStat, .macCat, .macGet, .macPut, .macMkdir, .macRm, .macRmdir,
@@ -236,6 +251,7 @@ nonisolated public enum ControlActionGroup: String, Codable, Sendable, CaseItera
     case forward
     case terminal
     case relay
+    case provider
     case misc
     case mac
     /// 控制台聊天。只在 `console.sock` 上服务。
@@ -299,6 +315,8 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
     public var profile: ControlHostSpec?
     /// `console-*`：控制台聊天的载荷。
     public var console: ConsoleWireRequest?
+    /// `provider-add` 的地址（或 `uterm://provider` 链接）；`provider-remove` 的地址、名字或 id。
+    public var provider: String?
 
     public init(
         id: String? = nil,
@@ -447,6 +465,10 @@ nonisolated public struct ControlResponse: Codable, Sendable, Equatable {
     public var mac: ControlMacPayload?
     /// `console-*`：控制台聊天的结果。
     public var console: ConsoleWireResponse?
+    /// `provider-*`：添加过的 Provider。永远不含令牌与密钥。
+    public var providers: [ControlProviderSnapshot]?
+    /// `provider-add` / `provider-wait`：这次添加走到哪一步。
+    public var enrollment: ControlProviderEnrollment?
 
     public init(
         id: String? = nil,
@@ -1156,10 +1178,18 @@ nonisolated public enum ControlErrorCode: String, Codable, Sendable, CaseIterabl
     /// `relay-install-command`：这个 uTerm 构建没有配置中继的发布地址（公开构建默认如此）。
     case relay_release_unavailable
 
-    // 远程 Mac 的屏幕（computer use）
-    /// 用户在 uTerm 里拒绝了这次屏幕操作。**不要自动重试**，先问用户。
+    // Provider
+    case provider_not_found
+    case provider_ambiguous
+    /// uTerm 里正在添加另一个 Provider。
+    case provider_busy
+    /// 添加没成：连不上、Provider 拒绝、授权码过期。
+    case provider_failed
+
+    // 远程 Mac 的屏幕（computer use）、添加 Provider
+    /// 用户在 uTerm 里拒绝了这次屏幕操作，或取消了添加 Provider。**不要自动重试**，先问用户。
     case authorization_denied
-    /// 90 秒没人在 uTerm 里点「允许」。
+    /// 90 秒没人在 uTerm 里点「允许」（「添加」）。
     case authorization_timeout
     /// 那台 Mac 屏上有系统授权框，用户在 uTerm 里拒绝了这一个动作。**不要自动重试**，先问用户。
     case consent_denied
@@ -1274,6 +1304,7 @@ nonisolated public enum ControlProtocol {
     /// `terminal-wait` —— 一等就是几分钟，不能占着 `run` / `ping` 的名额。
     public static func occupiesLongLivedSlot(_ action: ControlAction) -> Bool {
         isTransfer(action) || action == .terminalWait || action == .macWaitChange || action == .macRun
+            || action == .providerAdd || action == .providerWait
             || action == .consolePoll || action == .consoleFetch || action == .consolePost
     }
 

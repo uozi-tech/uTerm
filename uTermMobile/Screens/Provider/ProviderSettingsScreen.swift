@@ -133,7 +133,8 @@ private struct ProviderSettingsContent: View {
         MInsetGroup(header: String(localized: "添加 Provider"), footer: ProviderCopy.trustNotice) {
             VStack(alignment: .leading, spacing: 12) {
                 switch enrollment.step {
-                case .idle, .done:
+                // `.confirming` 只有 Mac 会走到：手机上从链接来的由 `ProviderLinkHandler` 先确认。
+                case .idle, .done, .confirming:
                     addressForm(error: nil)
                 case .failed(let message):
                     addressForm(error: message)

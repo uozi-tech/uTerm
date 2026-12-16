@@ -162,11 +162,13 @@ final class ProviderDirectory {
     }
 
     /// 等用户在浏览器里批准。批准后账户进名单，并立即取一次目录。
-    func finish(_ authorization: ProviderAuthorization) async throws {
+    @discardableResult
+    func finish(_ authorization: ProviderAuthorization) async throws -> ProviderAccount {
         let account = try await authorization.waitForApproval()
         clients[account.id] = nil
         reload()
         await refresh(account.id)
+        return account
     }
 
     /// 已经添加过这个地址的账户（同一个 Provider 不重复添加，改走重新授权）。
@@ -215,6 +217,8 @@ final class ProviderDirectory {
 final class ProviderEnrollment {
     enum Step: Equatable {
         case idle
+        /// 从链接或命令行来的：先让用户看清是哪台主机，点了「添加」才联系它。
+        case confirming(host: String)
         /// 正在取 `meta`、申请设备码。
         case contacting
         /// 等用户在浏览器里批准：显示核对码，给一个打开浏览器的地址。
@@ -223,9 +227,23 @@ final class ProviderEnrollment {
         case done
     }
 
+    enum Outcome: Equatable {
+        case added(UUID)
+        case canceled
+        case failed(String)
+    }
+
     private(set) var step: Step = .idle
+    /// 最近一次添加的结果，开始下一次时清掉。界面看到 `.done` 会马上把 `step` 收回 `.idle`，
+    /// 在旁边等结果的（命令行）只能看这里。
+    @ObservationIgnored private(set) var outcome: Outcome?
+    /// 正在添加的那个地址。
+    @ObservationIgnored private(set) var endpoint: ProviderEndpoint?
     @ObservationIgnored private let directory: ProviderDirectory
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var confirmed: (@MainActor () -> Void)?
+    /// 换了一次添加之后，上一次的任务收尾时不能再动 `step`。
+    @ObservationIgnored private var run = 0
 
     init(directory: ProviderDirectory) {
         self.directory = directory
@@ -233,7 +251,15 @@ final class ProviderEnrollment {
 
     var isBusy: Bool {
         switch step {
-        case .contacting, .awaitingApproval: return true
+        case .confirming, .contacting, .awaitingApproval: return true
+        default: return false
+        }
+    }
+
+    /// 有一步要用户看着界面做：确认主机，或核对代码。
+    var needsAttention: Bool {
+        switch step {
+        case .confirming, .awaitingApproval: return true
         default: return false
         }
     }
@@ -247,31 +273,61 @@ final class ProviderEnrollment {
         start(endpoint: endpoint, openBrowser: openBrowser)
     }
 
+    /// 不是用户自己在 uTerm 里填的地址（链接、命令行）：停在确认那一步，`confirm()` 之后才开始。
+    func ask(endpoint: ProviderEndpoint, openBrowser: @escaping @MainActor (URL) -> Void) {
+        cancel()
+        outcome = nil
+        self.endpoint = endpoint
+        step = .confirming(host: endpoint.host)
+        confirmed = { [weak self] in self?.start(endpoint: endpoint, openBrowser: openBrowser) }
+    }
+
+    func confirm() {
+        guard case .confirming = step, let confirmed else { return }
+        confirmed()
+    }
+
     func start(endpoint: ProviderEndpoint, openBrowser: @escaping @MainActor (URL) -> Void) {
         task?.cancel()
+        confirmed = nil
+        outcome = nil
+        self.endpoint = endpoint
+        run += 1
+        let run = run
         step = .contacting
         task = Task { [directory] in
             do {
                 let authorization = try await directory.begin(endpoint: endpoint,
                                                               reauthorizing: directory.account(for: endpoint))
                 try Task.checkCancellation()
+                guard run == self.run else { return }
                 let url = authorization.grant.verificationURL
                 self.step = .awaitingApproval(userCode: authorization.grant.userCode, url: url, host: endpoint.host,
                                               name: authorization.meta.name)
                 if let url { openBrowser(url) }
-                try await directory.finish(authorization)
-                self.step = .done
+                let account = try await directory.finish(authorization)
+                self.settle(run, .done, .added(account.id))
             } catch is CancellationError {
-                self.step = .idle
+                self.settle(run, .idle, .canceled)
             } catch ProviderError.canceled {
-                self.step = .idle
+                self.settle(run, .idle, .canceled)
             } catch {
-                self.step = .failed(ProviderCopy.error(error))
+                let message = ProviderCopy.error(error)
+                self.settle(run, .failed(message), .failed(message))
             }
         }
     }
 
+    private func settle(_ run: Int, _ step: Step, _ outcome: Outcome) {
+        guard run == self.run else { return }
+        self.outcome = outcome
+        self.step = step
+    }
+
     func cancel() {
+        if isBusy { outcome = .canceled }
+        run += 1
+        confirmed = nil
         task?.cancel()
         task = nil
         step = .idle

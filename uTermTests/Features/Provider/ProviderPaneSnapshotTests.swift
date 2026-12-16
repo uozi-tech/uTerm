@@ -89,7 +89,12 @@ final class ProviderPaneSnapshotTests: XCTestCase {
         await filled.refresh()
         let empty = ProviderDirectory(store: ProviderAccountStore(storage: RemoteMemoryStorage()), cache: cache,
                                       transport: transport, defaults: defaults(), authenticator: nil)
+        let asking = ProviderEnrollment(directory: empty)
+        asking.ask(endpoint: try XCTUnwrap(ProviderEndpoint("https://provider.example.com/fleet"))) { _ in }
         for dark in [false, true] {
+            try await shoot("provider-confirm", size: NSSize(width: 520, height: 420), dark: dark, into: dir) {
+                ProviderSettingsGroup().padding(16).background(UD.panel).environment(empty).environment(asking)
+            }
             try await shoot("provider-pane", size: NSSize(width: 760, height: 520), dark: dark, into: dir) {
                 ProviderPane().environment(filled)
             }

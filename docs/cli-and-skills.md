@@ -131,7 +131,9 @@ UTERM_CONTROL_SOCKET="$HOME/Library/Containers/com.uozi.uTerm/Data/Library/Appli
 2. **改动开关** `control.allowMutations`（默认关）。管一切「会改远端、写本地信任库或
    触发副作用」的动作（`ControlAction.requiresMutation`）：`trust` / `hosts-add` / `run` /
    `run-many` / `quick-run` / SFTP 六个写动作 / `forward-start|stop|add|remove` /
-   `terminal-send|open`。
+   `terminal-send|open` / `provider-remove`。
+   `provider-add` 不在内：每次都由用户在 uTerm 里点「添加」（`ProviderEnrollment.ask`），再到浏览器里批准，
+   命令行只把确认带到面前、等结果。
    **`run` 有意归在这里**：shell 命令无法可靠分类读写，假的只读开关比没有更糟。
 3. **主机级硬规则**：`ServerProfile.sftpOnly == true` 的主机拒绝
    `ControlAction.requiresExecCapableHost` 的动作（`run` / `run-many` / `quick-run` /

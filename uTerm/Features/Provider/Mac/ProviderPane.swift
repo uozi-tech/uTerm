@@ -6,6 +6,7 @@ import UDesignKit
 /// 点卡片打开它的屏幕窗口。添加、重新授权、移除 Provider 在齿轮后面的管理面板里（`ProviderSettingsGroup`）。
 struct ProviderPane: View {
     @Environment(ProviderDirectory.self) private var directory
+    @Environment(ProviderEnrollment.self) private var enrollment: ProviderEnrollment?
     @Environment(\.openWindow) private var openWindow
     @State private var refreshing = false
     /// 账户管理面板（添加、重新授权、移除）开着。
@@ -38,6 +39,10 @@ struct ProviderPane: View {
             RemoteManageSheet(title: String(localized: "管理 Provider")) {
                 ProviderSettingsGroup(startsAdding: adding)
             }
+        }
+        // 从链接或命令行来的添加：确认与核对码都在管理面板里，替用户打开它。
+        .onChange(of: enrollment?.needsAttention, initial: true) { _, needed in
+            if needed == true, !managing { openSettings() }
         }
         // 目录自己按间隔限流（协议第 4 节：至多每 60 秒一次）。
         .task { await directory.refresh() }
