@@ -16,7 +16,8 @@ final class RemoteWindowProxyChannelTests: XCTestCase {
 
     private func pendingBytes(_ fd: Int32) -> Int {
         var count: Int32 = 0
-        _ = ioctl(fd, FIONREAD, &count)
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        XCTAssertEqual(getsockopt(fd, SOL_SOCKET, SO_NREAD, &count, &length), 0)
         return Int(count)
     }
 
