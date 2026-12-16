@@ -414,6 +414,7 @@ final class RemoteDesktopSession {
     }
 
     @ObservationIgnored private var sizeTransitionTimeout: Task<Void, Never>?
+    @ObservationIgnored private var hadLiveRefit = false
 
     /// 那台 Mac 能不能把正在看的窗口保持在最前。
     var supportsWindowFront: Bool { client.supportsDesktopWindowFront }
@@ -425,21 +426,29 @@ final class RemoteDesktopSession {
     ///
     /// `allowInitialFit` 为 true（原生无边框单窗口模式）时，即使开流时未传 `windowFit`，拖动本地窗口四边也会直接
     /// 经 `desktopWindowRefit`（59 号）不断流热调远端窗口大小。
-    func refitWindow(to size: CGSize, allowInitialFit: Bool = false) async {
+    func refitWindow(to size: CGSize, allowInitialFit: Bool = false, live: Bool = false) async {
         let baseline: CGSize? = windowFit ?? (allowInitialFit ? info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) } : nil)
-        let threshold: CGFloat = allowInitialFit ? 4 : 8
+        let threshold: CGFloat = live ? 2 : (allowInitialFit ? 4 : 8)
+        let forceFinalRetune = !live && hadLiveRefit
         guard windowID != nil, let current = baseline, size.width >= 200, size.height >= 150,
-              abs(current.width - size.width) >= threshold || abs(current.height - size.height) >= threshold else { return }
-        // 新的 Mac：不停流，请它原地换（改窗口大小、改采集参数、重建编码器），画面接着来，新的点尺寸和像素数随
-        // `desktopGeometry` 到。省掉停流再开的来回和重开采集的一百多毫秒。老 Mac 照旧停流再开。
+              forceFinalRetune || abs(current.width - size.width) >= threshold || abs(current.height - size.height) >= threshold else { return }
+        // 新的 Mac：不停流，请它原地换（拖拽进行中 live=true 走 1–2ms 零冻结快调；松手 live=false 触发一次 2× 原生 Retina retarget）。
         if client.supportsDesktopWindowRefit, state == .streaming, !awaitingFirstFrame, let attachment {
             windowFit = size
-            beginSizeTransition()
+            if live {
+                hadLiveRefit = true
+            } else {
+                hadLiveRefit = false
+                beginSizeTransition()
+            }
             attachment.link.send(RemoteMessage(.desktopWindowRefit, channel: attachment.channel, payload: RemoteJSON.encode(
-                RemoteDesktopFit(width: size.width, height: size.height))))
+                RemoteDesktopFit(width: size.width, height: size.height, live: live ? true : nil))))
             return
         }
-        await switchWindow(to: windowID, fit: size)
+        if !live {
+            hadLiveRefit = false
+            await switchWindow(to: windowID, fit: size)
+        }
     }
 
     /// 那台 Mac 的 uTerm 支不支持只看一个窗口。

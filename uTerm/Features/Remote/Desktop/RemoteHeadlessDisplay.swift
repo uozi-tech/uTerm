@@ -639,6 +639,19 @@ enum RemoteWindowStage {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    /// 拖拽改尺寸进行中的零休眠快调：直接在窗口当前屏幕按 `inPlaceFrame` 单次下发 AX 尺寸，
+    /// 不建/换虚拟屏、不等 `settle()`，让 SCStream 在下一帧 VSync 零冻结直出。
+    static func quickFit(id: UInt32, size fit: CGSize) async -> CGRect? {
+        guard let entry = RemoteDesktopWindows.entry(id: id) else { return nil }
+        let visible = visibleFrame(around: entry.bounds)
+        let target = visible.map { inPlaceFrame(window: entry.bounds, fit: fit, visible: $0) }
+            ?? CGRect(origin: entry.bounds.origin, size: CGSize(width: fit.width.rounded(), height: fit.height.rounded()))
+        let moves = target.origin != entry.bounds.origin
+        return await Task.detached(priority: .userInteractive) {
+            RemoteDesktopWindows.quickResize(id: id, frame: target, moves: moves)
+        }.value
+    }
+
     /// 把窗口调成 `fit`（点）：屏幕放得下就原地调；放不下就挪到虚拟屏上再调。返回动它之前的位置，没动返回 nil。
     static func fit(id: UInt32, size fit: CGSize) async -> CGRect? {
         guard let entry = RemoteDesktopWindows.entry(id: id) else { return nil }

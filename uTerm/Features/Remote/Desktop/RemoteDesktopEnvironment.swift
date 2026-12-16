@@ -66,6 +66,8 @@ struct RemoteDesktopEnvironment {
     var windowAppIsFront: @MainActor (_ id: UInt32) -> Bool = { _ in true }
     /// 把窗口调成这么大（点，要「辅助功能」授权）。返回改之前的位置，没改返回 nil。
     var fitWindow: @MainActor (_ id: UInt32, _ size: CGSize) async -> CGRect? = { _, _ in nil }
+    /// 拖拽改尺寸进行中的零休眠快调路径（单次 AXSize，不等待动画停稳也不触发采集重配）；nil 时回退 `fitWindow`。
+    var liveFitWindow: (@MainActor (_ id: UInt32, _ size: CGSize) async -> CGRect?)? = nil
     /// 把调过大小的窗口放回原来的位置和大小。放回去了（或窗口没了）返回 true，改不动返回 false。
     var restoreWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> Bool = { _, _ in true }
     /// 只看一个窗口时取其所属 App 名称、远端 PID 与 128px PNG 图标（供主控端原生菜单栏与独立 Dock 代理进程用）。
@@ -170,6 +172,7 @@ struct RemoteDesktopEnvironment {
             windowAppIsFront: { id in RemoteDesktopWindows.appIsFront(id: id) },
             // 屏幕放得下就原地调；放不下先挪到虚拟屏上（`RemoteWindowStage`）。还原时放回原处，虚拟屏随后拆掉。
             fitWindow: { id, size in await RemoteWindowStage.fit(id: id, size: size) },
+            liveFitWindow: { id, size in await RemoteWindowStage.quickFit(id: id, size: size) },
             restoreWindow: { id, frame in
                 let done = await Task.detached { RemoteDesktopWindows.restore(id: id, frame: frame) }.value
                 RemoteWindowStage.restored(id: id)

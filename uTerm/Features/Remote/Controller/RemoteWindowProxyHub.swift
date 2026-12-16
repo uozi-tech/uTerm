@@ -758,7 +758,14 @@ final class RemoteWindowProxyHub {
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated {
                                 guard let session = proxy?.windows[windowID]?.session else { return }
-                                Task { await session.refitWindow(to: CGSize(width: geom.displayWidth, height: geom.displayHeight), allowInitialFit: true) }
+                                let isLive = geom.live == true
+                                Task {
+                                    await session.refitWindow(
+                                        to: CGSize(width: geom.displayWidth, height: geom.displayHeight),
+                                        allowInitialFit: true,
+                                        live: isLive
+                                    )
+                                }
                             }
                         }
                     }

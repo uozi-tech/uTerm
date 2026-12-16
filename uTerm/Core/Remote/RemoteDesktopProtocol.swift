@@ -91,10 +91,11 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
     var virtualDisplay: Bool? = nil
 }
 
-/// 一个点尺寸。
+/// 一个点尺寸。`live == true` 表示用户正在持续拖拽边框：被控端走零冻结快速调窗路径，仅在松手（`live != true`）时重建采集尺寸到原生 2× Retina。
 nonisolated struct RemoteDesktopFit: Codable, Equatable, Sendable {
     var width: Double
     var height: Double
+    var live: Bool? = nil
 }
 
 /// Mac → 主控端：光标此刻的样子（I 形、调整大小的箭头…）。图是 PNG，尺寸与热点都按点算。

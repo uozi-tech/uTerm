@@ -310,6 +310,18 @@ nonisolated enum RemoteDesktopWindows {
     /// 比这小的尺寸不接受（主控端报错了、或画布还没量出来）。
     static let minimumFit = CGSize(width: 200, height: 150)
 
+    /// 拖拽改尺寸进行中的零休眠快调：单次写入 AX 尺寸（必要时连同位置），不等 `settle()` 动画停稳也不重试，
+    /// 耗时 ~1–2 ms，由正在跑的 SCStream 下一帧 VSync 直接带出新画面与 `contentFraction`。
+    static func quickResize(id: UInt32, frame target: CGRect, moves: Bool) -> CGRect? {
+        guard target.width >= minimumFit.width, target.height >= minimumFit.height,
+              let entry = entry(id: id) else { return nil }
+        let rounded = CGRect(x: target.minX.rounded(), y: target.minY.rounded(),
+                             width: target.width.rounded(), height: target.height.rounded())
+        guard !matches(entry.bounds, rounded) else { return nil }
+        guard setFrame(rounded, of: entry, moves: moves) else { return nil }
+        return entry.bounds
+    }
+
     /// 把窗口改成 `size`（点），左上角不动。返回改之前的位置；没改（本来就这么大、提不动、对方不让改）返回 nil。
     /// App 有最小窗口尺寸时得到的可能比要的大。同步等辅助功能接口，别在主线程上调。
     static func resize(id: UInt32, to size: CGSize) -> CGRect? {

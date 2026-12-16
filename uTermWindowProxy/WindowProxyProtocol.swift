@@ -100,6 +100,7 @@ nonisolated enum WindowProxyWire {
         var contentOriginY: Double? = nil
         var contentFractionW: Double? = nil
         var contentFractionH: Double? = nil
+        var live: Bool? = nil
     }
 
     struct Cursor: Codable, Equatable, Sendable {

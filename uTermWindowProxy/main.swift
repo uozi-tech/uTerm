@@ -110,8 +110,8 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             onBringBack: { [weak self] in
                 self?.bringBackWindowToUTerm(windowID: windowID)
             },
-            onRefit: { [weak self] size in
-                let geom = WindowProxyWire.Geometry(displayWidth: size.width, displayHeight: size.height)
+            onRefit: { [weak self] size, live in
+                let geom = WindowProxyWire.Geometry(displayWidth: size.width, displayHeight: size.height, live: live ? true : nil)
                 if let data = try? JSONEncoder().encode(geom) {
                     self?.send(kind: .refit, windowID: windowID, payload: data)
                 }
@@ -602,7 +602,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     private var lastVisibility: WindowProxyWire.WindowVisibilityDTO?
     private var occlusionObserver: NSObjectProtocol?
 
-    private let onRefit: (CGSize) -> Void
+    private let onRefit: (CGSize, Bool) -> Void
     private let onFocusChanged: (Bool) -> Void
     private let onVisibilityChanged: (WindowProxyWire.WindowVisibilityDTO) -> Void
     private let onUserClosed: () -> Void
@@ -616,7 +616,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          onInput: @escaping (WindowProxyWire.InputEvent) -> Void,
          onPaste: @escaping () -> Void,
          onBringBack: @escaping () -> Void,
-         onRefit: @escaping (CGSize) -> Void,
+         onRefit: @escaping (CGSize, Bool) -> Void,
          onFocusChanged: @escaping (Bool) -> Void,
          onVisibilityChanged: @escaping (WindowProxyWire.WindowVisibilityDTO) -> Void,
          onCycleWindows: @escaping (Bool) -> Void,
@@ -664,7 +664,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         view.onZoom = { [weak self, weak win] in
             win?.zoom(nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
-                self?.emitRefitCurrentSize()
+                self?.emitRefitCurrentSize(live: false)
             }
         }
         win.delegate = self
@@ -770,21 +770,22 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         // 绝不能用 `window.contentLayoutRect.size`（它会扣掉 32 pt 标题栏高度，导致远端窗口矮 32 pt 而被纵向拉窄）。
         let size = canvasView.bounds.size
         guard size.width >= 200, size.height >= 150 else { return }
-        // 前沿 + 60 ms 周期节流（非尾沿防抖）：持续拖拽期间每 60 ms 即时同步给远端，不再拖停才动。
+        // 拖拽进行中按 25 ms（~40 Hz）前沿 + 尾沿节流发 `live: true` 零冻结快调，
+        // 被控端不阻塞采集与编码，SCStream 下一帧 VSync 直接出实时尺寸；松手再发 `live: false` 做一次 2× 原生精修。
         let now = ContinuousClock.now
-        let throttle = Duration.milliseconds(60)
+        let throttle = Duration.milliseconds(25)
         if lastLiveRefitAt == nil || (now - lastLiveRefitAt!) >= throttle {
             liveResizeTimer?.invalidate()
             liveResizeTimer = nil
             lastLiveRefitAt = now
-            emitRefitCurrentSize()
+            emitRefitCurrentSize(live: true)
         } else if liveResizeTimer == nil {
-            liveResizeTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: false) { [weak self] _ in
+            liveResizeTimer = Timer.scheduledTimer(withTimeInterval: 0.025, repeats: false) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.liveResizeTimer = nil
                     self.lastLiveRefitAt = ContinuousClock.now
-                    self.emitRefitCurrentSize()
+                    self.emitRefitCurrentSize(live: true)
                 }
             }
         }
@@ -794,7 +795,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         liveResizeTimer?.invalidate()
         liveResizeTimer = nil
         lastLiveRefitAt = nil
-        emitRefitCurrentSize()
+        emitRefitCurrentSize(live: false)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -808,11 +809,11 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func emitRefitCurrentSize() {
+    private func emitRefitCurrentSize(live: Bool) {
         let size = canvasView.bounds.size
         guard size.width >= 200, size.height >= 150 else { return }
         syncedContentSize = size
-        onRefit(size)
+        onRefit(size, live)
     }
 
     private func emitVisibilityIfChanged() {

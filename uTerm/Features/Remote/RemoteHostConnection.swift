@@ -1510,11 +1510,23 @@ extension RemoteHostConnection {
     private func performWindowRefit(_ fit: RemoteDesktopFit, channel: UInt32) async {
         guard !isClosed, let slot = desktops[channel], let target = slot.windowStream else { return }
         let environment = server.desktopEnvironment
+        let fitSize = CGSize(width: fit.width, height: fit.height)
+        // 拖拽进行中（live == true）走零冻结快路径：
+        // - 不调用 holdForRetarget()（画面流全程保持 60–120 FPS 不冻结）；
+        // - 不调用 settle() 休眠等待，也不触发 SCStream.updateConfiguration / 重建编码器；
+        // - 单次 AXSize（~1–2 ms）后 SCStream 下一个 VSync 自动带出缩放后的实时窗口与 contentFraction，
+        //   等用户松手（live != true）再执行一次完整的原生 2× Retina retarget。
+        if fit.live == true, let liveFit = environment.liveFitWindow {
+            let original = await liveFit(target.windowID, fitSize)
+            if let original, desktopWindowRestores[target.windowID] == nil {
+                desktopWindowRestores[target.windowID] = original
+            }
+            return
+        }
         let clock = ContinuousClock()
         let started = clock.now
-        // 改窗口大小到新尺寸的第一帧之间的过渡画面一张都不送，主控端停在上一张上，等新的到了一次换完。
+        // 松手定稿：改窗口大小到新尺寸的第一帧之间的过渡画面一张都不送，主控端停在上一张上，等原生 2× 锐利新帧一次换完。
         slot.streamer.holdForRetarget()
-        let fitSize = CGSize(width: fit.width, height: fit.height)
         let original = await environment.fitWindow(target.windowID, fitSize)
         // 第一次改它的大小时记下原来的位置，结束时还原到那儿。
         if let original, desktopWindowRestores[target.windowID] == nil {
