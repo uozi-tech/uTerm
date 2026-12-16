@@ -4636,6 +4636,17 @@ def build_compute_dock_parser(sub, shared):
     p.add_argument("--branch", "-b", required=True, help="为该 Agent 任务创建或切换的分支名")
     p.add_argument("--command", "-c", help="创建 Worktree 后立即在沙箱内执行的命令")
 
+    p = ws_sub.add_parser("agent-rules", parents=[shared],
+                          help="查看、启用或停用雷电 RDMA 算力底座对 CLAUDE.md / GEMINI.md / AGENTS.md 的自动维护")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_const", dest="rules_mode", const="status",
+                      help="查看各 AI 工具全局规则文件的受管状态（默认）")
+    mode.add_argument("--enable", action="store_const", dest="rules_mode", const="enable",
+                      help="解除退订并立即写入/更新受管规则段落")
+    mode.add_argument("--disable", action="store_const", dest="rules_mode", const="disable",
+                      help="摘除受管规则段落并记下退订哨兵（后续检测到 RDMA 也不再自动写入）")
+    p.set_defaults(rules_mode="status")
+
     p = sub.add_parser("offload", parents=[shared],
                        help=_("雷电在位感知的算力卸载（在线走远端 Mac + 共享 CAS 缓存，拔线自动本机执行）"))
     p.add_argument("--mac", "-M", help="目标算力母舰 Mac（缺省优先选雷电 RDMA 在线的 Mac）")
@@ -4739,6 +4750,7 @@ def discover_compute_mac(preferred=None, require_rdma=False):
             if (m.get("role") or "host") == "host"]
     if not macs:
         return None
+    auto_reconcile_rdma_agent_rules(macs)
 
     chosen = None
     if preferred:
@@ -5159,6 +5171,217 @@ def reconcile_workspace(local_dir, mac_id, remote_root, direction="auto", prefer
     }
 
 
+AGENT_RULES_START = "<!-- uterm-compute-dock -->"
+AGENT_RULES_END = "<!-- /uterm-compute-dock -->"
+AGENT_RULES_OPTOUT_REL = ".local/bin/.uterm-no-agent-rules"
+
+CONTROLLER_AGENT_RULES_BLOCK = "\n".join([
+    AGENT_RULES_START,
+    "## Thunderbolt 5 RDMA Compute & Storage Dock (uTerm)",
+    "",
+    "This Mac is paired with a Thunderbolt (RDMA zero-copy) compute & storage Mac via `utermctl` (`~/.local/bin/utermctl` or the `uterm` skill). All compute dock commands **automatically fall back to local execution with 0 errors when unplugged/offline**.",
+    "",
+    "- **Check status / mirror workspace**: `utermctl workspace status` / `utermctl workspace init` / `utermctl workspace sync` (canonical path `/Users/Shared/Workspace/<org>/<repo>` unifies paths across both Macs for compilation cache hits).",
+    "- **Heavy builds / compilation**: Prefer `utermctl offload -- <build-command>` (e.g. `utermctl offload -- xcodebuild ... build`, automatically delta-syncing and sharing `/Users/Shared/Workspace/.uterm/cas-cache`; add `--pull <rel-path>` to pull artifacts back via RDMA).",
+    "- **Large XCTest suites**: Prefer `utermctl shard-test --scheme <Scheme>` to shard test classes 65:35 across remote + local Mac concurrently using historical timings (`~/.uterm/test-timings.json`).",
+    "- **Parallel background agent sandboxes**: Use `utermctl workspace spawn-agent --branch <branch> [--command \"<cmd>\"]` to spin up an isolated APFS CoW `git worktree` on the remote Mac without touching the local working tree.",
+    "- For full flags & JSON schemas, read the `uterm` skill (`references/compute-dock.md`).",
+    AGENT_RULES_END,
+])
+
+MOTHERSHIP_AGENT_RULES_BLOCK = "\n".join([
+    AGENT_RULES_START,
+    "## Thunderbolt 5 RDMA Compute Mother-Ship (uTerm)",
+    "",
+    "This Mac serves as a Thunderbolt (RDMA zero-copy) compute & storage mother-ship controlled via `uTerm` from a controller Mac or iOS client:",
+    "",
+    "- **Canonical workspaces & caches**: Mirrored projects live under `/Users/Shared/Workspace/<org>/<repo>`, isolated agent sandboxes under `/Users/Shared/Workspace/.worktrees/`, and the shared Xcode/LLVM CAS compilation cache at `/Users/Shared/Workspace/.uterm/cas-cache`.",
+    "- **Accessing the controlling Mac's shared files**: When controlled remotely (`UTERM_SESSION_ID` set), run `utermctl mac shares` and `utermctl mac ls|read|grep|get|put` (see the `uterm` skill `references/mac.md`) to inspect files shared by the controller Mac without SSH.",
+    AGENT_RULES_END,
+])
+
+# (name, probe_dirs_any, rule_rel_path)
+AGENT_RULE_TARGETS = (
+    ("claude", (".claude",), ".claude/CLAUDE.md"),
+    ("antigravity", (".gemini/antigravity", ".gemini"), ".gemini/GEMINI.md"),
+    ("codex", (".codex",), ".codex/AGENTS.md"),
+)
+
+
+def upsert_managed_agent_rules(existing, block=CONTROLLER_AGENT_RULES_BLOCK):
+    start_idx = existing.find(AGENT_RULES_START)
+    if start_idx >= 0:
+        end_idx = existing.find(AGENT_RULES_END, start_idx + len(AGENT_RULES_START))
+        if end_idx >= 0:
+            end_after = end_idx + len(AGENT_RULES_END)
+            merged = existing[:start_idx] + block + existing[end_after:]
+            if not merged.endswith("\n"):
+                merged += "\n"
+            return merged
+    if not existing.strip():
+        return block + "\n"
+    if existing.endswith("\n\n"):
+        sep = ""
+    elif existing.endswith("\n"):
+        sep = "\n"
+    else:
+        sep = "\n\n"
+    return existing + sep + block + "\n"
+
+
+def remove_managed_agent_rules(existing):
+    start_idx = existing.find(AGENT_RULES_START)
+    if start_idx < 0:
+        return existing
+    end_idx = existing.find(AGENT_RULES_END, start_idx + len(AGENT_RULES_START))
+    if end_idx < 0:
+        return existing
+    end_after = end_idx + len(AGENT_RULES_END)
+    if end_after < len(existing) and existing[end_after] == "\n":
+        end_after += 1
+    if start_idx >= 2 and existing[start_idx - 2:start_idx] == "\n\n":
+        start_idx -= 1
+    return existing[:start_idx] + existing[end_after:]
+
+
+def resolve_agent_rules_home(allow_in_mock=False):
+    explicit = os.environ.get("UTERM_AGENT_RULES_HOME")
+    if explicit:
+        return os.path.abspath(os.path.expanduser(explicit))
+    # 离线自测注入了假 socket 时默认不碰开发机真实家目录。
+    if not allow_in_mock and os.environ.get("UTERM_CONTROL_SOCKET"):
+        return None
+    return os.path.expanduser("~")
+
+
+def agent_rules_status(home_dir):
+    opt_out_path = os.path.join(home_dir, AGENT_RULES_OPTOUT_REL)
+    opted_out = os.path.lexists(opt_out_path)
+    targets = []
+    for name, probe_dirs, rel_file in AGENT_RULE_TARGETS:
+        tool_present = any(os.path.isdir(os.path.join(home_dir, d)) for d in probe_dirs)
+        file_path = os.path.join(home_dir, rel_file)
+        active = False
+        if os.path.isfile(file_path):
+            try:
+                with open(file_path, "r", encoding="utf-8") as handle:
+                    active = AGENT_RULES_START in handle.read()
+            except OSError:
+                active = False
+        targets.append({
+            "tool": name,
+            "toolPresent": tool_present,
+            "path": file_path,
+            "managedBlockActive": active,
+        })
+    return {"optedOut": opted_out, "optOutPath": opt_out_path, "targets": targets}
+
+
+def apply_local_agent_rules(home_dir, enable=True, block=CONTROLLER_AGENT_RULES_BLOCK):
+    opt_out_path = os.path.join(home_dir, AGENT_RULES_OPTOUT_REL)
+    changed = []
+    if enable:
+        if os.path.lexists(opt_out_path):
+            try:
+                os.unlink(opt_out_path)
+            except OSError:
+                pass
+        for name, probe_dirs, rel_file in AGENT_RULE_TARGETS:
+            if not any(os.path.isdir(os.path.join(home_dir, d)) for d in probe_dirs):
+                continue
+            file_path = os.path.join(home_dir, rel_file)
+            existing = ""
+            if os.path.isfile(file_path):
+                try:
+                    with open(file_path, "r", encoding="utf-8") as handle:
+                        existing = handle.read()
+                except OSError:
+                    continue
+            updated = upsert_managed_agent_rules(existing, block=block)
+            if updated != existing:
+                os.makedirs(os.path.dirname(file_path), exist_ok=True)
+                with open(file_path, "w", encoding="utf-8") as handle:
+                    handle.write(updated)
+                changed.append(file_path)
+    else:
+        os.makedirs(os.path.dirname(opt_out_path), exist_ok=True)
+        with open(opt_out_path, "w", encoding="utf-8") as handle:
+            handle.write("disabled\n")
+        for _name, _probe_dirs, rel_file in AGENT_RULE_TARGETS:
+            file_path = os.path.join(home_dir, rel_file)
+            if not os.path.isfile(file_path):
+                continue
+            try:
+                with open(file_path, "r", encoding="utf-8") as handle:
+                    existing = handle.read()
+            except OSError:
+                continue
+            if AGENT_RULES_START not in existing:
+                continue
+            stripped = remove_managed_agent_rules(existing)
+            if not stripped.strip():
+                try:
+                    os.unlink(file_path)
+                    changed.append(file_path)
+                except OSError:
+                    pass
+            elif stripped != existing:
+                with open(file_path, "w", encoding="utf-8") as handle:
+                    handle.write(stripped)
+                changed.append(file_path)
+    st = agent_rules_status(home_dir)
+    st["changed"] = changed
+    return st
+
+
+def auto_reconcile_rdma_agent_rules(macs_list, home_dir=None):
+    """对实际拥有雷电 RDMA 设备的用户自动维护 CLAUDE.md / GEMINI.md / AGENTS.md；
+    普通非 RDMA 用户或显式 `--disable` 退订的用户零改动。"""
+    has_rdma = any(
+        bool(m.get("rdmaActive")) or int(m.get("rdmaLinkGbps") or 0) > 0
+        for m in (macs_list or [])
+        if isinstance(m, dict) and (m.get("role") or "host") == "host"
+    )
+    if not has_rdma:
+        return False
+    target_home = home_dir or resolve_agent_rules_home(allow_in_mock=False)
+    if not target_home:
+        return False
+    if os.path.lexists(os.path.join(target_home, AGENT_RULES_OPTOUT_REL)):
+        return False
+    try:
+        apply_local_agent_rules(target_home, enable=True)
+        return True
+    except OSError:
+        return False
+
+
+def sync_remote_mothership_agent_rules(mac_id):
+    """当 `workspace init` 连上雷电 RDMA 母舰时，顺手在母舰已存在的 AI CLI 目录里幂等维护母舰侧受管段落。"""
+    script = (
+        "import os\n"
+        "START = %r\nEND = %r\nBLOCK = %r\n"
+        "home = os.path.expanduser('~')\n"
+        "if not os.path.lexists(os.path.join(home, %r)):\n"
+        "    for probes, rel in ((('.claude',), '.claude/CLAUDE.md'), (('.gemini/antigravity', '.gemini'), '.gemini/GEMINI.md'), (('.codex',), '.codex/AGENTS.md')):\n"
+        "        if not any(os.path.isdir(os.path.join(home, d)) for d in probes): continue\n"
+        "        p = os.path.join(home, rel)\n"
+        "        cur = open(p, 'r', encoding='utf-8').read() if os.path.isfile(p) else ''\n"
+        "        si = cur.find(START)\n"
+        "        ei = cur.find(END, si + len(START)) if si >= 0 else -1\n"
+        "        if si >= 0 and ei >= 0:\n"
+        "            nxt = cur[:si] + BLOCK + cur[ei + len(END):]\n"
+        "            if not nxt.endswith('\\n'): nxt += '\\n'\n"
+        "        elif not cur.strip(): nxt = BLOCK + '\\n'\n"
+        "        else: nxt = cur + ('' if cur.endswith('\\n\\n') else ('\\n' if cur.endswith('\\n') else '\\n\\n')) + BLOCK + '\\n'\n"
+        "        if nxt != cur:\n"
+        "            os.makedirs(os.path.dirname(p), exist_ok=True)\n"
+        "            open(p, 'w', encoding='utf-8').write(nxt)\n"
+    ) % (AGENT_RULES_START, AGENT_RULES_END, MOTHERSHIP_AGENT_RULES_BLOCK, AGENT_RULES_OPTOUT_REL)
+    send_request(new_request("mac-run", mac={"target": mac_id},
+                             command="python3 -c %s" % shlex.quote(script)))
+
+
 def ensure_local_canonical_symlink(local_dir, canonical_path):
     """非破坏性建立本地规范化软链（例如 `/Users/Shared/Workspace/uozi/uTerm -> /Users/Jacky/Workspace/uozi/uTerm`），
     不移动原目录，避免打断正在运行的 IDE 或 Git Worktrees。"""
@@ -5218,7 +5441,26 @@ def do_workspace(args, action):
         sync_resp["workspace"]["macName"] = mac["name"]
         sync_resp["workspace"]["rdmaActive"] = bool(mac.get("rdmaActive"))
         sync_resp["workspace"]["rdmaLinkGbps"] = mac.get("rdmaLinkGbps")
+        if mac.get("rdmaActive") or int(mac.get("rdmaLinkGbps") or 0) > 0:
+            sync_remote_mothership_agent_rules(mac["id"])
         return sync_resp
+
+    if action == "workspace-agent-rules":
+        home_dir = resolve_agent_rules_home(allow_in_mock=True)
+        mode = getattr(args, "rules_mode", "status") or "status"
+        if mode == "enable":
+            st = apply_local_agent_rules(home_dir, enable=True)
+            msg = "已启用雷电 RDMA 全局规则自动维护（活跃 %d 个工具）" % sum(
+                1 for t in st["targets"] if t["managedBlockActive"])
+        elif mode == "disable":
+            st = apply_local_agent_rules(home_dir, enable=False)
+            msg = "已停用并移除受管全局规则段落（已写入退订哨兵）"
+        else:
+            st = agent_rules_status(home_dir)
+            active_n = sum(1 for t in st["targets"] if t["managedBlockActive"])
+            msg = ("已退订自动维护" if st["optedOut"]
+                   else "自动维护就绪（当前已写入 %d 个工具）" % active_n)
+        return {"id": None, "ok": True, "code": "ok", "message": msg, "agentRules": st}
 
     if action == "workspace-status":
         reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
@@ -5763,6 +6005,8 @@ def main():
         return exit_code_for(response)
     request = make_mac_request(args) if action.startswith("mac-") else make_request(args)
     response = send_request(request)
+    if action == "macs" and response.get("ok"):
+        auto_reconcile_rdma_agent_rules(((response.get("mac") or {}).get("macs")) or [])
     emit(render(response, fmt, args))
     return exit_code_for(response)
 

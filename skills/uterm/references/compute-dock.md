@@ -4,6 +4,14 @@
 
 也可以从终端环境变量快速识别：在 uTerm 打开的本机终端里默认带有 `UTERM_COMPUTE_DOCK=1`，本机存在活跃雷电 RDMA 端口时额外带有 `UTERM_RDMA_DEVICE`（如 `rdma_en2`）与 `UTERM_RDMA_GBPS`（如 `80`）。
 
+对于检测到雷电 RDMA 激活的用户，`uTerm.app` 与 `utermctl` 会自动在已安装工具的全局规则文件（`~/.claude/CLAUDE.md`、`~/.gemini/GEMINI.md`、`~/.codex/AGENTS.md`）中幂等维护 `<!-- uterm-compute-dock -->` 受管段落（未启用过 RDMA 的普通 SSH 用户零写入）。用户也可随时手动查看、开启或退订自动维护：
+
+```sh
+"$UTERMCTL" workspace agent-rules --status
+"$UTERMCTL" workspace agent-rules --enable
+"$UTERMCTL" workspace agent-rules --disable
+```
+
 ## 1. 先查看在线算力母舰状态
 
 ```sh

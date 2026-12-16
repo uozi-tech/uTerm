@@ -352,6 +352,9 @@ nonisolated extension SkillInstaller {
                 }
             }
             removeLegacySourceIfUnused(installers: installers)
+            if UserDefaults.standard.bool(forKey: ComputeDockRulesInstaller.hasActivatedRDMADefaultsKey) {
+                ComputeDockRulesInstaller().reconcileAll(rdmaEligible: true)
+            }
         }
     }
 
@@ -528,5 +531,157 @@ nonisolated struct BinLinkInstaller: Sendable {
         case .conflict(let reason):
             throw SkillInstallError.failed(String(localized: "未删除（\(reason)）"))
         }
+    }
+}
+
+// MARK: - 雷电 RDMA 算力底座全局规则自动维护
+
+/// 为实际启用过雷电 RDMA 的用户自动在已安装 uTerm 技能的 AI CLI 全局规则文件
+/// （`~/.claude/CLAUDE.md`、`~/.gemini/GEMINI.md`、`~/.codex/AGENTS.md`）中维护受管段落。
+///
+/// 严守三条边界：
+/// 1. **非 RDMA 用户零打扰**：未激活过雷电 RDMA（`rdmaEligible == false`）时绝不创建或修改任何文件；
+/// 2. **尊重工具安装选择与显式退订**：只对「已安装 `uterm` 技能」的 target 维护；若存在退订哨兵
+///    `~/.local/bin/.uterm-no-agent-rules`（由 `utermctl workspace agent-rules --disable` 建立）则跳过；
+/// 3. **只改受管标记内部**：用 `<!-- uterm-compute-dock -->` … `<!-- /uterm-compute-dock -->` 包裹，
+///    用户的其它规则一字不动；卸载某工具的 uTerm 技能时自动摘除该段落（文件若因此变空则顺手删掉空文件）。
+nonisolated struct ComputeDockRulesInstaller: Sendable {
+    static let hasActivatedRDMADefaultsKey = "skills.hasActivatedRDMA"
+    static let optOutRelativePath = ".local/bin/.uterm-no-agent-rules"
+    static let startMarker = "<!-- uterm-compute-dock -->"
+    static let endMarker = "<!-- /uterm-compute-dock -->"
+
+    static let controllerBlock: String = [
+        startMarker,
+        "## Thunderbolt 5 RDMA Compute & Storage Dock (uTerm)",
+        "",
+        "This Mac is paired with a Thunderbolt (RDMA zero-copy) compute & storage Mac via `utermctl` (`~/.local/bin/utermctl` or the `uterm` skill). All compute dock commands **automatically fall back to local execution with 0 errors when unplugged/offline**.",
+        "",
+        "- **Check status / mirror workspace**: `utermctl workspace status` / `utermctl workspace init` / `utermctl workspace sync` (canonical path `/Users/Shared/Workspace/<org>/<repo>` unifies paths across both Macs for compilation cache hits).",
+        "- **Heavy builds / compilation**: Prefer `utermctl offload -- <build-command>` (e.g. `utermctl offload -- xcodebuild ... build`, automatically delta-syncing and sharing `/Users/Shared/Workspace/.uterm/cas-cache`; add `--pull <rel-path>` to pull artifacts back via RDMA).",
+        "- **Large XCTest suites**: Prefer `utermctl shard-test --scheme <Scheme>` to shard test classes 65:35 across remote + local Mac concurrently using historical timings (`~/.uterm/test-timings.json`).",
+        "- **Parallel background agent sandboxes**: Use `utermctl workspace spawn-agent --branch <branch> [--command \"<cmd>\"]` to spin up an isolated APFS CoW `git worktree` on the remote Mac without touching the local working tree.",
+        "- For full flags & JSON schemas, read the `uterm` skill (`references/compute-dock.md`).",
+        endMarker,
+    ].joined(separator: "\n")
+
+    let homeDirectoryURL: URL
+    let bundleURL: URL
+
+    init(
+        homeDirectoryURL: URL = SkillTarget.realHomeDirectoryURL,
+        bundleURL: URL = Bundle.main.bundleURL
+    ) {
+        self.homeDirectoryURL = homeDirectoryURL.standardizedFileURL
+        self.bundleURL = bundleURL.standardizedFileURL
+    }
+
+    var optOutFileURL: URL {
+        homeDirectoryURL.appending(path: Self.optOutRelativePath).standardizedFileURL
+    }
+
+    var isOptedOut: Bool {
+        SkillInstaller.fileType(at: optOutFileURL) != nil
+    }
+
+    /// 首次或再次检测到雷电 RDMA 激活时由主程序调用：记下资格并在后台幂等对齐全部已安装工具的规则段落。
+    static func noteRDMAActivated(
+        defaults: UserDefaults = .standard,
+        isInstalled: Bool = AppInstallLocation.isCurrentInstalled
+    ) {
+        let firstTime = !defaults.bool(forKey: hasActivatedRDMADefaultsKey)
+        if firstTime {
+            defaults.set(true, forKey: hasActivatedRDMADefaultsKey)
+        }
+        guard isInstalled else { return }
+        Task.detached(priority: .utility) {
+            ComputeDockRulesInstaller().reconcileAll(rdmaEligible: true)
+        }
+    }
+
+    func reconcileAll(rdmaEligible: Bool) {
+        guard rdmaEligible, !isOptedOut else { return }
+        for target in SkillTarget.allCases {
+            try? reconcile(target: target, rdmaEligible: rdmaEligible)
+        }
+    }
+
+    func reconcile(target: SkillTarget, rdmaEligible: Bool) throws {
+        guard rdmaEligible, !isOptedOut,
+              let fileURL = target.globalInstructionFileURL(homeDirectoryURL: homeDirectoryURL)
+        else { return }
+        let uTermSkill = SkillInstaller(
+            definition: .uTerm, homeDirectoryURL: homeDirectoryURL, bundleURL: bundleURL)
+        guard uTermSkill.isToolPresent(target), uTermSkill.status(for: target) == .installed else {
+            return
+        }
+        let existing = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+        let updated = Self.upsertingBlock(Self.controllerBlock, into: existing)
+        guard updated != existing else { return }
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try updated.write(to: fileURL, atomically: true, encoding: .utf8)
+    }
+
+    func remove(target: SkillTarget) throws {
+        guard let fileURL = target.globalInstructionFileURL(homeDirectoryURL: homeDirectoryURL),
+              SkillInstaller.fileType(at: fileURL) == S_IFREG,
+              let existing = try? String(contentsOf: fileURL, encoding: .utf8),
+              existing.contains(Self.startMarker)
+        else { return }
+        let stripped = Self.removingBlock(from: existing)
+        if stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try? FileManager.default.removeItem(at: fileURL)
+        } else if stripped != existing {
+            try stripped.write(to: fileURL, atomically: true, encoding: .utf8)
+        }
+    }
+
+    static func upsertingBlock(_ block: String, into existing: String) -> String {
+        if let startRange = existing.range(of: startMarker),
+           let endRange = existing.range(of: endMarker, range: startRange.upperBound..<existing.endIndex) {
+            var copy = existing
+            copy.replaceSubrange(startRange.lowerBound..<endRange.upperBound, with: block)
+            if !copy.hasSuffix("\n") { copy.append("\n") }
+            return copy
+        }
+        if existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return block + "\n"
+        }
+        let separator: String
+        if existing.hasSuffix("\n\n") {
+            separator = ""
+        } else if existing.hasSuffix("\n") {
+            separator = "\n"
+        } else {
+            separator = "\n\n"
+        }
+        return existing + separator + block + "\n"
+    }
+
+    static func removingBlock(from existing: String) -> String {
+        guard let startRange = existing.range(of: startMarker),
+              let endRange = existing.range(of: endMarker, range: startRange.upperBound..<existing.endIndex)
+        else { return existing }
+        var lower = startRange.lowerBound
+        var upper = endRange.upperBound
+        if upper < existing.endIndex, existing[upper] == "\n" {
+            upper = existing.index(after: upper)
+        }
+        while lower > existing.startIndex {
+            let prev = existing.index(before: lower)
+            if existing[prev] == "\n" {
+                // 最多吞掉追加段落前多出来的一个空行，保留前文原本的结尾换行。
+                if prev > existing.startIndex, existing[existing.index(before: prev)] == "\n" {
+                    lower = prev
+                }
+                break
+            } else {
+                break
+            }
+        }
+        var copy = existing
+        copy.removeSubrange(lower..<upper)
+        return copy
     }
 }

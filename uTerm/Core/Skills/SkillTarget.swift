@@ -72,6 +72,21 @@ nonisolated enum SkillTarget: String, CaseIterable, Sendable {
         }
     }
 
+    /// 该工具每次会话自动加载的全局常驻规则文件（没有统一单文件约定的工具回 nil）。
+    /// 供雷电 RDMA 算力底座激活后自动维护 `<!-- uterm-compute-dock -->` 受管段落。
+    func globalInstructionFileURL(homeDirectoryURL: URL) -> URL? {
+        switch self {
+        case .claude:
+            homeDirectoryURL.appending(path: ".claude/CLAUDE.md").standardizedFileURL
+        case .antigravity:
+            homeDirectoryURL.appending(path: ".gemini/GEMINI.md").standardizedFileURL
+        case .codex:
+            homeDirectoryURL.appending(path: ".codex/AGENTS.md").standardizedFileURL
+        case .cursor, .codebuddy:
+            nil
+        }
+    }
+
     /// **真实**的用户家目录。
     ///
     /// Release 构建开了沙盒，`NSHomeDirectory()` 与

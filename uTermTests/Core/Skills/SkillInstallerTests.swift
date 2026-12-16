@@ -730,4 +730,91 @@ final class SkillInstallerTests: XCTestCase {
         XCTAssertEqual(model.binLinkStatus, .notInstalled)
         XCTAssertFalse(FileManager.default.fileExists(atPath: link.linkURL.path))
     }
+
+    // MARK: - 雷电 RDMA 全局规则自动维护（CLAUDE.md / GEMINI.md / AGENTS.md）
+
+    private func computeDockRulesInstaller(bundle: URL? = nil) -> ComputeDockRulesInstaller {
+        ComputeDockRulesInstaller(homeDirectoryURL: home, bundleURL: bundle ?? appBundle)
+    }
+
+    /// 普通用户（从未激活过雷电 RDMA）：即使装全了技能，也绝不创建或改动 CLAUDE.md / GEMINI.md / AGENTS.md。
+    func testComputeDockRulesAreUntouchedForNonRDMAUsers() throws {
+        for target in [SkillTarget.claude, .antigravity, .codex] {
+            try makeToolDirectory(target)
+            try installer().install(target: target)
+        }
+
+        computeDockRulesInstaller().reconcileAll(rdmaEligible: false)
+
+        for target in [SkillTarget.claude, .antigravity, .codex] {
+            let fileURL = try XCTUnwrap(target.globalInstructionFileURL(homeDirectoryURL: home))
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: fileURL.path),
+                "非 RDMA 用户不应生成 \(fileURL.lastPathComponent)"
+            )
+        }
+    }
+
+    /// RDMA 用户：只对已安装 `uterm` 技能的工具写入受管段落，100% 保留用户原有上下文且重复执行幂等。
+    func testComputeDockRulesReconcilePreservesUserRulesAndSkipsUninstalledTools() throws {
+        try makeToolDirectory(.claude)
+        try makeToolDirectory(.antigravity)
+        try makeToolDirectory(.codex)
+        // 只给 Claude 与 Antigravity 装上 uterm 技能，Codex 保持未安装。
+        try installer().install(target: .claude)
+        try installer().install(target: .antigravity)
+
+        let claudeFile = try XCTUnwrap(SkillTarget.claude.globalInstructionFileURL(homeDirectoryURL: home))
+        try "# User Custom Header\n\nAlways reply in Chinese.\n".write(
+            to: claudeFile, atomically: true, encoding: .utf8
+        )
+
+        let rules = computeDockRulesInstaller()
+        rules.reconcileAll(rdmaEligible: true)
+
+        let claudeOnce = try String(contentsOf: claudeFile, encoding: .utf8)
+        XCTAssertTrue(claudeOnce.contains("# User Custom Header"))
+        XCTAssertTrue(claudeOnce.contains("Always reply in Chinese."))
+        XCTAssertTrue(claudeOnce.contains(ComputeDockRulesInstaller.startMarker))
+        XCTAssertTrue(claudeOnce.contains(ComputeDockRulesInstaller.endMarker))
+
+        // 幂等：重复对齐字节不变
+        rules.reconcileAll(rdmaEligible: true)
+        XCTAssertEqual(try String(contentsOf: claudeFile, encoding: .utf8), claudeOnce)
+
+        // Antigravity 原先没有 GEMINI.md，自动建出
+        let geminiFile = try XCTUnwrap(SkillTarget.antigravity.globalInstructionFileURL(homeDirectoryURL: home))
+        XCTAssertTrue(try String(contentsOf: geminiFile, encoding: .utf8)
+            .contains(ComputeDockRulesInstaller.startMarker))
+
+        // Codex 未装 uterm 技能，绝不写入 AGENTS.md
+        let codexFile = try XCTUnwrap(SkillTarget.codex.globalInstructionFileURL(homeDirectoryURL: home))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: codexFile.path))
+
+        // 卸载技能：只摘除受管段落，用户原有内容原封不动；纯受管生成的空文件顺手删干净
+        try rules.remove(target: .claude)
+        let claudeAfterRemove = try String(contentsOf: claudeFile, encoding: .utf8)
+        XCTAssertFalse(claudeAfterRemove.contains(ComputeDockRulesInstaller.startMarker))
+        XCTAssertEqual(claudeAfterRemove, "# User Custom Header\n\nAlways reply in Chinese.\n")
+
+        try rules.remove(target: .antigravity)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: geminiFile.path))
+    }
+
+    /// 用户通过 `utermctl workspace agent-rules --disable` 写下退订哨兵后，主程序即使检测到 RDMA 也绝不再写。
+    func testComputeDockRulesRespectOptOutSentinel() throws {
+        try makeToolDirectory(.claude)
+        try installer().install(target: .claude)
+
+        let rules = computeDockRulesInstaller()
+        try FileManager.default.createDirectory(
+            at: rules.optOutFileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try "disabled\n".write(to: rules.optOutFileURL, atomically: true, encoding: .utf8)
+
+        rules.reconcileAll(rdmaEligible: true)
+
+        let claudeFile = try XCTUnwrap(SkillTarget.claude.globalInstructionFileURL(homeDirectoryURL: home))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: claudeFile.path))
+    }
 }

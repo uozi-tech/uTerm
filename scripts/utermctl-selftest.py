@@ -1792,6 +1792,67 @@ def exercise_compute_dock(root):
     equal((parsed.get("offload") or {}).get("mode"), "local", "拔线离线时 offload 自动退回 local 模式")
     equal(((parsed.get("result") or {}).get("output") or "").strip(), "fallback-ok", "本机回退输出一致")
 
+    # 6) CLAUDE.md / GEMINI.md / AGENTS.md 仅对 RDMA 用户自动启用 + 退订哨兵保护
+    fake_home = os.path.join(root, "rdma-rules-home")
+    os.makedirs(os.path.join(fake_home, ".claude"), exist_ok=True)
+    os.makedirs(os.path.join(fake_home, ".gemini", "antigravity"), exist_ok=True)
+    claude_md = os.path.join(fake_home, ".claude", "CLAUDE.md")
+    gemini_md = os.path.join(fake_home, ".gemini", "GEMINI.md")
+    codex_md = os.path.join(fake_home, ".codex", "AGENTS.md")
+    with open(claude_md, "w", encoding="utf-8") as handle:
+        handle.write("# My Custom Rules\nKeep commits atomic.\n")
+
+    # 非 RDMA 设备列表：零写入
+    equal(client.auto_reconcile_rdma_agent_rules(
+        [{"id": "m1", "name": "Office Mini", "role": "host", "connected": True, "rdmaActive": False}],
+        home_dir=fake_home,
+    ), False, "非 RDMA 设备不触发全局规则写入")
+    with open(claude_md, "r", encoding="utf-8") as handle:
+        check(client.AGENT_RULES_START not in handle.read(), "非 RDMA 用户 CLAUDE.md 原封不动")
+    check(not os.path.exists(gemini_md), "非 RDMA 用户不创建 GEMINI.md")
+
+    # 出现 RDMA 设备：自动注入受管块，保留用户自定义内容，未安装的工具（.codex 不存在）不创建
+    equal(client.auto_reconcile_rdma_agent_rules(
+        [{"id": "m2", "name": "Mac Studio", "role": "host", "rdmaActive": True, "rdmaLinkGbps": 80}],
+        home_dir=fake_home,
+    ), True, "检测到 RDMA 设备时自动维护全局规则")
+    with open(claude_md, "r", encoding="utf-8") as handle:
+        c_text = handle.read()
+    check("# My Custom Rules\nKeep commits atomic." in c_text and client.AGENT_RULES_START in c_text,
+          "RDMA 自动维护保留用户原有 CLAUDE.md 内容并追加受管块")
+    check(os.path.isfile(gemini_md), "已存在 .gemini/antigravity 时自动维护 GEMINI.md")
+    check(not os.path.exists(codex_md), "未装 .codex 时不凭空创建 AGENTS.md")
+
+    # CLI `workspace agent-rules --disable` 摘除受管块并写下退订哨兵，后续 RDMA 探测不再打扰
+    rules_env = dict(env)
+    rules_env["UTERM_AGENT_RULES_HOME"] = fake_home
+    p_dis = REAL_POPEN(
+        [sys.executable, CLIENT, "workspace", "agent-rules", "--disable", "--format", "json"],
+        env=rules_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    dis_out, _ = p_dis.communicate(timeout=15)
+    dis_json = json.loads(dis_out.decode("utf-8"))
+    equal(p_dis.returncode, 0, "workspace agent-rules --disable 退出码 0")
+    equal((dis_json.get("agentRules") or {}).get("optedOut"), True, "--disable 写入退订哨兵")
+    with open(claude_md, "r", encoding="utf-8") as handle:
+        equal(handle.read(), "# My Custom Rules\nKeep commits atomic.\n", "--disable 干净摘除受管块且保留原规则")
+    check(not os.path.exists(gemini_md), "--disable 顺手清理纯受管生成的空 GEMINI.md")
+    equal(client.auto_reconcile_rdma_agent_rules(
+        [{"id": "m2", "name": "Mac Studio", "role": "host", "rdmaActive": True, "rdmaLinkGbps": 80}],
+        home_dir=fake_home,
+    ), False, "退订哨兵存在时后续 RDMA 自动探测不再写入")
+
+    # CLI `workspace agent-rules --enable` 解除退订并立即恢复
+    p_en = REAL_POPEN(
+        [sys.executable, CLIENT, "workspace", "agent-rules", "--enable", "--format", "json"],
+        env=rules_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    en_out, _ = p_en.communicate(timeout=15)
+    en_json = json.loads(en_out.decode("utf-8"))
+    equal(p_en.returncode, 0, "workspace agent-rules --enable 退出码 0")
+    equal((en_json.get("agentRules") or {}).get("optedOut"), False, "--enable 移除退订哨兵")
+    check(os.path.isfile(gemini_md), "--enable 立即恢复受管规则")
+
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -108,6 +108,12 @@ final class SkillManagerModel {
             let installed = Result { try SkillInstaller.forEach(installers) { try $0.install(target: target) } }
             try Self.removeRetiredLinks(installers: installers, target: target)
             try installed.get()
+            if let first = installers.first,
+               UserDefaults.standard.bool(forKey: ComputeDockRulesInstaller.hasActivatedRDMADefaultsKey) {
+                try? ComputeDockRulesInstaller(
+                    homeDirectoryURL: first.homeDirectoryURL, bundleURL: first.bundleURL
+                ).reconcile(target: target, rdmaEligible: true)
+            }
         }
     }
 
@@ -116,6 +122,11 @@ final class SkillManagerModel {
         await mutate(target) {
             let removed = Result { try SkillInstaller.forEach(installers) { try $0.uninstall(target: target) } }
             try Self.removeRetiredLinks(installers: installers, target: target)
+            if let first = installers.first {
+                try? ComputeDockRulesInstaller(
+                    homeDirectoryURL: first.homeDirectoryURL, bundleURL: first.bundleURL
+                ).remove(target: target)
+            }
             try removed.get()
         }
     }

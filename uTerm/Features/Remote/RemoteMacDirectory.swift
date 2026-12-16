@@ -445,6 +445,11 @@ final class RemoteMacDirectory {
                     if self.localRDMAGbps != gbps {
                         self.localRDMAGbps = gbps
                         self.rebuild()
+                        #if os(macOS)
+                        if gbps != nil, !self.macs.isEmpty, !BackgroundLaunchMode.isRunningInTestHost {
+                            ComputeDockRulesInstaller.noteRDMAActivated()
+                        }
+                        #endif
                     }
                 }
                 try? await Task.sleep(for: interval)
@@ -462,6 +467,11 @@ final class RemoteMacDirectory {
         guard liveRDMAByMacID[macID] != nextValue else { return }
         liveRDMAByMacID[macID] = nextValue
         rebuild()
+        #if os(macOS)
+        if active, !BackgroundLaunchMode.isRunningInTestHost {
+            ComputeDockRulesInstaller.noteRDMAActivated()
+        }
+        #endif
     }
 
     nonisolated static func interfaceNames(_ results: [(deviceID: String?, name: String, isWired: Bool)]) -> [UUID: [String]] {
