@@ -180,4 +180,30 @@ final class RemoteWiredLocalNetworkTests: XCTestCase {
         if case .failed = client.state {} else { XCTFail("expected failed, got \(client.state)") }
         XCTAssertEqual(recorder.items, [.wiredEthernet])
     }
+
+    /// 有线试连失败后，冷却期内的下一次建连直接走默认局域网，不再白等有线时限；网络路径变化后冷却作废。
+    /// 改动前每次 `connect()` 都会先试有线（第二轮记录是 `[.wiredEthernet, nil]`），这条会红。
+    func test_wired_failure_cools_down_until_network_changes() async {
+        let lan = NWEndpoint.hostPort(host: "127.0.0.1", port: 9)
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let client = RemoteMacClient(macName: "Mac", endpoint: lan, identity: identity)
+        addTeardownBlock { @MainActor in client.disconnect() }
+        let recorder = Recorder()
+        client.localTransportFactory = { _, required in
+            recorder.append(required)
+            return FailingTransport()
+        }
+        client.updateRoutes(endpoint: lan, preferWiredLocalNetwork: true, internetDialer: nil)
+
+        await client.connect()
+        XCTAssertEqual(recorder.items, [.wiredEthernet, nil])
+
+        await client.connect()
+        XCTAssertEqual(recorder.items, [.wiredEthernet, nil, nil], "冷却期内不该再先试有线")
+
+        client.networkChanged(isSatisfied: true)
+        await client.connect()
+        XCTAssertEqual(recorder.items, [.wiredEthernet, nil, nil, .wiredEthernet, nil],
+                       "网络路径变化后应重新先试有线")
+    }
 }

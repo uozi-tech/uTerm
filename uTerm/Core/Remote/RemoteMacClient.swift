@@ -441,6 +441,8 @@ final class RemoteMacClient: Identifiable {
             link?.close(RemoteProtocolError.closed)
             return
         }
+        // 网络路径变了（插拔网线、雷电桥起落、换 Wi-Fi）：上次有线试连失败的冷却作废，下次照样先试有线。
+        wiredFailedAt = nil
         link?.probe(replyLimit: heartbeat.probeReplyLimit)
         retryGate.kick()
     }
@@ -476,6 +478,11 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var preferWiredLocalNetwork = false
     /// 有线优先试连的时限：雷电桥 / 以太网通常数毫秒完成握手，超时或不可达时立刻回退到系统默认局域网选路。
     @ObservationIgnored var wiredLocalNetworkLimit: Duration = .milliseconds(800)
+    /// 有线试连失败后多久内不再先试有线：Bonjour 在有线接口上看得到、实际却连不通时（雷电桥只有链路本地地址、
+    /// 对面防火墙），不让之后每次建连、重连都白等 `wiredLocalNetworkLimit`。网络路径变化或有线重新出现时清掉。
+    @ObservationIgnored var wiredRetryCooldown: Duration = .seconds(60)
+    /// 上次有线试连（网络原因）失败的时刻；nil = 没失败过或已清掉。
+    @ObservationIgnored private var wiredFailedAt: ContinuousClock.Instant?
     /// 局域网传输工厂：默认建 `NWConnection`，测试里注入以核对有线优先与回退顺序。
     @ObservationIgnored var localTransportFactory: (@Sendable (NWEndpoint, NWInterface.InterfaceType?) -> any RemoteTransport)?
 
@@ -485,6 +492,8 @@ final class RemoteMacClient: Identifiable {
         self.customEndpoint = customEndpoint
         let gainedRoute = (self.endpoint == nil && endpoint != nil) || (self.internetDialer == nil && internetDialer != nil)
         self.endpoint = endpoint
+        // 有线接口上重新看到这台 Mac（之前没看到）：算一次路径变化，冷却作废。
+        if preferWiredLocalNetwork, !self.preferWiredLocalNetwork { wiredFailedAt = nil }
         self.preferWiredLocalNetwork = preferWiredLocalNetwork
         self.internetDialer = internetDialer
         if gainedRoute || gainedCustom { retryGate.kick() }
@@ -574,8 +583,9 @@ final class RemoteMacClient: Identifiable {
             let local = route == .localNetwork
             guard let target = local ? endpoint : customEndpoint else { continue }
             guard local || expectedPeer != nil else { continue }
+            let wiredCoolingDown = wiredFailedAt.map { ContinuousClock.now - $0 < wiredRetryCooldown } ?? false
             let interfaceAttempts: [NWInterface.InterfaceType?] =
-                (local && preferWiredLocalNetwork) ? [.wiredEthernet, nil] : [nil]
+                (local && preferWiredLocalNetwork && !wiredCoolingDown) ? [.wiredEthernet, nil] : [nil]
             for requiredInterface in interfaceAttempts {
                 let hasMoreLocal = requiredInterface != nil
                 let hasFallback = hasMoreLocal || internetDialer != nil || (local && customEndpoint != nil)
@@ -587,6 +597,9 @@ final class RemoteMacClient: Identifiable {
                     ? wiredLocalNetworkLimit
                     : (local ? localNetworkLimit : Duration.seconds(6))
                 await attempt(dialed, trace: trace, establishLimit: hasFallback ? limit : nil)
+                if requiredInterface != nil {
+                    wiredFailedAt = isFailed && !failureIsPermanent ? .now : nil
+                }
                 if !local, case .failed(let message) = state { customAddressFailure = message }
                 guard isFailed, !failureIsPermanent, !deadlinePassed(trace) else { return }
                 guard hasMoreLocal || internetDialer != nil || (local && customEndpoint != nil) else { return }
