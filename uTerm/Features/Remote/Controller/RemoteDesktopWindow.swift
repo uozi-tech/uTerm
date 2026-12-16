@@ -776,6 +776,7 @@ struct RemoteDesktopContent: View {
     @State private var windowNote: String?
     @State private var loadingWindows = false
     @State private var windowQuery = ""
+    @State private var windowListHeight: CGFloat = 0
     @State private var windowIcons = RemoteDesktopWindowIcons()
     /// 弹层里换到「窗口选项」那一页（点齿轮进、点返回出）。
     @State private var showingWindowOptions = false
@@ -1455,7 +1456,7 @@ struct RemoteDesktopContent: View {
         .preferredColorScheme(.dark)
         .presentationBackground(Self.pickerSurface)
         .task { await loadWindows() }
-        .onDisappear { showingWindowOptions = false; windowQuery = "" }
+        .onDisappear { showingWindowOptions = false; windowQuery = ""; windowListHeight = 0 }
     }
 
     @ViewBuilder private var windowChoiceList: some View {
@@ -1488,71 +1489,80 @@ struct RemoteDesktopContent: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                    HStack(spacing: 6) {
-                        RemoteDesktopWindowIconView(image: windowIcons[group.app], side: 16)
-                        Text(verbatim: group.app)
-                            .font(UD.font(11.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.62))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, index == 0 ? 4 : 10)
-                    .padding(.bottom, 3)
-                    ForEach(group.windows, id: \.id) { window in
-                        HStack(spacing: 4) {
-                            windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
-                                      selected: session.windowID == window.id) { chooseWindow(window.id) }
-                            if session.supportsMultiStream, let macID,
-                               !(model.isStandaloneWindow && session.windowID == window.id) {
-                                RemoteDesktopPickerIconButton(
-                                    symbol: "arrow.up.right.square",
-                                    symbolSize: 12,
-                                    size: CGSize(width: 26, height: 26),
-                                    subtlePlate: true,
-                                    help: String(localized: "在新窗口中打开")
-                                ) {
-                                    pickingWindow = false
-                                    // 若当前主窗口正在看这同一个 App 窗口，先切回整屏再弹出独立窗口，避免被新窗口挤掉。
-                                    let launchStandalone: @MainActor () -> Void = {
-                                        if independentDockAppPref {
-                                            Task {
-                                                let ok = await RemoteWindowProxyHub.shared.openProxy(
-                                                    macID: macID,
-                                                    windowID: window.id,
-                                                    appNameHint: window.app,
-                                                    directory: directory,
-                                                    onBringBack: { openWindow(value: $0) }
-                                                )
-                                                if !ok {
-                                                    openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+        if !groups.isEmpty {
+            let estimatedHeight = CGFloat(groups.count) * 30 + CGFloat(groups.reduce(0) { $0 + $1.windows.count }) * 32
+            let scrollHeight = min(340, windowListHeight > 0 ? windowListHeight : estimatedHeight)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                        HStack(spacing: 6) {
+                            RemoteDesktopWindowIconView(image: windowIcons[group.app], side: 16)
+                            Text(verbatim: group.app)
+                                .font(UD.font(11.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.62))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.top, index == 0 ? 4 : 10)
+                        .padding(.bottom, 3)
+                        ForEach(group.windows, id: \.id) { window in
+                            HStack(spacing: 4) {
+                                windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
+                                          selected: session.windowID == window.id) { chooseWindow(window.id) }
+                                if session.supportsMultiStream, let macID,
+                                   !(model.isStandaloneWindow && session.windowID == window.id) {
+                                    RemoteDesktopPickerIconButton(
+                                        symbol: "arrow.up.right.square",
+                                        symbolSize: 12,
+                                        size: CGSize(width: 26, height: 26),
+                                        subtlePlate: true,
+                                        help: String(localized: "在新窗口中打开")
+                                    ) {
+                                        pickingWindow = false
+                                        // 若当前主窗口正在看这同一个 App 窗口，先切回整屏再弹出独立窗口，避免被新窗口挤掉。
+                                        let launchStandalone: @MainActor () -> Void = {
+                                            if independentDockAppPref {
+                                                Task {
+                                                    let ok = await RemoteWindowProxyHub.shared.openProxy(
+                                                        macID: macID,
+                                                        windowID: window.id,
+                                                        appNameHint: window.app,
+                                                        directory: directory,
+                                                        onBringBack: { openWindow(value: $0) }
+                                                    )
+                                                    if !ok {
+                                                        openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+                                                    }
                                                 }
+                                            } else {
+                                                openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+                                            }
+                                        }
+                                        if !model.isStandaloneWindow, session.windowID == window.id {
+                                            let keepFront = keepsWindowFront
+                                            let independent = independentWindowInput
+                                            Task {
+                                                await session.switchWindow(to: nil, fit: nil,
+                                                                           keepFront: keepFront,
+                                                                           independentInput: independent)
+                                                launchStandalone()
                                             }
                                         } else {
-                                            openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
-                                        }
-                                    }
-                                    if !model.isStandaloneWindow, session.windowID == window.id {
-                                        let keepFront = keepsWindowFront
-                                        let independent = independentWindowInput
-                                        Task {
-                                            await session.switchWindow(to: nil, fit: nil,
-                                                                       keepFront: keepFront,
-                                                                       independentInput: independent)
                                             launchStandalone()
                                         }
-                                    } else {
-                                        launchStandalone()
                                     }
                                 }
                             }
                         }
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if abs(windowListHeight - height) > 0.5 {
+                        windowListHeight = height
+                    }
+                }
             }
+            .frame(height: scrollHeight)
         }
-        .frame(maxHeight: 340)
         if let windowNote {
             Text(verbatim: windowNote).font(UD.font(11.5)).foregroundStyle(.white.opacity(0.65))
                 .fixedSize(horizontal: false, vertical: true)
