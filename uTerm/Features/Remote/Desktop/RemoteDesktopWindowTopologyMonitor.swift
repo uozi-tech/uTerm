@@ -30,6 +30,12 @@ final class RemoteDesktopWindowTopologyMonitor: RemoteDesktopWindowTopologyMonit
     private var pendingTerminatedBundleIDs: Set<String> = []
     private var sentIconApps: Set<String> = []
     private let maxAXObservers = 24
+    /// 取快照在后台做（里面对最小化的窗口逐个查辅助功能，卡住的 App 会拖住调用的线程）：一次只做一个，
+    /// 做的时候又要了就记下，做完再来一次。
+    private var snapshotInFlight = false
+    private var snapshotRequested: (pending: Bool, force: Bool) = (false, false)
+    /// 每次 `stop` +1：停了之后才回来的快照丢掉。
+    private var runGeneration: UInt64 = 0
 
     init(includeIcons: Bool, onUpdate: @escaping @MainActor (RemoteDesktopWindowTopologyUpdate) -> Void) {
         self.includeIcons = includeIcons
@@ -52,6 +58,9 @@ final class RemoteDesktopWindowTopologyMonitor: RemoteDesktopWindowTopologyMonit
     func stop() {
         guard running else { return }
         running = false
+        runGeneration &+= 1
+        snapshotInFlight = false
+        snapshotRequested = (false, false)
         pollTimer?.invalidate()
         pollTimer = nil
         debounceWork?.cancel()
@@ -178,8 +187,31 @@ final class RemoteDesktopWindowTopologyMonitor: RemoteDesktopWindowTopologyMonit
 
     private func emitDiffNow(force: Bool) {
         guard running else { return }
-        let previousByID = Dictionary(uniqueKeysWithValues: lastWindows.map { ($0.id, $0) })
-        let snapshot = RemoteDesktopWindows.topologySnapshot(previousByID: previousByID)
+        guard !snapshotInFlight else {
+            snapshotRequested = (true, snapshotRequested.force || force)
+            return
+        }
+        snapshotInFlight = true
+        let previousByID = Dictionary(lastWindows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let generation = runGeneration
+        // `CGWindowList` 与对最小化窗口的辅助功能查询都放到后台：别占着主线程（远控的消息都在主线程上处理）。
+        // 闭包是 detached 的、不带主线程隔离，回主线程只经 `await` 调主线程上的方法。
+        Task.detached(priority: .utility) { [weak self] in
+            let snapshot = RemoteDesktopWindows.topologySnapshot(previousByID: previousByID)
+            await self?.finishDiff(snapshot, force: force, generation: generation)
+        }
+    }
+
+    private func finishDiff(_ snapshot: [RemoteDesktopWindowSummary], force: Bool, generation: UInt64) {
+        guard running, generation == runGeneration else { return }
+        snapshotInFlight = false
+        defer {
+            if snapshotRequested.pending {
+                let again = snapshotRequested.force
+                snapshotRequested = (false, false)
+                emitDiffNow(force: again)
+            }
+        }
         let termPIDs = Array(pendingTerminatedPIDs)
         let termBundles = Array(pendingTerminatedBundleIDs)
         pendingTerminatedPIDs.removeAll()
