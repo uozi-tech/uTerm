@@ -393,6 +393,7 @@
 				Features/Remote/Desktop/RemoteVideoEncoder.swift,
 				Features/Remote/Desktop/RemoteWindowInput.swift,
 				Features/Remote/Desktop/RemoteWindowMenuMirror.swift,
+				Features/Remote/Desktop/RemoteDesktopWindowTopologyMonitor.swift,
 				Features/Remote/Desktop/ScreenCaptureAudioSource.swift,
 				Features/Remote/Desktop/ScreenCaptureFrameSource.swift,
 				Features/Remote/RemoteCodeTabActor.swift,
@@ -575,6 +576,7 @@
 			membershipExceptions = (
 				main.swift,
 				WindowProxyMetalPresenter.swift,
+				WindowProxyShaders.metal,
 			);
 			target = 85D6BEEE2FBC4E7E00FC90D8 /* uTerm */;
 		};
@@ -694,6 +696,7 @@
 				Features/Remote/Desktop/RemoteVideoEncoder.swift,
 				Features/Remote/Desktop/RemoteWindowInput.swift,
 				Features/Remote/Desktop/RemoteWindowMenuMirror.swift,
+				Features/Remote/Desktop/RemoteDesktopWindowTopologyMonitor.swift,
 				Features/Remote/Desktop/ScreenCaptureAudioSource.swift,
 				Features/Remote/Desktop/ScreenCaptureFrameSource.swift,
 				Features/Remote/RemoteCodeTabActor.swift,

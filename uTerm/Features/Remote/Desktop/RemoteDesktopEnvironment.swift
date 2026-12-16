@@ -70,6 +70,10 @@ struct RemoteDesktopEnvironment {
     var restoreWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> Bool = { _, _ in true }
     /// 只看一个窗口时取其所属 App 名称、远端 PID 与 128px PNG 图标（供主控端原生菜单栏与独立 Dock 代理进程用）。
     var windowOwner: @MainActor (_ id: UInt32) -> (app: String, pid: pid_t, iconPNG: Data?)? = { _ in nil }
+    /// 根据远端进程 PID 取其 Bundle ID（如 `com.apple.Safari`），供融合模式按 App 维度聚合多窗。
+    var windowBundleID: @MainActor (_ pid: pid_t) -> String? = { _ in nil }
+    /// 创建融合模式窗口拓扑监控器（被控端按需订阅；测试里可注入假实现）。
+    var makeWindowTopologyMonitor: (@MainActor (_ includeIcons: Bool, _ onUpdate: @escaping @MainActor (RemoteDesktopWindowTopologyUpdate) -> Void) -> any RemoteDesktopWindowTopologyMonitoring)? = nil
     /// 抓取该窗口所属 App 的顶部系统菜单栏快照（`path == nil` 顶层 + 一级子菜单；`path != nil` 按需懒加载子菜单）。
     var readWindowMenu: @MainActor (_ windowID: UInt32, _ path: [Int]?) async -> RemoteDesktopMenuSnapshot? = { _, _ in nil }
     /// 在远端原地触发对应路径的菜单项（`AXPress`，不移动远端鼠标）。
@@ -176,6 +180,12 @@ struct RemoteDesktopEnvironment {
                 let iconPNG = NSRunningApplication(processIdentifier: entry.pid)?.icon
                     .flatMap { RemoteDesktopWindows.png(of: $0, pixels: 128) }
                 return (entry.app, entry.pid, iconPNG)
+            },
+            windowBundleID: { pid in
+                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            },
+            makeWindowTopologyMonitor: { includeIcons, onUpdate in
+                RemoteDesktopWindowTopologyMonitor(includeIcons: includeIcons, onUpdate: onUpdate)
             },
             readWindowMenu: { id, path in
                 await Task.detached { RemoteWindowMenuMirror.snapshot(windowID: id, path: path) }.value

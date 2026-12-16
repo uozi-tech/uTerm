@@ -1,116 +1,28 @@
 import CoreGraphics
 import CoreVideo
+import Foundation
 import IOSurface
 import Metal
 import QuartzCore
 
-/// `uTermWindowProxy.app` 内的零拷贝 Metal 渲染层：
-/// - 通过 `IOSurfaceLookup(surfaceID)` 零拷贝映射来自 40 Gbps 雷电 RDMA 接收池的 10-bit Display P3 `'l10r'` / 8-bit `32BGRA` 表面；
-/// - 1:1 匹配时零开销 `blit.copy` 直出，缩小显示时执行两趟分离式线性光 Lanczos-3 保持文字锐利。
-nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
-    let layer: CAMetalLayer
-    private let device: MTLDevice
-    private let commandQueue: MTLCommandQueue
-    private let lanczosHState: MTLComputePipelineState?
-    private let lanczosVBGRAState: MTLRenderPipelineState?
-    private let lanczosV10BitState: MTLRenderPipelineState?
-    private let renderQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxy.metal", qos: .userInteractive)
-
-    private let lock = NSLock()
-    private var desiredTargetPixels = CGSize.zero
-    private var currentSize = CGSize.zero
-    private var currentFormat: MTLPixelFormat = .bgra8Unorm
-    // 仅在 renderQueue 访问
-    private var cachedSurfaces: [UInt32: IOSurfaceRef] = [:]
-    private var lastSurfaceID: UInt32 = 0
-    private var lastSurfaceSpec: (width: Int, height: Int, format: OSType)?
-    private var intermediateTex: MTLTexture?
-    private var fallbackUploadTex: MTLTexture?
-
-    private struct LanczosParams {
-        var srcW: UInt32
-        var srcH: UInt32
-        var dstW: UInt32
-        var dstH: UInt32
-    }
-
-    private static let shaderSource = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct LanczosParams { uint srcW; uint srcH; uint dstW; uint dstH; };
-
-    static inline float3 srgbToLinear(float3 c) {
-        c = clamp(c, 0.0f, 1.0f);
-        return select(fast::powr((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f);
-    }
-    static inline float3 linearToSrgb(float3 l) {
-        l = clamp(l, 0.0f, 1.0f);
-        return select(1.055f * fast::powr(l, 1.0f / 2.4f) - 0.055f, l * 12.92f, l <= 0.0031308f);
-    }
-    static inline float lanczos3(float x) {
-        float ax = fabs(x);
-        if (ax < 1e-6f) return 1.0f;
-        if (ax >= 3.0f) return 0.0f;
-        float pix = 3.14159265359f * ax;
-        return (fast::sin(pix) / pix) * (fast::sin(pix / 3.0f) / (pix / 3.0f));
-    }
-
-    kernel void proxyLanczos3H(texture2d<float, access::read> src [[texture(0)]],
-                               texture2d<half, access::write> dst [[texture(1)]],
-                               constant LanczosParams &p [[buffer(0)]],
-                               uint2 gid [[thread_position_in_grid]]) {
-        if (gid.x >= p.dstW || gid.y >= p.srcH) return;
-        float scale = max(1.0f, float(p.srcW) / float(p.dstW));
-        float support = 3.0f * scale;
-        float center = (float(gid.x) + 0.5f) * (float(p.srcW) / float(p.dstW)) - 0.5f;
-        int startX = max(0, int(floor(center - support)));
-        int endX = min(int(p.srcW) - 1, int(ceil(center + support)));
-        float3 sum = float3(0.0f);
-        float wsum = 0.0f;
-        for (int ix = startX; ix <= endX; ix++) {
-            float w = lanczos3((float(ix) - center) / scale);
-            sum += srgbToLinear(src.read(uint2(uint(ix), gid.y)).rgb) * w;
-            wsum += w;
-        }
-        dst.write(half4(half3(wsum > 1e-6f ? sum / wsum : float3(0.0f)), 1.0h), gid);
-    }
-
-    struct FullscreenOut { float4 pos [[position]]; };
-    vertex FullscreenOut proxyFullscreenVert(uint vid [[vertex_id]]) {
-        float2 pos[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };
-        FullscreenOut out;
-        out.pos = float4(pos[vid], 0.0f, 1.0f);
-        return out;
-    }
-
-    fragment float4 proxyLanczos3VFrag(FullscreenOut in [[stage_in]],
-                                       texture2d<half, access::read> midTex [[texture(0)]],
-                                       constant LanczosParams &p [[buffer(0)]]) {
-        uint x = min(uint(in.pos.x), p.dstW - 1);
-        uint y = min(uint(in.pos.y), p.dstH - 1);
-        float scale = max(1.0f, float(p.srcH) / float(p.dstH));
-        float support = 3.0f * scale;
-        float center = (float(y) + 0.5f) * (float(p.srcH) / float(p.dstH)) - 0.5f;
-        int startY = max(0, int(floor(center - support)));
-        int endY = min(int(p.srcH) - 1, int(ceil(center + support)));
-        float3 sum = float3(0.0f);
-        float wsum = 0.0f;
-        for (int iy = startY; iy <= endY; iy++) {
-            float w = lanczos3((float(iy) - center) / scale);
-            sum += float3(midTex.read(uint2(x, uint(iy))).rgb) * w;
-            wsum += w;
-        }
-        return float4(linearToSrgb(wsum > 1e-6f ? sum / wsum : float3(0.0f)), 1.0f);
-    }
-    """
+/// 代理进程内多窗口共享的单例 Metal 上下文：
+/// - 单个 `MTLDevice` + `MTLCommandQueue` + 编译期预编译 `default.metallib`（`WindowProxyShaders.metal`），
+///   彻底消除此前每窗启动时 ~850 ms 的运行时着色器编译停顿；
+/// - 同一远端 App 代理进程内多个 `NSWindow` 复用同一套 Lanczos-3 管线状态，零重复 GPU 内存开销。
+nonisolated final class ProxyMetalContext: @unchecked Sendable {
+    let device: MTLDevice
+    let commandQueue: MTLCommandQueue
+    let lanczosHState: MTLComputePipelineState?
+    let lanczosVBGRAState: MTLRenderPipelineState?
+    let lanczosV10BitState: MTLRenderPipelineState?
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = queue
-        if let lib = try? device.makeLibrary(source: Self.shaderSource, options: nil),
+
+        if let lib = device.makeDefaultLibrary(),
            let hFn = lib.makeFunction(name: "proxyLanczos3H"),
            let vFn = lib.makeFunction(name: "proxyFullscreenVert"),
            let fFn = lib.makeFunction(name: "proxyLanczos3VFrag") {
@@ -129,9 +41,53 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             self.lanczosVBGRAState = nil
             self.lanczosV10BitState = nil
         }
+    }
+}
+
+/// 单个代理窗口的零拷贝 Metal 渲染器：
+/// - 通过 `IOSurfaceLookup(surfaceID)` 零拷贝映射来自 80 Gbps 雷电 RDMA 接收池的 10-bit Display P3 `'l10r'` / 8-bit `32BGRA` 表面；
+/// - 首帧前或 `drawableSize` / 窗口挂载尚未就绪时缓冲最新一帧并在尺寸就绪、挂载或短退避后立即补绘，绝不丢弃首帧；
+/// - 1:1 匹配时零开销 `blit.copy` 直出，缩小显示时执行两趟分离式线性光 Lanczos-3 保持文字锐利。
+nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
+    let layer: CAMetalLayer
+    private let context: ProxyMetalContext
+    private let renderQueue: DispatchQueue
+
+    private enum PendingFrame {
+        case surface(surfaceID: UInt32, width: Int, height: Int, pixelFormat: OSType)
+        case bgra(width: Int, height: Int, bytesPerRow: Int, data: Data)
+    }
+
+    private struct LanczosParams {
+        var srcW: UInt32
+        var srcH: UInt32
+        var dstW: UInt32
+        var dstH: UInt32
+    }
+
+    private let lock = NSLock()
+    private var desiredTargetPixels = CGSize.zero
+    private var layerReady = false
+    private var configuredSize = CGSize.zero
+    private var configuredFormat: MTLPixelFormat = .bgra8Unorm
+    private var configuring = false
+    private var hasPresentedFirstFrame = false
+    private var onFirstFrameHandler: (@Sendable () -> Void)?
+
+    // 仅在 renderQueue 访问
+    private var cachedSurfaces: [UInt32: IOSurfaceRef] = [:]
+    private var latestFrame: PendingFrame?
+    private var needsReplay = false
+    private var retryCount = 0
+    private var intermediateTex: MTLTexture?
+    private var fallbackUploadTex: MTLTexture?
+
+    init(context: ProxyMetalContext, windowID: UInt32) {
+        self.context = context
+        self.renderQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxy.metal.\(windowID)", qos: .userInteractive)
 
         let metalLayer = CAMetalLayer()
-        metalLayer.device = device
+        metalLayer.device = context.device
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         metalLayer.isOpaque = true
@@ -144,32 +100,75 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         self.layer = metalLayer
     }
 
-    func setTargetPixelSize(_ size: CGSize) {
-        let rounded = CGSize(width: max(0, size.width.rounded()), height: max(0, size.height.rounded()))
-        let changed: Bool = lock.withLock {
-            guard abs(desiredTargetPixels.width - rounded.width) >= 2
-                || abs(desiredTargetPixels.height - rounded.height) >= 2 else { return false }
-            desiredTargetPixels = rounded
-            return true
+    func setFirstFrameHandler(_ handler: (@Sendable () -> Void)?) {
+        lock.withLock { onFirstFrameHandler = handler }
+    }
+
+    /// 视图已挂进可见 `NSWindow` 且完成首次布局时调用，立即补绘此前缓冲的首帧。
+    func notifyReady(targetPixels: CGSize) {
+        let rounded = CGSize(width: max(0, targetPixels.width.rounded()), height: max(0, targetPixels.height.rounded()))
+        let shouldReplay: Bool = lock.withLock {
+            let becameReady = !layerReady && rounded.width >= 16 && rounded.height >= 16
+            if rounded.width >= 16 && rounded.height >= 16 {
+                layerReady = true
+            }
+            let sizeChanged = abs(desiredTargetPixels.width - rounded.width) >= 2
+                || abs(desiredTargetPixels.height - rounded.height) >= 2
+            if sizeChanged {
+                desiredTargetPixels = rounded
+            }
+            return becameReady || sizeChanged
         }
-        if changed {
+        if shouldReplay {
             renderQueue.async { [weak self] in
-                guard let self, self.lastSurfaceID != 0, let spec = self.lastSurfaceSpec else { return }
-                self.renderSurfaceOnQueue(surfaceID: self.lastSurfaceID,
-                                          width: spec.width, height: spec.height, pixelFormat: spec.format)
+                self?.retryCount = 0
+                self?.replayLatestFrameOnQueue()
             }
         }
     }
 
+    func setTargetPixelSize(_ size: CGSize) {
+        notifyReady(targetPixels: size)
+    }
+
     func presentSurface(surfaceID: UInt32, width: Int, height: Int, pixelFormat: OSType) {
         renderQueue.async { [weak self] in
-            self?.renderSurfaceOnQueue(surfaceID: surfaceID, width: width, height: height, pixelFormat: pixelFormat)
+            guard let self else { return }
+            self.latestFrame = .surface(surfaceID: surfaceID, width: width, height: height, pixelFormat: pixelFormat)
+            self.needsReplay = true
+            self.retryCount = 0
+            self.replayLatestFrameOnQueue()
         }
     }
 
     func presentBGRA(width: Int, height: Int, bytesPerRow: Int, data: Data) {
         renderQueue.async { [weak self] in
-            self?.renderBGRAOnQueue(width: width, height: height, bytesPerRow: bytesPerRow, data: data)
+            guard let self else { return }
+            self.latestFrame = .bgra(width: width, height: height, bytesPerRow: bytesPerRow, data: data)
+            self.needsReplay = true
+            self.retryCount = 0
+            self.replayLatestFrameOnQueue()
+        }
+    }
+
+    func invalidate() {
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            self.latestFrame = nil
+            self.needsReplay = false
+            self.cachedSurfaces.removeAll()
+            self.intermediateTex = nil
+            self.fallbackUploadTex = nil
+        }
+    }
+
+    private func replayLatestFrameOnQueue() {
+        guard let frame = latestFrame else { return }
+        switch frame {
+        case .surface(let surfaceID, let width, let height, let pixelFormat):
+            renderSurfaceOnQueue(surfaceID: surfaceID, width: width, height: height, pixelFormat: pixelFormat)
+        case .bgra(let width, let height, let bytesPerRow, let data):
+            renderBGRAOnQueue(width: width, height: height, bytesPerRow: bytesPerRow, data: data)
         }
     }
 
@@ -191,13 +190,11 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         } else {
             return
         }
-        lastSurfaceID = surfaceID
-        lastSurfaceSpec = (width, height, pixelFormat)
 
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: mtlFmt, width: width, height: height, mipmapped: false)
         desc.usage = [.shaderRead]
         desc.storageMode = .shared
-        guard let srcTex = device.makeTexture(descriptor: desc, iosurface: surface, plane: 0) else { return }
+        guard let srcTex = context.device.makeTexture(descriptor: desc, iosurface: surface, plane: 0) else { return }
         renderTextureOnQueue(srcTex, pixelFormat: mtlFmt)
     }
 
@@ -210,7 +207,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
             desc.usage = [.shaderRead]
             desc.storageMode = .shared
-            guard let created = device.makeTexture(descriptor: desc) else { return }
+            guard let created = context.device.makeTexture(descriptor: desc) else { return }
             fallbackUploadTex = created
             tex = created
         }
@@ -221,12 +218,26 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         renderTextureOnQueue(tex, pixelFormat: .bgra8Unorm)
     }
 
+    private func scheduleDeferredReplayIfNeeded() {
+        guard needsReplay, retryCount < 8 else { return }
+        retryCount += 1
+        renderQueue.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+            guard let self, self.needsReplay else { return }
+            self.replayLatestFrameOnQueue()
+        }
+    }
+
     private func renderTextureOnQueue(_ srcTexture: MTLTexture, pixelFormat: MTLPixelFormat) {
+        let (isReady, targetPixels) = lock.withLock { (layerReady, desiredTargetPixels) }
+        guard isReady else {
+            // 窗口尚未挂载或 layout 尚未跑出有效尺寸：保留在 latestFrame，等待 notifyReady() 立即补绘。
+            return
+        }
+
         let srcW = srcTexture.width
         let srcH = srcTexture.height
-        let targetPixels = lock.withLock { desiredTargetPixels }
-        let renderPipe = pixelFormat == .bgr10a2Unorm ? lanczosV10BitState : lanczosVBGRAState
-        let canLanczos = lanczosHState != nil && renderPipe != nil
+        let renderPipe = pixelFormat == .bgr10a2Unorm ? context.lanczosV10BitState : context.lanczosVBGRAState
+        let canLanczos = context.lanczosHState != nil && renderPipe != nil
 
         var outW = srcW
         var outH = srcH
@@ -241,28 +252,52 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             }
         }
         let outSize = CGSize(width: outW, height: outH)
-        let needsConfig: Bool = lock.withLock {
-            let changed = currentSize != outSize || currentFormat != pixelFormat
-            currentSize = outSize
-            currentFormat = pixelFormat
-            return changed
+
+        // 若目标 drawableSize / pixelFormat 变了，切到主线程更新 CAMetalLayer 后立即补绘（绝不 main.sync 死锁，绝不丢首帧）。
+        let needsMainConfig: Bool = lock.withLock {
+            if configuredSize != outSize || configuredFormat != pixelFormat {
+                if !configuring {
+                    configuring = true
+                    return true
+                }
+                return false
+            }
+            return false
         }
-        if needsConfig {
-            DispatchQueue.main.sync {
+        if needsMainConfig {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 if self.layer.pixelFormat != pixelFormat { self.layer.pixelFormat = pixelFormat }
                 if self.layer.drawableSize != outSize { self.layer.drawableSize = outSize }
                 CATransaction.commit()
+                self.lock.withLock {
+                    self.configuredSize = outSize
+                    self.configuredFormat = pixelFormat
+                    self.configuring = false
+                }
+                self.renderQueue.async { [weak self] in
+                    self?.replayLatestFrameOnQueue()
+                }
             }
+            return
         }
-        guard let drawable = layer.nextDrawable(),
-              drawable.texture.width == outW,
-              drawable.texture.height == outH,
-              drawable.texture.pixelFormat == pixelFormat,
-              let cmd = commandQueue.makeCommandBuffer() else { return }
+        let stillConfiguring = lock.withLock { configuring }
+        if stillConfiguring { return }
 
-        if usesLanczos, let hState = lanczosHState, let vState = renderPipe {
+        guard let drawable = layer.nextDrawable() else {
+            scheduleDeferredReplayIfNeeded()
+            return
+        }
+        if drawable.texture.width != outW || drawable.texture.height != outH || drawable.texture.pixelFormat != pixelFormat {
+            // drawableSize 刚在主线程变更、上一帧槽位尚未刷新：延迟 16ms 补绘一次，绝不丢失首帧。
+            scheduleDeferredReplayIfNeeded()
+            return
+        }
+        guard let cmd = context.commandQueue.makeCommandBuffer() else { return }
+
+        if usesLanczos, let hState = context.lanczosHState, let vState = renderPipe {
             let mid: MTLTexture
             if let existing = intermediateTex, existing.width == outW, existing.height == srcH {
                 mid = existing
@@ -270,7 +305,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
                 let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: outW, height: srcH, mipmapped: false)
                 d.usage = [.shaderRead, .shaderWrite]
                 d.storageMode = .private
-                guard let created = device.makeTexture(descriptor: d) else { return }
+                guard let created = context.device.makeTexture(descriptor: d) else { return }
                 intermediateTex = created
                 mid = created
             }
@@ -305,5 +340,16 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         }
         cmd.present(drawable)
         cmd.commit()
+        needsReplay = false
+        retryCount = 0
+
+        let firstCallback: (@Sendable () -> Void)? = lock.withLock {
+            guard !hasPresentedFirstFrame else { return nil }
+            hasPresentedFirstFrame = true
+            return onFirstFrameHandler
+        }
+        if let firstCallback {
+            DispatchQueue.main.async { firstCallback() }
+        }
     }
 }

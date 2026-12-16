@@ -64,6 +64,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopMultiStream,
                                   RemoteFeature.desktopVirtualDisplay,
                                   RemoteFeature.desktopWindowMenu,
+                                  RemoteFeature.desktopWindowTopology,
                                   RemoteFeature.desktopAuthPrompt, RemoteFeature.desktopApps,
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
@@ -211,6 +212,9 @@ nonisolated enum RemoteFeature {
     /// 独立窗口投影支持原生 macOS 顶部菜单栏实时镜像（`AXMenuBar` ↔ `NSApp.mainMenu`）：认得 `desktopMenuRequest` /
     /// `desktopMenuSnapshot` / `desktopMenuInvoke`（85–87 号）。老 Mac 忽略，不发菜单请求。
     static let desktopWindowMenu = "desktop-window-menu"
+    /// 融合模式窗口拓扑实时推送（`desktopWindowTopologySubscribe` / `desktopWindowTopology`，88–89 号）：
+    /// 被控端通过 `NSWorkspace` + `AXObserver` + 轻量 `CGWindowList` diff 推送窗口新建 / 关闭 / 最小化 / 标题与尺寸变化 / App 退出。
+    static let desktopWindowTopology = "desktop-window-topology"
     /// 远程桌面里过 Mac 上的系统验证框（Touch ID / 密码）：Mac 在 `desktopScreenState` 里带 `authPrompt`、
     /// 认得 `desktopAuthPrompt`；主控端认得 `authPrompt` 与 `desktopAuthPromptResult`。老 Mac 收到
     /// `desktopAuthPrompt` 会断开整条连接，所以主控端只对声明了的 Mac 发；Mac 只给声明了的主控端报框。
@@ -485,6 +489,12 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// 主控端 → Mac（桌面通道）：在远端原地触发对应路径的菜单项（`AXPress`，不移动远端鼠标）。
         /// 负载 = `RemoteDesktopMenuInvoke`（JSON）。
         case desktopMenuInvoke = 87
+        /// 主控端 → Mac（通道 0）：订阅 / 退订融合模式窗口拓扑实时变更推送。
+        /// 负载 = `RemoteDesktopWindowTopologySubscribe`（JSON）。只发给声明了 `desktop-window-topology` 的 Mac。
+        case desktopWindowTopologySubscribe = 88
+        /// Mac → 主控端（通道 0）：窗口拓扑增量 / 全量快照（含新建、关闭、最小化、标题/尺寸变化及 App 退出）。
+        /// 负载 = `RemoteDesktopWindowTopologyUpdate`（JSON）。
+        case desktopWindowTopology = 89
     }
 
     var kind: Kind

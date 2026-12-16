@@ -390,30 +390,134 @@ final class RemoteDesktopMultiStreamTests: XCTestCase {
         XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         defer { close(fds[0]); close(fds[1]) }
 
-        // 1. 零拷贝 20B IOSurface 帧头往返
+        // 1. 零拷贝 20B IOSurface 帧头按 windowID 多路复用往返
         let surfHdr = WindowProxyWire.SurfaceFrameHeader(
             surfaceID: 123456, width: 4608, height: 2592,
             pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked, generation: 99)
-        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[0], kind: .frameSurface, payload: surfHdr.encode()))
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[0], kind: .frameSurface, windowID: 4201, payload: surfHdr.encode()))
         let receivedSurf = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[1]))
-        XCTAssertEqual(receivedSurf.0, .frameSurface)
-        XCTAssertEqual(WindowProxyWire.SurfaceFrameHeader.decode(receivedSurf.1), surfHdr)
+        XCTAssertEqual(receivedSurf.kind, .frameSurface)
+        XCTAssertEqual(receivedSurf.windowID, 4201)
+        XCTAssertEqual(WindowProxyWire.SurfaceFrameHeader.decode(receivedSurf.payload), surfHdr)
 
-        // 2. 元数据 + 键鼠事件往返
+        // 2. openWindow / windowState / windowVisibility / metadata / input 多窗口多路复用往返
+        let openDTO = WindowProxyWire.WindowOpenDTO(
+            windowTitle: "uTerm.xcodeproj", displayWidth: 1440, displayHeight: 900,
+            minimized: false, isRDMA: true, rdmaLinkGbps: 80, canControl: true, activate: true)
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[0], kind: .openWindow, windowID: 4202,
+                                                 payload: try JSONEncoder().encode(openDTO)))
+        let receivedOpen = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[1]))
+        XCTAssertEqual(receivedOpen.kind, .openWindow)
+        XCTAssertEqual(receivedOpen.windowID, 4202)
+        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.WindowOpenDTO.self, from: receivedOpen.payload), openDTO)
+
+        let visDTO = WindowProxyWire.WindowVisibilityDTO(visible: false, minimized: false, occluded: true)
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[1], kind: .windowVisibility, windowID: 4202,
+                                                 payload: try JSONEncoder().encode(visDTO)))
+        let receivedVis = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[0]))
+        XCTAssertEqual(receivedVis.kind, .windowVisibility)
+        XCTAssertEqual(receivedVis.windowID, 4202)
+        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.WindowVisibilityDTO.self, from: receivedVis.payload), visDTO)
+
         let meta = WindowProxyWire.Metadata(
             appName: "Antigravity", macName: "Mac Studio", windowTitle: "uTerm",
-            displayWidth: 1440, displayHeight: 900, iconPNG: Data([1, 2, 3]),
-            isRDMA: true, rdmaLinkGbps: 40, canControl: true)
-        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[0], kind: .metadata, payload: try JSONEncoder().encode(meta)))
+            displayWidth: 1440, displayHeight: 900, iconPNG: Data(repeating: 0xAB, count: 4096),
+            isRDMA: true, rdmaLinkGbps: 80, canControl: true)
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[0], kind: .metadata, windowID: 4201,
+                                                 payload: try JSONEncoder().encode(meta)))
         let receivedMeta = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[1]))
-        XCTAssertEqual(receivedMeta.0, .metadata)
-        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.Metadata.self, from: receivedMeta.1), meta)
+        XCTAssertEqual(receivedMeta.kind, .metadata)
+        XCTAssertEqual(receivedMeta.windowID, 4201)
+        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.Metadata.self, from: receivedMeta.payload), meta)
 
         let keyEv = WindowProxyWire.InputEvent.key(code: 36, down: true, modifiersRaw: 8)
-        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[1], kind: .input, payload: try JSONEncoder().encode(keyEv)))
+        XCTAssertTrue(WindowProxyWire.writeFrame(fd: fds[1], kind: .input, windowID: 4201,
+                                                 payload: try JSONEncoder().encode(keyEv)))
         let receivedEv = try XCTUnwrap(WindowProxyWire.readFrame(fd: fds[0]))
-        XCTAssertEqual(receivedEv.0, .input)
-        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.InputEvent.self, from: receivedEv.1), keyEv)
+        XCTAssertEqual(receivedEv.kind, .input)
+        XCTAssertEqual(receivedEv.windowID, 4201)
+        XCTAssertEqual(try JSONDecoder().decode(WindowProxyWire.InputEvent.self, from: receivedEv.payload), keyEv)
+    }
+
+    func test_coherence_p2_app_identity_and_topology_diff_and_subscription() async throws {
+        // 1. 按 App 维度聚合键优先级：PID > Bundle ID > App 名兜底
+        XCTAssertEqual(RemoteDesktopAppIdentity.canonicalKey(pid: 9001, bundleID: "com.apple.Safari", appName: "Safari"), "pid:9001")
+        XCTAssertEqual(RemoteDesktopAppIdentity.canonicalKey(pid: nil, bundleID: "com.apple.Safari", appName: "Safari"), "bid:com.apple.safari")
+        XCTAssertEqual(RemoteDesktopAppIdentity.canonicalKey(pid: 0, bundleID: "", appName: "Safari"), "name:safari")
+
+        // 2. 拓扑变更 diff 规则（过滤 <2pt 抖动，捕获新建/关闭/最小化/改标题/改尺寸）
+        let w1 = RemoteDesktopWindowSummary(id: 10, app: "Safari", title: "Home", width: 1200, height: 800,
+                                            pid: 500, bundleID: "com.apple.Safari", minimized: false)
+        var w1Jitter = w1
+        w1Jitter.width = 1201
+        XCTAssertFalse(RemoteDesktopWindowTopologyMonitor.hasMeaningfulChange(previous: [w1], current: [w1Jitter]), "1pt 抖动不推送")
+        var w1Min = w1
+        w1Min.minimized = true
+        XCTAssertTrue(RemoteDesktopWindowTopologyMonitor.hasMeaningfulChange(previous: [w1], current: [w1Min]), "最小化状态变更需推送")
+        var w1Title = w1
+        w1Title.title = "Docs"
+        XCTAssertTrue(RemoteDesktopWindowTopologyMonitor.hasMeaningfulChange(previous: [w1], current: [w1Title]), "标题变更需推送")
+
+        // 3. 端到端拓扑订阅（88）与实时推送（89）+ 退订清理
+        final class FakeTopologyMonitor: RemoteDesktopWindowTopologyMonitoring {
+            let emit: @MainActor (RemoteDesktopWindowTopologyUpdate) -> Void
+            var started = false
+            var stopped = false
+            init(emit: @escaping @MainActor (RemoteDesktopWindowTopologyUpdate) -> Void) { self.emit = emit }
+            func start() { started = true }
+            func stop() { stopped = true }
+        }
+
+        let mac = FakeDesktopMac()
+        var env = mac.environment()
+        var activeMonitor: FakeTopologyMonitor?
+        env.makeWindowTopologyMonitor = { _, onUpdate in
+            let mon = FakeTopologyMonitor(emit: onUpdate)
+            activeMonitor = mon
+            return mon
+        }
+
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false,
+                                      desktopEnvironment: env)
+        server.start()
+        defer { server.stop() }
+        let serverReady = await waitUntil { server.port != nil }
+        XCTAssertTrue(serverReady)
+
+        let phoneIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                    publicKey: try phoneIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(
+            macName: "测试 Mac",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+            identity: phoneIdentity)
+        defer { client.disconnect() }
+        await client.connect()
+        XCTAssertTrue(client.supportsWindowTopology)
+
+        var receivedUpdates: [RemoteDesktopWindowTopologyUpdate] = []
+        client.onWindowTopologyUpdate = { update in receivedUpdates.append(update) }
+        client.setWindowTopologySubscribed(true)
+        let subscribed = await waitUntil { activeMonitor?.started == true }
+        XCTAssertTrue(subscribed)
+
+        let update = RemoteDesktopWindowTopologyUpdate(
+            windows: [w1],
+            terminatedPIDs: [999],
+            terminatedBundleIDs: ["com.example.Quit"],
+            icons: nil
+        )
+        activeMonitor?.emit(update)
+        let gotPush = await waitUntil { receivedUpdates.count == 1 }
+        XCTAssertTrue(gotPush)
+        XCTAssertEqual(receivedUpdates.first, update)
+
+        client.setWindowTopologySubscribed(false)
+        let unsubscribed = await waitUntil { activeMonitor?.stopped == true }
+        XCTAssertTrue(unsubscribed)
     }
 
     // MARK: - 夹具

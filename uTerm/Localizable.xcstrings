@@ -215628,6 +215628,112 @@
         }
       }
     },
+    "已释放键盘捕获 · 快捷键已交回本机" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تحرير التقاط لوحة المفاتيح · عادت الاختصارات إلى هذا الـ Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tastaturerfassung freigegeben · Kurzbefehle wieder lokal aktiv"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keyboard capture released · Shortcuts returned to this Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Captura de teclado liberada · Los atajos volvieron a este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture clavier libérée · Les raccourcis sont revenus sur ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acquisizione tastiera rilasciata · Le scorciatoie sono tornate su questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーボード捕捉を解除しました · ショートカットをこの Mac に戻しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 캡처 해제됨 · 단축키가 이 Mac으로 돌아왔습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toetsenbordvangst vrijgegeven · Sneltoetsen terug naar deze Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwolniono przechwytywanie klawiatury · Skróty wróciły na tego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Captura de teclado liberada · Atalhos devolvidos a este Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Захват клавиатуры снят · Сочетания клавиш возвращены на этот Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tangentbordsfångst släppt · Kortkommandon återlämnade till denna Mac"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klavye yakalama bırakıldı · Kısayollar bu Mac'e geri döndü"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Захоплення клавіатури знято · Сполучення клавіш повернуто на цей Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã thả bắt bàn phím · Phím tắt đã trở về máy Mac này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已釋放鍵盤擷取 · 快捷鍵已交回本機"
+          }
+        }
+      }
+    },
     "已重命名 %@ → %@" : {
       "localizations" : {
         "ar" : {
@@ -328890,6 +328996,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "狀態列轉接指令碼"
+          }
+        }
+      }
+    },
+    "独占全屏 · 按 ⌃⌥⌘F 退出，鼠标移至顶边居中呼出控制栏" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ملء الشاشة الحصري · اضغط ⌃⌥⌘F للخروج، أو حرّك المؤشر إلى أعلى المنتصف لإظهار شريط التحكم"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exklusiver Vollbildmodus · ⌃⌥⌘F zum Beenden drücken, Maus oben mittig für Steuerleiste bewegen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exclusive Full Screen · Press ⌃⌥⌘F to exit, or move cursor to top center for controls"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantalla completa exclusiva · Pulsa ⌃⌥⌘F para salir o lleva el cursor arriba al centro para controles"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plein écran exclusif · Appuyez sur ⌃⌥⌘F pour quitter, ou placez le curseur en haut au centre"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermo intero esclusivo · Premi ⌃⌥⌘F per uscire o sposta il cursore in alto al centro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排他フルスクリーン · ⌃⌥⌘F で終了、上部中央にカーソルを合わせてコントロールを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단독 전체 화면 · ⌃⌥⌘F로 종료, 상단 중앙으로 커서를 이동해 제어 막대 표시"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exclusief volledig scherm · Druk op ⌃⌥⌘F om te sluiten of beweeg naar midden-boven voor bediening"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyłączny pełny ekran · Naciśnij ⌃⌥⌘F, aby wyjść, lub najedź na środek górnej krawędzi"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tela cheia exclusiva · Pressione ⌃⌥⌘F para sair ou mova o cursor ao topo central"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эксклюзивный полный экран · ⌃⌥⌘F для выхода, курсор к верхнему центру для панели"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exklusivt helskärmsläge · Tryck ⌃⌥⌘F för att avsluta, eller för pekaren till övre mitten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Özel Tam Ekran · Çıkmak için ⌃⌥⌘F tuşuna basın veya denetimler için imleci üst ortaya getirin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ексклюзивний повний екран · ⌃⌥⌘F для виходу, курсор до верхнього центру для панелі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toàn màn hình độc quyền · Nhấn ⌃⌥⌘F để thoát hoặc đưa con trỏ lên giữa cạnh trên"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "獨佔全螢幕 · 按 ⌃⌥⌘F 退出，滑鼠移至頂邊置中呼出控制列"
           }
         }
       }

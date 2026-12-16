@@ -1,33 +1,60 @@
 import Darwin
 import Foundation
 
-/// `uTerm` 主进程与阶段 3 独立 Dock / ⌘Tab 代理进程（`uTermWindowProxy.app`）之间的本地匿名 `socketpair`（fd 3）帧协议：
-/// 帧格式：`[kind: UInt8][reserved: 3B][length: UInt32 LE][payload: length B]`。
-/// - RDMA 零拷贝像素仅传 20 字节定长头（`IOSurfaceID` + 像素规格），代理进程通过 `IOSurfaceLookup` 零拷贝直扫；
-/// - 键鼠 / 菜单栏 / 几何变更走紧凑 JSON，延迟 < 20 µs。
+/// `uTerm` 主进程与融合模式 P2 独立 Dock / ⌘Tab 代理进程（`uTermWindowProxy.app`，按远端 App 维度 1 进程托管多窗）
+/// 之间的本地匿名 `socketpair`（fd 3）多路复用帧协议：
+/// 帧格式（12 字节定长头）：`[kind: UInt8][reserved: 3B][windowID: UInt32 LE][length: UInt32 LE][payload: length B]`。
+/// - RDMA 零拷贝像素仅传 20 字节定长头（`IOSurfaceID` + 像素规格），按帧头 `windowID` 路由到对应 `NSWindow` 的 Metal 渲染器；
+/// - 键鼠 / 菜单栏 / 几何 / 焦点 / 可见性节流走紧凑 JSON，延迟 < 20 µs；
+/// - 进程级消息（App 元数据、菜单栏、`close`）`windowID == 0`，窗口级消息均携带远端 `CGWindowID`。
 nonisolated enum WindowProxyWire {
     enum Kind: UInt8, Sendable {
         // uTerm -> Proxy
+        /// App 级元数据（图标、App 名、Mac 名、RDMA 速率；`windowID == 0` 或携带窗口标题更新）。
         case metadata = 0x01
+        /// 零拷贝 IOSurface 帧（按 `windowID` 多路复用）。
         case frameSurface = 0x02
+        /// BGRA 像素兜底帧（HEVC / 非全局表面，按 `windowID` 多路复用）。
         case frameBGRA = 0x03
+        /// App 级原生顶部菜单栏快照（`NSApp.mainMenu`）。
         case menuSnapshot = 0x04
+        /// 远端光标形状（按 `windowID` 路由）。
         case cursorImage = 0x05
+        /// 窗口几何尺寸变更（按 `windowID` 路由）。
         case geometry = 0x06
+        /// 终止整个代理进程。
         case close = 0x07
+        /// 在当前 App 代理进程内打开 / 复用指定 `windowID` 的独立 `NSWindow`。
+        case openWindow = 0x08
+        /// 关闭当前 App 代理进程内指定 `windowID` 的单个 `NSWindow`（若已无剩余窗口则代理自动退出）。
+        case closeWindow = 0x09
+        /// 激活代理 App 并将指定 `windowID` 的 `NSWindow` 提到最前。
+        case focusWindow = 0x0A
+        /// 远端窗口拓扑状态变更（标题、最小化态、尺寸同步，按 `windowID` 路由）。
+        case windowState = 0x0B
 
         // Proxy -> uTerm
+        /// 键鼠输入（按 `windowID` 路由到对应窗口流）。
         case input = 0x11
+        /// 拖拽改尺寸请求（按 `windowID` 路由）。
         case refit = 0x12
+        /// 懒加载系统菜单（`windowID` 为当前焦点窗，供路由到远端 App 通道）。
         case menuRequest = 0x13
+        /// 触发远端菜单项（`windowID` 为当前焦点窗）。
         case menuInvoke = 0x14
+        /// 用户关闭了单个 `NSWindow`（携带该 `windowID`）。
         case windowClosed = 0x15
+        /// 用户点击「回 uTerm」（携带该 `windowID`）。
         case bringBackToUTerm = 0x16
+        /// 触发粘贴（携带焦点 `windowID`）。
         case pasteTrigger = 0x17
+        /// 窗口成为 / 失去焦点（携带 `windowID`）。
         case focusChanged = 0x18
+        /// 窗口最小化或被完全遮挡时的可见性变更（携带 `windowID`，驱动 `desktopPause` 节流与唤醒）。
+        case windowVisibility = 0x19
     }
 
-    static let headerBytes = 8
+    static let headerBytes = 12
     static let maxPayloadBytes = 64 * 1024 * 1024
 
     struct Metadata: Codable, Equatable, Sendable {
@@ -40,6 +67,30 @@ nonisolated enum WindowProxyWire {
         var isRDMA: Bool
         var rdmaLinkGbps: Int?
         var canControl: Bool
+    }
+
+    struct WindowOpenDTO: Codable, Equatable, Sendable {
+        var windowTitle: String
+        var displayWidth: Double
+        var displayHeight: Double
+        var minimized: Bool = false
+        var isRDMA: Bool = false
+        var rdmaLinkGbps: Int? = nil
+        var canControl: Bool = true
+        var activate: Bool = true
+    }
+
+    struct WindowStateDTO: Codable, Equatable, Sendable {
+        var title: String? = nil
+        var minimized: Bool? = nil
+        var displayWidth: Double? = nil
+        var displayHeight: Double? = nil
+    }
+
+    struct WindowVisibilityDTO: Codable, Equatable, Sendable {
+        var visible: Bool
+        var minimized: Bool
+        var occluded: Bool
     }
 
     struct Geometry: Codable, Equatable, Sendable {
@@ -170,13 +221,17 @@ nonisolated enum WindowProxyWire {
 
     /// 阻塞写满一帧（用于独立发送队列；写入失败返回 false）。
     @discardableResult
-    static func writeFrame(fd: Int32, kind: Kind, payload: Data = Data()) -> Bool {
+    static func writeFrame(fd: Int32, kind: Kind, windowID: UInt32 = 0, payload: Data = Data()) -> Bool {
         guard payload.count <= maxPayloadBytes else { return false }
         var hdr = [UInt8](repeating: 0, count: headerBytes)
         hdr[0] = kind.rawValue
+        var wid = windowID.littleEndian
+        withUnsafeBytes(of: &wid) { raw in
+            for i in 0..<4 { hdr[4 + i] = raw[i] }
+        }
         var len = UInt32(payload.count).littleEndian
         withUnsafeBytes(of: &len) { raw in
-            for i in 0..<4 { hdr[4 + i] = raw[i] }
+            for i in 0..<4 { hdr[8 + i] = raw[i] }
         }
         guard writeAll(fd: fd, bytes: hdr) else { return false }
         if !payload.isEmpty {
@@ -189,21 +244,26 @@ nonisolated enum WindowProxyWire {
     }
 
     /// 阻塞读满一帧；EOF 或断开返回 nil。
-    static func readFrame(fd: Int32) -> (Kind, Data)? {
+    static func readFrame(fd: Int32) -> (kind: Kind, windowID: UInt32, payload: Data)? {
         var hdr = [UInt8](repeating: 0, count: headerBytes)
         guard readAll(fd: fd, buffer: &hdr) else { return nil }
         guard let kind = Kind(rawValue: hdr[0]) else { return nil }
-        var rawLen: UInt32 = 0
-        memcpy(&rawLen, &hdr[4], 4)
-        let len = Int(UInt32(littleEndian: rawLen))
+        let (wid, len) = hdr.withUnsafeBytes { raw -> (UInt32, Int) in
+            guard let base = raw.baseAddress else { return (0, -1) }
+            var rawWID: UInt32 = 0
+            var rawLen: UInt32 = 0
+            memcpy(&rawWID, base.advanced(by: 4), 4)
+            memcpy(&rawLen, base.advanced(by: 8), 4)
+            return (UInt32(littleEndian: rawWID), Int(UInt32(littleEndian: rawLen)))
+        }
         guard len >= 0, len <= maxPayloadBytes else { return nil }
-        if len == 0 { return (kind, Data()) }
+        if len == 0 { return (kind, wid, Data()) }
         var data = Data(count: len)
         let ok = data.withUnsafeMutableBytes { raw -> Bool in
             guard let base = raw.baseAddress else { return false }
             return readAll(fd: fd, base: base, count: len)
         }
-        return ok ? (kind, data) : nil
+        return ok ? (kind, wid, data) : nil
     }
 
     private static func writeAll(fd: Int32, bytes: [UInt8]) -> Bool {

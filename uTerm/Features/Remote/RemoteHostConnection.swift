@@ -17,7 +17,7 @@ final class RemoteHostConnection {
     private unowned let server: RemoteHostServer
     private let pump: RemoteOutputPump
     /// 同一条连接最多同时推多少个独立窗口流（受 Media Engine 硬编并发约束）。
-    static let maxConcurrentWindowStreams = 8
+    static let maxConcurrentWindowStreams = 16
 
     private enum DesktopStreamTargetKey: Hashable {
         case fullDisplay
@@ -161,6 +161,8 @@ final class RemoteHostConnection {
     private var peerSupportsRDMARaw = false
     /// 本条局域网连接上的雷电 RDMA 零编码发送通道（支持本连接多路并发窗口流共享；不通或拆除后自动热回退 HEVC）。
     private var rdmaSender: RemoteRDMASenderChannel?
+    /// 融合模式窗口拓扑监控器（主控端订阅时启动，断连或退订时停止）。
+    private var windowTopologyMonitor: (any RemoteDesktopWindowTopologyMonitoring)?
     /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
     private var authPromptWatch: Task<Void, Never>?
     private var lastAuthPrompt: RemoteDesktopAuthPrompt?
@@ -618,6 +620,9 @@ final class RemoteHostConnection {
         case .desktopMenuInvoke:
             guard let inv = try? RemoteJSON.decode(RemoteDesktopMenuInvoke.self, from: message.payload) else { return }
             handleDesktopMenuInvoke(inv, channel: message.channel)
+        case .desktopWindowTopologySubscribe:
+            guard let sub = try? RemoteJSON.decode(RemoteDesktopWindowTopologySubscribe.self, from: message.payload) else { return }
+            handleWindowTopologySubscribe(sub.enabled)
         case .desktopUnlock:
             guard var request = try? RemoteJSON.decode(RemoteDesktopUnlockRequest.self, from: message.payload) else { return }
             let password = request.password
@@ -684,7 +689,7 @@ final class RemoteHostConnection {
              .desktopCursor, .desktopClipboard, .desktopLatency, .localShellOpened, .terminalImageResult, .localWorkspaces,
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
-             .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
+             .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopWindowTopology, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
              .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply:
             break
         }
@@ -915,6 +920,8 @@ final class RemoteHostConnection {
         isClosed = true
         rdmaSender?.close()
         rdmaSender = nil
+        windowTopologyMonitor?.stop()
+        windowTopologyMonitor = nil
         let unanswered = attachTally.reset()
         attachKeys.removeAll()
         if isAuthorized {
@@ -1282,6 +1289,7 @@ extension RemoteHostConnection {
             isVirtualDisplay: acquiredVirtualOwnerID != nil ? true : nil,
             appName: owner?.app,
             appPID: owner.map { Int32($0.pid) },
+            appBundleID: owner.flatMap { environment.windowBundleID($0.pid) },
             appIconPNG: owner?.iconPNG)
         AppLogger.info("远程桌面：\(device) 开始\(watching ? "旁观" : "查看")，\(size.width)×\(size.height) \(request.codec.rawValue)"
                        + "\(chroma444 ? " 4:4:4" : "") \(captureOptions.frameRate)fps，可控制 \(canControl)（并发 \(self.desktops.count) 路）",
@@ -1410,6 +1418,28 @@ extension RemoteHostConnection {
             guard let snapshot = await environment.readWindowMenu(windowID, request.path) else { return }
             guard let self, !self.isClosed, self.desktops[channel] === slot else { return }
             self.link.send(RemoteMessage(.desktopMenuSnapshot, channel: channel, payload: RemoteJSON.encode(snapshot)))
+        }
+    }
+
+    private func handleWindowTopologySubscribe(_ enabled: Bool) {
+        if !enabled {
+            windowTopologyMonitor?.stop()
+            windowTopologyMonitor = nil
+            return
+        }
+        guard windowTopologyMonitor == nil else { return }
+        let environment = server.desktopEnvironment
+        guard environment.isEnabled(), let factory = environment.makeWindowTopologyMonitor else { return }
+        let includeIcons = peerSupportsWindowIcons
+        Task { [weak self] in
+            guard await environment.screenCaptureAuthorized() else { return }
+            guard let self, !self.isClosed, self.windowTopologyMonitor == nil else { return }
+            let monitor = factory(includeIcons) { [weak self] update in
+                guard let self, !self.isClosed else { return }
+                self.link.send(RemoteMessage(.desktopWindowTopology, payload: RemoteJSON.encode(update)))
+            }
+            self.windowTopologyMonitor = monitor
+            monitor.start()
         }
     }
 
