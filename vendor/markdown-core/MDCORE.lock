@@ -7,7 +7,7 @@
 # 步骤见 UTERM-PATCHES.md「升级步骤」。
 
 # 版本串：上游提交 + 我们补丁的最大编号（p0 = 没有补丁；补丁在 patches/，清单见 UTERM-PATCHES.md）。
-mdcore_version=markdown-core-137c73c7+p0004
+mdcore_version=markdown-core-137c73c7+p0005
 
 # 来源（只做记录，脚本不联网）。上游仓库是整个 App，我们只取它的 markdown-core/ 子目录。
 upstream_repo=https://github.com/pluk-inc/markdown-preview
@@ -26,11 +26,11 @@ ratex_lib_sha256=9a96a54058f2b43d6663c1fd7fee5366b29fd1067985d1d86cb2a136808518f
 
 # 本目录源码（不含 *.md、LICENSE 与这份清单）的摘要，算法见 scripts/fetch-mdcore.sh 的 source_hash。
 # zip 是从这一份源码编的；源码变了（打了补丁）而 zip 没换时，make mdcore 不用 zip、改为现编。
-source_sha256=b239c4868be950372a27cf7ef5a86b09eeb6e88d80f03e29c82a350badbf7854
+source_sha256=7e9d9f69bd9d27960f26f8438bf880ed16510da2122e2b6eb1886a95d74e335d
 
 # MDCore.xcframework（libmdcore.a + mdcore.h + module.modulemap，模块名 MDCore）：macos-arm64、ios-arm64、ios-arm64-simulator 三个 slice。
-mdcore_zip=MDCore-137c73c7-p0004-ios.xcframework.zip
-mdcore_sha256=169ab30c1b9d37588a04cd34b476b90cc6f081e3610d476aa34737cee1bfe136
+mdcore_zip=MDCore-137c73c7-p0005.xcframework.zip
+mdcore_sha256=b87446c88528468bf24f8dc21657906629bd65b94bd205efdd98ad6a697ca633
 mdcore_dir=MDCore.xcframework
 
 # 不发布二进制：zip 只给维护者本机用（环境变量 UTERM_MDCORE_ARTIFACTS 指向的目录），脚本不联网下载。

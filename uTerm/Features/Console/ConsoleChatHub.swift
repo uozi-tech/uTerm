@@ -57,6 +57,12 @@ final class ConsoleChatHub {
     @ObservationIgnored private let contactTimeout: TimeInterval
     /// 往这个控制台的终端里敲 `/compact <留下什么>`（`ConsoleRuntime` 接上）。返回是否有终端可敲。
     @ObservationIgnored var typeCompact: ((String) -> Bool)?
+    /// 往这个控制台的终端里敲一条引导的话（按粘贴送，再按回车；`ConsoleRuntime` 接上）。返回是否有终端可敲。
+    @ObservationIgnored var typeSteer: ((String) -> Bool)?
+    /// 在这个控制台的终端里按一下 Esc，停下 Claude 正在做的这一轮。返回是否有终端可按。
+    @ObservationIgnored var interruptTurn: (() -> Bool)?
+    /// 要了引导、桥接还没回的消息。
+    private(set) var pendingSteers: Set<String> = []
 
     /// 多久没有 poll 算断开。比 `ConsoleWire.maxPollSeconds` 长一截：桥接回完一次马上再问，中间只隔几毫秒。
     nonisolated static let bridgeTimeout: TimeInterval = 75
@@ -174,6 +180,8 @@ final class ConsoleChatHub {
         if waitingPolls != 0 { waitingPolls = 0 }
         if lastBridgeContact != nil { lastBridgeContact = nil }
         if isWithinContactWindow { isWithinContactWindow = false }
+        // 桥接没了，等不到它回 `steer`；排着的消息跟着新桥接重新排。
+        if !pendingSteers.isEmpty { pendingSteers.removeAll() }
     }
 
     /// 正在跑的桥接不是当前 App 包里的那一份（App 升级过，但 holder 里的 Claude 还在跑旧脚本）。
@@ -379,6 +387,69 @@ final class ConsoleChatHub {
         changed()
     }
 
+    // MARK: - 排着的消息：引导 / 打断
+
+    /// 能不能「引导」：排着、没带附件（附件敲不进终端）、桥接认 `message_steer`、没在等桥接回话。
+    func canSteer(_ item: ConsoleChatItem) -> Bool { steerBlocker(for: item) == nil }
+
+    private func steerBlocker(for item: ConsoleChatItem) -> ConsoleQueuedMessageError? {
+        guard item.isQueued else { return .notQueued }
+        guard item.attachments.isEmpty else { return .hasAttachments }
+        guard ConsoleWire.bridgeHandlesSteering(bridge?.version) else { return .bridgeTooOld }
+        guard !pendingSteers.contains(item.id) else { return .notQueued }
+        return nil
+    }
+
+    /// 把排着的一条插进 Claude 正在做的这一轮：请桥接把它拿出来（只有桥接知道 Claude 这时在干什么），桥接回 `steer`
+    /// 后 App 敲进终端（`apply` 里的 `PostKind.steer`）。channel 消息中途送到会被 Claude Code 当成不可信的外部数据，
+    /// 敲进终端的才算用户的话。
+    func steer(messageID: String) throws {
+        guard let item = items.first(where: { $0.id == messageID }) else { throw ConsoleQueuedMessageError.notQueued }
+        if let blocker = steerBlocker(for: item) { throw blocker }
+        pendingSteers.insert(messageID)
+        let sentAt = ControlProtocol.iso8601(now())
+        inbox.enqueue { seq in
+            ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.messageSteer, messageID: messageID, sentAt: sentAt)
+        }
+        changed()
+    }
+
+    /// 停下 Claude 正在做的这一轮（终端里按一下 Esc）。Claude 空下来以后桥接照常把排着的交给它，一条一轮。
+    func interrupt(messageID: String) throws {
+        guard let item = items.first(where: { $0.id == messageID }), item.isQueued else {
+            throw ConsoleQueuedMessageError.notQueued
+        }
+        guard interruptTurn?() == true else { throw ConsoleQueuedMessageError.notRunning }
+        note(String(localized: "已打断 Claude 正在做的事，排着的消息马上交给它",
+                    comment: "控制台聊天：用户在排着的消息上按了「打断」，App 在终端里按了 Esc"))
+    }
+
+    private func applySteer(_ post: ConsolePost) -> ConsoleChatItem? {
+        guard let id = post.replyTo, pendingSteers.remove(id) != nil,
+              let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        guard post.status == ConsoleWire.Steer.steer else {
+            let item = ConsoleChatItem(role: .system, kind: .status, text: String(
+                localized: "Claude 正停在终端里等确认，这条插不进去，等这一轮做完再交给它",
+                comment: "控制台聊天：引导失败，Claude 在终端里等一个确认（敲字会落进确认框）"))
+            items.append(item)
+            changed()
+            return item
+        }
+        let typed = typeSteer?(ConsoleWire.steerText(messageID: id, text: items[index].text)) ?? false
+        if typed {
+            items[index].receipt = ConsoleWire.Receipt.read
+            items[index].steered = true
+            changed()
+            return items[index]
+        }
+        let item = ConsoleChatItem(role: .system, kind: .status, text: String(
+            localized: "控制台的终端不在，这条没能交给 Claude，请重新发送",
+            comment: "控制台聊天：引导时桥接已经交出这条，但终端不在、没敲进去"))
+        items.append(item)
+        changed()
+        return item
+    }
+
     /// 系统提示（控制台启动、退出）。不发给 Claude。
     func note(_ text: String) {
         items.append(ConsoleChatItem(role: .system, kind: .status, text: text))
@@ -504,6 +575,8 @@ final class ConsoleChatHub {
         case ConsoleWire.PostKind.receipt:
             applyReceipt(post.receipt)
             return nil
+        case ConsoleWire.PostKind.steer:
+            return applySteer(post)
         case ConsoleWire.PostKind.compact:
             guard let keep = ConsoleWire.compactInstructions(post.text) else { return nil }
             let typed = typeCompact?(keep) ?? false
@@ -564,6 +637,8 @@ final class ConsoleChatHub {
     private func applyReceipt(_ receipt: ConsoleReceipt?) {
         guard let receipt, [ConsoleWire.Receipt.queued, ConsoleWire.Receipt.read].contains(receipt.state) else { return }
         let ids = Set(receipt.messageIDs)
+        // 要了引导、桥接却照常交了（Claude 正好空下来）：不用再等它回 `steer`。
+        if receipt.state == ConsoleWire.Receipt.read { pendingSteers.subtract(ids) }
         var touched = false
         for index in items.indices where items[index].role == .user && ids.contains(items[index].id) {
             if items[index].receipt == ConsoleWire.Receipt.read || items[index].receipt == receipt.state { continue }
@@ -703,6 +778,32 @@ nonisolated enum ConsoleMessageRevisionError: LocalizedError, Equatable {
         case .bridgeTooOld:
             String(localized: "Claude 已经拿到这条消息，控制台里跑的还是旧版桥接，改不了。在控制台的终端里输入 /mcp 重连 uterm-console 后再试。",
                    comment: "控制台聊天：桥接太旧，改 / 撤回不了已经交出去的消息")
+        }
+    }
+}
+
+/// 排着的消息上的「引导」「打断」做不成。
+nonisolated enum ConsoleQueuedMessageError: LocalizedError, Equatable {
+    /// 这条已经不在排队了（交给 Claude 了、撤回了、正在引导）。
+    case notQueued
+    /// 带附件的消息敲不进终端。
+    case hasAttachments
+    /// 控制台里跑的桥接不认引导。
+    case bridgeTooOld
+    /// 控制台的终端不在。
+    case notRunning
+
+    var errorDescription: String? {
+        switch self {
+        case .notQueued:
+            String(localized: "这条消息已经不在排队了", comment: "控制台聊天：引导 / 打断时这条已经交给 Claude 了")
+        case .hasAttachments:
+            String(localized: "带附件的消息不能插进 Claude 正在做的这一轮，可以打断后再交", comment: "控制台聊天：引导带附件的消息")
+        case .bridgeTooOld:
+            String(localized: "控制台里跑的还是旧版桥接，不能插进这一轮。重启控制台后再试，或者先打断。",
+                   comment: "控制台聊天：桥接太旧，不认引导")
+        case .notRunning:
+            String(localized: "控制台的终端不在", comment: "控制台聊天：打断 / 引导时控制台没有在跑的终端")
         }
     }
 }

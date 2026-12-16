@@ -233,4 +233,83 @@ final class ConsoleChatScrollTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(800))
         XCTAssertLessThanOrEqual(gap(), 2, "窗口不在前面时来的三条：回来时停在最后一条")
     }
+
+    // MARK: 白屏
+
+    /// 记录区（去掉底下的输入框）里有字的像素占多少；整片空白时接近 0。
+    private func ink(_ host: NSView) -> Double {
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 0 }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+        let rows = Int((host.bounds.height - 170) * scale)
+        var counts: [Int: Int] = [:]
+        var samples: [Int] = []
+        for y in stride(from: 0, to: min(rep.pixelsHigh, rows), by: 3) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let lum = Int((color.redComponent + color.greenComponent + color.blueComponent) * 255)
+                samples.append(lum)
+                counts[lum, default: 0] += 1
+            }
+        }
+        guard let background = counts.max(by: { $0.value < $1.value })?.key, !samples.isEmpty else { return 0 }
+        return Double(samples.filter { abs($0 - background) > 60 }.count) / Double(samples.count)
+    }
+
+    @Observable final class TerminalToggle { var showsTerminal = false }
+
+    /// 和 `ConsoleDetailView` 一样：开着终端时聊天在左、终端在右，关了只剩聊天（切一次聊天视图就重建一次）。
+    struct ChatWithTerminal: View {
+        let hub: ConsoleChatHub
+        let toggle: TerminalToggle
+        var body: some View {
+            GeometryReader { _ in
+                if toggle.showsTerminal {
+                    HSplitView {
+                        ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}).frame(minWidth: 300)
+                        Color.black.frame(minWidth: 300)
+                    }
+                } else {
+                    ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {})
+                }
+            }
+        }
+    }
+
+    /// 2026-12-16 用户报：控制台有时整片空白，滚一下才出来。复现：开终端、来一条，关终端（聊天重建）、再来一条，
+    /// 懒栈重估总高度少了几千点，滚动位置被夹到新的底边，那一段一行都没排出来，原来一直空着（量到 30 拍里 30 拍空）。
+    /// 允许刚变的那几拍空（兜底要等行的可见性报上来），之后必须有字。
+    func testNeverStaysBlankAfterComingBackFromTheTerminal() async throws {
+        let hub = try makeHub()
+        let toggle = TerminalToggle()
+        let rect = NSRect(x: 0, y: 0, width: 900, height: 620)
+        let host = NSHostingView(rootView: ChatWithTerminal(hub: hub, toggle: toggle))
+        host.frame = rect
+        let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        func frames(_ count: Int) async -> [Double] {
+            var inks: [Double] = []
+            for _ in 0 ..< count {
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                inks.append(ink(host))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            return inks
+        }
+        _ = await frames(30)
+        var report: [String] = []
+        for round in 0 ..< 4 {
+            toggle.showsTerminal.toggle()
+            let shown = await frames(30)
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: reply(200 + round)), files: [])
+            let posted = await frames(30)
+            for (label, inks) in [("切换", shown), ("来消息", posted)] {
+                let blank = inks.map { $0 < 0.005 }
+                report.append("第 \(round) 轮\(label)：空 \(blank.filter { $0 }.count)/\(inks.count)")
+                XCTAssertFalse(blank.suffix(20).contains(true), "第 \(round) 轮\(label)之后一直空白：\(inks.map { String(format: "%.2f", $0) })")
+            }
+        }
+        print("[console-blank] \(report)")
+    }
 }

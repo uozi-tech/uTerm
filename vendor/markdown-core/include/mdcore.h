@@ -109,6 +109,10 @@ typedef struct {
     // to the power 1 / (1 + glyph_weight): the edges of the strokes get
     // darker, and all text a little bolder (0.2: a little).
     double glyph_weight;
+    // uTerm patch #5: the size of each heading level (1 to 6) as a multiple
+    // of body_size. 0 for the core's own one (2, 1.692, 1.308, 1.154, 1,
+    // 0.846, as a document has them); a transcript has smaller ones.
+    double heading_scale[6];
 } mdcore_style;
 
 // Sets the reader style. Call mdcore_resize after it to lay the document

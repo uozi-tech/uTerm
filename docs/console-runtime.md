@@ -147,6 +147,20 @@
   App 一侧（`ConsoleChatHub.edit` / `recall`）：改过的记 `edited`、撤回的记 `recalled`（文字换成「（已撤回）」给不认这个字段的旧版
   设备看，附件文件删掉），第 3 种另记 `revisedAfterRead`，界面据此说 Claude 看没看过原文。桥接拿到了但版本 < 5（不认这个事件）时
   菜单不出、硬做报 `bridgeTooOld`。设备经远控请求 `edit` / `recall`（旧版 Mac 回「不认识这个操作」）。只改文字，附件不能单独增删。
+- **排着的消息：插进这一轮 / 打断**（2026-12-15 用户要的；插进这一轮要桥接 6）：回执是 `queued` 的消息下面一直显示两个按钮
+  （Mac 在时间那一行，iOS 在气泡下面；手机经远控请求的新动作 `steer` / `interrupt`，旧版 Mac 回「不认识这个操作」）。
+  - **打断**：App 往控制台的终端里按一下 Esc（只按一下：连按两下是 Claude Code 的回退菜单），Claude Code 停下这一轮、状态回到
+    `idle`，桥接照常把排着的交给它，一条一轮。哪一版桥接都行。终端里正好停在权限确认上时，这一下等于拒绝。
+  - **插进这一轮**：一轮进行中送到的 channel 消息会被标成不可信的外部数据（见上一条），所以不走 channel，由 App 敲进终端：
+    Claude Code 把一轮里敲的话当成用户说的，在两次工具调用之间交给它。只有桥接知道 Claude 这时在干什么，所以 App 先发事件
+    `message_steer`（`messageID`），桥接看会话状态：`busy`（主线那一轮在做）就把这条从攒着的里拿掉、回 `console-post steer`
+    （`replyTo` 那条、`status` = `steer`），App 敲进去（括号粘贴送文字、隔 0.5 秒按回车，`ConsoleRuntime.typeSteer`），这条记已读、
+    `steered`（「已插进 Claude 正在做的这一轮」）；`waiting` / `blocked`（终端里停在等回答的提示上，敲字会落进确认框）、或者这条带附件
+    （敲不进去）回 `status` = `blocked`，照旧排着，聊天里说一声；已经空下来就照常交（App 收到已读回执就不再等）。桥接没把 `steer`
+    发出去时这条留在攒着的里。App 只照办自己要过的那条，敲的是自己存的原文，不用桥接给的文字。
+  - 敲进去的文字头上一行 `[uterm-chat message_id=<id>]`（`ConsoleWire.steerText`，去掉 ESC 等控制字符），桥接 6 的 `instructions`
+    要 Claude 把它当成维护者在聊天里说的、照样用 `reply` 回在聊天里。
+  - 旧桥接（< 6）不认这个事件：Mac 不显示「插进这一轮」，手机按了 Mac 回错误让人重启控制台或者先打断。
 - 权限：Claude Code 发 `notifications/claude/channel/permission_request` → `console-post permission_request` → 聊天里一张
   「允许 / 拒绝」卡片 → `permission_verdict` 事件 → `notifications/claude/channel/permission`。终端那边先答了的话 Claude Code
   丢掉晚到的回答（文档没写会不会通知 channel，所以卡片可能还留着，点了也无效）。

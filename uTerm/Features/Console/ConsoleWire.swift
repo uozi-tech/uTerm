@@ -383,6 +383,35 @@ nonisolated public enum ConsoleWire {
         /// 用户改了或撤回了自己发过的一条消息（桥接 5 起）：`messageID` 那条，`action` 是 `MessageRevision`，
         /// 改的时候 `text` 是新的。桥接还攒着那条就当场改掉 / 丢掉，已经交给 Claude 了就另外告诉它。
         public static let messageRevision = "message_revision"
+        /// 用户要把排着的一条（`messageID`）插进 Claude 正在做的这一轮（桥接 6 起）。桥接看 Claude 的状态：在做主线的那一轮
+        /// 就把它从攒着的里拿掉、回 `steer`（App 敲进终端）；停在等回答的提示上回 `blocked`（照旧排着）；已经空了就照常交。
+        public static let messageSteer = "message_steer"
+    }
+
+    /// 桥接回的 `steer`（`ConsolePost.status`）。
+    public enum Steer {
+        /// 拿出来了，App 敲进终端。
+        public static let steer = "steer"
+        /// 终端里停在等回答的提示上（或者这条带附件，敲不进去）：照旧排着。
+        public static let blocked = "blocked"
+    }
+
+    /// 从这一版起桥接认 `message_steer`。
+    public static let firstBridgeWithSteering = 6
+
+    public static func bridgeHandlesSteering(_ version: String?) -> Bool {
+        guard let version, let number = Int(version.trimmingCharacters(in: .whitespaces)) else { return false }
+        return number >= firstBridgeWithSteering
+    }
+
+    /// 引导时敲进终端的文字：一行头标出是聊天里哪一条（桥接的说明要 Claude 照样在聊天里回），后面是原文。
+    /// 原文是按粘贴送的，去掉 ESC（会提前结束粘贴、或被当成按键）和别的控制字符，回车统一成换行。
+    public static func steerText(messageID: String, text: String) -> String {
+        let id = String(messageID.unicodeScalars.filter { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-") })
+        let body = String(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .unicodeScalars.filter { $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0) }
+            .map(Character.init))
+        return "[uterm-chat message_id=\(id)] " + body
     }
 
     /// `message_revision` 的 `action`。
@@ -413,6 +442,8 @@ nonisolated public enum ConsoleWire {
         /// Claude 要压缩上下文（桥接的 `compact` 工具，桥接 3 起）：`text` 是 `/compact` 后面那一行（摘要要留下什么）。
         /// Claude 自己敲不了斜杠命令，桥接等它这一轮结束、停在提示符上才交来，App 往控制台的终端里敲。
         public static let compact = "compact"
+        /// 回 `message_steer`（桥接 6 起）：`replyTo` 是那条消息，`status` 是 `Steer`。
+        public static let steer = "steer"
     }
 
     public enum Receipt {

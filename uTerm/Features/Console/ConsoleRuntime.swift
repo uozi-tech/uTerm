@@ -79,6 +79,8 @@ final class ConsoleRuntime {
         guard store.profile(id) != nil else { return nil }
         let hub = makeHub(id)
         hub.typeCompact = { [weak self] keep in self?.typeCompact(keep, into: id) ?? false }
+        hub.typeSteer = { [weak self] text in self?.typeSteer(text, into: id) ?? false }
+        hub.interruptTurn = { [weak self] in self?.interruptTurn(in: id) ?? false }
         hubs[id] = hub
         return hub
     }
@@ -96,6 +98,38 @@ final class ConsoleRuntime {
                 try await session.injectInput("\r")
             } catch {
                 Self.logger.error("typing /compact failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return true
+    }
+
+    /// 引导：把用户排着的一条敲进控制台的终端，插进 Claude 正在做的这一轮（Claude Code 把这一轮里敲的话当成用户说的，
+    /// 在两次工具调用之间交给它）。文字按粘贴送（括号粘贴），多行也不会被回车提前送出；再隔一会儿按回车，同 `/compact`。
+    /// 桥接只在 Claude 做主线那一轮、终端里没有等回答的提示时才交来。返回有没有终端可敲。
+    func typeSteer(_ text: String, into id: UUID) -> Bool {
+        guard let instance = instances[id], state(for: id) == .running else { return false }
+        let session = instance.pane.session
+        Task {
+            do {
+                try await session.injectInput("\u{1b}[200~" + text + "\u{1b}[201~")
+                try await Task.sleep(for: Self.compactEnterDelay)
+                try await session.injectInput("\r")
+            } catch {
+                Self.logger.error("typing a steer failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return true
+    }
+
+    /// 打断：在控制台的终端里按一下 Esc，Claude Code 停下这一轮（只按一下：连按两下是回退菜单）。
+    func interruptTurn(in id: UUID) -> Bool {
+        guard let instance = instances[id], state(for: id) == .running else { return false }
+        let session = instance.pane.session
+        Task {
+            do {
+                try await session.injectInput("\u{1b}")
+            } catch {
+                Self.logger.error("sending Esc failed: \(error.localizedDescription, privacy: .public)")
             }
         }
         return true

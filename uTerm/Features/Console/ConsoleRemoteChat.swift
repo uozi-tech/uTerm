@@ -135,6 +135,18 @@ final class ConsoleRemoteChat {
         await run(RemoteConsoleRequest(action: .recall, console: consoleID, item: item.id))
     }
 
+    /// 把排着的一条插进 Claude 正在做的这一轮。做不成（旧版桥接、旧版 Mac、带附件）时 `error` 说原因。
+    @discardableResult
+    func steer(item: ConsoleChatItem) async -> Bool {
+        await run(RemoteConsoleRequest(action: .steer, console: consoleID, item: item.id))
+    }
+
+    /// 停下 Claude 正在做的这一轮，排着的这一条马上交给它。
+    @discardableResult
+    func interrupt(item: ConsoleChatItem) async -> Bool {
+        await run(RemoteConsoleRequest(action: .interrupt, console: consoleID, item: item.id))
+    }
+
     /// 菜单里出不出「编辑」「撤回」：自己发的、没撤回过的消息。Mac 那边还要看桥接，做不成时报原因。
     static func isRevisable(_ item: ConsoleChatItem) -> Bool {
         item.role == .user && item.kind == .message && item.recalled != true

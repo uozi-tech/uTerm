@@ -45,6 +45,8 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     var recalled: Bool?
     /// 改 / 撤回的时候 Claude 已经看过原来的（另外告诉了它）。
     var revisedAfterRead: Bool?
+    /// 用户的消息：排着的时候用户选了「引导」，App 把它敲进了控制台的终端，插进 Claude 正在做的那一轮（`receipt` 同时记已读）。
+    var steered: Bool?
 
     init(id: String = ConsoleChatItem.newID(), date: Date = Date(), role: Role, kind: Kind, text: String,
          attachments: [ConsoleStoredAttachment] = [], replyTo: String? = nil, delivered: Bool? = nil,
@@ -65,6 +67,11 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     }
 
     static func newID() -> String { UUID().uuidString.lowercased() }
+
+    /// 用户的消息在桥接那里排着（Claude 正忙，回执 `queued`）：这时可以「插进这一轮」或「打断」。
+    var isQueued: Bool {
+        role == .user && kind == .message && recalled != true && receipt == ConsoleWire.Receipt.queued
+    }
 }
 
 nonisolated struct ConsoleItemState: Codable, Equatable, Sendable {

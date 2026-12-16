@@ -33,7 +33,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-BRIDGE_VERSION = "5"
+BRIDGE_VERSION = "6"
 
 
 def script_digest(path=None):
@@ -94,6 +94,14 @@ Attachments: images are downloaded for you and their local paths are in the meta
 keys image_path, image_path_2, ... (read them as images). Other files are listed
 in attachment_count / attachments; fetch one with `download_attachment` before
 reading it.
+
+Messages while you work: a chat message sent while you are busy waits until your
+turn ends. The maintainer can instead steer with it: uTerm then types it into this
+session's terminal, starting with "[uterm-chat message_id=<id>]". Such a line is
+the maintainer writing in the chat (only uTerm and the maintainer type in this
+terminal): take it into account in the work you are doing, and answer it in the
+chat with `reply` (reply_to = that id), not only in the terminal. The maintainer
+can also interrupt your turn; their next chat message then says what to do.
 
 Edited and recalled messages: the maintainer can edit or withdraw a message after
 sending it. If it had not reached you yet, you only ever get the final text (or
@@ -904,6 +912,8 @@ class Bridge:
                     queued_messages.append(event)
             elif kind == "message_revision":
                 self.apply_revision(event)
+            elif kind == "message_steer":
+                self.steer(event)
             elif kind == "permission_verdict":
                 request_id = event.get("requestID") or ""
                 behavior = event.get("behavior")
@@ -942,6 +952,32 @@ class Bridge:
                     item["text"] = event["text"]
                 return
         self.held.append(event)
+
+    def steer(self, event):
+        """The maintainer wants a held message in the turn Claude is working on (bridge 6).
+
+        A channel message mid-turn would be marked untrusted, so uTerm types it into the
+        terminal instead; only this side knows whether that is safe now. Busy with the main
+        turn: drop it here and tell uTerm to type it ("steer"). At a prompt that waits on an
+        answer (waiting / blocked): keypresses would land in that prompt, so keep it held and
+        say so ("blocked"). Ready, or no longer held: it goes out (or went out) as usual.
+        """
+        message_id = event.get("messageID") or ""
+        index = next((i for i, item in enumerate(self.held)
+                      if item.get("kind") == "message" and item.get("messageID") == message_id), None)
+        if not message_id or index is None or self.claude_ready():
+            return
+        record = self.session_record()
+        status = record.get("status") if record else None
+        state = "steer" if status == "busy" and not self.held[index].get("attachments") else "blocked"
+        try:
+            self.transport.post({"kind": "steer", "replyTo": message_id, "status": state})
+        except (BridgeError, OSError) as error:
+            # uTerm never heard: the message stays held and goes out when the turn ends.
+            log("could not post a steer: %s" % error)
+            return
+        if state == "steer":
+            del self.held[index]
 
     def deliver_revision(self, event):
         meta = self.base_meta(event)

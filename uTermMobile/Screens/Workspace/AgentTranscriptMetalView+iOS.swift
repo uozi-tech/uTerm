@@ -656,6 +656,7 @@ final class AgentTranscriptMetalView: UIView {
         style.token_hover = style.selection
         style.bubble = resolved(UIColor(UD.card))
         style.glyph_weight = glyphWeight
+        style.heading_scale = TranscriptPlatform.headingScale
         style.body_font = UnsafeRawPointer(Unmanaged.passUnretained(body).toOpaque())
         style.bold_font = UnsafeRawPointer(Unmanaged.passUnretained(bold).toOpaque())
         style.heading_font = UnsafeRawPointer(Unmanaged.passUnretained(heading).toOpaque())

@@ -996,7 +996,7 @@ block_font :: proc(l: ^Layout, b: ^document.Block) -> base.Font {
 		return span_font(l, {}, alert_title_size(l), true)
 	}
 	heading := b != nil && b.kind == .Heading
-	return span_font(l, {}, l.m.body * HEADING_SCALE[heading ? b.level : 0], heading)
+	return span_font(l, {}, l.m.body * l.m.heading[heading ? b.level : 0], heading)
 }
 
 // The height of a line of the text of a paragraph or of a heading; of
@@ -1007,7 +1007,7 @@ text_line_height :: proc(l: ^Layout, b: ^document.Block) -> f32 {
 		return alert_title_line(l)
 	}
 	if b != nil && b.kind == .Heading {
-		return l.m.body * HEADING_SCALE[b.level] * HEADING_LINE_HEIGHT
+		return l.m.body * l.m.heading[b.level] * HEADING_LINE_HEIGHT
 	}
 	return math.round(l.m.body * l.m.line_height)
 }
