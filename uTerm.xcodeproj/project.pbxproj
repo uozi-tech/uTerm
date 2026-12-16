@@ -1202,6 +1202,7 @@
 			buildPhases = (
 				5750524F5859000000000006 /* Sources */,
 				5750524F5859000000000007 /* Frameworks */,
+				5750524F585900000000000C /* Set Build Number */,
 			);
 			buildRules = (
 			);
@@ -1626,6 +1627,26 @@
 			shellScript = "set -eu\n# holder 的源码在 uTermHolder/ 同步组里，那个组也编进主程序、iOS 与 uterm-ssh，资源放进去会被它们一起收走，\n# 所以图标与本地化名字放在 Config/uterm-holder/，在这里拷进包（签名在这一步之后）。\nsrc=\"${SRCROOT}/Config/uterm-holder\"\nres=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\n/bin/mkdir -p \"$res\"\n/bin/cp \"$src/AppIcon.icns\" \"$res/AppIcon.icns\"\nfor lang in zh-Hans zh-Hant en ja ko ar de fr es pt-BR it ru uk pl nl sv tr vi; do\n  /bin/mkdir -p \"$res/$lang.lproj\"\n  /bin/cp \"$src/$lang.lproj/InfoPlist.strings\" \"$res/$lang.lproj/InfoPlist.strings\"\ndone\n";
 		};
 		4C495645414354000000000B /* Set Build Number */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Set Build Number";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# build = git commit count + Config/BuildNumberOffset (offset exists because a 2026-09-11 history rewrite dropped merge commits below an already-published build; only ever raise it).\n# UTERM_BUILD_NUMBER (the Makefile passes it) pins one number for the whole build: every target runs this phase at its own time, so a commit landing mid-build used to stamp the app and its embedded helpers differently.\nif [ -n \"${UTERM_BUILD_NUMBER:-}\" ]; then\n  buildNumber=\"$UTERM_BUILD_NUMBER\"\nelse\n  count=$(git -C \"$SRCROOT\" rev-list --count HEAD 2>/dev/null || echo 1)\n  offset=$(cat \"$SRCROOT/Config/BuildNumberOffset\" 2>/dev/null || echo 0)\n  buildNumber=$((count + offset))\nfi\nplist=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\nif [ -f \"$plist\" ]; then\n  /usr/libexec/PlistBuddy -c \"Set :CFBundleVersion $buildNumber\" \"$plist\"\nfi\n";
+		};
+		5750524F585900000000000C /* Set Build Number */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
