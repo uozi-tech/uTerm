@@ -35,6 +35,7 @@ nonisolated enum RemoteWindowMenuMirror {
         guard let menuBar = copyElement(app, attribute: kAXMenuBarAttribute) else { return nil }
 
         if let path, !path.isEmpty {
+            guard Self.isMirroredPath(path) else { return nil }
             guard let targetItem = resolveMenuItem(in: menuBar, path: path),
                   let submenu = firstSubmenu(of: targetItem) else {
                 return RemoteDesktopMenuSnapshot(appName: appName, path: path, items: [])
@@ -79,7 +80,7 @@ nonisolated enum RemoteWindowMenuMirror {
 
     @discardableResult
     static func invoke(pid: pid_t, path: [Int], expectedTitle: String) -> Bool {
-        guard pid > 0, !path.isEmpty, pid != ProcessInfo.processInfo.processIdentifier else { return false }
+        guard pid > 0, isMirroredPath(path), pid != ProcessInfo.processInfo.processIdentifier else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, axTimeoutSeconds)
         guard let menuBar = copyElement(app, attribute: kAXMenuBarAttribute),
@@ -100,6 +101,13 @@ nonisolated enum RemoteWindowMenuMirror {
         }
         guard copyBool(item, attribute: kAXEnabledAttribute) ?? true else { return false }
         return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    /// 只认镜像出去的那部分：顶层第 0 项是苹果菜单（关机、注销、锁屏、强制退出），快照里不给，触发也不认——
+    /// 独立键鼠的窗口流本来只能操作那扇窗口，不能借它所属 App 的菜单栏去按系统级的项。
+    static func isMirroredPath(_ path: [Int]) -> Bool {
+        guard let first = path.first else { return false }
+        return first >= 1 && path.allSatisfy { $0 >= 0 }
     }
 
     /// 把 macOS 辅助功能 `kAXMenuItemCmdModifiersAttribute` 位掩码转为 `ModifierFlags.rawValue`。
