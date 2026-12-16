@@ -40,9 +40,10 @@ struct RemoteMacsPane: View {
                     listColumn
                     if let selected {
                         RemoteMacDetailPanel(mac: selected,
-                                             onOpen: { open(selected) },
+                                             onOpenTerminal: { open(selected) },
                                              onEditAddress: { editingAddress = selected },
-                                             onOpenScreen: { openWindow(value: RemoteDesktopWindowID(macID: selected.id)) },
+                                             onOpenScreen: { openScreen(selected) },
+                                             onOpenWindow: { openRemoteWindow($0, on: selected) },
                                              onOpenFiles: { openWindow(value: RemoteMacFilesWindowID(macID: selected.id)) },
                                              onDiagnose: { openWindow(value: RemoteDiagnosticsWindowID(macID: selected.id)) })
                             .id(selected.id)
@@ -107,6 +108,42 @@ struct RemoteMacsPane: View {
     private func open(_ mac: RemoteMacDirectory.Mac) {
         guard mac.source == .nearby || mac.canConnect else { return }
         openWindow.openRemoteMac(mac.id)
+    }
+
+    /// 打开这台 Mac 的屏幕控制（列表双击与主按钮默认优先入口；未配对的附近 Mac 仍走配对）。
+    private func openScreen(_ mac: RemoteMacDirectory.Mac) {
+        if mac.source == .nearby {
+            open(mac)
+            return
+        }
+        guard mac.canConnect else { return }
+        openWindow(value: RemoteDesktopWindowID(macID: mac.id))
+    }
+
+    /// 直接打开远端指定窗口：优先走融合模式独立 Dock / ⌘Tab 代理壳，回退内嵌单窗口。
+    private func openRemoteWindow(_ window: RemoteDesktopWindowSummary, on mac: RemoteMacDirectory.Mac) {
+        guard mac.canConnect else { return }
+        let useDockProxy = UserDefaults.standard.object(forKey: DefaultsKey.remoteDesktopIndependentDockApp) as? Bool ?? true
+        if useDockProxy {
+            Task {
+                let ok = await RemoteWindowProxyHub.shared.openProxy(
+                    macID: mac.id,
+                    windowID: window.id,
+                    appNameHint: window.app,
+                    appPIDHint: window.pid,
+                    appBundleIDHint: window.bundleID,
+                    windowTitleHint: window.title,
+                    initialSizeHint: CGSize(width: window.width, height: window.height),
+                    directory: directory,
+                    onBringBack: { openWindow(value: $0) }
+                )
+                if !ok {
+                    openWindow(value: RemoteDesktopWindowID(macID: mac.id, windowID: window.id))
+                }
+            }
+        } else {
+            openWindow(value: RemoteDesktopWindowID(macID: mac.id, windowID: window.id))
+        }
     }
 
     // MARK: 左列表
@@ -175,7 +212,7 @@ struct RemoteMacsPane: View {
                      onSelect: { selectedID = mac.id },
                      onOpen: {
                          selectedID = mac.id
-                         open(mac)
+                         openScreen(mac)
                      })
             .contextMenu { contextMenu(for: mac) }
     }
@@ -188,8 +225,8 @@ struct RemoteMacsPane: View {
             if mac.source == .paired {
                 Button("自定义直连地址") { editingAddress = mac }
             }
+            Button("屏幕控制") { openScreen(mac) }.disabled(!mac.canConnect)
             Button("打开终端") { open(mac) }.disabled(!mac.canConnect)
-            Button("打开屏幕") { openWindow(value: RemoteDesktopWindowID(macID: mac.id)) }.disabled(!mac.canConnect)
             Button("浏览文件") { openWindow(value: RemoteMacFilesWindowID(macID: mac.id)) }.disabled(!mac.canConnect)
             Button("网络诊断") { openWindow(value: RemoteDiagnosticsWindowID(macID: mac.id)) }
             Divider()
@@ -308,9 +345,10 @@ private struct RemoteMacRow: View {
 /// 选中那台 Mac 的详情：状态、路径与往返、配对时间，底部动作。宽度与主机详情一致。
 private struct RemoteMacDetailPanel: View {
     let mac: RemoteMacDirectory.Mac
-    let onOpen: () -> Void
+    let onOpenTerminal: () -> Void
     let onEditAddress: () -> Void
     let onOpenScreen: () -> Void
+    let onOpenWindow: (RemoteDesktopWindowSummary) -> Void
     let onOpenFiles: () -> Void
     let onDiagnose: () -> Void
 
@@ -322,6 +360,8 @@ private struct RemoteMacDetailPanel: View {
     @State private var pairedAt: Date?
     /// 默认中继的名字。要读钥匙串，在 `track()` 里取一次，不在 body 里读。
     @State private var relayServerName: String?
+    /// 「打开窗口」弹层开关。
+    @State private var pickingWindow = false
 
     private var isNearby: Bool { mac.source == .nearby }
     private var connectedClient: RemoteMacClient? { client?.state == .connected ? client : nil }
@@ -433,22 +473,201 @@ private struct RemoteMacDetailPanel: View {
     @ViewBuilder
     private var actions: some View {
         if isNearby {
-            DetailActionButton(title: "配对…", shortcutHint: "↵", prominent: true, action: onOpen)
+            DetailActionButton(title: "配对…", shortcutHint: "↵", prominent: true, action: onOpenTerminal)
                 .keyboardShortcut(.return, modifiers: [])
         } else {
-            VStack(spacing: 9) {
-                DetailActionButton(title: "打开终端", systemImage: "terminal", shortcutHint: "↵", prominent: true,
-                                   action: onOpen)
+            VStack(spacing: 8) {
+                DetailActionButton(title: "屏幕控制", systemImage: "display", shortcutHint: "↵", prominent: true,
+                                   action: onOpenScreen)
                     .keyboardShortcut(.return, modifiers: [])
                     .disabled(!mac.canConnect)
                 HStack(spacing: 8) {
-                    DetailActionButton(title: "打开屏幕", systemImage: "display", action: onOpenScreen)
+                    DetailActionButton(title: "打开窗口", systemImage: "macwindow.on.rectangle") {
+                        pickingWindow = true
+                    }
+                    .disabled(!mac.canConnect)
+                    .popover(isPresented: $pickingWindow, arrowEdge: .top) {
+                        RemoteMacWindowPickerPopover(
+                            mac: mac,
+                            onPickWindow: { window in
+                                pickingWindow = false
+                                onOpenWindow(window)
+                            },
+                            onOpenScreen: {
+                                pickingWindow = false
+                                onOpenScreen()
+                            }
+                        )
+                    }
+                    DetailActionButton(title: "打开终端", systemImage: "terminal", action: onOpenTerminal)
                         .disabled(!mac.canConnect)
+                }
+                HStack(spacing: 8) {
                     DetailActionButton(title: "浏览文件", systemImage: "folder", action: onOpenFiles)
                         .disabled(!mac.canConnect)
-                    DetailActionButton(title: "网络诊断", systemImage: "stethoscope", action: onDiagnose)
-                }            }
+                    Button(action: onDiagnose) {
+                        Image(systemName: "stethoscope")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(UD.text2)
+                            .frame(width: 38, height: 38)
+                            .background { RoundedRectangle(cornerRadius: 9).fill(UD.fillSoft) }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.udPlain)
+                    .help(Text("网络诊断"))
+                    .accessibilityLabel(Text("网络诊断"))
+                }
+            }
         }
+    }
+}
+
+/// 详情面板「打开窗口」弹层：连接目标 Mac 并列出可独立投射的远端应用窗口，点选即以融合模式独立窗口弹出。
+private struct RemoteMacWindowPickerPopover: View {
+    let mac: RemoteMacDirectory.Mac
+    let onPickWindow: (RemoteDesktopWindowSummary) -> Void
+    let onOpenScreen: () -> Void
+
+    @Environment(RemoteMacDirectory.self) private var directory
+    @State private var windows: [RemoteDesktopWindowSummary] = []
+    @State private var icons = RemoteDesktopWindowIcons()
+    @State private var loading = true
+    @State private var note: String?
+    @State private var query = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("打开窗口")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(UD.text)
+                Spacer()
+                UDIconButton(systemImage: "arrow.clockwise") {
+                    Task { await reload() }
+                }
+                .disabled(loading)
+                .help(Text("刷新"))
+                .accessibilityLabel(Text("刷新"))
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+
+            if RemoteDesktopWindowGrouping.needsSearch(windows) {
+                UDSearchField(text: $query, placeholder: String(localized: "搜索 App 或窗口"), showsHotkeyChip: false)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+            }
+
+            Divider()
+
+            let groups = RemoteDesktopWindowGrouping.groups(windows, matching: query)
+            if loading, windows.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取窗口…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(UD.text3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 14)
+            } else if !groups.isEmpty {
+                let estimatedHeight = CGFloat(groups.count) * 28 + CGFloat(groups.reduce(0) { $0 + $1.windows.count }) * 32 + 12
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                            HStack(spacing: 6) {
+                                RemoteDesktopWindowIconView(image: icons[group.app], side: 16)
+                                Text(verbatim: group.app)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(UD.text3)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, index == 0 ? 6 : 10)
+                            .padding(.bottom, 2)
+
+                            ForEach(group.windows, id: \.id) { window in
+                                RemoteMacWindowPickerRow(window: window) {
+                                    onPickWindow(window)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 8)
+                }
+                .frame(height: min(320, max(80, estimatedHeight)))
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(note ?? String(localized: "没有可单独查看的窗口"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(UD.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    UDButton(title: String(localized: "整个屏幕"), style: .secondary, systemImage: "display", action: onOpenScreen)
+                }
+                .padding(12)
+            }
+        }
+        .frame(width: 320)
+        .background(UD.panel)
+        .task(id: mac.id) { await reload() }
+    }
+
+    private func reload() async {
+        loading = true
+        note = nil
+        defer { loading = false }
+        let client = directory.acquireClient(for: mac)
+        if client.state != .connected {
+            await client.connect()
+        }
+        guard client.state == .connected else {
+            note = String(localized: "无法连接到这台 Mac。")
+            return
+        }
+        do {
+            let list = try await client.desktopWindows()
+            windows = list.windows
+            note = list.message
+            icons = RemoteDesktopWindowIcons(list)
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+}
+
+private struct RemoteMacWindowPickerRow: View {
+    let window: RemoteDesktopWindowSummary
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(verbatim: window.menuTitle)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(UD.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 6)
+                Text(verbatim: window.sizeText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(UD.text4)
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 11))
+                    .foregroundStyle(hover ? UD.accent : UD.text4)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(hover ? Color.primary.opacity(0.06) : .clear)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.udPlain)
+        .onHover { hover = $0 }
     }
 }
 
