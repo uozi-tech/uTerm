@@ -220,6 +220,32 @@ struct RemoteMacsPane: View {
 ///
 /// 单击选中、双击打开：只挂一个单击手势，在里面读 `NSApp.currentEvent?.clickCount`。
 /// 不用 `onTapGesture(count: 2)`——它会让单击也等满系统双击间隔才响应。
+/// Mac 列表行的头像：与 `HostAvatar` 保持一致的 30pt 圆角方块 + 右下角镂空在线圆点。
+private struct RemoteMacAvatar: View {
+    let mac: RemoteMacDirectory.Mac
+
+    var body: some View {
+        let size = HostAvatar.defaultSize
+        let m = HostAvatarMetrics(size: size)
+        let iconTint = RemoteMacsPane.iconTint(of: mac)
+        Image(systemName: "desktopcomputer")
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundStyle(iconTint)
+            .frame(width: size, height: size)
+            .background(iconTint.opacity(0.14),
+                        in: HostAvatarShape(cornerRadius: m.cornerRadius,
+                                            cutoutDiameter: m.cutoutDiameter,
+                                            cutoutOffset: m.cutoutOffset))
+            .overlay(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(RemoteMacsPane.tint(of: mac))
+                    .frame(width: m.badge, height: m.badge)
+                    .offset(x: m.badgeOffset, y: m.badgeOffset)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 private struct RemoteMacRow: View {
     let mac: RemoteMacDirectory.Mac
     let isSelected: Bool
@@ -230,7 +256,7 @@ private struct RemoteMacRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            SettingsListIcon.symbol("desktopcomputer", RemoteMacsPane.iconTint(of: mac))
+            RemoteMacAvatar(mac: mac)
             VStack(alignment: .leading, spacing: 2) {
                 Text(mac.name)
                     .font(.system(size: 13.5, weight: .medium))
@@ -238,15 +264,15 @@ private struct RemoteMacRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 HStack(spacing: 4) {
+                    Text(RemoteMacsPane.status(of: mac))
+                        .font(.system(size: 12))
+                        .foregroundStyle(UD.text3)
+                        .lineLimit(1)
                     if mac.isRDMAAvailable, mac.source != .nearby {
                         Image(systemName: "bolt.horizontal.fill")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(UD.success)
                     }
-                    Text(RemoteMacsPane.status(of: mac))
-                        .font(.system(size: 12))
-                        .foregroundStyle(mac.isRDMAAvailable && mac.source != .nearby ? UD.text2 : UD.text3)
-                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 6)
@@ -362,14 +388,14 @@ private struct RemoteMacDetailPanel: View {
     private var statusLine: some View {
         HStack(spacing: 6) {
             Circle().fill(RemoteMacsPane.tint(of: mac)).frame(width: 6, height: 6)
+            Text(statusLineText)
+                .font(.system(size: 12))
+                .foregroundStyle(UD.text2)
             if connectedClient?.isRDMAActive == true || (connectedClient == nil && mac.isRDMAAvailable && mac.source != .nearby) {
                 Image(systemName: "bolt.horizontal.fill")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(UD.success)
             }
-            Text(statusLineText)
-                .font(.system(size: 12))
-                .foregroundStyle(UD.text2)
         }
         .accessibilityElement(children: .combine)
     }
