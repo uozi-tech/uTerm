@@ -335,6 +335,7 @@ extension RemoteDesktopSession {
             // 再过一趟主线程：上面改的是数据，画布的排版要到主线程这一轮收尾时才真的提交。
             DispatchQueue.main.sync {}
         }
+        let receiverStats = self.receiver.stats
         let presenter = RemoteDesktopPresenter(present: { image, frame in
             let vp = zoomViewport?.state
             let isRefine = frame.flags.contains(.refine)
@@ -357,11 +358,13 @@ extension RemoteDesktopSession {
             let wantsOverlay = stage != nil && vp?.needsOverlay == true
             #if os(macOS)
             if !wantsOverlay, let metal, metal.present(image) {
+                receiverStats.setMetalDirect(true)
                 stage?.presentedWhole()
                 onPresent?()
                 return
             }
             metal?.setActive(false)
+            receiverStats.setMetalDirect(false)
             #endif
             renderer.enqueue(wantsOverlay ? image : (upscaler?.process(image, qualityFactor: q, isRefine: isRefine) ?? image))
             if let stage, let upscaler, let vp, vp.needsOverlay {
@@ -398,7 +401,10 @@ extension RemoteDesktopSession {
             }
         }
         receiver.setHandlers(
-            onImage: { image, frame in presenter.submit(image, frame) },
+            onImage: { [weak receiver] image, frame in
+                presenter.submit(image, frame)
+                receiver?.stats.setPresentSkipped(presenter.skipped)
+            },
             onCursor: { cursor in
                 DispatchQueue.main.async { MainActor.assumeIsolated { onCursor(cursor) } }
             })

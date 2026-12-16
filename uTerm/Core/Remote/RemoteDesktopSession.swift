@@ -52,6 +52,8 @@ final class RemoteDesktopSession {
     private(set) var info: RemoteDesktopInfo?
     /// 每秒刷新一次的读数（帧率、码率、解码耗时），给界面上的小字用。
     private(set) var stats = RemoteDesktopReceiverStats.Snapshot()
+    /// 最近 60 秒的性能探针采样历史（每秒一拍，供 Mac 性能探针绘制实时曲线与峰值）。
+    private(set) var performanceHistory: [RemoteDesktopPerformanceSample] = []
     /// 当前是否正在经雷电 RDMA 零编码原始像素直收画面（热回退 HEVC 后自动复位为 false）。
     private(set) var isUsingRDMA = false
     /// Mac 上拷贝的文字回传过来了（手机控制桌面时，Mac 认得 `desktopClipboard` 才会发）。界面在这里写系统
@@ -282,6 +284,7 @@ final class RemoteDesktopSession {
             statsTask = nil
             external.close()
             receiver.forgetExternalImage()
+            performanceHistory = []
             state = .idle
             return
         }
@@ -300,6 +303,7 @@ final class RemoteDesktopSession {
         client.releaseVideoDatagram(owner: datagramOwnerID)
         stopAudioPlayback()
         audioReceiver.reset()
+        performanceHistory = []
         state = .idle
     }
 
@@ -1087,9 +1091,49 @@ final class RemoteDesktopSession {
                 if self.audioStats != audio { self.audioStats = audio }
                 // 外部画面源的延迟由它自己量了推来（`externalMeasured`），接收端这里没有。
                 if self.external == nil, self.latency != latency { self.latency = latency }
+                if self.state == .streaming {
+                    let netMicros: Double? = if usingRDMA, let us = self.client.rdmaRoundTripMicros, us > 0 {
+                        Double(us)
+                    } else if let ms = self.externalRoundTripMillis ?? self.client.roundTripMillis {
+                        Double(ms) * 1000.0
+                    } else {
+                        nil
+                    }
+                    let sample = RemoteDesktopPerformanceSample(
+                        fps: snapshot.framesPerSecond,
+                        megabitsPerSecond: snapshot.megabitsPerSecond,
+                        latencyP50Millis: Double(self.latency?.p50Millis ?? 0),
+                        latencyP95Millis: Double(self.latency?.p95Millis ?? 0),
+                        hasLatency: self.latency != nil,
+                        transferMillis: snapshot.decodeMillis,
+                        transferP95Millis: snapshot.decodeP95Millis,
+                        networkMicros: netMicros,
+                        isRDMA: usingRDMA
+                    )
+                    self.performanceHistory.append(sample)
+                    if self.performanceHistory.count > RemoteDesktopPerformanceSample.maxHistoryCount {
+                        self.performanceHistory.removeFirst(
+                            self.performanceHistory.count - RemoteDesktopPerformanceSample.maxHistoryCount)
+                    }
+                }
             }
         }
     }
+}
+
+/// 性能探针每秒记录的一个采样点（供实时折线图与滚动峰值统计用）。
+nonisolated struct RemoteDesktopPerformanceSample: Equatable, Sendable {
+    static let maxHistoryCount = 60
+
+    var fps: Double
+    var megabitsPerSecond: Double
+    var latencyP50Millis: Double
+    var latencyP95Millis: Double
+    var hasLatency: Bool
+    var transferMillis: Double
+    var transferP95Millis: Double
+    var networkMicros: Double?
+    var isRDMA: Bool
 }
 
 /// 接收端的读数（解码队列上累加，主线程每秒取一次）。
@@ -1098,47 +1142,136 @@ nonisolated final class RemoteDesktopReceiverStats: @unchecked Sendable {
         var framesPerSecond: Double = 0
         var megabitsPerSecond: Double = 0
         var decodeMillis: Double = 0
+        var decodeP95Millis: Double = 0
+        var decodeMaxMillis: Double = 0
         var decodeFailures = 0
         var totalFrames = 0
         /// 等到时限也没收齐的帧。
         var lostFrames = 0
         /// 等恢复帧期间跳过的帧。
         var skippedFrames = 0
+        /// 呈现队列因上一帧未画完跳过的帧。
+        var presentSkippedFrames = 0
+        /// 最近 1 秒平均单帧实传字节（RDMA 为差分+LZ4 后实际 wire 字节；HEVC 为压缩码流字节）。
+        var avgWireBytesPerFrame: Int = 0
+        /// 最近 1 秒平均单帧原始未压缩字节（RDMA 为全帧 IOSurface 字节数；非 RDMA 为 0）。
+        var avgRawBytesPerFrame: Int = 0
+        /// 最近一帧的像素格式（`OSType`：`l10r` / `BGRA` / `420v` 等）与像素宽高。
+        var pixelFormat: OSType = 0
+        var pixelWidth: Int = 0
+        var pixelHeight: Int = 0
+        /// 是否正在走 `CAMetalLayer` 零拷贝直出（而非 `AVSampleBufferDisplayLayer`）。
+        var usingMetalDirect = false
+
+        /// RDMA 差分 + LZ4 相比原始未压缩像素节省的比例（0...1），无原始字节统计时为 nil。
+        var wireSavingsRatio: Double? {
+            guard avgRawBytesPerFrame > 0, avgWireBytesPerFrame > 0,
+                  avgRawBytesPerFrame > avgWireBytesPerFrame else { return nil }
+            return 1.0 - Double(avgWireBytesPerFrame) / Double(avgRawBytesPerFrame)
+        }
+
+        /// RDMA 有效压缩倍率（原始字节 / 实传字节，>= 1.0），无原始字节统计时为 nil。
+        var effectiveReductionMultiple: Double? {
+            guard avgRawBytesPerFrame > 0, avgWireBytesPerFrame > 0 else { return nil }
+            return Double(avgRawBytesPerFrame) / Double(avgWireBytesPerFrame)
+        }
+
+        /// 像素格式简短描述（供 Mac 性能探针显示，如 `10-bit P3` / `8-bit BGRA` / `10-bit 4:4:4`）。
+        var pixelFormatLabel: String? {
+            switch pixelFormat {
+            case 0: return nil
+            case kCVPixelFormatType_ARGB2101010LEPacked: return "10-bit P3"
+            case kCVPixelFormatType_32BGRA: return "8-bit BGRA"
+            case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                 kCVPixelFormatType_420YpCbCr10BiPlanarFullRange: return "10-bit 4:2:0"
+            case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange,
+                 kCVPixelFormatType_444YpCbCr10BiPlanarFullRange: return "10-bit 4:4:4"
+            case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                 kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: return "8-bit 4:2:0"
+            case kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange,
+                 kCVPixelFormatType_444YpCbCr8BiPlanarFullRange: return "8-bit 4:4:4"
+            default: return nil
+            }
+        }
     }
 
     private let lock = NSLock()
     private var frames = 0
     private var bytes = 0
+    private var rawBytes = 0
     private var decodeNanos: UInt64 = 0
+    private var decodeSamplesNanos: [UInt64] = []
     private var failures = 0
     private var total = 0
     private var lost = 0
     private var skipped = 0
+    private var presentSkipped = 0
+    private var lastPixelFormat: OSType = 0
+    private var lastPixelWidth = 0
+    private var lastPixelHeight = 0
+    private var lastAvgWireBytes = 0
+    private var lastAvgRawBytes = 0
+    private var metalDirect = false
     private var windowStart = DispatchTime.now().uptimeNanoseconds
 
-    func record(bytes count: Int, decodeNanos nanos: UInt64, failed: Bool) {
+    func record(bytes count: Int, decodeNanos nanos: UInt64, failed: Bool,
+                rawBytes raw: Int = 0, pixelFormat: OSType = 0, width: Int = 0, height: Int = 0) {
         lock.lock(); defer { lock.unlock() }
         frames += 1
         total += 1
         bytes += count
+        rawBytes += raw
         decodeNanos += nanos
+        if decodeSamplesNanos.count < 240 {
+            decodeSamplesNanos.append(nanos)
+        }
         if failed { failures += 1 }
+        if pixelFormat != 0 { lastPixelFormat = pixelFormat }
+        if width > 0 && height > 0 {
+            lastPixelWidth = width
+            lastPixelHeight = height
+        }
     }
 
     func recordLost(_ count: Int) { lock.lock(); lost += count; lock.unlock() }
     func recordSkipped() { lock.lock(); skipped += 1; lock.unlock() }
+    func setPresentSkipped(_ count: Int) { lock.lock(); presentSkipped = count; lock.unlock() }
+    func setMetalDirect(_ direct: Bool) { lock.lock(); metalDirect = direct; lock.unlock() }
 
     func snapshot() -> Snapshot {
         lock.lock(); defer { lock.unlock() }
         let now = DispatchTime.now().uptimeNanoseconds
         let seconds = max(0.001, Double(now - windowStart) / 1e9)
+        var p95Millis = 0.0
+        var maxMillis = 0.0
+        if !decodeSamplesNanos.isEmpty {
+            let sorted = decodeSamplesNanos.sorted()
+            let p95Index = min(sorted.count - 1, Int(Double(sorted.count - 1) * 0.95))
+            p95Millis = Double(sorted[p95Index]) / 1e6
+            maxMillis = Double(sorted[sorted.count - 1]) / 1e6
+        }
+        if frames > 0 {
+            lastAvgWireBytes = bytes / frames
+            lastAvgRawBytes = rawBytes > 0 ? rawBytes / frames : 0
+        }
         let result = Snapshot(framesPerSecond: Double(frames) / seconds,
                               megabitsPerSecond: Double(bytes) * 8 / seconds / 1e6,
                               decodeMillis: frames > 0 ? Double(decodeNanos) / Double(frames) / 1e6 : 0,
-                              decodeFailures: failures, totalFrames: total, lostFrames: lost, skippedFrames: skipped)
+                              decodeP95Millis: p95Millis,
+                              decodeMaxMillis: maxMillis,
+                              decodeFailures: failures, totalFrames: total, lostFrames: lost, skippedFrames: skipped,
+                              presentSkippedFrames: presentSkipped,
+                              avgWireBytesPerFrame: lastAvgWireBytes,
+                              avgRawBytesPerFrame: lastAvgRawBytes,
+                              pixelFormat: lastPixelFormat,
+                              pixelWidth: lastPixelWidth,
+                              pixelHeight: lastPixelHeight,
+                              usingMetalDirect: metalDirect)
         frames = 0
         bytes = 0
+        rawBytes = 0
         decodeNanos = 0
+        decodeSamplesNanos.removeAll(keepingCapacity: true)
         windowStart = now
         return result
     }
@@ -1493,7 +1626,10 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         }
         // 确认发回帧来的那条连接（伴随/直连 UDP 就绪时双路并发、先到生效）。
         emitAck(ack, channel: channel, link: link, videoChannel: videoChannel)
-        stats.record(bytes: payload.count, decodeNanos: elapsed, failed: image == nil)
+        stats.record(bytes: payload.count, decodeNanos: elapsed, failed: image == nil,
+                     pixelFormat: image.map { CVPixelBufferGetPixelFormatType($0) } ?? 0,
+                     width: image.map { CVPixelBufferGetWidth($0) } ?? 0,
+                     height: image.map { CVPixelBufferGetHeight($0) } ?? 0)
         if image != nil { receiveCounts.decoded += 1 } else { receiveCounts.failed += 1 }
         if let image {
             lock.lock(); receivingRDMA = false; lock.unlock()
@@ -1537,7 +1673,13 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             stats.recordSkipped()
             return
         }
-        stats.record(bytes: metadata.transferredBytes, decodeNanos: UInt64(metadata.rxMicros) * 1000, failed: false)
+        stats.record(bytes: metadata.transferredBytes,
+                     decodeNanos: UInt64(metadata.rxMicros) * 1000,
+                     failed: false,
+                     rawBytes: metadata.totalBytes,
+                     pixelFormat: metadata.pixelFormat,
+                     width: metadata.width,
+                     height: metadata.height)
         // RDMA 传的是原始无损像素，标记 `.refine` 让画布免去多余的静止精修/锐化重算。
         handler?(image, Self.wholeFrame(of: image, flags: .refine))
         lock.lock()

@@ -135,6 +135,8 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopKeyboardLanguage = "remote.desktop.keyboardLanguage"
     /// macOS：控制另一台 Mac 时把系统快捷键（⌘Tab、⌘空格、⌘W…）也发过去。
     static let remoteDesktopSendSystemShortcuts = "remote.desktop.sendSystemShortcuts"
+    /// macOS：远程桌面性能探针是否展开为完整实时仪表盘（false = 单行紧凑胶囊）。
+    static let remoteDesktopStatsExpanded = "remote.desktop.statsExpanded"
     /// iOS：远程桌面只看一个窗口时，请 Mac 把那个窗口调成手机画布的大小（默认开）。
     static let remoteDesktopFitWindow = "remote.desktop.fitWindow"
     /// iOS：调窗口大小时字要多大（`RemoteDesktopWindowFit.textScales` 里的一个，1 = 和在 Mac 上一样大；

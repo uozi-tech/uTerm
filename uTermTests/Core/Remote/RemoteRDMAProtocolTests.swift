@@ -503,6 +503,41 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertEqual(status, kCVReturnSuccess)
         return try XCTUnwrap(pb?.takeRetainedValue())
     }
+
+    func test_receiver_stats_captures_rdma_percentiles_savings_and_pixel_format() {
+        let stats = RemoteDesktopReceiverStats()
+        stats.setMetalDirect(true)
+        stats.setPresentSkipped(2)
+        // 模拟 20 帧 4608×2592 10-bit P3 ('l10r') 原始 45 MiB、差分+LZ4 实传 3 MiB、传输 1..20 ms
+        let raw = 45 * 1024 * 1024
+        let wire = 3 * 1024 * 1024
+        for ms in 1...20 {
+            stats.record(bytes: wire,
+                         decodeNanos: UInt64(ms) * 1_000_000,
+                         failed: false,
+                         rawBytes: raw,
+                         pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
+                         width: 4608,
+                         height: 2592)
+        }
+        let snap = stats.snapshot()
+        XCTAssertEqual(snap.totalFrames, 20)
+        XCTAssertEqual(snap.pixelWidth, 4608)
+        XCTAssertEqual(snap.pixelHeight, 2592)
+        XCTAssertEqual(snap.pixelFormatLabel, "10-bit P3")
+        XCTAssertTrue(snap.usingMetalDirect)
+        XCTAssertEqual(snap.presentSkippedFrames, 2)
+        XCTAssertEqual(snap.decodeMillis, 10.5, accuracy: 0.01)
+        XCTAssertEqual(snap.decodeP95Millis, 19.0, accuracy: 0.01)
+        XCTAssertEqual(snap.decodeMaxMillis, 20.0, accuracy: 0.01)
+        XCTAssertEqual(snap.avgRawBytesPerFrame, raw)
+        XCTAssertEqual(snap.avgWireBytesPerFrame, wire)
+        XCTAssertEqual(snap.wireSavingsRatio ?? 0, 1.0 - (3.0 / 45.0), accuracy: 0.001)
+        XCTAssertEqual(snap.effectiveReductionMultiple ?? 0, 15.0, accuracy: 0.01)
+        XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatBytes(wire), "3.0 MB")
+        XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatRate(2150, preferGbps: true), "2.15 Gbps")
+        XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatRate(120.4, preferGbps: false), "120.4 Mbps")
+    }
 }
 
 private final class ManualRDMAFrameSource: RemoteDesktopFrameSource, @unchecked Sendable {

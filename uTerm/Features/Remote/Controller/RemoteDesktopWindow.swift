@@ -318,6 +318,7 @@ struct RemoteDesktopContent: View {
     @State private var note: String?
     @State private var noteTask: Task<Void, Never>?
     @State private var showStats = false
+    @AppStorage(DefaultsKey.remoteDesktopStatsExpanded) private var statsExpanded = true
     @AppStorage(DefaultsKey.remoteDesktopSendSystemShortcuts) private var sendSystemShortcuts = true
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = false
     @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsWindowFront = false
@@ -380,7 +381,7 @@ struct RemoteDesktopContent: View {
                 scheduleWindowRefit(size)
             }
             .overlay(alignment: .top) { toast }
-            .overlay(alignment: .topLeading) { statsBadge }
+            .overlay(alignment: .topTrailing) { statsBadge }
         }
         .onAppear {
             session.onClipboard = { content in show(RemoteDesktopMacPasteSource.receive(content)) }
@@ -878,66 +879,16 @@ struct RemoteDesktopContent: View {
         }
     }
 
-    /// 读数：盖在画面左上角，点顶栏的仪表按钮开关。
+    /// 性能探针：浮在画面右上偏下（避开远端菜单栏），支持单行紧凑胶囊与 60s 实时折线仪表盘切换，可拖拽定位。
     @ViewBuilder private var statsBadge: some View {
         if showStats, session.state == .streaming {
-            let items = session.statItems
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                ForEach(items) { item in
-                    if item.kind == .rdma {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Image(systemName: "bolt.horizontal.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(UD.success)
-                            Text(verbatim: item.value)
-                                .font(UD.font(10.5, weight: .semibold))
-                                .foregroundStyle(UD.success)
-                        }
-                    } else {
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            if !item.label.isEmpty {
-                                Text(verbatim: item.label)
-                                    .font(UD.font(10.5))
-                                    .foregroundStyle(.white.opacity(0.68))
-                            }
-                            Text(verbatim: item.value)
-                                .font(UD.mono(11, weight: .medium))
-                                .foregroundStyle(Self.statColor(item.level))
-                            if !item.unit.isEmpty {
-                                Text(verbatim: item.unit)
-                                    .font(UD.mono(10))
-                                    .foregroundStyle(.white.opacity(0.68))
-                            }
-                            if let detail = item.detail {
-                                Text(verbatim: detail)
-                                    .font(UD.mono(10))
-                                    .foregroundStyle(.white.opacity(0.55))
-                                    .padding(.leading, 2)
-                            }
-                        }
-                    }
-                }
-            }
-            .lineLimit(1)
-            .fixedSize()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(RemoteDesktopStat.spokenText(items))
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background {
-                Capsule()
-                    .fill(.black.opacity(0.76))
-                    .overlay { Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
-            }
-            .padding(10)
-            .allowsHitTesting(false)
-        }
-    }
-
-    private static func statColor(_ level: RemoteDesktopStat.Level) -> Color {
-        switch level {
-        case .normal: return .white.opacity(0.92)
-        case .warning: return UD.warning
-        case .poor: return UD.danger
+            RemoteDesktopMacPerformanceHUD(
+                session: session,
+                client: client,
+                canvasSize: canvasSize,
+                isExpanded: $statsExpanded,
+                onClose: { showStats = false }
+            )
         }
     }
 

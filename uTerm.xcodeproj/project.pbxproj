@@ -353,6 +353,7 @@
 				Features/Remote/Controller/RemoteDesktopKeyboardCapture.swift,
 				Features/Remote/Controller/RemoteDesktopMacCanvas.swift,
 				Features/Remote/Controller/RemoteDesktopMacPasteSource.swift,
+				Features/Remote/Controller/RemoteDesktopMacPerformanceHUD.swift,
 				Features/Remote/Controller/RemoteDesktopWatch.swift,
 				Features/Remote/Controller/RemoteDesktopWindow.swift,
 				Features/Remote/Controller/RemoteDiagnosticsWindow.swift,
