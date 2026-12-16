@@ -71,6 +71,22 @@ final class ProviderPaneSnapshotTests: XCTestCase {
         return UserDefaults(suiteName: name)!
     }
 
+    /// 按种类分组，组内顺序不动；没有的种类不留空组。
+    func testTargetsAreGroupedByKind() async throws {
+        let (store, _) = try ProviderTestFixture.authorizedStore()
+        let catalog = ProviderFakeTransport.json(200, ["revision": "r1", "targets": [
+            Self.target("b"), Self.target("phone", kind: "ios-vm"), Self.target("a"), Self.target("new", kind: "toaster"),
+        ]])
+        let directory = ProviderDirectory(store: store, cache: ProviderCatalogCache(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent("provider-group-\(UUID().uuidString)")),
+            transport: ProviderFakeTransport { _, _ in catalog }, defaults: defaults(), authenticator: nil)
+        await directory.refresh()
+        let rows = try XCTUnwrap(directory.sections.first?.rows)
+        let groups = ProviderTargetGroup.groups(of: rows)
+        XCTAssertEqual(groups.map { $0.rows.map(\.target.name) }, [["b", "a"], ["phone"], ["new"]])
+        XCTAssertEqual(ProviderTargetGroup.groups(of: Array(rows.prefix(1))).count, 1)
+    }
+
     func testRenderProviderPane() async throws {
         let dir = try directory()
         let (store, _) = try ProviderTestFixture.authorizedStore()

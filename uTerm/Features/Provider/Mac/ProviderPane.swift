@@ -53,11 +53,16 @@ struct ProviderPane: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Provider", comment: "设置分组：提供远程目标的服务")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(UD.text4)
-                .tracking(0.3)
-                .accessibilityAddTraits(.isHeader)
+            // 只有一个 Provider 时名字就放在这一行，下面不再重复一遍。
+            if let only = soleSection {
+                sectionTitle(only)
+            } else {
+                Text("Provider", comment: "设置分组：提供远程目标的服务")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(UD.text4)
+                    .tracking(0.3)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Spacer()
             UDRefreshButton(isRefreshing: refreshing, size: 22, label: Text("刷新列表")) { refresh() }
                 .help(Text("刷新列表"))
@@ -73,39 +78,63 @@ struct ProviderPane: View {
         .frame(height: 44)
     }
 
+    private var soleSection: ProviderDirectory.Section? {
+        directory.sections.count == 1 ? directory.sections.first : nil
+    }
+
+    private func sectionTitle(_ section: ProviderDirectory.Section) -> some View {
+        HStack(spacing: 6) {
+            Text(section.account.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(UD.text)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            if section.unreachable || directory.problems[section.account.id] != nil {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(UD.caution)
+                    .help(directory.problems[section.account.id]
+                          ?? String(localized: "无法连接此 Provider，显示的是上次获取的目标。"))
+            }
+        }
+    }
+
     private func sectionView(_ section: ProviderDirectory.Section) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text(section.account.name)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                if section.unreachable || directory.problems[section.account.id] != nil {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(UD.caution)
-                        .help(directory.problems[section.account.id]
-                              ?? String(localized: "无法连接此 Provider，显示的是上次获取的目标。"))
-                }
-                Spacer(minLength: 0)
-            }
+            if soleSection == nil { sectionTitle(section) }
             if section.rows.isEmpty {
                 Text("此 Provider 未向这台设备提供目标。")
                     .font(.system(size: 12))
                     .foregroundStyle(UD.text3)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 320), spacing: 12, alignment: .top)],
-                          alignment: .leading, spacing: 12) {
-                    ForEach(section.rows) { row in
-                        ProviderTargetCard(row: row) { open(row) }
-                            .contextMenu {
-                                Button("打开") { open(row) }.disabled(!row.canOpen)
-                                Divider()
-                                Button("刷新列表") { refresh() }
-                            }
+                let groups = ProviderTargetGroup.groups(of: section.rows)
+                ForEach(groups) { group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        // 只有一种目标时图标已经说明白了，不另加标题。
+                        if groups.count > 1 {
+                            Text(verbatim: "\(group.title)  \(group.rows.count)")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(UD.text3)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        grid(group.rows)
                     }
+                    .padding(.top, group.id == groups.first?.id ? 0 : 6)
                 }
+            }
+        }
+    }
+
+    private func grid(_ rows: [ProviderDirectory.Row]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 300), spacing: 8, alignment: .top)],
+                  alignment: .leading, spacing: 8) {
+            ForEach(rows) { row in
+                ProviderTargetCard(row: row) { open(row) }
+                    .contextMenu {
+                        Button("打开") { open(row) }.disabled(!row.canOpen)
+                        Divider()
+                        Button("刷新列表") { refresh() }
+                    }
             }
         }
     }
@@ -130,12 +159,40 @@ struct ProviderPane: View {
     }
 }
 
-/// 一个目标的卡片：种类图标（右下角的角标是可不可用）、名字、分组与说明。打不开的灰掉，点了没反应。
+/// 同一个 Provider 的目标按种类分开排：Mac 一组、iOS 虚拟机一组、不认识的放最后。组内顺序跟着 Provider。
+struct ProviderTargetGroup: Identifiable {
+    let kind: ProviderTargetKind?
+    let rows: [ProviderDirectory.Row]
+
+    var id: String { kind?.rawValue ?? "" }
+
+    var title: String {
+        switch kind {
+        case .mac: "Mac"
+        case .iosVM: String(localized: "iOS 虚拟机", comment: "Provider 目标的种类")
+        case nil: String(localized: "其他", comment: "Provider 目标的种类：这个版本不认识的")
+        }
+    }
+
+    static func groups(of rows: [ProviderDirectory.Row]) -> [ProviderTargetGroup] {
+        [ProviderTargetKind.mac, .iosVM, nil].compactMap { kind in
+            let matching = rows.filter { $0.target.knownKind == kind }
+            return matching.isEmpty ? nil : ProviderTargetGroup(kind: kind, rows: matching)
+        }
+    }
+}
+
+/// 一个目标的卡片：头像与「我的 Mac」「主机」同一个（圆角方块 + 右下角镂空的状态点），右边是名字与说明。
+/// 打不开的头像灰掉，点了没反应。
+///
+/// 底色用主机列表那两档中性灰，不加描边：设计系统里灰底的边界全靠填充，描边只给白底容器与浮层。
 private struct ProviderTargetCard: View {
     let row: ProviderDirectory.Row
     let onOpen: () -> Void
 
     @State private var hover = false
+
+    private static let avatarSize: CGFloat = 32
 
     private var symbol: String {
         switch row.target.knownKind {
@@ -145,51 +202,59 @@ private struct ProviderTargetCard: View {
         }
     }
 
-    /// 名字下面那一行。没有内容时这一行也留着：同一排的卡片要一样高。
-    private var subtitle: String { row.cardCaption ?? "" }
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: UD.Layout.cardRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsListIcon.symbol(symbol, row.canOpen ? UD.accent : UD.text4)
-                    .overlay(alignment: .bottomTrailing) {
-                        // 角标外面一圈卡面色，和图标的底分开。
-                        Circle()
-                            .fill(row.canOpen ? UD.success : UD.text4)
-                            .frame(width: 9, height: 9)
-                            .overlay { Circle().strokeBorder(UD.panel, lineWidth: 2).padding(-2) }
-                            .offset(x: 3, y: 3)
+            HStack(spacing: 12) {
+                avatar
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.target.name)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(row.canOpen ? UD.text : UD.text3)
+                    if let caption = row.cardCaption, !caption.isEmpty {
+                        Text(verbatim: caption)
+                            .font(.system(size: 12))
+                            .foregroundStyle(UD.text3)
                     }
-                Text(row.target.name)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.top, 12)
-                Text(verbatim: subtitle.isEmpty ? " " : subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.top, 2)
-                    .accessibilityHidden(subtitle.isEmpty)
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                Spacer(minLength: 0)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background { shape.fill(hover && row.canOpen ? UD.panelHover : UD.fillFaint) }
-            .overlay { shape.strokeBorder(UD.border, lineWidth: 1) }
+            .padding(.horizontal, 12)
+            // 没有说明的卡片也和同一排的一样高。
+            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .background { shape.fill(Color.primary.opacity(hover && row.canOpen ? 0.06 : 0.028)) }
             .contentShape(shape)
         }
         .buttonStyle(.udPlain)
-        .disabled(!row.canOpen)
-        .opacity(row.canOpen ? 1 : 0.55)
+        // 不用 `.disabled`：它把整张卡再压暗一层，「为什么打不开」就看不清了。点了不动由 `open(_:)` 拦。
         .onHover { hover = $0 }
         // 打不开的原因一行放不下时：悬停看全文。
         .help(row.canOpen ? row.target.detail ?? "" : row.status)
         .accessibilityElement(children: .combine)
         // 角标是给眼睛看的：读屏靠这一句知道可不可用。
         .accessibilityValue(Text(row.status))
+        .accessibilityRemoveTraits(row.canOpen ? [] : .isButton)
+    }
+
+    private var avatar: some View {
+        let metrics = HostAvatarMetrics(size: Self.avatarSize)
+        let tint = row.canOpen ? UD.accent : UD.text4
+        return Image(systemName: symbol)
+            .font(.system(size: Self.avatarSize * 0.45, weight: .medium))
+            .foregroundStyle(tint)
+            .frame(width: Self.avatarSize, height: Self.avatarSize)
+            .background(tint.opacity(0.14),
+                        in: HostAvatarShape(cornerRadius: metrics.cornerRadius, cutoutDiameter: metrics.cutoutDiameter,
+                                            cutoutOffset: metrics.cutoutOffset))
+            .overlay(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(row.canOpen ? UD.success : UD.text4)
+                    .frame(width: metrics.badge, height: metrics.badge)
+                    .offset(x: metrics.badgeOffset, y: metrics.badgeOffset)
+            }
+            .accessibilityHidden(true)
     }
 }
 
