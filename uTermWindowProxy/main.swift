@@ -922,7 +922,7 @@ final class ProxyCanvasView: NSView {
         NSLayoutConstraint.activate([
             trafficLightsView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             trafficLightsView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            trafficLightsView.widthAnchor.constraint(equalToConstant: 82),
+            trafficLightsView.widthAnchor.constraint(equalToConstant: 84),
             trafficLightsView.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
@@ -1366,7 +1366,7 @@ final class ProxyCanvasView: NSView {
     }
 }
 
-// MARK: - 原生质感自定义红绿灯（自适应标题栏底色遮盖系统 `[📺👤]` 共享徽章）
+// MARK: - 原生 macOS 27 红绿灯容器（自适应标题栏底色遮盖系统 `[📺👤]` 共享徽章 + 内嵌真实 NSWindow.standardWindowButton）
 
 @MainActor
 final class ProxyTrafficLightsView: NSView {
@@ -1374,21 +1374,25 @@ final class ProxyTrafficLightsView: NSView {
     var onMinimize: () -> Void = {}
     var onZoom: () -> Void = {}
     var isWindowActive: Bool = true {
-        didSet { needsDisplay = true }
+        didSet { refreshButtons() }
     }
 
     private var titlebarRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
     private var isHovered = false
-    private var pressedIndex: Int?
     private var trackingArea: NSTrackingArea?
-
-    private let buttonDiameter: CGFloat = 12
-    private let buttonSpacing: CGFloat = 8
-    private let leadingPadding: CGFloat = 8
+    private let nativeButtons: [NSButton]
 
     override init(frame frameRect: NSRect) {
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        self.nativeButtons = kinds.compactMap { NSWindow.standardWindowButton($0, for: .titled) }
         super.init(frame: frameRect)
         wantsLayer = true
+        let actions: [Selector] = [#selector(didTapClose), #selector(didTapMinimize), #selector(didTapZoom)]
+        for (idx, btn) in nativeButtons.enumerated() {
+            btn.target = self
+            btn.action = actions[idx]
+            addSubview(btn)
+        }
     }
 
     @available(*, unavailable)
@@ -1397,9 +1401,40 @@ final class ProxyTrafficLightsView: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// AppKit `_NSThemeWidgetCell` 通过此协议向父视图查询整组红绿灯的悬停态，确保原生组合悬停符号同步显隐。
+    @objc func _mouseInGroup(_ button: NSButton) -> Bool { isHovered }
+
+    @objc private func didTapClose() { onClose() }
+    @objc private func didTapMinimize() { onMinimize() }
+    @objc private func didTapZoom() { onZoom() }
+
     func updateTitlebarColor(r: CGFloat, g: CGFloat, b: CGFloat) {
         titlebarRGB = (r, g, b)
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        let desired = NSAppearance(named: luminance > 0.5 ? .aqua : .darkAqua)
+        if appearance?.name != desired?.name {
+            appearance = desired
+        }
         needsDisplay = true
+        refreshButtons()
+    }
+
+    private func refreshButtons() {
+        for btn in nativeButtons {
+            btn.needsDisplay = true
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let leading: CGFloat = 6
+        let pitch: CGFloat = 22
+        for (idx, btn) in nativeButtons.enumerated() {
+            let size = btn.frame.size.width > 0 ? btn.frame.size : CGSize(width: 14, height: 14)
+            let x = leading + CGFloat(idx) * pitch
+            let y = ((bounds.height - size.height) / 2).rounded()
+            btn.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        }
     }
 
     override func updateTrackingAreas() {
@@ -1413,136 +1448,27 @@ final class ProxyTrafficLightsView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
-        needsDisplay = true
+        refreshButtons()
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
-        pressedIndex = nil
-        needsDisplay = true
-    }
-
-    private func buttonRect(at index: Int) -> CGRect {
-        let x = leadingPadding + CGFloat(index) * (buttonDiameter + buttonSpacing)
-        let y = (bounds.height - buttonDiameter) / 2
-        return CGRect(x: x, y: y, width: buttonDiameter, height: buttonDiameter)
-    }
-
-    private func hitButtonIndex(at point: CGPoint) -> Int? {
-        for idx in 0..<3 {
-            if buttonRect(at: idx).insetBy(dx: -3, dy: -3).contains(point) { return idx }
-        }
-        return nil
+        refreshButtons()
     }
 
     override func mouseDown(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        if let idx = hitButtonIndex(at: p) {
-            pressedIndex = idx
-            needsDisplay = true
-        } else {
-            // 点在红绿灯周围留白区允许直接拖窗，不穿透到远端 `[📺👤]` 共享徽章。
-            window?.performDrag(with: event)
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        let target = pressedIndex
-        pressedIndex = nil
-        needsDisplay = true
-        guard let target, hitButtonIndex(at: p) == target else { return }
-        switch target {
-        case 0: onClose()
-        case 1: onMinimize()
-        case 2: onZoom()
-        default: break
-        }
+        // 点在红绿灯周围留白区允许直接拖窗，不穿透到远端 `[📺👤]` 共享徽章。
+        window?.performDrag(with: event)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let (r, g, b) = titlebarRGB
-        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
-        let isLightTitlebar = luminance > 0.55
-
         // 用与远端标题栏一致的实底圆角块完整盖住 ScreenCaptureKit 自动绘制的 `[📺👤]` 共享胶囊。
         let coverPath = CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil)
         ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)
         ctx.addPath(coverPath)
         ctx.fillPath()
-
-        let activeColors: [(fill: NSColor, stroke: NSColor, glyph: NSColor)] = [
-            (NSColor(srgbRed: 1.00, green: 0.373, blue: 0.341, alpha: 1),
-             NSColor(srgbRed: 0.878, green: 0.267, blue: 0.243, alpha: 1),
-             NSColor(srgbRed: 0.30, green: 0.02, blue: 0.01, alpha: 0.85)),
-            (NSColor(srgbRed: 0.996, green: 0.737, blue: 0.180, alpha: 1),
-             NSColor(srgbRed: 0.847, green: 0.620, blue: 0.141, alpha: 1),
-             NSColor(srgbRed: 0.40, green: 0.24, blue: 0.00, alpha: 0.85)),
-            (NSColor(srgbRed: 0.157, green: 0.784, blue: 0.251, alpha: 1),
-             NSColor(srgbRed: 0.102, green: 0.671, blue: 0.161, alpha: 1),
-             NSColor(srgbRed: 0.01, green: 0.30, blue: 0.05, alpha: 0.85)),
-        ]
-        let inactiveFill = isLightTitlebar
-            ? NSColor(srgbRed: 0.82, green: 0.82, blue: 0.84, alpha: 1)
-            : NSColor(srgbRed: 0.30, green: 0.30, blue: 0.32, alpha: 1)
-        let inactiveStroke = isLightTitlebar
-            ? NSColor(srgbRed: 0.72, green: 0.72, blue: 0.74, alpha: 1)
-            : NSColor(srgbRed: 0.22, green: 0.22, blue: 0.24, alpha: 1)
-
-        let showColor = isWindowActive || isHovered
-        for idx in 0..<3 {
-            let rect = buttonRect(at: idx)
-            let fillColor = showColor ? activeColors[idx].fill : inactiveFill
-            let strokeColor = showColor ? activeColors[idx].stroke : inactiveStroke
-
-            ctx.saveGState()
-            ctx.setFillColor(fillColor.cgColor)
-            ctx.fillEllipse(in: rect)
-            if pressedIndex == idx {
-                ctx.setFillColor(NSColor.black.withAlphaComponent(0.18).cgColor)
-                ctx.fillEllipse(in: rect)
-            }
-            ctx.setStrokeColor(strokeColor.cgColor)
-            ctx.setLineWidth(0.5)
-            ctx.strokeEllipse(in: rect.insetBy(dx: 0.25, dy: 0.25))
-
-            if isHovered {
-                ctx.setStrokeColor(activeColors[idx].glyph.cgColor)
-                ctx.setFillColor(activeColors[idx].glyph.cgColor)
-                ctx.setLineWidth(1.2)
-                ctx.setLineCap(.round)
-                let cx = rect.midX, cy = rect.midY
-                switch idx {
-                case 0: // ×
-                    ctx.move(to: CGPoint(x: cx - 2.6, y: cy - 2.6))
-                    ctx.addLine(to: CGPoint(x: cx + 2.6, y: cy + 2.6))
-                    ctx.move(to: CGPoint(x: cx + 2.6, y: cy - 2.6))
-                    ctx.addLine(to: CGPoint(x: cx - 2.6, y: cy + 2.6))
-                    ctx.strokePath()
-                case 1: // −
-                    ctx.move(to: CGPoint(x: cx - 3.0, y: cy))
-                    ctx.addLine(to: CGPoint(x: cx + 3.0, y: cy))
-                    ctx.strokePath()
-                case 2: // ⤢ (两个对角实心小三角)
-                    ctx.beginPath()
-                    ctx.move(to: CGPoint(x: cx - 2.8, y: cy - 2.8))
-                    ctx.addLine(to: CGPoint(x: cx + 0.8, y: cy - 2.8))
-                    ctx.addLine(to: CGPoint(x: cx - 2.8, y: cy + 0.8))
-                    ctx.closePath()
-                    ctx.fillPath()
-                    ctx.beginPath()
-                    ctx.move(to: CGPoint(x: cx + 2.8, y: cy + 2.8))
-                    ctx.addLine(to: CGPoint(x: cx - 0.8, y: cy + 2.8))
-                    ctx.addLine(to: CGPoint(x: cx + 2.8, y: cy - 0.8))
-                    ctx.closePath()
-                    ctx.fillPath()
-                default:
-                    break
-                }
-            }
-            ctx.restoreGState()
-        }
     }
 }
 
