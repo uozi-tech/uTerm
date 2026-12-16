@@ -3,6 +3,8 @@ import UDesignKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// 文件表各列的宽度，列宽之和不超过表宽。放不下时先压缩各列，再依次让出权限、所有者两列
+/// （检视器里都看得到）；服务器不给属主时所有者那列也不占位。宽度为 0 = 这一列不显示。
 struct SFTPFileTableColumnWidths: Equatable {
     static let horizontalPadding: CGFloat = 16
     static let iconWidth: CGFloat = 30
@@ -10,6 +12,8 @@ struct SFTPFileTableColumnWidths: Equatable {
 
     private static let minimumName: CGFloat = 240
     private static let maximumName: CGFloat = 720
+    /// 文件名窄过它就让出一列。
+    private static let narrowestName: CGFloat = 120
 
     private static let ownerRange: ClosedRange<CGFloat> = 88...112
     private static let permissionsRange: ClosedRange<CGFloat> = 60...72
@@ -23,50 +27,45 @@ struct SFTPFileTableColumnWidths: Equatable {
     let modified: CGFloat
     let size: CGFloat
 
-    init(containerWidth: CGFloat) {
-        let contentWidth = max(0, containerWidth - Self.horizontalPadding * 2)
-        let fixedChrome = Self.iconWidth + Self.spacing * 5
-        let availableForColumns = max(0, contentWidth - fixedChrome)
-        let preferredMetadata = Self.preferredMetadataWidth
-        let minimumMetadata = Self.minimumMetadataWidth
+    var showsOwner: Bool { owner > 0 }
+    var showsPermissions: Bool { permissions > 0 }
 
-        if availableForColumns >= Self.minimumName + preferredMetadata {
-            owner = Self.ownerRange.upperBound
-            permissions = Self.permissionsRange.upperBound
-            modified = Self.modifiedRange.upperBound
-            size = Self.sizeRange.upperBound
-            name = min(Self.maximumName, availableForColumns - preferredMetadata)
-        } else if availableForColumns >= Self.minimumName + minimumMetadata {
-            let progress = (availableForColumns - Self.minimumName - minimumMetadata)
-                / (preferredMetadata - minimumMetadata)
-            owner = Self.interpolate(Self.ownerRange, progress: progress)
-            permissions = Self.interpolate(Self.permissionsRange, progress: progress)
-            modified = Self.interpolate(Self.modifiedRange, progress: progress)
-            size = Self.interpolate(Self.sizeRange, progress: progress)
-            name = Self.minimumName
-        } else {
-            owner = Self.ownerRange.lowerBound
-            permissions = Self.permissionsRange.lowerBound
-            modified = Self.modifiedRange.lowerBound
-            size = Self.sizeRange.lowerBound
-            name = max(120, availableForColumns - minimumMetadata)
+    init(containerWidth: CGFloat, hasOwners: Bool = true) {
+        let contentWidth = max(0, containerWidth - Self.horizontalPadding * 2)
+        // 图标、名称、修改时间、大小四列总在，列间三道间距。
+        let available = contentWidth - Self.iconWidth - Self.spacing * 3
+        let required = Self.modifiedRange.lowerBound + Self.sizeRange.lowerBound
+        let ownerCost = Self.ownerRange.lowerBound + Self.spacing
+        let permissionsCost = Self.permissionsRange.lowerBound + Self.spacing
+
+        let showsOwner = hasOwners && available - required - ownerCost >= Self.narrowestName
+        let showsPermissions = available - required - (showsOwner ? ownerCost : 0) - permissionsCost
+            >= Self.narrowestName
+
+        let ranges = [Self.modifiedRange, Self.sizeRange]
+            + (showsOwner ? [Self.ownerRange] : [])
+            + (showsPermissions ? [Self.permissionsRange] : [])
+        let minimumMetadata = ranges.reduce(0) { $0 + $1.lowerBound }
+        let preferredMetadata = ranges.reduce(0) { $0 + $1.upperBound }
+        let availableForColumns = available - Self.spacing * CGFloat(ranges.count - 2)
+        let progress = min(1, max(0, (availableForColumns - Self.minimumName - minimumMetadata)
+            / (preferredMetadata - minimumMetadata)))
+        func width(_ range: ClosedRange<CGFloat>) -> CGFloat {
+            range.lowerBound + (range.upperBound - range.lowerBound) * progress
         }
+
+        owner = showsOwner ? width(Self.ownerRange) : 0
+        permissions = showsPermissions ? width(Self.permissionsRange) : 0
+        modified = width(Self.modifiedRange)
+        size = width(Self.sizeRange)
+        name = min(Self.maximumName,
+                   max(0, availableForColumns - owner - permissions - modified - size))
     }
 
     var occupiedContentWidth: CGFloat {
-        Self.iconWidth + Self.spacing * 5 + name + owner + permissions + modified + size
-    }
-
-    private static var preferredMetadataWidth: CGFloat {
-        ownerRange.upperBound + permissionsRange.upperBound + modifiedRange.upperBound + sizeRange.upperBound
-    }
-
-    private static var minimumMetadataWidth: CGFloat {
-        ownerRange.lowerBound + permissionsRange.lowerBound + modifiedRange.lowerBound + sizeRange.lowerBound
-    }
-
-    private static func interpolate(_ range: ClosedRange<CGFloat>, progress: CGFloat) -> CGFloat {
-        range.lowerBound + (range.upperBound - range.lowerBound) * min(1, max(0, progress))
+        let optional = [owner, permissions].filter { $0 > 0 }
+        return Self.iconWidth + name + modified + size + optional.reduce(0, +)
+            + Self.spacing * CGFloat(3 + optional.count)
     }
 }
 
@@ -119,7 +118,9 @@ struct SFTPFileTable: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let widths = SFTPFileTableColumnWidths(containerWidth: proxy.size.width)
+            let widths = SFTPFileTableColumnWidths(
+                containerWidth: proxy.size.width,
+                hasOwners: entries.isEmpty || entries.contains(where: \.hasOwnerInfo))
 
             VStack(spacing: 0) {
                 header(widths)
@@ -264,8 +265,12 @@ struct SFTPFileTable: View {
             // 与文件行 leading 图标（30）对齐——让「名称」列头压在文件名上方而非图标上。
             Color.clear.frame(width: SFTPFileTableColumnWidths.iconWidth)
             headerCell(String(localized: "名称", comment: "文件列表列头"), .name).frame(width: widths.name, alignment: .leading)
-            staticHeader(String(localized: "所有者", comment: "文件列表列头")).frame(width: widths.owner, alignment: .leading)
-            staticHeader(String(localized: "权限", comment: "文件列表列头")).frame(width: widths.permissions, alignment: .leading)
+            if widths.showsOwner {
+                staticHeader(String(localized: "所有者", comment: "文件列表列头")).frame(width: widths.owner, alignment: .leading)
+            }
+            if widths.showsPermissions {
+                staticHeader(String(localized: "权限", comment: "文件列表列头")).frame(width: widths.permissions, alignment: .leading)
+            }
             headerCell(String(localized: "修改时间", comment: "文件列表列头"), .modified).frame(width: widths.modified, alignment: .leading)
             headerCell(String(localized: "大小", comment: "文件列表列头"), .size).frame(width: widths.size, alignment: .trailing)
         }
@@ -333,12 +338,16 @@ struct SFTPFileTable: View {
                 .foregroundStyle(UD.text).lineLimit(1).truncationMode(.middle)
                 .frame(width: widths.name, alignment: .leading)
             // 所有者：能解析用户名 / 组名时显示名字，否则回退 uid · gid。
-            Text(e.ownerDisplayText)
-                .font(UD.mono(12)).foregroundStyle(UD.text2)
-                .lineLimit(1).truncationMode(.tail)
-                .frame(width: widths.owner, alignment: .leading)
+            if widths.showsOwner {
+                Text(e.ownerDisplayText)
+                    .font(UD.mono(12)).foregroundStyle(UD.text2)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(width: widths.owner, alignment: .leading)
+            }
             // 权限：八进制 chip（hover 出完整 drwxr-xr-x）。
-            permChip(e).frame(width: widths.permissions, alignment: .leading)
+            if widths.showsPermissions {
+                permChip(e).frame(width: widths.permissions, alignment: .leading)
+            }
             Text(e.modifiedAt.map { UFormat.dateTime($0) } ?? UFormat.placeholder)
                 .font(UD.mono(12)).foregroundStyle(UD.text3)
                 .lineLimit(1).truncationMode(.tail)

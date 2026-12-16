@@ -17,9 +17,6 @@ nonisolated struct RemoteEntry: Equatable, Sendable, Identifiable {
 
     /// 逐字节的身份：NFC 与 NFD 写法的同名文件是两个 id（见 `RemoteNameKey`）。
     var id: RemoteNameKey { name.remoteKey }
-    var ownerDisplayText: String {
-        "\(Self.ownerLabel(name: ownerName, id: uid)) · \(Self.ownerLabel(name: groupName, id: gid))"
-    }
 
     /// 是否符号链接（S_IFLNK，类型位 0o120000）。注意 symlink 的 `isDirectory`
     /// 恒为 false —— 列目录走 lstat 拿的是链接本身的类型，即便它指向目录；目标
@@ -61,10 +58,5 @@ nonisolated struct RemoteEntry: Equatable, Sendable, Identifiable {
             gid: gid ?? self.gid,
             ownerName: ownerName,
             groupName: groupName)
-    }
-
-    private static func ownerLabel(name: String?, id: UInt32?) -> String {
-        if let name, !name.isEmpty { return name }
-        return id.map(String.init) ?? "?"
     }
 }

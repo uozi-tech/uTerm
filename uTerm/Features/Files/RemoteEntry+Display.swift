@@ -25,6 +25,20 @@ extension RemoteEntry {
     /// 符号权限（`drwxr-xr-x`）；缺权限位为 `----------`。
     var symbolicText: String { posixPermissionString(permissions) }
 
+    /// 服务器给没给属主。有的 SFTP 服务器（如 SFTPGo 接对象存储时）列目录不带 uid / gid。
+    var hasOwnerInfo: Bool { uid != nil || gid != nil || ownerName != nil || groupName != nil }
+
+    /// 「用户 · 组」，没有名字时是数字 ID；服务器没给属主时为占位。
+    var ownerDisplayText: String {
+        guard hasOwnerInfo else { return UFormat.placeholder }
+        return "\(Self.ownerLabel(name: ownerName, id: uid)) · \(Self.ownerLabel(name: groupName, id: gid))"
+    }
+
+    private static func ownerLabel(name: String?, id: UInt32?) -> String {
+        if let name, !name.isEmpty { return name }
+        return id.map(String.init) ?? "?"
+    }
+
     /// 条目在 `directory` 下的完整远程路径。
     func fullPath(in directory: String) -> String { RemotePath.join(directory, name) }
 }

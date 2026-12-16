@@ -36,6 +36,15 @@ extension UICatalog {
                                                  catalogTabs: [SFTPBrowserTab(model: model)]))
                 return UICatalogRender(view, cleanup: { model.dispose() })
             },
+            // 窗口缩到最小：列宽之和不能超出表格，底色不画到检视器上。
+            UICatalogEntry("SFTP 窗口/最小窗口", source: "uTerm/Features/SFTP/Views/SFTPFileTable.swift",
+                           symbol: "SFTPFileTableColumnWidths", size: CGSize(width: 900, height: 592)) { stage in
+                try await minimumSFTPWindow(stage, uid: 1000)
+            },
+            UICatalogEntry("SFTP 窗口/最小窗口，服务器不给所有者", source: "uTerm/Features/SFTP/Views/SFTPFileTable.swift",
+                           symbol: "SFTPFileTableColumnWidths", size: CGSize(width: 900, height: 592)) { stage in
+                try await minimumSFTPWindow(stage, uid: nil)
+            },
             UICatalogEntry("SFTP 窗口/侧栏只有隐藏文件", source: "uTerm/Features/SFTP/Views/SFTPRowMenu.swift",
                            symbol: "SFTPEmptyFolder", size: CGSize(width: 248, height: 520)) { stage in
                 let s = try stage.session()
@@ -145,6 +154,23 @@ extension UICatalog {
                 return UICatalogRender(s.wrap(PermissionGuideView()))
             },
         ]
+    }
+
+    private static func minimumSFTPWindow(_ stage: UICatalogStage, uid: UInt32?) async throws -> UICatalogRender {
+        let s = try stage.session()
+        let server = s.host("prod-web-01")
+        func entry(_ name: String, _ mode: UInt32, size: UInt64? = nil) -> RemoteEntry {
+            RemoteEntry(name: name, posixPermissions: mode, size: size,
+                        modifiedAt: Date(timeIntervalSince1970: 1_796_376_201), uid: uid, gid: uid,
+                        ownerName: uid.map { _ in "deploy" }, groupName: uid.map { _ in "deploy" })
+        }
+        let sftp = MockSFTP(tree: ["/srv": [entry("prod_uploads", 0o040755), entry("UAT_uploads", 0o040755),
+                                           entry("readme.md", 0o100644, size: 19)]])
+        let model = FileBrowserModel(testProvider: sftp, startPath: "/srv", resolvesOwnerNames: false)
+        await model.load("/srv")
+        let view = s.wrap(SFTPWindowView(windowID: SFTPWindowID(id: UUID(), serverID: server.id),
+                                         catalogTabs: [SFTPBrowserTab(model: model)]))
+        return UICatalogRender(view, cleanup: { model.dispose() })
     }
 
     private static func seedKnownHosts(_ s: UICatalogStage.Session) {
