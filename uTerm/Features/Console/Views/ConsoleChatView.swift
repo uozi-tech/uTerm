@@ -34,6 +34,7 @@ struct ConsoleChatView: View {
     @State private var lastSeenID: String?
     /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」。
     @State private var visibleRows = ConsoleVisibleRows()
+    @State private var blankGuard = ConsoleBlankGuard()
     @FocusState private var composerFocused: Bool
     @Environment(\.consoleOpenFile) private var openFile
 
@@ -101,6 +102,9 @@ struct ConsoleChatView: View {
                             .onScrollVisibilityChange(threshold: 0.2) { [visibleRows] visible in
                                 visibleRows.set(item.id, visible: visible)
                             }
+                            // 排出来 / 撤掉：白屏的兜底只认这个（`ConsoleBlankGuard`）。
+                            .onAppear { [blankGuard] in blankGuard.rowAppeared(item.id) }
+                            .onDisappear { if blankGuard.rowDisappeared(item.id) { checkBlank() } }
                     }
                     // 跟到底时滚到这里。底部留白就是它本身：锚点下面再垫 padding，`scrollTo(_, anchor: .bottom)`
                     // 就永远差这一截。
@@ -141,8 +145,16 @@ struct ConsoleChatView: View {
             } action: { _, gap in
                 bottomGap = gap
             }
+            // 懒栈重估高度后一行都没排出来（白屏）：挪一下滚动位置让它排（`ConsoleBlankGuard`）。
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { [blankGuard] _, geometry in
+                blankGuard.track(geometry)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in checkBlank() }
             // 来了新的一条：停在底部（或者是自己刚发的）就跟到底，往上翻着不动。
-            .onAppear { lastSeenID = hub.items.last?.id }
+            .onAppear {
+                lastSeenID = hub.items.last?.id
+                checkBlank()
+            }
             .onChange(of: hub.items.last?.id) { _, last in
                 if hub.items.last?.role == .user { followsTail = true }
                 if followsTail {
@@ -176,6 +188,7 @@ struct ConsoleChatView: View {
             .onDisappear {
                 tailScroll.cancel()
                 pinRetry?.cancel()
+                blankGuard.cancel()
             }
         }
     }
@@ -194,6 +207,16 @@ struct ConsoleChatView: View {
                 if followsTail, bottomGap > 1, attempts > 1 { pinToBottom(proxy, attempts: attempts - 1) }
             }
         }
+    }
+
+    /// 有消息却一行都没排出来（懒栈重估高度后）：挪一下滚动位置让它排，跟着底部的再回到底边。
+    private func checkBlank() {
+        blankGuard.contentChanged(
+            isBlank: { [blankGuard] in !hub.items.isEmpty && !blankGuard.hasRows },
+            nudge: { scrollPosition.scrollTo(y: $0) },
+            settle: { y in
+                if followsTail { scrollPosition.scrollTo(edge: .bottom) } else { scrollPosition.scrollTo(y: y) }
+            })
     }
 
     /// 跳到一张卡片，顶边对齐视口顶边。懒栈按估的行高排，远处跳过去可能落不准：落下后那张还不在视口里就再跳一次。

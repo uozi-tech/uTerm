@@ -306,6 +306,7 @@ struct MobileConsoleTranscript: View {
     @State private var lastSeenID: String?
     /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」（`ConsolePendingCards`）。
     @State private var visibleRows = ConsoleVisibleRows()
+    @State private var blankGuard = ConsoleBlankGuard()
 
     /// 停下来时离底部这么近算「在底部」，接着跟。
     nonisolated static let followTolerance: CGFloat = 40
@@ -335,6 +336,9 @@ struct MobileConsoleTranscript: View {
                         .onScrollVisibilityChange(threshold: 0.2) { [visibleRows] visible in
                             visibleRows.set(item.id, visible: visible)
                         }
+                        // 排出来 / 撤掉：白屏的兜底只认这个（白屏时行被撤掉不报「看不见了」，上面那个会停在旧值）。
+                        .onAppear { [blankGuard] in blankGuard.rowAppeared(item.id) }
+                        .onDisappear { if blankGuard.rowDisappeared(item.id) { checkBlank() } }
                 }
             }
             .padding(.horizontal, 16)
@@ -380,6 +384,11 @@ struct MobileConsoleTranscript: View {
             // 内容高、视口大小、底部垫的高度变了（新内容、图片、转屏、键盘）：跟着的时候补滚。
             if followsTail, !keyboardMoving { pinToBottom() }
         }
+        // 懒栈重估高度后一行都没排出来（白屏，重取一页、顶上掉了旧的时）：挪一下滚动位置让它排（`ConsoleBlankGuard`）。
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { [blankGuard] _, geometry in
+            blankGuard.track(geometry)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in checkBlank() }
         .onScrollPhaseChange { _, phase, context in
             switch phase {
             case .tracking, .interacting:
@@ -406,7 +415,10 @@ struct MobileConsoleTranscript: View {
         // 才收得掉，正常翻看记录收不掉；改为一拖动聊天记录就立即收起键盘。
         .scrollDismissesKeyboard(.immediately)
         .mKeepsScrollContentInSafeArea()
-        .onAppear { lastSeenID = chat.items.last?.id }
+        .onAppear {
+            lastSeenID = chat.items.last?.id
+            checkBlank()
+        }
         .onChange(of: chat.items.last?.id) { _, last in
             // 自己刚发的一条：不管翻到哪里都回到底部。
             if chat.items.last?.role == .user { followsTail = true }
@@ -441,6 +453,7 @@ struct MobileConsoleTranscript: View {
         .onDisappear {
             pinning?.cancel()
             keyboardSettle?.cancel()
+            blankGuard.cancel()
         }
     }
 
@@ -465,6 +478,17 @@ struct MobileConsoleTranscript: View {
                 followIfAtBottom(gap: bottomGap)
             }
         }
+    }
+
+    /// 有消息却一行都没排出来（懒栈重估高度后）：挪一下滚动位置让它排，跟着底部的再回到底边。
+    /// 手指按着的不管：一拖它自己就排了。
+    private func checkBlank() {
+        blankGuard.contentChanged(
+            isBlank: { [blankGuard] in !fingerDown && !chat.items.isEmpty && !blankGuard.hasRows },
+            nudge: { position.scrollTo(y: $0) },
+            settle: { y in
+                if followsTail { position.scrollTo(edge: .bottom) } else { position.scrollTo(y: y) }
+            })
     }
 
     /// 停稳之后按「离底多远」定跟不跟。

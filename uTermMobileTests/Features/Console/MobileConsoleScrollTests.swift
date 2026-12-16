@@ -236,6 +236,60 @@ final class MobileConsoleScrollTests: XCTestCase {
         }
     }
 
+    /// 停在底部时整页重取，顶上掉了一批旧的、末尾来了新的（重连后重取一页、超过上限裁掉旧的）：懒栈重估总高，
+    /// 滚动位置被夹到新的底部，那一段一行都没排出来，要等手指动一下才出字
+    /// （2026-12-16 用户报：控制台有时白屏，滚一下才出内容；Duo 上复现过整整 40 帧都是白的）。
+    func testNeverStaysBlankAfterOlderMessagesDropOffTheTop() async throws {
+        let mac = FakeMac(items(120))
+        let chat = ConsoleRemoteChat(consoleID: UUID()) { mac.perform($0) }
+        await chat.sync()
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760), placement: .visibleOnScreen,
+                                                 rootView: AnyView(Harness(chat: chat, composer: Composer())))
+        defer { MobileProbeWindow.closeAll() }
+        _ = try await settledGap(window)
+        for round in 0 ..< 3 {
+            mac.items.removeFirst(10)
+            mac.claudeReplies("## 第 \(round) 轮\n\n" + String(repeating: "复审没通过，已经退回修复子代理继续改。", count: 6))
+            chat.apply(mac.perform(RemoteConsoleRequest(action: .history, console: chat.consoleID, since: nil)))
+            var inks: [Double] = []
+            for _ in 0 ..< 30 {
+                try? await Task.sleep(for: .milliseconds(16))
+                inks.append(Self.ink(window))
+            }
+            let blank = inks.suffix(20).filter { $0 < 0.06 }.count
+            print("[console-blank-ios] round \(round): blank \(inks.filter { $0 < 0.06 }.count)/\(inks.count)")
+            XCTAssertEqual(blank, 0, "第 \(round) 轮顶上掉了旧消息：聊天不能一直白着（\(inks.map { String(format: "%.2f", $0) }.joined(separator: " "))）")
+            let gap = try await settledGap(window)
+            XCTAssertLessThanOrEqual(abs(gap), 2, "第 \(round) 轮：补排之后还停在最后一条")
+        }
+    }
+
+    /// 聊天区（顶上 60pt 与底下输入区之外）里和背景色差得多的像素占比。屏上这一帧（`afterScreenUpdates: false`，
+    /// 不替它多排一次版，不然白屏截不到）。窗口要摆在屏上看得见（`.visibleOnScreen`）。
+    static func ink(_ window: UIWindow) -> Double {
+        let bounds = window.bounds
+        let region = CGRect(x: 0, y: 60, width: bounds.width, height: bounds.height - 60 - 96 - 40)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: region, format: format).image { _ in
+            window.drawHierarchy(in: CGRect(x: -region.minX, y: -region.minY, width: bounds.width, height: bounds.height),
+                                 afterScreenUpdates: false)
+        }
+        guard let cg = image.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return 0 }
+        var counts: [Int: Int] = [:]
+        var samples: [Int] = []
+        for y in stride(from: 0, to: cg.height, by: 3) {
+            for x in stride(from: 0, to: cg.width, by: 3) {
+                let p = y * cg.bytesPerRow + x * 4
+                let lum = Int(bytes[p]) + Int(bytes[p + 1]) + Int(bytes[p + 2])
+                samples.append(lum)
+                counts[lum, default: 0] += 1
+            }
+        }
+        guard let background = counts.max(by: { $0.value < $1.value })?.key, !samples.isEmpty else { return 0 }
+        return Double(samples.filter { abs($0 - background) > 60 }.count) / Double(samples.count)
+    }
+
     /// 输入区的高度（弹键盘时输入区连同键盘一起顶上来，滚动区变矮）。
     @MainActor @Observable
     final class Composer { var height: CGFloat = 96 }
