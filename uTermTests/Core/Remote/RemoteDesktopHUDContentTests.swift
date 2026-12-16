@@ -64,7 +64,18 @@ final class RemoteDesktopHUDContentTests: XCTestCase {
         XCTAssertEqual(content.format, "4608×2592 · 10-bit P3 · 60 Hz")
         XCTAssertEqual(content.rows.map(\.value), ["42 µs", "3.0 ms", "3.0 MB", "0", "0", "1"])
         XCTAssertTrue(content.rows[2].detail?.contains("45.0 MB") == true)
-        XCTAssertTrue(content.charts.last?.stat.detail?.contains("2.40") == true, "最高值和当前值用同一个单位")
+        XCTAssertTrue(content.charts.last?.stat.detail?.contains("2.40 Gbps") == true)
+    }
+
+    /// 画面静止、60 秒内又有过大流量：最高值按自己的大小选单位，不跟当前值走。
+    func test_peak_bitrate_picks_its_own_unit() {
+        let video = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 1, megabitsPerSecond: 16.8)
+        let items = RemoteDesktopStat.items(latency: nil, video: video, audio: nil, isRDMA: true, rdmaLinkGbps: 80)
+        let content = RemoteDesktopHUDContent(items: items, video: video, history: [sample(108, 20905.1), sample(1, 16.8)],
+                                              info: nil, pathLabel: nil, isRDMA: true, rdmaLinkGbps: 80)
+        let bitrate = content.charts.last?.stat
+        XCTAssertEqual(bitrate.map { "\($0.value) \($0.unit)" }, "16.8 Mbps")
+        XCTAssertTrue(bitrate?.detail?.contains("20.9 Gbps") == true, bitrate?.detail ?? "")
     }
 
     /// 时间轴总是 60 秒：不够时左边补 0，多了只留最后 60 个。

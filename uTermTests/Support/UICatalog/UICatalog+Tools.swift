@@ -345,7 +345,7 @@ extension UICatalog {
                                                       decodeP95Millis: 8.1)
         let slow = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 24, megabitsPerSecond: 3.2, decodeMillis: 18.4,
                                                        decodeP95Millis: 31.2, lostFrames: 14, skippedFrames: 6)
-        let rdma = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 60, megabitsPerSecond: 2150, decodeMillis: 2.8,
+        let rdma = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 60, megabitsPerSecond: 16.8, decodeMillis: 2.8,
                                                        decodeP95Millis: 3.6, avgWireBytesPerFrame: 3 * 1024 * 1024,
                                                        avgRawBytesPerFrame: 45 * 1024 * 1024,
                                                        pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
@@ -364,7 +364,7 @@ extension UICatalog {
             RemoteDesktopHUDContent(
                 items: RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 6, p95Millis: 9), video: rdma,
                                                audio: nil, isRDMA: true, rdmaLinkGbps: 80, rdmaRoundTripMicros: 42),
-                video: rdma, history: history(fps: 60, mbps: 2150, latency: 6), info: info,
+                video: rdma, history: history(fps: 60, mbps: 11300, latency: 6), info: info,
                 pathLabel: nil, isRDMA: true, rdmaLinkGbps: 80),
         ]
     }

@@ -66,8 +66,9 @@ nonisolated struct RemoteDesktopHUDContent: Equatable, Sendable {
         if var bitrate = item(.bitrate) {
             let values = history.map(\.megabitsPerSecond)
             if let peak = values.max() {
-                bitrate.detail = Self.peakText(bitrate.unit == "Gbps" ? String(format: "%.2f", peak / 1000)
-                                                                      : String(format: "%.1f", peak))
+                // 画面静止时当前值很小、最高值很大（16.8 Mbps 对 20.9 Gbps）：各选各的单位，所以最高值也带上单位。
+                let text = RemoteDesktopStat.bitrateText(megabitsPerSecond: peak)
+                bitrate.detail = Self.peakText("\(text.value) \(text.unit)")
             }
             charts.append(Chart(stat: bitrate, series: Self.padded(values), ceiling: Self.ceiling(values, atLeast: 10)))
         }

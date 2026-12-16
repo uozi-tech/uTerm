@@ -118,7 +118,7 @@ struct RemoteDesktopHUDSimplePanel: View {
                         Text(verbatim: stat.value).foregroundStyle(HUDStyle.color(stat.level))
                     }
                     .fontWeight(.medium)
-                    Text(verbatim: stat.unit).foregroundStyle(HUDStyle.secondary)
+                    Text(verbatim: stat.unit).foregroundStyle(HUDStyle.tint(stat.kind))
                 }
             }
         }
@@ -145,7 +145,8 @@ struct RemoteDesktopHUDFullPanel: View {
                 ForEach(content.charts) { chart in
                     VStack(alignment: .leading, spacing: 3) {
                         line(label: chart.stat.label, value: "\(chart.stat.value) \(chart.stat.unit)",
-                             detail: chart.stat.detail, level: chart.stat.level)
+                             detail: chart.stat.detail, level: chart.stat.level,
+                             labelColor: HUDStyle.tint(chart.stat.kind))
                         if showsCharts {
                             HUDSparkline(chart: chart).frame(height: HUDStyle.chartHeight)
                         }
@@ -180,9 +181,10 @@ struct RemoteDesktopHUDFullPanel: View {
         }
     }
 
-    private func line(label: String, value: String, detail: String?, level: RemoteDesktopStat.Level) -> some View {
+    private func line(label: String, value: String, detail: String?, level: RemoteDesktopStat.Level,
+                      labelColor: Color = HUDStyle.secondary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: label).foregroundStyle(HUDStyle.secondary)
+            Text(verbatim: label).foregroundStyle(labelColor)
             Spacer(minLength: 0)
             if let detail {
                 Text(verbatim: detail)
@@ -217,6 +219,17 @@ private enum HUDStyle {
     static let caption = Font.system(size: 10)
     #endif
 
+    /// 延迟、帧率、码率各有一个固定颜色，用在名称（简单版是单位）和曲线上；数值留白，黄和红只表示变慢。
+    /// 这三个颜色按黑底校验过对比度与色盲可辨，也和黄、红分得开；换颜色要重新校验。
+    static func tint(_ kind: RemoteDesktopStat.Kind) -> Color {
+        switch kind {
+        case .latency, .network: return Color(.sRGB, red: 0x3A / 255, green: 0x9F / 255, blue: 0xF0 / 255)
+        case .frameRate: return Color(.sRGB, red: 0x2F / 255, green: 0xB5 / 255, blue: 0x8A / 255)
+        case .bitrate: return Color(.sRGB, red: 0xD6 / 255, green: 0x6F / 255, blue: 0xD0 / 255)
+        case .rdma, .decode, .audio: return secondary
+        }
+    }
+
     static func color(_ level: RemoteDesktopStat.Level) -> Color {
         switch level {
         case .normal: return primary
@@ -232,7 +245,7 @@ private struct HUDBackground: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         content
-            .background(Color.black.opacity(reduceTransparency ? 1 : 0.78), in: shape)
+            .background(Color.black.opacity(reduceTransparency ? 1 : 0.85), in: shape)
             // 对面画面也是黑的时候，靠这条细线看得出边界。
             .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
             .environment(\.colorScheme, .dark)
@@ -245,23 +258,24 @@ private struct HUDDivider: View {
     }
 }
 
-/// 60 秒曲线：底边是 0，右边是现在。都用白色，颜色只留给出了问题的读数。
+/// 60 秒曲线：底边是 0，右边是现在。颜色和这一项的名称相同。
 private struct HUDSparkline: View {
     let chart: RemoteDesktopHUDContent.Chart
 
     var body: some View {
+        let tint = HUDStyle.tint(chart.stat.kind)
         Canvas { context, size in
             if let secondary = chart.secondary {
-                context.stroke(line(secondary, in: size), with: .color(.white.opacity(0.35)), lineWidth: 1)
+                context.stroke(line(secondary, in: size), with: .color(tint.opacity(0.5)), lineWidth: 1)
             }
             let main = line(chart.series, in: size)
             var area = main
             area.addLine(to: CGPoint(x: size.width, y: size.height))
             area.addLine(to: CGPoint(x: 0, y: size.height))
             area.closeSubpath()
-            context.fill(area, with: .color(.white.opacity(0.1)))
-            context.stroke(main, with: .color(.white.opacity(0.85)),
-                           style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+            context.fill(area, with: .color(tint.opacity(0.22)))
+            context.stroke(main, with: .color(tint),
+                           style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
         }
         // 时间从左往右，不随界面方向翻转。
         .environment(\.layoutDirection, .leftToRight)

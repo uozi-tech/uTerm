@@ -133,12 +133,12 @@ final class RemoteDesktopPresentationTests: XCTestCase {
         XCTAssertEqual(subGig.first { $0.kind == .bitrate }?.value, "999.9")
         XCTAssertEqual(subGig.first { $0.kind == .bitrate }?.unit, "Mbps")
 
-        // 向后兼容：isRDMA == false 时不显示 RDMA 标记，码率保持 Mbps，标签保持「解码」。
+        // isRDMA == false 时不显示 RDMA 标记，标签保持「解码」；码率换算不分链路。
         let legacy = RemoteDesktopStat.items(latency: nil, networkMillis: nil, video: highRate, audio: nil,
                                              isRDMA: false, rdmaLinkGbps: 80)
         XCTAssertEqual(legacy.map(\.kind), [.frameRate, .bitrate, .decode])
-        XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.value, "2456.7")
-        XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.unit, "Mbps")
+        XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.value, "2.46")
+        XCTAssertEqual(legacy.first { $0.kind == .bitrate }?.unit, "Gbps")
         XCTAssertEqual(legacy.first { $0.kind == .decode }?.label, String(localized: "解码"))
 
         // 实测 RDMA QP0 微秒级往返：替代可能走 Wi-Fi 的 TCP networkMillis，直接显示 µs（≥ 1000 µs 换算 ms）。
@@ -155,6 +155,15 @@ final class RemoteDesktopPresentationTests: XCTestCase {
         XCTAssertEqual(netMs?.value, "1.2")
         XCTAssertEqual(netMs?.unit, "ms")
         XCTAssertEqual(netMs?.level, .normal)
+    }
+
+    func test_bitrate_picks_its_unit() {
+        for (mbps, expected) in [(0, "0 kbps"), (0.0164, "16 kbps"), (0.9994, "999 kbps"), (0.9996, "1.0 Mbps"),
+                                 (16.8, "16.8 Mbps"), (999.9, "999.9 Mbps"), (999.96, "1.00 Gbps"),
+                                 (2456.7, "2.46 Gbps"), (9996, "10.0 Gbps"), (20905.1, "20.9 Gbps")] as [(Double, String)] {
+            let text = RemoteDesktopStat.bitrateText(megabitsPerSecond: mbps)
+            XCTAssertEqual("\(text.value) \(text.unit)", expected, "\(mbps) Mbps")
+        }
     }
 
     func test_requested_size_is_at_least_1080p() {

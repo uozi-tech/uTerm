@@ -204,9 +204,20 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
         return rdmaBadgeLabel
     }
 
+    /// 码率按大小自动选单位：kbps（整数）、Mbps（一位小数）、Gbps（10 以下两位小数，以上一位）。
+    /// 分界按四舍五入之后的数算，不会出现「1000 kbps」「1000.0 Mbps」。
+    static func bitrateText(megabitsPerSecond mbps: Double) -> (value: String, unit: String) {
+        if mbps >= 999.95 {
+            let gbps = mbps / 1000
+            return (String(format: gbps >= 9.995 ? "%.1f" : "%.2f", gbps), "Gbps")
+        }
+        if mbps >= 0.9995 { return (String(format: "%.1f", mbps), "Mbps") }
+        return (String(format: "%.0f", max(0, mbps) * 1000), "kbps")
+    }
+
     /// 按当前读数排出各项。老 Mac 不报画面延迟、首次 ping 还没回来、没开声音时，对应的项不出现。
     /// 帧率与码率不变色：画面不动时本来就只有几帧、几十 kbps，低不代表有问题。
-    /// 雷电 RDMA 零编码直传时（`isRDMA == true`）：在最前附带无损标记，超过 1000 Mbps 的码率换算为 Gbps，
+    /// 雷电 RDMA 零编码直传时（`isRDMA == true`）：在最前附带无损标记，
     /// 原「解码」项改标为「RDMA」（实际统计的是零编码单帧传输耗时 `rxMicros`）。
     static func items(latency: RemoteDesktopLatency?, networkMillis: Int? = nil,
                       video: RemoteDesktopReceiverStats.Snapshot,
@@ -242,17 +253,9 @@ nonisolated struct RemoteDesktopStat: Equatable, Identifiable, Sendable {
         }
         items.append(RemoteDesktopStat(kind: .frameRate, label: String(localized: "帧率"),
                                        value: String(format: "%.0f", video.framesPerSecond), unit: "fps"))
-        let bitrateValue: String
-        let bitrateUnit: String
-        if isRDMA, video.megabitsPerSecond >= 1000 {
-            bitrateValue = String(format: "%.2f", video.megabitsPerSecond / 1000)
-            bitrateUnit = "Gbps"
-        } else {
-            bitrateValue = String(format: "%.1f", video.megabitsPerSecond)
-            bitrateUnit = "Mbps"
-        }
+        let bitrate = bitrateText(megabitsPerSecond: video.megabitsPerSecond)
         items.append(RemoteDesktopStat(kind: .bitrate, label: String(localized: "码率"),
-                                       value: bitrateValue, unit: bitrateUnit))
+                                       value: bitrate.value, unit: bitrate.unit))
         items.append(RemoteDesktopStat(kind: .decode, label: isRDMA ? "RDMA" : String(localized: "解码"),
                                        value: String(format: "%.1f", video.decodeMillis), unit: "ms",
                                        level: video.decodeMillis >= decodeWarningMillis ? .warning : .normal))
