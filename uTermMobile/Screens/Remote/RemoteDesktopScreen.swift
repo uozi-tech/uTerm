@@ -437,61 +437,76 @@ struct RemoteDesktopScreen: View {
     }
 
     private func topBar(width barWidth: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            barButton("xmark") {
-                session?.stop()
-                onClose()
-            }
-            // 全屏远程桌面唯一的出口：读屏要念得出来。
-            .accessibilityLabel(Text("关闭"))
-            VStack(alignment: .leading, spacing: 1) {
-                // 顶栏多高画面就少多高：字到辅助功能档不再变大（同系统工具栏），长按看放大的字。
-                Text(client.macName)
-                    .font(M.sans(13, weight: .semibold, upTo: M.barTextLimit))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(statusLine)
-                    .font(M.sans(10.5, upTo: M.barTextLimit))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-            .accessibilityShowsLargeContentViewer {
-                Text(verbatim: "\(client.macName)\n\(statusLine)")
-            }
-            .onTapGesture { showStats.toggle() }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
-            // 点按手势读屏按不到：补上默认动作。
-            .accessibilityAction { showStats.toggle() }
-            Spacer(minLength: 8)
-            if let session, session.supportsAudio, session.state == .streaming {
-                barButton(audioOn ? "speaker.wave.2.fill" : "speaker.slash", active: audioOn) { session.toggleAudio() }
-                    .accessibilityLabel(audioOn ? "关闭声音" : "打开声音")
-            }
-            if barWidth >= Self.inlineExternalActionsMinWidth {
-                ForEach(externalActions) { action in
-                    barButton(action.symbol) { session?.perform(action) }
-                        .accessibilityLabel(Text(verbatim: action.title))
+        // 简单模式的读数在顶栏上（完整模式是浮在画面上的面板，见 `statsHUD`）。
+        // 宽屏放进这一行的空当，窄屏另起一行（按宽度定，不按内容定：
+        // 读数每秒都在变宽变窄，按内容定会在两种排法之间来回跳，画面高度跟着抖）。
+        // 这里只看开没开、不读读数本身：读数每秒一变，顶栏读了它就整条每秒重算，「更多」菜单的内容跟着重建，
+        // 打开着的系统菜单每秒淡出淡入一次，像呼吸灯（2026-11-27 Duo）。读数在 `RemoteDesktopLiveStats` 里自己读。
+        let statsSession = hudMode.wrappedValue == .simple && session?.state == .streaming ? session : nil
+        let inline = barWidth >= Self.inlineStatsMinWidth
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                barButton("xmark") {
+                    session?.stop()
+                    onClose()
+                }
+                // 全屏远程桌面唯一的出口：读屏要念得出来。
+                .accessibilityLabel(Text("关闭"))
+                VStack(alignment: .leading, spacing: 1) {
+                    // 顶栏多高画面就少多高：字到辅助功能档不再变大（同系统工具栏），长按看放大的字。
+                    Text(client.macName)
+                        .font(M.sans(13, weight: .semibold, upTo: M.barTextLimit))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(statusLine)
+                        .font(M.sans(10.5, upTo: M.barTextLimit))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
+                .accessibilityShowsLargeContentViewer {
+                    Text(verbatim: "\(client.macName)\n\(statusLine)")
+                }
+                .onTapGesture { showStats.toggle() }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
+                // 点按手势读屏按不到：补上默认动作。
+                .accessibilityAction { showStats.toggle() }
+                if inline, let statsSession {
+                    statsStrip(statsSession).padding(.leading, 16)
+                }
+                Spacer(minLength: 8)
+                if let session, session.supportsAudio, session.state == .streaming {
+                    barButton(audioOn ? "speaker.wave.2.fill" : "speaker.slash", active: audioOn) { session.toggleAudio() }
+                        .accessibilityLabel(audioOn ? "关闭声音" : "打开声音")
+                }
+                if barWidth >= Self.inlineExternalActionsMinWidth {
+                    ForEach(externalActions) { action in
+                        barButton(action.symbol) { session?.perform(action) }
+                            .accessibilityLabel(Text(verbatim: action.title))
+                    }
+                }
+                barButton("arrow.down.right.and.arrow.up.left") { fitToken += 1 }
+                    .accessibilityLabel("适配屏幕")
+                if session?.canControl == true {
+                    barButton(keyBarShown ? "keyboard.chevron.compact.down" : "keyboard", active: keyBarShown) {
+                        keyBarShown.toggle()
+                        keyboardVisible = keyBarShown
+                    }
+                    .accessibilityLabel(keyBarShown ? "收起键盘" : "弹出键盘")
+                }
+                // 不常用的（帘幕、解锁密码）收进一个菜单，顶栏只留声音、适配屏幕和键盘；粘贴在键盘条上。
+                if hasMoreActions || (!externalActions.isEmpty && barWidth < Self.inlineExternalActionsMinWidth) {
+                    MMenu { moreActions(externalInMenu: barWidth < Self.inlineExternalActionsMinWidth) } label: { barIcon("ellipsis") }
+                        .accessibilityLabel("更多")
+                }
+                if usesFloatingBar {
+                    barButton("chevron.up") { floatingBarShown = false }
+                        .accessibilityLabel("收起工具栏")
                 }
             }
-            barButton("arrow.down.right.and.arrow.up.left") { fitToken += 1 }
-                .accessibilityLabel("适配屏幕")
-            if session?.canControl == true {
-                barButton(keyBarShown ? "keyboard.chevron.compact.down" : "keyboard", active: keyBarShown) {
-                    keyBarShown.toggle()
-                    keyboardVisible = keyBarShown
-                }
-                .accessibilityLabel(keyBarShown ? "收起键盘" : "弹出键盘")
-            }
-            // 不常用的（帘幕、解锁密码）收进一个菜单，顶栏只留声音、适配屏幕和键盘；粘贴在键盘条上。
-            if hasMoreActions || (!externalActions.isEmpty && barWidth < Self.inlineExternalActionsMinWidth) {
-                MMenu { moreActions(externalInMenu: barWidth < Self.inlineExternalActionsMinWidth) } label: { barIcon("ellipsis") }
-                    .accessibilityLabel("更多")
-            }
-            if usesFloatingBar {
-                barButton("chevron.up") { floatingBarShown = false }
-                    .accessibilityLabel("收起工具栏")
+            if !inline, let statsSession {
+                statsStrip(statsSession)
             }
         }
         // 上、左、右都是离屏幕边缘的绝对距离（整列已铺满屏幕），按屏幕顶角圆角与常驻物理开孔算，
@@ -502,6 +517,8 @@ struct RemoteDesktopScreen: View {
         .padding(.trailing, barInsets.trailing)
     }
 
+    /// 顶栏够这么宽（已扣掉两侧让出的距离）时读数放进名字和按钮之间，不另起一行。
+    static let inlineStatsMinWidth: CGFloat = 760
     /// 顶栏够这么宽时目标的实体键（主屏幕、锁定、音量）直接排在顶栏上；窄了（竖握的手机）收进「更多」，
     /// 不然四个按钮把名字挤得一个字都不剩。
     static let inlineExternalActionsMinWidth: CGFloat = 520
@@ -512,16 +529,33 @@ struct RemoteDesktopScreen: View {
         return session.externalActions
     }
 
-    /// 性能 HUD（见 `RemoteDesktopHUD`），浮在画面上，工具栏收着时也看得到。
-    /// 这里只看开没开、不读读数本身：读数每秒一变，外壳读了它就整个每秒重算，打开着的「更多」菜单跟着淡出淡入，
-    /// 像呼吸灯（2026-11-27 Duo）。
+    private func statsStrip(_ session: RemoteDesktopSession) -> some View {
+        RemoteDesktopLiveStats(session: session)
+            .contentShape(Rectangle())
+            .onTapGesture { showStats.toggle() }
+            // 点一下收起读数：读屏、全键盘操作也要按得到。
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(Text("隐藏延迟与帧率"))
+            .accessibilityAction { showStats.toggle() }
+    }
+
+    /// 完整模式的性能 HUD（见 `RemoteDesktopHUD`），浮在画面上，工具栏收着时也看得到。
+    /// 简单模式是顶栏上的那条（`statsStrip`）。外壳同样不读读数本身，理由见 `topBar`。
     @ViewBuilder private func statsHUD(_ session: RemoteDesktopSession) -> some View {
-        if showStats, session.state == .streaming {
+        if hudMode.wrappedValue == .full, session.state == .streaming {
             RemoteDesktopHUD(session: session, mode: hudMode, insets: hudInsets)
         }
     }
 
-    private var hudMode: Binding<RemoteDesktopHUDMode> { .hud(shown: $showStats, expanded: $statsExpanded) }
+    private var hudMode: Binding<RemoteDesktopHUDMode> {
+        let stored = Binding.hud(shown: $showStats, expanded: $statsExpanded)
+        return Binding(get: { stored.wrappedValue }, set: { mode in
+            stored.wrappedValue = mode
+            // 简单模式的读数在工具栏上：工具栏收着就放出来，不然点一下面板读数就不见了。
+            if mode == .simple, usesFloatingBar { floatingBarShown = true }
+        })
+    }
 
     /// 两侧和工具栏的按钮对齐。工具栏浮着的时候画面顶到屏幕上沿：让开它（收起时是角上的按钮）。
     private var hudInsets: EdgeInsets {

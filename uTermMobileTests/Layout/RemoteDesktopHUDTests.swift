@@ -107,7 +107,6 @@ final class RemoteDesktopHUDTests: XCTestCase {
         for (name, orientation, expanded, keyBar) in [
             ("portrait-simple", UIInterfaceOrientationMask.portrait, false, false),
             ("portrait-full", .portrait, true, false),
-            ("landscape-simple", .landscapeRight, false, false),
             ("landscape-full", .landscapeRight, true, false),
             ("landscape-keyboard", .landscapeRight, true, true),
         ] {

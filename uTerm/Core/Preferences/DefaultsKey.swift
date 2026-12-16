@@ -137,8 +137,8 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopSendSystemShortcuts = "remote.desktop.sendSystemShortcuts"
     /// 远程桌面的性能 HUD 用完整版（曲线加明细）还是简单版（一行）。
     static let remoteDesktopStatsExpanded = "remote.desktop.statsExpanded"
-    /// 远程桌面的性能 HUD 停在画面的哪个角（`RemoteDesktopHUDCorner`）。
-    static let remoteDesktopHUDCorner = "remote.desktop.hudCorner"
+    /// 远程桌面的性能 HUD 拖到了画面的哪里（`RemoteDesktopHUDPosition`）；没拖过就没有。
+    static let remoteDesktopHUDPosition = "remote.desktop.hudPosition"
     /// macOS：独立投影单窗口时默认使用无边框 1:1 原生窗口模式（去掉 uTerm 顶栏与双红绿灯，支持双向实时缩放）。
     static let remoteDesktopNativeWindowMode = "remote.desktop.nativeWindowMode"
     /// macOS：从窗口选择器新开独立 App 窗口时，默认以独立 Dock 图标与 ⌘Tab 代理 App（`uTermWindowProxy.app`）启动。

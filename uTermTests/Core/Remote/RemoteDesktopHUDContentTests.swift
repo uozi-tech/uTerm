@@ -99,18 +99,34 @@ final class RemoteDesktopHUDContentTests: XCTestCase {
         XCTAssertEqual(ceilings([sample(120, 40, p50: 90, p95: 240)]), [240, 120, 40])
     }
 
-    func test_hud_settles_in_the_nearest_corner() {
+    /// 拖到哪就停在哪，拖出画面的收回边上。
+    func test_hud_position_stays_where_it_is_dropped() {
         let hud = CGSize(width: 200, height: 40), container = CGSize(width: 1000, height: 600)
-        func settle(_ from: RemoteDesktopHUDCorner, _ x: CGFloat, _ y: CGFloat, rtl: Bool = false) -> RemoteDesktopHUDCorner {
-            from.settled(after: CGSize(width: x, height: y), hud: hud, container: container, isRightToLeft: rtl)
+        func settled(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            RemoteDesktopHUDPosition(origin: CGPoint(x: x, y: y), hud: hud, container: container)
+                .origin(hud: hud, container: container)
         }
-        XCTAssertEqual(settle(.topTrailing, -100, 50), .topTrailing, "没拖过中线就回原来的角")
-        XCTAssertEqual(settle(.topTrailing, -600, 0), .topLeading)
-        XCTAssertEqual(settle(.topTrailing, 0, 400), .bottomTrailing)
-        XCTAssertEqual(settle(.bottomLeading, 600, -400), .topTrailing)
-        // 从右到左：trailing 在左边，往右拖过中线到 leading。
-        XCTAssertEqual(settle(.topTrailing, 600, 0, rtl: true), .topLeading)
-        XCTAssertEqual(settle(.topTrailing, 100, 0, rtl: true), .topTrailing)
+        XCTAssertEqual(settled(333, 217).x, 333, accuracy: 0.01)
+        XCTAssertEqual(settled(333, 217).y, 217, accuracy: 0.01)
+        XCTAssertEqual(settled(-50, -50), CGPoint(x: 6, y: 6))
+        XCTAssertEqual(settled(5000, 5000), CGPoint(x: 794, y: 554))
+    }
+
+    /// 窗口缩放、面板变大之后，贴着右下角的仍然贴着，别的也不会跑出画面。
+    func test_hud_position_survives_resizing() {
+        let corner = RemoteDesktopHUDPosition(x: 1, y: 1)
+        XCTAssertEqual(corner.origin(hud: CGSize(width: 248, height: 310), container: CGSize(width: 500, height: 400)),
+                       CGPoint(x: 246, y: 84))
+        let tooSmall = corner.origin(hud: CGSize(width: 248, height: 310), container: CGSize(width: 200, height: 100))
+        XCTAssertEqual(tooSmall, CGPoint(x: 6, y: 6), "画面比面板还小时从左上角排")
+    }
+
+    func test_hud_position_round_trips_through_preferences() {
+        let position = RemoteDesktopHUDPosition(x: 0.25, y: 0.75)
+        XCTAssertEqual(RemoteDesktopHUDPosition(rawValue: position.rawValue), position)
+        for broken in ["", "topLeading", "0.5", "nan,0.5", "1,2,3"] {
+            XCTAssertNil(RemoteDesktopHUDPosition(rawValue: broken), broken)
+        }
     }
 
     /// 关了再开还是上次那种。

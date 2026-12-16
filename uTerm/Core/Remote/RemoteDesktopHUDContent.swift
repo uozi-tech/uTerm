@@ -162,23 +162,43 @@ nonisolated enum RemoteDesktopHUDMode: CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// HUD 停在画面的哪个角。原始值存在偏好里，不要改。
-nonisolated enum RemoteDesktopHUDCorner: String, CaseIterable, Sendable {
-    case topLeading, topTrailing, bottomLeading, bottomTrailing
+/// HUD 拖到了画面的哪里：左上角在可移动范围里的比例（0 贴左 / 上边，1 贴右 / 下边）。
+///
+/// 存比例不存点数：窗口缩放、手机转屏、面板在一行与整块之间变大小时，贴着边的仍然贴着边，也不会跑到画面外。
+/// 坐标是屏幕上的左右，不随界面方向翻转。
+nonisolated struct RemoteDesktopHUDPosition: Equatable, Sendable, RawRepresentable {
+    /// 离画面边缘至少这么远。
+    static let margin: CGFloat = 6
 
-    static let defaultValue = topTrailing
+    var x: Double
+    var y: Double
 
-    var isTop: Bool { self == .topLeading || self == .topTrailing }
-    var isLeading: Bool { self == .topLeading || self == .bottomLeading }
-
-    /// 从这个角拖出 `translation` 后松手，停到哪个角：看 HUD 的中心落在画面的哪一块。
-    /// `isRightToLeft`：阿拉伯语界面里 leading 在右边，拖动的位移始终是向右为正。
-    func settled(after translation: CGSize, hud: CGSize, container: CGSize, isRightToLeft: Bool = false) -> Self {
-        let onLeft = isLeading != isRightToLeft
-        let x = (onLeft ? hud.width / 2 : container.width - hud.width / 2) + translation.width
-        let y = (isTop ? hud.height / 2 : container.height - hud.height / 2) + translation.height
-        let leading = (x < container.width / 2) != isRightToLeft
-        let top = y < container.height / 2
-        return top ? (leading ? .topLeading : .topTrailing) : (leading ? .bottomLeading : .bottomTrailing)
+    init(x: Double, y: Double) {
+        self.x = min(1, max(0, x))
+        self.y = min(1, max(0, y))
     }
+
+    /// HUD 左上角放在 `origin` 对应的位置；超出画面的收回边上。
+    init(origin: CGPoint, hud: CGSize, container: CGSize) {
+        func fraction(_ value: CGFloat, _ length: CGFloat, _ room: CGFloat) -> Double {
+            let range = room - length - 2 * Self.margin
+            return range > 0 ? (value - Self.margin) / range : 0
+        }
+        self.init(x: fraction(origin.x, hud.width, container.width), y: fraction(origin.y, hud.height, container.height))
+    }
+
+    func origin(hud: CGSize, container: CGSize) -> CGPoint {
+        func offset(_ fraction: Double, _ length: CGFloat, _ room: CGFloat) -> CGFloat {
+            Self.margin + max(0, room - length - 2 * Self.margin) * fraction
+        }
+        return CGPoint(x: offset(x, hud.width, container.width), y: offset(y, hud.height, container.height))
+    }
+
+    init?(rawValue: String) {
+        let parts = rawValue.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 2, parts.allSatisfy(\.isFinite) else { return nil }
+        self.init(x: parts[0], y: parts[1])
+    }
+
+    var rawValue: String { "\(x),\(y)" }
 }
