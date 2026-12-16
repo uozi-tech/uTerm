@@ -527,7 +527,11 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                     if let geom = try? JSONDecoder().decode(WindowProxyWire.Geometry.self, from: payload) {
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated {
-                                self?.windows[windowID]?.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
+                                guard let ctrl = self?.windows[windowID] else { return }
+                                let origin = CGPoint(x: geom.contentOriginX ?? 0, y: geom.contentOriginY ?? 0)
+                                let fraction = CGSize(width: geom.contentFractionW ?? 1, height: geom.contentFractionH ?? 1)
+                                ctrl.canvasView.updateContentGeometry(origin: origin, fraction: fraction)
+                                ctrl.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
                             }
                         }
                     }
@@ -762,7 +766,9 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {
         hideLocalTrafficLights()
         guard window.inLiveResize else { return }
-        let size = window.contentLayoutRect.size
+        // 注意：窗口开启了 `.fullSizeContentView`，必须使用完整内容区 `canvasView.bounds.size`，
+        // 绝不能用 `window.contentLayoutRect.size`（它会扣掉 32 pt 标题栏高度，导致远端窗口矮 32 pt 而被纵向拉窄）。
+        let size = canvasView.bounds.size
         guard size.width >= 200, size.height >= 150 else { return }
         // 前沿 + 60 ms 周期节流（非尾沿防抖）：持续拖拽期间每 60 ms 即时同步给远端，不再拖停才动。
         let now = ContinuousClock.now
@@ -803,7 +809,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     }
 
     private func emitRefitCurrentSize() {
-        let size = window.contentLayoutRect.size
+        let size = canvasView.bounds.size
         guard size.width >= 200, size.height >= 150 else { return }
         syncedContentSize = size
         onRefit(size)
@@ -825,12 +831,19 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 @MainActor
 final class ProxyCanvasView: NSView {
     private let presenter: ProxyMetalPresenter?
+    private let pictureLayer = CALayer()
     private var trackingArea: NSTrackingArea?
     private var pendingDragDown: NSEvent?
     private var pendingDragOrigin: CGPoint?
     private var pressedKeys: Set<UInt16> = []
     private var pressedButtons: Set<UInt8> = []
     private var remoteCursor: NSCursor?
+    private var mouseInside = false
+    private var lastPointerInView: CGPoint?
+    private var contentOrigin = CGPoint.zero
+    private var contentFraction = CGSize(width: 1, height: 1)
+    private var framePixelSize = CGSize.zero
+    private var pictureFrame = CGRect.zero
 
     // 首帧前深色占位界面（避免透明裸开窗看不到窗口）
     private let placeholderStack = NSStackView()
@@ -865,8 +878,11 @@ final class ProxyCanvasView: NSView {
         root.masksToBounds = true
         layer = root
         wantsLayer = true
+        pictureLayer.masksToBounds = true
+        pictureLayer.isGeometryFlipped = true
+        root.addSublayer(pictureLayer)
         if let metalLayer = presenter?.layer {
-            root.addSublayer(metalLayer)
+            pictureLayer.addSublayer(metalLayer)
         }
 
         setupPlaceholder(title: initialTitle)
@@ -881,6 +897,11 @@ final class ProxyCanvasView: NSView {
         presenter?.setTitlebarColorHandler { [weak self] r, g, b in
             Task { @MainActor [weak self] in
                 self?.trafficLightsView.updateTitlebarColor(r: r, g: g, b: b)
+            }
+        }
+        presenter?.setFrameSizeHandler { [weak self] size in
+            Task { @MainActor [weak self] in
+                self?.updateFramePixelSize(size)
             }
         }
     }
@@ -1016,24 +1037,75 @@ final class ProxyCanvasView: NSView {
         syncMetalLayout()
     }
 
+    func updateContentGeometry(origin: CGPoint, fraction: CGSize) {
+        let clampedOrigin = CGPoint(x: min(0.99, max(0, origin.x)), y: min(0.99, max(0, origin.y)))
+        let clampedFraction = CGSize(
+            width: min(1 - clampedOrigin.x, max(0.01, fraction.width)),
+            height: min(1 - clampedOrigin.y, max(0.01, fraction.height))
+        )
+        guard clampedOrigin != contentOrigin || clampedFraction != contentFraction else { return }
+        contentOrigin = clampedOrigin
+        contentFraction = clampedFraction
+        syncMetalLayout()
+    }
+
+    private func updateFramePixelSize(_ size: CGSize) {
+        guard size.width > 0, size.height > 0, size != framePixelSize else { return }
+        framePixelSize = size
+        syncMetalLayout()
+    }
+
     private func syncMetalLayout() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let fw = max(0.01, contentFraction.width)
+        let fh = max(0.01, contentFraction.height)
+
+        var targetPicture = bounds
+        if framePixelSize.width >= 16, framePixelSize.height >= 16,
+           bounds.width >= 16, bounds.height >= 16 {
+            let effW = framePixelSize.width * fw
+            let effH = framePixelSize.height * fh
+            let frameAspect = effW / max(1, effH)
+            let boundsAspect = bounds.width / max(1, bounds.height)
+            // 拖拽过渡帧或远端窗口触达最小/最大约束时按帧真实比例等比适配并靠左上角锚定，绝不非等比压窄或拉伸文字。
+            if abs(frameAspect - boundsAspect) / max(frameAspect, boundsAspect) > 0.015 {
+                let fitScale = min(bounds.width / max(1, effW), bounds.height / max(1, effH))
+                targetPicture = CGRect(
+                    x: 0, y: 0,
+                    width: max(1, (effW * fitScale).rounded()),
+                    height: max(1, (effH * fitScale).rounded())
+                )
+            }
+        }
+        pictureFrame = targetPicture
+
+        let videoWidth = targetPicture.width / fw
+        let videoHeight = targetPicture.height / fh
+        let videoRect = CGRect(
+            x: -contentOrigin.x * videoWidth,
+            y: -contentOrigin.y * videoHeight,
+            width: videoWidth,
+            height: videoHeight
+        )
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if pictureLayer.frame != targetPicture { pictureLayer.frame = targetPicture }
         if let metalLayer = presenter?.layer {
-            metalLayer.frame = bounds
+            if metalLayer.frame != videoRect { metalLayer.frame = videoRect }
             if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
         }
         CATransaction.commit()
-        if window != nil, bounds.width >= 16, bounds.height >= 16 {
-            presenter?.notifyReady(targetPixels: CGSize(width: bounds.width * scale, height: bounds.height * scale))
+        if window != nil, videoWidth >= 16, videoHeight >= 16 {
+            presenter?.notifyReady(targetPixels: CGSize(width: videoWidth * scale, height: videoHeight * scale))
         }
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
@@ -1044,17 +1116,58 @@ final class ProxyCanvasView: NSView {
         img.size = NSSize(width: cur.width, height: cur.height)
         remoteCursor = NSCursor(image: img, hotSpot: NSPoint(x: cur.hotX, y: cur.hotY))
         window?.invalidateCursorRects(for: self)
-        if window?.isKeyWindow == true { remoteCursor?.set() }
+        applyEffectiveCursor(at: lastPointerInView)
+    }
+
+    private func isOverLocalChrome(_ point: CGPoint?) -> Bool {
+        guard let point else { return false }
+        if trafficLightsView.frame.contains(point) { return true }
+        if !hoverPill.isHidden && hoverPill.frame.contains(point) { return true }
+        return false
+    }
+
+    private func applyEffectiveCursor(at point: CGPoint?) {
+        guard mouseInside else { return }
+        if isOverLocalChrome(point) {
+            NSCursor.arrow.set()
+        } else {
+            (remoteCursor ?? .arrow).set()
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        lastPointerInView = p
+        mouseInside = bounds.contains(p)
+        applyEffectiveCursor(at: p)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        mouseInside = true
+        lastPointerInView = p
+        applyEffectiveCursor(at: p)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        mouseInside = false
+        lastPointerInView = nil
+        NSCursor.arrow.set()
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if let remoteCursor { addCursorRect(bounds, cursor: remoteCursor) }
+        let activeRect = pictureFrame.width >= 16 && pictureFrame.height >= 16 ? pictureFrame : bounds
+        if let remoteCursor { addCursorRect(activeRect, cursor: remoteCursor) }
     }
 
     private func normalized(_ point: CGPoint) -> (Float, Float) {
-        let w = max(1, bounds.width), h = max(1, bounds.height)
-        return (Float(min(1, max(0, point.x / w))), Float(min(1, max(0, point.y / h))))
+        let rect = pictureFrame.width >= 16 && pictureFrame.height >= 16 ? pictureFrame : bounds
+        let w = max(1, rect.width), h = max(1, rect.height)
+        return (
+            Float(min(1, max(0, (point.x - rect.minX) / w))),
+            Float(min(1, max(0, (point.y - rect.minY) / h)))
+        )
     }
 
     private static func mapModifiers(_ flags: NSEvent.ModifierFlags) -> UInt16 {
@@ -1097,6 +1210,9 @@ final class ProxyCanvasView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        mouseInside = true
+        lastPointerInView = p
+        applyEffectiveCursor(at: p)
         updateHoverPillVisibility(at: p)
         let n = normalized(p)
         onInput(.move(x: n.0, y: n.1))

@@ -138,6 +138,10 @@ final class RemoteDesktopSession {
     private(set) var externalRoundTripMillis: Int?
     /// 外部画面源要告诉人的一句话（没能自动解锁、这样东西贴不过去）。界面接上后用自己的提示条显示。
     @ObservationIgnored var onNote: (@MainActor (String) -> Void)?
+    /// 远端光标形状即时变更回调（供独立代理窗口零延迟同步指针形态，无需轮询）。
+    @ObservationIgnored var onCursorImageUpdate: (@MainActor (RemoteDesktopCursorImage) -> Void)?
+    /// 远端窗口几何与有效内容裁切比例即时变更回调（供独立代理窗口零延迟同步宽高比与裁切）。
+    @ObservationIgnored var onGeometryUpdate: (@MainActor (CGSize, CGPoint, CGSize) -> Void)?
     @ObservationIgnored private weak var attachedUpscaler: RemoteDesktopUpscaler?
     @ObservationIgnored private var pasteUploader: RemoteDesktopPasteUploader?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
@@ -541,6 +545,7 @@ final class RemoteDesktopSession {
                         MainActor.assumeIsolated {
                             guard let self, current == self.generation else { return }
                             self.cursorImage = image
+                            self.onCursorImageUpdate?(image)
                         }
                     }
                 case .desktopUnlockResult:
@@ -725,6 +730,7 @@ final class RemoteDesktopSession {
         let oy = min(0.99, max(0, update.contentY ?? 0))
         contentOrigin = CGPoint(x: ox, y: oy)
         contentFraction = CGSize(width: min(1 - ox, update.contentWidth), height: min(1 - oy, update.contentHeight))
+        onGeometryUpdate?(CGSize(width: update.width, height: update.height), contentOrigin, contentFraction)
         // 换尺寸告一段落：Mac 放开冻结时总会发一份几何，像素数没变（窗口改不动、本来就是这个大小）也发，
         // 所以不论尺寸变没变都收掉过渡；要变形状的那份已经等到新画面出来才走到这里。
         completeSizeTransition()

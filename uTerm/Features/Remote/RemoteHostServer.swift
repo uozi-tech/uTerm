@@ -178,6 +178,13 @@ final class RemoteHostServer {
     /// 正在出示的邀请里带的成员证书：邀请用掉就记到那台设备名下，作废了就吊销。
     @ObservationIgnored private var invitationGrant: RemoteRelayConfig?
     @ObservationIgnored private var connections: [UUID: RemoteHostConnection] = [:]
+
+    /// 检查是否已有其他连接持有着活跃的雷电 RDMA 会话（单机硬件仅支持 1 路 2-QP 会话，避免空闲连接互相抢占触发重连震荡）。
+    func hasOtherActiveRDMA(excluding connection: RemoteHostConnection, streamingOnly: Bool = false) -> Bool {
+        connections.values.contains { other in
+            other !== connection && other.isRDMAActive && (!streamingOnly || other.hasActiveDesktops)
+        }
+    }
     @ObservationIgnored private var pairingWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     /// 会话 → 正在接管它的连接与通道。
     @ObservationIgnored private var controllers: [UUID: (connection: UUID, channel: UInt32)] = [:]

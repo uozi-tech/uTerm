@@ -330,8 +330,8 @@ final class RemoteWindowProxyHub {
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         let defaults = UserDefaults.standard
         let keepFront = defaults.bool(forKey: DefaultsKey.remoteDesktopWindowKeepFront)
-        let independent = defaults.object(forKey: DefaultsKey.remoteDesktopWindowIndependentInput) as? Bool ?? true
-
+        // 融合模式独立代理窗口走全局 HID 指针通道（`windowIndependentInput: false`），确保被控端 WindowServer 与
+        // Electron/AppKit 真实更新系统光标形态（I-beam、手型、拖拽调整等）与悬停态，点击被遮挡窗口时由 pressGuard 自动提窗。
         let session = RemoteDesktopSession(
             client: proxy.client,
             maxWidth: reqSize.width,
@@ -342,7 +342,7 @@ final class RemoteWindowProxyHub {
             windowID: windowID,
             windowFit: nil,
             windowKeepFront: keepFront,
-            windowIndependentInput: independent,
+            windowIndependentInput: false,
             autoRestoreAudio: false,
             cursorImages: true
         )
@@ -464,6 +464,33 @@ final class RemoteWindowProxyHub {
             }
         }
 
+        session.onCursorImageUpdate = { [weak proxy] cur in
+            guard let proxy, !proxy.closed else { return }
+            let dto = WindowProxyWire.Cursor(
+                png: cur.png, width: cur.width, height: cur.height, hotX: cur.hotX, hotY: cur.hotY
+            )
+            if let data = try? JSONEncoder().encode(dto) {
+                proxy.send(kind: .cursorImage, windowID: windowID, payload: data)
+            }
+        }
+
+        session.onGeometryUpdate = { [weak proxy, weak binding] size, origin, fraction in
+            guard let proxy, let binding, !proxy.closed, !binding.closed,
+                  size.width > 0, size.height > 0 else { return }
+            binding.lastSize = size
+            let dto = WindowProxyWire.Geometry(
+                displayWidth: size.width,
+                displayHeight: size.height,
+                contentOriginX: origin.x,
+                contentOriginY: origin.y,
+                contentFractionW: fraction.width,
+                contentFractionH: fraction.height
+            )
+            if let data = try? JSONEncoder().encode(dto) {
+                proxy.send(kind: .geometry, windowID: windowID, payload: data)
+            }
+        }
+
         startWindowStateSync(for: binding, in: proxy)
 
         await session.start()
@@ -517,7 +544,7 @@ final class RemoteWindowProxyHub {
             var lastMeta: WindowProxyWire.Metadata?
             var lastMenu: RemoteDesktopMenuSnapshot?
             var lastCursor: RemoteDesktopCursorImage?
-            var lastGeom: CGSize = .zero
+            var lastGeom: WindowProxyWire.Geometry?
 
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(120))
@@ -548,11 +575,18 @@ final class RemoteWindowProxyHub {
                             proxy.send(kind: .metadata, windowID: windowID, payload: data)
                         }
                     }
-                    let geom = CGSize(width: info.displayWidth, height: info.displayHeight)
-                    if geom != lastGeom && geom.width > 0 && geom.height > 0 {
-                        lastGeom = geom
-                        binding.lastSize = geom
-                        if let data = try? JSONEncoder().encode(WindowProxyWire.Geometry(displayWidth: geom.width, displayHeight: geom.height)) {
+                    let geomDTO = WindowProxyWire.Geometry(
+                        displayWidth: info.displayWidth,
+                        displayHeight: info.displayHeight,
+                        contentOriginX: s.contentOrigin.x,
+                        contentOriginY: s.contentOrigin.y,
+                        contentFractionW: s.contentFraction.width,
+                        contentFractionH: s.contentFraction.height
+                    )
+                    if geomDTO != lastGeom && geomDTO.displayWidth > 0 && geomDTO.displayHeight > 0 {
+                        lastGeom = geomDTO
+                        binding.lastSize = CGSize(width: geomDTO.displayWidth, height: geomDTO.displayHeight)
+                        if let data = try? JSONEncoder().encode(geomDTO) {
                             proxy.send(kind: .geometry, windowID: windowID, payload: data)
                         }
                     }

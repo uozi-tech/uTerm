@@ -96,6 +96,10 @@ nonisolated enum WindowProxyWire {
     struct Geometry: Codable, Equatable, Sendable {
         var displayWidth: Double
         var displayHeight: Double
+        var contentOriginX: Double? = nil
+        var contentOriginY: Double? = nil
+        var contentFractionW: Double? = nil
+        var contentFractionH: Double? = nil
     }
 
     struct Cursor: Codable, Equatable, Sendable {

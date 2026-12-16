@@ -167,6 +167,7 @@ final class RemoteHostConnection {
     /// RDMA 意外拆除（非连接关闭）后的自动重协商任务与重试计数，最多自动自愈 3 次。
     private var rdmaRecoveryTask: Task<Void, Never>?
     private var rdmaRecoveryAttempts = 0
+    private var rdmaGeneration: UInt64 = 0
     /// 融合模式窗口拓扑监控器（主控端订阅时启动，断连或退订时停止）。
     private var windowTopologyMonitor: (any RemoteDesktopWindowTopologyMonitoring)?
     /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
@@ -460,12 +461,24 @@ final class RemoteHostConnection {
         startRDMANegotiationIfEligible()
     }
 
-    private func startRDMANegotiationIfEligible() {
+    var isRDMAActive: Bool { rdmaSender?.isActive == true }
+    var hasActiveDesktops: Bool { !desktops.isEmpty }
+
+    private func startRDMANegotiationIfEligible(forDesktopStream: Bool = false) {
         guard origin.path == .localNetwork,
               peerSupportsRDMARaw,
               server.localFeatures.contains(RemoteFeature.rdmaRaw),
               let bridge = server.rdmaBridge else { return }
+        if rdmaSender?.isActive == true { return }
+        // 硬件雷电 RDMA 仅支持单路 2-QP：
+        // - 空闲连接不得抢占任何已有活跃 RDMA；
+        // - 正在开桌面流的连接若已有另一条同样在推流的连接持有 RDMA，也不得互相抢占，彻底根治双连接 3s 互踢循环。
+        if server.hasOtherActiveRDMA(excluding: self, streamingOnly: forDesktopStream || !desktops.isEmpty) {
+            return
+        }
         let desktopRoute = self.desktopRoute
+        rdmaGeneration &+= 1
+        let generation = rdmaGeneration
         let sender = RemoteRDMASenderChannel(
             bridge: bridge,
             onInput: { channel, sequence, payload in
@@ -473,20 +486,22 @@ final class RemoteHostConnection {
             },
             onActive: { [weak self] in
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.rdmaDidActivate() }
+                    MainActor.assumeIsolated { self?.rdmaDidActivate(generation: generation) }
                 }
             },
             onTeardown: { [weak self] in
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.rdmaDidTeardown() }
+                    MainActor.assumeIsolated { self?.rdmaDidTeardown(generation: generation) }
                 }
             }
         )
+        rdmaSender?.close()
         rdmaSender = sender
         sender.startNegotiation(link: link)
     }
 
-    private func rdmaDidActivate() {
+    private func rdmaDidActivate(generation: UInt64) {
+        guard generation == rdmaGeneration else { return }
         rdmaRecoveryTask?.cancel()
         rdmaRecoveryTask = nil
         rdmaRecoveryAttempts = 0
@@ -495,23 +510,27 @@ final class RemoteHostConnection {
         }
     }
 
-    private func rdmaDidTeardown() {
+    private func rdmaDidTeardown(generation: UInt64) {
+        guard generation == rdmaGeneration else { return }
         for slot in desktops.values {
             slot.streamer.rdmaDidTeardown()
         }
-        // 连接仍活着、之前确实跑通了 RDMA 但中途遇到瞬时超时拆除：3 秒后自动重协商恢复 80 Gbps 零编码直传。
-        guard !isClosed, origin.path == .localNetwork, peerSupportsRDMARaw,
+        // 仅在当前连接有活跃桌面流且没有其他连接已接管 RDMA 时，才在 3 秒后尝试自动重建 80 Gbps 零编码数据面。
+        guard !isClosed, !desktops.isEmpty, origin.path == .localNetwork, peerSupportsRDMARaw,
+              !server.hasOtherActiveRDMA(excluding: self),
               rdmaRecoveryAttempts < 3, rdmaRecoveryTask == nil else { return }
         rdmaRecoveryAttempts += 1
         let attempt = rdmaRecoveryAttempts
         rdmaRecoveryTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
-            guard let self, !Task.isCancelled, !self.isClosed, self.rdmaSender?.isActive != true else { return }
+            guard let self, !Task.isCancelled, !self.isClosed, !self.desktops.isEmpty,
+                  self.rdmaSender?.isActive != true,
+                  !self.server.hasOtherActiveRDMA(excluding: self) else { return }
             self.rdmaRecoveryTask = nil
             AppLogger.notice("雷电 RDMA：第 \(attempt) 次自动尝试重建零编码数据面", category: RemoteLog.category)
             self.rdmaSender?.close()
             self.rdmaSender = nil
-            self.startRDMANegotiationIfEligible()
+            self.startRDMANegotiationIfEligible(forDesktopStream: true)
         }
     }
 
@@ -1227,6 +1246,9 @@ extension RemoteHostConnection {
         if request.videoDatagrams == true, activeVideoDatagramChannel == nil, link.videoChannel == nil {
             await link.waitForCompanionVideo(limit: .milliseconds(80))
         }
+        if rdmaSender == nil || rdmaSender?.isActive != true {
+            startRDMANegotiationIfEligible(forDesktopStream: true)
+        }
         if let rdmaSender {
             // Wi-Fi 无活跃雷电口时 ~2 ms 即刻返回；有雷电口时宽容等待 450 ms 完整覆盖 ~250 ms QP 建链窗口，避免落入 HEVC 4:2:0。
             await rdmaSender.waitForNegotiation(limit: .milliseconds(450))
@@ -1754,7 +1776,8 @@ extension RemoteHostConnection {
                 }
             }
             tick()
-            let timer = Timer(timeInterval: 0.1, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
+            // `CGSCurrentCursorSeed()` 读取耗时约 50 ns，40 ms 轮询零开销且可实现近乎即时的指针形态同步。
+            let timer = Timer(timeInterval: 0.04, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
             RunLoop.main.add(timer, forMode: .common)
             cursorShapeTimer = timer
         } else if let initialChannel, desktops[initialChannel] != nil, let shape = image() {

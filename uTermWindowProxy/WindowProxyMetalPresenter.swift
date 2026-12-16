@@ -74,6 +74,8 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     private var hasPresentedFirstFrame = false
     private var onFirstFrameHandler: (@Sendable () -> Void)?
     private var onTitlebarColorHandler: (@Sendable (CGFloat, CGFloat, CGFloat) -> Void)?
+    private var onFrameSizeHandler: (@Sendable (CGSize) -> Void)?
+    private var lastReportedFrameSize = CGSize.zero
     private var lastColorSampleNanos: UInt64 = 0
     private var lastSampledRGB: (Int, Int, Int)?
 
@@ -110,6 +112,11 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     /// 定期采样远端窗口标题栏左上角背景色（供自定义红绿灯遮盖系统 `[📺👤]` 共享胶囊）。
     func setTitlebarColorHandler(_ handler: (@Sendable (CGFloat, CGFloat, CGFloat) -> Void)?) {
         lock.withLock { onTitlebarColorHandler = handler }
+    }
+
+    /// 源帧像素尺寸变化回调（供画布按真实帧宽高比排布，杜绝任何非等比拉伸变窄）。
+    func setFrameSizeHandler(_ handler: (@Sendable (CGSize) -> Void)?) {
+        lock.withLock { onFrameSizeHandler = handler }
     }
 
     /// 视图已挂进可见 `NSWindow` 且完成首次布局时调用，立即补绘此前缓冲的首帧。
@@ -296,6 +303,15 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
 
         let srcW = srcTexture.width
         let srcH = srcTexture.height
+        let srcSize = CGSize(width: srcW, height: srcH)
+        let frameSizeCallback: (@Sendable (CGSize) -> Void)? = lock.withLock {
+            guard srcSize != lastReportedFrameSize else { return nil }
+            lastReportedFrameSize = srcSize
+            return onFrameSizeHandler
+        }
+        if let frameSizeCallback {
+            DispatchQueue.main.async { frameSizeCallback(srcSize) }
+        }
         let renderPipe = pixelFormat == .bgr10a2Unorm ? context.lanczosV10BitState : context.lanczosVBGRAState
         let canLanczos = context.lanczosHState != nil && renderPipe != nil
 
@@ -303,12 +319,16 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         var outH = srcH
         var usesLanczos = false
         if canLanczos, targetPixels.width >= 64, targetPixels.height >= 64 {
-            let tw = min(srcW, Int(targetPixels.width.rounded()))
-            let th = min(srcH, Int(targetPixels.height.rounded()))
-            if abs(tw - srcW) > 1 || abs(th - srcH) > 1 {
-                outW = max(64, tw)
-                outH = max(64, th)
-                usesLanczos = true
+            // 强制等比缩小，严禁分别夹紧宽/高导致画面被压窄或拉长。
+            let uniformScale = min(1.0, min(targetPixels.width / CGFloat(srcW), targetPixels.height / CGFloat(srcH)))
+            if uniformScale < 0.998 {
+                let tw = max(64, Int((CGFloat(srcW) * uniformScale).rounded()))
+                let th = max(64, Int((CGFloat(srcH) * uniformScale).rounded()))
+                if abs(tw - srcW) > 1 || abs(th - srcH) > 1 {
+                    outW = min(srcW, tw)
+                    outH = min(srcH, th)
+                    usesLanczos = true
+                }
             }
         }
         let outSize = CGSize(width: outW, height: outH)
