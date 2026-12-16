@@ -217,6 +217,8 @@ struct RemoteLANProbe {
         var result = RemotePathProbeResult(mode: .localNetwork)
         let client = RemoteMacClient(macName: target.macName, endpoint: target.endpoint, identity: identity,
                                      expectedPeer: target.expectedPeer)
+        // 只量路，不用雷电 RDMA：声明了的话 Mac 会把 RDMA 从正在用的那条连接交给它，打断进行中的文件传输。
+        client.participatesInRDMA = false
         client.updateRoutes(endpoint: target.endpoint, preferWiredLocalNetwork: target.preferWired, internetDialer: nil)
         defer { client.disconnect() }
         let started = DispatchTime.now()

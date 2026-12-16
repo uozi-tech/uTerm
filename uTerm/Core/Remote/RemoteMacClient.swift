@@ -414,6 +414,10 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored var fileSharing: RemoteFileSharingAccess?
     /// 握手里报的本机身份。nil = 真实的设备 ID 与电脑名；测试里一个进程要扮几台设备时才设。
     @ObservationIgnored var localDeviceOverride: (id: UUID, name: String)?
+    /// 这条连接要不要用雷电 RDMA。网络诊断之类的临时连接设成 false（连接之前设）：握手里不声明 `rdma-raw-v1`，
+    /// 被控端就不会把它算进去——Mac 上只有一路 RDMA，同一台设备的新连接会接手，临时连接一连上就会把正式连接的
+    /// RDMA 接走、打断正在传的文件。
+    @ObservationIgnored var participatesInRDMA = true
     @ObservationIgnored private var peer: RemoteHello?
     @ObservationIgnored private let heartbeat: RemoteHeartbeat
     /// 各个标签与桌面流的退避等待都挂在这里，网络恢复、回到前台时一起叫醒。
@@ -721,6 +725,9 @@ final class RemoteMacClient: Identifiable {
             var features = RemoteConstants.localFeatures
             if dialed.path == .customAddress {
                 features = RemoteFeature.customAddressFeatures(features)
+            }
+            if !participatesInRDMA {
+                features.removeAll { $0 == RemoteFeature.rdmaRaw }
             }
             let hello = RemoteHello(version: RemoteConstants.protocolVersion,
                                     deviceID: localDeviceOverride?.id ?? RemoteLocalDevice.id(),
