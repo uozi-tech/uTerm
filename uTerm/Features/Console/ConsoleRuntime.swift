@@ -42,7 +42,8 @@ final class ConsoleRuntime {
         }
     }
 
-    private(set) var instances: [UUID: Instance] = [:]
+    /// 界面画廊直接放一个假的进来（拍「运行中」），App 里只有本类型改它。
+    var instances: [UUID: Instance] = [:]
     private(set) var failures: [UUID: String] = [:]
     private(set) var starting: Set<UUID> = []
     @ObservationIgnored private var hubs: [UUID: ConsoleChatHub] = [:]

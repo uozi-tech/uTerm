@@ -15,6 +15,14 @@ extension UICatalog {
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
+            // 跑着、Claude 连着聊天：用户的消息都送到了（宣传用图也取这一张）。
+            UICatalogEntry("控制台/聊天_运行中", source: src, symbol: "ConsoleDetailView",
+                           size: CGSize(width: 1180, height: 900)) { stage in
+                let fixture = try ConsoleCatalogFixture()
+                try await fixture.markRunning()
+                return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
+                                                                 showsConsole: fixture.selected))
+            },
             // 计划卡片和权限确认之后又来了一串消息，卡片被顶到视口上面：顶部出「待你处理 ↑」。
             UICatalogEntry("控制台/聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
                            symbol: "ConsolePendingCards", size: size) { stage in
@@ -112,13 +120,13 @@ final class ConsoleCatalogFixture {
             ConsolePlanItem(key: "issue#118", summary: "回复：请补充复现步骤",
                             draft: "Thanks for the report. Could you share the exact steps and your config…"),
             ConsolePlanItem(key: "issue#121", summary: "关闭：判为重复", contested: true),
-            ConsolePlanItem(key: "probe_config", summary: "只读 token 还能读到 probe_config：怎么处理？",
-                            detail: "**是什么**：`GET /api/probe_config` 不检查 `api:write`，只读 token 也能读到探针配置。",
+            ConsolePlanItem(key: "orders_export", summary: "订单导出一次拉全表，高峰时超时：怎么处理？",
+                            detail: "**是什么**：`GET /api/orders/export` 没有分页，一次查全表。",
                             options: [
-                                ConsolePlanOption(id: "hide", label: "对只读 token 隐藏",
-                                                  detail: "加权限检查；依赖它的第三方面板要换写权限 token", recommended: true),
-                                ConsolePlanOption(id: "keep", label: "保持现状",
-                                                  detail: "在文档里写明只读 token 能看到探针配置"),
+                                ConsolePlanOption(id: "stream", label: "改成流式导出",
+                                                  detail: "接口不变；要改查询和写响应两处", recommended: true),
+                                ConsolePlanOption(id: "job", label: "改成后台任务",
+                                                  detail: "导出完发通知；前端要加一个下载入口"),
                             ]),
             ConsolePlanItem(key: "issue#130", summary: "issue#130 要的导出格式：先做哪个？", options: [
                 ConsolePlanOption(id: "csv", label: "先做 CSV", detail: "改动小，下个版本能带上", recommended: true),
@@ -136,6 +144,18 @@ final class ConsoleCatalogFixture {
         try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest, permission: ConsolePermissionRequest(
             requestID: "abcde", toolName: "Bash", description: "Merge PR #123",
             inputPreview: "gh pr merge 123 --squash")), files: [])
+    }
+
+    /// 选中的控制台显示成「运行中」：一个接着 `MockBackend` 的假终端；排着的消息当作 Claude 都取走了。
+    func markRunning() async throws {
+        guard let selected, let hub = runtime.hub(for: selected) else { return }
+        let pane = LocalShellPane(ordinal: 1, directory: "/Users/demo/Workspace/acme-api",
+                                  namespace: ConsoleRuntime.consoleNamespace)
+        pane.session.attentionSink = { _ in }
+        await pane.session.connect(using: MockBackend())
+        runtime.instances[selected] = ConsoleRuntime.Instance(profileID: selected, pane: pane, startedAt: Date())
+        let pending = await hub.poll(cursor: 0, waitSeconds: 0)
+        _ = await hub.poll(cursor: pending.cursor, waitSeconds: 0)
     }
 
     func cleanup() {

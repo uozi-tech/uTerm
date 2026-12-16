@@ -111,8 +111,6 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
     let background: SwiftUI.Color
     @ViewBuilder let content: (UPaneTab<Payload>, Bool) -> Content
     let onRequestClose: (UPaneTab<Payload>) -> Void
-    /// 画不画活动格的那圈强调色：拿这个标签里的所有窗格判断。缺省一直画。
-    var showsActiveGroupRing: ([Payload]) -> Bool = { _ in true }
     /// 用不用凹槽（窗格内容从卡片外缘往里缩一圈）：拿这个标签里的所有窗格判断。缺省都用。
     var usesWells: ([Payload]) -> Bool = { _ in true }
     /// 别处拖进来的东西（预览区的文件标签）落到某一格的投放区。
@@ -129,7 +127,8 @@ struct TerminalTabsArea<Payload, Content: View, Placeholder: View>: View {
                 dragType: .utermTabID,
                 stripHeight: 0,
                 showsSplitButton: false,
-                showsActiveGroupRing: showsActiveGroupRing(tab.groups.allTabs.map(\.payload)),
+                // 活动格不画强调色框（2026-11-30 用户定，同 iOS）；窗格之间的轮廓照画。
+                showsActiveGroupRing: false,
                 descriptor: { _ in UPaneTabDescriptor(title: "") },
                 content: content,
                 emptyGroup: { _ in background },
