@@ -63,7 +63,7 @@ BUILD_NUMBER_ARG = UTERM_BUILD_NUMBER=$(BUILD_NUMBER)
 
 .PHONY: help gallery gallery-diff test-fast test-relay-e2e test-weak-network relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
-	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e build test test-mobile check-cli check-skills check-cloudkit-schema clean install \
+	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e build offload-build test test-mobile shard-test check-cli check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
 
 help::
@@ -76,7 +76,9 @@ help::
 	@printf '%s\n' '  make engine                            Put the Ghostty xcframeworks into vendor/libghostty-spm/BinaryTarget'
 	@printf '%s\n' '  make mdcore                            Put MDCore.xcframework (vendor/markdown-core) into Packages/MarkdownCore/BinaryTarget'
 	@printf '%s\n' '  make build                             Build the macOS app in Release mode'
+	@printf '%s\n' '  make offload-build                     Offload build to Thunderbolt compute dock (auto local fallback)'
 	@printf '%s\n' '  make test                              Run tests with xcodebuild'
+	@printf '%s\n' '  make shard-test                        Run XCTest sharded across Thunderbolt compute dock + local Mac'
 	@printf '%s\n' '  make test-mobile                       Run uTermMobileTests on an iOS Simulator'
 	@printf '%s\n' '  make test-fast                         Run tests in parallel, recheck failures serially'
 	@printf '%s\n' '  make gallery [GALLERY_FILTER=子串]       Render every macOS window (light+dark) → build/ui-gallery/latest/index.html'
@@ -206,6 +208,24 @@ build: engine mdcore holder
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		$(SIGNING_ARGS) \
 		build
+
+# 雷电算力母舰卸载构建（母舰在线时自动增量热镜像并复用共享 LLVM CAS 缓存，拔线离线时 0 报错退回本机执行）。
+offload-build: engine mdcore holder
+	python3 scripts/utermctl offload -- xcodebuild \
+		-project "$(PROJECT)" \
+		-scheme "$(SCHEME)" \
+		-configuration "$(TEST_CONFIGURATION)" \
+		-destination "$(DESTINATION)" \
+		$(PACKAGE_ARGS) \
+		build
+
+# 双机算力叠加分片并行跑 XCTest（默认按历史耗时 65% 母舰 + 35% 本机切分，离线自动退回本机）。
+shard-test: engine mdcore holder
+	python3 scripts/utermctl shard-test \
+		--project "$(PROJECT)" \
+		--scheme "$(SCHEME)" \
+		--configuration "$(TEST_CONFIGURATION)" \
+		--destination "$(DESTINATION)"
 
 test: engine mdcore holder
 	xcodebuild \

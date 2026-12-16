@@ -1218,6 +1218,61 @@ bool uterm_rdma_is_runtime_available(void) {
     return (&ibv_get_device_list != NULL);
 }
 
+int32_t uterm_rdma_cached_active_port(char *out_dev, size_t dev_len) {
+    if (out_dev && dev_len > 0) out_dev[0] = '\0';
+    if (!uterm_rdma_is_runtime_available()) return 0;
+
+    static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
+    static uint64_t cached_at_ns = 0;
+    static int32_t cached_gbps = 0;
+    static char cached_dev[64] = {0};
+
+    uint64_t now = now_ns();
+    pthread_mutex_lock(&cache_lock);
+    if (cached_at_ns != 0 && (now - cached_at_ns) < 5000000000ULL) {
+        int32_t gbps = cached_gbps;
+        if (gbps > 0 && out_dev && dev_len > 0) {
+            snprintf(out_dev, dev_len, "%s", cached_dev);
+        }
+        pthread_mutex_unlock(&cache_lock);
+        return gbps;
+    }
+
+    int32_t best_gbps = 0;
+    char best_dev[64] = {0};
+    int num_devices = 0;
+    struct ibv_device **dev_list = ibv_get_device_list(&num_devices);
+    if (dev_list && num_devices > 0) {
+        for (int i = 0; i < num_devices; i++) {
+            const char *name = ibv_get_device_name(dev_list[i]);
+            if (!name) continue;
+            struct ibv_context *ctx = ibv_open_device(dev_list[i]);
+            if (!ctx) continue;
+            struct ibv_port_attr pattr;
+            memset(&pattr, 0, sizeof(pattr));
+            if (ibv_query_port(ctx, 1, &pattr) == 0 && pattr.state == IBV_PORT_ACTIVE) {
+                int32_t gbps = port_link_gbps(&pattr);
+                if (gbps <= 0) gbps = 40;
+                if (gbps > best_gbps) {
+                    best_gbps = gbps;
+                    snprintf(best_dev, sizeof(best_dev), "%s", name);
+                }
+            }
+            ibv_close_device(ctx);
+        }
+    }
+    if (dev_list) ibv_free_device_list(dev_list);
+
+    cached_at_ns = now_ns();
+    cached_gbps = best_gbps;
+    snprintf(cached_dev, sizeof(cached_dev), "%s", best_dev);
+    if (best_gbps > 0 && out_dev && dev_len > 0) {
+        snprintf(out_dev, dev_len, "%s", best_dev);
+    }
+    pthread_mutex_unlock(&cache_lock);
+    return best_gbps;
+}
+
 UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
                                                bool is_sender,
                                                uint32_t strip_bytes,

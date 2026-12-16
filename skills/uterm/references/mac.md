@@ -62,6 +62,8 @@
 | `connected` | 命令行已经握着到它的连接，下一条命令不用再建连 |
 | `path` | 连着时走的哪条路：局域网 / 直连 / 中继 |
 | `supportsFiles` | 那台 Mac 上的 uTerm 支不支持这组命令 |
+| `rdmaActive` | 此刻是否已连通雷电 RDMA 零编码 / 大文件直传数据面 |
+| `rdmaLinkGbps` | 雷电 RDMA 链路协商速率（如 `80` 表示雷电 5 80 Gbps） |
 
 连不上时照 `message` 说，常见的几种：
 

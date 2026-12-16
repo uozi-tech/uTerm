@@ -678,6 +678,16 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
             !key.hasPrefix("XPC_") && !key.hasPrefix("__CF")
         }
         if let sessionID { env["UTERM_SESSION_ID"] = sessionID }
+        env["UTERM_COMPUTE_DOCK"] = "1"
+        var rdmaDev = [CChar](repeating: 0, count: 64)
+        let rdmaGbps = uterm_rdma_cached_active_port(&rdmaDev, rdmaDev.count)
+        if rdmaGbps > 0 {
+            let devName = rdmaDev.withUnsafeBufferPointer { buf in
+                String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            }
+            if !devName.isEmpty { env["UTERM_RDMA_DEVICE"] = devName }
+            env["UTERM_RDMA_GBPS"] = String(rdmaGbps)
+        }
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["TERM_PROGRAM"] = "uTerm"

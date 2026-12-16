@@ -275,6 +275,7 @@ final class SkillDefinitionTests: XCTestCase {
             "ping", "hosts", "keys", "host-key", "trust", "run", "run-many",
             "quick-commands", "quick-run", "sftp", "forward", "terminals",
             "terminal", "disconnect", "relay", "provider", "macs", "mac",
+            "workspace", "offload", "shard-test",
         ]
         for name in documented {
             XCTAssertTrue(

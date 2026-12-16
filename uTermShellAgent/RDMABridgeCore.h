@@ -80,6 +80,10 @@ typedef struct {
 /// Returns true iff weak-linked librdma symbols are present at runtime.
 bool uterm_rdma_is_runtime_available(void);
 
+/// Lightweight 5-second cached probe of the highest-speed PORT_ACTIVE Thunderbolt RDMA port on this Mac.
+/// Returns negotiated link speed in Gbps (> 0) and writes device name (e.g. "rdma_en2") to out_dev, or 0 when unplugged.
+int32_t uterm_rdma_cached_active_port(char *_Nullable out_dev, size_t dev_len);
+
 /// Opens an active Thunderbolt RDMA port, creates 2 UC QPs (QP0 control 256B, QP1 pixel strips),
 /// moves both to INIT, pre-posts QP0 RX buffers, and outputs local endpoint info.
 UTermRDMASessionRef _Nullable uterm_rdma_session_prepare(const char *_Nullable preferred_device,

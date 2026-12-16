@@ -514,3 +514,8 @@ title——编译器不抽，所以调用处要包 `String(localized:)`，见下
   `uTermRemoteHost/<语言>.lproj/InfoPlist.strings`。
 - **命令行**：`scripts/utermctl` 自带翻译表（`TRANSLATIONS`，按 `UTERM_LANG` → 系统 `AppleLanguages` → `LANG` 选语言），
   App 那一侧的 `ControlHandler*` 消息跟 App 的语言走。`--json` 的字段名、错误码不翻译。
+
+## 雷电 5 RDMA 算力与存储底座（双机联调与构建加速）
+
+- 本机（MacBook Pro）与配对的算力母舰（Mac Studio）通过雷电 5（80 Gbps RDMA，`7+ GB/s` QP2 零拷贝通道）连接，双机统一规范路径为 `/Users/Shared/Workspace/uozi/uTerm`（本机软链指向当前仓库，母舰共享 LLVM CAS 编译缓存 `/Users/Shared/Workspace/.uterm/cas-cache`）。
+- 耗时编译优先使用 `make offload-build`（或 `utermctl offload -- <cmd>`）；全量 XCTest 回归优先使用 `make shard-test`（或 `utermctl shard-test --scheme uTerm`，65% 母舰 + 35% 本机并发分片）；开辟后台独立工作树使用 `utermctl workspace spawn-agent --branch <branch>`。拔线离线时 `offload` 与 `shard-test` 均会自动 0 报错回退本机执行。
