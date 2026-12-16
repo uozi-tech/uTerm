@@ -431,6 +431,125 @@ final class ProviderViewerModelTests: XCTestCase {
         session.stop()
     }
 
+    private func touchSession(_ features: [String], screen: ProviderFakeSocket, input: ProviderFakeSocket,
+                              patience: Duration = .milliseconds(300)) -> RemoteDesktopSession {
+        let broker = ProviderFakeBroker()
+        broker.profile = "touch"
+        let connector = RoutingConnector(screen: [screen], input: [input])
+        let target = target(kind: "ios-vm", features: features)
+        let source = ProviderDesktopSource(target: target) { options in
+            ProviderViewerModel(target: target, broker: broker, connector: connector, options: options)
+        }
+        source.followPatience = patience
+        return RemoteDesktopSession(client: .standIn(name: "phone"), maxWidth: 1179, maxHeight: 2556, source: source)
+    }
+
+    private func rotations(_ input: ProviderFakeSocket, count: Int) async throws -> [String] {
+        var found: [String] = []
+        while found.count < count {
+            let message = ProviderTestMessage(try await within { await input.sent.take() })
+            if message.type == "rotate" { found.append(message["direction"] as? String ?? "") }
+        }
+        return found
+    }
+
+    /// 还没连上就转了：连上之后补上。竖变横往右、横变竖往左；画面一换过来就不再转。
+    func testTargetFollowsTheDeviceOnceItCanBeControlled() async throws {
+        let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
+        let session = touchSession(["screen", "touch", "rotate"], screen: screen, input: input, patience: .seconds(5))
+        await session.start()
+        session.followDevice(landscape: true)
+        _ = try await within { await screen.expect("start") }
+        let stream = try await realStream(width: 400, height: 640)
+        screen.feed(stream.config)
+        screen.feed(stream.key)
+        let right = try await rotations(input, count: 1)
+        XCTAssertEqual(right, ["right"])
+        screen.feed(config(width: 640, height: 400))
+        try await poll { (session.info?.displayWidth ?? 0) > (session.info?.displayHeight ?? 0) }
+        try await Task.sleep(for: .milliseconds(150))
+
+        session.followDevice(landscape: true)
+        session.followDevice(landscape: false)
+        let left = try await rotations(input, count: 1)
+        XCTAssertEqual(left, ["left"], "已经是横的就不再往横里转")
+        session.stop()
+    }
+
+    /// 目标停在另一种横上时，第一下只转了半圈、画面还是横的：同一个方向再来一下，最多两下。
+    func testFollowingTriesTheSameWayOnceMoreThenGivesUp() async throws {
+        let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
+        let session = touchSession(["screen", "touch", "rotate"], screen: screen, input: input)
+        await session.start()
+        _ = try await within { await screen.expect("start") }
+        let stream = try await realStream(width: 640, height: 400)
+        screen.feed(stream.config)
+        screen.feed(stream.key)
+        try await poll { session.canControl }
+        session.followDevice(landscape: false)
+        let turns = try await rotations(input, count: 2)
+        XCTAssertEqual(turns, ["left", "left"])
+        try await Task.sleep(for: .milliseconds(700))
+        session.perform(try XCTUnwrap(session.externalActions.first { $0.id == "rotate.right" }))
+        let next = try await rotations(input, count: 1)
+        XCTAssertEqual(next, ["right"], "没有第三下；自己点的照常")
+        session.stop()
+    }
+
+    /// 前台的应用转不了（手机的主屏幕）：留在原处，不出声，也不再试。
+    func testFollowingIsSilentWhenTheTargetCannotTurn() async throws {
+        let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
+        let session = touchSession(["screen", "touch", "rotate"], screen: screen, input: input)
+        var notes: [String] = []
+        session.onNote = { notes.append($0) }
+        await session.start()
+        _ = try await within { await screen.expect("start") }
+        let stream = try await realStream(width: 400, height: 640)
+        screen.feed(stream.config)
+        screen.feed(stream.key)
+        try await poll { session.canControl }
+        session.followDevice(landscape: true)
+        _ = try await rotations(input, count: 1)
+        input.feed(.text(#"{"t":"error","message":"the app in front does not turn that way"}"#))
+        try await Task.sleep(for: .milliseconds(700))
+        session.send(.button(.left, down: true, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        let next = ProviderTestMessage(try await within { await input.sent.take() })
+        XCTAssertEqual(next.type, "touch")
+        XCTAssertEqual(notes, [])
+        session.stop()
+    }
+
+    /// App 切换器：一根手指从底边上滑、停一下再抬起；划的时候别的手指不掺进来。
+    func testSystemGesturesArePlayedAsOneFinger() async throws {
+        let screen = ProviderFakeSocket(), input = ProviderFakeSocket()
+        let session = touchSession(["screen", "touch"], screen: screen, input: input)
+        await session.start()
+        _ = try await within { await screen.expect("start") }
+        let stream = try await realStream(width: 400, height: 640)
+        screen.feed(stream.config)
+        screen.feed(stream.key)
+        try await poll { session.canControl }
+        XCTAssertEqual(session.externalActions, [])
+        XCTAssertEqual(session.externalGestures.map(\.id),
+                       ["gesture.appSwitcher", "gesture.controlCenter", "gesture.notifications"])
+        session.perform(session.externalGestures[0])
+        session.send(.button(.left, down: true, clickCount: 1, x: 0.1, y: 0.1, modifiers: []))
+        var phases: [String] = [], last = 0.0, first = 0.0
+        while phases.last != "up" {
+            let message = ProviderTestMessage(try await within { await input.sent.take() })
+            guard message.type == "touch" else { continue }
+            let y = message["y"] as? Double ?? -1
+            if phases.isEmpty { first = y }
+            last = y
+            phases.append(message["phase"] as? String ?? "")
+        }
+        XCTAssertEqual(phases.filter { $0 == "down" }.count, 1)
+        XCTAssertEqual(phases.first, "down")
+        XCTAssertGreaterThan(first, 0.99, "从底边起手，Provider 才认成边缘手势")
+        XCTAssertEqual(last, 0.55, accuracy: 0.001)
+        session.stop()
+    }
+
     func testDesktopSessionReportsAMissingAuthorizationAndCanRetry() async throws {
         let target = target()
         var attempts = 0

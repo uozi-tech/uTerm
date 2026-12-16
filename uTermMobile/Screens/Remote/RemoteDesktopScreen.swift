@@ -56,7 +56,6 @@ struct RemoteDesktopScreen: View {
     /// 画面那一格（全局坐标）与窗口底边：键盘条、软键盘弹起时画面按它们算出的高度适配（`RemoteDesktopKeyboardLift`）。
     @State private var canvasSlot = CGRect.zero
     @State private var windowBottom: CGFloat = 0
-    @State private var safeBottom: CGFloat = 0
     @State private var refitTask: Task<Void, Never>?
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var windowTextScale = RemoteDesktopWindowFit.defaultTextScale
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里），不用触控板式的指针。
@@ -146,6 +145,7 @@ struct RemoteDesktopScreen: View {
                         .overlay {
                             ZStack {
                                 statsHUD(session)
+                                assistPanel(session)
                                 overlay(session)
                                 lockOverlay(session)
                                 authPromptOverlay(session)
@@ -156,8 +156,6 @@ struct RemoteDesktopScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvasSlot = $0 }
                 .overlay(alignment: .top) { pasteToast }
-                .padding(.bottom, bottomGuard)
-                .onChange(of: geometry.safeAreaInsets.bottom, initial: true) { _, inset in safeBottom = inset }
                 if keyBarShown, let session, session.canControl {
                     RemoteDesktopKeyBar(keys: keys, keyboardShown: $keyboardVisible, paste: pasteActions(session)) {
                         session.send($0)
@@ -220,6 +218,11 @@ struct RemoteDesktopScreen: View {
             }
         }
         .onChange(of: canvasSize) { _, size in refitWindowWhenSettled(size) }
+        // 手机类的目标跟着这台设备转。
+        .onChange(of: screenSize) { old, size in
+            guard let size, let landscape = RemoteDesktopDeviceTurn.landscape(from: old, to: size) else { return }
+            session?.followDevice(landscape: landscape)
+        }
         .onChange(of: requestedSize) { _, size in
             // 外部画面源的会话不按这个尺寸开流，记下来反而会改掉下次看 Mac 时提前开流用的尺寸。
             if session?.isExternal != true { rememberRequestedSizeWhenSettled(size) }
@@ -390,15 +393,9 @@ struct RemoteDesktopScreen: View {
         windowMode || (screenSize.map { $0.width > $0.height } ?? false)
     }
 
-    /// 画面底边要离开屏幕底边多远，见 `RemoteDesktopBottomGuard`。
-    private var bottomGuard: CGFloat {
-        RemoteDesktopBottomGuard.height(directTouch: session?.prefersDirectTouch == true,
-                                        keyboardUp: keyBarShown || keyboardVisible, safeBottom: safeBottom)
-    }
-
     /// 画面按多高适配：键盘条、软键盘收着时就是这一格（nil）。
     private var fitHeight: CGFloat? {
-        RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom - bottomGuard)
+        RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom)
     }
 
     /// 画布按多大算（窗口重调、窗口模式的初始大小）：键盘条、软键盘都收着时的那么大。
@@ -480,24 +477,17 @@ struct RemoteDesktopScreen: View {
                     barButton(audioOn ? "speaker.wave.2.fill" : "speaker.slash", active: audioOn) { session.toggleAudio() }
                         .accessibilityLabel(audioOn ? "关闭声音" : "打开声音")
                 }
-                if barWidth >= Self.inlineExternalActionsMinWidth {
-                    ForEach(externalActions) { action in
-                        barButton(action.symbol) { session?.perform(action) }
-                            .accessibilityLabel(Text(verbatim: action.title))
-                    }
-                }
                 barButton("arrow.down.right.and.arrow.up.left") { fitToken += 1 }
                     .accessibilityLabel("适配屏幕")
                 if session?.canControl == true {
                     barButton(keyBarShown ? "keyboard.chevron.compact.down" : "keyboard", active: keyBarShown) {
-                        keyBarShown.toggle()
-                        keyboardVisible = keyBarShown
+                        toggleKeyBar()
                     }
                     .accessibilityLabel(keyBarShown ? "收起键盘" : "弹出键盘")
                 }
                 // 不常用的（帘幕、解锁密码）收进一个菜单，顶栏只留声音、适配屏幕和键盘；粘贴在键盘条上。
-                if hasMoreActions || (!externalActions.isEmpty && barWidth < Self.inlineExternalActionsMinWidth) {
-                    MMenu { moreActions(externalInMenu: barWidth < Self.inlineExternalActionsMinWidth) } label: { barIcon("ellipsis") }
+                if hasMoreActions {
+                    MMenu { moreActions } label: { barIcon("ellipsis") }
                         .accessibilityLabel("更多")
                 }
                 if usesFloatingBar {
@@ -519,14 +509,25 @@ struct RemoteDesktopScreen: View {
 
     /// 顶栏够这么宽（已扣掉两侧让出的距离）时读数放进名字和按钮之间，不另起一行。
     static let inlineStatsMinWidth: CGFloat = 760
-    /// 顶栏够这么宽时目标的实体键（主屏幕、锁定、音量）直接排在顶栏上；窄了（竖握的手机）收进「更多」，
-    /// 不然四个按钮把名字挤得一个字都不剩。
-    static let inlineExternalActionsMinWidth: CGFloat = 520
+    /// 目标本身是手机时的悬浮快捷操作：实体键、边缘手势、旋转与键盘。只在画面正在放、能控制时给；
+    /// 键盘条开着时收起，画面这时只剩半截，面板也排不下。
+    @ViewBuilder private func assistPanel(_ session: RemoteDesktopSession) -> some View {
+        let actions = Self.assistActions(session)
+        if session.state == .streaming, session.prefersDirectTouch, !actions.isEmpty, !keyBarShown {
+            RemoteDesktopAssistPanel(actions: actions, keyboardShown: keyBarShown,
+                                     perform: { session.perform($0) }, toggleKeyboard: toggleKeyBar)
+        }
+    }
 
-    /// 外部画面源的目标自己的实体键。只在画面正在放时给（同 Mac 的窗口）。
-    private var externalActions: [RemoteDesktopExternalAction] {
-        guard let session, session.state == .streaming else { return [] }
-        return session.externalActions
+    /// 回主屏幕排第一，接着是边缘手势，再是其余的实体键与旋转。
+    static func assistActions(_ session: RemoteDesktopSession) -> [RemoteDesktopExternalAction] {
+        let keys = session.externalActions
+        return Array(keys.prefix(1)) + session.externalGestures + Array(keys.dropFirst())
+    }
+
+    private func toggleKeyBar() {
+        keyBarShown.toggle()
+        keyboardVisible = keyBarShown
     }
 
     private func statsStrip(_ session: RemoteDesktopSession) -> some View {
@@ -603,16 +604,7 @@ struct RemoteDesktopScreen: View {
     /// 「更多」菜单。**要矮**：横握时屏幕只有六百多点高，以前十行（两块显示器各占两行、操作方式两行、密码两行）
     /// 比屏幕还高，系统把菜单顶出屏幕外，上下都点不全（2026-11-18 Duo 录屏）。所以成组的选项收进子菜单，
     /// 两选一的做成一个带勾的开关，最多七行。
-    @ViewBuilder private func moreActions(externalInMenu: Bool) -> some View {
-        if externalInMenu, let session, !externalActions.isEmpty {
-            Section {
-                ForEach(externalActions) { action in
-                    Button { session.perform(action) } label: {
-                        Label(action.title, systemImage: action.symbol)
-                    }
-                }
-            }
-        }
+    @ViewBuilder private var moreActions: some View {
         Section {
             if let session, !displays.isEmpty {
                 // 子菜单里用系统的选择器：勾单独占一列，几块屏的名字左边对齐。
@@ -1288,21 +1280,6 @@ private struct RemoteDesktopHidesStatusBar: ViewModifier {
         } else {
             content.statusBarHidden(true)
         }
-    }
-}
-
-/// 目标本身是触摸屏（它自己也有「从底边上滑」的手势）时，画面底边不贴着这台设备的屏幕底边。
-///
-/// 贴着的话，在画面底边起手的上滑同时落在系统的主屏幕手势区里：`defersSystemGestures` 只让第一下交给应用，
-/// 几秒内再滑一次系统就把 uTerm 退到后台，而操作一台手机时连着上滑两次（回主屏幕、再调多任务）很常见。
-/// 让出 Home 条那一截之后，画面底边的起手点在手势区之上。没有 Home 条的设备（底部安全区是 0）不用让。
-nonisolated enum RemoteDesktopBottomGuard {
-    /// 竖握 34pt、横握 21pt；软键盘顶起来时底部安全区会变成键盘的高度，那不是要让的东西。
-    static let limit: CGFloat = 34
-
-    static func height(directTouch: Bool, keyboardUp: Bool, safeBottom: CGFloat) -> CGFloat {
-        guard directTouch, !keyboardUp else { return 0 }
-        return min(max(0, safeBottom), limit)
     }
 }
 

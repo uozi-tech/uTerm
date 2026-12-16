@@ -170,7 +170,9 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
     `RemoteDesktopExternalSource`，把画面与状态推给一个 `RemoteDesktopSession`（它的 `client` 是 `RemoteMacClient.standIn`，
     只是个名字、从不建连），两端直接用远程桌面的窗口 / 页面、画布和键盘条；`ProviderDesktopInputTranslator` 把
     `RemoteDesktopInput` 翻成 `input-v1`（补修饰键、左键当手指、滚动当拖动）。远程桌面界面里要给这类目标加东西时走
-    `session.isExternal` / `externalActions` / `prefersDirectTouch` / `onNote`，别在视图里认 Provider 的类型。
+    `session.isExternal` / `externalActions` / `prefersDirectTouch` / `onNote`，别在视图里认 Provider 的类型。iOS 上手机类的目标
+    把实体键、边缘手势（`externalGestures`，由 `ProviderSystemGesture` 替用户划）与旋转放在悬浮的 `RemoteDesktopAssistPanel` 里，
+    本机转向时经 `followDevice(landscape:)` 让目标跟着转。
     目标列表各占一页、一个目标一张卡片：Mac 是欢迎窗口侧栏的「Provider」（`Features/Provider/Mac/ProviderPane`，mac-only，
     新文件要进 iOS 的排除表），iOS 是底部的「Provider」标签（`uTermMobile/Screens/Provider/`）。公开仓库里不写任何具体 Provider 的名字、域名。
     核对：`Provider*Tests`；`ProviderInteropTests`（要一个在跑的 Provider）与 `ProviderFrameTests.testRecordedSamplesDecodeWhenPresent`

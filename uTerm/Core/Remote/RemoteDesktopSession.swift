@@ -1820,9 +1820,14 @@ protocol RemoteDesktopExternalSource: AnyObject {
     var prefersDirectTouch: Bool { get }
     /// 目标自己的指针已经画在画面里。界面这时不再显示本机的指针：两个指针大小、快慢都不一样，叠不到一起。
     var pictureCarriesPointer: Bool { get }
-    /// 目标自己的实体键，两端的工具栏各画成一个按钮。
+    /// 目标自己的实体键。Mac 的工具栏各画成一个按钮，iOS 排在悬浮的快捷操作面板里。
     var actions: [RemoteDesktopExternalAction] { get }
+    /// 目标上要从屏幕边缘起手的系统手势（App 切换器、控制中心……）。只给 iOS：手指在那里起手会撞上本机自己的系统手势，
+    /// Mac 上用鼠标拖没有这个问题。
+    var gestures: [RemoteDesktopExternalAction] { get }
     func perform(_ action: RemoteDesktopExternalAction)
+    /// 看画面的这台设备转成了横的 / 竖的，目标能转就跟着转。
+    func follow(landscape: Bool)
 }
 
 nonisolated struct RemoteDesktopExternalAction: Identifiable, Equatable, Sendable {
@@ -1830,6 +1835,8 @@ nonisolated struct RemoteDesktopExternalAction: Identifiable, Equatable, Sendabl
     /// SF Symbol。
     let symbol: String
     let title: String
+    /// 常要连着点几下的（音量、旋转）：点了之后面板不收起。
+    var repeats = false
 }
 
 extension RemoteDesktopSession {
@@ -1838,6 +1845,7 @@ extension RemoteDesktopSession {
     var pictureCarriesPointer: Bool { external?.pictureCarriesPointer ?? false }
     /// 此刻工具栏上该有的额外按钮；不能控制时一个也没有。
     var externalActions: [RemoteDesktopExternalAction] { canControl ? external?.actions ?? [] : [] }
+    var externalGestures: [RemoteDesktopExternalAction] { canControl ? external?.gestures ?? [] : [] }
     /// 开流时要的最大像素与帧率，外部画面源照着向它那头要。
     var requestedPixels: (width: Int, height: Int) { (maxWidth, maxHeight) }
     var requestedFrameRate: Int? { maxFrameRate }
@@ -1845,6 +1853,10 @@ extension RemoteDesktopSession {
     func perform(_ action: RemoteDesktopExternalAction) {
         guard canControl else { return }
         external?.perform(action)
+    }
+
+    func followDevice(landscape: Bool) {
+        external?.follow(landscape: landscape)
     }
 
     /// 外部画面源的状态变了。关掉之后迟到的不理。

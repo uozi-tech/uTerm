@@ -73,6 +73,10 @@ final class ProviderViewerModel {
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var unlockTried = false
     @ObservationIgnored private var rotatedAt: Date?
+    /// 这一次旋转没转成时不出提示：不是用户点的，是跟着本机转的。
+    @ObservationIgnored private var rotatesQuietly = false
+    /// 最近一次旋转 Provider 说转不了。
+    @ObservationIgnored private(set) var rotationRefused = false
     /// 正在等自动解锁的应答。界面读 `canControl` 时要跟着它变，所以不忽略观察。
     private var unlocking = false
 
@@ -197,9 +201,11 @@ final class ProviderViewerModel {
     }
 
     /// 把目标的界面转四分之一圈。转成了画面会换成新的尺寸；没转成 Provider 回一条 `error`，见 `refused`。
-    func rotate(_ direction: ProviderInputMessage.Turn) {
+    func rotate(_ direction: ProviderInputMessage.Turn, quietly: Bool = false) {
         guard canControl, target.has(.rotate) else { return }
         rotatedAt = Date()
+        rotatesQuietly = quietly
+        rotationRefused = false
         send(.rotate(direction))
     }
 
@@ -209,6 +215,8 @@ final class ProviderViewerModel {
     private func refused() {
         guard !closed, let rotatedAt, Date().timeIntervalSince(rotatedAt) < Self.rotateRefusalWindow else { return }
         self.rotatedAt = nil
+        rotationRefused = true
+        guard !rotatesQuietly else { return }
         notice = String(localized: "没能旋转：前台的应用可能不支持这个方向。")
         onChange?()
     }
