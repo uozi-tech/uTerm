@@ -126,7 +126,8 @@ struct ProviderPane: View {
     }
 
     private func grid(_ rows: [ProviderDirectory.Row]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 300), spacing: 8, alignment: .top)],
+        // 最窄也放得下「型号 · 系统版本」那一行（如「Mac16,10 · macOS 27.2.1」）。
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 232, maximum: 360), spacing: 8, alignment: .top)],
                   alignment: .leading, spacing: 8) {
             ForEach(rows) { row in
                 ProviderTargetCard(row: row) { open(row) }

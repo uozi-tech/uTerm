@@ -95,7 +95,7 @@ final class ProviderPaneSnapshotTests: XCTestCase {
             Self.target("Mac mini", group: "Build", privilege: "view"),
             Self.target("iPhone 17 Pro", kind: "ios-vm", group: "Test devices", detail: "iOS 27.1"),
             Self.target("iPhone Air", kind: "ios-vm", group: "Test devices", ready: false),
-            Self.target("Render node 03"),
+            Self.target("Render node 03", detail: "Mac16,10 · macOS 27.2.1"),
         ]])
         let transport = ProviderFakeTransport { _, _ in catalog }
         let cache = ProviderCatalogCache(directory: FileManager.default.temporaryDirectory
