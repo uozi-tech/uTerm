@@ -109,6 +109,10 @@ nonisolated enum RemoteFileService {
             try waitChange(request, reply: &reply)
         case .exec:
             try exec(request, reply: &reply, output: &output)
+        case .treeManifest:
+            try treeManifest(request, reply: &reply, output: &output)
+        case .batchApply:
+            try batchApply(request, body: body, reply: &reply)
         case .roots:
             // 有限定时 `handle` 已经填好了；没有限定就是整台 Mac，`roots` 留空。
             break

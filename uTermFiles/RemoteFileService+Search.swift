@@ -395,4 +395,228 @@ nonisolated extension RemoteFileService {
         reply.directories = directories
         reply.truncated = walker.hitDeadline
     }
+
+    // MARK: - 工作区整树清单与小文件批包原子同步
+
+    /// 热镜像默认跳过的构建缓存与临时目录（绝不跨机互刷编译垃圾或嵌套 worktree）。
+    static let workspaceSyncSkipped: Set<String> = [
+        ".git", ".svn", ".hg", "node_modules", ".build", "build", "DerivedData", "Index.noindex",
+        "Pods", "__pycache__", ".venv", "venv", ".gradle", ".next", "dist", "target", ".cache",
+        ".uterm", ".uterm-sync",
+    ]
+
+    static func treeManifest(_ request: RemoteFileRequest, reply: inout RemoteFileReply, output: inout Data) throws {
+        let root = try resolve(request.path ?? "~")
+        var rootStat = Darwin.stat()
+        guard stat(root, &rootStat) == 0 else { throw posixError(root) }
+        guard rootStat.st_mode & S_IFMT == S_IFDIR else { throw posixError(root, ENOTDIR) }
+
+        let limit = min(max(1, request.limit ?? 200_000), 250_000)
+        let includeGit = request.has(RemoteFileOption.includeGit)
+        let respectIgnore = !request.has(RemoteFileOption.noIgnore)
+        let wantsHash = request.has(RemoteFileOption.hash)
+        let deadline = Date().addingTimeInterval(30)
+        let encoder = JSONEncoder()
+        var buffer = Data(capacity: 64 * 1024)
+        var count = 0
+        var truncated = false
+        var visited = 0
+
+        func shouldSkipDir(name: String, relPath: String) -> Bool {
+            if relPath == ".claude/worktrees" { return true }
+            if !includeGit && name == ".git" { return true }
+            if respectIgnore && workspaceSyncSkipped.contains(name) { return true }
+            if let exclude = request.exclude {
+                for pat in exclude where fnmatch(pat, pat.contains("/") ? relPath : name, 0) == 0 {
+                    return true
+                }
+            }
+            return false
+        }
+
+        func walk(_ dir: String, relPrefix: String) throws {
+            if truncated { return }
+            guard let names = try? directoryNames(dir) else { return }
+            for name in names.sorted() {
+                if truncated { return }
+                if name.hasPrefix(".uterm-") { continue }
+                visited += 1
+                if visited % 512 == 0 && Date() > deadline {
+                    truncated = true
+                    return
+                }
+                let full = dir + "/" + name
+                let rel = relPrefix.isEmpty ? name : relPrefix + "/" + name
+                var st = Darwin.stat()
+                guard lstat(full, &st) == 0 else { continue }
+                if let exclude = request.exclude,
+                   exclude.contains(where: { fnmatch($0, $0.contains("/") ? rel : name, 0) == 0 }) {
+                    continue
+                }
+                let fmt = st.st_mode & S_IFMT
+                let mtimeNanos = Int64(st.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_mtimespec.tv_nsec)
+                let perms = UInt32(st.st_mode & 0o7777)
+                if fmt == S_IFDIR {
+                    if shouldSkipDir(name: name, relPath: rel) { continue }
+                    let rec = RemoteFileManifestItem(p: rel, k: "d", s: 0, t: mtimeNanos, m: perms, l: nil, h: nil)
+                    if let line = try? encoder.encode(rec) {
+                        buffer.append(line)
+                        buffer.append(0x0A)
+                        count += 1
+                    }
+                    if count >= limit { truncated = true; return }
+                    try walk(full, relPrefix: rel)
+                } else if fmt == S_IFLNK {
+                    let rec = RemoteFileManifestItem(p: rel, k: "l", s: Int64(st.st_size), t: mtimeNanos,
+                                                     m: perms, l: linkTarget(full), h: nil)
+                    if let line = try? encoder.encode(rec) {
+                        buffer.append(line)
+                        buffer.append(0x0A)
+                        count += 1
+                    }
+                    if count >= limit { truncated = true; return }
+                } else if fmt == S_IFREG {
+                    let digest = wantsHash ? (try? sha256(of: full)) : nil
+                    let rec = RemoteFileManifestItem(p: rel, k: "f", s: Int64(st.st_size), t: mtimeNanos,
+                                                     m: perms, l: nil, h: digest)
+                    if let line = try? encoder.encode(rec) {
+                        buffer.append(line)
+                        buffer.append(0x0A)
+                        count += 1
+                    }
+                    if count >= limit { truncated = true; return }
+                }
+            }
+        }
+
+        try walk(root, relPrefix: "")
+        output = buffer
+        reply.path = root
+        reply.count = count
+        reply.truncated = truncated
+    }
+
+    static func batchApply(_ request: RemoteFileRequest, body: Data, reply: inout RemoteFileReply) throws {
+        guard body.count <= RemoteFileLimits.maxBatchBytes * 4 else {
+            throw RemoteFileError(.tooLarge, "batchApply payload exceeds maximum batch size")
+        }
+        let rawRoot = try resolve(request.path)
+        if request.has(RemoteFileOption.parents) {
+            try makeDirectory(rawRoot, parents: true, mode: 0o755)
+        }
+        let canonicalRoot = try realPath(rawRoot)
+        let items = try RemoteFileBatchCodec.decode(body)
+
+        for item in items {
+            let target = try validatedBatchSubpath(root: canonicalRoot, relative: item.relativePath)
+            switch item.kind {
+            case .mkdir:
+                try makeDirectory(target, parents: true, mode: item.mode == 0 ? 0o755 : item.mode)
+                applyMtimeNanos(path: target, nanos: item.mtimeNanos, followSymlinks: false)
+
+            case .writeFile:
+                let parent = (target as NSString).deletingLastPathComponent
+                if parent != canonicalRoot {
+                    try makeDirectory(parent, parents: true, mode: 0o755)
+                }
+                let perms = item.mode == 0 ? 0o644 : (item.mode & 0o7777)
+                let tmp = target + ".uterm-b-\(UUID().uuidString.prefix(8))"
+                let fd = Darwin.open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(perms))
+                guard fd >= 0 else { throw posixError(target) }
+                do {
+                    try writeBytes(fd, item.payload, offset: 0, path: target)
+                    _ = Darwin.fchmod(fd, mode_t(perms))
+                    if item.mtimeNanos > 0 {
+                        var times = (
+                            timespec(tv_sec: time_t(item.mtimeNanos / 1_000_000_000),
+                                     tv_nsec: Int(item.mtimeNanos % 1_000_000_000)),
+                            timespec(tv_sec: time_t(item.mtimeNanos / 1_000_000_000),
+                                     tv_nsec: Int(item.mtimeNanos % 1_000_000_000))
+                        )
+                        _ = withUnsafePointer(to: &times.0) { ptr in Darwin.futimens(fd, ptr) }
+                    }
+                    Darwin.close(fd)
+                } catch {
+                    Darwin.close(fd)
+                    Darwin.unlink(tmp)
+                    throw error
+                }
+                var existing = Darwin.stat()
+                if Darwin.lstat(target, &existing) == 0, (existing.st_mode & S_IFMT) == S_IFDIR {
+                    Darwin.unlink(tmp)
+                    throw posixError(target, EISDIR)
+                }
+                guard Darwin.rename(tmp, target) == 0 else {
+                    let err = posixError(target)
+                    Darwin.unlink(tmp)
+                    throw err
+                }
+
+            case .symlink:
+                guard let linkDest = String(data: item.payload, encoding: .utf8), !linkDest.isEmpty else {
+                    throw RemoteFileError(.invalid, "batchApply symlink target empty")
+                }
+                let parent = (target as NSString).deletingLastPathComponent
+                if parent != canonicalRoot {
+                    try makeDirectory(parent, parents: true, mode: 0o755)
+                }
+                var existing = Darwin.stat()
+                if Darwin.lstat(target, &existing) == 0 {
+                    if (existing.st_mode & S_IFMT) == S_IFDIR {
+                        try remove(target, recursive: true)
+                    } else {
+                        Darwin.unlink(target)
+                    }
+                }
+                guard Darwin.symlink(linkDest, target) == 0 else { throw posixError(target) }
+                applyMtimeNanos(path: target, nanos: item.mtimeNanos, followSymlinks: false)
+
+            case .remove:
+                var existing = Darwin.stat()
+                if Darwin.lstat(target, &existing) == 0 {
+                    try remove(target, recursive: true)
+                }
+            }
+        }
+        reply.path = canonicalRoot
+        reply.count = items.count
+    }
+
+    private static func validatedBatchSubpath(root: String, relative: String) throws -> String {
+        guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.utf8.contains(0) else {
+            throw RemoteFileError(.invalid, "Invalid batch relative path: \(relative)")
+        }
+        let segments = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.isEmpty else {
+            throw RemoteFileError(.invalid, "Empty batch relative path")
+        }
+        var current = root
+        for (idx, segSub) in segments.enumerated() {
+            let seg = String(segSub)
+            if seg.isEmpty || seg == "." || seg == ".." {
+                throw RemoteFileError(.permissionDenied, "Unsafe path segment in batchApply: \(relative)")
+            }
+            current = current == "/" ? "/" + seg : current + "/" + seg
+            // 中间父目录若已存在，严禁穿过符号链接逃出 root
+            if idx < segments.count - 1 {
+                var st = Darwin.stat()
+                if Darwin.lstat(current, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+                    throw RemoteFileError(.permissionDenied, "Batch parent cannot traverse symlink: \(relative)")
+                }
+            }
+        }
+        return current
+    }
+
+    private static func applyMtimeNanos(path: String, nanos: Int64, followSymlinks: Bool) {
+        guard nanos > 0 else { return }
+        var times = (
+            timespec(tv_sec: time_t(nanos / 1_000_000_000), tv_nsec: Int(nanos % 1_000_000_000)),
+            timespec(tv_sec: time_t(nanos / 1_000_000_000), tv_nsec: Int(nanos % 1_000_000_000))
+        )
+        let flags: Int32 = followSymlinks ? 0 : AT_SYMLINK_NOFOLLOW
+        _ = withUnsafePointer(to: &times.0) { ptr in
+            Darwin.utimensat(AT_FDCWD, path, ptr, flags)
+        }
+    }
 }

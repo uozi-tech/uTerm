@@ -577,6 +577,7 @@ def main():
         exercise_localization()
         exercise_peer_text()
         exercise_output_boundary()
+        exercise_compute_dock(root)
         print("")
         if FAILURES:
             print("%d 项失败：" % len(FAILURES))
@@ -1720,6 +1721,76 @@ def help_in_languages(client):
             client.TRANSLATED_LANGUAGES.index(language)]
         check(proc.returncode == 0 and expected.split()[0] in text,
               "UTERM_LANG=%s 的 --help 出译文" % language)
+
+
+def exercise_compute_dock(root):
+    print("雷电算力底座（workspace / offload / shard-test）")
+    client = load_client_module()
+
+    # 1) 双机用户名大小写不同的路径规范化
+    equal(client.canonical_workspace_path("/Users/Jacky/Workspace/uozi/uTerm"),
+          "/Users/Shared/Workspace/uozi/uTerm", "大写用户名 Workspace 路径规范化")
+    equal(client.canonical_workspace_path("/Users/jacky/Workspace/uozi/uTerm"),
+          "/Users/Shared/Workspace/uozi/uTerm", "小写用户名 Workspace 路径规范化对齐")
+
+    # 2) UTB1 二进制批包编码头部与切片
+    batches = client.encode_utb1_batches([
+        (client.UTB1_OP_MKDIR, "src", 0o755, 1700000000000000000, b""),
+        (client.UTB1_OP_WRITE, "src/main.swift", 0o644, 1700000001000000000, b"print(1)\n"),
+    ])
+    equal(len(batches), 1, "小批量合并为单条 UTB1 批流")
+    check(batches[0].startswith(b"UTB1\x00\x00\x00\x02"), "UTB1 魔数与大端条目计数正确")
+
+    # 3) 租约制三向对账（单边推、单边拉、单边删、双边离线冲突自动识别）
+    base = {
+        "same.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "local_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "remote_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "both_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "local_del.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+    }
+    loc = {
+        "same.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "local_edit.swift": {"k": "f", "s": 14, "t": 2000000000, "m": 0o644},
+        "remote_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "both_edit.swift": {"k": "f", "s": 22, "t": 2000000000, "m": 0o644},
+    }
+    rem = {
+        "same.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "local_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+        "remote_edit.swift": {"k": "f", "s": 18, "t": 3000000000, "m": 0o644},
+        "both_edit.swift": {"k": "f", "s": 31, "t": 3000000000, "m": 0o644},
+        "local_del.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
+    }
+    plan = client.compute_three_way_plan(loc, rem, base, direction="auto", prefer="local")
+    equal(plan["push"], ["both_edit.swift", "local_edit.swift"], "本地改动与本地优先冲突进入 push")
+    equal(plan["pull"], ["remote_edit.swift"], "仅母舰改动进入 pull")
+    equal(plan["delete_remote"], ["local_del.swift"], "仅本地删除进入 delete_remote")
+    equal([c["path"] for c in plan["conflicts"]], ["both_edit.swift"], "双边离线同改精准识别为冲突以便归档备份")
+
+    # 4) 双机 LPT 测试分片权重配比
+    classes = ["ATests", "BTests", "CTests", "DTests"]
+    timings = {"ATests": 12.0, "BTests": 8.0, "CTests": 6.0, "DTests": 4.0}
+    r_cls, l_cls, r_w, l_w = client.partition_test_shards(classes, timings, remote_ratio=0.65)
+    equal(sorted(r_cls + l_cls), classes, "分片覆盖全部测试类且无遗漏重复")
+    check(r_w >= l_w and l_w > 0, "65:35 权重下母舰承担大头、本机并行分担（%.1f vs %.1f）" % (r_w, l_w))
+
+    # 5) 拔线离线时 utermctl offload 0 报错退回本机执行
+    proj_dir = os.path.join(root, "offline-proj")
+    os.makedirs(proj_dir, exist_ok=True)
+    env = dict(os.environ)
+    env["UTERM_STATE_DIR"] = os.path.join(root, "state")
+    env["UTERM_CONTROL_SOCKET"] = os.path.join(root, "unplugged-nonexistent.sock")
+    env["UTERM_NO_AUTOLAUNCH"] = "1"
+    proc = REAL_POPEN(
+        [sys.executable, CLIENT, "offload", "--dir", proj_dir, "--no-cas", "--", "echo", "fallback-ok"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    out_b, _ = proc.communicate(timeout=15)
+    parsed = json.loads(out_b.decode("utf-8"))
+    equal(proc.returncode, 0, "拔线离线时 offload 返回退出码 0")
+    equal((parsed.get("offload") or {}).get("mode"), "local", "拔线离线时 offload 自动退回 local 模式")
+    equal(((parsed.get("result") or {}).get("output") or "").strip(), "fallback-ok", "本机回退输出一致")
 
 
 if __name__ == "__main__":

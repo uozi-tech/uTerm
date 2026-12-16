@@ -85,11 +85,15 @@ final class ControlMacSessions: ControlRemoteMacs {
         let hosts = directory.macs.map { mac in
             let client = held[mac.id]?.client ?? directory.existingClient(macID: mac.id)
             let connected = client?.state == .connected
+            let linkGbps = (connected ? client?.rdmaLinkGbps : nil) ?? mac.rdmaLinkGbps
+            let rdmaActive: Bool? = connected ? (client?.isRDMAActive == true) : (mac.rdmaLinkGbps != nil ? true : nil)
             return ControlMacSnapshot(id: mac.id, name: mac.name, role: ControlMacRole.host,
                                       onLocalNetwork: mac.endpoint != nil,
                                       onRelay: mac.isOnRelay ? true : nil, connected: connected,
                                       path: connected ? client?.path?.label : nil,
-                                      supportsFiles: connected ? client?.supportsFiles : nil)
+                                      supportsFiles: connected ? client?.supportsFiles : nil,
+                                      rdmaActive: rdmaActive,
+                                      rdmaLinkGbps: linkGbps)
         }
         let current = session.flatMap { host?.controller(ofSession: $0)?.deviceID }
         let controllers = (host?.connectedControllers() ?? []).map { controller in

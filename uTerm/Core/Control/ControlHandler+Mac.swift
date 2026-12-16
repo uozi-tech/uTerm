@@ -335,6 +335,50 @@ extension ControlHandler {
             payload.timedOut = reply.timedOut
             return macResponse(request, message: reply.timedOut == true ? String(localized: "到时限也没有变化") : String(localized: "有变化：\(reply.names?.count ?? 0) 处"), payload)
 
+        case .macTreeManifest:
+            let sinkFD = ControlRequestContext.current?.takeFileDescriptor()
+            defer { if let sinkFD { Darwin.close(sinkFD) } }
+            var file = RemoteFileRequest(op: .treeManifest, path: request.path ?? "~")
+            file.exclude = arguments.exclude
+            file.limit = arguments.limit
+            file.options = arguments.options
+            file.acceptsCompression = true
+            let (reply, body) = try await send(file)
+            payload.path = reply.path
+            payload.count = reply.count
+            payload.truncated = reply.truncated
+            payload.bytes = Int64(body.count)
+            if let sinkFD {
+                _ = Darwin.ftruncate(sinkFD, 0)
+                try RemoteMacFileProvider.pwriteAll(sinkFD, body, at: 0)
+            } else {
+                payload.text = String(decoding: body, as: UTF8.self)
+            }
+            return macResponse(request, message: "\(reply.path ?? ""): \(reply.count ?? 0) entries", payload)
+
+        case .macBatchApply:
+            let target = try path(request)
+            let batchBody: Data
+            if let fd = ControlRequestContext.current?.takeFileDescriptor() {
+                defer { Darwin.close(fd) }
+                var info = Darwin.stat()
+                guard fstat(fd, &info) == 0 else {
+                    throw ControlFailure(code: .local_read_failed, message: "fstat batch fd failed")
+                }
+                batchBody = try RemoteMacFileProvider.preadAll(fd, at: 0, length: Int(info.st_size))
+            } else if let b64 = arguments.base64, let decoded = Data(base64Encoded: b64) {
+                batchBody = decoded
+            } else {
+                throw ControlFailure(code: .invalid_request, message: "mac-batch-apply requires batch fd or base64")
+            }
+            var file = RemoteFileRequest(op: .batchApply, path: target)
+            file.options = (arguments.options ?? []) + [RemoteFileOption.parents]
+            file.acceptsCompression = true
+            let (reply, _) = try await send(file, body: batchBody)
+            payload.path = reply.path
+            payload.count = reply.count
+            return macResponse(request, message: "applied \(reply.count ?? 0) items -> \(reply.path ?? target)", payload)
+
         case .macRun:
             return try await run(request, session, payload, send)
 
@@ -498,8 +542,10 @@ extension ControlHandler {
                 create.writeMode = request.force == true ? "overwrite" : "create"
                 _ = try await send(create, Data())
             }
+            var usedRDMABulk = false
             do {
                 if ranges == nil, await provider.tryBulkUpload(localFD: fd, remotePath: target, offset: 0, length: size) {
+                    usedRDMABulk = true
                     onPiece(RemoteMacTransfer.Range(offset: 0, length: size))
                 } else {
                     try await RemoteMacTransfer.upload(path: target, size: size, ranges: ranges, window: window, perform: perform,
@@ -509,9 +555,12 @@ extension ControlHandler {
             } catch let error as RemoteMacLocalFileError where error.direction == .read {
                 throw ControlFailure(code: .local_read_failed, message: error.message)
             }
-            let remote = try await stat(target, send).size
-            guard remote == size else {
-                throw ControlFailure(code: .operation_failed, message: String(localized: "\(target)：传完之后远端是 \(String(remote)) 字节，本地是 \(String(size)) 字节"))
+            // RDMA QP2 已在落盘完成后做完精确字节数与分块 SHA-256 双向核验，省掉一次多余的 TCP stat 往返。
+            if !usedRDMABulk {
+                let remote = try await stat(target, send).size
+                guard remote == size else {
+                    throw ControlFailure(code: .operation_failed, message: String(localized: "\(target)：传完之后远端是 \(String(remote)) 字节，本地是 \(String(size)) 字节"))
+                }
             }
         }
         let seconds = Date().timeIntervalSince(started)

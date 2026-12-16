@@ -140,6 +140,10 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
     case macWaitChange = "mac-wait-change"
     /// 那台设备给这台 Mac 开放了哪些目录（整台 Mac，还是几个共享文件夹）。
     case macShares = "mac-shares"
+    /// 工作区整树清单秒扫（LZFSE 压缩 NDJSON，供双机增量热镜像使用）。
+    case macTreeManifest = "mac-tree-manifest"
+    /// 工作区小文件批包原子同步（单次 RPC 落盘数百个小文件改动与删除）。
+    case macBatchApply = "mac-batch-apply"
 
     // 远程 Mac 的屏幕（computer use）：每次会话由用户在 uTerm 里点一次「允许」（`ControlScreenGrants`），
     // 不受「允许执行命令与写入」管。那台 Mac 要开着「允许远程桌面」。
@@ -183,7 +187,8 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .terminalSend, .terminalOpen,
              .relayImport, .providerRemove,
              .macRun, .macPut, .macMkdir, .macRm, .macRmdir, .macMv, .macChmod,
-             .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macTouch:
+             .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macTouch,
+             .macBatchApply:
             return true
         case .ping, .hosts, .hostKey, .keys, .quickCommands,
              .sftpLs, .sftpStat, .sftpCat, .sftpGet,
@@ -194,6 +199,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
              .disconnect,
              .macs, .macLs, .macStat, .macCat, .macGet, .macRead, .macGrep, .macFind, .macTree,
              .macHash, .macDu, .macDf, .macReadlink, .macXattr, .macWaitChange, .macShares,
+             .macTreeManifest,
              .macScreen, .macWindows, .macCursor, .macAct, .macRelease,
              .consoleHello, .consolePoll, .consolePost, .consoleFetch:
             return false
@@ -234,7 +240,7 @@ nonisolated public enum ControlAction: String, Codable, Sendable, CaseIterable {
         case .macs, .macRun, .macLs, .macStat, .macCat, .macGet, .macPut, .macMkdir, .macRm, .macRmdir,
              .macMv, .macChmod, .macRead, .macGrep, .macFind, .macTree, .macHash, .macDu, .macDf,
              .macWrite, .macEdit, .macPatch, .macCp, .macTrash, .macLn, .macReadlink, .macTouch,
-             .macXattr, .macWaitChange, .macShares,
+             .macXattr, .macWaitChange, .macShares, .macTreeManifest, .macBatchApply,
              .macScreen, .macWindows, .macCursor, .macAct, .macRelease:
             return .mac
         case .consoleHello, .consolePoll, .consolePost, .consoleFetch:
@@ -1304,6 +1310,7 @@ nonisolated public enum ControlProtocol {
     /// `terminal-wait` —— 一等就是几分钟，不能占着 `run` / `ping` 的名额。
     public static func occupiesLongLivedSlot(_ action: ControlAction) -> Bool {
         isTransfer(action) || action == .terminalWait || action == .macWaitChange || action == .macRun
+            || action == .macTreeManifest || action == .macBatchApply
             || action == .providerAdd || action == .providerWait
             || action == .consolePoll || action == .consoleFetch || action == .consolePost
     }
@@ -1474,6 +1481,8 @@ nonisolated public struct ControlMacArguments: Codable, Sendable, Equatable {
     public var screen: ControlMacScreenArguments?
     /// `mac-act`：做什么。
     public var act: ControlMacScreenAction?
+    /// `mac-batch-apply`：小批量二进制批包的 base64 编码（大批量优先走 `SCM_RIGHTS` 文件描述符）。
+    public var base64: String?
 
     public init(target: String? = nil) {
         self.target = target
@@ -1599,6 +1608,10 @@ nonisolated public struct ControlMacSnapshot: Codable, Sendable, Equatable {
     public var path: String?
     /// 连着时才知道：那台 Mac 上的 uTerm 支不支持文件访问。
     public var supportsFiles: Bool?
+    /// 雷电 RDMA 零拷贝数据面是否已激活（或 Bonjour 已发现雷电 RDMA 端口）。
+    public var rdmaActive: Bool?
+    /// 雷电 RDMA 协商或广播的链路速率（例如 40 / 80 Gbps）。
+    public var rdmaLinkGbps: Int?
 }
 
 nonisolated public struct ControlMacRoot: Codable, Sendable, Equatable {

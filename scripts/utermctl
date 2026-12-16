@@ -23,6 +23,7 @@ import plistlib
 import re
 import shlex
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -170,6 +171,21 @@ TRANSLATIONS = {
         "透過正在執行的 uTerm 使用其已儲存的主機執行指令、讀寫檔案、啟停轉送",
         "起動中の uTerm に保存されたホストでコマンドの実行、ファイルの読み書き、転送の開始・停止を行います",
         "실행 중인 uTerm에 저장된 호스트로 명령 실행, 파일 읽기·쓰기, 포워딩 시작·중지"),
+    "双机工作区热镜像、路径规范化与 Agent Worktree 沙箱池": (
+        "Dual-Mac workspace hot mirroring, canonical path setup, and Agent Worktree pool",
+        "雙機工作區熱鏡像、路徑規範化與 Agent Worktree 沙盒池",
+        "2 台の Mac 間のワークスペース同期、正規化パス、Agent Worktree プール",
+        "듀얼 Mac 워크스페이스 핫 미러링, 경로 정규화 및 Agent Worktree 풀"),
+    "雷电在位感知的算力卸载（在线走远端 Mac + 共享 CAS 缓存，拔线自动本机执行）": (
+        "Thunderbolt-aware compute offload (runs on remote Mac with shared CAS cache when linked, falls back locally when unplugged)",
+        "雷電在位感知的算力卸載（在線走遠端 Mac + 共享 CAS 快取，拔線自動本機執行）",
+        "Thunderbolt 接続検知型のビルドオフロード（接続時はリモート Mac + 共有 CAS、切断時はローカル実行）",
+        "Thunderbolt 연결 감지형 연산 오프로드(연결 시 원격 Mac + 공유 CAS 캐시, 분리 시 로컬 실행)"),
+    "双机按历史耗时权重并联分片运行 XCTest 测试套件": (
+        "Run XCTest suites in parallel shards across local and remote Macs weighted by historical duration",
+        "雙機按歷史耗時權重並聯分片執行 XCTest 測試套件",
+        "履歴時間に基づく重み付けでローカルとリモート Mac に XCTest を並列シャーディング実行します",
+        "이전 실행 시간 가중치에 따라 로컬 및 원격 Mac에서 XCTest를 병렬 샤딩 실행합니다"),
     "新建一台主机（不收密码与私钥：密码在 uTerm 里填，私钥引用密钥管理里已有的）": (
         "Create a host (no passwords or private keys here: enter the password in uTerm, or reference a key already in Key Manager)",
         "新增一台主機（不收密碼與私密金鑰：密碼在 uTerm 裡填，私密金鑰引用金鑰管理裡已有的）",
@@ -2230,6 +2246,7 @@ def build_parser():
     # --- mac ---
     add("macs", _("列出配对过的 Mac（经远控链路访问它们的文件、跑命令，不需要 SSH）"))
     build_mac_parser(sub, shared)
+    build_compute_dock_parser(sub, shared)
 
     return parser
 
@@ -2563,8 +2580,8 @@ def host_spec(args):
 
 
 def resolved_action(args):
-    """把 `sftp ls` / `forward list` / `terminal read` 拼成协议里的 kebab action。"""
-    for group in ("hosts", "sftp", "forward", "terminal", "relay", "provider", "mac"):
+    """把 `sftp ls` / `forward list` / `terminal read` / `workspace sync` 拼成协议里的 kebab action。"""
+    for group in ("hosts", "sftp", "forward", "terminal", "relay", "provider", "mac", "workspace"):
         leaf = getattr(args, group + "_action", None)
         if args.action == group and leaf:
             return "%s-%s" % (group, leaf)
@@ -4558,6 +4575,1128 @@ def render(response, fmt, args):
     return render_table(header, rows) if fmt == "table" else render_csv(header, rows)
 
 
+# ---------------------------------------------------------------------------
+# 雷电 5 跨机算力底座：workspace（租约热镜像 + Worktree 沙箱池）/ offload / shard-test
+# ---------------------------------------------------------------------------
+
+WORKSPACE_SKIP_DIRS = frozenset({
+    ".git", ".svn", ".hg", "node_modules", ".build", "build", "DerivedData", "Index.noindex",
+    "Pods", "__pycache__", ".venv", "venv", ".gradle", ".next", "dist", "target", ".cache",
+    ".uterm", ".uterm-sync",
+})
+UTB1_MAGIC = b"UTB1"
+UTB1_OP_WRITE = 1
+UTB1_OP_MKDIR = 2
+UTB1_OP_REMOVE = 3
+UTB1_OP_SYMLINK = 4
+BATCH_SMALL_FILE_LIMIT = 1024 * 1024      # >= 1 MiB 单文件走 6.5+ GB/s RDMA QP2 v2 直传
+BATCH_STREAM_MAX_BYTES = 1800 * 1024      # 单次 batchApply 未压缩流上限（LZFSE 压后远小于 4 MiB）
+
+
+def build_compute_dock_parser(sub, shared):
+    ws = sub.add_parser("workspace", parents=[shared],
+                        help=_("双机工作区热镜像、路径规范化与 Agent Worktree 沙箱池"))
+    ws_sub = ws.add_subparsers(dest="workspace_action", required=True)
+
+    p = ws_sub.add_parser("init", parents=[shared],
+                          help="初始化双机规范化工作区 (/Users/Shared/Workspace) 与首次同步")
+    p.add_argument("local", nargs="?", default=".", help="本地工作区目录（默认当前目录）")
+    p.add_argument("--mac", "-M", help="目标算力母舰 Mac（缺省自动选雷电 RDMA 在线的配对 Mac）")
+    p.add_argument("--canonical-root", default="/Users/Shared/Workspace", help="双机统一的规范化根目录")
+    p.add_argument("--exclude", action="append", default=[], help="额外排除的通配符，可重复")
+
+    p = ws_sub.add_parser("sync", parents=[shared],
+                          help="执行租约制三向增量对账同步（双端冲突零丢失自动归档）")
+    p.add_argument("local", nargs="?", default=".", help="本地工作区目录（默认当前目录）")
+    p.add_argument("--mac", "-M", help="目标算力母舰 Mac")
+    p.add_argument("--direction", choices=("auto", "up", "down"), default="auto",
+                   help="同步方向（默认 auto 三向对账）")
+    p.add_argument("--prefer", choices=("local", "remote"), default="local",
+                   help="双端同改冲突时保留哪一侧（另一侧自动归档至 .uterm/conflicts/）")
+    p.add_argument("--exclude", action="append", default=[], help="额外排除的通配符，可重复")
+    p.add_argument("--dry-run", action="store_true", help="仅对账预览变更与冲突，不落盘")
+    p.add_argument("--watch", action="store_true", help="常驻监听变更并毫秒级热镜像，拔线自动挂起")
+    p.add_argument("--interval", type=float, default=0.2, help="--watch 轮询间隔秒数（默认 0.2）")
+
+    p = ws_sub.add_parser("status", parents=[shared],
+                          help="查看当前工作区的配对母舰、雷电 RDMA 速率与待同步状态")
+    p.add_argument("local", nargs="?", default=".", help="本地工作区目录（默认当前目录）")
+    p.add_argument("--mac", "-M", help="目标算力母舰 Mac")
+
+    p = ws_sub.add_parser("spawn-agent", parents=[shared],
+                          help="在母舰上基于 APFS 写时复制秒开独立 Git Worktree 沙箱")
+    p.add_argument("--repo", default=".", help="本地 Git 仓库路径（默认当前目录）")
+    p.add_argument("--mac", "-M", help="目标算力母舰 Mac")
+    p.add_argument("--branch", "-b", required=True, help="为该 Agent 任务创建或切换的分支名")
+    p.add_argument("--command", "-c", help="创建 Worktree 后立即在沙箱内执行的命令")
+
+    p = sub.add_parser("offload", parents=[shared],
+                       help=_("雷电在位感知的算力卸载（在线走远端 Mac + 共享 CAS 缓存，拔线自动本机执行）"))
+    p.add_argument("--mac", "-M", help="目标算力母舰 Mac（缺省优先选雷电 RDMA 在线的 Mac）")
+    p.add_argument("--dir", default=".", help="项目工作目录（默认当前目录）")
+    p.add_argument("--pull", action="append", default=[],
+                   help="执行成功后经 RDMA 拉回本机的相对路径（文件或目录），可重复")
+    p.add_argument("--no-sync", action="store_true", help="跳过执行前的增量源码同步")
+    p.add_argument("--no-cas", dest="cas", action="store_false", default=True,
+                   help="不自动注入 Xcode 27+ LLVM CAS 编译缓存环境变量")
+    p.add_argument("--require-rdma", action="store_true",
+                   help="仅当雷电 RDMA 激活时才卸载，否则直接走本机")
+    p.add_argument("--timeout", type=int, default=300, help="远端静默超时（秒），默认 300")
+    p.add_argument("--max-duration", type=int, default=7200, help="远端总时长上限（秒），默认 7200")
+    p.add_argument("--command", "-c", help="要执行的整串 shell 命令")
+    p.add_argument("argv", nargs="*", help="-- 之后的命令与参数")
+
+    p = sub.add_parser("shard-test", parents=[shared],
+                       help=_("双机按历史耗时权重并联分片运行 XCTest 测试套件"))
+    p.add_argument("--mac", "-M", help="目标算力母舰 Mac（拔线离线时自动退回本机全量运行）")
+    p.add_argument("--dir", default=".", help="工程根目录（默认当前目录）")
+    p.add_argument("--project", help=".xcodeproj 路径（缺省自动探测当前目录）")
+    p.add_argument("--scheme", default="uTerm", help="Xcode Scheme 名（默认 uTerm）")
+    p.add_argument("--target", default="uTermTests", help="测试 Target 名与目录（默认 uTermTests）")
+    p.add_argument("--destination", default="platform=macOS,arch=arm64", help="xcodebuild destination")
+    p.add_argument("--remote-ratio", type=float, default=0.65,
+                   help="分配给远端母舰的测试耗时权重比例（0..1，默认 0.65）")
+    p.add_argument("--only", action="append", default=[],
+                   help="限定参与分片的 TestClass（如 RemoteMacDesktopTests），可重复")
+    p.add_argument("--dry-run", action="store_true", help="仅打印双机分片计划与预计权重，不执行测试")
+
+
+def uterm_state_dir():
+    root = os.environ.get("UTERM_STATE_DIR") or os.path.expanduser("~/.uterm")
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
+def load_json_file(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return default
+
+
+def save_json_atomic(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.tmp-%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(obj, handle, ensure_ascii=False, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def canonical_workspace_path(local_dir, canonical_root="/Users/Shared/Workspace"):
+    """把 `/Users/Jacky/Workspace/foo/bar` 或 `/Users/jacky/Workspace/foo/bar` 统一映射为
+    `/Users/Shared/Workspace/foo/bar`，彻底消除双机用户名大小写差异导致的编译缓存失配。"""
+    abs_local = os.path.abspath(os.path.expanduser(local_dir))
+    norm_root = canonical_root.rstrip("/")
+    if abs_local == norm_root or abs_local.startswith(norm_root + "/"):
+        return abs_local
+    m = re.match(r"^/Users/[^/]+/Workspace(?:/(.*))?$", abs_local)
+    if m:
+        rel = m.group(1) or ""
+        return (norm_root + "/" + rel).rstrip("/") if rel else norm_root
+    return norm_root + "/" + os.path.basename(abs_local)
+
+
+def workspace_registry_path():
+    return os.path.join(uterm_state_dir(), "workspaces.json")
+
+
+def resolve_registered_workspace(local_dir):
+    abs_local = os.path.abspath(os.path.expanduser(local_dir))
+    reg = load_json_file(workspace_registry_path(), {"workspaces": []})
+    best = None
+    for entry in reg.get("workspaces") or []:
+        root = entry.get("localPath") or ""
+        if abs_local == root or abs_local.startswith(root.rstrip("/") + "/"):
+            if best is None or len(root) > len(best.get("localPath") or ""):
+                best = entry
+    if best:
+        rel = os.path.relpath(abs_local, best["localPath"])
+        rel = "" if rel == "." else rel.replace(os.sep, "/")
+        remote = best["canonicalPath"].rstrip("/") + ("/" + rel if rel else "")
+        return best, abs_local, remote
+    canonical = canonical_workspace_path(abs_local)
+    return None, abs_local, canonical
+
+
+def discover_compute_mac(preferred=None, require_rdma=False):
+    """非破坏性探测可用的算力母舰 Mac；uTerm 未启动或已拔线离线时静默返回 None。"""
+    try:
+        resp = send_request(new_request("macs"))
+    except SystemExit:
+        return None
+    except OSError:
+        return None
+    if not resp.get("ok"):
+        return None
+    macs = [m for m in ((resp.get("mac") or {}).get("macs") or [])
+            if (m.get("role") or "host") == "host"]
+    if not macs:
+        return None
+
+    chosen = None
+    if preferred:
+        needle = preferred.strip()
+        exact = [m for m in macs if m.get("id") == needle or m.get("name") == needle]
+        ci = [m for m in macs if (m.get("id") or "").lower() == needle.lower()
+              or (m.get("name") or "").lower() == needle.lower()]
+        pref = [m for m in macs if (m.get("id") or "").lower().startswith(needle.lower())
+                or (m.get("name") or "").lower().startswith(needle.lower())]
+        candidates = exact or ci or (pref if len(pref) == 1 else [])
+        chosen = candidates[0] if candidates else None
+    else:
+        online = [m for m in macs if m.get("rdmaActive") or m.get("connected") or m.get("onLocalNetwork")]
+        if online:
+            online.sort(key=lambda m: (
+                bool(m.get("rdmaActive")),
+                int(m.get("rdmaLinkGbps") or 0),
+                bool(m.get("connected")),
+                bool(m.get("onLocalNetwork")),
+            ), reverse=True)
+            chosen = online[0]
+
+    if chosen is None:
+        return None
+    reachable = bool(chosen.get("rdmaActive") or chosen.get("connected")
+                     or chosen.get("onLocalNetwork") or chosen.get("onRelay"))
+    if not reachable:
+        return None
+    if require_rdma and not chosen.get("rdmaActive"):
+        return None
+    return chosen
+
+
+def encode_utb1_batches(ops, max_bytes=BATCH_STREAM_MAX_BYTES):
+    """将批操作打包为 1..N 个 `UTB1` 二进制流（与 Swift `RemoteFileBatchCodec` 严格对齐）。
+    每项 op 为 `(kind_u8, rel_path, mode_u32, mtime_ns_i64, payload_bytes)`。"""
+    batches = []
+    cur_records = []
+    cur_bytes = 8
+
+    for kind, rel_path, mode, mtime_ns, payload in ops:
+        p_bytes = rel_path.encode("utf-8")
+        data = payload or b""
+        rec = (struct.pack(">BIqH", int(kind), int(mode) & 0o7777, int(mtime_ns), len(p_bytes))
+               + p_bytes + struct.pack(">I", len(data)) + data)
+        if cur_records and cur_bytes + len(rec) > max_bytes:
+            batches.append(UTB1_MAGIC + struct.pack(">I", len(cur_records)) + b"".join(cur_records))
+            cur_records = []
+            cur_bytes = 8
+        cur_records.append(rec)
+        cur_bytes += len(rec)
+
+    if cur_records:
+        batches.append(UTB1_MAGIC + struct.pack(">I", len(cur_records)) + b"".join(cur_records))
+    return batches
+
+
+def scan_local_workspace_manifest(root, exclude_patterns=None):
+    """扫描本地工作树，返回 `{rel_path: {"k": "f"|"d"|"l", "s": size, "t": mtime_ns, "m": mode, "l": link}}`。"""
+    entries = {}
+    if not os.path.isdir(root):
+        return entries
+
+    def is_excluded(rel, name):
+        for pat in exclude_patterns or []:
+            if fnmatch.fnmatch(rel if "/" in pat else name, pat):
+                return True
+        return False
+
+    def walk_dir(abs_dir, rel_prefix):
+        try:
+            names = sorted(os.listdir(abs_dir))
+        except OSError:
+            return
+        for name in names:
+            if name.startswith(".uterm-"):
+                continue
+            rel = name if not rel_prefix else rel_prefix + "/" + name
+            if rel == ".claude/worktrees" or is_excluded(rel, name):
+                continue
+            full = os.path.join(abs_dir, name)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            mode = st.st_mode & 0o7777
+            mtime_ns = int(st.st_mtime_ns)
+            if os.path.islink(full):
+                try:
+                    target = os.readlink(full)
+                except OSError:
+                    continue
+                entries[rel] = {"k": "l", "s": int(st.st_size), "t": mtime_ns, "m": mode, "l": target}
+            elif os.path.isdir(full):
+                if name in WORKSPACE_SKIP_DIRS:
+                    continue
+                entries[rel] = {"k": "d", "s": 0, "t": mtime_ns, "m": mode}
+                walk_dir(full, rel)
+            elif os.path.isfile(full):
+                entries[rel] = {"k": "f", "s": int(st.st_size), "t": mtime_ns, "m": mode}
+
+    walk_dir(root, "")
+    return entries
+
+
+def fetch_remote_workspace_manifest(mac_id, remote_root, exclude_patterns=None):
+    """单次 LZFSE 压缩 RPC 拉取远端整棵工作区清单；目录不存在时返回 `({}, True, None)`。"""
+    mac_arg = {"target": mac_id}
+    if exclude_patterns:
+        mac_arg["exclude"] = list(exclude_patterns)
+    with tempfile.TemporaryFile() as tmp:
+        req = new_request("mac-tree-manifest", mac=mac_arg, path=remote_root)
+        resp = send_with_retry(lambda previous: send_request(req, fd=tmp.fileno()))
+        if not resp.get("ok"):
+            if resp.get("code") == "file_not_found":
+                return {}, True, None
+            return None, False, resp
+        tmp.seek(0)
+        raw = tmp.read().decode("utf-8", "replace")
+    if not raw:
+        raw = ((resp.get("mac") or {}).get("text")) or ""
+    manifest = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        rec = json.loads(line)
+        rel = rec["p"]
+        item = {"k": rec["k"], "s": int(rec.get("s") or 0),
+                "t": int(rec.get("t") or 0), "m": int(rec.get("m") or 0o644)}
+        if rec.get("l") is not None:
+            item["l"] = rec["l"]
+        if rec.get("h") is not None:
+            item["h"] = rec["h"]
+        manifest[rel] = item
+    return manifest, False, None
+
+
+def entry_same(a, b):
+    if a is None or b is None:
+        return a is b
+    if a.get("k") != b.get("k"):
+        return False
+    kind = a.get("k")
+    if kind == "d":
+        return True
+    if kind == "l":
+        return a.get("l") == b.get("l")
+    if int(a.get("s") or 0) != int(b.get("s") or 0):
+        return False
+    # 允许文件传输后秒级或微秒截断容差（<= 1 ms 视为同一时间戳）
+    return abs(int(a.get("t") or 0) - int(b.get("t") or 0)) <= 1_000_000
+
+
+def compute_three_way_plan(local_map, remote_map, base_map, direction="auto", prefer="local"):
+    """纯函数三向对账，返回 `{"push": [...], "pull": [...], "delete_remote": [...], "delete_local": [...], "conflicts": [...]}`。"""
+    plan = {"push": [], "pull": [], "delete_remote": [], "delete_local": [], "conflicts": []}
+    all_paths = sorted(set(local_map) | set(remote_map) | set(base_map))
+
+    if direction == "up":
+        for rel in all_paths:
+            loc, rem = local_map.get(rel), remote_map.get(rel)
+            if loc is not None and not entry_same(loc, rem):
+                plan["push"].append(rel)
+            elif loc is None and rem is not None:
+                plan["delete_remote"].append(rel)
+        return plan
+
+    if direction == "down":
+        for rel in all_paths:
+            loc, rem = local_map.get(rel), remote_map.get(rel)
+            if rem is not None and not entry_same(loc, rem):
+                plan["pull"].append(rel)
+            elif rem is None and loc is not None:
+                plan["delete_local"].append(rel)
+        return plan
+
+    for rel in all_paths:
+        loc = local_map.get(rel)
+        rem = remote_map.get(rel)
+        base = base_map.get(rel)
+        if entry_same(loc, rem):
+            continue
+        loc_changed = not entry_same(loc, base)
+        rem_changed = not entry_same(rem, base)
+
+        if loc_changed and not rem_changed:
+            if loc is None:
+                if rem is not None:
+                    plan["delete_remote"].append(rel)
+            else:
+                plan["push"].append(rel)
+        elif rem_changed and not loc_changed:
+            if rem is None:
+                if loc is not None:
+                    plan["delete_local"].append(rel)
+            else:
+                plan["pull"].append(rel)
+        else:
+            # 双边离线同时改了同一路径（或首次无基线且双边内容不同）
+            if loc is not None and rem is not None and loc.get("k") == "d" and rem.get("k") == "d":
+                continue
+            plan["conflicts"].append({"path": rel, "winner": prefer,
+                                      "localExists": loc is not None, "remoteExists": rem is not None})
+            if prefer == "remote":
+                if rem is None:
+                    plan["delete_local"].append(rel)
+                else:
+                    plan["pull"].append(rel)
+            else:
+                if loc is None:
+                    plan["delete_remote"].append(rel)
+                else:
+                    plan["push"].append(rel)
+    return plan
+
+
+def manifest_cache_path(local_dir, mac_id, remote_root):
+    key = hashlib.sha256(("%s|%s|%s" % (local_dir, mac_id, remote_root)).encode("utf-8")).hexdigest()[:16]
+    return os.path.join(uterm_state_dir(), "manifests", key + ".json")
+
+
+def mac_put_single_file(mac_id, local_file, remote_file):
+    st = os.stat(local_file)
+    with open(local_file, "rb") as handle:
+        req = new_request("mac-put", mac={"target": mac_id}, path=remote_file, force=True)
+        resp = send_with_retry(lambda previous: send_request(req, fd=handle.fileno()))
+    if not resp.get("ok"):
+        return resp
+    mac_req = new_request("mac-touch", mac={"target": mac_id, "seconds": float(st.st_mtime)}, path=remote_file)
+    send_request(mac_req)
+    return resp
+
+
+def mac_get_single_file(mac_id, remote_file, local_file, mtime_ns=None, mode=0o644):
+    os.makedirs(os.path.dirname(local_file), exist_ok=True)
+    tmp = "%s.uterm-dl-%d" % (local_file, os.getpid())
+    try:
+        with open(tmp, "wb+") as handle:
+            req = new_request("mac-get", mac={"target": mac_id}, path=remote_file)
+            resp = send_with_retry(lambda previous: send_request(req, fd=handle.fileno()))
+        if not resp.get("ok"):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            return resp
+        os.chmod(tmp, mode & 0o7777)
+        if mtime_ns:
+            os.utime(tmp, ns=(int(mtime_ns), int(mtime_ns)))
+        os.replace(tmp, local_file)
+        return resp
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return {"ok": False, "code": "local_write_failed", "message": str(exc)}
+
+
+def reconcile_workspace(local_dir, mac_id, remote_root, direction="auto", prefer="local",
+                        exclude=None, dry_run=False):
+    t0 = time.time()
+    os.makedirs(local_dir, exist_ok=True)
+    local_map = scan_local_workspace_manifest(local_dir, exclude)
+    remote_map, remote_missing, err = fetch_remote_workspace_manifest(mac_id, remote_root, exclude)
+    if err is not None:
+        return err
+
+    m_path = manifest_cache_path(local_dir, mac_id, remote_root)
+    base_map = {} if remote_missing else load_json_file(m_path, {}).get("entries", {})
+    plan = compute_three_way_plan(local_map, remote_map, base_map, direction=direction, prefer=prefer)
+
+    # 内容哈希二次去假阳：双边大小相同但 mtime 不同时若 sha256 一致，免传且不计入冲突！
+    if not dry_run and (plan["conflicts"] or plan["push"]):
+        still_conflicts = []
+        for c in plan["conflicts"]:
+            rel = c["path"]
+            loc, rem = local_map.get(rel), remote_map.get(rel)
+            if loc and rem and loc.get("k") == "f" and rem.get("k") == "f" and loc["s"] == rem["s"]:
+                h_resp = send_request(new_request("mac-hash", mac={"target": mac_id},
+                                                  path=remote_join(remote_root, rel)))
+                r_sha = ((h_resp.get("mac") or {}).get("sha256") or "").lower()
+                if h_resp.get("ok") and r_sha and local_sha256(os.path.join(local_dir, rel)) == r_sha:
+                    if rel in plan["push"]:
+                        plan["push"].remove(rel)
+                    if rel in plan["pull"]:
+                        plan["pull"].remove(rel)
+                    continue
+            still_conflicts.append(c)
+        plan["conflicts"] = still_conflicts
+
+    summary = {
+        "localPath": local_dir,
+        "remotePath": remote_root,
+        "macID": mac_id,
+        "direction": direction,
+        "pushed": len(plan["push"]),
+        "pulled": len(plan["pull"]),
+        "deletedRemote": len(plan["delete_remote"]),
+        "deletedLocal": len(plan["delete_local"]),
+        "conflicts": plan["conflicts"],
+        "dryRun": bool(dry_run),
+    }
+    if dry_run:
+        summary["durationMs"] = int((time.time() - t0) * 1000)
+        return {"id": None, "ok": True, "code": "ok",
+                "message": "预览：推 %d · 拉 %d · 远删 %d · 本删 %d · 冲突 %d" % (
+                    summary["pushed"], summary["pulled"], summary["deletedRemote"],
+                    summary["deletedLocal"], len(summary["conflicts"])),
+                "workspace": summary}
+
+    # 冲突零丢失保护：在覆盖任何一侧之前，先把被覆盖侧的原始文件完整归档到 `.uterm/conflicts/<stamp>/`
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    conflict_backup_dir = os.path.join(local_dir, ".uterm", "conflicts", stamp)
+    for c in plan["conflicts"]:
+        rel = c["path"]
+        backup_target = os.path.join(conflict_backup_dir, rel)
+        if c["winner"] == "local" and c["remoteExists"] and remote_map.get(rel, {}).get("k") == "f":
+            mac_get_single_file(mac_id, remote_join(remote_root, rel), backup_target)
+            c["archivedAt"] = backup_target
+        elif c["winner"] == "remote" and c["localExists"]:
+            src = os.path.join(local_dir, rel)
+            if os.path.isfile(src):
+                os.makedirs(os.path.dirname(backup_target), exist_ok=True)
+                with open(src, "rb") as rf, open(backup_target, "wb") as wf:
+                    wf.write(rf.read())
+                c["archivedAt"] = backup_target
+
+    # 1) 推送到远端（小文件/目录/删除合并进 UTB1 批流；>= 1 MiB 大文件走 6.5+ GB/s RDMA QP2 v2）
+    batch_ops = []
+    large_pushes = []
+    # 先删深层路径，再建浅层目录/写文件
+    for rel in sorted(plan["delete_remote"], key=lambda p: p.count("/"), reverse=True):
+        batch_ops.append((UTB1_OP_REMOVE, rel, 0, 0, b""))
+    for rel in plan["push"]:
+        item = local_map[rel]
+        full = os.path.join(local_dir, rel)
+        if item["k"] == "d":
+            batch_ops.append((UTB1_OP_MKDIR, rel, item["m"], item["t"], b""))
+        elif item["k"] == "l":
+            batch_ops.append((UTB1_OP_SYMLINK, rel, item["m"], item["t"], item["l"].encode("utf-8")))
+        elif item["k"] == "f":
+            if item["s"] >= BATCH_SMALL_FILE_LIMIT:
+                large_pushes.append(rel)
+            else:
+                with open(full, "rb") as handle:
+                    data = handle.read()
+                batch_ops.append((UTB1_OP_WRITE, rel, item["m"], item["t"], data))
+
+    for blob in encode_utb1_batches(batch_ops):
+        with tempfile.TemporaryFile() as tmp:
+            tmp.write(blob)
+            tmp.flush()
+            tmp.seek(0)
+            req = new_request("mac-batch-apply", mac={"target": mac_id}, path=remote_root)
+            resp = send_with_retry(lambda previous: send_request(req, fd=tmp.fileno()))
+            if not resp.get("ok"):
+                return resp
+
+    if large_pushes:
+        send_request(new_request("mac-mkdir", mac={"target": mac_id, "options": ["parents"]}, path=remote_root))
+    for rel in large_pushes:
+        r_file = remote_join(remote_root, rel)
+        parent = os.path.dirname(r_file)
+        if parent and parent != remote_root:
+            send_request(new_request("mac-mkdir", mac={"target": mac_id, "options": ["parents"]}, path=parent))
+        resp = mac_put_single_file(mac_id, os.path.join(local_dir, rel), r_file)
+        if not resp.get("ok"):
+            return resp
+
+    # 2) 从远端拉取到本地
+    for rel in sorted(plan["delete_local"], key=lambda p: p.count("/"), reverse=True):
+        target = os.path.join(local_dir, rel)
+        try:
+            if os.path.islink(target) or os.path.isfile(target):
+                os.unlink(target)
+            elif os.path.isdir(target):
+                import shutil
+                shutil.rmtree(target)
+        except OSError:
+            pass
+
+    for rel in plan["pull"]:
+        rem = remote_map[rel]
+        dst = os.path.join(local_dir, rel)
+        if rem["k"] == "d":
+            os.makedirs(dst, exist_ok=True)
+        elif rem["k"] == "l":
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            os.symlink(rem.get("l") or "", dst)
+        elif rem["k"] == "f":
+            resp = mac_get_single_file(mac_id, remote_join(remote_root, rel), dst,
+                                       mtime_ns=rem.get("t"), mode=rem.get("m") or 0o644)
+            if not resp.get("ok"):
+                return resp
+
+    # 保存更新后的三向基线
+    final_local = scan_local_workspace_manifest(local_dir, exclude)
+    save_json_atomic(m_path, {
+        "localPath": local_dir,
+        "remotePath": remote_root,
+        "macID": mac_id,
+        "updatedAt": time.time(),
+        "entries": final_local,
+    })
+    summary["durationMs"] = int((time.time() - t0) * 1000)
+    summary["totalTracked"] = len(final_local)
+    return {
+        "id": None,
+        "ok": True,
+        "code": "ok",
+        "message": "工作区已同步（推 %d · 拉 %d · 冲突 %d，耗时 %d ms）" % (
+            summary["pushed"], summary["pulled"], len(summary["conflicts"]), summary["durationMs"]),
+        "workspace": summary,
+    }
+
+
+def ensure_local_canonical_symlink(local_dir, canonical_path):
+    """非破坏性建立本地规范化软链（例如 `/Users/Shared/Workspace/uozi/uTerm -> /Users/Jacky/Workspace/uozi/uTerm`），
+    不移动原目录，避免打断正在运行的 IDE 或 Git Worktrees。"""
+    if os.path.abspath(local_dir) == os.path.abspath(canonical_path):
+        return True, None
+    try:
+        if os.path.lexists(canonical_path):
+            if os.path.realpath(canonical_path) == os.path.realpath(local_dir):
+                return True, None
+            return False, "规范化路径已存在且指向不同目录：%s" % canonical_path
+        os.makedirs(os.path.dirname(canonical_path), exist_ok=True)
+        os.symlink(local_dir, canonical_path)
+        return True, None
+    except OSError as exc:
+        return False, str(exc)
+
+
+def do_workspace(args, action):
+    if action == "workspace-init":
+        local_dir = os.path.abspath(os.path.expanduser(args.local))
+        if not os.path.isdir(local_dir):
+            fail("本地工作区目录不存在：%s" % local_dir)
+        mac = discover_compute_mac(args.mac)
+        if mac is None:
+            fail("未找到在线的配对算力母舰 Mac（请确认雷电/局域网连接或使用 -M 指定）")
+        canonical = canonical_workspace_path(local_dir, args.canonical_root)
+        linked, link_note = ensure_local_canonical_symlink(local_dir, canonical)
+        # 在母舰建立规范化目录、CAS 共享编译缓存池与 Agent Worktrees 根目录
+        cas_dir = args.canonical_root.rstrip("/") + "/.uterm/cas-cache"
+        wt_root = args.canonical_root.rstrip("/") + "/.worktrees"
+        init_cmd = "mkdir -p %s %s %s" % (
+            shlex.quote(canonical), shlex.quote(cas_dir), shlex.quote(wt_root))
+        r_init = send_request(new_request("mac-run", mac={"target": mac["id"]}, command=init_cmd))
+        if not r_init.get("ok"):
+            return r_init
+
+        reg_path = workspace_registry_path()
+        reg = load_json_file(reg_path, {"workspaces": []})
+        entries = [w for w in (reg.get("workspaces") or []) if w.get("localPath") != local_dir]
+        entries.append({
+            "localPath": local_dir,
+            "canonicalPath": canonical,
+            "canonicalRoot": args.canonical_root.rstrip("/"),
+            "macID": mac["id"],
+            "macName": mac["name"],
+            "exclude": list(args.exclude or []),
+        })
+        save_json_atomic(reg_path, {"workspaces": entries})
+
+        sync_resp = reconcile_workspace(local_dir, mac["id"], canonical,
+                                        direction="auto", exclude=args.exclude)
+        if not sync_resp.get("ok"):
+            return sync_resp
+        sync_resp["workspace"]["canonicalLinked"] = linked
+        if link_note:
+            sync_resp["workspace"]["canonicalLinkNote"] = link_note
+        sync_resp["workspace"]["macName"] = mac["name"]
+        sync_resp["workspace"]["rdmaActive"] = bool(mac.get("rdmaActive"))
+        sync_resp["workspace"]["rdmaLinkGbps"] = mac.get("rdmaLinkGbps")
+        return sync_resp
+
+    if action == "workspace-status":
+        reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
+        preferred = args.mac or (reg_entry or {}).get("macID")
+        mac = discover_compute_mac(preferred)
+        status = {
+            "localPath": local_dir,
+            "canonicalPath": remote_dir,
+            "registered": reg_entry is not None,
+            "canonicalLinkReady": (os.path.exists(remote_dir)
+                                   and os.path.realpath(remote_dir) == os.path.realpath(local_dir)),
+            "online": mac is not None,
+            "macID": (mac or reg_entry or {}).get("id") or (reg_entry or {}).get("macID"),
+            "macName": (mac or reg_entry or {}).get("name") or (reg_entry or {}).get("macName"),
+            "rdmaActive": bool((mac or {}).get("rdmaActive")),
+            "rdmaLinkGbps": (mac or {}).get("rdmaLinkGbps"),
+        }
+        if mac is not None:
+            preview = reconcile_workspace(local_dir, mac["id"], remote_dir,
+                                          direction="auto",
+                                          exclude=(reg_entry or {}).get("exclude"),
+                                          dry_run=True)
+            if preview.get("ok"):
+                status["pending"] = preview.get("workspace")
+        return {"id": None, "ok": True, "code": "ok",
+                "message": ("在线（%s%s）" % (
+                    status["macName"],
+                    " · ⚡ RDMA %sG" % status["rdmaLinkGbps"] if status["rdmaActive"] and status["rdmaLinkGbps"]
+                    else (" · ⚡ RDMA" if status["rdmaActive"] else "")
+                )) if status["online"] else "离线（当前使用本机独立模式）",
+                "workspace": status}
+
+    if action == "workspace-sync":
+        reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
+        preferred = args.mac or (reg_entry or {}).get("macID")
+        excludes = list((reg_entry or {}).get("exclude") or []) + list(args.exclude or [])
+        if not args.watch:
+            mac = discover_compute_mac(preferred)
+            if mac is None:
+                return {"id": None, "ok": False, "code": "connect_failed",
+                        "message": "算力母舰离线，热镜像已跳过（本机 APFS 可正常独立工作）"}
+            return reconcile_workspace(local_dir, mac["id"], remote_dir,
+                                       direction=args.direction, prefer=args.prefer,
+                                       exclude=excludes, dry_run=args.dry_run)
+        # 常驻监听热镜像：检测到拔线自动休眠等待，重连自动三向对账追平
+        last_sig = None
+        cycles = 0
+        while True:
+            mac = discover_compute_mac(preferred)
+            if mac is None:
+                last_sig = None
+                time.sleep(max(1.0, args.interval))
+                continue
+            cur_map = scan_local_workspace_manifest(local_dir, excludes)
+            sig = hash(tuple((k, v["k"], v["s"], v["t"]) for k, v in sorted(cur_map.items())))
+            if sig != last_sig:
+                resp = reconcile_workspace(local_dir, mac["id"], remote_dir,
+                                           direction=args.direction, prefer=args.prefer,
+                                           exclude=excludes, dry_run=False)
+                last_sig = sig
+                cycles += 1
+                sys.stderr.write(terminal_safe(resp.get("message") or "") + "\n")
+                sys.stderr.flush()
+            time.sleep(max(0.05, args.interval))
+
+    if action == "workspace-spawn-agent":
+        reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.repo)
+        preferred = args.mac or (reg_entry or {}).get("macID")
+        mac = discover_compute_mac(preferred)
+        if mac is None:
+            fail("算力母舰离线，无法在母舰创建 Agent Worktree")
+        # 先把工作区和最新 Git 对象包同步过去
+        sync_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="up",
+                                        exclude=(reg_entry or {}).get("exclude"))
+        if not sync_resp.get("ok"):
+            return sync_resp
+        git_dir = os.path.join(local_dir, ".git")
+        if os.path.exists(git_dir):
+            with tempfile.NamedTemporaryFile(suffix=".bundle", delete=False) as btmp:
+                bundle_local = btmp.name
+            try:
+                b_proc = subprocess.run(["git", "-C", local_dir, "bundle", "create", bundle_local, "--all"],
+                                        capture_output=True, text=True)
+                if b_proc.returncode == 0:
+                    remote_bundle = remote_dir.rstrip("/") + "/.uterm-sync.bundle"
+                    put_r = mac_put_single_file(mac["id"], bundle_local, remote_bundle)
+                    if put_r.get("ok"):
+                        init_git = (
+                            "set -e; cd %s; "
+                            "if [ ! -d .git ]; then git init -q; fi; "
+                            "git bundle unbundle %s >/dev/null 2>&1 || true; "
+                            "HEAD_REF=$(git bundle list-heads %s | awk '$2 == \"HEAD\" {print $1; exit}'); "
+                            "if [ -n \"$HEAD_REF\" ]; then git update-ref HEAD \"$HEAD_REF\" || true; fi; "
+                            "rm -f %s"
+                        ) % (shlex.quote(remote_dir), shlex.quote(remote_bundle),
+                             shlex.quote(remote_bundle), shlex.quote(remote_bundle))
+                        send_request(new_request("mac-run", mac={"target": mac["id"]}, command=init_git))
+            finally:
+                try:
+                    os.unlink(bundle_local)
+                except OSError:
+                    pass
+
+        canonical_root = (reg_entry or {}).get("canonicalRoot") or "/Users/Shared/Workspace"
+        safe_branch = re.sub(r"[^A-Za-z0-9._-]+", "-", args.branch).strip("-") or "agent"
+        wt_path = "%s/.worktrees/%s-%s" % (canonical_root.rstrip("/"),
+                                           os.path.basename(local_dir), safe_branch)
+        wt_cmd = (
+            "set -e; mkdir -p %s; cd %s; "
+            "git worktree prune >/dev/null 2>&1 || true; "
+            "if [ -d %s ]; then cd %s && git checkout -B %s; "
+            "else git worktree add -B %s %s; fi"
+        ) % (shlex.quote(os.path.dirname(wt_path)), shlex.quote(remote_dir),
+             shlex.quote(wt_path), shlex.quote(wt_path), shlex.quote(args.branch),
+             shlex.quote(args.branch), shlex.quote(wt_path))
+        if args.command:
+            wt_cmd += " && cd %s && (%s)" % (shlex.quote(wt_path), args.command)
+        run_resp = send_request(new_request("mac-run", mac={"target": mac["id"]},
+                                            command=wt_cmd, timeoutSeconds=300, maxDurationSeconds=3600))
+        if not run_resp.get("ok"):
+            return run_resp
+        run_resp["worktree"] = {
+            "macID": mac["id"],
+            "macName": mac["name"],
+            "branch": args.branch,
+            "worktreePath": wt_path,
+            "sourceRepo": remote_dir,
+        }
+        return run_resp
+    fail("未知 workspace 子命令：%s" % action)
+
+
+def cas_env_exports(cas_dir):
+    return {
+        "COMPILATION_CACHE_ENABLE_CACHING": "YES",
+        "LLVM_CAS_PATH": cas_dir,
+        "SCCACHE_DIR": cas_dir + "-sccache",
+    }
+
+
+def pull_remote_artifact(mac_id, remote_root, local_root, rel_item):
+    rel_clean = rel_item.strip("/")
+    r_target = remote_join(remote_root, rel_clean)
+    l_target = os.path.join(local_root, rel_clean)
+    st_resp = send_request(new_request("mac-stat", mac={"target": mac_id}, path=r_target))
+    if not st_resp.get("ok"):
+        return st_resp
+    kind = ((st_resp.get("stat") or {}).get("kind")) or "file"
+    if kind != "directory":
+        return mac_get_single_file(mac_id, r_target, l_target)
+    # 目录（如 .app 包）：在母舰用 tar 打成单文件包 → 经 6.5+ GB/s RDMA QP2 v2 直传 → 本地解包
+    tmp_remote_tar = "/tmp/uterm-pull-%s.tar" % uuid.uuid4().hex[:10]
+    pack_cmd = "tar -C %s -cf %s %s" % (
+        shlex.quote(os.path.dirname(r_target)), shlex.quote(tmp_remote_tar),
+        shlex.quote(os.path.basename(r_target)))
+    p_resp = send_request(new_request("mac-run", mac={"target": mac_id}, command=pack_cmd))
+    if not p_resp.get("ok"):
+        return p_resp
+    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as ltmp:
+        local_tar = ltmp.name
+    try:
+        dl = mac_get_single_file(mac_id, tmp_remote_tar, local_tar)
+        send_request(new_request("mac-rm", mac={"target": mac_id}, path=tmp_remote_tar))
+        if not dl.get("ok"):
+            return dl
+        os.makedirs(os.path.dirname(l_target), exist_ok=True)
+        if os.path.exists(l_target):
+            import shutil
+            shutil.rmtree(l_target)
+        u_proc = subprocess.run(["tar", "-C", os.path.dirname(l_target), "-xf", local_tar],
+                                capture_output=True, text=True)
+        if u_proc.returncode != 0:
+            return {"ok": False, "code": "local_write_failed", "message": u_proc.stderr.strip()}
+        return {"ok": True, "code": "ok"}
+    finally:
+        try:
+            os.unlink(local_tar)
+        except OSError:
+            pass
+
+
+def do_offload(args):
+    cmd = command_string(args)
+    reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.dir)
+    preferred = args.mac or (reg_entry or {}).get("macID")
+    mac = discover_compute_mac(preferred, require_rdma=args.require_rdma)
+    t0 = time.time()
+
+    # 已拔线或母舰不可达：0 报错无缝退回本机原地执行
+    if mac is None:
+        env = dict(os.environ)
+        if args.cas:
+            local_cas = os.path.expanduser("~/Library/Caches/uTerm/cas-local")
+            os.makedirs(local_cas, exist_ok=True)
+            env.update(cas_env_exports(local_cas))
+        proc = subprocess.run(cmd, shell=True, cwd=local_dir, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        dur = int((time.time() - t0) * 1000)
+        ok = proc.returncode == 0
+        return {
+            "id": None,
+            "ok": ok,
+            "code": "ok" if ok else "nonzero_exit",
+            "message": "本机回退执行完成（退出码 %d，%d ms）" % (proc.returncode, dur),
+            "offload": {"mode": "local", "reason": "thunderbolt_peer_offline"},
+            "result": {
+                "host": "local",
+                "hostID": "local",
+                "exitCode": proc.returncode,
+                "durationMs": dur,
+                "output": proc.stdout,
+                "timedOut": False,
+                "truncated": False,
+            },
+        }
+
+    sync_ms = 0
+    if not args.no_sync:
+        s0 = time.time()
+        s_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="up",
+                                     exclude=(reg_entry or {}).get("exclude"))
+        if not s_resp.get("ok"):
+            return s_resp
+        sync_ms = int((time.time() - s0) * 1000)
+
+    remote_cmd = cmd
+    if args.cas:
+        canonical_root = (reg_entry or {}).get("canonicalRoot") or "/Users/Shared/Workspace"
+        cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
+        exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
+        remote_cmd = "mkdir -p %s && export %s && %s" % (shlex.quote(cas_dir), exports, cmd)
+
+    run_resp = send_request(new_request(
+        "mac-run",
+        mac={"target": mac["id"]},
+        path=remote_dir,
+        command=remote_cmd,
+        timeoutSeconds=args.timeout,
+        maxDurationSeconds=args.max_duration,
+        maxLines=2000,
+        maxBytes=1048576,
+    ))
+    pulled = []
+    if run_resp.get("ok") and ((run_resp.get("result") or {}).get("exitCode") == 0):
+        for item in args.pull or []:
+            pr = pull_remote_artifact(mac["id"], remote_dir, local_dir, item)
+            if not pr.get("ok"):
+                return pr
+            pulled.append(item)
+
+    run_resp["offload"] = {
+        "mode": "remote",
+        "macID": mac["id"],
+        "macName": mac["name"],
+        "rdmaActive": bool(mac.get("rdmaActive")),
+        "rdmaLinkGbps": mac.get("rdmaLinkGbps"),
+        "remotePath": remote_dir,
+        "syncDurationMs": sync_ms,
+        "pulled": pulled,
+    }
+    return run_resp
+
+
+def render_offload_human(response):
+    off = response.get("offload") or {}
+    res = response.get("result") or {}
+    tag = ("⚡ %s%s" % (off.get("macName"),
+                       " (%sG RDMA)" % off["rdmaLinkGbps"] if off.get("rdmaActive") and off.get("rdmaLinkGbps") else "")
+           if off.get("mode") == "remote" else "💻 本机回退")
+    head = "-- %s · exit=%s · %s ms" % (human_safe(tag), res.get("exitCode"), res.get("durationMs"))
+    out = res.get("output") or ""
+    return Payload((head + "\n" + out).rstrip("\n"))
+
+
+def discover_xctest_classes(local_dir, target_name, only_filter=None):
+    if only_filter:
+        return sorted({c.split("/")[-1] for c in only_filter if c.strip()})
+    target_dir = os.path.join(local_dir, target_name)
+    if not os.path.isdir(target_dir):
+        return []
+    pat = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*Tests)\s*:")
+    classes = set()
+    for cur, dirs, files in os.walk(target_dir):
+        dirs[:] = [d for d in dirs if d not in WORKSPACE_SKIP_DIRS]
+        for fname in files:
+            if not fname.endswith(".swift"):
+                continue
+            try:
+                with open(os.path.join(cur, fname), "r", encoding="utf-8", errors="ignore") as f:
+                    for m in pat.finditer(f.read()):
+                        classes.add(m.group(1))
+            except OSError:
+                continue
+    return sorted(classes)
+
+
+def partition_test_shards(classes, timing_map, remote_ratio=0.65):
+    """按历史耗时 Longest-Processing-Time 贪心装箱，将测试类按 `remote_ratio : (1 - remote_ratio)` 分配到双机。"""
+    ratio = min(0.95, max(0.05, float(remote_ratio)))
+    weighted = [(cls, max(0.05, float(timing_map.get(cls, 1.0)))) for cls in classes]
+    weighted.sort(key=lambda item: (-item[1], item[0]))
+    remote_list, local_list = [], []
+    remote_load, local_load = 0.0, 0.0
+    for cls, cost in weighted:
+        # 比较归一化负载：load / target_share
+        if (remote_load / ratio) <= (local_load / (1.0 - ratio)):
+            remote_list.append(cls)
+            remote_load += cost
+        else:
+            local_list.append(cls)
+            local_load += cost
+    return sorted(remote_list), sorted(local_list), round(remote_load, 3), round(local_load, 3)
+
+
+def parse_xctest_output_timings(output):
+    suite_re = re.compile(
+        r"Test Suite '([^']+Tests)' (passed|failed) at [^\n]+\n\s*Executed (\d+) tests?, with (\d+) failures? [^\n]*in ([0-9.]+) ")
+    timings = {}
+    executed = 0
+    failures = 0
+    for m in suite_re.finditer(output or ""):
+        cls = m.group(1).split(".")[-1]
+        executed += int(m.group(3))
+        failures += int(m.group(4))
+        timings[cls] = float(m.group(5))
+    return timings, executed, failures
+
+
+def do_shard_test(args):
+    reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.dir)
+    classes = discover_xctest_classes(local_dir, args.target, args.only)
+    if not classes:
+        fail("在 %s/%s 下未找到任何 XCTestCase 测试类" % (local_dir, args.target))
+
+    timings_path = os.path.join(uterm_state_dir(), "test-timings.json")
+    timings = load_json_file(timings_path, {})
+    preferred = args.mac or (reg_entry or {}).get("macID")
+    mac = discover_compute_mac(preferred)
+
+    if mac is None:
+        remote_classes, local_classes = [], list(classes)
+        remote_w, local_w = 0.0, sum(float(timings.get(c, 1.0)) for c in classes)
+    else:
+        remote_classes, local_classes, remote_w, local_w = partition_test_shards(
+            classes, timings, args.remote_ratio)
+
+    if args.dry_run:
+        return {
+            "id": None,
+            "ok": True,
+            "code": "ok",
+            "message": "分片计划：母舰 %d 个类（权重 %.2fs）· 本机 %d 个类（权重 %.2fs）" % (
+                len(remote_classes), remote_w, len(local_classes), local_w),
+            "shards": {
+                "online": mac is not None,
+                "macName": (mac or {}).get("name"),
+                "remoteRatio": args.remote_ratio,
+                "remoteClasses": remote_classes,
+                "localClasses": local_classes,
+                "remoteWeight": remote_w,
+                "localWeight": local_w,
+            },
+        }
+
+    project = args.project
+    if not project:
+        projs = sorted(f for f in os.listdir(local_dir) if f.endswith(".xcodeproj"))
+        if not projs:
+            fail("未找到 .xcodeproj，请用 --project 指定")
+        project = projs[0]
+
+    def build_xc_cmd(cls_list, derived_path):
+        parts = [
+            "xcodebuild", "test",
+            "-project", project,
+            "-scheme", args.scheme,
+            "-destination", args.destination,
+            "-derivedDataPath", derived_path,
+            "-disableAutomaticPackageResolution",
+            "-skipPackageUpdates",
+        ]
+        for c in cls_list:
+            parts.append("-only-testing:%s/%s" % (args.target, c))
+        return shlex.join(parts)
+
+    t0 = time.time()
+    if mac is not None and remote_classes:
+        s_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="up",
+                                     exclude=(reg_entry or {}).get("exclude"))
+        if not s_resp.get("ok"):
+            return s_resp
+
+    results = {}
+
+    def run_remote_shard():
+        if not remote_classes or mac is None:
+            results["remote"] = {"ok": True, "exitCode": 0, "durationMs": 0, "output": ""}
+            return
+        canonical_root = (reg_entry or {}).get("canonicalRoot") or "/Users/Shared/Workspace"
+        r_dd = canonical_root.rstrip("/") + "/.uterm/DerivedData-shard"
+        cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
+        exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
+        rcmd = "mkdir -p %s && export %s && %s" % (
+            shlex.quote(cas_dir), exports, build_xc_cmd(remote_classes, r_dd))
+        r = send_request(new_request("mac-run", mac={"target": mac["id"]}, path=remote_dir,
+                                     command=rcmd, timeoutSeconds=600, maxDurationSeconds=7200,
+                                     maxLines=4000, maxBytes=1048576))
+        res = r.get("result") or {}
+        results["remote"] = {
+            "ok": bool(r.get("ok")) and res.get("exitCode") == 0,
+            "exitCode": res.get("exitCode", -1),
+            "durationMs": res.get("durationMs", 0),
+            "output": res.get("output") or r.get("message") or "",
+        }
+
+    def run_local_shard():
+        if not local_classes:
+            results["local"] = {"ok": True, "exitCode": 0, "durationMs": 0, "output": ""}
+            return
+        l0 = time.time()
+        l_dd = os.path.join(local_dir, "build", "DerivedData-local-shard")
+        env = dict(os.environ)
+        local_cas = os.path.expanduser("~/Library/Caches/uTerm/cas-local")
+        os.makedirs(local_cas, exist_ok=True)
+        env.update(cas_env_exports(local_cas))
+        proc = subprocess.run(build_xc_cmd(local_classes, l_dd), shell=True, cwd=local_dir, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        results["local"] = {
+            "ok": proc.returncode == 0,
+            "exitCode": proc.returncode,
+            "durationMs": int((time.time() - l0) * 1000),
+            "output": proc.stdout,
+        }
+
+    t_rem = threading.Thread(target=run_remote_shard)
+    t_loc = threading.Thread(target=run_local_shard)
+    t_rem.start()
+    t_loc.start()
+    t_rem.join()
+    t_loc.join()
+
+    wall_ms = int((time.time() - t0) * 1000)
+    r_timings, r_exec, r_fail = parse_xctest_output_timings(results["remote"]["output"])
+    l_timings, l_exec, l_fail = parse_xctest_output_timings(results["local"]["output"])
+    timings.update(r_timings)
+    timings.update(l_timings)
+    save_json_atomic(timings_path, timings)
+
+    both_ok = results["remote"]["ok"] and results["local"]["ok"]
+    return {
+        "id": None,
+        "ok": both_ok,
+        "code": "ok" if both_ok else "nonzero_exit",
+        "message": "双机分片测试%s：共 %d 项（失败 %d），总墙钟 %d ms（母舰 %d ms ∥ 本机 %d ms）" % (
+            "通过" if both_ok else "失败",
+            r_exec + l_exec,
+            r_fail + l_fail,
+            wall_ms,
+            results["remote"]["durationMs"],
+            results["local"]["durationMs"],
+        ),
+        "shards": {
+            "mode": "dual_mac" if (mac is not None and remote_classes) else "local_fallback",
+            "macName": (mac or {}).get("name"),
+            "wallDurationMs": wall_ms,
+            "totalExecuted": r_exec + l_exec,
+            "totalFailures": r_fail + l_fail,
+            "remote": dict(results["remote"], classes=remote_classes, executed=r_exec, failures=r_fail),
+            "local": dict(results["local"], classes=local_classes, executed=l_exec, failures=l_fail),
+        },
+    }
+
+
+def render_shard_test_human(response):
+    sh = response.get("shards") or {}
+    lines = [human_safe("-- " + (response.get("message") or ""))]
+    for side in ("remote", "local"):
+        info = sh.get(side) or {}
+        if info and not info.get("ok", True):
+            lines.append("== %s FAILED (exit=%s) ==" % (side, info.get("exitCode")))
+            lines.append((info.get("output") or "")[-4000:])
+    return Payload("\n".join(lines))
+
+
 def main():
     args = build_parser().parse_args()
     fmt = getattr(args, "format", "json")
@@ -4595,6 +5734,26 @@ def main():
     if action == "provider-add":
         response = add_provider(args)
         emit(render(response, fmt, args))
+        return exit_code_for(response)
+    if action.startswith("workspace-") or action in ("offload", "shard-test"):
+        try:
+            if action.startswith("workspace-"):
+                response = do_workspace(args, action)
+            elif action == "offload":
+                response = do_offload(args)
+            else:
+                response = do_shard_test(args)
+        except SystemExit:
+            raise
+        except BaseException as raised:      # noqa: BLE001
+            response = {"id": None, "ok": False, "code": "local_failure",
+                        "message": "%s: %s" % (type(raised).__name__, raised)}
+        if fmt != "json" and action == "offload" and isinstance(response.get("result"), dict):
+            emit(render_offload_human(response))
+        elif fmt != "json" and action == "shard-test" and isinstance(response.get("shards"), dict):
+            emit(render_shard_test_human(response))
+        else:
+            emit(as_json(response))
         return exit_code_for(response)
     request = make_mac_request(args) if action.startswith("mac-") else make_request(args)
     response = send_request(request)

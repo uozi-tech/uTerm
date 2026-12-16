@@ -5,6 +5,7 @@
 #include <compression.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <infiniband/verbs.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -13,6 +14,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -41,12 +44,16 @@ enum {
     RDMA_MAX_MR_SEGMENTS = 5,
     RDMA_MAX_FRAME_BYTES = 64 * 1024 * 1024,
     RDMA_BULK_CHUNK_BYTES = 1024 * 1024,
-    RDMA_BULK_SLOTS = 3,
+    RDMA_BULK_MR_COUNT = 2,
+    RDMA_BULK_SLOTS_PER_MR = 15,
+    RDMA_BULK_SLOTS = RDMA_BULK_MR_COUNT * RDMA_BULK_SLOTS_PER_MR, // 30 MiB in-flight DMA window (2 x 15 MiB MRs)
+    RDMA_BULK_ACK_SLOTS = 64,
     RDMA_BULK_ACK_BYTES = 64,
     // B2: Parallel lossless LZ4_RAW strip packing (single 15 MiB MR < 15.625 MiB hardware limit)
     RDMA_FRAME_FLAG_LZ4_PACKED = (1U << 0),
-    // Capability flags exchanged on QP0 PING/PONG so newer senders stay raw against older receivers
+    // Capability flags exchanged on QP0 PING/PONG so newer senders stay compatible with older receivers
     RDMA_CAP_LZ4_PACKED = (1U << 0),
+    RDMA_CAP_BULK_MERKLE_V2 = (1U << 1),
     RDMA_LZ4_MIN_STRIPS = 4,
     RDMA_LZ4_MAX_PACKED_STRIPS = 15,
     RDMA_LZ4_MAX_PACKED_BYTES = 15 * 1024 * 1024,
@@ -141,6 +148,7 @@ struct UTermRDMASession {
     bool is_sender;
     bool connected;
     bool peer_supports_lz4;
+    bool peer_supports_bulk_v2;
     atomic_bool closed;
     uint32_t strip_bytes;
     uint64_t max_mr_bytes;
@@ -160,14 +168,14 @@ struct UTermRDMASession {
     uint8_t port_num;
     uint8_t gid_index;
 
-    // QP2 bulk file transfer resources (isolated from QP0/QP1 video)
+    // QP2 bulk file transfer resources (isolated from QP0/QP1 video; 2 x 15 MiB MRs = 30 MiB window)
     struct ibv_cq *bulk_tx_cq;
     struct ibv_cq *bulk_rx_cq;
     struct ibv_qp *bulk_qp;
     bool bulk_connected;
     uint32_t bulk_chunk_bytes;
-    uint8_t *bulk_buf;
-    struct ibv_mr *bulk_mr;
+    uint8_t *bulk_bufs[RDMA_BULK_MR_COUNT];
+    struct ibv_mr *bulk_mrs[RDMA_BULK_MR_COUNT];
     uint8_t *bulk_ack_buf;
     struct ibv_mr *bulk_ack_mr;
     pthread_mutex_t bulk_state_mutex;
@@ -1117,6 +1125,7 @@ static void *sender_ctrl_rx_thread_main(void *arg) {
                 memset(&pong, 0, sizeof(pong));
                 pong.magic = RDMA_PKT_MAGIC;
                 pong.type = RDMA_PKT_PONG;
+                pong.flags = RDMA_CAP_LZ4_PACKED | RDMA_CAP_BULK_MERKLE_V2;
                 pong.sequence = pkt.sequence;
                 pong.capture_nanos = pkt.capture_nanos;
                 if (send_ctrl_packet(s, &pong) != 0) {
@@ -1158,11 +1167,14 @@ static void *receiver_thread_main(void *arg) {
         if (rc > 0) {
             last_activity = now_ns();
             if (pkt.type == RDMA_PKT_PING) {
+                if ((pkt.flags & RDMA_CAP_BULK_MERKLE_V2) != 0) {
+                    s->peer_supports_bulk_v2 = true;
+                }
                 RDMACtrlPacket pong;
                 memset(&pong, 0, sizeof(pong));
                 pong.magic = RDMA_PKT_MAGIC;
                 pong.type = RDMA_PKT_PONG;
-                pong.flags = RDMA_CAP_LZ4_PACKED;
+                pong.flags = RDMA_CAP_LZ4_PACKED | RDMA_CAP_BULK_MERKLE_V2;
                 pong.sequence = pkt.sequence;
                 pong.capture_nanos = pkt.capture_nanos;
                 if (send_ctrl_packet(s, &pong) != 0) {
@@ -1397,31 +1409,41 @@ UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
     s->local_ctrl_psn = arc4random() & 0x00FFFFFFU;
     s->local_pixel_psn = arc4random() & 0x00FFFFFFU;
 
-    // Optional QP2 (bulk file transfer): best-effort so desktop QP0/QP1 always works even if QP2 is unavailable.
-    s->bulk_tx_cq = ibv_create_cq(s->ctx, 64, NULL, NULL, 0);
-    s->bulk_rx_cq = ibv_create_cq(s->ctx, 64, NULL, NULL, 0);
+    // Optional QP2 (bulk file transfer): 2 x 15 MiB MRs (30 MiB window), best-effort so QP0/QP1 video always works.
+    s->bulk_tx_cq = ibv_create_cq(s->ctx, 128, NULL, NULL, 0);
+    s->bulk_rx_cq = ibv_create_cq(s->ctx, 128, NULL, NULL, 0);
     if (s->bulk_tx_cq && s->bulk_rx_cq) {
         memset(&qia, 0, sizeof(qia));
         qia.send_cq = s->bulk_tx_cq;
         qia.recv_cq = s->bulk_rx_cq;
-        qia.cap.max_send_wr = 64;
-        qia.cap.max_recv_wr = 64;
+        qia.cap.max_send_wr = 128;
+        qia.cap.max_recv_wr = 128;
         qia.cap.max_send_sge = 1;
         qia.cap.max_recv_sge = 1;
         qia.qp_type = IBV_QPT_UC;
         s->bulk_qp = ibv_create_qp(s->pd, &qia);
     }
     if (s->bulk_qp) {
-        size_t bulk_bytes = (size_t)RDMA_BULK_SLOTS * RDMA_BULK_CHUNK_BYTES;
-        size_t bulk_ack_bytes = page_size;
-        if (posix_memalign((void **)&s->bulk_buf, page_size, bulk_bytes) == 0 &&
-            posix_memalign((void **)&s->bulk_ack_buf, page_size, bulk_ack_bytes) == 0) {
-            memset(s->bulk_buf, 0, bulk_bytes);
+        size_t per_mr_bytes = (size_t)RDMA_BULK_SLOTS_PER_MR * RDMA_BULK_CHUNK_BYTES; // 15 MiB (<= 15.625 MiB max_mr_size)
+        size_t bulk_ack_bytes = page_size; // 16 KiB >= 64 * 64 B
+        bool mrs_ok = true;
+        for (int m = 0; m < RDMA_BULK_MR_COUNT; m++) {
+            if (posix_memalign((void **)&s->bulk_bufs[m], page_size, per_mr_bytes) != 0) {
+                mrs_ok = false;
+                break;
+            }
+            memset(s->bulk_bufs[m], 0, per_mr_bytes);
+            s->bulk_mrs[m] = ibv_reg_mr(s->pd, s->bulk_bufs[m], per_mr_bytes, IBV_ACCESS_LOCAL_WRITE);
+            if (!s->bulk_mrs[m]) {
+                mrs_ok = false;
+                break;
+            }
+        }
+        if (mrs_ok && posix_memalign((void **)&s->bulk_ack_buf, page_size, bulk_ack_bytes) == 0) {
             memset(s->bulk_ack_buf, 0, bulk_ack_bytes);
-            s->bulk_mr = ibv_reg_mr(s->pd, s->bulk_buf, bulk_bytes, IBV_ACCESS_LOCAL_WRITE);
             s->bulk_ack_mr = ibv_reg_mr(s->pd, s->bulk_ack_buf, bulk_ack_bytes, IBV_ACCESS_LOCAL_WRITE);
         }
-        if (s->bulk_mr && s->bulk_ack_mr && transition_qp_to_init(s->bulk_qp, s->port_num) == 0) {
+        if (mrs_ok && s->bulk_ack_mr && transition_qp_to_init(s->bulk_qp, s->port_num) == 0) {
             s->bulk_chunk_bytes = RDMA_BULK_CHUNK_BYTES;
             s->local_bulk_psn = arc4random() & 0x00FFFFFFU;
             out_local->bulk_qpn = s->bulk_qp->qp_num;
@@ -1429,9 +1451,11 @@ UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
             out_local->bulk_chunk_bytes = s->bulk_chunk_bytes;
         } else {
             if (s->bulk_ack_mr) { ibv_dereg_mr(s->bulk_ack_mr); s->bulk_ack_mr = NULL; }
-            if (s->bulk_mr) { ibv_dereg_mr(s->bulk_mr); s->bulk_mr = NULL; }
             free(s->bulk_ack_buf); s->bulk_ack_buf = NULL;
-            free(s->bulk_buf); s->bulk_buf = NULL;
+            for (int m = 0; m < RDMA_BULK_MR_COUNT; m++) {
+                if (s->bulk_mrs[m]) { ibv_dereg_mr(s->bulk_mrs[m]); s->bulk_mrs[m] = NULL; }
+                free(s->bulk_bufs[m]); s->bulk_bufs[m] = NULL;
+            }
             ibv_destroy_qp(s->bulk_qp); s->bulk_qp = NULL;
         }
     }
@@ -1503,6 +1527,7 @@ int uterm_rdma_session_connect(UTermRDMASessionRef s,
         memset(&ping, 0, sizeof(ping));
         ping.magic = RDMA_PKT_MAGIC;
         ping.type = RDMA_PKT_PING;
+        ping.flags = RDMA_CAP_LZ4_PACKED | RDMA_CAP_BULK_MERKLE_V2;
         ping.sequence = seq++;
         int rc = send_ctrl_packet(s, &ping);
         if (rc != 0) {
@@ -1520,6 +1545,7 @@ int uterm_rdma_session_connect(UTermRDMASessionRef s,
             }
             if (prc > 0 && reply.type == RDMA_PKT_PONG) {
                 s->peer_supports_lz4 = (reply.flags & RDMA_CAP_LZ4_PACKED) != 0;
+                s->peer_supports_bulk_v2 = (reply.flags & RDMA_CAP_BULK_MERKLE_V2) != 0;
                 // Probe succeeded: launch dedicated host QP0 RX thread for credits, ACK, RTT PONG, and sub-ms input.
                 if (pthread_create(&s->sender_ctrl_thread, NULL, sender_ctrl_rx_thread_main, s) != 0) {
                     set_err(err_buf, err_len, "failed to start RDMA host ctrl RX thread");
@@ -2050,6 +2076,16 @@ static int pwrite_exact(int fd, const uint8_t *buf, size_t len, uint64_t offset)
     return 0;
 }
 
+static inline uint8_t *bulk_slot_ptr(UTermRDMASessionRef s, uint32_t slot) {
+    uint32_t mr_idx = slot / RDMA_BULK_SLOTS_PER_MR;
+    uint32_t sub = slot % RDMA_BULK_SLOTS_PER_MR;
+    return s->bulk_bufs[mr_idx] + (size_t)sub * (size_t)s->bulk_chunk_bytes;
+}
+
+static inline struct ibv_mr *bulk_slot_mr(UTermRDMASessionRef s, uint32_t slot) {
+    return s->bulk_mrs[slot / RDMA_BULK_SLOTS_PER_MR];
+}
+
 int uterm_rdma_bulk_prepare_receive(UTermRDMASessionRef s,
                                     int fd,
                                     uint64_t offset,
@@ -2083,8 +2119,9 @@ int uterm_rdma_bulk_prepare_receive(UTermRDMASessionRef s,
     uint64_t num_chunks = (length + chunk - 1) / chunk;
     uint64_t initial = num_chunks < RDMA_BULK_SLOTS ? num_chunks : RDMA_BULK_SLOTS;
     for (uint64_t i = 0; i < initial; i++) {
-        uint8_t *slot_buf = s->bulk_buf + (size_t)(i % RDMA_BULK_SLOTS) * (size_t)chunk;
-        if (post_recv_buf(s->bulk_qp, s->bulk_mr, slot_buf, (uint32_t)chunk, 0x5000ULL | (i % RDMA_BULK_SLOTS)) != 0) {
+        uint32_t slot = (uint32_t)(i % RDMA_BULK_SLOTS);
+        if (post_recv_buf(s->bulk_qp, bulk_slot_mr(s, slot), bulk_slot_ptr(s, slot),
+                          (uint32_t)chunk, 0x5000ULL | slot) != 0) {
             close(dup_fd);
             s->bulk_connected = false;
             pthread_mutex_unlock(&s->bulk_state_mutex);
@@ -2120,6 +2157,7 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
     memset(out_result, 0, sizeof(*out_result));
 
     int fd = -1;
+    uint64_t start_offset = 0;
     uint64_t cur_offset = 0;
     uint64_t remaining = 0;
     uint64_t total_len = 0;
@@ -2134,7 +2172,8 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
         return -ENOENT;
     }
     fd = s->bulk_rx_fd;
-    cur_offset = s->bulk_rx_offset;
+    start_offset = s->bulk_rx_offset;
+    cur_offset = start_offset;
     remaining = s->bulk_rx_length;
     total_len = s->bulk_rx_length;
     num_chunks = s->bulk_rx_num_chunks;
@@ -2144,18 +2183,134 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
     s->bulk_rx_fd = -1;
     pthread_mutex_unlock(&s->bulk_state_mutex);
 
+    bool use_parallel = s->peer_supports_bulk_v2 || num_chunks == 1;
+    uint8_t (*chunk_digests)[CC_SHA256_DIGEST_LENGTH] = NULL;
+    if (use_parallel) {
+        chunk_digests = calloc((size_t)num_chunks, CC_SHA256_DIGEST_LENGTH);
+        if (!chunk_digests) use_parallel = false;
+    }
+
+    // Direct-to-PageCache mmap(MAP_SHARED) fast path: pre-allocate APFS extents first so disk-full cannot SIGBUS.
+    void *dst_map = MAP_FAILED;
+    size_t dst_map_len = 0;
+    uint8_t *dst_ptr = NULL;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        uint64_t end_off = start_offset + total_len;
+        bool space_ready = ((uint64_t)st.st_size >= end_off);
+        if (!space_ready) {
+            uint64_t need_extra = end_off - (uint64_t)st.st_size;
+            fstore_t fst = { F_ALLOCATECONTIG | F_ALLOCATEALL, F_PEOFPOSMODE, 0, (off_t)need_extra, 0 };
+            if (fcntl(fd, F_PREALLOCATE, &fst) != 0) {
+                fst.fst_flags = F_ALLOCATEALL;
+                (void)fcntl(fd, F_PREALLOCATE, &fst);
+            }
+            if (fst.fst_bytesalloc >= (off_t)need_extra && ftruncate(fd, (off_t)end_off) == 0) {
+                space_ready = true;
+            }
+        }
+        if (space_ready) {
+            size_t page_sz = (size_t)getpagesize();
+            uint64_t map_off = (start_offset / page_sz) * page_sz;
+            size_t lead = (size_t)(start_offset - map_off);
+            dst_map_len = lead + (size_t)total_len;
+            dst_map = mmap(NULL, dst_map_len, PROT_WRITE, MAP_FILE | MAP_SHARED, fd, (off_t)map_off);
+            if (dst_map != MAP_FAILED) {
+                (void)madvise(dst_map, dst_map_len, MADV_SEQUENTIAL);
+                dst_ptr = (uint8_t *)dst_map + lead;
+            }
+        }
+    }
+
     uint64_t per_chunk_timeout_ns = (uint64_t)(timeout_ms > 0 ? timeout_ms : 5000) * 1000000ULL;
     CC_SHA256_CTX sha;
-    CC_SHA256_Init(&sha);
+    if (!use_parallel) {
+        CC_SHA256_Init(&sha);
+    }
+
+    _Atomic int *slot_done = calloc(RDMA_BULK_SLOTS, sizeof(_Atomic int));
+    __block _Atomic int worker_err = 0;
+    dispatch_group_t io_group = dispatch_group_create();
+    dispatch_queue_t io_queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
 
     uint64_t received = 0;
+    uint64_t acks_sent = 0;
     uint32_t ack_tx_cursor = 0;
-    int rc = 0;
+    uint32_t ack_tx_inflight = 0;
+    int rc = slot_done ? 0 : -ENOMEM;
     uint64_t deadline = now_ns() + per_chunk_timeout_ns;
 
-    while (received < num_chunks && !atomic_load(&s->closed) && !atomic_load(&s->bulk_rx_cancelled)) {
-        struct ibv_wc wc;
-        int n = ibv_poll_cq(s->bulk_rx_cq, 1, &wc);
+    while (rc == 0 && (received < num_chunks || acks_sent < num_chunks) &&
+           !atomic_load(&s->closed) && !atomic_load(&s->bulk_rx_cancelled)) {
+        int werr = atomic_load_explicit(&worker_err, memory_order_relaxed);
+        if (werr != 0) {
+            rc = werr;
+            set_err(err_buf, err_len, "pwrite failed (%d)", werr);
+            break;
+        }
+
+        // Reclaim completed 64 B ACK TX CQEs without blocking.
+        while (ack_tx_inflight > 0) {
+            struct ibv_wc twcs[16];
+            int tn = ibv_poll_cq(s->bulk_tx_cq, 16, twcs);
+            if (tn < 0) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "QP2 ACK TX poll error");
+                break;
+            }
+            if (tn == 0) break;
+            for (int i = 0; i < tn; i++) {
+                if (twcs[i].status != IBV_WC_SUCCESS) {
+                    rc = -EIO;
+                    set_err(err_buf, err_len, "QP2 ACK TX completion error");
+                    break;
+                }
+                if (ack_tx_inflight > 0) ack_tx_inflight--;
+            }
+            if (rc != 0) break;
+        }
+        if (rc != 0) break;
+
+        // Repost freed RX slots and emit non-blocking pipelined Credit ACKs.
+        for (uint32_t sl = 0; sl < RDMA_BULK_SLOTS && ack_tx_inflight < RDMA_BULK_ACK_SLOTS; sl++) {
+            if (atomic_load_explicit(&slot_done[sl], memory_order_acquire) == 0) continue;
+            atomic_store_explicit(&slot_done[sl], 0, memory_order_relaxed);
+            if (posted < num_chunks) {
+                if (post_recv_buf(s->bulk_qp, bulk_slot_mr(s, sl), bulk_slot_ptr(s, sl),
+                                  chunk, 0x5000ULL | sl) != 0) {
+                    rc = -EIO;
+                    set_err(err_buf, err_len, "failed to repost QP2 bulk recv");
+                    break;
+                }
+                posted++;
+            }
+            uint32_t ack_slot = ack_tx_cursor % RDMA_BULK_ACK_SLOTS;
+            ack_tx_cursor++;
+            acks_sent++;
+            uint8_t *ack_dst = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
+            uint64_t *ack_words = (uint64_t *)ack_dst;
+            ack_words[0] = RDMA_PKT_MAGIC;
+            ack_words[1] = acks_sent;
+            if (post_send_buf(s->bulk_qp, s->bulk_ack_mr, ack_dst, RDMA_BULK_ACK_BYTES, 0x7000ULL | ack_slot) != 0) {
+                rc = -EIO;
+                set_err(err_buf, err_len, "QP2 ACK post_send failed");
+                break;
+            }
+            ack_tx_inflight++;
+            deadline = now_ns() + per_chunk_timeout_ns;
+        }
+        if (rc != 0) break;
+        if (received >= num_chunks) {
+            if (now_ns() >= deadline) {
+                rc = -ETIMEDOUT;
+                set_err(err_buf, err_len, "QP2 bulk receive flush timed out");
+                break;
+            }
+            continue;
+        }
+
+        struct ibv_wc rwcs[8];
+        int n = ibv_poll_cq(s->bulk_rx_cq, 8, rwcs);
         if (n < 0) {
             rc = -EIO;
             set_err(err_buf, err_len, "QP2 bulk_rx_cq poll error");
@@ -2169,78 +2324,88 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
             }
             continue;
         }
-        if (wc.status != IBV_WC_SUCCESS) {
-            rc = -EIO;
-            set_err(err_buf, err_len, "QP2 bulk receive WC error status=%d", (int)wc.status);
-            break;
-        }
-        uint32_t slot = (uint32_t)(wc.wr_id & 0x3U);
-        if (slot >= RDMA_BULK_SLOTS) {
-            rc = -EPROTO;
-            set_err(err_buf, err_len, "QP2 invalid rx slot");
-            break;
-        }
-        uint8_t *slot_buf = s->bulk_buf + (size_t)slot * (size_t)chunk;
-        size_t valid_bytes = remaining < chunk ? (size_t)remaining : (size_t)chunk;
-        CC_SHA256_Update(&sha, slot_buf, (CC_LONG)valid_bytes);
-        int wrc = pwrite_exact(fd, slot_buf, valid_bytes, cur_offset);
-        if (wrc != 0) {
-            rc = wrc;
-            set_err(err_buf, err_len, "pwrite failed (%d)", wrc);
-            break;
-        }
-        cur_offset += valid_bytes;
-        remaining -= valid_bytes;
-        received++;
-        deadline = now_ns() + per_chunk_timeout_ns;
-
-        // Re-post this 1 MiB RX slot BEFORE sending ACK so sender always sees a posted RX buffer.
-        if (posted < num_chunks) {
-            if (post_recv_buf(s->bulk_qp, s->bulk_mr, slot_buf, chunk, 0x5000ULL | slot) != 0) {
+        for (int i = 0; i < n; i++) {
+            if (rwcs[i].status != IBV_WC_SUCCESS) {
                 rc = -EIO;
-                set_err(err_buf, err_len, "failed to repost QP2 bulk recv");
+                set_err(err_buf, err_len, "QP2 bulk receive WC error status=%d", (int)rwcs[i].status);
                 break;
             }
-            posted++;
-        }
+            uint32_t slot = (uint32_t)(rwcs[i].wr_id & 0xFFU);
+            if (slot >= RDMA_BULK_SLOTS || received >= num_chunks) {
+                rc = -EPROTO;
+                set_err(err_buf, err_len, "QP2 invalid rx slot");
+                break;
+            }
+            uint8_t *slot_buf = bulk_slot_ptr(s, slot);
+            size_t valid_bytes = remaining < chunk ? (size_t)remaining : (size_t)chunk;
+            uint64_t seq = received++;
+            uint64_t file_off = cur_offset;
+            size_t rel_off = (size_t)(file_off - start_offset);
+            cur_offset += valid_bytes;
+            remaining -= valid_bytes;
+            deadline = now_ns() + per_chunk_timeout_ns;
 
-        // Send exact 64 B credit/ACK on QP2 TX (total ACKs sent == num_chunks).
-        uint32_t ack_slot = ack_tx_cursor % 4;
-        ack_tx_cursor++;
-        uint8_t *ack_dst = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
-        uint64_t *ack_words = (uint64_t *)ack_dst;
-        ack_words[0] = RDMA_PKT_MAGIC;
-        ack_words[1] = received;
-        if (post_send_buf(s->bulk_qp, s->bulk_ack_mr, ack_dst, RDMA_BULK_ACK_BYTES, 0x7000ULL | ack_slot) != 0) {
-            rc = -EIO;
-            set_err(err_buf, err_len, "QP2 ACK post_send failed");
-            break;
-        }
-        // Wait for local 64 B ACK TX completion (~1-2 us).
-        uint64_t ack_dl = now_ns() + 200000000ULL;
-        while (!atomic_load(&s->closed)) {
-            struct ibv_wc twc;
-            int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
-            if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
-                rc = -EIO;
-                set_err(err_buf, err_len, "QP2 ACK TX completion error");
-                break;
+            if (use_parallel) {
+                uint8_t *digest_dst = chunk_digests[seq];
+                _Atomic int *done_flag = &slot_done[slot];
+                dispatch_group_async(io_group, io_queue, ^{
+                    if (dst_ptr) {
+                        memcpy(dst_ptr + rel_off, slot_buf, valid_bytes);
+                    } else {
+                        int wrc = pwrite_exact(fd, slot_buf, valid_bytes, file_off);
+                        if (wrc != 0) atomic_store_explicit(&worker_err, wrc, memory_order_relaxed);
+                    }
+                    CC_SHA256(slot_buf, (CC_LONG)valid_bytes, digest_dst);
+                    atomic_store_explicit(done_flag, 1, memory_order_release);
+                });
+            } else {
+                CC_SHA256_Update(&sha, slot_buf, (CC_LONG)valid_bytes);
+                if (dst_ptr) {
+                    memcpy(dst_ptr + rel_off, slot_buf, valid_bytes);
+                } else {
+                    int wrc = pwrite_exact(fd, slot_buf, valid_bytes, file_off);
+                    if (wrc != 0) {
+                        rc = wrc;
+                        set_err(err_buf, err_len, "pwrite failed (%d)", wrc);
+                        break;
+                    }
+                }
+                atomic_store_explicit(&slot_done[slot], 1, memory_order_release);
             }
-            if (tn > 0) break;
-            if (now_ns() >= ack_dl) {
-                rc = -ETIMEDOUT;
-                set_err(err_buf, err_len, "QP2 ACK TX timed out");
-                break;
-            }
         }
-        if (rc != 0) break;
     }
 
+    // Drain any remaining ACK TX completions before releasing session busy state.
+    uint64_t ack_dl = now_ns() + 200000000ULL;
+    while (rc == 0 && ack_tx_inflight > 0 && !atomic_load(&s->closed)) {
+        struct ibv_wc twc;
+        int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
+        if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
+            rc = -EIO;
+            break;
+        }
+        if (tn > 0) ack_tx_inflight--;
+        else if (now_ns() >= ack_dl) { rc = -ETIMEDOUT; break; }
+    }
+
+    // Always wait for all background page-cache writes & chunk hashes before unmapping or freeing buffers.
+    dispatch_group_wait(io_group, DISPATCH_TIME_FOREVER);
+
+    if (rc == 0) {
+        int werr = atomic_load_explicit(&worker_err, memory_order_relaxed);
+        if (werr != 0) {
+            rc = werr;
+            set_err(err_buf, err_len, "pwrite failed (%d)", werr);
+        }
+    }
     if ((atomic_load(&s->closed) || atomic_load(&s->bulk_rx_cancelled)) && rc == 0) {
         rc = -ECANCELED;
         set_err(err_buf, err_len, "RDMA bulk receive cancelled");
     }
 
+    if (dst_map != MAP_FAILED) {
+        munmap(dst_map, dst_map_len);
+    }
     close(fd);
     pthread_mutex_lock(&s->bulk_state_mutex);
     if (rc != 0) {
@@ -2252,10 +2417,20 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
 
     if (rc == 0) {
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-        CC_SHA256_Final(digest, &sha);
+        if (use_parallel) {
+            if (num_chunks == 1) {
+                memcpy(digest, chunk_digests[0], CC_SHA256_DIGEST_LENGTH);
+            } else {
+                CC_SHA256(chunk_digests, (CC_LONG)(num_chunks * CC_SHA256_DIGEST_LENGTH), digest);
+            }
+        } else {
+            CC_SHA256_Final(digest, &sha);
+        }
         out_result->bytes_transferred = total_len;
         sha256_to_hex(digest, out_result->sha256_hex);
     }
+    free(slot_done);
+    free(chunk_digests);
     return rc;
 }
 
@@ -2309,14 +2484,16 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
     pthread_mutex_unlock(&s->bulk_state_mutex);
 
     uint64_t num_chunks = (length + chunk - 1) / chunk;
-    uint64_t initial = num_chunks < RDMA_BULK_SLOTS ? num_chunks : RDMA_BULK_SLOTS;
+    uint64_t initial_credits = num_chunks < RDMA_BULK_SLOTS ? num_chunks : RDMA_BULK_SLOTS;
+    uint64_t initial_acks = num_chunks < RDMA_BULK_ACK_SLOTS ? num_chunks : RDMA_BULK_ACK_SLOTS;
     uint64_t ack_posted = 0;
     int rc = 0;
 
-    // Pre-post exact min(3, num_chunks) 64 B ACK RX buffers BEFORE sending chunk 0!
-    for (uint64_t i = 0; i < initial; i++) {
-        uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)(i % RDMA_BULK_SLOTS) * RDMA_BULK_ACK_BYTES;
-        if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf, RDMA_BULK_ACK_BYTES, 0x6000ULL | (i % RDMA_BULK_SLOTS)) != 0) {
+    // Pre-post up to 64 x 64 B ACK RX buffers BEFORE sending chunk 0!
+    for (uint64_t i = 0; i < initial_acks; i++) {
+        uint32_t ack_slot = (uint32_t)(i % RDMA_BULK_ACK_SLOTS);
+        uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
+        if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf, RDMA_BULK_ACK_BYTES, 0x6000ULL | ack_slot) != 0) {
             rc = -EIO;
             set_err(err_buf, err_len, "failed to pre-post QP2 ACK recv");
             break;
@@ -2324,85 +2501,172 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
         ack_posted++;
     }
 
-    CC_SHA256_CTX sha;
-    CC_SHA256_Init(&sha);
+    bool use_parallel = s->peer_supports_bulk_v2 || num_chunks == 1;
+    uint8_t (*chunk_digests)[CC_SHA256_DIGEST_LENGTH] = NULL;
+    if (use_parallel) {
+        chunk_digests = calloc((size_t)num_chunks, CC_SHA256_DIGEST_LENGTH);
+        if (!chunk_digests) use_parallel = false;
+    }
 
+    // Read-only mmap of source file page cache so parallel prefetchers avoid pread syscall overhead.
+    void *src_map = MAP_FAILED;
+    size_t src_map_len = 0;
+    const uint8_t *src_ptr = NULL;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size >= offset + length) {
+        size_t page_sz = (size_t)getpagesize();
+        uint64_t map_off = (offset / page_sz) * page_sz;
+        size_t lead = (size_t)(offset - map_off);
+        src_map_len = lead + (size_t)length;
+        src_map = mmap(NULL, src_map_len, PROT_READ, MAP_FILE | MAP_PRIVATE, fd, (off_t)map_off);
+        if (src_map != MAP_FAILED) {
+            (void)madvise(src_map, src_map_len, MADV_SEQUENTIAL | MADV_WILLNEED);
+            src_ptr = (const uint8_t *)src_map + lead;
+        }
+    }
+
+    CC_SHA256_CTX sha;
+    if (!use_parallel) {
+        CC_SHA256_Init(&sha);
+    }
+
+    // Per-slot states: 0 = FREE, 1 = FILLING, 2 = READY, 3 = DMA_INFLIGHT
+    _Atomic int *slot_state = calloc(RDMA_BULK_SLOTS, sizeof(_Atomic int));
+    __block _Atomic int worker_err = 0;
+    dispatch_group_t io_group = dispatch_group_create();
+    dispatch_queue_t io_queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+    if (!slot_state && rc == 0) {
+        rc = -ENOMEM;
+        set_err(err_buf, err_len, "out of memory");
+    }
+
+    uint64_t prepare_seq = 0;
     uint64_t sent = 0;
     uint64_t acked = 0;
-    uint64_t credits = initial;
+    uint64_t credits = initial_credits;
     uint64_t tx_inflight = 0;
-    uint64_t cur_offset = offset;
-    uint64_t remaining = length;
     uint64_t per_chunk_timeout_ns = (uint64_t)(timeout_ms > 0 ? timeout_ms : 5000) * 1000000ULL;
     uint64_t deadline = now_ns() + per_chunk_timeout_ns;
 
     while (rc == 0 && acked < num_chunks && !atomic_load(&s->closed)) {
-        // Always drain ALL local bulk TX CQEs before posting new 1 MiB sends so TX ring never hits 1024-entry full!
+        int werr = atomic_load_explicit(&worker_err, memory_order_relaxed);
+        if (werr != 0) {
+            rc = werr;
+            set_err(err_buf, err_len, "pread short read (%d)", werr);
+            break;
+        }
+
+        // Reclaim completed local TX CQEs: once local NIC DMA finishes reading slot_buf, immediately free it for prefetch!
         while (tx_inflight > 0) {
-            struct ibv_wc twc;
-            int tn = ibv_poll_cq(s->bulk_tx_cq, 1, &twc);
-            if (tn < 0 || (tn > 0 && twc.status != IBV_WC_SUCCESS)) {
+            struct ibv_wc twcs[16];
+            int tn = ibv_poll_cq(s->bulk_tx_cq, 16, twcs);
+            if (tn < 0) {
                 rc = -EIO;
-                set_err(err_buf, err_len, "QP2 bulk TX completion error");
+                set_err(err_buf, err_len, "QP2 bulk TX poll error");
                 break;
             }
             if (tn == 0) break;
-            tx_inflight--;
+            for (int i = 0; i < tn; i++) {
+                if (twcs[i].status != IBV_WC_SUCCESS) {
+                    rc = -EIO;
+                    set_err(err_buf, err_len, "QP2 bulk TX completion error");
+                    break;
+                }
+                uint32_t tx_slot = (uint32_t)(twcs[i].wr_id & 0xFFU);
+                if (tx_slot < RDMA_BULK_SLOTS) {
+                    atomic_store_explicit(&slot_state[tx_slot], 0, memory_order_release);
+                }
+                if (tx_inflight > 0) tx_inflight--;
+            }
+            if (rc != 0) break;
         }
         if (rc != 0) break;
 
+        // Launch parallel background prefetch + chunk SHA-256 workers up to the full 30 MiB window ahead of `sent`.
+        while (prepare_seq < num_chunks && (prepare_seq - sent) < RDMA_BULK_SLOTS) {
+            uint32_t p_slot = (uint32_t)(prepare_seq % RDMA_BULK_SLOTS);
+            if (atomic_load_explicit(&slot_state[p_slot], memory_order_acquire) != 0) break;
+            atomic_store_explicit(&slot_state[p_slot], 1, memory_order_relaxed);
+            uint64_t seq = prepare_seq++;
+            uint64_t rel_off = seq * (uint64_t)chunk;
+            size_t want = (length - rel_off) < chunk ? (size_t)(length - rel_off) : (size_t)chunk;
+            uint8_t *slot_buf = bulk_slot_ptr(s, p_slot);
+            uint8_t *digest_dst = use_parallel ? chunk_digests[seq] : NULL;
+            _Atomic int *state_ptr = &slot_state[p_slot];
+            uint64_t file_off = offset + rel_off;
+
+            dispatch_group_async(io_group, io_queue, ^{
+                if (src_ptr) {
+                    memcpy(slot_buf, src_ptr + rel_off, want);
+                } else {
+                    ssize_t got = pread_exact(fd, slot_buf, want, file_off);
+                    if (got != (ssize_t)want) {
+                        atomic_store_explicit(&worker_err, -EIO, memory_order_relaxed);
+                        atomic_store_explicit(state_ptr, 2, memory_order_release);
+                        return;
+                    }
+                }
+                if (want < chunk) {
+                    memset(slot_buf + want, 0, chunk - want);
+                }
+                if (digest_dst) {
+                    CC_SHA256(slot_buf, (CC_LONG)want, digest_dst);
+                }
+                atomic_store_explicit(state_ptr, 2, memory_order_release);
+            });
+        }
+
+        // Pure zero-wait RDMA DMA submission for all READY slots with available receiver credits.
         while (sent < num_chunks && credits > 0 && tx_inflight < RDMA_BULK_SLOTS) {
             uint32_t slot = (uint32_t)(sent % RDMA_BULK_SLOTS);
-            uint8_t *slot_buf = s->bulk_buf + (size_t)slot * (size_t)chunk;
-            size_t want = remaining < chunk ? (size_t)remaining : (size_t)chunk;
-            ssize_t got = pread_exact(fd, slot_buf, want, cur_offset);
-            if (got != (ssize_t)want) {
-                rc = -EIO;
-                set_err(err_buf, err_len, "pread short read (%zd/%zu)", got, want);
-                break;
+            if (atomic_load_explicit(&slot_state[slot], memory_order_acquire) != 2) break;
+            if (atomic_load_explicit(&worker_err, memory_order_relaxed) != 0) break;
+            uint8_t *slot_buf = bulk_slot_ptr(s, slot);
+            if (!use_parallel) {
+                uint64_t rel_off = sent * (uint64_t)chunk;
+                size_t want = (length - rel_off) < chunk ? (size_t)(length - rel_off) : (size_t)chunk;
+                CC_SHA256_Update(&sha, slot_buf, (CC_LONG)want);
             }
-            if (want < chunk) {
-                memset(slot_buf + want, 0, chunk - want);
-            }
-            CC_SHA256_Update(&sha, slot_buf, (CC_LONG)want);
-            if (post_send_buf(s->bulk_qp, s->bulk_mr, slot_buf, chunk, 0x8000ULL | slot) != 0) {
+            atomic_store_explicit(&slot_state[slot], 3, memory_order_relaxed);
+            if (post_send_buf(s->bulk_qp, bulk_slot_mr(s, slot), slot_buf, chunk, 0x8000ULL | slot) != 0) {
                 rc = -EIO;
                 set_err(err_buf, err_len, "QP2 bulk chunk post_send failed");
                 break;
             }
-            cur_offset += want;
-            remaining -= want;
             sent++;
             credits--;
             tx_inflight++;
         }
         if (rc != 0) break;
 
-        struct ibv_wc rwc;
-        int rn = ibv_poll_cq(s->bulk_rx_cq, 1, &rwc);
+        struct ibv_wc rwcs[16];
+        int rn = ibv_poll_cq(s->bulk_rx_cq, 16, rwcs);
         if (rn < 0) {
             rc = -EIO;
             set_err(err_buf, err_len, "QP2 ACK RX poll error");
             break;
         }
         if (rn > 0) {
-            if (rwc.status != IBV_WC_SUCCESS) {
-                rc = -EIO;
-                set_err(err_buf, err_len, "QP2 ACK RX WC error status=%d", (int)rwc.status);
-                break;
-            }
-            uint32_t ack_slot = (uint32_t)(rwc.wr_id & 0x3U);
-            acked++;
-            credits++;
-            deadline = now_ns() + per_chunk_timeout_ns;
-            if (ack_posted < num_chunks) {
-                uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
-                if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf, RDMA_BULK_ACK_BYTES, 0x6000ULL | ack_slot) != 0) {
+            for (int i = 0; i < rn; i++) {
+                if (rwcs[i].status != IBV_WC_SUCCESS) {
                     rc = -EIO;
-                    set_err(err_buf, err_len, "failed to repost QP2 ACK recv");
+                    set_err(err_buf, err_len, "QP2 ACK RX WC error status=%d", (int)rwcs[i].status);
                     break;
                 }
-                ack_posted++;
+                uint32_t ack_slot = (uint32_t)(rwcs[i].wr_id & 0x3FU);
+                acked++;
+                credits++;
+                deadline = now_ns() + per_chunk_timeout_ns;
+                if (ack_posted < num_chunks) {
+                    uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
+                    if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf,
+                                      RDMA_BULK_ACK_BYTES, 0x6000ULL | ack_slot) != 0) {
+                        rc = -EIO;
+                        set_err(err_buf, err_len, "failed to repost QP2 ACK recv");
+                        break;
+                    }
+                    ack_posted++;
+                }
             }
             continue;
         }
@@ -2425,9 +2689,22 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
         else if (now_ns() >= deadline) { rc = -ETIMEDOUT; break; }
     }
 
+    dispatch_group_wait(io_group, DISPATCH_TIME_FOREVER);
+
+    if (rc == 0) {
+        int werr = atomic_load_explicit(&worker_err, memory_order_relaxed);
+        if (werr != 0) {
+            rc = werr;
+            set_err(err_buf, err_len, "pread short read (%d)", werr);
+        }
+    }
     if ((atomic_load(&s->closed) || atomic_load(&s->bulk_rx_cancelled)) && rc == 0) {
         rc = -ECANCELED;
         set_err(err_buf, err_len, "RDMA bulk receive cancelled");
+    }
+
+    if (src_map != MAP_FAILED) {
+        munmap(src_map, src_map_len);
     }
 
     pthread_mutex_lock(&s->bulk_state_mutex);
@@ -2437,10 +2714,20 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
 
     if (rc == 0) {
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-        CC_SHA256_Final(digest, &sha);
+        if (use_parallel) {
+            if (num_chunks == 1) {
+                memcpy(digest, chunk_digests[0], CC_SHA256_DIGEST_LENGTH);
+            } else {
+                CC_SHA256(chunk_digests, (CC_LONG)(num_chunks * CC_SHA256_DIGEST_LENGTH), digest);
+            }
+        } else {
+            CC_SHA256_Final(digest, &sha);
+        }
         out_result->bytes_transferred = length;
         sha256_to_hex(digest, out_result->sha256_hex);
     }
+    free(slot_state);
+    free(chunk_digests);
     return rc;
 }
 
@@ -2497,9 +2784,11 @@ void uterm_rdma_session_close(UTermRDMASessionRef s) {
     if (s->bulk_rx_cq) ibv_destroy_cq(s->bulk_rx_cq);
     if (s->bulk_tx_cq) ibv_destroy_cq(s->bulk_tx_cq);
     if (s->bulk_ack_mr) ibv_dereg_mr(s->bulk_ack_mr);
-    if (s->bulk_mr) ibv_dereg_mr(s->bulk_mr);
     free(s->bulk_ack_buf);
-    free(s->bulk_buf);
+    for (int m = 0; m < RDMA_BULK_MR_COUNT; m++) {
+        if (s->bulk_mrs[m]) ibv_dereg_mr(s->bulk_mrs[m]);
+        free(s->bulk_bufs[m]);
+    }
 
     if (s->pixel_qp) ibv_destroy_qp(s->pixel_qp);
     if (s->ctrl_qp) ibv_destroy_qp(s->ctrl_qp);

@@ -586,4 +586,71 @@ final class RemoteFileServiceTests: XCTestCase {
         XCTAssertNil(reply.error)
         XCTAssertEqual(String(decoding: body, as: UTF8.self), content)
     }
+
+    func test_tree_manifest_and_batch_apply_sync_atomically_and_reject_path_escapes() throws {
+        try put("ws/src/App.swift", "let x = 1\n")
+        try put("ws/old.txt", "stale\n")
+        try put("ws/build/out.o", "ignored-build")
+        try put("ws/DerivedData/cache", "ignored-dd")
+        try put("ws/.git/HEAD", "ref: refs/heads/main\n")
+
+        var scanReq = RemoteFileRequest(op: .treeManifest, path: path("ws"))
+        scanReq.acceptsCompression = true
+        let scanRaw = RemoteFileService.handle(RemoteFileCodec.packRequest(scanReq, compress: false))
+        let (scanReply, scanBody) = try RemoteFileCodec.unpackReply(scanRaw)
+        XCTAssertNil(scanReply.error)
+        let lines = String(decoding: scanBody, as: UTF8.self)
+            .split(separator: "\n")
+            .compactMap { try? JSONDecoder().decode(RemoteFileManifestItem.self, from: Data($0.utf8)) }
+        let relPaths = Set(lines.map(\.p))
+        XCTAssertTrue(relPaths.contains("src"))
+        XCTAssertTrue(relPaths.contains("src/App.swift"))
+        XCTAssertTrue(relPaths.contains("old.txt"))
+        XCTAssertFalse(relPaths.contains(where: { $0.hasPrefix("build") }), "默认跳过 build/")
+        XCTAssertFalse(relPaths.contains(where: { $0.hasPrefix("DerivedData") }), "默认跳过 DerivedData/")
+        XCTAssertFalse(relPaths.contains(where: { $0.hasPrefix(".git") }), "默认跳过 .git/")
+
+        let targetMtime: Int64 = 1_710_000_123_456_000_000
+        let batch = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .mkdir, relativePath: "scripts", mode: 0o755, mtimeNanos: targetMtime),
+            RemoteFileBatchItem(kind: .writeFile, relativePath: "scripts/run.sh", mode: 0o755,
+                                mtimeNanos: targetMtime, payload: Data("#!/bin/sh\necho ok\n".utf8)),
+            RemoteFileBatchItem(kind: .symlink, relativePath: "scripts/latest.sh", mode: 0o777,
+                                mtimeNanos: targetMtime, payload: Data("run.sh".utf8)),
+            RemoteFileBatchItem(kind: .remove, relativePath: "old.txt"),
+        ])
+        var applyReq = RemoteFileRequest(op: .batchApply, path: path("ws"))
+        applyReq.options = [RemoteFileOption.parents]
+        let (applyReply, _) = try RemoteFileCodec.unpackReply(
+            RemoteFileService.handle(RemoteFileCodec.packRequest(applyReq, body: batch, compress: true)))
+        XCTAssertNil(applyReply.error)
+        XCTAssertEqual(applyReply.count, 4)
+
+        let scriptPath = path("ws/scripts/run.sh")
+        XCTAssertEqual(try String(contentsOfFile: scriptPath, encoding: .utf8), "#!/bin/sh\necho ok\n")
+        var st = Darwin.stat()
+        XCTAssertEqual(Darwin.lstat(scriptPath, &st), 0)
+        XCTAssertEqual(UInt32(st.st_mode & 0o777), 0o755)
+        let actualNanos = Int64(st.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_mtimespec.tv_nsec)
+        XCTAssertLessThanOrEqual(abs(actualNanos - targetMtime), 1_000_000, "纳秒级修改时间保留对齐")
+        XCTAssertEqual(RemoteFileService.linkTarget(path("ws/scripts/latest.sh")), "run.sh")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path("ws/old.txt")))
+
+        // 安全门禁 1：禁止 `..` 路径逃逸
+        let dotDotBatch = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .writeFile, relativePath: "../escaped.txt", payload: Data("no".utf8))
+        ])
+        let (dotDotReply, _) = try RemoteFileCodec.unpackReply(
+            RemoteFileService.handle(RemoteFileCodec.packRequest(applyReq, body: dotDotBatch, compress: false)))
+        XCTAssertEqual(dotDotReply.error?.code, .permissionDenied)
+
+        // 安全门禁 2：禁止借已存在的符号链接父目录写到工作区外部
+        XCTAssertEqual(Darwin.symlink("/tmp", path("ws/escape_link")), 0)
+        let symEscapeBatch = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .writeFile, relativePath: "escape_link/pwned.txt", payload: Data("no".utf8))
+        ])
+        let (symReply, _) = try RemoteFileCodec.unpackReply(
+            RemoteFileService.handle(RemoteFileCodec.packRequest(applyReq, body: symEscapeBatch, compress: false)))
+        XCTAssertEqual(symReply.error?.code, .permissionDenied)
+    }
 }

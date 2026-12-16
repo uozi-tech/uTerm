@@ -16,6 +16,8 @@ nonisolated enum RemoteFileOp: String, Codable, Sendable, CaseIterable {
     case copy, trash, symlink, readlink, touch, xattr, edit, patch
     // 等变化、跑命令
     case waitChange, exec
+    // 工作区整树清单秒扫与小文件批包原子同步
+    case treeManifest, batchApply
     /// 这条链路上能访问哪些目录（`RemoteFileReply.roots`；没有限定时为 nil）。
     case roots
 
@@ -23,10 +25,10 @@ nonisolated enum RemoteFileOp: String, Codable, Sendable, CaseIterable {
     var isMutation: Bool {
         switch self {
         case .realpath, .list, .stat, .read, .readText, .grep, .find, .tree, .hash, .du, .df, .readlink, .waitChange,
-             .roots:
+             .treeManifest, .roots:
             return false
         case .write, .mkdir, .remove, .rmdir, .rename, .chmod, .createFile, .copy, .trash, .symlink, .touch, .xattr,
-             .edit, .patch, .exec:
+             .edit, .patch, .exec, .batchApply:
             return true
         }
     }
@@ -65,6 +67,8 @@ nonisolated enum RemoteFileOption {
     static let noFollow = "noFollow"
     /// `grep` / `find`：不调 git 列文件（限定了目录的请求一律带上：仓库里的 git 配置能让 git 去跑别的程序）。
     static let noGit = "noGit"
+    /// `treeManifest`：包含 `.git` 目录（默认跳过 `.git` 与构建缓存目录）。
+    static let includeGit = "includeGit"
 }
 
 nonisolated struct RemoteFileRequest: Codable, Sendable, Equatable {
@@ -278,7 +282,143 @@ nonisolated enum RemoteFileLimits {
     static let maxGrepFileBytes = 4 * 1024 * 1024
     /// 头的上限。
     static let maxHeaderBytes = 2 * 1024 * 1024
+    /// 单次 `batchApply` 未压缩批流上限（压缩后远小于 4 MiB 帧上限）。
+    static let maxBatchBytes = 2 * 1024 * 1024
     static let lzfse = "lzfse"
+}
+
+/// `treeManifest` 返回体中的紧凑单行清单记录（NDJSON 编码在 `body` 中以便走 LZFSE 整块压缩）。
+nonisolated struct RemoteFileManifestItem: Codable, Sendable, Equatable {
+    var p: String       // relativePath
+    var k: String       // "f" | "d" | "l"
+    var s: Int64        // size
+    var t: Int64        // mtimeNanos
+    var m: UInt32       // mode (0o7777)
+    var l: String?      // symlink target
+    var h: String?      // optional sha256
+}
+
+/// `batchApply` 二进制批包编解码（魔数 `UTB1` + 大端定长头，单次 RPC 原子落盘数百个小文件）。
+nonisolated struct RemoteFileBatchItem: Sendable, Equatable {
+    enum Kind: UInt8, Sendable, Equatable {
+        case writeFile = 1
+        case mkdir = 2
+        case remove = 3
+        case symlink = 4
+    }
+
+    var kind: Kind
+    var relativePath: String
+    var mode: UInt32
+    var mtimeNanos: Int64
+    var payload: Data
+
+    init(kind: Kind, relativePath: String, mode: UInt32 = 0o644, mtimeNanos: Int64 = 0, payload: Data = Data()) {
+        self.kind = kind
+        self.relativePath = relativePath
+        self.mode = mode
+        self.mtimeNanos = mtimeNanos
+        self.payload = payload
+    }
+}
+
+nonisolated enum RemoteFileBatchCodec {
+    private static let magic: [UInt8] = Array("UTB1".utf8)
+
+    static func encode(_ items: [RemoteFileBatchItem]) -> Data {
+        var out = Data()
+        out.append(contentsOf: magic)
+        appendU32(&out, UInt32(items.count))
+        for item in items {
+            let pathBytes = Data(item.relativePath.utf8)
+            out.append(item.kind.rawValue)
+            appendU32(&out, item.mode)
+            appendU64(&out, UInt64(bitPattern: item.mtimeNanos))
+            appendU16(&out, UInt16(clamping: pathBytes.count))
+            out.append(pathBytes)
+            appendU32(&out, UInt32(item.payload.count))
+            out.append(item.payload)
+        }
+        return out
+    }
+
+    static func decode(_ data: Data) throws -> [RemoteFileBatchItem] {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 8, Array(bytes[0..<4]) == magic else {
+            throw RemoteFileError(.invalid, "batchApply 格式头无效")
+        }
+        var cursor = 4
+        let count = Int(readU32(bytes, &cursor))
+        guard count >= 0, count <= 50_000 else {
+            throw RemoteFileError(.invalid, "batchApply 条目数超出范围")
+        }
+        var items: [RemoteFileBatchItem] = []
+        items.reserveCapacity(min(count, 4096))
+        for _ in 0..<count {
+            guard cursor + 1 + 4 + 8 + 2 <= bytes.count else {
+                throw RemoteFileError(.invalid, "batchApply 条目截断")
+            }
+            let rawKind = bytes[cursor]
+            cursor += 1
+            guard let kind = RemoteFileBatchItem.Kind(rawValue: rawKind) else {
+                throw RemoteFileError(.invalid, "batchApply 未知操作类型 \(rawKind)")
+            }
+            let mode = readU32(bytes, &cursor)
+            let mtimeNanos = Int64(bitPattern: readU64(bytes, &cursor))
+            let pathLen = Int(readU16(bytes, &cursor))
+            guard pathLen > 0, cursor + pathLen + 4 <= bytes.count else {
+                throw RemoteFileError(.invalid, "batchApply 路径长度越界")
+            }
+            guard let relPath = String(bytes: bytes[cursor..<(cursor + pathLen)], encoding: .utf8) else {
+                throw RemoteFileError(.invalid, "batchApply 路径非 UTF-8")
+            }
+            cursor += pathLen
+            let payloadLen = Int(readU32(bytes, &cursor))
+            guard payloadLen >= 0, cursor + payloadLen <= bytes.count else {
+                throw RemoteFileError(.invalid, "batchApply 正文长度越界")
+            }
+            let payload = payloadLen == 0 ? Data() : Data(bytes[cursor..<(cursor + payloadLen)])
+            cursor += payloadLen
+            items.append(RemoteFileBatchItem(kind: kind, relativePath: relPath, mode: mode,
+                                             mtimeNanos: mtimeNanos, payload: payload))
+        }
+        return items
+    }
+
+    private static func appendU16(_ data: inout Data, _ v: UInt16) {
+        data.append(UInt8(truncatingIfNeeded: v >> 8))
+        data.append(UInt8(truncatingIfNeeded: v))
+    }
+
+    private static func appendU32(_ data: inout Data, _ v: UInt32) {
+        data.append(UInt8(truncatingIfNeeded: v >> 24))
+        data.append(UInt8(truncatingIfNeeded: v >> 16))
+        data.append(UInt8(truncatingIfNeeded: v >> 8))
+        data.append(UInt8(truncatingIfNeeded: v))
+    }
+
+    private static func appendU64(_ data: inout Data, _ v: UInt64) {
+        for shift in stride(from: 56, through: 0, by: -8) {
+            data.append(UInt8(truncatingIfNeeded: v >> shift))
+        }
+    }
+
+    private static func readU16(_ b: [UInt8], _ c: inout Int) -> UInt16 {
+        defer { c += 2 }
+        return (UInt16(b[c]) << 8) | UInt16(b[c + 1])
+    }
+
+    private static func readU32(_ b: [UInt8], _ c: inout Int) -> UInt32 {
+        defer { c += 4 }
+        return (UInt32(b[c]) << 24) | (UInt32(b[c + 1]) << 16) | (UInt32(b[c + 2]) << 8) | UInt32(b[c + 3])
+    }
+
+    private static func readU64(_ b: [UInt8], _ c: inout Int) -> UInt64 {
+        var v: UInt64 = 0
+        for i in 0..<8 { v = (v << 8) | UInt64(b[c + i]) }
+        c += 8
+        return v
+    }
 }
 
 /// 打包、拆包、压缩。
