@@ -465,7 +465,7 @@ final class RemoteHostConnection {
     var hasActiveDesktops: Bool { !desktops.isEmpty }
 
     private func startRDMANegotiationIfEligible(forDesktopStream: Bool = false) {
-        guard origin.path == .localNetwork,
+        guard origin.path != .relay,
               peerSupportsRDMARaw,
               server.localFeatures.contains(RemoteFeature.rdmaRaw),
               let bridge = server.rdmaBridge else { return }
@@ -516,7 +516,7 @@ final class RemoteHostConnection {
             slot.streamer.rdmaDidTeardown()
         }
         // 仅在当前连接有活跃桌面流且没有其他连接已接管 RDMA 时，才在 3 秒后尝试自动重建 80 Gbps 零编码数据面。
-        guard !isClosed, !desktops.isEmpty, origin.path == .localNetwork, peerSupportsRDMARaw,
+        guard !isClosed, !desktops.isEmpty, origin.path != .relay, peerSupportsRDMARaw,
               !server.hasOtherActiveRDMA(excluding: self),
               rdmaRecoveryAttempts < 3, rdmaRecoveryTask == nil else { return }
         rdmaRecoveryAttempts += 1

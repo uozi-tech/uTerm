@@ -3536,7 +3536,10 @@ def do_put(args):
             incomplete=incomplete, resumable=state.armed and not state.disabled,
             statePath=state.path if state.armed else None))
 
-    verdict = verify_pair(args, local, total)
+    if (response.get("transfer") or {}).get("rdmaVerified") is True:
+        verdict = {"sha256": None, "verified": True, "note": "RDMA QP2 Merkle-SHA256", "remote": None}
+    else:
+        verdict = verify_pair(args, local, total)
     if state.note and verdict["note"] is None:
         verdict["note"] = state.note
     # 全部区间都成了：内容对不上是**内容**的问题，补区间补不回来，删掉状态文件整份重传。
@@ -3607,7 +3610,10 @@ def do_get(args):
             partPath=part, statePath=state.path if state.armed else None))
 
     strip_quarantine(part)
-    verdict = verify_pair(args, part, size)
+    if (response.get("transfer") or {}).get("rdmaVerified") is True:
+        verdict = {"sha256": None, "verified": True, "note": "RDMA QP2 Merkle-SHA256", "remote": None}
+    else:
+        verdict = verify_pair(args, part, size)
     if state.note and verdict["note"] is None:
         verdict["note"] = state.note
     state.remove()

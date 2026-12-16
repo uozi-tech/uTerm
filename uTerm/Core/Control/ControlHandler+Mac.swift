@@ -511,6 +511,7 @@ extension ControlHandler {
         }
         let started = Date()
         let size: Int64
+        var usedRDMABulk = false
         if isGet {
             let entry = try await stat(target, send)
             guard !entry.isDirectory else { throw RemoteFileError(.isDirectory, String(localized: "\(target)：是目录")) }
@@ -519,6 +520,7 @@ extension ControlHandler {
             context.setTotal(size)
             do {
                 if ranges == nil, await provider.tryBulkDownload(remotePath: target, localFD: fd, offset: 0, length: size) {
+                    usedRDMABulk = true
                     onPiece(RemoteMacTransfer.Range(offset: 0, length: size))
                 } else {
                     try await RemoteMacTransfer.download(path: target, size: size, ranges: ranges, window: window, perform: perform,
@@ -542,7 +544,6 @@ extension ControlHandler {
                 create.writeMode = request.force == true ? "overwrite" : "create"
                 _ = try await send(create, Data())
             }
-            var usedRDMABulk = false
             do {
                 if ranges == nil, await provider.tryBulkUpload(localFD: fd, remotePath: target, offset: 0, length: size) {
                     usedRDMABulk = true
@@ -570,7 +571,8 @@ extension ControlHandler {
             ? String(localized: "已下载 \(target)（\(String(moved)) 字节，\(secondsText) 秒）")
             : String(localized: "已上传 \(target)（\(String(moved)) 字节，\(secondsText) 秒）")
         var response = macResponse(request, message: message, base)
-        response.transfer = ControlTransferResult(path: target, bytes: moved, totalBytes: size, seconds: seconds, channels: window)
+        response.transfer = ControlTransferResult(path: target, bytes: moved, totalBytes: size, seconds: seconds, channels: window,
+                                                  rdmaVerified: usedRDMABulk ? true : nil)
         return response
     }
 

@@ -1146,7 +1146,7 @@ final class RemoteMacClient: Identifiable {
             endComputerUseChannel(message.channel, reason: reason)
         #if os(macOS)
         case .rdmaOffer:
-            guard path == .localNetwork, let link,
+            guard path != .relay, let link,
                   let offer = try? RemoteJSON.decode(RemoteRDMAOffer.self, from: message.payload) else { return }
             handleRDMAOffer(offer, link: link)
         case .rdmaReady:

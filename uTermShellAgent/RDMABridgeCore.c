@@ -44,10 +44,11 @@ enum {
     RDMA_MAX_MR_SEGMENTS = 5,
     RDMA_MAX_FRAME_BYTES = 64 * 1024 * 1024,
     RDMA_BULK_CHUNK_BYTES = 1024 * 1024,
+    RDMA_BULK_HW_WINDOW = 3, // AppleThunderboltRDMA per-QP ringSize=1024 x 4KiB MTU => max 3 x 1MiB (768 <= 1023) WQEs in HW ring
     RDMA_BULK_MR_COUNT = 2,
     RDMA_BULK_SLOTS_PER_MR = 15,
-    RDMA_BULK_SLOTS = RDMA_BULK_MR_COUNT * RDMA_BULK_SLOTS_PER_MR, // 30 MiB in-flight DMA window (2 x 15 MiB MRs)
-    RDMA_BULK_ACK_SLOTS = 64,
+    RDMA_BULK_SLOTS = RDMA_BULK_MR_COUNT * RDMA_BULK_SLOTS_PER_MR, // 30 MiB pre-registered RAM pool (2 x 15 MiB MRs)
+    RDMA_BULK_ACK_SLOTS = 32,
     RDMA_BULK_ACK_BYTES = 64,
     // B2: Parallel lossless LZ4_RAW strip packing (single 15 MiB MR < 15.625 MiB hardware limit)
     RDMA_FRAME_FLAG_LZ4_PACKED = (1U << 0),
@@ -2117,7 +2118,7 @@ int uterm_rdma_bulk_prepare_receive(UTermRDMASessionRef s,
     }
     uint64_t chunk = s->bulk_chunk_bytes;
     uint64_t num_chunks = (length + chunk - 1) / chunk;
-    uint64_t initial = num_chunks < RDMA_BULK_SLOTS ? num_chunks : RDMA_BULK_SLOTS;
+    uint64_t initial = num_chunks < RDMA_BULK_HW_WINDOW ? num_chunks : RDMA_BULK_HW_WINDOW;
     for (uint64_t i = 0; i < initial; i++) {
         uint32_t slot = (uint32_t)(i % RDMA_BULK_SLOTS);
         if (post_recv_buf(s->bulk_qp, bulk_slot_mr(s, slot), bulk_slot_ptr(s, slot),
@@ -2228,7 +2229,12 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
         CC_SHA256_Init(&sha);
     }
 
-    _Atomic int *slot_done = calloc(RDMA_BULK_SLOTS, sizeof(_Atomic int));
+    _Atomic int *slot_busy = calloc(RDMA_BULK_SLOTS, sizeof(_Atomic int));
+    if (slot_busy) {
+        for (uint64_t i = 0; i < posted; i++) {
+            atomic_store_explicit(&slot_busy[i % RDMA_BULK_SLOTS], 1, memory_order_relaxed);
+        }
+    }
     __block _Atomic int worker_err = 0;
     dispatch_group_t io_group = dispatch_group_create();
     dispatch_queue_t io_queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
@@ -2237,7 +2243,7 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
     uint64_t acks_sent = 0;
     uint32_t ack_tx_cursor = 0;
     uint32_t ack_tx_inflight = 0;
-    int rc = slot_done ? 0 : -ENOMEM;
+    int rc = slot_busy ? 0 : -ENOMEM;
     uint64_t deadline = now_ns() + per_chunk_timeout_ns;
 
     while (rc == 0 && (received < num_chunks || acks_sent < num_chunks) &&
@@ -2271,13 +2277,17 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
         }
         if (rc != 0) break;
 
-        // Repost freed RX slots and emit non-blocking pipelined Credit ACKs.
-        for (uint32_t sl = 0; sl < RDMA_BULK_SLOTS && ack_tx_inflight < RDMA_BULK_ACK_SLOTS; sl++) {
-            if (atomic_load_explicit(&slot_done[sl], memory_order_acquire) == 0) continue;
-            atomic_store_explicit(&slot_done[sl], 0, memory_order_relaxed);
+        // Immediately replenish HW RX ring from the next free slot in the 30-slot MR pool (zero wait on background SHA-256!)
+        // and emit pipelined 64 B Credit ACKs. Invariant: rx_inflight = posted - received <= RDMA_BULK_HW_WINDOW (3).
+        while (acks_sent < received && ack_tx_inflight < RDMA_BULK_ACK_SLOTS) {
             if (posted < num_chunks) {
-                if (post_recv_buf(s->bulk_qp, bulk_slot_mr(s, sl), bulk_slot_ptr(s, sl),
-                                  chunk, 0x5000ULL | sl) != 0) {
+                uint32_t next_sl = (uint32_t)(posted % RDMA_BULK_SLOTS);
+                if (atomic_load_explicit(&slot_busy[next_sl], memory_order_acquire) != 0) {
+                    break;
+                }
+                atomic_store_explicit(&slot_busy[next_sl], 1, memory_order_relaxed);
+                if (post_recv_buf(s->bulk_qp, bulk_slot_mr(s, next_sl), bulk_slot_ptr(s, next_sl),
+                                  chunk, 0x5000ULL | next_sl) != 0) {
                     rc = -EIO;
                     set_err(err_buf, err_len, "failed to repost QP2 bulk recv");
                     break;
@@ -2347,7 +2357,7 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
 
             if (use_parallel) {
                 uint8_t *digest_dst = chunk_digests[seq];
-                _Atomic int *done_flag = &slot_done[slot];
+                _Atomic int *busy_flag = &slot_busy[slot];
                 dispatch_group_async(io_group, io_queue, ^{
                     if (dst_ptr) {
                         memcpy(dst_ptr + rel_off, slot_buf, valid_bytes);
@@ -2356,7 +2366,7 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
                         if (wrc != 0) atomic_store_explicit(&worker_err, wrc, memory_order_relaxed);
                     }
                     CC_SHA256(slot_buf, (CC_LONG)valid_bytes, digest_dst);
-                    atomic_store_explicit(done_flag, 1, memory_order_release);
+                    atomic_store_explicit(busy_flag, 0, memory_order_release);
                 });
             } else {
                 CC_SHA256_Update(&sha, slot_buf, (CC_LONG)valid_bytes);
@@ -2370,7 +2380,7 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
                         break;
                     }
                 }
-                atomic_store_explicit(&slot_done[slot], 1, memory_order_release);
+                atomic_store_explicit(&slot_busy[slot], 0, memory_order_release);
             }
         }
     }
@@ -2429,7 +2439,7 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef s,
         out_result->bytes_transferred = total_len;
         sha256_to_hex(digest, out_result->sha256_hex);
     }
-    free(slot_done);
+    free(slot_busy);
     free(chunk_digests);
     return rc;
 }
@@ -2484,7 +2494,7 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
     pthread_mutex_unlock(&s->bulk_state_mutex);
 
     uint64_t num_chunks = (length + chunk - 1) / chunk;
-    uint64_t initial_credits = num_chunks < RDMA_BULK_SLOTS ? num_chunks : RDMA_BULK_SLOTS;
+    uint64_t initial_credits = num_chunks < RDMA_BULK_HW_WINDOW ? num_chunks : RDMA_BULK_HW_WINDOW;
     uint64_t initial_acks = num_chunks < RDMA_BULK_ACK_SLOTS ? num_chunks : RDMA_BULK_ACK_SLOTS;
     uint64_t ack_posted = 0;
     int rc = 0;
@@ -2616,8 +2626,8 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
             });
         }
 
-        // Pure zero-wait RDMA DMA submission for all READY slots with available receiver credits.
-        while (sent < num_chunks && credits > 0 && tx_inflight < RDMA_BULK_SLOTS) {
+        // Pure zero-wait RDMA DMA submission for all READY slots within the 3-WQE hardware TX ring & receiver credits.
+        while (sent < num_chunks && credits > 0 && tx_inflight < RDMA_BULK_HW_WINDOW) {
             uint32_t slot = (uint32_t)(sent % RDMA_BULK_SLOTS);
             if (atomic_load_explicit(&slot_state[slot], memory_order_acquire) != 2) break;
             if (atomic_load_explicit(&worker_err, memory_order_relaxed) != 0) break;
@@ -2653,7 +2663,7 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef s,
                     set_err(err_buf, err_len, "QP2 ACK RX WC error status=%d", (int)rwcs[i].status);
                     break;
                 }
-                uint32_t ack_slot = (uint32_t)(rwcs[i].wr_id & 0x3FU);
+                uint32_t ack_slot = (uint32_t)(rwcs[i].wr_id & 0x1FU);
                 acked++;
                 credits++;
                 deadline = now_ns() + per_chunk_timeout_ns;

@@ -1417,13 +1417,16 @@ nonisolated public struct ControlTransferResult: Codable, Sendable, Equatable {
     public var seconds: Double
     /// 用了几条 SFTP 通道。
     public var channels: Int
+    /// 若本趟经雷电 RDMA QP2 零拷贝完成且已在传输层双向核验过分块 Merkle SHA-256，置 `true` 省去 CLI 二次全量哈希。
+    public var rdmaVerified: Bool?
 
-    public init(path: String, bytes: Int64, totalBytes: Int64, seconds: Double, channels: Int) {
+    public init(path: String, bytes: Int64, totalBytes: Int64, seconds: Double, channels: Int, rdmaVerified: Bool? = nil) {
         self.path = path
         self.bytes = bytes
         self.totalBytes = totalBytes
         self.seconds = seconds
         self.channels = channels
+        self.rdmaVerified = rdmaVerified
     }
 }
 
