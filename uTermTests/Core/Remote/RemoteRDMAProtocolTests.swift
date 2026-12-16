@@ -307,6 +307,93 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertFalse(denied)
     }
 
+    /// 对端发来的 offer / 批量请求一处校验：正常的放行，每一种越界值都拒绝（越界的 Int 曾让辅助进程在 UInt32 转换处 trap）。
+    func test_peer_check_rejects_every_out_of_range_offer_field() {
+        let good = RemoteRDMAOffer(
+            sessionID: UUID(), deviceName: "rdma_en4", gidHex: "c86b86136aaa482ba37d414ab734eb46",
+            controlQP: RemoteRDMAQPEndpoint(qpn: 10, psn: 100), pixelQP: RemoteRDMAQPEndpoint(qpn: 11, psn: 101),
+            linkGbps: 80, bulkQP: RemoteRDMAQPEndpoint(qpn: 12, psn: 102), bulkChunkBytes: 1024 * 1024)
+        XCTAssertNil(RemoteRDMAPeerCheck.problem(in: good))
+
+        var bad: [(String, (inout RemoteRDMAOffer) -> Void)] = []
+        bad.append(("strip", { $0.stripBytes = 1 << 33 }))
+        bad.append(("strip-small", { $0.stripBytes = 4096 }))
+        bad.append(("mtu", { $0.pixelQP.mtu = 1 << 40 }))
+        bad.append(("mtu-odd", { $0.controlQP.mtu = 3000 }))
+        bad.append(("qpn-zero", { $0.controlQP.qpn = 0 }))
+        bad.append(("qpn-24bit", { $0.pixelQP.qpn = 0x100_0000 }))
+        bad.append(("psn-24bit", { $0.pixelQP.psn = 0x100_0000 }))
+        bad.append(("gid-short", { $0.gidHex = "abcd" }))
+        bad.append(("gid-nonhex", { $0.gidHex = String(repeating: "z", count: 32) }))
+        bad.append(("gid-index", { $0.gidIndex = 1 }))
+        bad.append(("port", { $0.portNum = 2 }))
+        bad.append(("device-empty", { $0.deviceName = "" }))
+        bad.append(("device-path", { $0.deviceName = "../rdma" }))
+        bad.append(("max-mr", { $0.maxMRBytes = 1 << 40 }))
+        bad.append(("gbps", { $0.linkGbps = -1 }))
+        bad.append(("bulk-half", { $0.bulkChunkBytes = nil }))
+        bad.append(("bulk-chunk", { $0.bulkChunkBytes = 4096 }))
+        for (name, mutate) in bad {
+            var offer = good
+            mutate(&offer)
+            XCTAssertNotNil(RemoteRDMAPeerCheck.problem(in: offer), name)
+        }
+
+        let request = RemoteRDMABulkRequest(requestID: UUID(), sessionID: UUID(), direction: .download,
+                                            path: "/tmp/a", offset: 0, length: 1 << 20)
+        XCTAssertNil(RemoteRDMAPeerCheck.problem(in: request))
+        var overflow = request
+        overflow.offset = UInt64.max - 10
+        XCTAssertNotNil(RemoteRDMAPeerCheck.problem(in: overflow))
+        var empty = request
+        empty.length = 0
+        XCTAssertNotNil(RemoteRDMAPeerCheck.problem(in: empty))
+        var noPath = request
+        noPath.path = ""
+        XCTAssertNotNil(RemoteRDMAPeerCheck.problem(in: noPath))
+        var badSHA = request
+        badSHA.sha256 = "nope"
+        XCTAssertNotNil(RemoteRDMAPeerCheck.problem(in: badSHA))
+    }
+
+    /// 主控端按被控端的 GID 记端口：被拒一次换下一个口，口转一圈回到第一个；别的被控端不受影响。
+    func test_port_memory_rotates_per_host() {
+        let memory = RemoteRDMAPortMemory()
+        let ports = ["rdma_en2", "rdma_en4"]
+        XCTAssertEqual(memory.port(forHost: "A", among: ports), "rdma_en2")
+        memory.advance(forHost: "A")
+        XCTAssertEqual(memory.port(forHost: "A", among: ports), "rdma_en4")
+        XCTAssertEqual(memory.port(forHost: "B", among: ports), "rdma_en2")
+        memory.advance(forHost: "A")
+        XCTAssertEqual(memory.port(forHost: "A", among: ports), "rdma_en2")
+        XCTAssertNil(memory.port(forHost: "A", among: []))
+    }
+
+    /// 协商一直不收尾时 waitForNegotiation 也必须按 limit 返回（旧实现用 TaskGroup，会一直等到协商结束）。
+    func test_wait_for_negotiation_honours_limit_when_never_settled() async {
+        let sender = RemoteRDMASenderChannel(bridge: MockRDMABridge(deviceName: "rdma_en4", linkGbps: 80, pipe: MockRDMAPipe()))
+        let start = ContinuousClock.now
+        await sender.waitForNegotiation(limit: .milliseconds(80))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
+        sender.close()
+    }
+
+    /// onTeardown 恰好一次：重复 close、过时的对端拆除消息都不再回调；指名会话的过时消息不把空闲通道拆掉。
+    func test_sender_on_teardown_fires_exactly_once() {
+        let count = RDMATestLockedBox(0)
+        let sender = RemoteRDMASenderChannel(
+            bridge: MockRDMABridge(deviceName: "rdma_en4", linkGbps: 80, pipe: MockRDMAPipe()),
+            onTeardown: { count.withLock { $0 += 1 } })
+        sender.handlePeerTeardown(RemoteRDMATeardown(sessionID: UUID(), reason: "stale"))
+        XCTAssertEqual(count.withLock { $0 }, 0, "指名别的会话的拆除消息是过时的")
+        sender.close()
+        sender.close()
+        sender.close(notifyPeer: nil)
+        XCTAssertEqual(count.withLock { $0 }, 1)
+        XCTAssertFalse(sender.isActive)
+        XCTAssertFalse(sender.isBulkTransferInFlight)
+    }
+
     func test_rdma_input_deduplicator_handles_fast_rdma_loss_and_stale_order() {
         var dedup = RemoteRDMAInputDeduplicator()
 
