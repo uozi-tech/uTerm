@@ -615,35 +615,88 @@ nonisolated struct ComputeDockRulesInstaller: Sendable {
         guard uTermSkill.isToolPresent(target), uTermSkill.status(for: target) == .installed else {
             return
         }
-        let existing = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
-        let updated = Self.upsertingBlock(Self.controllerBlock, into: existing)
-        guard updated != existing else { return }
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try updated.write(to: fileURL, atomically: true, encoding: .utf8)
+        // 读不了、不是 UTF-8、标记不成对（缺一个或重复）一律不动：宁可不写，也不能盖掉用户的规则。
+        guard let file = Self.readRulesFile(fileURL),
+              let updated = Self.upsertingBlock(Self.controllerBlock, into: file.text),
+              updated != file.text
+        else { return }
+        try Data(updated.utf8).write(to: file.writeURL, options: .atomic)
     }
 
     func remove(target: SkillTarget) throws {
         guard let fileURL = target.globalInstructionFileURL(homeDirectoryURL: homeDirectoryURL),
-              SkillInstaller.fileType(at: fileURL) == S_IFREG,
-              let existing = try? String(contentsOf: fileURL, encoding: .utf8),
-              existing.contains(Self.startMarker)
+              SkillInstaller.fileType(at: fileURL) != nil,
+              let file = Self.readRulesFile(fileURL),
+              file.text.contains(Self.startMarker) || file.text.contains(Self.endMarker),
+              let stripped = Self.removingBlock(from: file.text),
+              stripped != file.text
         else { return }
-        let stripped = Self.removingBlock(from: existing)
-        if stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           SkillInstaller.fileType(at: fileURL) == S_IFREG {
             try? FileManager.default.removeItem(at: fileURL)
-        } else if stripped != existing {
-            try stripped.write(to: fileURL, atomically: true, encoding: .utf8)
+        } else {
+            try Data(stripped.utf8).write(to: file.writeURL, options: .atomic)
         }
     }
 
-    static func upsertingBlock(_ block: String, into existing: String) -> String {
-        if let startRange = existing.range(of: startMarker),
-           let endRange = existing.range(of: endMarker, range: startRange.upperBound..<existing.endIndex) {
+    /// 规则文件的内容与真正要写的位置。不存在（父目录在）时内容为空、写到原路径；是符号链接时写到它指向的文件
+    /// （原子写会把链接本身换成普通文件，用户用 dotfiles 管理的链接就断了）。读不了、不是 UTF-8、
+    /// 链接悬空或指向的不是普通文件时回 nil。与 `utermctl` 的 `read_agent_rules_file` 同一口径。
+    static func readRulesFile(_ fileURL: URL) -> (text: String, writeURL: URL)? {
+        guard let type = SkillInstaller.fileType(at: fileURL) else {
+            var isDirectory: ObjCBool = false
+            let parent = fileURL.deletingLastPathComponent().path
+            guard FileManager.default.fileExists(atPath: parent, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { return nil }
+            return ("", fileURL)
+        }
+        var writeURL = fileURL
+        if type == S_IFLNK {
+            guard let real = Darwin.realpath(fileURL.path, nil) else { return nil }
+            writeURL = URL(fileURLWithPath: String(cString: real))
+            free(real)
+        }
+        guard SkillInstaller.fileType(at: writeURL) == S_IFREG,
+              let data = try? Data(contentsOf: writeURL),
+              let text = String(data: data, encoding: .utf8)
+        else { return nil }
+        return (text, writeURL)
+    }
+
+    enum BlockState: Equatable {
+        /// 没有受管段落。
+        case absent
+        /// 正好一对标记，开始在前。
+        case single
+        /// 缺一个、重复或颠倒：不动它。
+        case malformed
+    }
+
+    static func blockState(of text: String) -> BlockState {
+        let starts = text.components(separatedBy: startMarker).count - 1
+        let ends = text.components(separatedBy: endMarker).count - 1
+        if starts == 0, ends == 0 { return .absent }
+        guard starts == 1, ends == 1,
+              let start = text.range(of: startMarker), let end = text.range(of: endMarker),
+              start.upperBound <= end.lowerBound
+        else { return .malformed }
+        return .single
+    }
+
+    /// 写入或替换受管段落；标记残缺时回 nil（调用方不写）。
+    static func upsertingBlock(_ block: String, into existing: String) -> String? {
+        switch blockState(of: existing) {
+        case .malformed:
+            return nil
+        case .single:
+            guard let startRange = existing.range(of: startMarker),
+                  let endRange = existing.range(of: endMarker) else { return nil }
             var copy = existing
             copy.replaceSubrange(startRange.lowerBound..<endRange.upperBound, with: block)
             if !copy.hasSuffix("\n") { copy.append("\n") }
             return copy
+        case .absent:
+            break
         }
         if existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return block + "\n"
@@ -659,25 +712,29 @@ nonisolated struct ComputeDockRulesInstaller: Sendable {
         return existing + separator + block + "\n"
     }
 
-    static func removingBlock(from existing: String) -> String {
+    /// 摘掉受管段落（顺带吞掉追加时多出来的一个空行）；没有段落原样返回，标记残缺时回 nil。
+    static func removingBlock(from existing: String) -> String? {
+        switch blockState(of: existing) {
+        case .malformed:
+            return nil
+        case .absent:
+            return existing
+        case .single:
+            break
+        }
         guard let startRange = existing.range(of: startMarker),
-              let endRange = existing.range(of: endMarker, range: startRange.upperBound..<existing.endIndex)
-        else { return existing }
+              let endRange = existing.range(of: endMarker) else { return nil }
         var lower = startRange.lowerBound
         var upper = endRange.upperBound
         if upper < existing.endIndex, existing[upper] == "\n" {
             upper = existing.index(after: upper)
         }
-        while lower > existing.startIndex {
+        // 最多吞掉追加段落前多出来的一个空行，保留前文原本的结尾换行。
+        if lower > existing.startIndex {
             let prev = existing.index(before: lower)
-            if existing[prev] == "\n" {
-                // 最多吞掉追加段落前多出来的一个空行，保留前文原本的结尾换行。
-                if prev > existing.startIndex, existing[existing.index(before: prev)] == "\n" {
-                    lower = prev
-                }
-                break
-            } else {
-                break
+            if existing[prev] == "\n", prev > existing.startIndex,
+               existing[existing.index(before: prev)] == "\n" {
+                lower = prev
             }
         }
         var copy = existing

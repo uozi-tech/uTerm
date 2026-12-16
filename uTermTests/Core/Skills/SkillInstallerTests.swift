@@ -817,4 +817,51 @@ final class SkillInstallerTests: XCTestCase {
         let claudeFile = try XCTUnwrap(SkillTarget.claude.globalInstructionFileURL(homeDirectoryURL: home))
         XCTAssertFalse(FileManager.default.fileExists(atPath: claudeFile.path))
     }
+
+    /// 标记不成对（用户删掉了一半）、不是 UTF-8 的规则文件：一个字节都不改。旧实现会把残缺的开始标记
+    /// 当成「没有段落」追加一份，下一轮再从旧的开始标记替换到新的结束标记，中间的用户规则全没了；
+    /// 读不出 UTF-8 时当成空文件整份覆盖。
+    func testComputeDockRulesNeverRewriteMalformedOrUnreadableFiles() throws {
+        try makeToolDirectory(.claude)
+        try installer().install(target: .claude)
+        let claudeFile = try XCTUnwrap(SkillTarget.claude.globalInstructionFileURL(homeDirectoryURL: home))
+        let rules = computeDockRulesInstaller()
+
+        let orphan = Data("# mine\n\(ComputeDockRulesInstaller.startMarker)\nuser rule B\nuser rule C\n".utf8)
+        try orphan.write(to: claudeFile)
+        rules.reconcileAll(rdmaEligible: true)
+        rules.reconcileAll(rdmaEligible: true)
+        XCTAssertEqual(try Data(contentsOf: claudeFile), orphan)
+
+        let latin1 = Data([0x23, 0x20, 0x72, 0xE9, 0x67, 0x6C, 0x65, 0x73, 0x0A])
+        try latin1.write(to: claudeFile)
+        rules.reconcileAll(rdmaEligible: true)
+        XCTAssertEqual(try Data(contentsOf: claudeFile), latin1)
+
+        let doubled = "x\n" + ComputeDockRulesInstaller.controllerBlock + ComputeDockRulesInstaller.controllerBlock
+        XCTAssertNil(ComputeDockRulesInstaller.upsertingBlock(ComputeDockRulesInstaller.controllerBlock, into: doubled))
+        XCTAssertNil(ComputeDockRulesInstaller.removingBlock(from: doubled))
+    }
+
+    /// 规则文件是符号链接（dotfiles）：写进它指向的文件，链接本身保留。
+    func testComputeDockRulesKeepSymlinkedRulesFile() throws {
+        try makeToolDirectory(.claude)
+        try installer().install(target: .claude)
+        let claudeFile = try XCTUnwrap(SkillTarget.claude.globalInstructionFileURL(homeDirectoryURL: home))
+        let dotfile = home.appending(path: "dotfiles/CLAUDE.md")
+        try FileManager.default.createDirectory(at: dotfile.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try "# from dotfiles\n".write(to: dotfile, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: claudeFile, withDestinationURL: dotfile)
+
+        let rules = computeDockRulesInstaller()
+        rules.reconcileAll(rdmaEligible: true)
+        XCTAssertEqual(SkillInstaller.fileType(at: claudeFile), S_IFLNK, "链接保留")
+        XCTAssertTrue(try String(contentsOf: dotfile, encoding: .utf8).contains(ComputeDockRulesInstaller.startMarker))
+
+        try rules.remove(target: .claude)
+        XCTAssertEqual(SkillInstaller.fileType(at: claudeFile), S_IFLNK, "摘除时也保留链接")
+        XCTAssertEqual(try String(contentsOf: dotfile, encoding: .utf8), "# from dotfiles\n")
+    }
+
 }

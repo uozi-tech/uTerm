@@ -442,14 +442,11 @@ final class RemoteMacDirectory {
                 let gbps = await readLocalRDMAGbps()
                 await MainActor.run {
                     guard let self else { return }
+                    // 本机有活跃的雷电 RDMA 端口不等于真连通过：全局规则只在一条连接确实走上 RDMA 时维护
+                    // （`updateLiveRDMA`），与 `utermctl` 的口径（connected 且 rdmaActive）一致。
                     if self.localRDMAGbps != gbps {
                         self.localRDMAGbps = gbps
                         self.rebuild()
-                        #if os(macOS)
-                        if gbps != nil, !self.macs.isEmpty, !BackgroundLaunchMode.isRunningInTestHost {
-                            ComputeDockRulesInstaller.noteRDMAActivated()
-                        }
-                        #endif
                     }
                 }
                 try? await Task.sleep(for: interval)
