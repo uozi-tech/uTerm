@@ -10,6 +10,12 @@
 extern "C" {
 #endif
 
+/// 一条雷电 RDMA 会话（3 条 UC QP：QP0 控制 256 B、QP1 像素条带、QP2 大文件）。
+///
+/// 生命周期：会话只有一个拥有者。拥有者在不再发起新调用之后调 `uterm_rdma_session_close`；
+/// 已经在进行中的调用（别的线程上正阻塞着的 receive / bulk 等）由 close 唤醒并等它们全部返回，再释放资源。
+/// 想先让阻塞的调用尽快返回、晚一点再释放时，可以先调 `uterm_rdma_session_shutdown`（任何线程、可重复调）。
+/// close 之后再调用任何函数都是未定义行为：拥有者必须保证这一点（Swift 侧由 `RDMASessionManager` 的句柄保证）。
 typedef struct UTermRDMASession *UTermRDMASessionRef;
 
 typedef struct {
@@ -56,9 +62,16 @@ typedef struct {
     uint64_t capture_nanos;
 } UTermRDMAFrameSendParams;
 
+enum {
+    /// 接收端给这一 (channel, slot) 新建了 surface（首次、换尺寸、池满淘汰或被占用时换了一块），
+    /// 而这一帧不是全帧：接收端没有把它交给 App。发送端必须重置该通道的槽位记账，下一帧发全帧。
+    UTERM_RDMA_SEND_NEEDS_FULL_FRAME = 1u << 0,
+};
+
 typedef struct {
     uint32_t rx_micros;
     uint32_t transferred_bytes;
+    uint32_t flags;
 } UTermRDMAFrameSendResult;
 
 typedef struct {
@@ -84,18 +97,20 @@ bool uterm_rdma_is_runtime_available(void);
 /// Returns negotiated link speed in Gbps (> 0) and writes device name (e.g. "rdma_en2") to out_dev, or 0 when unplugged.
 int32_t uterm_rdma_cached_active_port(char *_Nullable out_dev, size_t dev_len);
 
-/// Opens an active Thunderbolt RDMA port, creates 2 UC QPs (QP0 control 256B, QP1 pixel strips),
-/// moves both to INIT, pre-posts QP0 RX buffers, and outputs local endpoint info.
+/// Opens an active Thunderbolt RDMA port, creates the UC QPs, moves them to INIT, pre-posts QP0 RX buffers,
+/// and outputs local endpoint info. With `preferred_device` set, only that device is used (no fallback to another port).
+/// On failure returns NULL and writes a positive errno to `out_errno` (ENOMEM = the port's QP quota is used up).
 UTermRDMASessionRef _Nullable uterm_rdma_session_prepare(const char *_Nullable preferred_device,
                                                          bool is_sender,
                                                          uint32_t strip_bytes,
                                                          UTermRDMALocalEndpoint *_Nonnull out_local,
+                                                         int *_Nullable out_errno,
                                                          char *_Nullable err_buf,
                                                          size_t err_len);
 
-/// Transitions QP0 and QP1 through RTR -> RTS using GID[0].
-/// For receiver: starts the hybrid wake-poll receive thread.
-/// For sender: executes a QP0 PING/PONG probe (up to probe_timeout_ms) to verify physical Thunderbolt RDMA reachability.
+/// Transitions the QPs through RTR -> RTS using GID[0] and starts the QP0 control thread (heartbeat + idle-aware polling).
+/// Sender additionally runs a QP0 PING/PONG probe (up to probe_timeout_ms); a peer speaking an older wire version
+/// fails the probe with -EPROTONOSUPPORT so both sides fall back cleanly.
 int uterm_rdma_session_connect(UTermRDMASessionRef _Nonnull session,
                                const UTermRDMAPeerEndpoint *_Nonnull peer,
                                uint32_t probe_timeout_ms,
@@ -103,7 +118,7 @@ int uterm_rdma_session_connect(UTermRDMASessionRef _Nonnull session,
                                size_t err_len);
 
 /// Zero-copy transmits dirty strips of `surface` over QP1 with 3-slot credit pipelining on QP0.
-/// Returns 0 on success, negative errno on failure.
+/// Returns 0 on success, negative errno on failure (-ECANCELED when the session was shut down before the receiver ACKed).
 int uterm_rdma_session_send_surface(UTermRDMASessionRef _Nonnull session,
                                     IOSurfaceRef _Nonnull surface,
                                     const UTermRDMAFrameSendParams *_Nonnull params,
@@ -112,7 +127,8 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef _Nonnull session,
                                     size_t err_len);
 
 /// Blocks up to timeout_ms waiting for the next completed RDMA frame from the receiver thread.
-/// Returns 1 when a frame was delivered, 0 on timeout (session still alive), or negative errno on error/close.
+/// Returns 1 when a frame was delivered, 0 on timeout (session still alive), or negative errno on error/close
+/// (including -ETIMEDOUT when the peer's heartbeat stopped).
 int uterm_rdma_session_receive_frame(UTermRDMASessionRef _Nonnull session,
                                      uint32_t timeout_ms,
                                      UTermRDMAFrameReceiveResult *_Nonnull out_frame,
@@ -144,15 +160,16 @@ int uterm_rdma_session_send_input(UTermRDMASessionRef _Nonnull session,
                                   size_t err_len);
 
 /// Host: blocks up to timeout_ms waiting for the next QP0 input event from Controller.
-/// Returns 1 when an event was delivered, 0 on timeout (session still alive), or negative errno on close/error.
+/// Returns 1 when an event was delivered, 0 on timeout (session still alive), or negative errno on close/error
+/// (including -ETIMEDOUT when the peer's heartbeat stopped) — the host uses this call as its liveness watch.
 int uterm_rdma_session_receive_input(UTermRDMASessionRef _Nonnull session,
                                      uint32_t timeout_ms,
                                      UTermRDMAInputEvent *_Nonnull out_event,
                                      char *_Nullable err_buf,
                                      size_t err_len);
 
-/// Controller: measures real Thunderbolt RDMA QP0 round-trip latency via PING/PONG in microseconds.
-/// Also piggybacks the controller's latest VBlank phase (if set via `uterm_rdma_session_set_vblank`) to the host.
+/// Controller: measures QP0 round-trip latency via PING/PONG in microseconds. Sends one priming PING so both
+/// control threads spin for a short window, then measures the second PING. Also piggybacks the controller's VBlank phase.
 /// Returns 0 on success (writes *out_rtt_micros >= 1), negative errno on timeout/error.
 int uterm_rdma_session_measure_rtt(UTermRDMASessionRef _Nonnull session,
                                    uint32_t timeout_ms,
@@ -187,8 +204,10 @@ int uterm_rdma_bulk_prepare_receive(UTermRDMASessionRef _Nonnull session,
                                     char *_Nullable err_buf,
                                     size_t err_len);
 
-/// Stage 2 of QP2 bulk receive: receives all chunks, pwrites directly to the dup'd fd, computes SHA-256,
-/// and releases QP2 bulk lane.
+/// Stage 2 of QP2 bulk receive: receives all chunks, pwrites them to the dup'd fd, computes the chunked SHA-256
+/// (SHA-256 over the concatenated per-chunk SHA-256 digests), and releases the QP2 bulk lane.
+/// The first chunk must arrive within min(timeout_ms, 3 s); later chunks within timeout_ms of the previous one.
+/// Success means every received byte was pwritten without error; it does not fsync.
 int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef _Nonnull session,
                                    uint64_t token,
                                    uint32_t timeout_ms,
@@ -199,7 +218,8 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef _Nonnull session,
 /// Cancels a prepared bulk receive if peer coordination fails before `finish_receive`.
 void uterm_rdma_bulk_cancel_receive(UTermRDMASessionRef _Nonnull session, uint64_t token);
 
-/// Streams [offset, offset + length) from `fd` over QP2 in 1 MiB pipelined blocks and computes SHA-256.
+/// Streams [offset, offset + length) from `fd` (pread, never mmap) over QP2 in 1 MiB pipelined blocks and computes
+/// the same chunked SHA-256 as the receiver.
 int uterm_rdma_bulk_send_fd(UTermRDMASessionRef _Nonnull session,
                             int fd,
                             uint64_t offset,
@@ -209,7 +229,12 @@ int uterm_rdma_bulk_send_fd(UTermRDMASessionRef _Nonnull session,
                             char *_Nullable err_buf,
                             size_t err_len);
 
-/// Stops any receiver thread, deregisters all MRs, releases all IOSurfaces, and frees RDMA resources.
+/// Marks the session closed and wakes every blocked call and internal thread. Does not free anything.
+/// Safe from any thread, any number of times, while the session has not been closed.
+void uterm_rdma_session_shutdown(UTermRDMASessionRef _Nonnull session);
+
+/// Shuts the session down, waits until every in-progress call has returned, joins the control thread, moves the
+/// QPs to ERR and destroys them, drains and destroys the CQs, and only then deregisters MRs and frees memory.
 void uterm_rdma_session_close(UTermRDMASessionRef _Nonnull session);
 
 #ifdef __cplusplus

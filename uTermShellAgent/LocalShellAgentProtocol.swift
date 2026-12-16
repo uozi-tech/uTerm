@@ -188,13 +188,19 @@ nonisolated struct LocalRDMAFrameHeader: Codable, Equatable, Sendable {
     }
 }
 
-/// RDMA 单帧发送完成后的对端接收耗时与实际传输字节数（12 字节定长二进制编解码，免每帧 JSON 开销）。
+/// RDMA 单帧发送完成后的对端接收耗时与实际传输字节数（16 字节定长二进制编解码，免每帧 JSON 开销；
+/// 也认旧的 12 字节格式，那时还没有 `needsFullFrame`）。
 nonisolated struct LocalRDMASendResult: Codable, Equatable, Sendable {
     var rxMicros: UInt32
     var transferredBytes: Int
+    /// 接收端给这一 (channel, slot) 新建了 surface，而这一帧不是全帧：接收端没有交给 App。
+    /// 发送端必须重置该通道的槽位记账，立刻补发全帧。
+    var needsFullFrame: Bool = false
 
     private static let binaryMagic: UInt32 = 0x5244_4D52 // 'RDMR'
-    private static let binarySize = 12
+    private static let legacyBinarySize = 12
+    private static let binarySize = 16
+    private static let flagNeedsFullFrame: UInt32 = 1 << 0
 
     func encodeWire() -> Data {
         var data = Data(count: Self.binarySize)
@@ -203,18 +209,23 @@ nonisolated struct LocalRDMASendResult: Codable, Equatable, Sendable {
             p.storeBytes(of: Self.binaryMagic.littleEndian, toByteOffset: 0, as: UInt32.self)
             p.storeBytes(of: rxMicros.littleEndian, toByteOffset: 4, as: UInt32.self)
             p.storeBytes(of: UInt32(clamping: transferredBytes).littleEndian, toByteOffset: 8, as: UInt32.self)
+            let flags: UInt32 = needsFullFrame ? Self.flagNeedsFullFrame : 0
+            p.storeBytes(of: flags.littleEndian, toByteOffset: 12, as: UInt32.self)
         }
         return data
     }
 
     static func decodeWire(_ data: Data) throws -> LocalRDMASendResult {
-        if data.count == binarySize {
+        if data.count == binarySize || data.count == legacyBinarySize {
             let magic = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 0, as: UInt32.self)) }
             if magic == binaryMagic {
                 return data.withUnsafeBytes { raw in
-                    LocalRDMASendResult(
+                    let flags = data.count == binarySize
+                        ? UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self)) : 0
+                    return LocalRDMASendResult(
                         rxMicros: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self)),
-                        transferredBytes: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)))
+                        transferredBytes: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self))),
+                        needsFullFrame: flags & flagNeedsFullFrame != 0
                     )
                 }
             }

@@ -63,7 +63,7 @@ BUILD_NUMBER_ARG = UTERM_BUILD_NUMBER=$(BUILD_NUMBER)
 
 .PHONY: help gallery gallery-diff test-fast test-relay-e2e test-weak-network relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
-	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e build offload-build test test-mobile shard-test check-cli check-skills check-cloudkit-schema clean install \
+	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test check-cli check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
 
 help::
@@ -87,6 +87,7 @@ help::
 	@printf '%s\n' '  make holder                            Build the host session holder (holder/, Go) into the app resources'
 	@printf '%s\n' '  make test-holder                       Run the session holder tests (unit + real PTY)'
 	@printf '%s\n' '  make test-holder-e2e                   Run the session holder end-to-end tests through a real sshd (docker)'
+	@printf '%s\n' '  make test-rdma-core                    Run the Thunderbolt RDMA core tests on fake verbs (ASan/UBSan + TSan)'
 	@printf '%s\n' '  make test-relay-e2e                    Run end-to-end tests through a real uterm-relay'
 	@printf '%s\n' '  make test-weak-network                 Run the remote weak-network matrix, write docs/remote-weak-network-baseline.md'
 	@printf '%s\n' '  make relay-dist                        Build uterm-relay for linux amd64/arm64 into build/relay'
@@ -198,6 +199,10 @@ test-holder:
 # 经真实 sshd（docker 容器）的端到端用例；测量延迟 / 吞吐加 UTERM_HOLDER_MEASURE=1。
 test-holder-e2e:
 	holder/scripts/e2e.sh
+
+# 雷电 RDMA 核心（uTermShellAgent/RDMABridgeCore.c）的硬件无关测试：假 verbs、ASan + UBSan 与 TSan 各跑一遍。
+test-rdma-core:
+	scripts/rdma-core-test/run.sh
 
 build: engine mdcore holder
 	xcodebuild \

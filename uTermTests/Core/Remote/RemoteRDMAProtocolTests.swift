@@ -398,9 +398,13 @@ final class RemoteRDMAProtocolTests: XCTestCase {
 
         let res = LocalRDMASendResult(rxMicros: 420, transferredBytes: 2 * 1024 * 1024)
         let resBin = res.encodeWire()
-        XCTAssertEqual(resBin.count, 12)
+        XCTAssertEqual(resBin.count, 16)
         XCTAssertEqual(try LocalRDMASendResult.decodeWire(resBin), res)
         XCTAssertEqual(try LocalRDMASendResult.decodeWire(try JSONEncoder().encode(res)), res)
+        // 「新 surface 要全帧」这一位要能穿过 XPC；旧的 12 字节格式照样认（当作没有这一位）。
+        let needsFull = LocalRDMASendResult(rxMicros: 1, transferredBytes: 3, needsFullFrame: true)
+        XCTAssertEqual(try LocalRDMASendResult.decodeWire(needsFull.encodeWire()), needsFull)
+        XCTAssertEqual(try LocalRDMASendResult.decodeWire(resBin.prefix(12)), res)
 
         // 2) 单槽位持久纹理脏条带追踪：消除双缓冲 2× 重复传带宽税
         var tracker = RemoteRDMASlotTracker(singleSlot: true)
