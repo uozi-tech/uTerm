@@ -81,7 +81,7 @@ idempotency-key:<Idempotency-Key 的值>
 1. **申请。** `POST <base>/v1/device/authorizations`，用新密钥签名（证明持有私钥），不带令牌：
 
    ```json
-   {"deviceId": "…", "deviceName": "Jacky 的 iPhone", "publicKey": "…", "platform": "ios", "appVersion": "3.2.0"}
+   {"deviceId": "…", "deviceName": "Alice 的 iPhone", "publicKey": "…", "platform": "ios", "appVersion": "3.2.0"}
    ```
 
    `platform` 取 `macos` 或 `ios`。应答 201：
@@ -111,7 +111,7 @@ idempotency-key:<Idempotency-Key 的值>
        "accessTokenExpiresAt": "2026-12-14T08:15:00Z",
        "refreshToken": "…",
        "refreshTokenExpiresAt": "2027-01-13T08:05:00Z",
-       "accountName": "jacky"
+       "accountName": "alice"
      }
      ```
 
