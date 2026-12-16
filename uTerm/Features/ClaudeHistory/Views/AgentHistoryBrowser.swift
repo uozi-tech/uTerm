@@ -2016,7 +2016,8 @@ struct AgentHistoryPinDragPreview: ViewModifier {
             .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.card) }
             .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(UD.border) }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+            // 设计库最轻的一档（卡片 / 行悬停）：浅色 0.10 / 半径 4 / 下移 2，深色随外观加重。
+            .udShadow(.sm)
             .padding(10)
     }
 }
