@@ -733,6 +733,8 @@ final class FakeDesktopMac {
     var windowsOnLaunch: [String: (id: UInt32, app: String, title: String, bounds: CGRect)] = [:]
     /// 设了就让打开 App 失败。
     var launchFailure: (any Error)?
+    /// 打开 App 到窗口出来要多久。
+    var launchDelay: Duration = .zero
     /// 每次打开的 App 和要不要激活（按顺序）。
     private(set) var launchedApps: [(id: String, activate: Bool)] = []
     /// 每次开流采的是哪个窗口（nil = 整块显示器）。
@@ -863,6 +865,7 @@ final class FakeDesktopMac {
             launchApp: { [weak self] id, activate in
                 guard let self else { return nil }
                 self.launchedApps.append((id, activate))
+                if self.launchDelay > .zero { try await Task.sleep(for: self.launchDelay) }
                 if let failure = self.launchFailure { throw failure }
                 guard let window = self.windowsOnLaunch[id] else { return nil }
                 self.windows.insert(window, at: 0)

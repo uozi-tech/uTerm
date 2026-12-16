@@ -286,6 +286,46 @@ final class RemoteDesktopAppsTests: XCTestCase {
         XCTAssertEqual(chosen.first?.id, "/System/Applications/Calculator.app")
     }
 
+    /// 等窗口的时候：列表整块换成等待的样子、进度条真的在动；取消后回到列表，迟到的结果不作数。
+    func test_panel_waiting_animates_and_cancels() async throws {
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.apps = [calculator, wechat]
+        mac.appIcons = await RemoteDesktopApps.icons(for: [calculator.id])
+        mac.windowsOnLaunch[calculator.id] = (id: 77, app: "计算器", title: "", bounds: CGRect(x: 0, y: 0, width: 400, height: 500))
+        mac.launchDelay = .milliseconds(1500)
+        let launcher = RemoteAppLauncher(client: client)
+        var launched: [RemoteDesktopWindowSummary?] = []
+        let host = NSHostingView(rootView: ZStack {
+            Color.gray
+            RemoteAppLauncherPanel(launcher: launcher, onChoose: { app in
+                Task { launched.append(await launcher.launch(app, activate: false)) }
+            }, onClose: {})
+        }.frame(width: 760, height: 520))
+        let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
+                                      styleMask: [.titled], contentView: host, placement: .offScreen)
+        defer { window.orderOut(nil) }
+        let ready = await waitUntil { window.firstResponder is NSTextView && launcher.icons[self.calculator.id] != nil }
+        XCTAssertTrue(ready)
+        func animated(_ layer: CALayer?) -> Bool {
+            guard let layer else { return false }
+            return layer.animationKeys()?.isEmpty == false || (layer.sublayers ?? []).contains(where: animated)
+        }
+        XCTAssertFalse(animated(host.layer), "没在等的时候不该有动画")
+        (window.firstResponder as? NSTextView)?.insertNewline(nil)
+        let waiting = await waitUntil { launcher.launching == self.calculator && animated(host.layer) }
+        XCTAssertTrue(waiting, "等待时进度条要在动")
+        try await Task.sleep(for: .milliseconds(300))
+        attach(host, "launcher-waiting")
+
+        launcher.cancelLaunch()
+        XCTAssertNil(launcher.launching)
+        let answered = await waitUntil { !launched.isEmpty }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(launched, [nil], "取消之后 Mac 才回来的窗口不换过去")
+        XCTAssertNil(launcher.note)
+    }
+
     private func attach(_ view: NSView, _ name: String) {
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }

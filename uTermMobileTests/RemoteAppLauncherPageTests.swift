@@ -61,6 +61,59 @@ final class RemoteAppLauncherPageTests: XCTestCase {
         attach(window, "launcher-page-query-\(theme)")
     }
 
+    /// 点了一个 App、Mac 还没回话：地址连不通，`launch` 就一直停在等待。
+    func testWaitingCoversListWithSpinnerAndCancels() async throws {
+        let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "10.255.255.1", port: 9),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        let launcher = RemoteAppLauncher(client: client)
+        let apps = (0..<30).map { RemoteDesktopApp(id: "/a/\($0).app", name: "App \($0)", running: $0 % 3 == 0) }
+        launcher.show(RemoteDesktopAppList(requestID: UUID(), apps: apps))
+        let root = Color.black
+            .sheet(isPresented: .constant(true)) {
+                NavigationStack { RemoteAppLauncherPage(launcher: launcher) { _ in } }
+                    .presentationDetents([.medium, .large])
+                    .presentationBackground(M.canvas)
+            }
+            .environment(\.mAccent, M.accent).tint(M.accent)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.screen.bounds
+        window.rootViewController = UIHostingController(rootView: root)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        self.window = window
+        try await Task.sleep(for: .seconds(3))
+        let launch = Task { await launcher.launch(apps[2], activate: false) }
+        defer { launch.cancel() }
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(launcher.launching, apps[2])
+        let spinner = try XCTUnwrap(window.rootViewController?.presentedViewController?.view.firstSpinner, "等待时没有转圈")
+        XCTAssertTrue(spinner.isAnimating)
+        XCTAssertGreaterThan(spinner.bounds.width, 30, "要大到一眼看得见")
+        attach(window, "launcher-waiting")
+        // 键盘占着的那一段也要盖住：靠下的一条不该有列表的字和分隔线（整条同一个颜色）。
+        let strip = CGRect(x: 40, y: window.bounds.height * 0.75, width: window.bounds.width - 80, height: 120)
+        XCTAssertEqual(distinctColors(in: strip, of: window), 1, "等待时底下的列表露出来了")
+
+        launcher.cancelLaunch()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(window.rootViewController?.presentedViewController?.view.firstSpinner, "取消后回到列表")
+    }
+
+    private func distinctColors(in rect: CGRect, of window: UIWindow) -> Int {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: rect.size, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds.offsetBy(dx: -rect.minX, dy: -rect.minY), afterScreenUpdates: true)
+        }
+        guard let cg = image.cgImage else { return 0 }
+        var pixels = [UInt32](repeating: 0, count: cg.width * cg.height)
+        let context = CGContext(data: &pixels, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return Set(pixels).count
+    }
+
     private func attach(_ window: UIWindow, _ name: String) {
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
@@ -73,6 +126,10 @@ final class RemoteAppLauncherPageTests: XCTestCase {
 }
 
 private extension UIView {
+    var firstSpinner: UIActivityIndicatorView? {
+        (self as? UIActivityIndicatorView) ?? subviews.lazy.compactMap(\.firstSpinner).first
+    }
+
     var firstTextField: UITextField? {
         (self as? UITextField) ?? subviews.lazy.compactMap(\.firstTextField).first
     }

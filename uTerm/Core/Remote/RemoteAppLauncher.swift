@@ -24,8 +24,10 @@ final class RemoteAppLauncher {
     private(set) var isLoading = false
     /// 列不出来、打不开的原因。
     private(set) var note: String?
-    /// 正在打开的那个；这期间不接第二个。
+    /// 正在打开的那个；这期间不接第二个，界面换成等待的样子。
     private(set) var launching: RemoteDesktopApp?
+    /// 此刻这次打开的记号：取消之后迟到的结果对不上号，不作数。
+    @ObservationIgnored private var launchID: UUID?
     /// 键盘选中的那一行。
     var selectedID: String?
     var query = "" {
@@ -70,22 +72,33 @@ final class RemoteAppLauncher {
         }
     }
 
-    /// 打开一个 App，返回它的窗口。没打开、打开了但没有窗口返回 nil，原因在 `note` 里。
+    /// 打开一个 App，返回它的窗口。没打开、打开了但没有窗口返回 nil，原因在 `note` 里；等的时候取消了也返回 nil。
     ///
     /// `activate`：要不要让它成为 Mac 的当前 App（见 `RemoteDesktopAppLaunchRequest.activate`）。
     func launch(_ app: RemoteDesktopApp, activate: Bool) async -> RemoteDesktopWindowSummary? {
         guard launching == nil else { return nil }
+        let id = UUID()
+        launchID = id
         launching = app
         note = nil
-        defer { launching = nil }
         do {
             let result = try await client.launchDesktopApp(app.id, activate: activate)
+            guard launchID == id else { return nil }
+            cancelLaunch()
             if let window = result.window { return window }
             note = result.message ?? String(localized: "\(app.name) 已打开，但没有显示窗口。可切换到整个屏幕查看。")
         } catch {
+            guard launchID == id else { return nil }
+            cancelLaunch()
             note = error.localizedDescription
         }
         return nil
+    }
+
+    /// 不等了，回到列表。App 照样在那台 Mac 上开着，只是不换过去。
+    func cancelLaunch() {
+        launchID = nil
+        launching = nil
     }
 
     private func refresh() {

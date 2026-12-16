@@ -34,6 +34,7 @@ struct RemoteAppLauncherPage: View {
         }
         .scrollContentBackground(.hidden)
         .background(M.canvas)
+        .overlay { if let app = launcher.launching { waiting(app) } }
         .navigationTitle("打开 App")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $launcher.query, isPresented: $searching,
@@ -46,8 +47,26 @@ struct RemoteAppLauncherPage: View {
         .onDisappear { launchTask?.cancel() }
     }
 
+    /// 等 Mac 把窗口拿出来（快的不到一秒，大 App 十几秒）：整页盖住列表。只把列表变灰、在行尾转个小圈看着像卡死了，
+    /// 滚到下面点的时候连顶上那句说明都看不见。
+    private func waiting(_ app: RemoteDesktopApp) -> some View {
+        VStack(spacing: 16) {
+            if let icon = launcher.icons[app.id] {
+                icon.resizable().interpolation(.high).frame(width: 64, height: 64).accessibilityHidden(true)
+            }
+            ProgressView().controlSize(.large)
+            Text("正在打开 \(app.name)…").foregroundStyle(M.text).multilineTextAlignment(.center)
+            Button("取消") { launcher.cancelLaunch() }
+                .buttonStyle(.bordered).tint(M.text)
+                .padding(.top, 4)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 底色铺到键盘下面：键盘收起的那一下，不让底下的列表露出来。
+        .background { M.canvas.ignoresSafeArea() }
+    }
+
     private var status: Text? {
-        if let app = launcher.launching { return Text("正在打开 \(app.name)…") }
         if let note = launcher.note { return Text(verbatim: note) }
         if launcher.results.isEmpty { return launcher.isLoading ? Text("正在读取 App…") : Text("没有匹配的 App") }
         return nil
@@ -63,16 +82,13 @@ struct RemoteAppLauncherPage: View {
                 .accessibilityHidden(true)
                 Text(verbatim: app.name).foregroundStyle(M.text).lineLimit(1)
                 Spacer(minLength: 8)
-                if launcher.launching == app {
-                    ProgressView()
-                } else if app.running {
+                if app.running {
                     Text("运行中").font(.footnote).foregroundStyle(M.text3)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(launcher.launching != nil)
     }
 
     private func open(_ app: RemoteDesktopApp) {

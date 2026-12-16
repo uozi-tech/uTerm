@@ -22,7 +22,10 @@ struct RemoteAppLauncherPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if !launcher.results.isEmpty {
+            if let app = launcher.launching {
+                Rectangle().fill(UD.border).frame(height: 1)
+                waiting(app)
+            } else if !launcher.results.isEmpty {
                 Rectangle().fill(UD.border).frame(height: 1)
                 list
             }
@@ -69,7 +72,7 @@ struct RemoteAppLauncherPanel: View {
                 .onKeyPress(.downArrow) { move(1) }
                 .accessibilityLabel(Text("搜索 App"))
                 .accessibilityAddTraits(.isSearchField)
-            if launcher.isLoading || launcher.launching != nil {
+            if launcher.isLoading {
                 ProgressView().controlSize(.small)
             }
         }
@@ -94,7 +97,6 @@ struct RemoteAppLauncherPanel: View {
             }
             // 结果少时面板跟着收矮。
             .frame(height: min(320, CGFloat(launcher.results.count) * (RemoteAppLauncherRow.height + Self.rowSpacing) + 12))
-            .disabled(launcher.launching != nil)
             .onChange(of: scrollTarget) { _, id in if let id { proxy.scrollTo(id) } }
             .onChange(of: launcher.query) { _, _ in
                 scrollTarget = nil
@@ -103,9 +105,25 @@ struct RemoteAppLauncherPanel: View {
         }
     }
 
-    /// 列表下面那一行：正在打开、打不开的原因、没搜到。
+    /// 等那台 Mac 把窗口拿出来（快的不到一秒，大 App 十几秒）：整块换掉列表。留着列表、只把它变灰，看着像卡死了。
+    /// 进度条是 Core Animation 画的，主线程忙的时候也照样动。
+    private func waiting(_ app: RemoteDesktopApp) -> some View {
+        VStack(spacing: 14) {
+            if let icon = launcher.icons[app.id] {
+                icon.resizable().interpolation(.high).frame(width: 56, height: 56).accessibilityHidden(true)
+            }
+            Text("正在打开 \(app.name)…").font(UD.font(13.5, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
+            UDIndeterminateBar().frame(width: 160)
+            UDButton(title: String(localized: "取消"), style: .secondary) { launcher.cancelLaunch() }
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+    }
+
+    /// 列表下面那一行：打不开的原因、没搜到。
     private var status: Text? {
-        if let app = launcher.launching { return Text("正在打开 \(app.name)…") }
+        if launcher.launching != nil { return nil }
         if let note = launcher.note { return Text(verbatim: note) }
         if launcher.results.isEmpty { return launcher.isLoading ? Text("正在读取 App…") : Text("没有匹配的 App") }
         return nil
