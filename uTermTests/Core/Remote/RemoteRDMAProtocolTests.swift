@@ -554,6 +554,16 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         // 确认真机 Metal Lanczos-3 管线编译成功（BGRA8 & 10-bit P3 'l10r' 双管线就绪）
         let presenter = try XCTUnwrap(RemoteDesktopMetalPresenter())
         XCTAssertEqual(presenter.currentPresentMode, .none)
+
+        // 确认性能探针时间轴从 0 预填充至完整 60s 窗口，超长后只留尾部 60 拍
+        let prefilled = RemoteDesktopMacPerformanceHUD.zeroPrefilledSeries([12, 24, 60], capacity: 60)
+        XCTAssertEqual(prefilled.count, 60)
+        XCTAssertEqual(Array(prefilled.prefix(57)), Array(repeating: 0.0, count: 57))
+        XCTAssertEqual(Array(prefilled.suffix(3)), [12, 24, 60])
+        let full = RemoteDesktopMacPerformanceHUD.zeroPrefilledSeries((1...75).map(Double.init), capacity: 60)
+        XCTAssertEqual(full.count, 60)
+        XCTAssertEqual(full.first, 16)
+        XCTAssertEqual(full.last, 75)
     }
 }
 

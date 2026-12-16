@@ -89,12 +89,10 @@ struct RemoteDesktopMacPerformanceHUD: View {
                     }
                 }
             }
-            if history.count >= 2 {
-                MiniSparkline(values: history.map(\.fps),
-                              color: isRDMA ? UD.success : UD.accent,
-                              floorZero: true)
-                    .frame(width: 34, height: 13)
-            }
+            MiniSparkline(values: history.map(\.fps),
+                          color: isRDMA ? UD.success : UD.accent,
+                          floorZero: true)
+                .frame(width: 34, height: 13)
             Button {
                 isExpanded = true
             } label: {
@@ -340,6 +338,7 @@ struct RemoteDesktopMacPerformanceHUD: View {
                     .lineLimit(1)
             }
             SparklineGraph(primary: primary, secondary: secondary,
+                           capacity: RemoteDesktopPerformanceSample.maxHistoryCount,
                            color: color, secondaryColor: secondaryColor,
                            floorZero: floorZero)
                 .frame(height: height)
@@ -620,8 +619,9 @@ struct RemoteDesktopMacPerformanceHUD: View {
 
     // MARK: 拖拽与位置限制
 
+    /// 使用 `.global` 坐标系避免 `.offset(totalOffset)` 反过来移动 `.local` 手势原点引起的 60Hz 往返抖动。
     private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 3)
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { value in
                 activeDrag = value.translation
             }
@@ -682,6 +682,15 @@ struct RemoteDesktopMacPerformanceHUD: View {
         }
         return String(format: "%.1f Mbps", mbps)
     }
+
+    /// 始终保留完整时间窗长度（默认 60 秒）：刚连上样本不足时在左侧以 0 预填充，新数据从右缘平稳左移，不拉伸也不突变。
+    nonisolated static func zeroPrefilledSeries(_ values: [Double], capacity: Int) -> [Double] {
+        guard capacity > 0 else { return [] }
+        if values.count >= capacity {
+            return Array(values.suffix(capacity))
+        }
+        return Array(repeating: 0.0, count: capacity - values.count) + values
+    }
 }
 
 // MARK: - 矢量实时折线图
@@ -689,39 +698,36 @@ struct RemoteDesktopMacPerformanceHUD: View {
 private struct SparklineGraph: View {
     let primary: [Double]
     let secondary: [Double]?
+    let capacity: Int
     let color: Color
     let secondaryColor: Color?
     let floorZero: Bool
 
     var body: some View {
         Canvas { context, size in
-            guard size.width > 2, size.height > 2 else { return }
-            let count = max(primary.count, secondary?.count ?? 0)
-            guard count >= 2 else {
-                var baseline = Path()
-                baseline.move(to: CGPoint(x: 0, y: size.height - 1))
-                baseline.addLine(to: CGPoint(x: size.width, y: size.height - 1))
-                context.stroke(baseline, with: .color(.white.opacity(0.12)), lineWidth: 0.75)
-                return
+            guard size.width > 2, size.height > 2, capacity >= 2 else { return }
+            let paddedPrimary = RemoteDesktopMacPerformanceHUD.zeroPrefilledSeries(primary, capacity: capacity)
+            let paddedSecondary = secondary.map {
+                RemoteDesktopMacPerformanceHUD.zeroPrefilledSeries($0, capacity: capacity)
             }
 
-            let allValues = primary + (secondary ?? [])
+            let allValues = paddedPrimary + (paddedSecondary ?? [])
             let minVal = floorZero ? 0.0 : (allValues.min() ?? 0.0)
             let maxVal = max(minVal + 1.0, (allValues.max() ?? 1.0) * 1.12)
             let span = max(0.0001, maxVal - minVal)
 
-            func point(at index: Int, value: Double, total: Int) -> CGPoint {
-                let x = total <= 1 ? size.width : size.width * CGFloat(index) / CGFloat(total - 1)
+            func point(at index: Int, value: Double) -> CGPoint {
+                let x = size.width * CGFloat(index) / CGFloat(capacity - 1)
                 let norm = min(1.0, max(0.0, (value - minVal) / span))
                 let y = size.height - 1.5 - CGFloat(norm) * (size.height - 3.0)
                 return CGPoint(x: x, y: y)
             }
 
             // 辅助淡虚线（如 p95 延迟）
-            if let secondary, secondary.count >= 2, let secColor = secondaryColor {
+            if let paddedSecondary, let secColor = secondaryColor {
                 var secPath = Path()
-                for (i, v) in secondary.enumerated() {
-                    let p = point(at: i, value: v, total: secondary.count)
+                for (i, v) in paddedSecondary.enumerated() {
+                    let p = point(at: i, value: v)
                     if i == 0 { secPath.move(to: p) } else { secPath.addLine(to: p) }
                 }
                 context.stroke(secPath, with: .color(secColor),
@@ -729,31 +735,29 @@ private struct SparklineGraph: View {
             }
 
             // 主曲线 + 柔和垂直填充渐变
-            if primary.count >= 2 {
-                var linePath = Path()
-                var fillPath = Path()
-                for (i, v) in primary.enumerated() {
-                    let p = point(at: i, value: v, total: primary.count)
-                    if i == 0 {
-                        linePath.move(to: p)
-                        fillPath.move(to: CGPoint(x: p.x, y: size.height))
-                        fillPath.addLine(to: p)
-                    } else {
-                        linePath.addLine(to: p)
-                        fillPath.addLine(to: p)
-                    }
+            var linePath = Path()
+            var fillPath = Path()
+            for (i, v) in paddedPrimary.enumerated() {
+                let p = point(at: i, value: v)
+                if i == 0 {
+                    linePath.move(to: p)
+                    fillPath.move(to: CGPoint(x: p.x, y: size.height))
+                    fillPath.addLine(to: p)
+                } else {
+                    linePath.addLine(to: p)
+                    fillPath.addLine(to: p)
                 }
-                fillPath.addLine(to: CGPoint(x: size.width, y: size.height))
-                fillPath.closeSubpath()
-
-                let gradient = Gradient(colors: [color.opacity(0.28), color.opacity(0.0)])
-                context.fill(fillPath,
-                             with: .linearGradient(gradient,
-                                                   startPoint: CGPoint(x: 0, y: 0),
-                                                   endPoint: CGPoint(x: 0, y: size.height)))
-                context.stroke(linePath, with: .color(color),
-                               style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
             }
+            fillPath.addLine(to: CGPoint(x: size.width, y: size.height))
+            fillPath.closeSubpath()
+
+            let gradient = Gradient(colors: [color.opacity(0.28), color.opacity(0.0)])
+            context.fill(fillPath,
+                         with: .linearGradient(gradient,
+                                               startPoint: CGPoint(x: 0, y: 0),
+                                               endPoint: CGPoint(x: 0, y: size.height)))
+            context.stroke(linePath, with: .color(color),
+                           style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
         }
     }
 }
@@ -764,7 +768,7 @@ private struct MiniSparkline: View {
     let floorZero: Bool
 
     var body: some View {
-        SparklineGraph(primary: Array(values.suffix(20)), secondary: nil,
+        SparklineGraph(primary: values, secondary: nil, capacity: 20,
                        color: color, secondaryColor: nil, floorZero: floorZero)
     }
 }
