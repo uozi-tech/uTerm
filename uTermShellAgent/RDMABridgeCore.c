@@ -144,6 +144,7 @@ struct UTermRDMASession {
     atomic_bool closed;
     uint32_t strip_bytes;
     uint64_t max_mr_bytes;
+    int32_t link_gbps;
 
     struct ibv_context *ctx;
     struct ibv_pd *pd;
@@ -1446,6 +1447,7 @@ UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
     out_local->strip_bytes = s->strip_bytes;
     out_local->max_mr_bytes = s->max_mr_bytes;
     out_local->link_gbps = port_link_gbps(&chosen_pattr);
+    s->link_gbps = out_local->link_gbps;
     return s;
 }
 
@@ -1573,9 +1575,11 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     uint32_t wire_strips = num_strips;
     uint32_t lz4_packed_total = 0;
 
-    // B2: For >= 4 dirty strips (>= 4 MiB), compress strips in parallel via Apple Silicon LZ4_RAW.
-    // Only engage packed mode when peer advertised RDMA_CAP_LZ4_PACKED and it cuts >= 30% of wire strips.
-    if (s->peer_supports_lz4 && !uses_staging && num_strips >= RDMA_LZ4_MIN_STRIPS && s->lz4_buf && s->lz4_mr &&
+    // B2: Compress strips in parallel via Apple Silicon LZ4_RAW when wire savings beat CPU cost.
+    // On 80 Gbps Thunderbolt 5 (>= 60 Gbps), 4..7 MiB partial frames go faster over zero-copy DMA (< 0.9 ms, 0% CPU),
+    // so only engage LZ4 starting at 8 strips; on <= 40 Gbps engage at 4 strips. Abort early if incompressible > 15 MiB.
+    uint32_t lz4_min_strips = (s->link_gbps >= 60) ? 8U : (uint32_t)RDMA_LZ4_MIN_STRIPS;
+    if (s->peer_supports_lz4 && !uses_staging && num_strips >= lz4_min_strips && s->lz4_buf && s->lz4_mr &&
         s->strip_bytes <= (1024 * 1024)) {
         size_t need_scratch = (size_t)num_strips * (size_t)RDMA_LZ4_SCRATCH_STRIDE;
         if (s->lz4_scratch_cap < need_scratch) {
@@ -1593,47 +1597,60 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
             uint8_t *scratch_base = s->lz4_scratch;
             uint32_t strip_bytes = s->strip_bytes;
             uint32_t raw_cutoff = (strip_bytes * 85U) / 100U;
+            __block _Atomic uint32_t running_packed_bytes = (uint32_t)sizeof(RDMALZ4PackHeader);
+            __block _Atomic bool lz4_budget_exceeded = false;
             dispatch_apply(num_strips, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
+                if (atomic_load_explicit(&lz4_budget_exceeded, memory_order_relaxed)) {
+                    cmp_sizes_ptr[i] = 0U;
+                    return;
+                }
                 uint8_t *dst = scratch_base + i * (size_t)RDMA_LZ4_SCRATCH_STRIDE;
                 const uint8_t *src = src_base + offsets_ptr[i];
                 size_t cn = compression_encode_buffer(dst, RDMA_LZ4_SCRATCH_STRIDE, src, strip_bytes, NULL, COMPRESSION_LZ4_RAW);
-                cmp_sizes_ptr[i] = (cn > 0 && cn < raw_cutoff) ? (uint32_t)cn : 0U;
+                uint32_t eff = (cn > 0 && cn < raw_cutoff) ? (uint32_t)cn : 0U;
+                cmp_sizes_ptr[i] = eff;
+                uint32_t contrib = (uint32_t)sizeof(RDMALZ4EntryHeader) + (eff > 0 ? eff : strip_bytes);
+                if (atomic_fetch_add_explicit(&running_packed_bytes, contrib, memory_order_relaxed) + contrib > RDMA_LZ4_MAX_PACKED_BYTES) {
+                    atomic_store_explicit(&lz4_budget_exceeded, true, memory_order_relaxed);
+                }
             });
 
-            uint32_t entry_offsets[RDMA_MAX_STRIPS];
-            size_t total = sizeof(RDMALZ4PackHeader);
-            for (uint32_t i = 0; i < num_strips; i++) {
-                entry_offsets[i] = (uint32_t)total;
-                size_t payload_len = cmp_sizes[i] > 0 ? (size_t)cmp_sizes[i] : (size_t)strip_bytes;
-                total += sizeof(RDMALZ4EntryHeader) + payload_len;
-            }
-            uint32_t packed_strips = (uint32_t)((total + strip_bytes - 1) / strip_bytes);
-            if (packed_strips == 0) packed_strips = 1;
-            if (total <= RDMA_LZ4_MAX_PACKED_BYTES &&
-                packed_strips <= RDMA_LZ4_MAX_PACKED_STRIPS &&
-                packed_strips * 100U < num_strips * 70U) {
-                RDMALZ4PackHeader ph = { .magic = RDMA_LZ4_PACK_MAGIC, .num_entries = num_strips };
-                memcpy(s->lz4_buf, &ph, sizeof(ph));
-                uint8_t *pack_base = s->lz4_buf;
-                const uint32_t *entry_offs_ptr = entry_offsets;
-                dispatch_apply(num_strips, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
-                    uint8_t *out_p = pack_base + entry_offs_ptr[i];
-                    uint32_t clen = cmp_sizes_ptr[i];
-                    RDMALZ4EntryHeader eh = {
-                        .dst_offset = offsets_ptr[i],
-                        .raw_len = strip_bytes,
-                        .cmp_len = clen,
-                    };
-                    memcpy(out_p, &eh, sizeof(eh));
-                    if (clen > 0) {
-                        memcpy(out_p + sizeof(eh), scratch_base + i * (size_t)RDMA_LZ4_SCRATCH_STRIDE, clen);
-                    } else {
-                        memcpy(out_p + sizeof(eh), src_base + offsets_ptr[i], strip_bytes);
-                    }
-                });
-                uses_lz4 = true;
-                wire_strips = packed_strips;
-                lz4_packed_total = (uint32_t)total;
+            if (!atomic_load_explicit(&lz4_budget_exceeded, memory_order_relaxed)) {
+                uint32_t entry_offsets[RDMA_MAX_STRIPS];
+                size_t total = sizeof(RDMALZ4PackHeader);
+                for (uint32_t i = 0; i < num_strips; i++) {
+                    entry_offsets[i] = (uint32_t)total;
+                    size_t payload_len = cmp_sizes[i] > 0 ? (size_t)cmp_sizes[i] : (size_t)strip_bytes;
+                    total += sizeof(RDMALZ4EntryHeader) + payload_len;
+                }
+                uint32_t packed_strips = (uint32_t)((total + strip_bytes - 1) / strip_bytes);
+                if (packed_strips == 0) packed_strips = 1;
+                if (total <= RDMA_LZ4_MAX_PACKED_BYTES &&
+                    packed_strips <= RDMA_LZ4_MAX_PACKED_STRIPS &&
+                    packed_strips * 100U < num_strips * 70U) {
+                    RDMALZ4PackHeader ph = { .magic = RDMA_LZ4_PACK_MAGIC, .num_entries = num_strips };
+                    memcpy(s->lz4_buf, &ph, sizeof(ph));
+                    uint8_t *pack_base = s->lz4_buf;
+                    const uint32_t *entry_offs_ptr = entry_offsets;
+                    dispatch_apply(num_strips, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
+                        uint8_t *out_p = pack_base + entry_offs_ptr[i];
+                        uint32_t clen = cmp_sizes_ptr[i];
+                        RDMALZ4EntryHeader eh = {
+                            .dst_offset = offsets_ptr[i],
+                            .raw_len = strip_bytes,
+                            .cmp_len = clen,
+                        };
+                        memcpy(out_p, &eh, sizeof(eh));
+                        if (clen > 0) {
+                            memcpy(out_p + sizeof(eh), scratch_base + i * (size_t)RDMA_LZ4_SCRATCH_STRIDE, clen);
+                        } else {
+                            memcpy(out_p + sizeof(eh), src_base + offsets_ptr[i], strip_bytes);
+                        }
+                    });
+                    uses_lz4 = true;
+                    wire_strips = packed_strips;
+                    lz4_packed_total = (uint32_t)total;
+                }
             }
         }
     }

@@ -463,6 +463,11 @@ final class RemoteHostConnection {
             onInput: { channel, sequence, payload in
                 desktopRoute.handleRDMAInput(channel: channel, sequence: sequence, payload: payload)
             },
+            onActive: { [weak self] in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.rdmaDidActivate() }
+                }
+            },
             onTeardown: { [weak self] in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { self?.rdmaDidTeardown() }
@@ -471,6 +476,12 @@ final class RemoteHostConnection {
         )
         rdmaSender = sender
         sender.startNegotiation(link: link)
+    }
+
+    private func rdmaDidActivate() {
+        for slot in desktops.values {
+            slot.streamer.rdmaDidActivate()
+        }
     }
 
     private func rdmaDidTeardown() {
@@ -1185,7 +1196,8 @@ extension RemoteHostConnection {
             await link.waitForCompanionVideo(limit: .milliseconds(80))
         }
         if let rdmaSender {
-            await rdmaSender.waitForNegotiation(limit: .milliseconds(80))
+            // Wi-Fi 无活跃雷电口时 ~2 ms 即刻返回；有雷电口时宽容等待 450 ms 完整覆盖 ~250 ms QP 建链窗口，避免落入 HEVC 4:2:0。
+            await rdmaSender.waitForNegotiation(limit: .milliseconds(450))
         }
         // 同一连接上的 UDP/P2P 视频数据报通道只给一路使用，其余并发流走可靠通道避免互踩。
         let video: (any RemoteVideoDatagramChannel)? = (request.videoDatagrams == true && activeVideoDatagramChannel == nil)

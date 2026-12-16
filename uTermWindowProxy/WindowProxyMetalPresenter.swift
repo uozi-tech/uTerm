@@ -42,18 +42,18 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
 
     static inline float3 srgbToLinear(float3 c) {
         c = clamp(c, 0.0f, 1.0f);
-        return select(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f);
+        return select(fast::powr((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f);
     }
     static inline float3 linearToSrgb(float3 l) {
         l = clamp(l, 0.0f, 1.0f);
-        return select(1.055f * pow(l, 1.0f / 2.4f) - 0.055f, l * 12.92f, l <= 0.0031308f);
+        return select(1.055f * fast::powr(l, 1.0f / 2.4f) - 0.055f, l * 12.92f, l <= 0.0031308f);
     }
     static inline float lanczos3(float x) {
         float ax = fabs(x);
         if (ax < 1e-6f) return 1.0f;
         if (ax >= 3.0f) return 0.0f;
         float pix = 3.14159265359f * ax;
-        return (sin(pix) / pix) * (sin(pix / 3.0f) / (pix / 3.0f));
+        return (fast::sin(pix) / pix) * (fast::sin(pix / 3.0f) / (pix / 3.0f));
     }
 
     kernel void proxyLanczos3H(texture2d<float, access::read> src [[texture(0)]],
@@ -136,7 +136,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         metalLayer.isOpaque = true
         metalLayer.framebufferOnly = true
-        metalLayer.maximumDrawableCount = 2
+        metalLayer.maximumDrawableCount = 3
         metalLayer.allowsNextDrawableTimeout = true
         metalLayer.contentsGravity = .resize
         metalLayer.minificationFilter = .trilinear

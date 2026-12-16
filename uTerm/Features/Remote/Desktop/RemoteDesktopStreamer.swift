@@ -37,6 +37,8 @@ nonisolated protocol RemoteDesktopFrameSource: AnyObject, Sendable {
     func retarget(display: RemoteDesktopDisplay, width: Int, height: Int)
     /// 用户刚发来触控/键鼠输入：若采集源在微动省电低帧档，立即预唤醒回满帧率。
     func noteUserInput()
+    /// 雷电 RDMA 数据面在开流后异步连通：不断流将采集源原地热切为原生 4 BPP 零编码格式（`l10r`/`32BGRA`）。
+    func enableRawRDMA()
 }
 
 nonisolated extension RemoteDesktopFrameSource {
@@ -48,6 +50,7 @@ nonisolated extension RemoteDesktopFrameSource {
     func observeGeometry(_ handler: @escaping @Sendable (RemoteDesktopFrameGeometry) -> Void) {}
     func setRegion(_ visible: RemoteDesktopRegion?) {}
     func noteUserInput() {}
+    func enableRawRDMA() {}
 }
 
 /// 输入落点：生产是 `CGEvent` 注入，测试是记录器。在连接队列上调用。
@@ -661,6 +664,15 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             pacer.transportBacklogged = video.isVideoSendBacklogged
         } else {
             pacer.transportBacklogged = link.isFlowBacklogged(on: channel, strictInternet: path.isInternet)
+        }
+    }
+
+    /// RDMA 数据面在开流后异步连通时调用：通知采集源原地切换为原生 4 BPP（`l10r`/`32BGRA`）零编码模式，
+    /// 避免首连 80–250 ms 窗口内开流后整场被锁死在 HEVC 4:2:0。
+    func rdmaDidActivate() {
+        link.queue.async { [self] in
+            guard !self.isStopped else { return }
+            self.source.enableRawRDMA()
         }
     }
 

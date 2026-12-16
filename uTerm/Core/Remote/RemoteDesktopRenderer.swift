@@ -51,14 +51,14 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
     static inline float3 srgbToLinear(float3 c) {
         c = clamp(c, 0.0f, 1.0f);
         float3 low = c / 12.92f;
-        float3 high = pow((c + 0.055f) / 1.055f, 2.4f);
+        float3 high = fast::powr((c + 0.055f) / 1.055f, 2.4f);
         return select(high, low, c <= 0.04045f);
     }
 
     static inline float3 linearToSrgb(float3 l) {
         l = clamp(l, 0.0f, 1.0f);
         float3 low = l * 12.92f;
-        float3 high = 1.055f * pow(l, 1.0f / 2.4f) - 0.055f;
+        float3 high = 1.055f * fast::powr(l, 1.0f / 2.4f) - 0.055f;
         return select(high, low, l <= 0.0031308f);
     }
 
@@ -68,7 +68,7 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
         if (ax >= 3.0f) return 0.0f;
         float pix = 3.14159265359f * ax;
         float pix3 = pix / 3.0f;
-        return (sin(pix) / pix) * (sin(pix3) / pix3);
+        return (fast::sin(pix) / pix) * (fast::sin(pix3) / pix3);
     }
 
     kernel void rdmaLanczos3H(texture2d<float, access::read> src [[texture(0)]],
@@ -165,7 +165,8 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         metalLayer.isOpaque = true
         metalLayer.framebufferOnly = true
-        metalLayer.maximumDrawableCount = 2
+        // 三重缓冲：避免 120Hz 快速滚动时 nextDrawable() 等 VSync 扫描释放前缓冲而引发 presenter 跳帧。
+        metalLayer.maximumDrawableCount = 3
         metalLayer.allowsNextDrawableTimeout = true
         metalLayer.contentsGravity = .resize
         metalLayer.minificationFilter = .trilinear

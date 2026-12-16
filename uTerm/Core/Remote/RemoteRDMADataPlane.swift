@@ -101,6 +101,8 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     private let bridge: any LocalRDMABridgeClient
     private let probeTimeoutMillis: Int
     private let lock = NSLock()
+    /// 专用高优先级串行发送队列：把 GPU 差分（`RemoteRDMAMetalDiff`）移出 `link.queue`，避免阻塞 120Hz 滚轮输入注入与新帧入队。
+    private let sendQueue = DispatchQueue(label: "com.uozi.uTerm.remote.rdma.send", qos: .userInteractive)
     private var state: State = .idle
     private var slotTrackers: [UInt32: RemoteRDMASlotTracker] = [:]
     private var metalDiffs: [UInt32: RemoteRDMAMetalDiff] = [:]
@@ -109,14 +111,17 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     private var negotiationSettled = false
     private var inputReceiveTask: Task<Void, Never>?
     private var onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)?
+    private var onActive: (@Sendable () -> Void)?
     private var onTeardown: (@Sendable () -> Void)?
 
     init(bridge: any LocalRDMABridgeClient, probeTimeoutMillis: Int = RemoteRDMASenderChannel.defaultProbeTimeoutMillis,
          onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)? = nil,
+         onActive: (@Sendable () -> Void)? = nil,
          onTeardown: (@Sendable () -> Void)? = nil) {
         self.bridge = bridge
         self.probeTimeoutMillis = probeTimeoutMillis
         self.onInput = onInput
+        self.onActive = onActive
         self.onTeardown = onTeardown
     }
 
@@ -276,6 +281,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                 }
                 self.markNegotiationSettled()
                 self.startInputReceiveLoop(sessionID: offer.sessionID)
+                self.onActive?()
                 link.send(RemoteMessage(.rdmaReady, payload: RemoteJSON.encode(
                     RemoteRDMAReady(sessionID: offer.sessionID, accepted: true))))
                 AppLogger.notice("雷电 RDMA：数据面已连通（\(localEndpoint.deviceName) ↔ \(offer.deviceName)，"
@@ -349,69 +355,89 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             return
         }
 
-        // B1：先跑 0.2 ms Metal 64×64 Tile/Strip 逐像素 GPU 差分（对窗口模式 dirtyRects==nil 与偏粗的 SCK 脏矩形均生效）。
-        // 若整帧逐像素完全未变（mask == 0），直接 0 字节跳过发送。
-        let diffEngine: RemoteRDMAMetalDiff? = lock.withLock {
-            if let existing = metalDiffs[channel] { return existing }
-            guard let created = RemoteRDMAMetalDiff() else { return nil }
-            metalDiffs[channel] = created
-            return created
-        }
-        let rawMask: UInt64
-        if let gpuDiff = diffEngine?.diff(surface: surfaceRef, width: width, height: height,
-                                          bytesPerRow: bytesPerRow, pixelFormat: pixelFormat,
-                                          totalBytes: totalBytes, stripBytes: activeStripBytes) {
-            if gpuDiff.dirtyStripMask == 0 {
-                completion(.success(LocalRDMASendResult(rxMicros: 0, transferredBytes: 0)))
+        // 把 GPU 差分（可能耗 1.5–2.5 ms）与槽位准备移出 link.queue，防止阻塞 120Hz 滚轮/鼠标输入注入。
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            let surfaceRef: IOSurfaceRef = unsafeBitCast(surfaceBox.surface, to: IOSurfaceRef.self)
+            let stripCount = RemoteRDMAGeometry.stripCount(totalBytes: totalBytes, stripBytes: activeStripBytes)
+            let sckMask: UInt64? = dirtyRects.map {
+                RemoteRDMAGeometry.dirtyStripMask(
+                    dirtyRects: $0, frameHeight: height, bytesPerRow: bytesPerRow,
+                    totalBytes: totalBytes, stripBytes: activeStripBytes)
+            }
+            // 快速全屏滚动时 SCK 脏矩形已覆盖 >= 75% 条带：直接跳过 184 MB GPU 差分与整帧快照拷贝（省 1.5–2.5 ms/帧），
+            // 并重置 diff 基准让滚动停下后下一帧干净重同步。
+            let skipGPUDiff = sckMask.map { stripCount >= 8 && $0.nonzeroBitCount * 4 >= stripCount * 3 } ?? false
+
+            let diffEngine: RemoteRDMAMetalDiff? = self.lock.withLock {
+                if let existing = self.metalDiffs[channel] { return existing }
+                guard !skipGPUDiff, let created = RemoteRDMAMetalDiff() else { return nil }
+                self.metalDiffs[channel] = created
+                return created
+            }
+
+            let rawMask: UInt64
+            if skipGPUDiff, let sckMask {
+                diffEngine?.reset()
+                rawMask = sckMask
+            } else if let gpuDiff = diffEngine?.diff(surface: surfaceRef, width: width, height: height,
+                                                     bytesPerRow: bytesPerRow, pixelFormat: pixelFormat,
+                                                     totalBytes: totalBytes, stripBytes: activeStripBytes) {
+                if gpuDiff.dirtyStripMask == 0 {
+                    completion(.success(LocalRDMASendResult(rxMicros: 0, transferredBytes: 0)))
+                    return
+                }
+                rawMask = gpuDiff.dirtyStripMask
+            } else {
+                rawMask = sckMask ?? RemoteRDMAGeometry.dirtyStripMask(
+                    dirtyRects: dirtyRects, frameHeight: height, bytesPerRow: bytesPerRow,
+                    totalBytes: totalBytes, stripBytes: activeStripBytes)
+            }
+
+            let prepared: (sessionID: UUID, header: LocalRDMAFrameHeader, needsWake: Bool)? = self.lock.withLock {
+                guard case .active(let sid, _, let stripBytes, _, _) = self.state,
+                      totalBytes > 0, UInt64(totalBytes) <= RemoteRDMAGeometry.maxFrameBytesMultiMR else { return nil }
+                // 启用双缓冲 slot 0/1 乒乓交替（singleSlot: false）：
+                // 接收端在 uTermShellAgent 发出 FRAME_ACK 后，uTerm 的 Metal 仍在异步读取上一帧 IOSurface；
+                // 单槽覆写会在快速滚动时产生条带级读写竞态（重影/发糊），双槽乒乓彻底根治且全屏滚动零额外带宽。
+                var tracker = self.slotTrackers[channel] ?? RemoteRDMASlotTracker(singleSlot: false)
+                let (slot, sendMask) = tracker.nextSend(
+                    width: width, height: height, bytesPerRow: bytesPerRow,
+                    totalBytes: totalBytes, dirtyMask: rawMask, stripBytes: stripBytes)
+                self.slotTrackers[channel] = tracker
+                let now = DispatchTime.now().uptimeNanoseconds
+                let needsWake = self.lastSendNanos == 0 || (now &- self.lastSendNanos) >= Self.idleWakeThresholdNanos
+                self.lastSendNanos = now
+                let header = LocalRDMAFrameHeader(
+                    channel: channel, slot: slot, sequence: sequence,
+                    width: width, height: height, bytesPerRow: bytesPerRow,
+                    pixelFormat: pixelFormat, totalBytes: totalBytes,
+                    dirtyStripMask: sendMask, captureNanos: captureNanos)
+                return (sid, header, needsWake)
+            }
+
+            guard let prepared else {
+                completion(.failure(LocalRDMABridgeError.unavailable("RDMA channel inactive")))
                 return
             }
-            rawMask = gpuDiff.dirtyStripMask
-        } else {
-            rawMask = RemoteRDMAGeometry.dirtyStripMask(
-                dirtyRects: dirtyRects, frameHeight: height, bytesPerRow: bytesPerRow,
-                totalBytes: totalBytes, stripBytes: activeStripBytes)
-        }
 
-        let prepared: (sessionID: UUID, header: LocalRDMAFrameHeader, needsWake: Bool)? = lock.withLock {
-            guard case .active(let sid, _, let stripBytes, _, _) = state,
-                  totalBytes > 0, UInt64(totalBytes) <= RemoteRDMAGeometry.maxFrameBytesMultiMR else { return nil }
-            var tracker = slotTrackers[channel] ?? RemoteRDMASlotTracker(singleSlot: true)
-            let (slot, sendMask) = tracker.nextSend(
-                width: width, height: height, bytesPerRow: bytesPerRow,
-                totalBytes: totalBytes, dirtyMask: rawMask, stripBytes: stripBytes)
-            slotTrackers[channel] = tracker
-            let now = DispatchTime.now().uptimeNanoseconds
-            let needsWake = lastSendNanos == 0 || (now &- lastSendNanos) >= Self.idleWakeThresholdNanos
-            lastSendNanos = now
-            let header = LocalRDMAFrameHeader(
-                channel: channel, slot: slot, sequence: sequence,
-                width: width, height: height, bytesPerRow: bytesPerRow,
-                pixelFormat: pixelFormat, totalBytes: totalBytes,
-                dirtyStripMask: sendMask, captureNanos: captureNanos)
-            return (sid, header, needsWake)
-        }
+            if prepared.needsWake {
+                link.send(RemoteMessage(.rdmaWake, payload: RemoteJSON.encode(
+                    RemoteRDMAWake(sessionID: prepared.sessionID, channel: channel))))
+            }
 
-        guard let prepared else {
-            completion(.failure(LocalRDMABridgeError.unavailable("RDMA channel inactive")))
-            return
-        }
-
-        if prepared.needsWake {
-            link.send(RemoteMessage(.rdmaWake, payload: RemoteJSON.encode(
-                RemoteRDMAWake(sessionID: prepared.sessionID, channel: channel))))
-        }
-
-        Task.detached(priority: .high) { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await self.bridge.rdmaSendFrame(
-                    id: prepared.sessionID, surface: surfaceBox, header: prepared.header)
-                self.lock.withLock { self.lastSendNanos = DispatchTime.now().uptimeNanoseconds }
-                completion(.success(result))
-            } catch {
-                self.teardownInternal(expectedSessionID: prepared.sessionID, notifyPeer: link,
-                                      reason: error.localizedDescription)
-                completion(.failure(error))
+            Task.detached(priority: .high) { [weak self] in
+                guard let self else { return }
+                do {
+                    let result = try await self.bridge.rdmaSendFrame(
+                        id: prepared.sessionID, surface: surfaceBox, header: prepared.header)
+                    self.lock.withLock { self.lastSendNanos = DispatchTime.now().uptimeNanoseconds }
+                    completion(.success(result))
+                } catch {
+                    self.teardownInternal(expectedSessionID: prepared.sessionID, notifyPeer: link,
+                                          reason: error.localizedDescription)
+                    completion(.failure(error))
+                }
             }
         }
     }
