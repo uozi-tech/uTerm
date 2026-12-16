@@ -22,7 +22,7 @@ struct RemoteDesktopHUD: View {
     @State private var hudFrame = CGRect.zero
     @Environment(\.layoutDirection) private var layoutDirection
 
-    private static let space = "RemoteDesktopHUD"
+    nonisolated private static let space = "RemoteDesktopHUD"
 
     var body: some View {
         GeometryReader { geometry in
