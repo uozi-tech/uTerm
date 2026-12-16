@@ -1665,6 +1665,9 @@ nonisolated public struct ControlMacPayload: Codable, Sendable, Equatable {
     public var directories: Int?
     public var names: [String]?
     public var truncated: Bool?
+    /// `mac-tree-manifest`：那边列的时候读不了的目录。字段在（哪怕是空数组）= 那边会报告读失败；
+    /// 字段不在 = 那边的版本不报告，客户端不能拿这份清单判定「文件被删了」。
+    public var unreadable: [String]?
     public var timedOut: Bool?
     /// 屏幕动作：截图。
     public var screen: ControlMacScreenPayload?

@@ -347,6 +347,7 @@ extension ControlHandler {
             payload.path = reply.path
             payload.count = reply.count
             payload.truncated = reply.truncated
+            payload.unreadable = reply.unreadable
             payload.bytes = Int64(body.count)
             if let sinkFD {
                 _ = Darwin.ftruncate(sinkFD, 0)
@@ -354,7 +355,7 @@ extension ControlHandler {
             } else {
                 payload.text = String(decoding: body, as: UTF8.self)
             }
-            return macResponse(request, message: "\(reply.path ?? ""): \(reply.count ?? 0) entries", payload)
+            return macResponse(request, message: String(localized: "已列出 \(reply.path ?? "") 的清单"), payload)
 
         case .macBatchApply:
             let target = try path(request)
@@ -363,13 +364,14 @@ extension ControlHandler {
                 defer { Darwin.close(fd) }
                 var info = Darwin.stat()
                 guard fstat(fd, &info) == 0 else {
-                    throw ControlFailure(code: .local_read_failed, message: "fstat batch fd failed")
+                    throw ControlFailure(code: .local_read_failed, message: String(localized: "读不了批量写入的数据"))
                 }
                 batchBody = try RemoteMacFileProvider.preadAll(fd, at: 0, length: Int(info.st_size))
             } else if let b64 = arguments.base64, let decoded = Data(base64Encoded: b64) {
                 batchBody = decoded
             } else {
-                throw ControlFailure(code: .invalid_request, message: "mac-batch-apply requires batch fd or base64")
+                throw ControlFailure(code: .invalid_request,
+                                     message: String(localized: "mac-batch-apply 要带上批量写入的数据（文件描述符或 base64）"))
             }
             var file = RemoteFileRequest(op: .batchApply, path: target)
             file.options = (arguments.options ?? []) + [RemoteFileOption.parents]
@@ -377,7 +379,7 @@ extension ControlHandler {
             let (reply, _) = try await send(file, body: batchBody)
             payload.path = reply.path
             payload.count = reply.count
-            return macResponse(request, message: "applied \(reply.count ?? 0) items -> \(reply.path ?? target)", payload)
+            return macResponse(request, message: String(localized: "批量写入完成：\(reply.path ?? target)"), payload)
 
         case .macRun:
             return try await run(request, session, payload, send)

@@ -421,6 +421,8 @@ nonisolated extension RemoteFileService {
         var count = 0
         var truncated = false
         var visited = 0
+        // 读不了的子目录要报回去：客户端拿清单做三向对账，漏列的文件会被当成「对端删了」。
+        var unreadable: [String] = []
 
         func shouldSkipDir(name: String, relPath: String) -> Bool {
             if relPath == ".claude/worktrees" { return true }
@@ -436,7 +438,14 @@ nonisolated extension RemoteFileService {
 
         func walk(_ dir: String, relPrefix: String) throws {
             if truncated { return }
-            guard let names = try? directoryNames(dir) else { return }
+            let names: [String]
+            do {
+                names = try directoryNames(dir)
+            } catch {
+                if relPrefix.isEmpty { throw error }
+                unreadable.append(relPrefix)
+                return
+            }
             for name in names.sorted() {
                 if truncated { return }
                 if name.hasPrefix(".uterm-") { continue }
@@ -494,11 +503,12 @@ nonisolated extension RemoteFileService {
         reply.path = root
         reply.count = count
         reply.truncated = truncated
+        reply.unreadable = unreadable
     }
 
     static func batchApply(_ request: RemoteFileRequest, body: Data, reply: inout RemoteFileReply) throws {
         guard body.count <= RemoteFileLimits.maxBatchBytes * 4 else {
-            throw RemoteFileError(.tooLarge, "batchApply payload exceeds maximum batch size")
+            throw RemoteFileError(.tooLarge, String(localized: "一次批量写入的数据太大"))
         }
         let rawRoot = try resolve(request.path)
         if request.has(RemoteFileOption.parents) {
@@ -506,6 +516,7 @@ nonisolated extension RemoteFileService {
         }
         let canonicalRoot = try realPath(rawRoot)
         let items = try RemoteFileBatchCodec.decode(body)
+        let confinesLinks = request.has(RemoteFileOption.confinedLinks)
 
         for item in items {
             let target = try validatedBatchSubpath(root: canonicalRoot, relative: item.relativePath)
@@ -552,7 +563,10 @@ nonisolated extension RemoteFileService {
 
             case .symlink:
                 guard let linkDest = String(data: item.payload, encoding: .utf8), !linkDest.isEmpty else {
-                    throw RemoteFileError(.invalid, "batchApply symlink target empty")
+                    throw RemoteFileError(.invalid, String(localized: "缺少链接的指向"))
+                }
+                if confinesLinks {
+                    try requireBatchLinkInside(root: canonicalRoot, link: target, destination: linkDest)
                 }
                 let parent = (target as NSString).deletingLastPathComponent
                 if parent != canonicalRoot {
@@ -561,7 +575,8 @@ nonisolated extension RemoteFileService {
                 var existing = Darwin.stat()
                 if Darwin.lstat(target, &existing) == 0 {
                     if (existing.st_mode & S_IFMT) == S_IFDIR {
-                        try Self.remove(target, recursive: true)
+                        // 只换空目录：目录里可能有没同步的内容（构建产物、嵌套仓库），不能连带删掉。
+                        guard Darwin.rmdir(target) == 0 else { throw posixError(target) }
                     } else {
                         Darwin.unlink(target)
                     }
@@ -574,6 +589,18 @@ nonisolated extension RemoteFileService {
                 if Darwin.lstat(target, &existing) == 0 {
                     try Self.remove(target, recursive: true)
                 }
+
+            case .rmdir:
+                var existing = Darwin.stat()
+                guard Darwin.lstat(target, &existing) == 0 else { break }
+                if (existing.st_mode & S_IFMT) == S_IFDIR {
+                    // 非空（ENOTEMPTY / EEXIST）就留着：里面是没参与同步的东西。
+                    if Darwin.rmdir(target) != 0, errno != ENOTEMPTY, errno != EEXIST {
+                        throw posixError(target)
+                    }
+                } else if Darwin.unlink(target) != 0, errno != ENOENT {
+                    throw posixError(target)
+                }
             }
         }
         reply.path = canonicalRoot
@@ -582,28 +609,60 @@ nonisolated extension RemoteFileService {
 
     private static func validatedBatchSubpath(root: String, relative: String) throws -> String {
         guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.utf8.contains(0) else {
-            throw RemoteFileError(.invalid, "Invalid batch relative path: \(relative)")
+            throw RemoteFileError(.invalid, String(localized: "批量写入里的路径不安全：\(relative)"))
         }
         let segments = relative.split(separator: "/", omittingEmptySubsequences: false)
         guard !segments.isEmpty else {
-            throw RemoteFileError(.invalid, "Empty batch relative path")
+            throw RemoteFileError(.invalid, String(localized: "批量写入里的路径不安全：\(relative)"))
         }
         var current = root
         for (idx, segSub) in segments.enumerated() {
             let seg = String(segSub)
             if seg.isEmpty || seg == "." || seg == ".." {
-                throw RemoteFileError(.permissionDenied, "Unsafe path segment in batchApply: \(relative)")
+                throw RemoteFileError(.permissionDenied, String(localized: "批量写入里的路径不安全：\(relative)"))
             }
             current = current == "/" ? "/" + seg : current + "/" + seg
             // 中间父目录若已存在，严禁穿过符号链接逃出 root
             if idx < segments.count - 1 {
                 var st = Darwin.stat()
                 if Darwin.lstat(current, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
-                    throw RemoteFileError(.permissionDenied, "Batch parent cannot traverse symlink: \(relative)")
+                    throw RemoteFileError(.permissionDenied, String(localized: "批量写入里的路径不安全：\(relative)"))
                 }
             }
         }
         return current
+    }
+
+    /// 共享文件夹里批量建的符号链接：指向（相对链接所在目录解析）必须落在批量写入的根目录里面，
+    /// 与单条 `symlink` 在 `confine` 里的规则一致（不然被控的那台 Mac 能在共享文件夹里种一个指到外面的链接）。
+    private static func requireBatchLinkInside(root: String, link: String, destination: String) throws {
+        guard !destination.hasPrefix("~") else {
+            throw RemoteFileError(.permissionDenied, String(localized: "共享文件夹里的符号链接不能用 ~ 开头的指向"))
+        }
+        let joined = destination.hasPrefix("/")
+            ? destination
+            : (link as NSString).deletingLastPathComponent + "/" + destination
+        // 逐段解析：已存在的部分按真实路径（跟着已有的符号链接走），不存在的部分按字面拼上。
+        var resolved: [String] = []
+        for part in joined.split(separator: "/", omittingEmptySubsequences: true).map(String.init) {
+            switch part {
+            case ".":
+                continue
+            case "..":
+                if !resolved.isEmpty { resolved.removeLast() }
+            default:
+                resolved.append(part)
+                let current = "/" + resolved.joined(separator: "/")
+                if let real = try? realPath(current) {
+                    resolved = real.split(separator: "/").map(String.init)
+                }
+            }
+        }
+        let resolvedPath = "/" + resolved.joined(separator: "/")
+        guard resolvedPath == root || resolvedPath.hasPrefix(root + "/") else {
+            throw RemoteFileError(.permissionDenied,
+                                  String(localized: "符号链接只能指向同一个共享文件夹里面：\(destination) 指到了外面"))
+        }
     }
 
     private static func applyMtimeNanos(path: String, nanos: Int64, followSymlinks: Bool) {

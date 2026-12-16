@@ -69,6 +69,9 @@ nonisolated enum RemoteFileOption {
     static let noGit = "noGit"
     /// `treeManifest`：包含 `.git` 目录（默认跳过 `.git` 与构建缓存目录）。
     static let includeGit = "includeGit"
+    /// `batchApply`：新建的符号链接只能指向批量写入的根目录里面。共享文件夹的范围检查（`confine`）给它加上，
+    /// 客户端自己带上也只会更严。
+    static let confinedLinks = "confinedLinks"
 }
 
 nonisolated struct RemoteFileRequest: Codable, Sendable, Equatable {
@@ -255,6 +258,9 @@ nonisolated struct RemoteFileReply: Codable, Sendable, Equatable {
     var exec: RemoteFileExecResult?
     /// `roots`：能访问的目录。nil = 没有限定（整台 Mac）。
     var roots: [RemoteFileRoot]?
+    /// `treeManifest`：列的时候读不了的目录（相对路径；根目录本身读不了直接报错）。会报告的版本总是回这个字段
+    /// （没有就是空数组），客户端据此分辨「全列出来了」和「对端不会报告读失败」。
+    var unreadable: [String]?
     var bodyCompression: String?
 
     init(id: UUID) {
@@ -305,6 +311,8 @@ nonisolated struct RemoteFileBatchItem: Sendable, Equatable {
         case mkdir = 2
         case remove = 3
         case symlink = 4
+        /// 只删空目录；目录里还有东西（没同步的构建产物等）就留着，不算错。
+        case rmdir = 5
     }
 
     var kind: Kind
@@ -345,37 +353,37 @@ nonisolated enum RemoteFileBatchCodec {
     static func decode(_ data: Data) throws -> [RemoteFileBatchItem] {
         let bytes = [UInt8](data)
         guard bytes.count >= 8, Array(bytes[0..<4]) == magic else {
-            throw RemoteFileError(.invalid, "batchApply 格式头无效")
+            throw RemoteFileError(.invalid, String(localized: "批量写入的数据格式不对"))
         }
         var cursor = 4
         let count = Int(readU32(bytes, &cursor))
         guard count >= 0, count <= 50_000 else {
-            throw RemoteFileError(.invalid, "batchApply 条目数超出范围")
+            throw RemoteFileError(.invalid, String(localized: "批量写入的数据格式不对"))
         }
         var items: [RemoteFileBatchItem] = []
         items.reserveCapacity(min(count, 4096))
         for _ in 0..<count {
             guard cursor + 1 + 4 + 8 + 2 <= bytes.count else {
-                throw RemoteFileError(.invalid, "batchApply 条目截断")
+                throw RemoteFileError(.invalid, String(localized: "批量写入的数据格式不对"))
             }
             let rawKind = bytes[cursor]
             cursor += 1
             guard let kind = RemoteFileBatchItem.Kind(rawValue: rawKind) else {
-                throw RemoteFileError(.invalid, "batchApply 未知操作类型 \(rawKind)")
+                throw RemoteFileError(.invalid, String(localized: "批量写入的数据格式不对"))
             }
             let mode = readU32(bytes, &cursor)
             let mtimeNanos = Int64(bitPattern: readU64(bytes, &cursor))
             let pathLen = Int(readU16(bytes, &cursor))
             guard pathLen > 0, cursor + pathLen + 4 <= bytes.count else {
-                throw RemoteFileError(.invalid, "batchApply 路径长度越界")
+                throw RemoteFileError(.invalid, String(localized: "批量写入的数据格式不对"))
             }
             guard let relPath = String(bytes: bytes[cursor..<(cursor + pathLen)], encoding: .utf8) else {
-                throw RemoteFileError(.invalid, "batchApply 路径非 UTF-8")
+                throw RemoteFileError(.invalid, String(localized: "批量写入的数据格式不对"))
             }
             cursor += pathLen
             let payloadLen = Int(readU32(bytes, &cursor))
             guard payloadLen >= 0, cursor + payloadLen <= bytes.count else {
-                throw RemoteFileError(.invalid, "batchApply 正文长度越界")
+                throw RemoteFileError(.invalid, String(localized: "批量写入的数据格式不对"))
             }
             let payload = payloadLen == 0 ? Data() : Data(bytes[cursor..<(cursor + payloadLen)])
             cursor += payloadLen

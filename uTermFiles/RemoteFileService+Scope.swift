@@ -66,6 +66,10 @@ nonisolated extension RemoteFileService {
         if request.op == .grep || request.op == .find {
             request.options = (request.options ?? []) + [RemoteFileOption.noGit]
         }
+        if request.op == .batchApply {
+            // 批量里的符号链接和单条 `symlink` 一样，只能指向共享目录里面。
+            request.options = (request.options ?? []) + [RemoteFileOption.confinedLinks]
+        }
         return request
     }
 

@@ -266,4 +266,34 @@ final class RemoteFileScopeTests: XCTestCase {
         XCTAssertEqual(String(decoding: try call(.read, base + "/alias/a.txt", in: scope).body, as: UTF8.self), "hello\nneedle here\n")
         XCTAssertEqual(try call(.roots, nil, in: scope).reply.roots, [RemoteFileRoot(path: shared, writable: false)])
     }
+
+    /// 批量写入（`batchApply`）里的符号链接和单条 `symlink` 同一条规则：只能指向共享目录里面。
+    func test_batch_links_must_point_inside() throws {
+        let outsideLink = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .symlink, relativePath: "planted", payload: Data("../outside/secret.txt".utf8))
+        ])
+        XCTAssertEqual(refusal(.batchApply, shared, body: outsideLink)?.code, .permissionDenied)
+        XCTAssertFalse(exists(shared + "/planted"), "指到外面的链接没有建出来")
+
+        let absoluteLink = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .symlink, relativePath: "sub/abs", payload: Data((outside + "/secret.txt").utf8))
+        ])
+        XCTAssertEqual(refusal(.batchApply, shared, body: absoluteLink)?.code, .permissionDenied)
+
+        // 借已有的、指到外面的链接再拐出去，也不行
+        let viaEscape = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .symlink, relativePath: "via", payload: Data("escape/secret.txt".utf8))
+        ])
+        XCTAssertEqual(refusal(.batchApply, shared, body: viaEscape)?.code, .permissionDenied)
+
+        let insideLink = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .symlink, relativePath: "sub/to-a", payload: Data("../a.txt".utf8))
+        ])
+        try call(.batchApply, shared, body: insideLink)
+        XCTAssertEqual(RemoteFileService.linkTarget(shared + "/sub/to-a"), "../a.txt")
+
+        // 只读的共享目录不接受批量写入
+        XCTAssertNotNil(refusal(.batchApply, readonly, body: insideLink))
+    }
+
 }

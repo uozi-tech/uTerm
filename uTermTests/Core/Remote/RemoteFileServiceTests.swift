@@ -653,4 +653,39 @@ final class RemoteFileServiceTests: XCTestCase {
             RemoteFileService.handle(RemoteFileCodec.packRequest(applyReq, body: symEscapeBatch, compress: false)))
         XCTAssertEqual(symReply.error?.code, .permissionDenied)
     }
+
+    /// 清单里要报出读不了的子目录（客户端据此整轮停下，不能把漏列的文件当成对端删了）；
+    /// 全都读得了时字段也在（空数组），客户端才分得清「会报告」和「老版本不报告」。
+    func test_tree_manifest_reports_unreadable_directories() throws {
+        try put("ws/ok/a.txt", "a")
+        try put("ws/locked/b.txt", "b")
+        let clean = try call(.treeManifest, "ws")
+        XCTAssertEqual(clean.reply.unreadable, [])
+
+        XCTAssertEqual(chmod(path("ws/locked"), 0), 0)
+        defer { _ = chmod(path("ws/locked"), 0o755) }
+        let partial = try call(.treeManifest, "ws")
+        XCTAssertEqual(partial.reply.unreadable, ["locked"])
+    }
+
+    /// 批量删目录只删空的：目录里没参与同步的东西（构建产物）留着，也不算错；
+    /// 用符号链接顶替目录时，目录非空就报错，不连带删掉里面的东西。
+    func test_batch_rmdir_and_symlink_never_remove_directory_contents() throws {
+        try put("ws/pkg/build/out.o", "obj")
+        try FileManager.default.createDirectory(atPath: path("ws/empty"), withIntermediateDirectories: true)
+        let rmdirs = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .rmdir, relativePath: "pkg"),
+            RemoteFileBatchItem(kind: .rmdir, relativePath: "empty"),
+        ])
+        try call(.batchApply, "ws", body: rmdirs)
+        XCTAssertEqual(try text("ws/pkg/build/out.o"), "obj", "非空目录留着")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path("ws/empty")), "空目录删掉了")
+
+        let replaceDir = RemoteFileBatchCodec.encode([
+            RemoteFileBatchItem(kind: .symlink, relativePath: "pkg", payload: Data("elsewhere".utf8))
+        ])
+        XCTAssertNotNil(failure(.batchApply, "ws", body: replaceDir))
+        XCTAssertEqual(try text("ws/pkg/build/out.o"), "obj", "顶替失败时目录里的东西还在")
+    }
+
 }
