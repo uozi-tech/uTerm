@@ -515,7 +515,7 @@ struct RemoteDesktopMacPerformanceHUD: View {
             parts.append("\(maxFPS) Hz")
         }
         if stats.usingMetalDirect {
-            parts.append(String(localized: "Metal 直出"))
+            parts.append(stats.usingMetalLanczos ? "Metal Lanczos-3" : "Metal 1:1")
         } else {
             parts.append("AVSampleBuffer")
         }

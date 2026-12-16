@@ -504,7 +504,7 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         return try XCTUnwrap(pb?.takeRetainedValue())
     }
 
-    func test_receiver_stats_captures_rdma_percentiles_savings_and_pixel_format() {
+    func test_receiver_stats_captures_rdma_percentiles_savings_and_pixel_format() throws {
         let stats = RemoteDesktopReceiverStats()
         stats.setMetalDirect(true)
         stats.setPresentSkipped(2)
@@ -537,6 +537,23 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatBytes(wire), "3.0 MB")
         XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatRate(2150, preferGbps: true), "2.15 Gbps")
         XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatRate(120.4, preferGbps: false), "120.4 Mbps")
+
+        // 验证 Metal 呈现分辨率规划：1:1 点对点直出 vs 窗口缩小启用线性光 Lanczos-3
+        let exact = RemoteDesktopMetalPresenter.resolveOutputSize(
+            srcWidth: 4608, srcHeight: 2592, targetPixels: CGSize(width: 4608, height: 2592), canLanczos: true)
+        XCTAssertEqual(exact.width, 4608)
+        XCTAssertEqual(exact.height, 2592)
+        XCTAssertFalse(exact.usesLanczos)
+
+        let down = RemoteDesktopMetalPresenter.resolveOutputSize(
+            srcWidth: 4608, srcHeight: 2592, targetPixels: CGSize(width: 3072, height: 1728), canLanczos: true)
+        XCTAssertEqual(down.width, 3072)
+        XCTAssertEqual(down.height, 1728)
+        XCTAssertTrue(down.usesLanczos)
+
+        // 确认真机 Metal Lanczos-3 管线编译成功（BGRA8 & 10-bit P3 'l10r' 双管线就绪）
+        let presenter = try XCTUnwrap(RemoteDesktopMetalPresenter())
+        XCTAssertEqual(presenter.currentPresentMode, .none)
     }
 }
 

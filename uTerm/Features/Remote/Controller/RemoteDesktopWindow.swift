@@ -254,6 +254,57 @@ struct RemoteDesktopDarkWindowAppearance: NSViewRepresentable {
     func updateNSView(_ view: PinView, context: Context) {}
 }
 
+/// 监听所在 `NSWindow` 进出全屏，供远程桌面在全屏时自动隐藏 38pt 顶栏以实现真正的 1:1 点对点铺满屏幕。
+private struct RemoteDesktopFullScreenObserver: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    final class ObserverView: NSView {
+        var onChange: ((Bool) -> Void)?
+        private weak var observedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            detach()
+            guard let window else { return }
+            observedWindow = window
+            let nc = NotificationCenter.default
+            nc.addObserver(self, selector: #selector(enteredFullScreen),
+                           name: NSWindow.willEnterFullScreenNotification, object: window)
+            nc.addObserver(self, selector: #selector(enteredFullScreen),
+                           name: NSWindow.didEnterFullScreenNotification, object: window)
+            nc.addObserver(self, selector: #selector(exitedFullScreen),
+                           name: NSWindow.willExitFullScreenNotification, object: window)
+            nc.addObserver(self, selector: #selector(exitedFullScreen),
+                           name: NSWindow.didExitFullScreenNotification, object: window)
+            onChange?(window.styleMask.contains(.fullScreen))
+        }
+
+        private func detach() {
+            if let observedWindow {
+                NotificationCenter.default.removeObserver(self, name: nil, object: observedWindow)
+                self.observedWindow = nil
+            }
+        }
+
+        @objc private func enteredFullScreen() { onChange?(true) }
+        @objc private func exitedFullScreen() { onChange?(false) }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+    }
+
+    func makeNSView(context: Context) -> ObserverView {
+        let v = ObserverView()
+        v.onChange = onChange
+        return v
+    }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.onChange = onChange
+    }
+}
+
 /// 顶栏的排版：标题居中，按钮靠右。窗口窄、按钮多（竖着的 iOS 虚拟机）时居中的标题会和按钮叠在一起，
 /// 这时标题改成跟在红绿灯后面，放不下就截断。
 private struct RemoteDesktopTitleBar<Title: View, Trailing: View>: View {
@@ -319,6 +370,9 @@ struct RemoteDesktopContent: View {
     @State private var noteTask: Task<Void, Never>?
     @State private var showStats = false
     @AppStorage(DefaultsKey.remoteDesktopStatsExpanded) private var statsExpanded = true
+    @State private var isFullScreen = false
+    @State private var fullScreenBarVisible = false
+    @State private var fullScreenHideTask: Task<Void, Never>?
     @AppStorage(DefaultsKey.remoteDesktopSendSystemShortcuts) private var sendSystemShortcuts = true
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = false
     @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsWindowFront = false
@@ -353,9 +407,12 @@ struct RemoteDesktopContent: View {
     private var session: RemoteDesktopSession { model.session }
     private var client: RemoteMacClient { model.client }
 
+    private var showsFullScreenBar: Bool {
+        fullScreenBarVisible || pickingWindow || appLauncher != nil || session.state != .streaming
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            RemoteDesktopTitleBar { title } trailing: { buttons }
+        ZStack(alignment: .top) {
             ZStack {
                 RemoteDesktopMacCanvas(
                     session: session,
@@ -382,15 +439,66 @@ struct RemoteDesktopContent: View {
             }
             .overlay(alignment: .top) { toast }
             .overlay(alignment: .topTrailing) { statsBadge }
+            .padding(.top, isFullScreen ? 0 : 38)
+
+            if !isFullScreen || showsFullScreenBar {
+                RemoteDesktopTitleBar { title } trailing: { buttons }
+                    .shadow(color: isFullScreen ? .black.opacity(0.45) : .clear, radius: 12, y: 4)
+                    .onHover { hovering in
+                        guard isFullScreen else { return }
+                        if hovering { revealFullScreenBar() } else { scheduleHideFullScreenBar() }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if isFullScreen, !showsFullScreenBar {
+                Color.clear
+                    .frame(height: 6)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering { revealFullScreenBar() }
+                    }
+            }
         }
+        .background {
+            RemoteDesktopFullScreenObserver { fullScreen in
+                isFullScreen = fullScreen
+                if !fullScreen {
+                    fullScreenHideTask?.cancel()
+                    fullScreenHideTask = nil
+                    fullScreenBarVisible = false
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: showsFullScreenBar)
         .onAppear {
             session.onClipboard = { content in show(RemoteDesktopMacPasteSource.receive(content)) }
             session.onNote = { show($0, seconds: 6) }
+        }
+        .onDisappear {
+            fullScreenHideTask?.cancel()
+            fullScreenHideTask = nil
         }
         .onChange(of: client.state) { _, _ in Task { await model.startStreamIfConnected() } }
         .onChange(of: session.audioState) { _, state in
             // 那台 Mac 上没开、采集停了、本机输出设备没了：按钮已经复位，这里说一声为什么。
             if case .unavailable(let reason) = state { show(reason, seconds: 4) }
+        }
+    }
+
+    private func revealFullScreenBar() {
+        fullScreenHideTask?.cancel()
+        fullScreenHideTask = nil
+        if !fullScreenBarVisible { fullScreenBarVisible = true }
+    }
+
+    private func scheduleHideFullScreenBar() {
+        fullScreenHideTask?.cancel()
+        fullScreenHideTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            fullScreenBarVisible = false
         }
     }
 

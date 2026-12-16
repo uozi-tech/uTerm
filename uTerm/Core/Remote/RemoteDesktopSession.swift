@@ -1162,6 +1162,8 @@ nonisolated final class RemoteDesktopReceiverStats: @unchecked Sendable {
         var pixelHeight: Int = 0
         /// 是否正在走 `CAMetalLayer` 零拷贝直出（而非 `AVSampleBufferDisplayLayer`）。
         var usingMetalDirect = false
+        /// `usingMetalDirect` 为 true 时，是否经线性光 Metal Lanczos-3 缩小至窗口精确物理像素（false = 1:1 点对点直出）。
+        var usingMetalLanczos = false
 
         /// RDMA 差分 + LZ4 相比原始未压缩像素节省的比例（0...1），无原始字节统计时为 nil。
         var wireSavingsRatio: Double? {
@@ -1212,6 +1214,7 @@ nonisolated final class RemoteDesktopReceiverStats: @unchecked Sendable {
     private var lastAvgWireBytes = 0
     private var lastAvgRawBytes = 0
     private var metalDirect = false
+    private var metalLanczos = false
     private var windowStart = DispatchTime.now().uptimeNanoseconds
 
     func record(bytes count: Int, decodeNanos nanos: UInt64, failed: Bool,
@@ -1236,7 +1239,12 @@ nonisolated final class RemoteDesktopReceiverStats: @unchecked Sendable {
     func recordLost(_ count: Int) { lock.lock(); lost += count; lock.unlock() }
     func recordSkipped() { lock.lock(); skipped += 1; lock.unlock() }
     func setPresentSkipped(_ count: Int) { lock.lock(); presentSkipped = count; lock.unlock() }
-    func setMetalDirect(_ direct: Bool) { lock.lock(); metalDirect = direct; lock.unlock() }
+    func setMetalDirect(_ direct: Bool, lanczos: Bool = false) {
+        lock.lock()
+        metalDirect = direct
+        metalLanczos = direct && lanczos
+        lock.unlock()
+    }
 
     func snapshot() -> Snapshot {
         lock.lock(); defer { lock.unlock() }
@@ -1266,7 +1274,8 @@ nonisolated final class RemoteDesktopReceiverStats: @unchecked Sendable {
                               pixelFormat: lastPixelFormat,
                               pixelWidth: lastPixelWidth,
                               pixelHeight: lastPixelHeight,
-                              usingMetalDirect: metalDirect)
+                              usingMetalDirect: metalDirect,
+                              usingMetalLanczos: metalLanczos)
         frames = 0
         bytes = 0
         rawBytes = 0

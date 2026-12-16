@@ -8,24 +8,157 @@ import QuartzCore
 #if os(macOS)
 /// 雷电 RDMA 原始像素零拷贝 Metal 直出层：
 /// - 原生支持 8-bit `32BGRA`（`.bgra8Unorm`）与 10-bit Display P3 `'l10r'`（`.bgr10a2Unorm`），绑定 Display P3 色域。
-/// - 直接把收到的 `IOSurface` 零拷贝包成 `MTLTexture` 后 GPU Blit 到 `CAMetalLayer` 的独立 drawable 上屏，
-///   绕过 `AVSampleBufferDisplayLayer` / CoreMedia 管线，并保证单槽持久 `IOSurface`（`slot 0`）零撕裂。
-/// - 全屏无遮挡时 `isOpaque = true` + `framebufferOnly = true` + `maximumDrawableCount = 2` 可被 WindowServer
-///   提升为 Direct-to-Display 硬件直扫，砍掉整整 1 帧合成延迟。
+/// - **1:1 点对点模式**：当目标物理像素等于源像素（例如全屏无遮挡匹配显示器）时，零拷贝 GPU Blit 直出，
+///   保留 100% 原始像素并由 WindowServer 提升为 Direct-to-Display 硬件直扫。
+/// - **线性光 Lanczos-3 锐利缩小模式**：当窗口模式或不同尺寸屏需要缩小显示（`target < src`）时，不再交给
+///   CoreAnimation 做发糊的双线性 `.linear` 缩小，而是直接在 Metal 内用分离式线性光 Lanczos-3（中间 `.rgba16Float`
+///   保留完整 10-bit 精度）重采样到窗口精确的物理像素尺寸，再 1:1 上屏，字缘锐度与原生显示器一致。
 nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
+    enum PresentMode: Equatable, Sendable {
+        case none
+        case direct1to1
+        case lanczos3
+    }
+
     let layer: CAMetalLayer
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
+    private let lanczosHState: MTLComputePipelineState?
+    private let lanczosVBGRAState: MTLRenderPipelineState?
+    private let lanczosV10BitState: MTLRenderPipelineState?
+
     private let lock = NSLock()
     private var currentSize = CGSize.zero
     private var currentFormat: MTLPixelFormat = .bgra8Unorm
+    private var desiredTargetPixels = CGSize.zero
     private var active = false
+    private var lastMode: PresentMode = .none
+    private var onTargetSizeChanged: (@Sendable () -> Void)?
+    // 仅在渲染线程访问（由 RemoteDesktopPresenter 串行队列保护）
+    private var intermediateTex: MTLTexture?
+
+    private static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct LanczosParams {
+        uint srcW;
+        uint srcH;
+        uint dstW;
+        uint dstH;
+    };
+
+    static inline float3 srgbToLinear(float3 c) {
+        c = clamp(c, 0.0f, 1.0f);
+        float3 low = c / 12.92f;
+        float3 high = pow((c + 0.055f) / 1.055f, 2.4f);
+        return select(high, low, c <= 0.04045f);
+    }
+
+    static inline float3 linearToSrgb(float3 l) {
+        l = clamp(l, 0.0f, 1.0f);
+        float3 low = l * 12.92f;
+        float3 high = 1.055f * pow(l, 1.0f / 2.4f) - 0.055f;
+        return select(high, low, l <= 0.0031308f);
+    }
+
+    static inline float lanczos3(float x) {
+        float ax = fabs(x);
+        if (ax < 1e-6f) return 1.0f;
+        if (ax >= 3.0f) return 0.0f;
+        float pix = 3.14159265359f * ax;
+        float pix3 = pix / 3.0f;
+        return (sin(pix) / pix) * (sin(pix3) / pix3);
+    }
+
+    kernel void rdmaLanczos3H(texture2d<float, access::read> src [[texture(0)]],
+                              texture2d<half, access::write> dst [[texture(1)]],
+                              constant LanczosParams &p [[buffer(0)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= p.dstW || gid.y >= p.srcH) return;
+        float scale = max(1.0f, float(p.srcW) / float(p.dstW));
+        float support = 3.0f * scale;
+        float center = (float(gid.x) + 0.5f) * (float(p.srcW) / float(p.dstW)) - 0.5f;
+        int startX = max(0, int(floor(center - support)));
+        int endX = min(int(p.srcW) - 1, int(ceil(center + support)));
+        float3 sum = float3(0.0f);
+        float wsum = 0.0f;
+        for (int ix = startX; ix <= endX; ix++) {
+            float w = lanczos3((float(ix) - center) / scale);
+            float3 lin = srgbToLinear(src.read(uint2(uint(ix), gid.y)).rgb);
+            sum += lin * w;
+            wsum += w;
+        }
+        float3 outLin = (wsum > 1e-6f) ? (sum / wsum) : float3(0.0f);
+        dst.write(half4(half3(outLin), 1.0h), gid);
+    }
+
+    struct FullscreenOut {
+        float4 pos [[position]];
+    };
+
+    vertex FullscreenOut rdmaFullscreenVert(uint vid [[vertex_id]]) {
+        float2 pos[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };
+        FullscreenOut out;
+        out.pos = float4(pos[vid], 0.0f, 1.0f);
+        return out;
+    }
+
+    fragment float4 rdmaLanczos3VFrag(FullscreenOut in [[stage_in]],
+                                      texture2d<half, access::read> midTex [[texture(0)]],
+                                      constant LanczosParams &p [[buffer(0)]]) {
+        uint x = min(uint(in.pos.x), p.dstW - 1);
+        uint y = min(uint(in.pos.y), p.dstH - 1);
+        float scale = max(1.0f, float(p.srcH) / float(p.dstH));
+        float support = 3.0f * scale;
+        float center = (float(y) + 0.5f) * (float(p.srcH) / float(p.dstH)) - 0.5f;
+        int startY = max(0, int(floor(center - support)));
+        int endY = min(int(p.srcH) - 1, int(ceil(center + support)));
+        float3 sum = float3(0.0f);
+        float wsum = 0.0f;
+        for (int iy = startY; iy <= endY; iy++) {
+            float w = lanczos3((float(iy) - center) / scale);
+            float3 lin = float3(midTex.read(uint2(x, uint(iy))).rgb);
+            sum += lin * w;
+            wsum += w;
+        }
+        float3 lin = (wsum > 1e-6f) ? (sum / wsum) : float3(0.0f);
+        return float4(linearToSrgb(lin), 1.0f);
+    }
+    """
+
+    private struct LanczosParams {
+        var srcW: UInt32
+        var srcH: UInt32
+        var dstW: UInt32
+        var dstH: UInt32
+    }
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = queue
+        if let lib = try? device.makeLibrary(source: Self.shaderSource, options: nil),
+           let hFn = lib.makeFunction(name: "rdmaLanczos3H"),
+           let vFn = lib.makeFunction(name: "rdmaFullscreenVert"),
+           let fFn = lib.makeFunction(name: "rdmaLanczos3VFrag") {
+            self.lanczosHState = try? device.makeComputePipelineState(function: hFn)
+            func makeRender(format: MTLPixelFormat) -> MTLRenderPipelineState? {
+                let d = MTLRenderPipelineDescriptor()
+                d.vertexFunction = vFn
+                d.fragmentFunction = fFn
+                d.colorAttachments[0].pixelFormat = format
+                return try? device.makeRenderPipelineState(descriptor: d)
+            }
+            self.lanczosVBGRAState = makeRender(format: .bgra8Unorm)
+            self.lanczosV10BitState = makeRender(format: .bgr10a2Unorm)
+        } else {
+            self.lanczosHState = nil
+            self.lanczosVBGRAState = nil
+            self.lanczosV10BitState = nil
+        }
+
         let metalLayer = CAMetalLayer()
         metalLayer.device = device
         metalLayer.pixelFormat = .bgra8Unorm
@@ -35,8 +168,31 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
         metalLayer.maximumDrawableCount = 2
         metalLayer.allowsNextDrawableTimeout = true
         metalLayer.contentsGravity = .resize
+        metalLayer.minificationFilter = .trilinear
+        metalLayer.magnificationFilter = .linear
         metalLayer.isHidden = true
         self.layer = metalLayer
+    }
+
+    var currentPresentMode: PresentMode {
+        lock.withLock { lastMode }
+    }
+
+    func setTargetSizeChangedHandler(_ handler: (@Sendable () -> Void)?) {
+        lock.withLock { onTargetSizeChanged = handler }
+    }
+
+    /// 画布尺寸变化时上报精确物理像素尺寸（`bounds * backingScaleFactor`）；
+    /// 缩小显示时切换线性光 Lanczos-3，并立刻触发静止帧重绘保持文字锐利。
+    func setTargetPixelSize(_ size: CGSize) {
+        let rounded = CGSize(width: max(0, size.width.rounded()), height: max(0, size.height.rounded()))
+        let callback: (@Sendable () -> Void)? = lock.withLock {
+            guard abs(desiredTargetPixels.width - rounded.width) >= 2
+                || abs(desiredTargetPixels.height - rounded.height) >= 2 else { return nil }
+            desiredTargetPixels = rounded
+            return active ? onTargetSizeChanged : nil
+        }
+        callback?()
     }
 
     static func metalPixelFormat(for cvFormat: OSType) -> MTLPixelFormat? {
@@ -47,6 +203,21 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
         }
     }
 
+    /// 决定输出 drawable 的物理像素尺寸与是否启用线性光 Lanczos-3 缩小。
+    static func resolveOutputSize(srcWidth: Int, srcHeight: Int, targetPixels: CGSize,
+                                  canLanczos: Bool) -> (width: Int, height: Int, usesLanczos: Bool) {
+        guard canLanczos, targetPixels.width >= 64, targetPixels.height >= 64 else {
+            return (srcWidth, srcHeight, false)
+        }
+        let tw = min(srcWidth, Int(targetPixels.width.rounded()))
+        let th = min(srcHeight, Int(targetPixels.height.rounded()))
+        // 差距 <= 1 px 视为 1:1 点对点直出，不做重采样；只有明显缩小才走线性光 Lanczos-3。
+        if abs(tw - srcWidth) <= 1 && abs(th - srcHeight) <= 1 {
+            return (srcWidth, srcHeight, false)
+        }
+        return (max(64, tw), max(64, th), true)
+    }
+
     /// 尝试经 Metal 零拷贝呈现原始 4 BPP RDMA 帧。成功返回 `true`；非原始格式或无 `IOSurface` 返回 `false` 回退显示层。
     @discardableResult
     func present(_ image: CVPixelBuffer) -> Bool {
@@ -55,24 +226,33 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
             setActive(false)
             return false
         }
-        let width = CVPixelBufferGetWidth(image)
-        let height = CVPixelBufferGetHeight(image)
-        guard width > 0, height > 0 else { return false }
+        let srcWidth = CVPixelBufferGetWidth(image)
+        let srcHeight = CVPixelBufferGetHeight(image)
+        guard srcWidth > 0, srcHeight > 0 else { return false }
 
         let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+            pixelFormat: pixelFormat, width: srcWidth, height: srcHeight, mipmapped: false)
         desc.usage = [.shaderRead]
         desc.storageMode = .shared
         guard let srcTexture = device.makeTexture(descriptor: desc, iosurface: surface, plane: 0) else {
             return false
         }
 
-        let targetSize = CGSize(width: width, height: height)
+        let renderPipe = pixelFormat == .bgr10a2Unorm ? lanczosV10BitState : lanczosVBGRAState
+        let canLanczos = lanczosHState != nil && renderPipe != nil
+        let targetPixels = lock.withLock { desiredTargetPixels }
+        let plan = Self.resolveOutputSize(srcWidth: srcWidth, srcHeight: srcHeight,
+                                          targetPixels: targetPixels, canLanczos: canLanczos)
+        let outWidth = plan.width
+        let outHeight = plan.height
+        let outSize = CGSize(width: outWidth, height: outHeight)
+
         let needsConfig: Bool = lock.withLock {
-            let changed = currentSize != targetSize || currentFormat != pixelFormat || !active
-            currentSize = targetSize
+            let changed = currentSize != outSize || currentFormat != pixelFormat || !active
+            currentSize = outSize
             currentFormat = pixelFormat
             active = true
+            lastMode = plan.usesLanczos ? .lanczos3 : .direct1to1
             return changed
         }
         if needsConfig {
@@ -80,39 +260,87 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 if self.layer.pixelFormat != pixelFormat { self.layer.pixelFormat = pixelFormat }
-                if self.layer.drawableSize != targetSize { self.layer.drawableSize = targetSize }
+                if self.layer.drawableSize != outSize { self.layer.drawableSize = outSize }
                 if self.layer.isHidden { self.layer.isHidden = false }
                 CATransaction.commit()
             }
             if Thread.isMainThread { configure() } else { DispatchQueue.main.sync(execute: configure) }
         }
         guard let drawable = layer.nextDrawable() else { return true }
-        guard drawable.texture.width == width,
-              drawable.texture.height == height,
+        guard drawable.texture.width == outWidth,
+              drawable.texture.height == outHeight,
               drawable.texture.pixelFormat == pixelFormat else {
             return false
         }
-        guard let cmd = commandQueue.makeCommandBuffer(),
-              let blit = cmd.makeBlitCommandEncoder() else {
-            return false
+        guard let cmd = commandQueue.makeCommandBuffer() else { return false }
+
+        if plan.usesLanczos, let hState = lanczosHState, let vState = renderPipe {
+            guard let mid = ensureIntermediateTexture(width: outWidth, height: srcHeight) else {
+                return false
+            }
+            var params = LanczosParams(srcW: UInt32(srcWidth), srcH: UInt32(srcHeight),
+                                       dstW: UInt32(outWidth), dstH: UInt32(outHeight))
+            // Pass 1: 水平线性光 Lanczos-3 (srcW×srcH -> outW×srcH, rgba16Float)
+            if let ce = cmd.makeComputeCommandEncoder() {
+                ce.setComputePipelineState(hState)
+                ce.setTexture(srcTexture, index: 0)
+                ce.setTexture(mid, index: 1)
+                ce.setBytes(&params, length: MemoryLayout<LanczosParams>.stride, index: 0)
+                let tg = MTLSize(width: 16, height: 16, depth: 1)
+                let grid = MTLSize(width: (outWidth + 15) / 16, height: (srcHeight + 15) / 16, depth: 1)
+                ce.dispatchThreadgroups(grid, threadsPerThreadgroup: tg)
+                ce.endEncoding()
+            } else {
+                return false
+            }
+            // Pass 2: 垂直线性光 Lanczos-3 + Display P3 TRC 编码直接写入 framebufferOnly drawable
+            let rp = MTLRenderPassDescriptor()
+            rp.colorAttachments[0].texture = drawable.texture
+            rp.colorAttachments[0].loadAction = .dontCare
+            rp.colorAttachments[0].storeAction = .store
+            if let re = cmd.makeRenderCommandEncoder(descriptor: rp) {
+                re.setRenderPipelineState(vState)
+                re.setFragmentTexture(mid, index: 0)
+                re.setFragmentBytes(&params, length: MemoryLayout<LanczosParams>.stride, index: 0)
+                re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                re.endEncoding()
+            } else {
+                return false
+            }
+        } else {
+            guard let blit = cmd.makeBlitCommandEncoder() else { return false }
+            blit.copy(from: srcTexture,
+                      sourceSlice: 0, sourceLevel: 0,
+                      sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                      sourceSize: MTLSize(width: srcWidth, height: srcHeight, depth: 1),
+                      to: drawable.texture,
+                      destinationSlice: 0, destinationLevel: 0,
+                      destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+            blit.endEncoding()
         }
-        blit.copy(from: srcTexture,
-                  sourceSlice: 0, sourceLevel: 0,
-                  sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                  sourceSize: MTLSize(width: width, height: height, depth: 1),
-                  to: drawable.texture,
-                  destinationSlice: 0, destinationLevel: 0,
-                  destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-        blit.endEncoding()
         cmd.present(drawable)
         cmd.commit()
         return true
+    }
+
+    private func ensureIntermediateTexture(width: Int, height: Int) -> MTLTexture? {
+        if let existing = intermediateTex, existing.width == width, existing.height == height {
+            return existing
+        }
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        let created = device.makeTexture(descriptor: d)
+        intermediateTex = created
+        return created
     }
 
     func setActive(_ isActive: Bool) {
         let changed: Bool = lock.withLock {
             guard active != isActive else { return false }
             active = isActive
+            if !isActive { lastMode = .none }
             return true
         }
         guard changed else { return }
@@ -358,13 +586,13 @@ extension RemoteDesktopSession {
             let wantsOverlay = stage != nil && vp?.needsOverlay == true
             #if os(macOS)
             if !wantsOverlay, let metal, metal.present(image) {
-                receiverStats.setMetalDirect(true)
+                receiverStats.setMetalDirect(true, lanczos: metal.currentPresentMode == .lanczos3)
                 stage?.presentedWhole()
                 onPresent?()
                 return
             }
             metal?.setActive(false)
-            receiverStats.setMetalDirect(false)
+            receiverStats.setMetalDirect(false, lanczos: false)
             #endif
             renderer.enqueue(wantsOverlay ? image : (upscaler?.process(image, qualityFactor: q, isRefine: isRefine) ?? image))
             if let stage, let upscaler, let vp, vp.needsOverlay {
@@ -381,6 +609,17 @@ extension RemoteDesktopSession {
             }
             onPresent?()
         }, settle: settle)
+        #if os(macOS)
+        metal?.setTargetSizeChangedHandler { [weak presenter, weak metal] in
+            guard let presenter, let metal else { return }
+            presenter.reprocessLatest { image, _ in
+                guard zoomViewport?.state.needsOverlay != true else { return }
+                if metal.present(image) {
+                    receiverStats.setMetalDirect(true, lanczos: metal.currentPresentMode == .lanczos3)
+                }
+            }
+        }
+        #endif
         zoomViewport?.setRefreshHandler { [weak presenter] in
             guard let presenter else { return }
             presenter.reprocessLatest { image, frame in

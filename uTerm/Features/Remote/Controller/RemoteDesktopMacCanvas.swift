@@ -181,6 +181,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         regionScheduler.cancel()
         zoomViewport.cancel()
         stopVBlankSync()
+        metalPresenter?.setTargetSizeChangedHandler(nil)
         session.detachCanvas()
     }
 
@@ -373,8 +374,11 @@ final class RemoteDesktopCanvasNSView: NSView {
         let video = CGRect(x: -contentOrigin.x * videoWidth, y: -contentOrigin.y * videoHeight,
                            width: videoWidth, height: videoHeight)
         if displayLayer.frame != video { displayLayer.frame = video }
-        if let metalLayer = metalPresenter?.layer, metalLayer.frame != video {
-            metalLayer.frame = video
+        if let metalLayer = metalPresenter?.layer {
+            if metalLayer.frame != video { metalLayer.frame = video }
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
+            metalPresenter?.setTargetPixelSize(CGSize(width: videoWidth * scale, height: videoHeight * scale))
         }
         // 全屏原生 RDMA 零拷贝无缩放时关闭多余叠加层与圆角裁切，让 macOS WindowServer 可将 CAMetalLayer
         // 直接提升为 Direct-to-Display 硬件直扫（省掉 1 帧 16.67 ms 合成延迟）。
