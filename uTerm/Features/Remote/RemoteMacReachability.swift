@@ -21,15 +21,30 @@ extension RemoteMacDirectory.Mac {
         switch style {
         case .status:
             if source == .nearby { return String(localized: "局域网 · 未配对") }
+            if onLAN, let gbps = rdmaLinkGbps {
+                return gbps > 0
+                    ? String(localized: "在线 · 雷电 RDMA \(gbps)G")
+                    : String(localized: "在线 · 雷电 RDMA")
+            }
             if onLAN { return String(localized: "在线 · 局域网") }
             if isOnRelay { return String(localized: "在线 · 公网") }
             return String(localized: "不在线")
         case .path:
+            if onLAN, let gbps = rdmaLinkGbps {
+                return gbps > 0
+                    ? String(localized: "雷电 RDMA · \(gbps)G")
+                    : String(localized: "雷电 RDMA")
+            }
             if onLAN { return String(localized: "局域网") }
             if isOnRelay { return String(localized: "公网") }
             return String(localized: "不在线")
         case .routes:
-            let parts = [onLAN ? String(localized: "局域网") : nil, isOnRelay ? String(localized: "中继") : nil]
+            let rdmaPart: String? = if onLAN, let gbps = rdmaLinkGbps {
+                gbps > 0 ? String(localized: "雷电 RDMA \(gbps)G") : String(localized: "雷电 RDMA")
+            } else {
+                nil
+            }
+            let parts = [rdmaPart, onLAN ? String(localized: "局域网") : nil, isOnRelay ? String(localized: "中继") : nil]
                 .compactMap { $0 }
             return parts.isEmpty ? String(localized: "不在线")
                 : String(localized: "在线 · \(parts.joined(separator: " · "))")

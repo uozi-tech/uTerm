@@ -17,6 +17,8 @@ nonisolated enum RemoteConstants {
     static let serviceType = "_uterm-remote._tcp"
     /// Bonjour TXT 记录里放 Mac 设备 ID 的键：手机按它认 Mac，不按电脑名。
     static let deviceIDKey = "id"
+    /// Bonjour TXT 记录里声明本机存在活跃雷电 RDMA 端口及其速率（Gbps，未知速率为 `"1"`）的键。
+    static let rdmaKey = "rdma"
     /// 握手里双方都要带；不一致直接拒绝，不做降级。
     static let protocolVersion = 1
     /// 单帧上限。一帧最大的内容是快照（1000 行彩色历史约 65 KB）与一次合并的输出（≤256 KB），

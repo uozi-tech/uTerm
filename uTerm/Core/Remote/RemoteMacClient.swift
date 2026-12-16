@@ -178,6 +178,8 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopWindowMenu: Bool { macFeatures.contains(RemoteFeature.desktopWindowMenu) }
     /// 那台 Mac 声明支持雷电 RDMA 零编码原始像素数据面（`rdma-raw-v1`）。
     var supportsRDMARaw: Bool { macFeatures.contains(RemoteFeature.rdmaRaw) }
+    /// 雷电 RDMA 激活状态或协商速率变更时通知目录刷新列表行。
+    @ObservationIgnored var onRDMAStateChange: (@MainActor (_ active: Bool, _ linkGbps: Int?) -> Void)?
     /// 本条连接是否已连通雷电 RDMA 零编码数据面。
     private(set) var isRDMAActive = false
     /// 雷电 RDMA 数据面协商速率（Gbps），未激活时为 nil。
@@ -898,9 +900,11 @@ final class RemoteMacClient: Identifiable {
         for (_, waiter) in rdmaBulkWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         rdmaBulkWaiters.removeAll()
         #endif
+        let wasRDMA = isRDMAActive || rdmaLinkGbps != nil
         isRDMAActive = false
         rdmaLinkGbps = nil
         rdmaRoundTripMicros = nil
+        if wasRDMA { onRDMAStateChange?(false, nil) }
         roundTripMillis = nil
         sessions = []
         listedSessionIDs = nil
@@ -1168,6 +1172,7 @@ final class RemoteMacClient: Identifiable {
                         self?.isRDMAActive = active
                         self?.rdmaLinkGbps = gbps
                         if !active { self?.rdmaRoundTripMicros = nil }
+                        self?.onRDMAStateChange?(active, gbps)
                     }
                 }
             },

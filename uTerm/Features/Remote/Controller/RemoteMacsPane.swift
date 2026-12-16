@@ -237,10 +237,17 @@ private struct RemoteMacRow: View {
                     .foregroundStyle(UD.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text(RemoteMacsPane.status(of: mac))
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if mac.isRDMAAvailable, mac.source != .nearby {
+                        Image(systemName: "bolt.horizontal.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(UD.success)
+                    }
+                    Text(RemoteMacsPane.status(of: mac))
+                        .font(.system(size: 12))
+                        .foregroundStyle(mac.isRDMAAvailable && mac.source != .nearby ? UD.text2 : UD.text3)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 6)
         }
@@ -355,11 +362,27 @@ private struct RemoteMacDetailPanel: View {
     private var statusLine: some View {
         HStack(spacing: 6) {
             Circle().fill(RemoteMacsPane.tint(of: mac)).frame(width: 6, height: 6)
-            Text(connectedClient == nil ? RemoteMacsPane.status(of: mac) : String(localized: "已连接"))
+            if connectedClient?.isRDMAActive == true || (connectedClient == nil && mac.isRDMAAvailable && mac.source != .nearby) {
+                Image(systemName: "bolt.horizontal.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(UD.success)
+            }
+            Text(statusLineText)
                 .font(.system(size: 12))
                 .foregroundStyle(UD.text2)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var statusLineText: String {
+        guard let connectedClient else { return RemoteMacsPane.status(of: mac) }
+        if connectedClient.isRDMAActive {
+            if let gbps = connectedClient.rdmaLinkGbps, gbps > 0 {
+                return String(localized: "已连接 · 雷电 RDMA \(gbps)G")
+            }
+            return String(localized: "已连接 · 雷电 RDMA")
+        }
+        return String(localized: "已连接")
     }
 
     private var metaGrid: some View {
@@ -378,12 +401,21 @@ private struct RemoteMacDetailPanel: View {
 
     /// 连上了就是这条连接实际走的路；没连上时只知道目录看到的：局域网里在、中继上在，或都不在。
     private var pathText: String {
-        connectedClient?.path?.label ?? mac.reachabilityLabel(.path)
+        if let connectedClient, connectedClient.isRDMAActive {
+            if let gbps = connectedClient.rdmaLinkGbps, gbps > 0 {
+                return String(localized: "雷电 RDMA · \(gbps)G")
+            }
+            return String(localized: "雷电 RDMA")
+        }
+        return connectedClient?.path?.label ?? mac.reachabilityLabel(.path)
     }
 
-    /// 没连上是「—」；连上了、第一次 ping 还没回来（心跳第一拍约 2 秒）是「测量中…」。
+    /// 没连上是「—」；连上了优先展示雷电 RDMA 微秒级实测往返，否则显示心跳往返。
     private var roundTripText: String {
         guard let connectedClient else { return "—" }
+        if connectedClient.isRDMAActive, let micros = connectedClient.rdmaRoundTripMicros, micros > 0 {
+            return "\(micros) µs"
+        }
         guard let millis = connectedClient.roundTripMillis else { return String(localized: "测量中…") }
         return "\(millis) ms"
     }

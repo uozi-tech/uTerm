@@ -156,6 +156,8 @@ final class RemoteHostServer {
     @ObservationIgnored let keyConfirmationTimeout: Duration
     @ObservationIgnored private let advertises: Bool
     @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored private var advertisedRDMAGbps: Int?
+    @ObservationIgnored private var rdmaAdvertiseTask: Task<Void, Never>?
     /// 服务开着。不看 `listener`：局域网监听失败时公网接入照常工作，会话推送也要继续。
     @ObservationIgnored private var isRunning = false
     /// 经公网接入的规则，由设置决定。默认谁都不行。
@@ -244,8 +246,11 @@ final class RemoteHostServer {
             refreshCustomListener()
             let listener = try NWListener(using: RemoteLink.parameters(), on: .any)
             if advertises {
-                let txt = NWTXTRecord([RemoteConstants.deviceIDKey: localID.uuidString])
-                listener.service = NWListener.Service(name: localName, type: RemoteConstants.serviceType, txtRecord: txt)
+                listener.service = NWListener.Service(
+                    name: localName,
+                    type: RemoteConstants.serviceType,
+                    txtRecord: makeBonjourTXTRecord(rdmaGbps: advertisedRDMAGbps)
+                )
             }
             listener.stateUpdateHandler = { [weak self] state in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.listenerStateChanged(state) } }
@@ -255,6 +260,7 @@ final class RemoteHostServer {
             }
             listener.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.listener"))
             self.listener = listener
+            if advertises { startRDMABonjourMonitor() }
             // 监听失败后 listener 置空但 isRunning 仍为真，设置一变又会进来：旧的观察链靠代次作废，
             // 不然每进来一次多挂一条，每次变化推送 N 遍。
             observationGeneration &+= 1
@@ -281,6 +287,9 @@ final class RemoteHostServer {
             controller.lockScreen()
             controller.setCurtain(false)
         }
+        rdmaAdvertiseTask?.cancel()
+        rdmaAdvertiseTask = nil
+        advertisedRDMAGbps = nil
         listener?.cancel()
         listener = nil
         port = nil
@@ -309,6 +318,41 @@ final class RemoteHostServer {
             if status == .listening { status = .stopped }
         default:
             break
+        }
+    }
+
+    private func makeBonjourTXTRecord(rdmaGbps: Int?) -> NWTXTRecord {
+        var fields = [RemoteConstants.deviceIDKey: localID.uuidString]
+        if let rdmaGbps {
+            fields[RemoteConstants.rdmaKey] = "\(max(1, rdmaGbps))"
+        }
+        return NWTXTRecord(fields)
+    }
+
+    /// 定期探测本机活跃雷电 RDMA 端口，并通过 Bonjour TXT 实时广播给局域网主控端（无 RDMA 桥接时零开销跳过）。
+    private func startRDMABonjourMonitor() {
+        rdmaAdvertiseTask?.cancel()
+        guard let bridge = rdmaBridge else { return }
+        rdmaAdvertiseTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let diag = await bridge.rdmaDiagnostics()
+                let gbps: Int? = if let diag, diag.enabled, let port = diag.activePorts.first {
+                    max(1, port.linkGbps ?? 1)
+                } else {
+                    nil
+                }
+                await MainActor.run {
+                    guard let self, self.isRunning, let listener = self.listener else { return }
+                    guard self.advertisedRDMAGbps != gbps else { return }
+                    self.advertisedRDMAGbps = gbps
+                    listener.service = NWListener.Service(
+                        name: self.localName,
+                        type: RemoteConstants.serviceType,
+                        txtRecord: self.makeBonjourTXTRecord(rdmaGbps: gbps)
+                    )
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
     }
 

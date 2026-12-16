@@ -45,6 +45,9 @@ final class RemoteMacDirectory {
 
         /// 用户指定的地址不代表在线；只在用户连接时尝试，不在后台轮询。
         var customAddress: String?
+        /// 雷电 RDMA 可用或已激活时的链路速率（Gbps；`0` 表示可用但速率未知，`nil` 表示未走 RDMA）。
+        var rdmaLinkGbps: Int? = nil
+        var isRDMAAvailable: Bool { rdmaLinkGbps != nil }
         var isOnline: Bool { endpoint != nil || isOnRelay }
         var canConnect: Bool { isOnline || customAddress != nil }
 
@@ -94,6 +97,14 @@ final class RemoteMacDirectory {
     @ObservationIgnored private var discoveredWired: Set<UUID> = []
     /// Bonjour 此刻看到每台 Mac 所在的本机局域网接口名（有线 / 雷电在前，去重），供网络诊断页显示。
     private var discoveredInterfaces: [UUID: [String]] = [:]
+    /// Bonjour TXT 记录声明了活跃雷电 RDMA 端口的 Mac：设备 ID → 对端速率（Gbps，`0` 表示未知）。
+    @ObservationIgnored private var discoveredRDMA: [UUID: Int] = [:]
+    /// 本机活跃雷电 RDMA 端口速率（Gbps，`0` 表示活跃但速率未知，`nil` 表示本机无活跃雷电 RDMA 端口）。
+    @ObservationIgnored private var localRDMAGbps: Int?
+    /// 已建连客户端实测连通的雷电 RDMA 状态：`Mac.id` → 协商速率（Gbps，`0` 表示未知）。
+    @ObservationIgnored private var liveRDMAByMacID: [String: Int] = [:]
+    @ObservationIgnored private var rdmaPollTask: Task<Void, Never>?
+    @ObservationIgnored private let readLocalRDMAGbps: (@Sendable () async -> Int?)?
     /// 正式连接认的局域网 Mac：「只走公网」打开时为空。
     @ObservationIgnored private var online: [UUID: (name: String, endpoint: NWEndpoint)] = [:]
     @ObservationIgnored private var clients: [String: RemoteMacClient] = [:]
@@ -155,7 +166,8 @@ final class RemoteMacDirectory {
          },
          // 排在 `fetchRelayHosts` 后面：好几处测试把它写成尾随闭包，闭包类型的参数排在它前面会被尾随闭包认走。
          accountDevices: (@MainActor () -> Set<UUID>)? = RemoteMacDirectory.liveAccountDevices,
-         accountRecheckInterval: Duration = .seconds(5)) {
+         accountRecheckInterval: Duration = .seconds(5),
+         readLocalRDMAGbps: (@Sendable () async -> Int?)? = RemoteMacDirectory.defaultLocalRDMAGbpsReader) {
         self.identity = identity
         self.relayStore = relayStore
         self.defaults = defaults
@@ -164,6 +176,7 @@ final class RemoteMacDirectory {
         self.fetchRelayHosts = fetchRelayHosts
         self.readAccountDevices = accountDevices
         self.accountRecheckInterval = accountRecheckInterval
+        self.readLocalRDMAGbps = readLocalRDMAGbps
         // 推送把 App 拉起在后台时不该问中继；回到前台由 returnedToForeground 翻过来。
         self.isInForeground = startsInForeground
         self.isActivated = defaults.bool(forKey: Self.activatedKey)
@@ -216,6 +229,7 @@ final class RemoteMacDirectory {
     func enteredBackground() {
         isInForeground = false
         stopRelayPolling()
+        stopRDMAPolling()
         accountRecheck?.cancel()
         accountRecheck = nil
     }
@@ -243,7 +257,10 @@ final class RemoteMacDirectory {
         refreshAccountDevices()
         refreshPaired()
         // 只在有界面显示在线状态时才接着问中继；没人看时等界面出现（或抽屉读 `pairedMacs`）再问。
-        if isActivated, wantsLiveRelayStatus { startRelayPolling() }
+        if isActivated, wantsLiveRelayStatus {
+            startRelayPolling()
+            startRDMAPolling()
+        }
         for client in clients.values { client.returnedToForeground() }
     }
 
@@ -301,17 +318,20 @@ final class RemoteMacDirectory {
         var entries: [(name: String, deviceID: String?, endpoint: NWEndpoint)] = []
         var wiredCandidates: [(deviceID: String?, isWired: Bool)] = []
         var interfaceCandidates: [(deviceID: String?, name: String, isWired: Bool)] = []
+        var rdmaCandidates: [(deviceID: String?, rdmaRaw: String?)] = []
         for result in results {
             guard case .service(let name, _, _, _) = result.endpoint,
                   case .bonjour(let txt) = result.metadata else { continue }
             let deviceID = txt[RemoteConstants.deviceIDKey]
             entries.append((name, deviceID, result.endpoint))
             wiredCandidates.append((deviceID, result.interfaces.contains { $0.type == .wiredEthernet }))
+            rdmaCandidates.append((deviceID, txt[RemoteConstants.rdmaKey]))
             for interface in result.interfaces {
                 interfaceCandidates.append((deviceID, interface.name, interface.type == .wiredEthernet))
             }
         }
         discoveredWired = Self.wiredDeviceIDs(wiredCandidates)
+        discoveredRDMA = Self.rdmaAdvertisedGbps(rdmaCandidates)
         let interfaces = Self.interfaceNames(interfaceCandidates)
         if interfaces != discoveredInterfaces { discoveredInterfaces = interfaces }
         setDiscovered(Self.onlineMacs(entries))
@@ -388,6 +408,62 @@ final class RemoteMacDirectory {
         return ids
     }
 
+    nonisolated static func rdmaAdvertisedGbps(_ results: [(deviceID: String?, rdmaRaw: String?)]) -> [UUID: Int] {
+        var map: [UUID: Int] = [:]
+        for result in results {
+            guard let id = result.deviceID.flatMap(UUID.init(uuidString:)),
+                  let raw = result.rdmaRaw, let parsed = Int(raw), parsed > 0 else { continue }
+            let gbps = parsed >= 10 ? parsed : 0
+            map[id] = max(map[id] ?? 0, gbps)
+        }
+        return map
+    }
+
+    nonisolated static var defaultLocalRDMAGbpsReader: (@Sendable () async -> Int?)? {
+        #if os(macOS)
+        // 单测宿主不触碰 XPC 探测本机硬件。
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
+        return {
+            guard let diag = await LocalShellService.shared.client.rdmaDiagnostics(),
+                  diag.enabled,
+                  let port = diag.activePorts.first else { return nil }
+            return port.linkGbps ?? 0
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    private func startRDMAPolling() {
+        guard let readLocalRDMAGbps, rdmaPollTask == nil else { return }
+        let interval = relayPollInterval
+        rdmaPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let gbps = await readLocalRDMAGbps()
+                await MainActor.run {
+                    guard let self else { return }
+                    if self.localRDMAGbps != gbps {
+                        self.localRDMAGbps = gbps
+                        self.rebuild()
+                    }
+                }
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    private func stopRDMAPolling() {
+        rdmaPollTask?.cancel()
+        rdmaPollTask = nil
+    }
+
+    private func updateLiveRDMA(macID: String, active: Bool, gbps: Int?) {
+        let nextValue: Int? = active ? (gbps ?? 0) : nil
+        guard liveRDMAByMacID[macID] != nextValue else { return }
+        liveRDMAByMacID[macID] = nextValue
+        rebuild()
+    }
+
     nonisolated static func interfaceNames(_ results: [(deviceID: String?, name: String, isWired: Bool)]) -> [UUID: [String]] {
         var grouped: [UUID: [String: Bool]] = [:]
         for result in results {
@@ -412,8 +488,12 @@ final class RemoteMacDirectory {
             client = RemoteMacClient(macName: mac.name, endpoint: mac.endpoint ?? .hostPort(host: "0.0.0.0", port: 1),
                                      identity: identity, expectedPeer: mac.expectedPeer)
             let deviceID = mac.deviceID
+            let macID = mac.id
             client.onRelayConfig = { [weak self] config in self?.receiveRelayConfig(config, from: deviceID) }
             client.onPaired = { [weak self] in self?.rebuild() }
+            client.onRDMAStateChange = { [weak self] active, gbps in
+                self?.updateLiveRDMA(macID: macID, active: active, gbps: gbps)
+            }
             client.fileSharing = fileSharing?(mac.id)
             if reconnectsHeld { client.retryGate.hold() }
             clients[mac.id] = client
@@ -654,10 +734,14 @@ final class RemoteMacDirectory {
     func keepLiveStatusFresh() async {
         liveStatusDemand += 1
         if isActivated, isInForeground, relayPoll == nil { startRelayPolling() }
+        if isInForeground { startRDMAPolling() }
         scheduleAccountRecheck()
         defer {
             liveStatusDemand -= 1
-            if !wantsLiveRelayStatus { stopRelayPolling() }
+            if !wantsLiveRelayStatus {
+                stopRelayPolling()
+                stopRDMAPolling()
+            }
         }
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3600))
@@ -668,6 +752,16 @@ final class RemoteMacDirectory {
     /// 让列表里的在线状态跟上。只在有界面显示在线状态时问；一秒内问过就不再问。
     func refreshLiveStatusNow() {
         guard isActivated, wantsLiveRelayStatus else { return }
+        if let readLocalRDMAGbps {
+            Task { [weak self] in
+                let gbps = await readLocalRDMAGbps()
+                await MainActor.run {
+                    guard let self, self.localRDMAGbps != gbps else { return }
+                    self.localRDMAGbps = gbps
+                    self.rebuild()
+                }
+            }
+        }
         if let lastRelayPoll, ContinuousClock.now - lastRelayPoll < .seconds(1) { return }
         startRelayPolling()
     }
@@ -917,9 +1011,16 @@ final class RemoteMacDirectory {
         let onRelay = Set(trusted.filter { peer in
             (peer.relay?.memberIdentity ?? defaultRelay).flatMap { relayHosts[$0] }?.contains(peer.id) ?? false
         }.map(\.id))
+        let rdmaByID = Self.resolvedRDMAGbps(
+            onlineIDs: Set(online.keys),
+            localRDMAGbps: internetOnly ? nil : localRDMAGbps,
+            peerRDMAGbps: internetOnly ? [:] : discoveredRDMA,
+            liveByMacID: liveRDMAByMacID
+        )
         macs = debugMacs + Self.knownMacs(trusted: trusted, online: online, relayHosts: onRelay,
-                                         useCustomAddress: !internetOnly)
-        let unpaired = Self.nearbyMacs(online: online, paired: Set(trusted.map(\.id)), localID: RemoteLocalDevice.id())
+                                         useCustomAddress: !internetOnly, rdmaByMacID: rdmaByID)
+        let unpaired = Self.nearbyMacs(online: online, paired: Set(trusted.map(\.id)), localID: RemoteLocalDevice.id(),
+                                       rdmaByMacID: rdmaByID)
         let nearby = Self.splitByAccount(unpaired, account: accountDevices)
         // 没变就不写：名册每隔几秒重读一次，别让没变的列表也触发界面刷新。
         if nearby.mine != nearbyMacs { nearbyMacs = nearby.mine }
@@ -967,14 +1068,36 @@ final class RemoteMacDirectory {
     }
     #endif
 
+    /// 合并已建连客户端实测 RDMA 状态与 Bonjour 被动发现（本机与对端均存在活跃雷电 RDMA 端口时显示）。
+    nonisolated static func resolvedRDMAGbps(onlineIDs: Set<UUID>, localRDMAGbps: Int?,
+                                             peerRDMAGbps: [UUID: Int],
+                                             liveByMacID: [String: Int]) -> [String: Int] {
+        var result = liveByMacID
+        if let localGbps = localRDMAGbps {
+            for id in onlineIDs {
+                let macID = id.uuidString
+                guard result[macID] == nil, let peerGbps = peerRDMAGbps[id] else { continue }
+                if localGbps > 0 && peerGbps > 0 {
+                    result[macID] = min(localGbps, peerGbps)
+                } else {
+                    result[macID] = max(localGbps, peerGbps)
+                }
+            }
+        }
+        return result
+    }
+
     /// 配对过的 Mac：本机信任的。名字在线时取 Bonjour 的电脑名（改过名也跟得上），否则取记下的。
     nonisolated static func knownMacs(trusted: [RemotePeer], online: [UUID: (name: String, endpoint: NWEndpoint)],
-                                      relayHosts: Set<UUID> = [], useCustomAddress: Bool = true) -> [Mac] {
+                                      relayHosts: Set<UUID> = [], useCustomAddress: Bool = true,
+                                      rdmaByMacID: [String: Int] = [:]) -> [Mac] {
         var byID: [UUID: Mac] = [:]
         for peer in trusted where byID[peer.id] == nil {
-            byID[peer.id] = Mac(id: peer.id.uuidString, deviceID: peer.id, name: peer.name, publicKey: peer.publicKey,
+            let macID = peer.id.uuidString
+            byID[peer.id] = Mac(id: macID, deviceID: peer.id, name: peer.name, publicKey: peer.publicKey,
                                 source: .paired, relay: peer.relay,
-                                customAddress: useCustomAddress ? peer.customAddress : nil)
+                                customAddress: useCustomAddress ? peer.customAddress : nil,
+                                rdmaLinkGbps: rdmaByMacID[macID])
         }
         for (id, seen) in online where byID[id] != nil {
             byID[id]?.endpoint = seen.endpoint
@@ -991,11 +1114,12 @@ final class RemoteMacDirectory {
 
     /// 局域网里在线、没配对过的 Mac（按名字排）。本机自己不算：Mac 当主控时 Bonjour 也看得到自己。
     nonisolated static func nearbyMacs(online: [UUID: (name: String, endpoint: NWEndpoint)], paired: Set<UUID>,
-                                       localID: UUID) -> [Mac] {
+                                       localID: UUID, rdmaByMacID: [String: Int] = [:]) -> [Mac] {
         online.compactMap { id, seen -> Mac? in
             guard id != localID, !paired.contains(id) else { return nil }
-            return Mac(id: id.uuidString, deviceID: id, name: seen.name, publicKey: nil, source: .nearby,
-                       endpoint: seen.endpoint)
+            let macID = id.uuidString
+            return Mac(id: macID, deviceID: id, name: seen.name, publicKey: nil, source: .nearby,
+                       endpoint: seen.endpoint, rdmaLinkGbps: rdmaByMacID[macID])
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
