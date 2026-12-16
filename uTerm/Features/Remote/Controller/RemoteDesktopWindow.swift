@@ -256,6 +256,21 @@ extension View {
     }
 }
 
+/// 记录当前处于「独占全屏」的窗口，防止 `RemoteNativeWindowChromeBridge` 在 `didResize` / `didBecomeKey` 时把红绿灯与阴影重新打开。
+@MainActor
+private enum RemoteExclusiveFullScreenRegistry {
+    private static var activeWindowIDs: Set<ObjectIdentifier> = []
+
+    static func mark(_ window: NSWindow, active: Bool) {
+        let id = ObjectIdentifier(window)
+        if active { activeWindowIDs.insert(id) } else { activeWindowIDs.remove(id) }
+    }
+
+    static func isActive(_ window: NSWindow) -> Bool {
+        activeWindowIDs.contains(ObjectIdentifier(window))
+    }
+}
+
 /// 原生无边框窗口模式与经典投屏框模式之间的 `NSWindow` 外观桥接：
 /// 保留 `.titled | .resizable | .fullSizeContentView` 以便继续享有原生 8 向缩边、Stage Manager 与窗口平铺，
 /// 同时在原生模式下隐藏本机三个红绿灯并置透明底 + 原生阴影，消除双红绿灯与黑边。
@@ -287,6 +302,8 @@ private struct RemoteNativeWindowChromeBridge: NSViewRepresentable {
 
         func apply() {
             guard let window else { return }
+            // 独占全屏期间由 `RemoteExclusiveFullScreenController` 全权隐藏系统 chrome，这里绝不能把红绿灯或阴影恢复出来。
+            guard !RemoteExclusiveFullScreenRegistry.isActive(window) else { return }
             let isFullScreen = window.styleMask.contains(.fullScreen)
             let hideButtons = enabled && !isFullScreen
             for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
@@ -437,18 +454,25 @@ private struct RemoteWindowKeyObserver: NSViewRepresentable {
 
 /// 独占全屏控制器（Parallels / Moonlight 同款机制）：
 /// - 避开 macOS 原生 Space 全屏强制 `.autoHideMenuBar` 导致鼠标贴顶弹出本机顶部状态栏的限制；
-/// - 切到 `screen.frame` 1:1 铺满整屏、设 `window.level = .statusBar`（高于本机菜单栏 24，低于弹出菜单 101）
-///   并启用 `NSApp.presentationOptions = [.hideMenuBar, .hideDock]`；
-/// - 切走焦点 / 失活 / 退出 / 关窗时立刻还原 `level = .normal`、`presentationOptions = []` 与原始窗口位置，绝不困住用户。
+/// - 彻底隐藏系统标题栏容器（`NSTitlebarContainerView`）、三颗红绿灯、窗口阴影与可拖动行为；
+/// - 先切 `window.level = .statusBar` 与 `NSApp.presentationOptions = [.hideMenuBar, .hideDock]` 再设 `screen.frame`，
+///   避免 `.titled` 窗口被 AppKit `constrainFrameRect` 卡在本机菜单栏下方；
+/// - 点击左上角绿色全屏按钮也直接进入独占全屏；切走焦点 / 失活 / 退出 / 关窗时立刻完整还原，绝不困住用户。
 private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
     let active: Bool
+    let nativeBorderless: Bool
+    let onToggleRequested: () -> Void
     let onForceExit: (Bool) -> Void
 
     final class ControllerView: NSView {
         var active = false
+        var nativeBorderless = false
+        var onToggleRequested: (() -> Void)?
         var onForceExit: ((Bool) -> Void)?
         private weak var managedWindow: NSWindow?
         private var savedFrame: NSRect?
+        private weak var originalZoomTarget: AnyObject?
+        private var originalZoomAction: Selector?
         nonisolated(unsafe) private var isApplied = false
         nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
@@ -456,11 +480,33 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if managedWindow !== window {
                 if isApplied { exitExclusive() }
+                restoreZoomButton()
                 detach()
                 managedWindow = window
                 attachObservers()
+                interceptZoomButton()
             }
             sync()
+        }
+
+        private func interceptZoomButton() {
+            guard let zoom = managedWindow?.standardWindowButton(.zoomButton) else { return }
+            originalZoomTarget = zoom.target
+            originalZoomAction = zoom.action
+            zoom.target = self
+            zoom.action = #selector(zoomButtonClicked)
+        }
+
+        private func restoreZoomButton() {
+            guard let zoom = managedWindow?.standardWindowButton(.zoomButton), zoom.target === self else { return }
+            zoom.target = originalZoomTarget
+            zoom.action = originalZoomAction
+            originalZoomTarget = nil
+            originalZoomAction = nil
+        }
+
+        @objc private func zoomButtonClicked() {
+            onToggleRequested?()
         }
 
         private func attachObservers() {
@@ -489,6 +535,7 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
                     guard let self, self.isApplied, let win = self.managedWindow,
                           let screen = win.screen ?? NSScreen.main else { return }
                     win.setFrame(screen.frame, display: true)
+                    self.hideSystemChrome(in: win)
                 }
             })
         }
@@ -506,24 +553,69 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
             }
         }
 
+        private static func titlebarContainer(in window: NSWindow) -> NSView? {
+            var cursor = window.standardWindowButton(.closeButton)?.superview
+            while let view = cursor {
+                let name = NSStringFromClass(type(of: view))
+                if name.contains("TitlebarContainer") { return view }
+                cursor = view.superview
+            }
+            return window.standardWindowButton(.closeButton)?.superview
+        }
+
+        private func hideSystemChrome(in window: NSWindow) {
+            for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(btn)?.isHidden = true
+            }
+            Self.titlebarContainer(in: window)?.isHidden = true
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.hasShadow = false
+            window.isMovable = false
+            window.isOpaque = true
+            window.backgroundColor = .black
+        }
+
+        private func restoreSystemChrome(in window: NSWindow) {
+            Self.titlebarContainer(in: window)?.isHidden = false
+            for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(btn)?.isHidden = nativeBorderless
+            }
+            window.isMovable = true
+            window.hasShadow = true
+            window.isOpaque = !nativeBorderless
+            window.backgroundColor = nativeBorderless ? .clear : .black
+        }
+
         private func enterExclusive() {
             guard let window = managedWindow, let screen = window.screen ?? NSScreen.main else { return }
             savedFrame = window.frame
             isApplied = true
-            for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-                window.standardWindowButton(btn)?.isHidden = true
-            }
-            window.hasShadow = false
-            window.isOpaque = true
-            window.backgroundColor = .black
-            window.setFrame(screen.frame, display: true, animate: false)
+            RemoteExclusiveFullScreenRegistry.mark(window, active: true)
+            // 先隐藏系统菜单栏与程序坞并抬高窗口层级，再把窗口铺满 screen.frame，防止被 constrainFrameRect 卡在菜单栏下方。
             applyPresentationIfNeeded()
+            hideSystemChrome(in: window)
+            window.setFrame(screen.frame, display: true, animate: false)
+            DispatchQueue.main.async { [weak self, weak window] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isApplied, let window,
+                          let screen = window.screen ?? NSScreen.main else { return }
+                    self.hideSystemChrome(in: window)
+                    if window.frame != screen.frame {
+                        window.setFrame(screen.frame, display: true, animate: false)
+                    }
+                }
+            }
         }
 
         private func applyPresentationIfNeeded() {
             guard isApplied, let window = managedWindow, NSApp.isActive, window.isKeyWindow else { return }
             window.level = .statusBar
             NSApp.presentationOptions = [.hideMenuBar, .hideDock]
+            hideSystemChrome(in: window)
+            if let screen = window.screen ?? NSScreen.main, window.frame != screen.frame {
+                window.setFrame(screen.frame, display: true, animate: false)
+            }
         }
 
         private func suspendPresentation() {
@@ -541,11 +633,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
                 NSApp.presentationOptions = []
             }
             if let window = managedWindow {
+                RemoteExclusiveFullScreenRegistry.mark(window, active: false)
                 window.level = .normal
-                window.hasShadow = true
-                for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-                    window.standardWindowButton(btn)?.isHidden = false
-                }
+                restoreSystemChrome(in: window)
                 if let savedFrame {
                     window.setFrame(savedFrame, display: true, animate: false)
                 }
@@ -571,11 +661,15 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
     func makeNSView(context: Context) -> ControllerView {
         let view = ControllerView()
         view.active = active
+        view.nativeBorderless = nativeBorderless
+        view.onToggleRequested = onToggleRequested
         view.onForceExit = onForceExit
         return view
     }
 
     func updateNSView(_ view: ControllerView, context: Context) {
+        view.nativeBorderless = nativeBorderless
+        view.onToggleRequested = onToggleRequested
         view.onForceExit = onForceExit
         if view.active != active {
             view.active = active
@@ -809,9 +903,21 @@ struct RemoteDesktopContent: View {
             }
         }
         .background {
-            RemoteExclusiveFullScreenController(active: isExclusiveFullScreen) { exited in
-                if exited { isExclusiveFullScreen = false }
-            }
+            RemoteExclusiveFullScreenController(
+                active: isExclusiveFullScreen,
+                nativeBorderless: model.isStandaloneWindow && nativeWindowMode,
+                onToggleRequested: {
+                    if isFullScreen {
+                        NSApp.keyWindow?.toggleFullScreen(nil)
+                    } else {
+                        isExclusiveFullScreen.toggle()
+                        if !isExclusiveFullScreen { resetFullScreenBarTasks() }
+                    }
+                },
+                onForceExit: { exited in
+                    if exited { isExclusiveFullScreen = false }
+                }
+            )
         }
         .background {
             RemoteWindowKeyObserver { key in
