@@ -51,6 +51,12 @@ enum RemoteHeadlessDisplay {
     nonisolated static let orphanWithdrawalLimit: Duration = .milliseconds(600)
     /// 最后一个人走后多久拆虚拟屏。
     nonisolated static let releaseGrace: Duration = .seconds(30)
+    /// 正式开流准备（`ensureHiDPI`）返回后到 `claimDesktop` 接管前的启动保护期：
+    /// 避免叫醒主屏同步唤醒休眠外接屏时，重配回调趁 RDMA 协商与 `SCStream` 启动间隙抽走虚拟屏。
+    nonisolated static let startupProtectionGrace: Duration = .seconds(5)
+    /// 空闲（无活跃会话）时检测到真显示器上线后的稳定防抖时长：
+    /// 避免 DisplayPort / 雷电显示器唤醒握手瞬间闪现又掉线导致虚拟屏反复拆建。
+    nonisolated static let realDisplaySettleDelay: Duration = .milliseconds(1500)
 
     /// 虚拟屏的一种尺寸：点数，像素是它的 2 倍。
     nonisolated struct VirtualSize: Equatable, Sendable {
@@ -203,6 +209,67 @@ enum RemoteHeadlessDisplay {
     private static var watchesReconfiguration = false
     /// 最后一个人走后排着的拆屏。又有人来看就取消。
     private static var pendingRelease: Task<Void, Never>?
+    /// 当前是否有活跃桌面会话占用显示器（`cancelRelease` 置 true，`scheduleRelease` 置 false）。
+    private static var inUse = false
+    /// 正在执行正式开流准备（`ensureHiDPI`，不含 `prewarm`）的深度。
+    private static var activeStreamPrepareCount = 0
+    /// `ensureHiDPI` 返回后到 `claimDesktop` 接管前的启动保护截止时间。
+    private static var startupProtectedUntil: ContinuousClock.Instant?
+    /// 会话进行中或启动保护期内已观察到真显示器上线，已延后到会话结束时再拆。
+    private static var deferredDropForRealDisplay = false
+    /// 空闲防抖拆屏或启动保护期满后的复核任务。
+    private static var pendingRealDisplayDrop: Task<Void, Never>?
+
+    /// 显示器重配回调看到真显示器上线时，对当前虚拟屏的处理决策。
+    nonisolated enum RealDisplayAction: Equatable, Sendable {
+        case ignore
+        /// 桌面会话正在启动保护期或正在采集中：保持虚拟屏不拆，延后到会话结束再拆。
+        case deferUntilRelease
+        /// 当前空闲且无启动保护：防抖确认真显示器稳定在线后再拆。
+        case debounceDrop
+    }
+
+    nonisolated static func realDisplayAction(
+        ownsVirtualDisplay: Bool,
+        realDisplayPresent: Bool,
+        inUse: Bool,
+        inStartupProtection: Bool
+    ) -> RealDisplayAction {
+        guard ownsVirtualDisplay, realDisplayPresent else { return .ignore }
+        if inUse || inStartupProtection { return .deferUntilRelease }
+        return .debounceDrop
+    }
+
+    /// 收到 `scheduleRelease` 时对当前虚拟屏的处理决策。
+    nonisolated enum ReleaseScheduleAction: Equatable, Sendable {
+        /// 未持有虚拟屏，或已有新开流正在准备/启动保护期内：跳过，避免 `prewarm` 收尾误伤刚发起的开流。
+        case skip
+        /// 真显示器此刻在线：立即拆掉虚拟屏，不留幽灵扩展屏。
+        case dropImmediately
+        /// 无真显示器在线：按常规 `releaseGrace` 延迟拆屏。
+        case scheduleGrace
+    }
+
+    nonisolated static func releaseScheduleAction(
+        ownsVirtualDisplay: Bool,
+        isPreparingForStream: Bool,
+        inStartupProtection: Bool,
+        realDisplayPresent: Bool
+    ) -> ReleaseScheduleAction {
+        guard ownsVirtualDisplay, !isPreparingForStream, !inStartupProtection else { return .skip }
+        return realDisplayPresent ? .dropImmediately : .scheduleGrace
+    }
+
+    private static func isStartupProtected(now: ContinuousClock.Instant = ContinuousClock().now) -> Bool {
+        if activeStreamPrepareCount > 0 { return true }
+        guard let until = startupProtectedUntil else { return false }
+        return now < until
+    }
+
+    private static func cancelPendingReleaseTask() {
+        pendingRelease?.cancel()
+        pendingRelease = nil
+    }
 
     /// 虚拟屏在线时出现了别的真显示器：该把虚拟屏拆掉。占位屏与「屏幕共享」的独占屏不算（前者在虚拟屏
     /// 在时不出现，后者会把虚拟屏暂时断开、走了还会接回来）。
@@ -228,37 +295,119 @@ enum RemoteHeadlessDisplay {
         return ids.prefix(Int(count)).map { ($0, CGDisplayVendorNumber($0), CGDisplayModelNumber($0)) }
     }
 
-    /// 接上了真显示器：拆掉虚拟屏。
+    /// 开流准备前的预清理：仅在当前无活跃会话且真显示器已在线时拆掉残留的空闲虚拟屏。
     private static func releaseIfRealDisplayAppeared() {
-        guard virtualDisplay != nil, realDisplayAppeared(ours: virtualDisplayID, online: onlineDisplays()) else {
+        guard !inUse, virtualDisplay != nil,
+              realDisplayAppeared(ours: virtualDisplayID, online: onlineDisplays()) else {
             return
         }
         dropVirtualDisplay()
         AppLogger.info("远程桌面：接上了显示器，拆掉 2 倍虚拟屏", category: RemoteLog.category)
     }
 
+    /// 响应系统显示器重配回调：若桌面流正在启动保护期或运行中，延后到会话结束再拆，绝不在采集中途抽走虚拟屏；
+    /// 若当前空闲，防抖确认真显示器稳定在线后再拆，避免 DisplayPort 唤醒握手抖动导致反复拆建。
+    private static func handleReconfiguration() {
+        let present = virtualDisplay != nil && realDisplayAppeared(ours: virtualDisplayID, online: onlineDisplays())
+        switch realDisplayAction(
+            ownsVirtualDisplay: virtualDisplay != nil,
+            realDisplayPresent: present,
+            inUse: inUse,
+            inStartupProtection: isStartupProtected()
+        ) {
+        case .ignore:
+            if virtualDisplay != nil && !present {
+                pendingRealDisplayDrop?.cancel()
+                pendingRealDisplayDrop = nil
+                deferredDropForRealDisplay = false
+            }
+        case .deferUntilRelease:
+            if !deferredDropForRealDisplay {
+                deferredDropForRealDisplay = true
+                AppLogger.info("远程桌面：检测到真显示器上线，当前桌面会话进行中，待结束后再拆掉 2 倍虚拟屏",
+                               category: RemoteLog.category)
+            }
+            if !inUse && activeStreamPrepareCount == 0 {
+                scheduleStartupExpiryRecheck()
+            }
+        case .debounceDrop:
+            scheduleDebouncedRealDisplayDrop(delay: realDisplaySettleDelay)
+        }
+    }
+
+    private static func scheduleStartupExpiryRecheck() {
+        guard let until = startupProtectedUntil else { return }
+        let now = ContinuousClock().now
+        let remaining = until > now ? now.duration(to: until) : .zero
+        scheduleDebouncedRealDisplayDrop(delay: remaining)
+    }
+
+    private static func scheduleDebouncedRealDisplayDrop(delay: Duration) {
+        pendingRealDisplayDrop?.cancel()
+        pendingRealDisplayDrop = Task { @MainActor in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled else { return }
+            pendingRealDisplayDrop = nil
+            guard virtualDisplay != nil, !inUse, !isStartupProtected(),
+                  realDisplayAppeared(ours: virtualDisplayID, online: onlineDisplays()) else {
+                return
+            }
+            cancelPendingReleaseTask()
+            dropVirtualDisplay()
+            AppLogger.info("远程桌面：接上了显示器，拆掉 2 倍虚拟屏", category: RemoteLog.category)
+        }
+    }
+
     private static func dropVirtualDisplay() {
+        pendingRealDisplayDrop?.cancel()
+        pendingRealDisplayDrop = nil
+        deferredDropForRealDisplay = false
+        startupProtectedUntil = nil
         virtualDisplay = nil
         virtualDisplayID = 0
         virtualState = nil
     }
 
-    /// 又有人在看了：取消排着的拆屏。
+    /// 又有人在看了：标记会话占用并取消排着的拆屏与空闲真屏防抖拆屏。
     static func cancelRelease() {
-        pendingRelease?.cancel()
-        pendingRelease = nil
+        inUse = true
+        startupProtectedUntil = nil
+        cancelPendingReleaseTask()
+        pendingRealDisplayDrop?.cancel()
+        pendingRealDisplayDrop = nil
     }
 
-    /// 没人看了：过 `releaseGrace` 还没人来就拆掉虚拟屏（系统接回 1 倍占位屏）。没建虚拟屏时什么都不做。
+    /// 没人看了：真显示器在线时立刻拆掉虚拟屏；否则过 `releaseGrace` 还没人来再拆（系统接回 1 倍占位屏）。
+    /// 没建虚拟屏、或已有新开流正在准备/启动保护期时什么都不做。
     static func scheduleRelease(after grace: Duration = releaseGrace) {
-        pendingRelease?.cancel()
-        guard virtualDisplay != nil else { return }
-        pendingRelease = Task { @MainActor in
-            try? await Task.sleep(for: grace)
-            guard !Task.isCancelled, virtualDisplay != nil else { return }
-            pendingRelease = nil
+        let wasInUse = inUse
+        inUse = false
+        if wasInUse {
+            startupProtectedUntil = nil
+        }
+        cancelPendingReleaseTask()
+        let realPresent = virtualDisplay != nil && realDisplayAppeared(ours: virtualDisplayID, online: onlineDisplays())
+        switch releaseScheduleAction(
+            ownsVirtualDisplay: virtualDisplay != nil,
+            isPreparingForStream: activeStreamPrepareCount > 0,
+            inStartupProtection: isStartupProtected(),
+            realDisplayPresent: realPresent
+        ) {
+        case .skip:
+            return
+        case .dropImmediately:
             dropVirtualDisplay()
-            AppLogger.info("远程桌面：没人看了，拆掉虚拟屏", category: RemoteLog.category)
+            AppLogger.info("远程桌面：桌面会话结束且已接上显示器，拆掉 2 倍虚拟屏", category: RemoteLog.category)
+        case .scheduleGrace:
+            pendingRelease = Task { @MainActor in
+                try? await Task.sleep(for: grace)
+                guard !Task.isCancelled, virtualDisplay != nil, !inUse, !isStartupProtected() else { return }
+                pendingRelease = nil
+                dropVirtualDisplay()
+                AppLogger.info("远程桌面：没人看了，拆掉虚拟屏", category: RemoteLog.category)
+            }
         }
     }
 
@@ -272,8 +421,9 @@ enum RemoteHeadlessDisplay {
     /// 必须是 nonisolated：内联写在本类型（`@MainActor`）里的闭包会被推断成主线程隔离、进入时检查执行者，
     /// 哪天系统在别的线程上调它就会崩（同远程桌面声音的播放回调，ebd13a48）。
     nonisolated static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in
-        guard flags.contains(.addFlag) || flags.contains(.enabledFlag) else { return }
-        Task { @MainActor in RemoteHeadlessDisplay.releaseIfRealDisplayAppeared() }
+        guard !flags.contains(.beginConfigurationFlag),
+              flags.contains(.addFlag) || flags.contains(.enabledFlag) else { return }
+        Task { @MainActor in RemoteHeadlessDisplay.handleReconfiguration() }
     }
 
     /// 正在做的那次 `ensureHiDPI`。一次只做一个：预建（`prewarm`）还没做完时开流来了，排在它后面，免得两边各建一块屏。
@@ -282,13 +432,19 @@ enum RemoteHeadlessDisplay {
     /// 开流前：无显示器的 Mac 建（或改）一块按 `viewerPixels` 来的 2 倍虚拟屏，等它就绪再返回（最多 3 秒）。
     /// 接着真显示器时不动。
     static func ensureHiDPI(viewerPixels: (width: Int, height: Int)? = nil, pointScale: Double? = nil) async {
-        let previous = preparing
-        let task = Task { @MainActor in
-            await previous?.value
-            await prepare(viewerPixels: viewerPixels, pointScale: pointScale)
+        activeStreamPrepareCount += 1
+        pendingRealDisplayDrop?.cancel()
+        pendingRealDisplayDrop = nil
+        defer {
+            activeStreamPrepareCount -= 1
+            if activeStreamPrepareCount == 0, virtualDisplay != nil, !inUse {
+                startupProtectedUntil = ContinuousClock().now + startupProtectionGrace
+                if deferredDropForRealDisplay {
+                    scheduleStartupExpiryRecheck()
+                }
+            }
         }
-        preparing = task
-        await task.value
+        await runSerializedPrepare(viewerPixels: viewerPixels, pointScale: pointScale)
     }
 
     /// 只看在线的显示器（不叫醒它）：是不是一块无显示器时的占位屏或 uTerm 自己的虚拟屏。
@@ -303,11 +459,21 @@ enum RemoteHeadlessDisplay {
     /// 什么都不做（也不叫醒屏幕）。之后没人开流的话，照常由调用方排上拆屏。
     static func prewarm(viewerPixels: (width: Int, height: Int), pointScale: Double?) async {
         guard looksHeadless(onlineDisplays()) else { return }
-        await ensureHiDPI(viewerPixels: viewerPixels, pointScale: pointScale)
+        await runSerializedPrepare(viewerPixels: viewerPixels, pointScale: pointScale)
+    }
+
+    private static func runSerializedPrepare(viewerPixels: (width: Int, height: Int)?, pointScale: Double?) async {
+        let previous = preparing
+        let task = Task { @MainActor in
+            await previous?.value
+            await prepare(viewerPixels: viewerPixels, pointScale: pointScale)
+        }
+        preparing = task
+        await task.value
     }
 
     private static func prepare(viewerPixels: (width: Int, height: Int)?, pointScale: Double?) async {
-        cancelRelease()
+        cancelPendingReleaseTask()
         releaseIfRealDisplayAppeared()
         let wanted = virtualSize(viewerPixels: viewerPixels, pointScale: pointScale)
         let rate = currentRefreshRate
@@ -433,11 +599,13 @@ enum RemoteHeadlessDisplay {
                                     refreshRate: refreshRate)
         watchReconfiguration()
         // 系统要一会儿才撤掉占位屏、把虚拟屏设成主屏；在那之前开流会采到旧屏。
+        // 若等待期间虚拟屏已被拆掉（例如 prewarm 期间真显示器上线并稳定），立刻退出不再空等满 3 秒。
         var waited = 0
-        while CGMainDisplayID() != id, waited < 60 {
+        while CGMainDisplayID() != id, virtualDisplayID == id, waited < 60 {
             try? await Task.sleep(for: .milliseconds(50))
             waited += 1
         }
+        guard virtualDisplayID == id else { return false }
         let ready = CGMainDisplayID() == id
         AppLogger.notice("远程桌面：无显示器，建了 \(size.width)×\(size.height) 点（\(size.pixelWidth)×\(size.pixelHeight) 像素，\(refreshRate)Hz）的虚拟屏"
                          + (ready ? "" : "（还没成为主屏）"), category: RemoteLog.category)
@@ -483,12 +651,13 @@ enum RemoteHeadlessDisplay {
         virtualState?.refreshRate = refreshRate
         let id = virtualDisplayID
         var waited = 0
-        while waited < 60 {
+        while virtualDisplayID == id, waited < 60 {
             if let mode = CGDisplayCopyDisplayMode(id), mode.pixelWidth == size.pixelWidth,
                mode.pixelHeight == size.pixelHeight { break }
             try? await Task.sleep(for: .milliseconds(50))
             waited += 1
         }
+        guard virtualDisplayID == id else { return false }
         AppLogger.notice("远程桌面：虚拟屏换成 \(size.width)×\(size.height) 点（\(size.pixelWidth)×\(size.pixelHeight) 像素，\(refreshRate)Hz）"
                          + (waited < 60 ? "" : "（系统还没报出新尺寸）"), category: RemoteLog.category)
         selectHiDPIMode(id, size: size, refreshRate: refreshRate)

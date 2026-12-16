@@ -708,10 +708,58 @@ final class RemoteMacDesktopTests: XCTestCase {
     func test_headless_display_reconfiguration_callback_runs_off_the_main_thread() async {
         let done = expectation(description: "后台线程上调完")
         DispatchQueue.global(qos: .utility).async {
-            // 不含接上 / 启用的标志：回调直接返回，不去碰虚拟屏。
+            // 不含接上 / 启用的标志，或仅处于 beginConfiguration 预通知阶段：回调直接返回，不去碰虚拟屏。
             RemoteHeadlessDisplay.reconfigured(0, CGDisplayChangeSummaryFlags(rawValue: 0), nil)
+            RemoteHeadlessDisplay.reconfigured(0, [.beginConfigurationFlag, .addFlag], nil)
             done.fulfill()
         }
         await fulfillment(of: [done], timeout: 5)
+    }
+
+    /// 休眠外接显示器被唤醒上线时，正在启动或采集中的虚拟屏不能被重配回调当场抽走；
+    /// 待最后一个观看者断开后再立即拆掉，避免采集中途断流也不留幽灵扩展屏。
+    func test_headless_display_defers_teardown_while_stream_starting_or_active() {
+        typealias Display = RemoteHeadlessDisplay
+        XCTAssertEqual(
+            Display.realDisplayAction(ownsVirtualDisplay: false, realDisplayPresent: true,
+                                      inUse: false, inStartupProtection: false),
+            .ignore, "未持有虚拟屏时忽略")
+        XCTAssertEqual(
+            Display.realDisplayAction(ownsVirtualDisplay: true, realDisplayPresent: false,
+                                      inUse: false, inStartupProtection: false),
+            .ignore, "未检测到真显示器时忽略")
+        XCTAssertEqual(
+            Display.realDisplayAction(ownsVirtualDisplay: true, realDisplayPresent: true,
+                                      inUse: true, inStartupProtection: false),
+            .deferUntilRelease, "桌面采集进行中看到外接屏唤醒：延后到会话结束再拆，不能抽走正在采的虚拟屏")
+        XCTAssertEqual(
+            Display.realDisplayAction(ownsVirtualDisplay: true, realDisplayPresent: true,
+                                      inUse: false, inStartupProtection: true),
+            .deferUntilRelease, "开流准备/RDMA 协商保护期内看到外接屏唤醒：同样延后拆屏")
+        XCTAssertEqual(
+            Display.realDisplayAction(ownsVirtualDisplay: true, realDisplayPresent: true,
+                                      inUse: false, inStartupProtection: false),
+            .debounceDrop, "完全空闲时看到真显示器上线：走防抖确认后拆屏")
+
+        XCTAssertEqual(
+            Display.releaseScheduleAction(ownsVirtualDisplay: false, isPreparingForStream: false,
+                                          inStartupProtection: false, realDisplayPresent: true),
+            .skip, "未持有虚拟屏时跳过")
+        XCTAssertEqual(
+            Display.releaseScheduleAction(ownsVirtualDisplay: true, isPreparingForStream: true,
+                                          inStartupProtection: false, realDisplayPresent: true),
+            .skip, "正式开流正在准备时，prewarm 收尾触发的 scheduleRelease 不得拆屏")
+        XCTAssertEqual(
+            Display.releaseScheduleAction(ownsVirtualDisplay: true, isPreparingForStream: false,
+                                          inStartupProtection: true, realDisplayPresent: true),
+            .skip, "正式开流处于启动保护期时，prewarm 收尾触发的 scheduleRelease 不得拆屏")
+        XCTAssertEqual(
+            Display.releaseScheduleAction(ownsVirtualDisplay: true, isPreparingForStream: false,
+                                          inStartupProtection: false, realDisplayPresent: true),
+            .dropImmediately, "最后一个观看者断开且真显示器已在线：立即拆掉虚拟屏")
+        XCTAssertEqual(
+            Display.releaseScheduleAction(ownsVirtualDisplay: true, isPreparingForStream: false,
+                                          inStartupProtection: false, realDisplayPresent: false),
+            .scheduleGrace, "真正无显示器的 Mac 断开后：沿用常规宽限期拆屏")
     }
 }
