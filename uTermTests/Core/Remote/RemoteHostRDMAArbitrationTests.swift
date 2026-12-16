@@ -52,10 +52,13 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
         let starting = Task { await session.start() }
         let gotDisplay = await waitUntil { acquired.count == 1 }
         XCTAssertTrue(gotDisplay)
-        // 被控端这时停在等 RDMA 协商上（主控端不回话）：断开连接。
+        // 被控端这时停在等 RDMA 协商上（主控端不回话）：断开连接。同时关掉这扇屏幕：不然它会按网络失败自动重连、
+        // 在新连接上再开一次（那是正常的新流，不是这里要查的这条）。
         rig.client.disconnect()
+        session.stop()
         await starting.value
 
+        XCTAssertEqual(acquired.count, 1, "关掉之后不该再开第二次")
         let cleaned = await waitUntil { released.values == acquired.values }
         XCTAssertTrue(cleaned, "虚拟扩展屏没有还回去：建了 \(acquired.values)，还了 \(released.values)")
         try? await Task.sleep(for: .milliseconds(600))
