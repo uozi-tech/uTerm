@@ -91,7 +91,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.remoteDesktopWindowIndependentInput, "remote.desktop.windowIndependentInput"),
         (DefaultsKey.remoteDesktopKeyboardTrackpad, "remote.desktop.keyboardTrackpad"),
         (DefaultsKey.remoteDesktopStatsExpanded, "remote.desktop.statsExpanded"),
-        (DefaultsKey.remoteDesktopHUDCorner, "remote.desktop.hudCorner"),
+        (DefaultsKey.remoteDesktopHUDPosition, "remote.desktop.hudPosition"),
         (DefaultsKey.remoteDesktopNativeWindowMode, "remote.desktop.nativeWindowMode"),
         (DefaultsKey.remoteDesktopIndependentDockApp, "remote.desktop.independentDockApp"),
         (DefaultsKey.remoteRelayManagedHosts, "remote.relay.managedHosts"),

@@ -24,8 +24,8 @@ final class RemoteDesktopHUDInteractionTests: XCTestCase {
 
     private let size = CGSize(width: 900, height: 600)
 
-    func test_click_switches_detail_and_drag_moves_to_the_nearest_corner() async throws {
-        // 测试宿主和正式版共用一份偏好，角的位置写进一次性的存储。
+    func test_click_switches_detail_and_drag_leaves_it_where_dropped() async throws {
+        // 测试宿主和正式版共用一份偏好，拖到的位置写进一次性的存储。
         let suite = "RemoteDesktopHUDInteractionTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -51,12 +51,24 @@ final class RemoteDesktopHUDInteractionTests: XCTestCase {
         try await click(CGPoint(x: size.width / 2, y: size.height / 2), in: window)
         XCTAssertEqual(model.clicksBelow, 1, "HUD 之外照样点得到下面的画面")
 
-        try await drag(from: topRight, to: CGPoint(x: 120, y: size.height - 60), in: window)
-        XCTAssertEqual(defaults.string(forKey: DefaultsKey.remoteDesktopHUDCorner),
-                       RemoteDesktopHUDCorner.bottomLeading.rawValue)
+        // 拖到画面中间偏左：停在那里，不吸到边上。
+        let middle = CGPoint(x: 330, y: 380)
+        try await drag(from: topRight, to: middle, in: window)
         XCTAssertEqual(model.mode, .simple, "拖动不算点击")
-        try await click(CGPoint(x: 40, y: size.height - 24), in: window)
-        XCTAssertEqual(model.mode, .full, "已经停到左下角")
+        let saved = try XCTUnwrap(defaults.string(forKey: DefaultsKey.remoteDesktopHUDPosition)
+            .flatMap(RemoteDesktopHUDPosition.init(rawValue:)))
+        XCTAssertTrue((0.1..<0.5).contains(saved.x), "\(saved)")
+        XCTAssertTrue((0.5..<0.75).contains(saved.y), "\(saved)")
+        try await click(middle, in: window)
+        XCTAssertEqual(model.mode, .full, "鼠标底下还是它")
+        try await click(middle, in: window)
+        XCTAssertEqual(model.mode, .simple)
+
+        // 接着从那里再拖一次，拖出左下角的收回边上。
+        try await drag(from: middle, to: CGPoint(x: -300, y: size.height + 200), in: window)
+        XCTAssertEqual(defaults.string(forKey: DefaultsKey.remoteDesktopHUDPosition), "0.0,1.0")
+        try await click(CGPoint(x: 30, y: size.height - 18), in: window)
+        XCTAssertEqual(model.mode, .full)
         XCTAssertEqual(model.clicksBelow, 1)
     }
 

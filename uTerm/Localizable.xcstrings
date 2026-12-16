@@ -214140,6 +214140,7 @@
       }
     },
     "已连接 · 雷电 RDMA" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -214246,6 +214247,7 @@
       }
     },
     "已连接 · 雷电 RDMA %lldG" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

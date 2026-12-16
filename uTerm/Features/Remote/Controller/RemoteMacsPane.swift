@@ -197,7 +197,7 @@ struct RemoteMacsPane: View {
         }
     }
 
-    /// 详情页使用的一行状态：「在线 · 局域网」「在线 · 公网」「不在线」；没配对的是「局域网 · 未配对」。
+    /// 一行状态：「在线 · 局域网」「在线 · 公网」「不在线」；没配对的是「局域网 · 未配对」。详情头像的读屏文字用它。
     static func status(of mac: RemoteMacDirectory.Mac) -> String {
         mac.reachabilityLabel(.status)
     }
@@ -225,16 +225,16 @@ struct RemoteMacsPane: View {
 ///
 /// 单击选中、双击打开：只挂一个单击手势，在里面读 `NSApp.currentEvent?.clickCount`。
 /// 不用 `onTapGesture(count: 2)`——它会让单击也等满系统双击间隔才响应。
-/// Mac 列表行的头像：与 `HostAvatar` 保持一致的 30pt 圆角方块 + 右下角镂空在线圆点。
+/// Mac 的头像（列表行与详情头部）：与 `HostAvatar` 一致的圆角方块 + 右下角镂空在线圆点。
 private struct RemoteMacAvatar: View {
     let mac: RemoteMacDirectory.Mac
+    var size: CGFloat = HostAvatar.defaultSize
 
     var body: some View {
-        let size = HostAvatar.defaultSize
         let m = HostAvatarMetrics(size: size)
         let iconTint = RemoteMacsPane.iconTint(of: mac)
         Image(systemName: "desktopcomputer")
-            .font(.system(size: 13.5, weight: .medium))
+            .font(.system(size: size * 0.45, weight: .medium))
             .foregroundStyle(iconTint)
             .frame(width: size, height: size)
             .background(iconTint.opacity(0.14),
@@ -247,7 +247,6 @@ private struct RemoteMacAvatar: View {
                     .frame(width: m.badge, height: m.badge)
                     .offset(x: m.badgeOffset, y: m.badgeOffset)
             }
-            .accessibilityHidden(true)
     }
 }
 
@@ -261,7 +260,7 @@ private struct RemoteMacRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RemoteMacAvatar(mac: mac)
+            RemoteMacAvatar(mac: mac).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(mac.name)
                     .font(.system(size: 13.5, weight: .medium))
@@ -330,7 +329,6 @@ private struct RemoteMacDetailPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            statusLine.padding(.top, 6)
             if isNearby {
                 Text("点「配对」后，在那台 Mac 上输入此处显示的 6 位数。")
                     .font(.system(size: 12))
@@ -377,9 +375,12 @@ private struct RemoteMacDetailPanel: View {
         }
     }
 
+    /// 在线与否由头像右下角的圆点表达（同主机详情）；走哪条路看下面的「网络路径」，头部不再另写一行状态。
     private var header: some View {
         HStack(spacing: 10) {
-            SettingsListIcon.symbol("desktopcomputer", RemoteMacsPane.iconTint(of: mac))
+            RemoteMacAvatar(mac: mac, size: 28)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(RemoteMacsPane.status(of: mac))
             Text(mac.name)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(UD.text)
@@ -388,32 +389,6 @@ private struct RemoteMacDetailPanel: View {
                 .help(mac.name)
             Spacer(minLength: 0)
         }
-    }
-
-    private var statusLine: some View {
-        HStack(spacing: 6) {
-            Circle().fill(RemoteMacsPane.tint(of: mac)).frame(width: 6, height: 6)
-            Text(statusLineText)
-                .font(.system(size: 12))
-                .foregroundStyle(UD.text2)
-            if connectedClient?.isRDMAActive == true || (connectedClient == nil && mac.isRDMAAvailable && mac.source != .nearby) {
-                Image(systemName: "bolt.horizontal.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(UD.success)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var statusLineText: String {
-        guard let connectedClient else { return RemoteMacsPane.status(of: mac) }
-        if connectedClient.isRDMAActive {
-            if let gbps = connectedClient.rdmaLinkGbps, gbps > 0 {
-                return String(localized: "已连接 · 雷电 RDMA \(gbps)G")
-            }
-            return String(localized: "已连接 · 雷电 RDMA")
-        }
-        return String(localized: "已连接")
     }
 
     private var metaGrid: some View {

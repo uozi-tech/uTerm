@@ -127,6 +127,7 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
             }
             try await shoot("desktop-window-connecting", size: NSSize(width: 900, height: 600), dark: dark, into: dir) {
                 RemoteDesktopContent(model: desktop).background(Color.black).environment(\.colorScheme, .dark)
+                    .environment(directory)
             }
             // 欢迎窗口去掉侧栏后的内容区大小。第一台是调试直连（局域网在线），第二台配对过、不在线。
             try await shoot("my-macs-online", size: NSSize(width: 860, height: 560), dark: dark, into: dir) {

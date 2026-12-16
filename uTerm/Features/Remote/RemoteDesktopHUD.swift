@@ -3,40 +3,51 @@ import UDesignKit
 
 /// 远程桌面的性能 HUD：浮在画面一角，Mac 与 iOS 同一份。
 ///
-/// 点一下在简单（一行）与完整（曲线加明细）之间换；拖动后停到最近的角，位置记在本机。
+/// iOS 只在完整模式用它，简单模式是工具栏上的读数条（`RemoteDesktopStatsStrip`）。
+///
+/// 点一下在简单（一行）与完整（曲线加明细）之间换；可以拖到画面上任何地方，位置记在本机。
 /// 每秒变的读数只在这个视图里读：外壳读了它就会整个每秒重算，打开着的菜单跟着闪。
 struct RemoteDesktopHUD: View {
     let session: RemoteDesktopSession
     @Binding var mode: RemoteDesktopHUDMode
-    /// 离画面四边多远（让开对面的菜单栏、屏幕圆角、浮动工具栏）。
+    /// 没拖过时放在右上角，离画面四边这么远（让开对面的菜单栏、屏幕圆角、浮动工具栏）。拖动不受它限制。
     var insets = EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
 
-    @AppStorage(DefaultsKey.remoteDesktopHUDCorner) private var corner = RemoteDesktopHUDCorner.defaultValue
-    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.25))) private var drag = CGSize.zero
-    @State private var hudSize = CGSize.zero
+    @AppStorage(DefaultsKey.remoteDesktopHUDPosition) private var savedPosition: RemoteDesktopHUDPosition?
+    /// 正在拖的位置，松手才写进偏好。
+    @State private var draggedPosition: RemoteDesktopHUDPosition?
+    /// 这一次拖动从哪里开始：手势的起点（认得出是不是新的一次，手势被系统打断时没有结束回调）与那时 HUD 的左上角。
+    @State private var dragStart: (location: CGPoint, origin: CGPoint)?
+    /// HUD 在画面里的框。
+    @State private var hudFrame = CGRect.zero
     @Environment(\.layoutDirection) private var layoutDirection
+
+    private static let space = "RemoteDesktopHUD"
 
     var body: some View {
         GeometryReader { geometry in
             let content = session.hudContent
-            panel(content)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { hudSize = $0 }
-                .contentShape(Rectangle())
-                .onTapGesture { toggleDetail() }
-                .gesture(dragGesture(in: geometry.size))
-                #if os(macOS)
-                .contextMenu { RemoteDesktopHUDModePicker(mode: $mode).pickerStyle(.inline) }
-                .help(hint)
-                #endif
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: content.spokenText))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint(Text(verbatim: hint))
-                .accessibilityAction { toggleDetail() }
-                // `offset` 的横向在从右到左的界面里不翻转，正好和手指的位移一致。
-                .offset(drag)
-                .padding(insets)
-                .frame(width: geometry.size.width, height: geometry.size.height, alignment: alignment)
+            HUDPlacement(position: draggedPosition ?? savedPosition, insets: insets,
+                         defaultsToLeft: layoutDirection == .rightToLeft) {
+                panel(content)
+                    .environment(\.layoutDirection, layoutDirection)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { hudFrame = $0 }
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggleDetail() }
+                    .gesture(dragGesture(in: geometry.size))
+                    #if os(macOS)
+                    .contextMenu { RemoteDesktopHUDModePicker(mode: $mode).pickerStyle(.inline) }
+                    .help(hint)
+                    #endif
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: content.spokenText))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint(Text(verbatim: hint))
+                    .accessibilityAction { toggleDetail() }
+            }
+            .coordinateSpace(.named(Self.space))
+            // 位置按屏幕上的左右算，不随从右到左的界面翻转；面板里面照旧翻转。
+            .environment(\.layoutDirection, .leftToRight)
         }
     }
 
@@ -57,22 +68,46 @@ struct RemoteDesktopHUD: View {
         mode == .full ? String(localized: "点按收起为一行") : String(localized: "点按显示曲线与明细")
     }
 
-    private var alignment: Alignment {
-        Alignment(horizontal: corner.isLeading ? .leading : .trailing, vertical: corner.isTop ? .top : .bottom)
-    }
-
     private func toggleDetail() { mode = mode == .full ? .simple : .full }
 
     /// 用全局坐标：HUD 跟着位移走，用自己的坐标系会和手势互相牵动、来回抖。
     private func dragGesture(in container: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .updating($drag) { value, state, _ in state = value.translation }
+            .onChanged { draggedPosition = position(for: $0, in: container) }
             .onEnded { value in
-                withAnimation(.snappy(duration: 0.25)) {
-                    corner = corner.settled(after: value.predictedEndTranslation, hud: hudSize, container: container,
-                                            isRightToLeft: layoutDirection == .rightToLeft)
-                }
+                savedPosition = position(for: value, in: container)
+                draggedPosition = nil
             }
+    }
+
+    private func position(for value: DragGesture.Value, in container: CGSize) -> RemoteDesktopHUDPosition {
+        let start = dragStart?.location == value.startLocation ? dragStart?.origin ?? hudFrame.origin : hudFrame.origin
+        dragStart = (value.startLocation, start)
+        return RemoteDesktopHUDPosition(origin: CGPoint(x: start.x + value.translation.width,
+                                                        y: start.y + value.translation.height),
+                                        hud: hudFrame.size, container: container)
+    }
+}
+
+/// 把 HUD 按它自己的大小放到位；没拖过时放右上角（从右到左的界面放左上角）。
+private struct HUDPlacement: Layout {
+    let position: RemoteDesktopHUDPosition?
+    let insets: EdgeInsets
+    let defaultsToLeft: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let hud = subviews.first else { return }
+        let margin = RemoteDesktopHUDPosition.margin
+        let height = bounds.height - (position == nil ? insets.top + insets.bottom : 2 * margin)
+        let room = ProposedViewSize(width: max(0, bounds.width - 2 * margin), height: max(0, height))
+        let size = hud.sizeThatFits(room)
+        let origin = position?.origin(hud: size, container: bounds.size)
+            ?? CGPoint(x: defaultsToLeft ? insets.leading : bounds.width - insets.trailing - size.width, y: insets.top)
+        hud.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: room)
     }
 }
 
@@ -118,7 +153,7 @@ struct RemoteDesktopHUDSimplePanel: View {
                         Text(verbatim: stat.value).foregroundStyle(HUDStyle.color(stat.level))
                     }
                     .fontWeight(.medium)
-                    Text(verbatim: stat.unit).foregroundStyle(HUDStyle.secondary)
+                    Text(verbatim: stat.unit).foregroundStyle(HUDStyle.tint(stat.kind))
                 }
             }
         }
@@ -145,7 +180,8 @@ struct RemoteDesktopHUDFullPanel: View {
                 ForEach(content.charts) { chart in
                     VStack(alignment: .leading, spacing: 3) {
                         line(label: chart.stat.label, value: "\(chart.stat.value) \(chart.stat.unit)",
-                             detail: chart.stat.detail, level: chart.stat.level)
+                             detail: chart.stat.detail, level: chart.stat.level,
+                             labelColor: HUDStyle.tint(chart.stat.kind))
                         if showsCharts {
                             HUDSparkline(chart: chart).frame(height: HUDStyle.chartHeight)
                         }
@@ -180,9 +216,10 @@ struct RemoteDesktopHUDFullPanel: View {
         }
     }
 
-    private func line(label: String, value: String, detail: String?, level: RemoteDesktopStat.Level) -> some View {
+    private func line(label: String, value: String, detail: String?, level: RemoteDesktopStat.Level,
+                      labelColor: Color = HUDStyle.secondary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: label).foregroundStyle(HUDStyle.secondary)
+            Text(verbatim: label).foregroundStyle(labelColor)
             Spacer(minLength: 0)
             if let detail {
                 Text(verbatim: detail)
@@ -217,6 +254,17 @@ private enum HUDStyle {
     static let caption = Font.system(size: 10)
     #endif
 
+    /// 延迟、帧率、码率各有一个固定颜色，用在名称（简单版是单位）和曲线上；数值留白，黄和红只表示变慢。
+    /// 这三个颜色按黑底校验过对比度与色盲可辨，也和黄、红分得开；换颜色要重新校验。
+    static func tint(_ kind: RemoteDesktopStat.Kind) -> Color {
+        switch kind {
+        case .latency, .network: return Color(.sRGB, red: 0x3A / 255, green: 0x9F / 255, blue: 0xF0 / 255)
+        case .frameRate: return Color(.sRGB, red: 0x2F / 255, green: 0xB5 / 255, blue: 0x8A / 255)
+        case .bitrate: return Color(.sRGB, red: 0xD6 / 255, green: 0x6F / 255, blue: 0xD0 / 255)
+        case .rdma, .decode, .audio: return secondary
+        }
+    }
+
     static func color(_ level: RemoteDesktopStat.Level) -> Color {
         switch level {
         case .normal: return primary
@@ -232,7 +280,7 @@ private struct HUDBackground: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         content
-            .background(Color.black.opacity(reduceTransparency ? 1 : 0.78), in: shape)
+            .background(Color.black.opacity(reduceTransparency ? 1 : 0.85), in: shape)
             // 对面画面也是黑的时候，靠这条细线看得出边界。
             .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
             .environment(\.colorScheme, .dark)
@@ -245,23 +293,24 @@ private struct HUDDivider: View {
     }
 }
 
-/// 60 秒曲线：底边是 0，右边是现在。都用白色，颜色只留给出了问题的读数。
+/// 60 秒曲线：底边是 0，右边是现在。颜色和这一项的名称相同。
 private struct HUDSparkline: View {
     let chart: RemoteDesktopHUDContent.Chart
 
     var body: some View {
+        let tint = HUDStyle.tint(chart.stat.kind)
         Canvas { context, size in
             if let secondary = chart.secondary {
-                context.stroke(line(secondary, in: size), with: .color(.white.opacity(0.35)), lineWidth: 1)
+                context.stroke(line(secondary, in: size), with: .color(tint.opacity(0.5)), lineWidth: 1)
             }
             let main = line(chart.series, in: size)
             var area = main
             area.addLine(to: CGPoint(x: size.width, y: size.height))
             area.addLine(to: CGPoint(x: 0, y: size.height))
             area.closeSubpath()
-            context.fill(area, with: .color(.white.opacity(0.1)))
-            context.stroke(main, with: .color(.white.opacity(0.85)),
-                           style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+            context.fill(area, with: .color(tint.opacity(0.22)))
+            context.stroke(main, with: .color(tint),
+                           style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
         }
         // 时间从左往右，不随界面方向翻转。
         .environment(\.layoutDirection, .leftToRight)
