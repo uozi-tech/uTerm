@@ -514,15 +514,32 @@ final class RemoteHostConnection {
             // 连上了由 `onActive` 收尾；没连上（失败、对端不回话）在这里收尾，同一代只收一次。
             guard let self, generation == self.rdmaGeneration, self.rdmaNegotiating, !sender.isActive else { return }
             AppLogger.info("雷电 RDMA：\(self.peerName) 的连接协商未成，保持 HEVC", category: RemoteLog.category)
-            self.endRDMA(generation: generation, notifyServer: true)
+            // 对端可能还停在半路：告诉它拆掉，别让它那头以为还在协商。
+            self.endRDMA(generation: generation, notifyServer: true, notifyPeer: true)
         }
     }
 
-    /// 让出本机那一路 RDMA（server 要交给别的连接）。不再回报 server。
+    /// 让出本机那一路 RDMA（server 要交给别的连接）：通知对端拆掉（它那头马上转非活跃，文件改走 TCP），
+    /// 不再回报 server。
     func releaseRDMA(reason: String) {
         guard holdsRDMA else { return }
         AppLogger.notice("雷电 RDMA：\(self.peerName) 的连接让出数据面（\(reason)）", category: RemoteLog.category)
-        endRDMA(generation: rdmaGeneration, notifyServer: false)
+        endRDMA(generation: rdmaGeneration, notifyServer: false, notifyPeer: true)
+    }
+
+    /// 这条连接的 RDMA 上有 QP2 批量传输（文件）在途：此刻让出会把它打断。
+    var hasRDMABulkTransferInFlight: Bool { rdmaSender?.isBulkTransferInFlight == true }
+
+    /// 在途的批量传输全部结束时在主线程上调一次 `handler`；此刻没有在途的（或没有通道）也调一次。
+    func notifyWhenRDMABulkIdle(_ handler: @escaping @MainActor @Sendable () -> Void) {
+        guard let sender = rdmaSender else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { handler() } }
+            return
+        }
+        // 通道在任意线程回调：标 @Sendable、自己切回主线程。
+        sender.notifyWhenBulkIdle { @Sendable in
+            DispatchQueue.main.async { MainActor.assumeIsolated { handler() } }
+        }
     }
 
     /// 等协商有结果，最多等 `limit`。不靠通道自己的超时：到点就返回，别让开流一直等下去。
@@ -545,7 +562,7 @@ final class RemoteHostConnection {
 
     /// 这一代通道结束了（拆除、协商失败、让出）：关掉它，推流端热回退 HEVC。代次先 +1，
     /// 关通道时再来的那次 `onTeardown` 就认得出是过时的。
-    private func endRDMA(generation: UInt64, notifyServer: Bool) {
+    private func endRDMA(generation: UInt64, notifyServer: Bool, notifyPeer: Bool = false) {
         guard generation == rdmaGeneration else { return }
         rdmaGeneration &+= 1
         // 还在协商就结束的（没连上过）：流一直在走 HEVC，不用热回退、不必补关键帧。
@@ -553,7 +570,8 @@ final class RemoteHostConnection {
         rdmaNegotiating = false
         let sender = rdmaSender
         rdmaSender = nil
-        sender?.close()
+        // 通道自己拆的（`onTeardown` 进来）此时已经拆完，这里什么都不会再发。
+        sender?.close(notifyPeer: notifyPeer && !isClosed ? link : nil)
         if wasActive {
             for slot in desktops.values {
                 slot.streamer.rdmaDidTeardown()

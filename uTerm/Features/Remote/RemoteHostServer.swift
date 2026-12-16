@@ -171,6 +171,10 @@ final class RemoteHostServer {
     @ObservationIgnored private var rdmaRetryAttempts = 0
     /// 最近一次连通的时刻：连通后很快又拆（链路时好时坏）不算恢复，重试次数不清零，免得拆了建、建了拆。
     @ObservationIgnored private var rdmaActivatedAt: ContinuousClock.Instant?
+    /// 占着 RDMA 的连接上有文件在传、暂不交接时，等着接手的那条连接（后来的请求顶掉先来的；要推流的优先）。
+    @ObservationIgnored private var pendingRDMAHandoff: (connection: UUID, streaming: Bool)?
+    /// 正在等哪条连接的批量传输传完（同一条只挂一次回调）。
+    @ObservationIgnored private var rdmaBulkIdleWatch: UUID?
     /// 服务开着。不看 `listener`：局域网监听失败时公网接入照常工作，会话推送也要继续。
     @ObservationIgnored private var isRunning = false
     /// 经公网接入的规则，由设置决定。默认谁都不行。
@@ -363,9 +367,42 @@ final class RemoteHostServer {
         if let holder = connections.values.first(where: { $0 !== connection && $0.holdsRDMA }) {
             let samePeer = holder.peerID != nil && holder.peerID == connection.peerID
             guard !holder.hasActiveDesktops, samePeer || streaming else { return }
+            // 旧连接上有文件在传：现在让出就打断它。等传完（或旧连接断开）再交接。
+            if holder.hasRDMABulkTransferInFlight {
+                deferRDMAHandoff(to: connection, streaming: streaming, until: holder)
+                return
+            }
             holder.releaseRDMA(reason: samePeer ? "同一台设备的新连接接手" : "要推流的连接接手")
         }
+        if pendingRDMAHandoff?.connection == connection.id { pendingRDMAHandoff = nil }
         connection.beginRDMANegotiation()
+    }
+
+    private func deferRDMAHandoff(to connection: RemoteHostConnection, streaming: Bool,
+                                  until holder: RemoteHostConnection) {
+        if let pending = pendingRDMAHandoff, pending.streaming, !streaming, connections[pending.connection] != nil {
+            // 已经有要推流的连接在等：它优先。
+        } else {
+            pendingRDMAHandoff = (connection.id, streaming)
+        }
+        AppLogger.notice("雷电 RDMA：\(holder.peerName) 的连接上有文件在传，传完再交给 \(connection.peerName) 的新连接",
+                         category: RemoteLog.category)
+        guard rdmaBulkIdleWatch != holder.id else { return }
+        rdmaBulkIdleWatch = holder.id
+        let holderID = holder.id
+        holder.notifyWhenRDMABulkIdle { [weak self] in
+            guard let self, self.rdmaBulkIdleWatch == holderID else { return }
+            self.rdmaBulkIdleWatch = nil
+            self.resumePendingRDMAHandoff()
+        }
+    }
+
+    /// 等着的传输结束了（或占着的连接断了）：按原来的请求再走一遍规则。
+    private func resumePendingRDMAHandoff() {
+        guard let pending = pendingRDMAHandoff else { return }
+        pendingRDMAHandoff = nil
+        guard let connection = connections[pending.connection] else { return }
+        requestRDMA(for: connection, streaming: pending.streaming || connection.hasActiveDesktops)
     }
 
     /// 没人占着本机那一路时挑一条合格的连接去协商：在推流的优先，其次最近认证的。
@@ -391,6 +428,11 @@ final class RemoteHostServer {
 
     /// 某条连接的通道没了（拆除或协商失败）。可能是拔了线：先查一次端口；重试按退避排队，不当场重来。
     func rdmaDidEnd(_ connection: RemoteHostConnection) {
+        if rdmaBulkIdleWatch == connection.id {
+            // 等着传完的那条的通道没了（传输随之结束）：等着接手的那条现在就接。
+            rdmaBulkIdleWatch = nil
+            resumePendingRDMAHandoff()
+        }
         if let activatedAt = rdmaActivatedAt, ContinuousClock.now - activatedAt >= Self.rdmaStableDuration {
             rdmaRetryAttempts = 0
         }
@@ -432,6 +474,8 @@ final class RemoteHostServer {
         rdmaRetryTask = nil
         rdmaRetryAttempts = 0
         rdmaActivatedAt = nil
+        pendingRDMAHandoff = nil
+        rdmaBulkIdleWatch = nil
         localRDMAPortActive = nil
         localRDMAEnabled = false
         advertisedRDMAGbps = nil
@@ -768,6 +812,12 @@ final class RemoteHostServer {
         resolvePairing(connection.id, approved: false)
         refreshConnectedDevices()
         // 占着 RDMA 的连接走了：交给还连着的（主控端重启后新连接先认证、旧连接后断，没人再协商就一直走 TCP）。
+        if pendingRDMAHandoff?.connection == connection.id { pendingRDMAHandoff = nil }
+        if rdmaBulkIdleWatch == connection.id {
+            // 等着传完的那条连接自己断了：等着接手的那条不用再等。
+            rdmaBulkIdleWatch = nil
+            resumePendingRDMAHandoff()
+        }
         rebalanceRDMA()
     }
 

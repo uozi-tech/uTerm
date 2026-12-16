@@ -80,6 +80,8 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
         XCTAssertEqual(second.state, .connected)
         let secondActive = await waitUntil(8) { second.isRDMAActive }
         XCTAssertTrue(secondActive, "同一台设备的新连接应当接手 RDMA")
+        let oldReleased = await waitUntil { !rig.client.isRDMAActive }
+        XCTAssertTrue(oldReleased, "让出时要通知旧连接那头，它马上转非活跃")
     }
 
     /// 两台不同的设备：空闲的连接不抢别人占着的；占着的那条走了，空闲的接上，不用等它开桌面或重连。
@@ -106,6 +108,61 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
         rig.client.disconnect()
         let handedOver = await waitUntil(8) { other.isRDMAActive }
         XCTAssertTrue(handedOver, "占着的连接走了，空闲连接应当接上 RDMA")
+    }
+
+    /// 网络诊断临时连一条（同一台设备）：不该把正式连接的 RDMA 接走。临时连接握手里不声明 RDMA，被控端不算它。
+    func test_network_diagnostics_probe_does_not_take_rdma_from_the_main_connection() async throws {
+        let hostBridge = StubRDMABridge()
+        let rig = try await Rig.make(hostBridge: hostBridge, controllerBridge: StubRDMABridge())
+        defer { rig.tearDown() }
+        let active = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(active)
+        XCTAssertEqual(hostBridge.senderPrepares, 1)
+
+        let target = RemoteLANTarget(macName: "测试 Mac Studio",
+                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: rig.server.port!)!),
+                                     expectedPeer: nil)
+        let result = await RemoteLANProbe(identity: rig.clientIdentity).run(target, pings: 3)
+        XCTAssertTrue(result.connected, "诊断连接应当连得上：\(result.failure ?? "")")
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(hostBridge.senderPrepares, 1, "诊断连接不该触发新的 RDMA 协商")
+        XCTAssertTrue(rig.client.isRDMAActive, "正式连接的 RDMA 不该被诊断连接接走")
+    }
+
+    /// 同一台设备的新连接接手，但旧连接上正在经 QP2 传文件：等传完再交，不打断它；传完后新连接接上。
+    func test_same_device_takeover_waits_for_inflight_bulk_transfer() async throws {
+        let hostBridge = StubRDMABridge(bulk: true)
+        let rig = try await Rig.make(hostBridge: hostBridge, controllerBridge: StubRDMABridge(bulk: true))
+        defer { rig.tearDown() }
+        rig.server.fileAccess = RemoteFileAccess(refusal: { _ in nil }, perform: { _ in Data() })
+        let active = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(active)
+
+        let sink = Darwin.open("/dev/null", O_RDWR)
+        XCTAssertGreaterThanOrEqual(sink, 0)
+        defer { Darwin.close(sink) }
+        let client = rig.client
+        let download = Task { await client.rdmaDownloadFile(remotePath: "/tmp/big.bin", localFD: sink, offset: 0,
+                                                             length: 8 * 1024 * 1024) }
+        let sending = await waitUntil { hostBridge.bulkSendsStarted == 1 }
+        XCTAssertTrue(sending)
+
+        let second = rig.makeClient(identity: rig.clientIdentity, bridge: StubRDMABridge(bulk: true))
+        defer { second.disconnect() }
+        await second.connect()
+        XCTAssertEqual(second.state, .connected)
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(hostBridge.senderPrepares, 1, "文件还在传，不该交接")
+        XCTAssertTrue(rig.client.isRDMAActive)
+        XCTAssertFalse(second.isRDMAActive)
+
+        hostBridge.openBulkGate()
+        let finished = await download.value
+        XCTAssertTrue(finished, "传输不该被打断")
+        let handedOver = await waitUntil(8) { second.isRDMAActive }
+        XCTAssertTrue(handedOver, "传完之后新连接应当接上 RDMA")
+        let oldReleased = await waitUntil { !rig.client.isRDMAActive }
+        XCTAssertTrue(oldReleased, "让出时要通知旧连接那头，它马上转非活跃")
     }
 
     // MARK: - 通道重建后已经在推的流
@@ -272,11 +329,33 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
 private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     private let lock = NSLock()
     private let answers: Bool
+    private let bulk: Bool
     private var _failNextSend = false
     private var _sentSessions: [UUID] = []
+    private var _senderPrepares = 0
+    private var _bulkSendsStarted = 0
+    private var bulkGate: CheckedContinuation<Void, Never>?
+    private var bulkGateOpen = false
+    private var preparedLengths: [UInt64: UInt64] = [:]
+    private var nextToken: UInt64 = 1
 
-    init(answers: Bool = true) {
+    /// `bulk`：两端都带 QP2，能走批量传输。被控端的批量发送卡在 `openBulkGate()` 之前（模拟大文件正在传）。
+    init(answers: Bool = true, bulk: Bool = false) {
         self.answers = answers
+        self.bulk = bulk
+    }
+
+    /// 被控端（发送方）准备过几次会话：每次协商一次。
+    var senderPrepares: Int { lock.withLock { _senderPrepares } }
+    var bulkSendsStarted: Int { lock.withLock { _bulkSendsStarted } }
+
+    func openBulkGate() {
+        let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            bulkGateOpen = true
+            defer { bulkGate = nil }
+            return bulkGate
+        }
+        waiter?.resume()
     }
 
     var failNextSend: Bool {
@@ -298,10 +377,44 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
 
     func rdmaPrepareSession(id: UUID, preferredDevice: String?, isSender: Bool,
                             stripBytes: Int) async throws -> LocalRDMASessionEndpoint {
-        LocalRDMASessionEndpoint(deviceName: preferredDevice ?? "rdma_en2", gidHex: "c86b86136aaa482ba37d414ab734eb46",
-                                 controlQPN: isSender ? 10 : 20, controlPSN: isSender ? 100 : 200,
-                                 pixelQPN: isSender ? 11 : 21, pixelPSN: isSender ? 101 : 201,
-                                 stripBytes: stripBytes, maxMRBytes: RemoteRDMAGeometry.maxMRBytesSafe, linkGbps: 80)
+        if isSender { lock.withLock { _senderPrepares += 1 } }
+        return LocalRDMASessionEndpoint(deviceName: preferredDevice ?? "rdma_en2", gidHex: "c86b86136aaa482ba37d414ab734eb46",
+                                        controlQPN: isSender ? 10 : 20, controlPSN: isSender ? 100 : 200,
+                                        pixelQPN: isSender ? 11 : 21, pixelPSN: isSender ? 101 : 201,
+                                        stripBytes: stripBytes, maxMRBytes: RemoteRDMAGeometry.maxMRBytesSafe, linkGbps: 80,
+                                        bulkQPN: bulk ? (isSender ? 12 : 22) : nil, bulkPSN: bulk ? (isSender ? 102 : 202) : nil,
+                                        bulkChunkBytes: bulk ? 1024 * 1024 : nil)
+    }
+
+    func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64,
+                                length: UInt64) async throws -> UInt64 {
+        lock.withLock {
+            let token = nextToken
+            nextToken += 1
+            preparedLengths[token] = length
+            return token
+        }
+    }
+
+    func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+        guard let length = lock.withLock({ preparedLengths.removeValue(forKey: token) }) else {
+            throw LocalRDMABridgeError.failed("missing token")
+        }
+        return LocalRDMABulkTransferResult(bytesTransferred: length, sha256Hex: "stub-\(length)")
+    }
+
+    func rdmaBulkSend(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
+                      timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+        lock.withLock { _bulkSendsStarted += 1 }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let open = lock.withLock { () -> Bool in
+                if bulkGateOpen { return true }
+                bulkGate = continuation
+                return false
+            }
+            if open { continuation.resume() }
+        }
+        return LocalRDMABulkTransferResult(bytesTransferred: length, sha256Hex: "stub-\(length)")
     }
 
     func rdmaConnectSession(id: UUID, peerEndpoint: LocalRDMASessionEndpoint, probeTimeoutMillis: Int) async throws {}
