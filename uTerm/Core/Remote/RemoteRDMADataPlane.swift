@@ -136,6 +136,15 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     private var onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)?
     private var onActive: (@Sendable () -> Void)?
     private var onTeardown: (@Sendable () -> Void)?
+    /// onTeardown 只回调一次：通道第一次转入 tornDown 时（不论原因）。
+    private var teardownFired = false
+    /// 正在跑的批量传输任务数（下载发送、上传预挂、上传收尾）。
+    private var bulkTasksInFlight = 0
+    /// 已经 uploadPrepare 成功、还没等到对应 uploadFinish 的令牌；也算在途（对端随时会开始发）。
+    private var preparedUploadTokens: Set<UInt64> = []
+    private var bulkIdleWaiters: [@Sendable () -> Void] = []
+    /// uploadPrepare 之后这么久还没等到 uploadFinish 就撤销预挂（对端那边已经失败或消息丢了），免得 QP2 一直被占着。
+    static let preparedUploadExpiry: Duration = .seconds(5)
 
     init(bridge: any LocalRDMABridgeClient, probeTimeoutMillis: Int = RemoteRDMASenderChannel.defaultProbeTimeoutMillis,
          onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)? = nil,
@@ -174,6 +183,40 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             if case .active(_, _, _, _, let hasBulk) = state { return hasBulk }
             return false
         }
+    }
+
+    /// 有 QP2 批量传输在途：下载正在发，或上传从 uploadPrepare 成功到对应的 uploadFinish 结束（预挂后
+    /// `preparedUploadExpiry` 内没等到 finish 会自动撤销，算结束）。服务端据此决定能不能把 RDMA 让给别的连接。
+    var isBulkTransferInFlight: Bool {
+        lock.withLock { bulkTasksInFlight > 0 || !preparedUploadTokens.isEmpty }
+    }
+
+    /// 在途批量传输全部结束时回调一次（在任意线程）；调用时已经空闲就立即同步回调。
+    func notifyWhenBulkIdle(_ handler: @escaping @Sendable () -> Void) {
+        let idleNow = lock.withLock { () -> Bool in
+            if bulkTasksInFlight == 0 && preparedUploadTokens.isEmpty { return true }
+            bulkIdleWaiters.append(handler)
+            return false
+        }
+        if idleNow { handler() }
+    }
+
+    /// 在锁里改完在途计数后调用：变成空闲就把等着的回调取出来（在锁外调用）。
+    private func takeBulkIdleWaitersLocked() -> [@Sendable () -> Void] {
+        guard bulkTasksInFlight == 0, preparedUploadTokens.isEmpty, !bulkIdleWaiters.isEmpty else { return [] }
+        let waiters = bulkIdleWaiters
+        bulkIdleWaiters.removeAll()
+        return waiters
+    }
+
+    private func finishBulkTask(releasingToken token: UInt64? = nil, holdingToken newToken: UInt64? = nil) {
+        let waiters = lock.withLock { () -> [@Sendable () -> Void] in
+            bulkTasksInFlight -= 1
+            if let token { preparedUploadTokens.remove(token) }
+            if let newToken { preparedUploadTokens.insert(newToken) }
+            return takeBulkIdleWaitersLocked()
+        }
+        for waiter in waiters { waiter() }
     }
 
     /// 判定这一帧 `CVPixelBuffer` 能否直接经零拷贝 RDMA 发出（无锁重开销，适合在 `link.queue` 每帧调用）。
@@ -314,17 +357,9 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                                  + "\(gbps.map { "\($0) Gbps" } ?? "活跃")，零编码原始像素就绪）",
                                  category: RemoteLog.category)
             } catch {
-                let closedID = self.lock.withLock { () -> UUID? in
-                    guard case .negotiating(let sid, _) = self.state, sid == offer.sessionID else { return nil }
-                    self.state = .tornDown
-                    return sid
-                }
-                self.markNegotiationSettled()
-                if let closedID {
-                    await self.bridge.rdmaCloseSession(id: closedID)
-                }
                 link.send(RemoteMessage(.rdmaReady, payload: RemoteJSON.encode(
                     RemoteRDMAReady(sessionID: offer.sessionID, accepted: false, reason: error.localizedDescription))))
+                self.teardownInternal(expectedSessionID: offer.sessionID, notifyPeer: nil, reason: "probe_failed")
                 AppLogger.info("雷电 RDMA：探活未通过，静默保持 HEVC（\(error.localizedDescription)）",
                                category: RemoteLog.category)
             }
@@ -334,20 +369,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     /// 主控端提前拒绝 RDMA（无活跃雷电端口等）。
     func handlePeerReady(_ ready: RemoteRDMAReady) {
         guard !ready.accepted else { return }
-        let closeID = lock.withLock { () -> UUID? in
-            switch state {
-            case .negotiating(let sid, _) where sid == ready.sessionID,
-                 .active(let sid, _, _, _, _) where sid == ready.sessionID:
-                state = .tornDown
-                return sid
-            default:
-                return nil
-            }
-        }
-        if let closeID {
-            markNegotiationSettled()
-            Task { [bridge] in await bridge.rdmaCloseSession(id: closeID) }
-        }
+        teardownInternal(expectedSessionID: ready.sessionID, notifyPeer: nil, reason: ready.reason ?? "rejected")
     }
 
     /// 收到主控端发来的 `rdmaTeardown`（78）。
@@ -543,8 +565,11 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                 RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: "RDMA QP2 bulk unavailable"))))
             return
         }
-        Task.detached(priority: .medium) { [bridge] in
+        lock.withLock { bulkTasksInFlight += 1 }
+        Task.detached(priority: .medium) { [weak self, bridge] in
             let reply: RemoteRDMABulkReply
+            var heldToken: UInt64?
+            var releasedToken: UInt64?
             switch request.direction {
             case .download:
                 do {
@@ -563,6 +588,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                         id: sessionID, handle: nil, path: request.path,
                         offset: request.offset, length: request.length)
                     reply = RemoteRDMABulkReply(requestID: request.requestID, ok: true, transferToken: token)
+                    heldToken = token
                 } catch {
                     reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: error.localizedDescription)
                 }
@@ -571,6 +597,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                     reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: "missing transferToken")
                     break
                 }
+                releasedToken = token
                 do {
                     let received = try await bridge.rdmaBulkFinishReceive(
                         id: sessionID, token: token, timeoutMillis: 10_000)
@@ -584,11 +611,36 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                 }
             }
             link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(reply)))
+            guard let self else { return }
+            self.finishBulkTask(releasingToken: releasedToken, holdingToken: heldToken)
+            if let heldToken {
+                self.expirePreparedUpload(token: heldToken, sessionID: sessionID)
+            }
         }
     }
 
+    /// 预挂的上传接收迟迟等不到 uploadFinish：撤销预挂、放掉在途计数。
+    private func expirePreparedUpload(token: UInt64, sessionID: UUID) {
+        Task.detached(priority: .utility) { [weak self, bridge] in
+            try? await Task.sleep(for: Self.preparedUploadExpiry)
+            guard let self else { return }
+            let (expired, waiters) = self.lock.withLock { () -> (Bool, [@Sendable () -> Void]) in
+                guard self.preparedUploadTokens.remove(token) != nil else { return (false, []) }
+                return (true, self.takeBulkIdleWaitersLocked())
+            }
+            if expired { bridge.rdmaBulkCancelReceive(id: sessionID, token: token) }
+            for waiter in waiters { waiter() }
+        }
+    }
+
+    /// 普通断开：`close()`。让出给别的连接：`close(notifyPeer: link)`，给对端发 rdmaTeardown，对端立即转为非活跃。
+    /// 两种都让 onTeardown 回调恰好一次（若之前没有回调过）。
+    func close(notifyPeer link: RemoteLink?) {
+        teardownInternal(expectedSessionID: nil, notifyPeer: link, reason: link == nil ? "connection_closed" : "yielded")
+    }
+
     func close() {
-        teardownInternal(expectedSessionID: nil, notifyPeer: nil, reason: "connection_closed", invokeCallback: false)
+        close(notifyPeer: nil)
     }
 
     private func startInputReceiveLoop(sessionID: UUID) {
@@ -612,19 +664,26 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         }
     }
 
-    private func teardownInternal(expectedSessionID: UUID?, notifyPeer link: RemoteLink?, reason: String,
-                                  invokeCallback: Bool = true) {
-        let (closedID, callback, inputTask, dropped): (UUID?, (@Sendable () -> Void)?, Task<Void, Never>?, [PendingSend]) = lock.withLock {
+    private func teardownInternal(expectedSessionID: UUID?, notifyPeer link: RemoteLink?, reason: String) {
+        let (closedID, callback, inputTask, dropped, idleWaiters): (UUID?, (@Sendable () -> Void)?, Task<Void, Never>?, [PendingSend], [@Sendable () -> Void]) = lock.withLock {
             let sid: UUID?
             switch state {
             case .negotiating(let id, _), .active(let id, _, _, _, _):
-                if let expectedSessionID, id != expectedSessionID { return (nil, nil, nil, []) }
+                if let expectedSessionID, id != expectedSessionID { return (nil, nil, nil, [], []) }
                 sid = id
             case .idle, .tornDown:
+                // 指名某个会话的拆除（对端消息、探活结果）碰到空闲 / 已拆的通道：是过时消息，不动。
+                if expectedSessionID != nil { return (nil, nil, nil, [], []) }
                 state = .tornDown
-                return (nil, nil, nil, [])
+                let fire = teardownFired ? nil : onTeardown
+                teardownFired = true
+                return (nil, fire, nil, [], [])
             }
             state = .tornDown
+            let fire = teardownFired ? nil : onTeardown
+            teardownFired = true
+            // 会话拆了，预挂的上传接收随之作废。
+            preparedUploadTokens.removeAll()
             slotTrackers.removeAll()
             metalDiffs.removeAll()
             let drained = Array(pendingByChannel.values)
@@ -632,14 +691,16 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             pendingOrder.removeAll()
             let t = inputReceiveTask
             inputReceiveTask = nil
-            return (sid, invokeCallback ? onTeardown : nil, t, drained)
+            return (sid, fire, t, drained, takeBulkIdleWaitersLocked())
         }
+        for waiter in idleWaiters { waiter() }
         for pending in dropped {
             pending.completion(.failure(LocalRDMABridgeError.unavailable("RDMA session torn down")))
         }
         inputTask?.cancel()
         guard let closedID else {
             markNegotiationSettled()
+            callback?()
             return
         }
         markNegotiationSettled()
