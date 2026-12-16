@@ -586,6 +586,14 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     }
 }
 
+// MARK: - 无边框可调尺寸代理窗口（彻底消除 .titled 与 .darkAqua 叠加的系统黑边）
+
+@MainActor
+final class ProxyWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
 // MARK: - 单窗口控制器（每扇远端窗口对应一个 ProxyWindowController）
 
 @MainActor
@@ -634,20 +642,16 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         let startY = max(screenVis.minY + 40, min(screenVis.maxY - targetSize.height - 20, screenVis.midY - targetSize.height / 2 - cascadeOffset))
         let initialRect = NSRect(x: startX.rounded(), y: startY.rounded(), width: targetSize.width, height: targetSize.height)
 
-        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        let win = NSWindow(contentRect: initialRect, styleMask: style, backing: .buffered, defer: false)
+        // 使用 `.borderless` 彻底关闭系统标题栏边框（避免与远端窗口自身边缘叠加成黑边），
+        // 同时保留 `.resizable` / `.miniaturizable` / `.closable`，原生支持四边八角拖拽调尺寸、缩放、最小化与关闭。
+        let style: NSWindow.StyleMask = [.borderless, .closable, .miniaturizable, .resizable]
+        let win = ProxyWindow(contentRect: initialRect, styleMask: style, backing: .buffered, defer: false)
         let titleText = spec.windowTitle.isEmpty ? appName : spec.windowTitle
         win.title = "\(titleText) · \(macName)"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = true
         win.minSize = NSSize(width: 240, height: 180)
-        win.appearance = NSAppearance(named: .darkAqua)
-        for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-            win.standardWindowButton(btn)?.isHidden = true
-        }
         self.window = win
 
         let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText)
@@ -724,6 +728,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         if y + frameSize.height > vis.maxY { y = vis.maxY - frameSize.height }
         window.setFrame(CGRect(x: x.rounded(), y: y.rounded(), width: frameSize.width, height: frameSize.height),
                         display: true, animate: false)
+        window.invalidateShadow()
     }
 
     private static func clampedInitialSize(width: Double, height: Double) -> CGSize {
@@ -795,6 +800,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         liveResizeTimer?.invalidate()
         liveResizeTimer = nil
         lastLiveRefitAt = nil
+        window.invalidateShadow()
         emitRefitCurrentSize(live: false)
     }
 
@@ -872,9 +878,9 @@ final class ProxyCanvasView: NSView {
         self.presenter = presenter
         super.init(frame: .zero)
         let root = CALayer()
-        // 首帧到达前保持深色不透明圆角底，窗口一弹出来立刻肉眼可见，不再纯透明消失。
+        // 首帧到达前保持深色不透明圆角底，窗口一弹出来立刻肉眼可见；首帧渲染后切透明，避免底色在圆角边缘渗出黑边。
         root.backgroundColor = NSColor(calibratedWhite: 0.11, alpha: 1.0).cgColor
-        root.cornerRadius = 10
+        root.cornerRadius = 16
         root.cornerCurve = .continuous
         root.masksToBounds = true
         layer = root
@@ -967,6 +973,8 @@ final class ProxyCanvasView: NSView {
         hasShownFirstFrame = true
         placeholderSpinner.stopAnimation(nil)
         placeholderStack.isHidden = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        window?.invalidateShadow()
     }
 
     private func setupHoverPill() {
