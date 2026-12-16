@@ -115,6 +115,42 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
 
     func rdmaDiagnostics(reply: @escaping @Sendable (Data) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
+            #if DEBUG
+            if uterm_rdma_is_simulated() {
+                var summaries = [UTermRDMAPortSummary](repeating: UTermRDMAPortSummary(), count: 8)
+                let count = summaries.withUnsafeMutableBufferPointer { buf in
+                    uterm_rdma_query_ports(buf.baseAddress!, Int32(buf.count))
+                }
+                var ports: [LocalRDMAPortInfo] = []
+                if count > 0 {
+                    for i in 0..<Int(count) {
+                        let item = summaries[i]
+                        let name = withUnsafeBytes(of: item.device_name) { raw -> String in
+                            let len = strnlen(raw.baseAddress!.assumingMemoryBound(to: CChar.self), raw.count)
+                            return String(decoding: raw.prefix(len), as: UTF8.self)
+                        }
+                        let gid = withUnsafeBytes(of: item.gid_hex) { raw -> String in
+                            let len = strnlen(raw.baseAddress!.assumingMemoryBound(to: CChar.self), raw.count)
+                            return String(decoding: raw.prefix(len), as: UTF8.self)
+                        }
+                        let gbps = item.link_gbps > 0 ? Int(item.link_gbps) : nil
+                        ports.append(LocalRDMAPortInfo(
+                            deviceName: name,
+                            isActive: item.is_active,
+                            linkGbps: gbps,
+                            width: gbps == 80 ? "8X" : (gbps == 40 ? "4X" : "1X"),
+                            speedPerLaneGbps: 10.0,
+                            maxQP: item.max_qp > 0 ? Int(item.max_qp) : nil,
+                            maxMRBytes: item.max_mr_bytes > 0 ? item.max_mr_bytes : nil,
+                            domainGID: gid.isEmpty ? nil : gid
+                        ))
+                    }
+                }
+                let diagnostics = LocalRDMADiagnostics(supported: true, enabled: true, ports: ports)
+                reply((try? JSONEncoder().encode(diagnostics)) ?? Data())
+                return
+            }
+            #endif
             let rdmaCtlPath = "/usr/bin/rdma_ctl"
             let devinfoPath = "/usr/bin/ibv_devinfo"
             guard FileManager.default.isExecutableFile(atPath: rdmaCtlPath) else {

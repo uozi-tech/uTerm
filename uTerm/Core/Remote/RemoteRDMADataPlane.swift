@@ -965,9 +965,21 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
                 reject("rdma_receiver_gone")
                 return
             }
-            guard let diagnostics = await self.bridge.rdmaDiagnostics(), diagnostics.enabled,
-                  let port = self.portMemory.port(forHost: offer.gidHex,
-                                                  among: diagnostics.activePorts.map(\.deviceName).sorted()) else {
+            guard let diagnostics = await self.bridge.rdmaDiagnostics(), diagnostics.enabled else {
+                reject("rdma_unavailable")
+                return
+            }
+            // 本机仿真回环时两端看到同一组虚拟端口：直接避开被控端那一侧正在用的 GID，首轮即配对成功。
+            let nonSelfPorts = diagnostics.activePorts
+                .filter {
+                    guard let gid = $0.domainGID else { return true }
+                    return gid.replacingOccurrences(of: ":", with: "")
+                        .caseInsensitiveCompare(offer.gidHex) != .orderedSame
+                }
+                .map(\.deviceName)
+                .sorted()
+            let candidatePorts = nonSelfPorts.isEmpty ? diagnostics.activePorts.map(\.deviceName).sorted() : nonSelfPorts
+            guard let port = self.portMemory.port(forHost: offer.gidHex, among: candidatePorts) else {
                 reject("rdma_unavailable")
                 return
             }
@@ -990,6 +1002,7 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
                 }
                 link.send(RemoteMessage(.rdmaOffer, payload: RemoteJSON.encode(local.toOffer(sessionID: offer.sessionID))))
             } catch {
+                self.portMemory.advance(forHost: offer.gidHex)
                 await self.bridge.rdmaCloseSession(id: offer.sessionID)
                 reject(error.localizedDescription)
                 AppLogger.info("雷电 RDMA：主控端准备失败，保持 HEVC（\(error.localizedDescription)）",

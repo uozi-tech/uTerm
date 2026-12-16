@@ -90,7 +90,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 self.log.notice("RDMA 端口 \(preferredDevice, privacy: .public) QP 满额，淘汰同口旧会话 \(evicted.prefix(8), privacy: .public) 后重试")
                 created = attemptPrepare()
             }
-            if created == nil, code == ENOMEM {
+            if created == nil, code == ENOMEM, !uterm_rdma_is_simulated() {
                 // 名额被本机另一个进程（另一份辅助程序）占着：它的会话关掉时 QP 才回来，这里只再试一次。
                 self.log.info("RDMA 端口 QP 暂被其他进程占满（ENOMEM），1.2 秒后重试一次")
                 Thread.sleep(forTimeInterval: 1.2)
