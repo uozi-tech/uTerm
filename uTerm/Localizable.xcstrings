@@ -55111,6 +55111,113 @@
         }
       }
     },
+    "Claude 刚接到上一条消息、马上开始新的一轮，这条插不进去，接在它后面交给 Claude" : {
+      "comment" : "控制台聊天：插进这一轮失败，桥接刚把上一条交给 Claude、它还没接手",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استلم Claude للتو الرسالة السابقة وسيبدأ جولة جديدة، فلا يمكن إضافة هذه الآن. ستُسلَّم إلى Claude بعدها مباشرة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude hat gerade die vorige Nachricht erhalten und beginnt gleich einen neuen Durchgang, daher kann dies jetzt nicht hinzugefügt werden. Claude erhält es direkt danach."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude just received the previous message and is about to start a new turn, so this can't be added now. It will go to Claude right after that one."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude acaba de recibir el mensaje anterior y está a punto de empezar un turno nuevo, así que no se puede añadir ahora. Se le entregará justo después."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude vient de recevoir le message précédent et va commencer un nouveau tour : impossible de l’ajouter maintenant. Il sera remis à Claude juste après."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ha appena ricevuto il messaggio precedente e sta per iniziare un nuovo turno, quindi ora non si può aggiungere. Arriverà a Claude subito dopo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude は前のメッセージを受け取り、新しいターンを始めるところなので、今は追加できません。その後に続けて Claude に渡します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 방금 이전 메시지를 받아 곧 새 턴을 시작하므로 지금은 추가할 수 없습니다. 그다음에 이어서 Claude에게 전달합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude heeft net het vorige bericht ontvangen en begint zo aan een nieuwe beurt, dus dit kan nu niet worden toegevoegd. Claude krijgt het direct daarna."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude właśnie otrzymał poprzednią wiadomość i zaraz zacznie nową turę, więc nie można tego teraz dodać. Trafi do Claude zaraz potem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude acabou de receber a mensagem anterior e vai começar um novo turno, então isto não pode ser adicionado agora. Será entregue ao Claude logo depois."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude только что получил предыдущее сообщение и вот-вот начнёт новый ход, поэтому сейчас добавить нельзя. Claude получит это сразу после него."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude har just fått föregående meddelande och ska börja en ny omgång, så det går inte att lägga till nu. Claude får det direkt efteråt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude önceki mesajı az önce aldı ve yeni bir tura başlamak üzere, bu yüzden şimdi eklenemiyor. Hemen ardından Claude’a iletilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude щойно отримав попереднє повідомлення й ось-ось почне новий хід, тож зараз додати не вийде. Claude отримає це одразу після нього."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude vừa nhận tin nhắn trước và sắp bắt đầu lượt mới, nên lúc này không thêm được. Tin sẽ được giao cho Claude ngay sau đó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 剛收到上一則訊息、馬上開始新的一輪，這則插不進去，接在它後面交給 Claude"
+          }
+        }
+      }
+    },
     "Claude 只看到改过的" : {
       "comment" : "控制台聊天：已编辑的消息，改之前 Claude 还没看到",
       "localizations" : {
@@ -55321,6 +55428,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 正在壓縮上下文（已在終端機裡執行 /compact）"
+          }
+        }
+      }
+    },
+    "Claude 在等你回答一个确认（权限或问题）。先在卡片或终端里答完；这时打断会被当成拒绝。" : {
+      "comment" : "控制台聊天：有没答的确认时按了「打断」或「插进这一轮」",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينتظر Claude ردك على تأكيد (إذن أو سؤال). أجب عنه أولًا في البطاقة أو الطرفية؛ المقاطعة الآن تُحسب رفضًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wartet auf deine Antwort auf eine Bestätigung (Berechtigung oder Frage). Beantworte sie zuerst auf der Karte oder im Terminal – ein Unterbrechen würde jetzt als Ablehnung zählen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is waiting for your answer to a confirmation (a permission or a question). Answer it on the card or in the terminal first; interrupting now would count as declining."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude espera tu respuesta a una confirmación (un permiso o una pregunta). Respóndela primero en la tarjeta o en el terminal; interrumpir ahora contaría como rechazo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude attend votre réponse à une confirmation (autorisation ou question). Répondez d’abord sur la carte ou dans le terminal ; interrompre maintenant reviendrait à refuser."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude attende la tua risposta a una conferma (un'autorizzazione o una domanda). Rispondi prima sulla scheda o nel terminale: interrompere ora varrebbe come rifiuto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude は確認（権限または質問）への回答を待っています。先にカードかターミナルで答えてください。今中断すると拒否として扱われます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 확인(권한 또는 질문)에 대한 답을 기다리고 있습니다. 먼저 카드나 터미널에서 답하세요. 지금 중단하면 거절로 처리됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wacht op je antwoord op een bevestiging (toestemming of vraag). Beantwoord die eerst op de kaart of in de terminal; nu onderbreken telt als weigeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude czeka na Twoją odpowiedź na potwierdzenie (uprawnienie lub pytanie). Najpierw odpowiedz na karcie lub w terminalu; przerwanie teraz zostanie uznane za odmowę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude está esperando sua resposta a uma confirmação (permissão ou pergunta). Responda primeiro no cartão ou no terminal; interromper agora contaria como recusa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ждёт вашего ответа на подтверждение (разрешение или вопрос). Сначала ответьте на карточке или в терминале: прерывание сейчас будет считаться отказом."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude väntar på ditt svar på en bekräftelse (behörighet eller fråga). Svara först på kortet eller i terminalen – att avbryta nu räknas som ett nej."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude bir onaya (izin veya soru) yanıtınızı bekliyor. Önce kartta veya terminalde yanıtlayın; şimdi kesmek reddetmek sayılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude чекає на вашу відповідь на підтвердження (дозвіл або запитання). Спершу дайте відповідь на картці чи в терміналі: переривання зараз вважатиметься відмовою."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude đang chờ bạn trả lời một xác nhận (quyền hoặc câu hỏi). Hãy trả lời trên thẻ hoặc trong terminal trước; ngắt lúc này sẽ bị tính là từ chối."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 在等你回答一個確認（權限或問題）。先在卡片或終端機裡答完；這時打斷會被當成拒絕。"
           }
         }
       }
@@ -56181,6 +56395,113 @@
         }
       }
     },
+    "Claude 想压缩上下文，但控制台终端的输入框里还留着没发出的一条，没有执行" : {
+      "comment" : "控制台聊天：Claude 要求压缩上下文，但「插进这一轮」粘贴的文字还在终端输入框里，没敲 /compact",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أراد Claude ضغط السياق، لكن حقل الإدخال بطرفية وحدة التحكم لا يزال يحوي رسالة لم تُرسل، فلم يُنفَّذ ذلك"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wollte den Kontext komprimieren, aber im Eingabefeld des Konsolen-Terminals steht noch eine nicht gesendete Nachricht, daher wurde es nicht ausgeführt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wanted to compact its context, but the console terminal's input box still holds an unsent message, so it wasn't run"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude quería compactar el contexto, pero el campo de entrada del terminal de la consola aún tiene un mensaje sin enviar, así que no se ejecutó"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude voulait compacter son contexte, mais le champ de saisie du terminal de la console contient encore un message non envoyé : rien n’a été exécuté"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude voleva compattare il contesto, ma nel campo di input del terminale della console c'è ancora un messaggio non inviato, quindi non è stato eseguito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude がコンテキストの圧縮を求めましたが、コンソールのターミナルの入力欄に未送信のメッセージが残っているため、実行しませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 컨텍스트 압축을 요청했지만 콘솔 터미널의 입력란에 보내지 않은 메시지가 남아 있어 실행하지 않았습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wilde de context comprimeren, maar in het invoerveld van de consoleterminal staat nog een onverstuurd bericht, dus het is niet uitgevoerd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude chciał skompaktować kontekst, ale w polu wprowadzania terminala konsoli wciąż jest niewysłana wiadomość, więc tego nie wykonano"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude queria compactar o contexto, mas o campo de entrada do terminal do console ainda tem uma mensagem não enviada, então não foi executado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude хотел сжать контекст, но в поле ввода терминала консоли осталось неотправленное сообщение, поэтому команда не выполнена"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ville komprimera sammanhanget, men konsolterminalens inmatningsfält har fortfarande ett oskickat meddelande, så det kördes inte"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude bağlamı sıkıştırmak istedi ama konsol terminalinin giriş alanında gönderilmemiş bir mesaj duruyor, bu yüzden çalıştırılmadı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude хотів стиснути контекст, але в полі введення термінала консолі лишилося ненадіслане повідомлення, тож команду не виконано"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude muốn nén ngữ cảnh, nhưng ô nhập của terminal bảng điều khiển vẫn còn một tin chưa gửi nên chưa thực hiện"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 想壓縮上下文，但主控台終端機的輸入框裡還留著沒送出的一則，沒有執行"
+          }
+        }
+      }
+    },
     "Claude 提醒" : {
       "comment" : "控制台聊天：主动提醒的标签",
       "localizations" : {
@@ -56288,8 +56609,223 @@
         }
       }
     },
+    "Claude 正停在确认上（权限或问题），这条没有插进去，照旧排着，等这一轮做完再交给它" : {
+      "comment" : "控制台聊天：插进这一轮，往终端里敲之前发现 Claude 在等一个回答，没敲",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف Claude عند تأكيد (إذن أو سؤال)، فلم تُضَف هذه. تبقى في الانتظار وتُسلَّم إلى Claude عند انتهاء هذه الجولة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude steht bei einer Bestätigung (Berechtigung oder Frage), daher wurde dies nicht hinzugefügt. Es bleibt in der Warteschlange und geht an Claude, sobald dieser Durchgang endet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is stopped at a confirmation (a permission or a question), so this wasn't added. It stays queued and goes to Claude when this turn ends."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude está detenido en una confirmación (un permiso o una pregunta), así que no se añadió. Sigue en cola y se le entregará cuando termine este turno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude est arrêté sur une confirmation (autorisation ou question) : le message n’a pas été ajouté. Il reste en attente et sera remis à Claude à la fin de ce tour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude è fermo su una conferma (un'autorizzazione o una domanda), quindi non è stato aggiunto. Resta in coda e arriverà a Claude alla fine di questo turno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude が確認（権限または質問）で止まっているため、追加しませんでした。このまま待機し、このターンが終わったら Claude に渡します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 확인(권한 또는 질문)에서 멈춰 있어 추가하지 않았습니다. 그대로 대기하다가 이번 턴이 끝나면 Claude에게 전달합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude staat stil bij een bevestiging (toestemming of vraag), dus dit is niet toegevoegd. Het blijft in de wachtrij en gaat naar Claude als deze beurt klaar is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude zatrzymał się na potwierdzeniu (uprawnienie lub pytanie), więc tego nie dodano. Pozostaje w kolejce i trafi do Claude po zakończeniu tej tury."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude está parado em uma confirmação (permissão ou pergunta), então isto não foi adicionado. Continua na fila e será entregue ao Claude quando este turno terminar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude остановился на подтверждении (разрешение или вопрос), поэтому сообщение не добавлено. Оно остаётся в очереди и попадёт к Claude, когда ход закончится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude står vid en bekräftelse (behörighet eller fråga), så det lades inte till. Det står kvar i kön och går till Claude när omgången är klar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude bir onayda (izin veya soru) bekliyor, bu yüzden eklenmedi. Sırada kalır ve bu tur bitince Claude’a iletilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude зупинився на підтвердженні (дозвіл або запитання), тож повідомлення не додано. Воно лишається в черзі й надійде Claude, коли хід завершиться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude đang dừng ở một xác nhận (quyền hoặc câu hỏi) nên tin chưa được thêm. Tin vẫn trong hàng chờ và sẽ được giao cho Claude khi lượt này xong."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 正停在確認上（權限或問題），這則沒有插進去，照舊排著，等這一輪做完再交給它"
+          }
+        }
+      }
+    },
+    "Claude 正停在终端里等你回答（权限确认或问题），这条插不进去，等这一轮做完再交给它" : {
+      "comment" : "控制台聊天：插进这一轮失败，Claude 在终端里等一个回答（敲字会落进那个提示）",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينتظر Claude في الطرفية ردك (تأكيد إذن أو سؤال)، فلا يمكن إضافة هذه الآن. ستُسلَّم إلى Claude عند انتهاء هذه الجولة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wartet im Terminal auf deine Antwort (Berechtigung oder Frage), daher kann dies jetzt nicht hinzugefügt werden. Claude erhält es, sobald dieser Durchgang endet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is waiting in the terminal for your answer (a permission or a question), so this can't be added now. It will go to Claude when this turn ends."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude espera tu respuesta en el terminal (un permiso o una pregunta), así que no se puede añadir ahora. Se le entregará a Claude cuando termine este turno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude attend votre réponse dans le terminal (autorisation ou question) : impossible de l’ajouter maintenant. Il sera remis à Claude à la fin de ce tour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude attende la tua risposta nel terminale (un'autorizzazione o una domanda), quindi ora non si può aggiungere. Arriverà a Claude alla fine di questo turno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude はターミナルで回答（権限の確認または質問）を待っているため、今は追加できません。このターンが終わったら Claude に渡します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 터미널에서 답(권한 확인 또는 질문)을 기다리고 있어 지금은 추가할 수 없습니다. 이번 턴이 끝나면 Claude에게 전달합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude wacht in de terminal op je antwoord (toestemming of vraag), dus dit kan nu niet worden toegevoegd. Claude krijgt het als deze beurt klaar is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude czeka w terminalu na Twoją odpowiedź (uprawnienie lub pytanie), więc nie można tego teraz dodać. Trafi do Claude po zakończeniu tej tury."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude está esperando sua resposta no terminal (permissão ou pergunta), então isto não pode ser adicionado agora. Será entregue ao Claude quando este turno terminar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ждёт в терминале вашего ответа (разрешение или вопрос), поэтому сейчас добавить нельзя. Сообщение получит Claude, когда этот ход закончится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude väntar i terminalen på ditt svar (behörighet eller fråga), så det går inte att lägga till nu. Claude får det när omgången är klar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude terminalde yanıtınızı (izin veya soru) bekliyor, bu yüzden şimdi eklenemiyor. Bu tur bitince Claude’a iletilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude чекає в терміналі на вашу відповідь (дозвіл або запитання), тож зараз додати не вийде. Повідомлення отримає Claude, коли цей хід завершиться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude đang chờ bạn trả lời trong terminal (xác nhận quyền hoặc câu hỏi), nên lúc này không thêm được. Tin sẽ được giao cho Claude khi lượt này xong."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 正停在終端機裡等你回答（權限確認或問題），這則插不進去，等這一輪做完再交給它"
+          }
+        }
+      }
+    },
     "Claude 正停在终端里等确认，这条插不进去，等这一轮做完再交给它" : {
       "comment" : "控制台聊天：引导失败，Claude 在终端里等一个确认（敲字会落进确认框）",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -56712,6 +57248,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 還沒看到這則，交給它的會是編輯後的版本。"
+          }
+        }
+      }
+    },
+    "Claude 这时已经不在做这一轮了，这条没有插进去，照旧排着" : {
+      "comment" : "控制台聊天：插进这一轮，往终端里敲之前发现 Claude 的状态变了，没敲",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يعد Claude يعمل على هذه الجولة، فلم تُضَف هذه. تبقى في الانتظار."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude arbeitet nicht mehr an diesem Durchgang, daher wurde dies nicht hinzugefügt. Es bleibt in der Warteschlange."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude is no longer working on this turn, so this wasn't added. It stays queued."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ya no está trabajando en este turno, así que no se añadió. Sigue en cola."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude ne travaille plus sur ce tour : le message n’a pas été ajouté. Il reste en attente."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude non sta più lavorando a questo turno, quindi non è stato aggiunto. Resta in coda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude はもうこのターンを進めていないため、追加しませんでした。このまま待機します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude가 더 이상 이번 턴을 진행하고 있지 않아 추가하지 않았습니다. 그대로 대기합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude werkt niet meer aan deze beurt, dus dit is niet toegevoegd. Het blijft in de wachtrij."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude już nie pracuje nad tą turą, więc tego nie dodano. Pozostaje w kolejce."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Claude não está mais trabalhando neste turno, então isto não foi adicionado. Continua na fila."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude уже не работает над этим ходом, поэтому сообщение не добавлено. Оно остаётся в очереди."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude arbetar inte längre med den här omgången, så det lades inte till. Det står kvar i kön."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude artık bu tur üzerinde çalışmıyor, bu yüzden eklenmedi. Sırada kalır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude уже не працює над цим ходом, тож повідомлення не додано. Воно лишається в черзі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude không còn làm lượt này nữa nên tin chưa được thêm. Tin vẫn trong hàng chờ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 這時已經不在做這一輪了，這則沒有插進去，照舊排著"
           }
         }
       }
@@ -71114,6 +71757,112 @@
         }
       }
     },
+    "mac-batch-apply 要带上批量写入的数据（文件描述符或 base64）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج mac-batch-apply إلى بيانات الكتابة المجمّعة (واصف ملف أو base64)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply benötigt die Daten für das Sammelschreiben (Dateideskriptor oder base64)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply needs the batch write data (a file descriptor or base64)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply necesita los datos de la escritura por lotes (descriptor de archivo o base64)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply a besoin des données d’écriture groupée (descripteur de fichier ou base64)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply richiede i dati della scrittura in blocco (descrittore di file o base64)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply には一括書き込みのデータ（ファイル記述子または base64）が必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply에는 일괄 쓰기 데이터(파일 디스크립터 또는 base64)가 필요합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply heeft de gegevens voor het batchgewijs schrijven nodig (bestandsdescriptor of base64)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply wymaga danych zapisu zbiorczego (deskryptora pliku lub base64)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply precisa dos dados da gravação em lote (descritor de arquivo ou base64)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для mac-batch-apply нужны данные пакетной записи (дескриптор файла или base64)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply behöver data för den samlade skrivningen (en fildeskriptor eller base64)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply için toplu yazma verileri gerekir (dosya tanımlayıcısı veya base64)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для mac-batch-apply потрібні дані пакетного запису (дескриптор файлу або base64)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply cần dữ liệu ghi hàng loạt (bộ mô tả tệp hoặc base64)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mac-batch-apply 需要附上批次寫入的資料（檔案描述子或 base64）"
+          }
+        }
+      }
+    },
     "macOS 会定期要求重新确认。" : {
       "localizations" : {
         "ar" : {
@@ -84462,6 +85211,112 @@
         }
       }
     },
+    "一次批量写入的数据太大" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البيانات في عملية الكتابة المجمّعة الواحدة كبيرة جدًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Daten für ein einzelnes Sammelschreiben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too much data in one batch write"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiados datos en una sola escritura por lotes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trop de données pour une seule écriture groupée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Troppi dati in una singola scrittura in blocco"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 回の一括書き込みのデータが大きすぎます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "한 번의 일괄 쓰기 데이터가 너무 큽니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te veel gegevens voor één batchgewijze schrijfactie"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zbyt dużo danych w jednym zapisie zbiorczym"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dados demais em uma única gravação em lote"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слишком много данных для одной пакетной записи"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För mycket data i en enda samlad skrivning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tek bir toplu yazma için veri çok büyük"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Забагато даних для одного пакетного запису"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dữ liệu của một lần ghi hàng loạt quá lớn"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一次批次寫入的資料太大"
+          }
+        }
+      }
+    },
     "一组最多 %lld 条，先删掉几条不用的。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -91591,6 +92446,112 @@
         }
       }
     },
+    "不移动 Mac 的指针" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يحرّك المؤشر على جهاز Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bewegt den Zeiger auf dem Mac nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doesn't move the pointer on the Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No mueve el puntero del Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne déplace pas le pointeur du Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non sposta il puntatore del Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac のポインタを動かしません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac의 포인터를 움직이지 않습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verplaatst de aanwijzer op de Mac niet"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie przesuwa wskaźnika na Macu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não move o ponteiro do Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не перемещает указатель на Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flyttar inte pekaren på Mac"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac’teki işaretçiyi hareket ettirmez"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не рухає вказівник на Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không di chuyển con trỏ trên máy Mac"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不移動 Mac 的指標"
+          }
+        }
+      }
+    },
     "不等 Claude 做完，现在就把这条交给它，它边做边调整" : {
       "comment" : "控制台聊天：「插进这一轮」按钮的说明",
       "localizations" : {
@@ -91694,112 +92655,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不等 Claude 做完，現在就把這則交給它，它邊做邊調整"
-          }
-        }
-      }
-    },
-    "不移动 Mac 的指针" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لا يحرّك المؤشر على جهاز Mac"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bewegt den Zeiger auf dem Mac nicht"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Doesn't move the pointer on the Mac"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No mueve el puntero del Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ne déplace pas le pointeur du Mac"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non sposta il puntatore del Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac のポインタを動かしません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac의 포인터를 움직이지 않습니다"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verplaatst de aanwijzer op de Mac niet"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nie przesuwa wskaźnika na Macu"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não move o ponteiro do Mac"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не перемещает указатель на Mac"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Flyttar inte pekaren på Mac"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac’teki işaretçiyi hareket ettirmez"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не рухає вказівник на Mac"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không di chuyển con trỏ trên máy Mac"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不移動 Mac 的指標"
           }
         }
       }
@@ -136428,6 +137283,113 @@
         }
       }
     },
+    "切回 uTerm（%@）" : {
+      "comment" : "融合模式代理的 Dock 右键菜单项，括号里是 Mac 名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة إلى uTerm (%@)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück in uTerm (%@)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Back to uTerm (%@)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devolver a uTerm (%@)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renvoyer dans uTerm (%@)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riporta in uTerm (%@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm に戻す（%@）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm으로 되돌리기(%@)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terugzetten naar uTerm (%@)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przenieś z powrotem do uTerm (%@)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devolver ao uTerm (%@)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуть в uTerm (%@)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytta tillbaka till uTerm (%@)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm'e Geri Taşı (%@)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повернути в uTerm (%@)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển về uTerm (%@)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切回 uTerm（%@）"
+          }
+        }
+      }
+    },
     "切换为无边框原生窗口" : {
       "localizations" : {
         "ar" : {
@@ -137167,6 +138129,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "列出目錄"
+          }
+        }
+      }
+    },
+    "刚打断过，等 Claude 接手排着的消息之后再试" : {
+      "comment" : "控制台聊天：连着按「打断」",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قاطعت للتو. أعد المحاولة بعد أن يستلم Claude الرسالة المنتظرة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerade unterbrochen. Versuche es erneut, sobald Claude die wartende Nachricht übernommen hat."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Just interrupted. Try again after Claude picks up the queued message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acabas de interrumpir. Vuelve a intentarlo cuando Claude recoja el mensaje en cola."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interruption déjà envoyée. Réessayez une fois que Claude aura pris le message en attente."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hai appena interrotto. Riprova dopo che Claude ha preso il messaggio in coda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中断したばかりです。Claude が待機中のメッセージを受け取ってから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "방금 중단했습니다. Claude가 대기 중인 메시지를 받은 뒤에 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Net onderbroken. Probeer het opnieuw zodra Claude het wachtende bericht heeft opgepakt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Właśnie przerwano. Spróbuj ponownie, gdy Claude odbierze oczekującą wiadomość."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você acabou de interromper. Tente de novo depois que o Claude pegar a mensagem na fila."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прерывание только что отправлено. Повторите, когда Claude возьмёт сообщение из очереди."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avbröt nyss. Försök igen när Claude har tagit emot det köade meddelandet."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Az önce kesildi. Claude sıradaki mesajı aldıktan sonra yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щойно перервано. Спробуйте ще раз, коли Claude візьме повідомлення з черги."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vừa ngắt xong. Hãy thử lại sau khi Claude nhận tin nhắn đang chờ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剛打斷過，等 Claude 接手排著的訊息之後再試"
           }
         }
       }
@@ -165211,6 +166280,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回到 %lld 個分頁"
+          }
+        }
+      }
+    },
+    "回到 uTerm" : {
+      "comment" : "融合模式代理窗口顶部悬浮条上的按钮",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العودة إلى uTerm"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück zu uTerm"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to uTerm"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a uTerm"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retour à uTerm"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Torna a uTerm"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm に戻る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm으로 돌아가기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terug naar uTerm"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wróć do uTerm"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voltar ao uTerm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Назад в uTerm"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillbaka till uTerm"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm'e Dön"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Назад до uTerm"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quay lại uTerm"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到 uTerm"
           }
         }
       }
@@ -193279,6 +194455,113 @@
         }
       }
     },
+    "将当前窗口切回 uTerm" : {
+      "comment" : "融合模式代理窗口的 App 菜单项",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة النافذة الحالية إلى uTerm"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelles Fenster zurück in uTerm"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Current Window Back to uTerm"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devolver la ventana actual a uTerm"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renvoyer la fenêtre actuelle dans uTerm"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riporta la finestra attuale in uTerm"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のウインドウを uTerm に戻す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 윈도우를 uTerm으로 되돌리기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Huidig venster terugzetten naar uTerm"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przenieś bieżące okno z powrotem do uTerm"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devolver a janela atual ao uTerm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуть текущее окно в uTerm"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytta tillbaka aktuellt fönster till uTerm"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geçerli Pencereyi uTerm'e Geri Taşı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повернути поточне вікно в uTerm"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển cửa sổ hiện tại về uTerm"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將目前視窗切回 uTerm"
+          }
+        }
+      }
+    },
     "将往 %@ 添加一行，只影响从 uTerm 连入的会话：\n\n%@" : {
       "localizations" : {
         "ar" : {
@@ -197637,6 +198920,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "螢幕錄製"
+          }
+        }
+      }
+    },
+    "屏幕控制" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التحكم في الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildschirmsteuerung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen Control"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control de pantalla"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contrôle d’écran"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controllo schermo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面操作"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 제어"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermbediening"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sterowanie ekranem"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controle de Tela"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление экраном"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skärmstyrning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran Kontrolü"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керування екраном"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Điều khiển màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢幕控制"
           }
         }
       }
@@ -203291,6 +204680,112 @@
         }
       }
     },
+    "已列出 %@ 的清单" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم سرد محتويات %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aufgelistet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listed %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha listado %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ répertorié"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elenco di %@ creato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の一覧を取得しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 목록을 가져왔습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ weergegeven"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyświetlono listę %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ listado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список %@ получен"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ har listats"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ listelendi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список %@ отримано"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã liệt kê %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已列出 %@ 的清單"
+          }
+        }
+      }
+    },
     "已创建目录 %@" : {
       "localizations" : {
         "ar" : {
@@ -208712,113 +210207,6 @@
         }
       }
     },
-    "已插进 Claude 正在做的这一轮" : {
-      "comment" : "控制台聊天：消息经引导敲进了终端、交给了正在做事的 Claude",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أُضيفت إلى جولة Claude الحالية"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zu Claudes aktuellem Durchgang hinzugefügt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Added to Claude's current turn"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añadido al turno actual de Claude"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajouté au tour en cours de Claude"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aggiunto al turno corrente di Claude"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude の現在のターンに追加済み"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude의 현재 턴에 추가됨"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Toegevoegd aan de huidige beurt van Claude"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dodano do bieżącej tury Claude"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Adicionada ao turno atual do Claude"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Добавлено в текущий ход Claude"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tillagt i Claudes pågående omgång"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude’un mevcut turuna eklendi"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Додано до поточного ходу Claude"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã thêm vào lượt hiện tại của Claude"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已插入 Claude 正在做的這一輪"
-          }
-        }
-      }
-    },
     "已授权给「%@」" : {
       "comment" : "Provider 账户：批准这台设备的账户名",
       "localizations" : {
@@ -208922,6 +210310,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已由「%@」授權"
+          }
+        }
+      }
+    },
+    "已插进 Claude 正在做的这一轮" : {
+      "comment" : "控制台聊天：消息经引导敲进了终端、交给了正在做事的 Claude",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُضيفت إلى جولة Claude الحالية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu Claudes aktuellem Durchgang hinzugefügt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added to Claude's current turn"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadido al turno actual de Claude"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouté au tour en cours de Claude"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiunto al turno corrente di Claude"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude の現在のターンに追加済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude의 현재 턴에 추가됨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toegevoegd aan de huidige beurt van Claude"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodano do bieżącej tury Claude"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionada ao turno atual do Claude"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавлено в текущий ход Claude"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillagt i Claudes pågående omgång"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude’un mevcut turuna eklendi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додано до поточного ходу Claude"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã thêm vào lượt hiện tại của Claude"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已插入 Claude 正在做的這一輪"
           }
         }
       }
@@ -212648,6 +214143,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已答覆，待處理"
+          }
+        }
+      }
+    },
+    "已粘贴进控制台的终端，还没发出" : {
+      "comment" : "控制台聊天：插进这一轮时粘贴进了终端的输入框，但没有按回车，等用户在终端里处理",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لُصقت في طرفية وحدة التحكم ولم تُرسل بعد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ins Konsolen-Terminal eingefügt, noch nicht gesendet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasted into the console's terminal, not sent yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pegado en el terminal de la consola, aún sin enviar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collé dans le terminal de la console, pas encore envoyé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incollato nel terminale della console, non ancora inviato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールのターミナルに貼り付け済み、未送信"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔 터미널에 붙여 넣음, 아직 보내지 않음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In de consoleterminal geplakt, nog niet verstuurd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wklejono do terminala konsoli, jeszcze niewysłane"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colado no terminal do console, ainda não enviado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставлено в терминал консоли, ещё не отправлено"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inklistrat i konsolens terminal, inte skickat än"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsol terminaline yapıştırıldı, henüz gönderilmedi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставлено в термінал консолі, ще не надіслано"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã dán vào terminal của bảng điều khiển, chưa gửi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已貼上到主控台的終端機，還沒送出"
           }
         }
       }
@@ -217252,6 +218854,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "帶附件的訊息不能插入 Claude 正在做的這一輪，可以打斷後再交"
+          }
+        }
+      }
+    },
+    "带附件的消息插不进这一轮，等这一轮做完再交给 Claude" : {
+      "comment" : "控制台聊天：插进这一轮失败，消息带附件",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن إضافة الرسائل ذات المرفقات إلى هذه الجولة. ستُسلَّم إلى Claude عند انتهاء هذه الجولة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nachrichten mit Anhängen lassen sich nicht zu diesem Durchgang hinzufügen. Claude erhält sie, sobald dieser Durchgang endet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages with attachments can't be added to this turn. It will go to Claude when this turn ends."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los mensajes con archivos adjuntos no se pueden añadir a este turno. Se le entregará a Claude cuando termine este turno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les messages avec pièces jointes ne peuvent pas être ajoutés à ce tour. Il sera remis à Claude à la fin de ce tour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I messaggi con allegati non si possono aggiungere a questo turno. Arriverà a Claude alla fine di questo turno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添付ファイル付きのメッセージはこのターンに追加できません。このターンが終わったら Claude に渡します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첨부 파일이 있는 메시지는 이번 턴에 추가할 수 없습니다. 이번 턴이 끝나면 Claude에게 전달합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Berichten met bijlagen kunnen niet aan deze beurt worden toegevoegd. Claude krijgt het als deze beurt klaar is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiadomości z załącznikami nie można dodać do tej tury. Trafi do Claude po zakończeniu tej tury."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensagens com anexos não podem ser adicionadas a este turno. Será entregue ao Claude quando este turno terminar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщения с вложениями нельзя добавить в этот ход. Claude получит его, когда ход закончится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meddelanden med bilagor kan inte läggas till i den här omgången. Claude får det när omgången är klar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekli mesajlar bu tura eklenemez. Bu tur bitince Claude’a iletilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повідомлення з вкладеннями не можна додати до цього ходу. Claude отримає його, коли хід завершиться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể thêm tin nhắn có tệp đính kèm vào lượt này. Tin sẽ được giao cho Claude khi lượt này xong."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帶附件的訊息插不進這一輪，等這一輪做完再交給 Claude"
           }
         }
       }
@@ -234816,6 +236525,112 @@
         }
       }
     },
+    "打开窗口" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح نافذة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fenster öffnen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Window"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir ventana"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir une fenêtre"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri finestra"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウィンドウを開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "창 열기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Venster openen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwórz okno"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir Janela"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть окно"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppna fönster"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencere Aç"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкрити вікно"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở cửa sổ"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開視窗"
+          }
+        }
+      }
+    },
     "打开系统设置" : {
       "localizations" : {
         "ar" : {
@@ -235561,6 +237376,112 @@
         }
       }
     },
+    "打开这台 Mac" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح هذا الـ Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diesen Mac öffnen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open This Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac を開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac 열기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open deze Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwórz tego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir este Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть этот Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppna den här Mac-datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’i Aç"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкрити цей Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở máy Mac này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開這台 Mac"
+          }
+        }
+      }
+    },
     "打断" : {
       "comment" : "控制台聊天：排着的消息，停下 Claude 正在做的事、马上交这条",
       "localizations" : {
@@ -235664,112 +237585,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打斷"
-          }
-        }
-      }
-    },
-    "打开这台 Mac" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فتح هذا الـ Mac"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diesen Mac öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open This Mac"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir este Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir ce Mac"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri questo Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac を開く"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac 열기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open deze Mac"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwórz tego Maca"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir este Mac"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открыть этот Mac"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppna den här Mac-datorn"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu Mac’i Aç"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкрити цей Mac"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mở máy Mac này"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打開這台 Mac"
           }
         }
       }
@@ -237794,6 +239609,324 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "批准"
+          }
+        }
+      }
+    },
+    "批量写入完成：%@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتملت الكتابة المجمّعة: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sammelschreiben abgeschlossen: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batch write finished: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escritura por lotes completada: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écriture groupée terminée : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrittura in blocco completata: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括書き込みが完了しました：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일괄 쓰기 완료: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batchgewijs schrijven voltooid: %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapis zbiorczy zakończony: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gravação em lote concluída: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пакетная запись завершена: %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den samlade skrivningen är klar: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toplu yazma tamamlandı: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пакетний запис завершено: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã ghi hàng loạt xong: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批次寫入完成：%@"
+          }
+        }
+      }
+    },
+    "批量写入的数据格式不对" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بيانات الكتابة المجمّعة بتنسيق غير صالح"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Daten für das Sammelschreiben sind fehlerhaft"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The batch write data is malformed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos de la escritura por lotes tienen un formato incorrecto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les données d’écriture groupée sont mal formées"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I dati della scrittura in blocco non sono validi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括書き込みのデータ形式が正しくありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일괄 쓰기 데이터 형식이 올바르지 않습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De gegevens voor het batchgewijs schrijven zijn ongeldig"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dane zapisu zbiorczego mają nieprawidłowy format"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os dados da gravação em lote estão em formato inválido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Данные пакетной записи имеют неверный формат"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data för den samlade skrivningen har fel format"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toplu yazma verilerinin biçimi geçersiz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дані пакетного запису мають неправильний формат"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dữ liệu ghi hàng loạt không đúng định dạng"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批次寫入的資料格式不對"
+          }
+        }
+      }
+    },
+    "批量写入里的路径不安全：%@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مسار غير آمن في الكتابة المجمّعة: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsicherer Pfad beim Sammelschreiben: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsafe path in batch write: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruta no segura en la escritura por lotes: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chemin non sûr dans l’écriture groupée : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Percorso non sicuro nella scrittura in blocco: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括書き込みに安全でないパスがあります：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일괄 쓰기에 안전하지 않은 경로가 있습니다: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onveilig pad bij batchgewijs schrijven: %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niebezpieczna ścieżka w zapisie zbiorczym: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caminho inseguro na gravação em lote: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Небезопасный путь в пакетной записи: %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osäker sökväg i den samlade skrivningen: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toplu yazmada güvenli olmayan yol: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Небезпечний шлях у пакетному записі: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đường dẫn không an toàn trong lần ghi hàng loạt: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批次寫入裡的路徑不安全：%@"
           }
         }
       }
@@ -248349,8 +250482,116 @@
         }
       }
     },
+    "控制台的终端不在，这条没有插进去，照旧排着" : {
+      "comment" : "控制台聊天：插进这一轮，控制台的终端不在了，没敲",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "طرفية وحدة التحكم لا تعمل، فلم تُضَف هذه. تبقى في الانتظار."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Terminal der Konsole läuft nicht, daher wurde dies nicht hinzugefügt. Es bleibt in der Warteschlange."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The console's terminal isn't running, so this wasn't added. It stays queued."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El terminal de la consola no se está ejecutando, así que no se añadió. Sigue en cola."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le terminal de la console n’est pas en cours d’exécution : le message n’a pas été ajouté. Il reste en attente."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il terminale della console non è in esecuzione, quindi non è stato aggiunto. Resta in coda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールのターミナルが起動していないため、追加しませんでした。このまま待機します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔의 터미널이 실행 중이 아니어서 추가하지 않았습니다. 그대로 대기합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De terminal van de console draait niet, dus dit is niet toegevoegd. Het blijft in de wachtrij."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal konsoli nie działa, więc tego nie dodano. Pozostaje w kolejce."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O terminal do console não está em execução, então isto não foi adicionado. Continua na fila."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Терминал консоли не запущен, поэтому сообщение не добавлено. Оно остаётся в очереди."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolens terminal körs inte, så det lades inte till. Det står kvar i kön."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolun terminali çalışmıyor, bu yüzden eklenmedi. Sırada kalır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Термінал консолі не запущено, тож повідомлення не додано. Воно лишається в черзі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal của bảng điều khiển không chạy nên tin chưa được thêm. Tin vẫn trong hàng chờ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主控台的終端機不在，這則沒有插進去，照舊排著"
+          }
+        }
+      }
+    },
     "控制台的终端不在，这条没能交给 Claude，请重新发送" : {
       "comment" : "控制台聊天：引导时桥接已经交出这条，但终端不在、没敲进去",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -248452,6 +250693,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主控台的終端機不在，這則沒能交給 Claude，請重新傳送"
+          }
+        }
+      }
+    },
+    "控制台终端的输入框里还留着上次粘贴、没有发出的一条。先到终端里发出或清掉它；已经清掉的话，撤回那条消息即可。" : {
+      "comment" : "控制台聊天：上次「插进这一轮」没按回车，文字还在终端输入框里",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تزال في حقل الإدخال بطرفية وحدة التحكم رسالة ملصقة لم تُرسل. أرسلها أو امسحها في الطرفية أولًا؛ وإن كنت قد مسحتها فاسحب تلك الرسالة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Eingabefeld des Konsolen-Terminals steht noch eine eingefügte, nie gesendete Nachricht. Sende oder lösche sie zuerst im Terminal; hast du sie schon gelöscht, widerrufe diese Nachricht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The console's terminal still has a pasted message in its input box that was never sent. Send or clear it in the terminal first; if you already cleared it, unsend that message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el campo de entrada del terminal de la consola sigue un mensaje pegado que nunca se envió. Envíalo o bórralo primero en el terminal; si ya lo borraste, anula el envío de ese mensaje."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le champ de saisie du terminal de la console contient encore un message collé jamais envoyé. Envoyez-le ou effacez-le d’abord dans le terminal ; si c’est déjà fait, retirez ce message."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nel campo di input del terminale della console c'è ancora un messaggio incollato mai inviato. Invialo o cancellalo prima nel terminale; se l'hai già cancellato, ritira quel messaggio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールのターミナルの入力欄に、貼り付けたまま送信されていないメッセージが残っています。先にターミナルで送信するか消してください。もう消した場合は、そのメッセージを取り消してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔 터미널의 입력란에 붙여 넣고 보내지 않은 메시지가 남아 있습니다. 먼저 터미널에서 보내거나 지우세요. 이미 지웠다면 그 메시지를 취소하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In het invoerveld van de consoleterminal staat nog een geplakt bericht dat nooit is verstuurd. Verstuur of wis het eerst in de terminal; heb je het al gewist, trek dat bericht dan in."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W polu wprowadzania terminala konsoli wciąż jest wklejona, niewysłana wiadomość. Najpierw wyślij ją lub usuń w terminalu; jeśli już ją usunięto, cofnij tę wiadomość."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O campo de entrada do terminal do console ainda tem uma mensagem colada que não foi enviada. Envie ou apague-a primeiro no terminal; se já apagou, cancele o envio dessa mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В поле ввода терминала консоли осталось вставленное и не отправленное сообщение. Сначала отправьте или сотрите его в терминале; если уже стёрли — отзовите это сообщение."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolterminalens inmatningsfält har fortfarande ett inklistrat meddelande som aldrig skickades. Skicka eller rensa det i terminalen först; har du redan rensat det, ta tillbaka meddelandet."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsol terminalinin giriş alanında yapıştırılmış ama gönderilmemiş bir mesaj duruyor. Önce terminalde gönderin ya da silin; zaten sildiyseniz o mesajı geri alın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У полі введення термінала консолі лишилося вставлене й не надіслане повідомлення. Спершу надішліть або зітріть його в терміналі; якщо вже стерли — відкличте це повідомлення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ô nhập của terminal bảng điều khiển vẫn còn một tin nhắn đã dán nhưng chưa gửi. Hãy gửi hoặc xóa nó trong terminal trước; nếu đã xóa rồi, hãy thu hồi tin nhắn đó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主控台終端機的輸入框裡還留著上次貼上、沒有送出的一則。先到終端機裡送出或清掉它；已經清掉的話，收回那則訊息即可。"
           }
         }
       }
@@ -248559,6 +250907,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主控台裡跑的還是舊版橋接，不能插入這一輪。重新啟動主控台後再試，或者先打斷。"
+          }
+        }
+      }
+    },
+    "控制台重启了，这条没交给 Claude，请重新发送" : {
+      "comment" : "控制台聊天：消息排着的时候控制台重启，消息丢了",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُعيد تشغيل وحدة التحكم قبل وصول هذه إلى Claude. أرسلها مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Konsole wurde neu gestartet, bevor dies Claude erreicht hat. Bitte sende es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The console restarted before this reached Claude. Please send it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La consola se reinició antes de que esto llegara a Claude. Vuelve a enviarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La console a redémarré avant que ce message n’atteigne Claude. Renvoyez-le."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La console si è riavviata prima che arrivasse a Claude. Invialo di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールが再起動したため、このメッセージは Claude に届いていません。もう一度送信してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔이 다시 시작되어 이 메시지가 Claude에게 전달되지 않았습니다. 다시 보내 주세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De console is opnieuw gestart voordat dit Claude bereikte. Verstuur het opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsola uruchomiła się ponownie, zanim to dotarło do Claude. Wyślij ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O console reiniciou antes que isto chegasse ao Claude. Envie novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Консоль перезапустилась до того, как сообщение дошло до Claude. Отправьте его ещё раз."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konsolen startades om innan detta nådde Claude. Skicka det igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Claude’a ulaşmadan konsol yeniden başlatıldı. Lütfen yeniden gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Консоль перезапустилася, перш ніж повідомлення дійшло до Claude. Надішліть його ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bảng điều khiển đã khởi động lại trước khi tin này đến Claude. Hãy gửi lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主控台重新啟動了，這則沒交給 Claude，請重新傳送"
           }
         }
       }
@@ -271528,6 +273983,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法連線到此主機：%@。指令未執行。"
+          }
+        }
+      }
+    },
+    "无法连接到这台 Mac。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر الاتصال بجهاز Mac هذا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbindung zu diesem Mac nicht möglich."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to connect to this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede conectar con este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de se connecter à ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile connettersi a questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac に接続できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac에 연결할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan geen verbinding maken met deze Mac."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można połączyć się z tym Makiem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível conectar a este Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось подключиться к этому Mac."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det går inte att ansluta till den här Mac-datorn."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac'e bağlanılamıyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося підключитися до цього Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể kết nối với máy Mac này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法連線到這台 Mac。"
           }
         }
       }
@@ -381984,6 +384545,112 @@
         }
       }
     },
+    "读不了批量写入的数据" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّرت قراءة بيانات الكتابة المجمّعة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Daten für das Sammelschreiben konnten nicht gelesen werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t read the batch write data"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer los datos de la escritura por lotes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire les données d’écriture groupée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile leggere i dati della scrittura in blocco"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括書き込みのデータを読み取れません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일괄 쓰기 데이터를 읽을 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan de gegevens voor het batchgewijs schrijven niet lezen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można odczytać danych zapisu zbiorczego"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler os dados da gravação em lote"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать данные пакетной записи"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det gick inte att läsa data för den samlade skrivningen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toplu yazma verileri okunamadı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося прочитати дані пакетного запису"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không đọc được dữ liệu ghi hàng loạt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取批次寫入的資料"
+          }
+        }
+      }
+    },
     "读不了本地文件的属性：%@" : {
       "localizations" : {
         "ar" : {
@@ -389651,6 +392318,7 @@
       }
     },
     "输入域名或 IP，不含端口。请先在目标 Mac 的「远程控制」中允许本设备自定义直连。留空可移除地址。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -410080,6 +412748,113 @@
         }
       }
     },
+    "这时插不进 Claude 正在做的这一轮，这条照旧排着，等这一轮做完再交给它" : {
+      "comment" : "控制台聊天：插进这一轮失败，原因不明（旧版桥接不说原因）",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن إضافة هذه إلى جولة Claude الحالية الآن. تبقى في الانتظار وتُسلَّم إلى Claude عند انتهاء هذه الجولة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das lässt sich gerade nicht zu Claudes aktuellem Durchgang hinzufügen. Es bleibt in der Warteschlange und geht an Claude, sobald dieser Durchgang endet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This can't be added to Claude's current turn right now. It stays queued and goes to Claude when this turn ends."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora no se puede añadir al turno actual de Claude. Sigue en cola y se le entregará cuando termine este turno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de l’ajouter au tour en cours de Claude pour le moment. Il reste en attente et sera remis à Claude à la fin de ce tour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ora non si può aggiungere al turno corrente di Claude. Resta in coda e arriverà a Claude alla fine di questo turno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今は Claude の現在のターンに追加できません。このまま待機し、このターンが終わったら Claude に渡します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 Claude의 현재 턴에 추가할 수 없습니다. 그대로 대기하다가 이번 턴이 끝나면 Claude에게 전달합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit kan nu niet aan de huidige beurt van Claude worden toegevoegd. Het blijft in de wachtrij en gaat naar Claude als deze beurt klaar is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teraz nie można tego dodać do bieżącej tury Claude. Pozostaje w kolejce i trafi do Claude po zakończeniu tej tury."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isto não pode ser adicionado ao turno atual do Claude agora. Continua na fila e será entregue ao Claude quando este turno terminar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сейчас это нельзя добавить в текущий ход Claude. Сообщение остаётся в очереди и попадёт к Claude, когда ход закончится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det går inte att lägga till i Claudes pågående omgång just nu. Det står kvar i kön och går till Claude när omgången är klar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu şu anda Claude’un mevcut turuna eklenemiyor. Sırada kalır ve bu tur bitince Claude’a iletilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зараз це не можна додати до поточного ходу Claude. Повідомлення лишається в черзі й надійде Claude, коли хід завершиться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lúc này không thể thêm vào lượt hiện tại của Claude. Tin vẫn trong hàng chờ và sẽ được giao cho Claude khi lượt này xong."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這時插不進 Claude 正在做的這一輪，這則照舊排著，等這一輪做完再交給它"
+          }
+        }
+      }
+    },
     "这是 uTerm 的体验主机：一台模拟的 Linux，不联网，文件只在这台设备上。输入 help 查看能用的命令。" : {
       "localizations" : {
         "ar" : {
@@ -410819,6 +413594,327 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這條指令和它的全部執行記錄都會刪除，此操作無法還原。"
+          }
+        }
+      }
+    },
+    "这条已经粘贴进控制台终端的输入框，但 Claude 这时停在确认上，没有替你按回车。先在终端里答完确认，再按回车发出这条，或者清掉它。你处理之前不会再往终端里敲别的。" : {
+      "comment" : "控制台聊天：插进这一轮，粘贴之后 Claude 停在了确认上，回车没按，文字留在终端输入框里",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لُصقت هذه في حقل الإدخال بطرفية وحدة التحكم، لكن Claude توقف حينها عند تأكيد، فلم يُضغط Return نيابةً عنك. أجب عن التأكيد في الطرفية أولًا، ثم اضغط Return لإرسالها أو امسحها. لن يُكتب شيء آخر في الطرفية حتى تفعل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dies wurde ins Eingabefeld des Konsolen-Terminals eingefügt, aber Claude blieb dann bei einer Bestätigung stehen, daher wurde der Zeilenschalter nicht für dich gedrückt. Beantworte zuerst die Bestätigung im Terminal und drücke dann den Zeilenschalter, um dies zu senden, oder lösche es. Bis dahin wird nichts weiter ins Terminal getippt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This was pasted into the console terminal's input box, but Claude then stopped at a confirmation, so Return wasn't pressed for you. Answer the confirmation in the terminal first, then press Return to send this, or clear it. Nothing else will be typed into the terminal until you do."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se pegó en el campo de entrada del terminal de la consola, pero Claude se detuvo entonces en una confirmación, así que no se pulsó Retorno por ti. Responde primero a la confirmación en el terminal y luego pulsa Retorno para enviarlo, o bórralo. No se escribirá nada más en el terminal hasta entonces."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le message a été collé dans le champ de saisie du terminal de la console, mais Claude s’est alors arrêté sur une confirmation : Retour n’a pas été appuyé à votre place. Répondez d’abord à la confirmation dans le terminal, puis appuyez sur Retour pour l’envoyer, ou effacez-le. Rien d’autre ne sera saisi dans le terminal d’ici là."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È stato incollato nel campo di input del terminale della console, ma Claude si è poi fermato su una conferma, quindi non è stato premuto A capo al posto tuo. Rispondi prima alla conferma nel terminale, poi premi A capo per inviarlo, oppure cancellalo. Fino ad allora nel terminale non verrà digitato altro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールのターミナルの入力欄に貼り付けましたが、その時 Claude が確認で止まったため、Return は押していません。先にターミナルで確認に答え、Return を押して送信するか、消してください。対応するまでターミナルには何も入力しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔 터미널의 입력란에 붙여 넣었지만 그때 Claude가 확인에서 멈춰 Return을 대신 누르지 않았습니다. 먼저 터미널에서 확인에 답한 뒤 Return을 눌러 보내거나 지우세요. 처리하기 전까지 터미널에 다른 것을 입력하지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit is in het invoerveld van de consoleterminal geplakt, maar Claude stopte toen bij een bevestiging, dus Return is niet voor je ingedrukt. Beantwoord eerst de bevestiging in de terminal en druk dan op Return om het te versturen, of wis het. Tot die tijd wordt er niets anders in de terminal getypt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wklejono to do pola wprowadzania terminala konsoli, ale Claude zatrzymał się wtedy na potwierdzeniu, więc Return nie został naciśnięty za Ciebie. Najpierw odpowiedz na potwierdzenie w terminalu, a potem naciśnij Return, aby wysłać, albo usuń tekst. Do tego czasu nic więcej nie zostanie wpisane do terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isto foi colado no campo de entrada do terminal do console, mas o Claude parou em uma confirmação, então o Return não foi pressionado por você. Responda primeiro à confirmação no terminal e depois pressione Return para enviar, ou apague. Nada mais será digitado no terminal até lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщение вставлено в поле ввода терминала консоли, но Claude затем остановился на подтверждении, поэтому Return за вас не нажат. Сначала ответьте на подтверждение в терминале, затем нажмите Return, чтобы отправить, или сотрите текст. До этого в терминал больше ничего не будет введено."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det klistrades in i konsolterminalens inmatningsfält, men Claude stannade då vid en bekräftelse, så returtangenten trycktes inte åt dig. Svara först på bekräftelsen i terminalen och tryck sedan på retur för att skicka, eller rensa det. Inget annat skrivs i terminalen förrän du gjort det."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu, konsol terminalinin giriş alanına yapıştırıldı ama Claude o sırada bir onayda durdu, bu yüzden Return sizin yerinize basılmadı. Önce terminalde onayı yanıtlayın, sonra göndermek için Return’e basın ya da silin. Siz bunu yapana kadar terminale başka bir şey yazılmaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повідомлення вставлено в поле введення термінала консолі, але Claude потім зупинився на підтвердженні, тож Return за вас не натиснуто. Спершу дайте відповідь на підтвердження в терміналі, а тоді натисніть Return, щоб надіслати, або зітріть текст. Доти в термінал більше нічого не вводитиметься."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tin đã được dán vào ô nhập của terminal bảng điều khiển, nhưng khi đó Claude dừng ở một xác nhận nên phím Return không được nhấn thay bạn. Hãy trả lời xác nhận trong terminal trước, rồi nhấn Return để gửi hoặc xóa tin. Trước khi bạn xử lý, sẽ không gõ thêm gì vào terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這則已經貼上到主控台終端機的輸入框，但 Claude 這時停在確認上，沒有替你按 Return。先在終端機裡答完確認，再按 Return 送出這則，或者清掉它。你處理之前不會再往終端機裡輸入別的。"
+          }
+        }
+      }
+    },
+    "这条已经粘贴进控制台终端的输入框，但这时 Claude 的状态变了，没有替你按回车。到终端里看一眼：要发就按回车，不要就清掉。你处理之前不会再往终端里敲别的。" : {
+      "comment" : "控制台聊天：插进这一轮，粘贴之后 Claude 的状态变了，回车没按，文字留在终端输入框里",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لُصقت هذه في حقل الإدخال بطرفية وحدة التحكم، لكن حالة Claude تغيّرت حينها، فلم يُضغط Return نيابةً عنك. تفقّد الطرفية: اضغط Return لإرسالها أو امسحها. لن يُكتب شيء آخر في الطرفية حتى تفعل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dies wurde ins Eingabefeld des Konsolen-Terminals eingefügt, aber Claudes Zustand hat sich dann geändert, daher wurde der Zeilenschalter nicht für dich gedrückt. Sieh im Terminal nach: Drücke den Zeilenschalter, um es zu senden, oder lösche es. Bis dahin wird nichts weiter ins Terminal getippt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This was pasted into the console terminal's input box, but Claude's state then changed, so Return wasn't pressed for you. Check the terminal: press Return to send it, or clear it. Nothing else will be typed into the terminal until you do."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se pegó en el campo de entrada del terminal de la consola, pero el estado de Claude cambió entonces, así que no se pulsó Retorno por ti. Revisa el terminal: pulsa Retorno para enviarlo o bórralo. No se escribirá nada más en el terminal hasta entonces."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le message a été collé dans le champ de saisie du terminal de la console, mais l’état de Claude a alors changé : Retour n’a pas été appuyé à votre place. Vérifiez le terminal : appuyez sur Retour pour l’envoyer, ou effacez-le. Rien d’autre ne sera saisi dans le terminal d’ici là."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È stato incollato nel campo di input del terminale della console, ma lo stato di Claude è poi cambiato, quindi non è stato premuto A capo al posto tuo. Controlla il terminale: premi A capo per inviarlo oppure cancellalo. Fino ad allora nel terminale non verrà digitato altro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンソールのターミナルの入力欄に貼り付けましたが、その時 Claude の状態が変わったため、Return は押していません。ターミナルを確認して、送信するなら Return を押し、不要なら消してください。対応するまでターミナルには何も入力しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "콘솔 터미널의 입력란에 붙여 넣었지만 그때 Claude의 상태가 바뀌어 Return을 대신 누르지 않았습니다. 터미널을 확인해 보내려면 Return을 누르고, 필요 없으면 지우세요. 처리하기 전까지 터미널에 다른 것을 입력하지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit is in het invoerveld van de consoleterminal geplakt, maar de status van Claude veranderde toen, dus Return is niet voor je ingedrukt. Kijk in de terminal: druk op Return om het te versturen, of wis het. Tot die tijd wordt er niets anders in de terminal getypt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wklejono to do pola wprowadzania terminala konsoli, ale stan Claude się wtedy zmienił, więc Return nie został naciśnięty za Ciebie. Zajrzyj do terminala: naciśnij Return, aby wysłać, albo usuń tekst. Do tego czasu nic więcej nie zostanie wpisane do terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isto foi colado no campo de entrada do terminal do console, mas o estado do Claude mudou, então o Return não foi pressionado por você. Confira o terminal: pressione Return para enviar ou apague. Nada mais será digitado no terminal até lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщение вставлено в поле ввода терминала консоли, но затем состояние Claude изменилось, поэтому Return за вас не нажат. Загляните в терминал: нажмите Return, чтобы отправить, или сотрите текст. До этого в терминал больше ничего не будет введено."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det klistrades in i konsolterminalens inmatningsfält, men Claudes läge ändrades då, så returtangenten trycktes inte åt dig. Titta i terminalen: tryck på retur för att skicka, eller rensa det. Inget annat skrivs i terminalen förrän du gjort det."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu, konsol terminalinin giriş alanına yapıştırıldı ama Claude’un durumu o sırada değişti, bu yüzden Return sizin yerinize basılmadı. Terminale bakın: göndermek için Return’e basın ya da silin. Siz bunu yapana kadar terminale başka bir şey yazılmaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повідомлення вставлено в поле введення термінала консолі, але потім стан Claude змінився, тож Return за вас не натиснуто. Загляньте в термінал: натисніть Return, щоб надіслати, або зітріть текст. Доти в термінал більше нічого не вводитиметься."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tin đã được dán vào ô nhập của terminal bảng điều khiển, nhưng khi đó trạng thái của Claude đã thay đổi nên phím Return không được nhấn thay bạn. Hãy xem terminal: nhấn Return để gửi hoặc xóa tin. Trước khi bạn xử lý, sẽ không gõ thêm gì vào terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這則已經貼上到主控台終端機的輸入框，但這時 Claude 的狀態變了，沒有替你按 Return。到終端機裡看一眼：要送出就按 Return，不要就清掉。你處理之前不會再往終端機裡輸入別的。"
+          }
+        }
+      }
+    },
+    "这条正在插进 Claude 这一轮，等一下再改或撤回" : {
+      "comment" : "控制台聊天：插进这一轮还没有结果时改 / 撤回这条",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُضاف هذه الرسالة إلى جولة Claude الآن. عدّلها أو اسحبها بعد قليل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Nachricht wird gerade zu Claudes Durchgang hinzugefügt. Bearbeite oder widerrufe sie gleich."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This message is being added to Claude's turn. Edit or unsend it in a moment."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este mensaje se está añadiendo al turno de Claude. Edítalo o anúlalo en un momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce message est en cours d’ajout au tour de Claude. Modifiez-le ou retirez-le dans un instant."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo messaggio è in corso di aggiunta al turno di Claude. Modificalo o ritiralo tra un attimo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このメッセージは Claude のターンに追加中です。少し待ってから編集または取り消してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 메시지를 Claude의 턴에 추가하는 중입니다. 잠시 후 편집하거나 취소하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit bericht wordt aan de beurt van Claude toegevoegd. Bewerk of trek het zo meteen in."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta wiadomość jest właśnie dodawana do tury Claude. Edytuj ją lub cofnij za chwilę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta mensagem está sendo adicionada ao turno do Claude. Edite ou cancele o envio daqui a pouco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это сообщение сейчас добавляется в ход Claude. Изменить или отозвать его можно чуть позже."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meddelandet läggs till i Claudes omgång. Redigera eller ta tillbaka det om en stund."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu mesaj Claude’un turuna ekleniyor. Biraz sonra düzenleyin veya geri alın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це повідомлення зараз додається до ходу Claude. Змінити чи відкликати його можна трохи згодом."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tin nhắn này đang được thêm vào lượt của Claude. Hãy sửa hoặc thu hồi sau giây lát."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這則正在插入 Claude 這一輪，稍後再編輯或收回"
           }
         }
       }
@@ -424045,6 +427141,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "離開全螢幕"
+          }
+        }
+      }
+    },
+    "退出并断开此 App 投影" : {
+      "comment" : "融合模式代理窗口的 App 菜单项：只结束本机的投影窗口",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنهاء وإيقاف عرض هذا التطبيق"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beenden und Projektion dieser App trennen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit and Stop Projecting This App"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salir y dejar de proyectar esta app"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitter et arrêter la projection de cette app"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esci e interrompi la proiezione di questa app"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了してこの App の投影を解除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종료하고 이 앱 투영 해제"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop en verbreek projectie van deze app"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zakończ i rozłącz projekcję tej aplikacji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encerrar e parar de projetar este app"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершить и отключить проекцию этого приложения"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avsluta och sluta projicera den här appen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çık ve Bu Uygulamanın Yansıtmasını Kes"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершити й від'єднати проєкцію цієї програми"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thoát và ngắt chiếu ứng dụng này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結束並中斷此 App 的投影"
           }
         }
       }
@@ -448890,324 +452093,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "滑鼠按鍵只能是 left / right / middle"
-          }
-        }
-      }
-    },
-    "屏幕控制" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "التحكم في الشاشة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bildschirmsteuerung"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Screen Control"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Control de pantalla"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Contrôle d’écran"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Controllo schermo"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面操作"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "화면 제어"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Schermbediening"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sterowanie ekranem"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Controle de Tela"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Управление экраном"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Skärmstyrning"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ekran Kontrolü"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Керування екраном"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Điều khiển màn hình"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "螢幕控制"
-          }
-        }
-      }
-    },
-    "打开窗口" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فتح نافذة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fenster öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Window"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir ventana"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir une fenêtre"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri finestra"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ウィンドウを開く"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "창 열기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Venster openen"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwórz okno"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir Janela"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открыть окно"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppna fönster"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pencere Aç"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкрити вікно"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mở cửa sổ"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打開視窗"
-          }
-        }
-      }
-    },
-    "无法连接到这台 Mac。" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تعذّر الاتصال بجهاز Mac هذا."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verbindung zu diesem Mac nicht möglich."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unable to connect to this Mac."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se puede conectar con este Mac."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de se connecter à ce Mac."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossibile connettersi a questo Mac."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac に接続できません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac에 연결할 수 없습니다."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kan geen verbinding maken met deze Mac."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nie można połączyć się z tym Makiem."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível conectar a este Mac."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не удалось подключиться к этому Mac."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Det går inte att ansluta till den här Mac-datorn."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu Mac'e bağlanılamıyor."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не вдалося підключитися до цього Mac."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không thể kết nối với máy Mac này."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法連線到這台 Mac。"
           }
         }
       }
