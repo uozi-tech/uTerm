@@ -344,7 +344,13 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             } ?? false
             previousCapture = captured
             previousSurfaceSeed = currentSeed
-            if unchanged { return }
+            if unchanged {
+                // 单窗非 RDMA 模式静止时同样通知调速器降频省电（键盘/点击输入到达时 noteUserInput 会立刻拉回满帧）。
+                if !preferRawBGRA {
+                    adjustRate(dirtyFraction: 0, stream: stream, now: nanos)
+                }
+                return
+            }
             let winRects = (attachments.first?[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0) }
             adjustRate(dirtyFraction: 1, stream: stream, now: nanos)
             deliver(captured, nanos: nanos, dirtyRects: winRects?.isEmpty == false ? winRects : nil)

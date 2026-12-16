@@ -56,12 +56,22 @@ nonisolated struct RemoteDesktopPacer<Frame> {
             && inflight.count < maxInflightFrames && inflightBytes < maxInflightBytes
     }
 
+    /// 弱网下刚收到键盘输入后的极小回显帧（通常 1–4 KB）：若底层队列未阻塞且仅 1–2 帧在途，
+    /// 允许放宽在途字节软上限至 2 倍立刻发走，不等上一帧 ACK，消除打字回显卡顿。
+    private func hasCapacity(interactiveEcho: Bool) -> Bool {
+        if hasCapacity { return true }
+        guard interactiveEcho, !transportBacklogged, encoding.count < maxEncoderInflight,
+              inflight.count < min(maxInflightFrames, 3),
+              inflightBytes < maxInflightBytes * 2 else { return false }
+        return true
+    }
+
     /// 采集到一帧。返回现在就该编的帧（带分配好的序号）；nil = 先留着。
     /// 被替掉的旧帧计入丢帧，返回值 `dropped` 告诉调用方这次是不是拥塞丢帧。
-    mutating func offer(_ frame: Frame, now: UInt64) -> (submit: (UInt32, Frame)?, congestionDrop: Bool) {
+    mutating func offer(_ frame: Frame, now: UInt64, interactiveEcho: Bool = false) -> (submit: (UInt32, Frame)?, congestionDrop: Bool) {
         var congested = false
         if pending != nil {
-            if hasCapacity {
+            if hasCapacity(interactiveEcho: interactiveEcho) {
                 pacingDrops += 1
             } else {
                 congestionDrops += 1
@@ -69,12 +79,13 @@ nonisolated struct RemoteDesktopPacer<Frame> {
             }
         }
         pending = frame
-        return (next(now: now), congested)
+        return (next(now: now, interactiveEcho: interactiveEcho), congested)
     }
 
     /// 有留着的帧、有在途名额、也到了帧间隔：取出来编。确认回来、帧间隔到点时都调它。
-    mutating func next(now: UInt64) -> (UInt32, Frame)? {
-        guard let frame = pending, hasCapacity, waitNanos(now: now) == 0 else { return nil }
+    mutating func next(now: UInt64, interactiveEcho: Bool = false) -> (UInt32, Frame)? {
+        guard let frame = pending, hasCapacity(interactiveEcho: interactiveEcho),
+              interactiveEcho || waitNanos(now: now) == 0 else { return nil }
         pending = nil
         let sequence = nextSequence
         nextSequence &+= 1

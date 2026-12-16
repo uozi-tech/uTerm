@@ -431,6 +431,47 @@ final class RemoteDesktopFlowTests: XCTestCase {
         XCTAssertNil(pacer.offer(4, now: 48 * ms).submit)
     }
 
+    func test_pacer_interactive_echo_bypasses_soft_byte_cap_and_pacing_interval() {
+        var pacer = RemoteDesktopPacer<Int>()
+        pacer.maxInflightFrames = 6
+        pacer.maxInflightBytes = 28 * 1024
+        pacer.minimumIntervalNanos = 33 * ms
+
+        // 第 1 帧编码出 32 KB：超过 28 KB 软上限但低于 2x（56 KB），且底层传输未阻塞。
+        let first = pacer.offer(1, now: 0).submit
+        XCTAssertNotNil(first)
+        pacer.encoded(first!.0, bytes: 32 * 1024)
+
+        // 普通帧受 28 KB 软上限和 33 ms 帧间隔约束，必须等 ACK。
+        XCTAssertNil(pacer.offer(2, now: 10 * ms).submit)
+
+        // 打字微变回显帧在底层未阻塞时绕过软上限与帧间隔，立刻送编。
+        let echo = pacer.offer(3, now: 12 * ms, interactiveEcho: true).submit
+        XCTAssertNotNil(echo)
+        XCTAssertEqual(echo?.1, 3)
+        pacer.encoded(echo!.0, bytes: 4 * 1024)
+
+        // 第 3 帧（总在途 36 KB < 56 KB，在途数 2 < 3）仍允许放行。
+        let echo2 = pacer.offer(4, now: 20 * ms, interactiveEcho: true).submit
+        XCTAssertNotNil(echo2)
+        pacer.encoded(echo2!.0, bytes: 4 * 1024)
+
+        // 达到 3 帧硬上限后，回显帧也必须受背压约束，避免把中继排队拖爆。
+        XCTAssertNil(pacer.offer(5, now: 25 * ms, interactiveEcho: true).submit)
+
+        // 释放 2 帧后，如果底层传输已背压（transportBacklogged）或总字节 >= 2x 软上限，回显帧也不得绕过。
+        pacer.acknowledge(echo!.0)
+        pacer.acknowledge(echo2!.0)
+        pacer.transportBacklogged = true
+        XCTAssertNil(pacer.offer(6, now: 40 * ms, interactiveEcho: true).submit)
+
+        pacer.transportBacklogged = false
+        let big = pacer.offer(7, now: 45 * ms, interactiveEcho: true).submit
+        XCTAssertNotNil(big)
+        pacer.encoded(big!.0, bytes: 24 * 1024) // 32 + 24 = 56 KB == 2x 软上限
+        XCTAssertNil(pacer.offer(8, now: 50 * ms, interactiveEcho: true).submit)
+    }
+
     // MARK: - QP 上限
 
     /// 喂半秒钟的帧（60 fps）：每帧 `bytes`，前 `drops` 帧被码控丢掉。

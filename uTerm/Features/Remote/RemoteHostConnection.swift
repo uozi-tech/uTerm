@@ -1267,9 +1267,16 @@ extension RemoteHostConnection {
             ? { @Sendable [weak injector] in injector?.virtualPointer } : environment.cursorLocation
         // 开启旁路精修时主流走低延迟 10-bit 4:2:0（大幅降低手机硬解耗时与运动帧体积），画面静止后由旁路补发 10-bit 4:4:4 全色度精修帧。
         let streamChroma444 = chroma444 && !sidecar
+        // 弱网 / 公网中继帧率封顶：单 TCP 中继（4G/5G 回落）封顶 30 fps，公网直连封顶 60 fps，局域网保留 120 fps。
+        // 避免在 2 Mbps / 100 ms RTT 中继上跑 120 fps 把 28 KB 在途窗口打爆引发队头阻塞与高延迟。
+        let pathCappedMaxFPS: Int? = switch origin.path {
+        case .relay: min(request.maxFrameRate ?? 60, 30)
+        case .direct, .customAddress: min(request.maxFrameRate ?? 60, 60)
+        case .localNetwork: request.maxFrameRate
+        }
         let negotiatedFrameRate = RemoteEncoderCapabilities.negotiatedFrameRate(
             codec: request.codec, width: size.width, height: size.height, tenBit: sidecar, chroma444: streamChroma444,
-            requestedMax: request.maxFrameRate)
+            requestedMax: pathCappedMaxFPS)
         let rdmaZeroCodec = rdmaSender?.isActive == true
             && RemoteRDMAGeometry.supportsZeroCodec(width: size.width, height: size.height)
         let captureOptions = RemoteCaptureOptions(tenBit: sidecar, chroma444: streamChroma444,

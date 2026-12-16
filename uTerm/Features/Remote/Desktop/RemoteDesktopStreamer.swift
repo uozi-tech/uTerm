@@ -156,8 +156,13 @@ nonisolated final class RemoteFrameChangeProbe: @unchecked Sendable {
 /// 除了构造与 `start`，所有状态只在连接队列（`link.queue`）上读写：确认与输入从连接队列直接进来，
 /// 不经主线程；采集帧、编码完成都先跳回这条队列再处理。编码本身在硬件上，不占这条队列。
 nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
-    /// 画面静止多久之后精修一次。
+    /// 画面静止多久之后精修一次（局域网 300 ms；公网/4G 弱网 1.2 s，避免在两次敲键停顿间塞入大精修帧堵死管道）。
     static let refineDelayNanos: UInt64 = 300_000_000
+    static let internetRefineDelayNanos: UInt64 = 1_200_000_000
+    /// 公网/中继收到键盘输入后抑制旁路精修的窗口（1.5 s）：打字思考间隙绝不插队大关键帧，停打后自动补清。
+    static let internetTypingRefineHoldNanos: UInt64 = 1_500_000_000
+    /// 键盘输入后判定小变化画面为「击键回显帧」的时间窗口（400 ms）。
+    static let interactiveKeyEchoWindowNanos: UInt64 = 400_000_000
     /// 主流里精修（老手机）时，码率低于这个值不精修。实测（1856×1206 HEVC，见调研 §9）：1 Mbps 下精修帧约
     /// 330 KB，码控为还这笔账会连丢约 0.5 s 的帧——用户此时一动，第一下就卡半秒。
     /// 旁路精修不经主流码控、没有这笔账，只在拥塞控制已压到下限（链路真的很差）时才不发。
@@ -277,6 +282,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 已通过 RDMA QP0 提前注入的离散输入去重窗，防止后到的 TCP 兜底副本重复触发按键/点击。
     private var rdmaInputDedup = RemoteRDMAInputDeduplicator()
     private var lastUserInputNanos: UInt64 = 0
+    private var lastKeyboardInputNanos: UInt64 = 0
     private var forceKeyframe = true
     private var forceLTRRefresh = false
     /// 上一个恢复帧（关键帧 / LTR 刷新帧）被编码器丢了：下一个恢复帧临时按码控目标编（见 `encode`）。
@@ -513,7 +519,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             if Int32(bitPattern: tcpInputSequence &- latestAppliedInputSequence) > 0 {
                 latestAppliedInputSequence = tcpInputSequence
             }
-            registerUserInput(now: now)
+            registerUserInput(now: now, isKeyboard: Self.isKeyboardInput(input))
             if case .scroll = input {
                 boostEncoderFrameRateForMotion(now: now)
             }
@@ -574,15 +580,23 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             latestAppliedInputSequence = sequence
         }
         let now = DispatchTime.now().uptimeNanoseconds
-        registerUserInput(now: now)
+        registerUserInput(now: now, isKeyboard: Self.isKeyboardInput(input))
         if case .scroll = input {
             boostEncoderFrameRateForMotion(now: now)
         }
         injector.inject(input)
     }
 
-    private func registerUserInput(now: UInt64) {
+    private static func isKeyboardInput(_ input: RemoteDesktopInput) -> Bool {
+        switch input {
+        case .key, .text: return true
+        default: return false
+        }
+    }
+
+    private func registerUserInput(now: UInt64, isKeyboard: Bool = false) {
         lastUserInputNanos = now
+        if isKeyboard { lastKeyboardInputNanos = now }
         humanInput?.touch()
         source.noteUserInput()
         if !sawInput {
@@ -704,7 +718,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         }
         syncTransportBacklog()
         let now = DispatchTime.now().uptimeNanoseconds
-        let (submit, congested) = pacer.offer(frame, now: now)
+        let echoFastTrack = isInteractiveKeyEcho(frame, now: now)
+        let (submit, congested) = pacer.offer(frame, now: now, interactiveEcho: echoFastTrack)
         // 在途满了被替掉只记数，不降码率：往返比帧间隔长也会这样，带宽真不够时延迟会涨，由 `rate` 看延迟判。
         if congested {
             stats.recordDrop()
@@ -1060,6 +1075,17 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         encoder?.setMaxQP(quality.maxQP)
     }
 
+    private func isInteractiveKeyEcho(_ frame: RemoteCapturedFrame, now: UInt64) -> Bool {
+        guard path.isInternet, lastKeyboardInputNanos > 0,
+              now &- lastKeyboardInputNanos <= Self.interactiveKeyEchoWindowNanos else { return false }
+        let change = frame.change ?? 0
+        return change < 0.05
+    }
+
+    private var effectiveRefineDelayNanos: UInt64 {
+        path.isInternet ? Self.internetRefineDelayNanos : Self.refineDelayNanos
+    }
+
     private func applyRate() {
         if rate.bitrate < appliedRate || rate.frameRate < rate.config.fullFrameRate,
            encoder?.isLowLatency == true, encoder?.chroma444 != true, quality.congestion() {
@@ -1067,8 +1093,14 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         }
         encoder?.setBitrate(mediaBitrate)
         updateEncoderFrameRate(now: DispatchTime.now().uptimeNanoseconds)
-        pacer.minimumIntervalNanos = rate.frameRate >= rate.config.fullFrameRate
+        var interval: UInt64 = rate.frameRate >= rate.config.fullFrameRate
             ? 0 : 1_000_000_000 / UInt64(max(1, rate.frameRate))
+        // 公网中继弱网（<= 4 Mbps 且无 UDP 数据报通道）：即便客户端协商帧率偏高，发送节拍也兜底不超过 30 fps，
+        // 避免光标/补全动画刷出 60–120 fps 把 28 KB 在途窗口打满触发队头阻塞。
+        if path.isInternet, video == nil, rate.bitrate <= 4_000_000 {
+            interval = max(interval, 1_000_000_000 / 30)
+        }
+        pacer.minimumIntervalNanos = interval
         appliedRate = rate.bitrate
         stats.setBitrate(mediaBitrate)
     }
@@ -1197,8 +1229,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         }
     }
 
-    private func scheduleRefineCheck() {
-        link.queue.asyncAfter(deadline: .now() + .nanoseconds(Int(Self.refineDelayNanos))) { [weak self] in
+    private func scheduleRefineCheck(after delayNanos: UInt64? = nil) {
+        let wait = delayNanos ?? effectiveRefineDelayNanos
+        link.queue.asyncAfter(deadline: .now() + .nanoseconds(Int(wait))) { [weak self] in
             guard let self, !self.isStopped else { return }
             self.refineIfStill(now: DispatchTime.now().uptimeNanoseconds)
         }
@@ -1222,8 +1255,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         if let linkState {
             budget = linkState.pacingRate * Self.refineLinkSeconds
         } else if path.isInternet {
-            // 公网中继与主流共用同一条可靠通道：单张旁路精修按当前码控目标速率的 0.75 秒预算选档（窄网退避后自动降到 0.3/0.5 小档，避免 0.75 大帧队头阻塞）。
-            budget = (Double(rate.bitrate) / 8.0) * 0.75
+            // 公网中继与主流及按键共用同一条 TCP 通道：单张旁路精修收紧到 0.35 秒带宽预算（2.2 Mbps 约 95 KB），
+            // 防止停顿瞬间灌入几百 KB 精修帧造成后续打字 300+ ms 队头阻塞。
+            budget = (Double(rate.bitrate) / 8.0) * 0.35
         } else {
             return top
         }
@@ -1270,8 +1304,16 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             : (rate.bitrate >= Self.refineMinBitrate)
         guard isLive, !isPaused, retargetHold == nil, !refined, !refineFetchInFlight, !awaitingRecovery,
               bitrateAllowsRefine, let lastFrame, let quality = refineQuality else { return }
+        if path.isInternet, lastKeyboardInputNanos > 0 {
+            let sinceTyping = now &- lastKeyboardInputNanos
+            if sinceTyping < Self.internetTypingRefineHoldNanos {
+                // 公网打字活跃期延后精修，等用户停打满 1.5 s 后再补清，消除打字间隙 269–332 ms 编码前等待。
+                scheduleRefineCheck(after: Self.internetTypingRefineHoldNanos - sinceTyping + 50_000_000)
+                return
+            }
+        }
         let fullStill = pacer.pending == nil && pacer.inflight.isEmpty && !pacer.transportBacklogged
-            && now &- lastCaptureNanos >= Self.refineDelayNanos
+            && now &- lastCaptureNanos >= effectiveRefineDelayNanos
         let needs444Upgrade = stillChroma444 && !refinedChroma444
         let needsPostMotionRefine = hasUnrefinedHighQP || scaleSelector.current != .full || needs444Upgrade
         let microStill = !fullStill && sidecarRefine && needsPostMotionRefine && stillEncodingMajorNanos == nil
