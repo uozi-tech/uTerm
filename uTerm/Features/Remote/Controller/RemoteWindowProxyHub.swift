@@ -30,9 +30,13 @@ final class RemoteWindowProxyHub {
         let windowID: UInt32
     }
 
-    /// 为 HEVC 软解码/非全局表面维护的双缓冲全局 `IOSurface`（`IOSurfaceIsGlobal = true`，GPU-to-GPU 渲染后仅发 20 字节 surfaceID，
+    /// 为 HEVC 软解码/非全局表面维护的全局 `IOSurface`（`IOSurfaceIsGlobal = true`，GPU-to-GPU 渲染后仅发 20 字节 surfaceID，
     /// 彻底替代 28 MB CPU BGRA 拷贝，避免回退 HEVC 时把 socketpair 堵死导致画面冻结）。
-    nonisolated private final class GlobalSurfaceBridge: @unchecked Sendable {
+    ///
+    /// 表面归这里所有，代理进程只读：一块表面发出去后要等代理回 `frameDone`（或超时）才会再写（见 `WindowProxyFrameFlow`）。
+    /// 在途最多 `WindowProxyFrameFlow.maxInFlight` 帧，槽位多留一块，总有一块空闲可写。
+    nonisolated final class GlobalSurfaceBridge: @unchecked Sendable {
+        static let slotCount = WindowProxyFrameFlow.maxInFlight + 1
         private var slots: [IOSurfaceRef] = []
         private var width = 0
         private var height = 0
@@ -41,11 +45,14 @@ final class RemoteWindowProxyHub {
 
         init() {}
 
-        func renderToGlobalSurface(image: CVPixelBuffer, context: CIContext) -> (surfaceID: UInt32, width: Int, height: Int)? {
+        /// 选一块不在 `busy` 里的槽渲染。只在收帧的那一个线程上调用。
+        func renderToGlobalSurface(image: CVPixelBuffer, context: CIContext,
+                                   avoiding busy: Set<Int>) -> (surfaceID: UInt32, width: Int, height: Int, slot: Int)? {
             let w = CVPixelBufferGetWidth(image)
             let h = CVPixelBufferGetHeight(image)
             guard w > 0, h > 0 else { return nil }
-            if w != width || h != height || slots.count < 2 {
+            if w != width || h != height || slots.count < Self.slotCount {
+                // 换尺寸：旧表面直接放掉。代理进程查到的旧表面由它自己持有引用，不会读到被释放的内存。
                 slots.removeAll()
                 width = w
                 height = h
@@ -59,21 +66,23 @@ final class RemoteWindowProxyHub {
                     kIOSurfacePixelFormat: Int(kCVPixelFormatType_32BGRA),
                     "IOSurfaceIsGlobal" as CFString: true,
                 ]
-                for _ in 0..<2 {
+                for _ in 0..<Self.slotCount {
                     if let s = IOSurfaceCreate(props as CFDictionary) {
                         IOSurfaceSetValue(s, "IOSurfaceColorSpace" as CFString, "kCGColorSpaceDisplayP3" as CFString)
                         slots.append(s)
                     }
                 }
             }
-            guard !slots.isEmpty else { return nil }
-            let surface = slots[nextIndex % slots.count]
-            nextIndex &+= 1
+            guard !slots.isEmpty,
+                  let index = (0..<slots.count).map({ (nextIndex + $0) % slots.count }).first(where: { !busy.contains($0) })
+            else { return nil }
+            nextIndex = index + 1
+            let surface = slots[index]
             let sid = IOSurfaceGetID(surface)
             guard sid != 0 else { return nil }
             let ci = CIImage(cvPixelBuffer: image)
             context.render(ci, to: surface, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: colorSpace)
-            return (sid, w, h)
+            return (sid, w, h, index)
         }
     }
 
@@ -89,7 +98,7 @@ final class RemoteWindowProxyHub {
         var closed = false
         nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
         nonisolated let surfaceBridge = GlobalSurfaceBridge()
-        nonisolated let txInFlight = OSAllocatedUnfairLock<Int>(initialState: 0)
+        nonisolated let frameFlow = WindowProxyFrameFlow()
 
         init(windowID: UInt32, session: RemoteDesktopSession,
              initialTitle: String, initialSize: CGSize,
@@ -111,9 +120,11 @@ final class RemoteWindowProxyHub {
         let mac: RemoteMacDirectory.Mac
         let directory: RemoteMacDirectory
         let client: RemoteMacClient
-        let handle: FileHandle
+        /// 与代理进程相连的 socketpair 的唯一拥有者（所有写、关闭都经它）。
+        nonisolated let channel: WindowProxyChannel
         let pid: Int32
-        let sendQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxyHub.tx", qos: .userInteractive)
+        /// 各窗口的帧流控，读线程收到 `frameDone` 时不经主线程直接放行（主线程忙时不拖慢出帧）。
+        nonisolated let frameFlows = OSAllocatedUnfairLock<[UInt32: WindowProxyFrameFlow]>(initialState: [:])
         var appName: String
         var remotePID: Int32?
         var remoteBundleID: String?
@@ -125,17 +136,16 @@ final class RemoteWindowProxyHub {
         /// 默认回调，用于拓扑自动创建新窗口时也能支持「回 uTerm」。
         let defaultBringBack: @MainActor (RemoteDesktopWindowID) -> Void
         var closed = false
-        nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
 
         init(key: AppProxyKey, mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory,
-             client: RemoteMacClient, handle: FileHandle, pid: Int32,
+             client: RemoteMacClient, channel: WindowProxyChannel, pid: Int32,
              appName: String, remotePID: Int32?, remoteBundleID: String?,
              defaultBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) {
             self.key = key
             self.mac = mac
             self.directory = directory
             self.client = client
-            self.handle = handle
+            self.channel = channel
             self.pid = pid
             self.appName = appName
             self.remotePID = remotePID
@@ -145,11 +155,7 @@ final class RemoteWindowProxyHub {
 
         func send(kind: WindowProxyWire.Kind, windowID: UInt32 = 0, payload: Data = Data()) {
             guard !closed else { return }
-            let fd = handle.fileDescriptor
-            guard fd >= 0 else { return }
-            sendQueue.async {
-                _ = WindowProxyWire.writeFrame(fd: fd, kind: kind, windowID: windowID, payload: payload)
-            }
+            channel.send(kind: kind, windowID: windowID, payload: payload)
         }
 
         func matches(window: RemoteDesktopWindowSummary) -> Bool {
@@ -173,6 +179,8 @@ final class RemoteWindowProxyHub {
     private var windowIndex: [WindowLookupKey: AppProxyKey] = [:]
     private var topologyWatchedClients: [String: RemoteMacClient] = [:]
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    /// 同一个远端 App 同时只拉起一个代理进程：双击、连点同一 App 的两个窗口时，后来的调用等前一次拉起的结果。
+    private let spawnFlight = RemoteSingleFlight<AppProxyKey, Bool>()
 
     private init() {}
 
@@ -190,7 +198,7 @@ final class RemoteWindowProxyHub {
 
     /// 以按 App 维度的独立 Dock & ⌘Tab 代理打开远端指定窗口：
     /// - 若该窗口已打开：直接前置聚焦；
-    /// - 若同远端 App 的代理进程已存在：直接在现有代理进程内新增一扇 `NSWindow`（共享进程、Dock 图标、Metal 管线与菜单栏）；
+    /// - 若同远端 App 的代理进程已存在（或正在拉起）：在它里面新增一扇 `NSWindow`（共享进程、Dock 图标、Metal 管线与菜单栏）；
     /// - 否则拉起该远端 App 专属的独立 `uTermWindowProxy` 进程。
     @discardableResult
     func openProxy(macID: String,
@@ -208,60 +216,23 @@ final class RemoteWindowProxyHub {
         let displayAppName = appNameHint.isEmpty ? "Remote App" : appNameHint
         let appKey = RemoteDesktopAppIdentity.canonicalKey(pid: appPIDHint, bundleID: appBundleIDHint, appName: displayAppName)
         let targetKey = AppProxyKey(macID: macID, appKey: appKey)
-
-        // 查找同一远端 App 已运行的代理进程（支持按 key、PID、BundleID 或 App 名命中）。
-        let existingProxy = findExistingProxy(macID: macID, preferredKey: targetKey,
-                                              pid: appPIDHint, bundleID: appBundleIDHint, appName: displayAppName)
-        if let existingProxy {
-            existingProxy.userClosedWindowIDs.remove(windowID)
-            let ok = await addWindow(
-                to: existingProxy,
-                windowID: windowID,
-                titleHint: windowTitleHint ?? displayAppName,
-                initialSize: initialSizeHint ?? CGSize(width: 960, height: 640),
-                minimized: false,
-                activate: true,
-                onBringBack: onBringBack
-            )
-            return ok
+        func existing() -> ActiveAppProxy? {
+            findExistingProxy(macID: macID, preferredKey: targetKey,
+                              pid: appPIDHint, bundleID: appBundleIDHint, appName: displayAppName)
         }
 
-        let spawned: (handle: FileHandle, pid: Int32)
-        do {
-            spawned = try await LocalShellService.shared.client.spawnWindowProxy(
-                appName: displayAppName,
-                macName: mac.name
-            )
-        } catch {
-            AppLogger.info("独立 Dock 代理启动失败，回退内嵌原生窗口：\(error.localizedDescription)", category: RemoteLog.category)
-            return false
+        if existing() == nil {
+            // 先查后拉起之间隔着 await：不经 `spawnFlight` 的话，两次调用都看不到对方，会拉起两个代理进程，
+            // 后一个顶掉前一个在 `proxies` 里的位置，前一个的远端流、连接计数都没人收。
+            let spawned = await spawnFlight.run(targetKey) { [weak self] in
+                await self?.spawnProxy(key: targetKey, mac: mac, directory: directory, appName: displayAppName,
+                                       remotePID: appPIDHint, remoteBundleID: appBundleIDHint,
+                                       defaultBringBack: onBringBack) ?? false
+            }
+            guard spawned else { return false }
         }
-
-        let client = directory.acquireClient(for: mac)
-        let proxy = ActiveAppProxy(
-            key: targetKey,
-            mac: mac,
-            directory: directory,
-            client: client,
-            handle: spawned.handle,
-            pid: spawned.pid,
-            appName: displayAppName,
-            remotePID: appPIDHint,
-            remoteBundleID: appBundleIDHint,
-            defaultBringBack: onBringBack
-        )
-        proxies[targetKey] = proxy
-        ensureTopologySubscription(macID: macID, client: client)
-        startReadLoop(for: proxy)
-
-        if client.state != .connected {
-            await client.connect()
-        }
-        guard !proxy.closed, client.state == .connected else {
-            teardownProxy(key: proxy.key, notifyProxy: true)
-            return false
-        }
-
+        guard let proxy = existing() else { return false }
+        proxy.userClosedWindowIDs.remove(windowID)
         let opened = await addWindow(
             to: proxy,
             windowID: windowID,
@@ -272,23 +243,78 @@ final class RemoteWindowProxyHub {
             onBringBack: onBringBack
         )
         if !opened && proxy.windows.isEmpty {
-            teardownProxy(key: proxy.key, notifyProxy: true)
+            teardown(proxy)
             return false
         }
         return opened
     }
 
+    /// 拉起一个代理进程、登记并连上这台 Mac。成功返回 true（之后能在 `proxies` 里按 `key` 找到它）。
+    private func spawnProxy(key: AppProxyKey, mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory,
+                            appName: String, remotePID: Int32?, remoteBundleID: String?,
+                            defaultBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) async -> Bool {
+        let spawned: (handle: FileHandle, pid: Int32)
+        do {
+            spawned = try await LocalShellService.shared.client.spawnWindowProxy(appName: appName, macName: mac.name)
+        } catch {
+            AppLogger.info("独立 Dock 代理启动失败，回退内嵌原生窗口：\(error.localizedDescription)", category: RemoteLog.category)
+            return false
+        }
+
+        let client = directory.acquireClient(for: mac)
+        let proxy = ActiveAppProxy(
+            key: key,
+            mac: mac,
+            directory: directory,
+            client: client,
+            channel: WindowProxyChannel(handle: spawned.handle, label: "com.uozi.uTerm.WindowProxyHub.tx"),
+            pid: spawned.pid,
+            appName: appName,
+            remotePID: remotePID,
+            remoteBundleID: remoteBundleID,
+            defaultBringBack: defaultBringBack
+        )
+        proxies[key] = proxy
+        ensureTopologySubscription(macID: key.macID, client: client)
+        startReadLoop(for: proxy)
+        sendUIStrings(to: proxy)
+
+        if client.state != .connected {
+            await client.connect()
+        }
+        guard !proxy.closed, client.state == .connected else {
+            teardown(proxy)
+            return false
+        }
+        return true
+    }
+
+    /// 代理进程界面上的文字按 uTerm 的界面语言翻好发过去（代理进程不带文案目录）。
+    private func sendUIStrings(to proxy: ActiveAppProxy) {
+        let macName = proxy.mac.name
+        let strings = WindowProxyWire.UIStrings(
+            bringBackMenu: String(localized: "将当前窗口切回 uTerm", comment: "融合模式代理窗口的 App 菜单项"),
+            quitMenu: String(localized: "退出并断开此 App 投影", comment: "融合模式代理窗口的 App 菜单项：只结束本机的投影窗口"),
+            loading: String(localized: "正在加载…"),
+            bringBackButton: String(localized: "回到 uTerm", comment: "融合模式代理窗口顶部悬浮条上的按钮"),
+            remoteBadge: String(localized: "远程控制"),
+            dockBringBack: String(localized: "切回 uTerm（\(macName)）", comment: "融合模式代理的 Dock 右键菜单项，括号里是 Mac 名")
+        )
+        if let data = try? JSONEncoder().encode(strings) {
+            proxy.send(kind: .uiStrings, payload: data)
+        }
+    }
+
     func closeAll() {
-        for key in Array(proxies.keys) {
-            teardownProxy(key: key, notifyProxy: true)
+        for proxy in Array(proxies.values) {
+            teardown(proxy)
         }
     }
 
     /// 远端 Mac 断连时自动清理该 Mac 对应的全部代理进程，防止 Dock 残留假死/僵尸图标。
     func handleClientDisconnected(macID: String) {
-        let matching = proxies.keys.filter { $0.macID == macID }
-        for key in matching {
-            teardownProxy(key: key, notifyProxy: true)
+        for proxy in proxies.values where proxy.key.macID == macID {
+            teardown(proxy)
         }
     }
 
@@ -375,28 +401,20 @@ final class RemoteWindowProxyHub {
         }
 
         // 绑定零拷贝帧推送（按 windowID 多路复用；RDMA 原始 IOSurface 直接发 20B surfaceID；
-        // HEVC 回退帧也走 GPU-to-GPU 全局 IOSurface 仅发 20B surfaceID，并限制在途 <= 2 帧防 socketpair 积压假死）。
-        let frameGeneration = OSAllocatedUnfairLock<UInt32>(initialState: 0)
-        let fd = proxy.handle.fileDescriptor
-        let txQueue = proxy.sendQueue
+        // HEVC 回退帧也走 GPU-to-GPU 全局 IOSurface 仅发 20B surfaceID）。在途帧数按代理进程回的 `frameDone` 计，
+        // 不按 socket 写完计：写完时代理可能还没读那块表面，提前复用会撕裂画面。
+        let channel = proxy.channel
         let ciCtx = self.ciContext
-        let proxyClosed = proxy.closedFlag
         let windowClosed = binding.closedFlag
         let surfaceBridge = binding.surfaceBridge
-        let txInFlight = binding.txInFlight
+        let flow = binding.frameFlow
+        proxy.frameFlows.withLock { $0[windowID] = flow }
         session.receiver.setHandlers(
             onImage: { image, _ in
-                guard !proxyClosed.withLock({ $0 }), !windowClosed.withLock({ $0 }) else { return }
-                let admitted = txInFlight.withLock { count -> Bool in
-                    guard count < 2 else { return false }
-                    count += 1
-                    return true
-                }
-                guard admitted else { return }
-                let gen = frameGeneration.withLock { value -> UInt32 in
-                    value &+= 1
-                    return value
-                }
+                guard channel.isOpen, !windowClosed.withLock({ $0 }) else { return }
+                guard let gen = flow.admit() else { return }
+                // 没发出去的帧（通道已关、写失败）不会有 `frameDone`，当场还掉名额。
+                let releaseIfUnsent: @Sendable (Bool) -> Void = { ok in if !ok { flow.acknowledge(gen) } }
                 let fmt = CVPixelBufferGetPixelFormatType(image)
                 let width = CVPixelBufferGetWidth(image)
                 let height = CVPixelBufferGetHeight(image)
@@ -408,33 +426,25 @@ final class RemoteWindowProxyHub {
                             surfaceID: sid, width: UInt32(width), height: UInt32(height),
                             pixelFormat: fmt, generation: gen
                         ).encode()
-                        txQueue.async {
-                            defer { txInFlight.withLock { $0 = max(0, $0 - 1) } }
-                            _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameSurface, windowID: windowID, payload: hdr)
-                        }
+                        channel.send(kind: .frameSurface, windowID: windowID, payload: hdr, completion: releaseIfUnsent)
                         return
                     }
                 }
-                // HEVC / 非全局表面：GPU-to-GPU 渲染到双缓冲全局 IOSurface，依然仅发 20 字节 surfaceID！
-                if let mapped = surfaceBridge.renderToGlobalSurface(image: image, context: ciCtx) {
+                // HEVC / 非全局表面：GPU-to-GPU 渲染到本窗口自己的全局 IOSurface（避开代理还在读的那几块），依然仅发 20 字节 surfaceID。
+                if let mapped = surfaceBridge.renderToGlobalSurface(image: image, context: ciCtx, avoiding: flow.busySlots()) {
+                    flow.assign(slot: mapped.slot, to: gen)
                     let hdr = WindowProxyWire.SurfaceFrameHeader(
                         surfaceID: mapped.surfaceID, width: UInt32(mapped.width), height: UInt32(mapped.height),
                         pixelFormat: kCVPixelFormatType_32BGRA, generation: gen
                     ).encode()
-                    txQueue.async {
-                        defer { txInFlight.withLock { $0 = max(0, $0 - 1) } }
-                        _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameSurface, windowID: windowID, payload: hdr)
-                    }
+                    channel.send(kind: .frameSurface, windowID: windowID, payload: hdr, completion: releaseIfUnsent)
                     return
                 }
-                // 最终兜底（极少走到）：紧凑 BGRA 像素推送。
+                // 最终兜底（极少走到）：紧凑 BGRA 像素推送。像素随帧拷进 socket，写完即可放行下一帧。
                 if let bgraPayload = Self.encodeBGRAFallback(image: image, context: ciCtx) {
-                    txQueue.async {
-                        defer { txInFlight.withLock { $0 = max(0, $0 - 1) } }
-                        _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameBGRA, windowID: windowID, payload: bgraPayload)
-                    }
+                    channel.send(kind: .frameBGRA, windowID: windowID, payload: bgraPayload) { _ in flow.acknowledge(gen) }
                 } else {
-                    txInFlight.withLock { $0 = max(0, $0 - 1) }
+                    flow.acknowledge(gen)
                 }
             },
             onCursor: { _ in }
@@ -663,7 +673,7 @@ final class RemoteWindowProxyHub {
         let termBundles = Set((update.terminatedBundleIDs ?? []).map { $0.lowercased() })
         if !termPIDs.isEmpty || !termBundles.isEmpty {
             for proxy in activeProxies where proxy.matchesTerminated(pids: termPIDs, bundleIDs: termBundles) {
-                teardownProxy(key: proxy.key, notifyProxy: true)
+                teardown(proxy)
             }
         }
 
@@ -740,133 +750,137 @@ final class RemoteWindowProxyHub {
     // MARK: - 代理进程回传事件路由
 
     private func startReadLoop(for proxy: ActiveAppProxy) {
-        let fd = proxy.handle.fileDescriptor
-        DispatchQueue.global(qos: .userInteractive).async { [weak self, weak proxy] in
-            while let (kind, windowID, payload) = WindowProxyWire.readFrame(fd: fd) {
-                switch kind {
-                case .input:
-                    if let ev = try? JSONDecoder().decode(WindowProxyWire.InputEvent.self, from: payload) {
-                        let mapped = Self.toDesktopInput(ev)
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                proxy?.windows[windowID]?.session.send(mapped)
-                            }
+        let frameFlows = proxy.frameFlows
+        proxy.channel.startReading(onFrame: { [weak self, weak proxy] kind, windowID, payload in
+            switch kind {
+            case .frameDone:
+                // 读线程上直接放行，不经主线程。
+                if let gen = WindowProxyWire.decodeGeneration(payload) {
+                    frameFlows.withLock { $0[windowID] }?.acknowledge(gen)
+                }
+            case .input:
+                if let ev = try? JSONDecoder().decode(WindowProxyWire.InputEvent.self, from: payload) {
+                    let mapped = Self.toDesktopInput(ev)
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            proxy?.windows[windowID]?.session.send(mapped)
                         }
                     }
-                case .refit:
-                    if let geom = try? JSONDecoder().decode(WindowProxyWire.Geometry.self, from: payload) {
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                guard let session = proxy?.windows[windowID]?.session else { return }
-                                let isLive = geom.live == true
-                                Task {
-                                    await session.refitWindow(
-                                        to: CGSize(width: geom.displayWidth, height: geom.displayHeight),
-                                        allowInitialFit: true,
-                                        live: isLive
-                                    )
-                                }
-                            }
-                        }
-                    }
-                case .menuRequest:
-                    if let req = try? JSONDecoder().decode(WindowProxyWire.MenuRequestDTO.self, from: payload) {
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                let target = proxy?.windows[windowID] ?? proxy?.windows.values.first
-                                target?.session.requestWindowMenu(path: req.path)
-                            }
-                        }
-                    }
-                case .menuInvoke:
-                    if let inv = try? JSONDecoder().decode(WindowProxyWire.MenuInvokeDTO.self, from: payload) {
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                let target = proxy?.windows[windowID] ?? proxy?.windows.values.first
-                                target?.session.invokeWindowMenu(path: inv.path, expectedTitle: inv.expectedTitle)
-                            }
-                        }
-                    }
-                case .pasteTrigger:
+                }
+            case .refit:
+                if let geom = try? JSONDecoder().decode(WindowProxyWire.Geometry.self, from: payload) {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
                             guard let session = proxy?.windows[windowID]?.session else { return }
+                            let isLive = geom.live == true
                             Task {
-                                if let content = try? await RemoteDesktopMacPasteSource.read() {
-                                    session.paste(content)
-                                } else {
-                                    session.send(.key(code: 9, down: true, modifiers: .command))
-                                    session.send(.key(code: 9, down: false, modifiers: .command))
-                                }
+                                await session.refitWindow(
+                                    to: CGSize(width: geom.displayWidth, height: geom.displayHeight),
+                                    allowInitialFit: true,
+                                    live: isLive
+                                )
                             }
                         }
                     }
-                case .focusChanged:
-                    if let focus = try? JSONDecoder().decode(WindowProxyWire.FocusDTO.self, from: payload) {
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                guard let proxy, !proxy.closed else { return }
-                                if focus.isKey {
-                                    proxy.activeWindowID = windowID
-                                    if let binding = proxy.windows[windowID] {
-                                        if let snap = binding.session.menuSnapshot {
-                                            let dto = WindowProxyWire.MenuSnapshotDTO(
-                                                appName: snap.appName.isEmpty ? proxy.appName : snap.appName,
-                                                path: nil,
-                                                items: snap.items.map(Self.toDTO)
-                                            )
-                                            if let data = try? JSONEncoder().encode(dto) {
-                                                proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
-                                            }
-                                        }
-                                        binding.session.requestWindowMenu(path: nil)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                case .windowVisibility:
-                    if let vis = try? JSONDecoder().decode(WindowProxyWire.WindowVisibilityDTO.self, from: payload) {
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                guard let binding = proxy?.windows[windowID], !binding.closed else { return }
-                                binding.isHiddenLocally = !vis.visible
-                                binding.applyEffectivePause()
-                            }
-                        }
-                    }
-                case .bringBackToUTerm:
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard let self, let proxy, !proxy.closed else { return }
-                            let macID = proxy.key.macID
-                            let bringBack = proxy.windows[windowID]?.onBringBack ?? proxy.defaultBringBack
-                            proxy.userClosedWindowIDs.insert(windowID)
-                            self.removeWindow(windowID: windowID, from: proxy, notifyProxy: false)
-                            bringBack(RemoteDesktopWindowID(macID: macID, windowID: windowID))
-                            NSApp.activate(ignoringOtherApps: true)
-                        }
-                    }
-                case .windowClosed:
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard let self, let proxy, !proxy.closed else { return }
-                            proxy.userClosedWindowIDs.insert(windowID)
-                            self.removeWindow(windowID: windowID, from: proxy, notifyProxy: false)
-                        }
-                    }
-                default:
-                    break
                 }
+            case .menuRequest:
+                if let req = try? JSONDecoder().decode(WindowProxyWire.MenuRequestDTO.self, from: payload) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            let target = proxy?.windows[windowID] ?? proxy?.windows.values.first
+                            target?.session.requestWindowMenu(path: req.path)
+                        }
+                    }
+                }
+            case .menuInvoke:
+                if let inv = try? JSONDecoder().decode(WindowProxyWire.MenuInvokeDTO.self, from: payload) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            let target = proxy?.windows[windowID] ?? proxy?.windows.values.first
+                            target?.session.invokeWindowMenu(path: inv.path, expectedTitle: inv.expectedTitle)
+                        }
+                    }
+                }
+            case .pasteTrigger:
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let session = proxy?.windows[windowID]?.session else { return }
+                        Task {
+                            if let content = try? await RemoteDesktopMacPasteSource.read() {
+                                session.paste(content)
+                            } else {
+                                session.send(.key(code: 9, down: true, modifiers: .command))
+                                session.send(.key(code: 9, down: false, modifiers: .command))
+                            }
+                        }
+                    }
+                }
+            case .focusChanged:
+                if let focus = try? JSONDecoder().decode(WindowProxyWire.FocusDTO.self, from: payload) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let proxy, !proxy.closed else { return }
+                            if focus.isKey {
+                                proxy.activeWindowID = windowID
+                                if let binding = proxy.windows[windowID] {
+                                    if let snap = binding.session.menuSnapshot {
+                                        let dto = WindowProxyWire.MenuSnapshotDTO(
+                                            appName: snap.appName.isEmpty ? proxy.appName : snap.appName,
+                                            path: nil,
+                                            items: snap.items.map(Self.toDTO)
+                                        )
+                                        if let data = try? JSONEncoder().encode(dto) {
+                                            proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
+                                        }
+                                    }
+                                    binding.session.requestWindowMenu(path: nil)
+                                }
+                            }
+                        }
+                    }
+                }
+            case .windowVisibility:
+                if let vis = try? JSONDecoder().decode(WindowProxyWire.WindowVisibilityDTO.self, from: payload) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let binding = proxy?.windows[windowID], !binding.closed else { return }
+                            binding.isHiddenLocally = !vis.visible
+                            binding.applyEffectivePause()
+                        }
+                    }
+                }
+            case .bringBackToUTerm:
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let proxy, !proxy.closed else { return }
+                        let macID = proxy.key.macID
+                        let bringBack = proxy.windows[windowID]?.onBringBack ?? proxy.defaultBringBack
+                        proxy.userClosedWindowIDs.insert(windowID)
+                        self.removeWindow(windowID: windowID, from: proxy, notifyProxy: false)
+                        bringBack(RemoteDesktopWindowID(macID: macID, windowID: windowID))
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                }
+            case .windowClosed:
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let proxy, !proxy.closed else { return }
+                        proxy.userClosedWindowIDs.insert(windowID)
+                        self.removeWindow(windowID: windowID, from: proxy, notifyProxy: false)
+                    }
+                }
+            default:
+                break
             }
+        }, onEnd: { [weak self, weak proxy] in
             // socketpair EOF（代理进程退出）-> 回收整个 App 代理记录与全部远端窗口流。
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, let proxy else { return }
-                    self.teardownProxy(key: proxy.key, notifyProxy: false)
+                    self.teardown(proxy)
                 }
             }
-        }
+        })
     }
 
     private func removeWindow(windowID: UInt32, from proxy: ActiveAppProxy, notifyProxy: Bool) {
@@ -879,6 +893,7 @@ final class RemoteWindowProxyHub {
         binding.session.onMenuSubmenuUpdate = nil
         binding.session.receiver.setHandlers(onImage: nil, onCursor: nil)
         binding.session.stop()
+        proxy.frameFlows.withLock { _ = $0.removeValue(forKey: windowID) }
         windowIndex.removeValue(forKey: WindowLookupKey(macID: proxy.key.macID, windowID: windowID))
         if proxy.activeWindowID == windowID {
             proxy.activeWindowID = proxy.windows.keys.first
@@ -887,15 +902,17 @@ final class RemoteWindowProxyHub {
             proxy.send(kind: .closeWindow, windowID: windowID)
         }
         if proxy.windows.isEmpty {
-            teardownProxy(key: proxy.key, notifyProxy: notifyProxy)
+            teardown(proxy)
         }
     }
 
-    private func teardownProxy(key: AppProxyKey, notifyProxy: Bool) {
-        guard let proxy = proxies.removeValue(forKey: key), !proxy.closed else { return }
+    /// 收掉一个代理进程：停掉它所有窗口的远端流、还掉连接计数，再关通道（代理进程读到 EOF 自己退出）。
+    /// 字典里只摘掉它自己（同一个键已换成别的代理时不误摘）。
+    private func teardown(_ proxy: ActiveAppProxy) {
+        guard !proxy.closed else { return }
         proxy.closed = true
-        proxy.closedFlag.withLock { $0 = true }
-        let macID = key.macID
+        if proxies[proxy.key] === proxy { proxies.removeValue(forKey: proxy.key) }
+        let macID = proxy.key.macID
         for (wid, binding) in proxy.windows {
             binding.closed = true
             binding.closedFlag.withLock { $0 = true }
@@ -905,19 +922,15 @@ final class RemoteWindowProxyHub {
             binding.session.onMenuSubmenuUpdate = nil
             binding.session.receiver.setHandlers(onImage: nil, onCursor: nil)
             binding.session.stop()
-            windowIndex.removeValue(forKey: WindowLookupKey(macID: macID, windowID: wid))
-        }
-        proxy.windows.removeAll()
-        if notifyProxy {
-            let fd = proxy.handle.fileDescriptor
-            if fd >= 0 {
-                proxy.sendQueue.async {
-                    _ = WindowProxyWire.writeFrame(fd: fd, kind: .close, windowID: 0)
-                }
+            if windowIndex[WindowLookupKey(macID: macID, windowID: wid)] == proxy.key {
+                windowIndex.removeValue(forKey: WindowLookupKey(macID: macID, windowID: wid))
             }
         }
+        proxy.windows.removeAll()
+        proxy.frameFlows.withLock { $0.removeAll() }
+        // 不再单独发 `.close`：关通道就是 EOF，代理进程对两者的处理相同；fd 由通道在读写都收尾后才关。
+        proxy.channel.shutdown()
         proxy.directory.releaseClient(macID: macID)
-        try? proxy.handle.close()
         releaseTopologySubscriptionIfUnused(macID: macID)
     }
 
@@ -976,6 +989,69 @@ final class RemoteWindowProxyHub {
         }
         let hdr = WindowProxyWire.BGRAFrameHeader(width: UInt32(width), height: UInt32(height), bytesPerRow: UInt32(bpr))
         return buf.withUnsafeBytes { hdr.encode(pixels: $0) }
+    }
+}
+/// 一个代理窗口的出帧流控：在途（发给代理进程、代理还没回 `frameDone`）最多 `maxInFlight` 帧，多出来的帧丢掉
+///（远端下一帧很快就到）。代理卡住、退出或丢了回执时，在途记录超过 `ackTimeout` 自动作废，主程序不会永远等。
+/// 回执同时说明那块表面代理已经读完：`GlobalSurfaceBridge` 只往不在途的槽里写。
+nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
+    static let maxInFlight = 2
+    static let ackTimeout: Duration = .milliseconds(250)
+
+    private struct Pending {
+        var slot: Int?
+        var sentAt: ContinuousClock.Instant
+    }
+
+    private let lock = NSLock()
+    private var lastGeneration: UInt32 = 0
+    private var pending: [UInt32: Pending] = [:]
+
+    /// 申请发一帧：有名额返回这帧的帧号，没有返回 nil（这帧丢掉）。
+    func admit() -> UInt32? {
+        lock.withLock {
+            let now = ContinuousClock.now
+            pending = pending.filter { now - $0.value.sentAt < Self.ackTimeout }
+            guard pending.count < Self.maxInFlight else { return nil }
+            lastGeneration &+= 1
+            if lastGeneration == 0 { lastGeneration = 1 }
+            pending[lastGeneration] = Pending(slot: nil, sentAt: now)
+            return lastGeneration
+        }
+    }
+
+    /// 这帧画在了哪块表面上（回执之前那块不能再写）。
+    func assign(slot: Int, to generation: UInt32) {
+        lock.withLock { pending[generation]?.slot = slot }
+    }
+
+    /// 还在途、不能写的表面槽。
+    func busySlots() -> Set<Int> {
+        lock.withLock {
+            let now = ContinuousClock.now
+            return Set(pending.values.filter { now - $0.sentAt < Self.ackTimeout }.compactMap(\.slot))
+        }
+    }
+
+    /// 代理回了 `frameDone`，或这帧根本没发出去。
+    func acknowledge(_ generation: UInt32) {
+        lock.withLock { _ = pending.removeValue(forKey: generation) }
+    }
+}
+
+/// 同一个键同时只跑一份异步工作；工作进行中再来的调用不另起，等同一个结果。
+@MainActor
+final class RemoteSingleFlight<Key: Hashable, Value: Sendable> {
+    private var running: [Key: (token: UUID, task: Task<Value, Never>)] = [:]
+
+    func run(_ key: Key, _ work: @escaping @MainActor () async -> Value) async -> Value {
+        if let entry = running[key] { return await entry.task.value }
+        let token = UUID()
+        let task = Task { @MainActor in await work() }
+        running[key] = (token, task)
+        let value = await task.value
+        if running[key]?.token == token { running[key] = nil }
+        return value
     }
 }
 #endif

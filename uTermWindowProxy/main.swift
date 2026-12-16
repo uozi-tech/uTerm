@@ -13,8 +13,8 @@ import os
 /// - 窗口最小化或被完全遮挡时上报 `.windowVisibility` 触发 `desktopPause` 节流，恢复可见立刻唤醒。
 @MainActor
 final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let controlFD: Int32 = 3
-    private let sendQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxy.tx", qos: .userInteractive)
+    nonisolated private let controlFD: Int32 = 3
+    nonisolated private let sendQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxy.tx", qos: .userInteractive)
     private let metalContext: ProxyMetalContext? = ProxyMetalContext()
     /// 供后台读线程零主线程切换直推帧到对应 `windowID` 的渲染器。
     private let presentersLock = OSAllocatedUnfairLock<[UInt32: ProxyMetalPresenter]>(initialState: [:])
@@ -41,6 +41,17 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     private var initialAppName: String
     private var initialMacName: String
     private var cascadeIndex: Int = 0
+    /// 界面文字：主程序按 uTerm 的界面语言翻好发来（`.uiStrings`），连上后第一帧就是它；之前先用源语言。
+    private var strings = WindowProxyWire.UIStrings(
+        bringBackMenu: "将当前窗口切回 uTerm",
+        quitMenu: "退出并断开此 App 投影",
+        loading: "正在加载…",
+        bringBackButton: "回到 uTerm",
+        remoteBadge: "远程控制",
+        dockBringBack: "切回 uTerm"
+    )
+    /// 是否已经装上远端 App 的菜单（装上之后收到新文字不再覆盖成兜底菜单）。
+    private var hasRemoteMenu = false
 
     init(appName: String, macName: String) {
         self.initialAppName = appName
@@ -94,6 +105,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 
         let presenter = metalContext.map { ProxyMetalPresenter(context: $0, windowID: windowID) }
         if let presenter {
+            presenter.setFrameConsumedHandler { [weak self] generation in
+                self?.send(kind: .frameDone, windowID: windowID, payload: WindowProxyWire.encodeGeneration(generation))
+            }
             presentersLock.withLock { $0[windowID] = presenter }
         }
 
@@ -104,6 +118,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             spec: spec,
             cascadeOffset: CGFloat((cascadeIndex % 6) * 28),
             presenter: presenter,
+            strings: strings,
             onInput: { [weak self] input in
                 guard let data = try? JSONEncoder().encode(input) else { return }
                 self?.send(kind: .input, windowID: windowID, payload: data)
@@ -344,10 +359,10 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         header.isEnabled = false
         sub.addItem(header)
         sub.addItem(.separator())
-        let back = NSMenuItem(title: "将当前窗口切回 uTerm", action: #selector(handleBringBackMenu), keyEquivalent: "")
+        let back = NSMenuItem(title: strings.bringBackMenu, action: #selector(handleBringBackMenu), keyEquivalent: "")
         back.target = self
         sub.addItem(back)
-        let quit = NSMenuItem(title: "退出并断开此 App 投影", action: #selector(handleQuitMenu), keyEquivalent: "q")
+        let quit = NSMenuItem(title: strings.quitMenu, action: #selector(handleQuitMenu), keyEquivalent: "q")
         quit.target = self
         sub.addItem(quit)
         appItem.submenu = sub
@@ -369,10 +384,14 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         pathByMenu.removeAll()
         requestedSubmenus.removeAll()
         fileMenuPath = nil
+        hasRemoteMenu = true
 
         let macName = currentMacName
         let root = NSMenu(title: "MainMenu")
         root.autoenablesItems = false
+        // 不按标题认「文件」「窗口」菜单（标题随远端 App 的语言变）：文件菜单是 App 菜单后面那个；
+        // 窗口菜单认里面有 ⌘M（最小化）的那个，子菜单还没加载时取倒数第二个（最后一个照例是帮助）。
+        let windowsMenuIndex = Self.windowsMenuIndex(in: snapshot.items)
         var detectedWindowsMenu: NSMenu?
         var fileTopItem: WindowProxyWire.MenuItemDTO?
         for (index, top) in snapshot.items.enumerated() {
@@ -391,15 +410,16 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                 let header = NSMenuItem(title: "uTerm · \(macName)", action: nil, keyEquivalent: "")
                 header.isEnabled = false
                 sub.addItem(header)
-                let back = NSMenuItem(title: "将当前窗口切回 uTerm", action: #selector(handleBringBackMenu), keyEquivalent: "")
+                let back = NSMenuItem(title: strings.bringBackMenu, action: #selector(handleBringBackMenu), keyEquivalent: "")
                 back.target = self
                 sub.addItem(back)
-                let quit = NSMenuItem(title: "退出并断开此 App 投影", action: #selector(handleQuitMenu), keyEquivalent: "")
+                let quit = NSMenuItem(title: strings.quitMenu, action: #selector(handleQuitMenu), keyEquivalent: "")
                 quit.target = self
                 sub.addItem(quit)
-            } else if index == 1 || title == "File" || title == "文件" || title == "檔案" {
-                if fileTopItem == nil { fileTopItem = top }
-            } else if title == "Window" || title == "窗口" || title == "視窗" {
+            } else if index == 1 {
+                fileTopItem = top
+            }
+            if index == windowsMenuIndex {
                 detectedWindowsMenu = sub
             }
             barItem.submenu = sub
@@ -426,21 +446,36 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
     }
 
+    /// 菜单项快捷键的修饰位（与 `populateMenu` 同一套）：1 = ⇧、2 = ⌥、4 = ⌃、8 = ⌘。
+    private static let shiftBit: UInt32 = 1, optionBit: UInt32 = 2, controlBit: UInt32 = 4, commandBit: UInt32 = 8
+
+    /// 文件菜单里放进 Dock 右键菜单的新建动作：按快捷键认 ⌘N（新建窗口 / 文稿）和 ⇧⌘N（无痕 / 隐私窗口、新建文件夹），
+    /// 不看标题，任何语言的远端 App 都一样。
     private static func extractDockActions(from items: [WindowProxyWire.MenuItemDTO]) -> [WindowProxyWire.MenuItemDTO] {
-        let keywords = ["窗口", "視窗", "window", "无痕", "無痕", "incognito", "private", "隐私", "隱私", "新文稿", "new document"]
         var picked: [WindowProxyWire.MenuItemDTO] = []
         for item in items where !item.isSeparator && !item.hasSubmenu && item.enabled {
-            let lower = item.title.lowercased()
-            if lower.contains("关闭") || lower.contains("關閉") || lower.contains("close")
-                || lower.contains("最小化") || lower.contains("minimize") {
-                continue
-            }
-            if keywords.contains(where: { lower.contains($0) }) {
+            guard item.keyEquivalent?.lowercased() == "n" else { continue }
+            let mods = item.modifiers & (shiftBit | optionBit | controlBit | commandBit)
+            if mods == commandBit || mods == commandBit | shiftBit {
                 picked.append(item)
                 if picked.count >= 4 { break }
             }
         }
         return picked
+    }
+
+    /// 顶层菜单里哪一个是「窗口」菜单。
+    private static func windowsMenuIndex(in items: [WindowProxyWire.MenuItemDTO]) -> Int? {
+        if let index = items.firstIndex(where: { top in
+            (top.children ?? []).contains { item in
+                item.keyEquivalent?.lowercased() == "m"
+                    && item.modifiers & (shiftBit | optionBit | controlBit | commandBit) == commandBit
+            }
+        }) {
+            return index
+        }
+        let loaded = items.contains { !($0.children ?? []).isEmpty }
+        return !loaded && items.count >= 4 ? items.count - 2 : nil
     }
 
     /// 镜像原生 Dock 右键菜单：顶部列出该远端 App 所有打开的窗口（当前焦点打 ✓），
@@ -471,7 +506,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
 
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let back = NSMenuItem(title: "切回 uTerm（\(currentMacName)）", action: #selector(handleBringBackMenu), keyEquivalent: "")
+        let back = NSMenuItem(title: strings.dockBringBack, action: #selector(handleBringBackMenu), keyEquivalent: "")
         back.target = self
         menu.addItem(back)
         return menu
@@ -523,7 +558,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     private func registerLazy(_ menu: NSMenu, path: [Int]) {
         submenuByPath[path] = menu
         pathByMenu[ObjectIdentifier(menu)] = path
-        let placeholder = NSMenuItem(title: "正在加载…", action: nil, keyEquivalent: "")
+        let placeholder = NSMenuItem(title: strings.loading, action: nil, keyEquivalent: "")
         placeholder.isEnabled = false
         menu.addItem(placeholder)
     }
@@ -556,7 +591,8 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     // MARK: - 匿名 socketpair 收发
 
-    private func send(kind: WindowProxyWire.Kind, windowID: UInt32 = 0, payload: Data = Data()) {
+    /// 任何线程都能调（GPU 完成回调里回 `frameDone`）：只用到常量 fd 与串行发送队列。
+    nonisolated private func send(kind: WindowProxyWire.Kind, windowID: UInt32 = 0, payload: Data = Data()) {
         let fd = controlFD
         sendQueue.async {
             _ = WindowProxyWire.writeFrame(fd: fd, kind: kind, windowID: windowID, payload: payload)
@@ -571,10 +607,15 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                 switch kind {
                 case .frameSurface:
                     if let hdr = WindowProxyWire.SurfaceFrameHeader.decode(payload) {
-                        let presenter = presentersLock.withLock { $0[windowID] }
-                        presenter?.presentSurface(surfaceID: hdr.surfaceID,
-                                                  width: Int(hdr.width), height: Int(hdr.height),
-                                                  pixelFormat: hdr.pixelFormat)
+                        if let presenter = presentersLock.withLock({ $0[windowID] }) {
+                            presenter.presentSurface(surfaceID: hdr.surfaceID,
+                                                     width: Int(hdr.width), height: Int(hdr.height),
+                                                     pixelFormat: hdr.pixelFormat, generation: hdr.generation)
+                        } else {
+                            // 窗口已关或还没开：这帧不会被读，马上还给主程序。
+                            self?.send(kind: .frameDone, windowID: windowID,
+                                       payload: WindowProxyWire.encodeGeneration(hdr.generation))
+                        }
                     }
                 case .frameBGRA:
                     if let (hdr, bytes) = WindowProxyWire.BGRAFrameHeader.decode(payload) {
@@ -624,6 +665,10 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                     if let snap = try? JSONDecoder().decode(WindowProxyWire.MenuSnapshotDTO.self, from: payload) {
                         DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyMenuSnapshot(snap) } }
                     }
+                case .uiStrings:
+                    if let strings = try? JSONDecoder().decode(WindowProxyWire.UIStrings.self, from: payload) {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyStrings(strings) } }
+                    }
                 case .cursorImage:
                     if let cur = try? JSONDecoder().decode(WindowProxyWire.Cursor.self, from: payload) {
                         DispatchQueue.main.async { MainActor.assumeIsolated { self?.windows[windowID]?.canvasView.applyCursor(cur) } }
@@ -646,6 +691,17 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                     NSApp.terminate(nil)
                 }
             }
+        }
+    }
+
+    private func applyStrings(_ newStrings: WindowProxyWire.UIStrings) {
+        guard newStrings != strings else { return }
+        strings = newStrings
+        if !hasRemoteMenu {
+            installFallbackMenu(appName: currentAppName, macName: currentMacName)
+        }
+        for (_, ctrl) in windows {
+            ctrl.canvasView.applyStrings(newStrings)
         }
     }
 
@@ -707,6 +763,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          spec: WindowProxyWire.WindowOpenDTO,
          cascadeOffset: CGFloat,
          presenter: ProxyMetalPresenter?,
+         strings: WindowProxyWire.UIStrings,
          onInput: @escaping (WindowProxyWire.InputEvent) -> Void,
          onPaste: @escaping () -> Void,
          onBringBack: @escaping () -> Void,
@@ -741,7 +798,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         win.minSize = NSSize(width: 240, height: 180)
         self.window = win
 
-        let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText)
+        let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText, strings: strings)
         view.onInput = onInput
         view.onPaste = onPaste
         view.onBringBack = onBringBack
@@ -952,6 +1009,9 @@ final class ProxyCanvasView: NSView {
     // 顶部悬浮控制药丸（纯 AutoLayout 定位，彻底消除 frame 与约束冲突）
     private let hoverPill = NSVisualEffectView()
     private let pillLabel = NSTextField(labelWithString: "")
+    private let bringBackButton = NSButton(title: "", target: nil, action: nil)
+    private var strings: WindowProxyWire.UIStrings
+    private var badge: (macName: String, isRDMA: Bool, linkGbps: Int?) = ("", false, nil)
     private var pillHideTimer: Timer?
 
     var onInput: (WindowProxyWire.InputEvent) -> Void = { _ in }
@@ -962,8 +1022,9 @@ final class ProxyCanvasView: NSView {
     var onMinimize: () -> Void = {}
     var onZoom: () -> Void = {}
 
-    init(presenter: ProxyMetalPresenter?, initialTitle: String) {
+    init(presenter: ProxyMetalPresenter?, initialTitle: String, strings: WindowProxyWire.UIStrings) {
         self.presenter = presenter
+        self.strings = strings
         super.init(frame: .zero)
         let root = CALayer()
         // 首帧到达前保持深色不透明圆角底，窗口一弹出来立刻肉眼可见；首帧渲染后切透明，避免底色在圆角边缘渗出黑边。
@@ -1086,7 +1147,10 @@ final class ProxyCanvasView: NSView {
         pillLabel.textColor = .white.withAlphaComponent(0.92)
         pillLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        let backBtn = NSButton(title: "回 uTerm", target: self, action: #selector(didTapBringBack))
+        let backBtn = bringBackButton
+        backBtn.title = strings.bringBackButton
+        backBtn.target = self
+        backBtn.action = #selector(didTapBringBack)
         backBtn.bezelStyle = .inline
         backBtn.font = .systemFont(ofSize: 10.5, weight: .medium)
         backBtn.isBordered = false
@@ -1117,8 +1181,15 @@ final class ProxyCanvasView: NSView {
     }
 
     func updateBadge(macName: String, isRDMA: Bool, linkGbps: Int?) {
-        let tag = isRDMA ? (linkGbps.map { "⚡ \($0)G RDMA" } ?? "⚡ RDMA") : "远控"
+        badge = (macName, isRDMA, linkGbps)
+        let tag = isRDMA ? (linkGbps.map { "⚡ \($0)G RDMA" } ?? "⚡ RDMA") : strings.remoteBadge
         pillLabel.stringValue = "\(macName) · \(tag)"
+    }
+
+    func applyStrings(_ newStrings: WindowProxyWire.UIStrings) {
+        strings = newStrings
+        bringBackButton.title = newStrings.bringBackButton
+        updateBadge(macName: badge.macName, isRDMA: badge.isRDMA, linkGbps: badge.linkGbps)
     }
 
     @objc private func didTapBringBack() { onBringBack() }
@@ -1586,8 +1657,19 @@ private func argValue(_ flag: String) -> String? {
     return args[idx + 1]
 }
 
+/// 从壳（`~/Library/Caches/…/ProxyShims/<App>.app`）启动时，对壳里的占用标记加共享锁直到进程退出：
+/// 辅助程序清理旧壳时拿不到排他锁就知道有进程在用、不删（见 `ShellAgentServer.windowProxyShimInUseFile`）。
+/// 从包里直接启动时没有这个文件，什么都不做。fd 故意不关，进程退出时锁随之释放。
+private func holdShimInUseLock() {
+    let marker = Bundle.main.bundleURL.appendingPathComponent("Contents/.in-use").path
+    let fd = open(marker, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { return }
+    _ = flock(fd, LOCK_SH)
+}
+
 @MainActor
 private func runProxyApp() {
+    holdShimInUseLock()
     let appName = argValue("--app") ?? "Remote App"
     let macName = argValue("--mac") ?? "Mac"
     let app = NSApplication.shared

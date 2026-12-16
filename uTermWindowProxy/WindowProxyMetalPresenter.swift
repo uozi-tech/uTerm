@@ -75,6 +75,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     private var onFirstFrameHandler: (@Sendable () -> Void)?
     private var onTitlebarColorHandler: (@Sendable (CGFloat, CGFloat, CGFloat) -> Void)?
     private var onFrameSizeHandler: (@Sendable (CGSize) -> Void)?
+    private var onFrameConsumedHandler: (@Sendable (UInt32) -> Void)?
     private var lastReportedFrameSize = CGSize.zero
     private var lastColorSampleNanos: UInt64 = 0
     private var lastSampledRGB: (Int, Int, Int)?
@@ -82,6 +83,9 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     // 仅在 renderQueue 访问
     private var cachedSurfaces: [UInt32: IOSurfaceRef] = [:]
     private var latestFrame: PendingFrame?
+    /// 最新那帧表面的帧号，还没回 `frameDone`。主程序在回执前不会改写那块表面；回执之后 `latestFrame`
+    /// 仍可能被重放（改尺寸），那时读到的是同一窗口更新的画面，不会是别的东西。
+    private var unackedGeneration: UInt32?
     private var needsReplay = false
     private var retryCount = 0
     private var intermediateTex: MTLTexture?
@@ -121,6 +125,18 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         lock.withLock { onFrameSizeHandler = handler }
     }
 
+    /// 一帧表面用完（GPU 读完，或被更新的帧顶替、不会再读）时回调，参数是帧号。在任意线程上调用。
+    func setFrameConsumedHandler(_ handler: (@Sendable (UInt32) -> Void)?) {
+        lock.withLock { onFrameConsumedHandler = handler }
+    }
+
+    /// 仅在 renderQueue 上调用：把还没回执的那帧还回去。
+    private func releaseUnackedOnQueue() {
+        guard let generation = unackedGeneration else { return }
+        unackedGeneration = nil
+        lock.withLock { onFrameConsumedHandler }?(generation)
+    }
+
     /// 视图已挂进可见 `NSWindow` 且完成首次布局时调用，立即补绘此前缓冲的首帧。
     func notifyReady(targetPixels: CGSize) {
         let rounded = CGSize(width: max(0, targetPixels.width.rounded()), height: max(0, targetPixels.height.rounded()))
@@ -148,9 +164,12 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         notifyReady(targetPixels: size)
     }
 
-    func presentSurface(surfaceID: UInt32, width: Int, height: Int, pixelFormat: OSType) {
+    func presentSurface(surfaceID: UInt32, width: Int, height: Int, pixelFormat: OSType, generation: UInt32) {
         renderQueue.async { [weak self] in
             guard let self else { return }
+            // 上一帧还没画就被顶替：它的表面不会再读，先还回去。
+            self.releaseUnackedOnQueue()
+            self.unackedGeneration = generation
             self.latestFrame = .surface(surfaceID: surfaceID, width: width, height: height, pixelFormat: pixelFormat)
             self.needsReplay = true
             self.retryCount = 0
@@ -161,6 +180,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     func presentBGRA(width: Int, height: Int, bytesPerRow: Int, data: Data) {
         renderQueue.async { [weak self] in
             guard let self else { return }
+            self.releaseUnackedOnQueue()
             self.latestFrame = .bgra(width: width, height: height, bytesPerRow: bytesPerRow, data: data)
             self.needsReplay = true
             self.retryCount = 0
@@ -171,6 +191,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     func invalidate() {
         renderQueue.async { [weak self] in
             guard let self else { return }
+            self.releaseUnackedOnQueue()
             self.latestFrame = nil
             self.needsReplay = false
             self.cachedSurfaces.removeAll()
@@ -195,7 +216,9 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         switch pixelFormat {
         case kCVPixelFormatType_ARGB2101010LEPacked: mtlFmt = .bgr10a2Unorm
         case kCVPixelFormatType_32BGRA: mtlFmt = .bgra8Unorm
-        default: return
+        default:
+            releaseUnackedOnQueue()
+            return
         }
         let surface: IOSurfaceRef
         if let existing = cachedSurfaces[surfaceID] {
@@ -205,6 +228,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             cachedSurfaces[surfaceID] = lookedUp
             surface = lookedUp
         } else {
+            releaseUnackedOnQueue()
             return
         }
 
@@ -421,6 +445,12 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             blit.endEncoding()
         }
         cmd.present(drawable)
+        if let generation = unackedGeneration {
+            // GPU 读完源表面才回执：之后主程序可以往那块表面里写下一帧。
+            unackedGeneration = nil
+            let consumed = lock.withLock { onFrameConsumedHandler }
+            cmd.addCompletedHandler { _ in consumed?(generation) }
+        }
         cmd.commit()
         needsReplay = false
         retryCount = 0

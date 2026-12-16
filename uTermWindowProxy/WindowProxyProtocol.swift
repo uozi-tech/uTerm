@@ -32,6 +32,9 @@ nonisolated enum WindowProxyWire {
         case focusWindow = 0x0A
         /// 远端窗口拓扑状态变更（标题、最小化态、尺寸同步，按 `windowID` 路由）。
         case windowState = 0x0B
+        /// 代理进程自己画的界面文字（菜单、悬浮条、Dock 菜单），由主程序按 uTerm 的界面语言翻好发来（`UIStrings`）。
+        /// 代理进程不带文案目录：它的语言要跟 uTerm 的「设置 › 外观 › 语言」走，而不是系统语言。
+        case uiStrings = 0x0C
 
         // Proxy -> uTerm
         /// 键鼠输入（按 `windowID` 路由到对应窗口流）。
@@ -52,6 +55,9 @@ nonisolated enum WindowProxyWire {
         case focusChanged = 0x18
         /// 窗口最小化或被完全遮挡时的可见性变更（携带 `windowID`，驱动 `desktopPause` 节流与唤醒）。
         case windowVisibility = 0x19
+        /// 一帧 `frameSurface` 已用完（GPU 读完源表面，或被更新的帧顶替、不会再读）：载荷是该帧头里的
+        /// `generation`（4 字节小端）。主程序据此复用自己的表面、放行下一帧（见 `WindowProxyFrameFlow`）。
+        case frameDone = 0x1A
     }
 
     static let headerBytes = 12
@@ -67,6 +73,35 @@ nonisolated enum WindowProxyWire {
         var isRDMA: Bool
         var rdmaLinkGbps: Int?
         var canControl: Bool
+    }
+
+    /// 代理进程界面上的文字（主程序翻好再发，见 `Kind.uiStrings`）。
+    struct UIStrings: Codable, Equatable, Sendable {
+        /// App 菜单里「把当前窗口切回 uTerm」。
+        var bringBackMenu: String
+        /// App 菜单里的退出项（只结束这个 App 的投影，不影响远端 App）。
+        var quitMenu: String
+        /// 懒加载子菜单的占位项。
+        var loading: String
+        /// 顶部悬浮条上的「回 uTerm」按钮。
+        var bringBackButton: String
+        /// 没走雷电 RDMA 时悬浮条上的通道标记。
+        var remoteBadge: String
+        /// Dock 右键菜单最后一项（已带上 Mac 名）。
+        var dockBringBack: String
+    }
+
+    /// `frameDone` 的载荷：帧号（小端 4 字节）。
+    static func encodeGeneration(_ generation: UInt32) -> Data {
+        var value = generation.littleEndian
+        return withUnsafeBytes(of: &value) { Data($0) }
+    }
+
+    static func decodeGeneration(_ data: Data) -> UInt32? {
+        guard data.count >= 4 else { return nil }
+        var value: UInt32 = 0
+        _ = withUnsafeMutableBytes(of: &value) { data.copyBytes(to: $0, from: data.startIndex..<(data.startIndex + 4)) }
+        return UInt32(littleEndian: value)
     }
 
     struct WindowOpenDTO: Codable, Equatable, Sendable {
