@@ -197,9 +197,14 @@ struct RemoteMacsPane: View {
         }
     }
 
-    /// 列表行与详情共用的一行状态：「在线 · 局域网」「在线 · 公网」「不在线」；没配对的是「局域网 · 未配对」。
+    /// 详情页使用的一行状态：「在线 · 局域网」「在线 · 公网」「不在线」；没配对的是「局域网 · 未配对」。
     static func status(of mac: RemoteMacDirectory.Mac) -> String {
         mac.reachabilityLabel(.status)
+    }
+
+    /// 列表行副标题：头像右下角已有在线圆点，不再重复写「在线 ·」，只写路径（如「局域网」「公网」「雷电 RDMA · 80G」）。
+    static func rowSubtitle(of mac: RemoteMacDirectory.Mac) -> String {
+        mac.source == .nearby ? mac.reachabilityLabel(.status) : mac.reachabilityLabel(.path)
     }
 
     /// 状态点的颜色：在线绿、没配对强调色、不在线灰。
@@ -264,7 +269,7 @@ private struct RemoteMacRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 HStack(spacing: 4) {
-                    Text(RemoteMacsPane.status(of: mac))
+                    Text(RemoteMacsPane.rowSubtitle(of: mac))
                         .font(.system(size: 12))
                         .foregroundStyle(UD.text3)
                         .lineLimit(1)
