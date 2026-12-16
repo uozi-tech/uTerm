@@ -726,6 +726,15 @@ final class FakeDesktopMac {
     var windows: [(id: UInt32, app: String, title: String, bounds: CGRect)] = []
     /// 假装的 App 图标（键是 App 名）。
     var windowIcons: [String: Data] = [:]
+    /// 装着的 App、假装的图标（键是 App 的 id）。
+    var apps: [RemoteDesktopApp] = []
+    var appIcons: [String: Data] = [:]
+    /// 打开某个 App 时出来的窗口；没写的 App 打开后没有窗口。
+    var windowsOnLaunch: [String: (id: UInt32, app: String, title: String, bounds: CGRect)] = [:]
+    /// 设了就让打开 App 失败。
+    var launchFailure: (any Error)?
+    /// 每次打开的 App 和要不要激活（按顺序）。
+    private(set) var launchedApps: [(id: String, activate: Bool)] = []
     /// 每次开流采的是哪个窗口（nil = 整块显示器）。
     private(set) var openedWindows: [UInt32?] = []
     /// 被提到最前的窗口（按顺序）。
@@ -849,6 +858,17 @@ final class FakeDesktopMac {
                 }
             },
             listWindowIcons: { [weak self] in self?.windowIcons ?? [:] },
+            listApps: { [weak self] in self?.apps ?? [] },
+            appIcons: { [weak self] ids in (self?.appIcons ?? [:]).filter { ids.contains($0.key) } },
+            launchApp: { [weak self] id, activate in
+                guard let self else { return nil }
+                self.launchedApps.append((id, activate))
+                if let failure = self.launchFailure { throw failure }
+                guard let window = self.windowsOnLaunch[id] else { return nil }
+                self.windows.insert(window, at: 0)
+                return RemoteDesktopWindowSummary(id: window.id, app: window.app, title: window.title,
+                                                  width: window.bounds.width, height: window.bounds.height)
+            },
             window: { [weak self] id in
                 guard let self, let window = self.windows.first(where: { $0.id == id }) else { return nil }
                 let display = RemoteDesktopDisplay(id: self.display.id, bounds: window.bounds,

@@ -340,6 +340,11 @@ struct RemoteDesktopContent: View {
     @State private var windowIcons = RemoteDesktopWindowIcons()
     /// 弹层里换到「窗口选项」那一页（点齿轮进、点返回出）。
     @State private var showingWindowOptions = false
+    /// 「打开 App」面板；nil = 没开着。
+    @State private var appLauncher: RemoteAppLauncher?
+    @State private var appLaunchTask: Task<Void, Never>?
+    /// 面板收起时把键盘焦点还给画布，接着打字就进那台 Mac。
+    @State private var canvasFocusToken = 0
     /// 放大镜：点一下换一档（画布自己记倍数，这里只留着给按钮高亮）。
     @State private var zoomStepToken = 0
     @State private var zoomLevel: CGFloat = 1
@@ -363,10 +368,12 @@ struct RemoteDesktopContent: View {
                              seconds: 6)
                     },
                     zoomStepToken: zoomStepToken,
+                    focusToken: canvasFocusToken,
                     onZoomChanged: { zoomLevel = $0 })
                 stateOverlay
                 lockOverlay
                 authPromptOverlay
+                appLauncherOverlay
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 canvasSize = size
@@ -527,6 +534,11 @@ struct RemoteDesktopContent: View {
                     }
                     .popover(isPresented: $pickingWindow, arrowEdge: .bottom) { windowPicker }
                 }
+                if session.supportsApps {
+                    barButton("square.grid.2x2", active: appLauncher != nil, help: String(localized: "打开 App")) {
+                        if appLauncher == nil { openAppLauncher() } else { closeAppLauncher() }
+                    }
+                }
                 if session.canControl {
                     barButton("command", active: sendSystemShortcuts,
                               help: sendSystemShortcuts
@@ -657,6 +669,9 @@ struct RemoteDesktopContent: View {
                 showingWindowOptions = true
             }
         }
+        if session.supportsApps {
+            windowRow(title: String(localized: "打开 App"), detail: nil, selected: false) { openAppLauncher() }
+        }
         if RemoteDesktopWindowGrouping.needsSearch(windowChoices) {
             UDSearchField(text: $windowQuery, placeholder: String(localized: "搜索 App 或窗口"), showsHotkeyChip: false)
                 .padding(.horizontal, 4).padding(.top, 6)
@@ -715,6 +730,49 @@ struct RemoteDesktopContent: View {
             }
             .font(UD.font(11.5)).foregroundStyle(.white.opacity(0.65))
             .padding(.horizontal, 8).padding(.vertical, 8)
+        }
+    }
+
+    // MARK: - 打开 App
+
+    /// 盖在画面上的「打开 App」面板；点面板外面收起。画面停了（断线、锁屏后失去控制）也收起。
+    @ViewBuilder private var appLauncherOverlay: some View {
+        if let appLauncher {
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.25)
+                    .contentShape(Rectangle())
+                    .onTapGesture { closeAppLauncher() }
+                RemoteAppLauncherPanel(launcher: appLauncher, onChoose: openApp, onClose: closeAppLauncher)
+                    .padding(.horizontal, 20)
+                    .padding(.top, max(20, min(90, canvasSize.height * 0.12)))
+                    .padding(.bottom, 20)
+            }
+            .onChange(of: session.supportsApps && session.state == .streaming) { _, usable in
+                if !usable { closeAppLauncher() }
+            }
+        }
+    }
+
+    private func openAppLauncher() {
+        pickingWindow = false
+        appLauncher = RemoteAppLauncher(client: client)
+    }
+
+    private func closeAppLauncher() {
+        appLaunchTask?.cancel()
+        appLaunchTask = nil
+        appLauncher = nil
+        canvasFocusToken += 1
+    }
+
+    /// 打开选中的 App，窗口出来后改成只看它。等窗口的时候收起面板 = 不换过去（App 照样在那台 Mac 上开着）。
+    private func openApp(_ app: RemoteDesktopApp) {
+        guard let appLauncher, appLauncher.launching == nil else { return }
+        appLaunchTask = Task {
+            let window = await appLauncher.launch(app, activate: !independentWindowInput)
+            guard !Task.isCancelled, let window else { return }
+            closeAppLauncher()
+            chooseWindow(window.id)
         }
     }
 

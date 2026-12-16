@@ -43,6 +43,13 @@ struct RemoteDesktopWindowPicker: View {
                     } label: {
                         Text("窗口选项").foregroundStyle(M.text)
                     }
+                    if session.supportsApps {
+                        NavigationLink {
+                            RemoteAppLauncherPage(client: session.client) { choose($0) }
+                        } label: {
+                            Text("打开 App").foregroundStyle(M.text)
+                        }
+                    }
                 }
                 .listRowBackground(M.card)
                 RemoteWindowGroupSections(windows: windows, query: query, selectedID: session.windowID,

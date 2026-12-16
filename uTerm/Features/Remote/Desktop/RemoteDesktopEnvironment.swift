@@ -49,6 +49,13 @@ struct RemoteDesktopEnvironment {
     var listWindows: @MainActor () -> [RemoteDesktopWindowSummary] = { [] }
     /// 这些窗口所属 App 的图标（PNG），键是 App 名。只在主控端要图标时才调。
     var listWindowIcons: @MainActor () -> [String: Data] = { [:] }
+    /// 装着的 App（不含图标）。扫盘在后台线程做。
+    var listApps: @MainActor () async -> [RemoteDesktopApp] = { [] }
+    /// 这几个 App 的图标（PNG），键是 `RemoteDesktopApp.id`。
+    var appIcons: @MainActor (_ ids: [String]) async -> [String: Data] = { _ in [:] }
+    /// 打开一个 App 并等它的窗口出来；打开了但没有窗口返回 nil，打不开抛错。
+    var launchApp: @MainActor (_ id: String, _ activate: Bool) async throws -> RemoteDesktopWindowSummary?
+        = { _, _ in nil }
     /// 只看一个窗口时的采集目标（把窗口当成一块「显示器」，`windowID` 不为 nil）和窗口标题。窗口没了返回 nil。
     var window: @MainActor (_ id: UInt32) -> (display: RemoteDesktopDisplay, title: String)? = { _ in nil }
     /// 把窗口提到最前（要「辅助功能」授权）。点击只会落到最上面的窗口上，被盖住的窗口点不到。
@@ -137,6 +144,9 @@ struct RemoteDesktopEnvironment {
             listDisplays: { RemoteDesktopEnvironment.activeDisplays() },
             listWindows: { RemoteDesktopWindows.list() },
             listWindowIcons: { RemoteDesktopWindows.appIcons() },
+            listApps: { await RemoteDesktopApps.list() },
+            appIcons: { ids in await RemoteDesktopApps.icons(for: ids) },
+            launchApp: { id, activate in try await RemoteDesktopApps.launch(id: id, activate: activate) },
             window: { id in
                 RemoteDesktopWindows.target(id: id).map { ($0.display, $0.entry.title.isEmpty ? $0.entry.app : $0.entry.title) }
             },

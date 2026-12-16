@@ -426,6 +426,9 @@ final class RemoteDesktopSession {
     /// 那台 Mac 的 uTerm 支不支持只看一个窗口。
     var supportsWindows: Bool { client.supportsDesktopWindows }
 
+    /// 能不能在那台 Mac 上打开别的 App：它认得这个请求，而且这边控制得了它（只能看时不行）。
+    var supportsApps: Bool { client.supportsDesktopApps && supportsWindows && canControl }
+
     /// 画面放大了，此刻只看得见这一块（归一化，相对被看的那块显示器或窗口）；nil = 没放大。Mac 改成只取这一块、
     /// 按原生像素给，放大后的字才是锐的。和上次发的一样就不重发；流重开后自动补发。老 Mac 不支持，什么都不做。
     func requestRegion(_ visible: RemoteDesktopRegion?) {

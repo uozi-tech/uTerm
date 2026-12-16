@@ -16,5 +16,11 @@
 	<array>
 		<string>com.apple.axserver</string>
 	</array>
+	<!-- 窗口模式里的「打开 App」：列出并打开装在「~/应用程序」里的 App（RemoteDesktopApps）。沙盒默认读得到
+	     /Applications 与 /System/Applications，读不到用户目录下的这个（2026-12-16 探针：报 257）。 -->
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+	<array>
+		<string>/Applications/</string>
+	</array>
 </dict>
 </plist>

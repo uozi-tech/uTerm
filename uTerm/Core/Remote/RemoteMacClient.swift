@@ -382,6 +382,8 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var imageWaiters: [UUID: CheckedContinuation<RemoteTerminalImageResult, Error>] = [:]
     @ObservationIgnored private var vouchWaiters: [UUID: CheckedContinuation<RemoteVouchResult, Error>] = [:]
     @ObservationIgnored private var windowListWaiters: [UUID: CheckedContinuation<RemoteDesktopWindowList, Error>] = [:]
+    @ObservationIgnored private var appListWaiters: [UUID: CheckedContinuation<RemoteDesktopAppList, Error>] = [:]
+    @ObservationIgnored private var appLaunchWaiters: [UUID: CheckedContinuation<RemoteDesktopAppLaunchResult, Error>] = [:]
     @ObservationIgnored private var revokeWaiters: [UUID: CheckedContinuation<RemoteSiblingRevokeResult, Error>] = [:]
     /// 程序的屏幕会话（computer use）：等开好的、等回复的，和此刻开着的会话通道。
     @ObservationIgnored private var computerUseOpenWaiters: [UUID: CheckedContinuation<(UInt32, RemoteComputerUseInfo), Error>] = [:]
@@ -932,6 +934,10 @@ final class RemoteMacClient: Identifiable {
         vouchWaiters.removeAll()
         for (_, waiter) in windowListWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         windowListWaiters.removeAll()
+        for (_, waiter) in appListWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
+        appListWaiters.removeAll()
+        for (_, waiter) in appLaunchWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
+        appLaunchWaiters.removeAll()
         for (_, waiter) in revokeWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         revokeWaiters.removeAll()
         for (_, waiter) in computerUseOpenWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
@@ -1085,6 +1091,14 @@ final class RemoteMacClient: Identifiable {
             guard let list = try? RemoteJSON.decode(RemoteDesktopWindowList.self, from: message.payload),
                   let waiter = windowListWaiters.removeValue(forKey: list.requestID) else { return }
             waiter.resume(returning: list)
+        case .desktopAppList:
+            guard let list = try? RemoteJSON.decode(RemoteDesktopAppList.self, from: message.payload),
+                  let waiter = appListWaiters.removeValue(forKey: list.requestID) else { return }
+            waiter.resume(returning: list)
+        case .desktopAppLaunchResult:
+            guard let result = try? RemoteJSON.decode(RemoteDesktopAppLaunchResult.self, from: message.payload),
+                  let waiter = appLaunchWaiters.removeValue(forKey: result.requestID) else { return }
+            waiter.resume(returning: result)
         case .revokeSiblingResult:
             guard let result = try? RemoteJSON.decode(RemoteSiblingRevokeResult.self, from: message.payload),
                   let waiter = revokeWaiters.removeValue(forKey: result.requestID) else { return }
@@ -1389,6 +1403,46 @@ final class RemoteMacClient: Identifiable {
             windowListWaiters[request.requestID] = continuation
             link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
         }
+    }
+
+    /// 能不能列出那台 Mac 装着的 App 并打开一个（老 Mac 收到 `desktopApps` 会断开整条连接）。
+    var supportsDesktopApps: Bool { macFeatures.contains(RemoteFeature.desktopApps) }
+
+    /// 那台 Mac 上装着的 App（不含图标）。列不出来（没开远程桌面）不算错误，看结果里的 `message`。
+    func desktopApps() async throws -> RemoteDesktopAppList {
+        try await requestApps(RemoteDesktopAppsRequest(requestID: UUID()))
+    }
+
+    /// 其中几个 App 的图标（PNG），键是 `RemoteDesktopApp.id`。一次最多 `RemoteDesktopAppsRequest.iconBatch` 个。
+    func desktopAppIcons(_ ids: [String]) async throws -> [String: Data] {
+        try await requestApps(RemoteDesktopAppsRequest(requestID: UUID(), iconsFor: ids)).icons ?? [:]
+    }
+
+    /// 打开那台 Mac 上的一个 App，等它的窗口出来（最多十几秒）。
+    func launchDesktopApp(_ id: String, activate: Bool) async throws -> RemoteDesktopAppLaunchResult {
+        let link = try await appsLink()
+        let request = RemoteDesktopAppLaunchRequest(requestID: UUID(), id: id, activate: activate)
+        return try await withCheckedThrowingContinuation { continuation in
+            appLaunchWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.desktopAppLaunch, payload: RemoteJSON.encode(request)))
+        }
+    }
+
+    private func requestApps(_ request: RemoteDesktopAppsRequest) async throws -> RemoteDesktopAppList {
+        let link = try await appsLink()
+        return try await withCheckedThrowingContinuation { continuation in
+            appListWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.desktopApps, payload: RemoteJSON.encode(request)))
+        }
+    }
+
+    private func appsLink() async throws -> RemoteLink {
+        await connect()
+        guard state == .connected, let link else { throw connectionFailure }
+        guard supportsDesktopApps else {
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持打开 App。请先更新。"))
+        }
+        return link
     }
 
     /// 关远控标签时能不能连 Mac 上的终端一起关（老 Mac 收到 `closeSession` 会断开整条连接）。

@@ -594,6 +594,13 @@ struct MacWindowListPage: View {
                 } label: {
                     Text("窗口选项").foregroundStyle(M.text)
                 }
+                if client.supportsDesktopApps {
+                    NavigationLink {
+                        RemoteAppLauncherPage(client: client, onOpen: onOpen)
+                    } label: {
+                        Text("打开 App").foregroundStyle(M.text)
+                    }
+                }
             }
             .listRowBackground(M.card)
             RemoteWindowGroupSections(windows: windows, query: query, selectedID: nil,

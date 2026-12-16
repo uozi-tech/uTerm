@@ -592,6 +592,12 @@ final class RemoteHostConnection {
         case .desktopWindows:
             guard let request = try? RemoteJSON.decode(RemoteDesktopWindowListRequest.self, from: message.payload) else { return }
             Task { await listDesktopWindows(request) }
+        case .desktopApps:
+            guard let request = try? RemoteJSON.decode(RemoteDesktopAppsRequest.self, from: message.payload) else { return }
+            Task { await listDesktopApps(request) }
+        case .desktopAppLaunch:
+            guard let request = try? RemoteJSON.decode(RemoteDesktopAppLaunchRequest.self, from: message.payload) else { return }
+            Task { await launchDesktopApp(request) }
         case .desktopWindowRefit:
             guard let fit = try? RemoteJSON.decode(RemoteDesktopFit.self, from: message.payload) else { return }
             refitDesktopWindow(fit, channel: message.channel)
@@ -661,7 +667,7 @@ final class RemoteHostConnection {
              .desktopCursor, .desktopClipboard, .desktopLatency, .localShellOpened, .terminalImageResult, .localWorkspaces,
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
-             .desktopWindowList, .desktopGeometry, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
+             .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
              .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply:
             break
         }
@@ -1300,6 +1306,57 @@ extension RemoteHostConnection {
         }
         link.send(RemoteMessage(.desktopWindowList, payload: RemoteJSON.encode(
             RemoteDesktopWindowList(requestID: request.requestID, windows: windows, message: nil, icons: icons))))
+    }
+
+    /// 回装着的 App，或其中几个的图标。
+    private func listDesktopApps(_ request: RemoteDesktopAppsRequest) async {
+        let environment = server.desktopEnvironment
+        var list = RemoteDesktopAppList(requestID: request.requestID)
+        if !environment.isEnabled() {
+            list.message = String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。")
+        } else if let ids = request.iconsFor {
+            list.icons = await environment.appIcons(Array(ids.prefix(RemoteDesktopAppsRequest.iconBatch)))
+        } else {
+            list.apps = await environment.listApps()
+        }
+        guard !isClosed else { return }
+        link.send(RemoteMessage(.desktopAppList, payload: RemoteJSON.encode(list)))
+    }
+
+    /// 打开一个 App，把它的窗口回给主控端。打开 App 算控制这台 Mac：门禁和注入键鼠一样（「辅助功能」授权），
+    /// 锁着屏时也不做。
+    private func launchDesktopApp(_ request: RemoteDesktopAppLaunchRequest) async {
+        let environment = server.desktopEnvironment
+        func reply(_ window: RemoteDesktopWindowSummary?, _ message: String? = nil) {
+            guard !isClosed else { return }
+            link.send(RemoteMessage(.desktopAppLaunchResult, payload: RemoteJSON.encode(
+                RemoteDesktopAppLaunchResult(requestID: request.requestID, window: window, message: message))))
+        }
+        guard environment.isEnabled() else {
+            return reply(nil, String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
+        }
+        guard await environment.canPostEvents() else {
+            return reply(nil, String(localized: "Mac 未授予「辅助功能」权限，仅可查看。在 Mac 的「设置 › 远程控制」中授权并重启 uTerm。"))
+        }
+        guard !environment.isScreenLocked() else {
+            return reply(nil, String(localized: "Mac 已锁定。请先解锁，再打开 App。"))
+        }
+        guard let app = await environment.listApps().first(where: { $0.id == request.id }) else {
+            return reply(nil, String(localized: "找不到这个 App，它可能已被移走或删除。"))
+        }
+        // 从手机的 Mac 面板里直接打开时显示器可能睡着，这时窗口列不出来。
+        if let display = environment.display(nil) { await environment.wakeDisplay(display.id) }
+        guard !isClosed else { return }
+        let device = peerName
+        do {
+            let window = try await environment.launchApp(app.id, request.activate)
+            AppLogger.info("远控：\(device) 打开 App \(app.name)：\(window.map { "窗口 \($0.id)" } ?? "没有窗口")",
+                           category: RemoteLog.category)
+            reply(window)
+        } catch {
+            AppLogger.notice("远控：\(device) 打开 App \(app.name) 失败：\(error.localizedDescription)", category: RemoteLog.category)
+            reply(nil, String(localized: "无法打开 \(app.name)：\(error.localizedDescription)"))
+        }
     }
 
     /// 主控端的画布变了（转屏、键盘弹出收起）：不停流，把正在看的窗口改成新的大小，流原地换尺寸

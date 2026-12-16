@@ -207,6 +207,56 @@ extension RemoteDesktopWindowSummary {
     }
 }
 
+/// 主控端 → Mac：要装着的 App（`desktopApps`，通道 0）。
+///
+/// 图标分开要：一台 Mac 常有两百来个 App，图标合起来一兆多，界面上一次只看得见十几个，滚到哪儿要到哪儿。
+nonisolated struct RemoteDesktopAppsRequest: Codable, Equatable, Sendable {
+    var requestID: UUID
+    /// nil = 要整张列表（不带图标）；给了就只回这几个 App 的图标（`RemoteDesktopApp.id`，最多 `iconBatch` 个）。
+    var iconsFor: [String]? = nil
+
+    static let iconBatch = 24
+}
+
+/// Mac → 主控端：装着的 App，或要的那几个图标（`desktopAppList`，通道 0）。
+nonisolated struct RemoteDesktopAppList: Codable, Equatable, Sendable {
+    var requestID: UUID
+    var apps: [RemoteDesktopApp] = []
+    /// 图标（PNG），键是 `RemoteDesktopApp.id`；取不到的不在里面。
+    var icons: [String: Data]? = nil
+    /// 列不出来时给人看的原因（没开远程桌面）。
+    var message: String? = nil
+}
+
+/// Mac 上装着的一个 App。
+nonisolated struct RemoteDesktopApp: Codable, Equatable, Hashable, Identifiable, Sendable {
+    /// App 包在 Mac 上的路径。不用 bundle id：正式版和测试版可以同一个（Xcode 与 Xcode-beta）。
+    var id: String
+    /// 访达里显示的名字，跟 Mac 的语言走（「微信」）。
+    var name: String
+    /// 也能搜到它的别的名字：文件名、包里写的英文名（「WeChat」）。
+    var aliases: [String]? = nil
+    var running: Bool = false
+}
+
+/// 主控端 → Mac：打开一个 App（`desktopAppLaunch`，通道 0）。
+nonisolated struct RemoteDesktopAppLaunchRequest: Codable, Equatable, Sendable {
+    var requestID: UUID
+    /// 列表里的 `RemoteDesktopApp.id`。Mac 只认它自己列得出来的，不打开任意路径。
+    var id: String
+    /// 打开后要不要成为 Mac 的当前 App。主控端用「独立键鼠」时不要：不打断 Mac 前的人。
+    var activate: Bool
+}
+
+/// Mac → 主控端：打开的结果（`desktopAppLaunchResult`，通道 0）。
+nonisolated struct RemoteDesktopAppLaunchResult: Codable, Equatable, Sendable {
+    var requestID: UUID
+    /// 它最前面的窗口。打开了但一直没有窗口（菜单栏 App）时为 nil。
+    var window: RemoteDesktopWindowSummary? = nil
+    /// 没打开的原因。
+    var message: String? = nil
+}
+
 /// Mac → 主控端：只看一个窗口时画面对应的范围（`desktopGeometry`，桌面通道）。
 ///
 /// 视频帧的尺寸开流后不变。窗口改了大小、或者弹出的菜单伸出了窗口，系统把新的范围等比缩进同一帧、靠左上角放，

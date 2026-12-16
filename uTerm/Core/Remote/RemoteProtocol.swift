@@ -61,7 +61,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
                                   RemoteFeature.desktopMultiStream,
                                   RemoteFeature.desktopVirtualDisplay,
-                                  RemoteFeature.desktopAuthPrompt,
+                                  RemoteFeature.desktopAuthPrompt, RemoteFeature.desktopApps,
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
                                   RemoteFeature.codeTabHosts, RemoteFeature.consoles,
@@ -209,6 +209,9 @@ nonisolated enum RemoteFeature {
     /// 认得 `desktopAuthPrompt`；主控端认得 `authPrompt` 与 `desktopAuthPromptResult`。老 Mac 收到
     /// `desktopAuthPrompt` 会断开整条连接，所以主控端只对声明了的 Mac 发；Mac 只给声明了的主控端报框。
     static let desktopAuthPrompt = "desktop-auth-prompt"
+    /// 列出 Mac 上装着的 App 并打开一个（窗口模式里的「打开 App」）：Mac 认得 `desktopApps` / `desktopAppLaunch`。
+    /// 老 Mac 收到会断开整条连接，所以主控端只对声明了的 Mac 发，也据此决定显不显示入口。
+    static let desktopApps = "desktop-apps"
     /// 设备上亲手排过这台 Mac 的标签，Mac 跟着排：Mac 认得 `arrangeSessions`。老 Mac 收到会断开整条连接，
     /// 所以主控端只对声明了的 Mac 发；老 Mac 照旧只是设备这边自己排。
     static let arrangeSessions = "arrange-sessions"
@@ -459,6 +462,15 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// 被控端 → 主控端（通道 0）：QP2 大文件直传的就绪/完成回复（含传输字节数与 SHA-256 校验值）。
         /// 负载 = `RemoteRDMABulkReply`（JSON）。
         case rdmaBulkReply = 80
+        /// 主控端 → Mac（通道 0）：要装着的 App 的列表，或其中几个的图标。负载 = `RemoteDesktopAppsRequest`（JSON）。
+        /// 只发给 `features` 带 `desktop-apps` 的 Mac，下面的 `desktopAppLaunch` 同。
+        case desktopApps = 81
+        /// Mac → 主控端（通道 0）：上一条的应答。负载 = `RemoteDesktopAppList`（JSON）。
+        case desktopAppList = 82
+        /// 主控端 → Mac（通道 0）：打开一个 App，等它的窗口出来。负载 = `RemoteDesktopAppLaunchRequest`（JSON）。
+        case desktopAppLaunch = 83
+        /// Mac → 主控端（通道 0）：打开的结果。负载 = `RemoteDesktopAppLaunchResult`（JSON）。
+        case desktopAppLaunchResult = 84
     }
 
     var kind: Kind

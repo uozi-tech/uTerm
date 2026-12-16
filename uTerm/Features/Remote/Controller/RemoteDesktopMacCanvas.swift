@@ -19,6 +19,8 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
     var onShortcutCaptureFailed: () -> Void = {}
     /// 递增一次 = 放大镜换下一档（1 → 2 → 3 → 1 倍）。触控板上双指捏合也能放大。
     var zoomStepToken = 0
+    /// 加一下就把键盘焦点拿回画布（盖在画面上的面板收起时）。
+    var focusToken = 0
     /// 放大倍数变了（外面的按钮据此高亮）。
     var onZoomChanged: (CGFloat) -> Void = { _ in }
 
@@ -34,6 +36,14 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
         if view.zoomStepToken != zoomStepToken {
             view.zoomStepToken = zoomStepToken
             view.stepZoom()
+        }
+        if view.focusToken != focusToken {
+            view.focusToken = focusToken
+            // 等面板里的输入框先撤掉：同一轮里它还在，撤掉时会把焦点带回窗口。
+            DispatchQueue.main.async { [weak view] in
+                guard let view else { return }
+                view.window?.makeFirstResponder(view)
+            }
         }
         view.update(displaySize: displaySize)
         view.update(contentFraction: contentFraction, origin: contentOrigin)
@@ -82,6 +92,7 @@ final class RemoteDesktopCanvasNSView: NSView {
     private var zoom: CGFloat = 1
     private var pointerLocation = CGPoint.zero
     var zoomStepToken = 0
+    var focusToken = 0
     var onZoomChanged: (CGFloat) -> Void = { _ in }
     static let maxZoom: CGFloat = 8
     private let cursorLayer = CAShapeLayer()
