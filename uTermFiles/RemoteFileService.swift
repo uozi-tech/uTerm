@@ -393,7 +393,7 @@ nonisolated enum RemoteFileService {
 
     // MARK: - 目录、改名、删除、权限
 
-    private static func makeDirectory(_ path: String, parents: Bool, mode: UInt32?) throws {
+    static func makeDirectory(_ path: String, parents: Bool, mode: UInt32?) throws {
         if parents {
             do {
                 try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true,
@@ -406,7 +406,7 @@ nonisolated enum RemoteFileService {
         guard mkdir(path, mode_t(mode ?? 0o755)) == 0 else { throw posixError(path) }
     }
 
-    private static func remove(_ path: String, recursive: Bool) throws {
+    static func remove(_ path: String, recursive: Bool) throws {
         var info = Darwin.stat()
         guard lstat(path, &info) == 0 else { throw posixError(path) }
         if info.st_mode & S_IFMT == S_IFDIR {

@@ -563,7 +563,7 @@ nonisolated extension RemoteFileService {
                 var existing = Darwin.stat()
                 if Darwin.lstat(target, &existing) == 0 {
                     if (existing.st_mode & S_IFMT) == S_IFDIR {
-                        try remove(target, recursive: true)
+                        try Self.remove(target, recursive: true)
                     } else {
                         Darwin.unlink(target)
                     }
@@ -574,7 +574,7 @@ nonisolated extension RemoteFileService {
             case .remove:
                 var existing = Darwin.stat()
                 if Darwin.lstat(target, &existing) == 0 {
-                    try remove(target, recursive: true)
+                    try Self.remove(target, recursive: true)
                 }
             }
         }
