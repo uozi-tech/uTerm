@@ -885,6 +885,11 @@ final class ProxyCanvasView: NSView {
         root.masksToBounds = true
         layer = root
         wantsLayer = true
+        // macOS 14+ NSView.clipsToBounds 默认 false，挂为 NSWindow.contentView 时 AppKit 会把 layer.masksToBounds 重置成 clipsToBounds，
+        // 必须显式设为 true 并在 pictureLayer 同步圆角裁切，圆角才会生效。
+        clipsToBounds = true
+        pictureLayer.cornerRadius = 16
+        pictureLayer.cornerCurve = .continuous
         pictureLayer.masksToBounds = true
         pictureLayer.isGeometryFlipped = true
         root.addSublayer(pictureLayer)
@@ -1033,7 +1038,12 @@ final class ProxyCanvasView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        clipsToBounds = true
+        layer?.cornerRadius = 16
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
         syncMetalLayout()
+        window?.invalidateShadow()
     }
 
     override func viewDidChangeBackingProperties() {
