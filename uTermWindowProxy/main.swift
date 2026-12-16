@@ -20,6 +20,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     private let presentersLock = OSAllocatedUnfairLock<[UInt32: ProxyMetalPresenter]>(initialState: [:])
 
     private var windows: [UInt32: ProxyWindowController] = [:]
+    private var windowOrder: [UInt32] = []
     private var activeWindowID: UInt32?
     private var appMetadata: WindowProxyWire.Metadata?
     private var terminatingByHost = false
@@ -33,6 +34,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     private var submenuByPath: [[Int]: NSMenu] = [:]
     private var pathByMenu: [ObjectIdentifier: [Int]] = [:]
     private var requestedSubmenus: Set<[Int]> = []
+    /// 从远端 App「文件 / File」菜单预取的新建窗口/无痕窗口动作，用于 1:1 镜像到 Dock 右键菜单。
+    private var fileMenuPath: [Int]?
+    private var dockActionItems: [WindowProxyWire.MenuItemDTO] = []
 
     private var initialAppName: String
     private var initialMacName: String
@@ -140,6 +144,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         )
         cascadeIndex += 1
         windows[windowID] = controller
+        if !windowOrder.contains(windowID) { windowOrder.append(windowID) }
         if activeWindowID == nil { activeWindowID = windowID }
 
         if spec.minimized {
@@ -157,6 +162,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     private func closeWindowFromHost(windowID: UInt32) {
         guard let ctrl = windows.removeValue(forKey: windowID) else { return }
+        windowOrder.removeAll { $0 == windowID }
         presentersLock.withLock { _ = $0.removeValue(forKey: windowID) }
         ctrl.closedByHost = true
         ctrl.teardown()
@@ -202,6 +208,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     private func handleWindowClosedLocally(windowID: UInt32) {
         guard let ctrl = windows.removeValue(forKey: windowID) else { return }
+        windowOrder.removeAll { $0 == windowID }
         presentersLock.withLock { _ = $0.removeValue(forKey: windowID) }
         ctrl.teardown()
         if !ctrl.closedByHost && !terminatingByHost {
@@ -220,6 +227,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     private func bringBackWindowToUTerm(windowID: UInt32) {
         guard let ctrl = windows.removeValue(forKey: windowID) else { return }
+        windowOrder.removeAll { $0 == windowID }
         presentersLock.withLock { _ = $0.removeValue(forKey: windowID) }
         ctrl.closedByHost = true
         ctrl.teardown()
@@ -349,6 +357,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     private func applyMenuSnapshot(_ snapshot: WindowProxyWire.MenuSnapshotDTO) {
         if let path = snapshot.path {
+            if path == fileMenuPath {
+                dockActionItems = Self.extractDockActions(from: snapshot.items)
+            }
             guard let menu = submenuByPath[path] else { return }
             menu.removeAllItems()
             populateMenu(menu, items: snapshot.items)
@@ -357,11 +368,13 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         submenuByPath.removeAll()
         pathByMenu.removeAll()
         requestedSubmenus.removeAll()
+        fileMenuPath = nil
 
         let macName = currentMacName
         let root = NSMenu(title: "MainMenu")
         root.autoenablesItems = false
         var detectedWindowsMenu: NSMenu?
+        var fileTopItem: WindowProxyWire.MenuItemDTO?
         for (index, top) in snapshot.items.enumerated() {
             let title = (index == 0 && !snapshot.appName.isEmpty) ? snapshot.appName : top.title
             let barItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -384,7 +397,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                 let quit = NSMenuItem(title: "退出并断开此 App 投影", action: #selector(handleQuitMenu), keyEquivalent: "")
                 quit.target = self
                 sub.addItem(quit)
-            } else if title == "Window" || title == "窗口" {
+            } else if index == 1 || title == "File" || title == "文件" || title == "檔案" {
+                if fileTopItem == nil { fileTopItem = top }
+            } else if title == "Window" || title == "窗口" || title == "視窗" {
                 detectedWindowsMenu = sub
             }
             barItem.submenu = sub
@@ -395,6 +410,76 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             NSApp.windowsMenu = detectedWindowsMenu
         }
         root.update()
+
+        // 预取「文件 / File」菜单供 Dock 右键菜单直接呈现「打开新的窗口 / 打开新的无痕式窗口」等原生动作。
+        if let fileTop = fileTopItem {
+            fileMenuPath = fileTop.path
+            if let children = fileTop.children, !children.isEmpty {
+                dockActionItems = Self.extractDockActions(from: children)
+            } else if fileTop.hasSubmenu, !requestedSubmenus.contains(fileTop.path) {
+                requestedSubmenus.insert(fileTop.path)
+                let targetWID = activeWindowID ?? windows.keys.first ?? 0
+                if let data = try? JSONEncoder().encode(WindowProxyWire.MenuRequestDTO(path: fileTop.path)) {
+                    send(kind: .menuRequest, windowID: targetWID, payload: data)
+                }
+            }
+        }
+    }
+
+    private static func extractDockActions(from items: [WindowProxyWire.MenuItemDTO]) -> [WindowProxyWire.MenuItemDTO] {
+        let keywords = ["窗口", "視窗", "window", "无痕", "無痕", "incognito", "private", "隐私", "隱私", "新文稿", "new document"]
+        var picked: [WindowProxyWire.MenuItemDTO] = []
+        for item in items where !item.isSeparator && !item.hasSubmenu && item.enabled {
+            let lower = item.title.lowercased()
+            if lower.contains("关闭") || lower.contains("關閉") || lower.contains("close")
+                || lower.contains("最小化") || lower.contains("minimize") {
+                continue
+            }
+            if keywords.contains(where: { lower.contains($0) }) {
+                picked.append(item)
+                if picked.count >= 4 { break }
+            }
+        }
+        return picked
+    }
+
+    /// 镜像原生 Dock 右键菜单：顶部列出该远端 App 所有打开的窗口（当前焦点打 ✓），
+    /// 中段附带远端 App 的新建窗口/无痕窗口动作，系统会在下方自动追加「选项 / 显示所有窗口 / 隐藏 / 退出」。
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu(title: currentAppName)
+        menu.autoenablesItems = false
+
+        let orderedIDs = windowOrder.filter { windows[$0] != nil }
+        for wid in orderedIDs {
+            guard let ctrl = windows[wid] else { continue }
+            let item = NSMenuItem(title: ctrl.displayTitle, action: #selector(handleDockWindowSelect(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSNumber(value: wid)
+            item.state = (wid == activeWindowID) ? .on : .off
+            menu.addItem(item)
+        }
+
+        if !dockActionItems.isEmpty {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            for actionItem in dockActionItems {
+                let mi = NSMenuItem(title: actionItem.title, action: #selector(handleRemoteMenuAction(_:)), keyEquivalent: "")
+                mi.target = self
+                mi.isEnabled = actionItem.enabled
+                mi.representedObject = MenuBox(path: actionItem.path, title: actionItem.title)
+                menu.addItem(mi)
+            }
+        }
+
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let back = NSMenuItem(title: "切回 uTerm（\(currentMacName)）", action: #selector(handleBringBackMenu), keyEquivalent: "")
+        back.target = self
+        menu.addItem(back)
+        return menu
+    }
+
+    @objc private func handleDockWindowSelect(_ sender: NSMenuItem) {
+        guard let wid = (sender.representedObject as? NSNumber)?.uint32Value else { return }
+        focusWindowFromHost(windowID: wid)
     }
 
     private func populateMenu(_ menu: NSMenu, items: [WindowProxyWire.MenuItemDTO]) {
@@ -604,6 +689,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     let presenter: ProxyMetalPresenter?
 
     var closedByHost = false
+    private(set) var displayTitle: String = ""
     private var syncedContentSize: CGSize?
     private var liveResizeTimer: Timer?
     private var lastLiveRefitAt: ContinuousClock.Instant?
@@ -647,6 +733,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         let style: NSWindow.StyleMask = [.borderless, .closable, .miniaturizable, .resizable]
         let win = ProxyWindow(contentRect: initialRect, styleMask: style, backing: .buffered, defer: false)
         let titleText = spec.windowTitle.isEmpty ? appName : spec.windowTitle
+        self.displayTitle = titleText
         win.title = "\(titleText) · \(macName)"
         win.isOpaque = false
         win.backgroundColor = .clear
@@ -695,6 +782,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func applyTitle(_ title: String, appName: String, macName: String) {
         let display = title.isEmpty ? appName : title
+        self.displayTitle = display
         window.title = "\(display) · \(macName)"
         canvasView.updatePlaceholderTitle(display)
     }
@@ -1233,6 +1321,8 @@ final class ProxyCanvasView: NSView {
         lastPointerInView = p
         applyEffectiveCursor(at: p)
         updateHoverPillVisibility(at: p)
+        // 指针停在本地红绿灯或顶部悬浮药丸上时不向远端同步坐标，避免触发远端顶部控件或胶囊。
+        guard !isOverLocalChrome(p) else { return }
         let n = normalized(p)
         onInput(.move(x: n.0, y: n.1))
     }
@@ -1240,8 +1330,10 @@ final class ProxyCanvasView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
-        if !hoverPill.isHidden && hoverPill.frame.contains(p) {
-            window?.performDrag(with: event)
+        if isOverLocalChrome(p) {
+            if !hoverPill.isHidden && hoverPill.frame.contains(p) {
+                window?.performDrag(with: event)
+            }
             return
         }
         let rel = event.modifierFlags.intersection([.option, .command, .control, .shift])
@@ -1260,7 +1352,8 @@ final class ProxyCanvasView: NSView {
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if let down = pendingDragDown, let origin = pendingDragOrigin {
-            if hypot(p.x - origin.x, p.y - origin.y) >= 4 {
+            // 适当放宽到 8 pt，避免点击 Chrome 标签页时轻微手抖误判成拖窗。
+            if hypot(p.x - origin.x, p.y - origin.y) >= 8 {
                 pendingDragDown = nil
                 pendingDragOrigin = nil
                 window?.performDrag(with: down)
@@ -1276,7 +1369,10 @@ final class ProxyCanvasView: NSView {
             pendingDragDown = nil
             pendingDragOrigin = nil
             sendMouseButton(down, buttonRaw: 0, down: true)
-            sendMouseButton(event, buttonRaw: 0, down: false)
+            // 留出 16 ms 离散间隔再发抬起，避免 Chromium / Electron 丢弃 0 ms 同帧按下抬起点击。
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+                self?.sendMouseButton(event, buttonRaw: 0, down: false)
+            }
             return
         }
         sendMouseButton(event, buttonRaw: 0, down: false)

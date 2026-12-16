@@ -206,11 +206,91 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
 
     static let windowProxyExecutable = "uTermWindowProxy.app/Contents/MacOS/uTermWindowProxy"
 
+    /// 为远端 App 构造轻量 `.app` 代理壳（硬链接已签名二进制 + 软链 Resources + 写入目标 App 名到 Info.plist），
+    /// 让 macOS Dock 悬停提示、⌘Tab 与调度中心原生显示远端 App 名称而非 `uTermWindowProxy`。
+    private static func prepareWindowProxyShim(appName: String, helperExecutable: String) -> String? {
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let sanitized = trimmed
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        guard !sanitized.isEmpty else { return nil }
+
+        // 稳定 FNV-1a 64-bit 哈希作为独立 Bundle ID 后缀，让不同远端 App 在 Dock 中互不合并。
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in trimmed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        let shortHash = String(format: "%08llx", hash & 0xFFFF_FFFF)
+
+        let fm = FileManager.default
+        let cachesRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let shimApp = cachesRoot
+            .appendingPathComponent("com.uozi.uTerm/ProxyShims", isDirectory: true)
+            .appendingPathComponent("\(sanitized).app", isDirectory: true)
+        let contentsDir = shimApp.appendingPathComponent("Contents", isDirectory: true)
+        let macosDir = contentsDir.appendingPathComponent("MacOS", isDirectory: true)
+        let shimBin = macosDir.appendingPathComponent("uTermWindowProxy")
+        let shimRes = contentsDir.appendingPathComponent("Resources")
+        let shimPlist = contentsDir.appendingPathComponent("Info.plist")
+
+        let sourceApp = URL(fileURLWithPath: helperExecutable)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sourceRes = sourceApp.appendingPathComponent("Resources").path
+
+        do {
+            try fm.createDirectory(at: macosDir, withIntermediateDirectories: true)
+
+            // 二进制优先 APFS 硬链接（零字节占用且保留原 Developer ID Mach-O 签名），版本更新时按 inode 自动刷新。
+            let srcAttrs = try fm.attributesOfItem(atPath: helperExecutable)
+            let srcInode = srcAttrs[.systemFileNumber] as? UInt64
+            let dstInode = (try? fm.attributesOfItem(atPath: shimBin.path))?[.systemFileNumber] as? UInt64
+            if srcInode == nil || dstInode != srcInode {
+                try? fm.removeItem(at: shimBin)
+                do {
+                    try fm.linkItem(atPath: helperExecutable, toPath: shimBin.path)
+                } catch {
+                    try fm.copyItem(atPath: helperExecutable, toPath: shimBin.path)
+                }
+            }
+
+            // Resources 软链指向当前 uTerm.app 内的 default.metallib 等资源，升级后自动对齐最新路径。
+            let existingDest = try? fm.destinationOfSymbolicLink(atPath: shimRes.path)
+            if existingDest != sourceRes {
+                try? fm.removeItem(at: shimRes)
+                try fm.createSymbolicLink(atPath: shimRes.path, withDestinationPath: sourceRes)
+            }
+
+            let plist: [String: Any] = [
+                "CFBundleName": trimmed,
+                "CFBundleDisplayName": trimmed,
+                "CFBundleExecutable": "uTermWindowProxy",
+                "CFBundleIdentifier": "com.uozi.uTerm.window-proxy.\(shortHash)",
+                "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": "2.9.0",
+                "NSHighResolutionCapable": true,
+                "NSSupportsAutomaticGraphicsSwitching": true,
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            if (try? Data(contentsOf: shimPlist)) != data {
+                try data.write(to: shimPlist, options: .atomic)
+            }
+            return shimBin.path
+        } catch {
+            return nil
+        }
+    }
+
     func spawnWindowProxy(appName: String, macName: String,
                           reply: @escaping @Sendable (FileHandle?, Int32, String?) -> Void) {
         queue.async {
             do {
-                let executable = try self.helper(Self.windowProxyExecutable)
+                let rawExecutable = try self.helper(Self.windowProxyExecutable)
+                let executable = Self.prepareWindowProxyShim(appName: appName, helperExecutable: rawExecutable) ?? rawExecutable
                 var fds: [Int32] = [-1, -1]
                 guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
                     reply(nil, 0, "socketpair failed: \(String(cString: strerror(errno)))")

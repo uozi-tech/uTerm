@@ -13,6 +13,11 @@ final class RemoteDesktopIndicator {
     private let server: RemoteHostServer
     private var panel: NSPanel?
     private var shown: Shown?
+    /// 区分「远端注入指针」与「Mac 本机实体鼠标」：
+    /// 远端操作期间让悬浮指示胶囊点击穿透（`ignoresMouseEvents = true`），绝不挡住顶部 Chrome 标签栏或被远端误点「断开」；
+    /// 一旦检测到 Mac 本机实体鼠标移动（无远端注入标记），立刻恢复可点击，本机用户随时能点「断开」。
+    private var pointerMonitor: Any?
+    private var reenableClickThroughTask: Task<Void, Never>?
 
     private struct Shown: Equatable {
         var viewer: RemoteHostServer.DesktopViewer?
@@ -68,8 +73,45 @@ final class RemoteDesktopIndicator {
             let top = RemoteDesktopIndicatorView.shadowInsets.top
             panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height + top - 8))
         }
+        panel.ignoresMouseEvents = (current.viewer?.canControl == true)
         panel.orderFrontRegardless()
         self.panel = panel
+        installPointerMonitorIfNeeded()
+    }
+
+    private func installPointerMonitorIfNeeded() {
+        guard pointerMonitor == nil else { return }
+        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
+            let isRemoteInjected = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == RemoteInjectedEvent.userDataTag
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handleHostPointerEvent(isRemoteInjected: isRemoteInjected)
+                }
+            }
+        }
+    }
+
+    private func handleHostPointerEvent(isRemoteInjected: Bool) {
+        guard let panel else { return }
+        if isRemoteInjected {
+            reenableClickThroughTask?.cancel()
+            reenableClickThroughTask = nil
+            if !panel.ignoresMouseEvents {
+                panel.ignoresMouseEvents = true
+            }
+        } else {
+            // 本机实体鼠标动了：立刻允许点击「断开」，5 秒无实体操作且仍在被远控时再恢复穿透。
+            if panel.ignoresMouseEvents {
+                panel.ignoresMouseEvents = false
+            }
+            reenableClickThroughTask?.cancel()
+            reenableClickThroughTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, let panel = self.panel,
+                      self.shown?.viewer?.canControl == true else { return }
+                panel.ignoresMouseEvents = true
+            }
+        }
     }
 
     private static func makePanel() -> NSPanel {
@@ -89,6 +131,12 @@ final class RemoteDesktopIndicator {
     }
 
     private func close() {
+        reenableClickThroughTask?.cancel()
+        reenableClickThroughTask = nil
+        if let pointerMonitor {
+            NSEvent.removeMonitor(pointerMonitor)
+            self.pointerMonitor = nil
+        }
         panel?.orderOut(nil)
         shown = nil
     }
