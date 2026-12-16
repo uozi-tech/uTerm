@@ -322,6 +322,10 @@ nonisolated final class LocalShellAgentClient: LocalRDMABridgeClient, @unchecked
         }
     }
 
+    func rdmaUpdateVBlank(id: UUID, targetNanos: UInt64, periodNanos: UInt32) {
+        proxy(onError: { _ in })?.rdmaUpdateVBlank(id: id.uuidString, targetNanos: targetNanos, periodNanos: periodNanos)
+    }
+
     func rdmaCloseSession(id: UUID) async {
         _ = try? await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let once = LocalShellOnce(continuation)

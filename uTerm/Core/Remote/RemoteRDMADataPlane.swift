@@ -103,6 +103,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     private let lock = NSLock()
     private var state: State = .idle
     private var slotTrackers: [UInt32: RemoteRDMASlotTracker] = [:]
+    private var metalDiffs: [UInt32: RemoteRDMAMetalDiff] = [:]
     private var lastSendNanos: UInt64 = 0
     private var negotiationWaiters: [CheckedContinuation<Void, Never>] = []
     private var negotiationSettled = false
@@ -166,6 +167,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     func resetChannel(_ channel: UInt32) {
         lock.withLock {
             _ = slotTrackers.removeValue(forKey: channel)
+            _ = metalDiffs.removeValue(forKey: channel)
         }
     }
 
@@ -337,12 +339,42 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         let surfaceObj: IOSurface = unsafeBitCast(surfaceRef, to: IOSurface.self)
         let surfaceBox = LocalRDMASurfaceBox(surface: surfaceObj)
 
+        let activeStripBytes: Int? = lock.withLock {
+            guard case .active(_, _, let sb, _, _) = state,
+                  totalBytes > 0, UInt64(totalBytes) <= RemoteRDMAGeometry.maxFrameBytesMultiMR else { return nil }
+            return sb
+        }
+        guard let activeStripBytes else {
+            completion(.failure(LocalRDMABridgeError.unavailable("RDMA channel inactive")))
+            return
+        }
+
+        // B1：先跑 0.2 ms Metal 64×64 Tile/Strip 逐像素 GPU 差分（对窗口模式 dirtyRects==nil 与偏粗的 SCK 脏矩形均生效）。
+        // 若整帧逐像素完全未变（mask == 0），直接 0 字节跳过发送。
+        let diffEngine: RemoteRDMAMetalDiff? = lock.withLock {
+            if let existing = metalDiffs[channel] { return existing }
+            guard let created = RemoteRDMAMetalDiff() else { return nil }
+            metalDiffs[channel] = created
+            return created
+        }
+        let rawMask: UInt64
+        if let gpuDiff = diffEngine?.diff(surface: surfaceRef, width: width, height: height,
+                                          bytesPerRow: bytesPerRow, pixelFormat: pixelFormat,
+                                          totalBytes: totalBytes, stripBytes: activeStripBytes) {
+            if gpuDiff.dirtyStripMask == 0 {
+                completion(.success(LocalRDMASendResult(rxMicros: 0, transferredBytes: 0)))
+                return
+            }
+            rawMask = gpuDiff.dirtyStripMask
+        } else {
+            rawMask = RemoteRDMAGeometry.dirtyStripMask(
+                dirtyRects: dirtyRects, frameHeight: height, bytesPerRow: bytesPerRow,
+                totalBytes: totalBytes, stripBytes: activeStripBytes)
+        }
+
         let prepared: (sessionID: UUID, header: LocalRDMAFrameHeader, needsWake: Bool)? = lock.withLock {
             guard case .active(let sid, _, let stripBytes, _, _) = state,
                   totalBytes > 0, UInt64(totalBytes) <= RemoteRDMAGeometry.maxFrameBytesMultiMR else { return nil }
-            let rawMask = RemoteRDMAGeometry.dirtyStripMask(
-                dirtyRects: dirtyRects, frameHeight: height, bytesPerRow: bytesPerRow,
-                totalBytes: totalBytes, stripBytes: stripBytes)
             var tracker = slotTrackers[channel] ?? RemoteRDMASlotTracker(singleSlot: true)
             let (slot, sendMask) = tracker.nextSend(
                 width: width, height: height, bytesPerRow: bytesPerRow,
@@ -479,6 +511,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             }
             state = .tornDown
             slotTrackers.removeAll()
+            metalDiffs.removeAll()
             let t = inputReceiveTask
             inputReceiveTask = nil
             return (sid, invokeCallback ? onTeardown : nil, t)
@@ -639,6 +672,16 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
         return true
     }
 
+    /// 上报本地显示器 VBlank 目标时间戳与刷新周期，随 QP0 PING 同步至被控端。
+    func updateVBlank(targetNanos: UInt64, periodNanos: UInt32) {
+        let sid: UUID? = lock.withLock {
+            if case .active(let id, _, _) = state { return id }
+            return nil
+        }
+        guard let sid else { return }
+        bridge.rdmaUpdateVBlank(id: sid, targetNanos: targetNanos, periodNanos: periodNanos)
+    }
+
     /// 在连接队列上收到 `rdmaWake`（77）：直接跨 XPC 唤醒辅助进程里的 RDMA 接收轮询线程。
     func handleWake(_ wake: RemoteRDMAWake) {
         let matches = lock.withLock { () -> Bool in
@@ -761,7 +804,7 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
             if let micros = try? await bridge.rdmaMeasureRTT(id: sessionID, timeoutMillis: 150), micros > 0 {
                 onRTTMicros?(Int(micros))
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 

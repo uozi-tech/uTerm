@@ -135,6 +135,10 @@ final class RemoteDesktopCanvasNSView: NSView {
         layer?.addSublayer(cursorLayer)
         cornerProbe.onChange = { [weak self] in self?.cornersChanged() }
         addSubview(cornerProbe)
+        let client = session.client
+        metalPresenter?.setVBlankHandler { targetNanos, periodNanos in
+            client.updateRDMAVBlank(targetNanos: targetNanos, periodNanos: periodNanos)
+        }
         session.attachCanvas(displayLayer, regionSpace: regionSpace, metalPresenter: metalPresenter,
                              upscaler: upscaler, zoomViewport: zoomViewport) { [weak self] cursor in
             self?.macCursorArrived(cursor)
@@ -164,6 +168,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         NotificationCenter.default.removeObserver(self)
         regionScheduler.cancel()
         zoomViewport.cancel()
+        metalPresenter?.invalidate()
         session.detachCanvas()
     }
 

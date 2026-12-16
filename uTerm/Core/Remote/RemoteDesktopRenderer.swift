@@ -20,6 +20,49 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
     private var currentSize = CGSize.zero
     private var currentFormat: MTLPixelFormat = .bgra8Unorm
     private var active = false
+    private var onVBlankPhase: (@Sendable (_ targetNanos: UInt64, _ periodNanos: UInt32) -> Void)?
+    private var lastVBlankReportNanos: UInt64 = 0
+    private var displayLinkBridge: VBlankDisplayLinkBridge?
+
+    private final class VBlankDisplayLinkBridge: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
+        weak var owner: RemoteDesktopMetalPresenter?
+        private var link: CAMetalDisplayLink?
+        private var lastTargetSeconds: CFTimeInterval = 0
+
+        @MainActor
+        func start(on layer: CAMetalLayer) {
+            guard link == nil else {
+                link?.isPaused = false
+                return
+            }
+            let dl = CAMetalDisplayLink(metalLayer: layer)
+            dl.delegate = self
+            dl.preferredFrameLatency = 1
+            dl.add(to: .main, forMode: .common)
+            self.link = dl
+        }
+
+        @MainActor
+        func pause() {
+            link?.isPaused = true
+        }
+
+        @MainActor
+        func stop() {
+            link?.invalidate()
+            link = nil
+        }
+
+        func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+            let target = update.targetPresentationTimestamp
+            let prev = lastTargetSeconds
+            lastTargetSeconds = target
+            guard prev > 0, target > prev else { return }
+            let periodSec = target - prev
+            guard periodSec >= 0.003 && periodSec <= 0.050 else { return }
+            owner?.recordVBlank(targetNanos: UInt64(target * 1e9), periodNanos: UInt32(periodSec * 1e9))
+        }
+    }
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
@@ -37,6 +80,31 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
         metalLayer.contentsGravity = .resize
         metalLayer.isHidden = true
         self.layer = metalLayer
+        let bridge = VBlankDisplayLinkBridge()
+        bridge.owner = self
+        self.displayLinkBridge = bridge
+    }
+
+    func setVBlankHandler(_ handler: (@Sendable (_ targetNanos: UInt64, _ periodNanos: UInt32) -> Void)?) {
+        lock.withLock { onVBlankPhase = handler }
+    }
+
+    func invalidate() {
+        setVBlankHandler(nil)
+        let bridge = displayLinkBridge
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { bridge?.stop() }
+        }
+    }
+
+    private func recordVBlank(targetNanos: UInt64, periodNanos: UInt32) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let handler: (@Sendable (UInt64, UInt32) -> Void)? = lock.withLock {
+            guard active, now &- lastVBlankReportNanos >= 500_000_000 else { return nil }
+            lastVBlankReportNanos = now
+            return onVBlankPhase
+        }
+        handler?(targetNanos, periodNanos)
     }
 
     static func metalPixelFormat(for cvFormat: OSType) -> MTLPixelFormat? {
@@ -76,6 +144,7 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
             return changed
         }
         if needsConfig {
+            let bridge = self.displayLinkBridge
             DispatchQueue.main.sync {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -83,6 +152,7 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
                 if self.layer.drawableSize != targetSize { self.layer.drawableSize = targetSize }
                 if self.layer.isHidden { self.layer.isHidden = false }
                 CATransaction.commit()
+                MainActor.assumeIsolated { bridge?.start(on: self.layer) }
             }
         }
         guard let drawable = layer.nextDrawable() else { return true }
@@ -115,11 +185,15 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
             return true
         }
         guard changed else { return }
+        let bridge = self.displayLinkBridge
         DispatchQueue.main.async {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self.layer.isHidden = !isActive
             CATransaction.commit()
+            MainActor.assumeIsolated {
+                if isActive { bridge?.start(on: self.layer) } else { bridge?.pause() }
+            }
         }
     }
 }

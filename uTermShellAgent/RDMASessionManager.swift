@@ -274,6 +274,12 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
         }
     }
 
+    func updateVBlank(id: String, targetNanos: UInt64, periodNanos: UInt32) {
+        if let session = session(id: id) {
+            uterm_rdma_session_set_vblank(session, targetNanos, periodNanos)
+        }
+    }
+
     func close(id: String, reply: @escaping @Sendable () -> Void) {
         controlQueue.async {
             if let removed = self.removeSession(id: id) {

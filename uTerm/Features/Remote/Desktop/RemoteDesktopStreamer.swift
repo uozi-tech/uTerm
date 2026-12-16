@@ -727,9 +727,11 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                                          category: RemoteLog.category)
                     }
                     self.refined = true
-                    self.stats.recordFrame(bytes: sent.transferredBytes, encodeNanos: 0, keyframe: false, refine: false)
-                    self.stats.recordAck(latencyNanos: now &- frame.captureNanos, decodeMicros: sent.rxMicros)
-                    self.logRateIfDue(now: now)
+                    if sent.transferredBytes > 0 {
+                        self.stats.recordFrame(bytes: sent.transferredBytes, encodeNanos: 0, keyframe: false, refine: false)
+                        self.stats.recordAck(latencyNanos: now &- frame.captureNanos, decodeMicros: sent.rxMicros)
+                        self.logRateIfDue(now: now)
+                    }
                     if let next = self.rdmaPendingFrame {
                         self.rdmaPendingFrame = nil
                         self.offer(next)

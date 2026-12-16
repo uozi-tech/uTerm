@@ -174,6 +174,10 @@ nonisolated final class RemoteHostFileClient: LocalRDMABridgeClient, @unchecked 
         return try result.get()
     }
 
+    func rdmaUpdateVBlank(id: UUID, targetNanos: UInt64, periodNanos: UInt32) {
+        proxy(onError: { _ in })?.rdmaUpdateVBlank(id: id.uuidString, targetNanos: targetNanos, periodNanos: periodNanos)
+    }
+
     func rdmaCloseSession(id: UUID) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let once = RemoteOnce(continuation)

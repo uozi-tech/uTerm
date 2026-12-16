@@ -633,6 +633,7 @@
 				Core/Remote/RemoteProgramStatus.swift,
 				Core/Remote/RemoteProtocol.swift,
 				Core/Remote/RemoteRDMADataPlane.swift,
+				Core/Remote/RemoteRDMAMetalDiff.swift,
 				Core/Remote/RemoteRelayCertificateRenewal.swift,
 				Core/Remote/RemoteRelayClient.swift,
 				Core/Remote/RemoteRelayConfig.swift,
@@ -2169,6 +2170,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-weak-lrdma",
+					"-lcompression",
 					"-framework",
 					IOSurface,
 				);
@@ -2195,6 +2197,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-weak-lrdma",
+					"-lcompression",
 					"-framework",
 					IOSurface,
 				);

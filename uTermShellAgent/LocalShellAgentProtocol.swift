@@ -74,6 +74,8 @@ nonisolated enum LocalShellAgent {
     /// 主控端：经 RDMA QP0 PING/PONG 实测雷电直连真实往返耗时（微秒；`0` 表示超时/失败）。
     func rdmaMeasureRTT(id: String, timeoutMillis: Int,
                         reply: @escaping @Sendable (UInt32, String?) -> Void)
+    /// 主控端：上报本地 `CAMetalDisplayLink` 的下一帧 VBlank 目标时间戳（纳秒）与刷新周期（纳秒），供 QP0 PING 同步被控端相位。
+    func rdmaUpdateVBlank(id: String, targetNanos: UInt64, periodNanos: UInt32)
     /// 关闭并释放指定 RDMA 会话占用的 QP / CQ / MR 与 `IOSurface` 池。
     func rdmaCloseSession(id: String, reply: @escaping @Sendable () -> Void)
     /// QP2 大文件直传接收阶段 1：预挂 1 MiB 接收缓冲，支持传入沙盒已打开的 `handle` 或无沙盒解析的 `path`，返回传输令牌。
@@ -254,6 +256,7 @@ nonisolated protocol LocalRDMABridgeClient: AnyObject, Sendable {
     func rdmaSendInput(id: UUID, channel: UInt32, sequence: UInt32, payload: Data)
     func rdmaReceiveNextInput(id: UUID, timeoutMillis: Int) async throws -> LocalRDMAInputEvent?
     func rdmaMeasureRTT(id: UUID, timeoutMillis: Int) async throws -> UInt32
+    func rdmaUpdateVBlank(id: UUID, targetNanos: UInt64, periodNanos: UInt32)
     func rdmaCloseSession(id: UUID) async
     func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64
     func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult
@@ -268,6 +271,7 @@ nonisolated extension LocalRDMABridgeClient {
     func rdmaMeasureRTT(id: UUID, timeoutMillis: Int) async throws -> UInt32 {
         throw LocalRDMABridgeError.unavailable("RDMA RTT measurement unsupported")
     }
+    func rdmaUpdateVBlank(id: UUID, targetNanos: UInt64, periodNanos: UInt32) {}
     func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64 {
         throw LocalRDMABridgeError.unavailable("QP2 bulk transfer unsupported")
     }

@@ -2,6 +2,8 @@
 
 #include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <compression.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <infiniband/verbs.h>
 #include <mach/mach_time.h>
@@ -41,7 +43,26 @@ enum {
     RDMA_BULK_CHUNK_BYTES = 1024 * 1024,
     RDMA_BULK_SLOTS = 3,
     RDMA_BULK_ACK_BYTES = 64,
+    // B2: Parallel lossless LZ4_RAW strip packing (single 15 MiB MR < 15.625 MiB hardware limit)
+    RDMA_FRAME_FLAG_LZ4_PACKED = (1U << 0),
+    RDMA_LZ4_MIN_STRIPS = 4,
+    RDMA_LZ4_MAX_PACKED_STRIPS = 15,
+    RDMA_LZ4_MAX_PACKED_BYTES = 15 * 1024 * 1024,
+    RDMA_LZ4_SCRATCH_STRIDE = (1024 * 1024) + 65536,
 };
+
+#define RDMA_LZ4_PACK_MAGIC 0x50345A4CU /* 'LZ4P' */
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint32_t num_entries;
+} RDMALZ4PackHeader;
+
+typedef struct __attribute__((packed)) {
+    uint32_t dst_offset;
+    uint32_t raw_len;
+    uint32_t cmp_len; // >0 = LZ4_RAW compressed bytes; 0 = raw uncompressed strip of raw_len bytes
+} RDMALZ4EntryHeader;
 
 enum {
     RDMA_PKT_PING = 1,
@@ -167,6 +188,18 @@ struct UTermRDMASession {
 
     uint8_t *staging_buf;
     struct ibv_mr *staging_mr;
+
+    // B2: Pre-registered 15 MiB LZ4 packed transport buffer (single MR) + sender scratch
+    uint8_t *lz4_buf;
+    struct ibv_mr *lz4_mr;
+    uint8_t *lz4_scratch;
+    size_t lz4_scratch_cap;
+
+    // B3: Controller VBlank phase (local on controller, translated anchor on host)
+    _Atomic uint64_t local_vblank_target_ns;
+    _Atomic uint32_t local_vblank_period_ns;
+    _Atomic uint64_t peer_vblank_anchor_ns;
+    _Atomic uint32_t peer_vblank_period_ns;
 
     pthread_mutex_t send_mutex;
     SenderMREntry sender_cache[RDMA_SENDER_MR_CACHE];
@@ -796,11 +829,25 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
         begin->bytes_per_row, begin->pixel_format, begin->total_bytes);
     if (!entry) return -ENOMEM;
 
+    bool is_lz4 = (begin->flags & RDMA_FRAME_FLAG_LZ4_PACKED) != 0;
     uint32_t offsets[RDMA_MAX_STRIPS];
-    uint32_t num_strips = build_strip_offsets(begin->total_bytes, s->strip_bytes, begin->dirty_strip_mask, offsets);
-    if (num_strips == 0) return -EINVAL;
+    uint32_t num_strips = 0;
+    uint32_t lz4_packed_total = 0;
+    if (is_lz4) {
+        if (!s->lz4_buf || !s->lz4_mr ||
+            begin->strip_count == 0 || begin->strip_count > RDMA_LZ4_MAX_PACKED_STRIPS ||
+            begin->status < sizeof(RDMALZ4PackHeader) || begin->status > RDMA_LZ4_MAX_PACKED_BYTES ||
+            (size_t)begin->strip_count * (size_t)s->strip_bytes > RDMA_LZ4_MAX_PACKED_BYTES) {
+            return -EINVAL;
+        }
+        num_strips = begin->strip_count;
+        lz4_packed_total = begin->status;
+    } else {
+        num_strips = build_strip_offsets(begin->total_bytes, s->strip_bytes, begin->dirty_strip_mask, offsets);
+        if (num_strips == 0) return -EINVAL;
+    }
 
-    bool uses_staging = (begin->total_bytes < s->strip_bytes);
+    bool uses_staging = (!is_lz4 && begin->total_bytes < s->strip_bytes);
     uint32_t initial_credits = num_strips < RDMA_PIPE_SLOTS ? num_strips : RDMA_PIPE_SLOTS;
 
     IOSurfaceLock(entry->surface, 0, NULL);
@@ -808,8 +855,12 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
     // Pre-post first batch of QP1 recvs BEFORE granting strip credits to sender!
     uint32_t posted = 0;
     for (uint32_t i = 0; i < initial_credits; i++) {
-        void *dst = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[i]);
-        struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[i], s->strip_bytes);
+        void *dst = is_lz4
+            ? (void *)(s->lz4_buf + (size_t)i * (size_t)s->strip_bytes)
+            : (uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[i]));
+        struct ibv_mr *mr = is_lz4
+            ? s->lz4_mr
+            : (uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[i], s->strip_bytes));
         if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | i) != 0) {
             IOSurfaceUnlock(entry->surface, 0, NULL);
             return -EIO;
@@ -855,8 +906,12 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
             }
             received++;
             if (posted < num_strips) {
-                void *dst = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[posted]);
-                struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[posted], s->strip_bytes);
+                void *dst = is_lz4
+                    ? (void *)(s->lz4_buf + (size_t)posted * (size_t)s->strip_bytes)
+                    : (uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)entry->base + offsets[posted]));
+                struct ibv_mr *mr = is_lz4
+                    ? s->lz4_mr
+                    : (uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[posted], s->strip_bytes));
                 if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | posted) != 0) {
                     IOSurfaceUnlock(entry->surface, 0, NULL);
                     return -EIO;
@@ -880,7 +935,62 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
         return -ECANCELED;
     }
 
-    if (uses_staging) {
+    if (is_lz4) {
+        // Parse packed strip table and decompress all dirty strips in parallel directly into the locked IOSurface.
+        RDMALZ4PackHeader pack_hdr;
+        memcpy(&pack_hdr, s->lz4_buf, sizeof(pack_hdr));
+        if (pack_hdr.magic != RDMA_LZ4_PACK_MAGIC || pack_hdr.num_entries == 0 || pack_hdr.num_entries > RDMA_MAX_STRIPS) {
+            IOSurfaceUnlock(entry->surface, 0, NULL);
+            return -EPROTO;
+        }
+        typedef struct {
+            const uint8_t *src;
+            uint32_t dst_offset;
+            uint32_t raw_len;
+            uint32_t cmp_len;
+        } LZ4DecodeJob;
+        LZ4DecodeJob jobs[RDMA_MAX_STRIPS];
+        size_t cursor = sizeof(pack_hdr);
+        for (uint32_t i = 0; i < pack_hdr.num_entries; i++) {
+            if (cursor + sizeof(RDMALZ4EntryHeader) > lz4_packed_total) {
+                IOSurfaceUnlock(entry->surface, 0, NULL);
+                return -EPROTO;
+            }
+            RDMALZ4EntryHeader eh;
+            memcpy(&eh, s->lz4_buf + cursor, sizeof(eh));
+            cursor += sizeof(eh);
+            size_t payload_len = eh.cmp_len > 0 ? (size_t)eh.cmp_len : (size_t)eh.raw_len;
+            if (eh.raw_len == 0 || (size_t)eh.dst_offset + (size_t)eh.raw_len > entry->alloc_size ||
+                cursor + payload_len > lz4_packed_total) {
+                IOSurfaceUnlock(entry->surface, 0, NULL);
+                return -EPROTO;
+            }
+            jobs[i].src = s->lz4_buf + cursor;
+            jobs[i].dst_offset = eh.dst_offset;
+            jobs[i].raw_len = eh.raw_len;
+            jobs[i].cmp_len = eh.cmp_len;
+            cursor += payload_len;
+        }
+        __block atomic_bool decode_failed = false;
+        uint8_t *dst_base = (uint8_t *)entry->base;
+        const LZ4DecodeJob *jobs_ptr = jobs;
+        dispatch_apply(pack_hdr.num_entries, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t idx) {
+            const LZ4DecodeJob *j = &jobs_ptr[idx];
+            uint8_t *dst = dst_base + j->dst_offset;
+            if (j->cmp_len == 0) {
+                memcpy(dst, j->src, j->raw_len);
+            } else {
+                size_t out_n = compression_decode_buffer(dst, j->raw_len, j->src, j->cmp_len, NULL, COMPRESSION_LZ4_RAW);
+                if (out_n != j->raw_len) {
+                    atomic_store(&decode_failed, true);
+                }
+            }
+        });
+        if (atomic_load(&decode_failed)) {
+            IOSurfaceUnlock(entry->surface, 0, NULL);
+            return -EPROTO;
+        }
+    } else if (uses_staging) {
         memcpy(entry->base, s->staging_buf, begin->total_bytes);
     }
     IOSurfaceUnlock(entry->surface, 0, NULL);
@@ -910,7 +1020,7 @@ static int receiver_handle_frame_begin(UTermRDMASessionRef s, const RDMACtrlPack
     frame.bytes_per_row = begin->bytes_per_row;
     frame.pixel_format = begin->pixel_format;
     frame.total_bytes = begin->total_bytes;
-    frame.transferred_bytes = num_strips * s->strip_bytes;
+    frame.transferred_bytes = is_lz4 ? lz4_packed_total : (num_strips * s->strip_bytes);
     frame.capture_nanos = begin->capture_nanos;
     frame.rx_micros = rx_micros;
     frame.surface = entry->surface;
@@ -993,6 +1103,11 @@ static void *sender_ctrl_rx_thread_main(void *arg) {
                     atomic_store(&s->active_frame_ack_seq, pkt.sequence);
                 }
             } else if (pkt.type == RDMA_PKT_PING) {
+                // B3: Capture peer VBlank lead & refresh period translated directly into host monotonic clock.
+                if (pkt.width >= 3000000U && pkt.width <= 50000000U) {
+                    atomic_store(&s->peer_vblank_anchor_ns, now_ns() + pkt.dirty_strip_mask);
+                    atomic_store(&s->peer_vblank_period_ns, pkt.width);
+                }
                 RDMACtrlPacket pong;
                 memset(&pong, 0, sizeof(pong));
                 pong.magic = RDMA_PKT_MAGIC;
@@ -1237,6 +1352,16 @@ UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
         return NULL;
     }
 
+    // Best-effort single 15 MiB MR for B2 parallel lossless LZ4 packed frames (stays within max_mr_size < 15.625 MiB).
+    if (posix_memalign((void **)&s->lz4_buf, page_size, RDMA_LZ4_MAX_PACKED_BYTES) == 0) {
+        memset(s->lz4_buf, 0, RDMA_LZ4_MAX_PACKED_BYTES);
+        s->lz4_mr = ibv_reg_mr(s->pd, s->lz4_buf, RDMA_LZ4_MAX_PACKED_BYTES, IBV_ACCESS_LOCAL_WRITE);
+        if (!s->lz4_mr) {
+            free(s->lz4_buf);
+            s->lz4_buf = NULL;
+        }
+    }
+
     if (transition_qp_to_init(s->ctrl_qp, s->port_num) != 0 ||
         transition_qp_to_init(s->pixel_qp, s->port_num) != 0) {
         set_err(err_buf, err_len, "failed to move QPs to INIT (errno=%d)", errno);
@@ -1438,8 +1563,79 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     }
 
     bool uses_staging = (params->total_bytes < s->strip_bytes);
+    bool uses_lz4 = false;
+    uint32_t wire_strips = num_strips;
+    uint32_t lz4_packed_total = 0;
+
+    // B2: For >= 4 dirty strips (>= 4 MiB), compress strips in parallel via Apple Silicon LZ4_RAW.
+    // Only engage packed mode when it cuts >= 30% of RDMA wire strips (desktop UI typically drops 44 -> 2..5 strips).
+    if (!uses_staging && num_strips >= RDMA_LZ4_MIN_STRIPS && s->lz4_buf && s->lz4_mr &&
+        s->strip_bytes <= (1024 * 1024)) {
+        size_t need_scratch = (size_t)num_strips * (size_t)RDMA_LZ4_SCRATCH_STRIDE;
+        if (s->lz4_scratch_cap < need_scratch) {
+            uint8_t *grown = (uint8_t *)realloc(s->lz4_scratch, need_scratch);
+            if (grown) {
+                s->lz4_scratch = grown;
+                s->lz4_scratch_cap = need_scratch;
+            }
+        }
+        if (s->lz4_scratch && s->lz4_scratch_cap >= need_scratch) {
+            uint32_t cmp_sizes[RDMA_MAX_STRIPS];
+            uint32_t *cmp_sizes_ptr = cmp_sizes;
+            const uint32_t *offsets_ptr = offsets;
+            const uint8_t *src_base = (const uint8_t *)base;
+            uint8_t *scratch_base = s->lz4_scratch;
+            uint32_t strip_bytes = s->strip_bytes;
+            uint32_t raw_cutoff = (strip_bytes * 85U) / 100U;
+            dispatch_apply(num_strips, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
+                uint8_t *dst = scratch_base + i * (size_t)RDMA_LZ4_SCRATCH_STRIDE;
+                const uint8_t *src = src_base + offsets_ptr[i];
+                size_t cn = compression_encode_buffer(dst, RDMA_LZ4_SCRATCH_STRIDE, src, strip_bytes, NULL, COMPRESSION_LZ4_RAW);
+                cmp_sizes_ptr[i] = (cn > 0 && cn < raw_cutoff) ? (uint32_t)cn : 0U;
+            });
+
+            uint32_t entry_offsets[RDMA_MAX_STRIPS];
+            size_t total = sizeof(RDMALZ4PackHeader);
+            for (uint32_t i = 0; i < num_strips; i++) {
+                entry_offsets[i] = (uint32_t)total;
+                size_t payload_len = cmp_sizes[i] > 0 ? (size_t)cmp_sizes[i] : (size_t)strip_bytes;
+                total += sizeof(RDMALZ4EntryHeader) + payload_len;
+            }
+            uint32_t packed_strips = (uint32_t)((total + strip_bytes - 1) / strip_bytes);
+            if (packed_strips == 0) packed_strips = 1;
+            if (total <= RDMA_LZ4_MAX_PACKED_BYTES &&
+                packed_strips <= RDMA_LZ4_MAX_PACKED_STRIPS &&
+                packed_strips * 100U < num_strips * 70U) {
+                RDMALZ4PackHeader ph = { .magic = RDMA_LZ4_PACK_MAGIC, .num_entries = num_strips };
+                memcpy(s->lz4_buf, &ph, sizeof(ph));
+                uint8_t *pack_base = s->lz4_buf;
+                const uint32_t *entry_offs_ptr = entry_offsets;
+                dispatch_apply(num_strips, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
+                    uint8_t *out_p = pack_base + entry_offs_ptr[i];
+                    uint32_t clen = cmp_sizes_ptr[i];
+                    RDMALZ4EntryHeader eh = {
+                        .dst_offset = offsets_ptr[i],
+                        .raw_len = strip_bytes,
+                        .cmp_len = clen,
+                    };
+                    memcpy(out_p, &eh, sizeof(eh));
+                    if (clen > 0) {
+                        memcpy(out_p + sizeof(eh), scratch_base + i * (size_t)RDMA_LZ4_SCRATCH_STRIDE, clen);
+                    } else {
+                        memcpy(out_p + sizeof(eh), src_base + offsets_ptr[i], strip_bytes);
+                    }
+                });
+                uses_lz4 = true;
+                wire_strips = packed_strips;
+                lz4_packed_total = (uint32_t)total;
+            }
+        }
+    }
+
     RDMASegmentedMR *surface_smr = NULL;
-    if (uses_staging) {
+    if (uses_lz4) {
+        // Sending straight from pre-registered s->lz4_mr (0 IOSurface MR registration needed!).
+    } else if (uses_staging) {
         memcpy(s->staging_buf, base, params->total_bytes);
     } else {
         surface_smr = sender_get_or_register_smr(s, surface, base, alloc_size);
@@ -1455,6 +1651,7 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     memset(&begin, 0, sizeof(begin));
     begin.magic = RDMA_PKT_MAGIC;
     begin.type = RDMA_PKT_FRAME_BEGIN;
+    begin.flags = uses_lz4 ? RDMA_FRAME_FLAG_LZ4_PACKED : 0;
     begin.channel = params->channel;
     begin.slot = params->slot;
     begin.sequence = params->sequence;
@@ -1464,7 +1661,8 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     begin.pixel_format = params->pixel_format;
     begin.total_bytes = params->total_bytes;
     begin.strip_bytes = s->strip_bytes;
-    begin.strip_count = num_strips;
+    begin.strip_count = wire_strips;
+    begin.status = lz4_packed_total;
     begin.dirty_strip_mask = params->dirty_strip_mask;
     begin.capture_nanos = params->capture_nanos;
 
@@ -1515,9 +1713,13 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
         }
 
         // Transmit strips up to available receiver credits AND strictly < RDMA_PIPE_SLOTS local TX inflight (< 4 MiB ring).
-        while (sent < num_strips && credits > 0 && (sent - send_completed) < RDMA_PIPE_SLOTS) {
-            void *src = uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)base + offsets[sent]);
-            struct ibv_mr *mr = uses_staging ? s->staging_mr : segmented_mr_for_range(surface_smr, offsets[sent], s->strip_bytes);
+        while (sent < wire_strips && credits > 0 && (sent - send_completed) < RDMA_PIPE_SLOTS) {
+            void *src = uses_lz4
+                ? (void *)(s->lz4_buf + (size_t)sent * (size_t)s->strip_bytes)
+                : (uses_staging ? (void *)s->staging_buf : (void *)((uint8_t *)base + offsets[sent]));
+            struct ibv_mr *mr = uses_lz4
+                ? s->lz4_mr
+                : (uses_staging ? s->staging_mr : segmented_mr_for_range(surface_smr, offsets[sent], s->strip_bytes));
             if (!mr || post_send_buf(s->pixel_qp, mr, src, s->strip_bytes, 0x3000ULL | sent) != 0) {
                 rc = -EIO;
                 set_err(err_buf, err_len, "pixel strip post_send failed");
@@ -1569,7 +1771,7 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
 
     if (rc == 0) {
         out_result->rx_micros = rx_micros;
-        out_result->transferred_bytes = num_strips * s->strip_bytes;
+        out_result->transferred_bytes = uses_lz4 ? lz4_packed_total : (wire_strips * s->strip_bytes);
     }
 
 done:
@@ -1724,12 +1926,26 @@ int uterm_rdma_session_measure_rtt(UTermRDMASessionRef s,
     // Ensure local receiver thread is spinning so PONG is handled with 0 us delay.
     uterm_rdma_session_wake(s);
 
+    uint64_t ping_now = now_ns();
     RDMACtrlPacket ping;
     memset(&ping, 0, sizeof(ping));
     ping.magic = RDMA_PKT_MAGIC;
     ping.type = RDMA_PKT_PING;
     ping.sequence = seq;
-    ping.capture_nanos = now_ns();
+    ping.capture_nanos = ping_now;
+    uint32_t vb_period = atomic_load(&s->local_vblank_period_ns);
+    uint64_t vb_target = atomic_load(&s->local_vblank_target_ns);
+    if (vb_period >= 3000000U && vb_period <= 50000000U && vb_target > 0) {
+        uint64_t lead = 0;
+        if (vb_target >= ping_now) {
+            lead = (vb_target - ping_now) % (uint64_t)vb_period;
+        } else {
+            uint64_t behind = (ping_now - vb_target) % (uint64_t)vb_period;
+            lead = behind == 0 ? 0 : ((uint64_t)vb_period - behind);
+        }
+        ping.width = vb_period;
+        ping.dirty_strip_mask = lead;
+    }
     int rc = send_ctrl_packet(s, &ping);
     if (rc != 0) {
         set_err(err_buf, err_len, "RDMA RTT PING send failed (%d)", rc);
@@ -1754,6 +1970,26 @@ int uterm_rdma_session_measure_rtt(UTermRDMASessionRef s,
     pthread_mutex_unlock(&s->rtt_mutex);
     set_err(err_buf, err_len, "RDMA RTT probe timed out");
     return atomic_load(&s->closed) ? -ECANCELED : -ETIMEDOUT;
+}
+
+void uterm_rdma_session_set_vblank(UTermRDMASessionRef s,
+                                   uint64_t target_vblank_ns,
+                                   uint32_t refresh_period_ns) {
+    if (!s || refresh_period_ns < 3000000U || refresh_period_ns > 50000000U) return;
+    atomic_store(&s->local_vblank_target_ns, target_vblank_ns);
+    atomic_store(&s->local_vblank_period_ns, refresh_period_ns);
+}
+
+bool uterm_rdma_session_get_peer_vblank(UTermRDMASessionRef s,
+                                        uint64_t *out_anchor_ns,
+                                        uint32_t *out_period_ns) {
+    if (!s || !out_anchor_ns || !out_period_ns) return false;
+    uint32_t period = atomic_load(&s->peer_vblank_period_ns);
+    uint64_t anchor = atomic_load(&s->peer_vblank_anchor_ns);
+    if (period < 3000000U || anchor == 0) return false;
+    *out_anchor_ns = anchor;
+    *out_period_ns = period;
+    return true;
 }
 
 static void sha256_to_hex(const unsigned char digest[CC_SHA256_DIGEST_LENGTH], char out[65]) {
@@ -2246,9 +2482,12 @@ void uterm_rdma_session_close(UTermRDMASessionRef s) {
     if (s->pixel_cq) ibv_destroy_cq(s->pixel_cq);
     if (s->ctrl_rx_cq) ibv_destroy_cq(s->ctrl_rx_cq);
     if (s->ctrl_tx_cq) ibv_destroy_cq(s->ctrl_tx_cq);
+    if (s->lz4_mr) ibv_dereg_mr(s->lz4_mr);
     if (s->staging_mr) ibv_dereg_mr(s->staging_mr);
     if (s->ctrl_tx_mr) ibv_dereg_mr(s->ctrl_tx_mr);
     if (s->ctrl_rx_mr) ibv_dereg_mr(s->ctrl_rx_mr);
+    free(s->lz4_scratch);
+    free(s->lz4_buf);
     free(s->staging_buf);
     free(s->ctrl_tx_buf);
     free(s->ctrl_rx_buf);

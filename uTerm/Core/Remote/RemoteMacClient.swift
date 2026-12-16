@@ -1174,6 +1174,11 @@ final class RemoteMacClient: Identifiable {
         currentRDMAReceiver()?.sendInput(channel: channel, sequence: sequence, payload: payload) ?? false
     }
 
+    /// 上报本机 `CAMetalDisplayLink` 的 VBlank 相位给 RDMA 引擎，由 QP0 PING 同步至被控端。
+    nonisolated func updateRDMAVBlank(targetNanos: UInt64, periodNanos: UInt32) {
+        currentRDMAReceiver()?.updateVBlank(targetNanos: targetNanos, periodNanos: periodNanos)
+    }
+
     private func closeRDMAReceiver() {
         let old = rdmaReceiverLock.withLock { () -> RemoteRDMAReceiverChannel? in
             let current = rdmaReceiver

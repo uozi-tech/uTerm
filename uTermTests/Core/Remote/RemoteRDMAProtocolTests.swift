@@ -420,6 +420,59 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertNil(RemoteDesktopMetalPresenter.metalPixelFormat(for: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))
     }
 
+    func test_metal_64x64_tile_diff_detects_unchanged_and_single_pixel_cursor_blink() throws {
+        guard let diff = RemoteRDMAMetalDiff() else {
+            throw XCTSkip("Metal unavailable in test environment")
+        }
+        let width = 1280, height = 1024
+        let bpr = ((width * 4) + 63) & ~63
+        let totalBytes = bpr * height
+        let stripBytes = RemoteRDMAGeometry.defaultStripBytes
+        let props: [IOSurfacePropertyKey: Any] = [
+            .width: width,
+            .height: height,
+            .bytesPerElement: 4,
+            .bytesPerRow: bpr,
+            .pixelFormat: Int(kCVPixelFormatType_ARGB2101010LEPacked),
+        ]
+        let surface = try XCTUnwrap(IOSurface(properties: props))
+        let surfaceRef: IOSurfaceRef = unsafeBitCast(surface, to: IOSurfaceRef.self)
+
+        surface.lock(options: [], seed: nil)
+        memset(surface.baseAddress, 0x22, totalBytes)
+        surface.unlock(options: [], seed: nil)
+
+        // 首帧：返回全屏脏掩码。
+        let r1 = try XCTUnwrap(diff.diff(surface: surfaceRef, width: width, height: height, bytesPerRow: bpr,
+                                         pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
+                                         totalBytes: totalBytes, stripBytes: stripBytes))
+        let expectedFull = RemoteRDMAGeometry.fullMask(
+            stripCount: RemoteRDMAGeometry.stripCount(totalBytes: totalBytes, stripBytes: stripBytes))
+        XCTAssertEqual(r1.dirtyStripMask, expectedFull)
+        XCTAssertEqual(r1.dirtyTileCount, r1.totalTileCount)
+
+        // 逐像素未变：必须返回 0 掩码、0 脏块（0 字节跳过）。
+        let r2 = try XCTUnwrap(diff.diff(surface: surfaceRef, width: width, height: height, bytesPerRow: bpr,
+                                         pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
+                                         totalBytes: totalBytes, stripBytes: stripBytes))
+        XCTAssertEqual(r2.dirtyStripMask, 0)
+        XCTAssertEqual(r2.dirtyTileCount, 0)
+
+        // 模拟单像素光标闪烁（第 700 行，仅落入单个 64×64 tile 与 1 条 1 MiB strip）。
+        surface.lock(options: [], seed: nil)
+        let rowPtr = surface.baseAddress.advanced(by: 700 * bpr + 500 * 4).assumingMemoryBound(to: UInt32.self)
+        rowPtr.pointee = 0x3FFF_FFFF
+        surface.unlock(options: [], seed: nil)
+
+        let r3 = try XCTUnwrap(diff.diff(surface: surfaceRef, width: width, height: height, bytesPerRow: bpr,
+                                         pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
+                                         totalBytes: totalBytes, stripBytes: stripBytes))
+        XCTAssertEqual(r3.dirtyTileCount, 1, "只改 1 个像素时应精确标出 1 个 64×64 tile")
+        XCTAssertEqual(r3.dirtyStripMask.nonzeroBitCount, 1, "应仅传 1 条 1 MiB strip 而不是整屏")
+        let expectedStrip = (700 * bpr) / stripBytes
+        XCTAssertEqual(r3.dirtyStripMask, UInt64(1) << expectedStrip)
+    }
+
     // MARK: - 夹具
 
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () async -> Bool) async -> Bool {

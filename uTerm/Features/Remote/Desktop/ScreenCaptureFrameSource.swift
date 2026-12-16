@@ -339,8 +339,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             previousCapture = captured
             previousSurfaceSeed = currentSeed
             if unchanged { return }
+            let winRects = (attachments.first?[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0) }
             adjustRate(dirtyFraction: 1, stream: stream, now: nanos)
-            deliver(captured, nanos: nanos, dirtyRects: nil)
+            deliver(captured, nanos: nanos, dirtyRects: winRects?.isEmpty == false ? winRects : nil)
             return
         } else {
             let rects = (attachments.first?[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0) }

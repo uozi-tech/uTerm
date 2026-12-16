@@ -159,6 +159,10 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         RDMASessionManager.shared.measureRTT(id: id, timeoutMillis: timeoutMillis, reply: reply)
     }
 
+    func rdmaUpdateVBlank(id: String, targetNanos: UInt64, periodNanos: UInt32) {
+        RDMASessionManager.shared.updateVBlank(id: id, targetNanos: targetNanos, periodNanos: periodNanos)
+    }
+
     func rdmaCloseSession(id: String, reply: @escaping @Sendable () -> Void) {
         RDMASessionManager.shared.close(id: id, reply: reply)
     }

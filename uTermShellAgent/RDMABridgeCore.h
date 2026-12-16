@@ -148,12 +148,25 @@ int uterm_rdma_session_receive_input(UTermRDMASessionRef _Nonnull session,
                                      size_t err_len);
 
 /// Controller: measures real Thunderbolt RDMA QP0 round-trip latency via PING/PONG in microseconds.
+/// Also piggybacks the controller's latest VBlank phase (if set via `uterm_rdma_session_set_vblank`) to the host.
 /// Returns 0 on success (writes *out_rtt_micros >= 1), negative errno on timeout/error.
 int uterm_rdma_session_measure_rtt(UTermRDMASessionRef _Nonnull session,
                                    uint32_t timeout_ms,
                                    uint32_t *_Nonnull out_rtt_micros,
                                    char *_Nullable err_buf,
                                    size_t err_len);
+
+/// Controller: updates the latest local display VBlank timestamp (mach_absolute_time nanoseconds) and refresh period (ns)
+/// so QP0 PING packets synchronize the host's frame submission phase without cross-machine clock drift.
+void uterm_rdma_session_set_vblank(UTermRDMASessionRef _Nonnull session,
+                                   uint64_t target_vblank_ns,
+                                   uint32_t refresh_period_ns);
+
+/// Host: reads the latest controller VBlank phase translated into host monotonic nanoseconds.
+/// Returns true iff a valid peer VBlank phase has been received.
+bool uterm_rdma_session_get_peer_vblank(UTermRDMASessionRef _Nonnull session,
+                                        uint64_t *_Nonnull out_anchor_ns,
+                                        uint32_t *_Nonnull out_period_ns);
 
 typedef struct {
     uint64_t bytes_transferred;
