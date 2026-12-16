@@ -217,6 +217,19 @@ final class RemoteMacClient: Identifiable {
     var supportsAuthPrompt: Bool { macFeatures.contains(RemoteFeature.desktopAuthPrompt) }
     /// Mac 认得 `desktopPause`：手机退到后台时能让它停止推流（老 Mac 收到会断开整条连接）。
     var supportsDesktopPause: Bool { macFeatures.contains(RemoteFeature.desktopPause) }
+    /// Mac 支持融合模式窗口拓扑实时推送（`desktop-window-topology`）。
+    var supportsWindowTopology: Bool { macFeatures.contains(RemoteFeature.desktopWindowTopology) }
+    /// 融合模式主控中心挂接的窗口拓扑回调与断连回调。
+    @ObservationIgnored var onWindowTopologyUpdate: (@MainActor (RemoteDesktopWindowTopologyUpdate) -> Void)?
+    @ObservationIgnored var onLinkClosed: (@MainActor () -> Void)?
+    @ObservationIgnored private var wantsWindowTopology = false
+
+    func setWindowTopologySubscribed(_ enabled: Bool) {
+        wantsWindowTopology = enabled
+        guard state == .connected, let link, supportsWindowTopology else { return }
+        link.send(RemoteMessage(.desktopWindowTopologySubscribe,
+                                payload: RemoteJSON.encode(RemoteDesktopWindowTopologySubscribe(enabled: enabled))))
+    }
     /// Mac 能把声音传过来（认得 `desktopAudio`）。
     var supportsDesktopAudio: Bool { macFeatures.contains(RemoteFeature.desktopAudio) }
     var supportsDesktopAudioLossless: Bool { macFeatures.contains(RemoteFeature.desktopAudioLossless) }
@@ -831,6 +844,10 @@ final class RemoteMacClient: Identifiable {
             state = .connected
             connectedAt = .now
             link?.startHeartbeat(heartbeat)
+            if wantsWindowTopology, supportsWindowTopology {
+                link?.send(RemoteMessage(.desktopWindowTopologySubscribe,
+                                         payload: RemoteJSON.encode(RemoteDesktopWindowTopologySubscribe(enabled: true))))
+            }
             resumeOutcome()
             // 一个标签把连接接回来了：同一台 Mac 的其它标签与桌面流还睡在各自的退避里（没人看的最长一分钟），
             // 叫醒它们在这条现成的连接上接入，不必各自再等、再建连。
@@ -905,6 +922,7 @@ final class RemoteMacClient: Identifiable {
         rdmaLinkGbps = nil
         rdmaRoundTripMicros = nil
         if wasRDMA { onRDMAStateChange?(false, nil) }
+        onLinkClosed?()
         roundTripMillis = nil
         sessions = []
         listedSessionIDs = nil
@@ -1104,6 +1122,9 @@ final class RemoteMacClient: Identifiable {
             guard let result = try? RemoteJSON.decode(RemoteDesktopAppLaunchResult.self, from: message.payload),
                   let waiter = appLaunchWaiters.removeValue(forKey: result.requestID) else { return }
             waiter.resume(returning: result)
+        case .desktopWindowTopology:
+            guard let update = try? RemoteJSON.decode(RemoteDesktopWindowTopologyUpdate.self, from: message.payload) else { return }
+            onWindowTopologyUpdate?(update)
         case .revokeSiblingResult:
             guard let result = try? RemoteJSON.decode(RemoteSiblingRevokeResult.self, from: message.payload),
                   let waiter = revokeWaiters.removeValue(forKey: result.requestID) else { return }

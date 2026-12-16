@@ -3,22 +3,26 @@ import CoreGraphics
 import Darwin
 import Foundation
 import QuartzCore
+import os
 
-/// 阶段 3 独立 Dock & ⌘Tab 远程窗口代理进程（`uTermWindowProxy.app`）：
-/// - 由 `uTermShellAgent` 经匿名 `socketpair`（fd 3）拉起，零监听端口、主进程退出自动退出无僵尸图标；
-/// - 设置独立 `.regular` 激活策略、动态写入 Dock/⌘Tab 真实远端 App 名称与带雷电角标的原生图标；
-/// - 独占独立的 `NSApp.mainMenu`（阶段 2 菜单栏实时镜像），无边框 1:1 Retina `NSWindow` + Metal 零拷贝渲染。
+/// 融合模式 P2 独立 Dock & ⌘Tab 远程 App 代理进程（`uTermWindowProxy.app`，按远端 App 维度 1 进程托管多窗）：
+/// - 由 `uTermShellAgent` 经匿名 `socketpair`（fd 3）拉起，零监听端口、主进程退出或断连时 EOF 自动退出无僵尸图标；
+/// - 独立 `.regular` 激活策略、动态写入 Dock/⌘Tab 真实远端 App 名称与带雷电角标的原生图标；
+/// - 进程内 `windows: [UInt32: ProxyWindowController]` 托管同一远端 App 的多个独立 `NSWindow`，共享单个 `ProxyMetalContext`
+///   （预编译 `.metal` 着色器、零运行时编译停顿），支持 `⌘Tab` 跨 App 切换、`⌘~` 同 App 内切窗、各自独立 `NSApp.mainMenu`；
+/// - 窗口最小化或被完全遮挡时上报 `.windowVisibility` 触发 `desktopPause` 节流，恢复可见立刻唤醒。
 @MainActor
-final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let controlFD: Int32 = 3
     private let sendQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxy.tx", qos: .userInteractive)
-    private var metalPresenter: ProxyMetalPresenter?
-    private var window: NSWindow?
-    private var canvasView: ProxyCanvasView?
-    private var metadata: WindowProxyWire.Metadata?
-    private var syncedContentSize: CGSize?
-    private var liveResizeTimer: Timer?
-    private var closedByHost = false
+    private let metalContext: ProxyMetalContext? = ProxyMetalContext()
+    /// 供后台读线程零主线程切换直推帧到对应 `windowID` 的渲染器。
+    private let presentersLock = OSAllocatedUnfairLock<[UInt32: ProxyMetalPresenter]>(initialState: [:])
+
+    private var windows: [UInt32: ProxyWindowController] = [:]
+    private var activeWindowID: UInt32?
+    private var appMetadata: WindowProxyWire.Metadata?
+    private var terminatingByHost = false
 
     // 独立 NSMenu 镜像状态
     private final class MenuBox: NSObject {
@@ -32,6 +36,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
 
     private var initialAppName: String
     private var initialMacName: String
+    private var cascadeIndex: Int = 0
 
     init(appName: String, macName: String) {
         self.initialAppName = appName
@@ -45,139 +50,221 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         applyDockDisplayName(appName: initialAppName, macName: initialMacName)
         applyDockIcon(pngData: nil, isRDMA: true)
         installFallbackMenu(appName: initialAppName, macName: initialMacName)
-
-        let presenter = ProxyMetalPresenter()
-        self.metalPresenter = presenter
-
-        let initialRect = NSRect(x: 220, y: 220, width: 960, height: 640)
-        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        let win = NSWindow(contentRect: initialRect, styleMask: style, backing: .buffered, defer: false)
-        win.delegate = self
-        win.title = "\(initialAppName) · \(initialMacName)"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.isOpaque = false
-        win.backgroundColor = .clear
-        win.hasShadow = true
-        win.minSize = NSSize(width: 240, height: 180)
-        win.appearance = NSAppearance(named: .darkAqua)
-        for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-            win.standardWindowButton(btn)?.isHidden = true
-        }
-
-        let view = ProxyCanvasView(presenter: presenter)
-        view.onInput = { [weak self] input in
-            guard let data = try? JSONEncoder().encode(input) else { return }
-            self?.send(kind: .input, payload: data)
-        }
-        view.onPaste = { [weak self] in
-            self?.send(kind: .pasteTrigger)
-        }
-        view.onBringBack = { [weak self] in
-            self?.bringBackToUTerm()
-        }
-        view.onClose = { [weak self] in
-            self?.window?.performClose(nil)
-        }
-        win.contentView = view
-        self.canvasView = view
-        self.window = win
-
-        win.makeKeyAndOrderFront(nil)
-        win.makeFirstResponder(view)
-        NSApp.activate(ignoringOtherApps: true)
-
         startReadLoop()
-        send(kind: .menuRequest, payload: (try? JSONEncoder().encode(WindowProxyWire.MenuRequestDTO(path: nil))) ?? Data())
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // 仅在已经打开过至少一扇窗、且所有窗都已关闭时自动退出；启动瞬间尚未收到首条 openWindow 前不误退。
+        !windows.isEmpty || terminatingByHost
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if !closedByHost {
-            send(kind: .windowClosed)
+        guard !terminatingByHost else { return }
+        for (wid, ctrl) in windows where !ctrl.closedByHost {
+            ctrl.closedByHost = true
+            send(kind: .windowClosed, windowID: wid)
         }
     }
 
-    // MARK: - 窗口生命周期与双向实时 Resize
+    // MARK: - 多窗口管理（同一远端 App 内托管多窗）
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        hideLocalTrafficLights()
-        send(kind: .focusChanged, payload: (try? JSONEncoder().encode(WindowProxyWire.FocusDTO(isKey: true))) ?? Data())
-        send(kind: .menuRequest, payload: (try? JSONEncoder().encode(WindowProxyWire.MenuRequestDTO(path: nil))) ?? Data())
+    private func openOrFocusWindow(windowID: UInt32, spec: WindowProxyWire.WindowOpenDTO) {
+        if let existing = windows[windowID] {
+            existing.applyTitle(spec.windowTitle, appName: currentAppName, macName: currentMacName)
+            existing.updateBadge(macName: currentMacName, isRDMA: spec.isRDMA, linkGbps: spec.rdmaLinkGbps)
+            if spec.displayWidth > 0, spec.displayHeight > 0 {
+                existing.syncWindowSize(to: CGSize(width: spec.displayWidth, height: spec.displayHeight))
+            }
+            if spec.minimized {
+                if !existing.window.isMiniaturized { existing.window.miniaturize(nil) }
+            } else {
+                if existing.window.isMiniaturized { existing.window.deminiaturize(nil) }
+                if spec.activate {
+                    existing.window.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
+            return
+        }
+
+        let presenter = metalContext.map { ProxyMetalPresenter(context: $0, windowID: windowID) }
+        if let presenter {
+            presentersLock.withLock { $0[windowID] = presenter }
+        }
+
+        let controller = ProxyWindowController(
+            windowID: windowID,
+            appName: currentAppName,
+            macName: currentMacName,
+            spec: spec,
+            cascadeOffset: CGFloat((cascadeIndex % 6) * 28),
+            presenter: presenter,
+            onInput: { [weak self] input in
+                guard let data = try? JSONEncoder().encode(input) else { return }
+                self?.send(kind: .input, windowID: windowID, payload: data)
+            },
+            onPaste: { [weak self] in
+                self?.send(kind: .pasteTrigger, windowID: windowID)
+            },
+            onBringBack: { [weak self] in
+                self?.bringBackWindowToUTerm(windowID: windowID)
+            },
+            onRefit: { [weak self] size in
+                let geom = WindowProxyWire.Geometry(displayWidth: size.width, displayHeight: size.height)
+                if let data = try? JSONEncoder().encode(geom) {
+                    self?.send(kind: .refit, windowID: windowID, payload: data)
+                }
+            },
+            onFocusChanged: { [weak self] isKey in
+                guard let self else { return }
+                if isKey {
+                    self.activeWindowID = windowID
+                    self.requestRootMenu(for: windowID)
+                }
+                if let data = try? JSONEncoder().encode(WindowProxyWire.FocusDTO(isKey: isKey)) {
+                    self.send(kind: .focusChanged, windowID: windowID, payload: data)
+                }
+            },
+            onVisibilityChanged: { [weak self] vis in
+                if let data = try? JSONEncoder().encode(vis) {
+                    self?.send(kind: .windowVisibility, windowID: windowID, payload: data)
+                }
+            },
+            onCycleWindows: { [weak self] backwards in
+                self?.cycleProxyWindows(backwards: backwards)
+            },
+            onUserClosed: { [weak self] in
+                self?.handleWindowClosedLocally(windowID: windowID)
+            }
+        )
+        cascadeIndex += 1
+        windows[windowID] = controller
+        if activeWindowID == nil { activeWindowID = windowID }
+
+        if spec.minimized {
+            controller.window.orderBack(nil)
+            controller.window.miniaturize(nil)
+        } else if spec.activate {
+            controller.window.makeKeyAndOrderFront(nil)
+            controller.window.makeFirstResponder(controller.canvasView)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            controller.window.orderFront(nil)
+        }
+        requestRootMenu(for: windowID)
     }
 
-    func windowDidResignKey(_ notification: Notification) {
-        canvasView?.releasePressedKeys()
-        send(kind: .focusChanged, payload: (try? JSONEncoder().encode(WindowProxyWire.FocusDTO(isKey: false))) ?? Data())
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        hideLocalTrafficLights()
-        guard let win = window, win.inLiveResize else { return }
-        let size = win.contentLayoutRect.size
-        guard size.width >= 200, size.height >= 150 else { return }
-        liveResizeTimer?.invalidate()
-        liveResizeTimer = Timer.scheduledTimer(withTimeInterval: 0.11, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.emitRefitCurrentSize() }
+    private func closeWindowFromHost(windowID: UInt32) {
+        guard let ctrl = windows.removeValue(forKey: windowID) else { return }
+        presentersLock.withLock { _ = $0.removeValue(forKey: windowID) }
+        ctrl.closedByHost = true
+        ctrl.teardown()
+        ctrl.window.close()
+        if activeWindowID == windowID {
+            activeWindowID = windows.keys.first
+        }
+        if windows.isEmpty {
+            terminatingByHost = true
+            NSApp.terminate(nil)
         }
     }
 
-    func windowDidEndLiveResize(_ notification: Notification) {
-        liveResizeTimer?.invalidate()
-        liveResizeTimer = nil
-        emitRefitCurrentSize()
+    private func focusWindowFromHost(windowID: UInt32) {
+        if let ctrl = windows[windowID] {
+            if ctrl.window.isMiniaturized { ctrl.window.deminiaturize(nil) }
+            ctrl.window.makeKeyAndOrderFront(nil)
+            ctrl.window.makeFirstResponder(ctrl.canvasView)
+            activeWindowID = windowID
+        } else if let any = windows.values.first {
+            if any.window.isMiniaturized { any.window.deminiaturize(nil) }
+            any.window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
-    func windowWillClose(_ notification: Notification) {
-        if !closedByHost {
-            send(kind: .windowClosed)
+    private func applyWindowState(windowID: UInt32, state: WindowProxyWire.WindowStateDTO) {
+        guard let ctrl = windows[windowID] else { return }
+        if let title = state.title {
+            ctrl.applyTitle(title, appName: currentAppName, macName: currentMacName)
+        }
+        if let w = state.displayWidth, let h = state.displayHeight, w > 0, h > 0 {
+            ctrl.syncWindowSize(to: CGSize(width: w, height: h))
+        }
+        if let minimized = state.minimized {
+            if minimized, !ctrl.window.isMiniaturized {
+                ctrl.window.miniaturize(nil)
+            } else if !minimized, ctrl.window.isMiniaturized {
+                ctrl.window.deminiaturize(nil)
+            }
         }
     }
 
-    private func hideLocalTrafficLights() {
-        guard let win = window, !win.styleMask.contains(.fullScreen) else { return }
-        for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-            win.standardWindowButton(btn)?.isHidden = true
+    private func handleWindowClosedLocally(windowID: UInt32) {
+        guard let ctrl = windows.removeValue(forKey: windowID) else { return }
+        presentersLock.withLock { _ = $0.removeValue(forKey: windowID) }
+        ctrl.teardown()
+        if !ctrl.closedByHost && !terminatingByHost {
+            send(kind: .windowClosed, windowID: windowID)
+        }
+        if activeWindowID == windowID {
+            activeWindowID = windows.keys.first
+        }
+        if windows.isEmpty {
+            // 稍等 40ms 让 windowClosed 写入 socketpair 后干净退出。
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
+                NSApp.terminate(nil)
+            }
         }
     }
 
-    private func emitRefitCurrentSize() {
-        guard let win = window else { return }
-        let size = win.contentLayoutRect.size
-        guard size.width >= 200, size.height >= 150 else { return }
-        syncedContentSize = size
-        let geom = WindowProxyWire.Geometry(displayWidth: size.width, displayHeight: size.height)
-        if let data = try? JSONEncoder().encode(geom) {
-            send(kind: .refit, payload: data)
+    private func bringBackWindowToUTerm(windowID: UInt32) {
+        guard let ctrl = windows.removeValue(forKey: windowID) else { return }
+        presentersLock.withLock { _ = $0.removeValue(forKey: windowID) }
+        ctrl.closedByHost = true
+        ctrl.teardown()
+        send(kind: .bringBackToUTerm, windowID: windowID)
+        ctrl.window.close()
+        if activeWindowID == windowID {
+            activeWindowID = windows.keys.first
+        }
+        if windows.isEmpty {
+            terminatingByHost = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) {
+                NSApp.terminate(nil)
+            }
         }
     }
 
-    private func syncWindowSize(to remote: CGSize) {
-        guard let win = window, !win.inLiveResize, !win.styleMask.contains(.fullScreen),
-              remote.width >= 160, remote.height >= 120,
-              let screen = win.screen ?? NSScreen.main else { return }
-        let vis = screen.visibleFrame
-        var w = max(240, remote.width.rounded())
-        var h = max(180, remote.height.rounded())
-        if w > vis.width || h > vis.height {
-            let s = min(vis.width / w, vis.height / h)
-            w = max(240, (w * s).rounded())
-            h = max(180, (h * s).rounded())
+    /// ⌘` / ⌘~ 同 App 内切窗：在当前代理进程托管的所有可见 `NSWindow` 之间顺/逆序轮转。
+    private func cycleProxyWindows(backwards: Bool) {
+        let visible = NSApp.orderedWindows.filter { $0.isVisible && !$0.isMiniaturized }
+        guard visible.count > 1 else { return }
+        let target: NSWindow
+        if backwards {
+            target = visible.last!
+        } else {
+            // 把当前最前窗压到后面，激活下一扇
+            if let current = visible.first {
+                current.orderBack(nil)
+            }
+            target = visible[1]
         }
-        let target = CGSize(width: w, height: h)
-        if let prev = syncedContentSize, abs(prev.width - w) < 1.5, abs(prev.height - h) < 1.5 { return }
-        syncedContentSize = target
-        let cur = win.frame
-        let frameSize = win.frameRect(forContentRect: CGRect(origin: .zero, size: target)).size
-        var x = cur.minX
-        var y = cur.maxY - frameSize.height
-        if x + frameSize.width > vis.maxX { x = vis.maxX - frameSize.width }
-        if x < vis.minX { x = vis.minX }
-        if y < vis.minY { y = vis.minY }
-        if y + frameSize.height > vis.maxY { y = vis.maxY - frameSize.height }
-        win.setFrame(CGRect(x: x.rounded(), y: y.rounded(), width: frameSize.width, height: frameSize.height),
-                     display: true, animate: false)
+        target.makeKeyAndOrderFront(nil)
+    }
+
+    private var currentAppName: String {
+        if let name = appMetadata?.appName, !name.isEmpty { return name }
+        return initialAppName
+    }
+
+    private var currentMacName: String {
+        if let name = appMetadata?.macName, !name.isEmpty { return name }
+        return initialMacName
+    }
+
+    private func requestRootMenu(for windowID: UInt32) {
+        let data = (try? JSONEncoder().encode(WindowProxyWire.MenuRequestDTO(path: nil))) ?? Data()
+        send(kind: .menuRequest, windowID: windowID, payload: data)
     }
 
     // MARK: - 独立 Dock 名称与角标图标
@@ -246,10 +333,10 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         header.isEnabled = false
         sub.addItem(header)
         sub.addItem(.separator())
-        let back = NSMenuItem(title: "切回 uTerm 窗口", action: #selector(handleBringBackMenu), keyEquivalent: "")
+        let back = NSMenuItem(title: "将当前窗口切回 uTerm", action: #selector(handleBringBackMenu), keyEquivalent: "")
         back.target = self
         sub.addItem(back)
-        let quit = NSMenuItem(title: "退出并断开投影", action: #selector(handleQuitMenu), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "退出并断开此 App 投影", action: #selector(handleQuitMenu), keyEquivalent: "q")
         quit.target = self
         sub.addItem(quit)
         appItem.submenu = sub
@@ -268,7 +355,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         pathByMenu.removeAll()
         requestedSubmenus.removeAll()
 
-        let macName = metadata?.macName ?? initialMacName
+        let macName = currentMacName
         let root = NSMenu(title: "MainMenu")
         root.autoenablesItems = false
         for (index, top) in snapshot.items.enumerated() {
@@ -287,10 +374,10 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                 let header = NSMenuItem(title: "uTerm · \(macName)", action: nil, keyEquivalent: "")
                 header.isEnabled = false
                 sub.addItem(header)
-                let back = NSMenuItem(title: "切回 uTerm 窗口", action: #selector(handleBringBackMenu), keyEquivalent: "")
+                let back = NSMenuItem(title: "将当前窗口切回 uTerm", action: #selector(handleBringBackMenu), keyEquivalent: "")
                 back.target = self
                 sub.addItem(back)
-                let quit = NSMenuItem(title: "退出并断开投影", action: #selector(handleQuitMenu), keyEquivalent: "")
+                let quit = NSMenuItem(title: "退出并断开此 App 投影", action: #selector(handleQuitMenu), keyEquivalent: "")
                 quit.target = self
                 sub.addItem(quit)
             }
@@ -349,67 +436,88 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let path = pathByMenu[ObjectIdentifier(menu)], !requestedSubmenus.contains(path) else { return }
         requestedSubmenus.insert(path)
+        let targetWID = activeWindowID ?? windows.keys.first ?? 0
         if let data = try? JSONEncoder().encode(WindowProxyWire.MenuRequestDTO(path: path)) {
-            send(kind: .menuRequest, payload: data)
+            send(kind: .menuRequest, windowID: targetWID, payload: data)
         }
     }
 
     @objc private func handleRemoteMenuAction(_ sender: NSMenuItem) {
         guard let box = sender.representedObject as? MenuBox,
               let data = try? JSONEncoder().encode(WindowProxyWire.MenuInvokeDTO(path: box.path, expectedTitle: box.title)) else { return }
-        send(kind: .menuInvoke, payload: data)
+        let targetWID = activeWindowID ?? windows.keys.first ?? 0
+        send(kind: .menuInvoke, windowID: targetWID, payload: data)
     }
 
-    @objc private func handleBringBackMenu() { bringBackToUTerm() }
+    @objc private func handleBringBackMenu() {
+        if let wid = activeWindowID ?? windows.keys.first {
+            bringBackWindowToUTerm(windowID: wid)
+        }
+    }
 
     @objc private func handleQuitMenu() {
-        window?.performClose(nil)
         NSApp.terminate(nil)
-    }
-
-    private func bringBackToUTerm() {
-        closedByHost = true
-        send(kind: .bringBackToUTerm)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            NSApp.terminate(nil)
-        }
     }
 
     // MARK: - 匿名 socketpair 收发
 
-    private func send(kind: WindowProxyWire.Kind, payload: Data = Data()) {
+    private func send(kind: WindowProxyWire.Kind, windowID: UInt32 = 0, payload: Data = Data()) {
         let fd = controlFD
         sendQueue.async {
-            _ = WindowProxyWire.writeFrame(fd: fd, kind: kind, payload: payload)
+            _ = WindowProxyWire.writeFrame(fd: fd, kind: kind, windowID: windowID, payload: payload)
         }
     }
 
     private func startReadLoop() {
         let fd = controlFD
-        let presenter = metalPresenter
+        let presentersLock = self.presentersLock
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            while let (kind, payload) = WindowProxyWire.readFrame(fd: fd) {
+            while let (kind, windowID, payload) = WindowProxyWire.readFrame(fd: fd) {
                 switch kind {
                 case .frameSurface:
                     if let hdr = WindowProxyWire.SurfaceFrameHeader.decode(payload) {
+                        let presenter = presentersLock.withLock { $0[windowID] }
                         presenter?.presentSurface(surfaceID: hdr.surfaceID,
                                                   width: Int(hdr.width), height: Int(hdr.height),
                                                   pixelFormat: hdr.pixelFormat)
                     }
                 case .frameBGRA:
                     if let (hdr, bytes) = WindowProxyWire.BGRAFrameHeader.decode(payload) {
+                        let presenter = presentersLock.withLock { $0[windowID] }
                         presenter?.presentBGRA(width: Int(hdr.width), height: Int(hdr.height),
                                                bytesPerRow: Int(hdr.bytesPerRow), data: bytes)
                     }
+                case .openWindow:
+                    if let spec = try? JSONDecoder().decode(WindowProxyWire.WindowOpenDTO.self, from: payload) {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated { self?.openOrFocusWindow(windowID: windowID, spec: spec) }
+                        }
+                    }
+                case .closeWindow:
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { self?.closeWindowFromHost(windowID: windowID) }
+                    }
+                case .focusWindow:
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { self?.focusWindowFromHost(windowID: windowID) }
+                    }
+                case .windowState:
+                    if let state = try? JSONDecoder().decode(WindowProxyWire.WindowStateDTO.self, from: payload) {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated { self?.applyWindowState(windowID: windowID, state: state) }
+                        }
+                    }
                 case .metadata:
                     if let meta = try? JSONDecoder().decode(WindowProxyWire.Metadata.self, from: payload) {
-                        DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyMetadata(meta) } }
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated { self?.applyMetadata(windowID: windowID, meta: meta) }
+                        }
                     }
                 case .geometry:
                     if let geom = try? JSONDecoder().decode(WindowProxyWire.Geometry.self, from: payload) {
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated {
-                                self?.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
+                                self?.windows[windowID]?.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
                             }
                         }
                     }
@@ -419,12 +527,12 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                     }
                 case .cursorImage:
                     if let cur = try? JSONDecoder().decode(WindowProxyWire.Cursor.self, from: payload) {
-                        DispatchQueue.main.async { MainActor.assumeIsolated { self?.canvasView?.applyCursor(cur) } }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { self?.windows[windowID]?.canvasView.applyCursor(cur) } }
                     }
                 case .close:
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            self?.closedByHost = true
+                            self?.terminatingByHost = true
                             NSApp.terminate(nil)
                         }
                     }
@@ -432,26 +540,248 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
                     break
                 }
             }
-            // 主进程断开或退出 -> 立刻清理代理进程，绝不残留 Dock 图标。
+            // 主进程断开、崩溃或远端断连 -> socketpair EOF 立即清理全部窗口并退出，绝不残留 Dock 图标。
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.closedByHost = true
+                    self?.terminatingByHost = true
                     NSApp.terminate(nil)
                 }
             }
         }
     }
 
-    private func applyMetadata(_ meta: WindowProxyWire.Metadata) {
-        metadata = meta
-        let title = meta.windowTitle.isEmpty ? meta.appName : meta.windowTitle
-        window?.title = "\(title) · \(meta.macName)"
-        applyDockDisplayName(appName: meta.appName, macName: meta.macName)
-        applyDockIcon(pngData: meta.iconPNG, isRDMA: meta.isRDMA)
-        canvasView?.updateBadge(macName: meta.macName, isRDMA: meta.isRDMA, linkGbps: meta.rdmaLinkGbps)
-        if meta.displayWidth > 0, meta.displayHeight > 0 {
-            syncWindowSize(to: CGSize(width: meta.displayWidth, height: meta.displayHeight))
+    private func applyMetadata(windowID: UInt32, meta: WindowProxyWire.Metadata) {
+        let iconChanged = appMetadata?.iconPNG != meta.iconPNG || appMetadata?.isRDMA != meta.isRDMA
+        let nameChanged = appMetadata?.appName != meta.appName || appMetadata?.macName != meta.macName
+        appMetadata = meta
+        if nameChanged {
+            applyDockDisplayName(appName: meta.appName, macName: meta.macName)
         }
+        if iconChanged {
+            applyDockIcon(pngData: meta.iconPNG, isRDMA: meta.isRDMA)
+        }
+        for (_, ctrl) in windows {
+            ctrl.updateBadge(macName: meta.macName, isRDMA: meta.isRDMA, linkGbps: meta.rdmaLinkGbps)
+        }
+        if windowID != 0, let ctrl = windows[windowID] {
+            ctrl.applyTitle(meta.windowTitle, appName: meta.appName, macName: meta.macName)
+            if meta.displayWidth > 0, meta.displayHeight > 0 {
+                ctrl.syncWindowSize(to: CGSize(width: meta.displayWidth, height: meta.displayHeight))
+            }
+        }
+    }
+}
+
+// MARK: - 单窗口控制器（每扇远端窗口对应一个 ProxyWindowController）
+
+@MainActor
+final class ProxyWindowController: NSObject, NSWindowDelegate {
+    let windowID: UInt32
+    let window: NSWindow
+    let canvasView: ProxyCanvasView
+    let presenter: ProxyMetalPresenter?
+
+    var closedByHost = false
+    private var syncedContentSize: CGSize?
+    private var liveResizeTimer: Timer?
+    private var lastVisibility: WindowProxyWire.WindowVisibilityDTO?
+    private var occlusionObserver: NSObjectProtocol?
+
+    private let onRefit: (CGSize) -> Void
+    private let onFocusChanged: (Bool) -> Void
+    private let onVisibilityChanged: (WindowProxyWire.WindowVisibilityDTO) -> Void
+    private let onUserClosed: () -> Void
+
+    init(windowID: UInt32,
+         appName: String,
+         macName: String,
+         spec: WindowProxyWire.WindowOpenDTO,
+         cascadeOffset: CGFloat,
+         presenter: ProxyMetalPresenter?,
+         onInput: @escaping (WindowProxyWire.InputEvent) -> Void,
+         onPaste: @escaping () -> Void,
+         onBringBack: @escaping () -> Void,
+         onRefit: @escaping (CGSize) -> Void,
+         onFocusChanged: @escaping (Bool) -> Void,
+         onVisibilityChanged: @escaping (WindowProxyWire.WindowVisibilityDTO) -> Void,
+         onCycleWindows: @escaping (Bool) -> Void,
+         onUserClosed: @escaping () -> Void) {
+        self.windowID = windowID
+        self.presenter = presenter
+        self.onRefit = onRefit
+        self.onFocusChanged = onFocusChanged
+        self.onVisibilityChanged = onVisibilityChanged
+        self.onUserClosed = onUserClosed
+
+        let targetSize = Self.clampedInitialSize(width: spec.displayWidth, height: spec.displayHeight)
+        let screenVis = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let startX = min(screenVis.maxX - targetSize.width, max(screenVis.minX + 40, screenVis.midX - targetSize.width / 2 + cascadeOffset))
+        let startY = max(screenVis.minY + 40, min(screenVis.maxY - targetSize.height - 20, screenVis.midY - targetSize.height / 2 - cascadeOffset))
+        let initialRect = NSRect(x: startX.rounded(), y: startY.rounded(), width: targetSize.width, height: targetSize.height)
+
+        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let win = NSWindow(contentRect: initialRect, styleMask: style, backing: .buffered, defer: false)
+        let titleText = spec.windowTitle.isEmpty ? appName : spec.windowTitle
+        win.title = "\(titleText) · \(macName)"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.hasShadow = true
+        win.minSize = NSSize(width: 240, height: 180)
+        win.appearance = NSAppearance(named: .darkAqua)
+        for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            win.standardWindowButton(btn)?.isHidden = true
+        }
+        self.window = win
+
+        let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText)
+        view.onInput = onInput
+        view.onPaste = onPaste
+        view.onBringBack = onBringBack
+        view.onCycleWindows = onCycleWindows
+        view.onClose = { [weak win] in win?.performClose(nil) }
+        view.updateBadge(macName: macName, isRDMA: spec.isRDMA, linkGbps: spec.rdmaLinkGbps)
+        self.canvasView = view
+
+        super.init()
+        win.delegate = self
+        win.contentView = view
+        self.syncedContentSize = targetSize
+
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.emitVisibilityIfChanged() }
+        }
+    }
+
+    func teardown() {
+        liveResizeTimer?.invalidate()
+        liveResizeTimer = nil
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
+        presenter?.invalidate()
+        canvasView.releasePressedKeys()
+    }
+
+    func applyTitle(_ title: String, appName: String, macName: String) {
+        let display = title.isEmpty ? appName : title
+        window.title = "\(display) · \(macName)"
+        canvasView.updatePlaceholderTitle(display)
+    }
+
+    func updateBadge(macName: String, isRDMA: Bool, linkGbps: Int?) {
+        canvasView.updateBadge(macName: macName, isRDMA: isRDMA, linkGbps: linkGbps)
+    }
+
+    func syncWindowSize(to remote: CGSize) {
+        guard !window.inLiveResize, !window.styleMask.contains(.fullScreen),
+              remote.width >= 160, remote.height >= 120,
+              let screen = window.screen ?? NSScreen.main else { return }
+        let vis = screen.visibleFrame
+        var w = max(240, remote.width.rounded())
+        var h = max(180, remote.height.rounded())
+        if w > vis.width || h > vis.height {
+            let s = min(vis.width / w, vis.height / h)
+            w = max(240, (w * s).rounded())
+            h = max(180, (h * s).rounded())
+        }
+        let target = CGSize(width: w, height: h)
+        if let prev = syncedContentSize, abs(prev.width - w) < 1.5, abs(prev.height - h) < 1.5 { return }
+        syncedContentSize = target
+        let cur = window.frame
+        let frameSize = window.frameRect(forContentRect: CGRect(origin: .zero, size: target)).size
+        var x = cur.minX
+        var y = cur.maxY - frameSize.height
+        if x + frameSize.width > vis.maxX { x = vis.maxX - frameSize.width }
+        if x < vis.minX { x = vis.minX }
+        if y < vis.minY { y = vis.minY }
+        if y + frameSize.height > vis.maxY { y = vis.maxY - frameSize.height }
+        window.setFrame(CGRect(x: x.rounded(), y: y.rounded(), width: frameSize.width, height: frameSize.height),
+                        display: true, animate: false)
+    }
+
+    private static func clampedInitialSize(width: Double, height: Double) -> CGSize {
+        let vis = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var w = width >= 160 ? CGFloat(width).rounded() : 960
+        var h = height >= 120 ? CGFloat(height).rounded() : 640
+        if w > vis.width || h > vis.height {
+            let s = min(vis.width / w, vis.height / h)
+            w = max(240, (w * s).rounded())
+            h = max(180, (h * s).rounded())
+        }
+        return CGSize(width: max(240, w), height: max(180, h))
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        hideLocalTrafficLights()
+        emitVisibilityIfChanged()
+        onFocusChanged(true)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        canvasView.releasePressedKeys()
+        onFocusChanged(false)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        canvasView.releasePressedKeys()
+        emitVisibilityIfChanged()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        hideLocalTrafficLights()
+        emitVisibilityIfChanged()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        hideLocalTrafficLights()
+        guard window.inLiveResize else { return }
+        let size = window.contentLayoutRect.size
+        guard size.width >= 200, size.height >= 150 else { return }
+        liveResizeTimer?.invalidate()
+        liveResizeTimer = Timer.scheduledTimer(withTimeInterval: 0.11, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.emitRefitCurrentSize() }
+        }
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        liveResizeTimer?.invalidate()
+        liveResizeTimer = nil
+        emitRefitCurrentSize()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onUserClosed()
+    }
+
+    private func hideLocalTrafficLights() {
+        guard !window.styleMask.contains(.fullScreen) else { return }
+        for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(btn)?.isHidden = true
+        }
+    }
+
+    private func emitRefitCurrentSize() {
+        let size = window.contentLayoutRect.size
+        guard size.width >= 200, size.height >= 150 else { return }
+        syncedContentSize = size
+        onRefit(size)
+    }
+
+    private func emitVisibilityIfChanged() {
+        let minimized = window.isMiniaturized
+        let occluded = !window.occlusionState.contains(.visible)
+        let visible = !minimized && !occluded
+        let dto = WindowProxyWire.WindowVisibilityDTO(visible: visible, minimized: minimized, occluded: occluded)
+        guard dto != lastVisibility else { return }
+        lastVisibility = dto
+        onVisibilityChanged(dto)
     }
 }
 
@@ -468,6 +798,13 @@ final class ProxyCanvasView: NSView {
     private var pressedButtons: Set<UInt8> = []
     private var remoteCursor: NSCursor?
 
+    // 首帧前深色占位界面（避免透明裸开窗看不到窗口）
+    private let placeholderStack = NSStackView()
+    private let placeholderSpinner = NSProgressIndicator()
+    private let placeholderLabel = NSTextField(labelWithString: "")
+    private var hasShownFirstFrame = false
+
+    // 顶部悬浮控制药丸（纯 AutoLayout 定位，彻底消除 frame 与约束冲突）
     private let hoverPill = NSVisualEffectView()
     private let pillLabel = NSTextField(labelWithString: "")
     private var pillHideTimer: Timer?
@@ -475,13 +812,15 @@ final class ProxyCanvasView: NSView {
     var onInput: (WindowProxyWire.InputEvent) -> Void = { _ in }
     var onPaste: () -> Void = {}
     var onBringBack: () -> Void = {}
+    var onCycleWindows: (Bool) -> Void = { _ in }
     var onClose: () -> Void = {}
 
-    init(presenter: ProxyMetalPresenter?) {
+    init(presenter: ProxyMetalPresenter?, initialTitle: String) {
         self.presenter = presenter
         super.init(frame: .zero)
         let root = CALayer()
-        root.backgroundColor = NSColor.clear.cgColor
+        // 首帧到达前保持深色不透明圆角底，窗口一弹出来立刻肉眼可见，不再纯透明消失。
+        root.backgroundColor = NSColor(calibratedWhite: 0.11, alpha: 1.0).cgColor
         root.cornerRadius = 10
         root.cornerCurve = .continuous
         root.masksToBounds = true
@@ -494,7 +833,15 @@ final class ProxyCanvasView: NSView {
         borderLayer.strokeColor = NSColor.white.withAlphaComponent(0.14).cgColor
         borderLayer.lineWidth = 0.5
         root.addSublayer(borderLayer)
+
+        setupPlaceholder(title: initialTitle)
         setupHoverPill()
+
+        presenter?.setFirstFrameHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.markFirstFrameRendered()
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -504,7 +851,45 @@ final class ProxyCanvasView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    private func setupPlaceholder(title: String) {
+        placeholderSpinner.style = .spinning
+        placeholderSpinner.controlSize = .small
+        placeholderSpinner.startAnimation(nil)
+
+        placeholderLabel.stringValue = title
+        placeholderLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        placeholderLabel.textColor = .white.withAlphaComponent(0.68)
+        placeholderLabel.lineBreakMode = .byTruncatingTail
+
+        placeholderStack.orientation = .vertical
+        placeholderStack.alignment = .centerX
+        placeholderStack.spacing = 8
+        placeholderStack.translatesAutoresizingMaskIntoConstraints = false
+        placeholderStack.addArrangedSubview(placeholderSpinner)
+        placeholderStack.addArrangedSubview(placeholderLabel)
+        addSubview(placeholderStack)
+        NSLayoutConstraint.activate([
+            placeholderStack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            placeholderStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            placeholderStack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -40),
+        ])
+    }
+
+    func updatePlaceholderTitle(_ title: String) {
+        if !hasShownFirstFrame {
+            placeholderLabel.stringValue = title
+        }
+    }
+
+    private func markFirstFrameRendered() {
+        guard !hasShownFirstFrame else { return }
+        hasShownFirstFrame = true
+        placeholderSpinner.stopAnimation(nil)
+        placeholderStack.isHidden = true
+    }
+
     private func setupHoverPill() {
+        hoverPill.translatesAutoresizingMaskIntoConstraints = false
         hoverPill.material = .hudWindow
         hoverPill.blendingMode = .withinWindow
         hoverPill.state = .active
@@ -517,6 +902,7 @@ final class ProxyCanvasView: NSView {
 
         pillLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         pillLabel.textColor = .white.withAlphaComponent(0.92)
+        pillLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         let backBtn = NSButton(title: "回 uTerm", target: self, action: #selector(didTapBringBack))
         backBtn.bezelStyle = .inline
@@ -531,43 +917,60 @@ final class ProxyCanvasView: NSView {
 
         let stack = NSStackView(views: [pillLabel, backBtn, closeBtn])
         stack.orientation = .horizontal
+        stack.alignment = .centerY
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 8)
         stack.translatesAutoresizingMaskIntoConstraints = false
         hoverPill.addSubview(stack)
+        addSubview(hoverPill)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: hoverPill.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: hoverPill.trailingAnchor),
             stack.topAnchor.constraint(equalTo: hoverPill.topAnchor),
             stack.bottomAnchor.constraint(equalTo: hoverPill.bottomAnchor),
+            hoverPill.centerXAnchor.constraint(equalTo: centerXAnchor),
+            hoverPill.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            hoverPill.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
         ])
-        addSubview(hoverPill)
     }
 
     func updateBadge(macName: String, isRDMA: Bool, linkGbps: Int?) {
         let tag = isRDMA ? (linkGbps.map { "⚡ \($0)G RDMA" } ?? "⚡ RDMA") : "远控"
         pillLabel.stringValue = "\(macName) · \(tag)"
-        needsLayout = true
     }
 
     @objc private func didTapBringBack() { onBringBack() }
     @objc private func didTapClose() { onClose() }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncMetalLayout()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        syncMetalLayout()
+    }
+
     override func layout() {
         super.layout()
+        syncMetalLayout()
+    }
+
+    private func syncMetalLayout() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let metalLayer = presenter?.layer {
             metalLayer.frame = bounds
             if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
-            presenter?.setTargetPixelSize(CGSize(width: bounds.width * scale, height: bounds.height * scale))
         }
         borderLayer.frame = bounds
         borderLayer.path = CGPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), cornerWidth: 10, cornerHeight: 10, transform: nil)
         CATransaction.commit()
-        let pillSize = hoverPill.fittingSize
-        hoverPill.frame = NSRect(x: (bounds.width - pillSize.width) / 2, y: 6, width: pillSize.width, height: max(24, pillSize.height))
+        if window != nil, bounds.width >= 16, bounds.height >= 16 {
+            presenter?.notifyReady(targetPixels: CGSize(width: bounds.width * scale, height: bounds.height * scale))
+        }
     }
 
     override func updateTrackingAreas() {
@@ -584,7 +987,7 @@ final class ProxyCanvasView: NSView {
         img.size = NSSize(width: cur.width, height: cur.height)
         remoteCursor = NSCursor(image: img, hotSpot: NSPoint(x: cur.hotX, y: cur.hotY))
         window?.invalidateCursorRects(for: self)
-        remoteCursor?.set()
+        if window?.isKeyWindow == true { remoteCursor?.set() }
     }
 
     override func resetCursorRects() {
@@ -742,13 +1145,25 @@ final class ProxyCanvasView: NSView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
         let rel = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        // ⌘Q 退出本代理进程，⌘W 仅关闭当前投影窗（留在本机）。
+        // ⌘Q 退出此远端 App 代理进程；⌘W 仅关闭当前投影窗；⌘`/⌘~ 同 App 内切窗；⌘M 最小化；⌘H 隐藏。
         if rel == .command && event.keyCode == 12 { // ⌘Q
             NSApp.terminate(nil)
             return true
         }
         if rel == .command && event.keyCode == 13 { // ⌘W
             window?.performClose(nil)
+            return true
+        }
+        if (rel == .command || rel == [.command, .shift]) && event.keyCode == 50 { // ⌘` / ⌘~
+            onCycleWindows(rel.contains(.shift))
+            return true
+        }
+        if rel == .command && event.keyCode == 46 { // ⌘M
+            window?.miniaturize(nil)
+            return true
+        }
+        if rel == .command && event.keyCode == 4 { // ⌘H
+            NSApp.hide(nil)
             return true
         }
         keyDown(with: event)

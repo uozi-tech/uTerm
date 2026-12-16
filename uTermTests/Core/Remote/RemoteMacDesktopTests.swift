@@ -143,9 +143,10 @@ final class RemoteMacDesktopTests: XCTestCase {
 
     func test_shortcut_capture_only_while_this_window_has_the_keyboard() {
         func should(_ enabled: Bool = true, app: Bool = true, key: Bool = true, focused: Bool = true,
-                    control: Bool = true) -> Bool {
+                    control: Bool = true, mouseInside: Bool = true) -> Bool {
             RemoteDesktopKeyboardCapture.shouldCapture(enabled: enabled, appActive: app, windowKey: key,
-                                                       canvasFocused: focused, canControl: control)
+                                                       canvasFocused: focused, canControl: control,
+                                                       mouseInside: mouseInside)
         }
         XCTAssertTrue(should())
         XCTAssertFalse(should(false), "开关关着")
@@ -153,6 +154,24 @@ final class RemoteMacDesktopTests: XCTestCase {
         XCTAssertFalse(should(key: false), "切到本 app 的别的窗口")
         XCTAssertFalse(should(focused: false), "焦点在输入框（如锁屏密码）上")
         XCTAssertFalse(should(control: false), "只能查看")
+        XCTAssertFalse(should(mouseInside: false), "鼠标移出远程画面：立刻把快捷键交回本机")
+    }
+
+    /// 逃生热键（⌃⌥⌘F 切换全屏、⌃⌥⌘Esc 紧急释放）永远由本机拦截，绝不发给远端。
+    func test_escape_hotkeys_are_always_intercepted_locally() {
+        let chord: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
+        XCTAssertEqual(RemoteDesktopKeyboardCapture.escapeAction(keyCode: 0x03, flags: chord),
+                       .toggleFullScreen, "⌃⌥⌘F 切换/退出独占全屏")
+        XCTAssertEqual(RemoteDesktopKeyboardCapture.escapeAction(keyCode: 0x35, flags: chord),
+                       .releaseInput, "⌃⌥⌘Esc 紧急释放键盘捕获")
+        XCTAssertNil(RemoteDesktopKeyboardCapture.escapeAction(keyCode: 0x03, flags: chord.union(.maskShift)),
+                     "带 ⇧ 的组合不算逃生热键")
+        XCTAssertNil(RemoteDesktopKeyboardCapture.escapeAction(keyCode: 0x03, flags: [.maskControl, .maskCommand]),
+                     "⌃⌘F 留给远端 Mac 自己切换应用全屏")
+        XCTAssertNil(RemoteDesktopKeyboardCapture.escapeAction(keyCode: 0x35, flags: [.maskCommand, .maskAlternate]),
+                     "⌥⌘Esc 留给远端强制退出面板")
+        XCTAssertNil(RemoteDesktopKeyboardCapture.escapeAction(keyCode: 0x35, flags: []),
+                     "单独 Esc 正常发给远端")
     }
 
     /// 截图快捷键留在本机（user 定，2026-11-08）；其它系统快捷键照旧发过去。

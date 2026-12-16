@@ -166,9 +166,10 @@ nonisolated struct RemoteDesktopInfo: Codable, Equatable, Sendable {
     var rdmaRaw: Bool? = nil
     /// 这条流采的是被控 Mac 按需创建的独立虚拟扩展屏（老 Mac / 物理屏不报，为 nil）。
     var isVirtualDisplay: Bool? = nil
-    /// 只看一个窗口时所属 App 的名称、远端 PID 与高分图标 PNG（供主控端原生菜单栏与独立 Dock 代理进程使用；老 Mac 为 nil）。
+    /// 只看一个窗口时所属 App 的名称、远端 PID、Bundle ID 与高分图标 PNG（供主控端原生菜单栏与独立 Dock 代理进程使用；老 Mac 为 nil）。
     var appName: String? = nil
     var appPID: Int32? = nil
+    var appBundleID: String? = nil
     var appIconPNG: Data? = nil
 }
 
@@ -226,7 +227,7 @@ nonisolated struct RemoteDesktopWindowList: Codable, Equatable, Sendable {
     var icons: [String: Data]? = nil
 }
 
-/// 一个窗口的简介：给主控端的「只看一个窗口」菜单用。
+/// 一个窗口的简介：给主控端的「只看一个窗口」菜单与融合模式窗口拓扑使用。
 nonisolated struct RemoteDesktopWindowSummary: Codable, Equatable, Hashable, Sendable {
     var id: UInt32
     /// 所属 App 的名字（「Xcode」）。
@@ -236,9 +237,52 @@ nonisolated struct RemoteDesktopWindowSummary: Codable, Equatable, Hashable, Sen
     /// 点尺寸。
     var width: Double
     var height: Double
+    /// 所属远端进程 PID（老 Mac 为 nil）。
+    var pid: Int32? = nil
+    /// 所属远端 App 的 Bundle ID（如 `com.apple.Safari`，老 Mac 为 nil）。
+    var bundleID: String? = nil
+    /// 是否处于最小化状态（仅融合模式拓扑推送时携带；老 Mac 为 nil）。
+    var minimized: Bool? = nil
+}
+
+/// 融合模式按 App 维度聚合窗口的稳定标识键（优先远端 PID → Bundle ID → 兜底 App 名）。
+nonisolated enum RemoteDesktopAppIdentity {
+    static func canonicalKey(pid: Int32?, bundleID: String?, appName: String) -> String {
+        if let pid, pid > 0 {
+            return "pid:\(pid)"
+        }
+        if let bundleID {
+            let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return "bid:\(trimmed.lowercased())" }
+        }
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "name:\((trimmed.isEmpty ? "remote-app" : trimmed).lowercased())"
+    }
+}
+
+/// 主控端 → Mac（通道 0）：订阅 / 退订融合模式窗口拓扑推送（`desktopWindowTopologySubscribe`）。
+nonisolated struct RemoteDesktopWindowTopologySubscribe: Codable, Equatable, Sendable {
+    var enabled: Bool
+}
+
+/// Mac → 主控端（通道 0）：融合模式窗口拓扑实时快照（`desktopWindowTopology`）。
+nonisolated struct RemoteDesktopWindowTopologyUpdate: Codable, Equatable, Sendable {
+    /// 此刻全部可投射窗口（含已最小化的受控 App 窗口，带 `minimized: true`）。
+    var windows: [RemoteDesktopWindowSummary]
+    /// 刚退出的远端 App PID（主控端据此立即回收对应 Dock 代理进程）。
+    var terminatedPIDs: [Int32]? = nil
+    /// 刚退出的远端 App Bundle ID（辅助兜底回收）。
+    var terminatedBundleIDs: [String]? = nil
+    /// 新增 App 的高分 PNG 图标（键为 `RemoteDesktopWindowSummary.app`，增量去重发送）。
+    var icons: [String: Data]? = nil
 }
 
 extension RemoteDesktopWindowSummary {
+    /// 所属 App 的融合模式稳定键。
+    nonisolated var appKey: String {
+        RemoteDesktopAppIdentity.canonicalKey(pid: pid, bundleID: bundleID, appName: app)
+    }
+
     /// 菜单里的第一行：有标题用标题，没有用 App 名。
     nonisolated var menuTitle: String { title.isEmpty ? app : title }
 

@@ -96,7 +96,10 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     /// 超过该静默时长再出帧时，经 TCP 控制通道发一次 `rdmaWake`（77）辅助瞬时唤醒；
     /// 配合 C 端 250 ms 纯自旋 + 0.5 ms / 4 ms 分级微睡，不再依赖易抖动的 Wi-Fi TCP 唤醒。
     static let idleWakeThresholdNanos: UInt64 = 200_000_000
-    static let defaultProbeTimeoutMillis = 350
+    /// Apple Silicon 雷电 5 RDMA 在 QP `RTR→RTS` 后硬件建链实测耗时可达 250–450 ms（尤其重连/采集并发时）；
+    /// 仅当双端均有 `PORT_ACTIVE` 雷电 RDMA 端口才会进入探活，且桌面开流受 `waitForNegotiation(450 ms)` 上限保护并支持
+    /// `rdmaDidActivate()` 热升级，拉宽到 1500 ms 可彻底避免探活误超时永久退回 HEVC。
+    static let defaultProbeTimeoutMillis = 1500
 
     private let bridge: any LocalRDMABridgeClient
     private let probeTimeoutMillis: Int

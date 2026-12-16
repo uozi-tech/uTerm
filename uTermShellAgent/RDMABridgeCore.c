@@ -1144,8 +1144,9 @@ static void *sender_ctrl_rx_thread_main(void *arg) {
 
 static void *receiver_thread_main(void *arg) {
     UTermRDMASessionRef s = (UTermRDMASessionRef)arg;
-    // Stay awake for initial 600 ms so sender's connect PING is answered immediately.
-    uint64_t last_activity = now_ns() + 550000000ULL;
+    // Stay awake for initial 1.6 s so sender's connect PING is answered immediately even when
+    // AppleThunderboltRDMA hardware QP bring-up takes 250-500 ms after RTR->RTS.
+    uint64_t last_activity = now_ns() + 1600000000ULL;
 
     while (!atomic_load(&s->closed)) {
         RDMACtrlPacket pkt;
@@ -1494,7 +1495,7 @@ int uterm_rdma_session_connect(UTermRDMASessionRef s,
     }
 
     // Sender executes a fast QP0 PING/PONG probe to confirm physical Thunderbolt RDMA peer reachability.
-    uint32_t timeout_ms = probe_timeout_ms > 0 ? probe_timeout_ms : 350;
+    uint32_t timeout_ms = probe_timeout_ms > 0 ? probe_timeout_ms : 1500;
     uint64_t end_ns = now_ns() + (uint64_t)timeout_ms * 1000000ULL;
     uint32_t seq = 1;
     while (now_ns() < end_ns && !atomic_load(&s->closed)) {
@@ -1508,7 +1509,7 @@ int uterm_rdma_session_connect(UTermRDMASessionRef s,
             set_err(err_buf, err_len, "RDMA probe PING send failed (%d)", rc);
             return rc;
         }
-        uint64_t step_deadline = now_ns() + 20000000ULL; // 20 ms per attempt
+        uint64_t step_deadline = now_ns() + 25000000ULL; // 25 ms per attempt
         if (step_deadline > end_ns) step_deadline = end_ns;
         while (now_ns() < step_deadline && !atomic_load(&s->closed)) {
             RDMACtrlPacket reply;

@@ -7,84 +7,180 @@ import IOSurface
 import Observation
 import os
 
-/// 阶段 3 主进程侧「独立 Dock / ⌘Tab 窗口代理」总控中心：
-/// - 复用 uTerm 主进程已建立的 `RemoteMacClient` 与 40 Gbps 雷电 RDMA 会话（零额外硬件 QP）；
-/// - 经 `uTermShellAgent.spawnWindowProxy` 拉起签名内置的 `uTermWindowProxy.app` 实例，拿到直连匿名 `socketpair`；
-/// - 将 RDMA 零拷贝 `IOSurfaceID`（20 字节定长头）直接推给代理进程渲染，并桥接键鼠、剪贴板、菜单栏与实时 Resize。
+/// 融合模式 P2 主进程侧「按远端 App 维度独立 Dock / ⌘Tab 多窗口代理」总控中心：
+/// - 索引键由 `(macID, windowID)` 升级为 `(macID, appKey)`（优先远端 PID → Bundle ID → 兜底 App 名），
+///   同一个远端 App 多个窗口复用同一个 `uTermWindowProxy` 进程（原生支持 `⌘Tab` 独立切换、`⌘~` 同 App 内切窗与独立 `NSApp.mainMenu`），
+///   不同远端 App 各自运行独立代理进程并存；
+/// - 复用 uTerm 主进程已建立的 `RemoteMacClient` 与 80 Gbps 雷电 RDMA 会话（零额外硬件 QP），
+///   按 12 字节帧头中的 `windowID` 多路复用零拷贝 `IOSurfaceID` 帧与键鼠/菜单/尺寸/焦点/可见性消息；
+/// - 自动订阅被控端窗口拓扑推送（`NSWorkspace` + `AXObserver` + 轻量 `CGWindowList` diff），远端新建/关闭/最小化/改标题尺寸/退出 App 实时同步；
+/// - 本地代理窗最小化或完全被遮挡、或远端窗口最小化时自动通过 `desktopPause` 节流，恢复可见立刻唤醒；
+/// - 主进程退出或远端断连时立刻关闭匿名 `socketpair`，所有代理进程随 EOF 秒退，绝不残留 Dock 僵尸图标。
 @MainActor
 final class RemoteWindowProxyHub {
     static let shared = RemoteWindowProxyHub()
 
-    struct ProxyKey: Hashable, Sendable {
+    struct AppProxyKey: Hashable, Sendable {
+        let macID: String
+        let appKey: String
+    }
+
+    private struct WindowLookupKey: Hashable, Sendable {
         let macID: String
         let windowID: UInt32
     }
 
-    private final class ActiveProxy {
-        let key: ProxyKey
+    private final class WindowBinding {
+        let windowID: UInt32
+        let session: RemoteDesktopSession
+        let onBringBack: @MainActor (RemoteDesktopWindowID) -> Void
+        var observeTask: Task<Void, Never>?
+        var isHiddenLocally = false
+        var isMinimizedRemotely = false
+        var lastTitle: String
+        var lastSize: CGSize
+        var closed = false
+        nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        init(windowID: UInt32, session: RemoteDesktopSession,
+             initialTitle: String, initialSize: CGSize,
+             onBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) {
+            self.windowID = windowID
+            self.session = session
+            self.lastTitle = initialTitle
+            self.lastSize = initialSize
+            self.onBringBack = onBringBack
+        }
+
+        func applyEffectivePause() {
+            session.setBackgrounded(isHiddenLocally || isMinimizedRemotely)
+        }
+    }
+
+    private final class ActiveAppProxy {
+        var key: AppProxyKey
         let mac: RemoteMacDirectory.Mac
         let directory: RemoteMacDirectory
         let client: RemoteMacClient
-        let session: RemoteDesktopSession
         let handle: FileHandle
         let pid: Int32
         let sendQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxyHub.tx", qos: .userInteractive)
-        let onBringBack: @MainActor (RemoteDesktopWindowID) -> Void
-        var observeTask: Task<Void, Never>?
+        var appName: String
+        var remotePID: Int32?
+        var remoteBundleID: String?
+        var appIconPNG: Data?
+        var windows: [UInt32: WindowBinding] = [:]
+        var activeWindowID: UInt32?
+        /// 用户主动在本机点关闭（`⌘W` / ×）的远端窗口号：避免下一次拓扑 diff 又把它重新弹出来。
+        var userClosedWindowIDs: Set<UInt32> = []
+        /// 默认回调，用于拓扑自动创建新窗口时也能支持「回 uTerm」。
+        let defaultBringBack: @MainActor (RemoteDesktopWindowID) -> Void
         var closed = false
+        nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
 
-        init(key: ProxyKey, mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory,
-             client: RemoteMacClient, session: RemoteDesktopSession,
-             handle: FileHandle, pid: Int32,
-             onBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) {
+        init(key: AppProxyKey, mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory,
+             client: RemoteMacClient, handle: FileHandle, pid: Int32,
+             appName: String, remotePID: Int32?, remoteBundleID: String?,
+             defaultBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) {
             self.key = key
             self.mac = mac
             self.directory = directory
             self.client = client
-            self.session = session
             self.handle = handle
             self.pid = pid
-            self.onBringBack = onBringBack
+            self.appName = appName
+            self.remotePID = remotePID
+            self.remoteBundleID = remoteBundleID
+            self.defaultBringBack = defaultBringBack
         }
 
-        func send(kind: WindowProxyWire.Kind, payload: Data = Data()) {
+        func send(kind: WindowProxyWire.Kind, windowID: UInt32 = 0, payload: Data = Data()) {
+            guard !closed else { return }
             let fd = handle.fileDescriptor
             guard fd >= 0 else { return }
             sendQueue.async {
-                _ = WindowProxyWire.writeFrame(fd: fd, kind: kind, payload: payload)
+                _ = WindowProxyWire.writeFrame(fd: fd, kind: kind, windowID: windowID, payload: payload)
             }
+        }
+
+        func matches(window: RemoteDesktopWindowSummary) -> Bool {
+            if let rpid = remotePID, rpid > 0, let wpid = window.pid, wpid > 0 {
+                return rpid == wpid
+            }
+            if let rbid = remoteBundleID, !rbid.isEmpty, let wbid = window.bundleID, !wbid.isEmpty {
+                return rbid.caseInsensitiveCompare(wbid) == .orderedSame
+            }
+            return !appName.isEmpty && appName.caseInsensitiveCompare(window.app) == .orderedSame
+        }
+
+        func matchesTerminated(pids: Set<Int32>, bundleIDs: Set<String>) -> Bool {
+            if let rpid = remotePID, rpid > 0, pids.contains(rpid) { return true }
+            if let rbid = remoteBundleID, !rbid.isEmpty, bundleIDs.contains(rbid.lowercased()) { return true }
+            return false
         }
     }
 
-    private var proxies: [ProxyKey: ActiveProxy] = [:]
+    private var proxies: [AppProxyKey: ActiveAppProxy] = [:]
+    private var windowIndex: [WindowLookupKey: AppProxyKey] = [:]
+    private var topologyWatchedClients: [String: RemoteMacClient] = [:]
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     private init() {}
 
-    /// 若该远端窗口已存在独立代理进程，尝试激活它并返回 true。
+    /// 若该远端窗口已托管在某个独立代理进程内，直接激活该窗口并返回 true。
     func focusIfOpen(macID: String, windowID: UInt32) -> Bool {
-        guard let existing = proxies[ProxyKey(macID: macID, windowID: windowID)], !existing.closed else {
+        guard let key = windowIndex[WindowLookupKey(macID: macID, windowID: windowID)],
+              let proxy = proxies[key], !proxy.closed,
+              proxy.windows[windowID] != nil else {
             return false
         }
-        NSRunningApplication(processIdentifier: existing.pid)?.activate(options: [.activateAllWindows])
+        proxy.send(kind: .focusWindow, windowID: windowID)
+        NSRunningApplication(processIdentifier: proxy.pid)?.activate(options: [.activateAllWindows])
         return true
     }
 
-    /// 以独立 Dock & ⌘Tab 代理 App 打开远端指定窗口。成功返回 true；拉起失败时返回 false，调用方可无缝回退到内嵌原生窗。
+    /// 以按 App 维度的独立 Dock & ⌘Tab 代理打开远端指定窗口：
+    /// - 若该窗口已打开：直接前置聚焦；
+    /// - 若同远端 App 的代理进程已存在：直接在现有代理进程内新增一扇 `NSWindow`（共享进程、Dock 图标、Metal 管线与菜单栏）；
+    /// - 否则拉起该远端 App 专属的独立 `uTermWindowProxy` 进程。
     @discardableResult
     func openProxy(macID: String,
                    windowID: UInt32,
                    appNameHint: String,
+                   appPIDHint: Int32? = nil,
+                   appBundleIDHint: String? = nil,
+                   windowTitleHint: String? = nil,
+                   initialSizeHint: CGSize? = nil,
                    directory: RemoteMacDirectory,
                    onBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) async -> Bool {
-        let key = ProxyKey(macID: macID, windowID: windowID)
         if focusIfOpen(macID: macID, windowID: windowID) { return true }
         guard let mac = directory.mac(id: macID) else { return false }
+
+        let displayAppName = appNameHint.isEmpty ? "Remote App" : appNameHint
+        let appKey = RemoteDesktopAppIdentity.canonicalKey(pid: appPIDHint, bundleID: appBundleIDHint, appName: displayAppName)
+        let targetKey = AppProxyKey(macID: macID, appKey: appKey)
+
+        // 查找同一远端 App 已运行的代理进程（支持按 key、PID、BundleID 或 App 名命中）。
+        let existingProxy = findExistingProxy(macID: macID, preferredKey: targetKey,
+                                              pid: appPIDHint, bundleID: appBundleIDHint, appName: displayAppName)
+        if let existingProxy {
+            existingProxy.userClosedWindowIDs.remove(windowID)
+            let ok = await addWindow(
+                to: existingProxy,
+                windowID: windowID,
+                titleHint: windowTitleHint ?? displayAppName,
+                initialSize: initialSizeHint ?? CGSize(width: 960, height: 640),
+                minimized: false,
+                activate: true,
+                onBringBack: onBringBack
+            )
+            return ok
+        }
 
         let spawned: (handle: FileHandle, pid: Int32)
         do {
             spawned = try await LocalShellService.shared.client.spawnWindowProxy(
-                appName: appNameHint.isEmpty ? "Remote App" : appNameHint,
+                appName: displayAppName,
                 macName: mac.name
             )
         } catch {
@@ -93,6 +189,94 @@ final class RemoteWindowProxyHub {
         }
 
         let client = directory.acquireClient(for: mac)
+        let proxy = ActiveAppProxy(
+            key: targetKey,
+            mac: mac,
+            directory: directory,
+            client: client,
+            handle: spawned.handle,
+            pid: spawned.pid,
+            appName: displayAppName,
+            remotePID: appPIDHint,
+            remoteBundleID: appBundleIDHint,
+            defaultBringBack: onBringBack
+        )
+        proxies[targetKey] = proxy
+        ensureTopologySubscription(macID: macID, client: client)
+        startReadLoop(for: proxy)
+
+        if client.state != .connected {
+            await client.connect()
+        }
+        guard !proxy.closed, client.state == .connected else {
+            teardownProxy(key: proxy.key, notifyProxy: true)
+            return false
+        }
+
+        let opened = await addWindow(
+            to: proxy,
+            windowID: windowID,
+            titleHint: windowTitleHint ?? displayAppName,
+            initialSize: initialSizeHint ?? CGSize(width: 960, height: 640),
+            minimized: false,
+            activate: true,
+            onBringBack: onBringBack
+        )
+        if !opened && proxy.windows.isEmpty {
+            teardownProxy(key: proxy.key, notifyProxy: true)
+            return false
+        }
+        return opened
+    }
+
+    func closeAll() {
+        for key in Array(proxies.keys) {
+            teardownProxy(key: key, notifyProxy: true)
+        }
+    }
+
+    /// 远端 Mac 断连时自动清理该 Mac 对应的全部代理进程，防止 Dock 残留假死/僵尸图标。
+    func handleClientDisconnected(macID: String) {
+        let matching = proxies.keys.filter { $0.macID == macID }
+        for key in matching {
+            teardownProxy(key: key, notifyProxy: true)
+        }
+    }
+
+    // MARK: - 代理进程内多窗口管理
+
+    private func findExistingProxy(macID: String, preferredKey: AppProxyKey,
+                                   pid: Int32?, bundleID: String?, appName: String) -> ActiveAppProxy? {
+        if let direct = proxies[preferredKey], !direct.closed { return direct }
+        for proxy in proxies.values where proxy.key.macID == macID && !proxy.closed {
+            if let pid, pid > 0, let rpid = proxy.remotePID, rpid == pid { return proxy }
+            if let bundleID, !bundleID.isEmpty, let rbid = proxy.remoteBundleID,
+               rbid.caseInsensitiveCompare(bundleID) == .orderedSame { return proxy }
+            if (pid == nil || proxy.remotePID == nil),
+               !appName.isEmpty, proxy.appName.caseInsensitiveCompare(appName) == .orderedSame {
+                return proxy
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func addWindow(to proxy: ActiveAppProxy,
+                           windowID: UInt32,
+                           titleHint: String,
+                           initialSize: CGSize,
+                           minimized: Bool,
+                           activate: Bool,
+                           onBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) async -> Bool {
+        guard !proxy.closed else { return false }
+        if proxy.windows[windowID] != nil {
+            if activate {
+                proxy.send(kind: .focusWindow, windowID: windowID)
+                NSRunningApplication(processIdentifier: proxy.pid)?.activate(options: [.activateAllWindows])
+            }
+            return true
+        }
+
         let reqSize = RemoteDesktopWindowModel.requestedPixels()
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         let defaults = UserDefaults.standard
@@ -100,7 +284,7 @@ final class RemoteWindowProxyHub {
         let independent = defaults.object(forKey: DefaultsKey.remoteDesktopWindowIndependentInput) as? Bool ?? true
 
         let session = RemoteDesktopSession(
-            client: client,
+            client: proxy.client,
             maxWidth: reqSize.width,
             maxHeight: reqSize.height,
             pointScale: reqSize.scale,
@@ -114,19 +298,43 @@ final class RemoteWindowProxyHub {
             cursorImages: true
         )
 
-        let proxy = ActiveProxy(
-            key: key, mac: mac, directory: directory, client: client, session: session,
-            handle: spawned.handle, pid: spawned.pid, onBringBack: onBringBack
+        let binding = WindowBinding(
+            windowID: windowID,
+            session: session,
+            initialTitle: titleHint,
+            initialSize: initialSize,
+            onBringBack: onBringBack
         )
-        proxies[key] = proxy
+        binding.isMinimizedRemotely = minimized
+        proxy.windows[windowID] = binding
+        if proxy.activeWindowID == nil { proxy.activeWindowID = windowID }
+        windowIndex[WindowLookupKey(macID: proxy.key.macID, windowID: windowID)] = proxy.key
 
-        // 绑定零拷贝帧推送（RDMA 原始 IOSurface 直接发 20 字节 surfaceID；HEVC 兜底转 BGRA）。
+        // 立刻通知代理进程弹出带深色占位的独立 NSWindow，不等首帧或协商完成即可看到窗口。
+        let openDTO = WindowProxyWire.WindowOpenDTO(
+            windowTitle: titleHint,
+            displayWidth: Double(initialSize.width),
+            displayHeight: Double(initialSize.height),
+            minimized: minimized,
+            isRDMA: proxy.client.isRDMAActive,
+            rdmaLinkGbps: proxy.client.rdmaLinkGbps,
+            canControl: true,
+            activate: activate
+        )
+        if let openData = try? JSONEncoder().encode(openDTO) {
+            proxy.send(kind: .openWindow, windowID: windowID, payload: openData)
+        }
+
+        // 绑定零拷贝帧推送（按 windowID 多路复用；RDMA 原始 IOSurface 仅发 20 字节 surfaceID；HEVC 兜底转 BGRA）。
         let frameGeneration = OSAllocatedUnfairLock<UInt32>(initialState: 0)
-        let fd = spawned.handle.fileDescriptor
+        let fd = proxy.handle.fileDescriptor
         let txQueue = proxy.sendQueue
         let ciCtx = self.ciContext
+        let proxyClosed = proxy.closedFlag
+        let windowClosed = binding.closedFlag
         session.receiver.setHandlers(
             onImage: { image, _ in
+                guard !proxyClosed.withLock({ $0 }), !windowClosed.withLock({ $0 }) else { return }
                 let gen = frameGeneration.withLock { value -> UInt32 in
                     value &+= 1
                     return value
@@ -143,15 +351,14 @@ final class RemoteWindowProxyHub {
                             pixelFormat: fmt, generation: gen
                         ).encode()
                         txQueue.async {
-                            _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameSurface, payload: hdr)
+                            _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameSurface, windowID: windowID, payload: hdr)
                         }
                         return
                     }
                 }
-                // 非全局表面（如 HEVC 软回退）：转紧凑 32BGRA 推送，保证 Wi-Fi 下同样可用。
                 if let bgraPayload = Self.encodeBGRAFallback(image: image, context: ciCtx) {
                     txQueue.async {
-                        _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameBGRA, payload: bgraPayload)
+                        _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameBGRA, windowID: windowID, payload: bgraPayload)
                     }
                 }
             },
@@ -161,42 +368,58 @@ final class RemoteWindowProxyHub {
         session.onMenuSubmenuUpdate = { [weak proxy] path, items in
             guard let proxy, !proxy.closed else { return }
             let dto = WindowProxyWire.MenuSnapshotDTO(
-                appName: proxy.session.info?.appName ?? appNameHint,
+                appName: proxy.appName,
                 path: path,
                 items: items.map(Self.toDTO)
             )
             if let data = try? JSONEncoder().encode(dto) {
-                proxy.send(kind: .menuSnapshot, payload: data)
+                proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
             }
         }
 
-        startReadLoop(for: proxy)
-        startStateSync(for: proxy, appNameHint: appNameHint)
+        startWindowStateSync(for: binding, in: proxy)
 
-        if client.state != .connected {
-            await client.connect()
-        }
         await session.start()
+        guard !proxy.closed, !binding.closed else { return false }
         if session.state == .streaming {
-            pushMetadata(for: proxy, appNameHint: appNameHint)
-            session.requestWindowMenu(path: nil)
+            reconcileAppIdentityIfNeeded(for: proxy, info: session.info)
+            pushMetadata(for: binding, in: proxy)
+            if minimized { binding.applyEffectivePause() }
+            if proxy.activeWindowID == windowID {
+                session.requestWindowMenu(path: nil)
+            }
+            return true
         } else if session.state.isTerminal {
-            teardown(key: key, notifyProxy: true)
+            removeWindow(windowID: windowID, from: proxy, notifyProxy: true)
             return false
         }
         return true
     }
 
-    func closeAll() {
-        for key in Array(proxies.keys) {
-            teardown(key: key, notifyProxy: true)
+    private func reconcileAppIdentityIfNeeded(for proxy: ActiveAppProxy, info: RemoteDesktopInfo?) {
+        guard let info else { return }
+        if let name = info.appName, !name.isEmpty { proxy.appName = name }
+        if let pid = info.appPID, pid > 0 { proxy.remotePID = pid }
+        if let bid = info.appBundleID, !bid.isEmpty { proxy.remoteBundleID = bid }
+        if let icon = info.appIconPNG, !icon.isEmpty { proxy.appIconPNG = icon }
+
+        let refinedAppKey = RemoteDesktopAppIdentity.canonicalKey(
+            pid: proxy.remotePID, bundleID: proxy.remoteBundleID, appName: proxy.appName
+        )
+        let refinedKey = AppProxyKey(macID: proxy.key.macID, appKey: refinedAppKey)
+        if refinedKey != proxy.key, proxies[refinedKey] == nil {
+            proxies.removeValue(forKey: proxy.key)
+            proxy.key = refinedKey
+            proxies[refinedKey] = proxy
+            for wid in proxy.windows.keys {
+                windowIndex[WindowLookupKey(macID: refinedKey.macID, windowID: wid)] = refinedKey
+            }
         }
     }
 
-    // MARK: - 双向同步
-
-    private func startStateSync(for proxy: ActiveProxy, appNameHint: String) {
-        proxy.observeTask = Task { [weak self, weak proxy] in
+    private func startWindowStateSync(for binding: WindowBinding, in proxy: ActiveAppProxy) {
+        let windowID = binding.windowID
+        binding.observeTask = Task { [weak self, weak proxy, weak binding] in
             var lastMeta: WindowProxyWire.Metadata?
             var lastMenu: RemoteDesktopMenuSnapshot?
             var lastCursor: RemoteDesktopCursorImage?
@@ -204,20 +427,23 @@ final class RemoteWindowProxyHub {
 
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(120))
-                guard let self, let proxy, !proxy.closed else { return }
-                let s = proxy.session
+                guard let self, let proxy, let binding, !proxy.closed, !binding.closed else { return }
+                let s = binding.session
                 if s.state.isTerminal {
-                    self.teardown(key: proxy.key, notifyProxy: true)
+                    self.removeWindow(windowID: windowID, from: proxy, notifyProxy: true)
                     return
                 }
                 if let info = s.info {
+                    self.reconcileAppIdentityIfNeeded(for: proxy, info: info)
+                    let title = info.windowTitle ?? binding.lastTitle
+                    binding.lastTitle = title
                     let meta = WindowProxyWire.Metadata(
-                        appName: info.appName ?? (appNameHint.isEmpty ? (info.windowTitle ?? "Remote App") : appNameHint),
+                        appName: proxy.appName,
                         macName: proxy.mac.name,
-                        windowTitle: info.windowTitle ?? "",
+                        windowTitle: title,
                         displayWidth: info.displayWidth,
                         displayHeight: info.displayHeight,
-                        iconPNG: info.appIconPNG,
+                        iconPNG: proxy.appIconPNG ?? info.appIconPNG,
                         isRDMA: s.isUsingRDMA,
                         rdmaLinkGbps: proxy.client.rdmaLinkGbps,
                         canControl: s.canControl
@@ -225,24 +451,25 @@ final class RemoteWindowProxyHub {
                     if meta != lastMeta {
                         lastMeta = meta
                         if let data = try? JSONEncoder().encode(meta) {
-                            proxy.send(kind: .metadata, payload: data)
+                            proxy.send(kind: .metadata, windowID: windowID, payload: data)
                         }
                     }
                     let geom = CGSize(width: info.displayWidth, height: info.displayHeight)
                     if geom != lastGeom && geom.width > 0 && geom.height > 0 {
                         lastGeom = geom
+                        binding.lastSize = geom
                         if let data = try? JSONEncoder().encode(WindowProxyWire.Geometry(displayWidth: geom.width, displayHeight: geom.height)) {
-                            proxy.send(kind: .geometry, payload: data)
+                            proxy.send(kind: .geometry, windowID: windowID, payload: data)
                         }
                     }
                 }
-                if let snap = s.menuSnapshot, snap != lastMenu {
+                if proxy.activeWindowID == windowID, let snap = s.menuSnapshot, snap != lastMenu {
                     lastMenu = snap
                     let dto = WindowProxyWire.MenuSnapshotDTO(
                         appName: snap.appName, path: snap.path, items: snap.items.map(Self.toDTO)
                     )
                     if let data = try? JSONEncoder().encode(dto) {
-                        proxy.send(kind: .menuSnapshot, payload: data)
+                        proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
                     }
                 }
                 if let cur = s.cursorImage, cur != lastCursor {
@@ -251,49 +478,158 @@ final class RemoteWindowProxyHub {
                         png: cur.png, width: cur.width, height: cur.height, hotX: cur.hotX, hotY: cur.hotY
                     )
                     if let data = try? JSONEncoder().encode(dto) {
-                        proxy.send(kind: .cursorImage, payload: data)
+                        proxy.send(kind: .cursorImage, windowID: windowID, payload: data)
                     }
                 }
             }
         }
     }
 
-    private func pushMetadata(for proxy: ActiveProxy, appNameHint: String) {
-        guard let info = proxy.session.info else { return }
+    private func pushMetadata(for binding: WindowBinding, in proxy: ActiveAppProxy) {
+        guard let info = binding.session.info else { return }
         let meta = WindowProxyWire.Metadata(
-            appName: info.appName ?? (appNameHint.isEmpty ? (info.windowTitle ?? "Remote App") : appNameHint),
+            appName: proxy.appName,
             macName: proxy.mac.name,
-            windowTitle: info.windowTitle ?? "",
+            windowTitle: info.windowTitle ?? binding.lastTitle,
             displayWidth: info.displayWidth,
             displayHeight: info.displayHeight,
-            iconPNG: info.appIconPNG,
-            isRDMA: proxy.session.isUsingRDMA,
+            iconPNG: proxy.appIconPNG ?? info.appIconPNG,
+            isRDMA: binding.session.isUsingRDMA,
             rdmaLinkGbps: proxy.client.rdmaLinkGbps,
-            canControl: proxy.session.canControl
+            canControl: binding.session.canControl
         )
         if let data = try? JSONEncoder().encode(meta) {
-            proxy.send(kind: .metadata, payload: data)
+            proxy.send(kind: .metadata, windowID: binding.windowID, payload: data)
         }
     }
 
-    private func startReadLoop(for proxy: ActiveProxy) {
+    // MARK: - 融合模式窗口拓扑自动同步
+
+    private func ensureTopologySubscription(macID: String, client: RemoteMacClient) {
+        if topologyWatchedClients[macID] === client { return }
+        topologyWatchedClients[macID] = client
+        client.onWindowTopologyUpdate = { [weak self] update in
+            self?.handleTopologyUpdate(macID: macID, update: update)
+        }
+        client.onLinkClosed = { [weak self] in
+            self?.handleClientDisconnected(macID: macID)
+        }
+        client.setWindowTopologySubscribed(true)
+    }
+
+    private func releaseTopologySubscriptionIfUnused(macID: String) {
+        let stillHasProxy = proxies.values.contains { $0.key.macID == macID && !$0.closed }
+        guard !stillHasProxy, let client = topologyWatchedClients.removeValue(forKey: macID) else { return }
+        client.setWindowTopologySubscribed(false)
+        client.onWindowTopologyUpdate = nil
+        client.onLinkClosed = nil
+    }
+
+    /// 处理被控端推送的窗口拓扑变更：自动回收已退出 App、同步窗口新建/关闭/最小化/标题与尺寸变化。
+    func handleTopologyUpdate(macID: String, update: RemoteDesktopWindowTopologyUpdate) {
+        let activeProxies = proxies.values.filter { $0.key.macID == macID && !$0.closed }
+        guard !activeProxies.isEmpty else { return }
+
+        // 1. 远端 App 已退出：立即关闭并回收对应代理进程
+        let termPIDs = Set(update.terminatedPIDs ?? [])
+        let termBundles = Set((update.terminatedBundleIDs ?? []).map { $0.lowercased() })
+        if !termPIDs.isEmpty || !termBundles.isEmpty {
+            for proxy in activeProxies where proxy.matchesTerminated(pids: termPIDs, bundleIDs: termBundles) {
+                teardownProxy(key: proxy.key, notifyProxy: true)
+            }
+        }
+
+        // 2. 逐个活跃 App 代理同步多窗拓扑
+        let remainingProxies = proxies.values.filter { $0.key.macID == macID && !$0.closed }
+        for proxy in remainingProxies {
+            let matchingWindows = update.windows.filter { proxy.matches(window: $0) }
+            let liveIDs = Set(matchingWindows.map(\.id))
+
+            // 清理已从远端彻底消失的 userClosed 记录
+            proxy.userClosedWindowIDs = proxy.userClosedWindowIDs.intersection(liveIDs)
+
+            // 更新 App 图标（若首次从拓扑拿到高分图标）
+            if proxy.appIconPNG == nil, let icon = update.icons?[proxy.appName], !icon.isEmpty {
+                proxy.appIconPNG = icon
+                if let firstBinding = proxy.windows.values.first {
+                    pushMetadata(for: firstBinding, in: proxy)
+                }
+            }
+
+            // 2a. 远端已关闭的窗口 -> 同步关闭对应代理窗
+            for wid in Array(proxy.windows.keys) where !liveIDs.contains(wid) {
+                removeWindow(windowID: wid, from: proxy, notifyProxy: true)
+            }
+            guard !proxy.closed else { continue }
+
+            // 2b. 同步已有窗口的标题、尺寸、最小化态，并自动挂载该远端 App 新建出的窗口
+            for win in matchingWindows {
+                let isMin = win.minimized == true
+                if let binding = proxy.windows[win.id] {
+                    var stateDTO = WindowProxyWire.WindowStateDTO()
+                    var changed = false
+                    if !win.title.isEmpty && win.title != binding.lastTitle {
+                        binding.lastTitle = win.title
+                        stateDTO.title = win.title
+                        changed = true
+                    }
+                    if abs(Double(binding.lastSize.width) - win.width) >= 2 ||
+                       abs(Double(binding.lastSize.height) - win.height) >= 2 {
+                        binding.lastSize = CGSize(width: win.width, height: win.height)
+                        stateDTO.displayWidth = win.width
+                        stateDTO.displayHeight = win.height
+                        changed = true
+                    }
+                    if binding.isMinimizedRemotely != isMin {
+                        binding.isMinimizedRemotely = isMin
+                        binding.applyEffectivePause()
+                        stateDTO.minimized = isMin
+                        changed = true
+                    }
+                    if changed, let data = try? JSONEncoder().encode(stateDTO) {
+                        proxy.send(kind: .windowState, windowID: win.id, payload: data)
+                    }
+                } else if !proxy.userClosedWindowIDs.contains(win.id) && !isMin {
+                    // 同一远端 App 新建了窗口（例如用户在远端 App 内按 ⌘N）：自动在当前 App 代理进程内开新窗。
+                    let isProxyFront = NSRunningApplication(processIdentifier: proxy.pid)?.isActive == true
+                    Task { [weak self, weak proxy] in
+                        guard let self, let proxy, !proxy.closed else { return }
+                        _ = await self.addWindow(
+                            to: proxy,
+                            windowID: win.id,
+                            titleHint: win.title.isEmpty ? win.app : win.title,
+                            initialSize: CGSize(width: win.width, height: win.height),
+                            minimized: false,
+                            activate: isProxyFront,
+                            onBringBack: proxy.defaultBringBack
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 代理进程回传事件路由
+
+    private func startReadLoop(for proxy: ActiveAppProxy) {
         let fd = proxy.handle.fileDescriptor
-        let key = proxy.key
         DispatchQueue.global(qos: .userInteractive).async { [weak self, weak proxy] in
-            while let (kind, payload) = WindowProxyWire.readFrame(fd: fd) {
+            while let (kind, windowID, payload) = WindowProxyWire.readFrame(fd: fd) {
                 switch kind {
                 case .input:
                     if let ev = try? JSONDecoder().decode(WindowProxyWire.InputEvent.self, from: payload) {
                         let mapped = Self.toDesktopInput(ev)
                         DispatchQueue.main.async {
-                            MainActor.assumeIsolated { proxy?.session.send(mapped) }
+                            MainActor.assumeIsolated {
+                                proxy?.windows[windowID]?.session.send(mapped)
+                            }
                         }
                     }
                 case .refit:
                     if let geom = try? JSONDecoder().decode(WindowProxyWire.Geometry.self, from: payload) {
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated {
-                                guard let session = proxy?.session else { return }
+                                guard let session = proxy?.windows[windowID]?.session else { return }
                                 Task { await session.refitWindow(to: CGSize(width: geom.displayWidth, height: geom.displayHeight), allowInitialFit: true) }
                             }
                         }
@@ -301,19 +637,25 @@ final class RemoteWindowProxyHub {
                 case .menuRequest:
                     if let req = try? JSONDecoder().decode(WindowProxyWire.MenuRequestDTO.self, from: payload) {
                         DispatchQueue.main.async {
-                            MainActor.assumeIsolated { proxy?.session.requestWindowMenu(path: req.path) }
+                            MainActor.assumeIsolated {
+                                let target = proxy?.windows[windowID] ?? proxy?.windows.values.first
+                                target?.session.requestWindowMenu(path: req.path)
+                            }
                         }
                     }
                 case .menuInvoke:
                     if let inv = try? JSONDecoder().decode(WindowProxyWire.MenuInvokeDTO.self, from: payload) {
                         DispatchQueue.main.async {
-                            MainActor.assumeIsolated { proxy?.session.invokeWindowMenu(path: inv.path, expectedTitle: inv.expectedTitle) }
+                            MainActor.assumeIsolated {
+                                let target = proxy?.windows[windowID] ?? proxy?.windows.values.first
+                                target?.session.invokeWindowMenu(path: inv.path, expectedTitle: inv.expectedTitle)
+                            }
                         }
                     }
                 case .pasteTrigger:
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            guard let session = proxy?.session else { return }
+                            guard let session = proxy?.windows[windowID]?.session else { return }
                             Task {
                                 if let content = try? await RemoteDesktopMacPasteSource.read() {
                                     session.paste(content)
@@ -324,44 +666,109 @@ final class RemoteWindowProxyHub {
                             }
                         }
                     }
+                case .focusChanged:
+                    if let focus = try? JSONDecoder().decode(WindowProxyWire.FocusDTO.self, from: payload) {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                guard let proxy, !proxy.closed else { return }
+                                if focus.isKey {
+                                    proxy.activeWindowID = windowID
+                                }
+                            }
+                        }
+                    }
+                case .windowVisibility:
+                    if let vis = try? JSONDecoder().decode(WindowProxyWire.WindowVisibilityDTO.self, from: payload) {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                guard let binding = proxy?.windows[windowID], !binding.closed else { return }
+                                binding.isHiddenLocally = !vis.visible
+                                binding.applyEffectivePause()
+                            }
+                        }
+                    }
                 case .bringBackToUTerm:
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            let bringBack = proxy?.onBringBack
-                            self?.teardown(key: key, notifyProxy: false)
-                            bringBack?(RemoteDesktopWindowID(macID: key.macID, windowID: key.windowID))
+                            guard let self, let proxy, !proxy.closed else { return }
+                            let macID = proxy.key.macID
+                            let bringBack = proxy.windows[windowID]?.onBringBack ?? proxy.defaultBringBack
+                            proxy.userClosedWindowIDs.insert(windowID)
+                            self.removeWindow(windowID: windowID, from: proxy, notifyProxy: false)
+                            bringBack(RemoteDesktopWindowID(macID: macID, windowID: windowID))
                             NSApp.activate(ignoringOtherApps: true)
                         }
                     }
-                    return
                 case .windowClosed:
                     DispatchQueue.main.async {
-                        MainActor.assumeIsolated { self?.teardown(key: key, notifyProxy: false) }
+                        MainActor.assumeIsolated {
+                            guard let self, let proxy, !proxy.closed else { return }
+                            proxy.userClosedWindowIDs.insert(windowID)
+                            self.removeWindow(windowID: windowID, from: proxy, notifyProxy: false)
+                        }
                     }
-                    return
                 default:
                     break
                 }
             }
+            // socketpair EOF（代理进程退出）-> 回收整个 App 代理记录与全部远端窗口流。
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.teardown(key: key, notifyProxy: false) }
+                MainActor.assumeIsolated {
+                    guard let self, let proxy else { return }
+                    self.teardownProxy(key: proxy.key, notifyProxy: false)
+                }
             }
         }
     }
 
-    private func teardown(key: ProxyKey, notifyProxy: Bool) {
+    private func removeWindow(windowID: UInt32, from proxy: ActiveAppProxy, notifyProxy: Bool) {
+        guard let binding = proxy.windows.removeValue(forKey: windowID), !binding.closed else { return }
+        binding.closed = true
+        binding.closedFlag.withLock { $0 = true }
+        binding.observeTask?.cancel()
+        binding.observeTask = nil
+        binding.session.onMenuSubmenuUpdate = nil
+        binding.session.receiver.setHandlers(onImage: nil, onCursor: nil)
+        binding.session.stop()
+        windowIndex.removeValue(forKey: WindowLookupKey(macID: proxy.key.macID, windowID: windowID))
+        if proxy.activeWindowID == windowID {
+            proxy.activeWindowID = proxy.windows.keys.first
+        }
+        if notifyProxy && !proxy.closed {
+            proxy.send(kind: .closeWindow, windowID: windowID)
+        }
+        if proxy.windows.isEmpty {
+            teardownProxy(key: proxy.key, notifyProxy: notifyProxy)
+        }
+    }
+
+    private func teardownProxy(key: AppProxyKey, notifyProxy: Bool) {
         guard let proxy = proxies.removeValue(forKey: key), !proxy.closed else { return }
         proxy.closed = true
-        proxy.observeTask?.cancel()
-        proxy.observeTask = nil
-        proxy.session.onMenuSubmenuUpdate = nil
-        proxy.session.receiver.setHandlers(onImage: nil, onCursor: nil)
-        if notifyProxy {
-            proxy.send(kind: .close)
+        proxy.closedFlag.withLock { $0 = true }
+        let macID = key.macID
+        for (wid, binding) in proxy.windows {
+            binding.closed = true
+            binding.closedFlag.withLock { $0 = true }
+            binding.observeTask?.cancel()
+            binding.observeTask = nil
+            binding.session.onMenuSubmenuUpdate = nil
+            binding.session.receiver.setHandlers(onImage: nil, onCursor: nil)
+            binding.session.stop()
+            windowIndex.removeValue(forKey: WindowLookupKey(macID: macID, windowID: wid))
         }
-        proxy.session.stop()
-        proxy.directory.releaseClient(macID: key.macID)
+        proxy.windows.removeAll()
+        if notifyProxy {
+            let fd = proxy.handle.fileDescriptor
+            if fd >= 0 {
+                proxy.sendQueue.async {
+                    _ = WindowProxyWire.writeFrame(fd: fd, kind: .close, windowID: 0)
+                }
+            }
+        }
+        proxy.directory.releaseClient(macID: macID)
         try? proxy.handle.close()
+        releaseTopologySubscriptionIfUnused(macID: macID)
     }
 
     // MARK: - 转换辅助

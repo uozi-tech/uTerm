@@ -33,19 +33,84 @@ nonisolated enum RemoteDesktopWindows {
         return raw.compactMap(entry(from:))
     }
 
-    /// 能单独看的那些：普通层级、看得见、不太小。顺序不变。
-    static func listable(_ entries: [Entry]) -> [RemoteDesktopWindowSummary] {
-        entries.filter { entry in
+    /// 能单独看的那些：普通层级、看得见、不太小。顺序不变；附带远端 PID 与 Bundle ID 供融合模式按 App 聚合。
+    static func listable(_ entries: [Entry],
+                         bundleIDForPID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }) -> [RemoteDesktopWindowSummary] {
+        var bundleCache: [pid_t: String?] = [:]
+        return entries.filter { entry in
             entry.layer == 0 && entry.alpha > 0.01
                 && entry.bounds.width >= minimumSize.width && entry.bounds.height >= minimumSize.height
         }
         .map { entry in
-            RemoteDesktopWindowSummary(id: entry.id, app: entry.app, title: entry.title,
-                                       width: entry.bounds.width, height: entry.bounds.height)
+            let bid: String?
+            if let cached = bundleCache[entry.pid] {
+                bid = cached
+            } else {
+                let resolved = bundleIDForPID(entry.pid)
+                bundleCache[entry.pid] = resolved
+                bid = resolved
+            }
+            return RemoteDesktopWindowSummary(
+                id: entry.id, app: entry.app, title: entry.title,
+                width: entry.bounds.width, height: entry.bounds.height,
+                pid: entry.pid > 0 ? entry.pid : nil,
+                bundleID: bid,
+                minimized: nil
+            )
         }
     }
 
     static func list() -> [RemoteDesktopWindowSummary] { listable(onScreenEntries()) }
+
+    /// 融合模式拓扑快照：返回所有屏幕可见可投射窗口，同时保留此前已见但此刻最小化的窗口（标记 `minimized = true`），
+    /// 以便主控端对最小化窗口走 `desktopPause` 节流而非误判成关闭。
+    static func topologySnapshot(previousByID: [UInt32: RemoteDesktopWindowSummary]) -> [RemoteDesktopWindowSummary] {
+        let onScreen = list()
+        let onScreenIDs = Set(onScreen.map(\.id))
+        guard !previousByID.isEmpty else { return onScreen }
+        var result = onScreen
+        for (wid, prev) in previousByID where !onScreenIDs.contains(wid) {
+            guard let existing = entry(id: wid),
+                  existing.layer == 0,
+                  existing.bounds.width >= minimumSize.width,
+                  existing.bounds.height >= minimumSize.height,
+                  isWindowMinimized(entry: existing) else { continue }
+            var copy = prev
+            copy.title = existing.title.isEmpty ? prev.title : existing.title
+            copy.width = existing.bounds.width
+            copy.height = existing.bounds.height
+            copy.minimized = true
+            result.append(copy)
+        }
+        return result
+    }
+
+    /// 检测给定窗口是否处于最小化态（依赖辅助功能；无授权时安全返回 false）。
+    private static func isWindowMinimized(entry: Entry) -> Bool {
+        guard entry.pid > 0, entry.pid != ProcessInfo.processInfo.processIdentifier, AXIsProcessTrusted() else {
+            return false
+        }
+        let app = AXUIElementCreateApplication(entry.pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
+              let windows = raw as? [AXUIElement] else { return false }
+        for win in windows {
+            var minVal: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minVal) == .success,
+                  let isMin = minVal as? Bool, isMin else { continue }
+            if let axBounds = frame(of: win), matches(axBounds, entry.bounds) {
+                return true
+            }
+            var titleVal: CFTypeRef?
+            if !entry.title.isEmpty,
+               AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleVal) == .success,
+               let axTitle = titleVal as? String, axTitle == entry.title {
+                return true
+            }
+        }
+        return false
+    }
 
     // MARK: - App 图标
 

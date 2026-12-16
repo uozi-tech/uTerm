@@ -984,7 +984,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
             entry(5, app: "Google Chrome"),
         ])
         XCTAssertEqual(listed.map(\.id), [1, 5], "只留普通层级、看得见、不太小的，顺序不变")
-        XCTAssertEqual(listed[0], RemoteDesktopWindowSummary(id: 1, app: "Xcode", title: "uTerm", width: 800, height: 600))
+        XCTAssertEqual(listed[0], RemoteDesktopWindowSummary(id: 1, app: "Xcode", title: "uTerm", width: 800, height: 600, pid: 100))
     }
 
     func test_resize_tries_again_when_the_window_moved_but_missed_the_target() {
