@@ -435,6 +435,155 @@ private struct RemoteWindowKeyObserver: NSViewRepresentable {
     }
 }
 
+/// 独占全屏控制器（Parallels / Moonlight 同款机制）：
+/// - 避开 macOS 原生 Space 全屏强制 `.autoHideMenuBar` 导致鼠标贴顶弹出本机顶部状态栏的限制；
+/// - 切到 `screen.frame` 1:1 铺满整屏、设 `window.level = .statusBar`（高于本机菜单栏 24，低于弹出菜单 101）
+///   并启用 `NSApp.presentationOptions = [.hideMenuBar, .hideDock]`；
+/// - 切走焦点 / 失活 / 退出 / 关窗时立刻还原 `level = .normal`、`presentationOptions = []` 与原始窗口位置，绝不困住用户。
+private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
+    let active: Bool
+    let onForceExit: (Bool) -> Void
+
+    final class ControllerView: NSView {
+        var active = false
+        var onForceExit: ((Bool) -> Void)?
+        private weak var managedWindow: NSWindow?
+        private var savedFrame: NSRect?
+        nonisolated(unsafe) private var isApplied = false
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if managedWindow !== window {
+                if isApplied { exitExclusive() }
+                detach()
+                managedWindow = window
+                attachObservers()
+            }
+            sync()
+        }
+
+        private func attachObservers() {
+            guard let window else { return }
+            let nc = NotificationCenter.default
+            observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applyPresentationIfNeeded() }
+            })
+            observers.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.suspendPresentation() }
+            })
+            observers.append(nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applyPresentationIfNeeded() }
+            })
+            observers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.suspendPresentation() }
+            })
+            observers.append(nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.exitExclusive()
+                    self?.onForceExit?(true)
+                }
+            })
+            observers.append(nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isApplied, let win = self.managedWindow,
+                          let screen = win.screen ?? NSScreen.main else { return }
+                    win.setFrame(screen.frame, display: true)
+                }
+            })
+        }
+
+        private func detach() {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers.removeAll()
+        }
+
+        func sync() {
+            if active && !isApplied {
+                enterExclusive()
+            } else if !active && isApplied {
+                exitExclusive()
+            }
+        }
+
+        private func enterExclusive() {
+            guard let window = managedWindow, let screen = window.screen ?? NSScreen.main else { return }
+            savedFrame = window.frame
+            isApplied = true
+            for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(btn)?.isHidden = true
+            }
+            window.hasShadow = false
+            window.isOpaque = true
+            window.backgroundColor = .black
+            window.setFrame(screen.frame, display: true, animate: false)
+            applyPresentationIfNeeded()
+        }
+
+        private func applyPresentationIfNeeded() {
+            guard isApplied, let window = managedWindow, NSApp.isActive, window.isKeyWindow else { return }
+            window.level = .statusBar
+            NSApp.presentationOptions = [.hideMenuBar, .hideDock]
+        }
+
+        private func suspendPresentation() {
+            guard isApplied, let window = managedWindow else { return }
+            window.level = .normal
+            if NSApp.presentationOptions.contains(.hideMenuBar) || NSApp.presentationOptions.contains(.hideDock) {
+                NSApp.presentationOptions = []
+            }
+        }
+
+        private func exitExclusive() {
+            guard isApplied else { return }
+            isApplied = false
+            if NSApp.presentationOptions.contains(.hideMenuBar) || NSApp.presentationOptions.contains(.hideDock) {
+                NSApp.presentationOptions = []
+            }
+            if let window = managedWindow {
+                window.level = .normal
+                window.hasShadow = true
+                for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                    window.standardWindowButton(btn)?.isHidden = false
+                }
+                if let savedFrame {
+                    window.setFrame(savedFrame, display: true, animate: false)
+                }
+            }
+            savedFrame = nil
+        }
+
+        deinit {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            let wasApplied = isApplied
+            if wasApplied {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        if NSApp.presentationOptions.contains(.hideMenuBar) || NSApp.presentationOptions.contains(.hideDock) {
+                            NSApp.presentationOptions = []
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> ControllerView {
+        let view = ControllerView()
+        view.active = active
+        view.onForceExit = onForceExit
+        return view
+    }
+
+    func updateNSView(_ view: ControllerView, context: Context) {
+        view.onForceExit = onForceExit
+        if view.active != active {
+            view.active = active
+            view.sync()
+        }
+    }
+}
+
 /// 顶栏的排版：标题居中，按钮靠右。窗口窄、按钮多（竖着的 iOS 虚拟机）时居中的标题会和按钮叠在一起，
 /// 这时标题改成跟在红绿灯后面，放不下就截断。
 private struct RemoteDesktopTitleBar<Title: View, Trailing: View>: View {
@@ -505,9 +654,11 @@ struct RemoteDesktopContent: View {
     @State private var note: String?
     @State private var noteTask: Task<Void, Never>?
     @State private var showStats = false
-    @AppStorage(DefaultsKey.remoteDesktopStatsExpanded) private var statsExpanded = true
+    @AppStorage(DefaultsKey.remoteDesktopStatsExpanded) private var statsExpanded = false
     @State private var isFullScreen = false
+    @State private var isExclusiveFullScreen = false
     @State private var fullScreenBarVisible = false
+    @State private var fullScreenRevealTask: Task<Void, Never>?
     @State private var fullScreenHideTask: Task<Void, Never>?
     @State private var nativePillVisible = false
     @State private var nativePillHideTask: Task<Void, Never>?
@@ -546,6 +697,10 @@ struct RemoteDesktopContent: View {
     private var session: RemoteDesktopSession { model.session }
     private var client: RemoteMacClient { model.client }
 
+    private var isAnyFullScreen: Bool {
+        isFullScreen || isExclusiveFullScreen
+    }
+
     private var showsFullScreenBar: Bool {
         fullScreenBarVisible || pickingWindow || appLauncher != nil || session.state != .streaming
     }
@@ -555,7 +710,7 @@ struct RemoteDesktopContent: View {
     }
 
     private var hidesFixedTitleBar: Bool {
-        isFullScreen || (model.isStandaloneWindow && nativeWindowMode)
+        isAnyFullScreen || (model.isStandaloneWindow && nativeWindowMode)
     }
 
     var body: some View {
@@ -575,7 +730,8 @@ struct RemoteDesktopContent: View {
                     zoomStepToken: zoomStepToken,
                     focusToken: canvasFocusToken,
                     onZoomChanged: { zoomLevel = $0 },
-                    nativeWindowMode: model.isStandaloneWindow && nativeWindowMode && !isFullScreen,
+                    nativeWindowMode: model.isStandaloneWindow && nativeWindowMode && !isAnyFullScreen,
+                    isExclusiveFullScreen: isExclusiveFullScreen,
                     onNativeWindowResize: { newSize in
                         Task { await session.refitWindow(to: newSize, allowInitialFit: true) }
                     })
@@ -591,19 +747,19 @@ struct RemoteDesktopContent: View {
                 }
             }
             .overlay(alignment: .top) { toast }
-            .overlay(alignment: .topTrailing) { statsBadge }
+            .overlay { statsHUD }
             .padding(.top, hidesFixedTitleBar ? 0 : 38)
-            .clipShape(RoundedRectangle(cornerRadius: (model.isStandaloneWindow && nativeWindowMode && !isFullScreen) ? 10 : 0,
+            .clipShape(RoundedRectangle(cornerRadius: (model.isStandaloneWindow && nativeWindowMode && !isAnyFullScreen) ? 10 : 0,
                                           style: .continuous))
             .overlay {
-                if model.isStandaloneWindow && nativeWindowMode && !isFullScreen {
+                if model.isStandaloneWindow && nativeWindowMode && !isAnyFullScreen {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
                         .allowsHitTesting(false)
                 }
             }
 
-            if model.isStandaloneWindow && nativeWindowMode && !isFullScreen {
+            if model.isStandaloneWindow && nativeWindowMode && !isAnyFullScreen {
                 if showsNativeHoverPill {
                     nativeHoverPill
                         .padding(.top, 6)
@@ -620,36 +776,41 @@ struct RemoteDesktopContent: View {
                             if hovering { revealNativePill() }
                         }
                 }
-            } else {
-                if !isFullScreen || showsFullScreenBar {
-                    RemoteDesktopTitleBar { title } trailing: { buttons }
-                        .shadow(color: isFullScreen ? .black.opacity(0.45) : .clear, radius: 12, y: 4)
+            } else if isAnyFullScreen {
+                // 全屏模式：仅在顶部正中留一个极窄悬停拉手（避开远端左上角菜单与右上角状态栏图标），
+                // 悬停停留 220 ms 或点按才浮出居中紧凑控制胶囊，绝不遮挡远端菜单栏。
+                if showsFullScreenBar {
+                    fullScreenFloatingBar
+                        .padding(.top, 8)
                         .onHover { hovering in
-                            guard isFullScreen else { return }
-                            if hovering { revealFullScreenBar() } else { scheduleHideFullScreenBar() }
+                            if hovering { revealFullScreenBarImmediately() } else { scheduleHideFullScreenBar() }
                         }
                         .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
-                if isFullScreen, !showsFullScreenBar {
-                    Color.clear
-                        .frame(height: 6)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
+                } else {
+                    fullScreenTopPullTab
                         .onHover { hovering in
-                            if hovering { revealFullScreenBar() }
+                            if hovering { scheduleRevealFullScreenBar() } else { cancelPendingRevealFullScreenBar() }
                         }
+                        .onTapGesture { revealFullScreenBarImmediately() }
                 }
+            } else {
+                RemoteDesktopTitleBar { title } trailing: { buttons }
             }
         }
         .background {
             RemoteDesktopFullScreenObserver { fullScreen in
                 isFullScreen = fullScreen
-                if !fullScreen {
-                    fullScreenHideTask?.cancel()
-                    fullScreenHideTask = nil
-                    fullScreenBarVisible = false
+                if fullScreen && isExclusiveFullScreen {
+                    isExclusiveFullScreen = false
                 }
+                if !isAnyFullScreen {
+                    resetFullScreenBarTasks()
+                }
+            }
+        }
+        .background {
+            RemoteExclusiveFullScreenController(active: isExclusiveFullScreen) { exited in
+                if exited { isExclusiveFullScreen = false }
             }
         }
         .background {
@@ -669,10 +830,10 @@ struct RemoteDesktopContent: View {
             }
         }
         .onDisappear {
-            fullScreenHideTask?.cancel()
-            fullScreenHideTask = nil
+            resetFullScreenBarTasks()
             nativePillHideTask?.cancel()
             nativePillHideTask = nil
+            isExclusiveFullScreen = false
             session.onMenuSubmenuUpdate = nil
             RemoteMenuBarSwitcher.shared.deactivate(ownerID: ObjectIdentifier(session))
         }
@@ -685,19 +846,78 @@ struct RemoteDesktopContent: View {
         }
     }
 
-    private func revealFullScreenBar() {
+    private func resetFullScreenBarTasks() {
+        fullScreenRevealTask?.cancel()
+        fullScreenRevealTask = nil
+        fullScreenHideTask?.cancel()
+        fullScreenHideTask = nil
+        fullScreenBarVisible = false
+    }
+
+    private func scheduleRevealFullScreenBar() {
+        fullScreenHideTask?.cancel()
+        fullScreenHideTask = nil
+        guard !fullScreenBarVisible, fullScreenRevealTask == nil else { return }
+        fullScreenRevealTask = Task {
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled else { return }
+            fullScreenRevealTask = nil
+            fullScreenBarVisible = true
+        }
+    }
+
+    private func cancelPendingRevealFullScreenBar() {
+        fullScreenRevealTask?.cancel()
+        fullScreenRevealTask = nil
+    }
+
+    private func revealFullScreenBarImmediately() {
+        fullScreenRevealTask?.cancel()
+        fullScreenRevealTask = nil
         fullScreenHideTask?.cancel()
         fullScreenHideTask = nil
         if !fullScreenBarVisible { fullScreenBarVisible = true }
     }
 
     private func scheduleHideFullScreenBar() {
+        fullScreenRevealTask?.cancel()
+        fullScreenRevealTask = nil
         fullScreenHideTask?.cancel()
         fullScreenHideTask = Task {
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: .milliseconds(420))
             guard !Task.isCancelled else { return }
             fullScreenBarVisible = false
         }
+    }
+
+    /// 全屏顶部正中极窄拉手（68×6pt，落在远端左右菜单栏之间的空白区，快速扫过不误触）。
+    private var fullScreenTopPullTab: some View {
+        ZStack(alignment: .top) {
+            Color.clear.frame(width: 72, height: 8)
+            Capsule()
+                .fill(Color.white.opacity(0.28))
+                .frame(width: 44, height: 3.5)
+                .padding(.top, 2)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// 全屏居中紧凑悬浮控制胶囊：不占满顶边宽度，绝不遮盖远端菜单栏与状态图标。
+    private var fullScreenFloatingBar: some View {
+        HStack(spacing: 8) {
+            title
+            Rectangle().fill(Color.white.opacity(0.16)).frame(width: 0.5, height: 14)
+            buttons
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background {
+            Capsule()
+                .fill(Color(nsColor: NSColor(calibratedWhite: 0.08, alpha: 0.90)))
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5) }
+                .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
+        }
+        .fixedSize()
     }
 
     private func revealNativePill() {
@@ -730,7 +950,7 @@ struct RemoteDesktopContent: View {
         guard model.isStandaloneWindow, isWindowKey, session.state == .streaming,
               let snapshot = session.menuSnapshot else { return }
         var extras: [RemoteMenuBarSwitcher.ExtraAction] = [
-            .init(title: showStats ? String(localized: "隐藏性能探针") : String(localized: "展开性能探针")) {
+            .init(title: showStats ? String(localized: "隐藏延迟与帧率") : String(localized: "显示延迟与帧率")) {
                 showStats.toggle()
             }
         ]
@@ -759,7 +979,7 @@ struct RemoteDesktopContent: View {
         )
     }
 
-    /// 原生无边框窗口顶部悬停微胶囊：平时完全隐身，鼠标划到顶边才浮出，提供拖拽、RDMA 状态、性能探针与切回投屏框。
+    /// 原生无边框窗口顶部悬停微胶囊：平时完全隐身，鼠标划到顶边才浮出，提供拖拽、RDMA 状态、性能 HUD 与切回投屏框。
     private var nativeHoverPill: some View {
         HStack(spacing: 6) {
             Circle().fill(statusDot).frame(width: 6, height: 6)
@@ -1035,8 +1255,15 @@ struct RemoteDesktopContent: View {
                     }
                 }
             }
-            barButton("arrow.up.left.and.arrow.down.right", active: false, help: String(localized: "全屏")) {
-                NSApp.keyWindow?.toggleFullScreen(nil)
+            barButton(isAnyFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                      active: isAnyFullScreen,
+                      help: isAnyFullScreen ? String(localized: "退出全屏") : String(localized: "独占全屏（隐藏本机顶部菜单栏与程序坞）")) {
+                if isFullScreen {
+                    NSApp.keyWindow?.toggleFullScreen(nil)
+                } else {
+                    isExclusiveFullScreen.toggle()
+                    if !isExclusiveFullScreen { resetFullScreenBarTasks() }
+                }
             }
         }
     }
@@ -1358,18 +1585,15 @@ struct RemoteDesktopContent: View {
         }
     }
 
-    /// 性能探针：浮在画面右上偏下（避开远端菜单栏），支持单行紧凑胶囊与 60s 实时折线仪表盘切换，可拖拽定位。
-    @ViewBuilder private var statsBadge: some View {
+    /// 性能 HUD（见 `RemoteDesktopHUD`）。顶边多让一截，不盖住对面的菜单栏。
+    @ViewBuilder private var statsHUD: some View {
         if showStats, session.state == .streaming {
-            RemoteDesktopMacPerformanceHUD(
-                session: session,
-                client: client,
-                canvasSize: canvasSize,
-                isExpanded: $statsExpanded,
-                onClose: { showStats = false }
-            )
+            RemoteDesktopHUD(session: session, mode: hudMode,
+                             insets: EdgeInsets(top: 34, leading: 12, bottom: 12, trailing: 12))
         }
     }
+
+    private var hudMode: Binding<RemoteDesktopHUDMode> { .hud(shown: $showStats, expanded: $statsExpanded) }
 
     private var statusDot: Color {
         if case .awaitingApproval = client.state { return UD.warning }

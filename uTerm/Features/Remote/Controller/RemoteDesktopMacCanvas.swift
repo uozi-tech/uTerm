@@ -25,6 +25,8 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
     var onZoomChanged: (CGFloat) -> Void = { _ in }
     /// 原生无边框单窗口模式：开窗 1:1 真实点数对齐、拖顶栏空白区或 ⌥+拖移本地窗、双边拖拽实时 refit。
     var nativeWindowMode = false
+    /// 独占全屏模式（隐藏本机菜单栏与程序坞、铺满整屏物理像素）：与系统全屏同等对待（直角 + Direct-to-Display）。
+    var isExclusiveFullScreen = false
     /// 原生模式下本地窗口拖拽改尺寸结束/节流后触发，请远端不断流改大小。
     var onNativeWindowResize: (CGSize) -> Void = { _ in }
 
@@ -39,6 +41,7 @@ struct RemoteDesktopMacCanvas: NSViewRepresentable {
         view.onZoomChanged = onZoomChanged
         view.onNativeWindowResize = onNativeWindowResize
         view.update(nativeWindowMode: nativeWindowMode)
+        view.update(isExclusiveFullScreen: isExclusiveFullScreen)
         if view.zoomStepToken != zoomStepToken {
             view.zoomStepToken = zoomStepToken
             view.stepZoom()
@@ -105,6 +108,7 @@ final class RemoteDesktopCanvasNSView: NSView {
     var onZoomChanged: (CGFloat) -> Void = { _ in }
     var onNativeWindowResize: (CGSize) -> Void = { _ in }
     private var nativeWindowMode = false
+    private var isExclusiveFullScreen = false
     private var syncedNativeSize: CGSize?
     /// 原生模式顶部标题区按下待判定「点击 vs 拖移本地窗口」的暂存事件。
     private var pendingWindowDragDown: NSEvent?
@@ -237,6 +241,16 @@ final class RemoteDesktopCanvasNSView: NSView {
         pictureLayer.add(fade, forKey: "remoteResizeFade")
     }
 
+    func update(isExclusiveFullScreen enabled: Bool) {
+        guard enabled != isExclusiveFullScreen else { return }
+        isExclusiveFullScreen = enabled
+        needsLayout = true
+    }
+
+    private var isInAnyFullScreen: Bool {
+        isExclusiveFullScreen || (window?.styleMask.contains(.fullScreen) == true)
+    }
+
     func update(nativeWindowMode enabled: Bool) {
         guard enabled != nativeWindowMode else { return }
         nativeWindowMode = enabled
@@ -269,7 +283,7 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     /// 原生无边框单窗口模式：把本地 `NSWindow` 内容区精确对齐为远端窗口的 1:1 真实点数（左上角不动；超出可见屏则收敛并请远端同步缩）。
     private func syncNativeWindowSize(to remotePoints: CGSize) {
-        guard let window, !window.styleMask.contains(.fullScreen), !window.inLiveResize,
+        guard let window, !isInAnyFullScreen, !window.inLiveResize,
               let screen = window.screen ?? NSScreen.main else { return }
         let target = RemoteNativeWindowGeometry.localContentSize(
             remotePoints: remotePoints,
@@ -331,7 +345,7 @@ final class RemoteDesktopCanvasNSView: NSView {
     /// 只按宽度对的话，竖着的窗口里横过来的画面会缩成一小条。
     private func fitWindowOnce() {
         guard session.windowFit == nil, fittedFor != viewport.contentSize,
-              let window, !window.styleMask.contains(.fullScreen), bounds.width > 0,
+              let window, !isInAnyFullScreen, bounds.width > 0,
               let screen = window.screen ?? NSScreen.main else { return }
         let turned = fittedFor.map { Self.isPortrait($0) != Self.isPortrait(viewport.contentSize) } ?? false
         fittedFor = viewport.contentSize
@@ -394,8 +408,8 @@ final class RemoteDesktopCanvasNSView: NSView {
     /// macOS 27 起用系统的同心圆角（探针视图与画布同框，全屏时也会给出屏幕自己的圆角）；
     /// macOS 26 没有这个接口：窗口模式下画布贴着窗口底边就按 `legacyWindowCornerRadius` 算，全屏按直角。
     private func windowCorners() -> RemoteDesktopCornerRadii {
-        // 原生无边框单窗口模式：外框已贴合真实窗口比例，无需内缩留黑边。
-        if nativeWindowMode { return .square }
+        // 原生无边框单窗口模式或独占全屏：直角铺满，无需内缩留黑边。
+        if nativeWindowMode || isExclusiveFullScreen { return .square }
         if #available(macOS 27.0, *), let radii = cornerProbe.effectiveCornerRadii {
             // 探针视图不翻转：top 是屏幕上方。
             return RemoteDesktopCornerRadii(topLeft: radii.topLeft, topRight: radii.topRight,
@@ -475,7 +489,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         }
         // 全屏原生 RDMA 零拷贝无缩放时关闭多余叠加层与圆角裁切，让 macOS WindowServer 可将 CAMetalLayer
         // 直接提升为 Direct-to-Display 硬件直扫（省掉 1 帧 16.67 ms 合成延迟）。
-        let directScanout = (window?.styleMask.contains(.fullScreen) == true)
+        let directScanout = isInAnyFullScreen
             && session.isUsingRDMA
             && metalPresenter != nil
             && zoom <= 1.001
@@ -597,7 +611,7 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if nativeWindowMode, let window, !window.styleMask.contains(.fullScreen) {
+        if nativeWindowMode, let window, !isInAnyFullScreen {
             let point = location(of: event)
             if RemoteNativeWindowDragPolicy.shouldImmediateDrag(modifiers: event.modifierFlags) {
                 window.performDrag(with: event)
