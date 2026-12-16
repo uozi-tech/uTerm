@@ -337,4 +337,52 @@ final class RemoteStreamScaleTests: XCTestCase {
         XCTAssertLessThanOrEqual(snap.bitrate, 9_000_000,
                                  "空载仅发光标微帧时目标码率不能盲涨上百 Mbps（当前 \(snap.bitrate)）")
     }
+
+    /// 4G 中继回归：画面静着、只有光标每 0.5 秒闪一下（每闪一下都是一张 `< 0.5%` 的微帧）时，照样要补出精修帧。
+    /// 精修要求「上一次大变化之后够久」，不能要求「任何一帧之后静止 1.2 秒」——光标一直闪就永远等不到。
+    func test_relay_still_screen_with_blinking_caret_still_gets_refined() async throws {
+        let pair = try await establishedPair()
+        final class FrameCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [RemoteDesktopFrame] = []
+            func append(_ frame: RemoteDesktopFrame) { lock.lock(); items.append(frame); lock.unlock() }
+            var all: [RemoteDesktopFrame] { lock.lock(); defer { lock.unlock() }; return items }
+        }
+        let collector = FrameCollector()
+        let source = SyntheticFrameSource(width: 1280, height: 720)
+        let display = RemoteDesktopDisplay(id: 1, bounds: CGRect(x: 0, y: 0, width: 640, height: 360),
+                                           pixelWidth: 1280, pixelHeight: 720)
+        let streamer = RemoteDesktopStreamer(
+            link: pair.mac, channel: 6, codec: .hevc, width: 1280, height: 720, display: display,
+            sidecarRefine: true, chroma444: false, fullFrameRate: 60, path: .relay, video: nil,
+            source: source, injector: nil, cursorLocation: nil,
+            onFirstInput: {}, onSourceStopped: { _ in })
+        defer {
+            source.pause()
+            streamer.stop()
+        }
+        pair.phone.setHandlers(onMessage: { message in
+            guard message.kind == .desktopFrame,
+                  let frame = try? RemoteDesktopFrame(decoding: message.payload) else { return }
+            collector.append(frame)
+            pair.mac.queue.asyncAfter(deadline: .now() + .milliseconds(120)) {
+                let ack = RemoteDesktopAck(sequence: frame.sequence,
+                                           captureNanos: DispatchTime.now().uptimeNanoseconds &- 120_000_000,
+                                           decodeMicros: 7_000)
+                streamer.handle(RemoteMessage(.desktopAck, channel: 6, payload: ack.encoded()))
+            }
+        }, onClose: { _ in })
+
+        try await streamer.start()
+        streamer.activate(started: RemoteMessage(.desktopStarted, channel: 6, payload: Data()))
+        let first = await waitUntil(5) { !collector.all.isEmpty }
+        XCTAssertTrue(first, "第一帧没发出来")
+
+        // 之后只有光标在闪：每 500 ms 一张、只变一小块。
+        source.prepareCycle(count: 2, window: CGRect(x: 0.4, y: 0.4, width: 0.01, height: 0.03))
+        source.run(fps: 2)
+        let refined = await waitUntil(5) { collector.all.contains { $0.flags.contains(.refine) } }
+        source.pause()
+        XCTAssertTrue(refined, "光标一直在闪的静止画面，公网上也该补出精修帧")
+    }
 }

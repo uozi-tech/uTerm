@@ -1082,9 +1082,6 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         return change < 0.05
     }
 
-    private var effectiveRefineDelayNanos: UInt64 {
-        path.isInternet ? Self.internetRefineDelayNanos : Self.refineDelayNanos
-    }
 
     private func applyRate() {
         if rate.bitrate < appliedRate || rate.frameRate < rate.config.fullFrameRate,
@@ -1230,7 +1227,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     }
 
     private func scheduleRefineCheck(after delayNanos: UInt64? = nil) {
-        let wait = delayNanos ?? effectiveRefineDelayNanos
+        let wait = delayNanos ?? Self.refineDelayNanos
         link.queue.asyncAfter(deadline: .now() + .nanoseconds(Int(wait))) { [weak self] in
             guard let self, !self.isStopped else { return }
             self.refineIfStill(now: DispatchTime.now().uptimeNanoseconds)
@@ -1312,8 +1309,23 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 return
             }
         }
+        if path.isInternet {
+            // 公网：上一次大变化之后至少等 `internetRefineDelayNanos`；只有光标闪烁这类微帧时，离上次精修至少隔
+            // `microStillRefineCooldownNanos`，免得每闪一下就补一张精修帧占着 4G 管道。没到点就约好到点再看：
+            // 之后可能再也没有新帧来触发。
+            let sinceMajor = now &- lastMajorCaptureNanos
+            if sinceMajor < Self.internetRefineDelayNanos {
+                scheduleRefineCheck(after: Self.internetRefineDelayNanos - sinceMajor + 20_000_000)
+                return
+            }
+            let sinceRefine = now &- lastRefineNanos
+            if lastRefineNanos > lastMajorCaptureNanos, sinceRefine < Self.microStillRefineCooldownNanos {
+                scheduleRefineCheck(after: Self.microStillRefineCooldownNanos - sinceRefine + 20_000_000)
+                return
+            }
+        }
         let fullStill = pacer.pending == nil && pacer.inflight.isEmpty && !pacer.transportBacklogged
-            && now &- lastCaptureNanos >= effectiveRefineDelayNanos
+            && now &- lastCaptureNanos >= Self.refineDelayNanos
         let needs444Upgrade = stillChroma444 && !refinedChroma444
         let needsPostMotionRefine = hasUnrefinedHighQP || scaleSelector.current != .full || needs444Upgrade
         let microStill = !fullStill && sidecarRefine && needsPostMotionRefine && stillEncodingMajorNanos == nil
