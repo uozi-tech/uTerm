@@ -1,0 +1,382 @@
+import CoreVideo
+import IOSurface
+import XCTest
+@preconcurrency import Network
+@testable import uTerm
+
+/// 被控端怎么分配本机唯一一路雷电 RDMA、开流时怎么等它，以及通道重建后已经在推的流跟不跟得上。
+/// 只看两端能观察到的结果（主控端的 RDMA 状态、桥上收到的帧、桌面流状态），不看连接内部的字段。
+@MainActor
+final class RemoteHostRDMAArbitrationTests: XCTestCase {
+
+    // MARK: - 开流等 RDMA
+
+    /// 主控端声明了 RDMA 却一直不回话：开流最多等一小会儿就用 HEVC 开，不能跟着协商一直等下去。
+    func test_desktop_start_does_not_wait_on_a_peer_that_never_answers_rdma() async throws {
+        let rig = try await Rig.make(controllerBridge: StubRDMABridge(answers: false))
+        defer { rig.tearDown() }
+        let session = RemoteDesktopSession(client: rig.client, maxWidth: 640, maxHeight: 360, autoRestoreAudio: false)
+        defer { session.stop() }
+        let started = ContinuousClock.now
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertNil(session.info?.rdmaRaw)
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(3), "开流不该被一直没结果的 RDMA 协商拖住")
+    }
+
+    /// 开流等 RDMA 的时候主控端断了：这次开流到此为止。不能把桌面占到一条已经关掉的连接上（指示条常驻、
+    /// 显示器不熄），建好的虚拟扩展屏也要还回去，别留孤儿屏。
+    func test_connection_closing_while_desktop_start_waits_for_rdma_leaves_nothing_behind() async throws {
+        let acquired = LockedList<UUID>()
+        let released = LockedList<UUID>()
+        let virtualID: CGDirectDisplayID = 9_901
+        let rig = try await Rig.make(controllerBridge: StubRDMABridge(answers: false)) { env, mac in
+            env.acquireVirtualDisplay = { owner, _, _, _ in
+                acquired.append(owner)
+                return virtualID
+            }
+            env.releaseVirtualDisplay = { owner in released.append(owner) }
+            let base = env.display
+            env.display = { requested in
+                requested == virtualID
+                    ? RemoteDesktopDisplay(id: virtualID, bounds: CGRect(x: 3000, y: 0, width: 1512, height: 982),
+                                           pixelWidth: 3024, pixelHeight: 1964)
+                    : base(requested)
+            }
+            _ = mac
+        }
+        defer { rig.tearDown() }
+        let session = RemoteDesktopSession(client: rig.client, maxWidth: 3024, maxHeight: 1964, pointScale: 2,
+                                           virtualDisplay: true, autoRestoreAudio: false)
+        defer { session.stop() }
+        let starting = Task { await session.start() }
+        let gotDisplay = await waitUntil { acquired.count == 1 }
+        XCTAssertTrue(gotDisplay)
+        // 被控端这时停在等 RDMA 协商上（主控端不回话）：断开连接。
+        rig.client.disconnect()
+        await starting.value
+
+        let cleaned = await waitUntil { released.values == acquired.values }
+        XCTAssertTrue(cleaned, "虚拟扩展屏没有还回去：建了 \(acquired.values)，还了 \(released.values)")
+        try? await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(rig.server.desktopViewer, "桌面不能占到一条已经关掉的连接上")
+        XCTAssertFalse(rig.mac.displayUse.contains(true), "没开成的流不该报「有人在看」：\(rig.mac.displayUse)")
+    }
+
+    // MARK: - 本机那一路给谁
+
+    /// 主控端 App 重启：新连接先认证，旧连接（对端已经没了）还占着 RDMA。同一台设备、旧连接没在推流时，
+    /// 新连接直接接手，不等旧连接十几秒后判死（2026-12-16 真机日志：文件一直走 TCP）。
+    func test_new_connection_from_same_device_takes_over_rdma_from_its_stale_connection() async throws {
+        let rig = try await Rig.make(controllerBridge: StubRDMABridge())
+        defer { rig.tearDown() }
+        let firstActive = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(firstActive)
+
+        // 同一台设备再连一条（App 重启后的新连接）；旧的那条不断开，模拟对端已死、这边还没判出来。
+        let second = rig.makeClient(identity: rig.clientIdentity, bridge: StubRDMABridge())
+        defer { second.disconnect() }
+        await second.connect()
+        XCTAssertEqual(second.state, .connected)
+        let secondActive = await waitUntil(8) { second.isRDMAActive }
+        XCTAssertTrue(secondActive, "同一台设备的新连接应当接手 RDMA")
+    }
+
+    /// 两台不同的设备：空闲的连接不抢别人占着的；占着的那条走了，空闲的接上，不用等它开桌面或重连。
+    func test_idle_connection_gets_rdma_once_the_holder_leaves_but_never_steals_it() async throws {
+        let rig = try await Rig.make(controllerBridge: StubRDMABridge())
+        defer { rig.tearDown() }
+        let firstActive = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(firstActive)
+
+        let otherIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let otherID = UUID()
+        try rig.server.trust(RemotePeer(id: otherID, name: "另一台 Mac",
+                                        publicKey: try otherIdentity.localIdentity().publicKey.rawRepresentation,
+                                        pairedAt: Date()))
+        let other = rig.makeClient(identity: otherIdentity, bridge: StubRDMABridge())
+        other.localDeviceOverride = (otherID, "另一台 Mac")
+        defer { other.disconnect() }
+        await other.connect()
+        XCTAssertEqual(other.state, .connected)
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(other.isRDMAActive, "空闲连接不该抢别的设备占着的 RDMA")
+        XCTAssertTrue(rig.client.isRDMAActive)
+
+        rig.client.disconnect()
+        let handedOver = await waitUntil(8) { other.isRDMAActive }
+        XCTAssertTrue(handedOver, "占着的连接走了，空闲连接应当接上 RDMA")
+    }
+
+    // MARK: - 通道重建后已经在推的流
+
+    /// RDMA 中途拆了：流热回退 HEVC、采集切回编码格式；之后重新连通，已经在推的这条流下一帧就走新通道，
+    /// 而不是攥着开流时那个已经拆掉的通道、一直 HEVC。
+    func test_stream_follows_rebuilt_rdma_channel_and_capture_reverts_while_it_is_down() async throws {
+        let hostBridge = StubRDMABridge()
+        let source = RawFrameSource()
+        let rig = try await Rig.make(hostBridge: hostBridge, controllerBridge: StubRDMABridge()) { env, _ in
+            env.makeSource = { _, _, _, _ in source }
+            env.makeStreamSource = nil
+        }
+        defer { rig.tearDown() }
+        let active = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(active)
+
+        let session = RemoteDesktopSession(client: rig.client, maxWidth: 640, maxHeight: 360,
+                                           outputPixelFormat: kCVPixelFormatType_32BGRA, autoRestoreAudio: false)
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(session.info?.rdmaRaw, true)
+        let width = try XCTUnwrap(session.info?.streamWidth)
+        let height = try XCTUnwrap(session.info?.streamHeight)
+
+        source.emit(try makeIOSurfaceFrame(width: width, height: height, seed: 0x11))
+        let firstSent = await waitUntil { hostBridge.sentSessions.count == 1 }
+        XCTAssertTrue(firstSent)
+        let firstSession = try XCTUnwrap(hostBridge.sentSessions.first)
+
+        // 拔线：下一帧发不出去，通道拆除。
+        hostBridge.failNextSend = true
+        source.emit(try makeIOSurfaceFrame(width: width, height: height, seed: 0x22))
+        let down = await waitUntil { !rig.client.isRDMAActive }
+        XCTAssertTrue(down)
+        let reverted = await waitUntil { source.rawToggles.last == false }
+        XCTAssertTrue(reverted, "RDMA 拆了，采集要切回编码格式：\(source.rawToggles)")
+
+        // 被控端按退避重试，重新连通。
+        let back = await waitUntil(12) { rig.client.isRDMAActive }
+        XCTAssertTrue(back, "RDMA 拆除后应当按退避自动重建")
+        let rawAgain = await waitUntil { source.rawToggles.last == true }
+        XCTAssertTrue(rawAgain)
+
+        var seed: UInt8 = 0x33
+        let followed = await waitUntil(5) {
+            if hostBridge.sentSessions.contains(where: { $0 != firstSession }) { return true }
+            source.emit((try? self.makeIOSurfaceFrame(width: width, height: height, seed: seed))!)
+            seed &+= 1
+            try? await Task.sleep(for: .milliseconds(100))
+            return false
+        }
+        XCTAssertTrue(followed, "已经在推的流应当走重建后的新通道")
+        XCTAssertEqual(session.state, .streaming)
+    }
+
+    /// RDMA 在途时来的帧只留最新一张，但被替掉那张变过的地方要并进来：那块在新帧里可能没变，
+    /// 对端还是更早的画面，屏幕静止后就再没有帧来补。
+    func test_coalesced_pending_frame_keeps_dirty_regions_of_replaced_frames() throws {
+        let image = try makeIOSurfaceFrame(width: 64, height: 64, seed: 0)
+        let first = RemoteCapturedFrame(image: image, captureNanos: 1,
+                                        dirtyRects: [CGRect(x: 0, y: 0, width: 8, height: 8)])
+        let second = RemoteCapturedFrame(image: image, captureNanos: 2,
+                                         dirtyRects: [CGRect(x: 40, y: 40, width: 8, height: 8)])
+        let merged = RemoteDesktopStreamer.coalesced(first, with: second)
+        XCTAssertEqual(merged.captureNanos, 2, "留的是最新那张")
+        let rects = merged.dirtyRects ?? []
+        XCTAssertTrue(first.dirtyRects!.allSatisfy { rects.contains($0) }, "被替掉那张的脏区丢了：\(rects)")
+        XCTAssertTrue(second.dirtyRects!.allSatisfy { rects.contains($0) })
+
+        // 任一张是整帧（不带脏区），合起来就是整帧。
+        let whole = RemoteCapturedFrame(image: image, captureNanos: 3)
+        XCTAssertNil(RemoteDesktopStreamer.coalesced(whole, with: second).dirtyRects)
+        XCTAssertNil(RemoteDesktopStreamer.coalesced(second, with: whole).dirtyRects)
+    }
+
+    // MARK: - 夹具
+
+    private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () async -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !(await condition()) {
+            if Date() > deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    private func makeIOSurfaceFrame(width: Int, height: Int, seed: UInt8) throws -> CVPixelBuffer {
+        let bytesPerRow = ((width * 4) + 63) & ~63
+        let properties: [IOSurfacePropertyKey: Any] = [
+            .width: width, .height: height, .bytesPerElement: 4, .bytesPerRow: bytesPerRow,
+            .pixelFormat: Int(kCVPixelFormatType_32BGRA),
+        ]
+        let surface = try XCTUnwrap(IOSurface(properties: properties))
+        surface.lock(options: [], seed: nil)
+        memset(surface.baseAddress, Int32(seed), bytesPerRow * height)
+        surface.unlock(options: [], seed: nil)
+        var buffer: Unmanaged<CVPixelBuffer>?
+        XCTAssertEqual(CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, surface, nil, &buffer), kCVReturnSuccess)
+        return try XCTUnwrap(buffer?.takeRetainedValue())
+    }
+
+    @MainActor
+    private final class Rig {
+        let mac: FakeDesktopMac
+        let server: RemoteHostServer
+        let clientIdentity: RemoteIdentityStore
+        let client: RemoteMacClient
+
+        private init(mac: FakeDesktopMac, server: RemoteHostServer, clientIdentity: RemoteIdentityStore,
+                     client: RemoteMacClient) {
+            self.mac = mac
+            self.server = server
+            self.clientIdentity = clientIdentity
+            self.client = client
+        }
+
+        static func make(hostBridge: StubRDMABridge = StubRDMABridge(), controllerBridge: StubRDMABridge,
+                         configure: (inout RemoteDesktopEnvironment, FakeDesktopMac) -> Void = { _, _ in })
+            async throws -> Rig {
+            let mac = FakeDesktopMac()
+            var environment = mac.environment()
+            configure(&environment, mac)
+            let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                          identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                          localName: "测试 Mac Studio", localID: UUID(), advertises: false,
+                                          desktopEnvironment: environment)
+            server.rdmaBridge = hostBridge
+            server.start()
+            let deadline = Date().addingTimeInterval(5)
+            while server.port == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+            let port = try XCTUnwrap(server.port)
+            let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+            try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                        publicKey: try identity.localIdentity().publicKey.rawRepresentation,
+                                        pairedAt: Date()))
+            let client = RemoteMacClient(macName: "测试 Mac Studio",
+                                         endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+                                         identity: identity)
+            client.rdmaBridge = controllerBridge
+            await client.connect()
+            XCTAssertEqual(client.state, .connected)
+            return Rig(mac: mac, server: server, clientIdentity: identity, client: client)
+        }
+
+        func makeClient(identity: RemoteIdentityStore, bridge: StubRDMABridge) -> RemoteMacClient {
+            let client = RemoteMacClient(macName: "测试 Mac Studio",
+                                         endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: server.port!)!),
+                                         identity: identity)
+            client.rdmaBridge = bridge
+            return client
+        }
+
+        func tearDown() {
+            client.disconnect()
+            server.stop()
+        }
+    }
+}
+
+/// 只够走通 RDMA 协商的假桥：端口、建 QP、连通都直接成功；收帧、收输入按超时空等。
+/// `answers == false` 时查端口一直不回（模拟主控端那头卡住、不回要约）。
+private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private let answers: Bool
+    private var _failNextSend = false
+    private var _sentSessions: [UUID] = []
+
+    init(answers: Bool = true) {
+        self.answers = answers
+    }
+
+    var failNextSend: Bool {
+        get { lock.withLock { _failNextSend } }
+        set { lock.withLock { _failNextSend = newValue } }
+    }
+
+    /// 每发出一帧记一次所在的会话。
+    var sentSessions: [UUID] { lock.withLock { _sentSessions } }
+
+    func rdmaDiagnostics() async -> LocalRDMADiagnostics? {
+        guard answers else {
+            try? await Task.sleep(for: .seconds(30))
+            return nil
+        }
+        return LocalRDMADiagnostics(supported: true, enabled: true,
+                                    ports: [LocalRDMAPortInfo(deviceName: "rdma_en2", isActive: true, linkGbps: 80)])
+    }
+
+    func rdmaPrepareSession(id: UUID, preferredDevice: String?, isSender: Bool,
+                            stripBytes: Int) async throws -> LocalRDMASessionEndpoint {
+        LocalRDMASessionEndpoint(deviceName: preferredDevice ?? "rdma_en2", gidHex: "c86b86136aaa482ba37d414ab734eb46",
+                                 controlQPN: isSender ? 10 : 20, controlPSN: isSender ? 100 : 200,
+                                 pixelQPN: isSender ? 11 : 21, pixelPSN: isSender ? 101 : 201,
+                                 stripBytes: stripBytes, maxMRBytes: RemoteRDMAGeometry.maxMRBytesSafe, linkGbps: 80)
+    }
+
+    func rdmaConnectSession(id: UUID, peerEndpoint: LocalRDMASessionEndpoint, probeTimeoutMillis: Int) async throws {}
+
+    func rdmaSendFrame(id: UUID, surface: LocalRDMASurfaceBox,
+                       header: LocalRDMAFrameHeader) async throws -> LocalRDMASendResult {
+        let fail = lock.withLock { () -> Bool in
+            if _failNextSend {
+                _failNextSend = false
+                return true
+            }
+            _sentSessions.append(id)
+            return false
+        }
+        if fail { throw LocalRDMABridgeError.failed("simulated_cable_unplug") }
+        return LocalRDMASendResult(rxMicros: 100, transferredBytes: header.totalBytes)
+    }
+
+    func rdmaReceiveNextFrame(id: UUID,
+                              timeoutMillis: Int) async throws -> (surface: LocalRDMASurfaceBox, header: LocalRDMAFrameHeader)? {
+        try? await Task.sleep(for: .milliseconds(max(50, min(timeoutMillis, 200))))
+        return nil
+    }
+
+    func rdmaWakeSession(id: UUID) {}
+
+    func rdmaReceiveNextInput(id: UUID, timeoutMillis: Int) async throws -> LocalRDMAInputEvent? {
+        try? await Task.sleep(for: .milliseconds(max(50, min(timeoutMillis, 200))))
+        return nil
+    }
+
+    func rdmaMeasureRTT(id: UUID, timeoutMillis: Int) async throws -> UInt32 {
+        try? await Task.sleep(for: .milliseconds(50))
+        return 10
+    }
+
+    func rdmaCloseSession(id: UUID) async {}
+}
+
+/// 手动出帧的采集源，记下被要求切到 / 切回 RDMA 原始像素的次序。
+private final class RawFrameSource: RemoteDesktopFrameSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var onFrame: (@Sendable (CVPixelBuffer, UInt64) -> Void)?
+    private var toggles: [Bool] = []
+
+    var rawToggles: [Bool] { lock.withLock { toggles } }
+
+    func start(onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
+               onStop: @escaping @Sendable (Error?) -> Void) async throws {
+        lock.withLock { self.onFrame = onFrame }
+    }
+
+    func stop() {
+        lock.withLock { onFrame = nil }
+    }
+
+    func enableRawRDMA() {
+        lock.withLock { toggles.append(true) }
+    }
+
+    func disableRawRDMA() {
+        lock.withLock { toggles.append(false) }
+    }
+
+    func emit(_ buffer: CVPixelBuffer) {
+        let handler = lock.withLock { onFrame }
+        handler?(buffer, DispatchTime.now().uptimeNanoseconds)
+    }
+}
+
+private final class LockedList<Element: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Element] = []
+
+    func append(_ item: Element) { lock.withLock { items.append(item) } }
+    var values: [Element] { lock.withLock { items } }
+    var count: Int { values.count }
+}

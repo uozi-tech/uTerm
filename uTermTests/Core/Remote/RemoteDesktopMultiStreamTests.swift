@@ -256,6 +256,114 @@ final class RemoteDesktopMultiStreamTests: XCTestCase {
         XCTAssertTrue(evicted)
     }
 
+    /// 换流（同一目标再开一次、或另一台设备接管）时屏幕一直有人在用：不能在中间报一次「没人看了」。
+    /// 无头 Mac 会话中接上过真显示器时，一听到「没人看了」就立刻拆虚拟屏，而新流正建在那块屏上（9cc3790b6 之后）。
+    func test_replacing_or_taking_over_a_stream_never_reports_displays_unused_in_between() async throws {
+        let (server, mac, client1) = try await makeRig()
+        defer { server.stop(); client1.disconnect() }
+
+        let first = RemoteDesktopSession(client: client1, maxWidth: 1600, maxHeight: 1000, autoRestoreAudio: false)
+        let replacement = RemoteDesktopSession(client: client1, maxWidth: 1920, maxHeight: 1200, autoRestoreAudio: false)
+        defer { first.stop(); replacement.stop() }
+        await first.start()
+        XCTAssertEqual(first.state, .streaming)
+        // 同一条连接再开一次整屏：替换掉前一路。
+        await replacement.start()
+        XCTAssertEqual(replacement.state, .streaming)
+        XCTAssertFalse(mac.displayUse.contains(false), "同一目标换流时报了「没人看了」：\(mac.displayUse)")
+
+        // 另一台设备接管。
+        let secondID = UUID()
+        let secondIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: secondID, name: "第二台 Mac",
+                                    publicKey: try secondIdentity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client2 = RemoteMacClient(
+            macName: "测试 Mac",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+            identity: secondIdentity)
+        client2.localDeviceOverride = (secondID, "第二台 Mac")
+        defer { client2.disconnect() }
+        await client2.connect()
+        let takeOver = RemoteDesktopSession(client: client2, maxWidth: 1600, maxHeight: 1000, autoRestoreAudio: false)
+        defer { takeOver.stop() }
+        await takeOver.start()
+        XCTAssertEqual(takeOver.state, .streaming)
+        let evicted = await waitUntil {
+            if case .ended = replacement.state { return true }
+            return false
+        }
+        XCTAssertTrue(evicted)
+        XCTAssertFalse(mac.displayUse.contains(false), "被别的设备接管时报了「没人看了」：\(mac.displayUse)")
+
+        // 真没人看了才报。
+        takeOver.stop()
+        let released = await waitUntil { mac.displayUse.last == false }
+        XCTAssertTrue(released)
+    }
+
+    /// Mac 上关掉远程桌面：窗口拓扑推送（窗口标题、App 名）跟着停，不能等主控端自己退订或断开。
+    func test_turning_off_remote_desktop_stops_window_topology_push() async throws {
+        final class FakeTopologyMonitor: RemoteDesktopWindowTopologyMonitoring {
+            let emit: @MainActor (RemoteDesktopWindowTopologyUpdate) -> Void
+            var started = false
+            var stopped = false
+            init(emit: @escaping @MainActor (RemoteDesktopWindowTopologyUpdate) -> Void) { self.emit = emit }
+            func start() { started = true }
+            func stop() { stopped = true }
+        }
+        let mac = FakeDesktopMac()
+        var env = mac.environment()
+        var monitors: [FakeTopologyMonitor] = []
+        env.makeWindowTopologyMonitor = { _, onUpdate in
+            let monitor = FakeTopologyMonitor(emit: onUpdate)
+            monitors.append(monitor)
+            return monitor
+        }
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false,
+                                      desktopEnvironment: env)
+        server.start()
+        defer { server.stop() }
+        let serverReady = await waitUntil { server.port != nil }
+        XCTAssertTrue(serverReady)
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                    publicKey: try identity.localIdentity().publicKey.rawRepresentation,
+                                    pairedAt: Date()))
+        let client = RemoteMacClient(
+            macName: "测试 Mac",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+            identity: identity)
+        defer { client.disconnect() }
+        await client.connect()
+        var received: [RemoteDesktopWindowTopologyUpdate] = []
+        client.onWindowTopologyUpdate = { received.append($0) }
+
+        // 订阅后马上退订：被控端等授权查询回来时不该再建监控器，建了也得马上停。
+        client.setWindowTopologySubscribed(true)
+        client.setWindowTopologySubscribed(false)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(monitors.allSatisfy(\.stopped), "退订之后不该留着在跑的监控器")
+
+        client.setWindowTopologySubscribed(true)
+        let subscribed = await waitUntil { monitors.last?.started == true && monitors.last?.stopped == false }
+        XCTAssertTrue(subscribed)
+        let monitor = try XCTUnwrap(monitors.last)
+        let update = RemoteDesktopWindowTopologyUpdate(windows: [], terminatedPIDs: nil, terminatedBundleIDs: nil, icons: nil)
+        monitor.emit(update)
+        let delivered = await waitUntil { received.count == 1 }
+        XCTAssertTrue(delivered)
+
+        mac.enabled = false
+        server.endDesktop(reason: "Mac 上关闭了远程桌面")
+        XCTAssertTrue(monitor.stopped, "关掉远程桌面，拓扑推送要停")
+        monitor.emit(update)
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(received.count, 1, "关掉远程桌面之后不该再往外送窗口拓扑")
+    }
+
     func test_native_window_drag_policy_and_1to1_geometry() {
         let bounds = CGRect(x: 0, y: 0, width: 900, height: 640)
         // 左上角红绿灯区不拦截拖动

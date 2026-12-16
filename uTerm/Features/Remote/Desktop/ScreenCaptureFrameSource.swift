@@ -552,10 +552,16 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         }
     }
 
-    func enableRawRDMA() {
+    func enableRawRDMA() { setRawRDMA(true) }
+
+    func disableRawRDMA() { setRawRDMA(false) }
+
+    /// 原地切换「RDMA 原始像素」与「交给编码器」两种采集配置，不断流（`SCStream.updateConfiguration`）。
+    /// 拆了 RDMA 还按原始像素采的话，编码器吃 4 BPP 大表面、采集不限帧率也不降频。
+    private func setRawRDMA(_ on: Bool) {
         queue.async { [self] in
-            guard !preferRawBGRA else { return }
-            preferRawBGRA = true
+            guard preferRawBGRA != on else { return }
+            preferRawBGRA = on
             guard let configuration,
                   RemoteRDMAGeometry.supportsZeroCodec(width: width, height: height) else { return }
             let bundle = makeScalers(displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight),
@@ -564,8 +570,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             configuration.width = scaler != nil ? bundle.capture.width : width
             configuration.height = scaler != nil ? bundle.capture.height : height
             configuration.pixelFormat = scaler != nil ? kCVPixelFormatType_32BGRA : bundle.outputFormat
-            configuration.minimumFrameInterval = .zero
-            configuration.queueDepth = 6
+            configuration.minimumFrameInterval = on ? .zero : CMTime(value: 1, timescale: CMTimeScale(frameRate))
+            configuration.queueDepth = on ? 6 : Self.recommendedQueueDepth(frameRate: frameRate, hasScaler: scaler != nil)
+            if !on { governor = Self.makeGovernor(frameRate: frameRate) }
             self.scaler = scaler
             self.metalScaler = bundle.metalScaler
             self.fastScaler = bundle.fastScaler
@@ -584,7 +591,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             lock.unlock()
             stream?.updateConfiguration(configuration) { error in
                 if let error {
-                    AppLogger.info("远程桌面：采集热切 RDMA 原始像素失败：\(error.localizedDescription)",
+                    AppLogger.info("远程桌面：采集\(on ? "热切 RDMA 原始像素" : "切回编码格式")失败：\(error.localizedDescription)",
                                    category: RemoteLog.category)
                 }
             }

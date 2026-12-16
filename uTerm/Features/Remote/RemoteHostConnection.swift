@@ -163,13 +163,20 @@ final class RemoteHostConnection {
     /// 主控端声明支持雷电 RDMA 零编码数据面（`rdma-raw-v1`）。
     private var peerSupportsRDMARaw = false
     /// 本条局域网连接上的雷电 RDMA 零编码发送通道（支持本连接多路并发窗口流共享；不通或拆除后自动热回退 HEVC）。
-    private var rdmaSender: RemoteRDMASenderChannel?
-    /// RDMA 意外拆除（非连接关闭）后的自动重协商任务与重试计数，最多自动自愈 3 次。
-    private var rdmaRecoveryTask: Task<Void, Never>?
-    private var rdmaRecoveryAttempts = 0
+    /// 谁来协商、什么时候重试由 server 统一定（`RemoteHostServer.requestRDMA` / `rebalanceRDMA`）：本机只有一路。
+    private var rdmaSender: RemoteRDMASenderChannel? {
+        didSet { rdmaBox.current = rdmaSender }
+    }
+    /// 推流端每帧从这里取当前通道：通道重建后已经在推的流也跟得上。
+    private let rdmaBox = RemoteRDMASenderBox()
+    /// 发出了要约、还没连通也没失败。
+    private var rdmaNegotiating = false
+    /// 每建一个通道 +1；通道的回调、等协商的任务按它认出自己是不是过时了。
     private var rdmaGeneration: UInt64 = 0
-    /// 融合模式窗口拓扑监控器（主控端订阅时启动，断连或退订时停止）。
+    /// 融合模式窗口拓扑监控器（主控端订阅时启动，断连、退订或 Mac 上关了远程桌面时停止）。
     private var windowTopologyMonitor: (any RemoteDesktopWindowTopologyMonitoring)?
+    /// 每次订阅 / 退订 +1：订阅时要先等授权查询，等的时候退订了，回来就不该再建监控器。
+    private var windowTopologySubscription: UInt64 = 0
     /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
     private var authPromptWatch: Task<Void, Never>?
     private var lastAuthPrompt: RemoteDesktopAuthPrompt?
@@ -458,24 +465,26 @@ final class RemoteHostConnection {
         if peerSendsHeartbeat || origin.isInternet { link.startSilenceWatch(limit: server.peerSilenceLimit) }
         server.connectionAuthorized(self)
         sendRelayConfigIfAllowed()
-        startRDMANegotiationIfEligible()
+        server.requestRDMA(for: self, streaming: false)
     }
 
     var isRDMAActive: Bool { rdmaSender?.isActive == true }
+    /// 占着本机那一路 RDMA：在协商，或已连通。
+    var holdsRDMA: Bool { rdmaNegotiating || isRDMAActive }
     var hasActiveDesktops: Bool { !desktops.isEmpty }
+    /// 这条连接能走雷电 RDMA：已认证、不经中继、对端声明了、本机有桥接。
+    var canUseRDMA: Bool {
+        isAuthorized && !isClosed && origin.path != .relay && peerSupportsRDMARaw
+            && server.localFeatures.contains(RemoteFeature.rdmaRaw) && server.rdmaBridge != nil
+    }
 
-    private func startRDMANegotiationIfEligible(forDesktopStream: Bool = false) {
-        guard origin.path != .relay,
-              peerSupportsRDMARaw,
-              server.localFeatures.contains(RemoteFeature.rdmaRaw),
-              let bridge = server.rdmaBridge else { return }
-        if rdmaSender?.isActive == true { return }
-        // 硬件雷电 RDMA 仅支持单路 2-QP：
-        // - 空闲连接不得抢占任何已有活跃 RDMA；
-        // - 正在开桌面流的连接若已有另一条同样在推流的连接持有 RDMA，也不得互相抢占，彻底根治双连接 3s 互踢循环。
-        if server.hasOtherActiveRDMA(excluding: self, streamingOnly: forDesktopStream || !desktops.isEmpty) {
-            return
-        }
+    /// 协商一次要多久算失败：对端查端口（`rdma_ctl` / `ibv_devinfo` 各最多 2 秒）+ 建 QP + 探活（1.5 秒）。
+    /// 过了还没结果就当失败拆掉，别让一条不回话的连接一直占着本机这一路。
+    static let rdmaNegotiationLimit: Duration = .seconds(10)
+
+    /// 在这条连接上发起 RDMA 协商。只由 server 调（它决定本机那一路给谁）。
+    func beginRDMANegotiation() {
+        guard canUseRDMA, !holdsRDMA, let bridge = server.rdmaBridge else { return }
         let desktopRoute = self.desktopRoute
         rdmaGeneration &+= 1
         let generation = rdmaGeneration
@@ -491,47 +500,66 @@ final class RemoteHostConnection {
             },
             onTeardown: { [weak self] in
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.rdmaDidTeardown(generation: generation) }
+                    MainActor.assumeIsolated { self?.endRDMA(generation: generation, notifyServer: true) }
                 }
             }
         )
         rdmaSender?.close()
         rdmaSender = sender
+        rdmaNegotiating = true
+        AppLogger.info("雷电 RDMA：\(self.peerName) 的连接发起协商", category: RemoteLog.category)
         sender.startNegotiation(link: link)
+        Task { [weak self] in
+            await Self.waitForRDMANegotiation(sender, limit: Self.rdmaNegotiationLimit)
+            // 连上了由 `onActive` 收尾；没连上（失败、对端不回话）在这里收尾，同一代只收一次。
+            guard let self, generation == self.rdmaGeneration, self.rdmaNegotiating, !sender.isActive else { return }
+            AppLogger.info("雷电 RDMA：\(self.peerName) 的连接协商未成，保持 HEVC", category: RemoteLog.category)
+            self.endRDMA(generation: generation, notifyServer: true)
+        }
+    }
+
+    /// 让出本机那一路 RDMA（server 要交给别的连接）。不再回报 server。
+    func releaseRDMA(reason: String) {
+        guard holdsRDMA else { return }
+        AppLogger.notice("雷电 RDMA：\(self.peerName) 的连接让出数据面（\(reason)）", category: RemoteLog.category)
+        endRDMA(generation: rdmaGeneration, notifyServer: false)
+    }
+
+    /// 等协商有结果，最多等 `limit`。不靠通道自己的超时：到点就返回，别让开流一直等下去。
+    nonisolated static func waitForRDMANegotiation(_ sender: RemoteRDMASenderChannel, limit: Duration) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = RemoteOnce(continuation)
+            Task { await sender.waitForNegotiation(limit: limit); once.resume(()) }
+            Task { try? await Task.sleep(for: limit); once.resume(()) }
+        }
     }
 
     private func rdmaDidActivate(generation: UInt64) {
-        guard generation == rdmaGeneration else { return }
-        rdmaRecoveryTask?.cancel()
-        rdmaRecoveryTask = nil
-        rdmaRecoveryAttempts = 0
+        guard generation == rdmaGeneration, !isClosed else { return }
+        rdmaNegotiating = false
+        server.rdmaDidActivate(self)
         for slot in desktops.values {
             slot.streamer.rdmaDidActivate()
         }
     }
 
-    private func rdmaDidTeardown(generation: UInt64) {
+    /// 这一代通道结束了（拆除、协商失败、让出）：关掉它，推流端热回退 HEVC。代次先 +1，
+    /// 关通道时再来的那次 `onTeardown` 就认得出是过时的。
+    private func endRDMA(generation: UInt64, notifyServer: Bool) {
         guard generation == rdmaGeneration else { return }
-        for slot in desktops.values {
-            slot.streamer.rdmaDidTeardown()
+        rdmaGeneration &+= 1
+        // 还在协商就结束的（没连上过）：流一直在走 HEVC，不用热回退、不必补关键帧。
+        let wasActive = !rdmaNegotiating
+        rdmaNegotiating = false
+        let sender = rdmaSender
+        rdmaSender = nil
+        sender?.close()
+        if wasActive {
+            for slot in desktops.values {
+                slot.streamer.rdmaDidTeardown()
+            }
         }
-        // 仅在当前连接有活跃桌面流且没有其他连接已接管 RDMA 时，才在 3 秒后尝试自动重建 80 Gbps 零编码数据面。
-        guard !isClosed, !desktops.isEmpty, origin.path != .relay, peerSupportsRDMARaw,
-              !server.hasOtherActiveRDMA(excluding: self),
-              rdmaRecoveryAttempts < 3, rdmaRecoveryTask == nil else { return }
-        rdmaRecoveryAttempts += 1
-        let attempt = rdmaRecoveryAttempts
-        rdmaRecoveryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard let self, !Task.isCancelled, !self.isClosed, !self.desktops.isEmpty,
-                  self.rdmaSender?.isActive != true,
-                  !self.server.hasOtherActiveRDMA(excluding: self) else { return }
-            self.rdmaRecoveryTask = nil
-            AppLogger.notice("雷电 RDMA：第 \(attempt) 次自动尝试重建零编码数据面", category: RemoteLog.category)
-            self.rdmaSender?.close()
-            self.rdmaSender = nil
-            self.startRDMANegotiationIfEligible(forDesktopStream: true)
-        }
+        if notifyServer, !isClosed { server.rdmaDidEnd(self) }
     }
 
     /// 把中继配置交给勾选过公网接入的设备。之后它在外面也连得上。
@@ -960,12 +988,11 @@ final class RemoteHostConnection {
     private func didClose(_ error: Error?) {
         guard !isClosed else { return }
         isClosed = true
-        rdmaRecoveryTask?.cancel()
-        rdmaRecoveryTask = nil
+        rdmaGeneration &+= 1
+        rdmaNegotiating = false
         rdmaSender?.close()
         rdmaSender = nil
-        windowTopologyMonitor?.stop()
-        windowTopologyMonitor = nil
+        stopWindowTopology()
         let unanswered = attachTally.reset()
         attachKeys.removeAll()
         if isAuthorized {
@@ -1048,11 +1075,14 @@ extension RemoteHostConnection {
     /// 被拒（没开开关、没屏幕录制授权、采集起不来）时回一条带 `failure` 的 `desktopStarted`，连接不断。
     ///
     /// 授权查询要等 tccd（见 `RemoteDesktopPermissions`），在主线程外跑；等的这几十毫秒里可能又来了一次开流
-    /// 或连接断了，所以回来后只有同一目标的最后一次请求、且连接还在才继续。
+    /// 或连接断了，所以每次等完回来都要再认一次：只有同一目标的最后一次请求、且连接还在才继续。
+    /// 不支持多路的老主控端只有一路，所有目标共用一个代次，后发者胜。
     fileprivate func startDesktop(_ request: RemoteDesktopStartRequest) async {
         let channel = nextChannel
         nextChannel &+= 1
-        let targetKey: DesktopStreamTargetKey = if let w = request.windowID {
+        let targetKey: DesktopStreamTargetKey = if !peerSupportsMultiStream {
+            .fullDisplay
+        } else if let w = request.windowID {
             .window(w)
         } else if request.virtualDisplay == true {
             .virtualDisplay
@@ -1110,6 +1140,13 @@ extension RemoteHostConnection {
         // 按需独立虚拟扩展屏：即使本机已接物理显示器，也为主控端新建一块 1:1 匹配尺寸的 2× HiDPI 虚拟屏。
         let wantsVirtualDisplay = request.virtualDisplay == true && request.windowID == nil
         var acquiredVirtualOwnerID: UUID?
+        // 建好的虚拟扩展屏在登记进槽位之前，任何一条半路退出（被新请求顶掉、连接断了、被拒）都要还回去，别留孤儿屏。
+        var handedVirtualDisplayToSlot = false
+        defer {
+            if !handedVirtualDisplayToSlot, let ownerID = acquiredVirtualOwnerID {
+                environment.releaseVirtualDisplay(ownerID)
+            }
+        }
         var requestedDisplayID = request.displayID
         if wantsVirtualDisplay {
             let ownerID = UUID()
@@ -1129,12 +1166,8 @@ extension RemoteHostConnection {
             await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
         }
         let preparedAt = millis()
-        guard isCurrentRequest() else {
-            if let ownerID = acquiredVirtualOwnerID { environment.releaseVirtualDisplay(ownerID) }
-            return
-        }
+        guard isCurrentRequest() else { return }
         guard var display = environment.display(requestedDisplayID) ?? (wantsVirtualDisplay ? nil : environment.display(nil)) else {
-            if let ownerID = acquiredVirtualOwnerID { environment.releaseVirtualDisplay(ownerID) }
             return reject(.captureFailed, String(localized: "找不到 Mac 的显示器"))
         }
         // 息屏时先把显示器叫醒再采集，否则 ScreenCaptureKit 找不到它。等的这会儿可能又来了新请求或断了。
@@ -1147,22 +1180,9 @@ extension RemoteHostConnection {
         }
         AppLogger.notice("远程桌面开流计时：授权 \(authorizedAt) ms · 准备显示器 \(preparedAt) ms · 显示器就绪 \(millis()) ms",
                          category: RemoteLog.category)
-        guard isCurrentRequest() else {
-            if let ownerID = acquiredVirtualOwnerID { environment.releaseVirtualDisplay(ownerID) }
-            return
-        }
+        guard isCurrentRequest() else { return }
         // 只看一个窗口：先把它提到最前（盖住的窗口点不到，有时也采不到），再按它此刻的位置和大小当采集目标。
         var windowTitle: String?
-        // 需要被这次开流替换的旧槽位：老客户端一律替换全部；多流客户端只替换同目标（整屏换整屏、虚拟屏换虚拟屏、同窗口换同窗口）。
-        let replacedSlots: [DesktopStreamSlot] = if !peerSupportsMultiStream {
-            Array(desktops.values)
-        } else if let requestedWindowID = request.windowID {
-            desktops.values.filter { $0.windowID == requestedWindowID }
-        } else if wantsVirtualDisplay {
-            desktops.values.filter { $0.virtualDisplayOwnerID != nil }
-        } else {
-            desktops.values.filter { $0.windowID == nil && $0.virtualDisplayOwnerID == nil }
-        }
         // 停流宽限期内的还原任务：若这次还是同一个窗口且继续调大小，取消它的延时还原并沿用原位置；否则被替换的窗口立即还原。
         if let windowID = request.windowID {
             windowRestoreTasks.removeValue(forKey: windowID)?.cancel()
@@ -1227,16 +1247,6 @@ extension RemoteHostConnection {
         let announcedSize = awaitedFit == nil ? size : RemoteDesktopGeometry.streamSize(
             displayPixels: CGSize(width: announced.pixelWidth, height: announced.pixelHeight),
             maxWidth: request.maxWidth, maxHeight: request.maxHeight)
-        for old in replacedSlots {
-            // 换流：调过大小的窗口上面已经处理过了（还原，或留给新的这条流），这里不再还原。
-            // 多流客户端若在另一扇窗口重复打开同一目标（同一 App 窗口或虚拟扩展屏），必须通知旧通道关闭，
-            // 否则原窗口收不到 `.closed` 会一直停在最后一帧假死；同窗口自身切流前已调用 `stop()` 递增 generation，
-            // 会自然忽略旧通道的关闭消息。
-            stopDesktop(channel: old.channel,
-                        notify: peerSupportsMultiStream,
-                        reason: String(localized: "已在另一个窗口中打开"),
-                        restoresWindow: false)
-        }
         let device = peerName
         // 新手机（能解旁路精修帧）+ HEVC：10-bit 主流 + 旁路精修。老手机照旧，免得它把旁路帧当主流解。
         // 公网（蜂窝/跨网直连与中继）带宽紧：关闭 4:4:4 全色度，把有限比特全留给 10-bit 4:2:0 亮度文字边缘并启用低延迟 QP 上限控制；局域网照常开 4:4:4。
@@ -1246,13 +1256,36 @@ extension RemoteHostConnection {
         if request.videoDatagrams == true, activeVideoDatagramChannel == nil, link.videoChannel == nil {
             await link.waitForCompanionVideo(limit: .milliseconds(80))
         }
-        if rdmaSender == nil || rdmaSender?.isActive != true {
-            startRDMANegotiationIfEligible(forDesktopStream: true)
+        // 本机那一路 RDMA 还没人用、或只被空闲连接占着：交给这条要推流的连接（两条都在推流时不抢）。
+        server.requestRDMA(for: self, streaming: true)
+        if rdmaNegotiating, let rdmaSender {
+            // 正在协商：最多等 450 ms（覆盖约 250 ms 的 QP 建链），等不到先用 HEVC 开流，连上后由 `rdmaDidActivate` 热切。
+            await Self.waitForRDMANegotiation(rdmaSender, limit: .milliseconds(450))
         }
-        if let rdmaSender {
-            // Wi-Fi 无活跃雷电口时 ~2 ms 即刻返回；有雷电口时宽容等待 450 ms 完整覆盖 ~250 ms QP 建链窗口，避免落入 HEVC 4:2:0。
-            await rdmaSender.waitForNegotiation(limit: .milliseconds(450))
+        // 上面几次等待期间可能又来了同一目标的开流、或连接断了：过时的请求到此为止，不登记槽位、不占桌面。
+        guard isCurrentRequest() else { return }
+        // 需要被这次开流替换的旧槽位：老客户端一律替换全部；多流客户端只替换同目标（整屏换整屏、虚拟屏换虚拟屏、同窗口换同窗口）。
+        // 在所有等待之后才定，等待期间登记的槽位也算在内；从这里到登记新槽位之间不再有等待。
+        let replacedSlots: [DesktopStreamSlot] = if !peerSupportsMultiStream {
+            Array(desktops.values)
+        } else if let requestedWindowID = request.windowID {
+            desktops.values.filter { $0.windowID == requestedWindowID }
+        } else if wantsVirtualDisplay {
+            desktops.values.filter { $0.virtualDisplayOwnerID != nil }
+        } else {
+            desktops.values.filter { $0.windowID == nil && $0.virtualDisplayOwnerID == nil }
         }
+        for old in replacedSlots {
+            // 换流：调过大小的窗口上面已经处理过了（还原，或留给新的这条流），这里不再还原。
+            // 多流客户端若在另一扇窗口重复打开同一目标（同一 App 窗口或虚拟扩展屏），必须通知旧通道关闭，
+            // 否则原窗口收不到 `.closed` 会一直停在最后一帧假死；同窗口自身切流前已调用 `stop()` 递增 generation，
+            // 会自然忽略旧通道的关闭消息。
+            stopDesktop(channel: old.channel,
+                        notify: peerSupportsMultiStream,
+                        reason: String(localized: "已在另一个窗口中打开"),
+                        restoresWindow: false, handsOff: true)
+        }
+
         // 同一连接上的 UDP/P2P 视频数据报通道只给一路使用，其余并发流走可靠通道避免互踩。
         let video: (any RemoteVideoDatagramChannel)? = (request.videoDatagrams == true && activeVideoDatagramChannel == nil)
             ? link.videoChannel : nil
@@ -1287,7 +1320,7 @@ extension RemoteHostConnection {
             link: link, channel: channel, codec: request.codec, width: size.width, height: size.height, display: display,
             sidecarRefine: sidecar, chroma444: chroma444, fullFrameRate: captureOptions.frameRate,
             sendsLatency: request.latencyStats == true, path: origin.path, video: video,
-            rdmaSender: rdmaSender,
+            rdma: rdmaBox,
             source: environment.buildSource(display: display, width: size.width, height: size.height, options: captureOptions),
             injector: injector,
             cursorLocation: pointerLocation,
@@ -1320,6 +1353,7 @@ extension RemoteHostConnection {
             wantsCursorImages: request.cursorImages == true, ownsPointer: ownsPointer, usesDatagrams: video != nil,
             windowStream: display.windowID.flatMap { canControl ? ($0, request.maxWidth, request.maxHeight) : nil })
         desktops[channel] = slot
+        handedVirtualDisplayToSlot = true
         if video != nil { activeVideoDatagramChannel = channel }
         desktopRoute.add(streamer)
         if let windowID = display.windowID, request.windowKeepFront == true, canControl {
@@ -1485,20 +1519,27 @@ extension RemoteHostConnection {
     }
 
     private func handleWindowTopologySubscribe(_ enabled: Bool) {
+        windowTopologySubscription &+= 1
         if !enabled {
-            windowTopologyMonitor?.stop()
-            windowTopologyMonitor = nil
+            stopWindowTopology()
             return
         }
         guard windowTopologyMonitor == nil else { return }
         let environment = server.desktopEnvironment
         guard environment.isEnabled(), let factory = environment.makeWindowTopologyMonitor else { return }
         let includeIcons = peerSupportsWindowIcons
+        let subscription = windowTopologySubscription
         Task { [weak self] in
             guard await environment.screenCaptureAuthorized() else { return }
-            guard let self, !self.isClosed, self.windowTopologyMonitor == nil else { return }
+            guard let self, !self.isClosed, self.windowTopologySubscription == subscription,
+                  self.windowTopologyMonitor == nil, environment.isEnabled() else { return }
             let monitor = factory(includeIcons) { [weak self] update in
                 guard let self, !self.isClosed else { return }
+                // 和窗口列表请求一样每次都看开关：Mac 上关了远程桌面，窗口标题、App 名就不再往外送。
+                guard environment.isEnabled() else {
+                    self.stopWindowTopology()
+                    return
+                }
                 self.link.send(RemoteMessage(.desktopWindowTopology, payload: RemoteJSON.encode(update)))
             }
             self.windowTopologyMonitor = monitor
@@ -1506,8 +1547,14 @@ extension RemoteHostConnection {
         }
     }
 
+    /// Mac 上关了远程桌面、主控端退订、连接断开时：停掉拓扑推送。
+    func stopWindowTopology() {
+        windowTopologyMonitor?.stop()
+        windowTopologyMonitor = nil
+    }
+
     private func handleDesktopMenuInvoke(_ invoke: RemoteDesktopMenuInvoke, channel: UInt32) {
-        guard let slot = desktops[channel], let windowID = slot.windowID, !slot.watching else { return }
+        guard let slot = desktops[channel], let windowID = slot.windowID, slot.canControl else { return }
         let environment = server.desktopEnvironment
         Task {
             _ = await environment.invokeWindowMenu(windowID, invoke.path, invoke.expectedTitle)
@@ -1652,14 +1699,18 @@ extension RemoteHostConnection {
     }
 
     /// 结束当前连接上的全部桌面流（被别的设备接管、Mac 上解除帘幕、或点击断开）。
-    func stopAllDesktops(notify: Bool, reason: String = "", restoresWindow: Bool = true) {
+    /// `handsOff`：紧接着就有新的流接手屏幕（见 `stopDesktop`）。
+    func stopAllDesktops(notify: Bool, reason: String = "", restoresWindow: Bool = true, handsOff: Bool = false) {
         for channel in Array(desktops.keys) {
-            stopDesktop(channel: channel, notify: notify, reason: reason, restoresWindow: restoresWindow)
+            stopDesktop(channel: channel, notify: notify, reason: reason, restoresWindow: restoresWindow, handsOff: handsOff)
         }
     }
 
     /// 结束桌面流。`notify` = 告诉手机（Mac 上断开、被别的设备接管、采集停了）。
-    func stopDesktop(channel: UInt32, notify: Bool, reason: String = "", restoresWindow: Bool = true) {
+    /// `handsOff` = 换流：新的流马上接手屏幕，不报「没人看了」。否则无头 Mac 的虚拟屏可能在新流刚建在它上面时被拆掉
+    ///（会话中接上过真显示器时，没人看就立刻拆）。
+    func stopDesktop(channel: UInt32, notify: Bool, reason: String = "", restoresWindow: Bool = true,
+                     handsOff: Bool = false) {
         guard let slot = desktops.removeValue(forKey: channel) else { return }
         slot.cancelTasks()
         if restoresWindow, let windowID = slot.windowID, desktopWindowRestores[windowID] != nil {
@@ -1688,7 +1739,7 @@ extension RemoteHostConnection {
         if desktops.isEmpty {
             teardownScreenControl()
         }
-        server.releaseDesktop(connection: self, channel: channel)
+        server.releaseDesktop(connection: self, channel: channel, handsOff: handsOff)
         if notify {
             link.send(RemoteMessage(.closed, channel: channel, payload: Data(reason.utf8)))
         }

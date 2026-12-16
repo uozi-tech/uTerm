@@ -39,6 +39,8 @@ nonisolated protocol RemoteDesktopFrameSource: AnyObject, Sendable {
     func noteUserInput()
     /// 雷电 RDMA 数据面在开流后异步连通：不断流将采集源原地热切为原生 4 BPP 零编码格式（`l10r`/`32BGRA`）。
     func enableRawRDMA()
+    /// 雷电 RDMA 数据面拆了：切回编码用的格式、帧率与降频调速，不断流。
+    func disableRawRDMA()
 }
 
 nonisolated extension RemoteDesktopFrameSource {
@@ -51,6 +53,7 @@ nonisolated extension RemoteDesktopFrameSource {
     func setRegion(_ visible: RemoteDesktopRegion?) {}
     func noteUserInput() {}
     func enableRawRDMA() {}
+    func disableRawRDMA() {}
 }
 
 /// 输入落点：生产是 `CGEvent` 注入，测试是记录器。在连接队列上调用。
@@ -151,13 +154,27 @@ nonisolated final class RemoteFrameChangeProbe: @unchecked Sendable {
     }
 }
 
+/// 一条连接上「此刻的」雷电 RDMA 发送通道。连接拆除、重建通道时只换这里的那一个，已经在推的流下一帧就跟上，
+/// 不会拿着开流那一刻的旧通道（拆了之后永远发不出去）不放。连接在主线程上换，推流在连接队列上读，所以加锁。
+nonisolated final class RemoteRDMASenderBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sender: RemoteRDMASenderChannel?
+
+    var current: RemoteRDMASenderChannel? {
+        get { lock.withLock { sender } }
+        set { lock.withLock { sender = newValue } }
+    }
+}
+
 /// 一条桌面流的发送端：采集 → 节拍（背压 / 丢帧）→ 编码 → 发送，以及确认、输入、光标。
 ///
 /// 除了构造与 `start`，所有状态只在连接队列（`link.queue`）上读写：确认与输入从连接队列直接进来，
 /// 不经主线程；采集帧、编码完成都先跳回这条队列再处理。编码本身在硬件上，不占这条队列。
 nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
-    /// 画面静止多久之后精修一次（局域网 300 ms；公网/4G 弱网 1.2 s，避免在两次敲键停顿间塞入大精修帧堵死管道）。
+    /// 画面静止多久之后精修一次。
     static let refineDelayNanos: UInt64 = 300_000_000
+    /// 公网/4G：上一次大变化（≥ `microChangeThreshold`）之后至少再等这么久才精修，免得在两次操作的停顿里塞大精修帧。
+    /// 只看大变化：光标闪烁这类微帧大约每 0.5 秒一张，要是按「任何一帧之后静止 1.2 秒」算，闪着光标的画面永远等不到。
     static let internetRefineDelayNanos: UInt64 = 1_200_000_000
     /// 公网/中继收到键盘输入后抑制旁路精修的窗口（1.5 s）：打字思考间隙绝不插队大关键帧，停打后自动补清。
     static let internetTypingRefineHoldNanos: UInt64 = 1_500_000_000
@@ -359,17 +376,25 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private let createdNanos = DispatchTime.now().uptimeNanoseconds
     private var sentFirstFrame = false
     /// 雷电 RDMA 零编码发送通道（就绪且帧格式/体积满足单 MR 时绕过硬编直传；失败自动热回退 HEVC）。
-    private let rdmaSender: RemoteRDMASenderChannel?
+    /// 每帧现取连接当前的那一个（见 `RemoteRDMASenderBox`）。
+    private let rdma: RemoteRDMASenderBox?
+    private var rdmaSender: RemoteRDMASenderChannel? { rdma?.current }
     private var rdmaInFlight = false
+    /// 在途那一次 RDMA 发送的编号：拆除后晚到的完成回调认得出不是现在这一次，不去动新通道的在途状态。
+    private var rdmaSendToken: UInt64 = 0
     private var rdmaPendingFrame: RemoteCapturedFrame?
     private var rdmaSequence: UInt32 = 0
+    /// 有采集帧没经 RDMA 送到（被丢、暂停、换尺寸、走了 HEVC）：对端 RDMA 画面里那几块已经旧了，下一张 RDMA 帧按整帧发。
+    private var rdmaNeedsFullFrame = false
+    /// 最近送出的一帧是不是经 RDMA 无损直传的：是的话不用精修；走了 HEVC（超出 MR 上限、按区域取的帧）照常精修。
+    private var lastFrameViaRDMA = false
 
     init(link: RemoteLink, channel: UInt32, codec: RemoteVideoCodec, width: Int, height: Int,
          display: RemoteDesktopDisplay, sidecarRefine: Bool = false, chroma444: Bool = false,
          fullFrameRate: Int = 60, sendsLatency: Bool = false,
          path: RemoteLinkPath = .localNetwork,
          video: (any RemoteVideoDatagramChannel)? = nil,
-         rdmaSender: RemoteRDMASenderChannel? = nil,
+         rdma: RemoteRDMASenderBox? = nil,
          source: any RemoteDesktopFrameSource,
          injector: (any RemoteDesktopInputSink)?, cursorLocation: (@Sendable () -> CGPoint?)?,
          clipboard: (any RemoteDesktopClipboardSource)? = nil,
@@ -388,7 +413,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.fullFrameRate = max(30, fullFrameRate)
         self.sendsLatency = sendsLatency
         self.video = video
-        self.rdmaSender = rdmaSender
+        self.rdma = rdma
         self.source = source
         self.injector = injector
         self.cursorLocation = cursorLocation
@@ -430,7 +455,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 guard let self else { return }
                 let region = RemoteFrameRegionTag.region(of: image)
                 // RDMA 零编码热路径跳过 CPU 锁 59 MB IOSurface 扫缓存行的 changeProbe，节省 ~0.5–1.5 ms/帧。
-                let skipProbe = region == nil && self.rdmaSender?.canSend(pixelBuffer: image) == true
+                let skipProbe = region == nil && self.rdma?.current?.canSend(pixelBuffer: image) == true
                 let frame = RemoteCapturedFrame(image: image, captureNanos: nanos,
                                                 change: skipProbe ? nil : self.changeProbe.measure(image),
                                                 region: region,
@@ -478,6 +503,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             self.isStopped = true
             self.isLive = false
             self.rdmaInFlight = false
+            self.rdmaSendToken &+= 1
             self.rdmaPendingFrame = nil
             self.rdmaSender?.resetChannel(self.channel)
             self.link.setFlowDrainHandler(nil)
@@ -623,7 +649,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         if let hold = retargetHold {
             // 换尺寸途中的画面一张都不送（见 `holdForRetarget`）：过渡帧丢掉，等到第一张新尺寸的再接着走。
             guard hold == .awaitingFrame, CVPixelBufferGetWidth(frame.image) == width,
-                  CVPixelBufferGetHeight(frame.image) == height else { return }
+                  CVPixelBufferGetHeight(frame.image) == height else {
+                rdmaNeedsFullFrame = true
+                return
+            }
             releaseRetargetHold()
         }
         diagnostics.recordCapture(change: frame.change)
@@ -635,6 +664,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         if refinedScene, scaleSelector.current != .full, let c = frame.change, c < 0.002,
            !forceKeyframe, !forceLTRRefresh, !awaitingRecovery,
            nowCapture &- lastRefineNanos < 8_000_000_000 {
+            rdmaNeedsFullFrame = true
             return
         }
         lastFrame = frame
@@ -667,7 +697,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         refineRetries = 0
         stats.recordCapture()
         latency.recordCaptureDelivery(DispatchTime.now().uptimeNanoseconds &- frame.captureNanos)
-        guard isLive, !isPaused else { return }
+        guard isLive, !isPaused else {
+            rdmaNeedsFullFrame = true
+            return
+        }
         offer(frame)
         scheduleRefineCheck()
         if isMajorChange { scheduleMicroStillRefineCheck() }
@@ -691,11 +724,16 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     }
 
     /// RDMA 数据面中途拆除时调用：立即清掉 RDMA 在途状态，强制补发一帧 HEVC 关键帧实现无感热回退。
+    /// 采集源同时切回编码用的格式与帧率：拆了之后还按 4 BPP、不限帧率采，HEVC 白吃几百 MB 表面和满刷新率的 CPU。
     func rdmaDidTeardown() {
         link.queue.async { [self] in
             guard !self.isStopped else { return }
+            self.source.disableRawRDMA()
             self.rdmaInFlight = false
+            self.rdmaSendToken &+= 1
             self.rdmaPendingFrame = nil
+            self.rdmaNeedsFullFrame = true
+            self.lastFrameViaRDMA = false
             self.forceKeyframe = true
             self.awaitingRecovery = true
             if self.isLive, !self.isPaused, let frame = self.lastFrame {
@@ -707,15 +745,22 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private func offer(_ frame: RemoteCapturedFrame) {
         // 暂停期间所有「补一帧」的入口（关键帧请求、丢帧恢复、码控重送）都落到这里：一律不编，恢复时统一补关键帧。
         // 换尺寸途中也不编：手里留着的是旧尺寸的画面，放开时第一张就是新尺寸的关键帧。
-        guard !isPaused, retargetHold == nil else { return }
+        guard !isPaused, retargetHold == nil else {
+            rdmaNeedsFullFrame = true
+            return
+        }
         if let rdmaSender, frame.region == nil, rdmaSender.canSend(pixelBuffer: frame.image) {
             if rdmaInFlight {
-                rdmaPendingFrame = frame
+                // 只留最新一张，但被它替掉的那张变过的地方也要带上：那块在新帧里可能没变，对端却还是更早的画面，
+                // 屏幕一静止就再也没有帧来补（没有 Metal 差分、或跳过差分时）。
+                rdmaPendingFrame = Self.coalesced(rdmaPendingFrame, with: frame)
                 return
             }
             sendViaRDMA(frame, sender: rdmaSender)
             return
         }
+        rdmaNeedsFullFrame = true
+        lastFrameViaRDMA = false
         syncTransportBacklog()
         let now = DispatchTime.now().uptimeNanoseconds
         let echoFastTrack = isInteractiveKeyEcho(frame, now: now)
@@ -732,16 +777,38 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         pump()
     }
 
+    /// 在途时又来一张：留新的那张，脏区取两张的并集（任一张是整帧就按整帧）。
+    static func coalesced(_ older: RemoteCapturedFrame?, with newer: RemoteCapturedFrame) -> RemoteCapturedFrame {
+        guard let older else { return newer }
+        var merged = newer
+        if let olderRects = older.dirtyRects, let newerRects = newer.dirtyRects {
+            let union = olderRects + newerRects
+            // 矩形太多时 RDMA 那头按条带算掩码也是整帧，直接整帧发。
+            merged.dirtyRects = union.count <= Self.maxCoalescedDirtyRects ? union : nil
+        } else {
+            merged.dirtyRects = nil
+        }
+        return merged
+    }
+
+    static let maxCoalescedDirtyRects = 64
+
     private func sendViaRDMA(_ frame: RemoteCapturedFrame, sender: RemoteRDMASenderChannel) {
         rdmaInFlight = true
+        rdmaSendToken &+= 1
+        let token = rdmaSendToken
         rdmaSequence &+= 1
         let sequence = rdmaSequence
         let channel = self.channel
         let link = self.link
+        let dirtyRects = rdmaNeedsFullFrame ? nil : frame.dirtyRects
+        rdmaNeedsFullFrame = false
         sender.sendFrame(channel: channel, sequence: sequence, image: frame.image,
-                         dirtyRects: frame.dirtyRects, captureNanos: frame.captureNanos, link: link) { [weak self] result in
+                         dirtyRects: dirtyRects, captureNanos: frame.captureNanos, link: link) { [weak self] result in
             guard let self else { return }
             self.link.queue.async {
+                // 拆除、停流之后晚到的完成回调：在途状态已经清过，可能已经换了新通道在发，别去动它。
+                guard token == self.rdmaSendToken else { return }
                 self.rdmaInFlight = false
                 guard !self.isStopped else { return }
                 switch result {
@@ -754,6 +821,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                                          category: RemoteLog.category)
                     }
                     self.refined = true
+                    self.lastFrameViaRDMA = true
                     if sent.transferredBytes > 0 {
                         self.stats.recordFrame(bytes: sent.transferredBytes, encodeNanos: 0, keyframe: false, refine: false)
                         self.stats.recordAck(latencyNanos: now &- frame.captureNanos, decodeMicros: sent.rxMicros)
@@ -767,6 +835,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                     // RDMA 失败：无缝热回退至 HEVC，重送当前或最新一帧关键帧，不关闭桌面窗口。
                     let fallback = self.rdmaPendingFrame ?? self.lastFrame ?? frame
                     self.rdmaPendingFrame = nil
+                    self.rdmaNeedsFullFrame = true
+                    self.lastFrameViaRDMA = false
                     self.forceKeyframe = true
                     self.awaitingRecovery = true
                     if self.isLive, !self.isPaused {
@@ -1082,7 +1152,6 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         return change < 0.05
     }
 
-
     private func applyRate() {
         if rate.bitrate < appliedRate || rate.frameRate < rate.config.fullFrameRate,
            encoder?.isLowLatency == true, encoder?.chroma444 != true, quality.congestion() {
@@ -1295,7 +1364,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 此外，若主流曾因滚动出现高 QP 模糊或降过编码分辨率，即使屏幕仍有 `< 0.5%` 的光标/状态栏微帧在跳，
     /// 只要大面积运动已停止满 `microStillRefineDelayNanos`（500 ms），也允许补发一张旁路精修恢复全屏清晰文字。
     private func refineIfStill(now: UInt64) {
-        if rdmaSender?.isActive == true { return }
+        // 最近一帧经 RDMA 无损送达：不用精修。走了 HEVC 的（超出 MR 上限、按区域取的帧）照常精修。
+        if lastFrameViaRDMA, rdmaSender?.isActive == true { return }
         let bitrateAllowsRefine = sidecarRefine
             ? (rate.bitrate > rate.config.minBitrate || !rate.hasCongested)
             : (rate.bitrate >= Self.refineMinBitrate)

@@ -156,8 +156,21 @@ final class RemoteHostServer {
     @ObservationIgnored let keyConfirmationTimeout: Duration
     @ObservationIgnored private let advertises: Bool
     @ObservationIgnored private var listener: NWListener?
+    /// Bonjour TXT 里报的雷电 RDMA 速率（没有连着的端口时为 nil，不报）。
     @ObservationIgnored private var advertisedRDMAGbps: Int?
-    @ObservationIgnored private var rdmaAdvertiseTask: Task<Void, Never>?
+    /// 网络接口变化（插拔雷电线时会变）时查一次本机 RDMA 端口，不定时轮询。
+    @ObservationIgnored private var rdmaPathMonitor: NWPathMonitor?
+    @ObservationIgnored private var rdmaPortCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var rdmaPortCheckGeneration = 0
+    /// 本机此刻有没有连着（ACTIVE）的雷电 RDMA 端口。nil = 还没查到，照常试。
+    @ObservationIgnored private(set) var localRDMAPortActive: Bool?
+    /// 本机开着 RDMA（`rdma_ctl status` 为 enabled）：只有这时端口才可能连上，才值得低频复查。
+    @ObservationIgnored private var localRDMAEnabled = false
+    /// 协商失败、通道被拆后的退避重试。
+    @ObservationIgnored private var rdmaRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var rdmaRetryAttempts = 0
+    /// 最近一次连通的时刻：连通后很快又拆（链路时好时坏）不算恢复，重试次数不清零，免得拆了建、建了拆。
+    @ObservationIgnored private var rdmaActivatedAt: ContinuousClock.Instant?
     /// 服务开着。不看 `listener`：局域网监听失败时公网接入照常工作，会话推送也要继续。
     @ObservationIgnored private var isRunning = false
     /// 经公网接入的规则，由设置决定。默认谁都不行。
@@ -179,12 +192,6 @@ final class RemoteHostServer {
     @ObservationIgnored private var invitationGrant: RemoteRelayConfig?
     @ObservationIgnored private var connections: [UUID: RemoteHostConnection] = [:]
 
-    /// 检查是否已有其他连接持有着活跃的雷电 RDMA 会话（单机硬件仅支持 1 路 2-QP 会话，避免空闲连接互相抢占触发重连震荡）。
-    func hasOtherActiveRDMA(excluding connection: RemoteHostConnection, streamingOnly: Bool = false) -> Bool {
-        connections.values.contains { other in
-            other !== connection && other.isRDMAActive && (!streamingOnly || other.hasActiveDesktops)
-        }
-    }
     @ObservationIgnored private var pairingWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     /// 会话 → 正在接管它的连接与通道。
     @ObservationIgnored private var controllers: [UUID: (connection: UUID, channel: UInt32)] = [:]
@@ -267,7 +274,7 @@ final class RemoteHostServer {
             }
             listener.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.listener"))
             self.listener = listener
-            if advertises { startRDMABonjourMonitor() }
+            startRDMAPortWatch()
             // 监听失败后 listener 置空但 isRunning 仍为真，设置一变又会进来：旧的观察链靠代次作废，
             // 不然每进来一次多挂一条，每次变化推送 N 遍。
             observationGeneration &+= 1
@@ -294,9 +301,7 @@ final class RemoteHostServer {
             controller.lockScreen()
             controller.setCurtain(false)
         }
-        rdmaAdvertiseTask?.cancel()
-        rdmaAdvertiseTask = nil
-        advertisedRDMAGbps = nil
+        stopRDMAPortWatch()
         listener?.cancel()
         listener = nil
         port = nil
@@ -336,30 +341,162 @@ final class RemoteHostServer {
         return NWTXTRecord(fields)
     }
 
-    /// 定期探测本机活跃雷电 RDMA 端口，并通过 Bonjour TXT 实时广播给局域网主控端（无 RDMA 桥接时零开销跳过）。
-    private func startRDMABonjourMonitor() {
-        rdmaAdvertiseTask?.cancel()
-        guard let bridge = rdmaBridge else { return }
-        rdmaAdvertiseTask = Task { [weak self] in
-            while !Task.isCancelled {
-                let diag = await bridge.rdmaDiagnostics()
-                let gbps: Int? = if let diag, diag.enabled, let port = diag.activePorts.first {
-                    max(1, port.linkGbps ?? 1)
-                } else {
-                    nil
-                }
-                await MainActor.run {
-                    guard let self, self.isRunning, let listener = self.listener else { return }
-                    guard self.advertisedRDMAGbps != gbps else { return }
-                    self.advertisedRDMAGbps = gbps
-                    listener.service = NWListener.Service(
-                        name: self.localName,
-                        type: RemoteConstants.serviceType,
-                        txtRecord: self.makeBonjourTXTRecord(rdmaGbps: gbps)
-                    )
-                }
-                try? await Task.sleep(for: .seconds(5))
+    // MARK: - 雷电 RDMA：本机只有一路，交给哪条连接
+
+    /// 协商失败、通道被拆之后隔多久再试。次数用完就不再自己试，等端口重新连上（插线）或有新连接来。
+    nonisolated static let rdmaRetryDelays: [Duration] = [.seconds(2), .seconds(6), .seconds(15)]
+    /// 网络接口一变之后隔多久查端口：插上雷电线后端口要几秒才从 DOWN 变 ACTIVE。
+    nonisolated static let rdmaPortCheckDelays: [Duration] = [.milliseconds(500), .seconds(3), .seconds(10)]
+    /// 有连接等着用 RDMA、本机开着 RDMA 端口却没连上时的低频复查。没有这样的连接就不查。
+    nonisolated static let rdmaSlowPortCheck: Duration = .seconds(60)
+
+    /// 一条连接想用 RDMA（刚认证通过，或要开桌面流）。规则：
+    /// - 没人占着：给它；
+    /// - 占着的是同一台设备的旧连接、且没在推流：让给新的（主控端重启后旧连接要等十几秒才判死，不等它）；
+    /// - 要推流的连接可以接手空闲连接占着的；两条都在推流时谁也不抢，免得来回互踢。
+    func requestRDMA(for connection: RemoteHostConnection, streaming: Bool) {
+        guard isRunning, connection.canUseRDMA, !connection.holdsRDMA else { return }
+        guard localRDMAPortActive != false else {
+            ensureSlowRDMAPortCheck()
+            return
+        }
+        if let holder = connections.values.first(where: { $0 !== connection && $0.holdsRDMA }) {
+            let samePeer = holder.peerID != nil && holder.peerID == connection.peerID
+            guard !holder.hasActiveDesktops, samePeer || streaming else { return }
+            holder.releaseRDMA(reason: samePeer ? "同一台设备的新连接接手" : "要推流的连接接手")
+        }
+        connection.beginRDMANegotiation()
+    }
+
+    /// 没人占着本机那一路时挑一条合格的连接去协商：在推流的优先，其次最近认证的。
+    /// 占着的连接断开、通道拆了要重试、端口刚连上时调。
+    func rebalanceRDMA() {
+        guard isRunning, localRDMAPortActive != false,
+              !connections.values.contains(where: \.holdsRDMA) else { return }
+        let pick = connections.values.filter(\.canUseRDMA).max { lower, higher in
+            if lower.hasActiveDesktops != higher.hasActiveDesktops { return !lower.hasActiveDesktops }
+            return (lower.authorizedAt ?? .distantPast) < (higher.authorizedAt ?? .distantPast)
+        }
+        pick?.beginRDMANegotiation()
+    }
+
+    /// 连通够久才算稳定，之后再拆就重新给满重试次数。
+    nonisolated static let rdmaStableDuration: Duration = .seconds(30)
+
+    func rdmaDidActivate(_ connection: RemoteHostConnection) {
+        rdmaRetryTask?.cancel()
+        rdmaRetryTask = nil
+        rdmaActivatedAt = .now
+    }
+
+    /// 某条连接的通道没了（拆除或协商失败）。可能是拔了线：先查一次端口；重试按退避排队，不当场重来。
+    func rdmaDidEnd(_ connection: RemoteHostConnection) {
+        if let activatedAt = rdmaActivatedAt, ContinuousClock.now - activatedAt >= Self.rdmaStableDuration {
+            rdmaRetryAttempts = 0
+        }
+        rdmaActivatedAt = nil
+        scheduleRDMAPortChecks(after: [.milliseconds(500)])
+        guard isRunning, rdmaRetryTask == nil, rdmaRetryAttempts < Self.rdmaRetryDelays.count else { return }
+        let delay = Self.rdmaRetryDelays[rdmaRetryAttempts]
+        rdmaRetryAttempts += 1
+        rdmaRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.rdmaRetryTask = nil
+            self.rebalanceRDMA()
+        }
+    }
+
+    private func startRDMAPortWatch() {
+        stopRDMAPortWatch()
+        guard rdmaBridge != nil else { return }
+        let monitor = NWPathMonitor()
+        // 在 monitor 自己的队列上调：标 @Sendable，别被推断成主线程隔离（运行时会断言崩溃）。
+        monitor.pathUpdateHandler = { @Sendable [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.scheduleRDMAPortChecks(after: RemoteHostServer.rdmaPortCheckDelays) }
             }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.rdma-path"))
+        rdmaPathMonitor = monitor
+        scheduleRDMAPortChecks(after: [.zero])
+    }
+
+    private func stopRDMAPortWatch() {
+        rdmaPathMonitor?.cancel()
+        rdmaPathMonitor = nil
+        rdmaPortCheckGeneration &+= 1
+        rdmaPortCheckTask?.cancel()
+        rdmaPortCheckTask = nil
+        rdmaRetryTask?.cancel()
+        rdmaRetryTask = nil
+        rdmaRetryAttempts = 0
+        rdmaActivatedAt = nil
+        localRDMAPortActive = nil
+        localRDMAEnabled = false
+        advertisedRDMAGbps = nil
+    }
+
+    /// 有连接等着用 RDMA、本机开着 RDMA 但端口没连上：每 `rdmaSlowPortCheck` 查一次，直到连上或没人等。
+    private var needsSlowRDMAPortCheck: Bool {
+        isRunning && localRDMAEnabled && localRDMAPortActive != true && connections.values.contains(where: \.canUseRDMA)
+    }
+
+    private func ensureSlowRDMAPortCheck() {
+        guard rdmaPortCheckTask == nil, needsSlowRDMAPortCheck else { return }
+        scheduleRDMAPortChecks(after: [Self.rdmaSlowPortCheck])
+    }
+
+    /// 按 `delays` 依次查本机 RDMA 端口；查完后只在 `needsSlowRDMAPortCheck` 时继续低频复查。新的一轮顶掉旧的。
+    private func scheduleRDMAPortChecks(after delays: [Duration]) {
+        guard isRunning, let bridge = rdmaBridge else { return }
+        rdmaPortCheckTask?.cancel()
+        rdmaPortCheckGeneration &+= 1
+        let generation = rdmaPortCheckGeneration
+        rdmaPortCheckTask = Task { [weak self] in
+            var pending = delays
+            while !Task.isCancelled {
+                let delay: Duration
+                if !pending.isEmpty {
+                    delay = pending.removeFirst()
+                } else if self?.needsSlowRDMAPortCheck == true {
+                    delay = RemoteHostServer.rdmaSlowPortCheck
+                } else {
+                    break
+                }
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                let diagnostics = await bridge.rdmaDiagnostics()
+                guard !Task.isCancelled, self?.rdmaPortCheckGeneration == generation else { return }
+                self?.applyRDMADiagnostics(diagnostics)
+            }
+            guard let self, self.rdmaPortCheckGeneration == generation else { return }
+            self.rdmaPortCheckTask = nil
+        }
+    }
+
+    private func applyRDMADiagnostics(_ diagnostics: LocalRDMADiagnostics?) {
+        // 查不到（辅助程序没起来）：维持原来的判断。
+        guard isRunning, let diagnostics else { return }
+        localRDMAEnabled = diagnostics.enabled
+        let activePort = diagnostics.enabled ? diagnostics.activePorts.first : nil
+        let wasActive = localRDMAPortActive
+        localRDMAPortActive = activePort != nil
+        let gbps = activePort.map { max(1, $0.linkGbps ?? 1) }
+        if advertisedRDMAGbps != gbps {
+            advertisedRDMAGbps = gbps
+            if advertises, let listener {
+                listener.service = NWListener.Service(name: localName, type: RemoteConstants.serviceType,
+                                                      txtRecord: makeBonjourTXTRecord(rdmaGbps: gbps))
+            }
+        }
+        if activePort != nil, wasActive != true {
+            // 端口刚连上（插线、第一次查到）：重试次数清零，空闲的连接也马上协商。
+            AppLogger.notice("雷电 RDMA：本机端口已连上（\(gbps.map { String($0) } ?? "?") Gbps）", category: RemoteLog.category)
+            rdmaRetryTask?.cancel()
+            rdmaRetryTask = nil
+            rdmaRetryAttempts = 0
+            rebalanceRDMA()
         }
     }
 
@@ -630,6 +767,8 @@ final class RemoteHostServer {
         connections.removeValue(forKey: connection.id)
         resolvePairing(connection.id, approved: false)
         refreshConnectedDevices()
+        // 占着 RDMA 的连接走了：交给还连着的（主控端重启后新连接先认证、旧连接后断，没人再协商就一直走 TCP）。
+        rebalanceRDMA()
     }
 
     // MARK: - 正连着的主控设备（命令行反过来读写它们的文件时用）
@@ -1222,7 +1361,9 @@ final class RemoteHostServer {
         if let previous = desktopViewer, previous.connection != connection.id {
             activeDesktopChannels.removeAll()
             if let holder = connections[previous.connection] {
-                holder.stopAllDesktops(notify: true, reason: String(localized: "已被 \(connection.peerName) 接管"))
+                // 新的流接着就用屏幕：不报「没人看了」，免得无头 Mac 的虚拟屏在这一下被拆掉。
+                holder.stopAllDesktops(notify: true, reason: String(localized: "已被 \(connection.peerName) 接管"),
+                                       handsOff: true)
             }
         }
         let existing = desktopViewer?.connection == connection.id ? desktopViewer : nil
@@ -1302,12 +1443,14 @@ final class RemoteHostServer {
         return viewer.deviceName
     }
 
-    func releaseDesktop(connection: RemoteHostConnection, channel: UInt32) {
+    /// `handsOff`：换流，新的流紧接着 `claimDesktop`。这时不告诉显示器「没人看了」：会话中接上过真显示器的
+    /// 无头 Mac 一听到就立刻拆虚拟屏，而新流正建在那块屏上（`RemoteHeadlessDisplay.scheduleRelease`）。
+    func releaseDesktop(connection: RemoteHostConnection, channel: UInt32, handsOff: Bool = false) {
         guard let viewer = desktopViewer, viewer.connection == connection.id,
               activeDesktopChannels.remove(channel) != nil || viewer.channel == channel else { return }
         if activeDesktopChannels.isEmpty {
             desktopViewer = nil
-            desktopEnvironment.displaysInUse(false)
+            if !handsOff { desktopEnvironment.displaysInUse(false) }
             updateActivity()
         } else if viewer.channel == channel, let remaining = activeDesktopChannels.first {
             desktopViewer?.channel = remaining
@@ -1345,6 +1488,10 @@ final class RemoteHostServer {
     /// 在 Mac 上结束桌面流（指示条上的「断开」、关掉开关）。
     func endDesktop(reason: String) {
         if let agent { return agent.post(.endDesktop(reason)) }
+        if !desktopEnvironment.isEnabled() {
+            // 关掉了远程桌面：所有连接的窗口拓扑推送一起停（不只是正在看的那条）。
+            for connection in connections.values { connection.stopWindowTopology() }
+        }
         guard let viewer = desktopViewer, let holder = connections[viewer.connection] else {
             activeDesktopChannels.removeAll()
             desktopViewer = nil
