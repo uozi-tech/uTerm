@@ -96,7 +96,9 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         metalLayer.isOpaque = true
-        metalLayer.framebufferOnly = true
+        // 1:1 直出用 blit 把源纹理拷进 drawable：blit 的目标纹理不能是 framebufferOnly（Metal 验证层直接断言，
+        // 不开验证时是未定义行为，压缩格式的 drawable 可能花屏）。色彩空间、像素格式与 Lanczos 渲染通道都不受影响。
+        metalLayer.framebufferOnly = false
         metalLayer.maximumDrawableCount = 3
         metalLayer.allowsNextDrawableTimeout = true
         metalLayer.contentsGravity = .resize

@@ -164,7 +164,9 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         metalLayer.isOpaque = true
-        metalLayer.framebufferOnly = true
+        // 1:1 直出用 blit 把源纹理拷进 drawable：blit 的目标纹理不能是 framebufferOnly（Metal 验证层直接断言，
+        // 不开验证时是未定义行为，压缩格式的 drawable 可能花屏）。色彩空间、像素格式与 Lanczos 渲染通道都不受影响。
+        metalLayer.framebufferOnly = false
         // 三重缓冲：避免 120Hz 快速滚动时 nextDrawable() 等 VSync 扫描释放前缓冲而引发 presenter 跳帧。
         metalLayer.maximumDrawableCount = 3
         metalLayer.allowsNextDrawableTimeout = true
@@ -294,7 +296,7 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
             } else {
                 return false
             }
-            // Pass 2: 垂直线性光 Lanczos-3 + Display P3 TRC 编码直接写入 framebufferOnly drawable
+            // Pass 2: 垂直线性光 Lanczos-3 + Display P3 TRC 编码直接写入 drawable
             let rp = MTLRenderPassDescriptor()
             rp.colorAttachments[0].texture = drawable.texture
             rp.colorAttachments[0].loadAction = .dontCare
