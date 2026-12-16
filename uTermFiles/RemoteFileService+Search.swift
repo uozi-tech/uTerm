@@ -527,13 +527,11 @@ nonisolated extension RemoteFileService {
                     try writeBytes(fd, item.payload, offset: 0, path: target)
                     _ = Darwin.fchmod(fd, mode_t(perms))
                     if item.mtimeNanos > 0 {
-                        var times = (
-                            timespec(tv_sec: time_t(item.mtimeNanos / 1_000_000_000),
-                                     tv_nsec: Int(item.mtimeNanos % 1_000_000_000)),
-                            timespec(tv_sec: time_t(item.mtimeNanos / 1_000_000_000),
-                                     tv_nsec: Int(item.mtimeNanos % 1_000_000_000))
-                        )
-                        _ = withUnsafePointer(to: &times.0) { ptr in Darwin.futimens(fd, ptr) }
+                        let ts = timespec(tv_sec: time_t(item.mtimeNanos / 1_000_000_000),
+                                          tv_nsec: Int(item.mtimeNanos % 1_000_000_000))
+                        _ = [ts, ts].withUnsafeBufferPointer { buf in
+                            Darwin.futimens(fd, buf.baseAddress)
+                        }
                     }
                     Darwin.close(fd)
                 } catch {
@@ -610,13 +608,10 @@ nonisolated extension RemoteFileService {
 
     private static func applyMtimeNanos(path: String, nanos: Int64, followSymlinks: Bool) {
         guard nanos > 0 else { return }
-        var times = (
-            timespec(tv_sec: time_t(nanos / 1_000_000_000), tv_nsec: Int(nanos % 1_000_000_000)),
-            timespec(tv_sec: time_t(nanos / 1_000_000_000), tv_nsec: Int(nanos % 1_000_000_000))
-        )
+        let ts = timespec(tv_sec: time_t(nanos / 1_000_000_000), tv_nsec: Int(nanos % 1_000_000_000))
         let flags: Int32 = followSymlinks ? 0 : AT_SYMLINK_NOFOLLOW
-        _ = withUnsafePointer(to: &times.0) { ptr in
-            Darwin.utimensat(AT_FDCWD, path, ptr, flags)
+        _ = [ts, ts].withUnsafeBufferPointer { buf in
+            Darwin.utimensat(AT_FDCWD, path, buf.baseAddress, flags)
         }
     }
 }
