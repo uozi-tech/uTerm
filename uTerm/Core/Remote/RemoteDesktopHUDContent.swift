@@ -1,0 +1,183 @@
+import Foundation
+
+/// 远程桌面性能 HUD 上写什么（两端共用，`RemoteDesktopHUD` 只管画）。
+///
+/// 读数取自 `RemoteDesktopStat.items`，这里分成三处：简单版的一行、完整版带曲线的三项、完整版下面的明细。
+/// 同一个数只出现一次。
+nonisolated struct RemoteDesktopHUDContent: Equatable, Sendable {
+    /// 带 60 秒曲线的一项。
+    struct Chart: Equatable, Identifiable, Sendable {
+        var stat: RemoteDesktopStat
+        /// 一秒一个点，长度总是 `RemoteDesktopPerformanceSample.maxHistoryCount`。
+        var series: [Double]
+        /// 陪衬的第二条线（延迟的 p95）。
+        var secondary: [Double]?
+        /// 纵轴的顶（底是 0）。
+        var ceiling: Double
+
+        var id: RemoteDesktopStat.Kind { stat.kind }
+    }
+
+    struct Row: Equatable, Identifiable, Sendable {
+        var label: String
+        var value: String
+        var detail: String?
+        var level = RemoteDesktopStat.Level.normal
+
+        var id: String { label }
+    }
+
+    /// 简单版：延迟、帧率、码率。量不到画面延迟（老 Mac）时用网络往返顶上。
+    var summary: [RemoteDesktopStat]
+    /// 走的哪条路（「局域网 · UDP」「RDMA 无损 · 80G」）；外部画面源没有。
+    var route: String?
+    /// 画面规格（「2560×1440 · HEVC 4:4:4 · 60 Hz」）。
+    var format: String
+    var charts: [Chart]
+    var rows: [Row]
+    var spokenText: String
+
+    init(items: [RemoteDesktopStat], video: RemoteDesktopReceiverStats.Snapshot,
+         history: [RemoteDesktopPerformanceSample], info: RemoteDesktopInfo?,
+         pathLabel: String?, isRDMA: Bool = false, rdmaLinkGbps: Int? = nil) {
+        func item(_ kind: RemoteDesktopStat.Kind) -> RemoteDesktopStat? { items.first { $0.kind == kind } }
+
+        summary = [item(.latency) ?? item(.network), item(.frameRate), item(.bitrate)].compactMap(\.self)
+        spokenText = RemoteDesktopStat.spokenText(items)
+        route = if isRDMA {
+            RemoteDesktopStat.rdmaBadgeText(linkGbps: rdmaLinkGbps)
+        } else {
+            pathLabel.map { info?.videoDatagrams == true ? "\($0) · UDP" : $0 }
+        }
+        format = Self.format(video: video, info: info, isRDMA: isRDMA)
+
+        charts = []
+        if let latency = item(.latency) {
+            let p95 = history.map(\.latencyP95Millis)
+            charts.append(Chart(stat: latency, series: Self.padded(history.map(\.latencyP50Millis)),
+                                secondary: Self.padded(p95), ceiling: Self.ceiling(p95, atLeast: 50)))
+        }
+        if var frameRate = item(.frameRate) {
+            let values = history.map(\.fps)
+            if let peak = values.max() { frameRate.detail = Self.peakText(String(format: "%.0f", peak)) }
+            charts.append(Chart(stat: frameRate, series: Self.padded(values),
+                                ceiling: Self.ceiling(values, atLeast: Double(info?.frameRate ?? 60))))
+        }
+        if var bitrate = item(.bitrate) {
+            let values = history.map(\.megabitsPerSecond)
+            if let peak = values.max() {
+                bitrate.detail = Self.peakText(bitrate.unit == "Gbps" ? String(format: "%.2f", peak / 1000)
+                                                                      : String(format: "%.1f", peak))
+            }
+            charts.append(Chart(stat: bitrate, series: Self.padded(values), ceiling: Self.ceiling(values, atLeast: 10)))
+        }
+
+        rows = []
+        if let network = item(.network) {
+            rows.append(Row(label: network.label, value: "\(network.value) \(network.unit)", level: network.level))
+        }
+        if let decode = item(.decode) {
+            rows.append(Row(label: isRDMA ? String(localized: "帧传输", comment: "远程桌面性能读数：经雷电直传一帧画面的耗时")
+                                          : decode.label,
+                            value: "\(decode.value) \(decode.unit)",
+                            detail: String(format: "p95 %.1f", video.decodeP95Millis), level: decode.level))
+        }
+        if isRDMA, video.avgWireBytesPerFrame > 0 {
+            let raw = video.avgRawBytesPerFrame
+            rows.append(Row(label: String(localized: "每帧", comment: "远程桌面性能读数：平均一帧实际传了多少字节"),
+                            value: Self.byteText(video.avgWireBytesPerFrame),
+                            detail: raw > 0 ? String(localized: "原始 \(Self.byteText(raw))",
+                                                     comment: "远程桌面性能读数：一帧压缩前的大小") : nil))
+        }
+        if let audio = item(.audio) {
+            rows.append(Row(label: audio.label, value: "\(audio.value) \(audio.unit)", detail: audio.detail))
+        }
+        // 这几个是开流以来的累计数，不变色：丢过一帧就一直亮着黄，反而看不出现在有没有问题。
+        rows.append(Row(label: String(localized: "丢帧"), value: String(video.lostFrames)))
+        rows.append(Row(label: String(localized: "跳帧"), value: String(video.skippedFrames + video.presentSkippedFrames)))
+        if video.decodeFailures > 0 {
+            rows.append(Row(label: String(localized: "解码失败"), value: String(video.decodeFailures)))
+        }
+    }
+
+    private static func format(video: RemoteDesktopReceiverStats.Snapshot, info: RemoteDesktopInfo?,
+                               isRDMA: Bool) -> String {
+        var parts: [String] = []
+        let width = video.pixelWidth > 0 ? video.pixelWidth : info?.streamWidth ?? 0
+        let height = video.pixelHeight > 0 ? video.pixelHeight : info?.streamHeight ?? 0
+        if width > 0, height > 0 { parts.append("\(width)×\(height)") }
+        if isRDMA {
+            if let label = video.pixelFormatLabel { parts.append(label) }
+        } else if let info {
+            let codec = info.codec.rawValue.uppercased()
+            parts.append(info.chroma444 == true ? "\(codec) 4:4:4" : codec)
+        }
+        if let frameRate = info?.frameRate, frameRate > 0 { parts.append("\(frameRate) Hz") }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func peakText(_ value: String) -> String {
+        String(localized: "最高 \(value)", comment: "远程桌面性能读数：最近 60 秒里的最大值")
+    }
+
+    /// 时间轴总是 60 秒：刚连上时左边补 0，新的一秒从右边进来，曲线不拉伸。
+    static func padded(_ values: [Double]) -> [Double] {
+        let count = RemoteDesktopPerformanceSample.maxHistoryCount
+        return Array(repeating: 0, count: max(0, count - values.count)) + values.suffix(count)
+    }
+
+    /// 纵轴的顶：至少 `floor`，读数很小时的抖动才不会被放大成满屏起伏。
+    private static func ceiling(_ values: [Double], atLeast floor: Double) -> Double {
+        max(floor, values.max() ?? 0)
+    }
+
+    static func byteText(_ bytes: Int) -> String {
+        if bytes >= 1024 * 1024 { return String(format: "%.1f MB", Double(bytes) / (1024 * 1024)) }
+        if bytes >= 1024 { return "\(bytes / 1024) KB" }
+        return "\(bytes) B"
+    }
+}
+
+extension RemoteDesktopSession {
+    var hudContent: RemoteDesktopHUDContent {
+        RemoteDesktopHUDContent(items: statItems, video: stats, history: performanceHistory, info: info,
+                                pathLabel: isExternal ? nil : client.path?.label,
+                                isRDMA: isUsingRDMA, rdmaLinkGbps: client.rdmaLinkGbps)
+    }
+}
+
+/// HUD 显示到什么程度（菜单里三选一）。
+nonisolated enum RemoteDesktopHUDMode: CaseIterable, Identifiable, Sendable {
+    case off, simple, full
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .off: return String(localized: "不显示", comment: "远程桌面性能读数：不显示")
+        case .simple: return String(localized: "简单", comment: "远程桌面性能读数：只显示一行")
+        case .full: return String(localized: "完整", comment: "远程桌面性能读数：带曲线与明细")
+        }
+    }
+}
+
+/// HUD 停在画面的哪个角。原始值存在偏好里，不要改。
+nonisolated enum RemoteDesktopHUDCorner: String, CaseIterable, Sendable {
+    case topLeading, topTrailing, bottomLeading, bottomTrailing
+
+    static let defaultValue = topTrailing
+
+    var isTop: Bool { self == .topLeading || self == .topTrailing }
+    var isLeading: Bool { self == .topLeading || self == .bottomLeading }
+
+    /// 从这个角拖出 `translation` 后松手，停到哪个角：看 HUD 的中心落在画面的哪一块。
+    /// `isRightToLeft`：阿拉伯语界面里 leading 在右边，拖动的位移始终是向右为正。
+    func settled(after translation: CGSize, hud: CGSize, container: CGSize, isRightToLeft: Bool = false) -> Self {
+        let onLeft = isLeading != isRightToLeft
+        let x = (onLeft ? hud.width / 2 : container.width - hud.width / 2) + translation.width
+        let y = (isTop ? hud.height / 2 : container.height - hud.height / 2) + translation.height
+        let leading = (x < container.width / 2) != isRightToLeft
+        let top = y < container.height / 2
+        return top ? (leading ? .topLeading : .topTrailing) : (leading ? .bottomLeading : .bottomTrailing)
+    }
+}

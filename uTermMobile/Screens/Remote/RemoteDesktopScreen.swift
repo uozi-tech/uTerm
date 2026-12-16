@@ -27,9 +27,9 @@ struct RemoteDesktopScreen: View {
     ///
     /// `initialWindow`：一进来就只看这个窗口（在 Mac 的面板里直接点了它），不先开整个屏幕。
     ///
-    /// `keyBar`：一进来键盘条和软键盘就开着（测试用，App 里都是 false）。
+    /// `keyBar`：一进来键盘条和软键盘就开着；`hud`：一进来就显示性能 HUD（测试用，App 里都是 false）。
     init(client: RemoteMacClient, tappedAt: ContinuousClock.Instant? = nil, started: RemoteDesktopSession? = nil,
-         initialWindow: UInt32? = nil, keyBar: Bool = false, onClose: @escaping () -> Void) {
+         initialWindow: UInt32? = nil, keyBar: Bool = false, hud: Bool = false, onClose: @escaping () -> Void) {
         self.client = client
         self.tappedAt = tappedAt
         self.onClose = onClose
@@ -38,6 +38,7 @@ struct RemoteDesktopScreen: View {
         _session = State(initialValue: started)
         _keyBarShown = State(initialValue: keyBar)
         _keyboardVisible = State(initialValue: keyBar)
+        _showStats = State(initialValue: hud)
     }
     @State private var keys = RemoteDesktopKeyState()
     /// 键盘条开着（顶栏的键盘按钮）。软键盘另算：键盘条上可以收起 / 弹出，面板开着时也收起。
@@ -45,6 +46,7 @@ struct RemoteDesktopScreen: View {
     @State private var keyboardVisible = false
     @State private var fitToken = 0
     @State private var showStats = false
+    @AppStorage(DefaultsKey.remoteDesktopStatsExpanded) private var statsExpanded = false
     @State private var pickingPhoto = false
     /// 正在选「只看哪一个窗口」。
     @State private var pickingWindow = false
@@ -143,6 +145,7 @@ struct RemoteDesktopScreen: View {
                                             secureInput: session.screen.secureInput == true)
                         .overlay {
                             ZStack {
+                                statsHUD(session)
                                 overlay(session)
                                 lockOverlay(session)
                                 authPromptOverlay(session)
@@ -434,75 +437,61 @@ struct RemoteDesktopScreen: View {
     }
 
     private func topBar(width barWidth: CGFloat) -> some View {
-        // 读数只在画面在传时有；宽屏放进这一行的空当，窄屏另起一行（按宽度定，不按内容定：
-        // 读数每秒都在变宽变窄，按内容定会在两种排法之间来回跳，画面高度跟着抖）。
-        // 这里只看开没开、不读读数本身：读数每秒一变，顶栏读了它就整条每秒重算，「更多」菜单的内容跟着重建，
-        // 打开着的系统菜单每秒淡出淡入一次，像呼吸灯（2026-11-27 Duo）。读数在 `RemoteDesktopLiveStats` 里自己读。
-        let statsSession = showStats && session?.state == .streaming ? session : nil
-        let inline = barWidth >= Self.inlineStatsMinWidth
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                barButton("xmark") {
-                    session?.stop()
-                    onClose()
-                }
-                // 全屏远程桌面唯一的出口：读屏要念得出来。
-                .accessibilityLabel(Text("关闭"))
-                VStack(alignment: .leading, spacing: 1) {
-                    // 顶栏多高画面就少多高：字到辅助功能档不再变大（同系统工具栏），长按看放大的字。
-                    Text(client.macName)
-                        .font(M.sans(13, weight: .semibold, upTo: M.barTextLimit))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(statusLine)
-                        .font(M.sans(10.5, upTo: M.barTextLimit))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .lineLimit(1)
-                }
-                .contentShape(Rectangle())
-                .accessibilityShowsLargeContentViewer {
-                    Text(verbatim: "\(client.macName)\n\(statusLine)")
-                }
-                .onTapGesture { showStats.toggle() }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
-                // 点按手势读屏按不到：补上默认动作。
-                .accessibilityAction { showStats.toggle() }
-                if inline, let statsSession {
-                    statsStrip(statsSession).padding(.leading, 16)
-                }
-                Spacer(minLength: 8)
-                if let session, session.supportsAudio, session.state == .streaming {
-                    barButton(audioOn ? "speaker.wave.2.fill" : "speaker.slash", active: audioOn) { session.toggleAudio() }
-                        .accessibilityLabel(audioOn ? "关闭声音" : "打开声音")
-                }
-                if barWidth >= Self.inlineExternalActionsMinWidth {
-                    ForEach(externalActions) { action in
-                        barButton(action.symbol) { session?.perform(action) }
-                            .accessibilityLabel(Text(verbatim: action.title))
-                    }
-                }
-                barButton("arrow.down.right.and.arrow.up.left") { fitToken += 1 }
-                    .accessibilityLabel("适配屏幕")
-                if session?.canControl == true {
-                    barButton(keyBarShown ? "keyboard.chevron.compact.down" : "keyboard", active: keyBarShown) {
-                        keyBarShown.toggle()
-                        keyboardVisible = keyBarShown
-                    }
-                    .accessibilityLabel(keyBarShown ? "收起键盘" : "弹出键盘")
-                }
-                // 不常用的（帘幕、解锁密码）收进一个菜单，顶栏只留声音、适配屏幕和键盘；粘贴在键盘条上。
-                if hasMoreActions || (!externalActions.isEmpty && barWidth < Self.inlineExternalActionsMinWidth) {
-                    MMenu { moreActions(externalInMenu: barWidth < Self.inlineExternalActionsMinWidth) } label: { barIcon("ellipsis") }
-                        .accessibilityLabel("更多")
-                }
-                if usesFloatingBar {
-                    barButton("chevron.up") { floatingBarShown = false }
-                        .accessibilityLabel("收起工具栏")
+        HStack(spacing: 8) {
+            barButton("xmark") {
+                session?.stop()
+                onClose()
+            }
+            // 全屏远程桌面唯一的出口：读屏要念得出来。
+            .accessibilityLabel(Text("关闭"))
+            VStack(alignment: .leading, spacing: 1) {
+                // 顶栏多高画面就少多高：字到辅助功能档不再变大（同系统工具栏），长按看放大的字。
+                Text(client.macName)
+                    .font(M.sans(13, weight: .semibold, upTo: M.barTextLimit))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(statusLine)
+                    .font(M.sans(10.5, upTo: M.barTextLimit))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .accessibilityShowsLargeContentViewer {
+                Text(verbatim: "\(client.macName)\n\(statusLine)")
+            }
+            .onTapGesture { showStats.toggle() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
+            // 点按手势读屏按不到：补上默认动作。
+            .accessibilityAction { showStats.toggle() }
+            Spacer(minLength: 8)
+            if let session, session.supportsAudio, session.state == .streaming {
+                barButton(audioOn ? "speaker.wave.2.fill" : "speaker.slash", active: audioOn) { session.toggleAudio() }
+                    .accessibilityLabel(audioOn ? "关闭声音" : "打开声音")
+            }
+            if barWidth >= Self.inlineExternalActionsMinWidth {
+                ForEach(externalActions) { action in
+                    barButton(action.symbol) { session?.perform(action) }
+                        .accessibilityLabel(Text(verbatim: action.title))
                 }
             }
-            if !inline, let statsSession {
-                statsStrip(statsSession)
+            barButton("arrow.down.right.and.arrow.up.left") { fitToken += 1 }
+                .accessibilityLabel("适配屏幕")
+            if session?.canControl == true {
+                barButton(keyBarShown ? "keyboard.chevron.compact.down" : "keyboard", active: keyBarShown) {
+                    keyBarShown.toggle()
+                    keyboardVisible = keyBarShown
+                }
+                .accessibilityLabel(keyBarShown ? "收起键盘" : "弹出键盘")
+            }
+            // 不常用的（帘幕、解锁密码）收进一个菜单，顶栏只留声音、适配屏幕和键盘；粘贴在键盘条上。
+            if hasMoreActions || (!externalActions.isEmpty && barWidth < Self.inlineExternalActionsMinWidth) {
+                MMenu { moreActions(externalInMenu: barWidth < Self.inlineExternalActionsMinWidth) } label: { barIcon("ellipsis") }
+                    .accessibilityLabel("更多")
+            }
+            if usesFloatingBar {
+                barButton("chevron.up") { floatingBarShown = false }
+                    .accessibilityLabel("收起工具栏")
             }
         }
         // 上、左、右都是离屏幕边缘的绝对距离（整列已铺满屏幕），按屏幕顶角圆角与常驻物理开孔算，
@@ -513,8 +502,6 @@ struct RemoteDesktopScreen: View {
         .padding(.trailing, barInsets.trailing)
     }
 
-    /// 顶栏够这么宽（已扣掉两侧让出的距离）时读数放进名字和按钮之间，不另起一行。
-    static let inlineStatsMinWidth: CGFloat = 760
     /// 顶栏够这么宽时目标的实体键（主屏幕、锁定、音量）直接排在顶栏上；窄了（竖握的手机）收进「更多」，
     /// 不然四个按钮把名字挤得一个字都不剩。
     static let inlineExternalActionsMinWidth: CGFloat = 520
@@ -525,15 +512,21 @@ struct RemoteDesktopScreen: View {
         return session.externalActions
     }
 
-    private func statsStrip(_ session: RemoteDesktopSession) -> some View {
-        RemoteDesktopLiveStats(session: session)
-            .contentShape(Rectangle())
-            .onTapGesture { showStats.toggle() }
-            // 点一下收起读数：读屏、全键盘操作也要按得到。
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Text("隐藏延迟与帧率"))
-            .accessibilityAction { showStats.toggle() }
+    /// 性能 HUD（见 `RemoteDesktopHUD`），浮在画面上，工具栏收着时也看得到。
+    /// 这里只看开没开、不读读数本身：读数每秒一变，外壳读了它就整个每秒重算，打开着的「更多」菜单跟着淡出淡入，
+    /// 像呼吸灯（2026-11-27 Duo）。
+    @ViewBuilder private func statsHUD(_ session: RemoteDesktopSession) -> some View {
+        if showStats, session.state == .streaming {
+            RemoteDesktopHUD(session: session, mode: hudMode, insets: hudInsets)
+        }
+    }
+
+    private var hudMode: Binding<RemoteDesktopHUDMode> { .hud(shown: $showStats, expanded: $statsExpanded) }
+
+    /// 两侧和工具栏的按钮对齐。工具栏浮着的时候画面顶到屏幕上沿：让开它（收起时是角上的按钮）。
+    private var hudInsets: EdgeInsets {
+        EdgeInsets(top: usesFloatingBar ? barInsets.top + 46 : 8, leading: barInsets.leading, bottom: 12,
+                   trailing: barInsets.trailing)
     }
 
     /// 键盘条上的粘贴键（粘贴要能控制，键盘条也只在能控制时出现）。
@@ -564,7 +557,7 @@ struct RemoteDesktopScreen: View {
     private var canPickKeyboardTrackpad: Bool { session?.canControl == true && !touchMode }
 
     private var hasMoreActions: Bool {
-        !displays.isEmpty || canPickWindow || canPickKeyboardTrackpad || canCurtain || canManagePassword
+        session?.state == .streaming || !displays.isEmpty || canPickWindow || canPickKeyboardTrackpad || canCurtain || canManagePassword
     }
 
     /// 选中的是 Mac 报上来的当前显示器；选别的 = 请 Mac 切过去，切好了它再报回来。
@@ -625,6 +618,9 @@ struct RemoteDesktopScreen: View {
                     Label("键盘触控板", systemImage: "keyboard")
                 }
                 .pickerStyle(.menu)
+            }
+            if session?.state == .streaming {
+                RemoteDesktopHUDModePicker(mode: hudMode).pickerStyle(.menu)
             }
         }
         Section {

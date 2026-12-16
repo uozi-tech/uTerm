@@ -52,7 +52,7 @@ final class RemoteDesktopSession {
     private(set) var info: RemoteDesktopInfo?
     /// 每秒刷新一次的读数（帧率、码率、解码耗时），给界面上的小字用。
     private(set) var stats = RemoteDesktopReceiverStats.Snapshot()
-    /// 最近 60 秒的性能探针采样历史（每秒一拍，供 Mac 性能探针绘制实时曲线与峰值）。
+    /// 最近 60 秒的性能探针采样历史（每秒一拍，性能 HUD 的曲线与最高值用）。
     private(set) var performanceHistory: [RemoteDesktopPerformanceSample] = []
     /// 当前是否正在经雷电 RDMA 零编码原始像素直收画面（热回退 HEVC 后自动复位为 false）。
     private(set) var isUsingRDMA = false
@@ -1158,7 +1158,7 @@ final class RemoteDesktopSession {
     }
 }
 
-/// 性能探针每秒记录的一个采样点（供实时折线图与滚动峰值统计用）。
+/// 性能 HUD 每秒记录的一个采样点。
 nonisolated struct RemoteDesktopPerformanceSample: Equatable, Sendable {
     static let maxHistoryCount = 60
 
@@ -1215,7 +1215,7 @@ nonisolated final class RemoteDesktopReceiverStats: @unchecked Sendable {
             return Double(avgRawBytesPerFrame) / Double(avgWireBytesPerFrame)
         }
 
-        /// 像素格式简短描述（供 Mac 性能探针显示，如 `10-bit P3` / `8-bit BGRA` / `10-bit 4:4:4`）。
+        /// 像素格式简短描述（性能 HUD 显示，如 `10-bit P3` / `8-bit BGRA` / `10-bit 4:4:4`）。
         var pixelFormatLabel: String? {
             switch pixelFormat {
             case 0: return nil

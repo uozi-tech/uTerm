@@ -135,8 +135,10 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopKeyboardLanguage = "remote.desktop.keyboardLanguage"
     /// macOS：控制另一台 Mac 时把系统快捷键（⌘Tab、⌘空格、⌘W…）也发过去。
     static let remoteDesktopSendSystemShortcuts = "remote.desktop.sendSystemShortcuts"
-    /// macOS：远程桌面性能探针是否展开为完整实时仪表盘（false = 单行紧凑胶囊）。
+    /// 远程桌面的性能 HUD 用完整版（曲线加明细）还是简单版（一行）。
     static let remoteDesktopStatsExpanded = "remote.desktop.statsExpanded"
+    /// 远程桌面的性能 HUD 停在画面的哪个角（`RemoteDesktopHUDCorner`）。
+    static let remoteDesktopHUDCorner = "remote.desktop.hudCorner"
     /// macOS：独立投影单窗口时默认使用无边框 1:1 原生窗口模式（去掉 uTerm 顶栏与双红绿灯，支持双向实时缩放）。
     static let remoteDesktopNativeWindowMode = "remote.desktop.nativeWindowMode"
     /// macOS：从窗口选择器新开独立 App 窗口时，默认以独立 Dock 图标与 ⌘Tab 代理 App（`uTermWindowProxy.app`）启动。

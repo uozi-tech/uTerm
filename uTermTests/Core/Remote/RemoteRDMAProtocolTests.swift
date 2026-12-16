@@ -534,9 +534,6 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertEqual(snap.avgWireBytesPerFrame, wire)
         XCTAssertEqual(snap.wireSavingsRatio ?? 0, 1.0 - (3.0 / 45.0), accuracy: 0.001)
         XCTAssertEqual(snap.effectiveReductionMultiple ?? 0, 15.0, accuracy: 0.01)
-        XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatBytes(wire), "3.0 MB")
-        XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatRate(2150, preferGbps: true), "2.15 Gbps")
-        XCTAssertEqual(RemoteDesktopMacPerformanceHUD.formatRate(120.4, preferGbps: false), "120.4 Mbps")
 
         // 验证 Metal 呈现分辨率规划：1:1 点对点直出 vs 窗口缩小启用线性光 Lanczos-3
         let exact = RemoteDesktopMetalPresenter.resolveOutputSize(
@@ -554,16 +551,6 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         // 确认真机 Metal Lanczos-3 管线编译成功（BGRA8 & 10-bit P3 'l10r' 双管线就绪）
         let presenter = try XCTUnwrap(RemoteDesktopMetalPresenter())
         XCTAssertEqual(presenter.currentPresentMode, .none)
-
-        // 确认性能探针时间轴从 0 预填充至完整 60s 窗口，超长后只留尾部 60 拍
-        let prefilled = RemoteDesktopMacPerformanceHUD.zeroPrefilledSeries([12, 24, 60], capacity: 60)
-        XCTAssertEqual(prefilled.count, 60)
-        XCTAssertEqual(Array(prefilled.prefix(57)), Array(repeating: 0.0, count: 57))
-        XCTAssertEqual(Array(prefilled.suffix(3)), [12, 24, 60])
-        let full = RemoteDesktopMacPerformanceHUD.zeroPrefilledSeries((1...75).map(Double.init), capacity: 60)
-        XCTAssertEqual(full.count, 60)
-        XCTAssertEqual(full.first, 16)
-        XCTAssertEqual(full.last, 75)
     }
 }
 

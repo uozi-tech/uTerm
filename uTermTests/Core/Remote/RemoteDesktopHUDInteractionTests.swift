@@ -1,0 +1,93 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import uTerm
+
+/// 性能 HUD 的点击与拖动：真的鼠标事件送进窗口。
+@MainActor
+final class RemoteDesktopHUDInteractionTests: XCTestCase {
+    @Observable final class Model {
+        var mode = RemoteDesktopHUDMode.simple
+        @ObservationIgnored var clicksBelow = 0
+    }
+
+    private struct Host: View {
+        @Bindable var model: Model
+        let session: RemoteDesktopSession
+
+        var body: some View {
+            Color.gray
+                .onTapGesture { model.clicksBelow += 1 }
+                .overlay { RemoteDesktopHUD(session: session, mode: $model.mode) }
+        }
+    }
+
+    private let size = CGSize(width: 900, height: 600)
+
+    func test_click_switches_detail_and_drag_moves_to_the_nearest_corner() async throws {
+        // 测试宿主和正式版共用一份偏好，角的位置写进一次性的存储。
+        let suite = "RemoteDesktopHUDInteractionTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = RemoteMacClient(macName: "Mac", endpoint: .hostPort(host: "127.0.0.1", port: 9),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        let session = RemoteDesktopSession(client: client, maxWidth: 1920, maxHeight: 1080)
+        let model = Model()
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Host(model: model, session: session).defaultAppStorage(defaults))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await settle()
+
+        // 默认在右上角。
+        let topRight = CGPoint(x: size.width - 40, y: 24)
+        try await click(topRight, in: window)
+        XCTAssertEqual(model.mode, .full)
+        try await click(topRight, in: window)
+        XCTAssertEqual(model.mode, .simple)
+
+        try await click(CGPoint(x: size.width / 2, y: size.height / 2), in: window)
+        XCTAssertEqual(model.clicksBelow, 1, "HUD 之外照样点得到下面的画面")
+
+        try await drag(from: topRight, to: CGPoint(x: 120, y: size.height - 60), in: window)
+        XCTAssertEqual(defaults.string(forKey: DefaultsKey.remoteDesktopHUDCorner),
+                       RemoteDesktopHUDCorner.bottomLeading.rawValue)
+        XCTAssertEqual(model.mode, .simple, "拖动不算点击")
+        try await click(CGPoint(x: 40, y: size.height - 24), in: window)
+        XCTAssertEqual(model.mode, .full, "已经停到左下角")
+        XCTAssertEqual(model.clicksBelow, 1)
+    }
+
+    private func settle() async throws { try await Task.sleep(for: .milliseconds(450)) }
+
+    private func send(_ type: NSEvent.EventType, _ point: CGPoint, to window: NSWindow) throws {
+        // 用例按左上角为原点写，窗口坐标的原点在左下角。
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: point.x, y: size.height - point.y), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+        window.sendEvent(event)
+    }
+
+    private func click(_ point: CGPoint, in window: NSWindow) async throws {
+        try send(.leftMouseDown, point, to: window)
+        try await Task.sleep(for: .milliseconds(30))
+        try send(.leftMouseUp, point, to: window)
+        try await settle()
+    }
+
+    private func drag(from start: CGPoint, to end: CGPoint, in window: NSWindow) async throws {
+        try send(.leftMouseDown, start, to: window)
+        for step in 1...12 {
+            let t = CGFloat(step) / 12
+            try await Task.sleep(for: .milliseconds(16))
+            try send(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t,
+                                                y: start.y + (end.y - start.y) * t), to: window)
+        }
+        try await Task.sleep(for: .milliseconds(120))
+        try send(.leftMouseUp, end, to: window)
+        try await settle()
+    }
+}

@@ -1,0 +1,118 @@
+import SwiftUI
+import XCTest
+@testable import uTerm
+
+/// 性能 HUD 上写什么、停在哪个角。
+@MainActor
+final class RemoteDesktopHUDContentTests: XCTestCase {
+    private func sample(_ fps: Double, _ mbps: Double, p50: Double = 30, p95: Double = 60) -> RemoteDesktopPerformanceSample {
+        RemoteDesktopPerformanceSample(fps: fps, megabitsPerSecond: mbps, latencyP50Millis: p50, latencyP95Millis: p95,
+                                       hasLatency: true, transferMillis: 5, transferP95Millis: 8, networkMicros: nil,
+                                       isRDMA: false)
+    }
+
+    private func info() -> RemoteDesktopInfo {
+        var info = RemoteDesktopInfo(requestID: UUID())
+        info.streamWidth = 2560
+        info.streamHeight = 1440
+        info.frameRate = 60
+        info.chroma444 = true
+        info.videoDatagrams = true
+        return info
+    }
+
+    func test_network_link_content() {
+        let video = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 58, megabitsPerSecond: 13.5, decodeMillis: 5.9,
+                                                        decodeP95Millis: 8.1, lostFrames: 2, skippedFrames: 1,
+                                                        presentSkippedFrames: 3)
+        let items = RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 30, p95Millis: 128),
+                                            networkMillis: 12, video: video, audio: nil)
+        let content = RemoteDesktopHUDContent(items: items, video: video, history: [sample(62, 28.6), sample(58, 13.5)],
+                                              info: info(), pathLabel: "LAN")
+        XCTAssertEqual(content.summary.map(\.kind), [.latency, .frameRate, .bitrate])
+        XCTAssertEqual(content.route, "LAN · UDP")
+        XCTAssertEqual(content.format, "2560×1440 · HEVC 4:4:4 · 60 Hz")
+        XCTAssertEqual(content.charts.map(\.id), [.latency, .frameRate, .bitrate])
+        XCTAssertTrue(content.charts[1].stat.detail?.contains("62") == true)
+        XCTAssertTrue(content.charts[2].stat.detail?.contains("28.6") == true)
+        XCTAssertEqual(content.rows.map(\.value), ["12 ms", "5.9 ms", "2", "4"], "网络、解码、丢帧、跳帧；没失败过就不占一行")
+        XCTAssertEqual(Set(content.rows.map(\.id)).count, content.rows.count)
+    }
+
+    /// 老 Mac 不报画面延迟：简单版用网络往返顶上，完整版不画一条假的延迟曲线。
+    func test_without_picture_latency() {
+        let video = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 30)
+        let items = RemoteDesktopStat.items(latency: nil, networkMillis: 18, video: video, audio: nil)
+        let content = RemoteDesktopHUDContent(items: items, video: video, history: [], info: nil, pathLabel: nil)
+        XCTAssertEqual(content.summary.map(\.kind), [.network, .frameRate, .bitrate])
+        XCTAssertEqual(content.charts.map(\.id), [.frameRate, .bitrate])
+        XCTAssertNil(content.route)
+        XCTAssertNil(content.charts[0].stat.detail, "还没有历史就不写最高值")
+    }
+
+    func test_rdma_content() {
+        let video = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 60, megabitsPerSecond: 2150, decodeMillis: 3,
+                                                        decodeFailures: 1, avgWireBytesPerFrame: 3 * 1024 * 1024,
+                                                        avgRawBytesPerFrame: 45 * 1024 * 1024,
+                                                        pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
+                                                        pixelWidth: 4608, pixelHeight: 2592)
+        let items = RemoteDesktopStat.items(latency: nil, video: video, audio: nil, isRDMA: true, rdmaLinkGbps: 80,
+                                            rdmaRoundTripMicros: 42)
+        let content = RemoteDesktopHUDContent(items: items, video: video, history: [sample(60, 2400)], info: info(),
+                                              pathLabel: "LAN", isRDMA: true, rdmaLinkGbps: 80)
+        XCTAssertEqual(content.route, RemoteDesktopStat.rdmaBadgeText(linkGbps: 80))
+        XCTAssertEqual(content.format, "4608×2592 · 10-bit P3 · 60 Hz")
+        XCTAssertEqual(content.rows.map(\.value), ["42 µs", "3.0 ms", "3.0 MB", "0", "0", "1"])
+        XCTAssertTrue(content.rows[2].detail?.contains("45.0 MB") == true)
+        XCTAssertTrue(content.charts.last?.stat.detail?.contains("2.40") == true, "最高值和当前值用同一个单位")
+    }
+
+    /// 时间轴总是 60 秒：不够时左边补 0，多了只留最后 60 个。
+    func test_series_always_spans_sixty_seconds() {
+        XCTAssertEqual(RemoteDesktopHUDContent.padded([12, 24]), Array(repeating: 0, count: 58) + [12, 24])
+        let full = RemoteDesktopHUDContent.padded((1...75).map(Double.init))
+        XCTAssertEqual(full.count, 60)
+        XCTAssertEqual(full.first, 16)
+        XCTAssertEqual(full.last, 75)
+    }
+
+    /// 读数很小时纵轴有下限，几毫秒的抖动不画成满屏起伏；超过下限时最高点正好到顶。
+    func test_chart_ceiling() {
+        let video = RemoteDesktopReceiverStats.Snapshot()
+        let items = RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 4, p95Millis: 7), video: video, audio: nil)
+        func ceilings(_ history: [RemoteDesktopPerformanceSample]) -> [Double] {
+            RemoteDesktopHUDContent(items: items, video: video, history: history, info: nil, pathLabel: nil)
+                .charts.map(\.ceiling)
+        }
+        XCTAssertEqual(ceilings([sample(20, 1, p50: 4, p95: 7)]), [50, 60, 10])
+        XCTAssertEqual(ceilings([sample(120, 40, p50: 90, p95: 240)]), [240, 120, 40])
+    }
+
+    func test_hud_settles_in_the_nearest_corner() {
+        let hud = CGSize(width: 200, height: 40), container = CGSize(width: 1000, height: 600)
+        func settle(_ from: RemoteDesktopHUDCorner, _ x: CGFloat, _ y: CGFloat, rtl: Bool = false) -> RemoteDesktopHUDCorner {
+            from.settled(after: CGSize(width: x, height: y), hud: hud, container: container, isRightToLeft: rtl)
+        }
+        XCTAssertEqual(settle(.topTrailing, -100, 50), .topTrailing, "没拖过中线就回原来的角")
+        XCTAssertEqual(settle(.topTrailing, -600, 0), .topLeading)
+        XCTAssertEqual(settle(.topTrailing, 0, 400), .bottomTrailing)
+        XCTAssertEqual(settle(.bottomLeading, 600, -400), .topTrailing)
+        // 从右到左：trailing 在左边，往右拖过中线到 leading。
+        XCTAssertEqual(settle(.topTrailing, 600, 0, rtl: true), .topLeading)
+        XCTAssertEqual(settle(.topTrailing, 100, 0, rtl: true), .topTrailing)
+    }
+
+    /// 关了再开还是上次那种。
+    func test_mode_binding_remembers_the_detail_level() {
+        var shown = false, expanded = false
+        let mode = Binding.hud(shown: Binding(get: { shown }, set: { shown = $0 }),
+                               expanded: Binding(get: { expanded }, set: { expanded = $0 }))
+        XCTAssertEqual(mode.wrappedValue, .off)
+        mode.wrappedValue = .full
+        XCTAssertEqual(mode.wrappedValue, .full)
+        mode.wrappedValue = .off
+        XCTAssertTrue(expanded)
+        shown = true
+        XCTAssertEqual(mode.wrappedValue, .full)
+    }
+}

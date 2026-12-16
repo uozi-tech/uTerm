@@ -71,6 +71,22 @@ extension UICatalog {
                 return UICatalogRender(s.wrap(HostKeyPromptView(challenge: challenge) { _ in }
                     .background(Color(nsColor: .windowBackgroundColor))))
             },
+            UICatalogEntry("远程桌面/性能 HUD", .component, source: "uTerm/Features/Remote/RemoteDesktopHUD.swift",
+                           symbol: "RemoteDesktopHUD", size: CGSize(width: 820, height: 420)) { _ in
+                let contents = remoteDesktopHUDSamples()
+                return UICatalogRender(HStack(alignment: .top, spacing: 18) {
+                    ForEach(Array(contents.enumerated()), id: \.offset) { _, content in
+                        VStack(alignment: .trailing, spacing: 18) {
+                            RemoteDesktopHUDSimplePanel(content: content)
+                            RemoteDesktopHUDFullPanel(content: content)
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(LinearGradient(colors: [.white, .blue, .black], startPoint: .topLeading,
+                                           endPoint: .bottomTrailing)))
+            },
             UICatalogEntry("密钥管理", source: "uTerm/Features/Keys/Views/KeyManagerView.swift",
                            symbol: "KeyManagerView", size: mid) { stage in
                 let s = try stage.session()
@@ -298,4 +314,58 @@ nonisolated final class UICatalogParallelSession: ParallelExecutionSession, @unc
 
     func takeHostKeyChallenge() -> HostKeyChallenge? { nil }
     func close() async {}
+}
+
+// MARK: - 远程桌面的性能 HUD
+
+@MainActor
+extension UICatalog {
+    /// 局域网正常、中继很慢、雷电直连三种情况。
+    static func remoteDesktopHUDSamples() -> [RemoteDesktopHUDContent] {
+        func history(fps: Double, mbps: Double, latency: Double) -> [RemoteDesktopPerformanceSample] {
+            (0..<60).map { second in
+                let wave = 1 + 0.15 * sin(Double(second) / 3) + (second == 38 ? 0.7 : 0)
+                return RemoteDesktopPerformanceSample(fps: min(fps, fps * wave), megabitsPerSecond: mbps * wave,
+                                                      latencyP50Millis: latency * wave,
+                                                      latencyP95Millis: latency * wave * 1.6, hasLatency: true,
+                                                      transferMillis: 5, transferP95Millis: 8, networkMicros: nil,
+                                                      isRDMA: false)
+            }
+        }
+        var info = RemoteDesktopInfo(requestID: UUID())
+        info.streamWidth = 2560
+        info.streamHeight = 1440
+        info.frameRate = 60
+        info.videoDatagrams = true
+        var audio = RemoteAudioReceiver.Snapshot()
+        audio.bufferedMillis = 88
+        audio.targetMillis = 150
+
+        let lan = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 60, megabitsPerSecond: 13.5, decodeMillis: 5.9,
+                                                      decodeP95Millis: 8.1)
+        let slow = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 24, megabitsPerSecond: 3.2, decodeMillis: 18.4,
+                                                       decodeP95Millis: 31.2, lostFrames: 14, skippedFrames: 6)
+        let rdma = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 60, megabitsPerSecond: 2150, decodeMillis: 2.8,
+                                                       decodeP95Millis: 3.6, avgWireBytesPerFrame: 3 * 1024 * 1024,
+                                                       avgRawBytesPerFrame: 45 * 1024 * 1024,
+                                                       pixelFormat: kCVPixelFormatType_ARGB2101010LEPacked,
+                                                       pixelWidth: 4608, pixelHeight: 2592)
+        return [
+            RemoteDesktopHUDContent(
+                items: RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 30, p95Millis: 52),
+                                               networkMillis: 4, video: lan, audio: audio),
+                video: lan, history: history(fps: 60, mbps: 13.5, latency: 30), info: info,
+                pathLabel: RemoteLinkPath.localNetwork.label),
+            RemoteDesktopHUDContent(
+                items: RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 236, p95Millis: 410),
+                                               networkMillis: 182, video: slow, audio: nil),
+                video: slow, history: history(fps: 24, mbps: 3.2, latency: 236), info: info,
+                pathLabel: RemoteLinkPath.relay.label),
+            RemoteDesktopHUDContent(
+                items: RemoteDesktopStat.items(latency: RemoteDesktopLatency(p50Millis: 6, p95Millis: 9), video: rdma,
+                                               audio: nil, isRDMA: true, rdmaLinkGbps: 80, rdmaRoundTripMicros: 42),
+                video: rdma, history: history(fps: 60, mbps: 2150, latency: 6), info: info,
+                pathLabel: nil, isRDMA: true, rdmaLinkGbps: 80),
+        ]
+    }
 }
