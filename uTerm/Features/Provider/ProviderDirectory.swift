@@ -274,7 +274,14 @@ final class ProviderEnrollment {
     }
 
     /// 不是用户自己在 uTerm 里填的地址（链接、命令行）：停在确认那一步，`confirm()` 之后才开始。
+    ///
+    /// 已经在联系 Provider、或等用户在浏览器里批准时不理：链接谁都能发，不能不经用户就把正在进行的添加取消掉
+    /// （界面上那一次还在，用户取消了再点链接即可）。只是停在确认上、还没开始的那一次，换成新的。
     func ask(endpoint: ProviderEndpoint, openBrowser: @escaping @MainActor (URL) -> Void) {
+        switch step {
+        case .contacting, .awaitingApproval: return
+        case .idle, .confirming, .done, .failed: break
+        }
         cancel()
         outcome = nil
         self.endpoint = endpoint

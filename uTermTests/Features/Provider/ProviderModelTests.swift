@@ -118,6 +118,43 @@ final class ProviderDirectoryTests: XCTestCase {
         XCTAssertEqual(transport.calls.last?.method, "DELETE", "移除时先告诉 Provider 这台设备不再用了")
     }
 
+    /// 别人发来的 `uterm://provider` 链接不能把正在进行的添加取消掉（链接谁都能发，以前一到就 `cancel()` 了等批准的那一次）。
+    /// 还停在确认上、没开始联系的那一次照样换成新的。改之前：第二个链接一来，等批准的那一次就没了（step 变成确认）。
+    func testALinkDoesNotCancelAnEnrollmentInProgress() async throws {
+        let transport = ProviderFakeTransport { call, _ in
+            if call.path.hasSuffix("/v1/meta") {
+                return ProviderFakeTransport.json(200, ["name": "Example Fleet", "protocolVersions": [1], "transports": ["framed-ws-v1"]])
+            }
+            if call.path.hasSuffix("/device/authorizations") {
+                return ProviderFakeTransport.json(201, [
+                    "deviceCode": "dc", "userCode": "ABCD-2345", "verificationUri": "https://provider.example.com/authorize",
+                    "expiresAt": Date().addingTimeInterval(600).formatted(.iso8601), "intervalSeconds": 1,
+                ])
+            }
+            return ProviderFakeTransport.failure(428, "AUTHORIZATION_PENDING")
+        }
+        let directory = ProviderDirectory(store: ProviderAccountStore(storage: RemoteMemoryStorage()), cache: cache(),
+                                          transport: transport, defaults: defaults(), authenticator: nil)
+        let enrollment = ProviderEnrollment(directory: directory)
+        let mine = try XCTUnwrap(ProviderEndpoint("https://provider.example.com"))
+        let theirs = try XCTUnwrap(ProviderEndpoint("https://other.example.com"))
+
+        enrollment.ask(endpoint: mine) { _ in }
+        enrollment.ask(endpoint: theirs) { _ in }
+        XCTAssertEqual(enrollment.step, .confirming(host: "other.example.com"), "还没开始的确认换成新的")
+
+        enrollment.cancel()
+        enrollment.ask(endpoint: mine) { _ in }
+        enrollment.confirm()
+        try await poll { if case .awaitingApproval = enrollment.step { return true } else { return false } }
+        enrollment.ask(endpoint: theirs) { _ in XCTFail("没确认过的链接不该打开浏览器") }
+        guard case .awaitingApproval(_, _, let host, _) = enrollment.step else { return XCTFail("等批准的那一次被换掉了") }
+        XCTAssertEqual(host, "provider.example.com")
+        XCTAssertEqual(enrollment.endpoint, mine)
+        XCTAssertNil(enrollment.outcome, "也没被记成取消")
+        enrollment.cancel()
+    }
+
     func testOpeningAControllableTargetAsksOnceWithinTheGracePeriod() async throws {
         let (store, _) = try ProviderTestFixture.authorizedStore()
         let authenticator = FakeAuthenticator()
