@@ -115,7 +115,7 @@
 ```swift
 // 探测本机可用 RDMA 端口（无活跃端口或无 librdma 时返回空数组）
 func rdmaListPorts(reply: @escaping @Sendable (Data) -> Void)
-// 建立 RDMA 会话并返回本端 3 条 QP 的 GID[0]/LID/QPN/PSN
+// 建立 RDMA 会话并返回本端 3 条 QP 的 GID[0]/LID/QPN/PSN（现状见 §5.1：没有 rdmaBindSurface，接收端自建 surface 池）
 func rdmaPrepareSession(_ sessionID: String, deviceName: String, reply: @escaping @Sendable (Data?, String?) -> Void)
 // 收到对端 rdmaOffer 后推进 INIT -> RTR -> RTS
 func rdmaConnectSession(_ sessionID: String, peerOffer: Data, reply: @escaping @Sendable (String?) -> Void)
@@ -137,6 +137,82 @@ func rdmaCloseSession(_ sessionID: String)
   - 若对端是旧版本或 Mac App Store 沙盒版，握手不含 `rdma-raw-v1`，全程走 Phase 0 + Phase 1 原有路径。
 
 ---
+
+## 5. 现状（2026-12-16 审查后）
+
+### 5.1 已落地
+
+- **消息与能力**：75 `rdmaOffer` / 76 `rdmaReady` / 77 `rdmaWake` / 78 `rdmaTeardown` / 79–80 QP2 批量请求与回复，能力位 `rdma-raw-v1`。
+- **3 条 UC QP**（每口 max_qp = 3，所以一个口同时只能有一条会话）：QP0 控制 256 B（64 个预挂接收）；QP1 像素条带 1 MiB，
+  3 槽 credit 流水；QP2 大文件 1 MiB 块，64 B ACK 回 credit，两端各算「分块 SHA-256 再对摘要串做 SHA-256」。
+  §4.2 说的「QP0 上跑文件小 RPC」「QP2 选择性重传」没有做：QP2 出任何错就整体失败，上层回退 TCP。
+- **与 §4.3 的差别**：没有 `rdmaBindSurface`。接收端（主控端的辅助程序）自己按 (channel, slot) 建 IOSurface 池（40 格，
+  受 MR 预算 84 限制），收完一帧把 surface 经 XPC 交给 App。5K 整屏不再拆成 4 块子 surface，而是一块 surface 注册
+  1–5 段互相重叠 1 条带的 MR。
+- **线格式 v2**（`RDMA_CAP_WIRE_V2`，在 QP0 的 PING / PONG 标志里）：心跳包、ACK 状态位、「新 surface 先收全帧」都依赖它。
+  2043 及以前的版本没有这一位：新被控端探活收到旧 PONG 直接失败，新主控端收到旧 PING 不回 PONG，两端都回退 HEVC / TCP，
+  不会互相画乱。
+- **会话生命周期**（`RDMABridgeCore.c`）：除 shutdown / close 外的每个调用进出都计数。close 的顺序是：置 closed、唤醒所有条件变量 →
+  等在途调用归零（条件变量，不是定时睡眠）→ join 控制线程 → 三条 QP 进 ERR → 排空 CQ → 销毁 QP / CQ → 注销 MR →
+  释放 IOSurface 与内存 → PD → context。辅助程序里每条会话由一个句柄（`RDMASessionManager.RDMASessionHandle`）拥有：
+  调用期间一直持有句柄，关闭只做 shutdown，最后一个引用放掉时才真正 close，所以不会有调用拿着已经释放的会话。
+  **QP 进 ERR 后 Apple 驱动的行为没有实测过**：按标准 verbs，挂着的 WQE 会以 FLUSH_ERR 冲出、硬件不再碰对应内存；
+  就算驱动不冲，接下来的 destroy QP 也先于注销 MR。
+- **淘汰**：只在同一个口返回 ENOMEM、且本进程在这个口上有旧会话时，淘汰最旧的那条，并等它真正释放后再重试。
+  别的口上的会话不动。被淘汰的会话 shutdown 后，持有者阻塞中的接收 / 活性监听立即以错误返回，持有者随之拆除。
+  另一个进程（本机另一份辅助程序）占着名额时，只等 1.2 s 再试一次。
+- **端口选择**：GID[0] 是各自一侧的 Thunderbolt domain UUID，两端的值没有对应关系，查不出哪个口接着哪台 Mac，所以按顺序轮换。
+  被控端按自己活跃口的名字顺序逐个准备。探活失败就回 `rdmaReady(false)`，主控端按被控端的 GID 记下「下次换本机下一个口」
+  （`RemoteRDMAPortMemory`）。被控端看到主控端回到试过的组合，就换自己的下一个口。单口对单口只探活一次，最多 8 轮。
+- **唤醒与功耗**：只有数据（帧、条带 credit、ACK、输入）算活动，心跳 / PING / PONG 不算。控制线程的轮询分级是：
+  0–250 ms 纯自旋，250 ms–2 s 每 500 µs 醒一次，2–30 s 每 4 ms，之后每 10 ms；本机发帧或对端经 TCP 发来 `rdmaWake` 时立即回到自旋。
+  RTT 测量发两个 PING，两端各自旋 10 ms；激活时测一次，之后只在 2 s 内有画面时每秒测。
+  假 verbs 测试读数：空闲 3 s 加一次 RTT，整个进程约 40–50 ms CPU（ASan 构建）；旧实现每测一次 RTT，两端各纯自旋 250 ms。
+  深度空闲（> 30 s）时，如果 TCP 上的 `rdmaWake` 晚到，第一帧最多多等 10 ms（原来是 4 ms）。
+- **心跳（§4.4）**：两端控制线程在推流（2 s 内有数据）时每 100 ms、空闲时每 1 s 发一个心跳包，包里带自己的间隔；
+  对端按「宣告间隔 × 3 + 250 ms」判死：空闲约 3.25 s，推流约 0.55 s。间隔变了立刻发一个，免得对端按旧的短间隔误判。
+  判死后主控端的 `receive_frame`、被控端的 `receive_input`（被控端常驻的活性监听）报 ETIMEDOUT，Swift 侧拆除并发 78。
+- **画面正确性**：
+  - 双槽各自累积没收到的脏条带。
+  - 被新帧顶掉的那帧，脏区并进新帧。
+  - 接收端新建 surface（首次、换尺寸、池满淘汰）时，收到全帧之前不交给 App，ACK 里要求发全帧，发送端重置记账并立即按全帧补发。
+  - App 还在用的 surface（`IOSurfaceIsInUse`，CVPixelBuffer / 图层会递增 use count）不往上写：换一块，拷入旧内容后再收。
+    这一点依赖 CVPixelBuffer 跨进程递增 use count，要在真机上确认。
+  - 不再设 `IOSurfaceIsGlobal`。
+- **对端数值校验**：TCP 上来的 offer / 批量请求在 `RemoteRDMAPeerCheck` 一处校验。QP0 上的帧头、LZ4 条目、端点由 C 层校验：
+  `frame_begin_is_valid`、LZ4 条目的落点与长度不超出帧、`peer_endpoint_is_valid`。
+- **QP2**：两端都用 pread / pwrite，不再 mmap，所以文件被截断时只会报错，不会 SIGBUS。第一块数据 / 第一个 ACK 要在 3 s 内到。
+  主控端一次只跑一个传输，出过错后本会话不再走 QP2。被控端 uploadPrepare 后 5 s 等不到 finish 就撤销预挂。
+  传输状态 `isBulkTransferInFlight` 交给服务端判断能不能让出。
+  校验的含义是：两端对线上字节算的分块 SHA-256 一致、写入无错；不 fsync。
+- **测试**：`make test-rdma-core`（`scripts/rdma-core-test/`）用假 verbs 在一个进程里连两条会话，ASan+UBSan 与 TSan 各跑一遍。
+  覆盖：
+  - 并发关闭、关闭时有在途批量传输、收帧中途关闭（检查注销 MR 时没有挂着的接收）；
+  - 接收池满、被占用的 surface 不被改写；
+  - SHA 不一致、短包、错误 CQE；
+  - 恶意帧头与 LZ4 条目、非法端点、旧版本对端；
+  - ENOMEM 与指定口不回退；
+  - 心跳判死与不误判、空闲 CPU。
+
+  旧实现跑「在途批量传输时关闭」，ASan 报 heap-use-after-free；把释放顺序改回旧的，「收帧中途关闭」的用例会报违规和 UAF。
+
+### 5.2 还没做 / 要在真机上确认的
+
+- Phase 1 之外的方案项：QP0 文件小 RPC、QP2 选择性重传、诊断页显示当前走的网卡与 `rdma_enX` 线速。
+- QP 进 ERR 的冲刷行为、`IOSurfaceIsInUse` 跨进程语义：在两台真机上验证（见 5.3）。
+- 本机作为被控端（`uTermRemoteHost` 的辅助程序）和主控端（`uTerm` 的辅助程序）同时用同一个口：每口 3 条 QP 只够一条会话，
+  后来的那条 ENOMEM 后回退 HEVC。要支持双向同时 RDMA，得让一条会话不建 QP2（2 条 QP），这需要另行设计。
+
+### 5.3 真机验证清单（两台 Mac 雷电直连，Developer ID 构建）
+
+1. 开远程桌面、看日志「数据面已连通」。拔线：空闲时约 3–4 s、推流时 1 s 内看到「数据面已拆除」，画面继续以 HEVC 出、窗口不关。
+2. 空闲连接（不开桌面）放 1 分钟：活动监视器里两边的 uTermShellAgent CPU 接近 0（旧版约一核 25%）。
+3. 开 9 路以上窗口流，挨个切换、缩放：不出现黑块或残留条带（新 surface 先收全帧）。
+4. 快速滚动长文档：无撕裂、无错位条带（被占用的 surface 不覆写、脏区合并）。
+5. `utermctl mac-put` / `mac-get` 传 1 GB 文件：两边 SHA 一致。传到一半拔线，命令回退 TCP 完成，辅助进程不崩。
+6. 一台装 2043 旧版、一台装新版，互相连：两个方向都直接走 HEVC，日志里探活失败，画面正常。
+7. 一台 Mac 两个雷电口接两台 Mac：两条连接各自通（端口轮换），关掉其中一条不影响另一条。
+8. App 强退后马上重开、对端 Mac 重启、合盖休眠再开：RDMA 能重新连通，不出现 ENOMEM 卡死。
 
 ## 4. 安全与认证边界备忘
 
