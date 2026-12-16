@@ -53,6 +53,9 @@ final class RemoteHostAgentTests: XCTestCase {
             let appDefaults = UserDefaults(suiteName: appSuite)!
             settings = RemoteControlSettings(defaults: appDefaults)
             settings.isEnabled = true
+            // 固定端口不用默认的 42862：本机装着的正式版远控进程可能正在监听它，用例会读到「已被占用」。
+            customPort = Self.freeTCPPort()
+            settings.setCustomPort(customPort)
             appServer = RemoteHostServer(registry: registry,
                                          identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                          localName: "测试 Mac", localID: UUID(), advertises: false,
@@ -98,6 +101,28 @@ final class RemoteHostAgentTests: XCTestCase {
         }
 
         var agentServer: RemoteHostServer? { service.server }
+
+        /// 这套用例的固定端口（起服务前取的空闲端口）。
+        let customPort: UInt16
+
+        /// 让系统给一个此刻空闲的 TCP 端口（绑 0 号端口再读回来），随即放掉。
+        static func freeTCPPort() -> UInt16 {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { return 0 }
+            defer { close(fd) }
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = in_addr_t(0)
+            address.sin_port = 0
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let bound = withUnsafeMutablePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                    bind(fd, socketAddress, length) == 0 && getsockname(fd, socketAddress, &length) == 0
+                }
+            }
+            return bound ? UInt16(bigEndian: address.sin_port) : 0
+        }
 
         func tearDown() {
             bridge?.simulateAppTermination()
@@ -199,7 +224,7 @@ final class RemoteHostAgentTests: XCTestCase {
         let ready = await waitUntil { rig.appServer.customStatus == .listening }
         XCTAssertTrue(ready, "有配对过的设备就监听固定端口：\(String(describing: rig.appServer.customStatus))")
         XCTAssertNil(rig.appServer.knownPeer(id: id)?.allowsCustomAccess, "不靠逐台开关")
-        let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1"))
+        let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1:\(rig.customPort)"))
         let stale = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
         let client = RemoteMacClient(macName: "Mac", endpoint: stale, identity: phone, expectedPeer: host)
         client.localDeviceOverride = (id, "iPhone")
@@ -262,7 +287,7 @@ final class RemoteHostAgentTests: XCTestCase {
         let listening = await waitUntil { rig.appServer.customStatus == .listening }
         XCTAssertTrue(listening)
 
-        let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1"))
+        let endpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1:\(rig.customPort)"))
         let client = RemoteMacClient(macName: "Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
                                      identity: phone, expectedPeer: host)
         client.localDeviceOverride = (phoneID, "iPhone")
