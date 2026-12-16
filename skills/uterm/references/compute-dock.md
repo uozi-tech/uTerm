@@ -1,97 +1,99 @@
 # 雷电 RDMA 算力与存储底座（`workspace` / `offload` / `shard-test`）
 
-客户端定位、探活、门禁开关见 `SKILL.md`。当用户手边的 Mac（如 MacBook Pro）与另一台配对过的 Mac（如 Mac Studio）通过雷电线直连（80 Gbps RDMA，`7+ GB/s` 零拷贝文件直传）或局域网连接时，这组命令把那台 Mac 变成**即插即用的外挂算力与存储母舰**；**拔线下班离线时，`offload` 与 `shard-test` 均会 0 报错自动退回本机执行**，同一套指令在工位和外出时无缝通用。
+客户端定位、探活、门禁开关见 `SKILL.md`。当用户手边的 Mac 与另一台配对过的 Mac 通过雷电线直连（RDMA 零拷贝文件直传）或局域网连接时，这组命令把那台 Mac 当作外挂的算力与存储母舰用；**那台 Mac 不在线时，`offload` 与 `shard-test` 在本机执行同一条命令**（`offload --require-remote` 关掉这个回退）。
 
-也可以从终端环境变量快速识别：在 uTerm 打开的本机终端里默认带有 `UTERM_COMPUTE_DOCK=1`，本机存在活跃雷电 RDMA 端口时额外带有 `UTERM_RDMA_DEVICE`（如 `rdma_en2`）与 `UTERM_RDMA_GBPS`（如 `80`）。
+也可以从终端环境变量识别：在 uTerm 打开的本机终端里默认带有 `UTERM_COMPUTE_DOCK=1`，本机存在活跃雷电 RDMA 端口时额外带有 `UTERM_RDMA_DEVICE`（如 `rdma_en2`）与 `UTERM_RDMA_GBPS`（如 `80`）。
 
-对于检测到雷电 RDMA 激活的用户，`uTerm.app` 与 `utermctl` 会自动在已安装工具的全局规则文件（`~/.claude/CLAUDE.md`、`~/.gemini/GEMINI.md`、`~/.codex/AGENTS.md`）中幂等维护 `<!-- uterm-compute-dock -->` 受管段落（未启用过 RDMA 的普通 SSH 用户零写入）。用户也可随时手动查看、开启或退订自动维护：
+## 全局规则文件的自动维护
+
+一条远控连接确实走通雷电 RDMA 之后，`uTerm.app` 与 `utermctl` 会在用户**已经在用、且装了 uTerm 技能**的工具的全局规则文件（`~/.claude/CLAUDE.md`、`~/.gemini/GEMINI.md`、`~/.codex/AGENTS.md`）里维护一段 `<!-- uterm-compute-dock -->` … `<!-- /uterm-compute-dock -->` 受管段落：
+
+- 只改标记之间的内容，用户的其它规则与换行原样保留；内容没变不重写。
+- 工具目录不存在就不写，也不建目录；规则文件是符号链接时写到它指向的文件，链接保留。
+- 读不了、不是 UTF-8、或标记不成对（缺一个、重复）的文件一律不动，`--status` 里报 `blockMalformed`。
+- 只是两台 Mac 都有 RDMA 端口、从没连通过的用户不写。
+- 给另一台 Mac 写规则只发生在用户显式运行 `workspace init` 时，输出里会列出写了哪些文件、怎么退订。
 
 ```sh
 "$UTERMCTL" workspace agent-rules --status
 "$UTERMCTL" workspace agent-rules --enable
-"$UTERMCTL" workspace agent-rules --disable
+"$UTERMCTL" workspace agent-rules --disable   # 摘掉段落并记下退订：~/.local/bin/.uterm-no-agent-rules
 ```
 
-## 1. 先查看在线算力母舰状态
+## 1. 先查看在线的算力 Mac
 
 ```sh
 "$UTERMCTL" macs --format json
 "$UTERMCTL" workspace status
 ```
 
-- 不传 `-M/--mac` 时，所有算力底座命令都会**自动挑选最优在线母舰**（优先级：`rdmaActive == true` 且 `rdmaLinkGbps` 最高 → 已连接 → 局域网可达）。
-- 如果有多台配对 Mac 且要固定某一台，传 `-M <名字或 UUID>`。
+- 不传 `-M/--mac` 时自动挑最合适的那台（优先级：`rdmaActive == true` 且 `rdmaLinkGbps` 最高 → 已连接 → 局域网可达）。
+- 有多台配对 Mac 且要固定某一台，传 `-M <名字或 UUID>`。
 
-## 2. 双机工作区热镜像与规范路径对齐（`workspace`）
+## 2. 双机工作区镜像与规范路径（`workspace`）
 
-两台 Mac 的用户名大小写或家目录往往不同（例如 `/Users/Jacky` 与 `/Users/jacky`），直接同步会导致 Xcode / Swift / Clang 的绝对路径编译缓存全部失效。`workspace init` 会非破坏性地用 `/Users/Shared/Workspace/<org>/<repo>` 统一双机规范路径（本机建符号链接指向原仓库，**绝不移动原目录、不破坏现有 IDE 与 Git Worktrees**），并在母舰初始化共享缓存池 `/Users/Shared/Workspace/.uterm/cas-cache` 与 `.worktrees`。
+两台 Mac 的用户名往往不同（例如 `/Users/alice` 与 `/Users/Alice`），直接同步会让 Xcode / Swift / Clang 按绝对路径记的编译缓存全部失效。`workspace init` 把 `~/Workspace/<org>/<repo>` 对应到两台 Mac 上同一个规范路径 `/Users/Shared/Workspace/<org>/<repo>`（本机建一个指向原仓库的符号链接，**不移动原目录**），并在那台 Mac 上建共享编译缓存 `/Users/Shared/Workspace/.uterm/cas-cache` 与 `.worktrees`。
+
+**不在 `~/Workspace` 下的目录不会自动对应**（只拿目录名拼会让两个同名仓库撞进同一个远端目录、互相覆盖），要显式登记一次；登记过的工作区之后一直用登记的路径，两个工作区不能登记到同一个远端目录：
 
 ```sh
-# 首次纳管当前仓库（建立 /Users/Shared/Workspace/... 规范软链 + 母舰目录 + 首次增量对齐）
-"$UTERMCTL" workspace init
+"$UTERMCTL" workspace init                                   # ~/Workspace 下的仓库
+"$UTERMCTL" workspace init --remote-path /Users/Shared/Workspace/acme/app   # 其它位置的仓库
 
-# 毫秒级查看双机连接状态与待同步差异预览（4600+ 文件约 230 ms）
-"$UTERMCTL" workspace status
-
-# 执行一次三向增量热镜像（小文件合并走单次 UTB1 二进制批流，>= 1 MiB 大文件自动走 7+ GB/s RDMA QP2）
-"$UTERMCTL" workspace sync
-
-# 单向推送 / 单向拉取 / 仅预览
-"$UTERMCTL" workspace sync --direction up
-"$UTERMCTL" workspace sync --direction down
+"$UTERMCTL" workspace status          # 连接状态与待同步的变更预览
+"$UTERMCTL" workspace sync            # 一轮三向增量同步
+"$UTERMCTL" workspace sync --direction up|down
 "$UTERMCTL" workspace sync --dry-run
-
-# 常驻后台监听热镜像（拔线离线自动休眠等待，插线重连自动三向追平）
-"$UTERMCTL" workspace sync --watch
+"$UTERMCTL" workspace sync --watch    # 常驻：本地有变化就同步，拔线时等着
 ```
 
-- **默认跳过构建垃圾**：自动跳过 `.git`、`build`、`DerivedData`、`.build`、`node_modules`、`.claude/worktrees` 等产物目录，可用 `--exclude <glob>` 追加。
-- **零数据丢失冲突保护**：若双机离线期间同时修改了同一文件，胜出侧由 `--prefer local|remote`（默认 `local`）决定，**被覆盖侧的原始文件在覆盖前会自动完整归档到 `.uterm/conflicts/<timestamp>/`**。
+同步规则（数据安全）：
 
-## 3. 在算力母舰开辟独立 Agent Worktree 沙盒（`workspace spawn-agent`）
+- **不同步的**：`.git`（目录和 worktree 里的 `.git` 文件都不同步）、`build`、`DerivedData`、`.build`、`node_modules`、`.claude/worktrees` 等产物目录；`.env` 与 `.env.*`（`.env.example` 照常同步）；常见私钥与证书包（`id_rsa` / `id_ed25519` 等、`*.p12`、`*.pfx`、`*.p8`、`*.key`）—— `/Users/Shared` 对那台 Mac 上的其他账号可读。`--exclude <glob>` 追加。
+- **两边都改过的文件**按 `--prefer local|remote`（默认 `local`）保留一边，**另一边先完整备份到 `.uterm/conflicts/<时间>/`，备份没落盘就整轮停下**。`--direction up|down` 覆盖目标那边「上次同步之后改过」的文件前同样先备份。一边是目录、另一边是文件或链接的冲突直接停下，要手动处理。
+- **清单不完整就不同步**：那台 Mac 的清单被截断、或有目录读不了（`manifest_incomplete`），本机有目录读不了（`local_read_failed`），都整轮停下、两边不动；可以用 `--exclude` 排除读不了的目录。那台 Mac 上的 uTerm 版本太旧、不报告读失败时，不删本机文件（`manifest_unverified`）。
+- **一次删一大批默认拒绝**（`mass_delete_blocked`）：一边整个空了、或一次删掉的文件超过 20 个且超过三成。确认是有意的再加 `--allow-mass-delete`。
+- 删目录只删空目录，目录里没同步的内容（构建产物、嵌套仓库、`.env`）不跟着删。
+- 同步途中被改过的本地文件这一轮跳过（JSON 的 `workspace.skipped`），下一轮再对账，不会被那边的旧版盖掉。
 
-需要让后台 Agent 在母舰上独立跑长任务、多分支探索或全量回归测试，同时不污染你当前正在改的工作树时：
+## 3. 在算力 Mac 上开独立的 Agent Worktree（`workspace spawn-agent`）
 
 ```sh
 "$UTERMCTL" workspace spawn-agent --branch feat/bg-task
 "$UTERMCTL" workspace spawn-agent --branch feat/bg-task --command "xcodebuild test -scheme uTerm"
 ```
 
-它会自动先把当前工作区与 Git 对象同步到母舰规范仓库，再用 APFS 写时复制（`git worktree add -B <branch>`）在母舰 `/Users/Shared/Workspace/.worktrees/<repo>-<branch>` 秒级拉起独立工作树并可选执行命令，JSON 返回 `worktree.worktreePath`。
+先三向同步工作区（**有冲突就停下**，返回 `sync_conflict` 与冲突列表，先用 `workspace sync` 决定保留哪边），再把 Git 对象打包过去，用 `git worktree add -B <branch>` 在 `/Users/Shared/Workspace/.worktrees/<repo>-<branch>` 建工作树并可选执行命令，JSON 返回 `worktree.worktreePath`。命令的退出码非 0 时整条命令失败。
 
-## 4. 算力卸载与共享 LLVM CAS 编译缓存（`offload`）
-
-遇到重负载编译、归档或代码生成任务时，优先用 `offload` 把任务卸载到母舰执行：
+## 4. 算力卸载与共享编译缓存（`offload`）
 
 ```sh
-# 自动增量同步当前仓库 -> 在母舰执行构建（自动注入 Xcode 27+ LLVM CAS 共享缓存环境变量）
+# 先三向同步，再在那台 Mac 上执行；没有在线的算力 Mac 时在本机执行
 "$UTERMCTL" offload -- xcodebuild -project uTerm.xcodeproj -scheme uTerm -configuration Debug build
 
-# 构建完成后把指定远端产物经 7+ GB/s RDMA QP2 拉回本机对应相对路径（可重复传 --pull）
+# 成功后把那边的产物拉回本机同一个相对路径（可重复；只能是工作区里的相对路径，不能是 .、.. 或绝对路径）
 "$UTERMCTL" offload --pull build/Release/MyTool -- swift build -c release
 
-# 已由 --watch 常驻同步时跳过前置同步 / 强制要求远端在线（禁止回退本机）
-"$UTERMCTL" offload --no-sync -- make check-cli
-"$UTERMCTL" offload --require-remote -- make build
+"$UTERMCTL" offload --no-sync -- make check-cli      # 已由 --watch 常驻同步时跳过前置同步
+"$UTERMCTL" offload --require-remote -- make build   # 没有在线的算力 Mac 时报错，不在本机执行
+"$UTERMCTL" offload --require-rdma -- make build     # 只有雷电 RDMA 连通时才卸载，否则在本机执行
 ```
 
-- **共享编译缓存**：远端执行时默认自动注入 `COMPILATION_CACHE_ENABLE_CACHING=YES`、`COMPILATION_CACHE_CAS_PATH=/Users/Shared/Workspace/.uterm/cas-cache` 以及 `SWIFT_ENABLE_PREFIX_MAPPING=YES` / `CLANG_ENABLE_PREFIX_MAPPING=YES`（不想注入可加 `--no-cas`）。
-- **无缝离线回退**：拔线或母舰离线时（未传 `--require-remote`），自动退回本机直接执行同一条命令，JSON 响应中 `offload.mode` 为 `"local"`（在线卸载时为 `"remote"`）。
+- **前置同步有冲突就停下**（`sync_conflict`），命令不会交给那台 Mac，两边文件都不动。
+- **退出码**：那台 Mac 上的命令退出码非 0、被信号终止（`result.exitCode` 为空）或超时，`offload` 都以非 0 退出（`code` 为 `nonzero_exit` / `command_timeout`）。**命令一旦交给那台 Mac，不论成败都不会再在本机重跑**；只有一开始就找不到在线的算力 Mac 时才在本机执行，JSON 里 `offload.mode` 为 `"local"`（在那台 Mac 上执行时为 `"remote"`）。
+- **共享编译缓存**：执行时默认注入 `COMPILATION_CACHE_ENABLE_CACHING=YES`、`LLVM_CAS_PATH=/Users/Shared/Workspace/.uterm/cas-cache`、`SCCACHE_DIR=…/cas-cache-sccache`（在本机执行时指向 `~/Library/Caches/uTerm/cas-local`）；不想注入加 `--no-cas`。
+- `--pull` 的目录产物先解到旁边的临时目录、再整个换上去，失败时本机原来的那份还在。
 
-## 5. 双机算力叠加分片并行跑单测（`shard-test`）
+## 5. 双机分片并行跑单测（`shard-test`）
 
-跑大型 XCTest 测试套件时，`shard-test` 会扫描测试目录中的 `XCTestCase` 子类，结合 `~/.uterm/test-timings.json` 记录的历史真实耗时，用 LPT 贪心装箱按算力权重（默认母舰 `--remote-ratio 0.65` : 本机 `0.35`）切分为两个互不重叠的分片，**母舰与本机同时开跑**，跑完自动更新历史耗时表：
+扫描测试目录中的 `XCTestCase` 子类（类名以 `Tests` 结尾），按 `~/.uterm/test-timings.json` 里的历史耗时贪心装箱，按比例（默认远端 `--remote-ratio 0.65`）切成两个不重叠的分片，两台 Mac 同时跑：
 
 ```sh
-# 先预览分片计划（不实际执行测试）
 "$UTERMCTL" shard-test --scheme uTerm --dry-run
-
-# 双机并发执行全量 XCTest（默认按 65% 母舰 + 35% 本机切分）
-"$UTERMCTL" shard-test --project uTerm.xcodeproj --scheme uTerm --test-target uTermTests
-
-# 自定义算力比例（例如母舰承担 75%）
+"$UTERMCTL" shard-test --project uTerm.xcodeproj --scheme uTerm --test-target uTermTests --configuration Debug
 "$UTERMCTL" shard-test --scheme uTerm --remote-ratio 0.75
 ```
 
-- 若任一分片存在失败用例，命令返回非 0 退出码并在 JSON 的 `shards.remoteExitCode` / `shards.localExitCode` 及输出摘要中分别给出两边日志尾部，方便直接定位失败测试类。
-- 母舰离线时同样自动退回本机单机跑完整测试套件。
+- `--test-target` 与 `--target` 同义；`--configuration` 原样交给 `xcodebuild -configuration`。
+- 任一分片退出码非 0、超时，或**分到了测试类却一个用例都没跑**（`error: no_tests_executed`），整条命令以非 0 退出；`shards.remote` / `shards.local` 里各有退出码与日志尾部。
+- 前置同步有冲突就停下（`sync_conflict`）。那台 Mac 不在线时整套在本机运行。

@@ -16,13 +16,16 @@ import csv
 import datetime
 import fnmatch
 import hashlib
+import inspect
 import io
 import json
 import os
 import plistlib
 import re
 import shlex
+import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -1821,6 +1824,437 @@ TRANSLATIONS = {
         "標準輸入不是 UTF-8 文字",
         "標準入力が UTF-8 テキストではありません",
         "표준 입력이 UTF-8 텍스트가 아닙니다"),
+    # 雷电算力底座：workspace / offload / shard-test
+    "本机": (
+        "This Mac",
+        "本機",
+        "このMac",
+        "이 Mac"),
+    "双机分片测试通过：共 {count} 项，总耗时 {wall} ms（远端 {rms} ms ∥ 本机 {lms} ms）": (
+        "Sharded tests passed: {count} tests, {wall} ms total (remote {rms} ms ∥ local {lms} ms)",
+        "雙機分片測試通過：共 {count} 項，總耗時 {wall} ms（遠端 {rms} ms ∥ 本機 {lms} ms）",
+        "分割テストに成功しました：{count} 件、合計 {wall} ms（リモート {rms} ms ∥ ローカル {lms} ms）",
+        "분할 테스트 통과: {count}개, 총 {wall} ms(원격 {rms} ms ∥ 로컬 {lms} ms)"),
+    "双机分片测试失败：共 {count} 项（失败 {failed}），总耗时 {wall} ms（远端 {rms} ms ∥ 本机 {lms} ms）": (
+        "Sharded tests failed: {count} tests ({failed} failed), {wall} ms total (remote {rms} ms ∥ local {lms} ms)",
+        "雙機分片測試失敗：共 {count} 項（失敗 {failed}），總耗時 {wall} ms（遠端 {rms} ms ∥ 本機 {lms} ms）",
+        "分割テストに失敗しました：{count} 件（失敗 {failed}）、合計 {wall} ms（リモート {rms} ms ∥ ローカル {lms} ms）",
+        "분할 테스트 실패: {count}개(실패 {failed}), 총 {wall} ms(원격 {rms} ms ∥ 로컬 {lms} ms)"),
+    "登记工作区：对齐两台 Mac 上的路径并做第一次同步": (
+        "Register a workspace: align its path on both Macs and run the first sync",
+        "登記工作區：對齊兩台 Mac 上的路徑並進行第一次同步",
+        "ワークスペースを登録：2 台の Mac でパスをそろえ、最初の同期を行います",
+        "작업 공간 등록: 두 Mac의 경로를 맞추고 첫 동기화를 실행합니다"),
+    "本地工作区目录（默认当前目录）": (
+        "Local workspace directory (default: current directory)",
+        "本機工作區目錄（預設為目前目錄）",
+        "ローカルのワークスペースディレクトリ（既定は現在のディレクトリ）",
+        "로컬 작업 공간 디렉터리(기본값: 현재 디렉터리)"),
+    "算力 Mac（缺省自动挑雷电 RDMA 在线的那台）": (
+        "Compute Mac (default: the one online over Thunderbolt RDMA)",
+        "運算 Mac（預設自動挑選以雷電 RDMA 在線的那台）",
+        "コンピュート用 Mac（既定では Thunderbolt RDMA でオンラインの Mac を自動選択）",
+        "연산용 Mac(기본값: Thunderbolt RDMA로 온라인인 Mac 자동 선택)"),
+    "两台 Mac 共用的规范根目录": (
+        "Canonical root directory shared by both Macs",
+        "兩台 Mac 共用的規範根目錄",
+        "2 台の Mac で共通の正規ルートディレクトリ",
+        "두 Mac이 함께 쓰는 표준 루트 디렉터리"),
+    "那台 Mac 上的绝对路径；工作区不在 ~/Workspace 下时必须给": (
+        "Absolute path on the other Mac; required when the workspace is not under ~/Workspace",
+        "那台 Mac 上的絕對路徑；工作區不在 ~/Workspace 下時必須提供",
+        "相手の Mac 上の絶対パス。ワークスペースが ~/Workspace の下にない場合は必須",
+        "상대 Mac의 절대 경로. 작업 공간이 ~/Workspace 아래에 없으면 필수"),
+    "额外排除的通配符，可重复": (
+        "Additional glob to exclude; repeatable",
+        "額外排除的萬用字元，可重複",
+        "追加で除外するワイルドカード（複数指定可）",
+        "추가로 제외할 와일드카드, 여러 번 지정 가능"),
+    "三向增量同步（两边都改过的文件按 --prefer 保留一边，另一边先备份）": (
+        "Three-way incremental sync (files changed on both sides keep the --prefer side; the other is backed up first)",
+        "三向增量同步（兩邊都改過的檔案依 --prefer 保留一邊，另一邊先備份）",
+        "3 方向の差分同期（両側で変更されたファイルは --prefer の側を残し、もう一方は先にバックアップ）",
+        "3방향 증분 동기화(양쪽에서 바뀐 파일은 --prefer 쪽을 남기고 다른 쪽은 먼저 백업)"),
+    "算力 Mac": (
+        "Compute Mac",
+        "運算 Mac",
+        "コンピュート用 Mac",
+        "연산용 Mac"),
+    "同步方向（默认 auto 三向对账）": (
+        "Sync direction (default: auto, three-way reconcile)",
+        "同步方向（預設 auto 三向對帳）",
+        "同期の方向（既定は auto：3 方向の照合）",
+        "동기화 방향(기본값 auto: 3방향 대조)"),
+    "两边都改过时保留哪一边（另一边先备份到 .uterm/conflicts/）": (
+        "Which side to keep when both changed (the other is backed up to .uterm/conflicts/ first)",
+        "兩邊都改過時保留哪一邊（另一邊先備份到 .uterm/conflicts/）",
+        "両側で変更されたときに残す側（もう一方は先に .uterm/conflicts/ にバックアップ）",
+        "양쪽에서 바뀌었을 때 남길 쪽(다른 쪽은 먼저 .uterm/conflicts/에 백업)"),
+    "只预览变更与冲突，不落盘": (
+        "Only preview changes and conflicts; write nothing",
+        "只預覽變更與衝突，不寫入",
+        "変更と競合をプレビューするだけで、書き込みません",
+        "변경과 충돌만 미리 보고 아무것도 쓰지 않음"),
+    "允许一次删掉一大批文件（默认拒绝，防止一边被清空时连累另一边）": (
+        "Allow deleting a large batch of files at once (refused by default so an emptied side can't wipe the other)",
+        "允許一次刪除一大批檔案（預設拒絕，避免一邊被清空時連累另一邊）",
+        "一度に大量のファイルを削除することを許可（既定では拒否。片側が空になったときにもう一方を巻き込まないため）",
+        "한 번에 많은 파일 삭제 허용(기본값은 거부. 한쪽이 비워졌을 때 다른 쪽까지 지워지지 않도록)"),
+    "常驻监听本地变更并同步，拔线时自动等待": (
+        "Keep watching local changes and sync them; wait while unplugged",
+        "常駐監看本機變更並同步，拔線時自動等待",
+        "ローカルの変更を監視し続けて同期。ケーブルが外れている間は待機",
+        "로컬 변경을 계속 감시해 동기화하고, 케이블이 빠져 있으면 기다림"),
+    "--watch 轮询间隔秒数（默认 0.2）": (
+        "--watch polling interval in seconds (default 0.2)",
+        "--watch 輪詢間隔秒數（預設 0.2）",
+        "--watch のポーリング間隔（秒、既定 0.2）",
+        "--watch 폴링 간격(초, 기본값 0.2)"),
+    "查看工作区对应的算力 Mac、雷电 RDMA 速率与待同步的变更": (
+        "Show the workspace's compute Mac, Thunderbolt RDMA speed, and pending changes",
+        "查看工作區對應的運算 Mac、雷電 RDMA 速率與待同步的變更",
+        "ワークスペースのコンピュート用 Mac、Thunderbolt RDMA の速度、未同期の変更を表示",
+        "작업 공간의 연산용 Mac, Thunderbolt RDMA 속도, 동기화 대기 중인 변경 표시"),
+    "在算力 Mac 上开一个独立的 Git Worktree 给 Agent 用": (
+        "Create a separate Git worktree on the compute Mac for an agent",
+        "在運算 Mac 上開一個獨立的 Git Worktree 給 Agent 使用",
+        "コンピュート用 Mac に Agent 用の独立した Git Worktree を作成",
+        "연산용 Mac에 Agent용 독립 Git Worktree 만들기"),
+    "本地 Git 仓库路径（默认当前目录）": (
+        "Local Git repository path (default: current directory)",
+        "本機 Git 儲存庫路徑（預設為目前目錄）",
+        "ローカルの Git リポジトリのパス（既定は現在のディレクトリ）",
+        "로컬 Git 저장소 경로(기본값: 현재 디렉터리)"),
+    "要创建或切换到的分支名": (
+        "Branch to create or switch to",
+        "要建立或切換到的分支名稱",
+        "作成または切り替えるブランチ名",
+        "만들거나 전환할 브랜치 이름"),
+    "建好 Worktree 后在里面执行的命令": (
+        "Command to run inside the worktree once it is created",
+        "建立 Worktree 後在其中執行的指令",
+        "Worktree の作成後にその中で実行するコマンド",
+        "Worktree를 만든 뒤 그 안에서 실행할 명령"),
+    "查看、启用或停用对 CLAUDE.md / GEMINI.md / AGENTS.md 的自动维护": (
+        "Show, enable, or disable automatic upkeep of CLAUDE.md / GEMINI.md / AGENTS.md",
+        "查看、啟用或停用對 CLAUDE.md / GEMINI.md / AGENTS.md 的自動維護",
+        "CLAUDE.md / GEMINI.md / AGENTS.md の自動メンテナンスを表示・有効化・無効化",
+        "CLAUDE.md / GEMINI.md / AGENTS.md 자동 관리 보기, 켜기 또는 끄기"),
+    "查看各工具全局规则文件的受管状态（默认）": (
+        "Show the managed state of each tool's global rules file (default)",
+        "查看各工具全域規則檔的受管狀態（預設）",
+        "各ツールのグローバルルールファイルの管理状態を表示（既定）",
+        "각 도구 전역 규칙 파일의 관리 상태 표시(기본값)"),
+    "解除退订并立即写入或更新受管段落": (
+        "Opt back in and write or update the managed section now",
+        "解除退訂並立即寫入或更新受管段落",
+        "オプトアウトを解除し、管理セクションをすぐに書き込みまたは更新",
+        "자동 관리 해제를 취소하고 관리 섹션을 지금 쓰거나 업데이트"),
+    "摘除受管段落并记下退订（之后检测到 RDMA 也不再自动写入）": (
+        "Remove the managed section and opt out (no automatic writes even when RDMA is detected later)",
+        "移除受管段落並記下退訂（之後偵測到 RDMA 也不再自動寫入）",
+        "管理セクションを削除してオプトアウト（今後 RDMA を検出しても自動で書き込みません）",
+        "관리 섹션을 제거하고 자동 관리를 해제(이후 RDMA를 감지해도 자동으로 쓰지 않음)"),
+    "算力 Mac（缺省优先选雷电 RDMA 在线的那台）": (
+        "Compute Mac (default: prefers the one online over Thunderbolt RDMA)",
+        "運算 Mac（預設優先選以雷電 RDMA 在線的那台）",
+        "コンピュート用 Mac（既定では Thunderbolt RDMA でオンラインの Mac を優先）",
+        "연산용 Mac(기본값: Thunderbolt RDMA로 온라인인 Mac 우선)"),
+    "项目工作目录（默认当前目录）": (
+        "Project working directory (default: current directory)",
+        "專案工作目錄（預設為目前目錄）",
+        "プロジェクトの作業ディレクトリ（既定は現在のディレクトリ）",
+        "프로젝트 작업 디렉터리(기본값: 현재 디렉터리)"),
+    "命令成功后拉回本机的相对路径（文件或目录），可重复": (
+        "Relative path (file or directory) to bring back to this Mac after the command succeeds; repeatable",
+        "指令成功後拉回本機的相對路徑（檔案或目錄），可重複",
+        "コマンド成功後にこの Mac へ取り戻す相対パス（ファイルまたはディレクトリ、複数指定可）",
+        "명령이 성공한 뒤 이 Mac으로 가져올 상대 경로(파일 또는 디렉터리), 여러 번 지정 가능"),
+    "跳过执行前的增量同步": (
+        "Skip the incremental sync before running",
+        "略過執行前的增量同步",
+        "実行前の差分同期をスキップ",
+        "실행 전 증분 동기화 건너뛰기"),
+    "不注入共享编译缓存的环境变量": (
+        "Don't inject the shared compilation cache environment variables",
+        "不注入共享編譯快取的環境變數",
+        "共有コンパイルキャッシュの環境変数を注入しない",
+        "공유 컴파일 캐시 환경 변수를 주입하지 않음"),
+    "只有雷电 RDMA 连通时才卸载，否则在本机执行": (
+        "Offload only when Thunderbolt RDMA is connected; otherwise run on this Mac",
+        "只有雷電 RDMA 連通時才卸載，否則在本機執行",
+        "Thunderbolt RDMA が接続されているときだけオフロードし、それ以外はこの Mac で実行",
+        "Thunderbolt RDMA가 연결된 경우에만 오프로드하고, 아니면 이 Mac에서 실행"),
+    "没有在线的算力 Mac 时直接报错，不在本机执行": (
+        "Fail when no compute Mac is online instead of running on this Mac",
+        "沒有在線的運算 Mac 時直接報錯，不在本機執行",
+        "オンラインのコンピュート用 Mac がないときはエラーにし、この Mac では実行しない",
+        "온라인인 연산용 Mac이 없으면 이 Mac에서 실행하지 않고 오류를 반환"),
+    "远端静默超时（秒），默认 300": (
+        "Remote idle timeout in seconds, default 300",
+        "遠端靜默逾時（秒），預設 300",
+        "リモートの無出力タイムアウト（秒）、既定 300",
+        "원격 무응답 제한 시간(초), 기본값 300"),
+    "远端总时长上限（秒），默认 7200": (
+        "Remote total duration limit in seconds, default 7200",
+        "遠端總時長上限（秒），預設 7200",
+        "リモートの合計時間の上限（秒）、既定 7200",
+        "원격 총 실행 시간 한도(초), 기본값 7200"),
+    "要执行的整串 shell 命令": (
+        "Whole shell command to run",
+        "要執行的整串 shell 指令",
+        "実行するシェルコマンド全体",
+        "실행할 셸 명령 전체"),
+    "算力 Mac（离线时整套在本机运行）": (
+        "Compute Mac (when offline, the whole suite runs on this Mac)",
+        "運算 Mac（離線時整套在本機執行）",
+        "コンピュート用 Mac（オフライン時はすべてこの Mac で実行）",
+        "연산용 Mac(오프라인이면 전체를 이 Mac에서 실행)"),
+    "工程根目录（默认当前目录）": (
+        "Project root directory (default: current directory)",
+        "專案根目錄（預設為目前目錄）",
+        "プロジェクトのルートディレクトリ（既定は現在のディレクトリ）",
+        "프로젝트 루트 디렉터리(기본값: 현재 디렉터리)"),
+    ".xcodeproj 路径（缺省自动探测当前目录）": (
+        ".xcodeproj path (default: detected in the current directory)",
+        ".xcodeproj 路徑（預設自動偵測目前目錄）",
+        ".xcodeproj のパス（既定では現在のディレクトリから自動検出）",
+        ".xcodeproj 경로(기본값: 현재 디렉터리에서 자동 감지)"),
+    "Xcode Scheme 名（默认 uTerm）": (
+        "Xcode scheme name (default uTerm)",
+        "Xcode Scheme 名稱（預設 uTerm）",
+        "Xcode のスキーム名（既定 uTerm）",
+        "Xcode 스킴 이름(기본값 uTerm)"),
+    "xcodebuild 的 -configuration（缺省用 Scheme 的设置）": (
+        "-configuration for xcodebuild (default: the scheme's setting)",
+        "xcodebuild 的 -configuration（預設使用 Scheme 的設定）",
+        "xcodebuild の -configuration（既定はスキームの設定）",
+        "xcodebuild의 -configuration(기본값: 스킴 설정)"),
+    "测试 Target 名与目录（默认 uTermTests）": (
+        "Test target name and directory (default uTermTests)",
+        "測試 Target 名稱與目錄（預設 uTermTests）",
+        "テストターゲット名とディレクトリ（既定 uTermTests）",
+        "테스트 타깃 이름과 디렉터리(기본값 uTermTests)"),
+    "xcodebuild 的 -destination": (
+        "-destination for xcodebuild",
+        "xcodebuild 的 -destination",
+        "xcodebuild の -destination",
+        "xcodebuild의 -destination"),
+    "分给远端的测试耗时比例（0..1，默认 0.65）": (
+        "Share of test time assigned to the remote Mac (0..1, default 0.65)",
+        "分給遠端的測試耗時比例（0..1，預設 0.65）",
+        "リモートに割り当てるテスト時間の比率（0..1、既定 0.65）",
+        "원격 Mac에 배정할 테스트 시간 비율(0..1, 기본값 0.65)"),
+    "只跑这些测试类（如 RemoteMacDesktopTests），可重复": (
+        "Only run these test classes (e.g. RemoteMacDesktopTests); repeatable",
+        "只執行這些測試類別（如 RemoteMacDesktopTests），可重複",
+        "これらのテストクラスだけを実行（例：RemoteMacDesktopTests、複数指定可）",
+        "이 테스트 클래스만 실행(예: RemoteMacDesktopTests), 여러 번 지정 가능"),
+    "只打印分片计划，不执行测试": (
+        "Only print the shard plan; don't run tests",
+        "只列出分片計畫，不執行測試",
+        "分割計画を表示するだけで、テストは実行しない",
+        "분할 계획만 출력하고 테스트는 실행하지 않음"),
+    "离线（只用本机）": (
+        "Offline (this Mac only)",
+        "離線（只用本機）",
+        "オフライン（この Mac のみ）",
+        "오프라인(이 Mac만 사용)"),
+    "那台 Mac 上的命令失败（退出码 {code}），不会在本机重跑": (
+        "The command failed on the other Mac (exit code {code}); it won't be re-run on this Mac",
+        "那台 Mac 上的指令失敗（結束代碼 {code}），不會在本機重新執行",
+        "相手の Mac でコマンドが失敗しました（終了コード {code}）。この Mac では再実行しません",
+        "상대 Mac에서 명령이 실패했습니다(종료 코드 {code}). 이 Mac에서 다시 실행하지 않습니다"),
+    "工作区已同步（推 {push} · 拉 {pull} · 冲突 {conflicts}，耗时 {ms} ms）": (
+        "Workspace synced (pushed {push} · pulled {pull} · conflicts {conflicts}, {ms} ms)",
+        "工作區已同步（推送 {push} · 拉取 {pull} · 衝突 {conflicts}，耗時 {ms} ms）",
+        "ワークスペースを同期しました（送信 {push} · 取得 {pull} · 競合 {conflicts}、{ms} ms）",
+        "작업 공간 동기화 완료(보냄 {push} · 받음 {pull} · 충돌 {conflicts}, {ms} ms)"),
+    "没有找到在线的算力 Mac（确认雷电或局域网连着，或用 -M 指定）": (
+        "No compute Mac is online (check the Thunderbolt or local network connection, or pick one with -M)",
+        "沒有找到在線的運算 Mac（確認雷電或區域網路已連線，或用 -M 指定）",
+        "オンラインのコンピュート用 Mac が見つかりません（Thunderbolt かローカルネットワークの接続を確認するか、-M で指定）",
+        "온라인인 연산용 Mac이 없습니다(Thunderbolt 또는 로컬 네트워크 연결을 확인하거나 -M으로 지정)"),
+    "已停用并摘除受管段落（已记下退订）": (
+        "Disabled and removed the managed section (opted out)",
+        "已停用並移除受管段落（已記下退訂）",
+        "無効にして管理セクションを削除しました（オプトアウト済み）",
+        "자동 관리를 끄고 관리 섹션을 제거했습니다(해제 기록됨)"),
+    "算力 Mac 不在线，没法在那边建 Agent Worktree": (
+        "The compute Mac is offline, so the agent worktree can't be created there",
+        "運算 Mac 不在線，無法在那邊建立 Agent Worktree",
+        "コンピュート用 Mac がオフラインのため、Agent Worktree を作成できません",
+        "연산용 Mac이 오프라인이라 Agent Worktree를 만들 수 없습니다"),
+    "未知的 workspace 子命令：{action}": (
+        "Unknown workspace subcommand: {action}",
+        "未知的 workspace 子指令：{action}",
+        "不明な workspace サブコマンド：{action}",
+        "알 수 없는 workspace 하위 명령: {action}"),
+    "无（被信号终止）": (
+        "none (killed by a signal)",
+        "無（被訊號終止）",
+        "なし（シグナルで終了）",
+        "없음(시그널로 종료됨)"),
+    "没有在线的算力 Mac，且指定了 --require-remote：不在本机执行": (
+        "No compute Mac is online and --require-remote was given, so nothing was run on this Mac",
+        "沒有在線的運算 Mac，且指定了 --require-remote：不在本機執行",
+        "オンラインのコンピュート用 Mac がなく、--require-remote が指定されているため、この Mac では実行しません",
+        "온라인인 연산용 Mac이 없고 --require-remote가 지정되어 이 Mac에서 실행하지 않았습니다"),
+    "没有找到 .xcodeproj，请用 --project 指定": (
+        "No .xcodeproj found; specify one with --project",
+        "沒有找到 .xcodeproj，請用 --project 指定",
+        ".xcodeproj が見つかりません。--project で指定してください",
+        ".xcodeproj를 찾지 못했습니다. --project로 지정하세요"),
+    "{path} 不在 ~/Workspace 下，没法自动对应到另一台 Mac 上的路径。先运行 `utermctl workspace init --remote-path <那台 Mac 上的绝对路径>` 登记一次": (
+        "{path} is not under ~/Workspace, so it can't be mapped to a path on the other Mac automatically. Register it once with `utermctl workspace init --remote-path <absolute path on that Mac>`",
+        "{path} 不在 ~/Workspace 下，無法自動對應到另一台 Mac 上的路徑。請先執行 `utermctl workspace init --remote-path <那台 Mac 上的絕對路徑>` 登記一次",
+        "{path} は ~/Workspace の下にないため、相手の Mac 上のパスに自動で対応付けられません。`utermctl workspace init --remote-path <相手の Mac 上の絶対パス>` で一度登録してください",
+        "{path}은(는) ~/Workspace 아래에 없어 상대 Mac의 경로에 자동으로 대응할 수 없습니다. `utermctl workspace init --remote-path <상대 Mac의 절대 경로>`로 한 번 등록하세요"),
+    "本地工作区目录不存在：{path}": (
+        "Local workspace directory doesn't exist: {path}",
+        "本機工作區目錄不存在：{path}",
+        "ローカルのワークスペースディレクトリが存在しません：{path}",
+        "로컬 작업 공간 디렉터리가 없습니다: {path}"),
+    "本机有目录读不了，这一轮不同步（避免把读不到的文件当成已删除）：{paths}": (
+        "Some directories on this Mac can't be read, so this round didn't sync (unreadable files must not be treated as deleted): {paths}",
+        "本機有目錄無法讀取，這一輪不同步（避免把讀不到的檔案當成已刪除）：{paths}",
+        "この Mac に読み取れないディレクトリがあるため、今回は同期しません（読めないファイルを削除済みとみなさないため）：{paths}",
+        "이 Mac에 읽을 수 없는 디렉터리가 있어 이번에는 동기화하지 않았습니다(읽지 못한 파일을 삭제된 것으로 보지 않기 위해): {paths}"),
+    "预览：推 {push} · 拉 {pull} · 远端删 {rdel} · 本机删 {ldel} · 冲突 {conflicts}": (
+        "Preview: push {push} · pull {pull} · delete remote {rdel} · delete local {ldel} · conflicts {conflicts}",
+        "預覽：推送 {push} · 拉取 {pull} · 刪除遠端 {rdel} · 刪除本機 {ldel} · 衝突 {conflicts}",
+        "プレビュー：送信 {push} · 取得 {pull} · リモート削除 {rdel} · ローカル削除 {ldel} · 競合 {conflicts}",
+        "미리 보기: 보냄 {push} · 받음 {pull} · 원격 삭제 {rdel} · 로컬 삭제 {ldel} · 충돌 {conflicts}"),
+    "有目录和文件互相顶替的冲突，已停下、两边都没动，请手动处理后再同步：{paths}": (
+        "A directory and a file replaced each other on the two sides. Stopped without changing either side; resolve it by hand and sync again: {paths}",
+        "有目錄和檔案互相取代的衝突，已停止、兩邊都沒動，請手動處理後再同步：{paths}",
+        "ディレクトリとファイルが入れ替わる競合があるため、どちらも変更せずに停止しました。手動で解決してから再同期してください：{paths}",
+        "디렉터리와 파일이 서로 바뀐 충돌이 있어 양쪽 모두 변경하지 않고 멈췄습니다. 직접 해결한 뒤 다시 동기화하세요: {paths}"),
+    "两台 Mac 上有 {count} 个文件都改过，已停下、两边都没动。先运行 `utermctl workspace sync` 决定保留哪一边（--prefer local|remote，被覆盖的一边会先备份）：{paths}": (
+        "{count} files changed on both Macs. Stopped without changing either side. Run `utermctl workspace sync` first to choose which side to keep (--prefer local|remote; the overwritten side is backed up first): {paths}",
+        "兩台 Mac 上有 {count} 個檔案都改過，已停止、兩邊都沒動。請先執行 `utermctl workspace sync` 決定保留哪一邊（--prefer local|remote，被覆蓋的一邊會先備份）：{paths}",
+        "両方の Mac で変更されたファイルが {count} 件あるため、どちらも変更せずに停止しました。先に `utermctl workspace sync` を実行して残す側を選んでください（--prefer local|remote。上書きされる側は先にバックアップされます）：{paths}",
+        "두 Mac에서 모두 바뀐 파일이 {count}개 있어 양쪽 모두 변경하지 않고 멈췄습니다. 먼저 `utermctl workspace sync`를 실행해 남길 쪽을 정하세요(--prefer local|remote, 덮어쓰이는 쪽은 먼저 백업됨): {paths}"),
+    "这一轮要删掉本机 {local} 个、那台 Mac 上 {remote} 个文件，数量异常，已停下、两边都没动。确认无误后加 --allow-mass-delete 再运行 `utermctl workspace sync`": (
+        "This round would delete {local} files on this Mac and {remote} on the other Mac, which looks wrong. Stopped without changing either side. If it's intended, run `utermctl workspace sync` again with --allow-mass-delete",
+        "這一輪要刪除本機 {local} 個、那台 Mac 上 {remote} 個檔案，數量異常，已停止、兩邊都沒動。確認無誤後加上 --allow-mass-delete 再執行 `utermctl workspace sync`",
+        "今回はこの Mac で {local} 件、相手の Mac で {remote} 件のファイルを削除することになり、数が異常なため、どちらも変更せずに停止しました。意図どおりなら --allow-mass-delete を付けて `utermctl workspace sync` を再実行してください",
+        "이번에 이 Mac에서 {local}개, 상대 Mac에서 {remote}개 파일을 삭제하게 되어 수가 비정상적이므로 양쪽 모두 변경하지 않고 멈췄습니다. 의도한 것이면 --allow-mass-delete를 붙여 `utermctl workspace sync`를 다시 실행하세요"),
+    "这些路径在本机要穿过符号链接或越出工作区，没有拉取：{paths}": (
+        "These paths would go through a symbolic link or leave the workspace on this Mac, so they weren't pulled: {paths}",
+        "這些路徑在本機要穿過符號連結或超出工作區，沒有拉取：{paths}",
+        "これらのパスはこの Mac でシンボリックリンクを通るかワークスペースの外に出るため、取得しませんでした：{paths}",
+        "이 경로들은 이 Mac에서 심볼릭 링크를 거치거나 작업 공간을 벗어나므로 가져오지 않았습니다: {paths}"),
+    "已启用全局规则自动维护（{count} 个工具已写入）": (
+        "Automatic upkeep of global rules enabled ({count} tools written)",
+        "已啟用全域規則自動維護（{count} 個工具已寫入）",
+        "グローバルルールの自動メンテナンスを有効にしました（{count} 個のツールに書き込み済み）",
+        "전역 규칙 자동 관리를 켰습니다({count}개 도구에 기록됨)"),
+    "已退订自动维护": (
+        "Opted out of automatic upkeep",
+        "已退訂自動維護",
+        "自動メンテナンスはオプトアウト済みです",
+        "자동 관리가 해제되어 있습니다"),
+    "在线（{mac}{speed}）": (
+        "Online ({mac}{speed})",
+        "在線（{mac}{speed}）",
+        "オンライン（{mac}{speed}）",
+        "온라인({mac}{speed})"),
+    "算力 Mac 不在线，这次没有同步（本机照常可用）": (
+        "The compute Mac is offline, so nothing was synced (this Mac works as usual)",
+        "運算 Mac 不在線，這次沒有同步（本機照常可用）",
+        "コンピュート用 Mac がオフラインのため、今回は同期しませんでした（この Mac は通常どおり使えます）",
+        "연산용 Mac이 오프라인이라 이번에는 동기화하지 않았습니다(이 Mac은 평소대로 사용 가능)"),
+    "--pull 只能是工作区里的相对路径（不能是 .、..、绝对路径，也不能穿过符号链接）：{path}": (
+        "--pull must be a relative path inside the workspace (not ., .., an absolute path, or through a symbolic link): {path}",
+        "--pull 只能是工作區裡的相對路徑（不能是 .、..、絕對路徑，也不能穿過符號連結）：{path}",
+        "--pull にはワークスペース内の相対パスだけを指定できます（.、..、絶対パス、シンボリックリンク経由は不可）：{path}",
+        "--pull에는 작업 공간 안의 상대 경로만 쓸 수 있습니다(., .., 절대 경로, 심볼릭 링크 경유는 불가): {path}"),
+    "在本机执行完（退出码 {code}，{ms} ms）": (
+        "Ran on this Mac (exit code {code}, {ms} ms)",
+        "已在本機執行完（結束代碼 {code}，{ms} ms）",
+        "この Mac で実行しました（終了コード {code}、{ms} ms）",
+        "이 Mac에서 실행했습니다(종료 코드 {code}, {ms} ms)"),
+    "在 {path} 下没有找到任何 XCTestCase 测试类": (
+        "No XCTestCase test classes found under {path}",
+        "在 {path} 下沒有找到任何 XCTestCase 測試類別",
+        "{path} の下に XCTestCase のテストクラスが見つかりません",
+        "{path} 아래에서 XCTestCase 테스트 클래스를 찾지 못했습니다"),
+    "分片计划：远端 {rn} 个类（权重 {rw:.2f}s）· 本机 {ln} 个类（权重 {lw:.2f}s）": (
+        "Shard plan: remote {rn} classes (weight {rw:.2f}s) · local {ln} classes (weight {lw:.2f}s)",
+        "分片計畫：遠端 {rn} 個類別（權重 {rw:.2f}s）· 本機 {ln} 個類別（權重 {lw:.2f}s）",
+        "分割計画：リモート {rn} クラス（重み {rw:.2f}s）· ローカル {ln} クラス（重み {lw:.2f}s）",
+        "분할 계획: 원격 {rn}개 클래스(가중치 {rw:.2f}s) · 로컬 {ln}개 클래스(가중치 {lw:.2f}s)"),
+    "那台 Mac 上的清单不完整（被截断或有目录读不了），这一轮不同步，两边都没动。可以用 --exclude 排除读不了的目录：{paths}": (
+        "The file list from the other Mac is incomplete (truncated or some directories are unreadable), so this round didn't sync and neither side changed. You can skip unreadable directories with --exclude: {paths}",
+        "那台 Mac 上的清單不完整（被截斷或有目錄無法讀取），這一輪不同步，兩邊都沒動。可以用 --exclude 排除無法讀取的目錄：{paths}",
+        "相手の Mac のファイル一覧が不完全なため（切り詰められたか読み取れないディレクトリがある）、今回は同期せず、どちらも変更していません。読み取れないディレクトリは --exclude で除外できます：{paths}",
+        "상대 Mac의 파일 목록이 불완전해(잘렸거나 읽을 수 없는 디렉터리가 있음) 이번에는 동기화하지 않았고 양쪽 모두 변경하지 않았습니다. 읽을 수 없는 디렉터리는 --exclude로 제외할 수 있습니다: {paths}"),
+    "那台 Mac 上的 uTerm 版本不会报告读不了的目录，没法确认这些文件真的被删了，已停下、两边都没动。请把那台 Mac 上的 uTerm 更新到最新版本：{paths}": (
+        "The uTerm version on the other Mac doesn't report unreadable directories, so these files can't be confirmed as deleted. Stopped without changing either side. Update uTerm on that Mac to the latest version: {paths}",
+        "那台 Mac 上的 uTerm 版本不會回報無法讀取的目錄，無法確認這些檔案真的被刪除了，已停止、兩邊都沒動。請把那台 Mac 上的 uTerm 更新到最新版本：{paths}",
+        "相手の Mac の uTerm は読み取れないディレクトリを報告しないバージョンのため、これらのファイルが本当に削除されたか確認できず、どちらも変更せずに停止しました。相手の Mac の uTerm を最新バージョンにアップデートしてください：{paths}",
+        "상대 Mac의 uTerm 버전은 읽을 수 없는 디렉터리를 보고하지 않아 이 파일들이 정말 삭제됐는지 확인할 수 없으므로 양쪽 모두 변경하지 않고 멈췄습니다. 상대 Mac의 uTerm을 최신 버전으로 업데이트하세요: {paths}"),
+    "规范路径已存在且指向别的目录：{path}": (
+        "The canonical path already exists and points to a different directory: {path}",
+        "規範路徑已存在且指向別的目錄：{path}",
+        "正規パスはすでに存在し、別のディレクトリを指しています：{path}",
+        "표준 경로가 이미 있고 다른 디렉터리를 가리킵니다: {path}"),
+    "在那台 Mac 上建目录失败：{output}": (
+        "Couldn't create the directories on the other Mac: {output}",
+        "在那台 Mac 上建立目錄失敗：{output}",
+        "相手の Mac でディレクトリを作成できませんでした：{output}",
+        "상대 Mac에서 디렉터리를 만들지 못했습니다: {output}"),
+    "这些文件没有动（读不了、不是 UTF-8 或标记不成对）：{paths}": (
+        "These files were left untouched (unreadable, not UTF-8, or with unpaired markers): {paths}",
+        "這些檔案沒有更動（無法讀取、不是 UTF-8 或標記不成對）：{paths}",
+        "これらのファイルは変更していません（読み取れない、UTF-8 ではない、またはマーカーが対になっていない）：{paths}",
+        "이 파일들은 건드리지 않았습니다(읽을 수 없거나, UTF-8이 아니거나, 표시가 짝이 맞지 않음): {paths}"),
+    "本机的 {path} 是目录，那台 Mac 上是文件，没有覆盖": (
+        "{path} is a directory on this Mac but a file on the other Mac, so it wasn't overwritten",
+        "本機的 {path} 是目錄，那台 Mac 上是檔案，沒有覆蓋",
+        "この Mac の {path} はディレクトリですが、相手の Mac ではファイルのため、上書きしませんでした",
+        "이 Mac의 {path}은(는) 디렉터리인데 상대 Mac에서는 파일이라 덮어쓰지 않았습니다"),
+    "备份 {path} 没成功，已停下、两边都没动": (
+        "Couldn't back up {path}. Stopped without changing either side",
+        "備份 {path} 沒有成功，已停止、兩邊都沒動",
+        "{path} をバックアップできなかったため、どちらも変更せずに停止しました",
+        "{path}을(를) 백업하지 못해 양쪽 모두 변경하지 않고 멈췄습니다"),
+    "--remote-path 必须是那台 Mac 上的绝对路径：{path}": (
+        "--remote-path must be an absolute path on the other Mac: {path}",
+        "--remote-path 必須是那台 Mac 上的絕對路徑：{path}",
+        "--remote-path には相手の Mac 上の絶対パスを指定してください：{path}",
+        "--remote-path는 상대 Mac의 절대 경로여야 합니다: {path}"),
+    "那台 Mac 上的 {remote} 已经登记给了 {local}，两个工作区不能共用一个远端目录。用 --remote-path 换一个": (
+        "{remote} on the other Mac is already registered to {local}; two workspaces can't share one remote directory. Pick another with --remote-path",
+        "那台 Mac 上的 {remote} 已經登記給了 {local}，兩個工作區不能共用一個遠端目錄。請用 --remote-path 換一個",
+        "相手の Mac の {remote} はすでに {local} に登録されています。2 つのワークスペースで 1 つのリモートディレクトリは共有できません。--remote-path で別の場所を指定してください",
+        "상대 Mac의 {remote}은(는) 이미 {local}에 등록되어 있습니다. 두 작업 공간이 원격 디렉터리 하나를 함께 쓸 수 없으니 --remote-path로 다른 곳을 지정하세요"),
+    "已在 {mac} 的 {files} 里加入 uTerm 算力底座的说明段落。不想要的话，在那台 Mac 上运行 `utermctl workspace agent-rules --disable`，或建一个空文件 ~/.local/bin/.uterm-no-agent-rules": (
+        "Added a uTerm compute dock section to {files} on {mac}. To undo, run `utermctl workspace agent-rules --disable` on that Mac, or create an empty file ~/.local/bin/.uterm-no-agent-rules",
+        "已在 {mac} 的 {files} 裡加入 uTerm 運算底座的說明段落。不想要的話，請在那台 Mac 上執行 `utermctl workspace agent-rules --disable`，或建立一個空檔案 ~/.local/bin/.uterm-no-agent-rules",
+        "{mac} の {files} に uTerm コンピュートドックの説明セクションを追加しました。不要な場合は、その Mac で `utermctl workspace agent-rules --disable` を実行するか、空のファイル ~/.local/bin/.uterm-no-agent-rules を作成してください",
+        "{mac}의 {files}에 uTerm 연산 도크 안내 섹션을 추가했습니다. 원하지 않으면 그 Mac에서 `utermctl workspace agent-rules --disable`을 실행하거나 빈 파일 ~/.local/bin/.uterm-no-agent-rules를 만드세요"),
+    "自动维护已就绪（{count} 个工具已写入）": (
+        "Automatic upkeep is ready ({count} tools written)",
+        "自動維護已就緒（{count} 個工具已寫入）",
+        "自動メンテナンスの準備ができています（{count} 個のツールに書き込み済み）",
+        "자동 관리 준비됨({count}개 도구에 기록됨)"),
+    "解包后没有找到 {path}": (
+        "{path} wasn't found after unpacking",
+        "解開後沒有找到 {path}",
+        "展開後に {path} が見つかりません",
+        "압축을 푼 뒤 {path}을(를) 찾지 못했습니다"),
+    "git bundle 失败：{output}": (
+        "git bundle failed: {output}",
+        "git bundle 失敗：{output}",
+        "git bundle に失敗しました：{output}",
+        "git bundle 실패: {output}"),
+    "在那台 Mac 上导入 Git 对象失败：{output}": (
+        "Couldn't import the Git objects on the other Mac: {output}",
+        "在那台 Mac 上匯入 Git 物件失敗：{output}",
+        "相手の Mac で Git オブジェクトを取り込めませんでした：{output}",
+        "상대 Mac에서 Git 객체를 가져오지 못했습니다: {output}"),
 }
 
 
@@ -4582,7 +5016,18 @@ def render(response, fmt, args):
 
 
 # ---------------------------------------------------------------------------
-# 雷电 5 跨机算力底座：workspace（租约热镜像 + Worktree 沙箱池）/ offload / shard-test
+# 雷电跨机算力底座：workspace（三向增量镜像 + Agent Worktree）/ offload / shard-test
+#
+# 同步的数据安全底线（改这一段之前先读）：
+# - 基线只记「这一轮确实两边一致」的条目：传过去的记传输那一刻的快照，没动成的沿用旧基线。
+#   不能在同步结束后重扫本地当基线 —— 同步途中保存的改动会被当成「已同步」，下一轮被远端的旧版盖掉，
+#   途中新建的文件下一轮被删。
+# - 任何一边的清单不完整（截断、有目录读不了）就整轮停下，不删、不覆盖。
+# - 覆盖或删除「上次同步之后改过」的文件之前，先备份到 `.uterm/conflicts/<时间>/`，备份没落盘就停。
+# - 动本地文件前再核一次它还是扫描时的样子，变了就跳过这一条（下一轮再对账）。
+# - 删目录只删空目录，目录里没同步的内容（构建产物、嵌套仓库、.env）不跟着删。
+# - 一次删一大批、或者一边整个空了，默认拒绝（`--allow-mass-delete` 放行）。
+# - `.git`（不论是目录还是 worktree 的 `.git` 文件）、`.env*`（`.env.example` 除外）、常见私钥两边都不同步。
 # ---------------------------------------------------------------------------
 
 WORKSPACE_SKIP_DIRS = frozenset({
@@ -4590,12 +5035,24 @@ WORKSPACE_SKIP_DIRS = frozenset({
     "Pods", "__pycache__", ".venv", "venv", ".gradle", ".next", "dist", "target", ".cache",
     ".uterm", ".uterm-sync",
 })
+# 名字就说明是密钥 / 凭据的文件：两边都不同步（母舰的 /Users/Shared 对那台 Mac 上的其他账号可读）。
+WORKSPACE_SECRET_NAMES = frozenset({
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
+})
+WORKSPACE_SECRET_GLOBS = ("*.p12", "*.pfx", "*.p8", "*.key")
+WORKSPACE_ENV_KEEP = frozenset({".env.example"})
+WORKSPACE_DEFAULT_CANONICAL_ROOT = "/Users/Shared/Workspace"
+# 一次删掉超过这么多个文件、且超过基线文件数的这个比例，就要 `--allow-mass-delete`。
+WORKSPACE_MASS_DELETE_MIN = 20
+WORKSPACE_MASS_DELETE_RATIO = 0.3
+
 UTB1_MAGIC = b"UTB1"
 UTB1_OP_WRITE = 1
 UTB1_OP_MKDIR = 2
 UTB1_OP_REMOVE = 3
 UTB1_OP_SYMLINK = 4
-BATCH_SMALL_FILE_LIMIT = 1024 * 1024      # >= 1 MiB 单文件走 6.5+ GB/s RDMA QP2 v2 直传
+UTB1_OP_RMDIR = 5          # 只删空目录；非空就留着
+BATCH_SMALL_FILE_LIMIT = 1024 * 1024      # >= 1 MiB 单文件单独走 mac-put（雷电直连时走 RDMA）
 BATCH_STREAM_MAX_BYTES = 1800 * 1024      # 单次 batchApply 未压缩流上限（LZFSE 压后远小于 4 MiB）
 
 
@@ -4605,77 +5062,86 @@ def build_compute_dock_parser(sub, shared):
     ws_sub = ws.add_subparsers(dest="workspace_action", required=True)
 
     p = ws_sub.add_parser("init", parents=[shared],
-                          help="初始化双机规范化工作区 (/Users/Shared/Workspace) 与首次同步")
-    p.add_argument("local", nargs="?", default=".", help="本地工作区目录（默认当前目录）")
-    p.add_argument("--mac", "-M", help="目标算力母舰 Mac（缺省自动选雷电 RDMA 在线的配对 Mac）")
-    p.add_argument("--canonical-root", default="/Users/Shared/Workspace", help="双机统一的规范化根目录")
-    p.add_argument("--exclude", action="append", default=[], help="额外排除的通配符，可重复")
+                          help=_("登记工作区：对齐两台 Mac 上的路径并做第一次同步"))
+    p.add_argument("local", nargs="?", default=".", help=_("本地工作区目录（默认当前目录）"))
+    p.add_argument("--mac", "-M", help=_("算力 Mac（缺省自动挑雷电 RDMA 在线的那台）"))
+    p.add_argument("--canonical-root", default=WORKSPACE_DEFAULT_CANONICAL_ROOT,
+                   help=_("两台 Mac 共用的规范根目录"))
+    p.add_argument("--remote-path",
+                   help=_("那台 Mac 上的绝对路径；工作区不在 ~/Workspace 下时必须给"))
+    p.add_argument("--exclude", action="append", default=[], help=_("额外排除的通配符，可重复"))
 
     p = ws_sub.add_parser("sync", parents=[shared],
-                          help="执行租约制三向增量对账同步（双端冲突零丢失自动归档）")
-    p.add_argument("local", nargs="?", default=".", help="本地工作区目录（默认当前目录）")
-    p.add_argument("--mac", "-M", help="目标算力母舰 Mac")
+                          help=_("三向增量同步（两边都改过的文件按 --prefer 保留一边，另一边先备份）"))
+    p.add_argument("local", nargs="?", default=".", help=_("本地工作区目录（默认当前目录）"))
+    p.add_argument("--mac", "-M", help=_("算力 Mac"))
     p.add_argument("--direction", choices=("auto", "up", "down"), default="auto",
-                   help="同步方向（默认 auto 三向对账）")
+                   help=_("同步方向（默认 auto 三向对账）"))
     p.add_argument("--prefer", choices=("local", "remote"), default="local",
-                   help="双端同改冲突时保留哪一侧（另一侧自动归档至 .uterm/conflicts/）")
-    p.add_argument("--exclude", action="append", default=[], help="额外排除的通配符，可重复")
-    p.add_argument("--dry-run", action="store_true", help="仅对账预览变更与冲突，不落盘")
-    p.add_argument("--watch", action="store_true", help="常驻监听变更并毫秒级热镜像，拔线自动挂起")
-    p.add_argument("--interval", type=float, default=0.2, help="--watch 轮询间隔秒数（默认 0.2）")
+                   help=_("两边都改过时保留哪一边（另一边先备份到 .uterm/conflicts/）"))
+    p.add_argument("--exclude", action="append", default=[], help=_("额外排除的通配符，可重复"))
+    p.add_argument("--dry-run", action="store_true", help=_("只预览变更与冲突，不落盘"))
+    p.add_argument("--allow-mass-delete", action="store_true",
+                   help=_("允许一次删掉一大批文件（默认拒绝，防止一边被清空时连累另一边）"))
+    p.add_argument("--watch", action="store_true", help=_("常驻监听本地变更并同步，拔线时自动等待"))
+    p.add_argument("--interval", type=float, default=0.2, help=_("--watch 轮询间隔秒数（默认 0.2）"))
 
     p = ws_sub.add_parser("status", parents=[shared],
-                          help="查看当前工作区的配对母舰、雷电 RDMA 速率与待同步状态")
-    p.add_argument("local", nargs="?", default=".", help="本地工作区目录（默认当前目录）")
-    p.add_argument("--mac", "-M", help="目标算力母舰 Mac")
+                          help=_("查看工作区对应的算力 Mac、雷电 RDMA 速率与待同步的变更"))
+    p.add_argument("local", nargs="?", default=".", help=_("本地工作区目录（默认当前目录）"))
+    p.add_argument("--mac", "-M", help=_("算力 Mac"))
 
     p = ws_sub.add_parser("spawn-agent", parents=[shared],
-                          help="在母舰上基于 APFS 写时复制秒开独立 Git Worktree 沙箱")
-    p.add_argument("--repo", default=".", help="本地 Git 仓库路径（默认当前目录）")
-    p.add_argument("--mac", "-M", help="目标算力母舰 Mac")
-    p.add_argument("--branch", "-b", required=True, help="为该 Agent 任务创建或切换的分支名")
-    p.add_argument("--command", "-c", help="创建 Worktree 后立即在沙箱内执行的命令")
+                          help=_("在算力 Mac 上开一个独立的 Git Worktree 给 Agent 用"))
+    p.add_argument("--repo", default=".", help=_("本地 Git 仓库路径（默认当前目录）"))
+    p.add_argument("--mac", "-M", help=_("算力 Mac"))
+    p.add_argument("--branch", "-b", required=True, help=_("要创建或切换到的分支名"))
+    p.add_argument("--command", "-c", help=_("建好 Worktree 后在里面执行的命令"))
 
     p = ws_sub.add_parser("agent-rules", parents=[shared],
-                          help="查看、启用或停用雷电 RDMA 算力底座对 CLAUDE.md / GEMINI.md / AGENTS.md 的自动维护")
+                          help=_("查看、启用或停用对 CLAUDE.md / GEMINI.md / AGENTS.md 的自动维护"))
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--status", action="store_const", dest="rules_mode", const="status",
-                      help="查看各 AI 工具全局规则文件的受管状态（默认）")
+                      help=_("查看各工具全局规则文件的受管状态（默认）"))
     mode.add_argument("--enable", action="store_const", dest="rules_mode", const="enable",
-                      help="解除退订并立即写入/更新受管规则段落")
+                      help=_("解除退订并立即写入或更新受管段落"))
     mode.add_argument("--disable", action="store_const", dest="rules_mode", const="disable",
-                      help="摘除受管规则段落并记下退订哨兵（后续检测到 RDMA 也不再自动写入）")
+                      help=_("摘除受管段落并记下退订（之后检测到 RDMA 也不再自动写入）"))
     p.set_defaults(rules_mode="status")
 
     p = sub.add_parser("offload", parents=[shared],
                        help=_("雷电在位感知的算力卸载（在线走远端 Mac + 共享 CAS 缓存，拔线自动本机执行）"))
-    p.add_argument("--mac", "-M", help="目标算力母舰 Mac（缺省优先选雷电 RDMA 在线的 Mac）")
-    p.add_argument("--dir", default=".", help="项目工作目录（默认当前目录）")
+    p.add_argument("--mac", "-M", help=_("算力 Mac（缺省优先选雷电 RDMA 在线的那台）"))
+    p.add_argument("--dir", default=".", help=_("项目工作目录（默认当前目录）"))
     p.add_argument("--pull", action="append", default=[],
-                   help="执行成功后经 RDMA 拉回本机的相对路径（文件或目录），可重复")
-    p.add_argument("--no-sync", action="store_true", help="跳过执行前的增量源码同步")
+                   help=_("命令成功后拉回本机的相对路径（文件或目录），可重复"))
+    p.add_argument("--no-sync", action="store_true", help=_("跳过执行前的增量同步"))
     p.add_argument("--no-cas", dest="cas", action="store_false", default=True,
-                   help="不自动注入 Xcode 27+ LLVM CAS 编译缓存环境变量")
+                   help=_("不注入共享编译缓存的环境变量"))
     p.add_argument("--require-rdma", action="store_true",
-                   help="仅当雷电 RDMA 激活时才卸载，否则直接走本机")
-    p.add_argument("--timeout", type=int, default=300, help="远端静默超时（秒），默认 300")
-    p.add_argument("--max-duration", type=int, default=7200, help="远端总时长上限（秒），默认 7200")
-    p.add_argument("--command", "-c", help="要执行的整串 shell 命令")
-    p.add_argument("argv", nargs="*", help="-- 之后的命令与参数")
+                   help=_("只有雷电 RDMA 连通时才卸载，否则在本机执行"))
+    p.add_argument("--require-remote", action="store_true",
+                   help=_("没有在线的算力 Mac 时直接报错，不在本机执行"))
+    p.add_argument("--timeout", type=int, default=300, help=_("远端静默超时（秒），默认 300"))
+    p.add_argument("--max-duration", type=int, default=7200, help=_("远端总时长上限（秒），默认 7200"))
+    p.add_argument("--command", "-c", help=_("要执行的整串 shell 命令"))
+    p.add_argument("argv", nargs="*", help=_("-- 之后的命令与参数"))
 
     p = sub.add_parser("shard-test", parents=[shared],
                        help=_("双机按历史耗时权重并联分片运行 XCTest 测试套件"))
-    p.add_argument("--mac", "-M", help="目标算力母舰 Mac（拔线离线时自动退回本机全量运行）")
-    p.add_argument("--dir", default=".", help="工程根目录（默认当前目录）")
-    p.add_argument("--project", help=".xcodeproj 路径（缺省自动探测当前目录）")
-    p.add_argument("--scheme", default="uTerm", help="Xcode Scheme 名（默认 uTerm）")
-    p.add_argument("--target", default="uTermTests", help="测试 Target 名与目录（默认 uTermTests）")
-    p.add_argument("--destination", default="platform=macOS,arch=arm64", help="xcodebuild destination")
+    p.add_argument("--mac", "-M", help=_("算力 Mac（离线时整套在本机运行）"))
+    p.add_argument("--dir", default=".", help=_("工程根目录（默认当前目录）"))
+    p.add_argument("--project", help=_(".xcodeproj 路径（缺省自动探测当前目录）"))
+    p.add_argument("--scheme", default="uTerm", help=_("Xcode Scheme 名（默认 uTerm）"))
+    p.add_argument("--configuration", help=_("xcodebuild 的 -configuration（缺省用 Scheme 的设置）"))
+    p.add_argument("--target", "--test-target", dest="target", default="uTermTests",
+                   help=_("测试 Target 名与目录（默认 uTermTests）"))
+    p.add_argument("--destination", default="platform=macOS,arch=arm64", help=_("xcodebuild 的 -destination"))
     p.add_argument("--remote-ratio", type=float, default=0.65,
-                   help="分配给远端母舰的测试耗时权重比例（0..1，默认 0.65）")
+                   help=_("分给远端的测试耗时比例（0..1，默认 0.65）"))
     p.add_argument("--only", action="append", default=[],
-                   help="限定参与分片的 TestClass（如 RemoteMacDesktopTests），可重复")
-    p.add_argument("--dry-run", action="store_true", help="仅打印双机分片计划与预计权重，不执行测试")
+                   help=_("只跑这些测试类（如 RemoteMacDesktopTests），可重复"))
+    p.add_argument("--dry-run", action="store_true", help=_("只打印分片计划，不执行测试"))
 
 
 def uterm_state_dir():
@@ -4697,47 +5163,79 @@ def save_json_atomic(path, obj):
     tmp = "%s.tmp-%d" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(obj, handle, ensure_ascii=False, indent=2, sort_keys=True)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, path)
 
 
-def canonical_workspace_path(local_dir, canonical_root="/Users/Shared/Workspace"):
-    """把 `/Users/Jacky/Workspace/foo/bar` 或 `/Users/jacky/Workspace/foo/bar` 统一映射为
-    `/Users/Shared/Workspace/foo/bar`，彻底消除双机用户名大小写差异导致的编译缓存失配。"""
+def canonical_workspace_path(local_dir, canonical_root=WORKSPACE_DEFAULT_CANONICAL_ROOT):
+    """把 `/Users/alice/Workspace/foo/bar` 或 `/Users/Alice/Workspace/foo/bar` 统一映射为
+    `<规范根>/foo/bar`，消除两台 Mac 用户名不同导致的编译缓存失配。
+
+    不在 `~/Workspace` 下、也不在规范根下的目录映射不出来，回 None：只拿目录名去拼会让两个同名仓库
+    撞进同一个远端目录、互相覆盖。这种目录要 `workspace init --remote-path` 显式登记。"""
     abs_local = os.path.abspath(os.path.expanduser(local_dir))
     norm_root = canonical_root.rstrip("/")
     if abs_local == norm_root or abs_local.startswith(norm_root + "/"):
         return abs_local
     m = re.match(r"^/Users/[^/]+/Workspace(?:/(.*))?$", abs_local)
-    if m:
-        rel = m.group(1) or ""
-        return (norm_root + "/" + rel).rstrip("/") if rel else norm_root
-    return norm_root + "/" + os.path.basename(abs_local)
+    if m and m.group(1):
+        return norm_root + "/" + m.group(1).rstrip("/")
+    return None
 
 
 def workspace_registry_path():
     return os.path.join(uterm_state_dir(), "workspaces.json")
 
 
-def resolve_registered_workspace(local_dir):
-    abs_local = os.path.abspath(os.path.expanduser(local_dir))
+def load_workspace_registry():
     reg = load_json_file(workspace_registry_path(), {"workspaces": []})
+    entries = reg.get("workspaces") if isinstance(reg, dict) else None
+    return [e for e in (entries or []) if isinstance(e, dict) and e.get("localPath") and e.get("canonicalPath")]
+
+
+def resolve_registered_workspace(local_dir):
+    """(登记项, 本地绝对路径, 远端路径)。登记过的用登记的路径；没登记的按 ~/Workspace 自动映射，
+    映射不出来时远端路径是 None（调用方用 `require_remote_path` 报错）。"""
+    abs_local = os.path.abspath(os.path.expanduser(local_dir))
     best = None
-    for entry in reg.get("workspaces") or []:
-        root = entry.get("localPath") or ""
+    for entry in load_workspace_registry():
+        root = entry["localPath"]
         if abs_local == root or abs_local.startswith(root.rstrip("/") + "/"):
-            if best is None or len(root) > len(best.get("localPath") or ""):
+            if best is None or len(root) > len(best["localPath"]):
                 best = entry
     if best:
         rel = os.path.relpath(abs_local, best["localPath"])
         rel = "" if rel == "." else rel.replace(os.sep, "/")
         remote = best["canonicalPath"].rstrip("/") + ("/" + rel if rel else "")
         return best, abs_local, remote
-    canonical = canonical_workspace_path(abs_local)
-    return None, abs_local, canonical
+    return None, abs_local, canonical_workspace_path(abs_local)
+
+
+def require_remote_path(local_dir, remote_dir):
+    if not remote_dir:
+        fail(_("{path} 不在 ~/Workspace 下，没法自动对应到另一台 Mac 上的路径。先运行 "
+               "`utermctl workspace init --remote-path <那台 Mac 上的绝对路径>` 登记一次").format(path=local_dir))
+    return remote_dir
+
+
+_AGENT_RULES_AUTO_DONE = False
+
+
+def maybe_auto_reconcile_agent_rules(macs):
+    """一个进程只做一次（`--watch` 每 0.2 秒探一次母舰，不能每次都去读写规则文件）。"""
+    global _AGENT_RULES_AUTO_DONE
+    if _AGENT_RULES_AUTO_DONE:
+        return
+    _AGENT_RULES_AUTO_DONE = True
+    try:
+        auto_reconcile_rdma_agent_rules(macs)
+    except Exception:      # noqa: BLE001 —— 规则文件维护出任何问题都不能挡住正事
+        pass
 
 
 def discover_compute_mac(preferred=None, require_rdma=False):
-    """非破坏性探测可用的算力母舰 Mac；uTerm 未启动或已拔线离线时静默返回 None。"""
+    """非破坏性探测可用的算力 Mac；uTerm 未启动或已拔线离线时静默返回 None。"""
     try:
         resp = send_request(new_request("macs"))
     except SystemExit:
@@ -4750,7 +5248,7 @@ def discover_compute_mac(preferred=None, require_rdma=False):
             if (m.get("role") or "host") == "host"]
     if not macs:
         return None
-    auto_reconcile_rdma_agent_rules(macs)
+    maybe_auto_reconcile_agent_rules(macs)
 
     chosen = None
     if preferred:
@@ -4784,32 +5282,61 @@ def discover_compute_mac(preferred=None, require_rdma=False):
     return chosen
 
 
-def encode_utb1_batches(ops, max_bytes=BATCH_STREAM_MAX_BYTES):
-    """将批操作打包为 1..N 个 `UTB1` 二进制流（与 Swift `RemoteFileBatchCodec` 严格对齐）。
-    每项 op 为 `(kind_u8, rel_path, mode_u32, mtime_ns_i64, payload_bytes)`。"""
-    batches = []
+def iter_utb1_batches(ops, max_bytes=BATCH_STREAM_MAX_BYTES):
+    """把批操作打包成 1..N 个 `UTB1` 二进制流（与 Swift `RemoteFileBatchCodec` 严格对齐），
+    逐批产出 `(流, 这一批里的下标)`。每项 op 为 `(kind_u8, rel_path, mode_u32, mtime_ns_i64, payload_bytes)`。"""
     cur_records = []
+    cur_indices = []
     cur_bytes = 8
-
-    for kind, rel_path, mode, mtime_ns, payload in ops:
+    for index, (kind, rel_path, mode, mtime_ns, payload) in enumerate(ops):
         p_bytes = rel_path.encode("utf-8")
         data = payload or b""
         rec = (struct.pack(">BIqH", int(kind), int(mode) & 0o7777, int(mtime_ns), len(p_bytes))
                + p_bytes + struct.pack(">I", len(data)) + data)
         if cur_records and cur_bytes + len(rec) > max_bytes:
-            batches.append(UTB1_MAGIC + struct.pack(">I", len(cur_records)) + b"".join(cur_records))
-            cur_records = []
-            cur_bytes = 8
+            yield UTB1_MAGIC + struct.pack(">I", len(cur_records)) + b"".join(cur_records), cur_indices
+            cur_records, cur_indices, cur_bytes = [], [], 8
         cur_records.append(rec)
+        cur_indices.append(index)
         cur_bytes += len(rec)
-
     if cur_records:
-        batches.append(UTB1_MAGIC + struct.pack(">I", len(cur_records)) + b"".join(cur_records))
-    return batches
+        yield UTB1_MAGIC + struct.pack(">I", len(cur_records)) + b"".join(cur_records), cur_indices
 
 
-def scan_local_workspace_manifest(root, exclude_patterns=None):
-    """扫描本地工作树，返回 `{rel_path: {"k": "f"|"d"|"l", "s": size, "t": mtime_ns, "m": mode, "l": link}}`。"""
+def encode_utb1_batches(ops, max_bytes=BATCH_STREAM_MAX_BYTES):
+    return [blob for blob, _indices in iter_utb1_batches(ops, max_bytes)]
+
+
+def workspace_secret_name(name):
+    if name == ".env" or (name.startswith(".env.") and name not in WORKSPACE_ENV_KEEP):
+        return True
+    if name in WORKSPACE_SECRET_NAMES:
+        return True
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in WORKSPACE_SECRET_GLOBS)
+
+
+def workspace_sync_ignored(rel, item):
+    """两边的清单（还有基线）都按这一条过滤 —— 必须对称：只滤一边，另一边就会被当成「删了」。"""
+    name = rel.rsplit("/", 1)[-1]
+    if name == ".git":
+        # worktree 里的 `.git` 是一个指向本机路径的文件，镜像过去那边的 git 全坏。
+        return True
+    if (item or {}).get("k") == "d":
+        return False
+    return workspace_secret_name(name)
+
+
+def filter_sync_map(entries):
+    if not isinstance(entries, dict):
+        return {}
+    return {rel: item for rel, item in entries.items()
+            if isinstance(item, dict) and not workspace_sync_ignored(rel, item)}
+
+
+def scan_local_workspace_manifest(root, exclude_patterns=None, unreadable=None):
+    """扫描本地工作树，返回 `{rel_path: {"k": "f"|"d"|"l", "s": size, "t": mtime_ns, "m": mode, "l": link}}`。
+
+    读不了的目录记进 `unreadable`（给了的话）：调用方据此整轮停下，不能把读不到的文件当成删了。"""
     entries = {}
     if not os.path.isdir(root):
         return entries
@@ -4824,9 +5351,11 @@ def scan_local_workspace_manifest(root, exclude_patterns=None):
         try:
             names = sorted(os.listdir(abs_dir))
         except OSError:
+            if unreadable is not None:
+                unreadable.append(rel_prefix or ".")
             return
         for name in names:
-            if name.startswith(".uterm-"):
+            if name.startswith(".uterm-") or name == ".git":
                 continue
             rel = name if not rel_prefix else rel_prefix + "/" + name
             if rel == ".claude/worktrees" or is_excluded(rel, name):
@@ -4838,18 +5367,20 @@ def scan_local_workspace_manifest(root, exclude_patterns=None):
                 continue
             mode = st.st_mode & 0o7777
             mtime_ns = int(st.st_mtime_ns)
-            if os.path.islink(full):
+            if stat.S_ISLNK(st.st_mode):
                 try:
                     target = os.readlink(full)
                 except OSError:
+                    if unreadable is not None:
+                        unreadable.append(rel)
                     continue
                 entries[rel] = {"k": "l", "s": int(st.st_size), "t": mtime_ns, "m": mode, "l": target}
-            elif os.path.isdir(full):
+            elif stat.S_ISDIR(st.st_mode):
                 if name in WORKSPACE_SKIP_DIRS:
                     continue
                 entries[rel] = {"k": "d", "s": 0, "t": mtime_ns, "m": mode}
                 walk_dir(full, rel)
-            elif os.path.isfile(full):
+            elif stat.S_ISREG(st.st_mode):
                 entries[rel] = {"k": "f", "s": int(st.st_size), "t": mtime_ns, "m": mode}
 
     walk_dir(root, "")
@@ -4857,7 +5388,10 @@ def scan_local_workspace_manifest(root, exclude_patterns=None):
 
 
 def fetch_remote_workspace_manifest(mac_id, remote_root, exclude_patterns=None):
-    """单次 LZFSE 压缩 RPC 拉取远端整棵工作区清单；目录不存在时返回 `({}, True, None)`。"""
+    """拉远端整棵工作区清单，返回 `(清单, 远端目录不存在, 清单可信, 失败响应)`。
+
+    清单被截断、或那边报了读不了的目录，直接回失败（这一轮不同步）。那边没回 `unreadable` 字段
+    （不会报告读失败的版本）时「清单可信」为 False：调用方据此不删本地文件。"""
     mac_arg = {"target": mac_id}
     if exclude_patterns:
         mac_arg["exclude"] = list(exclude_patterns)
@@ -4866,12 +5400,23 @@ def fetch_remote_workspace_manifest(mac_id, remote_root, exclude_patterns=None):
         resp = send_with_retry(lambda previous: send_request(req, fd=tmp.fileno()))
         if not resp.get("ok"):
             if resp.get("code") == "file_not_found":
-                return {}, True, None
-            return None, False, resp
+                return {}, True, True, None
+            return None, False, False, resp
         tmp.seek(0)
         raw = tmp.read().decode("utf-8", "replace")
+    payload = resp.get("mac") or {}
+    unreadable = payload.get("unreadable")
+    if payload.get("truncated") or unreadable:
+        return None, False, False, {
+            "id": None, "ok": False, "code": "manifest_incomplete",
+            "message": _("那台 Mac 上的清单不完整（被截断或有目录读不了），这一轮不同步，两边都没动。"
+                         "可以用 --exclude 排除读不了的目录：{paths}").format(
+                             paths=", ".join((unreadable or [])[:10]) or "-"),
+            "workspace": {"remotePath": remote_root, "truncated": bool(payload.get("truncated")),
+                          "unreadableRemote": unreadable or []},
+        }
     if not raw:
-        raw = ((resp.get("mac") or {}).get("text")) or ""
+        raw = payload.get("text") or ""
     manifest = {}
     for line in raw.splitlines():
         line = line.strip()
@@ -4886,7 +5431,7 @@ def fetch_remote_workspace_manifest(mac_id, remote_root, exclude_patterns=None):
         if rec.get("h") is not None:
             item["h"] = rec["h"]
         manifest[rel] = item
-    return manifest, False, None
+    return manifest, False, unreadable is not None, None
 
 
 def entry_same(a, b):
@@ -4950,7 +5495,7 @@ def compute_three_way_plan(local_map, remote_map, base_map, direction="auto", pr
             else:
                 plan["pull"].append(rel)
         else:
-            # 双边离线同时改了同一路径（或首次无基线且双边内容不同）
+            # 两边都改了同一路径（或没有基线且两边内容不同）
             if loc is not None and rem is not None and loc.get("k") == "d" and rem.get("k") == "d":
                 continue
             plan["conflicts"].append({"path": rel, "winner": prefer,
@@ -4973,19 +5518,90 @@ def manifest_cache_path(local_dir, mac_id, remote_root):
     return os.path.join(uterm_state_dir(), "manifests", key + ".json")
 
 
-def mac_put_single_file(mac_id, local_file, remote_file):
-    st = os.stat(local_file)
+def load_workspace_base(path):
+    cached = load_json_file(path, {})
+    entries = cached.get("entries") if isinstance(cached, dict) else None
+    return filter_sync_map(entries if isinstance(entries, dict) else {})
+
+
+def local_entry_now(full):
+    """按扫描时的口径读一个本地条目；不存在回 None。"""
+    try:
+        st = os.lstat(full)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return {"k": "?"}
+    if stat.S_ISLNK(st.st_mode):
+        try:
+            return {"k": "l", "l": os.readlink(full)}
+        except OSError:
+            return {"k": "?"}
+    if stat.S_ISDIR(st.st_mode):
+        return {"k": "d"}
+    if stat.S_ISREG(st.st_mode):
+        return {"k": "f", "s": int(st.st_size), "t": int(st.st_mtime_ns)}
+    return {"k": "?"}
+
+
+def local_unchanged(full, snapshot):
+    """本地这一条还是不是扫描时的样子（动它之前核一次：途中被改过就跳过，下一轮再对账）。"""
+    now = local_entry_now(full)
+    if snapshot is None:
+        return now is None
+    if now is None or now.get("k") != snapshot.get("k"):
+        return False
+    if now["k"] == "d":
+        return True
+    if now["k"] == "l":
+        return now.get("l") == snapshot.get("l")
+    return now["s"] == int(snapshot.get("s") or 0) and now["t"] == int(snapshot.get("t") or 0)
+
+
+def local_path_contained(local_dir, rel):
+    """`rel` 是工作区里的普通相对路径，且已存在的每一级父目录都不是符号链接（否则写进去会落到工作区外面）。"""
+    parts = (rel or "").split("/")
+    if not rel or rel.startswith("/") or any(p in ("", ".", "..") for p in parts):
+        return False
+    cur = local_dir
+    for part in parts[:-1]:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return False
+    return True
+
+
+def read_local_snapshot(full, snapshot):
+    """读出文件内容；读之前、读之后都必须还是扫描时的样子，否则回 None（这条跳过）。"""
+    try:
+        with open(full, "rb") as handle:
+            before = os.fstat(handle.fileno())
+            if before.st_size != snapshot["s"] or before.st_mtime_ns != snapshot["t"]:
+                return None
+            data = handle.read()
+            after = os.fstat(handle.fileno())
+    except OSError:
+        return None
+    if after.st_size != snapshot["s"] or after.st_mtime_ns != snapshot["t"] or len(data) != snapshot["s"]:
+        return None
+    return data
+
+
+def mac_put_single_file(mac_id, local_file, remote_file, mtime_ns=None):
+    if mtime_ns is None:
+        mtime_ns = os.stat(local_file).st_mtime_ns
     with open(local_file, "rb") as handle:
         req = new_request("mac-put", mac={"target": mac_id}, path=remote_file, force=True)
         resp = send_with_retry(lambda previous: send_request(req, fd=handle.fileno()))
     if not resp.get("ok"):
         return resp
-    mac_req = new_request("mac-touch", mac={"target": mac_id, "seconds": float(st.st_mtime)}, path=remote_file)
-    send_request(mac_req)
-    return resp
+    touch = send_request(new_request("mac-touch", mac={"target": mac_id, "seconds": mtime_ns / 1e9},
+                                     path=remote_file))
+    return resp if touch.get("ok") else touch
 
 
-def mac_get_single_file(mac_id, remote_file, local_file, mtime_ns=None, mode=0o644):
+def mac_get_single_file(mac_id, remote_file, local_file, mtime_ns=None, mode=0o644, guard=None):
+    """下载到同目录的临时文件，换上去之前（给了 `guard` 的话）再核一次本地没被改过。"""
     os.makedirs(os.path.dirname(local_file), exist_ok=True)
     tmp = "%s.uterm-dl-%d" % (local_file, os.getpid())
     try:
@@ -5001,6 +5617,9 @@ def mac_get_single_file(mac_id, remote_file, local_file, mtime_ns=None, mode=0o6
         os.chmod(tmp, mode & 0o7777)
         if mtime_ns:
             os.utime(tmp, ns=(int(mtime_ns), int(mtime_ns)))
+        if guard is not None and not guard():
+            os.unlink(tmp)
+            return {"ok": True, "code": "ok", "skipped": True}
         os.replace(tmp, local_file)
         return resp
     except OSError as exc:
@@ -5011,37 +5630,145 @@ def mac_get_single_file(mac_id, remote_file, local_file, mtime_ns=None, mode=0o6
         return {"ok": False, "code": "local_write_failed", "message": str(exc)}
 
 
+def workspace_remote_sha256(mac_id, remote_root, rel):
+    resp = send_request(new_request("mac-hash", mac={"target": mac_id}, path=remote_join(remote_root, rel)))
+    if not resp.get("ok"):
+        return None
+    return ((resp.get("mac") or {}).get("sha256") or "").lower() or None
+
+
+def local_sha256_or_none(path):
+    try:
+        return local_sha256(path)
+    except OSError:
+        return None
+
+
+def workspace_backup_root(local_dir):
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    return os.path.join(local_dir, ".uterm", "conflicts", "%s-%d" % (stamp, os.getpid()))
+
+
+def archive_local_entry(local_dir, rel, snapshot, backup_root):
+    """把本地这一条完整复制到备份目录；成功（并核过大小）才回 True。"""
+    src = os.path.join(local_dir, rel)
+    dst = os.path.join(backup_root, rel)
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if snapshot.get("k") == "l":
+            os.symlink(os.readlink(src), dst)
+            return True
+        shutil.copy2(src, dst, follow_symlinks=False)
+        return os.path.getsize(dst) == os.path.getsize(src)
+    except OSError:
+        return False
+
+
+def archive_remote_entry(mac_id, remote_root, rel, item, backup_root):
+    dst = os.path.join(backup_root, rel)
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if item.get("k") == "l":
+            os.symlink(item.get("l") or "", dst)
+            return True
+    except OSError:
+        return False
+    resp = mac_get_single_file(mac_id, remote_join(remote_root, rel), dst, mtime_ns=item.get("t"))
+    return bool(resp.get("ok")) and os.path.isfile(dst)
+
+
+def workspace_failure(code, message, **details):
+    response = {"id": None, "ok": False, "code": code, "message": message}
+    if details:
+        response["workspace"] = details
+    return response
+
+
+def mass_delete_blocked(deleted, source_map, base_map):
+    """一次删这么多个文件算不算「可疑的大批删除」：源头那一边一个文件都没有了，
+    或删的数目超过下限且超过基线文件数的一定比例。"""
+    if deleted == 0:
+        return False
+    if not any(item.get("k") != "d" for item in source_map.values()):
+        return True
+    tracked = sum(1 for item in base_map.values() if item.get("k") != "d")
+    return deleted > WORKSPACE_MASS_DELETE_MIN and deleted > WORKSPACE_MASS_DELETE_RATIO * max(tracked, 1)
+
+
+def path_depth(rel):
+    return rel.count("/")
+
+
 def reconcile_workspace(local_dir, mac_id, remote_root, direction="auto", prefer="local",
-                        exclude=None, dry_run=False):
+                        exclude=None, dry_run=False, on_conflict="resolve", allow_mass_delete=False):
+    """一轮三向同步。`on_conflict="stop"`：有冲突就停下并列出来（offload / shard-test / spawn-agent 用）。"""
     t0 = time.time()
-    os.makedirs(local_dir, exist_ok=True)
-    local_map = scan_local_workspace_manifest(local_dir, exclude)
-    remote_map, remote_missing, err = fetch_remote_workspace_manifest(mac_id, remote_root, exclude)
+    if not os.path.isdir(local_dir):
+        return workspace_failure("local_read_failed",
+                                 _("本地工作区目录不存在：{path}").format(path=local_dir))
+    unreadable = []
+    local_map = filter_sync_map(scan_local_workspace_manifest(local_dir, exclude, unreadable))
+    if unreadable:
+        return workspace_failure(
+            "local_read_failed",
+            _("本机有目录读不了，这一轮不同步（避免把读不到的文件当成已删除）：{paths}").format(
+                paths=", ".join(unreadable[:10])),
+            unreadableLocal=unreadable)
+    remote_map, remote_missing, listing_verified, err = fetch_remote_workspace_manifest(
+        mac_id, remote_root, exclude)
     if err is not None:
         return err
-
+    remote_map = filter_sync_map(remote_map)
     m_path = manifest_cache_path(local_dir, mac_id, remote_root)
-    base_map = {} if remote_missing else load_json_file(m_path, {}).get("entries", {})
+    base_map = {} if remote_missing else load_workspace_base(m_path)
     plan = compute_three_way_plan(local_map, remote_map, base_map, direction=direction, prefer=prefer)
 
-    # 内容哈希二次去假阳：双边大小相同但 mtime 不同时若 sha256 一致，免传且不计入冲突！
-    if not dry_run and (plan["conflicts"] or plan["push"]):
-        still_conflicts = []
-        for c in plan["conflicts"]:
-            rel = c["path"]
-            loc, rem = local_map.get(rel), remote_map.get(rel)
-            if loc and rem and loc.get("k") == "f" and rem.get("k") == "f" and loc["s"] == rem["s"]:
-                h_resp = send_request(new_request("mac-hash", mac={"target": mac_id},
-                                                  path=remote_join(remote_root, rel)))
-                r_sha = ((h_resp.get("mac") or {}).get("sha256") or "").lower()
-                if h_resp.get("ok") and r_sha and local_sha256(os.path.join(local_dir, rel)) == r_sha:
-                    if rel in plan["push"]:
-                        plan["push"].remove(rel)
-                    if rel in plan["pull"]:
-                        plan["pull"].remove(rel)
-                    continue
-            still_conflicts.append(c)
-        plan["conflicts"] = still_conflicts
+    # 两边大小相同的冲突：内容（sha256）一样就不算冲突，只对齐时间戳。
+    identical = []
+    still = []
+    for conflict in plan["conflicts"]:
+        rel = conflict["path"]
+        loc, rem = local_map.get(rel), remote_map.get(rel)
+        if (loc and rem and loc.get("k") == "f" and rem.get("k") == "f" and loc["s"] == rem["s"]):
+            r_sha = workspace_remote_sha256(mac_id, remote_root, rel)
+            if r_sha and local_sha256_or_none(os.path.join(local_dir, rel)) == r_sha:
+                identical.append(rel)
+                for key in ("push", "pull"):
+                    if rel in plan[key]:
+                        plan[key].remove(rel)
+                continue
+        still.append(conflict)
+    plan["conflicts"] = still
+
+    # 冲突里有目录（一边是目录、另一边是文件或链接）：说不清该保留什么，停下让人处理。
+    unsafe = [c["path"] for c in plan["conflicts"]
+              if any(e is not None and e.get("k") == "d"
+                     for e in (local_map.get(c["path"]), remote_map.get(c["path"])))]
+
+    # 要备份的：冲突里输掉的那一边；单向同步时目标那边「上次同步之后改过」的条目。
+    archive = []
+    for conflict in plan["conflicts"]:
+        rel = conflict["path"]
+        if conflict["winner"] == "local" and conflict["remoteExists"]:
+            archive.append(("remote", rel))
+        elif conflict["winner"] == "remote" and conflict["localExists"]:
+            archive.append(("local", rel))
+    if direction == "up":
+        for rel in plan["push"] + plan["delete_remote"]:
+            rem = remote_map.get(rel)
+            if rem is not None and rem.get("k") != "d" and not entry_same(rem, base_map.get(rel)):
+                archive.append(("remote", rel))
+    elif direction == "down":
+        for rel in plan["pull"] + plan["delete_local"]:
+            loc = local_map.get(rel)
+            if loc is not None and loc.get("k") != "d" and not entry_same(loc, base_map.get(rel)):
+                archive.append(("local", rel))
+    archive = sorted(set(archive), key=lambda pair: pair[1])
+
+    deleted_local = sum(1 for rel in plan["delete_local"] if (local_map.get(rel) or {}).get("k") != "d")
+    deleted_remote = sum(1 for rel in plan["delete_remote"] if (remote_map.get(rel) or {}).get("k") != "d")
+    mass_delete = (mass_delete_blocked(deleted_local, remote_map, base_map)
+                   or mass_delete_blocked(deleted_remote, local_map, base_map))
 
     summary = {
         "localPath": local_dir,
@@ -5053,127 +5780,284 @@ def reconcile_workspace(local_dir, mac_id, remote_root, direction="auto", prefer
         "deletedRemote": len(plan["delete_remote"]),
         "deletedLocal": len(plan["delete_local"]),
         "conflicts": plan["conflicts"],
+        "unsafeConflicts": unsafe,
+        "identical": len(identical),
+        "toArchive": len(archive),
+        "massDelete": mass_delete,
         "dryRun": bool(dry_run),
     }
     if dry_run:
         summary["durationMs"] = int((time.time() - t0) * 1000)
         return {"id": None, "ok": True, "code": "ok",
-                "message": "预览：推 %d · 拉 %d · 远删 %d · 本删 %d · 冲突 %d" % (
-                    summary["pushed"], summary["pulled"], summary["deletedRemote"],
-                    summary["deletedLocal"], len(summary["conflicts"])),
+                "message": _("预览：推 {push} · 拉 {pull} · 远端删 {rdel} · 本机删 {ldel} · 冲突 {conflicts}").format(
+                    push=summary["pushed"], pull=summary["pulled"], rdel=summary["deletedRemote"],
+                    ldel=summary["deletedLocal"], conflicts=len(plan["conflicts"])),
                 "workspace": summary}
 
-    # 冲突零丢失保护：在覆盖任何一侧之前，先把被覆盖侧的原始文件完整归档到 `.uterm/conflicts/<stamp>/`
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    conflict_backup_dir = os.path.join(local_dir, ".uterm", "conflicts", stamp)
-    for c in plan["conflicts"]:
-        rel = c["path"]
-        backup_target = os.path.join(conflict_backup_dir, rel)
-        if c["winner"] == "local" and c["remoteExists"] and remote_map.get(rel, {}).get("k") == "f":
-            mac_get_single_file(mac_id, remote_join(remote_root, rel), backup_target)
-            c["archivedAt"] = backup_target
-        elif c["winner"] == "remote" and c["localExists"]:
-            src = os.path.join(local_dir, rel)
-            if os.path.isfile(src):
-                os.makedirs(os.path.dirname(backup_target), exist_ok=True)
-                with open(src, "rb") as rf, open(backup_target, "wb") as wf:
-                    wf.write(rf.read())
-                c["archivedAt"] = backup_target
+    conflict_paths = [c["path"] for c in plan["conflicts"]]
+    if unsafe:
+        return workspace_failure(
+            "sync_conflict",
+            _("有目录和文件互相顶替的冲突，已停下、两边都没动，请手动处理后再同步：{paths}").format(
+                paths=", ".join(unsafe[:10])),
+            **summary)
+    if on_conflict == "stop" and conflict_paths:
+        return workspace_failure(
+            "sync_conflict",
+            _("两台 Mac 上有 {count} 个文件都改过，已停下、两边都没动。先运行 `utermctl workspace sync` "
+              "决定保留哪一边（--prefer local|remote，被覆盖的一边会先备份）：{paths}").format(
+                count=len(conflict_paths), paths=", ".join(conflict_paths[:10])),
+            **summary)
+    if not listing_verified:
+        risky = plan["delete_local"] + [c["path"] for c in plan["conflicts"] if not c["remoteExists"]]
+        if risky:
+            return workspace_failure(
+                "manifest_unverified",
+                _("那台 Mac 上的 uTerm 版本不会报告读不了的目录，没法确认这些文件真的被删了，已停下、两边都没动。"
+                  "请把那台 Mac 上的 uTerm 更新到最新版本：{paths}").format(paths=", ".join(risky[:10])),
+                **summary)
+    if mass_delete and not allow_mass_delete:
+        return workspace_failure(
+            "mass_delete_blocked",
+            _("这一轮要删掉本机 {local} 个、那台 Mac 上 {remote} 个文件，数量异常，已停下、两边都没动。"
+              "确认无误后加 --allow-mass-delete 再运行 `utermctl workspace sync`").format(
+                local=deleted_local, remote=deleted_remote),
+            **summary)
 
-    # 1) 推送到远端（小文件/目录/删除合并进 UTB1 批流；>= 1 MiB 大文件走 6.5+ GB/s RDMA QP2 v2）
-    batch_ops = []
+    # 先备份，全部落盘了才开始动两边。
+    archived = {}
+    if archive:
+        backup_root = workspace_backup_root(local_dir)
+        for side, rel in archive:
+            if side == "local":
+                ok = archive_local_entry(local_dir, rel, local_map[rel], backup_root)
+            else:
+                ok = archive_remote_entry(mac_id, remote_root, rel, remote_map[rel], backup_root)
+            if not ok:
+                return workspace_failure(
+                    "backup_failed",
+                    _("备份 {path} 没成功，已停下、两边都没动").format(path=rel),
+                    backupDir=backup_root, **summary)
+            archived[rel] = os.path.join(backup_root, rel)
+        summary["backupDir"] = backup_root
+    for conflict in plan["conflicts"]:
+        if conflict["path"] in archived:
+            conflict["archivedAt"] = archived[conflict["path"]]
+
+    done = {"push": set(), "pull": set(), "delete_local": set(), "delete_remote": set(), "identical": set()}
+    skipped = []
+    failure = None
+
+    # 1) 推到远端：删除（深的先删，目录只删空的）+ 建目录 + 小文件合进 UTB1 批流；大文件单独传。
+    batch_ops, batch_meta = [], []
+    for rel in sorted(plan["delete_remote"], key=path_depth, reverse=True):
+        op = UTB1_OP_RMDIR if (remote_map.get(rel) or {}).get("k") == "d" else UTB1_OP_REMOVE
+        batch_ops.append((op, rel, 0, 0, b""))
+        batch_meta.append(("delete_remote", rel))
     large_pushes = []
-    # 先删深层路径，再建浅层目录/写文件
-    for rel in sorted(plan["delete_remote"], key=lambda p: p.count("/"), reverse=True):
-        batch_ops.append((UTB1_OP_REMOVE, rel, 0, 0, b""))
-    for rel in plan["push"]:
+    for rel in sorted(plan["push"], key=path_depth):
         item = local_map[rel]
         full = os.path.join(local_dir, rel)
         if item["k"] == "d":
             batch_ops.append((UTB1_OP_MKDIR, rel, item["m"], item["t"], b""))
         elif item["k"] == "l":
+            if not local_unchanged(full, item):
+                skipped.append(rel)
+                continue
             batch_ops.append((UTB1_OP_SYMLINK, rel, item["m"], item["t"], item["l"].encode("utf-8")))
-        elif item["k"] == "f":
-            if item["s"] >= BATCH_SMALL_FILE_LIMIT:
-                large_pushes.append(rel)
-            else:
-                with open(full, "rb") as handle:
-                    data = handle.read()
-                batch_ops.append((UTB1_OP_WRITE, rel, item["m"], item["t"], data))
+        elif item["s"] >= BATCH_SMALL_FILE_LIMIT:
+            large_pushes.append(rel)
+            continue
+        else:
+            data = read_local_snapshot(full, item)
+            if data is None:
+                skipped.append(rel)
+                continue
+            batch_ops.append((UTB1_OP_WRITE, rel, item["m"], item["t"], data))
+        batch_meta.append(("push", rel))
 
-    for blob in encode_utb1_batches(batch_ops):
+    for blob, indices in iter_utb1_batches(batch_ops):
         with tempfile.TemporaryFile() as tmp:
             tmp.write(blob)
             tmp.flush()
             tmp.seek(0)
             req = new_request("mac-batch-apply", mac={"target": mac_id}, path=remote_root)
             resp = send_with_retry(lambda previous: send_request(req, fd=tmp.fileno()))
-            if not resp.get("ok"):
-                return resp
-
-    if large_pushes:
-        send_request(new_request("mac-mkdir", mac={"target": mac_id, "options": ["parents"]}, path=remote_root))
-    for rel in large_pushes:
-        r_file = remote_join(remote_root, rel)
-        parent = os.path.dirname(r_file)
-        if parent and parent != remote_root:
-            send_request(new_request("mac-mkdir", mac={"target": mac_id, "options": ["parents"]}, path=parent))
-        resp = mac_put_single_file(mac_id, os.path.join(local_dir, rel), r_file)
         if not resp.get("ok"):
-            return resp
+            failure = resp
+            break
+        for index in indices:
+            kind, rel = batch_meta[index]
+            done[kind].add(rel)
 
-    # 2) 从远端拉取到本地
-    for rel in sorted(plan["delete_local"], key=lambda p: p.count("/"), reverse=True):
-        target = os.path.join(local_dir, rel)
-        try:
-            if os.path.islink(target) or os.path.isfile(target):
-                os.unlink(target)
-            elif os.path.isdir(target):
-                import shutil
-                shutil.rmtree(target)
-        except OSError:
-            pass
-
-    for rel in plan["pull"]:
-        rem = remote_map[rel]
-        dst = os.path.join(local_dir, rel)
-        if rem["k"] == "d":
-            os.makedirs(dst, exist_ok=True)
-        elif rem["k"] == "l":
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if os.path.lexists(dst):
-                os.unlink(dst)
-            os.symlink(rem.get("l") or "", dst)
-        elif rem["k"] == "f":
-            resp = mac_get_single_file(mac_id, remote_join(remote_root, rel), dst,
-                                       mtime_ns=rem.get("t"), mode=rem.get("m") or 0o644)
+    if failure is None and large_pushes:
+        send_request(new_request("mac-mkdir", mac={"target": mac_id, "options": ["parents"]}, path=remote_root))
+        for rel in large_pushes:
+            item = local_map[rel]
+            full = os.path.join(local_dir, rel)
+            if not local_unchanged(full, item):
+                skipped.append(rel)
+                continue
+            r_file = remote_join(remote_root, rel)
+            parent = os.path.dirname(r_file)
+            if parent and parent != remote_root:
+                send_request(new_request("mac-mkdir", mac={"target": mac_id, "options": ["parents"]}, path=parent))
+            resp = mac_put_single_file(mac_id, full, r_file, mtime_ns=item["t"])
             if not resp.get("ok"):
-                return resp
+                failure = resp
+                break
+            if local_unchanged(full, item):
+                done["push"].add(rel)
+            else:
+                skipped.append(rel)      # 传的途中被改了：下一轮按冲突处理（远端那份会先备份）
 
-    # 保存更新后的三向基线
-    final_local = scan_local_workspace_manifest(local_dir, exclude)
+    # 2) 本机这边：删除（只删扫描时的那份；目录只删空的）、拉取（换上去之前再核一次）。
+    if failure is None:
+        for rel in sorted(plan["delete_local"], key=path_depth, reverse=True):
+            full = os.path.join(local_dir, rel)
+            snapshot = local_map.get(rel)
+            if not local_path_contained(local_dir, rel) or not local_unchanged(full, snapshot):
+                skipped.append(rel)
+                continue
+            try:
+                if snapshot.get("k") == "d":
+                    os.rmdir(full)
+                else:
+                    os.unlink(full)
+                done["delete_local"].add(rel)
+            except OSError:
+                skipped.append(rel)
+
+    unsafe_paths = []
+    if failure is None:
+        for rel in sorted(plan["pull"], key=path_depth):
+            rem = remote_map[rel]
+            dst = os.path.join(local_dir, rel)
+            snapshot = local_map.get(rel)
+            if not local_path_contained(local_dir, rel):
+                unsafe_paths.append(rel)
+                continue
+            if not local_unchanged(dst, snapshot):
+                skipped.append(rel)
+                continue
+            if rem["k"] == "d":
+                if snapshot is not None and snapshot.get("k") != "d":
+                    skipped.append(rel)
+                    continue
+                os.makedirs(dst, exist_ok=True)
+                done["pull"].add(rel)
+            elif rem["k"] == "l":
+                if snapshot is not None and snapshot.get("k") == "d":
+                    skipped.append(rel)
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                tmp_link = "%s.uterm-ln-%d" % (dst, os.getpid())
+                try:
+                    os.symlink(rem.get("l") or "", tmp_link)
+                    os.replace(tmp_link, dst)
+                    done["pull"].add(rel)
+                except OSError:
+                    try:
+                        os.unlink(tmp_link)
+                    except OSError:
+                        pass
+                    skipped.append(rel)
+            elif rem["k"] == "f":
+                if snapshot is not None and snapshot.get("k") == "d":
+                    skipped.append(rel)
+                    continue
+                resp = mac_get_single_file(mac_id, remote_join(remote_root, rel), dst,
+                                           mtime_ns=rem.get("t"), mode=rem.get("m") or 0o644,
+                                           guard=lambda d=dst, s=snapshot: local_unchanged(d, s))
+                if not resp.get("ok"):
+                    failure = resp
+                    break
+                if resp.get("skipped"):
+                    skipped.append(rel)
+                else:
+                    done["pull"].add(rel)
+
+    if failure is None:
+        for rel in identical:
+            full = os.path.join(local_dir, rel)
+            rem = remote_map[rel]
+            if local_unchanged(full, local_map[rel]):
+                try:
+                    os.utime(full, ns=(int(rem["t"]), int(rem["t"])), follow_symlinks=False)
+                    done["identical"].add(rel)
+                except OSError:
+                    skipped.append(rel)
+
+    # 新基线：做成了的记传输时的快照；两边本来就一样的记当前；其余沿用旧基线（下一轮重新对账）。
+    pending = set(plan["push"]) | set(plan["pull"]) | set(plan["delete_local"]) | set(plan["delete_remote"]) \
+        | set(identical)
+    new_base = {}
+    for rel in set(local_map) | set(remote_map) | set(base_map):
+        loc, rem = local_map.get(rel), remote_map.get(rel)
+        if rel in done["push"]:
+            new_base[rel] = local_map[rel]
+        elif rel in done["pull"] or rel in done["identical"]:
+            new_base[rel] = remote_map[rel]
+        elif rel in done["delete_local"] or rel in done["delete_remote"]:
+            continue
+        elif rel in pending:
+            if rel in base_map:
+                new_base[rel] = base_map[rel]
+        elif entry_same(loc, rem):
+            if loc is not None:
+                new_base[rel] = loc
+        elif rel in base_map:
+            new_base[rel] = base_map[rel]
     save_json_atomic(m_path, {
         "localPath": local_dir,
         "remotePath": remote_root,
         "macID": mac_id,
         "updatedAt": time.time(),
-        "entries": final_local,
+        "entries": new_base,
     })
+
+    summary["skipped"] = sorted(set(skipped))
     summary["durationMs"] = int((time.time() - t0) * 1000)
-    summary["totalTracked"] = len(final_local)
+    summary["totalTracked"] = len(new_base)
+    if failure is not None:
+        failure = dict(failure)
+        failure["workspace"] = summary
+        return failure
+    if unsafe_paths:
+        return workspace_failure(
+            "unsafe_path",
+            _("这些路径在本机要穿过符号链接或越出工作区，没有拉取：{paths}").format(
+                paths=", ".join(unsafe_paths[:10])),
+            **summary)
     return {
         "id": None,
         "ok": True,
         "code": "ok",
-        "message": "工作区已同步（推 %d · 拉 %d · 冲突 %d，耗时 %d ms）" % (
-            summary["pushed"], summary["pulled"], len(summary["conflicts"]), summary["durationMs"]),
+        "message": _("工作区已同步（推 {push} · 拉 {pull} · 冲突 {conflicts}，耗时 {ms} ms）").format(
+            push=len(done["push"]), pull=len(done["pull"]), conflicts=len(plan["conflicts"]),
+            ms=summary["durationMs"]),
         "workspace": summary,
     }
 
 
+# ---------------------------------------------------------------------------
+# 全局规则文件（~/.claude/CLAUDE.md 等）里的受管段落。Swift 侧 `ComputeDockRulesInstaller` 同一口径：
+# - 只给「目录已存在、且装了 uTerm 技能」的工具写，不建目录；
+# - 读不了、不是 UTF-8、标记不成对（缺一个或重复）一律不动；
+# - 规则文件是符号链接时写到它指向的文件（链接保留），临时文件 + 改名替换；
+# - 内容没变不写；退订哨兵在就不自动写。
+# 下面几个函数会原样发到另一台 Mac 上执行（`workspace init`），只能用 os / json。
+# ---------------------------------------------------------------------------
+
 AGENT_RULES_START = "<!-- uterm-compute-dock -->"
 AGENT_RULES_END = "<!-- /uterm-compute-dock -->"
 AGENT_RULES_OPTOUT_REL = ".local/bin/.uterm-no-agent-rules"
+# (工具, 必须已存在的配置目录, 装技能的目录, 规则文件)
+AGENT_RULE_TARGETS = (
+    ("claude", ".claude", ".claude/skills", ".claude/CLAUDE.md"),
+    ("antigravity", ".gemini/antigravity", ".gemini/config/skills", ".gemini/GEMINI.md"),
+    ("codex", ".codex", ".codex/skills", ".codex/AGENTS.md"),
+)
 
 CONTROLLER_AGENT_RULES_BLOCK = "\n".join([
     AGENT_RULES_START,
@@ -5200,24 +6084,30 @@ MOTHERSHIP_AGENT_RULES_BLOCK = "\n".join([
     AGENT_RULES_END,
 ])
 
-# (name, probe_dirs_any, rule_rel_path)
-AGENT_RULE_TARGETS = (
-    ("claude", (".claude",), ".claude/CLAUDE.md"),
-    ("antigravity", (".gemini/antigravity", ".gemini"), ".gemini/GEMINI.md"),
-    ("codex", (".codex",), ".codex/AGENTS.md"),
-)
+
+def agent_rules_block_state(text):
+    """受管段落的状态：absent 没有；single 正好一对、顺序对；malformed 缺一个、重复或颠倒（不动它）。"""
+    starts, ends = text.count(AGENT_RULES_START), text.count(AGENT_RULES_END)
+    if starts == 0 and ends == 0:
+        return "absent"
+    if starts == 1 and ends == 1 and text.find(AGENT_RULES_START) < text.find(AGENT_RULES_END):
+        return "single"
+    return "malformed"
 
 
-def upsert_managed_agent_rules(existing, block=CONTROLLER_AGENT_RULES_BLOCK):
-    start_idx = existing.find(AGENT_RULES_START)
-    if start_idx >= 0:
-        end_idx = existing.find(AGENT_RULES_END, start_idx + len(AGENT_RULES_START))
-        if end_idx >= 0:
-            end_after = end_idx + len(AGENT_RULES_END)
-            merged = existing[:start_idx] + block + existing[end_after:]
-            if not merged.endswith("\n"):
-                merged += "\n"
-            return merged
+def upsert_managed_agent_rules(existing, block=None):
+    """写入或替换受管段落；标记残缺时回 None（调用方不写）。"""
+    block = block if block is not None else CONTROLLER_AGENT_RULES_BLOCK
+    state = agent_rules_block_state(existing)
+    if state == "malformed":
+        return None
+    if state == "single":
+        start_idx = existing.find(AGENT_RULES_START)
+        end_after = existing.find(AGENT_RULES_END) + len(AGENT_RULES_END)
+        merged = existing[:start_idx] + block + existing[end_after:]
+        if not merged.endswith("\n"):
+            merged += "\n"
+        return merged
     if not existing.strip():
         return block + "\n"
     if existing.endswith("\n\n"):
@@ -5230,18 +6120,105 @@ def upsert_managed_agent_rules(existing, block=CONTROLLER_AGENT_RULES_BLOCK):
 
 
 def remove_managed_agent_rules(existing):
+    """摘掉受管段落（顺带吞掉追加时多出来的一个空行）；标记残缺时回 None。"""
+    state = agent_rules_block_state(existing)
+    if state == "malformed":
+        return None
+    if state == "absent":
+        return existing
     start_idx = existing.find(AGENT_RULES_START)
-    if start_idx < 0:
-        return existing
-    end_idx = existing.find(AGENT_RULES_END, start_idx + len(AGENT_RULES_START))
-    if end_idx < 0:
-        return existing
-    end_after = end_idx + len(AGENT_RULES_END)
+    end_after = existing.find(AGENT_RULES_END) + len(AGENT_RULES_END)
     if end_after < len(existing) and existing[end_after] == "\n":
         end_after += 1
     if start_idx >= 2 and existing[start_idx - 2:start_idx] == "\n\n":
         start_idx -= 1
     return existing[:start_idx] + existing[end_after:]
+
+
+def agent_rule_tool_ready(home_dir, config_rel, skills_rel):
+    """这个工具用户在用（配置目录在），而且装了 uTerm 技能（技能目录里有 `uterm` 链接）。"""
+    return (os.path.isdir(os.path.join(home_dir, config_rel))
+            and os.path.islink(os.path.join(home_dir, skills_rel, "uterm")))
+
+
+def read_agent_rules_file(path):
+    """`(内容, 实际要写的路径)`；不存在且父目录在时回 `("", path)`；不能动时回 `(None, 原因)`。"""
+    if not os.path.lexists(path):
+        return ("", path) if os.path.isdir(os.path.dirname(path)) else (None, "missing_parent")
+    real = os.path.realpath(path)
+    if not os.path.isfile(real):
+        return None, "not_a_file"
+    try:
+        with open(real, "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return None, "unreadable"
+    try:
+        return raw.decode("utf-8"), real
+    except UnicodeDecodeError:
+        return None, "not_utf8"
+
+
+def write_agent_rules_file(real, text):
+    tmp = "%s.uterm-tmp-%d" % (real, os.getpid())
+    try:
+        mode = os.stat(real).st_mode & 0o7777
+    except OSError:
+        mode = 0o644
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def apply_agent_rules(home_dir, enable, block, auto=False):
+    """启用（写入 / 更新）或停用（摘掉 + 记退订）受管段落。`auto`：自动维护，退订了就什么都不做。"""
+    opt_out_path = os.path.join(home_dir, AGENT_RULES_OPTOUT_REL)
+    changed, skipped = [], []
+    if enable:
+        if os.path.lexists(opt_out_path):
+            if auto:
+                return {"changed": changed, "skipped": skipped, "optedOut": True}
+            os.unlink(opt_out_path)
+    else:
+        os.makedirs(os.path.dirname(opt_out_path), exist_ok=True)
+        with open(opt_out_path, "w", encoding="utf-8") as handle:
+            handle.write("disabled\n")
+    for _tool, config_rel, skills_rel, rules_rel in AGENT_RULE_TARGETS:
+        path = os.path.join(home_dir, rules_rel)
+        if enable and not agent_rule_tool_ready(home_dir, config_rel, skills_rel):
+            continue
+        text, real = read_agent_rules_file(path)
+        if text is None:
+            if os.path.lexists(path):
+                skipped.append({"path": path, "reason": real})
+            continue
+        if enable:
+            updated = upsert_managed_agent_rules(text, block)
+        elif AGENT_RULES_START in text or AGENT_RULES_END in text:
+            updated = remove_managed_agent_rules(text)
+        else:
+            continue
+        if updated is None:
+            skipped.append({"path": path, "reason": "malformed"})
+            continue
+        if updated == text:
+            continue
+        if not enable and not updated.strip() and not os.path.islink(path):
+            os.unlink(path)
+        else:
+            write_agent_rules_file(real, updated)
+        changed.append(path)
+    return {"changed": changed, "skipped": skipped, "optedOut": not enable}
 
 
 def resolve_agent_rules_home(allow_in_mock=False):
@@ -5256,134 +6233,91 @@ def resolve_agent_rules_home(allow_in_mock=False):
 
 def agent_rules_status(home_dir):
     opt_out_path = os.path.join(home_dir, AGENT_RULES_OPTOUT_REL)
-    opted_out = os.path.lexists(opt_out_path)
     targets = []
-    for name, probe_dirs, rel_file in AGENT_RULE_TARGETS:
-        tool_present = any(os.path.isdir(os.path.join(home_dir, d)) for d in probe_dirs)
-        file_path = os.path.join(home_dir, rel_file)
-        active = False
-        if os.path.isfile(file_path):
-            try:
-                with open(file_path, "r", encoding="utf-8") as handle:
-                    active = AGENT_RULES_START in handle.read()
-            except OSError:
-                active = False
+    for name, config_rel, skills_rel, rules_rel in AGENT_RULE_TARGETS:
+        file_path = os.path.join(home_dir, rules_rel)
+        text, _real = read_agent_rules_file(file_path)
+        state = agent_rules_block_state(text) if text is not None else None
         targets.append({
             "tool": name,
-            "toolPresent": tool_present,
+            "toolPresent": os.path.isdir(os.path.join(home_dir, config_rel)),
+            "skillInstalled": os.path.islink(os.path.join(home_dir, skills_rel, "uterm")),
             "path": file_path,
-            "managedBlockActive": active,
+            "managedBlockActive": state == "single",
+            "blockMalformed": state == "malformed",
         })
-    return {"optedOut": opted_out, "optOutPath": opt_out_path, "targets": targets}
+    return {"optedOut": os.path.lexists(opt_out_path), "optOutPath": opt_out_path, "targets": targets}
 
 
 def apply_local_agent_rules(home_dir, enable=True, block=CONTROLLER_AGENT_RULES_BLOCK):
-    opt_out_path = os.path.join(home_dir, AGENT_RULES_OPTOUT_REL)
-    changed = []
-    if enable:
-        if os.path.lexists(opt_out_path):
-            try:
-                os.unlink(opt_out_path)
-            except OSError:
-                pass
-        for name, probe_dirs, rel_file in AGENT_RULE_TARGETS:
-            if not any(os.path.isdir(os.path.join(home_dir, d)) for d in probe_dirs):
-                continue
-            file_path = os.path.join(home_dir, rel_file)
-            existing = ""
-            if os.path.isfile(file_path):
-                try:
-                    with open(file_path, "r", encoding="utf-8") as handle:
-                        existing = handle.read()
-                except OSError:
-                    continue
-            updated = upsert_managed_agent_rules(existing, block=block)
-            if updated != existing:
-                os.makedirs(os.path.dirname(file_path), exist_ok=True)
-                with open(file_path, "w", encoding="utf-8") as handle:
-                    handle.write(updated)
-                changed.append(file_path)
-    else:
-        os.makedirs(os.path.dirname(opt_out_path), exist_ok=True)
-        with open(opt_out_path, "w", encoding="utf-8") as handle:
-            handle.write("disabled\n")
-        for _name, _probe_dirs, rel_file in AGENT_RULE_TARGETS:
-            file_path = os.path.join(home_dir, rel_file)
-            if not os.path.isfile(file_path):
-                continue
-            try:
-                with open(file_path, "r", encoding="utf-8") as handle:
-                    existing = handle.read()
-            except OSError:
-                continue
-            if AGENT_RULES_START not in existing:
-                continue
-            stripped = remove_managed_agent_rules(existing)
-            if not stripped.strip():
-                try:
-                    os.unlink(file_path)
-                    changed.append(file_path)
-                except OSError:
-                    pass
-            elif stripped != existing:
-                with open(file_path, "w", encoding="utf-8") as handle:
-                    handle.write(stripped)
-                changed.append(file_path)
-    st = agent_rules_status(home_dir)
-    st["changed"] = changed
-    return st
+    result = apply_agent_rules(home_dir, enable, block, auto=False)
+    status = agent_rules_status(home_dir)
+    status["changed"] = result["changed"]
+    status["skipped"] = result["skipped"]
+    return status
+
+
+def rdma_live(macs_list):
+    """真的连着一台、且这条连接走通了雷电 RDMA（只是「两边都有 RDMA 端口」不算）。"""
+    return any(
+        isinstance(m, dict) and (m.get("role") or "host") == "host"
+        and m.get("connected") and m.get("rdmaActive")
+        for m in (macs_list or [])
+    )
 
 
 def auto_reconcile_rdma_agent_rules(macs_list, home_dir=None):
-    """对实际拥有雷电 RDMA 设备的用户自动维护 CLAUDE.md / GEMINI.md / AGENTS.md；
-    普通非 RDMA 用户或显式 `--disable` 退订的用户零改动。"""
-    has_rdma = any(
-        bool(m.get("rdmaActive")) or int(m.get("rdmaLinkGbps") or 0) > 0
-        for m in (macs_list or [])
-        if isinstance(m, dict) and (m.get("role") or "host") == "host"
-    )
-    if not has_rdma:
+    """对确实连通过雷电 RDMA 的用户自动维护全局规则文件；没有 RDMA、或退订了的用户零改动。"""
+    if not rdma_live(macs_list):
         return False
     target_home = home_dir or resolve_agent_rules_home(allow_in_mock=False)
     if not target_home:
         return False
-    if os.path.lexists(os.path.join(target_home, AGENT_RULES_OPTOUT_REL)):
-        return False
     try:
-        apply_local_agent_rules(target_home, enable=True)
-        return True
+        result = apply_agent_rules(target_home, True, CONTROLLER_AGENT_RULES_BLOCK, auto=True)
     except OSError:
         return False
+    return not result["optedOut"]
+
+
+def mothership_agent_rules_script():
+    """发到另一台 Mac 上跑的脚本：和本机同一套函数（原样取源码），用 MOTHERSHIP 段落、尊重那边的退订。"""
+    names = (agent_rules_block_state, upsert_managed_agent_rules, remove_managed_agent_rules,
+             agent_rule_tool_ready, read_agent_rules_file, write_agent_rules_file, apply_agent_rules)
+    lines = ["import json", "import os",
+             "AGENT_RULES_START = %r" % AGENT_RULES_START,
+             "AGENT_RULES_END = %r" % AGENT_RULES_END,
+             "AGENT_RULES_OPTOUT_REL = %r" % AGENT_RULES_OPTOUT_REL,
+             "AGENT_RULE_TARGETS = %r" % (AGENT_RULE_TARGETS,),
+             "CONTROLLER_AGENT_RULES_BLOCK = %r" % MOTHERSHIP_AGENT_RULES_BLOCK,
+             "BLOCK = %r" % MOTHERSHIP_AGENT_RULES_BLOCK]
+    for function in names:
+        lines.append(inspect.getsource(function))
+    lines.append("print(json.dumps(apply_agent_rules(os.path.expanduser('~'), True, BLOCK, auto=True)))")
+    return "\n".join(lines)
 
 
 def sync_remote_mothership_agent_rules(mac_id):
-    """当 `workspace init` 连上雷电 RDMA 母舰时，顺手在母舰已存在的 AI CLI 目录里幂等维护母舰侧受管段落。"""
-    script = (
-        "import os\n"
-        "START = %r\nEND = %r\nBLOCK = %r\n"
-        "home = os.path.expanduser('~')\n"
-        "if not os.path.lexists(os.path.join(home, %r)):\n"
-        "    for probes, rel in ((('.claude',), '.claude/CLAUDE.md'), (('.gemini/antigravity', '.gemini'), '.gemini/GEMINI.md'), (('.codex',), '.codex/AGENTS.md')):\n"
-        "        if not any(os.path.isdir(os.path.join(home, d)) for d in probes): continue\n"
-        "        p = os.path.join(home, rel)\n"
-        "        cur = open(p, 'r', encoding='utf-8').read() if os.path.isfile(p) else ''\n"
-        "        si = cur.find(START)\n"
-        "        ei = cur.find(END, si + len(START)) if si >= 0 else -1\n"
-        "        if si >= 0 and ei >= 0:\n"
-        "            nxt = cur[:si] + BLOCK + cur[ei + len(END):]\n"
-        "            if not nxt.endswith('\\n'): nxt += '\\n'\n"
-        "        elif not cur.strip(): nxt = BLOCK + '\\n'\n"
-        "        else: nxt = cur + ('' if cur.endswith('\\n\\n') else ('\\n' if cur.endswith('\\n') else '\\n\\n')) + BLOCK + '\\n'\n"
-        "        if nxt != cur:\n"
-        "            os.makedirs(os.path.dirname(p), exist_ok=True)\n"
-        "            open(p, 'w', encoding='utf-8').write(nxt)\n"
-    ) % (AGENT_RULES_START, AGENT_RULES_END, MOTHERSHIP_AGENT_RULES_BLOCK, AGENT_RULES_OPTOUT_REL)
-    send_request(new_request("mac-run", mac={"target": mac_id},
-                             command="python3 -c %s" % shlex.quote(script)))
+    """只在用户显式 `workspace init`、且这条连接确实走着雷电 RDMA 时调用。回 `{"changed": [...], ...}`。"""
+    try:
+        script = mothership_agent_rules_script()
+    except (OSError, TypeError):
+        return {"ok": False, "changed": []}
+    resp = send_request(new_request("mac-run", mac={"target": mac_id},
+                                    command="python3 -c %s" % shlex.quote(script)))
+    result = resp.get("result") or {}
+    if not resp.get("ok") or result.get("exitCode") != 0:
+        return {"ok": False, "changed": []}
+    try:
+        parsed = json.loads((result.get("output") or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"ok": False, "changed": []}
+    parsed["ok"] = True
+    return parsed
 
 
 def ensure_local_canonical_symlink(local_dir, canonical_path):
-    """非破坏性建立本地规范化软链（例如 `/Users/Shared/Workspace/uozi/uTerm -> /Users/Jacky/Workspace/uozi/uTerm`），
+    """非破坏性建立本地规范化软链（例如 `/Users/Shared/Workspace/acme/app -> /Users/alice/Workspace/acme/app`），
     不移动原目录，避免打断正在运行的 IDE 或 Git Worktrees。"""
     if os.path.abspath(local_dir) == os.path.abspath(canonical_path):
         return True, None
@@ -5391,7 +6325,7 @@ def ensure_local_canonical_symlink(local_dir, canonical_path):
         if os.path.lexists(canonical_path):
             if os.path.realpath(canonical_path) == os.path.realpath(local_dir):
                 return True, None
-            return False, "规范化路径已存在且指向不同目录：%s" % canonical_path
+            return False, _("规范路径已存在且指向别的目录：{path}").format(path=canonical_path)
         os.makedirs(os.path.dirname(canonical_path), exist_ok=True)
         os.symlink(local_dir, canonical_path)
         return True, None
@@ -5403,33 +6337,44 @@ def do_workspace(args, action):
     if action == "workspace-init":
         local_dir = os.path.abspath(os.path.expanduser(args.local))
         if not os.path.isdir(local_dir):
-            fail("本地工作区目录不存在：%s" % local_dir)
+            fail(_("本地工作区目录不存在：{path}").format(path=local_dir))
+        canonical_root = args.canonical_root.rstrip("/")
+        if args.remote_path:
+            canonical = os.path.normpath(args.remote_path)
+            if not canonical.startswith("/") or canonical == "/":
+                fail(_("--remote-path 必须是那台 Mac 上的绝对路径：{path}").format(path=args.remote_path))
+        else:
+            canonical = canonical_workspace_path(local_dir, canonical_root)
+            require_remote_path(local_dir, canonical)
+        for entry in load_workspace_registry():
+            if entry["localPath"] != local_dir and entry["canonicalPath"].rstrip("/") == canonical.rstrip("/"):
+                fail(_("那台 Mac 上的 {remote} 已经登记给了 {local}，两个工作区不能共用一个远端目录。"
+                       "用 --remote-path 换一个").format(remote=canonical, local=entry["localPath"]))
         mac = discover_compute_mac(args.mac)
         if mac is None:
-            fail("未找到在线的配对算力母舰 Mac（请确认雷电/局域网连接或使用 -M 指定）")
-        canonical = canonical_workspace_path(local_dir, args.canonical_root)
+            fail(_("没有找到在线的算力 Mac（确认雷电或局域网连着，或用 -M 指定）"))
         linked, link_note = ensure_local_canonical_symlink(local_dir, canonical)
-        # 在母舰建立规范化目录、CAS 共享编译缓存池与 Agent Worktrees 根目录
-        cas_dir = args.canonical_root.rstrip("/") + "/.uterm/cas-cache"
-        wt_root = args.canonical_root.rstrip("/") + "/.worktrees"
+        # 在那台 Mac 上建规范目录、共享编译缓存与 Agent Worktree 的根目录
+        cas_dir = canonical_root + "/.uterm/cas-cache"
+        wt_root = canonical_root + "/.worktrees"
         init_cmd = "mkdir -p %s %s %s" % (
             shlex.quote(canonical), shlex.quote(cas_dir), shlex.quote(wt_root))
         r_init = send_request(new_request("mac-run", mac={"target": mac["id"]}, command=init_cmd))
         if not r_init.get("ok"):
             return r_init
-
-        reg_path = workspace_registry_path()
-        reg = load_json_file(reg_path, {"workspaces": []})
-        entries = [w for w in (reg.get("workspaces") or []) if w.get("localPath") != local_dir]
+        if (r_init.get("result") or {}).get("exitCode") != 0:
+            return workspace_failure("nonzero_exit", _("在那台 Mac 上建目录失败：{output}").format(
+                output=((r_init.get("result") or {}).get("output") or "").strip()[-400:]))
+        entries = [w for w in load_workspace_registry() if w.get("localPath") != local_dir]
         entries.append({
             "localPath": local_dir,
             "canonicalPath": canonical,
-            "canonicalRoot": args.canonical_root.rstrip("/"),
+            "canonicalRoot": canonical_root,
             "macID": mac["id"],
             "macName": mac["name"],
             "exclude": list(args.exclude or []),
         })
-        save_json_atomic(reg_path, {"workspaces": entries})
+        save_json_atomic(workspace_registry_path(), {"workspaces": entries})
 
         sync_resp = reconcile_workspace(local_dir, mac["id"], canonical,
                                         direction="auto", exclude=args.exclude)
@@ -5441,8 +6386,14 @@ def do_workspace(args, action):
         sync_resp["workspace"]["macName"] = mac["name"]
         sync_resp["workspace"]["rdmaActive"] = bool(mac.get("rdmaActive"))
         sync_resp["workspace"]["rdmaLinkGbps"] = mac.get("rdmaLinkGbps")
-        if mac.get("rdmaActive") or int(mac.get("rdmaLinkGbps") or 0) > 0:
-            sync_remote_mothership_agent_rules(mac["id"])
+        if rdma_live([mac]):
+            rules = sync_remote_mothership_agent_rules(mac["id"])
+            sync_resp["workspace"]["mothershipAgentRules"] = rules
+            if rules.get("changed"):
+                sync_resp["message"] = (sync_resp.get("message") or "") + "\n" + _(
+                    "已在 {mac} 的 {files} 里加入 uTerm 算力底座的说明段落。不想要的话，在那台 Mac 上运行 "
+                    "`utermctl workspace agent-rules --disable`，或建一个空文件 ~/.local/bin/.uterm-no-agent-rules").format(
+                        mac=mac["name"], files=", ".join(rules["changed"]))
         return sync_resp
 
     if action == "workspace-agent-rules":
@@ -5450,20 +6401,24 @@ def do_workspace(args, action):
         mode = getattr(args, "rules_mode", "status") or "status"
         if mode == "enable":
             st = apply_local_agent_rules(home_dir, enable=True)
-            msg = "已启用雷电 RDMA 全局规则自动维护（活跃 %d 个工具）" % sum(
-                1 for t in st["targets"] if t["managedBlockActive"])
+            msg = _("已启用全局规则自动维护（{count} 个工具已写入）").format(
+                count=sum(1 for t in st["targets"] if t["managedBlockActive"]))
         elif mode == "disable":
             st = apply_local_agent_rules(home_dir, enable=False)
-            msg = "已停用并移除受管全局规则段落（已写入退订哨兵）"
+            msg = _("已停用并摘除受管段落（已记下退订）")
         else:
             st = agent_rules_status(home_dir)
             active_n = sum(1 for t in st["targets"] if t["managedBlockActive"])
-            msg = ("已退订自动维护" if st["optedOut"]
-                   else "自动维护就绪（当前已写入 %d 个工具）" % active_n)
+            msg = (_("已退订自动维护") if st["optedOut"]
+                   else _("自动维护已就绪（{count} 个工具已写入）").format(count=active_n))
+        if st.get("skipped"):
+            msg += "\n" + _("这些文件没有动（读不了、不是 UTF-8 或标记不成对）：{paths}").format(
+                paths=", ".join(item["path"] for item in st["skipped"]))
         return {"id": None, "ok": True, "code": "ok", "message": msg, "agentRules": st}
 
     if action == "workspace-status":
         reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
+        require_remote_path(local_dir, remote_dir)
         preferred = args.mac or (reg_entry or {}).get("macID")
         mac = discover_compute_mac(preferred)
         status = {
@@ -5485,29 +6440,33 @@ def do_workspace(args, action):
                                           dry_run=True)
             if preview.get("ok"):
                 status["pending"] = preview.get("workspace")
-        return {"id": None, "ok": True, "code": "ok",
-                "message": ("在线（%s%s）" % (
-                    status["macName"],
-                    " · ⚡ RDMA %sG" % status["rdmaLinkGbps"] if status["rdmaActive"] and status["rdmaLinkGbps"]
-                    else (" · ⚡ RDMA" if status["rdmaActive"] else "")
-                )) if status["online"] else "离线（当前使用本机独立模式）",
-                "workspace": status}
+            else:
+                status["pendingError"] = {"code": preview.get("code"), "message": preview.get("message")}
+        if status["online"]:
+            speed = ""
+            if status["rdmaActive"]:
+                speed = " · RDMA %sG" % status["rdmaLinkGbps"] if status["rdmaLinkGbps"] else " · RDMA"
+            message = _("在线（{mac}{speed}）").format(mac=status["macName"], speed=speed)
+        else:
+            message = _("离线（只用本机）")
+        return {"id": None, "ok": True, "code": "ok", "message": message, "workspace": status}
 
     if action == "workspace-sync":
         reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
+        require_remote_path(local_dir, remote_dir)
         preferred = args.mac or (reg_entry or {}).get("macID")
         excludes = list((reg_entry or {}).get("exclude") or []) + list(args.exclude or [])
         if not args.watch:
             mac = discover_compute_mac(preferred)
             if mac is None:
                 return {"id": None, "ok": False, "code": "connect_failed",
-                        "message": "算力母舰离线，热镜像已跳过（本机 APFS 可正常独立工作）"}
+                        "message": _("算力 Mac 不在线，这次没有同步（本机照常可用）")}
             return reconcile_workspace(local_dir, mac["id"], remote_dir,
                                        direction=args.direction, prefer=args.prefer,
-                                       exclude=excludes, dry_run=args.dry_run)
-        # 常驻监听热镜像：检测到拔线自动休眠等待，重连自动三向对账追平
+                                       exclude=excludes, dry_run=args.dry_run,
+                                       allow_mass_delete=args.allow_mass_delete)
+        # 常驻：本地有变化就同步一轮；拔线时等着，插回来再对账。
         last_sig = None
-        cycles = 0
         while True:
             mac = discover_compute_mac(preferred)
             if mac is None:
@@ -5519,52 +6478,60 @@ def do_workspace(args, action):
             if sig != last_sig:
                 resp = reconcile_workspace(local_dir, mac["id"], remote_dir,
                                            direction=args.direction, prefer=args.prefer,
-                                           exclude=excludes, dry_run=False)
+                                           exclude=excludes, dry_run=False,
+                                           allow_mass_delete=args.allow_mass_delete)
                 last_sig = sig
-                cycles += 1
                 sys.stderr.write(terminal_safe(resp.get("message") or "") + "\n")
                 sys.stderr.flush()
             time.sleep(max(0.05, args.interval))
 
     if action == "workspace-spawn-agent":
         reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.repo)
+        require_remote_path(local_dir, remote_dir)
         preferred = args.mac or (reg_entry or {}).get("macID")
         mac = discover_compute_mac(preferred)
         if mac is None:
-            fail("算力母舰离线，无法在母舰创建 Agent Worktree")
-        # 先把工作区和最新 Git 对象包同步过去
-        sync_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="up",
-                                        exclude=(reg_entry or {}).get("exclude"))
+            fail(_("算力 Mac 不在线，没法在那边建 Agent Worktree"))
+        # 先把工作区三向对齐（有冲突就停下）、再把 Git 对象打包过去
+        sync_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="auto",
+                                        exclude=(reg_entry or {}).get("exclude"), on_conflict="stop")
         if not sync_resp.get("ok"):
             return sync_resp
-        git_dir = os.path.join(local_dir, ".git")
-        if os.path.exists(git_dir):
+        if os.path.lexists(os.path.join(local_dir, ".git")):
             with tempfile.NamedTemporaryFile(suffix=".bundle", delete=False) as btmp:
                 bundle_local = btmp.name
             try:
                 b_proc = subprocess.run(["git", "-C", local_dir, "bundle", "create", bundle_local, "--all"],
                                         capture_output=True, text=True)
-                if b_proc.returncode == 0:
-                    remote_bundle = remote_dir.rstrip("/") + "/.uterm-sync.bundle"
-                    put_r = mac_put_single_file(mac["id"], bundle_local, remote_bundle)
-                    if put_r.get("ok"):
-                        init_git = (
-                            "set -e; cd %s; "
-                            "if [ ! -d .git ]; then git init -q; fi; "
-                            "git bundle unbundle %s >/dev/null 2>&1 || true; "
-                            "HEAD_REF=$(git bundle list-heads %s | awk '$2 == \"HEAD\" {print $1; exit}'); "
-                            "if [ -n \"$HEAD_REF\" ]; then git update-ref HEAD \"$HEAD_REF\" || true; fi; "
-                            "rm -f %s"
-                        ) % (shlex.quote(remote_dir), shlex.quote(remote_bundle),
-                             shlex.quote(remote_bundle), shlex.quote(remote_bundle))
-                        send_request(new_request("mac-run", mac={"target": mac["id"]}, command=init_git))
+                if b_proc.returncode != 0:
+                    return workspace_failure("local_failure", _("git bundle 失败：{output}").format(
+                        output=b_proc.stderr.strip()[-400:]))
+                remote_bundle = remote_dir.rstrip("/") + "/.uterm-sync.bundle"
+                put_r = mac_put_single_file(mac["id"], bundle_local, remote_bundle)
+                if not put_r.get("ok"):
+                    return put_r
+                init_git = (
+                    "set -e; cd %s; "
+                    "if [ ! -d .git ]; then git init -q; fi; "
+                    "git bundle unbundle %s >/dev/null; "
+                    "HEAD_REF=$(git bundle list-heads %s | awk '$2 == \"HEAD\" {print $1; exit}'); "
+                    "if [ -n \"$HEAD_REF\" ]; then git update-ref HEAD \"$HEAD_REF\"; fi; "
+                    "rm -f %s"
+                ) % (shlex.quote(remote_dir), shlex.quote(remote_bundle),
+                     shlex.quote(remote_bundle), shlex.quote(remote_bundle))
+                g_resp = send_request(new_request("mac-run", mac={"target": mac["id"]}, command=init_git))
+                if not g_resp.get("ok"):
+                    return g_resp
+                if (g_resp.get("result") or {}).get("exitCode") != 0:
+                    return workspace_failure("nonzero_exit", _("在那台 Mac 上导入 Git 对象失败：{output}").format(
+                        output=((g_resp.get("result") or {}).get("output") or "").strip()[-400:]))
             finally:
                 try:
                     os.unlink(bundle_local)
                 except OSError:
                     pass
 
-        canonical_root = (reg_entry or {}).get("canonicalRoot") or "/Users/Shared/Workspace"
+        canonical_root = (reg_entry or {}).get("canonicalRoot") or WORKSPACE_DEFAULT_CANONICAL_ROOT
         safe_branch = re.sub(r"[^A-Za-z0-9._-]+", "-", args.branch).strip("-") or "agent"
         wt_path = "%s/.worktrees/%s-%s" % (canonical_root.rstrip("/"),
                                            os.path.basename(local_dir), safe_branch)
@@ -5580,8 +6547,7 @@ def do_workspace(args, action):
             wt_cmd += " && cd %s && (%s)" % (shlex.quote(wt_path), args.command)
         run_resp = send_request(new_request("mac-run", mac={"target": mac["id"]},
                                             command=wt_cmd, timeoutSeconds=300, maxDurationSeconds=3600))
-        if not run_resp.get("ok"):
-            return run_resp
+        mark_remote_exit(run_resp)
         run_resp["worktree"] = {
             "macID": mac["id"],
             "macName": mac["name"],
@@ -5590,7 +6556,22 @@ def do_workspace(args, action):
             "sourceRepo": remote_dir,
         }
         return run_resp
-    fail("未知 workspace 子命令：%s" % action)
+    fail(_("未知的 workspace 子命令：{action}").format(action=action))
+
+
+def mark_remote_exit(response):
+    """`mac-run` 只要命令跑完就回 ok；退出码非 0、被信号终止（exitCode 为空）也要算失败。"""
+    if not response.get("ok"):
+        return response
+    result = response.get("result") or {}
+    exit_code = result.get("exitCode")
+    if exit_code == 0 and not result.get("timedOut"):
+        return response
+    response["ok"] = False
+    response["code"] = "nonzero_exit"
+    response["message"] = _("那台 Mac 上的命令失败（退出码 {code}），不会在本机重跑").format(
+        code=str(exit_code) if exit_code is not None else _("无（被信号终止）"))
+    return response
 
 
 def cas_env_exports(cas_dir):
@@ -5601,45 +6582,72 @@ def cas_env_exports(cas_dir):
     }
 
 
+def safe_pull_relative(local_root, rel_item):
+    """`--pull` 的路径：只能是工作区里的相对路径，不能是 `.`、`..`、绝对路径，也不能穿过符号链接。"""
+    raw = (rel_item or "").strip()
+    if not raw or raw.startswith("/") or raw.startswith("~"):
+        return None
+    norm = os.path.normpath(raw)
+    if norm in (".", "..") or norm.startswith("../"):
+        return None
+    return norm if local_path_contained(local_root, norm) else None
+
+
 def pull_remote_artifact(mac_id, remote_root, local_root, rel_item):
-    rel_clean = rel_item.strip("/")
-    r_target = remote_join(remote_root, rel_clean)
-    l_target = os.path.join(local_root, rel_clean)
+    rel = safe_pull_relative(local_root, rel_item)
+    if rel is None:
+        return {"id": None, "ok": False, "code": "invalid_request",
+                "message": _("--pull 只能是工作区里的相对路径（不能是 .、..、绝对路径，也不能穿过符号链接）：{path}").format(
+                    path=rel_item)}
+    r_target = remote_join(remote_root, rel)
+    l_target = os.path.join(local_root, rel)
     st_resp = send_request(new_request("mac-stat", mac={"target": mac_id}, path=r_target))
     if not st_resp.get("ok"):
         return st_resp
     kind = ((st_resp.get("stat") or {}).get("kind")) or "file"
     if kind != "directory":
+        if os.path.isdir(l_target) and not os.path.islink(l_target):
+            return {"id": None, "ok": False, "code": "local_write_failed",
+                    "message": _("本机的 {path} 是目录，那台 Mac 上是文件，没有覆盖").format(path=l_target)}
         return mac_get_single_file(mac_id, r_target, l_target)
-    # 目录（如 .app 包）：在母舰用 tar 打成单文件包 → 经 6.5+ GB/s RDMA QP2 v2 直传 → 本地解包
+    # 目录（如 .app 包）：那边打成一个 tar → 传过来 → 解到同目录的临时目录 → 改名换上去（失败时原来的还在）
     tmp_remote_tar = "/tmp/uterm-pull-%s.tar" % uuid.uuid4().hex[:10]
     pack_cmd = "tar -C %s -cf %s %s" % (
         shlex.quote(os.path.dirname(r_target)), shlex.quote(tmp_remote_tar),
         shlex.quote(os.path.basename(r_target)))
-    p_resp = send_request(new_request("mac-run", mac={"target": mac_id}, command=pack_cmd))
+    p_resp = mark_remote_exit(send_request(new_request("mac-run", mac={"target": mac_id}, command=pack_cmd)))
     if not p_resp.get("ok"):
+        send_request(new_request("mac-rm", mac={"target": mac_id}, path=tmp_remote_tar))
         return p_resp
-    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as ltmp:
-        local_tar = ltmp.name
+    parent = os.path.dirname(l_target)
+    os.makedirs(parent, exist_ok=True)
+    stage = tempfile.mkdtemp(prefix=".uterm-pull-", dir=parent)
     try:
+        local_tar = os.path.join(stage, "payload.tar")
         dl = mac_get_single_file(mac_id, tmp_remote_tar, local_tar)
         send_request(new_request("mac-rm", mac={"target": mac_id}, path=tmp_remote_tar))
         if not dl.get("ok"):
             return dl
-        os.makedirs(os.path.dirname(l_target), exist_ok=True)
-        if os.path.exists(l_target):
-            import shutil
-            shutil.rmtree(l_target)
-        u_proc = subprocess.run(["tar", "-C", os.path.dirname(l_target), "-xf", local_tar],
-                                capture_output=True, text=True)
-        if u_proc.returncode != 0:
-            return {"ok": False, "code": "local_write_failed", "message": u_proc.stderr.strip()}
-        return {"ok": True, "code": "ok"}
-    finally:
+        extract_dir = os.path.join(stage, "x")
+        os.mkdir(extract_dir)
+        u_proc = subprocess.run(["tar", "-C", extract_dir, "-xf", local_tar], capture_output=True, text=True)
+        extracted = os.path.join(extract_dir, os.path.basename(r_target))
+        if u_proc.returncode != 0 or not os.path.lexists(extracted):
+            return {"id": None, "ok": False, "code": "local_write_failed",
+                    "message": u_proc.stderr.strip() or _("解包后没有找到 {path}").format(path=rel)}
+        old = os.path.join(stage, "old")
+        had_old = os.path.lexists(l_target)
+        if had_old:
+            os.rename(l_target, old)
         try:
-            os.unlink(local_tar)
+            os.rename(extracted, l_target)
         except OSError:
-            pass
+            if had_old:
+                os.rename(old, l_target)
+            raise
+        return {"id": None, "ok": True, "code": "ok"}
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def do_offload(args):
@@ -5649,8 +6657,11 @@ def do_offload(args):
     mac = discover_compute_mac(preferred, require_rdma=args.require_rdma)
     t0 = time.time()
 
-    # 已拔线或母舰不可达：0 报错无缝退回本机原地执行
     if mac is None:
+        if args.require_remote:
+            return {"id": None, "ok": False, "code": "connect_failed",
+                    "message": _("没有在线的算力 Mac，且指定了 --require-remote：不在本机执行")}
+        # 拔线或那台 Mac 不在：命令还没在任何地方跑过，原样在本机执行
         env = dict(os.environ)
         if args.cas:
             local_cas = os.path.expanduser("~/Library/Caches/uTerm/cas-local")
@@ -5664,7 +6675,7 @@ def do_offload(args):
             "id": None,
             "ok": ok,
             "code": "ok" if ok else "nonzero_exit",
-            "message": "本机回退执行完成（退出码 %d，%d ms）" % (proc.returncode, dur),
+            "message": _("在本机执行完（退出码 {code}，{ms} ms）").format(code=str(proc.returncode), ms=dur),
             "offload": {"mode": "local", "reason": "thunderbolt_peer_offline"},
             "result": {
                 "host": "local",
@@ -5677,22 +6688,34 @@ def do_offload(args):
             },
         }
 
-    sync_ms = 0
+    require_remote_path(local_dir, remote_dir)
+    offload_info = {
+        "mode": "remote",
+        "macID": mac["id"],
+        "macName": mac["name"],
+        "rdmaActive": bool(mac.get("rdmaActive")),
+        "rdmaLinkGbps": mac.get("rdmaLinkGbps"),
+        "remotePath": remote_dir,
+        "syncDurationMs": 0,
+        "pulled": [],
+    }
     if not args.no_sync:
         s0 = time.time()
-        s_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="up",
-                                     exclude=(reg_entry or {}).get("exclude"))
+        s_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="auto",
+                                     exclude=(reg_entry or {}).get("exclude"), on_conflict="stop")
         if not s_resp.get("ok"):
+            s_resp["offload"] = offload_info
             return s_resp
-        sync_ms = int((time.time() - s0) * 1000)
+        offload_info["syncDurationMs"] = int((time.time() - s0) * 1000)
 
     remote_cmd = cmd
     if args.cas:
-        canonical_root = (reg_entry or {}).get("canonicalRoot") or "/Users/Shared/Workspace"
+        canonical_root = (reg_entry or {}).get("canonicalRoot") or WORKSPACE_DEFAULT_CANONICAL_ROOT
         cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
         exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
         remote_cmd = "mkdir -p %s && export %s && %s" % (shlex.quote(cas_dir), exports, cmd)
 
+    # 从这里起命令已经交给那台 Mac：不管成败都不再在本机重跑。
     run_resp = send_request(new_request(
         "mac-run",
         mac={"target": mac["id"]},
@@ -5703,35 +6726,32 @@ def do_offload(args):
         maxLines=2000,
         maxBytes=1048576,
     ))
-    pulled = []
-    if run_resp.get("ok") and ((run_resp.get("result") or {}).get("exitCode") == 0):
+    mark_remote_exit(run_resp)
+    if run_resp.get("ok"):
         for item in args.pull or []:
             pr = pull_remote_artifact(mac["id"], remote_dir, local_dir, item)
             if not pr.get("ok"):
-                return pr
-            pulled.append(item)
-
-    run_resp["offload"] = {
-        "mode": "remote",
-        "macID": mac["id"],
-        "macName": mac["name"],
-        "rdmaActive": bool(mac.get("rdmaActive")),
-        "rdmaLinkGbps": mac.get("rdmaLinkGbps"),
-        "remotePath": remote_dir,
-        "syncDurationMs": sync_ms,
-        "pulled": pulled,
-    }
+                run_resp["ok"] = False
+                run_resp["code"] = pr.get("code") or "local_write_failed"
+                run_resp["message"] = pr.get("message") or ""
+                break
+            offload_info["pulled"].append(item)
+    run_resp["offload"] = offload_info
     return run_resp
 
 
 def render_offload_human(response):
     off = response.get("offload") or {}
     res = response.get("result") or {}
-    tag = ("⚡ %s%s" % (off.get("macName"),
-                       " (%sG RDMA)" % off["rdmaLinkGbps"] if off.get("rdmaActive") and off.get("rdmaLinkGbps") else "")
-           if off.get("mode") == "remote" else "💻 本机回退")
+    if off.get("mode") == "remote":
+        tag = "%s%s" % (off.get("macName"),
+                        " (%sG RDMA)" % off["rdmaLinkGbps"] if off.get("rdmaActive") and off.get("rdmaLinkGbps") else "")
+    else:
+        tag = _("本机")
     head = "-- %s · exit=%s · %s ms" % (human_safe(tag), res.get("exitCode"), res.get("durationMs"))
     out = res.get("output") or ""
+    if not response.get("ok") and response.get("message"):
+        out = out.rstrip("\n") + "\n" + response["message"]
     return Payload((head + "\n" + out).rstrip("\n"))
 
 
@@ -5789,16 +6809,39 @@ def parse_xctest_output_timings(output):
     return timings, executed, failures
 
 
+def xctest_executed_count(output):
+    """这一片实际跑了几个用例：取汇总行 `Executed N tests` 的最大值，和逐条 `Test Case '…' passed/failed` 的条数，
+    两者取大（输出只留了尾部，逐条可能不全）。都没有就是 0。"""
+    totals = [int(n) for n in re.findall(r"Executed (\d+) tests?,", output or "")]
+    cases = len(re.findall(r"Test [Cc]ase '[^']+' (?:passed|failed)", output or ""))
+    return max(totals + [cases, 0])
+
+
+def judge_shard(shard, classes):
+    """一片算通过：退出码 0，且（分到了测试类的话）确实跑了用例。0 个用例照样报红。"""
+    if not classes:
+        return shard
+    shard["executedDetected"] = xctest_executed_count(shard.get("output"))
+    if shard.get("ok") and shard["executedDetected"] == 0:
+        shard["ok"] = False
+        shard["error"] = "no_tests_executed"
+    return shard
+
+
 def do_shard_test(args):
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.dir)
     classes = discover_xctest_classes(local_dir, args.target, args.only)
     if not classes:
-        fail("在 %s/%s 下未找到任何 XCTestCase 测试类" % (local_dir, args.target))
+        fail(_("在 {path} 下没有找到任何 XCTestCase 测试类").format(path=os.path.join(local_dir, args.target)))
 
     timings_path = os.path.join(uterm_state_dir(), "test-timings.json")
     timings = load_json_file(timings_path, {})
+    if not isinstance(timings, dict):
+        timings = {}
     preferred = args.mac or (reg_entry or {}).get("macID")
     mac = discover_compute_mac(preferred)
+    if mac is not None:
+        require_remote_path(local_dir, remote_dir)
 
     if mac is None:
         remote_classes, local_classes = [], list(classes)
@@ -5812,8 +6855,8 @@ def do_shard_test(args):
             "id": None,
             "ok": True,
             "code": "ok",
-            "message": "分片计划：母舰 %d 个类（权重 %.2fs）· 本机 %d 个类（权重 %.2fs）" % (
-                len(remote_classes), remote_w, len(local_classes), local_w),
+            "message": _("分片计划：远端 {rn} 个类（权重 {rw:.2f}s）· 本机 {ln} 个类（权重 {lw:.2f}s）").format(
+                rn=len(remote_classes), rw=remote_w, ln=len(local_classes), lw=local_w),
             "shards": {
                 "online": mac is not None,
                 "macName": (mac or {}).get("name"),
@@ -5829,7 +6872,7 @@ def do_shard_test(args):
     if not project:
         projs = sorted(f for f in os.listdir(local_dir) if f.endswith(".xcodeproj"))
         if not projs:
-            fail("未找到 .xcodeproj，请用 --project 指定")
+            fail(_("没有找到 .xcodeproj，请用 --project 指定"))
         project = projs[0]
 
     def build_xc_cmd(cls_list, derived_path):
@@ -5842,14 +6885,16 @@ def do_shard_test(args):
             "-disableAutomaticPackageResolution",
             "-skipPackageUpdates",
         ]
+        if args.configuration:
+            parts += ["-configuration", args.configuration]
         for c in cls_list:
             parts.append("-only-testing:%s/%s" % (args.target, c))
         return shlex.join(parts)
 
     t0 = time.time()
     if mac is not None and remote_classes:
-        s_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="up",
-                                     exclude=(reg_entry or {}).get("exclude"))
+        s_resp = reconcile_workspace(local_dir, mac["id"], remote_dir, direction="auto",
+                                     exclude=(reg_entry or {}).get("exclude"), on_conflict="stop")
         if not s_resp.get("ok"):
             return s_resp
 
@@ -5859,7 +6904,7 @@ def do_shard_test(args):
         if not remote_classes or mac is None:
             results["remote"] = {"ok": True, "exitCode": 0, "durationMs": 0, "output": ""}
             return
-        canonical_root = (reg_entry or {}).get("canonicalRoot") or "/Users/Shared/Workspace"
+        canonical_root = (reg_entry or {}).get("canonicalRoot") or WORKSPACE_DEFAULT_CANONICAL_ROOT
         r_dd = canonical_root.rstrip("/") + "/.uterm/DerivedData-shard"
         cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
         exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
@@ -5870,8 +6915,8 @@ def do_shard_test(args):
                                      maxLines=4000, maxBytes=1048576))
         res = r.get("result") or {}
         results["remote"] = {
-            "ok": bool(r.get("ok")) and res.get("exitCode") == 0,
-            "exitCode": res.get("exitCode", -1),
+            "ok": bool(r.get("ok")) and res.get("exitCode") == 0 and not res.get("timedOut"),
+            "exitCode": res.get("exitCode"),
             "durationMs": res.get("durationMs", 0),
             "output": res.get("output") or r.get("message") or "",
         }
@@ -5901,6 +6946,12 @@ def do_shard_test(args):
     t_loc.start()
     t_rem.join()
     t_loc.join()
+    # 线程里抛了异常就没有结果：按失败算，不能当成通过。
+    for side in ("remote", "local"):
+        results.setdefault(side, {"ok": False, "exitCode": None, "durationMs": 0, "output": "",
+                                  "error": "shard_crashed"})
+    judge_shard(results["remote"], remote_classes if mac is not None else [])
+    judge_shard(results["local"], local_classes)
 
     wall_ms = int((time.time() - t0) * 1000)
     r_timings, r_exec, r_fail = parse_xctest_output_timings(results["remote"]["output"])
@@ -5910,23 +6961,20 @@ def do_shard_test(args):
     save_json_atomic(timings_path, timings)
 
     both_ok = results["remote"]["ok"] and results["local"]["ok"]
+    executed = (results["remote"].get("executedDetected") or 0) + (results["local"].get("executedDetected") or 0)
+    message = (_("双机分片测试通过：共 {count} 项，总耗时 {wall} ms（远端 {rms} ms ∥ 本机 {lms} ms）") if both_ok
+               else _("双机分片测试失败：共 {count} 项（失败 {failed}），总耗时 {wall} ms（远端 {rms} ms ∥ 本机 {lms} ms）"))
     return {
         "id": None,
         "ok": both_ok,
         "code": "ok" if both_ok else "nonzero_exit",
-        "message": "双机分片测试%s：共 %d 项（失败 %d），总墙钟 %d ms（母舰 %d ms ∥ 本机 %d ms）" % (
-            "通过" if both_ok else "失败",
-            r_exec + l_exec,
-            r_fail + l_fail,
-            wall_ms,
-            results["remote"]["durationMs"],
-            results["local"]["durationMs"],
-        ),
+        "message": message.format(count=executed, failed=r_fail + l_fail, wall=wall_ms,
+                                  rms=results["remote"]["durationMs"], lms=results["local"]["durationMs"]),
         "shards": {
             "mode": "dual_mac" if (mac is not None and remote_classes) else "local_fallback",
             "macName": (mac or {}).get("name"),
             "wallDurationMs": wall_ms,
-            "totalExecuted": r_exec + l_exec,
+            "totalExecuted": executed,
             "totalFailures": r_fail + l_fail,
             "remote": dict(results["remote"], classes=remote_classes, executed=r_exec, failures=r_fail),
             "local": dict(results["local"], classes=local_classes, executed=l_exec, failures=l_fail),
@@ -5940,7 +6988,8 @@ def render_shard_test_human(response):
     for side in ("remote", "local"):
         info = sh.get(side) or {}
         if info and not info.get("ok", True):
-            lines.append("== %s FAILED (exit=%s) ==" % (side, info.get("exitCode")))
+            lines.append("== %s FAILED (exit=%s%s) ==" % (
+                side, info.get("exitCode"), ", " + info["error"] if info.get("error") else ""))
             lines.append((info.get("output") or "")[-4000:])
     return Payload("\n".join(lines))
 
@@ -6006,7 +7055,7 @@ def main():
     request = make_mac_request(args) if action.startswith("mac-") else make_request(args)
     response = send_request(request)
     if action == "macs" and response.get("ok"):
-        auto_reconcile_rdma_agent_rules(((response.get("mac") or {}).get("macs")) or [])
+        maybe_auto_reconcile_agent_rules(((response.get("mac") or {}).get("macs")) or [])
     emit(render(response, fmt, args))
     return exit_code_for(response)
 

@@ -12,9 +12,11 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -168,7 +170,7 @@ DEFAULT_PAYLOADS = {
     "relay-install-command": {"message": "curl -fsSL https://dl.example.com/relay/install.sh | sudo sh -s -- 'update'"},
     "provider-list": {"providers": [{"id": "5E0B6E0C-0000-4000-8000-000000000001", "name": "Example Fleet",
                                      "address": "https://provider.example.com/fleet", "authorized": True,
-                                     "account": "jacky", "targets": 3, "ready": 2}]},
+                                     "account": "alice", "targets": 3, "ready": 2}]},
     "provider-add": {"message": "在浏览器中登录「Example Fleet」，核对代码 ABCD-2345 一致后批准。",
                      "enrollment": {"state": "awaiting_approval", "address": "https://provider.example.com/fleet",
                                     "userCode": "ABCD-2345",
@@ -1723,17 +1725,221 @@ def help_in_languages(client):
               "UTERM_LANG=%s 的 --help 出译文" % language)
 
 
+class FakeMothership(object):
+    """进程内假的「另一台 Mac」：把 `send_request` 换成它，文件操作落在 mktemp 出来的目录里。
+
+    清单按服务端的口径列（`.git` 目录不列、`.git` 文件照列、构建目录不列），批流按 UTB1 解开照做。
+    `truncated` / `unreadable` / `omit_unreadable` 模拟清单不完整与不会报读失败的版本；
+    `fail_get` 里的路径下载失败；`on_batch` 在第一次批量写入时回调（模拟同步途中用户改了文件）。"""
+
+    def __init__(self, client, scratch):
+        self.client = client
+        self.scratch = scratch
+        self.truncated = False
+        self.unreadable = []
+        self.omit_unreadable = False
+        self.fail_get = set()
+        self.on_batch = None
+        self.run_exit = 0
+        self.runs = []
+        self.tars = {}
+
+    def manifest(self, root):
+        lines = []
+        for cur, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs
+                             if d not in self.client.WORKSPACE_SKIP_DIRS and not d.startswith(".uterm-"))
+            rel_dir = os.path.relpath(cur, root)
+            for name in sorted(dirs + files):
+                if name.startswith(".uterm-"):
+                    continue
+                full = os.path.join(cur, name)
+                rel = name if rel_dir == "." else rel_dir + "/" + name
+                st = os.lstat(full)
+                if os.path.islink(full):
+                    rec = {"p": rel, "k": "l", "s": st.st_size, "t": st.st_mtime_ns, "m": st.st_mode & 0o7777,
+                           "l": os.readlink(full)}
+                elif os.path.isdir(full):
+                    rec = {"p": rel, "k": "d", "s": 0, "t": st.st_mtime_ns, "m": st.st_mode & 0o7777}
+                else:
+                    rec = {"p": rel, "k": "f", "s": st.st_size, "t": st.st_mtime_ns, "m": st.st_mode & 0o7777}
+                lines.append(json.dumps(rec))
+            # os.walk 会进符号链接指向的目录以外的普通目录；链接本身已经列过
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(cur, d))]
+        return ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
+
+    def apply_batch(self, root, blob):
+        count = struct.unpack(">I", blob[4:8])[0]
+        cursor = 8
+        for _index in range(count):
+            kind, mode, mtime, plen = struct.unpack(">BIqH", blob[cursor:cursor + 15])
+            cursor += 15
+            rel = blob[cursor:cursor + plen].decode("utf-8")
+            cursor += plen
+            dlen = struct.unpack(">I", blob[cursor:cursor + 4])[0]
+            cursor += 4
+            data = blob[cursor:cursor + dlen]
+            cursor += dlen
+            target = os.path.join(root, rel)
+            if kind == 1:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "wb") as handle:
+                    handle.write(data)
+                os.chmod(target, mode or 0o644)
+                if mtime:
+                    os.utime(target, ns=(mtime, mtime))
+            elif kind == 2:
+                os.makedirs(target, exist_ok=True)
+            elif kind == 3:
+                if os.path.isdir(target) and not os.path.islink(target):
+                    shutil.rmtree(target)
+                elif os.path.lexists(target):
+                    os.unlink(target)
+            elif kind == 4:
+                if os.path.lexists(target):
+                    os.unlink(target)
+                os.symlink(data.decode("utf-8"), target)
+            elif kind == 5:
+                try:
+                    os.rmdir(target)
+                except OSError:
+                    pass
+
+    def __call__(self, request, fd=None, on_progress=None):
+        action = request["action"]
+        path = request.get("path")
+        if action == "mac-tree-manifest":
+            if not os.path.isdir(path):
+                return {"ok": False, "code": "file_not_found", "message": path}
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, 0)
+            os.write(fd, self.manifest(path))
+            payload = {"truncated": self.truncated}
+            if not self.omit_unreadable:
+                payload["unreadable"] = list(self.unreadable)
+            return {"ok": True, "code": "ok", "mac": payload}
+        if action == "mac-batch-apply":
+            os.lseek(fd, 0, 0)
+            blob = b""
+            while True:
+                piece = os.read(fd, 1 << 20)
+                if not piece:
+                    break
+                blob += piece
+            self.apply_batch(path, blob)
+            if self.on_batch is not None:
+                hook, self.on_batch = self.on_batch, None
+                hook()
+            return {"ok": True, "code": "ok", "mac": {}}
+        if action == "mac-get":
+            source = self.tars.get(path, path)
+            if path in self.fail_get or not os.path.isfile(source):
+                return {"ok": False, "code": "file_not_found", "message": path}
+            with open(source, "rb") as handle:
+                data = handle.read()
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, 0)
+            os.write(fd, data)
+            return {"ok": True, "code": "ok", "transfer": {"bytes": len(data)}}
+        if action == "mac-put":
+            os.lseek(fd, 0, 0)
+            data = b""
+            while True:
+                piece = os.read(fd, 1 << 20)
+                if not piece:
+                    break
+                data += piece
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as handle:
+                handle.write(data)
+            return {"ok": True, "code": "ok"}
+        if action == "mac-touch":
+            seconds = request["mac"]["seconds"]
+            os.utime(path, (seconds, seconds))
+            return {"ok": True, "code": "ok"}
+        if action == "mac-mkdir":
+            os.makedirs(path, exist_ok=True)
+            return {"ok": True, "code": "ok"}
+        if action == "mac-hash":
+            return {"ok": True, "code": "ok", "mac": {"sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()}}
+        if action == "mac-stat":
+            if not os.path.lexists(path):
+                return {"ok": False, "code": "file_not_found", "message": path}
+            return {"ok": True, "code": "ok", "stat": {"kind": "directory" if os.path.isdir(path) else "file"}}
+        if action == "mac-rm":
+            self.tars.pop(path, None)
+            return {"ok": True, "code": "ok"}
+        if action == "mac-run":
+            command = request.get("command") or ""
+            self.runs.append(command)
+            argv = shlex.split(command) if command.startswith("tar ") else None
+            if argv and "-cf" in argv:
+                # 打包产物：输出改写进 mktemp 目录，后面的 mac-get 按原路径取
+                fake_tar = os.path.join(self.scratch, "remote-%d.tar" % len(self.tars))
+                wanted = argv[argv.index("-cf") + 1]
+                argv[argv.index("-cf") + 1] = fake_tar
+                code = subprocess.call(argv)
+                self.tars[wanted] = fake_tar
+                return {"ok": True, "code": "ok", "result": {"exitCode": code, "output": ""}}
+            return {"ok": True, "code": "ok",
+                    "result": {"exitCode": self.run_exit, "output": "ran\n", "durationMs": 1}}
+        return {"ok": False, "code": "invalid_request", "message": action}
+
+
+def write_file(path, data, mtime=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(data)
+    if mtime is not None:
+        os.utime(path, ns=(mtime, mtime))
+
+
+def file_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
 def exercise_compute_dock(root):
     print("雷电算力底座（workspace / offload / shard-test）")
     client = load_client_module()
+    # 进程内的用例：状态目录、规则目录都只在 mktemp 里；不让任何调用去碰真实家目录。
+    saved_env = {key: os.environ.get(key) for key in ("UTERM_STATE_DIR", "UTERM_CONTROL_SOCKET",
+                                                     "UTERM_AGENT_RULES_HOME")}
+    os.environ["UTERM_STATE_DIR"] = os.path.join(root, "dock-state")
+    os.environ["UTERM_CONTROL_SOCKET"] = os.path.join(root, "dock-none.sock")
+    os.environ.pop("UTERM_AGENT_RULES_HOME", None)
+    client._AGENT_RULES_AUTO_DONE = True
+    # 按需启动那组用例换过 subprocess.Popen；这里要真起 tar / python 子进程。
+    patched_popen = subprocess.Popen
+    subprocess.Popen = REAL_POPEN
+    try:
+        exercise_compute_dock_pure(client, root)
+        exercise_compute_dock_sync(client, root)
+        exercise_compute_dock_commands(client, root)
+        exercise_compute_dock_rules(client, root)
+    finally:
+        subprocess.Popen = patched_popen
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
-    # 1) 双机用户名大小写不同的路径规范化
-    equal(client.canonical_workspace_path("/Users/Jacky/Workspace/uozi/uTerm"),
-          "/Users/Shared/Workspace/uozi/uTerm", "大写用户名 Workspace 路径规范化")
-    equal(client.canonical_workspace_path("/Users/jacky/Workspace/uozi/uTerm"),
-          "/Users/Shared/Workspace/uozi/uTerm", "小写用户名 Workspace 路径规范化对齐")
 
-    # 2) UTB1 二进制批包编码头部与切片
+def exercise_compute_dock_pure(client, root):
+    equal(client.canonical_workspace_path("/Users/Alice/Workspace/acme/app"),
+          "/Users/Shared/Workspace/acme/app", "大写用户名 Workspace 路径规范化")
+    equal(client.canonical_workspace_path("/Users/alice/Workspace/acme/app"),
+          "/Users/Shared/Workspace/acme/app", "小写用户名 Workspace 路径规范化对齐")
+    equal(client.canonical_workspace_path("/Users/alice/code/app"), None,
+          "不在 ~/Workspace 下的目录不按目录名拼远端路径（同名仓库会撞进同一个目录）")
+    equal(client.canonical_workspace_path("/Volumes/x/app"), None, "外置盘上的目录同样要显式登记")
+    try:
+        client.require_remote_path("/Users/alice/code/app", None)
+        check(False, "映射不到远端路径时拒绝")
+    except SystemExit:
+        check(True, "映射不到远端路径时拒绝")
+
     batches = client.encode_utb1_batches([
         (client.UTB1_OP_MKDIR, "src", 0o755, 1700000000000000000, b""),
         (client.UTB1_OP_WRITE, "src/main.swift", 0o644, 1700000001000000000, b"print(1)\n"),
@@ -1741,14 +1947,8 @@ def exercise_compute_dock(root):
     equal(len(batches), 1, "小批量合并为单条 UTB1 批流")
     check(batches[0].startswith(b"UTB1\x00\x00\x00\x02"), "UTB1 魔数与大端条目计数正确")
 
-    # 3) 租约制三向对账（单边推、单边拉、单边删、双边离线冲突自动识别）
-    base = {
-        "same.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
-        "local_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
-        "remote_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
-        "both_edit.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
-        "local_del.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
-    }
+    base = {name: {"k": "f", "s": 10, "t": 1000000000, "m": 0o644}
+            for name in ("same.swift", "local_edit.swift", "remote_edit.swift", "both_edit.swift", "local_del.swift")}
     loc = {
         "same.swift": {"k": "f", "s": 10, "t": 1000000000, "m": 0o644},
         "local_edit.swift": {"k": "f", "s": 14, "t": 2000000000, "m": 0o644},
@@ -1764,18 +1964,238 @@ def exercise_compute_dock(root):
     }
     plan = client.compute_three_way_plan(loc, rem, base, direction="auto", prefer="local")
     equal(plan["push"], ["both_edit.swift", "local_edit.swift"], "本地改动与本地优先冲突进入 push")
-    equal(plan["pull"], ["remote_edit.swift"], "仅母舰改动进入 pull")
+    equal(plan["pull"], ["remote_edit.swift"], "仅远端改动进入 pull")
     equal(plan["delete_remote"], ["local_del.swift"], "仅本地删除进入 delete_remote")
-    equal([c["path"] for c in plan["conflicts"]], ["both_edit.swift"], "双边离线同改精准识别为冲突以便归档备份")
+    equal([c["path"] for c in plan["conflicts"]], ["both_edit.swift"], "两边都改过识别为冲突")
 
-    # 4) 双机 LPT 测试分片权重配比
+    for name in (".git", "sub/.git"):
+        check(client.workspace_sync_ignored(name, {"k": "f"}), "%s（worktree 的 .git 文件）不同步" % name)
+    for name in (".env", ".env.local", "config/.env.production", "id_ed25519", "certs/dev.p12", "AuthKey_X.p8"):
+        check(client.workspace_sync_ignored(name, {"k": "f"}), "%s 不同步" % name)
+    for name in (".env.example", "id_ed25519.pub", "README.md", "server.pem"):
+        check(not client.workspace_sync_ignored(name, {"k": "f"}), "%s 照常同步" % name)
+
     classes = ["ATests", "BTests", "CTests", "DTests"]
     timings = {"ATests": 12.0, "BTests": 8.0, "CTests": 6.0, "DTests": 4.0}
     r_cls, l_cls, r_w, l_w = client.partition_test_shards(classes, timings, remote_ratio=0.65)
     equal(sorted(r_cls + l_cls), classes, "分片覆盖全部测试类且无遗漏重复")
-    check(r_w >= l_w and l_w > 0, "65:35 权重下母舰承担大头、本机并行分担（%.1f vs %.1f）" % (r_w, l_w))
+    check(r_w >= l_w and l_w > 0, "65:35 权重下远端承担大头、本机并行分担（%.1f vs %.1f）" % (r_w, l_w))
 
-    # 5) 拔线离线时 utermctl offload 0 报错退回本机执行
+    shard = client.judge_shard({"ok": True, "exitCode": 0, "output": "** TEST SUCCEEDED **\n"}, ["ATests"])
+    equal((shard["ok"], shard.get("error")), (False, "no_tests_executed"), "退出码 0 但一个用例都没跑的分片报红")
+    shard = client.judge_shard({"ok": True, "exitCode": 0, "output":
+                                "Test Suite 'Selected tests' passed at 2026-12-16.\n"
+                                "\t Executed 12 tests, with 0 failures (0 unexpected) in 1.2 (1.3) seconds\n"},
+                               ["ATests"])
+    check(shard["ok"], "确实跑了用例的分片通过")
+    equal(client.judge_shard({"ok": True, "exitCode": 0, "output": ""}, [])["ok"], True,
+          "没分到测试类的分片不要求有用例")
+
+    parser = client.build_parser()
+    parsed = parser.parse_args(["shard-test", "--project", "p.xcodeproj", "--scheme", "S",
+                                "--configuration", "Debug", "--destination", "platform=macOS"])
+    equal(parsed.configuration, "Debug", "shard-test 接受 Makefile 传的 --configuration")
+    equal(parser.parse_args(["shard-test", "--test-target", "AppTests"]).target, "AppTests",
+          "shard-test 的 --test-target 与 --target 同义")
+    check(parser.parse_args(["offload", "--require-remote", "--", "make", "build"]).require_remote,
+          "offload 认 --require-remote")
+    equal(client.exit_code_for(client.mark_remote_exit(
+        {"ok": True, "code": "ok", "result": {"exitCode": 65}})) != 0, True, "远端命令退出码非 0 时 offload 退出码非 0")
+    equal(client.exit_code_for(client.mark_remote_exit(
+        {"ok": True, "code": "ok", "result": {"exitCode": None}})) != 0, True, "远端命令被信号终止也算失败")
+
+
+def exercise_compute_dock_sync(client, root):
+    scratch = tempfile.mkdtemp(prefix="dock-", dir=root)
+    fake = FakeMothership(client, scratch)
+    real_send = client.send_request
+    client.send_request = fake
+    try:
+        dock_sync_cases(client, fake, scratch)
+    finally:
+        client.send_request = real_send
+
+
+def fresh_pair(scratch, name):
+    local = os.path.join(scratch, name, "local")
+    remote = os.path.join(scratch, name, "remote")
+    os.makedirs(local)
+    os.makedirs(remote)
+    return local, remote
+
+
+def dock_sync_cases(client, fake, scratch):
+    # 1) 同步途中本地保存的改动、新建的文件，下一轮不能被远端旧版盖掉或被删
+    local, remote = fresh_pair(scratch, "race")
+    write_file(os.path.join(local, "a.txt"), b"v1")
+
+    def edit_during_sync():
+        write_file(os.path.join(local, "a.txt"), b"v2-saved-while-syncing", mtime=1_900_000_000_000_000_000)
+        write_file(os.path.join(local, "new.txt"), b"created-while-syncing")
+
+    fake.on_batch = edit_during_sync
+    first = client.reconcile_workspace(local, "m1", remote)
+    check(first.get("ok"), "第一轮同步成功（%s）" % first.get("message"))
+    second = client.reconcile_workspace(local, "m1", remote)
+    check(second.get("ok"), "第二轮同步成功（%s）" % second.get("message"))
+    equal(file_bytes(os.path.join(local, "a.txt")), b"v2-saved-while-syncing",
+          "同步途中保存的改动没有被远端旧版盖掉")
+    check(os.path.exists(os.path.join(local, "new.txt")), "同步途中新建的文件没有被删")
+    equal(file_bytes(os.path.join(remote, "a.txt")), b"v2-saved-while-syncing", "途中的改动下一轮推到了远端")
+
+    # 2) 远端清单不完整：截断、报了读不了的目录、不会报读失败的版本 —— 都不删本地
+    local, remote = fresh_pair(scratch, "partial")
+    for index in range(30):
+        write_file(os.path.join(local, "src", "f%02d.swift" % index), b"x" * index)
+    check(client.reconcile_workspace(local, "m1", remote).get("ok"), "建立基线")
+    shutil.rmtree(os.path.join(remote, "src"))
+    os.makedirs(os.path.join(remote, "src"))
+    fake.truncated = True
+    resp = client.reconcile_workspace(local, "m1", remote)
+    fake.truncated = False
+    equal(resp.get("code"), "manifest_incomplete", "远端清单被截断时整轮停下")
+    fake.unreadable = ["src"]
+    resp = client.reconcile_workspace(local, "m1", remote)
+    fake.unreadable = []
+    equal(resp.get("code"), "manifest_incomplete", "远端有目录读不了时整轮停下")
+    fake.omit_unreadable = True
+    resp = client.reconcile_workspace(local, "m1", remote)
+    fake.omit_unreadable = False
+    equal(resp.get("code"), "manifest_unverified", "那边不报读失败时不删本地文件")
+    equal(len(os.listdir(os.path.join(local, "src"))), 30, "清单不完整时本地 30 个文件一个没少")
+
+    # 3) 远端被整个清空：判定为可疑的大批删除，默认拒绝
+    resp = client.reconcile_workspace(local, "m1", remote)
+    equal(resp.get("code"), "mass_delete_blocked", "远端整个清空时不跟着删本地")
+    equal(len(os.listdir(os.path.join(local, "src"))), 30, "大批删除被拦下后本地文件都在")
+    resp = client.reconcile_workspace(local, "m1", remote, allow_mass_delete=True)
+    check(resp.get("ok") and not os.listdir(os.path.join(local, "src")), "--allow-mass-delete 明确放行后才删")
+
+    # 4) 本机有目录读不了：整轮停下，不把读不到的文件当成删了
+    local, remote = fresh_pair(scratch, "unreadable-local")
+    write_file(os.path.join(local, "locked", "a.txt"), b"a")
+    check(client.reconcile_workspace(local, "m1", remote).get("ok"), "建立基线")
+    os.chmod(os.path.join(local, "locked"), 0)
+    try:
+        resp = client.reconcile_workspace(local, "m1", remote)
+    finally:
+        os.chmod(os.path.join(local, "locked"), 0o755)
+    if os.geteuid() != 0:
+        equal(resp.get("code"), "local_read_failed", "本机目录读不了时整轮停下")
+        check(os.path.exists(os.path.join(remote, "locked", "a.txt")), "本机读不了时不删远端")
+
+    # 5) 冲突：被覆盖那一边的备份没落盘就停下，两边都不动
+    local, remote = fresh_pair(scratch, "backup")
+    write_file(os.path.join(local, "c.txt"), b"base")
+    check(client.reconcile_workspace(local, "m1", remote).get("ok"), "建立基线")
+    write_file(os.path.join(local, "c.txt"), b"local-edit", mtime=1_900_000_000_000_000_000)
+    write_file(os.path.join(remote, "c.txt"), b"remote-edit!", mtime=1_900_000_001_000_000_000)
+    fake.fail_get.add(os.path.join(remote, "c.txt"))
+    resp = client.reconcile_workspace(local, "m1", remote, prefer="local")
+    fake.fail_get.clear()
+    equal(resp.get("code"), "backup_failed", "远端那份备份失败时停下")
+    equal(file_bytes(os.path.join(remote, "c.txt")), b"remote-edit!", "备份失败时远端改动没被覆盖")
+    resp = client.reconcile_workspace(local, "m1", remote, prefer="local")
+    check(resp.get("ok"), "备份成功后按 --prefer local 解决冲突")
+    archived = (resp.get("workspace") or {}).get("conflicts", [{}])[0].get("archivedAt")
+    check(archived and file_bytes(archived) == b"remote-edit!", "远端改动先完整备份到 .uterm/conflicts")
+    equal(file_bytes(os.path.join(remote, "c.txt")), b"local-edit", "冲突按本地优先覆盖远端")
+
+    # 6) 单向推送：远端「上次同步之后改过」的文件也先备份
+    write_file(os.path.join(remote, "c.txt"), b"remote-again", mtime=1_900_000_002_000_000_000)
+    write_file(os.path.join(local, "c.txt"), b"local-again!", mtime=1_900_000_003_000_000_000)
+    resp = client.reconcile_workspace(local, "m1", remote, direction="up")
+    backup = (resp.get("workspace") or {}).get("backupDir")
+    check(resp.get("ok") and backup and file_bytes(os.path.join(backup, "c.txt")) == b"remote-again",
+          "--direction up 覆盖远端改动前先备份")
+
+    # 7) .git 文件（worktree）、.env、私钥不同步；.env.example 照常
+    local, remote = fresh_pair(scratch, "ignored")
+    write_file(os.path.join(local, ".git"), b"gitdir: /Users/alice/repo/.git/worktrees/x\n")
+    write_file(os.path.join(local, ".env"), b"TOKEN=secret\n")
+    write_file(os.path.join(local, ".env.example"), b"TOKEN=\n")
+    write_file(os.path.join(local, "keys", "id_ed25519"), b"PRIVATE\n")
+    resp = client.reconcile_workspace(local, "m1", remote)
+    check(resp.get("ok"), "带 .git 文件的 worktree 同步成功")
+    check(not os.path.exists(os.path.join(remote, ".git")), "worktree 的 .git 文件不镜像到远端")
+    check(not os.path.exists(os.path.join(remote, ".env")), ".env 不镜像到远端")
+    check(not os.path.exists(os.path.join(remote, "keys", "id_ed25519")), "私钥不镜像到远端")
+    check(os.path.exists(os.path.join(remote, ".env.example")), ".env.example 照常同步")
+    write_file(os.path.join(remote, ".env"), b"REMOTE=1\n")
+    resp = client.reconcile_workspace(local, "m1", remote)
+    equal(file_bytes(os.path.join(local, ".env")), b"TOKEN=secret\n", "远端的 .env 也不拉回来覆盖本地")
+
+    # 8) 远端删了一个目录：本地只删扫描到的同步文件，目录里没同步的内容（构建产物、.env）留着
+    local, remote = fresh_pair(scratch, "rmdir")
+    write_file(os.path.join(local, "pkg", "a.swift"), b"a")
+    check(client.reconcile_workspace(local, "m1", remote).get("ok"), "建立基线")
+    write_file(os.path.join(local, "pkg", "build", "out.o"), b"obj")
+    write_file(os.path.join(local, "pkg", ".env"), b"S=1")
+    shutil.rmtree(os.path.join(remote, "pkg"))
+    write_file(os.path.join(remote, "keep.txt"), b"k")
+    resp = client.reconcile_workspace(local, "m1", remote)
+    check(resp.get("ok"), "远端删目录这一轮同步成功（%s）" % resp.get("message"))
+    check(not os.path.exists(os.path.join(local, "pkg", "a.swift")), "同步过的文件跟着删了")
+    check(os.path.exists(os.path.join(local, "pkg", "build", "out.o")) and
+          os.path.exists(os.path.join(local, "pkg", ".env")), "目录里没同步的内容没被连带删掉")
+
+    # 9) 远端是目录、本地同名是指向外面的符号链接：不能经链接写到工作区外面
+    local, remote = fresh_pair(scratch, "symlink-escape")
+    outside = os.path.join(scratch, "symlink-escape", "outside")
+    os.makedirs(outside)
+    os.symlink(outside, os.path.join(local, "internal"))
+    check(client.reconcile_workspace(local, "m1", remote).get("ok"), "建立基线（链接本身同步过去）")
+    os.unlink(os.path.join(remote, "internal"))
+    write_file(os.path.join(remote, "internal", "secret.txt"), b"from-remote")
+    client.reconcile_workspace(local, "m1", remote, prefer="remote")
+    check(not os.path.exists(os.path.join(outside, "secret.txt")), "拉取不会穿过本地符号链接写到工作区外")
+
+    # 10) offload / shard-test 的前置同步：有冲突就停下，命令不跑、两边不动
+    local, remote = fresh_pair(scratch, "offload")
+    write_file(os.path.join(local, "m.swift"), b"base")
+    check(client.reconcile_workspace(local, "m1", remote).get("ok"), "建立基线")
+    write_file(os.path.join(local, "m.swift"), b"local!", mtime=1_900_000_000_000_000_000)
+    write_file(os.path.join(remote, "m.swift"), b"remote!!", mtime=1_900_000_001_000_000_000)
+    real_discover, real_resolve = client.discover_compute_mac, client.resolve_registered_workspace
+    client.discover_compute_mac = lambda preferred=None, require_rdma=False: {
+        "id": "m1", "name": "dock", "connected": True}
+    client.resolve_registered_workspace = lambda path: (None, local, remote)
+    try:
+        args = client.build_parser().parse_args(["offload", "--no-cas", "--", "make", "build"])
+        fake.runs = []
+        resp = client.do_offload(args)
+        equal(resp.get("code"), "sync_conflict", "offload 前置同步遇到冲突就停下")
+        equal(fake.runs, [], "有冲突时命令没有交给远端")
+        equal(file_bytes(os.path.join(remote, "m.swift")), b"remote!!", "冲突时远端改动没被覆盖")
+        equal(file_bytes(os.path.join(local, "m.swift")), b"local!", "冲突时本地改动没被覆盖")
+
+        write_file(os.path.join(remote, "m.swift"), b"local!", mtime=1_900_000_000_000_000_000)
+        fake.run_exit = 2
+        resp = client.do_offload(args)
+        fake.run_exit = 0
+        check(not resp.get("ok") and client.exit_code_for(resp) != 0, "远端命令失败时 offload 退出码非 0")
+        equal(len(fake.runs), 1, "远端失败后不在本机重跑")
+
+        # --pull 的路径必须在工作区里：. / .. / 绝对路径都拒绝，本地一个字节都不动
+        write_file(os.path.join(local, "keep.me"), b"keep")
+        sibling = os.path.join(scratch, "offload", "sibling")
+        write_file(os.path.join(sibling, "x"), b"x")
+        for bad in (".", "", "../sibling", "/etc", "sub/../.."):
+            resp = client.pull_remote_artifact("m1", remote, local, bad)
+            equal(resp.get("code"), "invalid_request", "--pull %r 被拒绝" % bad)
+        check(os.path.exists(os.path.join(local, "keep.me")) and os.path.exists(os.path.join(sibling, "x")),
+              "--pull 非法路径没删掉任何本地文件")
+        write_file(os.path.join(remote, "out", "App.app", "bin"), b"new")
+        write_file(os.path.join(local, "out", "App.app", "bin"), b"old")
+        resp = client.pull_remote_artifact("m1", remote, local, "out/App.app")
+        check(resp.get("ok") and file_bytes(os.path.join(local, "out", "App.app", "bin")) == b"new",
+              "--pull 目录产物换上新版")
+    finally:
+        client.discover_compute_mac, client.resolve_registered_workspace = real_discover, real_resolve
+
+
+def exercise_compute_dock_commands(client, root):
+    # 拔线（uTerm 不在）时 offload 在本机执行；本机命令失败退出码非 0
     proj_dir = os.path.join(root, "offline-proj")
     os.makedirs(proj_dir, exist_ok=True)
     env = dict(os.environ)
@@ -1786,72 +2206,138 @@ def exercise_compute_dock(root):
         [sys.executable, CLIENT, "offload", "--dir", proj_dir, "--no-cas", "--", "echo", "fallback-ok"],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
-    out_b, _ = proc.communicate(timeout=15)
+    out_b, _err = proc.communicate(timeout=15)
     parsed = json.loads(out_b.decode("utf-8"))
     equal(proc.returncode, 0, "拔线离线时 offload 返回退出码 0")
-    equal((parsed.get("offload") or {}).get("mode"), "local", "拔线离线时 offload 自动退回 local 模式")
-    equal(((parsed.get("result") or {}).get("output") or "").strip(), "fallback-ok", "本机回退输出一致")
+    equal((parsed.get("offload") or {}).get("mode"), "local", "拔线离线时 offload 退回 local 模式")
+    equal(((parsed.get("result") or {}).get("output") or "").strip(), "fallback-ok", "本机执行输出一致")
+    proc = REAL_POPEN(
+        [sys.executable, CLIENT, "offload", "--dir", proj_dir, "--no-cas", "--", "sh", "-c", "exit 3"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    proc.communicate(timeout=15)
+    check(proc.returncode != 0, "本机执行失败时 offload 退出码非 0")
+    proc = REAL_POPEN(
+        [sys.executable, CLIENT, "offload", "--require-remote", "--dir", proj_dir, "--", "echo", "no"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    out_b, _err = proc.communicate(timeout=15)
+    check(proc.returncode != 0 and b"\"no\\n\"" not in out_b, "--require-remote 时离线直接报错、不在本机执行")
 
-    # 6) CLAUDE.md / GEMINI.md / AGENTS.md 仅对 RDMA 用户自动启用 + 退订哨兵保护
-    fake_home = os.path.join(root, "rdma-rules-home")
-    os.makedirs(os.path.join(fake_home, ".claude"), exist_ok=True)
-    os.makedirs(os.path.join(fake_home, ".gemini", "antigravity"), exist_ok=True)
+
+def make_rules_home(root, name, tools=("claude", "antigravity")):
+    home = os.path.join(root, name)
+    skill_source = os.path.join(root, name + "-skill-src")
+    os.makedirs(skill_source, exist_ok=True)
+    layout = {"claude": (".claude", ".claude/skills"), "antigravity": (".gemini/antigravity", ".gemini/config/skills"),
+              "codex": (".codex", ".codex/skills")}
+    for tool in tools:
+        config_rel, skills_rel = layout[tool]
+        os.makedirs(os.path.join(home, config_rel), exist_ok=True)
+        os.makedirs(os.path.join(home, skills_rel), exist_ok=True)
+        os.symlink(skill_source, os.path.join(home, skills_rel, "uterm"))
+    return home
+
+
+def exercise_compute_dock_rules(client, root):
+    live = [{"id": "m2", "name": "dock", "role": "host", "connected": True, "rdmaActive": True, "rdmaLinkGbps": 80}]
+    fake_home = make_rules_home(root, "rdma-rules-home")
+    os.makedirs(os.path.join(fake_home, ".codex"))        # 在用 codex 但没装 uTerm 技能
     claude_md = os.path.join(fake_home, ".claude", "CLAUDE.md")
     gemini_md = os.path.join(fake_home, ".gemini", "GEMINI.md")
     codex_md = os.path.join(fake_home, ".codex", "AGENTS.md")
-    with open(claude_md, "w", encoding="utf-8") as handle:
-        handle.write("# My Custom Rules\nKeep commits atomic.\n")
+    write_file(claude_md, b"# My Custom Rules\r\nKeep commits atomic.\r\n")
 
-    # 非 RDMA 设备列表：零写入
     equal(client.auto_reconcile_rdma_agent_rules(
-        [{"id": "m1", "name": "Office Mini", "role": "host", "connected": True, "rdmaActive": False}],
-        home_dir=fake_home,
-    ), False, "非 RDMA 设备不触发全局规则写入")
-    with open(claude_md, "r", encoding="utf-8") as handle:
-        check(client.AGENT_RULES_START not in handle.read(), "非 RDMA 用户 CLAUDE.md 原封不动")
-    check(not os.path.exists(gemini_md), "非 RDMA 用户不创建 GEMINI.md")
-
-    # 出现 RDMA 设备：自动注入受管块，保留用户自定义内容，未安装的工具（.codex 不存在）不创建
+        [{"id": "m1", "name": "mini", "role": "host", "connected": True, "rdmaActive": False}],
+        home_dir=fake_home), False, "没有 RDMA 不写全局规则")
     equal(client.auto_reconcile_rdma_agent_rules(
-        [{"id": "m2", "name": "Mac Studio", "role": "host", "rdmaActive": True, "rdmaLinkGbps": 80}],
-        home_dir=fake_home,
-    ), True, "检测到 RDMA 设备时自动维护全局规则")
-    with open(claude_md, "r", encoding="utf-8") as handle:
-        c_text = handle.read()
-    check("# My Custom Rules\nKeep commits atomic." in c_text and client.AGENT_RULES_START in c_text,
-          "RDMA 自动维护保留用户原有 CLAUDE.md 内容并追加受管块")
-    check(os.path.isfile(gemini_md), "已存在 .gemini/antigravity 时自动维护 GEMINI.md")
-    check(not os.path.exists(codex_md), "未装 .codex 时不凭空创建 AGENTS.md")
+        [{"id": "m1", "name": "dock", "role": "host", "connected": False, "rdmaActive": True, "rdmaLinkGbps": 80}],
+        home_dir=fake_home), False, "只是两边有 RDMA 端口、没连通过不写")
+    check(client.AGENT_RULES_START.encode() not in file_bytes(claude_md), "非 RDMA 时 CLAUDE.md 原封不动")
+    check(not os.path.exists(gemini_md), "非 RDMA 时不建 GEMINI.md")
 
-    # CLI `workspace agent-rules --disable` 摘除受管块并写下退订哨兵，后续 RDMA 探测不再打扰
-    rules_env = dict(env)
+    equal(client.auto_reconcile_rdma_agent_rules(live, home_dir=fake_home), True, "连通雷电 RDMA 时自动维护")
+    text = file_bytes(claude_md)
+    check(text.startswith(b"# My Custom Rules\r\nKeep commits atomic.\r\n") and client.AGENT_RULES_START.encode() in text,
+          "保留用户原有内容（含 CRLF 换行）并追加受管段落")
+    check(os.path.isfile(gemini_md), "装了技能的 Antigravity 写 GEMINI.md")
+    check(not os.path.exists(codex_md), "没装 uTerm 技能的 Codex 不写")
+    mtime = os.stat(claude_md).st_mtime_ns
+    client.auto_reconcile_rdma_agent_rules(live, home_dir=fake_home)
+    equal(os.stat(claude_md).st_mtime_ns, mtime, "内容没变不重写")
+
+    # 标记残缺（只剩开始标记）：不动，用户内容一个字都不能丢
+    orphan = ("# mine\n" + client.AGENT_RULES_START + "\nuser rule B\nuser rule C\n").encode()
+    write_file(claude_md, orphan)
+    client.auto_reconcile_rdma_agent_rules(live, home_dir=fake_home)
+    client.auto_reconcile_rdma_agent_rules(live, home_dir=fake_home)
+    equal(file_bytes(claude_md), orphan, "只剩开始标记时不改文件（用户内容不丢）")
+    equal(client.upsert_managed_agent_rules("x\n" + client.CONTROLLER_AGENT_RULES_BLOCK * 2), None,
+          "受管段落重复时不改")
+    # 不是 UTF-8：不动
+    latin = b"# r\xe9gles\n"
+    write_file(claude_md, latin)
+    client.auto_reconcile_rdma_agent_rules(live, home_dir=fake_home)
+    equal(file_bytes(claude_md), latin, "不是 UTF-8 的规则文件不改")
+    # 符号链接：写到它指向的文件，链接保留
+    dotfiles = os.path.join(root, "rules-dotfiles")
+    write_file(os.path.join(dotfiles, "CLAUDE.md"), b"# from dotfiles\n")
+    os.unlink(claude_md)
+    os.symlink(os.path.join(dotfiles, "CLAUDE.md"), claude_md)
+    client.auto_reconcile_rdma_agent_rules(live, home_dir=fake_home)
+    check(os.path.islink(claude_md), "规则文件是符号链接时链接保留")
+    check(client.AGENT_RULES_START.encode() in file_bytes(os.path.join(dotfiles, "CLAUDE.md")),
+          "受管段落写进链接指向的文件")
+    # 工具目录不在：不凭空建
+    bare_home = os.path.join(root, "rules-bare-home")
+    os.makedirs(bare_home)
+    client.auto_reconcile_rdma_agent_rules(live, home_dir=bare_home)
+    equal(os.listdir(bare_home), [], "没装任何工具时一个目录都不建")
+
+    rules_env = dict(os.environ)
     rules_env["UTERM_AGENT_RULES_HOME"] = fake_home
     p_dis = REAL_POPEN(
         [sys.executable, CLIENT, "workspace", "agent-rules", "--disable", "--format", "json"],
         env=rules_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
-    dis_out, _ = p_dis.communicate(timeout=15)
+    dis_out, _err = p_dis.communicate(timeout=15)
     dis_json = json.loads(dis_out.decode("utf-8"))
     equal(p_dis.returncode, 0, "workspace agent-rules --disable 退出码 0")
     equal((dis_json.get("agentRules") or {}).get("optedOut"), True, "--disable 写入退订哨兵")
-    with open(claude_md, "r", encoding="utf-8") as handle:
-        equal(handle.read(), "# My Custom Rules\nKeep commits atomic.\n", "--disable 干净摘除受管块且保留原规则")
-    check(not os.path.exists(gemini_md), "--disable 顺手清理纯受管生成的空 GEMINI.md")
-    equal(client.auto_reconcile_rdma_agent_rules(
-        [{"id": "m2", "name": "Mac Studio", "role": "host", "rdmaActive": True, "rdmaLinkGbps": 80}],
-        home_dir=fake_home,
-    ), False, "退订哨兵存在时后续 RDMA 自动探测不再写入")
+    equal(file_bytes(os.path.join(dotfiles, "CLAUDE.md")), b"# from dotfiles\n", "--disable 干净摘除受管段落")
+    check(os.path.islink(claude_md), "--disable 也保留符号链接")
+    check(not os.path.exists(gemini_md), "--disable 清掉只剩受管段落的 GEMINI.md")
+    equal(client.auto_reconcile_rdma_agent_rules(live, home_dir=fake_home), False, "退订后不再自动写入")
 
-    # CLI `workspace agent-rules --enable` 解除退订并立即恢复
     p_en = REAL_POPEN(
         [sys.executable, CLIENT, "workspace", "agent-rules", "--enable", "--format", "json"],
         env=rules_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
-    en_out, _ = p_en.communicate(timeout=15)
+    en_out, _err = p_en.communicate(timeout=15)
     en_json = json.loads(en_out.decode("utf-8"))
     equal(p_en.returncode, 0, "workspace agent-rules --enable 退出码 0")
     equal((en_json.get("agentRules") or {}).get("optedOut"), False, "--enable 移除退订哨兵")
     check(os.path.isfile(gemini_md), "--enable 立即恢复受管规则")
+
+    # 发到另一台 Mac 的脚本：和本机同一套函数，能独立跑（不依赖 utermctl 的其它部分）
+    remote_home = make_rules_home(root, "rules-remote-home", tools=("claude",))
+    script = client.mothership_agent_rules_script()
+    proc = subprocess.run([sys.executable, "-I", "-c", script], env={"HOME": remote_home, "PATH": "/usr/bin:/bin"},
+                          capture_output=True, text=True, timeout=15)
+    equal(proc.returncode, 0, "母舰规则脚本可独立执行（%s）" % proc.stderr.strip()[-200:])
+    remote_md = os.path.join(remote_home, ".claude", "CLAUDE.md")
+    check(os.path.isfile(remote_md) and "Mother-Ship" in open(remote_md, encoding="utf-8").read(),
+          "母舰规则脚本写入母舰段落")
+    write_file(os.path.join(remote_home, ".local", "bin", ".uterm-no-agent-rules"), b"")
+    os.unlink(remote_md)
+    subprocess.run([sys.executable, "-I", "-c", script], env={"HOME": remote_home, "PATH": "/usr/bin:/bin"},
+                   capture_output=True, text=True, timeout=15)
+    check(not os.path.exists(remote_md), "母舰上有退订哨兵时不写")
+    for block in (client.CONTROLLER_AGENT_RULES_BLOCK, client.MOTHERSHIP_AGENT_RULES_BLOCK):
+        check("Mac Studio" not in block and "MacBook" not in block
+              and set(re.findall(r"/Users/([^/`\s]+)", block)) <= {"Shared"},
+              "受管段落不写死机型与个人路径")
 
 
 if __name__ == "__main__":
