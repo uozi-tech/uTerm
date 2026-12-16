@@ -214,6 +214,11 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         configuration.showsCursor = false
         configuration.scalesToFit = true
         configuration.capturesAudio = false
+        if display.windowID != nil {
+            // 单窗采集关闭远端窗口自带阴影并保持不透明，由主控端本地 NSWindow 渲染唯一一层原生阴影，彻底消除双层叠影。
+            configuration.ignoreShadowsSingleWindow = true
+            configuration.shouldBeOpaque = true
+        }
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         let frameSize = CGSize(width: configuration.width, height: configuration.height)
         lock.withLock {
@@ -475,6 +480,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         shotConfig.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         shotConfig.colorSpaceName = CGColorSpace.displayP3
         shotConfig.showsCursor = false
+        if display.windowID != nil {
+            shotConfig.ignoreShadowsSingleWindow = true
+            shotConfig.shouldBeOpaque = true
+        }
         shotConfig.scalesToFit = true
         shotConfig.capturesAudio = false
         SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: shotConfig) { [weak self] sampleBuffer, _ in

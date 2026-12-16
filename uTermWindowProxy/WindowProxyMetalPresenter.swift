@@ -73,6 +73,9 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     private var configuring = false
     private var hasPresentedFirstFrame = false
     private var onFirstFrameHandler: (@Sendable () -> Void)?
+    private var onTitlebarColorHandler: (@Sendable (CGFloat, CGFloat, CGFloat) -> Void)?
+    private var lastColorSampleNanos: UInt64 = 0
+    private var lastSampledRGB: (Int, Int, Int)?
 
     // 仅在 renderQueue 访问
     private var cachedSurfaces: [UInt32: IOSurfaceRef] = [:]
@@ -102,6 +105,11 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
 
     func setFirstFrameHandler(_ handler: (@Sendable () -> Void)?) {
         lock.withLock { onFirstFrameHandler = handler }
+    }
+
+    /// 定期采样远端窗口标题栏左上角背景色（供自定义红绿灯遮盖系统 `[📺👤]` 共享胶囊）。
+    func setTitlebarColorHandler(_ handler: (@Sendable (CGFloat, CGFloat, CGFloat) -> Void)?) {
+        lock.withLock { onTitlebarColorHandler = handler }
     }
 
     /// 视图已挂进可见 `NSWindow` 且完成首次布局时调用，立即补绘此前缓冲的首帧。
@@ -195,7 +203,59 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         desc.usage = [.shaderRead]
         desc.storageMode = .shared
         guard let srcTex = context.device.makeTexture(descriptor: desc, iosurface: surface, plane: 0) else { return }
+        sampleTitlebarColorIfNeeded(surface: surface, width: width, height: height, pixelFormat: pixelFormat)
         renderTextureOnQueue(srcTex, pixelFormat: mtlFmt)
+    }
+
+    private func sampleTitlebarColorIfNeeded(surface: IOSurfaceRef, width: Int, height: Int, pixelFormat: OSType) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now &- lastColorSampleNanos >= 350_000_000 else { return }
+        guard let handler = lock.withLock({ onTitlebarColorHandler }) else { return }
+        guard width >= 120, height >= 40 else { return }
+        lastColorSampleNanos = now
+
+        let scale = max(1.0, layer.contentsScale)
+        let bpr = IOSurfaceGetBytesPerRow(surface)
+        guard bpr >= width * 4 else { return }
+
+        IOSurfaceLock(surface, .readOnly, nil)
+        defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+        let base = IOSurfaceGetBaseAddress(surface)
+
+        func readRGB(px: Int, py: Int) -> (Int, Int, Int) {
+            let cx = min(width - 1, max(0, px))
+            let cy = min(height - 1, max(0, py))
+            let ptr = base.advanced(by: cy * bpr + cx * 4)
+            if pixelFormat == kCVPixelFormatType_ARGB2101010LEPacked {
+                let word = ptr.loadUnaligned(as: UInt32.self)
+                let b = Int(((word >> 0) & 0x3FF) >> 2)
+                let g = Int(((word >> 10) & 0x3FF) >> 2)
+                let r = Int(((word >> 20) & 0x3FF) >> 2)
+                return (r, g, b)
+            } else {
+                let bytes = ptr.assumingMemoryBound(to: UInt8.self)
+                return (Int(bytes[2]), Int(bytes[1]), Int(bytes[0]))
+            }
+        }
+
+        // 在系统共享胶囊 `[📺👤]` 上方与右侧各采 1 点取分量中位数，避开文字/图标且自适应深浅色标题栏。
+        let s1 = readRGB(px: Int(24 * scale), py: Int(4 * scale))
+        let s2 = readRGB(px: Int(92 * scale), py: Int(10 * scale))
+        let s3 = readRGB(px: Int(92 * scale), py: Int(26 * scale))
+        func median(_ a: Int, _ b: Int, _ c: Int) -> Int {
+            let sorted = [a, b, c].sorted()
+            return sorted[1]
+        }
+        let rgb = (median(s1.0, s2.0, s3.0), median(s1.1, s2.1, s3.1), median(s1.2, s2.2, s3.2))
+        if let prev = lastSampledRGB,
+           abs(prev.0 - rgb.0) <= 3 && abs(prev.1 - rgb.1) <= 3 && abs(prev.2 - rgb.2) <= 3 {
+            return
+        }
+        lastSampledRGB = rgb
+        let r = CGFloat(rgb.0) / 255.0
+        let g = CGFloat(rgb.1) / 255.0
+        let b = CGFloat(rgb.2) / 255.0
+        DispatchQueue.main.async { handler(r, g, b) }
     }
 
     private func renderBGRAOnQueue(width: Int, height: Int, bytesPerRow: Int, data: Data) {

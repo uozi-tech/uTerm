@@ -18,7 +18,7 @@ nonisolated enum RemoteWindowMenuMirror {
         static let command = ModifierFlags(rawValue: 1 << 3)
     }
 
-    private static let axTimeoutSeconds: Float = 0.45
+    private static let axTimeoutSeconds: Float = 1.2
     private static let maxItemsPerMenu = 96
 
     /// 按窗口号抓取所属 App 的菜单栏或指定子菜单快照。窗口不存在或无辅助功能权限时返回 nil。

@@ -46,8 +46,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
-        NSApp.setActivationPolicy(.regular)
+        // 先设置 LSDisplayName / CFBundleName 再切换为 `.regular`，让顶部菜单栏粗体应用名与 Dock/⌘Tab 一致显示远端 App 名。
         applyDockDisplayName(appName: initialAppName, macName: initialMacName)
+        NSApp.setActivationPolicy(.regular)
         applyDockIcon(pngData: nil, isRDMA: true)
         installFallbackMenu(appName: initialAppName, macName: initialMacName)
         startReadLoop()
@@ -270,6 +271,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     // MARK: - 独立 Dock 名称与角标图标
 
     private func applyDockDisplayName(appName: String, macName: String) {
+        let cleanApp = appName.isEmpty ? macName : appName
         let displayName = appName.isEmpty ? macName : "\(appName) · \(macName)"
         guard let ls = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY),
               let getASNSym = dlsym(ls, "_LSGetCurrentApplicationASN"),
@@ -280,6 +282,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         let setInfo = unsafeBitCast(setInfoSym, to: SetInfoFn.self)
         if let asn = getASN() {
             _ = setInfo(-2, asn, "LSDisplayName" as CFString, displayName as CFString, nil)
+            _ = setInfo(-2, asn, "CFBundleName" as CFString, cleanApp as CFString, nil)
         }
     }
 
@@ -358,6 +361,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         let macName = currentMacName
         let root = NSMenu(title: "MainMenu")
         root.autoenablesItems = false
+        var detectedWindowsMenu: NSMenu?
         for (index, top) in snapshot.items.enumerated() {
             let title = (index == 0 && !snapshot.appName.isEmpty) ? snapshot.appName : top.title
             let barItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -380,11 +384,17 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                 let quit = NSMenuItem(title: "退出并断开此 App 投影", action: #selector(handleQuitMenu), keyEquivalent: "")
                 quit.target = self
                 sub.addItem(quit)
+            } else if title == "Window" || title == "窗口" {
+                detectedWindowsMenu = sub
             }
             barItem.submenu = sub
             root.addItem(barItem)
         }
         NSApp.mainMenu = root
+        if let detectedWindowsMenu {
+            NSApp.windowsMenu = detectedWindowsMenu
+        }
+        root.update()
     }
 
     private func populateMenu(_ menu: NSMenu, items: [WindowProxyWire.MenuItemDTO]) {
@@ -584,6 +594,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     var closedByHost = false
     private var syncedContentSize: CGSize?
     private var liveResizeTimer: Timer?
+    private var lastLiveRefitAt: ContinuousClock.Instant?
     private var lastVisibility: WindowProxyWire.WindowVisibilityDTO?
     private var occlusionObserver: NSObjectProtocol?
 
@@ -641,10 +652,17 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         view.onBringBack = onBringBack
         view.onCycleWindows = onCycleWindows
         view.onClose = { [weak win] in win?.performClose(nil) }
+        view.onMinimize = { [weak win] in win?.miniaturize(nil) }
         view.updateBadge(macName: macName, isRDMA: spec.isRDMA, linkGbps: spec.rdmaLinkGbps)
         self.canvasView = view
 
         super.init()
+        view.onZoom = { [weak self, weak win] in
+            win?.zoom(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
+                self?.emitRefitCurrentSize()
+            }
+        }
         win.delegate = self
         win.contentView = view
         self.syncedContentSize = targetSize
@@ -720,11 +738,13 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         hideLocalTrafficLights()
+        canvasView.setWindowActive(true)
         emitVisibilityIfChanged()
         onFocusChanged(true)
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        canvasView.setWindowActive(false)
         canvasView.releasePressedKeys()
         onFocusChanged(false)
     }
@@ -744,15 +764,30 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         guard window.inLiveResize else { return }
         let size = window.contentLayoutRect.size
         guard size.width >= 200, size.height >= 150 else { return }
-        liveResizeTimer?.invalidate()
-        liveResizeTimer = Timer.scheduledTimer(withTimeInterval: 0.11, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.emitRefitCurrentSize() }
+        // 前沿 + 60 ms 周期节流（非尾沿防抖）：持续拖拽期间每 60 ms 即时同步给远端，不再拖停才动。
+        let now = ContinuousClock.now
+        let throttle = Duration.milliseconds(60)
+        if lastLiveRefitAt == nil || (now - lastLiveRefitAt!) >= throttle {
+            liveResizeTimer?.invalidate()
+            liveResizeTimer = nil
+            lastLiveRefitAt = now
+            emitRefitCurrentSize()
+        } else if liveResizeTimer == nil {
+            liveResizeTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.liveResizeTimer = nil
+                    self.lastLiveRefitAt = ContinuousClock.now
+                    self.emitRefitCurrentSize()
+                }
+            }
         }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
         liveResizeTimer?.invalidate()
         liveResizeTimer = nil
+        lastLiveRefitAt = nil
         emitRefitCurrentSize()
     }
 
@@ -790,7 +825,6 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 @MainActor
 final class ProxyCanvasView: NSView {
     private let presenter: ProxyMetalPresenter?
-    private let borderLayer = CAShapeLayer()
     private var trackingArea: NSTrackingArea?
     private var pendingDragDown: NSEvent?
     private var pendingDragOrigin: CGPoint?
@@ -804,6 +838,9 @@ final class ProxyCanvasView: NSView {
     private let placeholderLabel = NSTextField(labelWithString: "")
     private var hasShownFirstFrame = false
 
+    // 原生质感自定义红绿灯（自动采样标题栏背景色遮盖 ScreenCaptureKit 系统 `[📺👤]` 共享徽章）
+    private let trafficLightsView = ProxyTrafficLightsView()
+
     // 顶部悬浮控制药丸（纯 AutoLayout 定位，彻底消除 frame 与约束冲突）
     private let hoverPill = NSVisualEffectView()
     private let pillLabel = NSTextField(labelWithString: "")
@@ -814,6 +851,8 @@ final class ProxyCanvasView: NSView {
     var onBringBack: () -> Void = {}
     var onCycleWindows: (Bool) -> Void = { _ in }
     var onClose: () -> Void = {}
+    var onMinimize: () -> Void = {}
+    var onZoom: () -> Void = {}
 
     init(presenter: ProxyMetalPresenter?, initialTitle: String) {
         self.presenter = presenter
@@ -829,12 +868,9 @@ final class ProxyCanvasView: NSView {
         if let metalLayer = presenter?.layer {
             root.addSublayer(metalLayer)
         }
-        borderLayer.fillColor = nil
-        borderLayer.strokeColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        borderLayer.lineWidth = 0.5
-        root.addSublayer(borderLayer)
 
         setupPlaceholder(title: initialTitle)
+        setupTrafficLights()
         setupHoverPill()
 
         presenter?.setFirstFrameHandler { [weak self] in
@@ -842,6 +878,29 @@ final class ProxyCanvasView: NSView {
                 self?.markFirstFrameRendered()
             }
         }
+        presenter?.setTitlebarColorHandler { [weak self] r, g, b in
+            Task { @MainActor [weak self] in
+                self?.trafficLightsView.updateTitlebarColor(r: r, g: g, b: b)
+            }
+        }
+    }
+
+    private func setupTrafficLights() {
+        trafficLightsView.translatesAutoresizingMaskIntoConstraints = false
+        trafficLightsView.onClose = { [weak self] in self?.onClose() }
+        trafficLightsView.onMinimize = { [weak self] in self?.onMinimize() }
+        trafficLightsView.onZoom = { [weak self] in self?.onZoom() }
+        addSubview(trafficLightsView)
+        NSLayoutConstraint.activate([
+            trafficLightsView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            trafficLightsView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            trafficLightsView.widthAnchor.constraint(equalToConstant: 82),
+            trafficLightsView.heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    func setWindowActive(_ active: Bool) {
+        trafficLightsView.isWindowActive = active
     }
 
     @available(*, unavailable)
@@ -965,8 +1024,6 @@ final class ProxyCanvasView: NSView {
             metalLayer.frame = bounds
             if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
         }
-        borderLayer.frame = bounds
-        borderLayer.path = CGPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), cornerWidth: 10, cornerHeight: 10, transform: nil)
         CATransaction.commit()
         if window != nil, bounds.width >= 16, bounds.height >= 16 {
             presenter?.notifyReady(targetPixels: CGSize(width: bounds.width * scale, height: bounds.height * scale))
@@ -1057,7 +1114,7 @@ final class ProxyCanvasView: NSView {
             window?.performDrag(with: event)
             return
         }
-        if p.y >= 0 && p.y <= 26 && p.x >= 76 && p.x <= bounds.width - 8 {
+        if p.y >= 0 && p.y <= 34 && p.x >= 90 && p.x <= bounds.width - 8 {
             pendingDragDown = event
             pendingDragOrigin = p
             return
@@ -1181,6 +1238,186 @@ final class ProxyCanvasView: NSView {
             onInput(.button(buttonRaw: btn, down: false, clickCount: 1, x: 0.5, y: 0.5, modifiersRaw: 0))
         }
         pressedButtons.removeAll()
+    }
+}
+
+// MARK: - 原生质感自定义红绿灯（自适应标题栏底色遮盖系统 `[📺👤]` 共享徽章）
+
+@MainActor
+final class ProxyTrafficLightsView: NSView {
+    var onClose: () -> Void = {}
+    var onMinimize: () -> Void = {}
+    var onZoom: () -> Void = {}
+    var isWindowActive: Bool = true {
+        didSet { needsDisplay = true }
+    }
+
+    private var titlebarRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
+    private var isHovered = false
+    private var pressedIndex: Int?
+    private var trackingArea: NSTrackingArea?
+
+    private let buttonDiameter: CGFloat = 12
+    private let buttonSpacing: CGFloat = 8
+    private let leadingPadding: CGFloat = 8
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func updateTitlebarColor(r: CGFloat, g: CGFloat, b: CGFloat) {
+        titlebarRGB = (r, g, b)
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        pressedIndex = nil
+        needsDisplay = true
+    }
+
+    private func buttonRect(at index: Int) -> CGRect {
+        let x = leadingPadding + CGFloat(index) * (buttonDiameter + buttonSpacing)
+        let y = (bounds.height - buttonDiameter) / 2
+        return CGRect(x: x, y: y, width: buttonDiameter, height: buttonDiameter)
+    }
+
+    private func hitButtonIndex(at point: CGPoint) -> Int? {
+        for idx in 0..<3 {
+            if buttonRect(at: idx).insetBy(dx: -3, dy: -3).contains(point) { return idx }
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if let idx = hitButtonIndex(at: p) {
+            pressedIndex = idx
+            needsDisplay = true
+        } else {
+            // 点在红绿灯周围留白区允许直接拖窗，不穿透到远端 `[📺👤]` 共享徽章。
+            window?.performDrag(with: event)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let target = pressedIndex
+        pressedIndex = nil
+        needsDisplay = true
+        guard let target, hitButtonIndex(at: p) == target else { return }
+        switch target {
+        case 0: onClose()
+        case 1: onMinimize()
+        case 2: onZoom()
+        default: break
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let (r, g, b) = titlebarRGB
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        let isLightTitlebar = luminance > 0.55
+
+        // 用与远端标题栏一致的实底圆角块完整盖住 ScreenCaptureKit 自动绘制的 `[📺👤]` 共享胶囊。
+        let coverPath = CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)
+        ctx.addPath(coverPath)
+        ctx.fillPath()
+
+        let activeColors: [(fill: NSColor, stroke: NSColor, glyph: NSColor)] = [
+            (NSColor(srgbRed: 1.00, green: 0.373, blue: 0.341, alpha: 1),
+             NSColor(srgbRed: 0.878, green: 0.267, blue: 0.243, alpha: 1),
+             NSColor(srgbRed: 0.30, green: 0.02, blue: 0.01, alpha: 0.85)),
+            (NSColor(srgbRed: 0.996, green: 0.737, blue: 0.180, alpha: 1),
+             NSColor(srgbRed: 0.847, green: 0.620, blue: 0.141, alpha: 1),
+             NSColor(srgbRed: 0.40, green: 0.24, blue: 0.00, alpha: 0.85)),
+            (NSColor(srgbRed: 0.157, green: 0.784, blue: 0.251, alpha: 1),
+             NSColor(srgbRed: 0.102, green: 0.671, blue: 0.161, alpha: 1),
+             NSColor(srgbRed: 0.01, green: 0.30, blue: 0.05, alpha: 0.85)),
+        ]
+        let inactiveFill = isLightTitlebar
+            ? NSColor(srgbRed: 0.82, green: 0.82, blue: 0.84, alpha: 1)
+            : NSColor(srgbRed: 0.30, green: 0.30, blue: 0.32, alpha: 1)
+        let inactiveStroke = isLightTitlebar
+            ? NSColor(srgbRed: 0.72, green: 0.72, blue: 0.74, alpha: 1)
+            : NSColor(srgbRed: 0.22, green: 0.22, blue: 0.24, alpha: 1)
+
+        let showColor = isWindowActive || isHovered
+        for idx in 0..<3 {
+            let rect = buttonRect(at: idx)
+            let fillColor = showColor ? activeColors[idx].fill : inactiveFill
+            let strokeColor = showColor ? activeColors[idx].stroke : inactiveStroke
+
+            ctx.saveGState()
+            ctx.setFillColor(fillColor.cgColor)
+            ctx.fillEllipse(in: rect)
+            if pressedIndex == idx {
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.18).cgColor)
+                ctx.fillEllipse(in: rect)
+            }
+            ctx.setStrokeColor(strokeColor.cgColor)
+            ctx.setLineWidth(0.5)
+            ctx.strokeEllipse(in: rect.insetBy(dx: 0.25, dy: 0.25))
+
+            if isHovered {
+                ctx.setStrokeColor(activeColors[idx].glyph.cgColor)
+                ctx.setFillColor(activeColors[idx].glyph.cgColor)
+                ctx.setLineWidth(1.2)
+                ctx.setLineCap(.round)
+                let cx = rect.midX, cy = rect.midY
+                switch idx {
+                case 0: // ×
+                    ctx.move(to: CGPoint(x: cx - 2.6, y: cy - 2.6))
+                    ctx.addLine(to: CGPoint(x: cx + 2.6, y: cy + 2.6))
+                    ctx.move(to: CGPoint(x: cx + 2.6, y: cy - 2.6))
+                    ctx.addLine(to: CGPoint(x: cx - 2.6, y: cy + 2.6))
+                    ctx.strokePath()
+                case 1: // −
+                    ctx.move(to: CGPoint(x: cx - 3.0, y: cy))
+                    ctx.addLine(to: CGPoint(x: cx + 3.0, y: cy))
+                    ctx.strokePath()
+                case 2: // ⤢ (两个对角实心小三角)
+                    ctx.beginPath()
+                    ctx.move(to: CGPoint(x: cx - 2.8, y: cy - 2.8))
+                    ctx.addLine(to: CGPoint(x: cx + 0.8, y: cy - 2.8))
+                    ctx.addLine(to: CGPoint(x: cx - 2.8, y: cy + 0.8))
+                    ctx.closePath()
+                    ctx.fillPath()
+                    ctx.beginPath()
+                    ctx.move(to: CGPoint(x: cx + 2.8, y: cy + 2.8))
+                    ctx.addLine(to: CGPoint(x: cx - 0.8, y: cy + 2.8))
+                    ctx.addLine(to: CGPoint(x: cx + 2.8, y: cy - 0.8))
+                    ctx.closePath()
+                    ctx.fillPath()
+                default:
+                    break
+                }
+            }
+            ctx.restoreGState()
+        }
     }
 }
 

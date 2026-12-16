@@ -35,7 +35,7 @@ enum {
     RDMA_WARM_WINDOW_NS = 2000000000ULL,   // 250 ms..2 s: 500 us micro-sleep (<= 0.5 ms worst-case, <0.3% CPU)
     RDMA_WARM_SLEEP_US = 500ULL,
     RDMA_COOL_SLEEP_US = 4000ULL,          // > 2 s idle: 4 ms sleep (<= 4 ms worst-case even without TCP wake, <0.05% CPU)
-    RDMA_FRAME_TIMEOUT_MS = 500,
+    RDMA_FRAME_TIMEOUT_MS = 1500,
     RDMA_DEFAULT_STRIP_BYTES = 1024 * 1024,
     RDMA_MAX_MR_SAFE = 15728640ULL,
     RDMA_MAX_MR_SEGMENTS = 5,

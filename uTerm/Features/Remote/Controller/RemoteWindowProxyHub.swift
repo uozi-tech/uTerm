@@ -30,6 +30,53 @@ final class RemoteWindowProxyHub {
         let windowID: UInt32
     }
 
+    /// 为 HEVC 软解码/非全局表面维护的双缓冲全局 `IOSurface`（`IOSurfaceIsGlobal = true`，GPU-to-GPU 渲染后仅发 20 字节 surfaceID，
+    /// 彻底替代 28 MB CPU BGRA 拷贝，避免回退 HEVC 时把 socketpair 堵死导致画面冻结）。
+    nonisolated private final class GlobalSurfaceBridge: @unchecked Sendable {
+        private var slots: [IOSurfaceRef] = []
+        private var width = 0
+        private var height = 0
+        private var nextIndex = 0
+        private let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+
+        init() {}
+
+        func renderToGlobalSurface(image: CVPixelBuffer, context: CIContext) -> (surfaceID: UInt32, width: Int, height: Int)? {
+            let w = CVPixelBufferGetWidth(image)
+            let h = CVPixelBufferGetHeight(image)
+            guard w > 0, h > 0 else { return nil }
+            if w != width || h != height || slots.count < 2 {
+                slots.removeAll()
+                width = w
+                height = h
+                nextIndex = 0
+                let bpr = ((w * 4) + 63) & ~63
+                let props: [CFString: Any] = [
+                    kIOSurfaceWidth: w,
+                    kIOSurfaceHeight: h,
+                    kIOSurfaceBytesPerElement: 4,
+                    kIOSurfaceBytesPerRow: bpr,
+                    kIOSurfacePixelFormat: Int(kCVPixelFormatType_32BGRA),
+                    "IOSurfaceIsGlobal" as CFString: true,
+                ]
+                for _ in 0..<2 {
+                    if let s = IOSurfaceCreate(props as CFDictionary) {
+                        IOSurfaceSetValue(s, "IOSurfaceColorSpace" as CFString, "kCGColorSpaceDisplayP3" as CFString)
+                        slots.append(s)
+                    }
+                }
+            }
+            guard !slots.isEmpty else { return nil }
+            let surface = slots[nextIndex % slots.count]
+            nextIndex &+= 1
+            let sid = IOSurfaceGetID(surface)
+            guard sid != 0 else { return nil }
+            let ci = CIImage(cvPixelBuffer: image)
+            context.render(ci, to: surface, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: colorSpace)
+            return (sid, w, h)
+        }
+    }
+
     private final class WindowBinding {
         let windowID: UInt32
         let session: RemoteDesktopSession
@@ -41,6 +88,8 @@ final class RemoteWindowProxyHub {
         var lastSize: CGSize
         var closed = false
         nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
+        nonisolated let surfaceBridge = GlobalSurfaceBridge()
+        nonisolated let txInFlight = OSAllocatedUnfairLock<Int>(initialState: 0)
 
         init(windowID: UInt32, session: RemoteDesktopSession,
              initialTitle: String, initialSize: CGSize,
@@ -325,16 +374,25 @@ final class RemoteWindowProxyHub {
             proxy.send(kind: .openWindow, windowID: windowID, payload: openData)
         }
 
-        // 绑定零拷贝帧推送（按 windowID 多路复用；RDMA 原始 IOSurface 仅发 20 字节 surfaceID；HEVC 兜底转 BGRA）。
+        // 绑定零拷贝帧推送（按 windowID 多路复用；RDMA 原始 IOSurface 直接发 20B surfaceID；
+        // HEVC 回退帧也走 GPU-to-GPU 全局 IOSurface 仅发 20B surfaceID，并限制在途 <= 2 帧防 socketpair 积压假死）。
         let frameGeneration = OSAllocatedUnfairLock<UInt32>(initialState: 0)
         let fd = proxy.handle.fileDescriptor
         let txQueue = proxy.sendQueue
         let ciCtx = self.ciContext
         let proxyClosed = proxy.closedFlag
         let windowClosed = binding.closedFlag
+        let surfaceBridge = binding.surfaceBridge
+        let txInFlight = binding.txInFlight
         session.receiver.setHandlers(
             onImage: { image, _ in
                 guard !proxyClosed.withLock({ $0 }), !windowClosed.withLock({ $0 }) else { return }
+                let admitted = txInFlight.withLock { count -> Bool in
+                    guard count < 2 else { return false }
+                    count += 1
+                    return true
+                }
+                guard admitted else { return }
                 let gen = frameGeneration.withLock { value -> UInt32 in
                     value &+= 1
                     return value
@@ -351,19 +409,48 @@ final class RemoteWindowProxyHub {
                             pixelFormat: fmt, generation: gen
                         ).encode()
                         txQueue.async {
+                            defer { txInFlight.withLock { $0 = max(0, $0 - 1) } }
                             _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameSurface, windowID: windowID, payload: hdr)
                         }
                         return
                     }
                 }
+                // HEVC / 非全局表面：GPU-to-GPU 渲染到双缓冲全局 IOSurface，依然仅发 20 字节 surfaceID！
+                if let mapped = surfaceBridge.renderToGlobalSurface(image: image, context: ciCtx) {
+                    let hdr = WindowProxyWire.SurfaceFrameHeader(
+                        surfaceID: mapped.surfaceID, width: UInt32(mapped.width), height: UInt32(mapped.height),
+                        pixelFormat: kCVPixelFormatType_32BGRA, generation: gen
+                    ).encode()
+                    txQueue.async {
+                        defer { txInFlight.withLock { $0 = max(0, $0 - 1) } }
+                        _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameSurface, windowID: windowID, payload: hdr)
+                    }
+                    return
+                }
+                // 最终兜底（极少走到）：紧凑 BGRA 像素推送。
                 if let bgraPayload = Self.encodeBGRAFallback(image: image, context: ciCtx) {
                     txQueue.async {
+                        defer { txInFlight.withLock { $0 = max(0, $0 - 1) } }
                         _ = WindowProxyWire.writeFrame(fd: fd, kind: .frameBGRA, windowID: windowID, payload: bgraPayload)
                     }
+                } else {
+                    txInFlight.withLock { $0 = max(0, $0 - 1) }
                 }
             },
             onCursor: { _ in }
         )
+
+        session.onMenuRootUpdate = { [weak proxy] snap in
+            guard let proxy, !proxy.closed else { return }
+            let dto = WindowProxyWire.MenuSnapshotDTO(
+                appName: snap.appName.isEmpty ? proxy.appName : snap.appName,
+                path: nil,
+                items: snap.items.map(Self.toDTO)
+            )
+            if let data = try? JSONEncoder().encode(dto) {
+                proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
+            }
+        }
 
         session.onMenuSubmenuUpdate = { [weak proxy] path, items in
             guard let proxy, !proxy.closed else { return }
@@ -387,6 +474,13 @@ final class RemoteWindowProxyHub {
             if minimized { binding.applyEffectivePause() }
             if proxy.activeWindowID == windowID {
                 session.requestWindowMenu(path: nil)
+                // 部分 Electron / 重型 App 刚建流时 AXMenuBar 尚未就绪，450 ms 后若仍未拿到菜单则自动补拉一次。
+                Task { [weak proxy, weak binding] in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    guard let proxy, let binding, !proxy.closed, !binding.closed,
+                          binding.session.menuSnapshot == nil else { return }
+                    binding.session.requestWindowMenu(path: nil)
+                }
             }
             return true
         } else if session.state.isTerminal {
@@ -673,6 +767,19 @@ final class RemoteWindowProxyHub {
                                 guard let proxy, !proxy.closed else { return }
                                 if focus.isKey {
                                     proxy.activeWindowID = windowID
+                                    if let binding = proxy.windows[windowID] {
+                                        if let snap = binding.session.menuSnapshot {
+                                            let dto = WindowProxyWire.MenuSnapshotDTO(
+                                                appName: snap.appName.isEmpty ? proxy.appName : snap.appName,
+                                                path: nil,
+                                                items: snap.items.map(Self.toDTO)
+                                            )
+                                            if let data = try? JSONEncoder().encode(dto) {
+                                                proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
+                                            }
+                                        }
+                                        binding.session.requestWindowMenu(path: nil)
+                                    }
                                 }
                             }
                         }
@@ -727,6 +834,7 @@ final class RemoteWindowProxyHub {
         binding.closedFlag.withLock { $0 = true }
         binding.observeTask?.cancel()
         binding.observeTask = nil
+        binding.session.onMenuRootUpdate = nil
         binding.session.onMenuSubmenuUpdate = nil
         binding.session.receiver.setHandlers(onImage: nil, onCursor: nil)
         binding.session.stop()
@@ -752,6 +860,7 @@ final class RemoteWindowProxyHub {
             binding.closedFlag.withLock { $0 = true }
             binding.observeTask?.cancel()
             binding.observeTask = nil
+            binding.session.onMenuRootUpdate = nil
             binding.session.onMenuSubmenuUpdate = nil
             binding.session.receiver.setHandlers(onImage: nil, onCursor: nil)
             binding.session.stop()

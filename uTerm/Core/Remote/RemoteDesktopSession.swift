@@ -58,6 +58,8 @@ final class RemoteDesktopSession {
     private(set) var isUsingRDMA = false
     /// 窗口模式当前投影 App 的顶部系统菜单栏快照（由 `desktopMenuSnapshot` 推送，供主控端原生菜单栏镜像）。
     private(set) var menuSnapshot: RemoteDesktopMenuSnapshot?
+    /// 顶层系统菜单栏快照送达回调（供独立 Dock 代理进程即时同步，零轮询延迟）。
+    @ObservationIgnored var onMenuRootUpdate: (@MainActor (RemoteDesktopMenuSnapshot) -> Void)?
     /// 懒加载的深层子菜单回填回调。
     @ObservationIgnored var onMenuSubmenuUpdate: (@MainActor (_ path: [Int], _ items: [RemoteDesktopMenuItem]) -> Void)?
     /// 剪贴板并提示；共享目录里不碰 `UIPasteboard`，Mac 单测才能端到端驱动。
@@ -566,6 +568,7 @@ final class RemoteDesktopSession {
                                 self.onMenuSubmenuUpdate?(path, snapshot.items)
                             } else {
                                 self.menuSnapshot = snapshot
+                                self.onMenuRootUpdate?(snapshot)
                             }
                         }
                     }

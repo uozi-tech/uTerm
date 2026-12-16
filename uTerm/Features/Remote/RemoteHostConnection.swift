@@ -38,6 +38,8 @@ final class RemoteHostConnection {
         var windowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?
         var frontTask: Task<Void, Never>?
         var refitTask: Task<Void, Never>?
+        /// 实时拖拽改尺寸期间合并高频 refit（只保留最新目标尺寸，消除排队积压延迟）。
+        var queuedRefit: RemoteDesktopFit?
         var fitWaitTask: Task<Void, Never>?
         var pendingFit: CGSize?
 
@@ -62,6 +64,7 @@ final class RemoteHostConnection {
             frontTask = nil
             refitTask?.cancel()
             refitTask = nil
+            queuedRefit = nil
             fitWaitTask?.cancel()
             fitWaitTask = nil
             pendingFit = nil
@@ -161,6 +164,9 @@ final class RemoteHostConnection {
     private var peerSupportsRDMARaw = false
     /// 本条局域网连接上的雷电 RDMA 零编码发送通道（支持本连接多路并发窗口流共享；不通或拆除后自动热回退 HEVC）。
     private var rdmaSender: RemoteRDMASenderChannel?
+    /// RDMA 意外拆除（非连接关闭）后的自动重协商任务与重试计数，最多自动自愈 3 次。
+    private var rdmaRecoveryTask: Task<Void, Never>?
+    private var rdmaRecoveryAttempts = 0
     /// 融合模式窗口拓扑监控器（主控端订阅时启动，断连或退订时停止）。
     private var windowTopologyMonitor: (any RemoteDesktopWindowTopologyMonitoring)?
     /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
@@ -481,6 +487,9 @@ final class RemoteHostConnection {
     }
 
     private func rdmaDidActivate() {
+        rdmaRecoveryTask?.cancel()
+        rdmaRecoveryTask = nil
+        rdmaRecoveryAttempts = 0
         for slot in desktops.values {
             slot.streamer.rdmaDidActivate()
         }
@@ -489,6 +498,20 @@ final class RemoteHostConnection {
     private func rdmaDidTeardown() {
         for slot in desktops.values {
             slot.streamer.rdmaDidTeardown()
+        }
+        // 连接仍活着、之前确实跑通了 RDMA 但中途遇到瞬时超时拆除：3 秒后自动重协商恢复 80 Gbps 零编码直传。
+        guard !isClosed, origin.path == .localNetwork, peerSupportsRDMARaw,
+              rdmaRecoveryAttempts < 3, rdmaRecoveryTask == nil else { return }
+        rdmaRecoveryAttempts += 1
+        let attempt = rdmaRecoveryAttempts
+        rdmaRecoveryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled, !self.isClosed, self.rdmaSender?.isActive != true else { return }
+            self.rdmaRecoveryTask = nil
+            AppLogger.notice("雷电 RDMA：第 \(attempt) 次自动尝试重建零编码数据面", category: RemoteLog.category)
+            self.rdmaSender?.close()
+            self.rdmaSender = nil
+            self.startRDMANegotiationIfEligible()
         }
     }
 
@@ -918,6 +941,8 @@ final class RemoteHostConnection {
     private func didClose(_ error: Error?) {
         guard !isClosed else { return }
         isClosed = true
+        rdmaRecoveryTask?.cancel()
+        rdmaRecoveryTask = nil
         rdmaSender?.close()
         rdmaSender = nil
         windowTopologyMonitor?.stop()
@@ -1395,8 +1420,8 @@ extension RemoteHostConnection {
         }
     }
 
-    /// 主控端的画布变了（转屏、键盘弹出收起）：不停流，把正在看的窗口改成新的大小，流原地换尺寸
-    /// （`RemoteDesktopStreamer.retarget`）。每个通道各自排队，前一次没改完时不抢。
+    /// 主控端的画布变了（转屏、键盘弹出收起、代理窗拖拽）：不停流，把正在看的窗口改成新的大小，流原地换尺寸
+    /// （`RemoteDesktopStreamer.retarget`）。高频拖拽时采用 latest-wins 合并，仅保留最新尺寸，避免旧尺寸串行排队拖慢响应。
     private func refitDesktopWindow(_ fit: RemoteDesktopFit, channel: UInt32) {
         guard let slot = desktops[channel] else { return }
         if slot.fitWaitTask != nil {
@@ -1404,10 +1429,15 @@ extension RemoteHostConnection {
             slot.pendingFit = CGSize(width: fit.width, height: fit.height)
             return
         }
-        let previous = slot.refitTask
+        slot.queuedRefit = fit
+        guard slot.refitTask == nil else { return }
         slot.refitTask = Task { [weak self] in
-            await previous?.value
-            await self?.performWindowRefit(fit, channel: channel)
+            while let self, !self.isClosed, let currentSlot = self.desktops[channel],
+                  currentSlot === slot, let nextFit = currentSlot.queuedRefit {
+                currentSlot.queuedRefit = nil
+                await self.performWindowRefit(nextFit, channel: channel)
+            }
+            slot.refitTask = nil
         }
     }
 
@@ -1415,7 +1445,11 @@ extension RemoteHostConnection {
         guard let slot = desktops[channel], let windowID = slot.windowID else { return }
         let environment = server.desktopEnvironment
         Task { [weak self] in
-            guard let snapshot = await environment.readWindowMenu(windowID, request.path) else { return }
+            guard let snapshot = await environment.readWindowMenu(windowID, request.path) else {
+                AppLogger.info("远程桌面：读取窗口 \(windowID) 菜单栏失败（path=\(request.path?.description ?? "root")）",
+                               category: RemoteLog.category)
+                return
+            }
             guard let self, !self.isClosed, self.desktops[channel] === slot else { return }
             self.link.send(RemoteMessage(.desktopMenuSnapshot, channel: channel, payload: RemoteJSON.encode(snapshot)))
         }
