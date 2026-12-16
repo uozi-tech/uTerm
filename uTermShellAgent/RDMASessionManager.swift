@@ -14,6 +14,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
         let ref: UTermRDMASessionRef
         let deviceName: String
         let order: UInt64
+        let ownerID: UUID?
     }
 
     private let lock = NSLock()
@@ -36,6 +37,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
     private init() {}
 
     func prepare(id: String, preferredDevice: String?, isSender: Bool, stripBytes: Int,
+                 ownerID: UUID? = nil,
                  reply: @escaping @Sendable (Data?, String?) -> Void) {
         controlQueue.async {
             guard uterm_rdma_is_runtime_available() else {
@@ -64,6 +66,11 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 uterm_rdma_session_close(evicted.ref)
                 created = attemptPrepare()
             }
+            if created == nil, Self.cString(errBuf).contains("errno=12") {
+                self.log.info("RDMA 端口 QP 暂被其他进程占满（errno=12），1.2 秒后重试一次")
+                Thread.sleep(forTimeInterval: 1.2)
+                created = attemptPrepare()
+            }
             guard let session = created else {
                 let message = Self.cString(errBuf)
                 self.log.info("RDMA prepare 失败：\(message, privacy: .public)")
@@ -71,7 +78,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 return
             }
             let deviceName = Self.fixedCString(local.device_name)
-            self.storeSession(id: id, session: session, deviceName: deviceName)
+            self.storeSession(id: id, session: session, deviceName: deviceName, ownerID: ownerID)
             let endpoint = LocalRDMASessionEndpoint(
                 deviceName: deviceName,
                 portNum: local.port_num,
@@ -411,10 +418,28 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
         lock.withLock { sessions[id]?.ref }
     }
 
-    private func storeSession(id: String, session: UTermRDMASessionRef, deviceName: String) {
+    private func storeSession(id: String, session: UTermRDMASessionRef, deviceName: String, ownerID: UUID?) {
         lock.withLock {
             nextOrder &+= 1
-            sessions[id] = SessionEntry(ref: session, deviceName: deviceName, order: nextOrder)
+            sessions[id] = SessionEntry(ref: session, deviceName: deviceName, order: nextOrder, ownerID: ownerID)
+        }
+    }
+
+    /// 当某个 XPC 客户端连接中断（例如主 App 崩溃或强杀）时，立刻关闭该客户端持有的全部 RDMA 会话，
+    /// 防止残留 QP 占满 Apple Silicon `max_qp = 3` 硬上限导致重启重连 `errno=12`。
+    func closeSessions(ownedBy ownerID: UUID) {
+        controlQueue.async {
+            let removed: [(id: String, ref: UTermRDMASessionRef)] = self.lock.withLock {
+                let matching = self.sessions.filter { $0.value.ownerID == ownerID }
+                for key in matching.keys {
+                    self.sessions.removeValue(forKey: key)
+                }
+                return matching.map { ($0.key, $0.value.ref) }
+            }
+            for item in removed {
+                self.log.notice("XPC 客户端断开，立即回收 RDMA 会话 \(item.id.prefix(8), privacy: .public)")
+                uterm_rdma_session_close(item.ref)
+            }
         }
     }
 

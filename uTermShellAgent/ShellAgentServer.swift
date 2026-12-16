@@ -28,6 +28,8 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         return queue
     }()
     private let log = Logger(subsystem: "com.uozi.uTerm", category: "shell-agent")
+    private let connectionLock = NSLock()
+    private var connectionIDs: [ObjectIdentifier: UUID] = [:]
 
     override init() {
         super.init()
@@ -39,8 +41,21 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         connection.setCodeSigningRequirement(LocalShellAgent.clientRequirement)
         connection.exportedInterface = NSXPCInterface(with: LocalShellAgentProtocol.self)
         connection.exportedObject = self
+        let key = ObjectIdentifier(connection)
+        let ownerID = UUID()
+        connectionLock.withLock { connectionIDs[key] = ownerID }
+        connection.invalidationHandler = { [weak self] in
+            self?.connectionLock.withLock { _ = self?.connectionIDs.removeValue(forKey: key) }
+            RDMASessionManager.shared.closeSessions(ownedBy: ownerID)
+        }
         connection.resume()
         return true
+    }
+
+    private func currentConnectionOwnerID() -> UUID? {
+        guard let current = NSXPCConnection.current() else { return nil }
+        let key = ObjectIdentifier(current)
+        return connectionLock.withLock { connectionIDs[key] }
     }
 
     func ping(reply: @escaping @Sendable (String) -> Void) {
@@ -121,8 +136,9 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
 
     func rdmaPrepareSession(id: String, preferredDevice: String?, isSender: Bool, stripBytes: Int,
                             reply: @escaping @Sendable (Data?, String?) -> Void) {
+        let ownerID = currentConnectionOwnerID()
         RDMASessionManager.shared.prepare(id: id, preferredDevice: preferredDevice, isSender: isSender,
-                                          stripBytes: stripBytes, reply: reply)
+                                          stripBytes: stripBytes, ownerID: ownerID, reply: reply)
     }
 
     func rdmaConnectSession(id: String, peerEndpoint: Data, probeTimeoutMillis: Int,

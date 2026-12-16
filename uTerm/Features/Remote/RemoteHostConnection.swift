@@ -1161,7 +1161,13 @@ extension RemoteHostConnection {
             maxWidth: request.maxWidth, maxHeight: request.maxHeight)
         for old in replacedSlots {
             // 换流：调过大小的窗口上面已经处理过了（还原，或留给新的这条流），这里不再还原。
-            stopDesktop(channel: old.channel, notify: false, restoresWindow: false)
+            // 多流客户端若在另一扇窗口重复打开同一目标（同一 App 窗口或虚拟扩展屏），必须通知旧通道关闭，
+            // 否则原窗口收不到 `.closed` 会一直停在最后一帧假死；同窗口自身切流前已调用 `stop()` 递增 generation，
+            // 会自然忽略旧通道的关闭消息。
+            stopDesktop(channel: old.channel,
+                        notify: peerSupportsMultiStream,
+                        reason: String(localized: "已在另一个窗口中打开"),
+                        restoresWindow: false)
         }
         let device = peerName
         // 新手机（能解旁路精修帧）+ HEVC：10-bit 主流 + 旁路精修。老手机照旧，免得它把旁路帧当主流解。

@@ -45,6 +45,8 @@ enum {
     RDMA_BULK_ACK_BYTES = 64,
     // B2: Parallel lossless LZ4_RAW strip packing (single 15 MiB MR < 15.625 MiB hardware limit)
     RDMA_FRAME_FLAG_LZ4_PACKED = (1U << 0),
+    // Capability flags exchanged on QP0 PING/PONG so newer senders stay raw against older receivers
+    RDMA_CAP_LZ4_PACKED = (1U << 0),
     RDMA_LZ4_MIN_STRIPS = 4,
     RDMA_LZ4_MAX_PACKED_STRIPS = 15,
     RDMA_LZ4_MAX_PACKED_BYTES = 15 * 1024 * 1024,
@@ -138,6 +140,7 @@ typedef struct {
 struct UTermRDMASession {
     bool is_sender;
     bool connected;
+    bool peer_supports_lz4;
     atomic_bool closed;
     uint32_t strip_bytes;
     uint64_t max_mr_bytes;
@@ -1156,6 +1159,7 @@ static void *receiver_thread_main(void *arg) {
                 memset(&pong, 0, sizeof(pong));
                 pong.magic = RDMA_PKT_MAGIC;
                 pong.type = RDMA_PKT_PONG;
+                pong.flags = RDMA_CAP_LZ4_PACKED;
                 pong.sequence = pkt.sequence;
                 pong.capture_nanos = pkt.capture_nanos;
                 if (send_ctrl_packet(s, &pong) != 0) {
@@ -1511,6 +1515,7 @@ int uterm_rdma_session_connect(UTermRDMASessionRef s,
                 return prc;
             }
             if (prc > 0 && reply.type == RDMA_PKT_PONG) {
+                s->peer_supports_lz4 = (reply.flags & RDMA_CAP_LZ4_PACKED) != 0;
                 // Probe succeeded: launch dedicated host QP0 RX thread for credits, ACK, RTT PONG, and sub-ms input.
                 if (pthread_create(&s->sender_ctrl_thread, NULL, sender_ctrl_rx_thread_main, s) != 0) {
                     set_err(err_buf, err_len, "failed to start RDMA host ctrl RX thread");
@@ -1568,8 +1573,8 @@ int uterm_rdma_session_send_surface(UTermRDMASessionRef s,
     uint32_t lz4_packed_total = 0;
 
     // B2: For >= 4 dirty strips (>= 4 MiB), compress strips in parallel via Apple Silicon LZ4_RAW.
-    // Only engage packed mode when it cuts >= 30% of RDMA wire strips (desktop UI typically drops 44 -> 2..5 strips).
-    if (!uses_staging && num_strips >= RDMA_LZ4_MIN_STRIPS && s->lz4_buf && s->lz4_mr &&
+    // Only engage packed mode when peer advertised RDMA_CAP_LZ4_PACKED and it cuts >= 30% of wire strips.
+    if (s->peer_supports_lz4 && !uses_staging && num_strips >= RDMA_LZ4_MIN_STRIPS && s->lz4_buf && s->lz4_mr &&
         s->strip_bytes <= (1024 * 1024)) {
         size_t need_scratch = (size_t)num_strips * (size_t)RDMA_LZ4_SCRATCH_STRIDE;
         if (s->lz4_scratch_cap < need_scratch) {

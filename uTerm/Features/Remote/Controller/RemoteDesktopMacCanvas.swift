@@ -77,6 +77,9 @@ final class RemoteDesktopCanvasNSView: NSView {
     private let displayLayer = AVSampleBufferDisplayLayer()
     /// 雷电 RDMA 原始像素零拷贝 `CAMetalLayer` 直出层（8-bit BGRA / 10-bit Display P3 `'l10r'`）。
     private let metalPresenter = RemoteDesktopMetalPresenter()
+    /// B3：用窗口所在屏幕的 `CADisplayLink`（不占用 `CAMetalLayer.nextDrawable`）按 1 Hz 采样 VBlank 相位同步给被控端。
+    private var vblankDisplayLink: CADisplayLink?
+    private var vblankRearmTimer: Timer?
     /// 画面区域：视频层放在它里面。视频帧里只有左上角一部分是内容时（只看一个窗口），视频层按比例放大，多出来的
     /// 由它裁掉。
     private let pictureLayer = CALayer()
@@ -146,10 +149,6 @@ final class RemoteDesktopCanvasNSView: NSView {
         layer?.addSublayer(cursorLayer)
         cornerProbe.onChange = { [weak self] in self?.cornersChanged() }
         addSubview(cornerProbe)
-        let client = session.client
-        metalPresenter?.setVBlankHandler { targetNanos, periodNanos in
-            client.updateRDMAVBlank(targetNanos: targetNanos, periodNanos: periodNanos)
-        }
         session.attachCanvas(displayLayer, regionSpace: regionSpace, metalPresenter: metalPresenter,
                              upscaler: upscaler, zoomViewport: zoomViewport) { [weak self] cursor in
             self?.macCursorArrived(cursor)
@@ -158,6 +157,8 @@ final class RemoteDesktopCanvasNSView: NSView {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowResignedKey),
                            name: NSWindow.didResignKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowChangedScreen),
+                           name: NSWindow.didChangeScreenNotification, object: nil)
         for name in [NSWindow.didBecomeKeyNotification, NSApplication.didBecomeActiveNotification,
                      NSApplication.didResignActiveNotification] {
             center.addObserver(self, selector: #selector(focusChanged), name: name, object: nil)
@@ -179,7 +180,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         NotificationCenter.default.removeObserver(self)
         regionScheduler.cancel()
         zoomViewport.cancel()
-        metalPresenter?.invalidate()
+        stopVBlankSync()
         session.detachCanvas()
     }
 
@@ -627,6 +628,47 @@ final class RemoteDesktopCanvasNSView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         refreshCapture()
+        restartVBlankSync()
+    }
+
+    @objc private func windowChangedScreen(_ note: Notification) {
+        guard (note.object as? NSWindow) === window else { return }
+        restartVBlankSync()
+    }
+
+    private func stopVBlankSync() {
+        vblankRearmTimer?.invalidate()
+        vblankRearmTimer = nil
+        vblankDisplayLink?.invalidate()
+        vblankDisplayLink = nil
+    }
+
+    private func restartVBlankSync() {
+        stopVBlankSync()
+        guard window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(vblankTick(_:)))
+        link.add(to: .main, forMode: .common)
+        vblankDisplayLink = link
+    }
+
+    @objc private func vblankTick(_ link: CADisplayLink) {
+        let target = link.targetTimestamp
+        var period = link.duration
+        if period < 0.003 || period > 0.050 {
+            let maxFPS = window?.screen?.maximumFramesPerSecond ?? 60
+            period = 1.0 / Double(max(30, min(240, maxFPS)))
+        }
+        if target > 0, period >= 0.003, period <= 0.050 {
+            session.client.updateRDMAVBlank(targetNanos: UInt64(target * 1e9), periodNanos: UInt32(period * 1e9))
+        }
+        // 采样一次 VBlank 相位后即暂停，1 秒后再唤醒采下一拍：0% 空闲 CPU 占用，且完全不触碰 CAMetalLayer.nextDrawable。
+        link.isPaused = true
+        vblankRearmTimer?.invalidate()
+        vblankRearmTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.vblankDisplayLink?.isPaused = false
+            }
+        }
     }
 
     @objc private func windowResignedKey(_ note: Notification) {

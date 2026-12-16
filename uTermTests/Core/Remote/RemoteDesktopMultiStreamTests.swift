@@ -115,6 +115,32 @@ final class RemoteDesktopMultiStreamTests: XCTestCase {
         XCTAssertEqual(physical.state, .streaming)
     }
 
+    func test_opening_same_window_or_virtual_display_twice_notifies_old_session_instead_of_freezing() async throws {
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop(); client.disconnect() }
+        mac.windows = [
+            (id: 42, app: "Xcode", title: "uTerm.xcodeproj", bounds: CGRect(x: 100, y: 80, width: 960, height: 640)),
+        ]
+
+        let first = RemoteDesktopSession(client: client, maxWidth: 1600, maxHeight: 1000,
+                                         windowID: 42, windowIndependentInput: true, autoRestoreAudio: false)
+        let second = RemoteDesktopSession(client: client, maxWidth: 1600, maxHeight: 1000,
+                                          windowID: 42, windowIndependentInput: true, autoRestoreAudio: false)
+        defer { first.stop(); second.stop() }
+
+        await first.start()
+        XCTAssertEqual(first.state, .streaming)
+
+        // 另一扇窗口重复打开同一个 windowID=42：旧窗口必须收到 `.ended` 通知，不能静默停在 `.streaming` 假死。
+        await second.start()
+        XCTAssertEqual(second.state, .streaming)
+        let oldNotified = await waitUntil {
+            if case .ended = first.state { return true }
+            return false
+        }
+        XCTAssertTrue(oldNotified, "重复打开同一窗口时，旧窗口应收到关闭通知而非静默假死")
+    }
+
     func test_streams_two_independent_windows_concurrently_on_same_connection() async throws {
         let (server, mac, client) = try await makeRig()
         defer { server.stop(); client.disconnect() }

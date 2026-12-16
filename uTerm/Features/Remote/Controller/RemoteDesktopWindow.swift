@@ -608,7 +608,14 @@ struct RemoteDesktopContent: View {
                 }
                 if session.supportsMultiStream, let macID, !model.isStandaloneVirtualDisplay {
                     Button {
-                        openWindow(value: RemoteDesktopWindowID(macID: macID, virtualDisplay: true))
+                        if session.isVirtualDisplay, let primary = displays.first {
+                            Task {
+                                await session.switchDisplay(to: primary.id)
+                                openWindow(value: RemoteDesktopWindowID(macID: macID, virtualDisplay: true))
+                            }
+                        } else {
+                            openWindow(value: RemoteDesktopWindowID(macID: macID, virtualDisplay: true))
+                        }
                     } label: {
                         Label(String(localized: "在新窗口中打开虚拟扩展屏"), systemImage: "macwindow.badge.plus")
                     }
@@ -702,7 +709,8 @@ struct RemoteDesktopContent: View {
                         HStack(spacing: 4) {
                             windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
                                       selected: session.windowID == window.id) { chooseWindow(window.id) }
-                            if session.supportsMultiStream, let macID {
+                            if session.supportsMultiStream, let macID,
+                               !(model.isStandaloneWindow && session.windowID == window.id) {
                                 RemoteDesktopPickerIconButton(
                                     symbol: "arrow.up.right.square",
                                     symbolSize: 12,
@@ -711,7 +719,19 @@ struct RemoteDesktopContent: View {
                                     help: String(localized: "在新窗口中打开")
                                 ) {
                                     pickingWindow = false
-                                    openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+                                    // 若当前主窗口正在看这同一个 App 窗口，先切回整屏再弹出独立窗口，避免被新窗口挤掉。
+                                    if !model.isStandaloneWindow, session.windowID == window.id {
+                                        let keepFront = keepsWindowFront
+                                        let independent = independentWindowInput
+                                        Task {
+                                            await session.switchWindow(to: nil, fit: nil,
+                                                                       keepFront: keepFront,
+                                                                       independentInput: independent)
+                                            openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+                                        }
+                                    } else {
+                                        openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+                                    }
                                 }
                             }
                         }
