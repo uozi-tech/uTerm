@@ -173,7 +173,8 @@ final class RemoteConsoleTests: XCTestCase {
         XCTAssertEqual(events.map(\.option), ["keep"])
     }
 
-    /// 设备上按「其他」自己写答复：Mac 记下、交给 Claude；空的、没有选项的项、处理过的项回错误。
+    /// 设备上按「其他」自己写答复：Mac 记下、交给 Claude；空的、没指明哪一项的、处理过的项回错误。
+    /// 没有选项的项也收（2026-12-14 起「改措辞」换成「其他」，40dbbeaec）：写的是想法、不是批准，交给 Claude 的说明里写明。
     func test_devices_answer_a_choice_in_their_own_words() async throws {
         let (store, runtime, profile) = fixture()
         let hub = try XCTUnwrap(runtime.hub(for: profile.id))
@@ -191,11 +192,16 @@ final class RemoteConsoleTests: XCTestCase {
         }
         let blank = await answer("probe_config", "  ")
         XCTAssertNotNil(blank.error)
-        let plain = await answer("pr#1", "先别合")
-        XCTAssertNotNil(plain.error, "没有选项的项不收")
         let keyless = await answer(nil, "x")
         XCTAssertNotNil(keyless.error)
         XCTAssertNil(hub.items.last?.itemStates?["probe_config"])
+
+        let plain = await answer("pr#1", "先别合")
+        XCTAssertNil(plain.error, "没有选项的项也收：卡片上是「其他」")
+        XCTAssertEqual(hub.items.last?.itemStates?["pr#1"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.approved, answer: "先别合"))
+        let plainAgain = await answer("pr#1", "还是合吧")
+        XCTAssertNotNil(plainAgain.error, "处理过的项不再收")
 
         let done = await answer("probe_config", "只对匿名隐藏")
         XCTAssertNil(done.error)
@@ -204,8 +210,15 @@ final class RemoteConsoleTests: XCTestCase {
         let again = await answer("probe_config", "改主意了")
         XCTAssertNotNil(again.error, "处理过的项不再收")
         let events = await hub.poll(cursor: 0, waitSeconds: 0).events
-        XCTAssertEqual(events.count, 1)
-        XCTAssertEqual(events.first?.text?.contains("只对匿名隐藏"), true)
+        XCTAssertEqual(events.map(\.kind), [ConsoleWire.EventKind.message, ConsoleWire.EventKind.message])
+        let plainText = try XCTUnwrap(events.first?.text)
+        XCTAssertTrue(plainText.hasPrefix("[plan-answer] pr#1 plan=P1\n"), plainText)
+        XCTAssertTrue(plainText.contains("NOT an approval"), "没有选项的项上写的想法不算批准：\(plainText)")
+        XCTAssertTrue(plainText.hasSuffix("```\n先别合\n```"), plainText)
+        let choiceText = try XCTUnwrap(events.last?.text)
+        XCTAssertTrue(choiceText.hasPrefix("[plan-answer] probe_config plan=P1\n"), choiceText)
+        XCTAssertFalse(choiceText.contains("NOT an approval"), "要选的项上的答复是决定，照做")
+        XCTAssertTrue(choiceText.contains("只对匿名隐藏"))
     }
 
     /// 旧手机不认「执行中」「已转到新卡片」，照出按钮：按了 Mac 回错误（以前不吭声、什么都没发生）。
