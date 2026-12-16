@@ -205,9 +205,42 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
     }
 
     static let windowProxyExecutable = "uTermWindowProxy.app/Contents/MacOS/uTermWindowProxy"
+    /// 壳目录：`~/Library/Caches/com.uozi.uTerm/ProxyShims/<App 名>.app`。
+    private static let windowProxyShimFolder = "com.uozi.uTerm/ProxyShims"
+    /// 壳里的占用标记：代理进程启动后对它加共享锁直到退出（见 uTermWindowProxy 的 `holdShimInUseLock`），
+    /// 清理旧壳时拿不到排他锁 = 有进程在用，不删。文件只建一次、不替换（替换会换 inode，锁就跟着丢了）。
+    static let windowProxyShimInUseFile = "Contents/.in-use"
+    /// 本进程里清过一次旧壳没有（只在第一次拉起代理时清：之后出现的壳都是这个进程建的、正在用）。
+    private var didCleanWindowProxyShims = false
+
+    /// 壳路径上的一层：必须是本用户拥有的真目录（不是符号链接），可以顺手收紧到 0700。
+    private static func isOwnedDirectory(_ path: String, tighten: Bool) -> Bool {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return false }
+        if tighten, info.st_mode & 0o077 != 0 { _ = chmod(path, 0o700) }
+        return true
+    }
+
+    /// 文件身份（设备号 + inode）；`lstat`，符号链接不跟。
+    private static func fileIdentity(_ path: String) -> (dev: dev_t, ino: ino_t, isRegular: Bool)? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        return (info.st_dev, info.st_ino, info.st_mode & S_IFMT == S_IFREG)
+    }
+
+    /// 壳里的可执行文件就是包里那份已签名的二进制（同一个 inode、是普通文件）。spawn 前再核一次，
+    /// 中间被换掉（目录被换成符号链接、文件被替换）就不用这个壳。
+    private static func shimBinaryMatches(_ shimBinary: String, helperExecutable: String) -> Bool {
+        guard let shim = fileIdentity(shimBinary), shim.isRegular,
+              let helper = fileIdentity(helperExecutable) else { return false }
+        return shim.dev == helper.dev && shim.ino == helper.ino
+    }
 
     /// 为远端 App 构造轻量 `.app` 代理壳（硬链接已签名二进制 + 软链 Resources + 写入目标 App 名到 Info.plist），
     /// 让 macOS Dock 悬停提示、⌘Tab 与调度中心原生显示远端 App 名称而非 `uTermWindowProxy`。
+    ///
+    /// 壳放在用户可写的缓存目录里，所以：每一层目录都要是本用户的真目录（0700），二进制只用硬链接（与包内那份同一个
+    /// inode，签名就是包里的签名；不能硬链接时不做壳、直接用包里那份），spawn 前再核一次 inode。
     private static func prepareWindowProxyShim(appName: String, helperExecutable: String) -> String? {
         let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -226,36 +259,39 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         let shortHash = String(format: "%08llx", hash & 0xFFFF_FFFF)
 
         let fm = FileManager.default
-        let cachesRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        let shimApp = cachesRoot
-            .appendingPathComponent("com.uozi.uTerm/ProxyShims", isDirectory: true)
-            .appendingPathComponent("\(sanitized).app", isDirectory: true)
+        guard let cachesRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let shimsRoot = cachesRoot.appendingPathComponent(windowProxyShimFolder, isDirectory: true)
+        let shimApp = shimsRoot.appendingPathComponent("\(sanitized).app", isDirectory: true)
         let contentsDir = shimApp.appendingPathComponent("Contents", isDirectory: true)
         let macosDir = contentsDir.appendingPathComponent("MacOS", isDirectory: true)
         let shimBin = macosDir.appendingPathComponent("uTermWindowProxy")
         let shimRes = contentsDir.appendingPathComponent("Resources")
         let shimPlist = contentsDir.appendingPathComponent("Info.plist")
+        let inUse = shimApp.appendingPathComponent(windowProxyShimInUseFile)
 
         let sourceApp = URL(fileURLWithPath: helperExecutable)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let sourceRes = sourceApp.appendingPathComponent("Resources").path
+        // bundle id 与版本号跟包里那份走（`UTERM_BUNDLE_ID` 派生、`MARKETING_VERSION` / build 号），不写死。
+        let sourceInfo = NSDictionary(contentsOf: sourceApp.appendingPathComponent("Info.plist")) as? [String: Any] ?? [:]
+        guard let baseBundleID = sourceInfo["CFBundleIdentifier"] as? String, !baseBundleID.isEmpty else { return nil }
 
         do {
-            try fm.createDirectory(at: macosDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: macosDir, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            // 每一层都是本用户的真目录：中途被换成指向别处的符号链接就不用壳。
+            let cachesOwned = isOwnedDirectory(shimsRoot.deletingLastPathComponent().path, tighten: false)
+            guard cachesOwned,
+                  isOwnedDirectory(shimsRoot.path, tighten: true),
+                  isOwnedDirectory(shimApp.path, tighten: true),
+                  isOwnedDirectory(contentsDir.path, tighten: true),
+                  isOwnedDirectory(macosDir.path, tighten: true) else { return nil }
 
-            // 二进制优先 APFS 硬链接（零字节占用且保留原 Developer ID Mach-O 签名），版本更新时按 inode 自动刷新。
-            let srcAttrs = try fm.attributesOfItem(atPath: helperExecutable)
-            let srcInode = srcAttrs[.systemFileNumber] as? UInt64
-            let dstInode = (try? fm.attributesOfItem(atPath: shimBin.path))?[.systemFileNumber] as? UInt64
-            if srcInode == nil || dstInode != srcInode {
+            // 二进制只用 APFS 硬链接（零字节占用，签名就是包里那份的签名），版本更新换了 inode 就重新链接。
+            if !shimBinaryMatches(shimBin.path, helperExecutable: helperExecutable) {
                 try? fm.removeItem(at: shimBin)
-                do {
-                    try fm.linkItem(atPath: helperExecutable, toPath: shimBin.path)
-                } catch {
-                    try fm.copyItem(atPath: helperExecutable, toPath: shimBin.path)
-                }
+                try fm.linkItem(atPath: helperExecutable, toPath: shimBin.path)
             }
 
             // Resources 软链指向当前 uTerm.app 内的 default.metallib 等资源，升级后自动对齐最新路径。
@@ -265,23 +301,60 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 try fm.createSymbolicLink(atPath: shimRes.path, withDestinationPath: sourceRes)
             }
 
-            let plist: [String: Any] = [
+            var plist: [String: Any] = [
                 "CFBundleName": trimmed,
                 "CFBundleDisplayName": trimmed,
                 "CFBundleExecutable": "uTermWindowProxy",
-                "CFBundleIdentifier": "com.uozi.uTerm.window-proxy.\(shortHash)",
+                "CFBundleIdentifier": "\(baseBundleID).\(shortHash)",
                 "CFBundlePackageType": "APPL",
-                "CFBundleShortVersionString": "2.9.0",
                 "NSHighResolutionCapable": true,
                 "NSSupportsAutomaticGraphicsSwitching": true,
             ]
+            for key in ["CFBundleShortVersionString", "CFBundleVersion", "LSMinimumSystemVersion", "CFBundleDevelopmentRegion"] {
+                if let value = sourceInfo[key] { plist[key] = value }
+            }
             let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             if (try? Data(contentsOf: shimPlist)) != data {
                 try data.write(to: shimPlist, options: .atomic)
             }
+            // 占用标记只建不换；每次用都碰一下修改时间，清理时跳过刚用过的（代理进程可能还没来得及加锁）。
+            let markerFD = open(inUse.path, O_RDONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            if markerFD >= 0 {
+                _ = futimes(markerFD, nil)
+                close(markerFD)
+            }
             return shimBin.path
         } catch {
             return nil
+        }
+    }
+
+    /// 删掉没在用的旧壳（远端 App 换过名字、很久没开过的）。有代理进程在用的（拿不到占用标记的排他锁）、
+    /// 十分钟内刚用过的不删；没有占用标记的（这个机制之前建的）超过一天没动过才删。
+    private static func removeUnusedWindowProxyShims(keeping keep: String?) {
+        let fm = FileManager.default
+        guard let cachesRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        let shimsRoot = cachesRoot.appendingPathComponent(windowProxyShimFolder, isDirectory: true)
+        guard isOwnedDirectory(shimsRoot.path, tighten: true),
+              let names = try? fm.contentsOfDirectory(atPath: shimsRoot.path) else { return }
+        let now = Date()
+        for name in names where name.hasSuffix(".app") {
+            let shimApp = shimsRoot.appendingPathComponent(name, isDirectory: true)
+            if let keep, shimApp.standardizedFileURL.path == URL(fileURLWithPath: keep).standardizedFileURL.path { continue }
+            let marker = shimApp.appendingPathComponent(windowProxyShimInUseFile).path
+            let fd = open(marker, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            if fd < 0 {
+                let modified = (try? fm.attributesOfItem(atPath: shimApp.appendingPathComponent("Contents/Info.plist").path))?[.modificationDate] as? Date
+                guard let modified, now.timeIntervalSince(modified) > 24 * 3600 else { continue }
+                try? fm.removeItem(at: shimApp)
+                continue
+            }
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0,
+                  now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 600,
+                  flock(fd, LOCK_EX | LOCK_NB) == 0 else { continue }
+            try? fm.removeItem(at: shimApp)
         }
     }
 
@@ -290,7 +363,18 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         queue.async {
             do {
                 let rawExecutable = try self.helper(Self.windowProxyExecutable)
-                let executable = Self.prepareWindowProxyShim(appName: appName, helperExecutable: rawExecutable) ?? rawExecutable
+                var executable = Self.prepareWindowProxyShim(appName: appName, helperExecutable: rawExecutable) ?? rawExecutable
+                if !self.didCleanWindowProxyShims {
+                    self.didCleanWindowProxyShims = true
+                    let keep = executable == rawExecutable ? nil
+                        : URL(fileURLWithPath: executable).deletingLastPathComponent().deletingLastPathComponent()
+                            .deletingLastPathComponent().path
+                    Self.removeUnusedWindowProxyShims(keeping: keep)
+                }
+                // 最后一刻再核一次壳里的二进制；对不上（被换掉）就用包里那份。
+                if executable != rawExecutable, !Self.shimBinaryMatches(executable, helperExecutable: rawExecutable) {
+                    executable = rawExecutable
+                }
                 var fds: [Int32] = [-1, -1]
                 guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
                     reply(nil, 0, "socketpair failed: \(String(cString: strerror(errno)))")
@@ -318,6 +402,9 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 posix_spawnattr_init(&attributes)
                 defer { posix_spawnattr_destroy(&attributes) }
                 posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+                // 代理进程只画画面、转发键鼠给主程序：不装事件钩子、不用辅助功能、不录屏、不连网，用不到 uTerm 的任何
+                // 隐私授权。不放弃责任的话它（以及从用户可写的缓存目录里执行的东西）会继承 uTerm 的屏幕录制等授权。
+                Self.disclaimResponsibility(&attributes)
 
                 let args = [executable, "--app", appName, "--mac", macName]
                 let cArgs = args.map { strdup($0) } + [nil]
