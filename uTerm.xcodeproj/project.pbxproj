@@ -192,6 +192,7 @@
 		10C0DE0000000000000000C0 /* Exceptions for "uTerm" folder in "uTermMobile" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Core/Remote/RemoteLinkStateWatcher.swift,
 				App/AppCommands.swift,
 				App/AppEnvironmentModifiers.swift,
 				App/AppModelContainer.swift,
@@ -624,6 +625,7 @@
 		52484F535400000000000004 /* Exceptions for "uTerm" folder in "uTermRemoteHost" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Core/Remote/RemoteLinkStateWatcher.swift,
 				Core/AppInstallLocation.swift,
 				Core/Logging/AppLogger.swift,
 				Core/Logging/LogLevel.swift,

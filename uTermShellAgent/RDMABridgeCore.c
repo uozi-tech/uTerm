@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
 
 // Weak-import check so macOS 26.0/26.1 without librdma.dylib gracefully returns unavailable.
@@ -395,6 +397,8 @@ struct UTermRDMASession {
     _Atomic uint32_t active_frame_ack_status;
     _Atomic uint32_t active_frame_rx_micros;
     _Atomic int sender_ctrl_error;
+    // 发送时发现设备已经被内核收回（拔线）：之后不再碰硬件，控制线程马上报错。
+    _Atomic bool device_gone;
     // Isochronous QoS: non-zero monotonic start timestamp while a QP1 visual frame is actively sending/receiving.
     _Atomic uint64_t video_frame_start_ns;
     _Atomic uint64_t isoch_preempt_yields;
@@ -616,7 +620,55 @@ static bool frame_mask_is_full(uint32_t total_bytes, uint32_t strip_bytes, uint6
     return count > 0 && build_strip_offsets(total_bytes, strip_bytes, dirty_mask, tmp) == count;
 }
 
-static int post_recv_buf(struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint32_t len, uint64_t wr_id) {
+// MARK: - 拔线时的门铃页
+//
+// 驱动的 post_send / post_recv 最后一步是往映射进本进程的一页设备内存写一个字（门铃）。拔线时内核当场收回这一页，
+// 正在发的线程踩空，整个辅助程序段错误退出（2026-12-17 真机，两台都有，tbt_post_send+636）：画面、传到一半的文件、
+// 远程命令一起没。写门铃是最后一步、之前不拿锁，所以跳过这一条写指令就能让驱动正常返回；随后把会话标成设备没了。
+// 只管「本线程正在调驱动发送」时的写踩空，别处的段错误照旧崩溃。
+// 兜不住的：收回的地址已经被别的可写映射占用，那一下会写进别人的内存（窗口只有拔线到会话报错之间）。
+
+typedef struct {
+    volatile sig_atomic_t faults;
+} RDMADoorbellGuard;
+
+static pthread_key_t g_doorbell_key;
+static pthread_once_t g_doorbell_once = PTHREAD_ONCE_INIT;
+static struct sigaction g_previous_segv;
+static struct sigaction g_previous_bus;
+
+static void doorbell_fault_handler(int sig, siginfo_t *info, void *context) {
+    (void)info;
+#if defined(__arm64__) && !defined(__arm64e__)
+    RDMADoorbellGuard *guard = pthread_getspecific(g_doorbell_key);
+    ucontext_t *uc = context;
+    const uint32_t esr = uc->uc_mcontext->__es.__esr;
+    const bool data_abort = (esr >> 26) == 0x24;  // EC：用户态的数据访问异常
+    const bool is_write = (esr & (1U << 6)) != 0; // WnR
+    if (guard && guard->faults < 8 && data_abort && is_write) {
+        guard->faults++;
+        uc->uc_mcontext->__ss.__pc += 4;
+        return;
+    }
+#else
+    (void)context;
+#endif
+    // 不是门铃：还原原来的处理方式，重新执行到这里时照常崩溃、照常出崩溃报告。
+    sigaction(sig, sig == SIGBUS ? &g_previous_bus : &g_previous_segv, NULL);
+}
+
+static void install_doorbell_guard(void) {
+    pthread_key_create(&g_doorbell_key, NULL);
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = doorbell_fault_handler;
+    action.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGSEGV, &action, &g_previous_segv);
+    sigaction(SIGBUS, &action, &g_previous_bus);
+}
+
+static int post_recv_buf(UTermRDMASessionRef s, struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint32_t len, uint64_t wr_id) {
     struct ibv_sge sge = {
         .addr = (uintptr_t)addr,
         .length = len,
@@ -627,11 +679,20 @@ static int post_recv_buf(struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint3
         .sg_list = &sge,
         .num_sge = 1,
     };
+    if (atomic_load_explicit(&s->device_gone, memory_order_acquire)) return ENODEV;
     struct ibv_recv_wr *bad = NULL;
-    return ibv_post_recv(qp, &wr, &bad);
+    RDMADoorbellGuard guard = {0};
+    pthread_setspecific(g_doorbell_key, &guard);
+    int rc = ibv_post_recv(qp, &wr, &bad);
+    pthread_setspecific(g_doorbell_key, NULL);
+    if (guard.faults != 0) {
+        atomic_store_explicit(&s->device_gone, true, memory_order_release);
+        return ENODEV;
+    }
+    return rc;
 }
 
-static int post_send_buf(struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint32_t len, uint64_t wr_id) {
+static int post_send_buf(UTermRDMASessionRef s, struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint32_t len, uint64_t wr_id) {
     struct ibv_sge sge = {
         .addr = (uintptr_t)addr,
         .length = len,
@@ -644,8 +705,17 @@ static int post_send_buf(struct ibv_qp *qp, struct ibv_mr *mr, void *addr, uint3
         .opcode = IBV_WR_SEND,
         .send_flags = IBV_SEND_SIGNALED,
     };
+    if (atomic_load_explicit(&s->device_gone, memory_order_acquire)) return ENODEV;
     struct ibv_send_wr *bad = NULL;
-    return ibv_post_send(qp, &wr, &bad);
+    RDMADoorbellGuard guard = {0};
+    pthread_setspecific(g_doorbell_key, &guard);
+    int rc = ibv_post_send(qp, &wr, &bad);
+    pthread_setspecific(g_doorbell_key, NULL);
+    if (guard.faults != 0) {
+        atomic_store_explicit(&s->device_gone, true, memory_order_release);
+        return ENODEV;
+    }
+    return rc;
 }
 
 /// Non-blocking pipelined QP0 control send: reclaims completed TX CQEs first and only waits
@@ -703,7 +773,7 @@ static int send_ctrl_packet(UTermRDMASessionRef s, const RDMACtrlPacket *pkt) {
     s->ctrl_tx_cursor++;
     uint8_t *dst = s->ctrl_tx_buf + (size_t)slot * RDMA_CTRL_BYTES;
     memcpy(dst, pkt, RDMA_CTRL_BYTES);
-    int rc = post_send_buf(s->ctrl_qp, s->ctrl_tx_mr, dst, RDMA_CTRL_BYTES, 0x1000ULL | slot);
+    int rc = post_send_buf(s, s->ctrl_qp, s->ctrl_tx_mr, dst, RDMA_CTRL_BYTES, 0x1000ULL | slot);
     if (rc != 0) {
         pthread_mutex_unlock(&s->ctrl_tx_mutex);
         return -EIO;
@@ -722,6 +792,7 @@ static void init_ctrl_packet(RDMACtrlPacket *pkt, uint16_t type) {
 /// Polls ctrl_rx_cq once; if a packet arrived, copies it to out_pkt and immediately reposts the RX slot.
 /// Returns 1 if packet received, 0 if empty, negative errno on error.
 static int poll_ctrl_packet(UTermRDMASessionRef s, RDMACtrlPacket *out_pkt) {
+    if (atomic_load_explicit(&s->device_gone, memory_order_acquire)) return -ENODEV;
     struct ibv_wc wc;
     int n = ibv_poll_cq(s->ctrl_rx_cq, 1, &wc);
     if (n < 0) return -EIO;
@@ -732,7 +803,7 @@ static int poll_ctrl_packet(UTermRDMASessionRef s, RDMACtrlPacket *out_pkt) {
     if (slot >= RDMA_CTRL_RX_COUNT) return -EPROTO;
     uint8_t *src = s->ctrl_rx_buf + (size_t)slot * RDMA_CTRL_BYTES;
     memcpy(out_pkt, src, RDMA_CTRL_BYTES);
-    if (post_recv_buf(s->ctrl_qp, s->ctrl_rx_mr, src, RDMA_CTRL_BYTES, slot) != 0) {
+    if (post_recv_buf(s, s->ctrl_qp, s->ctrl_rx_mr, src, RDMA_CTRL_BYTES, slot) != 0) {
         return -EIO;
     }
     if (out_pkt->magic != RDMA_PKT_MAGIC) return 0;
@@ -1188,7 +1259,7 @@ static int receiver_handle_frame_begin_inner(UTermRDMASessionRef s, const RDMACt
         struct ibv_mr *mr = is_lz4
             ? s->lz4_mr
             : (uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[i], s->strip_bytes));
-        if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | i) != 0) {
+        if (!mr || post_recv_buf(s, s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | i) != 0) {
             IOSurfaceUnlock(entry->surface, 0, NULL);
             return -EIO;
         }
@@ -1237,7 +1308,7 @@ static int receiver_handle_frame_begin_inner(UTermRDMASessionRef s, const RDMACt
                 struct ibv_mr *mr = is_lz4
                     ? s->lz4_mr
                     : (uses_staging ? s->staging_mr : segmented_mr_for_range(&entry->smr, offsets[posted], s->strip_bytes));
-                if (!mr || post_recv_buf(s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | posted) != 0) {
+                if (!mr || post_recv_buf(s, s->pixel_qp, mr, dst, s->strip_bytes, 0x2000ULL | posted) != 0) {
                     IOSurfaceUnlock(entry->surface, 0, NULL);
                     return -EIO;
                 }
@@ -1549,7 +1620,7 @@ static void *receiver_ctrl_thread_main(void *arg) {
         RDMACtrlPacket pkt;
         int rc = poll_ctrl_packet(s, &pkt);
         if (rc < 0) {
-            receiver_push_error(s, rc, "RDMA control CQ poll error");
+            receiver_push_error(s, rc, rc == -ENODEV ? "RDMA device removed" : "RDMA control CQ poll error");
             break;
         }
         if (rc > 0) {
@@ -1744,6 +1815,7 @@ UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
         set_err(err_buf, err_len, "null out_local");
         return NULL;
     }
+    pthread_once(&g_doorbell_once, install_doorbell_guard);
     memset(out_local, 0, sizeof(*out_local));
     if (strip_bytes == 0 || strip_bytes > 4 * 1024 * 1024) {
         strip_bytes = RDMA_DEFAULT_STRIP_BYTES;
@@ -1917,7 +1989,7 @@ UTermRDMASessionRef uterm_rdma_session_prepare(const char *preferred_device,
     // Pre-post all QP0 RX buffers BEFORE moving to RTR!
     for (uint32_t i = 0; i < RDMA_CTRL_RX_COUNT; i++) {
         uint8_t *slot_buf = s->ctrl_rx_buf + (size_t)i * RDMA_CTRL_BYTES;
-        if (post_recv_buf(s->ctrl_qp, s->ctrl_rx_mr, slot_buf, RDMA_CTRL_BYTES, i) != 0) {
+        if (post_recv_buf(s, s->ctrl_qp, s->ctrl_rx_mr, slot_buf, RDMA_CTRL_BYTES, i) != 0) {
             if (out_errno) *out_errno = EIO;
             set_err(err_buf, err_len, "failed to pre-post QP0 recv buffers");
             destroy_session_resources(s);
@@ -2329,7 +2401,7 @@ static int send_surface_impl(UTermRDMASessionRef s, IOSurfaceRef surface, const 
             struct ibv_mr *mr = uses_lz4
                 ? s->lz4_mr
                 : (uses_staging ? s->staging_mr : segmented_mr_for_range(surface_smr, offsets[sent], s->strip_bytes));
-            if (!mr || post_send_buf(s->pixel_qp, mr, src, s->strip_bytes, 0x3000ULL | sent) != 0) {
+            if (!mr || post_send_buf(s, s->pixel_qp, mr, src, s->strip_bytes, 0x3000ULL | sent) != 0) {
                 rc = -EIO;
                 set_err(err_buf, err_len, "pixel strip post_send failed");
                 goto done;
@@ -2798,7 +2870,7 @@ static int bulk_prepare_receive_impl(UTermRDMASessionRef s, int fd, uint64_t off
     uint64_t initial = num_chunks < RDMA_BULK_HW_WINDOW ? num_chunks : RDMA_BULK_HW_WINDOW;
     for (uint64_t i = 0; i < initial; i++) {
         uint32_t slot = (uint32_t)(i % RDMA_BULK_SLOTS);
-        if (post_recv_buf(s->bulk_qp, bulk_slot_mr(s, slot), bulk_slot_ptr(s, slot),
+        if (post_recv_buf(s, s->bulk_qp, bulk_slot_mr(s, slot), bulk_slot_ptr(s, slot),
                           (uint32_t)chunk, 0x5000ULL | slot) != 0) {
             close(dup_fd);
             s->bulk_connected = false;
@@ -2958,7 +3030,7 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
                 break;
             }
             atomic_store_explicit(&slot_busy[next_sl], 1, memory_order_relaxed);
-            if (post_recv_buf(s->bulk_qp, bulk_slot_mr(s, next_sl), bulk_slot_ptr(s, next_sl),
+            if (post_recv_buf(s, s->bulk_qp, bulk_slot_mr(s, next_sl), bulk_slot_ptr(s, next_sl),
                               chunk, 0x5000ULL | next_sl) != 0) {
                 rc = -EIO;
                 set_err(err_buf, err_len, "failed to repost QP2 bulk recv");
@@ -2991,7 +3063,7 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
             uint8_t *ack_dst = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
             uint64_t ack_words[2] = { RDMA_PKT_MAGIC, acks_sent };
             memcpy(ack_dst, ack_words, sizeof(ack_words));
-            if (post_send_buf(s->bulk_qp, s->bulk_ack_mr, ack_dst, RDMA_BULK_ACK_BYTES, 0x7000ULL | ack_slot) != 0) {
+            if (post_send_buf(s, s->bulk_qp, s->bulk_ack_mr, ack_dst, RDMA_BULK_ACK_BYTES, 0x7000ULL | ack_slot) != 0) {
                 rc = -EIO;
                 set_err(err_buf, err_len, "QP2 ACK post_send failed");
                 break;
@@ -3242,7 +3314,7 @@ static int bulk_send_fd_impl(UTermRDMASessionRef s, int fd, uint64_t offset, uin
     for (uint64_t i = 0; i < initial_acks; i++) {
         uint32_t ack_slot = (uint32_t)(i % RDMA_BULK_ACK_SLOTS);
         uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
-        if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf, RDMA_BULK_ACK_BYTES, 0x6000ULL | ack_slot) != 0) {
+        if (post_recv_buf(s, s->bulk_qp, s->bulk_ack_mr, ack_slot_buf, RDMA_BULK_ACK_BYTES, 0x6000ULL | ack_slot) != 0) {
             rc = -EIO;
             set_err(err_buf, err_len, "failed to pre-post QP2 ACK recv");
             break;
@@ -3397,7 +3469,7 @@ static int bulk_send_fd_impl(UTermRDMASessionRef s, int fd, uint64_t offset, uin
                 CC_SHA256_Update(&sha, slot_buf, (CC_LONG)want);
             }
             atomic_store_explicit(&slot_state[slot], 3, memory_order_relaxed);
-            if (post_send_buf(s->bulk_qp, bulk_slot_mr(s, slot), slot_buf, chunk, 0x8000ULL | slot) != 0) {
+            if (post_send_buf(s, s->bulk_qp, bulk_slot_mr(s, slot), slot_buf, chunk, 0x8000ULL | slot) != 0) {
                 rc = -EIO;
                 set_err(err_buf, err_len, "QP2 bulk chunk post_send failed");
                 break;
@@ -3430,7 +3502,7 @@ static int bulk_send_fd_impl(UTermRDMASessionRef s, int fd, uint64_t offset, uin
                 deadline = now_ns() + per_chunk_timeout_ns;
                 if (ack_posted < num_chunks) {
                     uint8_t *ack_slot_buf = s->bulk_ack_buf + (size_t)ack_slot * RDMA_BULK_ACK_BYTES;
-                    if (post_recv_buf(s->bulk_qp, s->bulk_ack_mr, ack_slot_buf,
+                    if (post_recv_buf(s, s->bulk_qp, s->bulk_ack_mr, ack_slot_buf,
                                       RDMA_BULK_ACK_BYTES, 0x6000ULL | ack_slot) != 0) {
                         rc = -EIO;
                         set_err(err_buf, err_len, "failed to repost QP2 ACK recv");

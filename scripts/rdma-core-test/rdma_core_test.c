@@ -6,6 +6,7 @@
 
 #include "fake_verbs.h"
 
+#include <sys/mman.h>
 #include <sys/resource.h>
 
 static int g_failures;
@@ -417,7 +418,7 @@ static void test_hostile_lz4_entry_rejected(void) {
     uint64_t dl = now_ns() + 1000000000ULL;
     while (atomic_load(&h->active_frame_credits) == 0 && now_ns() < dl) {}
     CHECK(atomic_load(&h->active_frame_credits) > 0);
-    CHECK_EQ(post_send_buf(h->pixel_qp, h->lz4_mr, h->lz4_buf, strip, 0x3000), 0);
+    CHECK_EQ(post_send_buf(h, h->pixel_qp, h->lz4_mr, h->lz4_buf, strip, 0x3000), 0);
     UTermRDMAFrameReceiveResult f;
     char err[256] = {0};
     CHECK(uterm_rdma_session_receive_frame(pr.ctrl, 2000, &f, err, sizeof(err)) < 0);
@@ -833,6 +834,77 @@ static void test_heartbeat_detects_unplug(void) {
     check_clean_fabric();
 }
 
+/// 拔线时驱动当场收回门铃页，正在发心跳 / 输入 / 画面的线程会踩空。进程不能死，会话要马上报错（上层立刻退回 HEVC，
+/// 不等心跳判死），之后还能正常关闭、重新建会话。
+static void unplug_doorbell(Pair *pr, bool streaming) {
+    size_t page = (size_t)getpagesize();
+    void *bell = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    CHECK(bell != MAP_FAILED);
+    atomic_store(&fake_doorbell_page, bell);
+    CHECK(connect_pair(pr));
+    sleep_ms(50);
+    atomic_store(&fake_cut_link, 1);
+    uint64_t start = now_ns();
+    munmap(bell, page);
+    char err[256];
+    if (streaming) {
+        IOSurfaceRef src = make_surface(1024, 1024);
+        UTermRDMAFrameSendResult res;
+        UTermRDMAFrameSendParams p = params_for(src, 1, 0, 1, UINT64_MAX);
+        CHECK(uterm_rdma_session_send_surface(pr->host, src, &p, &res, err, sizeof(err)) < 0);
+        CFRelease(src);
+    } else {
+        uint8_t payload[16] = {0};
+        CHECK(uterm_rdma_session_send_input(pr->ctrl, 1, 1, payload, sizeof(payload), err, sizeof(err)) < 0);
+    }
+    CHECK(now_ns() - start < 300000000ULL);
+}
+
+static void test_unplug_while_sending_input_fails_session_without_crashing(void) {
+    Pair pr;
+    unplug_doorbell(&pr, false);
+    close_pair(&pr);
+    atomic_store(&fake_cut_link, 0);
+    atomic_store(&fake_doorbell_page, NULL);
+    check_clean_fabric();
+    CHECK(connect_pair(&pr)); // 插回来：同一个进程里照样能再建
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+static void test_unplug_while_streaming_fails_frame_without_crashing(void) {
+    Pair pr;
+    unplug_doorbell(&pr, true);
+    close_pair(&pr);
+    atomic_store(&fake_cut_link, 0);
+    atomic_store(&fake_doorbell_page, NULL);
+    check_clean_fabric();
+}
+
+/// 没人在发业务数据时，踩空的是控制线程自己的心跳：两端都要当场报错，不等 3 s 判死。
+static void test_unplug_hits_heartbeat_thread_and_reports_at_once(void) {
+    Pair pr;
+    size_t page = (size_t)getpagesize();
+    void *bell = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    atomic_store(&fake_doorbell_page, bell);
+    CHECK(connect_pair(&pr));
+    sleep_ms(2500); // 进入空闲：心跳 1 s 一个
+    atomic_store(&fake_cut_link, 1);
+    uint64_t start = now_ns();
+    munmap(bell, page);
+    Job rf = {.pr = &pr}, ri = {.pr = &pr};
+    while ((rf.rc = 0, job_receive_frame(&rf), rf.rc == 0) && now_ns() - start < 5000000000ULL) {}
+    uint64_t first_ms = (now_ns() - start) / 1000000ULL;
+    while ((ri.rc = 0, job_receive_input(&ri), ri.rc == 0) && now_ns() - start < 8000000000ULL) {}
+    CHECK(rf.rc < 0);
+    CHECK(ri.rc < 0);
+    CHECK(first_ms < 1600 || ri.rc == -ENODEV);
+    close_pair(&pr);
+    atomic_store(&fake_cut_link, 0);
+    atomic_store(&fake_doorbell_page, NULL);
+    check_clean_fabric();
+}
+
 static void test_heartbeat_keeps_idle_link_alive(void) {
     Pair pr;
     CHECK(connect_pair(&pr));
@@ -967,6 +1039,9 @@ int main(int argc, char **argv) {
         {"concurrent_rtt_input_and_frames", test_concurrent_rtt_input_and_frames},
         {"heartbeat_keeps_idle_link_alive", test_heartbeat_keeps_idle_link_alive},
         {"heartbeat_detects_unplug", test_heartbeat_detects_unplug},
+        {"unplug_while_sending_input", test_unplug_while_sending_input_fails_session_without_crashing},
+        {"unplug_while_streaming", test_unplug_while_streaming_fails_frame_without_crashing},
+        {"unplug_hits_heartbeat", test_unplug_hits_heartbeat_thread_and_reports_at_once},
         {"idle_cpu_near_zero_even_with_rtt", test_idle_cpu_near_zero_even_with_rtt},
     };
     int ran = 0;

@@ -19,6 +19,10 @@ extern _Atomic int fake_violations;
 /// 前几个设备的端口是 ACTIVE（默认 2：rdma_fake0 ↔ rdma_fake1 一根线）。
 extern _Atomic int fake_active_devices;
 
+/// 非 NULL：每次 post_send / post_recv 最后往这一页 +8 处写一下（真驱动的「门铃」，不拿锁）。
+/// 测试把这一页 munmap 掉就是拔线那一瞬间：2026-12-17 真机上 tbt_post_send 正是在这里段错误。
+extern _Atomic(void *) fake_doorbell_page;
+
 int fake_qp_count(int device_index);
 int fake_live_mr_count(void);
 

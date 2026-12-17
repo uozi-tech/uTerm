@@ -158,8 +158,14 @@ final class RemoteHostServer {
     @ObservationIgnored private var listener: NWListener?
     /// Bonjour TXT 里报的雷电 RDMA 速率（没有连着的端口时为 nil，不报）。
     @ObservationIgnored private var advertisedRDMAGbps: Int?
-    /// 网络接口变化（插拔雷电线时会变）时查一次本机 RDMA 端口，不定时轮询。
-    @ObservationIgnored private var rdmaPathMonitor: NWPathMonitor?
+    /// 网卡链路一通一断（插拔雷电线）就查本机 RDMA 端口，不定时轮询。
+    @ObservationIgnored private var rdmaLinkWatcher: AnyObject?
+    /// 怎么听链路通断。放掉返回的对象即停；测试里换成手动触发的。
+    @ObservationIgnored var makeRDMALinkWatcher: (@escaping @Sendable () -> Void) -> AnyObject? = { onChange in
+        RemoteLinkStateWatcher(queue: DispatchQueue(label: "com.uozi.uTerm.remote.rdma-link"), onChange: onChange)
+    }
+    /// 上次协商之后链路又通断过：端口一旦是连着的就重新协商，哪怕中间断开那一下没查到。
+    @ObservationIgnored private var rdmaLinkChanged = false
     @ObservationIgnored private var rdmaPortCheckTask: Task<Void, Never>?
     @ObservationIgnored private var rdmaPortCheckGeneration = 0
     /// 本机此刻有没有连着（ACTIVE）的雷电 RDMA 端口。nil = 还没查到，照常试。
@@ -349,10 +355,11 @@ final class RemoteHostServer {
 
     /// 协商失败、通道被拆之后隔多久再试。次数用完就不再自己试，等端口重新连上（插线）或有新连接来。
     nonisolated static let rdmaRetryDelays: [Duration] = [.seconds(2), .seconds(6), .seconds(15)]
-    /// 网络接口一变之后隔多久查端口：插上雷电线后端口要几秒才从 DOWN 变 ACTIVE。
-    nonisolated static let rdmaPortCheckDelays: [Duration] = [.milliseconds(500), .seconds(3), .seconds(10)]
-    /// 有连接等着用 RDMA、本机开着 RDMA 端口却没连上时的低频复查。没有这样的连接就不查。
-    nonisolated static let rdmaSlowPortCheck: Duration = .seconds(60)
+    /// 网卡链路一变之后隔多久查端口：插上雷电线后端口要几秒才从 DOWN 变 ACTIVE。
+    nonisolated static let rdmaPortCheckDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
+    /// 有连接等着用 RDMA、本机开着 RDMA 端口却没连上时的兜底复查（链路事件漏了也能恢复）：有人开着屏幕时勤一点。
+    /// 没有这样的连接就不查。
+    nonisolated static func rdmaSlowPortCheck(streaming: Bool) -> Duration { .seconds(streaming ? 10 : 60) }
 
     /// 一条连接想用 RDMA（刚认证通过，或要开桌面流）。规则：
     /// - 没人占着：给它；
@@ -452,21 +459,26 @@ final class RemoteHostServer {
     private func startRDMAPortWatch() {
         stopRDMAPortWatch()
         guard rdmaBridge != nil else { return }
-        let monitor = NWPathMonitor()
-        // 在 monitor 自己的队列上调：标 @Sendable，别被推断成主线程隔离（运行时会断言崩溃）。
-        monitor.pathUpdateHandler = { @Sendable [weak self] _ in
+        // 在监视器自己的队列上调：标 @Sendable，别被推断成主线程隔离（运行时会断言崩溃）。
+        rdmaLinkWatcher = makeRDMALinkWatcher { @Sendable [weak self] in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.scheduleRDMAPortChecks(after: RemoteHostServer.rdmaPortCheckDelays) }
+                MainActor.assumeIsolated { self?.networkLinkChanged() }
             }
         }
-        monitor.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.rdma-path"))
-        rdmaPathMonitor = monitor
+        if rdmaLinkWatcher == nil {
+            AppLogger.error("雷电 RDMA：听不到网卡链路变化，插拔线只能靠定时复查发现", category: RemoteLog.category)
+        }
         scheduleRDMAPortChecks(after: [.zero])
     }
 
+    private func networkLinkChanged() {
+        rdmaLinkChanged = true
+        scheduleRDMAPortChecks(after: Self.rdmaPortCheckDelays)
+    }
+
     private func stopRDMAPortWatch() {
-        rdmaPathMonitor?.cancel()
-        rdmaPathMonitor = nil
+        rdmaLinkWatcher = nil
+        rdmaLinkChanged = false
         rdmaPortCheckGeneration &+= 1
         rdmaPortCheckTask?.cancel()
         rdmaPortCheckTask = nil
@@ -481,14 +493,18 @@ final class RemoteHostServer {
         advertisedRDMAGbps = nil
     }
 
-    /// 有连接等着用 RDMA、本机开着 RDMA 但端口没连上：每 `rdmaSlowPortCheck` 查一次，直到连上或没人等。
+    /// 有连接等着用 RDMA、本机开着 RDMA 但端口没连上：按 `rdmaSlowPortCheck` 复查，直到连上或没人等。
     private var needsSlowRDMAPortCheck: Bool {
         isRunning && localRDMAEnabled && localRDMAPortActive != true && connections.values.contains(where: \.canUseRDMA)
     }
 
+    private var slowRDMAPortCheckDelay: Duration {
+        Self.rdmaSlowPortCheck(streaming: connections.values.contains { $0.canUseRDMA && $0.hasActiveDesktops })
+    }
+
     private func ensureSlowRDMAPortCheck() {
         guard rdmaPortCheckTask == nil, needsSlowRDMAPortCheck else { return }
-        scheduleRDMAPortChecks(after: [Self.rdmaSlowPortCheck])
+        scheduleRDMAPortChecks(after: [slowRDMAPortCheckDelay])
     }
 
     /// 按 `delays` 依次查本机 RDMA 端口；查完后只在 `needsSlowRDMAPortCheck` 时继续低频复查。新的一轮顶掉旧的。
@@ -503,8 +519,8 @@ final class RemoteHostServer {
                 let delay: Duration
                 if !pending.isEmpty {
                     delay = pending.removeFirst()
-                } else if self?.needsSlowRDMAPortCheck == true {
-                    delay = RemoteHostServer.rdmaSlowPortCheck
+                } else if let self, self.needsSlowRDMAPortCheck {
+                    delay = self.slowRDMAPortCheckDelay
                 } else {
                     break
                 }
@@ -534,7 +550,8 @@ final class RemoteHostServer {
                                                       txtRecord: makeBonjourTXTRecord(rdmaGbps: gbps))
             }
         }
-        if activePort != nil, wasActive != true {
+        if activePort != nil, wasActive != true || rdmaLinkChanged {
+            rdmaLinkChanged = false
             // 端口刚连上（插线、第一次查到）：重试次数清零，空闲的连接也马上协商。
             AppLogger.notice("雷电 RDMA：本机端口已连上（\(gbps.map { String($0) } ?? "?") Gbps）", category: RemoteLog.category)
             rdmaRetryTask?.cancel()

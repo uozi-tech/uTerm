@@ -66,6 +66,47 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
         XCTAssertFalse(rig.mac.displayUse.contains(true), "没开成的流不该报「有人在看」：\(rig.mac.displayUse)")
     }
 
+    // MARK: - 拔线、插回
+
+    /// 拔线后通道拆掉、几次重试因为端口断着都作废；插回来时系统只报网卡链路变化（不报路径变化）。
+    /// 正开着的远程桌面要在几秒内回到 RDMA，不能等一分钟一次的兜底检查（2026-12-17 真机）。
+    func test_replugging_the_cable_returns_an_open_desktop_to_rdma_within_seconds() async throws {
+        let hostBridge = StubRDMABridge()
+        let link = ManualLinkWatcher()
+        let rig = try await Rig.make(hostBridge: hostBridge, controllerBridge: StubRDMABridge(), link: link)
+        defer { rig.tearDown() }
+        let session = RemoteDesktopSession(client: rig.client, maxWidth: 640, maxHeight: 360, autoRestoreAudio: false)
+        defer { session.stop() }
+        await session.start()
+        let active = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(active)
+
+        hostBridge.isPlugged = false
+        link.fire()
+        let dropped = await waitUntil { !rig.client.isRDMAActive && rig.server.localRDMAPortActive == false }
+        XCTAssertTrue(dropped, "拔线后通道要拆掉，端口要记成断开")
+        XCTAssertEqual(session.state, .streaming, "拔线后画面继续走 HEVC")
+        // 等前几次退避重试（2 s、6 s）都作废。
+        try? await Task.sleep(for: .seconds(9))
+        XCTAssertFalse(rig.client.isRDMAActive)
+
+        hostBridge.isPlugged = true
+        link.fire()
+        let back = await waitUntil(5) { rig.client.isRDMAActive }
+        XCTAssertTrue(back, "插回后应当自己回到 RDMA")
+        XCTAssertEqual(session.state, .streaming)
+    }
+
+    /// 真的链路监视器在沙盒里能用（测试宿主和远控进程一样带沙盒）：建得起来、读得到本机网卡的通断。
+    func test_link_state_watcher_works_inside_the_sandbox() throws {
+        let watcher = try XCTUnwrap(RemoteLinkStateWatcher(queue: .main) {})
+        XCTAssertFalse(watcher.interfaces.isEmpty)
+    }
+
+    func test_fallback_port_check_is_frequent_while_a_desktop_is_open() {
+        XCTAssertLessThanOrEqual(RemoteHostServer.rdmaSlowPortCheck(streaming: true), .seconds(10))
+    }
+
     // MARK: - 本机那一路给谁
 
     /// 主控端 App 重启：新连接先认证，旧连接（对端已经没了）还占着 RDMA。同一台设备、旧连接没在推流时，
@@ -285,6 +326,7 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
         }
 
         static func make(hostBridge: StubRDMABridge = StubRDMABridge(), controllerBridge: StubRDMABridge,
+                         link: ManualLinkWatcher? = nil,
                          configure: (inout RemoteDesktopEnvironment, FakeDesktopMac) -> Void = { _, _ in })
             async throws -> Rig {
             let mac = FakeDesktopMac()
@@ -295,6 +337,7 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
                                           localName: "测试 Mac Studio", localID: UUID(), advertises: false,
                                           desktopEnvironment: environment)
             server.rdmaBridge = hostBridge
+            if let link { server.makeRDMALinkWatcher = { link.arm($0) } }
             server.start()
             let deadline = Date().addingTimeInterval(5)
             while server.port == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
@@ -336,6 +379,7 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     private var _failNextSend = false
     private var _sentSessions: [UUID] = []
     private var _senderPrepares = 0
+    private var _isPlugged = true
     private var _bulkSendsStarted = 0
     private var bulkGate: CheckedContinuation<Void, Never>?
     private var bulkGateOpen = false
@@ -346,6 +390,12 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     init(answers: Bool = true, bulk: Bool = false) {
         self.answers = answers
         self.bulk = bulk
+    }
+
+    /// 雷电线插着没有：拔掉时端口断开、建不起会话、已有会话的活性监听报错。
+    var isPlugged: Bool {
+        get { lock.withLock { _isPlugged } }
+        set { lock.withLock { _isPlugged = newValue } }
     }
 
     /// 被控端（发送方）准备过几次会话：每次协商一次。
@@ -375,11 +425,12 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
             return nil
         }
         return LocalRDMADiagnostics(supported: true, enabled: true,
-                                    ports: [LocalRDMAPortInfo(deviceName: "rdma_en2", isActive: true, linkGbps: 80)])
+                                    ports: [LocalRDMAPortInfo(deviceName: "rdma_en2", isActive: isPlugged, linkGbps: 80)])
     }
 
     func rdmaPrepareSession(id: UUID, preferredDevice: String?, isSender: Bool,
                             stripBytes: Int) async throws -> LocalRDMASessionEndpoint {
+        guard isPlugged else { throw LocalRDMABridgeError.failed("no active port") }
         if isSender { lock.withLock { _senderPrepares += 1 } }
         return LocalRDMASessionEndpoint(deviceName: preferredDevice ?? "rdma_en2", gidHex: "c86b86136aaa482ba37d414ab734eb46",
                                         controlQPN: isSender ? 10 : 20, controlPSN: isSender ? 100 : 200,
@@ -445,6 +496,7 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     func rdmaWakeSession(id: UUID) {}
 
     func rdmaReceiveNextInput(id: UUID, timeoutMillis: Int) async throws -> LocalRDMAInputEvent? {
+        guard isPlugged else { throw LocalRDMABridgeError.failed("RDMA device removed") }
         try? await Task.sleep(for: .milliseconds(max(50, min(timeoutMillis, 200))))
         return nil
     }
@@ -495,4 +547,17 @@ private final class LockedList<Element: Sendable>: @unchecked Sendable {
     func append(_ item: Element) { lock.withLock { items.append(item) } }
     var values: [Element] { lock.withLock { items } }
     var count: Int { values.count }
+}
+
+/// 手动触发的链路监视器。
+private final class ManualLinkWatcher: @unchecked Sendable {
+    private let lock = NSLock()
+    private var onChange: (@Sendable () -> Void)?
+
+    func arm(_ onChange: @escaping @Sendable () -> Void) -> AnyObject {
+        lock.withLock { self.onChange = onChange }
+        return self
+    }
+
+    func fire() { lock.withLock { onChange }?() }
 }

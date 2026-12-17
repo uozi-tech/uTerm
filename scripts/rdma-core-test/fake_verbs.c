@@ -25,6 +25,13 @@ enum {
     FAKE_MAX_MR_BYTES = 0xfa0000,
 };
 
+_Atomic(void *) fake_doorbell_page;
+
+static void ring_doorbell(void) {
+    uint8_t *page = atomic_load(&fake_doorbell_page);
+    if (page) atomic_store_explicit((_Atomic uint32_t *)(void *)(page + 8), 1, memory_order_relaxed);
+}
+
 typedef struct FakeDevice {
     struct ibv_device dev;
     int index;
@@ -184,6 +191,7 @@ static int fake_post_recv(struct ibv_qp *ibqp, struct ibv_recv_wr *wr, struct ib
         q->rq_count++;
     }
     pthread_mutex_unlock(&g_fab);
+    ring_doorbell();
     return 0;
 }
 
@@ -238,6 +246,7 @@ static int fake_post_send(struct ibv_qp *ibqp, struct ibv_send_wr *wr, struct ib
         }
     }
     pthread_mutex_unlock(&g_fab);
+    ring_doorbell();
     return 0;
 }
 
