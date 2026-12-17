@@ -12,12 +12,15 @@
 #include <fcntl.h>
 #include <infiniband/verbs.h>
 #include <mach/mach_time.h>
+#include <os/log.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/qos.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -2647,6 +2650,71 @@ static void sha256_to_hex(const unsigned char digest[CC_SHA256_DIGEST_LENGTH], c
     out[64] = '\0';
 }
 
+static os_log_t rdma_bulk_log(void) {
+    static os_log_t log = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        log = os_log_create("com.uozi.uTerm", "shell-agent-rdma");
+    });
+    return log;
+}
+
+static inline void atomic_fetch_max_u64(_Atomic uint64_t *dst, uint64_t val) {
+    uint64_t cur = atomic_load_explicit(dst, memory_order_relaxed);
+    while (val > cur && !atomic_compare_exchange_weak_explicit(dst, &cur, val,
+                                                               memory_order_relaxed,
+                                                               memory_order_relaxed)) {
+    }
+}
+
+/// 解除 launchd adaptive XPC 服务的后台磁盘节流（IOPOL_THROTTLE / PRIO_DARWIN_BG）：
+/// 经 App 的 uTermShellAgent.xpc 默认以 spawn type = adaptive (6) 启动，不显式切到 IOPOL_IMPORTANT 时
+/// 大文件 pwrite 易触发 XNU 后台写节流。
+static void rdma_boost_io_policy(int *out_proc_iopol, int *out_thr_iopol, int *out_proc_prio) {
+    int p_io = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS);
+    int t_io = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD);
+    int p_pr = getpriority(PRIO_DARWIN_PROCESS, 0);
+    if (out_proc_iopol) *out_proc_iopol = p_io;
+    if (out_thr_iopol) *out_thr_iopol = t_io;
+    if (out_proc_prio) *out_proc_prio = p_pr;
+    if (p_io != IOPOL_IMPORTANT) {
+        (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_IMPORTANT);
+    }
+    if (t_io != IOPOL_IMPORTANT) {
+        (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_IMPORTANT);
+    }
+    if (p_pr != 0) {
+        (void)setpriority(PRIO_DARWIN_PROCESS, 0, 0);
+    }
+    if (getpriority(PRIO_DARWIN_THREAD, 0) != 0) {
+        (void)setpriority(PRIO_DARWIN_THREAD, 0, 0);
+    }
+}
+
+/// 并发 pwrite 写入新文件前先预分配连续区段并一次性设置目标长度，避免数十个工作线程在 APFS vnode 排他锁上竞态扩文件大小。
+static bool rdma_preallocate_rx_file(int fd, uint64_t target_end, off_t *out_orig_size) {
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        if (out_orig_size) *out_orig_size = -1;
+        return false;
+    }
+    if (out_orig_size) *out_orig_size = st.st_size;
+    if (st.st_size >= (off_t)target_end) return false;
+    off_t needed = (off_t)target_end - st.st_size;
+    fstore_t store = {
+        .fst_flags = F_ALLOCATECONTIG | F_ALLOCATEALL,
+        .fst_posmode = F_PEOFPOSMODE,
+        .fst_offset = 0,
+        .fst_length = needed,
+        .fst_bytesalloc = 0,
+    };
+    if (fcntl(fd, F_PREALLOCATE, &store) != 0) {
+        store.fst_flags = F_ALLOCATEALL;
+        (void)fcntl(fd, F_PREALLOCATE, &store);
+    }
+    return ftruncate(fd, (off_t)target_end) == 0;
+}
+
 static ssize_t pread_exact(int fd, uint8_t *buf, size_t len, uint64_t offset) {
     size_t done = 0;
     while (done < len) {
@@ -2803,6 +2871,14 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
     s->bulk_rx_fd = -1;
     pthread_mutex_unlock(&s->bulk_state_mutex);
 
+    uint64_t t_start_ns = now_ns();
+    int proc_iopol_before = -1, thr_iopol_before = -1, proc_prio_before = -1;
+    rdma_boost_io_policy(&proc_iopol_before, &thr_iopol_before, &proc_prio_before);
+    int fd_flags = fcntl(fd, F_GETFL);
+    off_t orig_size = -1;
+    bool did_pretrunc = rdma_preallocate_rx_file(fd, start_offset + total_len, &orig_size);
+    uint64_t isoch_before = atomic_load_explicit(&s->isoch_preempt_yields, memory_order_relaxed);
+
     bool use_parallel = atomic_load(&s->peer_supports_bulk_v2) || num_chunks == 1;
     uint8_t (*chunk_digests)[CC_SHA256_DIGEST_LENGTH] = NULL;
     if (use_parallel) {
@@ -2825,6 +2901,12 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
         }
     }
     __block _Atomic int worker_err = 0;
+    __block _Atomic uint64_t io_sum_ns = 0;
+    __block _Atomic uint64_t io_max_ns = 0;
+    __block _Atomic uint64_t sha_sum_ns = 0;
+    __block _Atomic int worker_iopol_before = -99;
+    __block _Atomic unsigned int worker_qos_seen = 0;
+    uint64_t slot_stalls = 0;
     dispatch_group_t io_group = dispatch_group_create();
     dispatch_queue_t io_queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
 
@@ -2872,6 +2954,7 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
         while (posted < num_chunks && (posted - received) < RDMA_BULK_HW_WINDOW) {
             uint32_t next_sl = (uint32_t)(posted % RDMA_BULK_SLOTS);
             if (atomic_load_explicit(&slot_busy[next_sl], memory_order_acquire) != 0) {
+                slot_stalls++;
                 break;
             }
             atomic_store_explicit(&slot_busy[next_sl], 1, memory_order_relaxed);
@@ -2971,12 +3054,33 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
             if (use_parallel) {
                 uint8_t *digest_dst = chunk_digests[seq];
                 _Atomic int *busy_flag = &slot_busy[slot];
-                dispatch_group_async(io_group, io_queue, ^{
-                    int wrc = pwrite_exact(fd, slot_buf, valid_bytes, file_off);
-                    if (wrc != 0) atomic_store_explicit(&worker_err, wrc, memory_order_relaxed);
-                    CC_SHA256(slot_buf, (CC_LONG)valid_bytes, digest_dst);
-                    atomic_store_explicit(busy_flag, 0, memory_order_release);
-                });
+                dispatch_block_t work = dispatch_block_create(
+                    DISPATCH_BLOCK_DETACHED | DISPATCH_BLOCK_ENFORCE_QOS_CLASS, ^{
+                        int wi = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD);
+                        int expected_wi = -99;
+                        atomic_compare_exchange_strong_explicit(&worker_iopol_before, &expected_wi, wi,
+                                                                memory_order_relaxed, memory_order_relaxed);
+                        if (wi != IOPOL_IMPORTANT) {
+                            (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_IMPORTANT);
+                        }
+                        if (getpriority(PRIO_DARWIN_THREAD, 0) != 0) {
+                            (void)setpriority(PRIO_DARWIN_THREAD, 0, 0);
+                        }
+                        atomic_store_explicit(&worker_qos_seen, (unsigned int)qos_class_self(), memory_order_relaxed);
+                        uint64_t tw0 = now_ns();
+                        int wrc = pwrite_exact(fd, slot_buf, valid_bytes, file_off);
+                        uint64_t tw1 = now_ns();
+                        uint64_t wdt = tw1 >= tw0 ? (tw1 - tw0) : 0;
+                        atomic_fetch_add_explicit(&io_sum_ns, wdt, memory_order_relaxed);
+                        atomic_fetch_max_u64(&io_max_ns, wdt);
+                        if (wrc != 0) atomic_store_explicit(&worker_err, wrc, memory_order_relaxed);
+                        CC_SHA256(slot_buf, (CC_LONG)valid_bytes, digest_dst);
+                        uint64_t tw2 = now_ns();
+                        atomic_fetch_add_explicit(&sha_sum_ns, tw2 >= tw1 ? (tw2 - tw1) : 0, memory_order_relaxed);
+                        atomic_store_explicit(busy_flag, 0, memory_order_release);
+                    });
+                dispatch_group_async(io_group, io_queue, work);
+                Block_release(work);
             } else {
                 CC_SHA256_Update(&sha, slot_buf, (CC_LONG)valid_bytes);
                 int wrc = pwrite_exact(fd, slot_buf, valid_bytes, file_off);
@@ -3003,7 +3107,9 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
     }
 
     // Always wait for all background writes & chunk hashes before freeing buffers.
+    uint64_t t_drain0 = now_ns();
     dispatch_group_wait(io_group, DISPATCH_TIME_FOREVER);
+    uint64_t t_drain1 = now_ns();
 
     if (rc == 0) {
         int werr = atomic_load_explicit(&worker_err, memory_order_relaxed);
@@ -3015,6 +3121,29 @@ static int bulk_finish_receive_impl(UTermRDMASessionRef s, uint64_t token, uint3
     if (rc == 0 && (received < num_chunks || acks_sent < num_chunks)) {
         rc = -ECANCELED;
         set_err(err_buf, err_len, "RDMA bulk receive cancelled");
+    }
+    if (rc != 0 && did_pretrunc && orig_size >= 0) {
+        (void)ftruncate(fd, orig_size);
+    }
+
+    if (total_len >= 16ULL * 1024 * 1024) {
+        uint64_t total_ns = t_drain1 >= t_start_ns ? (t_drain1 - t_start_ns) : 1;
+        double gbps = (double)total_len / (double)total_ns;
+        uint64_t isoch_delta = atomic_load_explicit(&s->isoch_preempt_yields, memory_order_relaxed) - isoch_before;
+        os_log_info(rdma_bulk_log(),
+                    "RDMA QP2 RX perf: rc=%d bytes=%llu total=%.1fms (%.2f GB/s) par=%d pretrunc=%d orig=%lld fdfl=0x%x "
+                    "iopol=p%d/t%d/w%d prio=%d qos=t0x%x/w0x%x io_sum=%.1fms io_max=%.1fms sha_sum=%.1fms drain=%.1fms "
+                    "stalls=%llu isoch=%llu",
+                    rc, (unsigned long long)total_len, (double)total_ns / 1e6, gbps, (int)use_parallel,
+                    (int)did_pretrunc, (long long)orig_size, fd_flags,
+                    proc_iopol_before, thr_iopol_before,
+                    atomic_load_explicit(&worker_iopol_before, memory_order_relaxed), proc_prio_before,
+                    (unsigned int)qos_class_self(), atomic_load_explicit(&worker_qos_seen, memory_order_relaxed),
+                    (double)atomic_load_explicit(&io_sum_ns, memory_order_relaxed) / 1e6,
+                    (double)atomic_load_explicit(&io_max_ns, memory_order_relaxed) / 1e6,
+                    (double)atomic_load_explicit(&sha_sum_ns, memory_order_relaxed) / 1e6,
+                    (double)(t_drain1 >= t_drain0 ? (t_drain1 - t_drain0) : 0) / 1e6,
+                    (unsigned long long)slot_stalls, (unsigned long long)isoch_delta);
     }
 
     close(fd);
@@ -3133,9 +3262,19 @@ static int bulk_send_fd_impl(UTermRDMASessionRef s, int fd, uint64_t offset, uin
         CC_SHA256_Init(&sha);
     }
 
+    uint64_t t_start_ns = now_ns();
+    int proc_iopol_before = -1, thr_iopol_before = -1, proc_prio_before = -1;
+    rdma_boost_io_policy(&proc_iopol_before, &thr_iopol_before, &proc_prio_before);
+    uint64_t isoch_before = atomic_load_explicit(&s->isoch_preempt_yields, memory_order_relaxed);
+
     // Per-slot states: 0 = FREE, 1 = FILLING, 2 = READY, 3 = DMA_INFLIGHT
     _Atomic int *slot_state = calloc(RDMA_BULK_SLOTS, sizeof(_Atomic int));
     __block _Atomic int worker_err = 0;
+    __block _Atomic uint64_t io_sum_ns = 0;
+    __block _Atomic uint64_t io_max_ns = 0;
+    __block _Atomic uint64_t sha_sum_ns = 0;
+    __block _Atomic int worker_iopol_before = -99;
+    uint64_t tx_not_ready_stalls = 0;
     dispatch_group_t io_group = dispatch_group_create();
     dispatch_queue_t io_queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
     if (!slot_state && rc == 0) {
@@ -3200,21 +3339,41 @@ static int bulk_send_fd_impl(UTermRDMASessionRef s, int fd, uint64_t offset, uin
             _Atomic int *state_ptr = &slot_state[p_slot];
             uint64_t file_off = offset + rel_off;
 
-            dispatch_group_async(io_group, io_queue, ^{
-                ssize_t got = pread_exact(fd, slot_buf, want, file_off);
-                if (got != (ssize_t)want) {
-                    atomic_store_explicit(&worker_err, -EIO, memory_order_relaxed);
+            dispatch_block_t work = dispatch_block_create(
+                DISPATCH_BLOCK_DETACHED | DISPATCH_BLOCK_ENFORCE_QOS_CLASS, ^{
+                    int wi = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD);
+                    int expected_wi = -99;
+                    atomic_compare_exchange_strong_explicit(&worker_iopol_before, &expected_wi, wi,
+                                                            memory_order_relaxed, memory_order_relaxed);
+                    if (wi != IOPOL_IMPORTANT) {
+                        (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_IMPORTANT);
+                    }
+                    if (getpriority(PRIO_DARWIN_THREAD, 0) != 0) {
+                        (void)setpriority(PRIO_DARWIN_THREAD, 0, 0);
+                    }
+                    uint64_t tr0 = now_ns();
+                    ssize_t got = pread_exact(fd, slot_buf, want, file_off);
+                    uint64_t tr1 = now_ns();
+                    uint64_t rdt = tr1 >= tr0 ? (tr1 - tr0) : 0;
+                    atomic_fetch_add_explicit(&io_sum_ns, rdt, memory_order_relaxed);
+                    atomic_fetch_max_u64(&io_max_ns, rdt);
+                    if (got != (ssize_t)want) {
+                        atomic_store_explicit(&worker_err, -EIO, memory_order_relaxed);
+                        atomic_store_explicit(state_ptr, 2, memory_order_release);
+                        return;
+                    }
+                    if (want < chunk) {
+                        memset(slot_buf + want, 0, chunk - want);
+                    }
+                    if (digest_dst) {
+                        CC_SHA256(slot_buf, (CC_LONG)want, digest_dst);
+                    }
+                    uint64_t tr2 = now_ns();
+                    atomic_fetch_add_explicit(&sha_sum_ns, tr2 >= tr1 ? (tr2 - tr1) : 0, memory_order_relaxed);
                     atomic_store_explicit(state_ptr, 2, memory_order_release);
-                    return;
-                }
-                if (want < chunk) {
-                    memset(slot_buf + want, 0, chunk - want);
-                }
-                if (digest_dst) {
-                    CC_SHA256(slot_buf, (CC_LONG)want, digest_dst);
-                }
-                atomic_store_explicit(state_ptr, 2, memory_order_release);
-            });
+                });
+            dispatch_group_async(io_group, io_queue, work);
+            Block_release(work);
         }
 
         uint64_t tx_eff_win = bulk_effective_window(s, now_ns(), last_bulk_progress_ns);
@@ -3226,7 +3385,10 @@ static int bulk_send_fd_impl(UTermRDMASessionRef s, int fd, uint64_t offset, uin
 
         while (sent < num_chunks && credits > 0 && tx_inflight < tx_eff_win) {
             uint32_t slot = (uint32_t)(sent % RDMA_BULK_SLOTS);
-            if (atomic_load_explicit(&slot_state[slot], memory_order_acquire) != 2) break;
+            if (atomic_load_explicit(&slot_state[slot], memory_order_acquire) != 2) {
+                tx_not_ready_stalls++;
+                break;
+            }
             if (atomic_load_explicit(&worker_err, memory_order_relaxed) != 0) break;
             uint8_t *slot_buf = bulk_slot_ptr(s, slot);
             if (!use_parallel) {
@@ -3312,6 +3474,23 @@ static int bulk_send_fd_impl(UTermRDMASessionRef s, int fd, uint64_t offset, uin
     if (rc == 0 && acked < num_chunks) {
         rc = -ECANCELED;
         set_err(err_buf, err_len, "RDMA bulk send cancelled");
+    }
+
+    if (length >= 16ULL * 1024 * 1024) {
+        uint64_t t_end_ns = now_ns();
+        uint64_t total_ns = t_end_ns >= t_start_ns ? (t_end_ns - t_start_ns) : 1;
+        double gbps = (double)length / (double)total_ns;
+        uint64_t isoch_delta = atomic_load_explicit(&s->isoch_preempt_yields, memory_order_relaxed) - isoch_before;
+        os_log_info(rdma_bulk_log(),
+                    "RDMA QP2 TX perf: rc=%d bytes=%llu total=%.1fms (%.2f GB/s) par=%d iopol=p%d/t%d/w%d prio=%d "
+                    "io_sum=%.1fms io_max=%.1fms sha_sum=%.1fms stalls=%llu isoch=%llu",
+                    rc, (unsigned long long)length, (double)total_ns / 1e6, gbps, (int)use_parallel,
+                    proc_iopol_before, thr_iopol_before,
+                    atomic_load_explicit(&worker_iopol_before, memory_order_relaxed), proc_prio_before,
+                    (double)atomic_load_explicit(&io_sum_ns, memory_order_relaxed) / 1e6,
+                    (double)atomic_load_explicit(&io_max_ns, memory_order_relaxed) / 1e6,
+                    (double)atomic_load_explicit(&sha_sum_ns, memory_order_relaxed) / 1e6,
+                    (unsigned long long)tx_not_ready_stalls, (unsigned long long)isoch_delta);
     }
 
     pthread_mutex_lock(&s->bulk_state_mutex);

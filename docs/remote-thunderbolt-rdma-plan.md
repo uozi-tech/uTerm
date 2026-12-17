@@ -226,6 +226,10 @@ func rdmaCloseSession(_ sessionID: String)
   CPU 时间在性能核上。命令总时长 1.2–2.2 s，多出来的主要是**最后一次 `close()` 等 SSD 消化刚写的数据**：客户端关 `.part` 用了
   0.76–1.06 s；普通程序写 4 GB 再关文件也一样（MacBook 约 0.7 s，Studio 约 0.5 s，1 GB 约 0.1 s）。这是系统行为，不用改。
   所以 `utermctl` 报的 MiB/s 是含落盘的整条命令速率，不是线速。
+- **QP2 预分配 + I/O 策略解限 + 遥测（build 2090 双机复测）**：`RDMABridgeCore.c` 加入 `F_PREALLOCATE + ftruncate`、
+  `IOPOL_IMPORTANT`、`DISPATCH_BLOCK_DETACHED | DISPATCH_BLOCK_ENFORCE_QOS_CLASS` 与 `RDMA QP2 RX/TX perf` 分段日志后，
+  4 GiB `mac-get` QP2 段实测 `495.5 ms`（`8.67 GB/s`，`io_sum=336.7 ms`，`io_max=1.5 ms`，`stalls=0`），端到端命令降至 `0.95 s`（`4.31 GiB/s`）；
+  4 GiB `mac-put` QP2 段实测 `462.5 ms`（`9.29 GB/s`，`drain=0.4 ms`），端到端 `1.09 s`（`3.76 GiB/s`）；2 GiB 往返 SHA-256 逐字节一致。
 - **别用 `sample` 量这条路**：它反复暂停进程，会把 0.46 s 的传输拖成几秒，还显示线程「卡在 `pwrite`」。用
   `proc_pid_rusage`（性能核用时、周期数）和文件增长的时间线。
 - **还没做**：5.3 的第 1、3、4、7 条，第 5 条的中途拔线，第 8 条的休眠再开。

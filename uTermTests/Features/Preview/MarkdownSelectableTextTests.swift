@@ -318,6 +318,130 @@ final class MarkdownSelectableTextTests: XCTestCase {
         XCTAssertFalse(isSelected(width - 10), "不铺到文本框右边")
     }
 
+    // MARK: 拖选途中的高亮（2026-12-17 用户截图：行底留一条细带、行尾空白处多出一小块）
+
+    private static let dragged = """
+        #2231 那条请作者变基的评论没发，因为作者 02:38 已经自己变基了。合并子代理正在按 #2240 → #2238 → #2231 的顺序处理：
+
+        - #2240（插件静态路由沙箱的修复）CI 全绿，报告见附件。
+        - #2238 已变基并解决了和 #2229 的冲突，冲突的解法经过独立审查。
+        """
+
+    /// 把画面画进 `rep` 的 `rect` 这一块（先擦干净），别处留着原来的：和窗口重画报脏的那一块一样。
+    private func redraw(_ rect: NSRect, of view: NSView, into rep: NSBitmapImageRep) throws {
+        let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+        let x0 = max(0, Int((rect.minX * scale).rounded(.down))), x1 = min(rep.pixelsWide, Int((rect.maxX * scale).rounded(.up)))
+        let y0 = max(0, Int((rect.minY * scale).rounded(.down))), y1 = min(rep.pixelsHigh, Int((rect.maxY * scale).rounded(.up)))
+        guard x1 > x0, y1 > y0 else { return }
+        let dirty = NSRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale, width: CGFloat(x1 - x0) / scale, height: CGFloat(y1 - y0) / scale)
+        let part = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: dirty))
+        view.cacheDisplay(in: dirty, to: part)
+        let source = try XCTUnwrap(part.bitmapData), target = try XCTUnwrap(rep.bitmapData)
+        let pixel = rep.bitsPerPixel / 8
+        XCTAssertEqual(part.bitsPerPixel, rep.bitsPerPixel)
+        XCTAssertEqual(part.pixelsWide, x1 - x0)
+        for row in 0..<min(y1 - y0, part.pixelsHigh) {
+            memcpy(target + (y0 + row) * rep.bytesPerRow + x0 * pixel, source + row * part.bytesPerRow, (x1 - x0) * pixel)
+        }
+    }
+
+    /// 记下 TextKit 给文本视图报的脏矩形（报到系统那一层的，也就是真正会重画的）。
+    private func recordingInvalidation(of view: NSTextView, _ body: () -> Void) throws -> [NSRect] {
+        final class Log { var rects: [NSRect] = [] }
+        let log = Log()
+        let selector = NSSelectorFromString("setNeedsDisplayInRect:avoidAdditionalLayout:")
+        let method = try XCTUnwrap(class_getInstanceMethod(NSTextView.self, selector))
+        typealias Function = @convention(c) (NSTextView, Selector, NSRect, Bool) -> Void
+        let original = method_getImplementation(method)
+        let call = unsafeBitCast(original, to: Function.self)
+        let block: @convention(block) (NSTextView, NSRect, Bool) -> Void = { target, rect, flag in
+            if target === view { log.rects.append(rect) }
+            call(target, selector, rect, flag)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+        defer { method_setImplementation(method, original) }
+        body()
+        return log.rects
+    }
+
+    /// 拖选时每一步只重画报脏的那几块：累积出来的画面要和整份重画的一模一样，不留上一步的残迹。
+    func test_dragging_a_selection_leaves_no_stale_highlight() async throws {
+        let (window, root) = try await host(Self.dragged)
+        defer { window.close() }
+        let view = try XCTUnwrap(textViews(in: root).first)
+        window.makeFirstResponder(view)
+        let source = view.string as NSString
+        let second = source.range(of: "#2240 →").location, third = source.range(of: "（插件").location
+        let start = source.range(of: "请作者").location
+        let steps: [NSRange] = [
+            NSRange(location: second, length: 12), NSRange(location: second, length: 0),
+            NSRange(location: start, length: 6), NSRange(location: start, length: second - start + 4),
+            NSRange(location: start, length: third - start), NSRange(location: start, length: second - start + 9),
+            NSRange(location: start, length: 3), NSRange(location: 0, length: source.length), NSRange(location: 0, length: 0),
+        ]
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        let screen = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: screen)
+        for (index, step) in steps.enumerated() {
+            let dirty = try recordingInvalidation(of: view) { view.setSelectedRange(step) }
+            XCTAssertFalse(dirty.isEmpty, "第 \(index) 步：选区变了要报脏")
+            for rect in dirty { try redraw(rect, of: view, into: screen) }
+            let fresh = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: fresh)
+            var stale = Set<Int>()
+            let a = try XCTUnwrap(screen.bitmapData), b = try XCTUnwrap(fresh.bitmapData)
+            for y in 0..<fresh.pixelsHigh {
+                for x in 0..<(fresh.bytesPerRow) where abs(Int(a[y * screen.bytesPerRow + x]) - Int(b[y * fresh.bytesPerRow + x])) > 24 {
+                    stale.insert(y)
+                    break
+                }
+            }
+            XCTAssertTrue(stale.isEmpty, "第 \(index) 步留下残迹，像素行 \(stale.sorted())")
+        }
+
+        // 只重画第一行那一条：下一行伸上来的半个行距也要画到，不缺一条。
+        view.setSelectedRange(NSRange(location: 0, length: source.length))
+        let whole = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: whole)
+        let line = try XCTUnwrap(view.layoutManager).lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let before = try XCTUnwrap(whole.bitmapData).withMemoryRebound(to: UInt8.self, capacity: 1) {
+            Data(bytes: $0, count: whole.bytesPerRow * whole.pixelsHigh)
+        }
+        try redraw(NSRect(x: 0, y: line.minY, width: view.bounds.width, height: line.height - 1), of: view, into: whole)
+        let after = Data(bytes: try XCTUnwrap(whole.bitmapData), count: before.count)
+        XCTAssertFalse(zip(before, after).contains { abs(Int($0) - Int($1)) > 24 }, "只重画一行时，行与行之间缺了一条底色")
+    }
+
+    /// 从一行中间起选到后面几行：行尾以后的空白处什么都不画（上一行的矩形碰到下一行，不该在那里画出空行的记号）。
+    func test_selection_draws_nothing_past_the_end_of_a_line() async throws {
+        let (window, root) = try await host(Self.dragged)
+        defer { window.close() }
+        let view = try XCTUnwrap(textViews(in: root).first)
+        window.makeFirstResponder(view)
+        let layout = try XCTUnwrap(view.layoutManager)
+        let length = (view.string as NSString).length
+        var lines: [(used: NSRect, fragment: NSRect)] = []
+        layout.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layout.numberOfGlyphs)) { fragment, used, _, _, _ in
+            lines.append((used, fragment))
+        }
+        XCTAssertGreaterThan(lines.count, 4)
+        for start in stride(from: 0, to: length - 1, by: 1) {
+            view.setSelectedRange(NSRange(location: start, length: length - start))
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+            for (index, line) in lines.enumerated() {
+                let y = Int((line.used.minY + view.textContainerOrigin.y + 6) * scale)
+                guard y < rep.pixelsHigh else { continue }
+                for x in stride(from: Int((line.used.maxX + 1) * scale), to: rep.pixelsWide, by: 2)
+                where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
+                    XCTFail("从第 \(start) 个字选起，第 \(index) 行行尾以后 x=\(CGFloat(x) / scale) 处有底色")
+                    return
+                }
+            }
+        }
+    }
+
     /// 表格的字比正文小一点，但不小到费眼（2026-12-12 用户报「表格的字有点小」：12.25 → 13）。
     func test_transcript_table_text_is_13pt() throws {
         XCTAssertEqual(MarkdownStyle.transcript.tableFontSize, 13)

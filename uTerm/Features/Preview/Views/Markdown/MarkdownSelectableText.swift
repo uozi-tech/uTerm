@@ -78,18 +78,21 @@ nonisolated final class MarkdownTextContent: @unchecked Sendable {
     /// 文字里有排成表格的段落（`MarkdownAttributedBuilder` 的开放式表格）。
     let hasTable: Bool
     static let tableIdealWidth: CGFloat = 8_192
+    /// 选中底色往行矩形外面伸出多少（行距的一半，见 `MarkdownLayoutManager.fillBackgroundRectArray`）。
+    let highlightOverhang: CGFloat
 
     init(text: NSAttributedString, topInset: CGFloat) {
         self.text = text
         self.topInset = topInset
         var found = false
-        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, stop in
-            if let style = value as? NSParagraphStyle, !style.textBlocks.isEmpty {
-                found = true
-                stop.pointee = true
-            }
+        var spacing: CGFloat = 0
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            guard let style = value as? NSParagraphStyle else { return }
+            if !style.textBlocks.isEmpty { found = true }
+            spacing = max(spacing, style.lineSpacing)
         }
         hasTable = found
+        highlightOverhang = spacing / 2
     }
 
     /// 给了宽度就占满它（空白处也能起手拖选）、高度按这个宽度排出来；没给宽度就是不折行的大小
@@ -281,6 +284,13 @@ final class MarkdownTextView: NSTextView {
         syncContainerWidth()
     }
 
+    /// 选中底色上下各伸出行矩形半个行距，TextKit 却只按行矩形报脏：不一起重画，选区缩回去时伸出去的那条细带
+    /// 就留在上一行底下（2026-12-17 用户截图）。
+    override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
+        super.setNeedsDisplay(rect.insetBy(dx: 0, dy: -(content?.highlightOverhang ?? 0).rounded(.up)),
+                              avoidAdditionalLayout: flag)
+    }
+
     /// 第一段是标题时上面留的空（TextKit 不给第一段加段前距）。
     override var textContainerOrigin: NSPoint { NSPoint(x: 0, y: content?.topInset ?? 0) }
 
@@ -356,7 +366,15 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         drawingOrigin = origin
-        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        // 下一行的选中底色往上伸进这一行：只重画这一行时也要把下一行算进来，不然那半个行距缺一条。
+        var withNextLine = glyphsToShow
+        let next = NSMaxRange(glyphsToShow)
+        if next < numberOfGlyphs {
+            var line = NSRange()
+            _ = lineFragmentRect(forGlyphAt: next, effectiveRange: &line)
+            withNextLine = NSUnionRange(glyphsToShow, line)
+        }
+        super.drawBackground(forGlyphRange: withNextLine, at: origin)
         guard let storage = textStorage else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
 
@@ -415,10 +433,13 @@ nonisolated final class MarkdownLayoutManager: NSLayoutManager {
             let bottom = max(top, used.maxY - spacing + gap / 2 + origin.y)
             // 右边只到这一行字的末尾：选中换行符时系统一直填到行矩形右边，浏览器不填（2026-12-12 用户报「为什么会选到空白」）。
             // 空行没有字，留一小截，让人看得出它也选中了。
+            let isEmpty = used.width < Self.emptyLineMark
             let end = used.maxX + origin.x
-            for rect in rects where rect.minY < line.maxY && rect.maxY > line.minY {
+            // 一个矩形算不算这一行的，看它盖没盖住这一行的大半：相邻两行的矩形在边上会有小数误差的重叠，只看「碰没碰到」
+            // 就会把上一行的起点用到这一行来，在行尾以后的空白处画出一小块（2026-12-17 用户截图）。
+            for rect in rects where min(rect.maxY, line.maxY) - max(rect.minY, line.minY) > min(rect.height, line.height) / 2 {
                 matched = true
-                let right = min(rect.maxX, max(end, rect.minX + Self.emptyLineMark))
+                let right = min(rect.maxX, isEmpty ? max(end, rect.minX + Self.emptyLineMark) : end)
                 guard right > rect.minX else { continue }
                 trimmed.append(NSRect(x: rect.minX, y: top, width: right - rect.minX, height: bottom - top))
             }

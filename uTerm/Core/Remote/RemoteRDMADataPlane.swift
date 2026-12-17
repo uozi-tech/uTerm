@@ -735,7 +735,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                 RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: "RDMA QP2 bulk unavailable"))))
             return
         }
-        Task.detached(priority: .medium) { [weak self, bridge] in
+        Task.detached(priority: .userInitiated) { [weak self, bridge] in
             let reply: RemoteRDMABulkReply
             var heldToken: UInt64?
             var releasedToken: UInt64?
@@ -1123,7 +1123,7 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
             requestID: UUID(), sessionID: sessionID, direction: .download,
             path: remotePath, offset: offset, length: length)
         let bridge = self.bridge
-        let localRecvTask = Task { () -> LocalRDMABulkTransferResult? in
+        let localRecvTask = Task(priority: .userInitiated) { () -> LocalRDMABulkTransferResult? in
             try? await bridge.rdmaBulkFinishReceive(id: sessionID, token: token, timeoutMillis: 10_000)
         }
         let peerReply = try? await exchange(req)
