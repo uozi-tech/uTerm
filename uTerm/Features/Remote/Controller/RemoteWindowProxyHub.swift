@@ -318,7 +318,9 @@ final class RemoteWindowProxyHub {
             loading: String(localized: "正在加载…"),
             bringBackButton: String(localized: "回到 uTerm", comment: "融合模式代理窗口顶部悬浮条上的按钮"),
             remoteBadge: String(localized: "远程控制"),
-            dockBringBack: String(localized: "切回 uTerm（\(macName)）", comment: "融合模式代理的 Dock 右键菜单项，括号里是 Mac 名")
+            dockBringBack: String(localized: "切回 uTerm（\(macName)）", comment: "融合模式代理的 Dock 右键菜单项，括号里是 Mac 名"),
+            turnSoundOff: String(localized: "关闭声音"),
+            turnSoundOn: String(localized: "打开声音")
         )
         if let data = try? JSONEncoder().encode(strings) {
             proxy.send(kind: .uiStrings, payload: data)
@@ -392,6 +394,10 @@ final class RemoteWindowProxyHub {
             autoRestoreAudio: false,
             cursorImages: true
         )
+        session.audioFollowsWindowApp = true
+        session.onPopupOverlay = { [channel = proxy.channel] payload in
+            channel.send(kind: .popupOverlay, windowID: windowID, payload: payload)
+        }
 
         let binding = WindowBinding(
             windowID: windowID,
@@ -515,6 +521,7 @@ final class RemoteWindowProxyHub {
         guard !proxy.closed, !binding.closed else { return false }
         if session.state == .streaming {
             reconcileAppIdentityIfNeeded(for: proxy, info: session.info)
+            syncSound(of: proxy)
             pushMetadata(for: binding, in: proxy)
             if minimized { binding.applyEffectivePause() }
             if proxy.activeWindowID == windowID {
@@ -585,7 +592,8 @@ final class RemoteWindowProxyHub {
                         iconPNG: proxy.appIconPNG ?? info.appIconPNG,
                         isRDMA: s.isUsingRDMA,
                         rdmaLinkGbps: proxy.client.rdmaLinkGbps,
-                        canControl: s.canControl
+                        canControl: s.canControl,
+                        soundOn: s.supportsAudio ? !Self.isMuted(proxy) : nil
                     )
                     if meta != lastMeta {
                         lastMeta = meta
@@ -631,6 +639,30 @@ final class RemoteWindowProxyHub {
         }
     }
 
+    // MARK: - 声音
+
+    /// 一个 App 的声音只放一路：由它的一扇窗口带着，那扇关了换另一扇。默认开着，按 App 记住关没关。
+    private func syncSound(of proxy: ActiveAppProxy) {
+        let streaming = proxy.windows.values.filter { !$0.closed && $0.session.state == .streaming && $0.session.supportsAudio }
+        let carrier = Self.isMuted(proxy) ? nil : streaming.first { $0.session.isAudioOn } ?? streaming.min { $0.windowID < $1.windowID }
+        for binding in streaming where binding !== carrier && binding.session.isAudioOn { binding.session.setAudio(false) }
+        if let carrier, !carrier.session.isAudioOn { carrier.session.setAudio(true) }
+    }
+
+    private static func soundKey(_ proxy: ActiveAppProxy) -> String { proxy.remoteBundleID ?? proxy.appName }
+
+    private static func isMuted(_ proxy: ActiveAppProxy) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: DefaultsKey.remoteWindowMutedApps) ?? []).contains(soundKey(proxy))
+    }
+
+    private func toggleSound(of proxy: ActiveAppProxy) {
+        var muted = Set(UserDefaults.standard.stringArray(forKey: DefaultsKey.remoteWindowMutedApps) ?? [])
+        muted.formSymmetricDifference([Self.soundKey(proxy)])
+        UserDefaults.standard.set(muted.sorted(), forKey: DefaultsKey.remoteWindowMutedApps)
+        syncSound(of: proxy)
+        for binding in proxy.windows.values { pushMetadata(for: binding, in: proxy) }
+    }
+
     private func pushMetadata(for binding: WindowBinding, in proxy: ActiveAppProxy) {
         guard let info = binding.session.info else { return }
         let meta = WindowProxyWire.Metadata(
@@ -642,7 +674,8 @@ final class RemoteWindowProxyHub {
             iconPNG: proxy.appIconPNG ?? info.appIconPNG,
             isRDMA: binding.session.isUsingRDMA,
             rdmaLinkGbps: proxy.client.rdmaLinkGbps,
-            canControl: binding.session.canControl
+            canControl: binding.session.canControl,
+            soundOn: binding.session.supportsAudio ? !Self.isMuted(proxy) : nil
         )
         if let data = try? JSONEncoder().encode(meta) {
             proxy.send(kind: .metadata, windowID: binding.windowID, payload: data)
@@ -772,6 +805,13 @@ final class RemoteWindowProxyHub {
                 if let gen = WindowProxyWire.decodeGeneration(payload) {
                     surfaceLedger.proxyMissedSurface()
                     frameFlows.withLock { $0[windowID] }?.resend(gen)
+                }
+            case .toggleSound:
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let proxy, !proxy.closed else { return }
+                        self.toggleSound(of: proxy)
+                    }
                 }
             case .input:
                 if let ev = try? JSONDecoder().decode(WindowProxyWire.InputEvent.self, from: payload) {
@@ -916,6 +956,7 @@ final class RemoteWindowProxyHub {
         if notifyProxy && !proxy.closed {
             proxy.send(kind: .closeWindow, windowID: windowID)
         }
+        syncSound(of: proxy)
         if proxy.windows.isEmpty {
             teardown(proxy)
         }

@@ -57,6 +57,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     private let currentCursor: @Sendable () -> CGPoint?
     private let now: @Sendable () -> UInt64
     private var location: CGPoint
+    private var reach: CGRect?
     private var pressed: Set<UInt8> = []
     /// 按键编号取哪一段（`RemoteMouseEventNumber`）。
     private let numberBand: RemoteMouseEventNumber
@@ -122,6 +123,8 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         self.bounds = bounds
     }
 
+    func updateReach(_ reach: CGRect?) { self.reach = reach }
+
     func inject(_ input: RemoteDesktopInput) {
         switch input {
         case .move:
@@ -130,7 +133,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
             postMouse(event, phase: pressed.isEmpty ? .hover : .drag)
         case .button(_, let down, _, _, _, _):
             if down, let pressGuard, case .button(_, _, _, let x, let y, _) = input {
-                pressGuard(RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds))
+                pressGuard(RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach))
             }
             let event = mouseEvent(for: input)
             noteInjectedPointerMove()
@@ -261,14 +264,14 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     func mouseEvent(for input: RemoteDesktopInput) -> CGEvent? {
         switch input {
         case .move(let x, let y):
-            location = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds)
+            location = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
             let (type, button) = dragType()
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location,
                                 mouseButton: button)
             if !pressed.isEmpty { stampPress(event, flags: pressedFlags) }
             return event
         case .button(let button, let down, let clicks, let x, let y, let modifiers):
-            location = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds)
+            location = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
             let flags = Self.flags(modifiers)
             if down {
                 // 另一个键已按着时（左键拖动中再按右键）不开新的一组：抬起要和最早那次按下配对。

@@ -99,6 +99,38 @@ final class RemoteDesktopAudioEndToEndTests: XCTestCase {
         XCTAssertEqual(session.state, .streaming)
     }
 
+    /// 独立窗口：几个 App 各开一扇，各放各的声音，后开的不顶掉先开的；只采窗口所属 App 的。
+    func test_windows_of_different_apps_play_at_the_same_time() async throws {
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "Chrome", title: "A", bounds: CGRect(x: 0, y: 30, width: 900, height: 600)),
+                       (id: 43, app: "Music", title: "B", bounds: CGRect(x: 100, y: 60, width: 800, height: 500))]
+        func open(_ id: UInt32) async -> RemoteDesktopSession {
+            let session = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: id,
+                                               autoRestoreAudio: false, audioOutput: SilentAudioOutput())
+            session.audioFollowsWindowApp = true
+            await session.start()
+            XCTAssertEqual(session.state, .streaming)
+            session.setAudio(true)
+            return session
+        }
+        let first = await open(42), second = await open(43)
+        defer { first.stop(); second.stop() }
+        let playing = await waitUntil { first.audioState == .playing && second.audioState == .playing }
+        XCTAssertTrue(playing, "\(first.audioState) / \(second.audioState)")
+        XCTAssertEqual(mac.audioRequests, [true, true], "都只要窗口所属 App 的声音")
+        let base = first.audioReceiver.snapshot().received
+        let bothArrive = await waitUntil {
+            first.audioReceiver.snapshot().received >= base + 10 && second.audioReceiver.snapshot().received >= 10
+        }
+        XCTAssertTrue(bothArrive, "后开的那路不能顶掉先开的")
+        second.setAudio(false)
+        let stopped = await waitUntil { mac.audioSources[1].stopped }
+        XCTAssertTrue(stopped)
+        XCTAssertFalse(mac.audioSources[0].stopped)
+        XCTAssertEqual(server.desktopViewer?.hasAudio, true, "还有一路在放")
+    }
+
     func test_mac_side_switch_off_refuses_and_turning_it_off_midway_stops_audio() async throws {
         let (server, mac, client) = try await makeRig()
         defer { server.stop() }

@@ -390,6 +390,20 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
         onGeometry = handler
     }
 
+    private var onPopups: (@Sendable (RemotePopupOverlay) -> Void)?
+
+    func observePopups(_ handler: @escaping @Sendable (RemotePopupOverlay) -> Void) {
+        lock.withLock { onPopups = handler }
+    }
+
+    var observesPopups: Bool { lock.withLock { onPopups != nil } }
+
+    /// 模拟菜单伸出了窗口。
+    func report(_ popups: RemotePopupOverlay) {
+        let handler = lock.withLock { onPopups }
+        queue.sync { handler?(popups) }
+    }
+
     /// 主控端报来的「看得见的那一块」（按顺序；nil = 回到整块）。
     private var regionRequests: [RemoteDesktopRegion?] = []
     var requestedRegions: [RemoteDesktopRegion?] { lock.lock(); defer { lock.unlock() }; return regionRequests }
@@ -575,6 +589,10 @@ final class RecordingInputSink: RemoteDesktopInputSink, @unchecked Sendable {
         callback?(input)
     }
 
+    private var reachValue: CGRect?
+    var reach: CGRect? { lock.withLock { reachValue } }
+    func updateReach(_ reach: CGRect?) { lock.withLock { reachValue = reach } }
+
     init(clipboard: FakeClipboard? = nil) {
         self.clipboard = clipboard
     }
@@ -720,6 +738,8 @@ final class SilentAudioOutput: RemoteAudioOutput {
 final class FakeDesktopMac {
     var audioEnabled = true
     private(set) var audioSources: [SyntheticAudioSource] = []
+    /// 每次开声音要的是不是只有窗口所属 App 的。
+    private(set) var audioRequests: [Bool] = []
     var latestAudioSource: SyntheticAudioSource? { audioSources.last }
     var enabled = true
     var screenAuthorized = true
@@ -968,7 +988,8 @@ final class FakeDesktopMac {
             },
             isScreenLocked: { [weak self] in self?.screenLocked ?? false },
             isAudioEnabled: { [weak self] in self?.audioEnabled ?? false },
-            makeAudioSource: { [weak self] _ in
+            makeAudioSource: { [weak self] _, windowAppOnly in
+                self?.audioRequests.append(windowAppOnly)
                 let source = SyntheticAudioSource()
                 self?.audioSources.append(source)
                 return source

@@ -1551,7 +1551,7 @@ final class RemoteHostServer {
     func endDesktopAudio(reason: String) {
         if let agent { return agent.post(.endDesktopAudio(reason)) }
         guard let viewer = desktopViewer, let holder = connections[viewer.connection] else { return }
-        holder.stopAudio(notify: reason)
+        holder.stopAllAudio(notify: reason)
     }
 
     /// 在 Mac 上结束桌面流（指示条上的「断开」、关掉开关）。

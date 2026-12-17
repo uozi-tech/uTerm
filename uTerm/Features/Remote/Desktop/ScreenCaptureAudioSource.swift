@@ -2,7 +2,8 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
-/// ScreenCaptureKit 采集系统声音（调研 §17）。
+/// ScreenCaptureKit 采集系统声音（调研 §17）；给了 `windowID` 就只采那扇窗口所属 App 的（它的辅助进程放的也算，
+/// 2026-12-18 实测；按窗口采反而听不到辅助进程的）。
 ///
 /// 单开一个只采声音的 `SCStream`，不与视频共用：视频流会因分辨率、10-bit 切换重建，共用的话每重建一次声音就断一下。
 /// 授权就是屏幕录制那一项（系统设置里叫「录屏与系统录音」），不另外要权限、不碰麦克风。
@@ -10,6 +11,7 @@ import ScreenCaptureKit
 nonisolated final class ScreenCaptureAudioSource: NSObject, RemoteAudioSource, SCStreamOutput, SCStreamDelegate,
     @unchecked Sendable {
     private let displayID: UInt32
+    private let windowID: UInt32?
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.audio.capture", qos: .userInteractive)
     private let lock = NSLock()
     private var stream: SCStream?
@@ -18,20 +20,26 @@ nonisolated final class ScreenCaptureAudioSource: NSObject, RemoteAudioSource, S
     /// 只在 `queue` 上（SCK 的回调队列）。
     private var loggedTimestampSource = false
 
-    init(displayID: UInt32) {
+    init(displayID: UInt32, windowID: UInt32? = nil) {
         self.displayID = displayID
+        self.windowID = windowID
     }
 
     func start(onSamples: @escaping @Sendable ([Float], UInt64) -> Void,
                onStop: @escaping @Sendable (Error?) -> Void) async throws {
         var target: SCDisplay?
+        var app: SCRunningApplication?
         for attempt in 0..<10 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             target = content.displays.first { $0.displayID == displayID } ?? content.displays.first
-            if target != nil { break }
+            if let windowID { app = content.windows.first { $0.windowID == windowID }?.owningApplication }
+            if target != nil, windowID == nil || app != nil { break }
             if attempt < 9 { try? await Task.sleep(for: .milliseconds(200)) }
         }
         guard let target else { throw RemoteDesktopCaptureError.displayNotFound }
+        guard windowID == nil || app != nil else { throw RemoteDesktopCaptureError.windowNotFound }
+        let filter = app.map { SCContentFilter(display: target, including: [$0], exceptingWindows: []) }
+            ?? SCContentFilter(display: target, excludingWindows: [])
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = true
         configuration.excludesCurrentProcessAudio = true
@@ -43,8 +51,7 @@ nonisolated final class ScreenCaptureAudioSource: NSObject, RemoteAudioSource, S
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
         configuration.queueDepth = 3
         configuration.showsCursor = false
-        let stream = SCStream(filter: SCContentFilter(display: target, excludingWindows: []), configuration: configuration,
-                              delegate: self)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
         // 不挂画面输出 SCK 会对每一帧打「找不到输出」的日志。
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)

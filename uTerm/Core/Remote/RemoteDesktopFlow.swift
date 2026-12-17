@@ -796,7 +796,13 @@ nonisolated enum RemoteDesktopGeometry {
 
     /// 归一化坐标 → Mac 全局坐标（左上角原点、单位是点，`CGEvent` 用的那套）。夹在显示器内：
     /// 指针贴到最右 / 最下时停在最后一个点上，不会跑到旁边那块屏去。
-    static func globalPoint(x: Float, y: Float, displayBounds: CGRect) -> CGPoint {
+    ///
+    /// `reach`：看一扇窗口时伸出窗口外的菜单（全局坐标）。点落在它上面就照实给，不夹。
+    static func globalPoint(x: Float, y: Float, displayBounds: CGRect, reach: CGRect? = nil) -> CGPoint {
+        if let reach, x.isFinite, y.isFinite {
+            let point = CGPoint(x: displayBounds.minX + CGFloat(x) * displayBounds.width, y: displayBounds.minY + CGFloat(y) * displayBounds.height)
+            if reach.contains(point) { return point }
+        }
         let nx = CGFloat(min(1, max(0, x.isFinite ? x : 0)))
         let ny = CGFloat(min(1, max(0, y.isFinite ? y : 0)))
         let px = displayBounds.minX + min(displayBounds.width - 1, nx * displayBounds.width)

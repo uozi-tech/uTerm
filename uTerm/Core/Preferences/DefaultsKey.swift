@@ -145,6 +145,8 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopNativeWindowMode = "remote.desktop.nativeWindowMode"
     /// macOS：从窗口选择器新开独立 App 窗口时，默认以独立 Dock 图标与 ⌘Tab 代理 App（`uTermWindowProxy.app`）启动。
     static let remoteDesktopIndependentDockApp = "remote.desktop.independentDockApp"
+    /// 独立窗口里关了声音的远端 App（Bundle ID，没有时是 App 名）；默认都开着。
+    static let remoteWindowMutedApps = "remote.desktop.mutedWindowApps"
     /// iOS：远程桌面只看一个窗口时，请 Mac 把那个窗口调成手机画布的大小（默认开）。
     static let remoteDesktopFitWindow = "remote.desktop.fitWindow"
     /// iOS：调窗口大小时字要多大（`RemoteDesktopWindowFit.textScales` 里的一个，1 = 和在 Mac 上一样大；

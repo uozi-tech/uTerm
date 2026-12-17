@@ -35,6 +35,8 @@ nonisolated enum WindowProxyWire {
         /// 代理进程自己画的界面文字（菜单、悬浮条、Dock 菜单），由主程序按 uTerm 的界面语言翻好发来（`UIStrings`）。
         /// 代理进程不带文案目录：它的语言要跟 uTerm 的「设置 › 外观 › 语言」走，而不是系统语言。
         case uiStrings = 0x0C
+        /// 伸出窗口外的菜单、面板（按 `windowID` 路由）。载荷见 `RemotePopupOverlay`，主程序原样转来。
+        case popupOverlay = 0x0D
 
         // Proxy -> uTerm
         /// 键鼠输入（按 `windowID` 路由到对应窗口流）。
@@ -60,6 +62,8 @@ nonisolated enum WindowProxyWire {
         case frameDone = 0x1A
         /// 这一帧的表面代理手里没有（载荷同 `frameDone`）：主程序重新投一次表面、重发这一帧。
         case surfaceMissing = 0x1B
+        /// 用户点了悬浮条上的声音按钮：开关这个 App 的声音。
+        case toggleSound = 0x1C
     }
 
     static let headerBytes = 12
@@ -75,6 +79,8 @@ nonisolated enum WindowProxyWire {
         var isRDMA: Bool
         var rdmaLinkGbps: Int?
         var canControl: Bool
+        /// 这个 App 的声音开着没有；nil = 那台 Mac 给不了声音，不显示按钮。
+        var soundOn: Bool? = nil
     }
 
     /// 代理进程界面上的文字（主程序翻好再发，见 `Kind.uiStrings`）。
@@ -91,6 +97,9 @@ nonisolated enum WindowProxyWire {
         var remoteBadge: String
         /// Dock 右键菜单最后一项（已带上 Mac 名）。
         var dockBringBack: String
+        /// 悬浮条上声音按钮的提示。
+        var turnSoundOff: String = ""
+        var turnSoundOn: String = ""
     }
 
     /// `frameDone` 的载荷：帧号（小端 4 字节）。

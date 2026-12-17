@@ -77,7 +77,9 @@ final class RemoteHostConnection {
     /// 当前占用共享 UDP/P2P 视频数据报通道的桌面流通道号（同一连接最多 1 路走数据报，其余并发流走可靠通道）。
     private var activeVideoDatagramChannel: UInt32?
     /// 当前桌面流上的声音（手机打开了扬声器才有）。
-    private var audio: RemoteAudioStreamer?
+    private var audios: [UInt32: RemoteAudioStreamer] = [:]
+    /// 只采一个 App 的那些通道：几扇独立窗口各放各的，互不相干；整台 Mac 的声音同时只放一路。
+    private var appAudioChannels: Set<UInt32> = []
     /// 程序的屏幕会话（computer use，同一连接最多一个）。和桌面流互不相干。
     private var computerUse: RemoteComputerUseSession?
     /// 每开一次声音 +1，手机据此认出新的一条声音流（序号从头算）。
@@ -85,7 +87,7 @@ final class RemoteHostConnection {
     private let audioStreams = RemoteAudioStreamNumbers()
     /// 手机每发一次开 / 关声音就 +1（收到时同步加）。开声音要先 hop 一次再开采集，这期间又收到了关或新的开，
     /// 旧的那次就作废：不然「开了马上关」时关先执行、扑空，开随后照样把声音流开起来。
-    private var audioRequestGeneration = 0
+    private var audioRequestGenerations: [UInt32: Int] = [:]
     /// 手机认得声音消息（`desktop-audio`）。
     private var peerSupportsAudio = false
     /// 对端能解无损声音（声明了 `desktopAudioLossless`）。
@@ -726,12 +728,12 @@ final class RemoteHostConnection {
             handleAuthPrompt(request, password: password, channel: message.channel)
         case .desktopAudio:
             guard let request = try? RemoteJSON.decode(RemoteDesktopAudioRequest.self, from: message.payload) else { return }
-            audioRequestGeneration += 1
+            audioRequestGenerations[message.channel, default: 0] += 1
             if request.enabled {
-                let generation = audioRequestGeneration
+                let generation = audioRequestGenerations[message.channel] ?? 0
                 Task { await startAudio(request, channel: message.channel, generation: generation) }
             } else {
-                stopAudio(notify: nil)
+                stopAudio(channel: message.channel, notify: nil)
             }
         case .computerUseOpen:
             guard server.localFeatures.contains(RemoteFeature.computerUse),
@@ -777,7 +779,7 @@ final class RemoteHostConnection {
              .desktopCursor, .desktopClipboard, .desktopLatency, .localShellOpened, .terminalImageResult, .localWorkspaces,
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
-             .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopWindowTopology, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
+             .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopPopupOverlay, .desktopWindowTopology, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
              .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply:
             break
         }
@@ -1343,7 +1345,7 @@ extension RemoteHostConnection {
             injector: injector,
             cursorLocation: pointerLocation,
             clipboard: canControl && peerTakesClipboard ? environment.clipboard : nil,
-            humanInput: server.humanInput,
+            humanInput: server.humanInput, sendsPopups: request.popupOverlay == true,
             onFirstInput: { [weak self] in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -1742,9 +1744,8 @@ extension RemoteHostConnection {
                 await Self.restoreFittedWindow((windowID, frame), server: self.server)
             }
         }
-        if audio?.channel == channel {
-            stopAudio(notify: nil)
-        }
+        stopAudio(channel: channel, notify: nil)
+        audioRequestGenerations[channel] = nil
         if activeVideoDatagramChannel == channel {
             activeVideoDatagramChannel = nil
         }
@@ -1886,9 +1887,15 @@ extension RemoteHostConnection {
     /// 手机打开了扬声器：开一条声音流。先发格式，之后的声音包按它解。开不起来（Mac 上关了开关、编码器或采集起不来）
     /// 回一条没有编码的格式，带上原因，桌面流不受影响。
     fileprivate func startAudio(_ request: RemoteDesktopAudioRequest, channel: UInt32, generation: Int) async {
-        guard generation == audioRequestGeneration, let current = desktops[channel],
+        guard generation == audioRequestGenerations[channel], let current = desktops[channel],
               peerSupportsAudio else { return }
-        stopAudio(notify: nil)
+        stopAudio(channel: channel, notify: nil)
+        let windowAppOnly = request.windowAppOnly == true && current.streamer.display.windowID != nil
+        if windowAppOnly {
+            appAudioChannels.insert(channel)
+        } else {
+            for other in audios.keys where !appAudioChannels.contains(other) { stopAudio(channel: other, notify: nil) }
+        }
         let stream = audioStreams.next()
         let environment = server.desktopEnvironment
         func refuse(_ message: String) {
@@ -1906,20 +1913,20 @@ extension RemoteHostConnection {
             linkInfo: Self.audioLinkInfo(link: link, path: origin.path, video: current.streamer,
                                          lossless: peerSupportsAudioLossless),
             datagrams: current.streamer.datagramChannel,
-            source: makeSource(display),
+            source: makeSource(display, windowAppOnly),
             onSourceStopped: { [weak self] error in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         AppLogger.info("远程桌面声音采集停止：\(error?.localizedDescription ?? "无错误")", category: RemoteLog.category)
-                        self?.stopAudio(notify: String(localized: "Mac 上的声音采集已停止"))
+                        self?.stopAudio(channel: channel, notify: String(localized: "Mac 上的声音采集已停止"))
                     }
                 }
             })
-        audio = streamer
+        audios[channel] = streamer
         do {
             let format = try await streamer.start()
             // 等采集起来的这段时间里，桌面流可能结束了、声音可能又被关了。
-            guard audio === streamer, desktops[channel] != nil, !isClosed else {
+            guard audios[channel] === streamer, desktops[channel] != nil, !isClosed else {
                 streamer.stop()
                 return
             }
@@ -1927,8 +1934,9 @@ extension RemoteHostConnection {
             server.desktopAudioChanged(connection: self, channel: channel, on: true)
             AppLogger.info("远程桌面：开始向 \(self.peerName) 传输声音（\(streamer.codec.rawValue)）", category: RemoteLog.category)
         } catch {
-            guard audio === streamer else { return }
-            audio = nil
+            guard audios[channel] === streamer else { return }
+            audios[channel] = nil
+            appAudioChannels.remove(channel)
             streamer.stop()
             if case RemoteAudioStreamerError.noCodec = error {
                 refuse(String(localized: "Mac 无法编码手机支持的声音格式"))
@@ -1957,11 +1965,15 @@ extension RemoteHostConnection {
     }
 
     /// 停掉声音。`notify` 不为 nil 时告诉手机原因（它会把扬声器按钮复位并提示）。
-    func stopAudio(notify reason: String?) {
-        guard let streamer = audio else { return }
-        audio = nil
+    func stopAllAudio(notify reason: String?) {
+        for channel in Array(audios.keys) { stopAudio(channel: channel, notify: reason) }
+    }
+
+    private func stopAudio(channel: UInt32, notify reason: String?) {
+        appAudioChannels.remove(channel)
+        guard let streamer = audios.removeValue(forKey: channel) else { return }
         streamer.stop()
-        server.desktopAudioChanged(connection: self, channel: streamer.channel, on: false)
+        if audios.isEmpty { server.desktopAudioChanged(connection: self, channel: channel, on: false) }
         if let reason {
             link.send(RemoteMessage(.desktopAudioFormat, channel: streamer.channel, payload: RemoteJSON.encode(
                 RemoteDesktopAudioFormat(stream: streamer.stream, codec: nil, message: reason))))

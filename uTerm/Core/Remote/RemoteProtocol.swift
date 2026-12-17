@@ -495,6 +495,9 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// Mac → 主控端（通道 0）：窗口拓扑增量 / 全量快照（含新建、关闭、最小化、标题/尺寸变化及 App 退出）。
         /// 负载 = `RemoteDesktopWindowTopologyUpdate`（JSON）。
         case desktopWindowTopology = 89
+        /// Mac → 主控端（桌面通道）：菜单、弹出面板伸出窗口外的那一块。负载见 `RemotePopupOverlay`。只发给开流请求里
+        /// 要了的（`RemoteDesktopStartRequest.popupOverlay`）。
+        case desktopPopupOverlay = 90
     }
 
     var kind: Kind

@@ -164,6 +164,10 @@ final class RemoteDesktopSession {
     @ObservationIgnored private let steadyTrafficToken = UUID()
     @ObservationIgnored private let datagramOwnerID = UUID()
     @ObservationIgnored private let autoRestoreAudio: Bool
+    /// 以下两项给独立窗口用，`start()` 之前设。伸出窗口外的菜单单独送来（在连接队列上调，负载见 `RemotePopupOverlay`）；
+    /// 声音只要这个窗口所属 App 的。
+    @ObservationIgnored var onPopupOverlay: (@Sendable (Data) -> Void)?
+    @ObservationIgnored var audioFollowsWindowApp = false
 
     /// - Parameters:
     ///   - maxWidth/maxHeight: 想要的视频最大像素（与方向无关，Mac 按显示器的横竖套）。
@@ -541,6 +545,7 @@ final class RemoteDesktopSession {
         let receiver = self.receiver
         receiver.reset(generation: current)
         let audioReceiver = self.audioReceiver
+        let onPopupOverlay = self.onPopupOverlay
         let sink = RemoteChannelSink(
             onOutput: { _ in },
             onClosed: { [weak self] reason, ended in
@@ -605,6 +610,8 @@ final class RemoteDesktopSession {
                             }
                         }
                     }
+                case .desktopPopupOverlay:
+                    onPopupOverlay?(message.payload)
                 case .desktopAudioFrame:
                     audioReceiver.receive(frame: message.payload)
                 case .desktopAudioFormat:
@@ -639,7 +646,8 @@ final class RemoteDesktopSession {
                                                 watchOnly: watching ? true : nil,
                                                 displaceViewer: watching && displacesViewer ? true : nil,
                                                 virtualDisplay: usesVirtualDisplay && windowID == nil
-                                                    && client.supportsDesktopVirtualDisplay ? true : nil)
+                                                    && client.supportsDesktopVirtualDisplay ? true : nil,
+                                                popupOverlay: onPopupOverlay != nil && windowID != nil ? true : nil)
         let wasConnected = client.state == .connected
         let closesBefore = channelCloses
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
@@ -1036,7 +1044,8 @@ final class RemoteDesktopSession {
     private func requestAudio(_ on: Bool) {
         guard let attachment else { return }
         let request = RemoteDesktopAudioRequest(
-            enabled: on, codecs: RemoteDesktopAudioRequest.codecs(lossless: client.supportsDesktopAudioLossless))
+            enabled: on, codecs: RemoteDesktopAudioRequest.codecs(lossless: client.supportsDesktopAudioLossless),
+            windowAppOnly: audioFollowsWindowApp ? true : nil)
         attachment.link.send(RemoteMessage(.desktopAudio, channel: attachment.channel, payload: RemoteJSON.encode(request)))
     }
 

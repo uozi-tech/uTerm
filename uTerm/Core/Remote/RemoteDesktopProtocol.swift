@@ -89,6 +89,9 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
     /// 请求被控 Mac 按需建一块独立 2× HiDPI 虚拟扩展屏（匹配 `maxWidth`/`maxHeight`/`pointScale`/`maxFrameRate`），
     /// 不干扰物理显示器，流结束自动销毁。仅发给声明了 `desktop-virtual-display` 的 Mac；老 Mac 忽略。
     var virtualDisplay: Bool? = nil
+    /// 只看一个窗口时，伸出窗口外的菜单、面板单独发（`desktopPopupOverlay`），主画面不为它们缩小。老 Mac 不认这个键：
+    /// 照旧把整幅画面缩小来容纳它们。
+    var popupOverlay: Bool? = nil
 }
 
 /// 一个点尺寸。`live == true` 表示用户正在持续拖拽边框：被控端走零冻结快速调窗路径，仅在松手（`live != true`）时重建采集尺寸到原生 2× Retina。

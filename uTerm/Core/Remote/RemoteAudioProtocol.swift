@@ -40,6 +40,8 @@ nonisolated struct RemoteDesktopAudioRequest: Codable, Equatable, Sendable {
     var enabled: Bool
     /// 手机能解的编码，按偏好排。
     var codecs: [RemoteAudioCodec] = Self.codecs(lossless: false)
+    /// 只要正在看的这个窗口所属 App 的声音（独立窗口用，几个 App 各放各的）。nil / 老 Mac：整台 Mac 的声音。
+    var windowAppOnly: Bool? = nil
 
     /// 要列的编码：Mac 声明了 `desktopAudioLossless` 才带上无损（见 `RemoteAudioCodec`）。
     static func codecs(lossless: Bool) -> [RemoteAudioCodec] {

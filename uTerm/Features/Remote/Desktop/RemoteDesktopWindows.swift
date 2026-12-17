@@ -622,7 +622,12 @@ nonisolated struct RemoteWindowCapturePlanner: Equatable, Sendable {
 
     /// 有菜单、面板伸出去得多：要跟着窗口采。没见过的也算，让系统报一次大小才知道。
     func needsRoomForPopups(window: CGRect, id: UInt32, windows: [RemoteDesktopWindows.Entry]) -> Bool {
-        Self.protruding(window, id: id, among: windows).contains {
+        !popups(window: window, id: id, windows: windows).isEmpty
+    }
+
+    /// 伸出去得多、切掉就看不全的菜单和面板。
+    func popups(window: CGRect, id: UInt32, windows: [RemoteDesktopWindows.Entry]) -> [RemoteDesktopWindows.Entry] {
+        Self.protruding(window, id: id, among: windows).filter {
             let isMenu = $0.layer == Self.menuLayer
             let visible = isMenu ? $0.bounds.insetBy(dx: Self.menuShadow.x, dy: Self.menuShadow.y) : $0.bounds
             guard !visible.isNull, Self.overflow(visible, outside: window) > (isMenu ? 4 : Self.toleratedOverflow) else { return false }

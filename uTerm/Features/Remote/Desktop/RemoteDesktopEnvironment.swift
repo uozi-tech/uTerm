@@ -106,7 +106,8 @@ struct RemoteDesktopEnvironment {
     /// 用户是否打开了「允许传输声音」。
     var isAudioEnabled: @MainActor () -> Bool = { false }
     /// 系统声音的来源。nil = 这台 Mac 不送声音。
-    var makeAudioSource: (@MainActor (_ display: RemoteDesktopDisplay) -> any RemoteAudioSource)? = nil
+    /// `windowAppOnly`：看的是一扇窗口，只要它所属 App 的声音。
+    var makeAudioSource: (@MainActor (_ display: RemoteDesktopDisplay, _ windowAppOnly: Bool) -> any RemoteAudioSource)? = nil
 
     // 给程序用的屏幕会话（computer use，`RemoteComputerUseSession`）。缺省值让只测远程桌面的用例不用管它们。
     /// 截一张图（显示器或窗口），按 `shot` 的尺寸与格式编好。nil = 这台 Mac 截不了，回 `capture_failed`。
@@ -214,7 +215,9 @@ struct RemoteDesktopEnvironment {
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },
             isScreenLocked: { RemoteScreenLock.isLocked() },
             isAudioEnabled: { settings.isDesktopAudioEnabled },
-            makeAudioSource: { display in ScreenCaptureAudioSource(displayID: display.id) },
+            makeAudioSource: { display, windowAppOnly in
+                ScreenCaptureAudioSource(displayID: display.id, windowID: windowAppOnly ? display.windowID : nil)
+            },
             captureScreenshot: { target, shot in try await RemoteComputerUseCapture.capture(target, shot: shot) },
             secureInputActive: { RemoteSecureInput.isEnabled() },
             authPromptOnScreen: { RemoteAuthPromptDetector.current() != nil },

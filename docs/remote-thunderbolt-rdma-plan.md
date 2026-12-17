@@ -186,6 +186,13 @@ func rdmaCloseSession(_ sessionID: String)
     `sourceRect`），伸出窗口一两点的气泡直接切掉，内容一个像素都不动；菜单、面板伸出超过 24 点才换回跟着窗口采（系统整幅缩小）。
     规则见 `RemoteWindowCapturePlanner`。两个坑：改采集设置要一个生效了再发下一个，否则后到的冲掉先到的；
     框住采时窗口关了流不会停，要自己查。真采集验证：每次新建的气泡进出 14 次约 260 帧，没有一帧糊或错位。
+  - 伸出窗口外的菜单、面板（2026-12-18）：独立窗口开流时带 `popupOverlay`，主画面一直框住采、不缩放；伸出去的那块由
+    `RemotePopupOverlayCapture` 反复截下来（带透明度），经消息 90 `desktopPopupOverlay` 送到，代理进程在窗口外用透明面板画，
+    点击坐标可以超出窗口（`RemoteDesktopGeometry.globalPoint(reach:)`）。弹出后约 0.2 秒出现，一张约 25 KB。坑：截单张时只有
+    `captureImage` 截得到菜单，`captureSampleBuffer` 给的是全透明；采集范围里只有建它那一刻已在屏幕上的附属窗口；
+    玻璃菜单在透明底下发灰，浅色外观时另按白底截一张取颜色。没要 `popupOverlay` 的（手机、内嵌窗口）照旧整幅缩小。
+  - 独立窗口的声音（2026-12-18）：声音请求带 `windowAppOnly`，只采窗口所属 App（辅助进程放的也算），一条连接上各通道各放一路；
+    整台 Mac 的声音仍同时只有一路。同一个 App 的几扇窗口只由一扇带着。
   - 试过、没做：让被控端按主控端的刷新节拍发帧。画面不再排队之后，系统每次刷新本来就取最新一帧；模拟里对齐反而多 2 ms、
     余量小时还漏帧。主控端的刷新相位仍随 QP0 PING 送到被控端（`uterm_rdma_session_get_peer_vblank`），目前没人用。
 - **对端数值校验**：TCP 上来的 offer / 批量请求在 `RemoteRDMAPeerCheck` 一处校验。QP0 上的帧头、LZ4 条目、端点由 C 层校验：

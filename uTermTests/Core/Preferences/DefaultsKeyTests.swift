@@ -95,6 +95,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.remoteDesktopAssistPosition, "remote.desktop.assistPosition"),
         (DefaultsKey.remoteDesktopNativeWindowMode, "remote.desktop.nativeWindowMode"),
         (DefaultsKey.remoteDesktopIndependentDockApp, "remote.desktop.independentDockApp"),
+        (DefaultsKey.remoteWindowMutedApps, "remote.desktop.mutedWindowApps"),
         (DefaultsKey.remoteRelayManagedHosts, "remote.relay.managedHosts"),
         (DefaultsKey.remoteRelayLatestVersion, "remote.relay.latestVersion"),
         (DefaultsKey.remoteRelayPendingRevocations, "remote.relay.pendingRevocations"),

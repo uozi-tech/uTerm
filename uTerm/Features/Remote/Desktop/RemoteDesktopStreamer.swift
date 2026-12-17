@@ -29,6 +29,8 @@ nonisolated protocol RemoteDesktopFrameSource: AnyObject, Sendable {
     /// 只看一个窗口时：画面对应的范围变了（窗口挪动、改大小、菜单伸出窗口）就调 `handler`，在来源自己的队列上。
     /// `start` 之前调用。整块显示器的来源范围不变，不用管（默认实现什么都不做）。
     func observeGeometry(_ handler: @escaping @Sendable (RemoteDesktopFrameGeometry) -> Void)
+    /// 只看一个窗口时：伸出窗口外的菜单、面板单独交给 `handler`（在来源自己的线程上），画面不再为它们缩小。`start` 之前调用。
+    func observePopups(_ handler: @escaping @Sendable (RemotePopupOverlay) -> Void)
     /// 主控端放大了，此刻只看得见这一块（nil = 没放大）。来源可以改成只取这一块、按原生像素出，出的帧上带着取的
     /// 是哪一块（`RemoteFrameRegionTag`）。取不取、取多大由来源定；默认实现不理会，照旧出整块。任何线程。
     func setRegion(_ visible: RemoteDesktopRegion?)
@@ -50,6 +52,7 @@ nonisolated extension RemoteDesktopFrameSource {
         completion(refinedImage(of: frame))
     }
     func observeGeometry(_ handler: @escaping @Sendable (RemoteDesktopFrameGeometry) -> Void) {}
+    func observePopups(_ handler: @escaping @Sendable (RemotePopupOverlay) -> Void) {}
     func setRegion(_ visible: RemoteDesktopRegion?) {}
     func noteUserInput() {}
     func enableRawRDMA() {}
@@ -67,6 +70,8 @@ nonisolated protocol RemoteDesktopInputSink: AnyObject, Sendable {
     func releaseButtons()
     /// 只看一个窗口时：归一化坐标对应的范围变了（窗口挪动、改大小、菜单伸出窗口）。
     func updateBounds(_ bounds: CGRect)
+    /// 只看一个窗口时：伸出窗口外、主控端也画出来了的菜单（全局坐标），指针可以点到那儿。nil = 没有。
+    func updateReach(_ reach: CGRect?)
     /// 输入不动 Mac 上的真实指针时（按进程投递，见 `RemoteWindowInputTarget`），主控端的指针该画在哪儿（全局坐标）。
     /// nil = 跟着 Mac 的真实指针走。在连接队列上读。
     var virtualPointer: CGPoint? { get }
@@ -74,6 +79,7 @@ nonisolated protocol RemoteDesktopInputSink: AnyObject, Sendable {
 
 nonisolated extension RemoteDesktopInputSink {
     func updateBounds(_ bounds: CGRect) {}
+    func updateReach(_ reach: CGRect?) {}
     var virtualPointer: CGPoint? { nil }
 }
 
@@ -225,6 +231,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 同上，给声音用：视频走数据报时声音也走。
     var datagramChannel: (any RemoteVideoDatagramChannel)? { video }
     private let source: any RemoteDesktopFrameSource
+    /// 主控端会把伸出窗口的菜单另画一层。
+    private let sendsPopups: Bool
     private let injector: (any RemoteDesktopInputSink)?
     private let cursorLocation: (@Sendable () -> CGPoint?)?
     /// 有它才把 Mac 上新拷贝的文字回传手机：手机认得 `desktopClipboard`、且这条流能控制时才给。
@@ -416,7 +424,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
          source: any RemoteDesktopFrameSource,
          injector: (any RemoteDesktopInputSink)?, cursorLocation: (@Sendable () -> CGPoint?)?,
          clipboard: (any RemoteDesktopClipboardSource)? = nil,
-         humanInput: RemoteHumanInputClock? = nil,
+         humanInput: RemoteHumanInputClock? = nil, sendsPopups: Bool = false,
          onFirstInput: @escaping @Sendable () -> Void, onSourceStopped: @escaping @Sendable (Error?) -> Void) {
         self.link = link
         self.channel = channel
@@ -433,6 +441,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.video = video
         self.rdma = rdma
         self.source = source
+        self.sendsPopups = sendsPopups
         self.injector = injector
         self.cursorLocation = cursorLocation
         self.clipboard = clipboard
@@ -469,6 +478,14 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             source.observeGeometry { [weak self] geometry in
                 guard let self else { return }
                 self.link.queue.async { self.geometryChanged(geometry) }
+            }
+            if sendsPopups {
+                source.observePopups { [weak self] overlay in
+                    // 压缩在截图那头的线程上做，不占连接队列。
+                    let payload = overlay.encoded()
+                    guard let self else { return }
+                    self.link.queue.async { self.popupsChanged(overlay, payload: payload) }
+                }
             }
         }
         try await source.start(
@@ -2001,6 +2018,12 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         injector?.updateBounds(geometry.bounds)
         pendingGeometry = geometry
         if isLive { sendGeometryIfNeeded() }
+    }
+
+    private func popupsChanged(_ overlay: RemotePopupOverlay, payload: Data) {
+        guard !isStopped, isLive else { return }
+        injector?.updateReach(overlay.isGone ? nil : overlay.frame.offsetBy(dx: targetBounds.minX, dy: targetBounds.minY))
+        link.sendOnQueue(RemoteMessage(.desktopPopupOverlay, channel: channel, payload: payload))
     }
 
     private func sendGeometryIfNeeded() {

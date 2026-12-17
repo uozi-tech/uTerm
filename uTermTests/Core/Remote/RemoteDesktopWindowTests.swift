@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreVideo
+import os
 import XCTest
 @preconcurrency import Network
 @testable import uTerm
@@ -960,6 +961,74 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(lagging.isAttached, [:])
         planner.forgetStale(window: frame, id: 1, windows: [main])
         XCTAssertEqual(planner.isAttached, [:], "编号会被别的窗口用上")
+    }
+
+    // MARK: 伸出窗口外的菜单
+
+    func test_popup_overlay_survives_the_wire_and_rejects_garbage() throws {
+        let pixels = Data((0..<(40 * 30 * 4)).map { UInt8(truncatingIfNeeded: $0 / 7) })
+        let overlay = RemotePopupOverlay(frame: CGRect(x: -20, y: 600, width: 20, height: 15), windowSize: CGSize(width: 900, height: 600),
+                                         pixelWidth: 40, pixelHeight: 30, pixels: pixels)
+        let data = overlay.encoded()
+        XCTAssertEqual(RemotePopupOverlay(decoding: data), overlay)
+        XCTAssertEqual(RemotePopupOverlay(decoding: RemotePopupOverlay.gone.encoded())?.isGone, true)
+        XCTAssertNil(RemotePopupOverlay(decoding: data.dropLast(20)), "像素不够数的不要")
+        XCTAssertNil(RemotePopupOverlay(decoding: Data([0xFF, 0xFF, 0xFF, 0x7F, 1])))
+        XCTAssertNil(RemotePopupOverlay(decoding: Data()))
+    }
+
+    /// 只截窗口外面的；从两边伸出去时截整块、里面的清掉，不和主画面重着画。
+    func test_only_the_part_outside_the_window_is_captured() {
+        let window = CGRect(x: 100, y: 100, width: 800, height: 500)
+        XCTAssertNil(RemotePopupOverlayCapture.area(window: window, popups: []))
+        XCTAssertEqual(RemotePopupOverlayCapture.area(window: window, popups: [CGRect(x: 300, y: 500, width: 200, height: 300)]),
+                       CGRect(x: 300, y: 600, width: 200, height: 200))
+        let corner = CGRect(x: 800, y: 500, width: 200, height: 300)
+        XCTAssertEqual(RemotePopupOverlayCapture.area(window: window, popups: [corner]), corner)
+
+        // 4×1：不透明、半透明阴影、全透明、窗口里面的。
+        func data(_ values: [UInt32]) -> Data { values.withUnsafeBytes { Data($0) } }
+        var pixels = data([0xFF10_1010, 0x4000_0000, 0, 0xFF22_2222])
+        RemotePopupOverlayCapture.compose(&pixels, solid: data([0xFFEE_EEEE, 0xFFBB_BBBB, 0xFFFF_FFFF, 0xFFEE_EEEE]),
+                                          width: 4, height: 1, hidden: CGRect(x: 3, y: 0, width: 1, height: 1))
+        XCTAssertEqual(pixels, data([0xFFEE_EEEE, 0x4000_0000, 0, 0]))
+    }
+
+    /// 指针能点到伸出去的菜单，别处照旧夹在窗口里。
+    func test_pointer_reaches_the_popup_outside_the_window() {
+        let window = CGRect(x: 100, y: 100, width: 800, height: 500), menu = CGRect(x: 300, y: 600, width: 200, height: 200)
+        func point(_ x: Float, _ y: Float, _ reach: CGRect?) -> CGPoint {
+            RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: window, reach: reach)
+        }
+        XCTAssertEqual(point(0.375, 1.25, menu).y, 725, accuracy: 0.01)
+        XCTAssertEqual(point(0.375, 1.25, nil).y, 599, accuracy: 0.01)
+        XCTAssertEqual(point(0.9, 1.25, menu).y, 599, accuracy: 0.01, "菜单旁边不算")
+    }
+
+    func test_popups_are_sent_separately_only_when_asked_for() async throws {
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "Chrome", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+        let plain = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        await plain.start()
+        XCTAssertEqual(mac.sources.last?.observesPopups, false, "没要的照旧整幅缩小")
+        plain.stop()
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        let received = OSAllocatedUnfairLock<[RemotePopupOverlay]>(initialState: [])
+        session.onPopupOverlay = { data in received.withLock { $0.append(RemotePopupOverlay(decoding: data) ?? .gone) } }
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        let source = try XCTUnwrap(mac.sources.last)
+        XCTAssertTrue(source.observesPopups)
+        let overlay = RemotePopupOverlay(frame: CGRect(x: 50, y: 600, width: 2, height: 1), windowSize: CGSize(width: 900, height: 600),
+                                         pixelWidth: 4, pixelHeight: 2, pixels: Data(repeating: 9, count: 32))
+        source.report(overlay)
+        source.report(.gone)
+        let arrived = await waitUntil { received.withLock { $0.count } == 2 }
+        XCTAssertTrue(arrived)
+        XCTAssertEqual(received.withLock { $0 }, [overlay, .gone])
     }
 
     /// 画面底部没盖满的那一两行是黑的，要告诉主控端裁掉；只盖住半行的也不算盖住。

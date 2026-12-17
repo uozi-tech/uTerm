@@ -406,6 +406,7 @@
 				Features/Remote/Desktop/RemoteDesktopWindowTopologyMonitor.swift,
 				Features/Remote/Desktop/ScreenCaptureAudioSource.swift,
 				Features/Remote/Desktop/ScreenCaptureFrameSource.swift,
+				Features/Remote/Desktop/RemotePopupOverlayCapture.swift,
 				Features/Remote/RemoteCodeTabActor.swift,
 				Features/Remote/RemoteControlBanner.swift,
 				Features/Remote/RemoteControlSettings.swift,
@@ -574,6 +575,13 @@
 			);
 			target = 10C0DE0000000000000000A1 /* uTermMobile */;
 		};
+		5750524F585900000000000F /* Exceptions for "uTermFiles" folder in "uTermWindowProxy" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				RemotePopupOverlay.swift,
+			);
+			target = 5750524F5859000000000004 /* uTermWindowProxy */;
+		};
 		484F4C444552000000000002 /* Exceptions for "uTermHolder" folder in "uTerm" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -718,6 +726,7 @@
 				Features/Remote/Desktop/RemoteDesktopWindowTopologyMonitor.swift,
 				Features/Remote/Desktop/ScreenCaptureAudioSource.swift,
 				Features/Remote/Desktop/ScreenCaptureFrameSource.swift,
+				Features/Remote/Desktop/RemotePopupOverlayCapture.swift,
 				Features/Remote/RemoteCodeTabActor.swift,
 				Features/Remote/RemoteControlSettings.swift,
 				Features/Remote/RemoteFileAccess.swift,
@@ -826,6 +835,7 @@
 			exceptions = (
 				46494C455300000000000002 /* Exceptions for "uTermFiles" folder in "uTermMobile" target */,
 				52484F535400000000000005 /* Exceptions for "uTermFiles" folder in "uTermRemoteHost" target */,
+				5750524F585900000000000F /* Exceptions for "uTermFiles" folder in "uTermWindowProxy" target */,
 			);
 			path = uTermFiles;
 			sourceTree = "<group>";

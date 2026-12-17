@@ -79,6 +79,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     /// 两种采法（为什么要两种见 `RemoteWindowCapturePlanner`）：`isFixed` 时框住窗口在屏幕上的那一块、只采这扇窗；
     /// 否则跟着窗口采（系统把伸出去的菜单一起缩进画面）。
     private var capturePlanner = RemoteWindowCapturePlanner()
+    /// 主控端会把伸出窗口的菜单另画一层时有：这时一直框住采，伸出去的那块由 `popupCapture` 单独截。
+    private var onPopupOverlay: (@Sendable (RemotePopupOverlay) -> Void)?
+    private var popupCapture: RemotePopupOverlayCapture?
     private var fixedCapture: FixedWindowCapture?
     private var followFilter: SCContentFilter?
     private var isFixed = false
@@ -157,6 +160,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     }
 
+    func observePopups(_ handler: @escaping @Sendable (RemotePopupOverlay) -> Void) {
+        queue.sync { onPopupOverlay = handler }
+    }
+
     func observeGeometry(_ handler: @escaping @Sendable (RemoteDesktopFrameGeometry) -> Void) {
         lock.lock(); defer { lock.unlock() }
         onGeometry = handler
@@ -215,6 +222,12 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
                 pendingChanges = []
                 isApplyingChange = false
                 fixedRegion = fixed != nil ? window.frame : nil
+                popupCapture = onPopupOverlay.flatMap { handler in
+                    window.fixed.map {
+                        RemotePopupOverlayCapture(windowID: windowID, displayFrame: $0.displayFrame,
+                                                  pixelScale: RemoteDesktopWindows.pixelScale(of: display.id), onChange: handler)
+                    }
+                }
             }
         } else {
             filter = try await displayFilter()
@@ -354,6 +367,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             self.cachedUnionLookup = nil
             self.pendingChanges = []
             self.isApplyingChange = false
+            self.popupCapture?.stop()
+            self.popupCapture = nil
         }
         guard let stream else { return }
         Task { try? await stream.stopCapture() }
@@ -739,6 +754,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         guard let window = windows.first(where: { $0.id == windowID })?.bounds else {
             // 框住采的时候窗口关了、它的 App 退了，流不会自己停，这里替系统报。
             if RemoteDesktopWindows.entry(id: windowID) == nil { return reportWindowGone() }
+            popupCapture?.stop()
             // 最小化了、换了桌面：跟着窗口采，照系统的来。
             return setFixed(nil)
         }
@@ -758,8 +774,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             capturePlanner.learn(captured: CGSize(width: frame.content.width / frame.scale, height: frame.content.height / frame.scale),
                                  window: window, id: windowID, windows: windows)
         }
-        guard !capturePlanner.needsRoomForPopups(window: window, id: windowID, windows: windows),
-              fixedCapture.sourceRect(for: window) != nil else { return setFixed(nil) }
+        let popups = capturePlanner.popups(window: window, id: windowID, windows: windows)
+        let canFix = fixedCapture.sourceRect(for: window) != nil
+        popupCapture?.update(window: window, popups: canFix ? popups.map(\.bounds) : [])
+        guard canFix, popups.isEmpty || popupCapture != nil else { return setFixed(nil) }
         if isFixed || isSettled { setFixed(window) }
     }
 

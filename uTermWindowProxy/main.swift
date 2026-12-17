@@ -141,6 +141,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             onPaste: { [weak self] in
                 self?.send(kind: .pasteTrigger, windowID: windowID)
             },
+            onToggleSound: { [weak self] in
+                self?.send(kind: .toggleSound, windowID: windowID)
+            },
             onBringBack: { [weak self] in
                 self?.bringBackWindowToUTerm(windowID: windowID)
             },
@@ -643,6 +646,13 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                         presenter?.presentBGRA(width: Int(hdr.width), height: Int(hdr.height),
                                                bytesPerRow: Int(hdr.bytesPerRow), data: bytes)
                     }
+                case .popupOverlay:
+                    // 解压在读线程上做，主线程只换图。
+                    if let overlay = RemotePopupOverlay(decoding: payload) {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated { self?.windows[windowID]?.canvasView.showPopups(overlay) }
+                        }
+                    }
                 case .openWindow:
                     // 同一扇窗上次关掉后剩下的帧不能拿来当新窗口的第一帧。
                     presentersLock.withLock { _ in earlyFrames.value[windowID] = nil }
@@ -739,6 +749,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
         for (_, ctrl) in windows {
             ctrl.updateBadge(macName: meta.macName, isRDMA: meta.isRDMA, linkGbps: meta.rdmaLinkGbps)
+            ctrl.canvasView.updateSound(meta.soundOn)
         }
         if windowID != 0, let ctrl = windows[windowID] {
             ctrl.applyTitle(meta.windowTitle, appName: meta.appName, macName: meta.macName)
@@ -793,6 +804,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          strings: WindowProxyWire.UIStrings,
          onInput: @escaping (WindowProxyWire.InputEvent) -> Void,
          onPaste: @escaping () -> Void,
+         onToggleSound: @escaping () -> Void,
          onBringBack: @escaping () -> Void,
          onRefit: @escaping (CGSize, Bool) -> Void,
          onFocusChanged: @escaping (Bool) -> Void,
@@ -833,6 +845,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText, strings: strings)
         view.onInput = onInput
         view.onPaste = onPaste
+        view.onToggleSound = onToggleSound
         view.onBringBack = onBringBack
         view.onCycleWindows = onCycleWindows
         view.onClose = { [weak win] in win?.performClose(nil) }
@@ -859,6 +872,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     }
 
     func teardown() {
+        canvasView.closePopups()
         liveResizeTimer?.invalidate()
         liveResizeTimer = nil
         if let occlusionObserver {
@@ -1043,12 +1057,17 @@ final class ProxyCanvasView: NSView {
     private let hoverPill = NSVisualEffectView()
     private let pillLabel = NSTextField(labelWithString: "")
     private let bringBackButton = NSButton(title: "", target: nil, action: nil)
+    private let soundButton = NSButton(title: "", target: nil, action: nil)
+    private var soundOn: Bool?
+    /// 伸出窗口外的菜单、面板画在这里。
+    private var popupPanel: ProxyPopupPanel?
     private var strings: WindowProxyWire.UIStrings
     private var badge: (macName: String, isRDMA: Bool, linkGbps: Int?) = ("", false, nil)
     private var pillHideTimer: Timer?
 
     var onInput: (WindowProxyWire.InputEvent) -> Void = { _ in }
     var onPaste: () -> Void = {}
+    var onToggleSound: () -> Void = {}
     var onBringBack: () -> Void = {}
     var onCycleWindows: (Bool) -> Void = { _ in }
     var onClose: () -> Void = {}
@@ -1198,7 +1217,13 @@ final class ProxyCanvasView: NSView {
         closeBtn.isBordered = false
         closeBtn.contentTintColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [pillLabel, backBtn, closeBtn])
+        soundButton.target = self
+        soundButton.action = #selector(didTapSound)
+        soundButton.isBordered = false
+        soundButton.contentTintColor = .labelColor
+        soundButton.isHidden = true
+
+        let stack = NSStackView(views: [pillLabel, soundButton, backBtn, closeBtn])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
@@ -1255,12 +1280,24 @@ final class ProxyCanvasView: NSView {
         pillLabel.attributedStringValue = text
     }
 
+    func updateSound(_ on: Bool?) {
+        soundOn = on
+        soundButton.isHidden = on == nil
+        guard let on else { return }
+        let hint = on ? strings.turnSoundOff : strings.turnSoundOn
+        soundButton.image = NSImage(systemSymbolName: on ? "speaker.wave.2.fill" : "speaker.slash.fill", accessibilityDescription: hint)
+        soundButton.contentTintColor = on ? .labelColor : .secondaryLabelColor
+        soundButton.toolTip = hint
+    }
+
     func applyStrings(_ newStrings: WindowProxyWire.UIStrings) {
         strings = newStrings
+        updateSound(soundOn)
         bringBackButton.title = newStrings.bringBackButton
         updateBadge(macName: badge.macName, isRDMA: badge.isRDMA, linkGbps: badge.linkGbps)
     }
 
+    @objc private func didTapSound() { onToggleSound() }
     @objc private func didTapBringBack() { onBringBack() }
     @objc private func didTapClose() { onClose() }
 
@@ -1447,10 +1484,48 @@ final class ProxyCanvasView: NSView {
     private func normalized(_ point: CGPoint) -> (Float, Float) {
         let rect = pictureFrame.width >= 16 && pictureFrame.height >= 16 ? pictureFrame : bounds
         let w = max(1, rect.width), h = max(1, rect.height)
-        return (
-            Float(min(1, max(0, (point.x - rect.minX) / w))),
-            Float(min(1, max(0, (point.y - rect.minY) / h)))
-        )
+        let x = (point.x - rect.minX) / w, y = (point.y - rect.minY) / h
+        // 伸出窗口外的菜单上照实给（可以小于 0、大于 1），别处夹在窗口里。
+        if let popupPanel, popupPanel.isVisible, popupPanel.area.contains(point) { return (Float(x), Float(y)) }
+        return (Float(min(1, max(0, x))), Float(min(1, max(0, y))))
+    }
+
+    // MARK: 伸出窗口外的菜单
+
+    func showPopups(_ overlay: RemotePopupOverlay) {
+        guard !overlay.isGone, let window, pictureFrame.width >= 16, let image = ProxyPopupPanel.image(overlay) else {
+            if let popupPanel {
+                window?.removeChildWindow(popupPanel)
+                popupPanel.orderOut(nil)
+            }
+            return
+        }
+        let scale = pictureFrame.width / overlay.windowSize.width
+        let area = CGRect(x: pictureFrame.minX + overlay.frame.minX * scale, y: pictureFrame.minY + overlay.frame.minY * scale,
+                          width: overlay.frame.width * scale, height: overlay.frame.height * scale)
+        let panel = popupPanel ?? ProxyPopupPanel(canvas: self)
+        popupPanel = panel
+        panel.show(image, area: area, frame: window.convertToScreen(convert(area, to: nil)))
+        if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+    }
+
+    func closePopups() { showPopups(.gone) }
+
+    /// 浮层上的鼠标事件：和落在窗口里的一样发，坐标换成相对窗口的。
+    func handlePopupEvent(_ event: NSEvent) {
+        guard let window, let panel = event.window else { return }
+        let point = convert(window.convertPoint(fromScreen: panel.convertPoint(toScreen: event.locationInWindow)), from: nil)
+        switch event.type {
+        case .leftMouseDown: sendMouseButton(event, at: point, buttonRaw: 0, down: true)
+        case .leftMouseUp: sendMouseButton(event, at: point, buttonRaw: 0, down: false)
+        case .rightMouseDown: sendMouseButton(event, at: point, buttonRaw: 1, down: true)
+        case .rightMouseUp: sendMouseButton(event, at: point, buttonRaw: 1, down: false)
+        case .scrollWheel: scrollWheel(with: event)
+        default:
+            (remoteCursor ?? .arrow).set()
+            let n = normalized(point)
+            onInput(.move(x: n.0, y: n.1))
+        }
     }
 
     private static func mapModifiers(_ flags: NSEvent.ModifierFlags) -> UInt16 {
@@ -1567,7 +1642,11 @@ final class ProxyCanvasView: NSView {
     override func otherMouseUp(with event: NSEvent) { sendMouseButton(event, buttonRaw: 2, down: false) }
 
     private func sendMouseButton(_ event: NSEvent, buttonRaw: UInt8, down: Bool) {
-        let n = normalized(convert(event.locationInWindow, from: nil))
+        sendMouseButton(event, at: convert(event.locationInWindow, from: nil), buttonRaw: buttonRaw, down: down)
+    }
+
+    private func sendMouseButton(_ event: NSEvent, at point: CGPoint, buttonRaw: UInt8, down: Bool) {
+        let n = normalized(point)
         if down { pressedButtons.insert(buttonRaw) } else { pressedButtons.remove(buttonRaw) }
         onInput(.button(buttonRaw: buttonRaw, down: down,
                         clickCount: UInt8(clamping: max(1, event.clickCount)),
@@ -1651,6 +1730,65 @@ final class ProxyCanvasView: NSView {
 // MARK: - 原生 macOS 27 红绿灯容器（自适应标题栏底色遮盖系统 `[📺👤]` 共享徽章 + 内嵌真实 NSWindow.standardWindowButton）
 
 @MainActor
+/// 画伸出窗口外的菜单、面板：透明、没有边框，挂在窗口上跟着走；不抢焦点，鼠标事件交给画布按窗口坐标发出去。
+/// 全透明的地方系统自己会让点击穿过去。
+final class ProxyPopupPanel: NSPanel {
+    private final class Content: NSView {
+        weak var canvas: ProxyCanvasView?
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
+        override func mouseMoved(with event: NSEvent) { canvas?.handlePopupEvent(event) }
+        override func mouseDown(with event: NSEvent) { canvas?.handlePopupEvent(event) }
+        override func mouseUp(with event: NSEvent) { canvas?.handlePopupEvent(event) }
+        override func mouseDragged(with event: NSEvent) { canvas?.handlePopupEvent(event) }
+        override func rightMouseDown(with event: NSEvent) { canvas?.handlePopupEvent(event) }
+        override func rightMouseUp(with event: NSEvent) { canvas?.handlePopupEvent(event) }
+        override func scrollWheel(with event: NSEvent) { canvas?.handlePopupEvent(event) }
+    }
+
+    /// 在画布坐标里占的地方。
+    private(set) var area = CGRect.zero
+    private let content = Content()
+
+    init(canvas: ProxyCanvasView) {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        animationBehavior = .none
+        content.canvas = canvas
+        content.wantsLayer = true
+        content.layer?.contentsGravity = .resize
+        contentView = content
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    func show(_ image: CGImage, area: CGRect, frame: CGRect) {
+        self.area = area
+        if self.frame != frame { setFrame(frame, display: false) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        content.layer?.contents = image
+        CATransaction.commit()
+        if !isVisible { orderFront(nil) }
+    }
+
+    static func image(_ overlay: RemotePopupOverlay) -> CGImage? {
+        guard let provider = CGDataProvider(data: overlay.pixels as CFData), let space = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        return CGImage(width: overlay.pixelWidth, height: overlay.pixelHeight, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: overlay.pixelWidth * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: info),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
+
 final class ProxyTrafficLightsView: NSView {
     var onClose: () -> Void = {}
     var onMinimize: () -> Void = {}
