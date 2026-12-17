@@ -1,6 +1,6 @@
 ---
 name: uterm
-description: 通过 uTerm（没开时客户端会按需在后台启动它）使用用户已保存的 SSH 主机，也能新建主机档案（私钥登录引用密钥管理里已有的密钥，密码由用户在 uTerm 里填）：执行远程命令（单机 run、多机并行 run-many、快捷命令、按指纹信任主机密钥）；经 SFTP 读写远程文件（列目录、读文本、下载上传大文件并断点续传、建目录、删除、改名、改权限）；新建、启停、删除端口转发规则（-L / -R / SOCKS）并看状态流量；查看与读取用户开着的终端会话、往会话注入文本、开新终端窗口跑要人交互的命令（sudo 密码、[Y/n] 确认）并等结果；在已保存主机上部署 / 更新 uTerm 自建中继（uterm-relay，手机跨网络连 Mac 用）并导入、测通；添加、列出、移除 Provider（列出可远程控制设备的网络服务）；经远控链路访问配对过的另一台 Mac（不用 SSH，雷电直连时自动走 80 Gbps RDMA 7+ GB/s 零拷贝通道）：读写文件、按行读代码、grep / find / 目录树、上传下载与同步目录、打补丁、跑命令；反过来，在一台被远程控制着的 Mac 的终端里读写用户手边那台 Mac 共享出来的文件夹；把配对的另一台 Mac（如 Mac Studio）用作雷电算力与存储母舰：工作区三向增量热镜像与 /Users/Shared/Workspace 规范路径对齐、在母舰一键开辟独立 Agent Worktree 沙盒（workspace）、联合编译与重负载构建卸载并共享 LLVM CAS 编译缓存且拔线离线时 0 报错自动回退本机（offload）、按历史耗时权重在双机间分片并行跑 XCTest 单测（shard-test）。当需要在服务器上跑命令、排查线上问题、传文件、打通内网隧道、查看终端会话、读写另一台 Mac 上的文件，或需要加速耗时编译构建、并行跑大型测试套件、在算力母舰开辟后台 Agent 工作树时使用。
+description: 通过 uTerm（没开时客户端会按需在后台启动它）使用用户已保存的 SSH 主机，也能新建主机档案（私钥登录引用密钥管理里已有的密钥，密码由用户在 uTerm 里填）：执行远程命令（单机 run、多机并行 run-many、快捷命令、按指纹信任主机密钥）；经 SFTP 读写远程文件（列目录、读文本、下载上传大文件并断点续传、建目录、删除、改名、改权限）；新建、启停、删除端口转发规则（-L / -R / SOCKS）并看状态流量；查看与读取用户开着的终端会话、往会话注入文本、开新终端窗口跑要人交互的命令（sudo 密码、[Y/n] 确认）并等结果；在已保存主机上部署 / 更新 uTerm 自建中继（uterm-relay，手机跨网络连 Mac 用）并导入、测通；添加、列出、移除 Provider（列出可远程控制设备的网络服务），Provider 列出的主机与 Mac 和已保存的主机一样用 -H / --mac 指定（run、sftp、终端、mac 文件与命令）；经远控链路访问配对过的另一台 Mac（不用 SSH，雷电直连时自动走 80 Gbps RDMA 7+ GB/s 零拷贝通道）：读写文件、按行读代码、grep / find / 目录树、上传下载与同步目录、打补丁、跑命令；反过来，在一台被远程控制着的 Mac 的终端里读写用户手边那台 Mac 共享出来的文件夹；把配对的另一台 Mac（如 Mac Studio）用作雷电算力与存储母舰：工作区三向增量热镜像与 /Users/Shared/Workspace 规范路径对齐、在母舰一键开辟独立 Agent Worktree 沙盒（workspace）、联合编译与重负载构建卸载并共享 LLVM CAS 编译缓存且拔线离线时 0 报错自动回退本机（offload）、按历史耗时权重在双机间分片并行跑 XCTest 单测（shard-test）。当需要在服务器上跑命令、排查线上问题、传文件、打通内网隧道、查看终端会话、读写另一台 Mac 上的文件，或需要加速耗时编译构建、并行跑大型测试套件、在算力母舰开辟后台 Agent 工作树时使用。
 ---
 
 # 用 uTerm 操作远程主机
@@ -132,6 +132,30 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 - `cliConnected: true` 说明命令行这边已经握着连接，下一条命令会快。
 - `cliSudo: true` 说明用户允许命令行对这台主机 `run --sudo`；`false` 时别加 `--sudo`。
 - `group` 是用户自己的分组名（如「生产」「测试」），在挑主机时比名字更能说明风险。
+
+### Provider 的目标也是主机
+
+用户添加过 Provider（见下文「Provider」）时，`hosts` 在已保存的主机后面接着列出 Provider 的目标（有终端、文件、
+命令之一的才列）。它们和已保存的主机**一样用**：同一个 `-H`、同样的名字解析与 `host_ambiguous`、同样的
+`run` / `run-many`（可以混着 SSH 主机一起跑）/ `quick-run -H` / `sftp …` / `terminal open` / `disconnect`，输出与错误码也一样。
+认得出来的只是几个多出来的字段：
+
+- `kind: "provider"`、`provider`（哪个 Provider）、`targetKind`（`mac` / `host` …）、`features`（`terminal` / `files` / `exec`
+  中的几个）、`available` 与 `unavailableReason`。已保存的 SSH 主机没有这几个字段。
+- `available: false` 时连不上，原因在 `unavailableReason`（目标没就绪、目录连不上、授权失效）。照原因告诉用户，
+  授权失效要用户在 uTerm 的 Provider 页里重新授权，你替不了。
+- 没有 `exec` 的目标不能 `run`（`host_sftp_only`，有 `terminal` 时可以 `terminal open -- <命令>`），没有 `files` 的不能 `sftp`。
+
+和 SSH 主机不同的几处：
+
+- **没有主机密钥**：不会有 `host_key_unknown`，`host-key` / `trust` 对它回 `invalid_request`，不需要。
+- **不支持**端口转发、`--sudo`、部署中继、当跳板机（回 `invalid_request` / `sudo_not_enabled`，说的就是不支持，别绕）。
+  要 sudo 用 `terminal open -H <目标> -- sudo …` 让用户自己输密码。
+- 用户打开了「控制前先验证」时，命令行第一次连一个目标会在这台 Mac 上弹出身份验证；用户取消回
+  `authorization_denied`，**不要自动重试**，先问用户。
+- `sftp get` / `put` 最多同时用 4 条通道（Provider 保证的路数）；路数满了会少开几条接着传，一条都开不出来回
+  `server_busy`，稍后再试。
+- 运行 Provider 的人看得到经它的命令、文件与终端。
 
 ## 新建主机
 
@@ -398,12 +422,12 @@ Provider 是一个网络服务，它列出用户可远程控制的设备（Mac�
 | `host_exists` | `hosts add`：已有同名主机（忽略大小写），撞名的那台在 `hosts` 里 |
 | `key_not_found` | `hosts add --key`：密钥管理里没有这把密钥（`keys` 看有哪些） |
 | `key_ambiguous` | `hosts add --key`：匹配到多把密钥，改用响应 `keys` 里的 `id` 或指纹 |
-| `host_sftp_only` | 该主机被标记为仅 SFTP，不能执行命令或操作终端 |
+| `host_sftp_only` | 该主机被标记为仅 SFTP（Provider 的目标：没有开放命令或终端），不能执行命令或操作终端 |
 | `host_key_unknown` | 主机密钥没信任过 —— 拿 fingerprint 问用户，再 `trust` |
 | `host_key_mismatch` | `trust` 给的指纹与当前挑战不符 |
 | `host_key_changed` | 主机密钥变了（或信任库里有冲突记录）—— 命令行不给覆盖，回 uTerm 界面处理 |
 | `connect_failed` | 建连失败（消息是 SSH 原话，可能是网络或跳板机） |
-| `auth_failed` | 认证失败 —— 用户存的凭据不对，只能他自己改 |
+| `auth_failed` | 认证失败 —— 用户存的凭据不对，只能他自己改（Provider 的目标：这台设备的授权失效，要用户重新授权） |
 | `sudo_not_enabled` | `--sudo`：这台主机没在 uTerm 里打开「命令行自动 sudo」—— 请用户打开，或退回 `terminal open` |
 | `sudo_password_unavailable` | `--sudo`：sudo 要密码，uTerm 里没有能用的 —— 请用户在主机编辑里填「sudo 密码」 |
 | `sudo_password_rejected` | `--sudo`：主机拒绝了保存的密码，命令没跑 —— 不要重试，请用户核对 |
@@ -414,7 +438,7 @@ Provider 是一个网络服务，它列出用户可远程控制的设备（Mac�
 | `provider_not_found` / `provider_ambiguous` | 没有这个 Provider / 名字撞了，改用地址或 `id`；`provider wait` 时是没有正在进行的添加 |
 | `provider_busy` | uTerm 里正在添加另一个 Provider，先完成或取消 |
 | `provider_failed` | 添加没成（连不上、被拒绝、授权码过期），原因在 `message` |
-| `authorization_denied` / `authorization_timeout` | 用户取消了（**不要自动重试**，先问用户）/ 90 秒内没人在 uTerm 里确认 |
+| `authorization_denied` / `authorization_timeout` | 用户取消了（**不要自动重试**，先问用户；连 Provider 的目标之前的本机验证被取消也是它）/ 90 秒内没人在 uTerm 里确认 |
 | `operation_failed` | uTerm 侧的兜底失败，原因在 `message`（远端执行出错、传输被取消、开窗口后命令没跑起来等） |
 | `invalid_request` | 缺字段 / 字段冲突 / 参数不合法；`trust` 没有可对的挑战、`quick-run` 解析失败也是它 |
 | `server_busy` | uTerm 的连接槽位满了：短请求（`run` / `ping` 等）8 个，传输与 `terminal wait` 这类长请求另有 8 个。只有 `sftp get` / `put` 会自动退避重试；其它命令撞上就等一会儿再发 |

@@ -51,7 +51,7 @@ extension ControlHandler {
         guard !needle.isEmpty else {
             throw ControlFailure(code: .invalid_request, message: String(localized: "relay-import 需要 --host：装着中继的那台已保存主机"))
         }
-        let profile = try resolveHost(needle)
+        let profile = try sshProfile(await resolveHost(needle), for: .relay)
         let path = Self.relayConfigPath(request.path)
         let spec = try HostConnectionSpec.resolve(profile: profile, container: deps.modelContainer)
 
@@ -71,7 +71,7 @@ extension ControlHandler {
         } catch let busy as SFTPChannelsBusyError {
             throw ControlFailure(code: .server_busy, message: busy.message(host: profile.name))
         } catch {
-            return connectFailureResponse(error, id: request.id, profile: profile)
+            return connectFailureResponse(error, id: request.id, host: profile.name)
         }
 
         guard let config = RemoteRelayConfig(importing: data) else {

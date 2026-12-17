@@ -4,8 +4,8 @@ import SwiftData
 /// 主机组：`hosts` / `host-key` / `trust`（外加 misc 组的 `disconnect`，它也按主机走）。
 /// 建档的 `hosts-add` / `keys` 在 `ControlHandler+HostsAdd.swift`。
 ///
-/// 这个文件同时是**主机解析的唯一入口**：所有其它组要拿 `ServerProfile` 都得走
-/// `resolveHost(_:)`，从而共享同一套三级匹配与歧义规则，也共享 `sftpOnly` 硬规则。
+/// 这个文件同时是**主机解析的唯一入口**：所有其它组要拿主机（`ControlHost`：SSH 档案或 Provider 目标）都得走
+/// `resolveHost(_:)`，从而共享同一套三级匹配与歧义规则，也共享主机级硬规则（`requireCapable`）。
 extension ControlHandler {
 
     func handleHosts(
@@ -16,7 +16,7 @@ extension ControlHandler {
         case .hosts:
             return await hostsResponse(request, deps)
         case .hostKey:
-            return try hostKeyResponse(request, deps)
+            return try await hostKeyResponse(request, deps)
         case .trust:
             return try await trustResponse(request, deps)
         case .hostsAdd:
@@ -37,10 +37,12 @@ extension ControlHandler {
         _ request: ControlRequest,
         _ deps: Dependencies
     ) async -> ControlResponse {
+        // Provider 的目标跟着它的目录走：先取一次（限流、有时限），再列。
+        await refreshProviderCatalogs(deps)
         // `cliConnected` 必须问池（而不是读同步镜像）：这是列表动作，await 得起，
         // 而且用户看的就是这一列。
         let held = Set(await deps.pool.heldHostIDs())
-        let snapshots = sortedProfiles(deps).map { hostSnapshot($0, held: held, deps) }
+        let snapshots = hostCatalog(deps).hosts.map { hostSnapshot($0, held: held, deps) }
         return .success(
             id: request.id,
             message: snapshots.isEmpty
@@ -55,8 +57,8 @@ extension ControlHandler {
     private func hostKeyResponse(
         _ request: ControlRequest,
         _ deps: Dependencies
-    ) throws -> ControlResponse {
-        let profile = try resolveHost(request.host ?? "")
+    ) async throws -> ControlResponse {
+        let profile = try sshProfile(await resolveHost(request.host ?? ""), for: .hostKey)
         let endpoint = "\(profile.host):\(profile.port)"
         let known = knownHosts(host: profile.host, port: profile.port, deps)
 
@@ -100,7 +102,7 @@ extension ControlHandler {
         _ request: ControlRequest,
         _ deps: Dependencies
     ) async throws -> ControlResponse {
-        let profile = try resolveHost(request.host ?? "")
+        let profile = try sshProfile(await resolveHost(request.host ?? ""), for: .hostKey)
         let endpoint = "\(profile.host):\(profile.port)"
         guard let fingerprint = Self.trimmed(request.fingerprint) else {
             throw ControlFailure(
@@ -172,36 +174,46 @@ extension ControlHandler {
             await deps.pool.disconnectAll()
             return .success(id: request.id, message: String(localized: "已释放 CLI 持有的全部主机连接"))
         }
-        let profile = try resolveHost(needle)
-        await deps.pool.disconnect(hostID: profile.id)
-        return .success(id: request.id, message: String(localized: "已释放对主机「\(profile.name)」的连接"))
+        let host = try await resolveHost(needle)
+        await deps.pool.disconnect(hostID: host.id)
+        return .success(id: request.id, message: String(localized: "已释放对主机「\(host.name)」的连接"))
     }
 
     // MARK: - 解析
 
-    /// 名字 / UUID → `ServerProfile` 的三级解析：精确 → 忽略大小写 → 唯一前缀。
+    /// 名字 / UUID → 一台主机（SSH 主机或 Provider 目标）的三级解析：精确 → 忽略大小写 → 唯一前缀。
     ///
-    /// 多条命中抛 `host_ambiguous`，并把候选（带 UUID）放进 `ControlFailure.hosts` ——
-    /// CloudKit 同步下同名主机是常态，技能文档要教模型改用 UUID 重试。
+    /// 两种放在一起解析，候选里混着两种时照样按歧义报。多条命中抛 `host_ambiguous`，并把候选（带 UUID）放进
+    /// `ControlFailure.hosts` —— CloudKit 同步下同名主机是常态，技能文档要教模型改用 UUID 重试。
+    /// 找不到时如果添加过 Provider，先取一次目录（限流）再找一遍：目标可能是刚加的。
     /// 纯匹配逻辑在 `HostResolver`（单测友好），本方法只负责取数据 + 包错。
     ///
     /// - Important: 所有需要主机的动作都必须经此入口，不要各自 fetch。
-    func resolveHost(_ needle: String) throws(ControlFailure) -> ServerProfile {
+    func resolveHost(_ needle: String) async throws(ControlFailure) -> ControlHost {
         guard let deps = dependencies else {
             throw ControlFailure(code: .app_not_ready, message: String(localized: "uTerm 尚未完成启动"))
         }
-        return try resolveHost(needle, in: sortedProfiles(deps), deps)
+        return try await resolveHosts([needle], deps)[0]
     }
 
-    /// 同上，但吃**已经取好**的候选列表。
-    ///
-    /// `run-many` / `quick-run` 一次要解析 N 台主机，走上面那个重载等于 fetch + 排序
-    /// N 遍（SwiftData 的 fetch 不是免费的）。批量路径先取一次，再逐个喂进来。
+    /// 一次解析多台（`run-many` / `quick-run`）：候选只取一次；有一台找不到时取一次目录、整批再找一遍。
+    func resolveHosts(_ needles: [String], _ deps: Dependencies) async throws(ControlFailure) -> [ControlHost] {
+        do {
+            let catalog = hostCatalog(deps)
+            return try needles.map { needle throws(ControlFailure) in try resolveHost(needle, in: catalog, deps) }
+        } catch where error.code == .host_not_found && !(deps.providers?.directory.accounts.isEmpty ?? true) {
+            await refreshProviderCatalogs(deps)
+            let catalog = hostCatalog(deps)
+            return try needles.map { needle throws(ControlFailure) in try resolveHost(needle, in: catalog, deps) }
+        }
+    }
+
+    /// 同上，但吃**已经取好**的候选（批量路径先取一次，再逐个喂进来）。
     func resolveHost(
         _ needle: String,
-        in profiles: [ServerProfile],
+        in catalog: ControlHostCatalog,
         _ deps: Dependencies
-    ) throws(ControlFailure) -> ServerProfile {
+    ) throws(ControlFailure) -> ControlHost {
         let trimmed = needle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw ControlFailure(
@@ -209,21 +221,22 @@ extension ControlHandler {
                 message: String(localized: "缺少 --host（先跑 `utermctl hosts` 看有哪些主机）")
             )
         }
-        let candidates = profiles.map { HostResolver.Candidate(id: $0.id, name: $0.name) }
+        let hosts = catalog.hosts
+        let candidates = hosts.map { HostResolver.Candidate(id: $0.id, name: $0.name) }
         switch HostResolver.resolve(trimmed, in: candidates) {
         case .matched(let id):
-            guard let profile = profiles.first(where: { $0.id == id }) else {
+            guard let host = hosts.first(where: { $0.id == id }) else {
                 throw ControlFailure(
                     code: .host_not_found,
                     message: String(localized: "没有名为「\(trimmed)」的主机")
                 )
             }
-            return profile
+            return host
         case .ambiguous(let matches):
             let ids = Set(matches.map(\.id))
             // 这里是同步路径，问不到连接池；候选的 `cliConnected` 由
             // `ControlHandler.handle` 在收口时统一补（那里 await 得起）。
-            let snapshots = profiles
+            let snapshots = hosts
                 .filter { ids.contains($0.id) }
                 .map { hostSnapshot($0, held: [], deps) }
             let names = matches.map(\.name).joined(separator: String(localized: "、", comment: "并列项之间的分隔符"))
@@ -330,16 +343,16 @@ extension ControlHandler {
     func connectFailureResponse(
         _ error: Error,
         id: String?,
-        profile: ServerProfile
+        host: String
     ) -> ControlResponse {
         guard let connect = error as? ControlConnectError else {
             return .failure(
                 id: id,
                 code: .connect_failed,
-                message: String(localized: "连接「\(profile.name)」失败：\(FriendlyError.describe(error))")
+                message: String(localized: "连接「\(host)」失败：\(FriendlyError.describe(error))")
             )
         }
-        return response(for: connect, id: id, host: profile.name)
+        return response(for: connect, id: id, host: host)
     }
 
     /// 去空白后的非空串，否则 nil。

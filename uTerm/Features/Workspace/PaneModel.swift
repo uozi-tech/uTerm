@@ -16,6 +16,8 @@ final class PaneModel: Identifiable {
     let session = TerminalSession()
     /// 终端连接的 host-key 审批桥接。
     let hostKeyRelay = HostKeyChallengeRelay()
+    /// 自己重连的后端（Provider 的终端）在重连、等用户处理时的状态，终端顶上那条提示读它。
+    let reconnect = TerminalReconnectStatus()
     private var isConnecting = false
     /// 打开时的时间戳，存进 holder：重启后布局里没有这条会话（旧版写的归属）时按它排先后。
     @ObservationIgnored private let sessionOrder: Double
@@ -128,6 +130,35 @@ final class PaneModel: Identifiable {
         }
     }
 
+    /// 连一个不是 SSH 主机的终端（Provider 的目标，`PaneModel+Provider`）。不进保持进程：退出 App 就结束，不跨启动接回；
+    /// 断线由后端自己重连接回（`reconnect` 显示进度），终端结束后「重新连接」开的是新终端。
+    func connect(name: String, timing: String, backend make: () throws -> any TerminalBackend) async {
+        guard isTerminal, !isConnecting,
+              session.connectionState != .connected, session.connectionState != .connecting else { return }
+        isConnecting = true
+        defer { isConnecting = false }
+        switch session.connectionState {
+        case .failed, .disconnected: session.connectAttemptIsRetry = true
+        case .idle, .connecting, .connected: session.connectAttemptIsRetry = false
+        }
+        await session.close()
+        reconnect.stop()
+        connectedServerName = name
+        let timeline = ConnectTimeline(kind: "terminal", target: timing)
+        let backend: any TerminalBackend
+        do {
+            backend = try make()
+        } catch {
+            timeline.finish("failed")
+            session.markFailed(TerminalConnectFailure.message(for: error, retrying: session.connectAttemptIsRetry))
+            return
+        }
+        reconnect.observe(backend)
+        await ConnectTimeline.$current.withValue(timeline) { await session.connect(using: backend) }
+        guard session.connectionState == .connected else { return }
+        registrar?.register(paneID: id, serverID: serverProfileID, serverName: name, session: session)
+    }
+
     /// 连上了才登记 —— `terminals` 列的是「能读能写的活会话」，
     /// 连接中 / 已失败的窗格对 CLI 没有意义。钩子通常已经登记过了，
     /// 这一次是幂等兜底（同 id 重复登记 = 原地更新）。
@@ -202,6 +233,7 @@ final class PaneModel: Identifiable {
         }
         guard isTerminal else { return }
         registrar?.unregister(paneID: id)
+        reconnect.stop()
         session.closeForDisposal()
         hostKeyRelay.abandon()
     }

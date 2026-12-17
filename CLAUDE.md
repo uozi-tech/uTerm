@@ -157,14 +157,22 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
     **环境变量里只放终端编号，不放设备名**，设备会换）。别给这个方向加「整台开放」的开关：被控的 Mac
     可能是别人的。见同一份文档的「反方向」。
   - 远控「我的设备」（设备组：每台设备加入一次，新设备显示一次性 6 位数、组里任意一台输入，之后互相认）：核心 `Features/Remote/RemoteDeviceGroup`（+`+Join`，`@Observable`，两端共用）；名册 `Core/Remote/RemoteGroupRoster`（iCloud 钥匙串 `com.uozi.uTerm.remote.group`，记录靠组员的 Ed25519 签名，**被控端从不读它**）、本机状态与签名私钥 `RemoteGroupLocalStore`、名单算法 `RemoteGroupMembership`、加入的 CPace `RemoteGroupJoinCrypto`（`CPace.swift`）；规格与落地见 `docs/remote-device-group-design.md`（§7.1、§12、§13）。全 App 只有一个 `RemoteDeviceGroupService`（App 级单例在后台 `refresh()`；页面别再自己建 `RemoteDeviceGroup`，两个实例会互相清掉对方的待核对）；后台不生成远控身份，有身份时会补签名私钥。界面 Mac 是 `RemoteMyDevicesGroup` + 输码面板 `RemoteDeviceGroupPrompt`（mac-only），iOS 是 `RemoteMyDevicesScreen` + 根视图单子 `RemoteGroupJoinHandler`；文案与连带移除的勾选在共享的 `RemoteDeviceGroupCopy`。移除 / 输码加入 / 离开走 `RemoteDeviceGroupService` 带验证本人的入口（`remove` / `submit` / `leave`，先过 `RemoteGroupOwnerCheck`，§19），界面别直接调模型的同名方法（`RemoteGroupOwnerCheckLintTests` 拦）。旧的一对一确认（`RemoteSibling*`、名册 `com.uozi.uTerm.remote.devices`）已删，启动时 `RemoteLegacyDevices` 清掉残留，别复用那个 service。组里的 Mac（G2，§14）：`RemoteDeviceGroup+Hosts` 每轮发本机配对过的 Mac 的 `host`、替别的组员向在线的 Mac 担保（不同 Mac 并行、同一台一次一个；结果写成组员签名的 `grant`，只有中继配置封给对象设备，`Core/Remote/RemoteGroupHostRecords`）、收别人写给本机的 `grant` 交 `hosts.adopt`；问 Mac 经 `RemoteGroupHostAccess`（App 里是 `RemoteMacDirectory`，`RemoteMacClient.vouch(for:)`），服务 `start(hosts:localHost:)` 时交给模型。G3（§15）：`+Revoke` 从本机的移除记录推出撤销（`RemoteGroupLocalState.revocations`，每台 Mac 一格、撤销先于开通，同一个 ID 没撤完不开通），并回滚只凭被移除组员的 `grant` 收下的 Mac（`adoptedHosts`，`dropAdoptedHost` 不拉黑，别用「忘记」）；重装的设备（同 ID 新钥匙）由认下它的组员顺手移除旧身份；`+LocalHost` 让组里的 Mac 把组员记成自己的主控端（`RemoteGroupLocalHost` = `RemoteHostServer+DeviceGroup`，mac-only，担保者记成这台 Mac 自己），远控进程在服务时经 XPC 新加的 `groupAddController` / `groupDropController` 转过去，远控进程不读名册。被控端认担保（消息 50–53、能力 `device-vouch` / `sibling-revoke`）：纯规则在 `Core/Remote/RemoteVouch.swift`，来路存在独立账号 `peerVouches`（别加在 `RemotePeer` 上：旧远控进程重写信任表会丢字段）；同组撤销（消息 52）与设备组撤掉被移除的组员**不拉黑**（`RemoteIdentityStore.revoke(id:blocks: false)`），并连带撤掉一层层由被撤设备担保的主控端（`RemoteVouchPolicy.cascade`，留下一台、来路改挂 `reanchor`，手动配对的不动）；按资历（Mac 信任表里的 `pairedAt`，§18）：只能撤自己、自己的上游或比自己晚加到那台 Mac 的（否则 `not-senior`），撤上游时留下那一串里最早加入的（`survivor`），请求者可能连自己一起被撤（回执 `requesterRevoked`，组员一侧停下那台 Mac 等别人重新开通）；Mac 主人在 Mac 上撤销照旧拉黑。快通道（G4a，§16）：名册记录除了写钥匙串，同时经局域网直接送到别的设备，模型的名册是包着钥匙串的叠加层 `Core/Remote/RemoteGroupOverlayStorage`（`.live` 全 App 一份，只在内存；读到的 = 钥匙串 ∪ 快通道收到的），同步层 `RemoteGroupFastSync`（线路无关，线路抽象 `RemoteGroupPeerLink`）、局域网线路 `RemoteGroupLANLink`（Bonjour `_uterm-group._tcp`，两端 Info.plist 都要有；只认**钥匙串**名册里有 `device` 记录的设备）与 `Features/Remote/RemoteGroupLANService` / `RemoteGroupFastChannel`，由 `RemoteDeviceGroupService` 跟着 `start` / `stop` 起停、收到新东西立刻 `refresh()`；别再写第二份分流或同步。中继信箱（G4b，§17）是第二种 `RemoteGroupPeerLink`：每台设备拿默认中继的成员密钥以 `host` 注册信箱（ID 由设备 ID 派生、钥匙是另一把只存本机的 P-256，`RemoteGroupMailbox`），往别人的信箱投 `signal`；握手、逐帧加密、分片与线路对象在 `Core/Remote/RemoteGroupRelayLink`（`RemoteGroupRelaySession`），注册、投递、拨号去重与控制连接抽象（`RemoteGroupRelayControl` / `RemoteGroupRelayDialer`，测试换成内存假中继）在 `Features/Remote/RemoteGroupRelayService`；中继服务端没改。挑线路在同步层：`RemoteGroupLinkKind.priority`（局域网 > 中继），局域网在时中继拨不进来，局域网断了 `onLinkClosed` 叫中继马上补拨。核对码在做信任决定的一端输入（组员输入、新设备显示；配对审批是 Mac 输入、主控端显示）。
-  - Provider（一个网络服务列出可远程控制的设备、转送画面与输入；和配对、设备组、中继是两条路，**不是端到端加密**）：
+  - Provider（一个网络服务列出可远程使用的设备，提供画面、输入、终端、文件、命令；和配对、设备组、中继是两条路，**不是端到端加密**：密钥由 Provider 发）：
     协议 `docs/provider-protocol-v1.md`。核心 `Core/Provider/`（两端共用，远控进程不编）：`ProviderSigning`（每个账户一把
     P-256 密钥，优先安全隔区；每个请求签名）、`ProviderHTTP` / `ProviderAccountClient`（设备授权、带令牌的请求、刷新；
     刷新的 `Idempotency-Key` 在请求发出前落盘、新令牌存好后才清）、`ProviderAccountStore`（账户、密钥、令牌只进本机钥匙串，
     **不进 SwiftData、不同步**；测试宿主里走 `ProviderLocalState` 的内存存储）、`ProviderCatalog`（连不上不算删除；目录里没有了就不显示）、
     `ProviderFrame` / `ProviderScreenStream`（`framed-ws-v1`：从 avcC / hvcC 取参数集交给 `RemoteVideoDecoder`，按关闭码决定重连）、
     `ProviderInput`（`input-v1`；键一律先归成虚拟键码再经 `ProviderKeyCode` 变成 `KeyboardEvent.code`）、`ProviderSocket`
-    （握手不带 `Origin` / Cookie，凭据只在子协议里）。界面模型 `Features/Provider/`：`ProviderDirectory`（账户与目录、添加与移除、
+    （握手不带 `Origin` / Cookie，凭据只在子协议里）。**通道只从 `ProviderChannelOpener.open(_:)` 开**（画面、输入、终端、文件、命令都是
+    一条 `ProviderSocket`，不知道自己走哪条路）：`ProviderRouter` 按协议 13.6 挑局域网 TCP / 打洞 / 中继（`ProviderLinkDialer`），都不通
+    就走网关；链路是 `ProviderNoise`（NNpsk0，用公开向量核过）+ `ProviderLink`（复用、流控、保活、`RENEW`），打洞与中继复用远控的
+    `RemoteDirectAttempt` / `RemoteP2PTransport` / `RemoteRelayClient`，别另写。对端的每个长度、条数都要有上限。
+    终端 `ProviderTerminalBackend`（按字节编号接回，行为对齐 `PersistentSSHConnection`）、命令 `ProviderExec`（`start` 发出后断了**不重发**，
+    会跑两遍；用 `call.output` 的地方必须自己处理取消，否则 `exitStatus()` 永远等）、文件 `ProviderSocketBridge`（socketpair 接到
+    USSHCore 的 `SFTPClient`，和 SSH 共用 `SFTPSession`）；三种共用一个会话与链路的是 `ProviderShell`，由 `ProviderDirectory` 按目标持有。
+    命令行把目标当主机用（`ControlHost` = SSH 档案 | Provider 目标，见 `docs/cli-and-skills.md` §4.1）：需要主机的动作只经 `resolveHost`，
+    不许按来源另写一条。改协议 = 改 `docs/provider-protocol-v1.md` + 技能里的副本（`cp`，有测试核）+ `provider-testserver/`。界面模型 `Features/Provider/`：`ProviderDirectory`（账户与目录、添加与移除、
     打开可控制目标前的本机验证）、`ProviderEnrollment`（从链接或命令行来的先停在 `.confirming`，用户点头才联系对方；`utermctl provider …` 经 `ControlProviders` 走同一条路）、`ProviderViewerModel`（一次查看的会话、画面、输入）、`ProviderCopy`
     （状态与错误的文案，认识的错误码用自己的翻译）。**屏幕界面不另写**：`ProviderDesktopSource` 实现
     `RemoteDesktopExternalSource`，把画面与状态推给一个 `RemoteDesktopSession`（它的 `client` 是 `RemoteMacClient.standIn`，
@@ -175,8 +183,19 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
     本机转向时经 `followDevice(landscape:)` 让目标跟着转。
     目标列表各占一页、一个目标一张卡片：Mac 是欢迎窗口侧栏的「Provider」（`Features/Provider/Mac/ProviderPane`，mac-only，
     新文件要进 iOS 的排除表），iOS 是底部的「Provider」标签（`uTermMobile/Screens/Provider/`）。公开仓库里不写任何具体 Provider 的名字、域名。
+    **入口按 `features` 给，不按 `kind`**（`ProviderTarget.entryPoints`：屏幕 > 终端 > 文件；屏幕要认识 `kind`，终端只给 `control`）：
+    点卡片开第一个，终端、文件另在卡片尾部各一个图标按钮，右键 / 长按列全部；`canOpen` 与卡片状态都从它来，别再按「有没有画面」判。
+    终端、文件按主机编号（`Row.hostID`，`ProviderHostID.isProviderTarget` 只看编号就分得清）经 `ProviderDirectory+Entries`
+    （`terminalBackend(hostID:)` / `openFiles(hostID:)`，打不开抛 `ProviderEntryError`）开，打开前都过 `confirmOpening(_:for:)`。
+    Mac：终端是终端窗口 SSH 那一边的普通窗格（`PaneModel+Provider`；分屏、⌘T、关闭确认、会话登记照旧，登记的 serverID 就是
+    hostID；不进保持进程、不跨启动；没有端口转发、Agent、状态栏、历史会话），断线 / 要用户处理的提示是 `TerminalReconnectBanner`；
+    文件一扇窗口（`ProviderFilesWindow`：`SFTPBrowserView` + `FileBrowserModel.connect(name:readOnly:opening:)`，断了自己重连、
+    留在原目录，只读目标的改动被拒时直说；外壳与远程 Mac 的文件窗口共用 `RemoteFilesWindowFrame`）。iOS：终端、文件是工作区标签，
+    挂不入库的临时主机（`ProviderWorkspaceTabs`；`MobileWorkspace.tabsOnSavedHosts` 不算它们，不进标签归档，没有 Agent、历史会话、
+    终端里的文件预览）。
     核对：`Provider*Tests`；`ProviderInteropTests`（要一个在跑的 Provider）与 `ProviderFrameTests.testRecordedSamplesDecodeWhenPresent`
-    （要真机样本）平时跳过，文件头写了怎么喂。
+    （要真机样本）平时跳过，文件头写了怎么喂。`provider-testserver/` 是只照协议文档写的 Go 参考端（独立模块，`GOWORK=off`，只供测试）：
+    `make test-provider-server` 跑它的自测，`make test-provider-e2e` 起它并把网关、局域网、两种中继、打洞、续期六种配置各跑一遍互通用例。
   - 快捷命令 / 并行执行 / Agent：`QuickCommandLogic` + `QuickCommandStore`；`ParallelRunModel` / `ParallelRunTypes` /
     `ParallelCommandExecuting`（两端同一个状态机）；`AgentComposerSupport`、`TailScrollCoalescer`、
     `StreamingMarkdownRenderer`；模型服务选择 `AIProvider.active(in:id:)`。
@@ -453,6 +472,8 @@ to-one 关系镜像成一个 `STRING` 引用字段，to-many 靠子表反向键�
   `TerminalWindowView(catalogModel:)`、`SFTPWindowView(catalogTabs:)`、`ParallelRunWindowView(catalogModel:)`、
   `ServerFormView(catalogStartsAtBottom:)`（表单停在最底下，拍跳板机那一节），App 里都走默认值；
   iOS 侧 `RemoteDesktopSession.showGalleryWindow`（不连 Mac，把一张图当窗口模式的画面送进画布，官网截图用）；`TelemetryModel.tick()` 由 private 放宽成 internal。
+- Provider 页不在画廊里：Mac 是 `ProviderPaneSnapshotTests`（设 `UTERM_REMOTE_SHOTS` 才拍），iOS 是 `ProviderScreenSnapshotTests`；
+  夹具含有画面带终端 / 文件的、没有画面的主机、只读、不可用、不认识的种类、长名字，两端各拍一张 RTL。
 - iOS 对应的是 `uTermMobileTests/Probes/StyleGalleryTests`（压力夹具，核排版，见 `uTermMobileTests/README.md`）；宣传用的干净几屏是
   同目录的 `PromoGalleryTests`（文件名 `promo-*`，同一个开关 `UTERM_STYLE_SHOTS_DIR`）。其中 `testPromoScreensOnDevice` 在
   iPhone Duo 模拟器里整屏挂真的外壳、由宿主脚本 `simctl io screenshot` 截（带状态栏那一列与屏幕圆角）；远程桌面的窗口模式用

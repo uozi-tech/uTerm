@@ -57,21 +57,51 @@ struct TerminalWindowView: View {
     @Environment(ForwardingCoordinator.self) private var forwarding
     @Environment(TerminalSessionRegistry.self) private var registry
     @Environment(RemoteMacDirectory.self) private var remoteMacs
+    /// Provider 目标的终端（SSH 那一边的标签，主机编号是 `ProviderHostID`）按它查目标。
+    @Environment(ProviderDirectory.self) private var providerDirectory: ProviderDirectory?
 
     private var workspace: WorkspaceModel { model.ssh }
 
-    /// 当前 SSH 标签连的主机 → 最近一次的那台 → 窗口第一次开的那台。都被删了为 nil。
-    private var currentServer: ServerProfile? {
+    /// SSH 那一边的标签连的：已保存的主机，或 Provider 的目标（只有终端，没有端口转发、Agent、状态栏）。
+    private enum AreaHost {
+        case server(ServerProfile)
+        case provider(TerminalArea.Host)
+    }
+
+    /// 当前 SSH 标签连的 → 最近一次的那台 → 窗口第一次开的那台。都被删了为 nil。
+    private var currentHost: AreaHost? {
         let candidates = [workspace.focusedTerminalServerID, lastServerID, windowID?.serverID]
         for case let id? in candidates {
-            if let profile = profiles.first(where: { $0.id == id }) { return profile }
+            if ProviderHostID.isProviderTarget(id) { return .provider(providerHost(id)) }
+            if let profile = profiles.first(where: { $0.id == id }) { return .server(profile) }
         }
         return nil
     }
 
+    private var currentServer: ServerProfile? {
+        if case .server(let profile) = currentHost { return profile }
+        return nil
+    }
+
+    /// 目标的名字：目录里的；账户移除了、目标没了时用开标签时记下的。
+    private func providerHost(_ id: UUID) -> TerminalArea.Host {
+        let name = providerDirectory?.row(hostID: id)?.target.name
+            ?? workspace.terminalTabs.panes.first { $0.payload.serverProfileID == id }?.payload.tabTitle
+        return TerminalArea.Host(id: id, name: name ?? String(localized: "终端", comment: "终端标签页的默认标题"))
+    }
+
+    /// 内容区显示着 Agent（只有已保存的主机有）。
+    private var showsAgent: Bool { mode == .agent && activeServer != nil }
+
     /// 当前标签是 SSH 标签时它的主机（标题栏按钮、Agent、状态栏）。
     private var activeServer: ServerProfile? {
         model.activeKind == .ssh ? currentServer : nil
+    }
+
+    /// 当前标签是 Provider 目标的终端时它的名字（窗口标题）。
+    private var activeProviderName: String? {
+        guard model.activeKind == .ssh, case .provider(let host) = currentHost else { return nil }
+        return host.name
     }
 
     var body: some View {
@@ -89,6 +119,7 @@ struct TerminalWindowView: View {
         .uPaneSharedDragState(TerminalTabDrag.state)
         .frame(minWidth: 560, minHeight: 360)
         .modifier(TerminalWindowChromeBindings(model: model, windowID: windowID, server: activeServer,
+                                               providerName: activeProviderName,
                                                fallbackStripID: fallbackStripID) { window in
             handleCloseShortcut(window: window)
         })
@@ -145,7 +176,7 @@ struct TerminalWindowView: View {
             model: model, isKey: controlActiveState == .key,
             newTab: { newTabLikeActive() },
             split: { direction in
-                guard mode == .terminal || model.activeKind != .ssh else { return }
+                guard !showsAgent else { return }
                 model.splitActivePane(direction: direction)
             }))
         .modifier(AssistantBindingModifier(
@@ -195,10 +226,10 @@ struct TerminalWindowView: View {
         case .remote(let macID):
             if let remote = model.remote(macID) { RemoteMacTabArea(model: remote, macID: macID) }
         case .ssh:
-            if let server = currentServer {
-                sshContent(server: server)
-            } else {
-                ContentUnavailableView("主机已删除", systemImage: "server.rack")
+            switch currentHost {
+            case .server(let server): sshContent(server: server)
+            case .provider(let host): TerminalArea(workspace: workspace, host: host, allowsOtherHosts: true)
+            case nil: ContentUnavailableView("主机已删除", systemImage: "server.rack")
             }
         case nil:
             Color.clear
@@ -238,8 +269,14 @@ struct TerminalWindowView: View {
     }
 
     private func openFirstTabs(_ windowID: TerminalWindowID) async {
-        // 终端里 ⌘ 点的路径 / 程序请求预览的文件开在终端区，按那个终端的主机读。
-        workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
+        // 终端里 ⌘ 点的路径 / 程序请求预览的文件开在终端区，按那个终端的主机读（Provider 的目标经它的文件通道）。
+        let sshFiles = WorkspaceModel.liveFileProvider(container: modelContext.container)
+        let providerDirectory = self.providerDirectory
+        workspace.makeFileProvider = { id in
+            guard ProviderHostID.isProviderTarget(id) else { return try await sshFiles(id) }
+            guard let providerDirectory else { throw ProviderEntryError.targetGone }
+            return try await providerDirectory.openFiles(hostID: id)
+        }
         workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
         model.attach(registry: registry, windowID: windowID.id)
         TerminalTabHub.shared.register(windowID: windowID.id, model: model)
@@ -265,7 +302,7 @@ struct TerminalWindowView: View {
     /// 窗口可以开第一个标签了：系统恢复的窗口（没有 id，`open` 里关掉）、不带主机的，或带的主机已经查得到。
     private var canOpen: Bool {
         guard let serverID = windowID?.serverID else { return true }
-        return profiles.contains { $0.id == serverID }
+        return ProviderHostID.isProviderTarget(serverID) || profiles.contains { $0.id == serverID }
     }
 
     /// Agent 的 run_command 执行器（单独成函数：写在修饰链的闭包里类型检查会超时）。
@@ -275,10 +312,15 @@ struct TerminalWindowView: View {
         workspace.assistantModel.executor = made?.executor
     }
 
-    /// 开一个连 `serverID` 的新标签并切回终端模式。主机已被删除则忽略。
+    /// 开一个连 `serverID` 的新标签并切回终端模式。主机已被删除、Provider 的目标没有终端则忽略。
     private func openTab(serverID: UUID, paneID: UUID? = nil) {
-        guard let profile = profiles.first(where: { $0.id == serverID }) else { return }
-        workspace.openServer(profileID: profile.id, title: profile.name, paneID: paneID)
+        if ProviderHostID.isProviderTarget(serverID) {
+            guard let row = providerDirectory?.row(hostID: serverID), row.offers(.terminal) else { return }
+            workspace.openServer(profileID: serverID, title: row.target.name, paneID: paneID)
+        } else {
+            guard let profile = profiles.first(where: { $0.id == serverID }) else { return }
+            workspace.openServer(profileID: profile.id, title: profile.name, paneID: paneID)
+        }
         mode = .terminal
     }
 
@@ -305,8 +347,12 @@ struct TerminalWindowView: View {
     private func newTabLikeActive() {
         if let (_, remote) = model.activeRemote {
             remote.newShell.start(remote)
-        } else if model.activeKind == .ssh, let server = currentServer {
-            openTab(serverID: server.id)
+        } else if model.activeKind == .ssh, let host = currentHost {
+            switch host {
+            case .server(let server): openTab(serverID: server.id)
+            case .provider(let host): workspace.openServer(profileID: host.id, title: host.name)
+            }
+            mode = .terminal
         } else {
             model.local.addTab()
         }
@@ -337,7 +383,7 @@ struct TerminalWindowView: View {
     /// ⌘W：Agent 模式关窗口；终端模式见 `TerminalWindowModel.handleCloseShortcut`。
     @MainActor
     private func handleCloseShortcut(window: NSWindow) {
-        guard mode == .terminal || model.activeKind != .ssh else {
+        guard !showsAgent else {
             window.performClose(nil)
             return
         }
@@ -416,13 +462,14 @@ private struct TerminalWindowChromeBindings: ViewModifier {
     let model: TerminalWindowModel
     let windowID: TerminalWindowID?
     let server: ServerProfile?
+    let providerName: String?
     let fallbackStripID: UUID
     let onCloseShortcut: @MainActor (NSWindow) -> Void
 
     func body(content: Content) -> some View {
         content
             .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-            .background(TerminalWindowTitleBinding(model: model, server: server))
+            .background(TerminalWindowTitleBinding(model: model, server: server, providerName: providerName))
             .background(WorkspaceCloseShortcutInstaller { window in onCloseShortcut(window) })
             .background(HeldWindowTrackerBinding(tracker: model.ssh.windowTracker))
             .background(HeldWindowTrackerBinding(tracker: model.local.windowTracker))
@@ -443,6 +490,8 @@ private struct TerminalWindowChromeBindings: ViewModifier {
 struct TerminalWindowTitleBinding: View {
     let model: TerminalWindowModel
     let server: ServerProfile?
+    /// 当前标签是 Provider 目标的终端时它的名字。
+    var providerName: String? = nil
 
     var body: some View {
         WindowTitleBinding(title: title)
@@ -459,7 +508,8 @@ struct TerminalWindowTitleBinding: View {
             return ServerChromeTitle.localShellWindowTitle(tabTitle: tabTitle)
         }
         // 还没有标签（刚开、接回中）时只写窗口类型「终端」。
-        return ServerChromeTitle.terminalWindowTitle(serverName: server?.name ?? "", groupName: server?.group)
+        return ServerChromeTitle.terminalWindowTitle(serverName: server?.name ?? providerName ?? "",
+                                                     groupName: server?.group)
     }
 }
 

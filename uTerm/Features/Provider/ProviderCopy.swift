@@ -3,10 +3,17 @@ import Foundation
 /// Provider 相关的界面文字，两端共用。Provider 自己给的 `message` / `reason` 只作补充：
 /// 认识的错误码用这里的翻译，文字跟着界面语言走，不跟着 Provider 的语言走。
 nonisolated enum ProviderCopy {
-    /// 添加时必须说清的一句（协议开头）：这条路不是端到端加密的。
+    /// 添加时必须说清的一句（协议开头）：这条路不是端到端加密的。屏幕、终端、文件都算。
     static var trustNotice: String {
-        String(localized: "画面与输入对 Provider 的运营者可见。仅添加信任的 Provider。")
+        String(localized: "画面、输入、终端与文件对 Provider 的运营者可见。仅添加信任的 Provider。")
     }
+
+    /// 目标不能控制时卡片上那句：有画面的「只能观看」，只有文件的「只读」。
+    static func viewOnly(_ target: ProviderTarget) -> String {
+        target.entryPoints.contains(.screen) ? String(localized: "只能观看", comment: "远程目标的权限") : readOnly
+    }
+
+    static var readOnly: String { String(localized: "只读", comment: "远程目标的权限：文件只能读") }
 
     /// 协议文档（公开仓库里的那一份）：自己实现 Provider 的人照它写。
     static let protocolDocURL = URL(string: "https://github.com/uozi-tech/uTerm/blob/main/docs/provider-protocol-v1.md")!
@@ -23,17 +30,28 @@ nonisolated enum ProviderCopy {
 
     /// 列表里目标名下面那一行：状态，不可用时带上 Provider 给的原因。
     static func status(of entry: ProviderCatalogSnapshot.Entry, in snapshot: ProviderCatalogSnapshot) -> String {
-        if entry.target.knownKind == nil { return needsNewerApp }
+        // 屏幕、终端、文件一样都不认识（不认识的种类只有画面、或只有这个版本不认识的通道）。
+        if entry.target.entryPoints.isEmpty { return needsNewerApp }
         let availability = snapshot.availability(of: entry)
         let text = Self.availability(availability)
         if availability.isReady {
-            return entry.target.canControl ? text : String(localized: "只能观看", comment: "远程目标的权限")
+            return entry.target.canControl ? text : viewOnly(entry.target)
         }
         guard let reason = availability.reason, !reason.isEmpty else { return text }
         return String(localized: "\(text)：\(reason)", comment: "状态：原因")
     }
 
     static var needsNewerApp: String { String(localized: "需要更新的 uTerm") }
+
+    /// 远程桌面读数条上的「走的哪条路」。链路的三种沿用远控自己的说法，Provider 的网关另给一个词。
+    static func route(_ route: ProviderRoute) -> String {
+        switch route {
+        case .lan: RemoteLinkPath.localNetwork.label
+        case .direct: RemoteLinkPath.direct.label
+        case .relay: RemoteLinkPath.relay.label
+        case .gateway: String(localized: "网关", comment: "Provider 连接路径：经 Provider 自己的网关")
+        }
+    }
 
     static func stopped(_ reason: ProviderStopReason) -> String {
         switch reason {
@@ -83,7 +101,11 @@ nonisolated enum ProviderCopy {
     }
 
     /// 系统验证框上的说明：一句动宾短语。
-    static func localConfirm(target: String) -> String {
-        String(localized: "控制「\(target)」")
+    static func localConfirm(target: String, entry: ProviderEntryPoint = .screen) -> String {
+        switch entry {
+        case .screen: String(localized: "控制「\(target)」")
+        case .terminal: String(localized: "打开「\(target)」的终端")
+        case .files: String(localized: "浏览「\(target)」的文件")
+        }
     }
 }

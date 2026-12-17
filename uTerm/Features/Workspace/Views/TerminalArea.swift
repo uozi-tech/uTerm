@@ -10,12 +10,28 @@ import UniformTypeIdentifiers
 ///
 /// 分屏树摊平定位、按下即激活的 NSEvent 探针、拖放与投放高亮，全部在组件里（uAppKit `UPaneGroups`）。
 struct TerminalArea: View {
+    /// 新建标签 / 空态按钮默认连的那台：SSH 主机，或 Provider 的目标（编号是 `ProviderHostID`）。
+    struct Host: Equatable {
+        let id: UUID
+        let name: String
+    }
+
     let workspace: WorkspaceModel
-    /// 新建标签 / 空态按钮默认连的主机。工作区窗口是它绑定的那台；终端窗口是活动标签那台。
-    let server: ServerProfile
+    /// 工作区窗口是它绑定的那台；终端窗口是活动标签那台。
+    let host: Host
     /// 标签条的「＋」是否能挑**别的**主机开新标签。终端窗口的标签可连不同主机；工作区窗口
     /// 的 SFTP 侧栏 / 预览 / Agent 都绑在一台服务器上，保持只开同一台。
     var allowsOtherHosts = false
+
+    init(workspace: WorkspaceModel, host: Host, allowsOtherHosts: Bool = false) {
+        self.workspace = workspace
+        self.host = host
+        self.allowsOtherHosts = allowsOtherHosts
+    }
+
+    init(workspace: WorkspaceModel, server: ServerProfile, allowsOtherHosts: Bool = false) {
+        self.init(workspace: workspace, host: Host(id: server.id, name: server.name), allowsOtherHosts: allowsOtherHosts)
+    }
 
     @Environment(\.colorScheme) private var appColorScheme
     @Environment(\.modelContext) private var modelContext
@@ -60,7 +76,7 @@ struct TerminalArea: View {
             },
             placeholder: { emptyState })
         // 区域空掉时，新会话连本窗口绑定的这台服务器。
-        .task(id: server.id) { workspace.bindDefaultServer(id: server.id, title: server.name) }
+        .task(id: host) { workspace.bindDefaultServer(id: host.id, title: host.name) }
     }
 
     private func paneView(_ pane: PaneModel, profiles: [UUID: ServerProfile], profileCount: Int,
@@ -211,7 +227,7 @@ struct TerminalArea: View {
                     .foregroundStyle(UD.text2)
             }
             UDButton(title: String(localized: "新建终端标签页"), systemImage: "plus") {
-                workspace.openServer(profileID: server.id, title: server.name)
+                workspace.openServer(profileID: host.id, title: host.name)
             }
         }
     }
@@ -289,7 +305,8 @@ struct SSHTerminalTabMenu: View {
     /// 「历史会话…」：切到（没有就新开）这台主机的 Code 标签页，定位到这个终端所在的目录。文件标签、Code 标签页没有。
     private func claudeHistoryAction(_ tab: TerminalTab) -> (() -> Void)? {
         let pane = tab.payload
-        guard pane.isTerminal else { return nil }
+        // Provider 的目标没有 SSH，读不了编码工具的记录。
+        guard pane.isTerminal, !pane.isProviderTerminal else { return nil }
         let workspace = self.workspace
         let hostName = profiles[pane.serverProfileID]?.name ?? pane.tabTitle ?? ""
         return { workspace.showCodeTab(for: pane, hostName: hostName) }

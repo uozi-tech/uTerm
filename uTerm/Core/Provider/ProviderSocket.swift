@@ -16,6 +16,7 @@ nonisolated enum ProviderSocketError: Error, Equatable, Sendable {
 
 nonisolated protocol ProviderSocket: Sendable {
     func send(_ text: String) async throws
+    func send(_ data: Data) async throws
     /// 连接结束时抛 `ProviderSocketError.closed`。
     func receive() async throws -> ProviderSocketMessage
     /// WebSocket 层的 ping，等到 pong 才返回。
@@ -110,6 +111,15 @@ private nonisolated final class URLSessionProviderSocket: NSObject, ProviderSock
         guard let task else { throw ProviderSocketError.closed(code: nil) }
         do {
             try await task.send(.string(text))
+        } catch {
+            throw closedError()
+        }
+    }
+
+    func send(_ data: Data) async throws {
+        guard let task else { throw ProviderSocketError.closed(code: nil) }
+        do {
+            try await task.send(.data(data))
         } catch {
             throw closedError()
         }

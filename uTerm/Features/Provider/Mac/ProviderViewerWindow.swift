@@ -57,8 +57,8 @@ struct ProviderViewerWindow: View {
             unavailable = String(localized: "目标已不存在，或你无权访问。")
             return
         }
-        guard row.canOpen else {
-            unavailable = row.status
+        guard row.offers(.screen) else {
+            unavailable = row.canOpen ? String(localized: "这个目标没有画面。") : row.status
             return
         }
         guard await directory.confirmOpening(row.target) else {

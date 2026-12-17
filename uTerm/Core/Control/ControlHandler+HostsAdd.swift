@@ -44,7 +44,7 @@ extension ControlHandler {
             draft.keyID = try resolveKey(needle, deps).id
         }
         if let needle = Self.trimmed(spec.jumpHost) {
-            let jump = try resolveHost(needle, in: profiles, deps)
+            let jump = try sshProfile(resolveHost(needle, in: hostCatalog(deps), deps), for: .jumpHost)
             draft.useJumpHost = true
             draft.jumpHostID = jump.id
         }

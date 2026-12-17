@@ -13,13 +13,17 @@ extension ControlHandler {
         guard let macs = deps.macs else {
             throw ControlFailure(code: .app_not_ready, message: String(localized: "远程 Mac 的入口还没准备好，稍后重试"))
         }
-        if Self.screenActions.contains(request.action) {
-            return try await handleMacScreen(request, macs: macs)
-        }
         let arguments = request.mac ?? ControlMacArguments()
         let caller = arguments.session.flatMap(UUID.init(uuidString:))
+        if Self.screenActions.contains(request.action) {
+            if request.action != .macRelease, let target = try providerMac(arguments.target, session: caller, macs, deps) {
+                throw providerScreenUnsupported(target)
+            }
+            return try await handleMacScreen(request, macs: macs)
+        }
         if request.action == .macs {
-            let snapshots = macs.snapshots(session: caller)
+            await refreshProviderCatalogs(deps)
+            let snapshots = macs.snapshots(session: caller) + (await providerMacSnapshots(deps))
             var payload = ControlMacPayload()
             payload.macs = snapshots
             let controllers = snapshots.filter { $0.role == ControlMacRole.controller }.count
@@ -34,12 +38,19 @@ extension ControlHandler {
             throw ControlFailure(code: .mutations_disabled,
                                  message: String(localized: "写入未启用：在 uTerm「设置 › 命令行与技能」里打开「允许执行命令与写入」"))
         }
-        let session = try await macs.provider(for: arguments.target ?? "", session: caller)
+        let session: ControlMacSession
+        if let target = try providerMac(arguments.target, session: caller, macs, deps) {
+            session = try await providerMacSession(target, deps)
+        } else {
+            session = try await macs.provider(for: arguments.target ?? "", session: caller)
+        }
         defer { macs.finished(session) }
         do {
             return try await Self.performMac(request, arguments, session)
         } catch let failure as ControlFailure {
             throw failure
+        } catch let error as ControlConnectError {
+            throw ControlFailure(code: error.code, message: error.message(host: session.name))
         } catch let error as RemoteFileError {
             throw ControlFailure(code: Self.macErrorCode(error), message: error.message)
         } catch let error as RemoteMacLocalFileError {

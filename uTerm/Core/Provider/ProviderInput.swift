@@ -196,7 +196,7 @@ actor ProviderInputChannel {
     nonisolated let queue = ProviderInputQueue()
 
     private let lease: ProviderSessionLease
-    private let connector: any ProviderSocketConnector
+    private let opener: any ProviderChannelOpener
     private let onState: @Sendable (ProviderInputState) async -> Void
     /// Provider 没接受某条消息（协议 7.1 的 `error`），带它给的说明。连接照留。
     private let onRefusal: @Sendable (String) async -> Void
@@ -208,12 +208,14 @@ actor ProviderInputChannel {
     /// 20 秒没有发过消息就发一次 WebSocket 层的 ping（协议 7.1）。
     static let idlePing: TimeInterval = 20
 
-    init(lease: ProviderSessionLease, connector: any ProviderSocketConnector = ProviderURLSessionConnector(),
+    /// - Parameters:
+    ///   - lease: 只用来看这次会话给不给输入、给的是哪一档；通道经 `opener` 开。
+    init(lease: ProviderSessionLease, opener: any ProviderChannelOpener,
          onState: @escaping @Sendable (ProviderInputState) async -> Void,
          onRefusal: @escaping @Sendable (String) async -> Void = { _ in },
          sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.lease = lease
-        self.connector = connector
+        self.opener = opener
         self.onState = onState
         self.onRefusal = onRefusal
         self.sleep = sleep
@@ -252,14 +254,13 @@ actor ProviderInputChannel {
                 guard await pause(backoff.next()) else { break }
                 continue
             }
-            guard let input = grant.input, let url = URL(string: input.url),
-                  let profile = ProviderInputProfile(rawValue: input.profile) else {
+            guard let input = grant.input, let profile = ProviderInputProfile(rawValue: input.profile) else {
                 await onState(.viewOnly)
                 return
             }
 
             do {
-                let socket = try await connector.connect(to: url, subprotocols: grant.subprotocols)
+                let socket = try await opener.open(.input)
                 self.socket = socket
                 backoff.reset()
                 credentialRetried = false
@@ -271,7 +272,7 @@ actor ProviderInputChannel {
                 guard await pause(backoff.next()) else { break }
             } catch ProviderSocketError.handshake(status: 401) where !credentialRetried {
                 credentialRetried = true
-                _ = try? await lease.renew()
+                _ = try? await opener.renewCredential()
             } catch ProviderSocketError.handshake(status: 403) {
                 await onState(.viewOnly)
                 guard await pause(30) else { break }

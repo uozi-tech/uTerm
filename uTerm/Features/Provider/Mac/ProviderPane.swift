@@ -2,8 +2,10 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 欢迎窗口里的「Provider」：各个 Provider 给这台设备列出的目标，一个 Provider 一段，一个目标一张卡片，
-/// 点卡片打开它的屏幕窗口。添加、重新授权、移除 Provider 在齿轮后面的管理面板里（`ProviderSettingsGroup`）。
+/// 欢迎窗口里的「Provider」：各个 Provider 给这台设备列出的目标，一个 Provider 一段，一个目标一张卡片。
+/// 点卡片打开它的第一个入口（有画面开屏幕窗口，没有画面开终端，再没有开文件，见 `ProviderTarget.entryPoints`），
+/// 终端、文件另在卡片尾部各有一个图标按钮，右键菜单列出全部入口。终端是终端窗口里的一个标签，文件一扇窗口。
+/// 添加、重新授权、移除 Provider 在齿轮后面的管理面板里（`ProviderSettingsGroup`）。
 struct ProviderPane: View {
     @Environment(ProviderDirectory.self) private var directory
     @Environment(ProviderEnrollment.self) private var enrollment: ProviderEnrollment?
@@ -130,10 +132,15 @@ struct ProviderPane: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 232, maximum: 360), spacing: 8, alignment: .top)],
                   alignment: .leading, spacing: 8) {
             ForEach(rows) { row in
-                ProviderTargetCard(row: row) { open(row) }
+                ProviderTargetCard(row: row) { entry in open(row, entry) }
                     .contextMenu {
-                        Button("打开") { open(row) }.disabled(!row.canOpen)
-                        Divider()
+                        ForEach(row.target.entryPoints, id: \.self) { entry in
+                            Button { open(row, entry) } label: {
+                                Label(entry.actionTitle, systemImage: entry.systemImage)
+                            }
+                            .disabled(!row.offers(entry))
+                        }
+                        if !row.target.entryPoints.isEmpty { Divider() }
                         Button("刷新列表") { refresh() }
                     }
             }
@@ -149,9 +156,22 @@ struct ProviderPane: View {
         }
     }
 
-    private func open(_ row: ProviderDirectory.Row) {
-        guard row.canOpen else { return }
-        openWindow(value: ProviderViewerWindowID(rowID: row.id))
+    /// `entry` 为 nil 是点了卡片：开第一个入口。打开前的本机验证：屏幕、文件在各自的窗口里验，终端在这里验
+    ///（标签开进已有的终端窗口，没有单独的窗口可以先打开）。
+    private func open(_ row: ProviderDirectory.Row, _ entry: ProviderEntryPoint? = nil) {
+        guard let entry = entry ?? row.primaryEntry, row.offers(entry) else { return }
+        switch entry {
+        case .screen:
+            openWindow(value: ProviderViewerWindowID(rowID: row.id))
+        case .terminal:
+            let directory = self.directory, openWindow = self.openWindow
+            Task {
+                guard await directory.confirmOpening(row.target, for: .terminal) else { return }
+                TerminalWindowRouter.shared.openTab(serverID: row.hostID) { openWindow(value: $0) }
+            }
+        case .files:
+            openWindow(value: ProviderFilesWindowID(hostID: row.hostID))
+        }
     }
 
     private func openSettings(adding: Bool = false) {
@@ -170,34 +190,38 @@ struct ProviderTargetGroup: Identifiable {
     var title: String {
         switch kind {
         case .mac: "Mac"
+        case .host: String(localized: "主机")
         case .iosVM: String(localized: "iOS 虚拟机", comment: "Provider 目标的种类")
         case nil: String(localized: "其他", comment: "Provider 目标的种类：这个版本不认识的")
         }
     }
 
     static func groups(of rows: [ProviderDirectory.Row]) -> [ProviderTargetGroup] {
-        [ProviderTargetKind.mac, .iosVM, nil].compactMap { kind in
+        [ProviderTargetKind.mac, .iosVM, .host, nil].compactMap { kind in
             let matching = rows.filter { $0.target.knownKind == kind }
             return matching.isEmpty ? nil : ProviderTargetGroup(kind: kind, rows: matching)
         }
     }
 }
 
-/// 一个目标的卡片：头像与「我的 Mac」「主机」同一个（圆角方块 + 右下角镂空的状态点），右边是名字与说明。
-/// 打不开的头像灰掉，点了没反应。
+/// 一个目标的卡片：头像与「我的 Mac」「主机」同一个（圆角方块 + 右下角镂空的状态点），右边是名字与说明，
+/// 尾部是终端、文件的图标按钮（有才放）。打不开的头像灰掉，点了没反应。
 ///
 /// 底色用主机列表那两档中性灰，不加描边：设计系统里灰底的边界全靠填充，描边只给白底容器与浮层。
 private struct ProviderTargetCard: View {
     let row: ProviderDirectory.Row
-    let onOpen: () -> Void
+    /// nil = 点了卡片本身（开第一个入口）。
+    let onOpen: (ProviderEntryPoint?) -> Void
 
     @State private var hover = false
 
     private static let avatarSize: CGFloat = 32
+    private static let quickButtonSize: CGFloat = 26
 
     private var symbol: String {
         switch row.target.knownKind {
         case .mac: return "desktopcomputer"
+        case .host: return "server.rack"
         case .iosVM: return "iphone"
         case nil: return "questionmark.square.dashed"
         }
@@ -205,7 +229,8 @@ private struct ProviderTargetCard: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        Button(action: onOpen) {
+        let quick = row.quickEntries
+        Button { onOpen(nil) } label: {
             HStack(spacing: 12) {
                 avatar
                 VStack(alignment: .leading, spacing: 2) {
@@ -222,13 +247,25 @@ private struct ProviderTargetCard: View {
                 .truncationMode(.tail)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12)
+            // 尾部按钮浮在上面（按钮不能套在按钮里），文字给它们让出位置。
+            .padding(.trailing, 12 + CGFloat(quick.count) * Self.quickButtonSize)
             // 没有说明的卡片也和同一排的一样高。
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             .background { shape.fill(Color.primary.opacity(hover && row.canOpen ? 0.06 : 0.028)) }
             .contentShape(shape)
         }
         .buttonStyle(.udPlain)
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                ForEach(quick, id: \.self) { entry in
+                    UDIconButton(systemImage: entry.systemImage, size: Self.quickButtonSize,
+                                 label: Text(entry.actionTitle)) { onOpen(entry) }
+                        .help(Text(entry.actionTitle))
+                }
+            }
+            .padding(.trailing, 8)
+        }
         // 不用 `.disabled`：它把整张卡再压暗一层，「为什么打不开」就看不清了。点了不动由 `open(_:)` 拦。
         .onHover { hover = $0 }
         // 打不开的原因一行放不下时：悬停看全文。
@@ -272,7 +309,7 @@ private struct ProviderPaneEmptyState: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(UD.text)
                 .padding(.top, 16)
-            Text("添加 Provider 后，可远程查看和控制它提供的 Mac 与 iOS 虚拟机。")
+            Text("添加 Provider 后，可打开它提供的 Mac、iOS 虚拟机与主机的屏幕、终端和文件。")
                 .font(.system(size: 12.5))
                 .foregroundStyle(UD.text3)
                 .multilineTextAlignment(.center)

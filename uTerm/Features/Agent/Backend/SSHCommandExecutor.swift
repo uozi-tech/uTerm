@@ -18,12 +18,16 @@ nonisolated struct SSHCommandExecutor: CommandExecutor {
     private let execStream: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)?
     /// 带标准输入的流式 exec（CLI 的 `run --sudo` 送密码）。nil = 底层送不了标准输入。
     private let execStreamWithInput: (@Sendable (String, Data, @escaping @Sendable (Data) -> Void) async throws -> Void)?
+    /// 底层通道自己能终止一条命令的进程组时给（Provider 的命令通道：协议第 12 节的 `signal` 与断开），参数是
+    /// `wrapAnnouncingPID` 报出来的 pid。nil = 看门狗另开一条 exec 跑 `kill`（`SupervisedExec.killScript`）。
+    let terminateGroup: (@Sendable (Int32) async -> Void)?
 
     init(maxLines: Int = 200, maxBytes: Int = 16_000,
          exec: @escaping @Sendable (String) async throws -> String,
          execStream: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil,
-         execStreamWithInput: (@Sendable (String, Data, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil) {
-        self.maxLines = maxLines; self.maxBytes = maxBytes
+         execStreamWithInput: (@Sendable (String, Data, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil,
+         terminateGroup: (@Sendable (Int32) async -> Void)? = nil) {
+        self.maxLines = maxLines; self.maxBytes = maxBytes; self.terminateGroup = terminateGroup
         self.exec = exec; self.execStream = execStream; self.execStreamWithInput = execStreamWithInput
     }
 

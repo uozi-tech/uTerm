@@ -79,40 +79,17 @@ struct RemoteMacFilesWindowView: View {
     @State private var missing = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            titleBar
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .udCard()
-                .padding(.horizontal, UD.Layout.cardInset)
-                .padding(.bottom, UD.Layout.cardInset)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.pageBg)
-        .background { WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor) }
-        .background { WindowTitleBinding(title: title) }
-        .frame(minWidth: 760, minHeight: 460)
-        .disablesInitialAutoFocus()
-        .task { await start() }
-        .onDisappear {
-            model?.dispose()
-            if model != nil, let windowID { directory.releaseClient(macID: windowID.macID) }
-        }
+        RemoteFilesWindowFrame(title: title) { content }
+            .task { await start() }
+            .onDisappear {
+                model?.dispose()
+                if model != nil, let windowID { directory.releaseClient(macID: windowID.macID) }
+            }
     }
 
     private var title: String {
         guard let name = model?.client.macName else { return String(localized: "远程 Mac 的文件") }
         return String(localized: "\(name) 的文件")
-    }
-
-    private var titleBar: some View {
-        Text(title)
-            .font(UD.mono(13))
-            .windowTitleForeground()
-            .allowsHitTesting(false)
-            .frame(height: 38)
-            .frame(maxWidth: .infinity)
-            .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 
     @ViewBuilder private var content: some View {
@@ -140,6 +117,55 @@ struct RemoteMacFilesWindowView: View {
         let model = RemoteMacFilesWindowModel(client: directory.acquireClient(for: mac))
         self.model = model
         await model.client.connectInteractively()
+    }
+}
+
+/// 别的机器的文件窗口的外壳（配对的 Mac、Provider 的目标）：标题栏写「某某的文件」，内容是一张卡片。
+struct RemoteFilesWindowFrame<Content: View>: View {
+    let title: String
+    /// 标题右边的一个小标记（只读）。
+    var badge: String? = nil
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            titleBar
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .udCard()
+                .padding(.horizontal, UD.Layout.cardInset)
+                .padding(.bottom, UD.Layout.cardInset)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(UD.pageBg)
+        .background { WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor) }
+        .background { WindowTitleBinding(title: title) }
+        .frame(minWidth: 760, minHeight: 460)
+        .disablesInitialAutoFocus()
+    }
+
+    private var titleBar: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(UD.mono(13))
+                .windowTitleForeground()
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let badge {
+                Text(badge)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(UD.text3)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(UD.text.opacity(0.07), in: Capsule())
+            }
+        }
+        .allowsHitTesting(false)
+        // 左右让开红绿灯，名字长时不压上去。
+        .padding(.horizontal, 80)
+        .frame(height: 38)
+        .frame(maxWidth: .infinity)
+        .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 }
 

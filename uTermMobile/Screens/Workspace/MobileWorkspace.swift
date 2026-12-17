@@ -287,6 +287,16 @@ final class MobileWorkspace {
     }
 
     /// 已经接入了 Mac 上这个终端的远控标签。
+    /// 挂着已保存主机的标签：主机被同步删掉时要跟着收掉的那些。远控标签（含配对 Mac 的历史会话标签）、体验主机与
+    /// Provider 的目标挂的是不入库的临时主机，本来就不在列表里，不是被删了。不能按 modelContext 判：被同步删掉的主机
+    /// modelContext 也会变 nil，那正是要收掉的。
+    var tabsOnSavedHosts: [MWorkTab] {
+        tabs.filter { tab in
+            tab.terminal?.remote == nil && tab.history?.remoteMac == nil && !DemoHostProfile.isDemo(tab.host)
+                && !ProviderHostID.isProviderTarget(tab.host.id)
+        }
+    }
+
     func existing(remote: MRemoteSource) -> MWorkTab? {
         tabs.first { $0.terminal?.remote == remote }
     }

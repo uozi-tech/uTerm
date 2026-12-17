@@ -52,8 +52,8 @@ final class ProviderScreenStreamTests: XCTestCase {
                        options: ProviderStreamOptions = .init()) -> Harness {
         let sink = RecordingSink()
         let connector = ProviderFakeConnector(steps)
-        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", wantsInput: true)
-        let stream = ProviderScreenStream(lease: lease, connector: connector, options: options, sink: sink, sleep: providerTestSleep)
+        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", channels: [.screen, .input])
+        let stream = ProviderScreenStream(lease: lease, opener: ProviderRouter(lease: lease, connector: connector), options: options, sink: sink, sleep: providerTestSleep)
         let task = Task { await stream.run() }
         addTeardownBlock {
             await stream.shutdown()
@@ -340,7 +340,7 @@ final class ProviderScreenStreamTests: XCTestCase {
 final class ProviderSessionLeaseTests: XCTestCase {
     func testGrantIsReusedUntilItIsAboutToExpireAndConcurrentCallersShareOneRequest() async throws {
         let broker = ProviderFakeBroker()
-        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", wantsInput: true)
+        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", channels: [.screen, .input])
         async let a = lease.grant()
         async let b = lease.grant()
         let (first, second) = try await (a, b)
@@ -363,7 +363,7 @@ final class ProviderSessionLeaseTests: XCTestCase {
     func testAlmostExpiredGrantIsRenewedAndAVanishedSessionIsReopened() async throws {
         let broker = ProviderFakeBroker()
         broker.grantLifetime = 10
-        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", wantsInput: true)
+        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", channels: [.screen, .input])
         let opened = try await lease.grant()
         _ = try await lease.grant()
         XCTAssertEqual(broker.calls, ["open", "renew"], "所剩不足 30 秒就先续")
@@ -378,7 +378,7 @@ final class ProviderSessionLeaseTests: XCTestCase {
         let broker = ProviderFakeBroker()
         broker.grantLifetime = 300
         let slept = ProviderTestMailbox<TimeInterval>()
-        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", wantsInput: true, sleep: { delay in
+        let lease = ProviderSessionLease(broker: broker, targetID: "mac_1", channels: [.screen, .input], sleep: { delay in
             slept.put(delay)
             try await Task.sleep(for: .milliseconds(5))
         })

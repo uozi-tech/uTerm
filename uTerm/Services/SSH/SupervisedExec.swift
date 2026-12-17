@@ -29,6 +29,9 @@ nonisolated enum SupervisedExec {
         let maxDuration: Duration
         let maxLines: Int
         let maxBytes: Int
+        /// 超过 `maxBytes` 时留**结尾**那一段、不加截断标记（同配对过的 Mac 上 `mac run` 的口径，`RemoteFileService.spawn`）。
+        /// 缺省留开头。
+        var keepsEnd = false
     }
 
     enum StopReason: String, Sendable {
@@ -131,6 +134,7 @@ nonisolated enum SupervisedExec {
         let start = clock.now
         let collector = OutputCollector(
             headCap: limits.maxBytes + headSlack,
+            tailCap: limits.keepsEnd ? limits.maxBytes + headSlack : OutputCollector.defaultTailCap,
             start: start
         )
         let wrapped = SSHCommandExecutor.wrapAnnouncingPID(command)
@@ -153,13 +157,13 @@ nonisolated enum SupervisedExec {
             IOActivity.touch()
             if let finish = await collector.waitForFinish(upTo: interval) {
                 if let failure = finish.failure { return .failed(failure) }
-                return .completed(collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact))
+                return .completed(collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact, keepsEnd: limits.keepsEnd))
             }
             let now = clock.now
             let reason: StopReason
             if Task.isCancelled {
                 // 取消方要的是马上停：终止放到后台（宽限 + KILL 最长十几秒），不陪着等。
-                let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact)
+                let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact, keepsEnd: limits.keepsEnd)
                 guard let pid = collector.pid else {
                     return .stalled(Stalled(reason: .cancelled, partial: partial, kill: .noPID))
                 }
@@ -175,7 +179,7 @@ nonisolated enum SupervisedExec {
             } else {
                 continue
             }
-            let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact)
+            let partial = collector.result(maxLines: limits.maxLines, maxBytes: limits.maxBytes, redact: redact, keepsEnd: limits.keepsEnd)
             let kill: KillOutcome
             if let pid = collector.pid {
                 kill = await killProcessGroup(pid, on: executor)
@@ -202,6 +206,11 @@ nonisolated enum SupervisedExec {
     }
 
     private static func killProcessGroup(_ pid: Int32, on executor: SSHCommandExecutor) async -> KillOutcome {
+        if let terminate = executor.terminateGroup {
+            // 通道自己会终止（先 TERM、宽限后 KILL、断开），不靠 pid 等于组号。
+            await terminate(pid)
+            return .signalled
+        }
         let script = killScript(pid: pid)
         let outcome = await BoundedExec.run(timeout: .seconds(killGraceSeconds + 10)) {
             try await executor.runRaw(script)
@@ -224,10 +233,12 @@ nonisolated final class OutputCollector: @unchecked Sendable {
         let failure: BoundedExecFailure?
     }
 
-    private static let tailCap = 256
+    /// 尾部缓冲的缺省大小：只为找退出码哨兵。
+    static let defaultTailCap = 256
 
     private let lock = NSLock()
     private let headCap: Int
+    private let tailCap: Int
     private var head = Data()
     private var tail = Data()
     private var overflowed = false
@@ -240,8 +251,9 @@ nonisolated final class OutputCollector: @unchecked Sendable {
     private var waitGeneration: UInt64 = 0
     private var firedGeneration: UInt64 = 0
 
-    init(headCap: Int, start: ContinuousClock.Instant) {
+    init(headCap: Int, tailCap: Int = OutputCollector.defaultTailCap, start: ContinuousClock.Instant) {
         self.headCap = headCap
+        self.tailCap = tailCap
         self.lastActivityAt = start
     }
 
@@ -266,7 +278,7 @@ nonisolated final class OutputCollector: @unchecked Sendable {
                 overflowed = true
             }
             tail.append(data)
-            if tail.count > Self.tailCap { tail = tail.suffix(Self.tailCap) }
+            if tail.count > tailCap { tail = tail.suffix(tailCap) }
             settlePIDIfPossible()
         }
     }
@@ -328,8 +340,10 @@ nonisolated final class OutputCollector: @unchecked Sendable {
     }
 
     /// 组装结果：剥掉 pid 行；溢出时正文取头部、退出码哨兵从尾部补回来；`redact` 在裁剪之前改写正文。
-    func result(maxLines: Int, maxBytes: Int, redact: (@Sendable (String) -> String)? = nil) -> CommandResult {
+    func result(maxLines: Int, maxBytes: Int, redact: (@Sendable (String) -> String)? = nil,
+                keepsEnd: Bool = false) -> CommandResult {
         let (headData, tailData, overflow) = lock.withLock { (head, tail, overflowed) }
+        if keepsEnd, overflow { return Self.ending(tailData, maxBytes: maxBytes, redact: redact) }
         var raw = String(decoding: headData, as: UTF8.self)
         if raw.hasPrefix(SSHCommandExecutor.pidMarker + ":") {
             if let newline = raw.firstIndex(of: "\n") {
@@ -346,6 +360,22 @@ nonisolated final class OutputCollector: @unchecked Sendable {
             }
         }
         return SSHCommandExecutor.parse(raw, maxLines: maxLines, maxBytes: maxBytes)
+    }
+
+    /// 留结尾：尾部缓冲里退出码哨兵之前的最后 `maxBytes` 字节（不切开一个字符），标成截断、不加标记。
+    private static func ending(_ tailData: Data, maxBytes: Int, redact: (@Sendable (String) -> String)?) -> CommandResult {
+        var text = String(decoding: tailData, as: UTF8.self)
+        var exitCode: Int?
+        if let range = text.range(of: "\n\(SSHCommandExecutor.sentinel):", options: .backwards) {
+            exitCode = Int(text[range.upperBound...].prefix { $0.isNumber })
+            text = String(text[..<range.lowerBound])
+        }
+        if let redact { text = redact(text) }
+        let bytes = Array(text.utf8)
+        var start = max(0, bytes.count - maxBytes)
+        // 别从一个字符的中间开始（UTF-8 的后续字节是 10xxxxxx）。
+        while start < bytes.count, bytes[start] & 0xC0 == 0x80 { start += 1 }
+        return CommandResult(output: String(decoding: bytes[start...], as: UTF8.self), exitCode: exitCode, truncated: true)
     }
 
     /// 调用方持锁。

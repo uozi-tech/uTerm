@@ -14,6 +14,7 @@ struct WorkspaceScreen: View {
     @Environment(HostKeyChallengeRelay.self) private var relay
     @Environment(MobileWorkspace.self) private var workspace
     @Environment(RemoteMacDirectory.self) private var remoteMacs: RemoteMacDirectory?
+    @Environment(ProviderDirectory.self) private var providers: ProviderDirectory?
     @Environment(\.modelContext) private var context
     @Environment(\.mAccent) private var accent
     @Environment(\.layoutDirection) private var layoutDirection
@@ -60,6 +61,11 @@ struct WorkspaceScreen: View {
     }
 
     var body: some View {
+        // Provider 的请求挂在外面一层：下面那条修饰链已经贴着类型检查的上限。
+        workspaceBody.modifier(ProviderEntryRequests(request: store.providerEntry, consume: consumeProviderEntry))
+    }
+
+    private var workspaceBody: some View {
         ZStack {
             // 只在连接请求刚到、标签还没开出来的一瞬为空，什么也不画。
             if !(workspace.isEmpty && !workspace.isSplit) { panesView }
@@ -147,13 +153,9 @@ struct WorkspaceScreen: View {
         })
     }
 
-    /// 标签挂着、库里却没有了的主机。跳过远控标签（含配对 Mac 的历史会话标签）与体验主机：它们挂的是不入库的临时主机，
-    /// 本来就不在列表里，不是被删了。不能按 modelContext 判：被同步删掉的主机 modelContext 也会变 nil，那正是要收掉的。
+    /// 标签挂着、库里却没有了的主机（只看挂着已保存主机的标签，见 `MobileWorkspace.tabsOnSavedHosts`）。
     private func orphanedHosts(live: Set<PersistentIdentifier>) -> Set<PersistentIdentifier> {
-        let saved = workspace.tabs.filter { tab in
-            tab.terminal?.remote == nil && tab.history?.remoteMac == nil && !DemoHostProfile.isDemo(tab.host)
-        }
-        return Set(saved.map { $0.host.persistentModelID }).subtracting(live)
+        Set(workspace.tabsOnSavedHosts.map { $0.host.persistentModelID }).subtracting(live)
     }
 
     // MARK: - 打开 / 关闭
@@ -202,6 +204,30 @@ struct WorkspaceScreen: View {
                             controller: MobileSFTPController(remoteMac: request.client))
         files.controller.startRemote()
         workspace.open(.files(files))
+    }
+
+    /// Provider 目标的终端或文件：终端每次开一个新的（同 Mac 上点卡片），文件一个目标一个、已有就带到前台。
+    private func consumeProviderEntry(_ request: MProviderEntryRequest?) {
+        guard let request else { return }
+        store.providerEntry = nil
+        guard let providers else { return }
+        switch request.entry {
+        case .terminal:
+            let term = ProviderWorkspaceTabs.terminal(request, directory: providers)
+            term.controller.start(profile: term.host, container: context.container, relay: relay)
+            workspace.open(.terminal(term))
+        case .files:
+            if let existing = workspace.existing(providerFiles: request.hostID) {
+                workspace.activate(existing.id)
+                return
+            }
+            let files = ProviderWorkspaceTabs.files(request, directory: providers)
+            files.controller.startProvider()
+            workspace.open(.files(files))
+        case .screen:
+            return
+        }
+        syncKeyboard()
     }
 
     /// 体验主机：已有同类标签就带到前台，没有就开一个。终端与文件共用进程里同一份模拟文件系统。
@@ -271,7 +297,8 @@ struct WorkspaceScreen: View {
     /// 看过再放进工作区，看的期间同一个终端再来的请求不另开一个。
     private func showPreview(_ path: String, beside term: TermTab) {
         let host = term.host
-        guard !DemoHostProfile.isDemo(host) else { return }
+        // Provider 的目标没有 SSH：预览要经 SSH 读文件。
+        guard !DemoHostProfile.isDemo(host), !term.isProvider else { return }
         if let existing = workspace.existingPreview(for: term) {
             Task {
                 guard await existing.controller.isOpenableFile(path) else { return }
@@ -771,6 +798,17 @@ struct WorkspaceScreen: View {
             awaitingConnect = false
         }
         newKind = nil
+    }
+}
+
+/// 消费 Provider 目标的终端 / 文件请求（单独成一层：工作区屏的修饰链已经长到类型检查超时）。`initial`：工作区第一次
+/// 出现时请求可能已经在了。
+private struct ProviderEntryRequests: ViewModifier {
+    let request: MProviderEntryRequest?
+    let consume: (MProviderEntryRequest?) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: request, initial: true) { _, request in consume(request) }
     }
 }
 

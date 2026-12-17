@@ -165,15 +165,22 @@ actor ProviderAccountClient {
             var appVersion: String
         }
 
+        struct Links: Encodable {
+            var kinds: [String]
+        }
+
         var want: [String]
         var transports: [String]
         var client: Client
+        var links: Links
     }
 
-    func openSession(targetID: String, wantsInput: Bool) async throws -> ProviderSessionGrant {
+    /// 打开会话（协议 5.1）。`channels` 是要开的通道；总是带上 `links`，Provider 有端点时就给。
+    func openSession(targetID: String, channels: [ProviderChannelKind]) async throws -> ProviderSessionGrant {
         let body = try ProviderJSON.encoder().encode(OpenBody(
-            want: wantsInput ? ["screen", "input"] : ["screen"], transports: ProviderProtocol.transports,
-            client: .init(platform: client.platform, appVersion: client.appVersion)))
+            want: channels.map(\.rawValue), transports: ProviderProtocol.transports,
+            client: .init(platform: client.platform, appVersion: client.appVersion),
+            links: .init(kinds: ProviderLinks.kinds)))
         let response = try await authorized(method: "POST", path: ["v1", "targets", targetID, "sessions"], body: body)
         return try supported(requester.decode(ProviderSessionGrant.self, from: response))
     }
@@ -193,15 +200,29 @@ actor ProviderAccountClient {
         return try requester.decode(ProviderUnlockResult.self, from: response)
     }
 
+    private struct ICEBody: Encodable {
+        var ticket: String
+        var attempt: String
+        var offer: String
+    }
+
+    private struct ICEAnswer: Decodable {
+        var answer: String
+    }
+
+    /// 打洞前交换地址（协议 13.5）：把本机的 SDP 属性行交给 Provider，拿回端点的。`ticket` 是派生这次数据报密钥的
+    /// 那个 `secret` 配对的那一份，端点按它取 `secret`。
+    func exchangeICE(session: String, ticket: String, attempt: String, offer: String) async throws -> String {
+        let body = try ProviderJSON.encoder().encode(ICEBody(ticket: ticket, attempt: attempt, offer: offer))
+        let response = try await authorized(method: "POST", path: ["v1", "sessions", session, "ice"], body: body)
+        let answer = try requester.decode(ICEAnswer.self, from: response).answer
+        guard answer.utf8.count <= ProviderICE.maxDescriptionBytes else { throw ProviderError.malformed }
+        return answer
+    }
+
     private func supported(_ grant: ProviderSessionGrant) throws -> ProviderSessionGrant {
         guard grant.isSupported else { throw ProviderError.needsNewerApp }
-        // 凭据只在子协议里，所以地址必须是加密的那种；Provider 给了别的就不连。
-        let urls = [grant.screen.url] + (grant.input.map { [$0.url] } ?? [])
-        let secure = urls.allSatisfy { text in
-            guard let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return false }
-            return scheme == "wss" || (ProviderLocalState.isIsolated && scheme == "ws")
-        }
-        guard secure, !grant.subprotocols.isEmpty else { throw ProviderError.malformed }
+        guard grant.isWellFormed else { throw ProviderError.malformed }
         return grant
     }
 

@@ -61,7 +61,7 @@ endif
 BUILD_NUMBER_ARG = UTERM_BUILD_NUMBER=$(BUILD_NUMBER)
 .DEFAULT_GOAL := help
 
-.PHONY: help gallery gallery-diff test-fast test-relay-e2e test-weak-network relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
+.PHONY: help gallery gallery-diff test-fast test-relay-e2e test-provider-server test-provider-e2e test-weak-network relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
 	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test check-cli check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
@@ -89,6 +89,8 @@ help::
 	@printf '%s\n' '  make test-holder-e2e                   Run the session holder end-to-end tests through a real sshd (docker)'
 	@printf '%s\n' '  make test-rdma-core                    Run the Thunderbolt RDMA core tests on fake verbs (ASan/UBSan + TSan)'
 	@printf '%s\n' '  make test-relay-e2e                    Run end-to-end tests through a real uterm-relay'
+	@printf '%s\n' '  make test-provider-server              Run the reference Provider tests (provider-testserver/, Go)'
+	@printf '%s\n' '  make test-provider-e2e                 Run the Provider interop tests against the reference Provider (gateway, 4 link kinds, renew)'
 	@printf '%s\n' '  make test-weak-network                 Run the remote weak-network matrix, write docs/remote-weak-network-baseline.md'
 	@printf '%s\n' '  make relay-dist                        Build uterm-relay for linux amd64/arm64 into build/relay'
 	@printf '%s\n' '  make check-cli                         Self-test scripts/utermctl and the console bridge (no Xcode, no uTerm)'
@@ -253,6 +255,24 @@ test-fast: engine mdcore holder
 # 起一个真实的 uterm-relay 跑经它的端到端用例。中继自身的测试：cd relay && GOWORK=off go test ./...
 test-relay-e2e: engine mdcore holder
 	scripts/test-relay-e2e.sh \
+		-project "$(PROJECT)" \
+		-scheme "$(SCHEME)" \
+		-configuration "$(TEST_CONFIGURATION)" \
+		-destination "$(DESTINATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		-enableCodeCoverage NO \
+		$(PACKAGE_ARGS)
+
+# 参考 Provider（provider-testserver/，Go，只用于测试）的自测：控制面、通道、链路与四种走法。
+test-provider-server:
+	cd provider-testserver && GOWORK=off go vet ./... && GOWORK=off go test -race -count=1 ./...
+
+# 起参考 Provider 与一台 uterm-relay，按网关 / tcp / relay-ws / relay-uterm / ice / renew 六种配置逐一跑
+# Mac 的互通用例（链路、通道、入口、命令行）；UTERM_PROVIDER_E2E_MOBILE=1 时另跑 iOS 的入口用例。
+test-provider-e2e: engine mdcore holder
+	UTERM_PROVIDER_E2E_DERIVED_DATA="$(DERIVED_DATA)" UTERM_PROVIDER_E2E_PROJECT="$(PROJECT)" \
+	UTERM_PROVIDER_E2E_MOBILE_DESTINATION="$${UTERM_PROVIDER_E2E_MOBILE_DESTINATION:-$(MOBILE_DESTINATION)}" \
+	scripts/test-provider-e2e.sh \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
 		-configuration "$(TEST_CONFIGURATION)" \

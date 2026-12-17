@@ -41,7 +41,7 @@ final class ProviderInteropTests: XCTestCase {
         print("interop: \(payload.targets.count) targets, first \(target.kind) \(target.features)")
 
         // 会话：打开、续、解锁、结束。
-        let opened = try await client.openSession(targetID: target.id, wantsInput: target.acceptsInput)
+        let opened = try await client.openSession(targetID: target.id, channels: target.acceptsInput ? [.screen, .input] : [.screen])
         XCTAssertGreaterThan(opened.expiresAt, Date())
         XCTAssertFalse(opened.subprotocols.isEmpty)
         XCTAssertEqual(opened.input != nil, target.acceptsInput)
@@ -61,7 +61,7 @@ final class ProviderInteropTests: XCTestCase {
 
         // 不存在的目标。
         do {
-            _ = try await client.openSession(targetID: "no such/target", wantsInput: false)
+            _ = try await client.openSession(targetID: "no such/target", channels: [.screen])
             XCTFail("应当找不到")
         } catch let error as ProviderError {
             XCTAssertEqual(error.status, 404, "\(error)")

@@ -233,7 +233,7 @@ final class ControlHandler {
         )
     }
 
-    /// 把连接池持有的 hostID 翻成主机名。取不到（档案已删）就退回 UUID 串。
+    /// 把连接池持有的 hostID 翻成主机名（SSH 主机与 Provider 目标）。取不到（档案已删）就退回 UUID 串。
     private func hostNames(for ids: [UUID], _ deps: Dependencies) -> [String] {
         guard !ids.isEmpty else { return [] }
         let wanted = Set(ids)
@@ -242,6 +242,9 @@ final class ControlHandler {
         var byID: [UUID: String] = [:]
         for profile in profiles where wanted.contains(profile.id) {
             byID[profile.id] = profile.name
+        }
+        for target in providerHosts(deps) where wanted.contains(target.id) {
+            byID[target.id] = target.name
         }
         return ids.map { byID[$0] ?? $0.uuidString }.sorted()
     }

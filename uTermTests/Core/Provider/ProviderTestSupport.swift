@@ -40,20 +40,16 @@ final class ProviderTestMailbox<Value: Sendable>: @unchecked Sendable {
 /// 是自由函数而不是 `XCTestCase` 的方法：主线程上的用例调方法要把用例对象送出去，Swift 6 不让。
 func within<T: Sendable>(_ seconds: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line,
                          _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
-    try await withThrowingTaskGroup(of: T?.self) { group in
-        group.addTask { try await operation() }
-        group.addTask {
-            try await Task.sleep(for: .seconds(seconds))
-            return nil
-        }
-        defer { group.cancelAll() }
-        guard let first = try await group.next(), let value = first else {
-            XCTFail("没有在 \(seconds) 秒内等到结果", file: file, line: line)
-            throw CancellationError()
-        }
-        return value
+    // 不用任务组：组要等子任务结束才返回，而信箱的 `take` 不理会取消，等不到时整套测试就挂在那里。
+    do {
+        return try await RemoteDeadline.run(.seconds(seconds), timeoutError: ProviderTestTimeout(), operation: operation)
+    } catch is ProviderTestTimeout {
+        XCTFail("没有在 \(seconds) 秒内等到结果", file: file, line: line)
+        throw CancellationError()
     }
 }
+
+private struct ProviderTestTimeout: Error {}
 
 /// 按请求算应答的假 HTTP：记下每个请求，交给 `respond`。
 final class ProviderFakeTransport: ProviderHTTPTransport, @unchecked Sendable {
@@ -156,6 +152,20 @@ final class ProviderFakeBroker: ProviderSessionBroker, @unchecked Sendable {
     var grantLifetime: TimeInterval = 300
     var offersInput = true
     var profile = "pointer"
+    /// 应答里带的 `links`（协议 13.1）。每次打开与续都给这一份，测试中途可以换。
+    var links: ProviderLinks? {
+        get { lock.withLock { storedLinks } }
+        set { lock.withLock { storedLinks = newValue } }
+    }
+    /// 续出来的 `links`（换了 ticket 之类）；nil = 照旧给 `links`。
+    var renewedLinks: ProviderLinks? {
+        get { lock.withLock { storedRenewedLinks } }
+        set { lock.withLock { storedRenewedLinks = newValue } }
+    }
+    /// false = 各通道没有网关地址，只能经链路开。
+    var offersGateway = true
+    private var storedLinks: ProviderLinks?
+    private var storedRenewedLinks: ProviderLinks?
 
     var calls: [String] { lock.withLock { log } }
 
@@ -163,12 +173,21 @@ final class ProviderFakeBroker: ProviderSessionBroker, @unchecked Sendable {
         lock.withLock {
             log.append(call)
             counter += 1
-            return ProviderTestFixture.grant(session: session, ticket: "ticket-\(counter)", expiresIn: grantLifetime,
-                                             input: offersInput, profile: profile)
+            var grant = ProviderTestFixture.grant(session: session, ticket: "ticket-\(counter)", expiresIn: grantLifetime,
+                                                  input: offersInput, profile: profile)
+            grant.links = call == "renew" ? storedRenewedLinks ?? storedLinks : storedLinks
+            if !offersGateway {
+                grant.screen?.url = nil
+                grant.input?.url = nil
+            }
+            return grant
         }
     }
 
-    func openSession(targetID: String, wantsInput: Bool) async throws -> ProviderSessionGrant {
+    /// 交换地址：测试给的话交给它（经它连到假端点），不给就当 Provider 不支持打洞。
+    var iceAnswer: (@Sendable (String, String) async throws -> String)?
+
+    func openSession(targetID: String, channels: [ProviderChannelKind]) async throws -> ProviderSessionGrant {
         if let openError {
             lock.withLock { log.append("open!") }
             throw openError
@@ -188,6 +207,19 @@ final class ProviderFakeBroker: ProviderSessionBroker, @unchecked Sendable {
         lock.withLock { log.append("end") }
     }
 
+    /// 交换地址时带来的 ticket。
+    var iceTickets: [String] { lock.withLock { tickets } }
+    private var tickets: [String] = []
+
+    func exchangeICE(session: String, ticket: String, attempt: String, offer: String) async throws -> String {
+        lock.withLock {
+            log.append("ice")
+            tickets.append(ticket)
+        }
+        guard let iceAnswer else { throw ProviderError.rejected(status: 503, code: "TARGET_UNAVAILABLE", message: "", retryAfter: nil) }
+        return try await iceAnswer(attempt, offer)
+    }
+
     func unlock(session: String) async throws -> ProviderUnlockResult {
         lock.withLock { log.append("unlock") }
         return ProviderUnlockResult(outcome: "ok", reason: nil)
@@ -198,6 +230,7 @@ final class ProviderFakeBroker: ProviderSessionBroker, @unchecked Sendable {
 final class ProviderFakeSocket: ProviderSocket, @unchecked Sendable {
     private let inbox = ProviderTestMailbox<Result<ProviderSocketMessage, ProviderSocketError>>()
     let sent = ProviderTestMailbox<String>()
+    let sentData = ProviderTestMailbox<Data>()
     private let lock = NSLock()
     private var closed = false
 
@@ -209,6 +242,11 @@ final class ProviderFakeSocket: ProviderSocket, @unchecked Sendable {
     func send(_ text: String) async throws {
         if lock.withLock({ closed }) { throw ProviderSocketError.closed(code: nil) }
         sent.put(text)
+    }
+
+    func send(_ data: Data) async throws {
+        if lock.withLock({ closed }) { throw ProviderSocketError.closed(code: nil) }
+        sentData.put(data)
     }
 
     func receive() async throws -> ProviderSocketMessage {

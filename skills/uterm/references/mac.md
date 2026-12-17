@@ -14,6 +14,9 @@
 | `mac run` / `mac patch` | 可以 | 不行，永远拒绝 |
 | 怎么指定 | `-M 名字或 UUID` | 不写 `-M`（见下面「正在控制这台 Mac 的设备」），或 `-M 名字` / `-M controller:<UUID>` |
 
+还有第三种：**Provider 列出的 Mac**（`role: provider`，用户添加过 Provider 才有）。文件与命令走 Provider 的通道，
+`-M 名字或 id` 指定，下面的读、搜、写、传、跑命令都一样用、输出一样；差别见「Provider 列出的 Mac」。
+
 ## 正在控制这台 Mac 的设备
 
 你在一台 Mac 的 uTerm 终端里，这个终端正被用户的另一台 Mac 远程接管着 —— 用户说「看一下
@@ -55,7 +58,8 @@
 
 | 字段 | 含义 |
 |---|---|
-| `role` | `host`：配对过、由这台 Mac 控制的；`controller`：此刻正控制着这台 Mac 的设备 |
+| `role` | `host`：配对过、由这台 Mac 控制的；`controller`：此刻正控制着这台 Mac 的设备；`provider`：Provider 列出的 Mac |
+| `provider` | `role: provider` 才有：经哪个 Provider |
 | `current` | `controller` 才有意义：它此刻接管着发命令的这个终端（不写 `-M` 用的就是它） |
 | `onLocalNetwork` | 此刻在同一局域网里找得到 |
 | `onRelay` | 此刻在中继上（没问过中继时是 `-`，不代表不在） |
@@ -78,6 +82,19 @@
 - 「版本太旧」：那台 Mac 上的 uTerm 要更新。
 
 第一条命令要建连（局域网约 1 秒，中继更久），之后复用；空闲 10 分钟自动放掉。
+
+### Provider 列出的 Mac
+
+`role: provider` 的那几行。名字和配对过的 Mac 放在一起解析，撞名照样回 `host_ambiguous`，改用 `id`。和配对过的 Mac 的差别：
+
+- 能访问的范围是 Provider 给的那个账户能碰的；运行 Provider 的人看得到经它的文件与命令。
+- `mac run` / `mac cp` / `mac patch` / `mac xattr` 要 Provider 开放了命令通道，没开放回 `operation_failed`
+  （`message` 说不支持）；其余的（读、搜、找、写、传）走文件通道，结果和配对过的 Mac 一样（同一套正则，在 git 仓库里
+  同样按 `.gitignore` 跳过——这一条要目标上有 git 和命令通道，没有时只按目录名跳过）。
+- `mac grep` 要把候选文件读回来搜，链路慢、文件多时比配对过的 Mac 慢，到时限照样回已有的结果并标上截断：缩小目录或用 `--include`。
+- `mac screen` / `mac click` / `mac type` 这些屏幕动作暂不支持，回 `invalid_request`。
+- 工作区镜像（`workspace …` 用的整树清单与批量写入）不支持；`mac sync` / `mac get -r` / `mac put -r` 照常可用。
+- 用户打开了「控制前先验证」时，第一次连它会在这台 Mac 上弹身份验证；取消回 `authorization_denied`，不要自动重试。
 
 ## 路径
 

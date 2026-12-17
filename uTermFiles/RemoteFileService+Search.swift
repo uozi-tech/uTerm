@@ -110,10 +110,14 @@ nonisolated extension RemoteFileService {
         return result.output.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// 不碰 `/usr/bin/git`：没装命令行工具的 Mac 上它是个垫片，一跑就弹「安装开发者工具」的框。
+    /// 去哪里找 git。不碰 `/usr/bin/git`：没装命令行工具的 Mac 上它是个垫片，一跑就弹「安装开发者工具」的框。
+    /// 命令行在 Provider 的 Mac 上列文件（`ControlProviderFiles`）用同一张表。
+    static let gitCandidates = ["/Library/Developer/CommandLineTools/usr/bin/git",
+                                "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+                                "/opt/homebrew/bin/git", "/usr/local/bin/git"]
+
     private static func gitExecutable() -> String? {
-        ["/Library/Developer/CommandLineTools/usr/bin/git", "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
-         "/opt/homebrew/bin/git", "/usr/local/bin/git"].first { access($0, X_OK) == 0 }
+        gitCandidates.first { access($0, X_OK) == 0 }
     }
 
     /// 挨个给出根下面的普通文件（相对路径、绝对路径、属性）。`visit` 回 false 就停。回是否撞了时限。
@@ -160,6 +164,15 @@ nonisolated extension RemoteFileService {
     static func readText(_ request: RemoteFileRequest, reply: inout RemoteFileReply, output: inout Data) throws {
         let path = try resolve(request.path)
         let data = try loadText(path)
+        reply.sha256 = try sha256(of: path)
+        guard let slice = textSlice(data, request: request, reply: &reply) else { return }
+        output = slice
+        reply.path = path
+    }
+
+    /// 按行取一段（`startLine` / `endLine` / `tailLines`，正文不超过 `maxBytes`）：填 `totalLines` / `size` / `count` /
+    /// `truncated`。没有可回的行时回 nil（`count` 为 0）。纯函数：Provider 目标的文件经 SFTP 读回来后也用它。
+    static func textSlice(_ data: Data, request: RemoteFileRequest, reply: inout RemoteFileReply) -> Data? {
         var starts: [Int] = [0]
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             for (index, byte) in raw.enumerated() where byte == 0x0A { starts.append(index + 1) }
@@ -174,11 +187,10 @@ nonisolated extension RemoteFileService {
             last = total
         }
         reply.totalLines = total
-        reply.sha256 = try sha256(of: path)
         reply.size = Int64(data.count)
         guard total > 0, first <= last else {
             reply.count = 0
-            return
+            return nil
         }
         let limit = min(max(1, request.maxBytes ?? 256 * 1024), RemoteFileLimits.maxChunkBytes)
         func end(ofLine line: Int) -> Int { line < starts.count ? starts[line] : data.count }
@@ -187,10 +199,9 @@ nonisolated extension RemoteFileService {
         var slice = data.subdata(in: starts[first - 1]..<end(ofLine: lastKept))
         // 单独一行就超过上限：按字节截断。
         if slice.count > limit { slice = slice.prefix(limit) }
-        output = slice
         reply.count = lastKept - first + 1
         reply.truncated = lastKept < last || slice.count == limit && end(ofLine: lastKept) - starts[first - 1] > limit
-        reply.path = path
+        return slice
     }
 
     /// 读一份文本文件。太大的、看起来是二进制的不读。
@@ -198,25 +209,68 @@ nonisolated extension RemoteFileService {
         let size = try fileSize(path)
         var info = Darwin.stat()
         if stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR { throw posixError(path, EISDIR) }
-        guard size <= Int64(RemoteFileLimits.maxTextFileBytes) else {
-            throw RemoteFileError(.tooLarge, String(localized: "\(path) 有 \(Int(size)) 字节，按行读最多 \(RemoteFileLimits.maxTextFileBytes) 字节；用 tail / head 之外的 read 分段读，或者下载下来"))
-        }
+        try requireTextSize(size, path: path)
         let data: Data
         do {
             data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
         } catch {
             throw foundationError(path, error)
         }
+        try requireText(data, path: path)
+        return data
+    }
+
+    /// 按行读 / 改文件肯处理的大小（`RemoteFileLimits.maxTextFileBytes`）。
+    static func requireTextSize(_ size: Int64, path: String) throws {
+        guard size <= Int64(RemoteFileLimits.maxTextFileBytes) else {
+            throw RemoteFileError(.tooLarge, String(localized: "\(path) 有 \(Int(size)) 字节，按行读最多 \(RemoteFileLimits.maxTextFileBytes) 字节；用 tail / head 之外的 read 分段读，或者下载下来"))
+        }
+    }
+
+    /// 开头 8 KiB 里有 0 字节的当二进制文件，不按行读。
+    static func requireText(_ data: Data, path: String) throws {
         guard !data.prefix(8192).contains(0) else {
             throw RemoteFileError(.invalid, String(localized: "\(path) 看起来是二进制文件，不能按行读"))
         }
-        return data
     }
 
     // MARK: - 搜内容
 
     static func grep(_ request: RemoteFileRequest, reply: inout RemoteFileReply) throws {
         let root = try resolve(request.path ?? "~")
+        let query = try grepQuery(request)
+        var matches: [RemoteFileMatch] = []
+        var searched = 0
+        var truncated = false
+        let hitDeadline = try eachFile(root: root, request: request, deadline: Date().addingTimeInterval(searchSeconds)) { item in
+            guard passesFilters(item, include: request.include, exclude: request.exclude),
+                  item.info.st_size <= Int64(RemoteFileLimits.maxGrepFileBytes),
+                  let data = try? Data(contentsOf: URL(fileURLWithPath: item.absolutePath), options: .mappedIfSafe),
+                  isSearchableText(data) else { return true }
+            searched += 1
+            guard grep(data, path: item.relativePath, query: query, into: &matches) else {
+                truncated = true
+                return false
+            }
+            return true
+        }
+        reply.path = root
+        reply.matches = matches
+        reply.count = searched
+        reply.truncated = truncated || hitDeadline
+    }
+
+    /// 一次搜索的正则与上限。配对过的 Mac 与命令行里的 Provider 目标（`ControlProviderFiles`，文件读回本端再匹配）共用，
+    /// 同一个模式在两边的结果一样。
+    nonisolated struct GrepQuery {
+        let regex: NSRegularExpression
+        /// 字面量且区分大小写时先在字节上找，没有就不必解码、分行。
+        let needle: Data?
+        let limit: Int
+        let context: Int
+    }
+
+    static func grepQuery(_ request: RemoteFileRequest) throws -> GrepQuery {
         guard let pattern = request.pattern, !pattern.isEmpty else { throw RemoteFileError(.invalid, String(localized: "缺少要搜的内容")) }
         let fixed = request.has(RemoteFileOption.fixed)
         let ignoreCase = request.has(RemoteFileOption.ignoreCase)
@@ -227,50 +281,41 @@ nonisolated extension RemoteFileService {
         } catch {
             throw RemoteFileError(.invalid, String(localized: "正则写得不对：\(error.localizedDescription)"))
         }
-        let limit = min(max(1, request.limit ?? 200), 2000)
-        let context = min(max(0, request.context ?? 0), 10)
-        let needle = fixed && !ignoreCase ? Data(pattern.utf8) : nil
-        var matches: [RemoteFileMatch] = []
-        var searched = 0
-        var truncated = false
-        let hitDeadline = try eachFile(root: root, request: request, deadline: Date().addingTimeInterval(searchSeconds)) { item in
-            guard passesFilters(item, include: request.include, exclude: request.exclude),
-                  item.info.st_size <= Int64(RemoteFileLimits.maxGrepFileBytes),
-                  let data = try? Data(contentsOf: URL(fileURLWithPath: item.absolutePath), options: .mappedIfSafe),
-                  !data.prefix(8192).contains(0) else { return true }
-            searched += 1
-            // 字面量先在字节上找一遍，没有就不必解码、分行。
-            if let needle, data.range(of: needle) == nil { return true }
-            let text = String(decoding: data, as: UTF8.self)
-            guard regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else { return true }
-            var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-            // 以换行结尾的文件，最后那段空的不是一行（不然上下文里会多出一行空的）。
-            if lines.last?.isEmpty == true { lines.removeLast() }
-            for (index, line) in lines.enumerated() {
-                let string = String(line)
-                guard regex.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil else { continue }
-                var match = RemoteFileMatch(path: item.relativePath, line: index + 1, text: clipped(string))
-                if context > 0 {
-                    match.before = lines[max(0, index - context)..<index].map { clipped(String($0)) }
-                    match.after = lines[min(lines.count, index + 1)..<min(lines.count, index + 1 + context)]
-                        .map { clipped(String($0)) }
-                }
-                matches.append(match)
-                if matches.count >= limit {
-                    truncated = true
-                    return false
-                }
+        return GrepQuery(regex: regex, needle: fixed && !ignoreCase ? Data(pattern.utf8) : nil,
+                         limit: min(max(1, request.limit ?? 200), 2000), context: min(max(0, request.context ?? 0), 10))
+    }
+
+    /// 开头 8 KiB 里没有 0 字节：当文本搜。
+    static func isSearchableText(_ data: Data) -> Bool {
+        !data.prefix(8192).contains(0)
+    }
+
+    /// 在一个文件里找，命中的追加进 `matches`。够了 `limit` 条回 false（别再找了）。
+    static func grep(_ data: Data, path: String, query: GrepQuery, into matches: inout [RemoteFileMatch]) -> Bool {
+        if let needle = query.needle, data.range(of: needle) == nil { return true }
+        let regex = query.regex
+        let text = String(decoding: data, as: UTF8.self)
+        guard regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else { return true }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        // 以换行结尾的文件，最后那段空的不是一行（不然上下文里会多出一行空的）。
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        for (index, line) in lines.enumerated() {
+            let string = String(line)
+            guard regex.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil else { continue }
+            var match = RemoteFileMatch(path: path, line: index + 1, text: clipped(string))
+            if query.context > 0 {
+                match.before = lines[max(0, index - query.context)..<index].map { clipped(String($0)) }
+                match.after = lines[min(lines.count, index + 1)..<min(lines.count, index + 1 + query.context)]
+                    .map { clipped(String($0)) }
             }
-            return true
+            matches.append(match)
+            if matches.count >= query.limit { return false }
         }
-        reply.path = root
-        reply.matches = matches
-        reply.count = searched
-        reply.truncated = truncated || hitDeadline
+        return true
     }
 
     /// 压缩过的单行文件一行就有几 MB，回去没有意义。
-    private static func clipped(_ line: String) -> String {
+    static func clipped(_ line: String) -> String {
         line.count > 500 ? String(line.prefix(500)) + "…" : line
     }
 

@@ -50,6 +50,17 @@ struct MRemoteFilesRequest: Equatable {
     static func == (lhs: MRemoteFilesRequest, rhs: MRemoteFilesRequest) -> Bool { lhs.token == rhs.token }
 }
 
+/// 打开 Provider 目标的终端或文件（Provider 页的卡片发起），等工作区消费：终端开成标签、文件开成文件标签。
+struct MProviderEntryRequest: Equatable {
+    /// `ProviderDirectory.Row.hostID`。
+    let hostID: UUID
+    let name: String
+    /// `.terminal` 或 `.files`（屏幕走 `providerViewer`）。
+    let entry: ProviderEntryPoint
+    var readOnly = false
+    let token = UUID()
+}
+
 struct MRemoteDesktopRequest: Identifiable {
     let id = UUID()
     let client: RemoteMacClient
@@ -121,6 +132,9 @@ final class MobileStore {
     /// Provider 的目标（Provider 页的卡片发起）。根视图以全屏覆盖呈现，与 `remoteDesktop` 互不相干。
     /// 只经 `openProviderViewer` 写入（它过订阅门禁）；根视图的绑定只用来在关掉时清空。
     var providerViewer: MProviderViewerRequest?
+
+    /// Provider 目标的终端或文件，等工作区消费。只经 `openProviderEntry` 写入（它过订阅门禁）。
+    var providerEntry: MProviderEntryRequest?
 
     /// 待 Provider 页消费的添加链接（`ProviderLinkHandler` 写入，Provider 页推出管理页后清掉）。
     var providerLink: MProviderLinkRequest?
@@ -246,6 +260,16 @@ final class MobileStore {
         Task { [weak self] in
             guard let request = await prepare() else { return }
             self?.providerViewer = request
+        }
+    }
+
+    /// 打开 Provider 目标的终端或文件：门禁同 `openProviderViewer`，`prepare`（本机验证）通过后展开工作区。
+    func openProviderEntry(_ prepare: @escaping @MainActor () async -> MProviderEntryRequest?) {
+        guard admits({ [weak self] in self?.openProviderEntry(prepare) }) else { return }
+        Task { [weak self] in
+            guard let request = await prepare(), let self else { return }
+            self.providerEntry = request
+            self.showWorkspace = true
         }
     }
 }

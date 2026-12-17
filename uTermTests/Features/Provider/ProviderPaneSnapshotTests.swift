@@ -55,9 +55,10 @@ final class ProviderPaneSnapshotTests: XCTestCase {
     }
 
     private nonisolated static func target(_ name: String, kind: String = "mac", group: String? = nil, detail: String? = nil,
-                        privilege: String = "control", ready: Bool = true) -> [String: Any] {
+                        privilege: String = "control", ready: Bool = true,
+                        features: [String] = ["screen", "pointer"]) -> [String: Any] {
         var target: [String: Any] = [
-            "id": name, "kind": kind, "name": name, "privilege": privilege, "features": ["screen", "pointer"],
+            "id": name, "kind": kind, "name": name, "privilege": privilege, "features": features,
             "availability": ready ? ["state": "ready"] : ["state": "unavailable", "code": "not_ready", "reason": "booting"],
         ]
         target["group"] = group
@@ -91,11 +92,17 @@ final class ProviderPaneSnapshotTests: XCTestCase {
         let dir = try directory()
         let (store, _) = try ProviderTestFixture.authorizedStore()
         let catalog = ProviderFakeTransport.json(200, ["revision": "r1", "targets": [
-            Self.target("Studio", group: "Build", detail: "macOS 27.2 · M4 Max"),
+            Self.target("Studio", group: "Build", detail: "macOS 27.2 · M4 Max",
+                        features: ["screen", "pointer", "terminal", "files"]),
             Self.target("Mac mini", group: "Build", privilege: "view"),
             Self.target("iPhone 17 Pro", kind: "ios-vm", group: "Test devices", detail: "iOS 27.1"),
             Self.target("iPhone Air", kind: "ios-vm", group: "Test devices", ready: false),
             Self.target("Render node 03", detail: "Mac16,10 · macOS 27.2.1"),
+            Self.target("ci-runner-arm64-ubuntu-noble-build-cache-primary-07", kind: "host", group: "CI",
+                        detail: "Ubuntu 24.04 · 64 GB · aarch64", features: ["terminal", "files", "exec"]),
+            Self.target("artifact-store", kind: "host", group: "CI", privilege: "view", features: ["files"]),
+            Self.target("db-replica", kind: "host", group: "CI", ready: false, features: ["terminal", "files"]),
+            Self.target("Sensor hub", kind: "gateway", features: ["files"]),
         ]])
         let transport = ProviderFakeTransport { _, _ in catalog }
         let cache = ProviderCatalogCache(directory: FileManager.default.temporaryDirectory
@@ -111,14 +118,17 @@ final class ProviderPaneSnapshotTests: XCTestCase {
             try await shoot("provider-confirm", size: NSSize(width: 520, height: 420), dark: dark, into: dir) {
                 ProviderSettingsGroup().padding(16).background(UD.panel).environment(empty).environment(asking)
             }
-            try await shoot("provider-pane", size: NSSize(width: 760, height: 520), dark: dark, into: dir) {
+            try await shoot("provider-pane", size: NSSize(width: 760, height: 720), dark: dark, into: dir) {
                 ProviderPane().environment(filled)
             }
-            try await shoot("provider-pane-narrow", size: NSSize(width: 480, height: 620), dark: dark, into: dir) {
+            try await shoot("provider-pane-narrow", size: NSSize(width: 480, height: 900), dark: dark, into: dir) {
                 ProviderPane().environment(filled)
             }
             try await shoot("provider-pane-empty", size: NSSize(width: 760, height: 520), dark: dark, into: dir) {
                 ProviderPane().environment(empty)
+            }
+            try await shoot("provider-pane-rtl", size: NSSize(width: 600, height: 760), dark: dark, into: dir) {
+                ProviderPane().environment(filled).environment(\.layoutDirection, .rightToLeft)
             }
         }
         print("PROVIDER_SHOTS_DIR=\(dir.path)")

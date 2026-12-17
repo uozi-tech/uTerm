@@ -246,11 +246,29 @@ nonisolated extension RemoteFileService {
     /// 把文件里的一段文字换成另一段。要换的文字必须正好出现一次，除非说了全部替换。
     static func edit(_ request: RemoteFileRequest, reply: inout RemoteFileReply) throws {
         let path = try resolve(request.path)
+        _ = try editTexts(request)
+        let data = try loadText(path)
+        let (updated, count) = try edited(data, request: request, path: path)
+        try writeAtomically(updated, to: path, mode: nil)
+        reply.count = count
+        reply.sha256 = sha256Hex(updated)
+        reply.size = Int64(updated.count)
+        reply.path = path
+    }
+
+    /// `edit` 要换掉的与换成的文字。
+    static func editTexts(_ request: RemoteFileRequest) throws -> (old: String, new: String) {
         guard let oldText = request.oldText, !oldText.isEmpty else { throw RemoteFileError(.invalid, String(localized: "缺少要换掉的文字")) }
         guard let newText = request.newText else { throw RemoteFileError(.invalid, String(localized: "缺少换成什么")) }
-        let data = try loadText(path)
+        return (oldText, newText)
+    }
+
+    /// 改好之后的内容与换了几处：`ifMatch` 对不上回 `conflict`，没找到回 `noMatch`，不止一处又没说全部替换回 `ambiguous`。
+    /// 纯函数：Provider 目标的文件经 SFTP 读回来后也用它，写回由调用方做。
+    static func edited(_ data: Data, request: RemoteFileRequest, path: String) throws -> (updated: Data, count: Int) {
+        let (oldText, newText) = try editTexts(request)
         if let expected = request.ifMatch {
-            let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let actual = sha256Hex(data)
             guard actual.caseInsensitiveCompare(expected) == .orderedSame else {
                 throw RemoteFileError(.conflict, String(localized: "\(path)：文件已经变了（现在的 sha256 是 \(actual)），重新读一遍再改"))
             }
@@ -263,12 +281,11 @@ nonisolated extension RemoteFileService {
         guard count == 1 || request.has(RemoteFileOption.all) else {
             throw RemoteFileError(.ambiguous, String(localized: "\(path) 里要换掉的文字出现了 \(count) 次：多带几行上下文让它唯一，或者说明全部替换"))
         }
-        let updated = Data(text.replacingOccurrences(of: oldText, with: newText).utf8)
-        try writeAtomically(updated, to: path, mode: nil)
-        reply.count = count
-        reply.sha256 = SHA256.hash(data: updated).map { String(format: "%02x", $0) }.joined()
-        reply.size = Int64(updated.count)
-        reply.path = path
+        return (Data(text.replacingOccurrences(of: oldText, with: newText).utf8), count)
+    }
+
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     /// 打一份 unified diff。交给系统自带的 `/usr/bin/patch`，输出原样回去。

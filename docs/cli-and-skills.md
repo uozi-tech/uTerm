@@ -27,6 +27,11 @@
 | `uTerm/Core/Control/ControlConnectionPool.swift` | `actor`：按 hostID 持有 exec 连接 + **每主机最多 4 条**借还制 SFTP 会话；主机密钥质询缓存 + `trustHostKey` | ✅ |
 | `uTerm/Services/SSH/SFTPPipeline.swift` | SFTP 流水线读写（32 000 B 切片 × 64 在途）+ `SFTPPipelineFile` 抽象。**两端共用**（不进 `membershipExceptions`） | ✅ |
 | `uTerm/Core/Control/HostResolver.swift` | 名字 / UUID → `ServerProfile` 的三级解析（纯函数，单测友好）。快捷命令与**转发规则**的名字解析共用同一份 | ✅ |
+| `uTerm/Core/Control/ControlHost.swift` | 「主机 = SSH 档案 \| Provider 目标」（`ControlHost`）、候选表、快照、能力门槛、建连输入（`connectionSpec`，含 Provider 的授权 / 可用 / 本机验证），见 §4.1 | ✅ |
+| `uTerm/Core/Control/ControlProviderChannels.swift` | Provider 的命令通道套成 `ControlExecChannel`（`ProviderExecChannel`，超时用 `exec-v1` 的 `signal`）、建连失败归类（`ControlConnectError.fromProvider`） | ✅ |
+| `uTerm/Core/Control/ControlProviderFiles*.swift` | 在 Provider 目标上执行 `RemoteFileRequest`（`mac …` 对 Provider 的 Mac），见 §4.1 | ✅ |
+| `uTerm/Core/Control/ControlHandler+ProviderMacs.swift` | `macs` 列 Provider 的 Mac、`--mac` 混合解析、屏幕动作回「不支持」 | ✅ |
+| `uTerm/Core/Provider/ProviderHostID.swift` | Provider 目标的主机编号（SHA-256 派生的 UUIDv8，两端共用） | ✅ |
 | `uTerm/Services/SSH/SupervisedExec.swift` | 远端命令的执行看门狗：按**静默**判卡死 + 总时长兜底，超时终止远端进程组。CLI `run*`、macOS 快捷命令 / 并行执行窗口、iOS 并行执行共用。**两端共用** | ✅ |
 | `uTerm/Services/SSH/BoundedExec.swift` | 「不可取消的远端调用 + 固定上限」外壳；现在只剩看门狗发 kill 这类一次性辅助调用在用。**两端共用** | ✅ |
 | `uTerm/Services/SSH/IOActivity.swift` | 「还在往前走」的 task-local 脉冲：SFTP 回包、看门狗每一拍打点，`ControlServer` 据此按静默续期。**两端共用** | ✅ |
@@ -285,6 +290,59 @@ accept 时按总数 16 收）：读完请求、知道是 `sftp-get` / `sftp-put`
   不是 `connectFailed` —— 握手认证密钥全过了，报成「连接失败」只会把人引去查
   不存在的网络故障。错误码同样是 `server_busy`（语义就是「稍后再来」），客户端的
   退避重试直接覆盖这一态。
+
+### 4.1 Provider 的目标（对调用端透明）
+
+用户添加的 Provider 列出的目标（`docs/provider-protocol-v1.md` 第 4、10–12、14 节）在命令行里就是主机：只要有
+`terminal` / `files` / `exec` 之一，`hosts` 就列它，`-H` 就能指它，`run` / `run-many` / `quick-run -H` / `sftp *` /
+`terminal open` / `disconnect` 的请求、输出、错误码与 SSH 主机一样。
+
+- **主机编号**：`ProviderHostID.make(base:targetID:)` = SHA-256(`uterm.provider-host.v1` ‖ 0 ‖ Provider 地址 ‖ 0 ‖ 目标 `id`)
+  的前 16 字节，写成 UUIDv8（RFC 9562 附录 B.2 的做法）。用地址不用账户 UUID：账户移除后再添加会换 UUID，地址不变，
+  同一个地址同时只有一个账户。终端标签（`ProviderDirectory.Row.hostID` / `row(hostID:)`）与命令行用同一个。
+- **解析**：`resolveHost` 返回 `ControlHost`（`.ssh(ServerProfile)` / `.provider(ControlProviderHost)`），两种放进同一张
+  候选表走 `HostResolver`，所以混着两种时照样 `host_ambiguous`。找不到时如果添加过 Provider，先取一次目录（第 4 节的限流
+  由 `ProviderDirectory.refresh` 守着）再找；`hosts` 也先取一次，最多等 5 秒（Provider 连不上时用手上那份）。
+- **快照**：SSH 主机的快照一个字段都不多（输出逐字节不变）；Provider 目标多 `kind: "provider"`、`provider`、`targetKind`、
+  `features`、`available`、`unavailableReason`，旧字段给合理的值（`host` / `port` 是 Provider 地址，`username` 是批准这台设备的
+  账户，`authMethod: "provider"`，只有文件的目标 `sftpOnly: true`）。
+- **连接**：`HostConnectionSpec.route` 是 `.ssh(SSHHostRoute)` 或 `.provider(ProviderHostRoute)`。连接池只按 `id` 持有，
+  空闲回收、排队、断开都照旧；`Connector.live` 对 Provider 走 `ProviderShell`（`ProviderDirectory.shell(for:)`，与界面共用一个
+  会话），命令通道套成 `ProviderExecChannel`（建好先跑一条 `:`，同 SSH 的急切握手），SFTP 是 `shell.sftp()`。
+  `ProviderHostRoute.shell` 每次现取，目录换了会话（重新授权、通道变了）池里握着的命令通道跟着换。
+- **并行 SFTP**：Provider 目标每主机最多 4 条（第 11 节保证的路数，`spec.maxSFTPChannels`），`--parallel` 多给也按 4。
+  撞上 429 / 4429 是 `ControlConnectError.channelLimit`：并行传输里借不到的工作者放手、已借到的接着传；一条都没借到时整体回
+  `server_busy`。
+- **取消**：命令行断开（`ControlServer` 取消处理任务）时 `ProviderExecChannel.execStreaming` / `exec` 叫停目标上的命令
+  （`call.cancel()`：`signal TERM` 后断开）并抛 `CancellationError`；输出流在取消时可能直接结束，循环之后再查一次取消，
+  否则 `exitStatus()` 会一直等。
+- **超时杀进程组**：`SupervisedExec` 判卡住后不再另开一条命令跑 `kill`（Provider 不保证包装报出的 pid 是组号），而是
+  `SSHCommandExecutor.terminateGroup` → `ProviderExecChannel.terminate`：按 pid 找到那一次调用，`signal TERM`，宽限
+  `killGraceSeconds` 秒还没 `exit` 就 `signal KILL` 并断开（服务端对断开的命令整组 HUP、5 秒后 KILL）。
+- **门槛**：开关照旧；之后 `connectionSpec` 依次要求账户授权着（否则 `auth_failed`）、目标可用（否则 `connect_failed` +
+  Provider 给的原因）、这条连接第一次建立时过 `ProviderDirectory.confirmOpening`（用户开了「控制前先验证」时，连接池已握着的
+  不再验；取消回 `authorization_denied`）。缺通道：没有 `exec` / `terminal` 回 `host_sftp_only`，没有 `files` 回
+  `invalid_request`。
+- **只有 SSH 才有的**（`ControlSSHOnly`）：`host-key` / `trust`（没有主机密钥）、`forward add`、`--sudo`（`sudo_not_enabled`）、
+  `relay import`、当跳板机，一律回一句清楚的「不支持」，不建连。
+- **`mac` 组**：`kind: mac` 且有 `files` 或 `exec` 的目标也列在 `macs` 里（`role: provider`，不会被算力底座的自动发现当成
+  `host`），`--mac` 与配对过的 Mac、主控设备混合解析（`providerMac`）。执行器 `ControlProviderFiles` 收的就是
+  `RemoteFileRequest`，套进 `RemoteMacFileProvider(send:)`，`performMac` 一行不改：SFTP 能做的用 SFTP（lstat、符号链接、改时间、
+  posix-rename、statvfs 经 `SFTPSession.sftp`）；`readText` / `edit` / `hash` 读回来用 `RemoteFileService` 的纯函数
+  （`textSlice` / `edited` / `sha256Hex`，从原实现里抽出来共用）；`find` / `tree` / `du` / `waitChange` 在本端遍历对方的目录
+  （同 `Walker` 的口径，`waitChange` 每半秒看一次属性）；`grep` 与只找文件的 `find` 同 `RemoteFileService.eachFile`：在 git
+  仓库里按 `.gitignore` 列文件（命令通道上跑 `git ls-files -co --exclude-standard -z`，git 只在 `RemoteFileService.gitCandidates`
+  里找），`grep` 把候选文件经 SFTP 读回本端（8 个一起、一次至多 256 MiB），用 `RemoteFileService.grep` 同一份匹配代码
+  （NSRegularExpression），所以同一个模式两种后端结果一样；`mac run` 超长时留结尾（`SupervisedExec.Limits.keepsEnd`），
+  同 `RemoteFileService.spawn`；`cp` / `patch` / `xattr` / `exec` 要命令通道，路径经 `shellJoin` 引用、补丁经标准输入；`treeManifest` / `batchApply` 回 `unsupported`（`mac sync` / `get -r` / `put -r`
+  只用 `mac-ls` 等，照常可用；工作区镜像不支持）。同一组断言（`ControlProviderInteropTests` 里的 `MacFileChecks`）对配对过的
+  Mac 与 Provider 各跑一遍。屏幕动作这次不做，回 `invalid_request`。
+- 测试：`ControlProviderHostsTests`（假目录 + 假连接池：列、混合解析、混跑、门槛、本机验证、`terminal open` 交的编号、`macs`）、
+  `ControlProviderChannelsTests`（命令通道的 TERM / KILL、错误归类、4 条上限、429 时少开几条）、`ControlProviderInteropTests`
+  （默认跳过；对着 `provider-testserver` 起的真 Provider：hosts、run、和连不上的 SSH 主机混跑、非零退出、超时杀干净整组、
+  取消后目标上的命令没了、24 MiB 并行传输与续传、`terminal open -- 命令` 经真的 `PaneModel.connect(provider:)` 到 `terminal wait` /
+  `read` / `send`、`mac` 那组断言含 ICU 正则、留结尾与 `.gitignore`）。跑法：`uterm-provider-testserver -auto-approve -no-links -home <临时目录> -ready-file …`，
+  再以 `TEST_RUNNER_UTERM_PROVIDER_E2E='{"mode":"gateway","base":"…"}'` 跑这个类。
 
 ### 超时
 

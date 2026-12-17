@@ -29,7 +29,7 @@ nonisolated struct RemoteDesktopHUDContent: Equatable, Sendable {
 
     /// 简单版：延迟、帧率、码率。量不到画面延迟（老 Mac）时用网络往返顶上。
     var summary: [RemoteDesktopStat]
-    /// 走的哪条路（「局域网 · UDP」「RDMA 无损 · 80G」）；外部画面源没有。
+    /// 走的哪条路（「局域网 · UDP」「RDMA 无损 · 80G」；外部画面源是「局域网」「直连」「中继」「网关」）。
     var route: String?
     /// 画面规格（「2560×1440 · HEVC 4:4:4 · 60 Hz」）。
     var format: String
@@ -142,7 +142,7 @@ nonisolated struct RemoteDesktopHUDContent: Equatable, Sendable {
 extension RemoteDesktopSession {
     var hudContent: RemoteDesktopHUDContent {
         RemoteDesktopHUDContent(items: statItems, video: stats, history: performanceHistory, info: info,
-                                pathLabel: isExternal ? nil : client.path?.label,
+                                pathLabel: isExternal ? externalPathLabel : client.path?.label,
                                 isRDMA: isUsingRDMA, rdmaLinkGbps: client.rdmaLinkGbps)
     }
 }

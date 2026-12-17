@@ -40,6 +40,8 @@ final class MobileSFTPController {
     /// 浏览的是一台配对过的 Mac（文件走远控链路，不建 SSH）。主机的文件标签为 nil。
     @ObservationIgnored let remoteMac: RemoteMacClient?
     @ObservationIgnored private var remoteProvider: RemoteMacFileProvider?
+    /// 浏览的是 Provider 的目标：怎么开文件会话、是不是只读。主机的文件标签为 nil。
+    @ObservationIgnored private var providerSource: (readOnly: Bool, open: @MainActor () async throws -> any SFTPProviding)?
     /// 远程 Mac 还没进到浏览态时的状态（连接中 / 失败）；nil = 看浏览器本体的。
     private var remotePhase: State?
     @ObservationIgnored private var started = false
@@ -76,6 +78,23 @@ final class MobileSFTPController {
         browser = FileBrowserModel(provider: provider, startPath: "/", sortOptions: Self.sortOptions)
         remotePhase = .connecting
         started = true     // 误触的 `start(profile:…)` 不会去建 SSH 连接
+    }
+
+    /// 浏览 Provider 的目标：每次建连都经 `open` 新拿一个文件会话，断了浏览器自己重连、留在原来的目录
+    /// （`FileBrowserModel.connect(name:readOnly:opening:)`）。建好后调 `startProvider()`。
+    init(provider hostID: UUID, readOnly: Bool, open: @escaping @MainActor () async throws -> any SFTPProviding) {
+        remoteMac = nil
+        browser = FileBrowserModel(sortOptions: Self.sortOptions, resolvesOwnerNames: false)
+        providerSource = (readOnly, open)
+        started = true     // 误触的 `start(profile:…)` 不会去建 SSH 连接
+    }
+
+    func startProvider() {
+        guard let providerSource, !closed else { return }
+        let browser = browser
+        connectTask = Task {
+            await browser.connect(name: "provider", readOnly: providerSource.readOnly, opening: providerSource.open)
+        }
     }
 
     /// 体验主机：文件落在内存里的模拟文件系统上，不建任何连接。建好后调 `startDemo()` 列第一屏。
@@ -217,6 +236,12 @@ final class MobileSFTPController {
 
     /// 失败后重连（失败页「重试」）；只有处于失败态时才生效。
     func restart() {
+        if providerSource != nil {
+            guard case .failed = state else { return }
+            browser.clearTransientError()
+            startProvider()
+            return
+        }
         if remoteMac != nil {
             guard case .failed = state else { return }
             browser.clearTransientError()

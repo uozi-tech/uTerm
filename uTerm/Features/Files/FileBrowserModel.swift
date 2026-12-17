@@ -280,11 +280,16 @@ final class FileBrowserModel {
     /// 失败态是建连时「重试也不会好」的那种（凭据被拒、主机密钥被拒、握手不成——`SSHTransportFailure.isPermanentConnectFailure`）：
     /// 看门狗不再自动重试（否则每次心跳都再登录失败一次，可能触发服务器的 fail2ban / pam_faillock），等用户自己点重试。
     @ObservationIgnored private(set) var failureNeedsUser = false
+    /// 目标只读（Provider 的 `view` 权限：改动一律答「权限被拒」，协议第 11 节）。
+    @ObservationIgnored private(set) var isReadOnly = false
 
+    /// 怎么（重新）建连。SSH 主机由 `sftpConnector` 按主机建；Provider 的目标由调用方给（`connect(name:opening:)`）。
     private struct ConnectionRequest {
-        let profile: ServerProfile
-        let modelContainer: ModelContainer
-        let hostKeyRelay: HostKeyChallengeRelay
+        /// SSH 主机；Provider 的目标没有。
+        let profile: ServerProfile?
+        /// 计时日志里的目标名。
+        let timingTarget: String
+        let open: @MainActor () async throws -> any SFTPProviding
     }
 
     /// 供 FilePreviewModel 共享同一 SFTP 通道（避免一个 workspace 开两个 channel）。
@@ -353,9 +358,21 @@ final class FileBrowserModel {
         // 注册到看门狗：系统唤醒 / 网络恢复后主动探测，半死连接不再静默挂着。
         ConnectionWatchdog.shared.register(self)
         isDisposed = false
-        lastConnectionRequest = ConnectionRequest(
-            profile: profile, modelContainer: modelContainer,
-            hostKeyRelay: relay ?? hostKeyRelay)
+        let connector = sftpConnector, relay = relay ?? hostKeyRelay
+        lastConnectionRequest = ConnectionRequest(profile: profile, timingTarget: profile.timingTarget) {
+            try await connector(profile, modelContainer, relay)
+        }
+        await connectUsingLastRequest(force: false, initialPath: nil)
+    }
+
+    /// 连一个不是 SSH 主机的文件来源（Provider 的目标）：每次建连（第一次、断了重连、失败页重试、看门狗判死）都调
+    /// `open` 新拿一个会话，重连照样留在原来的目录。`readOnly`：目标只读（Provider 的 `view` 权限），改动被拒时这样说明。
+    func connect(name: String, readOnly: Bool = false,
+                 opening open: @escaping @MainActor () async throws -> any SFTPProviding) async {
+        ConnectionWatchdog.shared.register(self)
+        isDisposed = false
+        isReadOnly = readOnly
+        lastConnectionRequest = ConnectionRequest(profile: nil, timingTarget: name, open: open)
         await connectUsingLastRequest(force: false, initialPath: nil)
     }
 
@@ -378,11 +395,10 @@ final class FileBrowserModel {
                 state = .idle
             }
         }
-        let timeline = ConnectTimeline(kind: "sftp", target: request.profile.timingTarget)
+        let timeline = ConnectTimeline(kind: "sftp", target: request.timingTarget)
         await ConnectTimeline.$current.withValue(timeline) {
             do {
-                let session = try await sftpConnector(
-                    request.profile, request.modelContainer, request.hostKeyRelay)
+                let session = try await request.open()
                 // 建连期间被 `dispose()` / 新一次建连取代：这条会话没人要了，关掉而不是挂在那里。
                 guard connectGeneration == attempt else {
                     timeline.finish("superseded")
@@ -739,7 +755,7 @@ final class FileBrowserModel {
     /// - Parameter reconnect: 调用方已经刷新过（如删除收尾）时传 false，免得重复列目录。
     func report(_ error: Error, action: String, reconnect: Bool = true) {
         guard !isDisposed else { return }   // 已关闭：晚到的失败没人看
-        let message = String(localized: "\(action)失败：\(FriendlyError.describe(error))",
+        let message = String(localized: "\(action)失败：\(describeFailure(error))",
                              comment: "操作失败提示：第一个是操作名（上传、重命名…），第二个是原因")
         guard reconnect, Self.isRecoverableTransportError(error) else {
             transientError = message
@@ -862,6 +878,10 @@ final class FileBrowserModel {
             removeTransfer(id)
         } catch {
             finishTransfer(id, status: .failed)
+            // 只读的目标：传输行上只有「失败」，原因要说出来，不然像是网络问题。
+            if isReadOnly, AgentHistoryMissingPath.isPermissionDenied(error) {
+                transientError = String(localized: "上传失败：\(describeFailure(error))")
+            }
         }
         contexts[id]?.cancel = nil
         pumpQueue()
@@ -1125,6 +1145,14 @@ final class FileBrowserModel {
     private static func isFailed(_ state: State) -> Bool {
         if case .failed = state { return true }
         return false
+    }
+
+    /// 操作失败的原因。只读的目标上「权限被拒」就是因为只读，直说。
+    private func describeFailure(_ error: Error) -> String {
+        if isReadOnly, AgentHistoryMissingPath.isPermissionDenied(error) {
+            return String(localized: "这个目标是只读的。")
+        }
+        return FriendlyError.describe(error)
     }
 
     /// 传输层失败（连接已死）→ 走自动重连；应用层错误（权限等）→ 原样报错。

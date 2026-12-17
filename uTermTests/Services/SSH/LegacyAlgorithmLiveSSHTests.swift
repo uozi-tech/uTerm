@@ -109,7 +109,7 @@ final class LegacyAlgorithmLiveSSHTests: XCTestCase {
                                       container: container)
         let sink = HostKeyChallengeSink()
         do {
-            _ = try await ControlConnectionPool.liveConnect(spec, sink: sink)()
+            _ = try await ControlConnectionPool.liveConnect(spec.ssh!, sink: sink)()
             XCTFail("应当失败")
         } catch {
             let mapped = ControlConnectionPool.mapConnectError(error, sink: sink)

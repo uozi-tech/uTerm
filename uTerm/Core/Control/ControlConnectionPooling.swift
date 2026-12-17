@@ -7,19 +7,20 @@ import SwiftData
 /// `ServerProfile` + 钥匙串解析出来（`SSHAuthResolver.resolveForConnect`），之后连接闭包只捕获
 /// 这些值，不捕获任何 MainActor 隔离状态 —— 与 `WorkspaceCommandExecutorFactory.make`
 /// 的做法一致。
+///
+/// 两种走法（`route`）：用户保存的 SSH 主机，或 Provider 的一个目标（终端、文件、命令都经 `ProviderShell`）。
+/// 连接池只按 `id` 持有、回收，不关心走的是哪一种；建连由 `Connector` 按走法分开做。
 nonisolated struct HostConnectionSpec: Sendable {
-    /// `ServerProfile.id`。连接池按它做键。
+    /// `ServerProfile.id`，或 Provider 目标的 `ProviderHostID`。连接池按它做键。
     let id: UUID
-    /// 主机档案名（日志 / `ping.openHosts` 用）。
+    /// 主机档案名 / 目标名（日志 / `ping.openHosts` 用）。
     let name: String
-    /// host / port / 跳板机端点。
-    let profile: SSHConnection.ProfileSnapshot
-    let auth: ResolvedAuth
-    /// 跳板机的认证材料；无跳板机为 nil。
-    let jumpAuth: ResolvedAuth?
-    /// 建连闭包在池 actor 里构造 `HostKeyVerifier(modelContainer:)` 要用它。
-    /// `ModelContainer` 是 `Sendable`，可以跨隔离域带；`ModelContext` 不是，绝不能带。
-    let container: ModelContainer
+    let route: Route
+
+    nonisolated enum Route: Sendable {
+        case ssh(SSHHostRoute)
+        case provider(ProviderHostRoute)
+    }
 
     init(
         id: UUID,
@@ -31,10 +32,25 @@ nonisolated struct HostConnectionSpec: Sendable {
     ) {
         self.id = id
         self.name = name
-        self.profile = profile
-        self.auth = auth
-        self.jumpAuth = jumpAuth
-        self.container = container
+        route = .ssh(SSHHostRoute(profile: profile, auth: auth, jumpAuth: jumpAuth, container: container))
+    }
+
+    init(id: UUID, name: String, provider: ProviderHostRoute) {
+        self.id = id
+        self.name = name
+        route = .provider(provider)
+    }
+
+    /// SSH 主机的建连输入；Provider 目标为 nil。
+    var ssh: SSHHostRoute? {
+        if case .ssh(let ssh) = route { return ssh }
+        return nil
+    }
+
+    /// 这台主机最多同时开几条 SFTP 会话：SSH 主机由池子的上限说了算，Provider 目标按协议保证的路数（第 11 节）。
+    var maxSFTPChannels: Int? {
+        if case .provider(let provider) = route { return provider.maxSFTPChannels }
+        return nil
     }
 
     /// **仅测试**用的钥匙串注入点：非 nil 时替代真实的 `KeychainStore`。
@@ -75,6 +91,30 @@ nonisolated struct HostConnectionSpec: Sendable {
     }
 }
 
+/// SSH 主机的建连输入。
+nonisolated struct SSHHostRoute: Sendable {
+    /// host / port / 跳板机端点。
+    let profile: SSHConnection.ProfileSnapshot
+    let auth: ResolvedAuth
+    /// 跳板机的认证材料；无跳板机为 nil。
+    let jumpAuth: ResolvedAuth?
+    /// 建连闭包在池 actor 里构造 `HostKeyVerifier(modelContainer:)` 要用它。
+    /// `ModelContainer` 是 `Sendable`，可以跨隔离域带；`ModelContext` 不是，绝不能带。
+    let container: ModelContainer
+}
+
+/// Provider 目标的建连输入。
+nonisolated struct ProviderHostRoute: Sendable {
+    /// 协议第 11 节：同一份凭据至少能同时开 4 条文件通道。界面上的文件浏览器也用同一份凭据，
+    /// 撞上上限（429）时传输少开几条继续（`ControlConnectError.channelLimit`）。
+    static let maxSFTPChannels = 4
+
+    /// 每次用之前现取：目录可能已经换了一个（重新授权、目标的通道变了），也可能目标已经不在了
+    /// （这时抛 `ControlConnectError`）。连接池里握着的命令通道因此不会一直用着一个关掉了的。
+    let shell: @Sendable () async throws -> ProviderShell
+    var maxSFTPChannels = ProviderHostRoute.maxSFTPChannels
+}
+
 /// 连接池建连失败的分类。三种主机密钥状态各自带指纹，供 handler 翻成
 /// `host_key_unknown` / `host_key_changed` 并把指纹回给 CLI。
 nonisolated enum ControlConnectError: Error, Sendable {
@@ -99,6 +139,11 @@ nonisolated enum ControlConnectError: Error, Sendable {
     /// 单独一个 case 而不是塞进 `connectFailed`：网络、认证、主机密钥全都没问题，
     /// 报成「连接失败」会让人 / 模型去查根本不存在的网络故障。重试一次就好。
     case released(String)
+    /// Provider 目标同时开的通道数满了（协议 6.6 的 429 / 4429）。比 `released` 多一层意思：再开一条也一样，
+    /// 所以并行传输不再为它多借，已借到的照常传完（少开几条继续）；一条都没借到时整体回 `server_busy`。
+    case channelLimit(String)
+    /// 用户在本机验证（打开 Provider 目标之前的生物识别 / 密码）里取消了，或没通过。不重试，先问用户。
+    case localConfirmDenied
 }
 
 extension ControlConnectError {
@@ -111,7 +156,8 @@ extension ControlConnectError {
         case .authFailed: return .auth_failed
         case .weakAlgorithms: return .weak_algorithms
         // 「稍后重试」语义，回 `server_busy` —— 客户端对这个码有退避重试。
-        case .released: return .server_busy
+        case .released, .channelLimit: return .server_busy
+        case .localConfirmDenied: return .authorization_denied
         }
     }
 
@@ -132,6 +178,10 @@ extension ControlConnectError {
                 : String(localized: "主机「\(host)」（\(refusal.address)）以前用更安全的连接方式，这次要改用较旧、安全性较低的连接方式（SHA-1）才能连上。命令行不会替用户放行：请让用户在 uTerm 里连接这台主机一次，看过提示后选「仍然连接」，再重试。")
         case .released(let reason):
             return String(localized: "「\(host)」的连接在建立过程中被释放（\(reason)），请重试。")
+        case .channelLimit(let reason):
+            return String(localized: "「\(host)」同时打开的连接数已达上限（\(reason)），请稍后重试。")
+        case .localConfirmDenied:
+            return String(localized: "打开「\(host)」之前要在这台 Mac 上验证身份，验证被取消或没有通过。不要自动重试，先问用户。")
         }
     }
 
@@ -139,8 +189,16 @@ extension ControlConnectError {
     var isRetryableBorrowFailure: Bool {
         switch self {
         case .connectFailed, .released: return true
-        case .authFailed, .connectRejected, .hostKeyUnknown, .hostKeyChanged, .weakAlgorithms: return false
+        case .authFailed, .connectRejected, .hostKeyUnknown, .hostKeyChanged, .weakAlgorithms, .channelLimit,
+             .localConfirmDenied:
+            return false
         }
+    }
+
+    /// 别的通道再去借也只会同样失败：整次传输就此停下。`channelLimit` 不算——已经借到的照常传。
+    var stopsTransfer: Bool {
+        if case .channelLimit = self { return false }
+        return !isRetryableBorrowFailure
     }
 
     /// 主机密钥两态里的指纹（其余为 nil）。
@@ -197,9 +255,14 @@ nonisolated protocol ControlExecChannel: Sendable {
         onOutput: @escaping @Sendable (Data) -> Void
     ) async throws
     func close() async
+    /// 用通道自己的原语终止一条正在跑的命令的进程组（参数是包装首行报出来的 pid）。nil = 没有这样的原语，
+    /// 看门狗另开一条 exec 跑 `kill`（SSH：sshd 给每个 exec 会话 `setsid()`，pid 就是组号）。
+    var groupTerminator: (@Sendable (Int32) async -> Void)? { get }
 }
 
 extension ControlExecChannel {
+    nonisolated var groupTerminator: (@Sendable (Int32) async -> Void)? { nil }
+
     /// 只会整段返回的通道（测试替身）：跑完一次性交付。
     func execStreaming(_ command: String, onOutput: @escaping @Sendable (Data) -> Void) async throws {
         onOutput(Data(try await exec(command).utf8))

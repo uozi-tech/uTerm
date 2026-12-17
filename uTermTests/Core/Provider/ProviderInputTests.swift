@@ -90,8 +90,8 @@ final class ProviderInputTests: XCTestCase {
         -> (ProviderInputChannel, ProviderTestMailbox<ProviderInputState>, ProviderFakeConnector, ProviderFakeBroker) {
         let states = ProviderTestMailbox<ProviderInputState>()
         let connector = ProviderFakeConnector(steps)
-        let lease = ProviderSessionLease(broker: broker, targetID: "vm_1", wantsInput: true)
-        let channel = ProviderInputChannel(lease: lease, connector: connector, onState: { states.put($0) }, sleep: providerTestSleep)
+        let lease = ProviderSessionLease(broker: broker, targetID: "vm_1", channels: [.screen, .input])
+        let channel = ProviderInputChannel(lease: lease, opener: ProviderRouter(lease: lease, connector: connector), onState: { states.put($0) }, sleep: providerTestSleep)
         let task = Task { await channel.run() }
         addTeardownBlock {
             await channel.shutdown()

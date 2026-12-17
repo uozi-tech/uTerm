@@ -646,9 +646,8 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
     private static func buildReplay(_ source: OpaquePointer, snapshot: Data, continuationBytes: Int, unwrap: Bool) throws -> Data {
         var out = Data()
         out.reserveCapacity(snapshot.count / 2 + 4096)
-        // CAN 结束接收端手上没走完的序列，RIS 清屏、清回滚、模式回默认；OSC 110–112 清掉程序设过的前景 / 背景 / 光标色
-        //（RIS 只复位调色板）。
-        out.append(contentsOf: Array("\u{18}\u{1B}c\u{1B}]110\u{07}\u{1B}]111\u{07}\u{1B}]112\u{07}".utf8))
+        // 先把接收端复位干净（`TerminalReset`）。
+        out.append(TerminalReset.bytes)
 
         let title = string(source, GHOSTTY_TERMINAL_DATA_TITLE)
         if !title.isEmpty {

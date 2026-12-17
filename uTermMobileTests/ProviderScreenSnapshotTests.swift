@@ -23,9 +23,10 @@ final class ProviderScreenSnapshotTests: XCTestCase {
     }
 
     private static func target(_ name: String, kind: String = "mac", group: String? = nil, detail: String? = nil,
-                               privilege: String = "control", ready: Bool = true) -> [String: Any] {
+                               privilege: String = "control", ready: Bool = true,
+                               features: [String] = ["screen", "pointer"]) -> [String: Any] {
         var target: [String: Any] = [
-            "id": name, "kind": kind, "name": name, "privilege": privilege, "features": ["screen", "pointer"],
+            "id": name, "kind": kind, "name": name, "privilege": privilege, "features": features,
             "availability": ready ? ["state": "ready"] : ["state": "unavailable", "code": "not_ready", "reason": "booting"],
         ]
         target["group"] = group
@@ -44,11 +45,16 @@ final class ProviderScreenSnapshotTests: XCTestCase {
             refreshToken: "rt-0", refreshTokenExpiresAt: Date().addingTimeInterval(86400), accountName: "me"),
             for: account.id)
         let body = try JSONSerialization.data(withJSONObject: ["revision": "r1", "targets": [
-            Self.target("Studio", group: "Build", detail: "macOS 27.2 · M4 Max"),
+            Self.target("Studio", group: "Build", detail: "macOS 27.2 · M4 Max",
+                        features: ["screen", "pointer", "terminal", "files"]),
             Self.target("Mac mini", group: "Build", privilege: "view"),
             Self.target("iPhone 17 Pro", kind: "ios-vm", group: "Test devices", detail: "iOS 27.1"),
             Self.target("iPhone Air", kind: "ios-vm", group: "Test devices", ready: false),
             Self.target("Render node 03"),
+            Self.target("ci-runner-arm64-ubuntu-noble-build-cache-primary-07", kind: "host", group: "CI",
+                        detail: "Ubuntu 24.04 · aarch64", features: ["terminal", "files", "exec"]),
+            Self.target("artifact-store", kind: "host", privilege: "view", features: ["files"]),
+            Self.target("db-replica", kind: "host", ready: false, features: ["terminal", "files"]),
         ]])
         let name = "uTerm.tests.provider-screen-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
@@ -65,14 +71,20 @@ final class ProviderScreenSnapshotTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let directory = try await filledDirectory()
-        XCTAssertEqual(directory.sections.first?.rows.count, 5)
-        for (name, size) in [("ios-provider-phone", CGSize(width: 393, height: 780)),
-                             ("ios-provider-wide", CGSize(width: 820, height: 700))] {
+        XCTAssertEqual(directory.sections.first?.rows.count, 8)
+        for (name, size) in [("ios-provider-phone", CGSize(width: 393, height: 1180)),
+                             ("ios-provider-wide", CGSize(width: 820, height: 900))] {
             try await shoot(name, size: size, into: dir) {
                 ProviderScreen()
                     .environment(directory)
                     .environment(MobileStore())
             }
+        }
+        try await shoot("ios-provider-phone-rtl", size: CGSize(width: 393, height: 1180), into: dir) {
+            ProviderScreen()
+                .environment(directory)
+                .environment(MobileStore())
+                .environment(\.layoutDirection, .rightToLeft)
         }
         print("PROVIDER_SHOTS_DIR=\(dir.path)")
     }

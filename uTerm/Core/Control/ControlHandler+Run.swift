@@ -39,32 +39,34 @@ extension ControlHandler {
         _ request: ControlRequest,
         _ deps: Dependencies
     ) async throws -> ControlResponse {
-        let profile = try resolveHost(request.host ?? "")
-        try requireExecCapable(profile, action: .run)
+        let host = try await resolveHost(request.host ?? "")
+        try requireCapable(host, action: .run)
         let command = try Self.commandText(request)
         let limits = Self.limits(request)
         var sudo: ControlSudo.Mode?
         if request.sudo == true {
+            let profile = try sshProfile(host, for: .sudo)
             try requireSudoGrant(profile, deps)
             sudo = try sudoMode(for: profile).get()
         }
+        let name = host.name
 
         let spec: HostConnectionSpec
         do {
-            spec = try HostConnectionSpec.resolve(profile: profile, container: deps.modelContainer)
+            spec = try await connectionSpec(for: host, entry: .terminal, deps)
         } catch let error as ControlConnectError {
-            return response(for: error, id: request.id, host: profile.name)
+            return response(for: error, id: request.id, host: name)
         }
 
         let outcome = await Self.execute(
-            target: RunTarget(spec: spec, name: profile.name, sudo: sudo),
+            target: RunTarget(spec: spec, name: name, sudo: sudo),
             command: command,
             limits: limits,
             pool: deps.pool
         )
 
         if let connectError = outcome.connectError {
-            var failure = response(for: connectError, id: request.id, host: profile.name)
+            var failure = response(for: connectError, id: request.id, host: name)
             failure.results = [outcome.result]
             return failure
         }
@@ -82,14 +84,14 @@ extension ControlHandler {
             return .failure(
                 id: request.id,
                 code: ControlErrorCode(rawValue: raw) ?? .operation_failed,
-                message: outcome.result.errorMessage ?? String(localized: "在「\(profile.name)」上执行失败"),
+                message: outcome.result.errorMessage ?? String(localized: "在「\(name)」上执行失败"),
                 results: [outcome.result]
             )
         }
         let exitText = outcome.result.exitCode.map(String.init) ?? String(localized: "未知", comment: "退出码未知")
         return .success(
             id: request.id,
-            message: String(localized: "在「\(profile.name)」上执行完成，退出码 \(exitText)"),
+            message: String(localized: "在「\(name)」上执行完成，退出码 \(exitText)"),
             result: outcome.result
         )
     }
@@ -111,7 +113,7 @@ extension ControlHandler {
         let limits = Self.limits(request)
         // 主机解析失败**整条拒绝**，不做部分执行 —— 名字打错时半数机器已经跑了命令
         // 是最难收拾的局面。认证解析失败则只算该台失败（那是连接问题，不是指错机器）。
-        let prepared = try prepareTargets(needles, action: .runMany, sudo: request.sudo == true, deps)
+        let prepared = try await prepareTargets(needles, action: .runMany, sudo: request.sudo == true, deps)
 
         let results = await Self.runAll(
             prepared.targets, command: command, limits: limits, pool: deps.pool)
@@ -199,10 +201,10 @@ extension ControlHandler {
         let merged: Int
         let sudo = request.sudo == true
         if overrides.isEmpty {
-            prepared = preparedTargets(forServerIDs: command.serverIDs, action: .quickRun, sudo: sudo, deps)
+            prepared = await preparedTargets(forServerIDs: command.serverIDs, action: .quickRun, sudo: sudo, deps)
             merged = command.serverIDs.count - prepared.count
         } else {
-            let resolved = try prepareTargets(overrides, action: .quickRun, sudo: sudo, deps)
+            let resolved = try await prepareTargets(overrides, action: .quickRun, sudo: sudo, deps)
             prepared = resolved.targets
             merged = resolved.merged
         }
@@ -340,22 +342,22 @@ extension ControlHandler {
         action: ControlAction,
         sudo: Bool = false,
         _ deps: Dependencies
-    ) throws(ControlFailure) -> (targets: [PreparedTarget], merged: Int) {
-        let profiles = sortedProfiles(deps)
-        var resolved: [ServerProfile] = []
+    ) async throws(ControlFailure) -> (targets: [PreparedTarget], merged: Int) {
+        var resolved: [ControlHost] = []
         var seen = Set<UUID>()
         var merged = 0
-        for needle in needles {
-            let profile = try resolveHost(needle, in: profiles, deps)
-            try requireExecCapable(profile, action: action)
-            if sudo { try requireSudoGrant(profile, deps) }
-            guard seen.insert(profile.id).inserted else {
+        for host in try await resolveHosts(needles, deps) {
+            try requireCapable(host, action: action)
+            if sudo { try requireSudoGrant(sshProfile(host, for: .sudo), deps) }
+            guard seen.insert(host.id).inserted else {
                 merged += 1
                 continue
             }
-            resolved.append(profile)
+            resolved.append(host)
         }
-        return (resolved.map { preparedTarget($0, sudo: sudo, deps) }, merged)
+        var targets: [PreparedTarget] = []
+        for host in resolved { targets.append(await preparedTarget(host, sudo: sudo, deps)) }
+        return (targets, merged)
     }
 
     /// 快捷命令自带的绑定：档案已删 / 仅 SFTP 的主机各自记一条失败，不拖垮整批
@@ -365,75 +367,62 @@ extension ControlHandler {
         action: ControlAction,
         sudo: Bool = false,
         _ deps: Dependencies
-    ) -> [PreparedTarget] {
-        let profiles = sortedProfiles(deps)
-        var byID: [UUID: ServerProfile] = [:]
-        for profile in profiles { byID[profile.id] = profile }
+    ) async -> [PreparedTarget] {
+        var byID: [UUID: ControlHost] = [:]
+        for host in hostCatalog(deps).hosts { byID[host.id] = host }
         var seen = Set<UUID>()
-        return ids.filter { seen.insert($0).inserted }.map { id in
-            guard let profile = byID[id] else {
-                return PreparedTarget(
+        var targets: [PreparedTarget] = []
+        for id in ids where seen.insert(id).inserted {
+            guard let host = byID[id] else {
+                targets.append(PreparedTarget(
                     hostID: id,
                     hostName: id.uuidString,
                     endpoint: "",
                     target: nil,
                     failure: (.host_not_found, String(localized: "主机档案已不存在（\(id.uuidString)）"))
-                )
+                ))
+                continue
             }
-            if action.requiresExecCapableHost, profile.sftpOnly {
-                return PreparedTarget(
-                    hostID: id,
-                    hostName: profile.name,
-                    endpoint: Self.endpoint(profile),
-                    target: nil,
-                    failure: (.host_sftp_only, String(localized: "主机「\(profile.name)」被标记为仅 SFTP，不允许执行命令"))
-                )
+            do throws(ControlFailure) {
+                try requireCapable(host, action: action)
+            } catch {
+                targets.append(PreparedTarget(hostID: id, hostName: host.name, endpoint: Self.endpoint(host),
+                                              target: nil, failure: (error.code, error.message)))
+                continue
             }
-            return preparedTarget(profile, sudo: sudo, deps)
+            targets.append(await preparedTarget(host, sudo: sudo, deps))
         }
+        return targets
     }
 
-    private func preparedTarget(_ profile: ServerProfile, sudo: Bool = false, _ deps: Dependencies) -> PreparedTarget {
+    private func preparedTarget(_ host: ControlHost, sudo: Bool = false, _ deps: Dependencies) async -> PreparedTarget {
+        func failed(_ code: ControlErrorCode, _ message: String) -> PreparedTarget {
+            PreparedTarget(hostID: host.id, hostName: host.name, endpoint: Self.endpoint(host), target: nil,
+                           failure: (code, message))
+        }
         var mode: ControlSudo.Mode?
         if sudo {
             do throws(ControlFailure) {
+                let profile = try sshProfile(host, for: .sudo)
                 try requireSudoGrant(profile, deps)
                 mode = try sudoMode(for: profile).get()
             } catch {
-                return PreparedTarget(
-                    hostID: profile.id,
-                    hostName: profile.name,
-                    endpoint: Self.endpoint(profile),
-                    target: nil,
-                    failure: (error.code, error.message)
-                )
+                return failed(error.code, error.message)
             }
         }
         do {
-            let spec = try HostConnectionSpec.resolve(profile: profile, container: deps.modelContainer)
+            let spec = try await connectionSpec(for: host, entry: .terminal, deps)
             return PreparedTarget(
-                hostID: profile.id,
-                hostName: profile.name,
-                endpoint: Self.endpoint(profile),
-                target: RunTarget(spec: spec, name: profile.name, sudo: mode),
+                hostID: host.id,
+                hostName: host.name,
+                endpoint: Self.endpoint(host),
+                target: RunTarget(spec: spec, name: host.name, sudo: mode),
                 failure: nil
             )
         } catch let error as ControlConnectError {
-            return PreparedTarget(
-                hostID: profile.id,
-                hostName: profile.name,
-                endpoint: Self.endpoint(profile),
-                target: nil,
-                failure: (error.code, error.message(host: profile.name))
-            )
+            return failed(error.code, error.message(host: host.name))
         } catch {
-            return PreparedTarget(
-                hostID: profile.id,
-                hostName: profile.name,
-                endpoint: Self.endpoint(profile),
-                target: nil,
-                failure: (.auth_failed, FriendlyError.describe(error))
-            )
+            return failed(.auth_failed, FriendlyError.describe(error))
         }
     }
 
@@ -484,8 +473,14 @@ extension ControlHandler {
         }
     }
 
-    private nonisolated static func endpoint(_ profile: ServerProfile) -> String {
-        "\(profile.username)@\(profile.host):\(profile.port)"
+    private static func endpoint(_ host: ControlHost) -> String {
+        switch host {
+        case .ssh(let profile):
+            return "\(profile.username)@\(profile.host):\(profile.port)"
+        case .provider(let target):
+            // 执行日志里的「连到哪」：Provider 的地址，不出现目标的内部编号。
+            return target.account.host
+        }
     }
 
     // MARK: - 执行

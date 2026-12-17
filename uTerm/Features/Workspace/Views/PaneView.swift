@@ -31,6 +31,8 @@ struct PaneView: View {
     let onLoadMarkdownImage: MarkdownBufferImageLoader
 
     @Environment(\.modelContext) private var modelContext
+    /// Provider 目标的终端按主机编号查它（终端窗口注入；工作区窗口里没有 Provider 的终端）。
+    @Environment(ProviderDirectory.self) private var providers: ProviderDirectory?
 
     var body: some View {
         content
@@ -68,6 +70,7 @@ struct PaneView: View {
             case .connected:
                 RemoteControlledTerminal(session: pane.session)
                     .environment(\.layoutDirection, .leftToRight)
+                    .overlay(alignment: .top) { TerminalReconnectBanner(status: pane.reconnect) }
             case .failed(let message):
                 stateView(systemImage: "exclamationmark.triangle",
                           title: String(localized: "连接失败"), detail: message,
@@ -81,7 +84,9 @@ struct PaneView: View {
     }
 
     private func connect() async {
-        if let profile {
+        if pane.isProviderTerminal {
+            await pane.connect(provider: providers)
+        } else if let profile {
             await pane.connect(profile: profile, modelContainer: modelContext.container)
         } else if profileCount == 0 {
             // ServerProfile 还没被 @Query 载入（store 打开 / CloudKit 同步的瞬态）。
@@ -104,7 +109,7 @@ struct PaneView: View {
                 Text(detail).font(.caption).foregroundStyle(UD.text3)
                     .multilineTextAlignment(.center).textSelection(.enabled)
             }
-            if profile != nil {
+            if profile != nil || pane.isProviderTerminal {
                 UDButton(title: action) { Task { await connect() } }
             }
         }

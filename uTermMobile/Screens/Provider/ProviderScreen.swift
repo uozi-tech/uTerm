@@ -1,14 +1,15 @@
 import SwiftUI
 
 /// Provider 标签栈里往下推的页。
-enum ProviderRoute: Hashable {
+enum ProviderScreenRoute: Hashable {
     /// 管理页（`ProviderSettingsScreen`）：已添加的、添加新的、本机验证。从添加链接进来时带着要添加的地址。
     case manage(MProviderLinkRequest?)
 }
 
 /// Provider 标签：每个添加过的 Provider 一组，它给的每个目标一张卡片（卡片样式同主机页）。
-/// 能打开的点了先过订阅门禁与本机验证，再用远程桌面的全屏页打开（`MobileStore.openProviderViewer`）；
-/// 打不开的（不可用、账户还没授权、需要更新的 uTerm）变灰、点了没反应。
+/// 点卡片打开第一个入口（`ProviderTarget.entryPoints`）：有画面用远程桌面的全屏页打开（`MobileStore.openProviderViewer`），
+/// 没有画面开终端标签，再没有开文件标签（`MobileStore.openProviderEntry`）。终端、文件在卡片尾部各有一个图标按钮，
+/// 长按列出全部入口。都先过订阅门禁与本机验证。打不开的（不可用、账户还没授权、需要更新的 uTerm）变灰、点了没反应。
 struct ProviderScreen: View {
     /// 可选：样式画廊、探针等直接挂外壳的地方不注入它，那时按还没添加任何 Provider 显示，也不给添加入口。
     @Environment(ProviderDirectory.self) private var injected: ProviderDirectory?
@@ -36,14 +37,14 @@ struct ProviderScreen: View {
                     sections(directory)
                 } else {
                     MEmptyState(icon: "display", title: String(localized: "还没有添加 Provider"),
-                                message: String(localized: "Provider 列出你可以远程查看和控制的 Mac 与 iOS 虚拟机。"),
+                                message: String(localized: "Provider 列出你可以远程使用的 Mac、iOS 虚拟机与主机：屏幕、终端和文件。"),
                                 actionTitle: injected == nil ? nil : String(localized: "添加 Provider"),
                                 action: injected == nil ? nil : { manage() })
                 }
             }
             .refreshable { await injected?.refresh(force: true) }
             // 登记在栈根（MScreen）上，不放进卡片网格里。
-            .navigationDestination(for: ProviderRoute.self) { route in
+            .navigationDestination(for: ProviderScreenRoute.self) { route in
                 switch route {
                 case .manage(let link): ProviderSettingsScreen(initialEndpoint: link?.endpoint)
                 }
@@ -62,7 +63,7 @@ struct ProviderScreen: View {
         .onChange(of: store.providerLink, initial: true) { _, link in
             guard let link, injected != nil else { return }
             store.providerLink = nil
-            path = NavigationPath([ProviderRoute.manage(link)])
+            path = NavigationPath([ProviderScreenRoute.manage(link)])
         }
     }
 
@@ -73,7 +74,7 @@ struct ProviderScreen: View {
     }
 
     private func manage() {
-        path.append(ProviderRoute.manage(nil))
+        path.append(ProviderScreenRoute.manage(nil))
     }
 
     // MARK: - 分组
@@ -93,7 +94,17 @@ struct ProviderScreen: View {
                 } else {
                     MCardGrid(lazy: false) {
                         ForEach(section.rows) { row in
-                            ProviderTargetCard(row: row, opening: opening == row.id) { open(row, directory: directory) }
+                            ProviderTargetCard(row: row, opening: opening == row.id) { entry in
+                                open(row, entry, directory: directory)
+                            }
+                            .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.card)) {
+                                ForEach(row.target.entryPoints, id: \.self) { entry in
+                                    Button { open(row, entry, directory: directory) } label: {
+                                        Label(entry.actionTitle, systemImage: entry.systemImage)
+                                    }
+                                    .disabled(!row.offers(entry))
+                                }
+                            }
                         }
                     }
                 }
@@ -117,8 +128,20 @@ struct ProviderScreen: View {
         }
     }
 
-    private func open(_ row: ProviderDirectory.Row, directory: ProviderDirectory) {
-        guard row.canOpen, opening == nil else { return }
+    /// `entry` 为 nil 是点了卡片：开第一个入口。
+    private func open(_ row: ProviderDirectory.Row, _ entry: ProviderEntryPoint? = nil, directory: ProviderDirectory) {
+        guard let entry = entry ?? row.primaryEntry, row.offers(entry), opening == nil else { return }
+        guard entry == .screen else {
+            store.openProviderEntry {
+                guard opening == nil else { return nil }
+                opening = row.id
+                defer { opening = nil }
+                guard await directory.confirmOpening(row.target, for: entry) else { return nil }
+                return MProviderEntryRequest(hostID: row.hostID, name: row.target.name, entry: entry,
+                                             readOnly: row.target.isReadOnly)
+            }
+            return
+        }
         store.openProviderViewer {
             // 订阅页买成功后会再跑一次：这时可能已经有一张在开了。
             guard opening == nil else { return nil }
@@ -138,11 +161,12 @@ struct ProviderScreen: View {
     }
 }
 
-/// 一个目标的卡片（同主机页 `HostCard` 的版式）：种类图标、名字、分组与说明，下面一行状态与「只能观看」。
+/// 一个目标的卡片（同主机页 `HostCard` 的版式）：种类图标、名字、分组与说明，尾部是终端、文件的图标按钮（有才放）。
 struct ProviderTargetCard: View {
     let row: ProviderDirectory.Row
     var opening = false
-    var onOpen: () -> Void
+    /// nil = 点了卡片本身（开第一个入口）。
+    var onOpen: (ProviderEntryPoint?) -> Void
 
     @Environment(\.mAccent) private var accent
     @Environment(\.mCardGridColumns) private var gridColumns
@@ -153,7 +177,8 @@ struct ProviderTargetCard: View {
         let tint = dimmed ? M.text3 : accent
         let large = dynamicTypeSize.isAccessibilitySize
         let caption = row.cardCaption
-        Button(action: onOpen) {
+        let quick = opening ? [] : row.quickEntries
+        Button { onOpen(nil) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: Self.symbol(for: row.target))
@@ -188,6 +213,9 @@ struct ProviderTargetCard: View {
                     Spacer(minLength: 4)
                     if opening {
                         ProgressView()
+                    } else if !quick.isEmpty {
+                        // 尾部按钮浮在上面（按钮不套在按钮里），这里给它们留出位置。
+                        Color.clear.frame(width: CGFloat(quick.count) * M.minTarget - 6, height: 1)
                     } else if row.canOpen {
                         MIcon(name: "chev", size: 14, color: M.text4, weight: .semibold)
                     }
@@ -204,11 +232,29 @@ struct ProviderTargetCard: View {
         .accessibilityElement(children: .combine)
         // 角标是给眼睛看的：读屏靠这一句知道可不可用。
         .accessibilityValue(Text(row.status))
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                ForEach(quick, id: \.self) { entry in
+                    Button { onOpen(entry) } label: {
+                        Image(systemName: entry.systemImage)
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(M.text3)
+                            .frame(width: M.minTarget, height: M.minTarget)
+                            .contentShape(Rectangle())
+                            .contentShape(.hoverEffect, Circle())
+                    }
+                    .buttonStyle(MPressStyle())
+                    .accessibilityLabel(Text(entry.actionTitle))
+                }
+            }
+            .padding(.trailing, 8)
+        }
     }
 
     nonisolated static func symbol(for target: ProviderTarget) -> String {
         switch target.knownKind {
         case .mac: "desktopcomputer"
+        case .host: "server.rack"
         case .iosVM: "iphone"
         case nil: "questionmark.square.dashed"
         }
@@ -254,7 +300,7 @@ private struct ProviderNoticeCard: View {
     let account = ProviderAccount(id: UUID(), baseURL: "https://example.com", name: "Lab", deviceID: "preview",
                                   tokenID: "preview", addedAt: .now)
     return ProviderTargetCard(row: ProviderDirectory.Row(account: account, entry: .init(target: target),
-                                                         status: "只能观看", canOpen: true)) {}
+                                                         status: "只能观看", canOpen: true)) { _ in }
         .padding()
         .background(M.canvas)
 }

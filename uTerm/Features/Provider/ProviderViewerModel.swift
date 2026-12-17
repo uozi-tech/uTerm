@@ -61,10 +61,13 @@ final class ProviderViewerModel {
     private(set) var notice: String?
     /// 最近量到的延迟与网络往返。约每秒换一次，界面不直接读它（经 `onChange` 交给远程桌面会话的读数）。
     @ObservationIgnored private(set) var measure: ProviderStreamMeasure?
+    /// 画面此刻走哪条路（链路的哪种走法，或 Provider 的网关）。和读数一样经 `onChange` 交出去。
+    @ObservationIgnored private(set) var route: ProviderRoute?
     /// 上面这些状态变了。把它接到远程桌面会话上的那一层（`ProviderDesktopSource`）靠它跟着变。
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
 
     private let lease: ProviderSessionLease
+    private let router: ProviderRouter
     private let stream: ProviderScreenStream
     private let channel: ProviderInputChannel?
     @ObservationIgnored private var pipeline: ProviderVideoPipeline!
@@ -80,18 +83,23 @@ final class ProviderViewerModel {
     /// 正在等自动解锁的应答。界面读 `canControl` 时要跟着它变，所以不忽略观察。
     private var unlocking = false
 
-    /// - Parameter broker: 这个目标所属账户的 `ProviderAccountClient`。
+    /// - Parameters:
+    ///   - broker: 这个目标所属账户的 `ProviderAccountClient`。
+    ///   - connector: 网关与 `relay-ws` 用的 WebSocket；`dialer` 是链路的另外几种走法，测试里换掉。
     init(target: ProviderTarget, broker: any ProviderSessionBroker,
-         connector: any ProviderSocketConnector = ProviderURLSessionConnector(), options: ProviderStreamOptions = .init()) {
+         connector: any ProviderSocketConnector = ProviderURLSessionConnector(), dialer: (any ProviderLinkDialer)? = nil,
+         options: ProviderStreamOptions = .init()) {
         self.target = target
         let wantsInput = target.acceptsInput
-        lease = ProviderSessionLease(broker: broker, targetID: target.id, wantsInput: wantsInput)
+        lease = ProviderSessionLease(broker: broker, targetID: target.id, channels: wantsInput ? [.screen, .input] : [.screen])
+        let router = ProviderRouter(lease: lease, connector: connector, dialer: dialer)
+        self.router = router
         // 两个通道的回调都要回到这个对象上，而它们在 init 里才建出来：先放一个转发口，建好之后再接上。
         let relay = Relay()
         let pipeline = ProviderVideoPipeline { event in await relay.event?(event) }
         self.pipeline = pipeline
-        stream = ProviderScreenStream(lease: lease, connector: connector, options: options, sink: pipeline)
-        channel = wantsInput ? ProviderInputChannel(lease: lease, connector: connector,
+        stream = ProviderScreenStream(lease: lease, opener: router, options: options, sink: pipeline)
+        channel = wantsInput ? ProviderInputChannel(lease: lease, opener: router,
                                                     onState: { state in await relay.input?(state) },
                                                     onRefusal: { message in await relay.refusal?(message) }) : nil
         if !wantsInput { input = .viewOnly }
@@ -133,12 +141,13 @@ final class ProviderViewerModel {
         self.tasks = []
         pipeline.setOutput(nil)
         onChange = nil
-        Task { [stream, channel, lease] in
+        Task { [stream, channel, lease, router] in
             // 留一拍让上面那条 `release` 发出去；连接断开时 Provider 自己也会放开。
             try? await Task.sleep(for: .milliseconds(80))
             await stream.shutdown()
             await channel?.shutdown()
             tasks.forEach { $0.cancel() }
+            await router.close()
             await lease.end()
         }
     }
@@ -240,6 +249,7 @@ final class ProviderViewerModel {
         case .streaming:
             phase = .streaming
             unlockIfNeeded()
+            noteRoute()
         case .reconnecting(_, let notice):
             phase = .reconnecting(detail: notice?.message)
         case .waitingForResume:
@@ -257,6 +267,16 @@ final class ProviderViewerModel {
         guard !closed else { return }
         input = state
         onChange?()
+    }
+
+    /// 每一路画面连上之后看一眼走的是哪条路：重连时可能换了（链路断了改走网关，或反过来）。
+    private func noteRoute() {
+        Task { [weak self, router] in
+            let route = await router.currentRoute()
+            guard let self, !self.closed, self.route != route else { return }
+            self.route = route
+            self.onChange?()
+        }
     }
 
     /// 第一帧到了之后试一次自动解锁（协议 5.4）。等应答期间不发输入，至多 10 秒。

@@ -34,10 +34,12 @@ nonisolated enum ProviderTargetKind: String, Sendable {
     case mac
     /// 一台 iOS 虚拟机，用直接触控操作。
     case iosVM = "ios-vm"
+    /// 一台没有画面的机器，只有终端、文件、命令（协议第 14 节）。
+    case host
 }
 
 nonisolated enum ProviderFeature: String, Sendable {
-    case screen, pointer, touch, keyboard, hardware, text, clipboard, unlock, rotate
+    case screen, pointer, touch, keyboard, hardware, text, clipboard, unlock, rotate, terminal, files, exec
 }
 
 nonisolated struct ProviderTarget: Codable, Equatable, Sendable, Identifiable {
@@ -105,26 +107,107 @@ nonisolated struct ProviderTokenPair: Codable, Equatable, Sendable {
 }
 
 nonisolated struct ProviderSessionGrant: Codable, Equatable, Sendable {
-    struct Screen: Codable, Equatable, Sendable {
-        var url: String
+    /// 允许开的一种通道。`url` 是 Provider 网关的地址；给了 `links` 时可以没有，这个通道就只能经链路开（协议 13.1）。
+    struct Channel: Codable, Equatable, Sendable {
+        var url: String?
     }
 
     struct Input: Codable, Equatable, Sendable {
-        var url: String
+        var url: String?
         var profile: String
     }
 
     var session: String
     var transport: String
     var privilege: String
-    var screen: Screen
+    /// 没有要画面时没有（协议 5.1）。
+    var screen: Channel?
     var input: Input?
+    var terminal: Channel?
+    var files: Channel?
+    var exec: Channel?
     /// 连接凭据。对客户端不透明，只原样作为 `Sec-WebSocket-Protocol` 提出；不进 URL、不进日志。
+    /// 一条 `url` 都没有时 Provider 可以不给（这里是空数组）。
     var subprotocols: [String]
     var expiresAt: Date
     var maxLifetimeSeconds: Int?
+    /// 经链路访问目标要的东西（协议 13.1）。只放内存。
+    var links: ProviderLinks?
 
     var isSupported: Bool { transport == ProviderProtocol.framedWebSocket }
+
+    /// 应答里有没有这种通道：有才允许开。
+    func offers(_ kind: ProviderChannelKind) -> Bool {
+        switch kind {
+        case .screen: screen != nil
+        case .input: input != nil
+        case .terminal: terminal != nil
+        case .files: files != nil
+        case .exec: exec != nil
+        }
+    }
+
+    /// 这种通道在 Provider 网关上的地址；只能经链路开时为 nil。
+    func url(for kind: ProviderChannelKind) -> URL? {
+        rawURL(for: kind).flatMap(URL.init(string:))
+    }
+
+    private func rawURL(for kind: ProviderChannelKind) -> String? {
+        switch kind {
+        case .screen: screen?.url
+        case .input: input?.url
+        case .terminal: terminal?.url
+        case .files: files?.url
+        case .exec: exec?.url
+        }
+    }
+
+    /// 按协议 5.1、13.1 核对：地址必须是 `wss`，有地址就要有凭据，每个给出的通道都要有一条能走的路。
+    /// 坏的 `links` 在解码时已经丢掉（`links` 为 nil），没了它又没有地址的通道就走不通，整份不收。
+    var isWellFormed: Bool {
+        let offered = ProviderChannelKind.allCases.filter(offers)
+        guard !offered.isEmpty else { return false }
+        var hasURL = false
+        for kind in offered {
+            if let raw = rawURL(for: kind) {
+                guard let url = URL(string: raw), Self.isSecure(url) else { return false }
+                hasURL = true
+            } else if links == nil {
+                return false
+            }
+        }
+        return !hasURL || !subprotocols.isEmpty
+    }
+
+    /// 凭据只在子协议里，所以地址必须是加密的那种；测试宿主里放行 `ws`，好连本机的假 Provider。
+    static func isSecure(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), url.host?.isEmpty == false else { return false }
+        return scheme == "wss" || (ProviderLocalState.isIsolated && scheme == "ws")
+    }
+}
+
+nonisolated extension ProviderSessionGrant {
+    private enum CodingKeys: String, CodingKey {
+        case session, transport, privilege, screen, input, terminal, files, exec, subprotocols, expiresAt,
+             maxLifetimeSeconds, links
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        session = try container.decode(String.self, forKey: .session)
+        transport = try container.decode(String.self, forKey: .transport)
+        privilege = try container.decode(String.self, forKey: .privilege)
+        screen = try container.decodeIfPresent(Channel.self, forKey: .screen)
+        input = try container.decodeIfPresent(Input.self, forKey: .input)
+        terminal = try container.decodeIfPresent(Channel.self, forKey: .terminal)
+        files = try container.decodeIfPresent(Channel.self, forKey: .files)
+        exec = try container.decodeIfPresent(Channel.self, forKey: .exec)
+        subprotocols = try container.decodeIfPresent([String].self, forKey: .subprotocols) ?? []
+        expiresAt = try container.decode(Date.self, forKey: .expiresAt)
+        maxLifetimeSeconds = try container.decodeIfPresent(Int.self, forKey: .maxLifetimeSeconds)
+        // 链路是可选的走法：`links` 坏了只是不走链路，不连累整份应答（有网关地址的通道照样能开）。
+        links = (try? container.decodeIfPresent(ProviderLinks.self, forKey: .links)) ?? nil
+    }
 }
 
 nonisolated enum ProviderInputProfile: String, Sendable {

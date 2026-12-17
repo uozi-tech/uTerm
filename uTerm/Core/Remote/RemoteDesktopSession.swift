@@ -136,6 +136,8 @@ final class RemoteDesktopSession {
     @ObservationIgnored private let external: (any RemoteDesktopExternalSource)?
     /// 外部画面源自己量出来的网络往返（毫秒），读数里的「网络」一项用它。nil = 没量，或不是外部画面源。
     private(set) var externalRoundTripMillis: Int?
+    /// 外部画面源走的哪条路（读数条上显示，「局域网」「中继」「网关」）。
+    private(set) var externalPathLabel: String?
     /// 外部画面源要告诉人的一句话（没能自动解锁、这样东西贴不过去）。界面接上后用自己的提示条显示。
     @ObservationIgnored var onNote: (@MainActor (String) -> Void)?
     /// 远端光标形状即时变更回调（供独立代理窗口零延迟同步指针形态，无需轮询）。
@@ -1905,6 +1907,12 @@ extension RemoteDesktopSession {
         guard !isStopped else { return }
         if latency != measured { latency = measured }
         if externalRoundTripMillis != roundTripMillis { externalRoundTripMillis = roundTripMillis }
+    }
+
+    /// 外部画面源走的路变了。
+    func externalRouted(_ label: String?) {
+        guard !isStopped, externalPathLabel != label else { return }
+        externalPathLabel = label
     }
 
     func externalNote(_ text: String) {

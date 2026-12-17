@@ -2,22 +2,24 @@ import Foundation
 
 /// 会话的四个请求（协议第 5 节）。`ProviderAccountClient` 是它的实现；测试里换成假的。
 nonisolated protocol ProviderSessionBroker: Sendable {
-    func openSession(targetID: String, wantsInput: Bool) async throws -> ProviderSessionGrant
+    func openSession(targetID: String, channels: [ProviderChannelKind]) async throws -> ProviderSessionGrant
     func renewSession(_ session: String) async throws -> ProviderSessionGrant
     func endSession(_ session: String) async
     func unlock(session: String) async throws -> ProviderUnlockResult
+    /// 打洞前交换地址（协议 13.5），返回端点的 SDP 属性行。
+    func exchangeICE(session: String, ticket: String, attempt: String, offer: String) async throws -> String
 }
 
 extension ProviderAccountClient: ProviderSessionBroker {}
 
-/// 一次查看的会话与它当前那份连接凭据。画面与输入两条通道都从这里拿凭据，续也只在这里做。
+/// 一次会话与它当前那份连接凭据。所有通道都从这里拿凭据（经 `ProviderRouter`），续也只在这里做。
 ///
 /// 续有两个作用：换一份新凭据，以及告诉 Provider 这次会话还在用。所以查看器开着、没有暂停时每过有效期的
 /// 三分之二续一次，手里总有一份能立刻重连的凭据；暂停在后台时不续，Provider 因此知道会话已经没人在看。
 actor ProviderSessionLease {
     private let broker: any ProviderSessionBroker
     private let targetID: String
-    private let wantsInput: Bool
+    private let channels: [ProviderChannelKind]
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
 
@@ -26,16 +28,18 @@ actor ProviderSessionLease {
     private var inFlight: Task<ProviderSessionGrant, Error>?
     private var keepAlive: Task<Void, Never>?
     private var ended = false
+    private var onRenewed: (@Sendable (ProviderSessionGrant) async -> Void)?
 
     /// 重连之前，凭据所剩不足这么久就先续。
     static let reconnectMargin: TimeInterval = 30
 
-    init(broker: any ProviderSessionBroker, targetID: String, wantsInput: Bool,
+    /// - Parameter channels: 要开的通道（协议 5.1 的 `want`）。
+    init(broker: any ProviderSessionBroker, targetID: String, channels: [ProviderChannelKind],
          now: @escaping @Sendable () -> Date = { Date() },
          sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.broker = broker
         self.targetID = targetID
-        self.wantsInput = wantsInput
+        self.channels = channels
         self.now = now
         self.sleep = sleep
     }
@@ -64,16 +68,18 @@ actor ProviderSessionLease {
     private func request() async throws -> ProviderSessionGrant {
         guard !ended else { throw ProviderError.canceled }
         let grant: ProviderSessionGrant
+        var renewed = false
         if let session = current?.session {
             do {
                 grant = try await broker.renewSession(session)
+                renewed = true
             } catch ProviderError.rejected(404, _, _, _) {
                 // 会话因为没有续已经结束（暂停在后台回来）：重新打开。
                 current = nil
-                grant = try await broker.openSession(targetID: targetID, wantsInput: wantsInput)
+                grant = try await broker.openSession(targetID: targetID, channels: channels)
             }
         } else {
-            grant = try await broker.openSession(targetID: targetID, wantsInput: wantsInput)
+            grant = try await broker.openSession(targetID: targetID, channels: channels)
         }
         guard !ended else {
             await broker.endSession(grant.session)
@@ -81,7 +87,15 @@ actor ProviderSessionLease {
         }
         current = grant
         issuedAt = now()
+        // 等它做完再返回：续到之后链路上的 `RENEW` 排在之后开的通道前面。
+        if renewed { await onRenewed?(grant) }
         return grant
+    }
+
+    /// 每次续到会话（按期续与重连前的续都算；重新打开不算，那是另一个会话）之后调。路由器靠它在活着的链路上
+    /// 发 `RENEW`（协议 13.4）。
+    func observeRenewals(_ handler: @escaping @Sendable (ProviderSessionGrant) async -> Void) {
+        onRenewed = handler
     }
 
     /// 开始或停止按期续。停下时不结束会话：回来时续得上就接着用，续不上（404）就重开。
@@ -110,6 +124,13 @@ actor ProviderSessionLease {
         guard let current, !ended else { return nil }
         let validity = current.expiresAt.timeIntervalSince(issuedAt)
         return max(1, issuedAt.addingTimeInterval(validity * 2 / 3).timeIntervalSince(now()))
+    }
+
+    /// 打洞前经 Provider 交换地址。用的是手里这份凭据所属的会话；`ticket` 由调用方给：拨号全程用同一对
+    /// ticket / secret，中途续到了新的也不换。
+    func exchangeICE(ticket: String, attempt: String, offer: String) async throws -> String {
+        guard let session = current?.session, !ended else { throw ProviderError.canceled }
+        return try await broker.exchangeICE(session: session, ticket: ticket, attempt: attempt, offer: offer)
     }
 
     func unlock() async throws -> ProviderUnlockResult {

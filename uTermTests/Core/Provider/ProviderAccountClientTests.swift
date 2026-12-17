@@ -221,7 +221,7 @@ final class ProviderAccountClientTests: XCTestCase {
                                                          client: ProviderTestFixture.client))
         func open() async -> ProviderError? {
             do {
-                _ = try await client.openSession(targetID: "mac_1", wantsInput: true)
+                _ = try await client.openSession(targetID: "mac_1", channels: [.screen, .input])
                 return nil
             } catch {
                 return error as? ProviderError

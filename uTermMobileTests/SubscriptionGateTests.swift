@@ -151,7 +151,12 @@ final class SubscriptionGateTests: XCTestCase {
 
 /// 不会被调到的会话请求：会话建出来但不启动。
 private struct IdleBroker: ProviderSessionBroker {
-    func openSession(targetID: String, wantsInput: Bool) async throws -> ProviderSessionGrant { throw ProviderError.canceled }
+    func openSession(targetID: String, channels: [ProviderChannelKind]) async throws -> ProviderSessionGrant {
+        throw ProviderError.canceled
+    }
+    func exchangeICE(session: String, ticket: String, attempt: String, offer: String) async throws -> String {
+        throw ProviderError.canceled
+    }
     func renewSession(_ session: String) async throws -> ProviderSessionGrant { throw ProviderError.canceled }
     func endSession(_ session: String) async {}
     func unlock(session: String) async throws -> ProviderUnlockResult { throw ProviderError.canceled }

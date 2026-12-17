@@ -125,13 +125,17 @@ actor RemoteRelayClient {
 
     /// 走中继：等 Mac 回拨接上后，返回到 Mac 的字节流。
     func dial(host: UUID, session: String) async throws -> any RemoteTransport {
+        try await dial(hostID: host.uuidString, session: session)
+    }
+
+    /// 同上，主机 ID 按原样的字符串给：证书签的是它，大小写变了中继就不认（Provider 给的 `hostID`）。
+    func dial(hostID host: String, session: String) async throws -> any RemoteTransport {
         guard config.memberKey != nil else { throw RemoteRelayError.notConfigured }
         let connection = RemoteRelayConnection(config: config)
         do {
             let hello = try await connection.open()
             try await connection.send(RemoteRelayRequest.member(
-                role: "dial", config: config, nonce: hello.nonce, parameter: host.uuidString,
-                hostID: host.uuidString, session: session))
+                role: "dial", config: config, nonce: hello.nonce, parameter: host, hostID: host, session: session))
             // 比中继的 ticket 时限长一点：过期由中继明确告诉我们。
             let answer = try await connection.answer(timeout: 13)
             guard answer.ok else {

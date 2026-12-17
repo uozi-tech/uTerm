@@ -88,16 +88,26 @@ extension ControlHandler {
                   !needle.isEmpty else {
                 throw ControlFailure(code: .invalid_request, message: String(localized: "terminal-open 需要 --host"))
             }
-            let profile = try resolveHost(needle)
-            try requireExecCapable(profile, action: .terminalOpen)
+            let host = try await resolveHost(needle)
+            try requireCapable(host, action: .terminalOpen)
             let command = try Self.windowCommand(request)
+            if case .provider(let target) = host {
+                // Provider 目标在窗口那头由 Provider 页的同一套入口打开；命令行在这里先过授权、可用与本机验证，
+                // 失败的话不开一个连不上的标签。
+                do {
+                    _ = try await connectionSpec(for: host, entry: .terminal, deps)
+                } catch let error as ControlConnectError {
+                    return response(for: error, id: request.id, host: target.name)
+                }
+            }
+            let hostName = host.name
             guard let open = deps.registry.openTerminal else {
                 throw ControlFailure(
                     code: .app_not_ready,
                     message: String(localized: "uTerm 还没接好开窗口的入口（主窗口尚未出现？）")
                 )
             }
-            guard let paneID = await open(profile.id) else {
+            guard let paneID = await open(host.id) else {
                 throw ControlFailure(
                     code: .operation_failed,
                     message: String(localized: "打开终端窗口失败")
@@ -111,19 +121,19 @@ extension ControlHandler {
                     return .failure(
                         id: request.id,
                         code: .operation_failed,
-                        message: String(localized: "已为「\(profile.name)」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认），**命令没有执行**。连上后用 terminals 找到会话，请用户在这个标签页里跑；不要重复 terminal open，那会再开一个标签页。")
+                        message: String(localized: "已为「\(hostName)」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认），**命令没有执行**。连上后用 terminals 找到会话，请用户在这个标签页里跑；不要重复 terminal open，那会再开一个标签页。")
                     )
                 }
                 return .success(
                     id: request.id,
-                    message: String(localized: "已为「\(profile.name)」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认）。稍后用 terminals 再看一次，不要重复 terminal open。"),
+                    message: String(localized: "已为「\(hostName)」打开终端标签页，但几秒内还没连上（可能卡在首连或主机密钥确认）。稍后用 terminals 再看一次，不要重复 terminal open。"),
                     terminals: []
                 )
             }
             guard let command else {
                 return .success(
                     id: request.id,
-                    message: String(localized: "已为「\(profile.name)」打开终端标签页"),
+                    message: String(localized: "已为「\(hostName)」打开终端标签页"),
                     terminals: [deps.registry.snapshot(of: entry)]
                 )
             }
@@ -137,7 +147,7 @@ extension ControlHandler {
             let shortID = String(entry.id.uuidString.prefix(8))
             return .success(
                 id: request.id,
-                message: String(localized: "已为「\(profile.name)」打开终端标签页，命令会在连上后自动执行。需要输入（sudo 密码、确认提示）的话请用户在这个标签页里操作；用 `terminal wait -t \(shortID)` 等它结束、拿退出码和输出。"),
+                message: String(localized: "已为「\(hostName)」打开终端标签页，命令会在连上后自动执行。需要输入（sudo 密码、确认提示）的话请用户在这个标签页里操作；用 `terminal wait -t \(shortID)` 等它结束、拿退出码和输出。"),
                 terminals: [deps.registry.snapshot(of: entry)],
                 run: session.trackedRunSnapshot(
                     terminalID: entry.id, maxBytes: ControlProtocol.maxTerminalRunOutputBytes)
@@ -238,6 +248,10 @@ extension ControlHandler {
         _ deps: Dependencies
     ) throws(ControlFailure) {
         let serverID = entry.serverID
+        if let target = providerHosts(deps).first(where: { $0.id == serverID }) {
+            try requireCapable(.provider(target), action: action)
+            return
+        }
         var descriptor = FetchDescriptor<ServerProfile>(
             predicate: #Predicate { $0.id == serverID })
         descriptor.fetchLimit = 1

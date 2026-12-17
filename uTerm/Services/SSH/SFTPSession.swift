@@ -34,26 +34,48 @@ nonisolated struct SFTPWriteStageError: Error, Sendable {
     }
 }
 
-/// 真实 SFTP 会话：在一个已连上的 `ConnectedClient` 上跑 USSHCore 的 SFTP 客户端。
+/// `SFTPSession` 除了 SFTP 本身还要底下那条连接做的几件事。SSH 是 `ConnectedClient`，Provider 的文件通道是
+/// `ProviderFilesLink`：两者共用同一份 `SFTPSession`。
+nonisolated protocol SFTPSessionLink: Sendable {
+    /// 一次性命令（`SFTPProviding.exec` 的契约：合并输出、至多 64 000 字节、非零退出抛错）。
+    func exec(_ command: String) async throws -> String
+    /// 用完了，归还 / 断开。
+    func close() async
+    /// 探活判死：不管别人，直接断开底下的传输，在途与之后的请求立刻失败。
+    func closeTransport() async
+}
+
+nonisolated extension ConnectedClient: SFTPSessionLink {}
+
+/// 真实 SFTP 会话：在一条已经接好的通道上跑 USSHCore 的 SFTP 客户端（SSH 的 `sftp` 子系统，或 Provider 的文件通道）。
 actor SFTPSession: SFTPProviding {
-    private let connected: ConnectedClient
-    private let sftp: SFTPClient
+    private let connected: any SFTPSessionLink
+    /// 不是 private：命令行对 Provider 目标做文件操作（`ControlProviderFiles`）要用 `SFTPProviding` 之外的几样
+    /// （lstat、符号链接、改时间、posix-rename、statvfs）。
+    let sftp: SFTPClient
     /// 上传（`upload`）按节奏传（`SFTPUploadPacer`）。连接与同主机的终端共用时必须开：一传大文件，终端的按键要排在
     /// 几 MB 上传数据后面才发得出去。命令行的传输走自己的连接、上面没有终端，关掉换满速。
     private let pacesUploads: Bool
 
     init(connected: ConnectedClient, pacesUploads: Bool = true) async throws {
-        self.connected = connected
-        self.pacesUploads = pacesUploads
         // openSFTP 失败时，已建立的 SSH 传输（target + 可选 bastion）没人持有、
         // 不会被释放（actor 还没初始化完成、没有 deinit，调用方也拿不到实例去关）。
         // 故失败时先关闭 connected（关 target，再关 bastion），再把错误抛出去。
+        let sftp: SFTPClient
         do {
-            self.sftp = try await connected.target.openSFTP()
+            sftp = try await connected.target.openSFTP()
         } catch {
             await connected.close()
             throw error
         }
+        self.init(sftp: sftp, link: connected, pacesUploads: pacesUploads)
+    }
+
+    /// `sftp` 已经在 `link` 的通道上启动好了。
+    init(sftp: SFTPClient, link: any SFTPSessionLink, pacesUploads: Bool) {
+        self.connected = link
+        self.sftp = sftp
+        self.pacesUploads = pacesUploads
     }
 
     nonisolated var escapesRawNames: Bool { true }
@@ -204,8 +226,8 @@ actor SFTPSession: SFTPProviding {
         return RemoteStat(size: size, mtime: mtime, permissions: attrs.permissions)
     }
 
-    /// 一次性命令 exec —— 委托给 `ConnectedClient.exec`。复用目标 SSH 连接开 exec channel
-    /// （与 SFTP 子系统多路复用，不干扰终端 PTY）。
+    /// 一次性命令 exec —— 委托给底下的连接（SSH：复用目标连接开 exec channel，与 SFTP 子系统多路复用，
+    /// 不干扰终端 PTY；Provider：另开一条命令通道）。
     func exec(_ command: String) async throws -> String {
         try await connected.exec(command)
     }

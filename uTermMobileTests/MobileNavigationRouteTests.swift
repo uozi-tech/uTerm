@@ -164,7 +164,7 @@ final class MobileNavigationRouteTests: XCTestCase {
     /// Provider 标签的管理页登记在它自己的栈里（右上角入口、空状态的「添加 Provider」都推它）。
     func testProviderManageRoutePushesSettings() async throws {
         let nav = try await mountAndWait(
-            ProviderScreen(path: NavigationPath([ProviderRoute.manage(nil)]))
+            ProviderScreen(path: NavigationPath([ProviderScreenRoute.manage(nil)]))
                 .environment(MobileStore())
                 .environment(ProviderDirectory()),
             depth: 2)

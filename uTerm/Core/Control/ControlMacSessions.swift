@@ -34,6 +34,8 @@ nonisolated enum ControlMacRole {
     static let controllerPrefix = "controller:"
     /// `--mac @controller`：此刻接管着发命令那个终端的设备。
     static let currentController = "@controller"
+    /// Provider 列出的 Mac（`kind` 为 `mac`）：文件与命令经 Provider 的通道（`ControlProviderFiles`）。
+    static let provider = "provider"
 }
 
 nonisolated struct ControlMacSession: Sendable {

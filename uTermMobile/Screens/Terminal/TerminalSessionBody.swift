@@ -40,16 +40,27 @@ final class TermTab: Identifiable {
         self.controller = MobileTerminalController(transportFactory: transportFactory, hostSessionID: hostSessionID)
     }
 
+    /// Provider 目标的终端：`host` 是不入库的临时主机（只有名字，编号是目标的 `ProviderHostID`），连接经目标的
+    /// 终端通道（`MobileTerminalTransportFactory.provider`）。断线由后端自己接回；不进标签归档，不跨启动恢复。
+    init(provider host: ServerProfile, directory: ProviderDirectory) {
+        self.host = host
+        self.hostName = host.name
+        self.remote = nil
+        self.controller = MobileTerminalController(transportFactory: .provider(directory, hostID: host.id))
+    }
+
     /// 体验主机的标签（模拟 shell）。
     var isDemo: Bool { DemoHostProfile.isDemo(host) }
-    /// 能切到 Agent：远控标签没有（Agent 跑在 Mac 那边），体验主机也没有（`run_command` 要真 SSH）。
-    var offersAgent: Bool { remote == nil && !isDemo }
+    /// Provider 目标的终端标签（`init(provider:directory:)`）。
+    var isProvider: Bool { ProviderHostID.isProviderTarget(host.id) }
+    /// 能切到 Agent：远控标签没有（Agent 跑在 Mac 那边），体验主机、Provider 的目标也没有（`run_command` 要真 SSH）。
+    var offersAgent: Bool { remote == nil && !isDemo && !isProvider }
 
     /// 能开「历史会话」：直连的主机经 SFTP 读；远控标签经那台 Mac 的文件通道读，要它认得文件请求
-    /// （老版本 Mac 收到不认识的消息会断开整条连接，所以不给入口）。体验主机没有真文件系统。
+    /// （老版本 Mac 收到不认识的消息会断开整条连接，所以不给入口）。体验主机没有真文件系统，Provider 的目标没有 SSH。
     var offersClaudeHistory: Bool {
         if let remote { return remote.client.supportsFiles }
-        return !isDemo
+        return !isDemo && !isProvider
     }
 
     /// 历史会话定位到哪个项目：直连主机按 shell 报的当前目录（OSC 7）；远控协议里没有 Mac 终端的当前目录，不定位。

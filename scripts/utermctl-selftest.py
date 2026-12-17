@@ -601,9 +601,20 @@ def exercise(server, root, rejecting):
     equal(last(server)["action"], "ping", "ping action")
     check("id" in last(server), "每条请求都带 id")
 
-    run_cli(server, ["hosts", "--format", "table"])
+    proc = run_cli(server, ["hosts", "--format", "table"])
     equal(last(server)["action"], "hosts", "hosts action")
     check("profile" not in last(server), "列主机不带 profile")
+    check("provider" not in proc.stdout.splitlines()[0], "只有 SSH 主机时表头和以前一样，没有 Provider 那几列")
+
+    target = dict(HOST, id="6F1D0A7E-0000-8000-8000-000000000002", name="fleet-shell", host="provider.example.com",
+                  port=443, username="alice", authMethod="provider", jumpHost=None, kind="provider",
+                  provider="Example Fleet", targetKind="host", features=["terminal", "files", "exec"],
+                  available=False, unavailableReason="未就绪：booting")
+    server.override = {"ok": True, "code": "ok", "message": "共 2 台主机", "hosts": [HOST, target]}
+    proc = run_cli(server, ["hosts", "--format", "table"])
+    header = proc.stdout.splitlines()[0].split()
+    check(header[-4:] == ["provider", "available", "unavailableReason", "id"], "有 Provider 的目标时多出来源三列")
+    check("Example Fleet" in proc.stdout and "booting" in proc.stdout, "表格里看得出来源与不可用的原因")
 
     run_cli(server, ["hosts", "add", "-n", "umail-gcp", "-a", "34.92.238.35", "-u", "ubuntu",
                      "-k", "SHA256:kkk", "-g", "prod", "-J", "bastion", "-p", "2222"])
@@ -672,6 +683,13 @@ def exercise(server, root, rejecting):
     proc = run_cli(server, ["macs", "--format", "table"])
     equal(last(server)["action"], "macs", "macs action")
     check("studio" in proc.stdout and "MAC-1" in proc.stdout, "macs 表格里有名字与 id")
+    check("provider" not in proc.stdout.splitlines()[0], "没有 Provider 的 Mac 时表头不变")
+    server.override = {"ok": True, "code": "ok", "message": "1 台", "mac": {"macs": [
+        {"id": "6F1D0A7E-0000-8000-8000-000000000003", "name": "build-mac", "role": "provider",
+         "provider": "Example Fleet", "onLocalNetwork": False, "connected": False, "supportsFiles": True}]}}
+    proc = run_cli(server, ["macs", "--format", "table"])
+    check(proc.stdout.splitlines()[0].split()[-2:] == ["provider", "id"] and "Example Fleet" in proc.stdout,
+          "Provider 的 Mac 多一列说明经哪个 Provider")
 
     run_cli(server, ["mac", "ls", "-M", "studio"])
     equal(last(server)["action"], "mac-ls", "mac ls action")

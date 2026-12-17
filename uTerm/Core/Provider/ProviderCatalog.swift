@@ -49,8 +49,9 @@ nonisolated struct ProviderCatalogSnapshot: Codable, Equatable, Sendable {
         return entry.target.availability
     }
 
+    /// 可用、且这个版本至少认识它的一种入口（屏幕、终端、文件，见 `ProviderTarget.entryPoints`）。
     func canOpen(_ entry: Entry) -> Bool {
-        availability(of: entry).isReady && entry.target.knownKind != nil && entry.target.has(.screen)
+        availability(of: entry).isReady && !entry.target.entryPoints.isEmpty
     }
 }
 

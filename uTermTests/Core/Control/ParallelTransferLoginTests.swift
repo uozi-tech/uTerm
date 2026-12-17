@@ -49,7 +49,7 @@ final class ParallelTransferLoginTests: XCTestCase {
                 let sink = HostKeyChallengeSink()
                 do {
                     let connected = try await SSHClientFactory.connect(
-                        profile: spec.profile, auth: spec.auth, jumpHostAuth: nil,
+                        profile: spec.ssh!.profile, auth: spec.ssh!.auth, jumpHostAuth: nil,
                         hostKeyVerifier: HostKeyVerifier(modelContainer: container),
                         hostKeyApprover: { _ in true })
                     return try await SFTPSession(connected: connected, pacesUploads: false)

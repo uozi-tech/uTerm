@@ -260,6 +260,7 @@ final class ProviderDesktopSource: RemoteDesktopExternalSource {
         }
         if wantedLandscape != nil, following == nil { startFollowing() }
         session.externalMeasured(latency: viewer.measure?.latency, roundTripMillis: viewer.measure?.roundTripMillis)
+        session.externalRouted(viewer.route.map(ProviderCopy.route))
         if let notice = viewer.notice {
             viewer.dismissNotice()
             session.externalNote(notice)

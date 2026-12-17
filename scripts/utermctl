@@ -259,11 +259,11 @@ TRANSLATIONS = {
         "檢查 uTerm 是否存活，並回報版本與兩個開關的狀態",
         "uTerm の死活を確認し、バージョンと 2 つのスイッチの状態を表示",
         "uTerm 동작 여부 확인 및 버전과 두 스위치 상태 표시"),
-    "列出已保存的主机": (
-        "List saved hosts",
-        "列出已儲存的主機",
-        "保存済みのホストを一覧表示",
-        "저장된 호스트 목록 표시"),
+    "列出已保存的主机，以及 Provider 列出的目标（同样用 -H 指定）": (
+        "List saved hosts and the targets listed by Providers (both are picked with -H)",
+        "列出已儲存的主機，以及 Provider 列出的目標（同樣用 -H 指定）",
+        "保存済みのホストと Provider が一覧に出すターゲットを表示（どちらも -H で指定）",
+        "저장된 호스트와 Provider가 나열한 대상 목록 표시(둘 다 -H로 지정)"),
     "查一台主机在信任库里的记录": (
         "Show a host's entry in the trust store",
         "查詢一台主機在信任庫裡的記錄",
@@ -684,11 +684,11 @@ TRANSLATIONS = {
         "不給就釋放全部",
         "省略するとすべて解放",
         "생략하면 모두 해제"),
-    "列出配对过的 Mac（经远控链路访问它们的文件、跑命令，不需要 SSH）": (
-        "List paired Macs (access their files and run commands over Remote Control, no SSH needed)",
-        "列出配對過的 Mac（經遠端控制連線存取它們的檔案、執行指令，不需要 SSH）",
-        "ペアリング済みの Mac を一覧表示（リモート操作の経路でファイルにアクセスしコマンドを実行。SSH 不要）",
-        "페어링된 Mac 목록 표시(원격 제어 경로로 파일 접근·명령 실행, SSH 불필요)"),
+    "列出配对过的 Mac 与 Provider 列出的 Mac（访问它们的文件、跑命令，不需要 SSH）": (
+        "List paired Macs and Macs listed by Providers (access their files and run commands, no SSH needed)",
+        "列出配對過的 Mac 與 Provider 列出的 Mac（存取它們的檔案、執行指令，不需要 SSH）",
+        "ペアリング済みの Mac と Provider が一覧に出す Mac を表示（ファイルへのアクセスとコマンドの実行。SSH 不要）",
+        "페어링된 Mac과 Provider가 나열한 Mac 목록 표시(파일 접근·명령 실행, SSH 불필요)"),
     "配对过的 Mac：读写文件、搜代码、跑命令": (
         "Paired Macs: read and write files, search code, run commands",
         "配對過的 Mac：讀寫檔案、搜尋程式碼、執行指令",
@@ -2508,7 +2508,7 @@ def build_parser():
         return p
 
     add("ping", _("探活并报告版本与两个开关的状态"))
-    hosts = add("hosts", _("列出已保存的主机"))
+    hosts = add("hosts", _("列出已保存的主机，以及 Provider 列出的目标（同样用 -H 指定）"))
     # `hosts` 不带子命令时照旧是列表；`hosts add` 新建一台。
     hosts_sub = hosts.add_subparsers(dest="hosts_action")
     p = hosts_sub.add_parser("add", parents=[shared],
@@ -2678,7 +2678,7 @@ def build_parser():
     p.add_argument("--host", "-H", help=_("不给就释放全部"))
 
     # --- mac ---
-    add("macs", _("列出配对过的 Mac（经远控链路访问它们的文件、跑命令，不需要 SSH）"))
+    add("macs", _("列出配对过的 Mac 与 Provider 列出的 Mac（访问它们的文件、跑命令，不需要 SSH）"))
     build_mac_parser(sub, shared)
     build_compute_dock_parser(sub, shared)
 
@@ -4669,10 +4669,15 @@ def mac_output(response, fmt, action):
     """`macs` / `mac …` 的人类可读输出；回 None 表示交给通用的表格逻辑。"""
     mac = response.get("mac") or {}
     if action == "macs":
-        rows = [[cell(item.get(c)) for c in MAC_COLUMNS] for item in mac.get("macs") or []]
+        items = mac.get("macs") or []
+        columns = MAC_COLUMNS
+        if any(item.get("provider") for item in items):
+            # Provider 列出的 Mac（role 为 provider）：多一列说明经哪个 Provider。
+            columns = MAC_COLUMNS[:-1] + ["provider"] + MAC_COLUMNS[-1:]
+        rows = [[cell(item.get(c)) for c in columns] for item in items]
         if not rows:
             return response.get("message") or _("没有配对过的 Mac")
-        return render_table(MAC_COLUMNS, rows) if fmt == "table" else render_csv(MAC_COLUMNS, rows)
+        return render_table(columns, rows) if fmt == "table" else render_csv(columns, rows)
     if action == "mac-run":
         return run_output(response)
     if action == "mac-shares":
@@ -4771,6 +4776,9 @@ def octal(value):
         return str(value)
 
 
+# `hosts` 里有 Provider 的目标时插在 id 前面的列（`kind` 为 `provider` 的行才有值）。
+HOST_PROVIDER_COLUMNS = ["provider", "available", "unavailableReason"]
+
 TABLES = [
     ("hosts", ["name", "host", "port", "username", "authMethod", "group", "jumpHost",
                "sftpOnly", "cliSudo", "cliConnected", "activeForwards", "id"]),
@@ -4803,6 +4811,9 @@ def rows_of(response):
     for key, columns in TABLES:
         items = response.get(key)
         if isinstance(items, list):
+            if key == "hosts" and any(item.get("kind") == "provider" for item in items):
+                # 有 Provider 的目标时多两列说明来源；只有 SSH 主机时表格和以前一字不差。
+                columns = columns[:-1] + HOST_PROVIDER_COLUMNS + columns[-1:]
             return columns, [[cell(item.get(c)) for c in columns] for item in items]
     result = response.get("result")
     if isinstance(result, dict):

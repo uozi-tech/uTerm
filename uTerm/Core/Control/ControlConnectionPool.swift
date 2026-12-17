@@ -197,7 +197,8 @@ actor ControlConnectionPool: ControlConnectionPooling {
                     await self?.endExec(hostID)
                     throw error
                 }
-            }
+            },
+            terminateGroup: channel.groupTerminator
         )
     }
 
@@ -220,7 +221,7 @@ actor ControlConnectionPool: ControlConnectionPooling {
                 entries[host.id] = entry
                 return session
             }
-            if entry.sftp.total < maxSFTPChannels {
+            if entry.sftp.total < sftpLimit(for: host) {
                 entry.sftp.pending += 1
                 entry.lastUsedAt = now()
                 entries[host.id] = entry
@@ -230,7 +231,7 @@ actor ControlConnectionPool: ControlConnectionPooling {
             let granted = await waitForSFTPSlot(host.id)
             guard granted else {
                 throw SFTPChannelsBusyError(
-                    limit: maxSFTPChannels,
+                    limit: sftpLimit(for: host),
                     waitedSeconds: sftpWaitTimeout.seconds
                 )
             }
@@ -240,6 +241,11 @@ actor ControlConnectionPool: ControlConnectionPooling {
                 try Task.checkCancellation()
             }
         }
+    }
+
+    /// 这台主机的 SFTP 名额：池子的上限，Provider 目标再按它自己的路数收紧。
+    private func sftpLimit(for host: HostConnectionSpec) -> Int {
+        min(maxSFTPChannels, max(1, host.maxSFTPChannels ?? maxSFTPChannels))
     }
 
     /// 归还借出的会话。会话回到空闲队列并唤醒一个等待者；
@@ -487,6 +493,7 @@ actor ControlConnectionPool: ControlConnectionPooling {
     }
 
     private func recordChallenge(_ error: ControlConnectError, for host: HostConnectionSpec) {
+        guard let ssh = host.ssh else { return }
         let kind: HostKeyChallenge.Kind
         switch error {
         case .hostKeyUnknown: kind = .unknown
@@ -494,8 +501,8 @@ actor ControlConnectionPool: ControlConnectionPooling {
         default: return
         }
         challenges[host.id] = HostKeyChallenge(
-            host: host.profile.host,
-            port: host.profile.port,
+            host: ssh.profile.host,
+            port: ssh.profile.port,
             kind: kind,
             newFingerprint: error.fingerprint ?? "",
             oldFingerprint: nil
@@ -622,7 +629,7 @@ actor ControlConnectionPool: ControlConnectionPooling {
 
 extension ControlConnectionPool.Connector {
 
-    /// 真实 SSH：`SSHClientFactory.connect` + 非交互的 host-key 审批。
+    /// 真实 SSH：`SSHClientFactory.connect` + 非交互的 host-key 审批；Provider 目标走 `ProviderShell`。
     nonisolated static let live = live(transferWindowBytes: ParallelTransfer.Tuning.standard.windowBytes)
 
     /// 生产建连。SFTP 会话只给大文件传输用，窗口单独设（`transferWindowBytes`）；exec 与
@@ -630,42 +637,28 @@ extension ControlConnectionPool.Connector {
     nonisolated static func live(transferWindowBytes: Int) -> ControlConnectionPool.Connector {
         ControlConnectionPool.Connector(
             makeExec: { spec in
-                let sink = HostKeyChallengeSink()
-                let reusable = ReusableSSHConnection(
-                    connect: ControlConnectionPool.liveConnect(spec, sink: sink),
-                    hostKeyChallenges: sink
-                )
-                do {
-                    // 急切握手：`:` 是 shell 的 no-op，只为把建连（含主机密钥审批）做掉，
-                    // 好让失败在这里就带着指纹上抛。连接随后被复用，不会白建。
-                    _ = try await reusable.exec(":")
-                } catch is CancellationError {
-                    await reusable.close()
-                    throw CancellationError()
-                } catch {
-                    await reusable.close()
-                    throw ControlConnectionPool.mapConnectError(error, sink: sink)
+                switch spec.route {
+                case .ssh(let ssh):
+                    return try await makeSSHExec(ssh)
+                case .provider(let provider):
+                    return try await ProviderExecChannel.connect(provider)
                 }
-                return reusable
             },
             makeSFTP: { spec in
-                let sink = HostKeyChallengeSink()
-                do {
-                    let connected = try await ControlConnectionPool.liveConnect(
-                        spec, sink: sink, windowBytes: transferWindowBytes)()
-                    // 命令行自己的连接，上面没有终端：上传不按节奏，跑满速。
-                    return try await SFTPSession(connected: connected, pacesUploads: false)
-                } catch is CancellationError {
-                    throw CancellationError()   // 命令行断开了：不是连接失败
-                } catch {
-                    throw ControlConnectionPool.mapConnectError(error, sink: sink)
+                switch spec.route {
+                case .ssh(let ssh):
+                    return try await makeSSHSFTP(ssh, windowBytes: transferWindowBytes)
+                case .provider(let provider):
+                    return try await ProviderExecChannel.openSFTP(provider)
                 }
             },
             trustHostKey: { spec, fingerprint in
+                // Provider 目标没有主机密钥：handler 在这之前就拒绝了，走到这里是调用方的错。
+                guard let ssh = spec.ssh else { throw ControlConnectError.connectRejected("no host key") }
                 let sink = HostKeyChallengeSink()
                 do {
                     let connected = try await ControlConnectionPool.liveConnect(
-                        spec,
+                        ssh,
                         sink: sink,
                         pinnedFingerprint: fingerprint
                     )()
@@ -680,6 +673,39 @@ extension ControlConnectionPool.Connector {
             }
         )
     }
+
+    private nonisolated static func makeSSHExec(_ ssh: SSHHostRoute) async throws -> any ControlExecChannel {
+        let sink = HostKeyChallengeSink()
+        let reusable = ReusableSSHConnection(
+            connect: ControlConnectionPool.liveConnect(ssh, sink: sink),
+            hostKeyChallenges: sink
+        )
+        do {
+            // 急切握手：`:` 是 shell 的 no-op，只为把建连（含主机密钥审批）做掉，
+            // 好让失败在这里就带着指纹上抛。连接随后被复用，不会白建。
+            _ = try await reusable.exec(":")
+        } catch is CancellationError {
+            await reusable.close()
+            throw CancellationError()
+        } catch {
+            await reusable.close()
+            throw ControlConnectionPool.mapConnectError(error, sink: sink)
+        }
+        return reusable
+    }
+
+    private nonisolated static func makeSSHSFTP(_ ssh: SSHHostRoute, windowBytes: Int) async throws -> any SFTPProviding {
+        let sink = HostKeyChallengeSink()
+        do {
+            let connected = try await ControlConnectionPool.liveConnect(ssh, sink: sink, windowBytes: windowBytes)()
+            // 命令行自己的连接，上面没有终端：上传不按节奏，跑满速。
+            return try await SFTPSession(connected: connected, pacesUploads: false)
+        } catch is CancellationError {
+            throw CancellationError()   // 命令行断开了：不是连接失败
+        } catch {
+            throw ControlConnectionPool.mapConnectError(error, sink: sink)
+        }
+    }
 }
 
 extension ControlConnectionPool {
@@ -691,7 +717,7 @@ extension ControlConnectionPool {
     /// 非 nil 是 `trust` 路径：只批准与钉住指纹逐字相同的**未知**密钥；密钥**变更**
     /// 一律拒绝，CLI 永远不能覆盖已信任的主机密钥。
     nonisolated static func liveConnect(
-        _ spec: HostConnectionSpec,
+        _ spec: SSHHostRoute,
         sink: HostKeyChallengeSink,
         pinnedFingerprint: String? = nil,
         windowBytes: Int = 1 << 20

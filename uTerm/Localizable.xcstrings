@@ -4753,6 +4753,324 @@
         }
       }
     },
+    "「%@」（Provider「%@」）没有开放命令通道，不能用 run 跑命令。%@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») لا يوفّر قناة أوامر، لذا لا يمكن استخدام run لتشغيل الأوامر عليه. %3$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ (Provider „%2$@“) stellt keinen Befehlskanal bereit, daher kannst du darauf keine Befehle mit run ausführen. %3$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) doesn’t offer a command channel, so run can’t be used on it. %3$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) no ofrece un canal de comandos, así que no se pueden ejecutar comandos en él con run. %3$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » (Provider « %2$@ ») n’ouvre pas de canal de commandes ; impossible d’y exécuter des commandes avec run. %3$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) non offre un canale per i comandi, quindi non puoi eseguirvi comandi con run. %3$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）はコマンドチャネルを開放していないため、run でコマンドを実行できません。%3$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’(Provider ‘%2$@’)은(는) 명령 채널을 열어 두지 않아 run으로 명령을 실행할 수 없습니다. %3$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) biedt geen opdrachtkanaal, dus je kunt er geen opdrachten op uitvoeren met run. %3$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” (Provider „%2$@”) nie udostępnia kanału poleceń, więc nie można na nim uruchamiać poleceń przez run. %3$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) não oferece um canal de comandos, então não é possível executar comandos nele com run. %3$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не предоставляет канал команд, поэтому выполнять там команды через run нельзя. %3$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” (Provider ”%2$@”) erbjuder ingen kommandokanal, så du kan inte köra kommandon på den med run. %3$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) komut kanalı sunmuyor; bu yüzden üzerinde run ile komut çalıştırılamaz. %3$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не надає каналу команд, тому виконувати там команди через run не можна. %3$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) không mở kênh lệnh nên không thể dùng run để chạy lệnh. %3$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）沒有開放指令通道，不能用 run 執行指令。%3$@"
+          }
+        }
+      }
+    },
+    "「%@」（Provider「%@」）没有开放文件通道，不能用 sftp。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») لا يوفّر قناة ملفات، لذا لا يمكن استخدام sftp معه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ (Provider „%2$@“) stellt keinen Dateikanal bereit, daher ist sftp nicht möglich."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) doesn’t offer a file channel, so sftp can’t be used on it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) no ofrece un canal de archivos, así que no se puede usar sftp."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » (Provider « %2$@ ») n’ouvre pas de canal de fichiers ; sftp n’est pas disponible."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) non offre un canale per i file, quindi non puoi usare sftp."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）はファイルチャネルを開放していないため、sftp は使えません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’(Provider ‘%2$@’)은(는) 파일 채널을 열어 두지 않아 sftp를 사용할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) biedt geen bestandskanaal, dus sftp kan niet worden gebruikt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” (Provider „%2$@”) nie udostępnia kanału plików, więc nie można użyć sftp."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) não oferece um canal de arquivos, então não é possível usar sftp."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не предоставляет файловый канал, поэтому sftp недоступен."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” (Provider ”%2$@”) erbjuder ingen filkanal, så sftp kan inte användas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) dosya kanalı sunmuyor; bu yüzden sftp kullanılamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не надає файлового каналу, тому sftp недоступний."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) không mở kênh tệp nên không thể dùng sftp."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）沒有開放檔案通道，不能用 sftp。"
+          }
+        }
+      }
+    },
+    "「%@」（Provider「%@」）没有开放终端，不能在它上面开终端或往终端里写。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») لا يوفّر طرفية، لذا لا يمكن فتح طرفية عليه أو الكتابة فيها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ (Provider „%2$@“) stellt kein Terminal bereit, daher kannst du darauf kein Terminal öffnen und in keines schreiben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) doesn’t offer a terminal, so you can’t open a terminal on it or write to one."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) no ofrece un terminal, así que no se puede abrir un terminal en él ni escribir en uno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » (Provider « %2$@ ») n’ouvre pas de terminal ; impossible d’y ouvrir un terminal ou d’écrire dans un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) non offre un terminale, quindi non puoi aprirvi un terminale né scrivere in uno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）はターミナルを開放していないため、ターミナルを開いたり書き込んだりできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’(Provider ‘%2$@’)은(는) 터미널을 열어 두지 않아 터미널을 열거나 터미널에 입력할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) biedt geen terminal, dus je kunt er geen terminal op openen of naar een terminal schrijven."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” (Provider „%2$@”) nie udostępnia terminala, więc nie można na nim otworzyć terminala ani do niego pisać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) não oferece um terminal, então não é possível abrir um terminal nele nem escrever em um."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не предоставляет терминал, поэтому там нельзя открыть терминал или писать в терминал."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” (Provider ”%2$@”) erbjuder ingen terminal, så du kan inte öppna en terminal på den eller skriva till en."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) terminal sunmuyor; bu yüzden üzerinde terminal açılamaz veya terminale yazılamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не надає термінала, тому там не можна відкрити термінал або писати в термінал."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) không mở terminal nên không thể mở terminal trên đó hoặc ghi vào terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）沒有開放終端機，不能在上面開啟終端機或寫入終端機。"
+          }
+        }
+      }
+    },
     "「%@」上有 %lld 个窗口" : {
       "localizations" : {
         "ar" : {
@@ -7420,6 +7738,112 @@
         }
       }
     },
+    "「%@」同时打开的连接数已达上限（%@），请稍后重试。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بلغ عدد الاتصالات المتزامنة بـ «%1$@» الحد الأقصى (%2$@). يرجى المحاولة لاحقًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für „%1$@“ ist die maximale Anzahl gleichzeitiger Verbindungen erreicht (%2$@). Bitte versuche es später erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” has reached the limit of simultaneous connections (%2$@). Try again later."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” alcanzó el límite de conexiones simultáneas (%2$@). Inténtalo de nuevo más tarde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » a atteint le nombre maximal de connexions simultanées (%2$@). Réessayez plus tard."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” ha raggiunto il limite di connessioni simultanee (%2$@). Riprova più tardi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」で同時に開ける接続数が上限に達しています（%2$@）。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’의 동시 연결 수가 한도에 도달했습니다(%2$@). 잠시 후 다시 시도하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” heeft het maximale aantal gelijktijdige verbindingen bereikt (%2$@). Probeer het later opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dla „%1$@” osiągnięto limit jednoczesnych połączeń (%2$@). Spróbuj ponownie później."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” atingiu o limite de conexões simultâneas (%2$@). Tente novamente mais tarde."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%1$@» достигнут предел одновременных подключений (%2$@). Повторите попытку позже."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” har nått gränsen för samtidiga anslutningar (%2$@). Försök igen senare."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” için eşzamanlı bağlantı sınırına ulaşıldı (%2$@). Lütfen daha sonra tekrar deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «%1$@» досягнуто ліміту одночасних підключень (%2$@). Спробуйте пізніше."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” đã đạt giới hạn số kết nối cùng lúc (%2$@), vui lòng thử lại sau."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」同時開啟的連線數已達上限（%2$@），請稍後重試。"
+          }
+        }
+      }
+    },
     "「%@」和保存在钥匙串里的 API Key 会一起删除，不能恢复。" : {
       "localizations" : {
         "ar" : {
@@ -8588,6 +9012,112 @@
         }
       }
     },
+    "「%@」已经不在 Provider 的目录里了" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يعد «%@» موجودًا في دليل Provider"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ ist nicht mehr im Katalog des Providers"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is no longer in the Provider’s catalog"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” ya no está en el catálogo del Provider"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » ne figure plus dans le catalogue du Provider"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” non è più nel catalogo del Provider"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」は Provider の一覧にもうありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’이(가) 더 이상 Provider 목록에 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” staat niet meer in de catalogus van de Provider"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@” nie ma już w katalogu usługi Provider"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” não está mais no catálogo do Provider"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» больше нет в каталоге Provider"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%@” finns inte längre i katalogen hos Provider"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” artık Provider kataloğunda yok"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» більше немає в каталозі Provider"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” không còn trong danh mục của Provider"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」已經不在 Provider 的目錄裡了"
+          }
+        }
+      }
+    },
     "「%@」已经不连着这台 Mac 了" : {
       "localizations" : {
         "ar" : {
@@ -8902,6 +9432,642 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」無結果"
+          }
+        }
+      }
+    },
+    "「%@」是 Provider「%@」列出的 Mac，命令行暂不支持对它截屏、点按、打字（mac screen / click / type …），只支持文件与命令。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» جهاز Mac يدرجه Provider «%2$@». لا يدعم CLI بعدُ التقاط شاشته أو النقر أو الكتابة عليه (mac screen / click / type …)؛ الملفات والأوامر فقط مدعومة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ ist ein Mac, den Provider „%2$@“ auflistet. Die CLI unterstützt bei ihm noch keine Bildschirmfotos, Klicks oder Texteingaben (mac screen / click / type …), nur Dateien und Befehle."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is a Mac listed by Provider “%2$@”. The CLI can’t take screenshots of it, click, or type on it yet (mac screen / click / type …); only files and commands are supported."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” es un Mac que muestra el Provider “%2$@”. La CLI aún no permite capturar su pantalla, hacer clic ni escribir en él (mac screen / click / type …); solo admite archivos y comandos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » est un Mac listé par le Provider « %2$@ ». La CLI ne permet pas encore d’en faire des captures d’écran, d’y cliquer ou d’y saisir du texte (mac screen / click / type …) ; seuls les fichiers et les commandes sont pris en charge."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” è un Mac elencato dal Provider “%2$@”. La CLI non supporta ancora screenshot, clic e digitazione su di esso (mac screen / click / type …), ma solo file e comandi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」は Provider「%2$@」が一覧に載せている Mac です。CLI ではまだこの Mac のスクリーンショット、クリック、文字入力（mac screen / click / type …）に対応しておらず、使えるのはファイルとコマンドだけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’은(는) Provider ‘%2$@’이(가) 나열한 Mac입니다. CLI에서는 아직 이 Mac의 화면 캡처, 클릭, 입력(mac screen / click / type …)을 지원하지 않으며 파일과 명령만 지원합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is een Mac die door Provider “%2$@” wordt vermeld. De CLI ondersteunt nog geen schermafbeeldingen, klikken of typen op deze Mac (mac screen / click / type …), alleen bestanden en opdrachten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” to Mac z listy usługi Provider „%2$@”. CLI nie obsługuje jeszcze zrzutów jego ekranu, klikania ani pisania (mac screen / click / type …); obsługiwane są tylko pliki i polecenia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” é um Mac listado pelo Provider “%2$@”. A CLI ainda não permite capturar a tela, clicar nem digitar nele (mac screen / click / type …); só arquivos e comandos são compatíveis."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — это Mac из списка Provider «%2$@». CLI пока не умеет делать его снимки экрана, нажимать и печатать на нём (mac screen / click / type …); поддерживаются только файлы и команды."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” är en Mac som listas av Provider ”%2$@”. CLI har ännu inte stöd för skärmbilder, klick eller inmatning på den (mac screen / click / type …), bara filer och kommandon."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”, Provider “%2$@” tarafından listelenen bir Mac. CLI henüz bu Mac’te ekran görüntüsü almayı, tıklamayı ve yazmayı (mac screen / click / type …) desteklemiyor; yalnızca dosyalar ve komutlar destekleniyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — це Mac зі списку Provider «%2$@». CLI поки не підтримує знімки його екрана, натискання й введення тексту (mac screen / click / type …); підтримуються лише файли й команди."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” là máy Mac do Provider “%2$@” liệt kê. CLI chưa hỗ trợ chụp màn hình, nhấp hay gõ phím trên máy này (mac screen / click / type …), chỉ hỗ trợ tệp và lệnh."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」是 Provider「%2$@」列出的 Mac，命令列暫不支援對它截圖、點按、打字（mac screen / click / type …），只支援檔案與指令。"
+          }
+        }
+      }
+    },
+    "「%@」是 Provider「%@」的目标，不能当跳板机。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» هدف تابع لـ Provider «%2$@»، ولا يمكن استخدامه مضيف قفز."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ ist ein Ziel von Provider „%2$@“ und kann nicht als Jump-Host verwendet werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is a target of Provider “%2$@” and can’t be used as a jump host."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” es un destino del Provider “%2$@” y no se puede usar como host de salto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » est une cible du Provider « %2$@ » et ne peut pas servir d’hôte de rebond."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” è una destinazione del Provider “%2$@” e non può fare da jump host."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」は Provider「%2$@」のターゲットのため、踏み台ホストとして使えません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’은(는) Provider ‘%2$@’의 대상이므로 점프 호스트로 사용할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is een doel van Provider “%2$@” en kan niet als jumphost worden gebruikt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” to cel usługi Provider „%2$@” i nie może służyć jako host przesiadkowy."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” é um destino do Provider “%2$@” e não pode ser usado como jump host."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — цель Provider «%2$@», её нельзя использовать как джамп-хост."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” är ett mål hos Provider ”%2$@” och kan inte användas som hoppvärd."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”, Provider “%2$@” hedefidir ve atlama sunucusu olarak kullanılamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — ціль Provider «%2$@», її не можна використовувати як проміжний хост."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” là mục tiêu của Provider “%2$@”, không thể dùng làm máy chủ trung gian."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」是 Provider「%2$@」的目標，不能當跳板主機。"
+          }
+        }
+      }
+    },
+    "「%@」是 Provider「%@」的目标，命令行暂不支持对它做端口转发。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» هدف تابع لـ Provider «%2$@»؛ لا يدعم CLI بعدُ إعادة توجيه المنافذ إليه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ ist ein Ziel von Provider „%2$@“; die CLI unterstützt dafür noch keine Portweiterleitung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is a target of Provider “%2$@”; the CLI doesn’t support port forwarding to it yet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” es un destino del Provider “%2$@”; la CLI aún no admite reenvío de puertos hacia él."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » est une cible du Provider « %2$@ » ; la CLI ne prend pas encore en charge la redirection de port vers elle."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” è una destinazione del Provider “%2$@”; la CLI non supporta ancora l’inoltro porte verso di essa."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」は Provider「%2$@」のターゲットです。CLI ではまだこのターゲットへのポートフォワーディングに対応していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’은(는) Provider ‘%2$@’의 대상입니다. CLI에서는 아직 이 대상에 대한 포트 포워딩을 지원하지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is een doel van Provider “%2$@”; de CLI ondersteunt nog geen poortdoorschakeling ernaartoe."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” to cel usługi Provider „%2$@”; CLI nie obsługuje jeszcze dla niego przekierowania portów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” é um destino do Provider “%2$@”; a CLI ainda não oferece encaminhamento de porta para ele."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — цель Provider «%2$@»; CLI пока не поддерживает для неё проброс портов."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” är ett mål hos Provider ”%2$@”; CLI har ännu inte stöd för portvidarebefordran till det."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”, Provider “%2$@” hedefidir; CLI henüz bu hedefe port yönlendirmeyi desteklemiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — ціль Provider «%2$@»; CLI поки не підтримує для неї переадресацію портів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” là mục tiêu của Provider “%2$@”; CLI chưa hỗ trợ chuyển tiếp cổng tới mục tiêu này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」是 Provider「%2$@」的目標，命令列暫不支援對它做連接埠轉送。"
+          }
+        }
+      }
+    },
+    "「%@」是 Provider「%@」的目标，暂不支持 --sudo。需要 sudo 时用 `utermctl terminal open -H %@ -- sudo …`，让用户在终端里自己输密码。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» هدف تابع لـ Provider «%2$@»، ولا يدعم --sudo بعد. عند الحاجة إلى sudo، استخدم `utermctl terminal open -H %3$@ -- sudo …` ليكتب المستخدم كلمة المرور في الطرفية بنفسه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ ist ein Ziel von Provider „%2$@“; --sudo wird noch nicht unterstützt. Wenn sudo nötig ist, verwende `utermctl terminal open -H %3$@ -- sudo …`, damit der Benutzer das Passwort selbst im Terminal eingibt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is a target of Provider “%2$@”; --sudo isn’t supported yet. When sudo is needed, use `utermctl terminal open -H %3$@ -- sudo …` so the user types the password in the terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” es un destino del Provider “%2$@”; --sudo aún no es compatible. Si necesitas sudo, usa `utermctl terminal open -H %3$@ -- sudo …` para que el usuario escriba la contraseña en el terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » est une cible du Provider « %2$@ » ; --sudo n’est pas encore pris en charge. Si sudo est nécessaire, utilisez `utermctl terminal open -H %3$@ -- sudo …` pour que l’utilisateur saisisse lui-même le mot de passe dans le terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” è una destinazione del Provider “%2$@”; --sudo non è ancora supportato. Se serve sudo, usa `utermctl terminal open -H %3$@ -- sudo …` così che l’utente inserisca la password nel terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」は Provider「%2$@」のターゲットのため、--sudo にはまだ対応していません。sudo が必要なときは `utermctl terminal open -H %3$@ -- sudo …` を使い、ユーザにターミナルでパスワードを入力してもらってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’은(는) Provider ‘%2$@’의 대상이므로 아직 --sudo를 지원하지 않습니다. sudo가 필요하면 `utermctl terminal open -H %3$@ -- sudo …`를 사용해 사용자가 터미널에서 직접 비밀번호를 입력하게 하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is een doel van Provider “%2$@”; --sudo wordt nog niet ondersteund. Gebruik als sudo nodig is `utermctl terminal open -H %3$@ -- sudo …` zodat de gebruiker het wachtwoord zelf in de terminal typt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” to cel usługi Provider „%2$@”; --sudo nie jest jeszcze obsługiwane. Gdy potrzebne jest sudo, użyj `utermctl terminal open -H %3$@ -- sudo …`, aby użytkownik sam wpisał hasło w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” é um destino do Provider “%2$@”; --sudo ainda não é compatível. Quando precisar de sudo, use `utermctl terminal open -H %3$@ -- sudo …` para que o usuário digite a senha no terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — цель Provider «%2$@»; --sudo пока не поддерживается. Если нужен sudo, используйте `utermctl terminal open -H %3$@ -- sudo …`, чтобы пользователь сам ввёл пароль в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” är ett mål hos Provider ”%2$@”; --sudo stöds inte ännu. När sudo behövs, använd `utermctl terminal open -H %3$@ -- sudo …` så att användaren själv skriver lösenordet i terminalen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”, Provider “%2$@” hedefidir; --sudo henüz desteklenmiyor. sudo gerektiğinde `utermctl terminal open -H %3$@ -- sudo …` kullanarak parolayı kullanıcının terminalde kendisinin girmesini sağlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — ціль Provider «%2$@»; --sudo поки не підтримується. Якщо потрібен sudo, використайте `utermctl terminal open -H %3$@ -- sudo …`, щоб користувач сам ввів пароль у терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” là mục tiêu của Provider “%2$@”; chưa hỗ trợ --sudo. Khi cần sudo, hãy dùng `utermctl terminal open -H %3$@ -- sudo …` để người dùng tự nhập mật khẩu trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」是 Provider「%2$@」的目標，暫不支援 --sudo。需要 sudo 時用 `utermctl terminal open -H %3$@ -- sudo …`，讓使用者在終端機裡自己輸入密碼。"
+          }
+        }
+      }
+    },
+    "「%@」是 Provider「%@」的目标，暂不支持在它上面部署中继。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» هدف تابع لـ Provider «%2$@»؛ لا يُدعم نشر خادم ترحيل عليه بعد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ ist ein Ziel von Provider „%2$@“; das Bereitstellen eines Relays darauf wird noch nicht unterstützt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is a target of Provider “%2$@”; deploying a relay on it isn’t supported yet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” es un destino del Provider “%2$@”; aún no se puede desplegar un relay en él."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » est une cible du Provider « %2$@ » ; le déploiement d’un relais dessus n’est pas encore pris en charge."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” è una destinazione del Provider “%2$@”; non è ancora possibile distribuirvi un Relay."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」は Provider「%2$@」のターゲットのため、まだリレーをデプロイできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’은(는) Provider ‘%2$@’의 대상이므로 아직 릴레이를 배포할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is een doel van Provider “%2$@”; een relay erop implementeren wordt nog niet ondersteund."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” to cel usługi Provider „%2$@”; wdrożenie na nim serwera Relay nie jest jeszcze obsługiwane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” é um destino do Provider “%2$@”; ainda não é possível implantar um relay nele."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — цель Provider «%2$@»; развёртывание релея на ней пока не поддерживается."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” är ett mål hos Provider ”%2$@”; att distribuera ett relä på det stöds inte ännu."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”, Provider “%2$@” hedefidir; üzerine aktarıcı kurmak henüz desteklenmiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — ціль Provider «%2$@»; розгортання релея на ній поки не підтримується."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” là mục tiêu của Provider “%2$@”; chưa hỗ trợ triển khai máy chủ chuyển tiếp trên mục tiêu này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」是 Provider「%2$@」的目標，暫不支援在上面部署中繼。"
+          }
+        }
+      }
+    },
+    "「%@」是 Provider「%@」的目标，没有 SSH 主机密钥：连接由 Provider 的授权保护，不需要也不能 trust。直接 run / sftp 即可。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» هدف تابع لـ Provider «%2$@» وليس له مفتاح مضيف SSH: الاتصال محمي بتفويض Provider، لذا لا حاجة إلى trust ولا يمكن استخدامه. استخدم run / sftp مباشرةً."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ ist ein Ziel von Provider „%2$@“ und hat keinen SSH-Host-Schlüssel: Die Verbindung ist durch die Autorisierung des Providers geschützt, trust ist daher weder nötig noch möglich. Verwende einfach direkt run / sftp."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is a target of Provider “%2$@” and has no SSH host key: the connection is protected by the Provider’s authorization, so trust is neither needed nor possible. Just use run / sftp directly."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” es un destino del Provider “%2$@” y no tiene clave de host SSH: la conexión está protegida por la autorización del Provider, así que trust no es necesario ni posible. Usa run / sftp directamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » est une cible du Provider « %2$@ » et n’a pas de clé d’hôte SSH : la connexion est protégée par l’autorisation du Provider, trust n’est donc ni nécessaire ni possible. Utilisez directement run / sftp."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” è una destinazione del Provider “%2$@” e non ha una chiave host SSH: la connessione è protetta dall’autorizzazione del Provider, quindi trust non serve e non è possibile. Usa direttamente run / sftp."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」は Provider「%2$@」のターゲットで、SSH ホスト鍵はありません。接続は Provider の認可で保護されているため、trust は不要で、実行することもできません。そのまま run / sftp を使ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’은(는) Provider ‘%2$@’의 대상이며 SSH 호스트 키가 없습니다. 연결은 Provider의 권한 부여로 보호되므로 trust는 필요하지 않고 할 수도 없습니다. 바로 run / sftp를 사용하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” is een doel van Provider “%2$@” en heeft geen SSH-hostsleutel: de verbinding wordt beschermd door de autorisatie van de Provider, dus trust is niet nodig en niet mogelijk. Gebruik gewoon direct run / sftp."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” to cel usługi Provider „%2$@” i nie ma klucza hosta SSH: połączenie chroni autoryzacja usługi Provider, więc trust nie jest potrzebne ani możliwe. Po prostu użyj run / sftp."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” é um destino do Provider “%2$@” e não tem chave de host SSH: a conexão é protegida pela autorização do Provider, então trust não é necessário nem possível. Use run / sftp diretamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — цель Provider «%2$@», у неё нет ключа хоста SSH: подключение защищено авторизацией Provider, поэтому trust не нужен и невозможен. Просто используйте run / sftp."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” är ett mål hos Provider ”%2$@” och har ingen SSH-värdnyckel: anslutningen skyddas av auktoriseringen hos Provider, så trust behövs inte och går inte att använda. Använd run / sftp direkt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”, Provider “%2$@” hedefidir ve SSH sunucu anahtarı yok: bağlantı Provider yetkilendirmesiyle korunuyor; bu yüzden trust gerekmez ve kullanılamaz. Doğrudan run / sftp kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» — ціль Provider «%2$@», у неї немає ключа хоста SSH: підключення захищене авторизацією Provider, тому trust не потрібен і неможливий. Просто використовуйте run / sftp."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” là mục tiêu của Provider “%2$@” và không có khóa máy chủ SSH: kết nối được bảo vệ bằng ủy quyền của Provider nên không cần và cũng không thể trust. Cứ dùng run / sftp trực tiếp."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」是 Provider「%2$@」的目標，沒有 SSH 主機金鑰：連線由 Provider 的授權保護，不需要也不能 trust。直接 run / sftp 即可。"
           }
         }
       }
@@ -26684,6 +27850,112 @@
         }
       }
     },
+    "%@：读不出磁盘空间" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: تعذّرت قراءة مساحة القرص"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Speicherplatz konnte nicht gelesen werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: couldn’t read disk space"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: no se pudo leer el espacio en disco"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ : impossible de lire l’espace disque"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: impossibile leggere lo spazio su disco"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@：ディスク容量を読み取れません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 디스크 공간을 읽을 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: kan schijfruimte niet lezen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: nie udało się odczytać miejsca na dysku"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: não foi possível ler o espaço em disco"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: не удалось узнать свободное место на диске"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: kunde inte läsa diskutrymme"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: disk alanı okunamadı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: не вдалося дізнатися вільне місце на диску"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: không đọc được dung lượng ổ đĩa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@：讀不出磁碟空間"
+          }
+        }
+      }
+    },
     "%@：路径不对" : {
       "localizations" : {
         "ar" : {
@@ -27958,6 +29230,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@（%2$@ 位元組）"
+          }
+        }
+      }
+    },
+    "%@（%@，Provider「%@」）" : {
+      "comment" : "目标名（id，经哪个 Provider），id 原样给命令行用",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@، Provider «%3$@»)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider „%3$@“)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider “%3$@”)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider “%3$@”)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider « %3$@ »)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider “%3$@”)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@（%2$@、Provider「%3$@」）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@(%2$@, Provider ‘%3$@’)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider “%3$@”)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider „%3$@”)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider “%3$@”)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider «%3$@»)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider ”%3$@”)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider “%3$@”)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider «%3$@»)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@, Provider “%3$@”)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@（%2$@，Provider「%3$@」）"
           }
         }
       }
@@ -73245,7 +74624,114 @@
         }
       }
     },
+    "Provider 列出你可以远程使用的 Mac、iOS 虚拟机与主机：屏幕、终端和文件。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسرد Provider أجهزة Mac وأجهزة iOS الافتراضية والمضيفات التي يمكنك استخدامها عن بُعد: الشاشة والطرفية والملفات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Provider listet die Macs, virtuellen iOS-Maschinen und Hosts auf, die du aus der Ferne nutzen kannst: Bildschirm, Terminal und Dateien."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Provider lists the Macs, iOS virtual machines, and hosts you can use remotely: their screens, terminals, and files."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider muestra los Mac, las máquinas virtuales de iOS y los hosts que puedes usar de forma remota: pantalla, terminal y archivos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider liste les Mac, machines virtuelles iOS et hôtes que vous pouvez utiliser à distance : écran, terminal et fichiers."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un Provider elenca i Mac, le macchine virtuali iOS e gli host che puoi usare da remoto: schermo, terminale e file."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider は、リモートで使える Mac、iOS 仮想マシン、ホストを一覧表示します。画面、ターミナル、ファイルを利用できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider는 원격으로 사용할 수 있는 Mac, iOS 가상 머신, 호스트를 나열합니다. 화면, 터미널, 파일을 사용할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een Provider toont de Macs, virtuele iOS-machines en hosts die je op afstand kunt gebruiken: scherm, terminal en bestanden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider udostępnia listę komputerów Mac, maszyn wirtualnych iOS i hostów, z których możesz korzystać zdalnie: ekran, terminal i pliki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um Provider lista os Macs, as máquinas virtuais iOS e os hosts que você pode usar remotamente: tela, terminal e arquivos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider показывает список Mac, виртуальных машин iOS и хостов, которыми вы можете пользоваться удалённо: экран, терминал и файлы."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Provider listar de Mac-datorer, virtuella iOS-maskiner och värdar som du kan använda på distans: skärm, terminal och filer."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider, uzaktan kullanabileceğiniz Mac'leri, iOS sanal makinelerini ve sunucuları listeler: ekran, terminal ve dosyalar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider показує перелік Mac, віртуальних машин iOS і хостів, якими ви можете користуватися віддалено: екран, термінал і файли."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider liệt kê các máy Mac, máy ảo iOS và máy chủ mà bạn có thể dùng từ xa: màn hình, terminal và tệp."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider 列出你可以遠端使用的 Mac、iOS 虛擬機器與主機：螢幕、終端機和檔案。"
+          }
+        }
+      }
+    },
     "Provider 列出你可以远程查看和控制的 Mac 与 iOS 虚拟机。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -75158,6 +76644,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "provider-remove 需要 Provider 的位址、名稱或 id"
+          }
+        }
+      }
+    },
+    "Provider「%@」的授权已失效，要用户在 uTerm 的 Provider 页里重新授权" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يعد تفويض Provider «%@» صالحًا؛ يجب أن يعيد المستخدم التفويض من صفحة Provider في uTerm"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Autorisierung für Provider „%@“ ist nicht mehr gültig; der Benutzer muss sie in uTerm auf der Provider-Seite erneut erteilen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The authorization for Provider “%@” is no longer valid; the user needs to authorize it again on the Provider page in uTerm"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La autorización del Provider “%@” ya no es válida; el usuario debe volver a autorizarlo en la página Provider de uTerm"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’autorisation du Provider « %@ » n’est plus valide ; l’utilisateur doit l’autoriser à nouveau dans la page Provider de uTerm"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’autorizzazione del Provider “%@” non è più valida; l’utente deve autorizzarlo di nuovo nella pagina Provider di uTerm"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider「%@」の認証が無効になりました。ユーザに uTerm の Provider ページで再認証してもらう必要があります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider ‘%@’의 승인이 더 이상 유효하지 않습니다. 사용자가 uTerm의 Provider 페이지에서 다시 승인해야 합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De autorisatie voor Provider “%@” is niet meer geldig; de gebruiker moet opnieuw autoriseren op de Provider-pagina in uTerm"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoryzacja usługi Provider „%@” jest już nieważna; użytkownik musi ją ponowić na stronie Provider w uTerm"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A autorização do Provider “%@” não é mais válida; o usuário precisa autorizá-lo novamente na página Provider do uTerm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Авторизация Provider «%@» больше не действительна; пользователь должен повторить авторизацию на странице Provider в uTerm"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auktoriseringen för Provider ”%@” är inte längre giltig; användaren behöver auktorisera igen på Provider-sidan i uTerm"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider “%@” yetkilendirmesi artık geçerli değil; kullanıcının uTerm’deki Provider sayfasında yeniden yetkilendirmesi gerekiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Авторизація Provider «%@» більше не дійсна; користувач має повторити авторизацію на сторінці Provider в uTerm"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ủy quyền của Provider “%@” không còn hiệu lực; người dùng cần cấp quyền lại trong trang Provider của uTerm"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider「%@」的授權已失效，需要使用者在 uTerm 的 Provider 頁面重新授權"
           }
         }
       }
@@ -93933,6 +95525,112 @@
         }
       }
     },
+    "与目标的连接已断开。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقطع الاتصال بالهدف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Verbindung zum Ziel wurde getrennt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection to the target was lost."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se perdió la conexión con el destino."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion à la cible a été interrompue."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connessione alla destinazione si è interrotta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターゲットとの接続が切断されました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대상과의 연결이 끊어졌습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De verbinding met het doel is verbroken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połączenie z celem zostało przerwane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A conexão com o destino foi perdida."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Соединение с целью разорвано."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anslutningen till målet bröts."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hedefle bağlantı kesildi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "З’єднання з ціллю розірвано."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối tới mục tiêu đã bị ngắt."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與目標的連線已中斷。"
+          }
+        }
+      }
+    },
     "与直连同时开始" : {
       "localizations" : {
         "ar" : {
@@ -100431,6 +102129,7 @@
       }
     },
     "主机「%@」被标记为仅 SFTP，不允许执行命令" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -157616,6 +159315,112 @@
         }
       }
     },
+    "同时打开的连接数已达上限。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم بلوغ الحد الأقصى لعدد الاتصالات المتزامنة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die maximale Anzahl gleichzeitiger Verbindungen ist erreicht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The maximum number of simultaneous connections has been reached."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se alcanzó el número máximo de conexiones simultáneas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le nombre maximal de connexions simultanées est atteint."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È stato raggiunto il numero massimo di connessioni simultanee."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時に開ける接続数が上限に達しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동시 연결 수가 한도에 도달했습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het maximale aantal gelijktijdige verbindingen is bereikt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osiągnięto limit jednoczesnych połączeń."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O número máximo de conexões simultâneas foi atingido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Достигнут предел одновременных подключений."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Högsta antal samtidiga anslutningar har nåtts."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eşzamanlı bağlantı sınırına ulaşıldı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Досягнуто ліміту одночасних підключень."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Số kết nối cùng lúc đã đạt giới hạn."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時開啟的連線數已達上限。"
+          }
+        }
+      }
+    },
     "同时查看的远程窗口数量已达上限" : {
       "localizations" : {
         "ar" : {
@@ -163095,6 +164900,112 @@
         }
       }
     },
+    "命令发出后连接断开了，不确定它有没有执行。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقطع الاتصال بعد إرسال الأمر، لذا لا يُعرف ما إذا كان قد نُفّذ."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Verbindung brach nach dem Senden des Befehls ab; es ist unklar, ob er ausgeführt wurde."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection dropped after the command was sent, so it’s unknown whether it ran."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La conexión se cortó después de enviar el comando; no se sabe si se ejecutó."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion a été interrompue après l’envoi de la commande ; impossible de savoir si elle a été exécutée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connessione si è interrotta dopo l’invio del comando; non è possibile sapere se è stato eseguito."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドを送信した後に接続が切れたため、実行されたかどうかわかりません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령을 보낸 뒤 연결이 끊어져 실행되었는지 알 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De verbinding werd verbroken nadat de opdracht was verzonden; het is onbekend of die is uitgevoerd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połączenie zostało przerwane po wysłaniu polecenia; nie wiadomo, czy zostało wykonane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A conexão caiu depois que o comando foi enviado; não é possível saber se ele foi executado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Соединение разорвалось после отправки команды; неизвестно, была ли она выполнена."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anslutningen bröts efter att kommandot skickats, så det är okänt om det kördes."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut gönderildikten sonra bağlantı kesildi; çalıştırılıp çalıştırılmadığı bilinmiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "З’єднання розірвалося після надсилання команди; невідомо, чи її виконано."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối bị ngắt sau khi gửi lệnh nên không rõ lệnh đã chạy hay chưa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指令送出後連線中斷了，無法確定它是否已執行。"
+          }
+        }
+      }
+    },
     "命令名称" : {
       "localizations" : {
         "ar" : {
@@ -163197,6 +165108,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "指令名稱"
+          }
+        }
+      }
+    },
+    "命令太长。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأمر طويل جدًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Befehl ist zu lang."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The command is too long."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El comando es demasiado largo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La commande est trop longue."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il comando è troppo lungo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドが長すぎます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령이 너무 깁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De opdracht is te lang."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Polecenie jest za długie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O comando é longo demais."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команда слишком длинная."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kommandot är för långt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut çok uzun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команда задовга."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lệnh quá dài."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指令太長。"
           }
         }
       }
@@ -164045,6 +166062,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "指令執行完畢或程式等待輸入時，即使分頁不在前景也能通知你。"
+          }
+        }
+      }
+    },
+    "命令没能启动。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر بدء الأمر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Befehl konnte nicht gestartet werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The command couldn’t start."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo iniciar el comando."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La commande n’a pas pu démarrer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile avviare il comando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドを開始できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령을 시작하지 못했습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De opdracht kon niet worden gestart."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się uruchomić polecenia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível iniciar o comando."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось запустить команду."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kommandot kunde inte starta."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut başlatılamadı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося запустити команду."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không khởi chạy được lệnh."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指令未能啟動。"
           }
         }
       }
@@ -234505,6 +236628,218 @@
         }
       }
     },
+    "打开「%@」之前要在这台 Mac 上验证身份，验证被取消或没有通过。不要自动重试，先问用户。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتطلب فتح «%@» التحقق من الهوية على جهاز Mac هذا، وقد أُلغي التحقق أو فشل. لا تُعِد المحاولة تلقائيًا؛ اسأل المستخدم أولًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Öffnen von „%@“ ist eine Identitätsprüfung auf diesem Mac nötig; sie wurde abgebrochen oder ist fehlgeschlagen. Nicht automatisch erneut versuchen, zuerst den Benutzer fragen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening “%@” requires identity verification on this Mac, and the verification was canceled or failed. Don’t retry automatically; ask the user first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para abrir “%@” hay que verificar la identidad en este Mac, y la verificación se canceló o no se superó. No lo reintentes automáticamente; pregunta primero al usuario."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’ouverture de « %@ » nécessite une vérification d’identité sur ce Mac ; elle a été annulée ou a échoué. Ne réessayez pas automatiquement : demandez d’abord à l’utilisateur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per aprire “%@” serve verificare l’identità su questo Mac, ma la verifica è stata annullata o non è riuscita. Non riprovare automaticamente; chiedi prima all’utente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を開く前にこの Mac で本人確認が必要ですが、確認がキャンセルされたか失敗しました。自動で再試行せず、まずユーザに確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’을(를) 열기 전에 이 Mac에서 본인 확인이 필요한데, 확인이 취소되었거나 통과하지 못했습니다. 자동으로 다시 시도하지 말고 먼저 사용자에게 물어보십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voor het openen van “%@” is identiteitsverificatie op deze Mac nodig; die is geannuleerd of mislukt. Probeer het niet automatisch opnieuw; vraag het eerst aan de gebruiker."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przed otwarciem „%@” trzeba potwierdzić tożsamość na tym Macu, ale weryfikację anulowano lub się nie powiodła. Nie ponawiaj automatycznie; najpierw zapytaj użytkownika."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para abrir “%@” é preciso verificar a identidade neste Mac, e a verificação foi cancelada ou não passou. Não tente novamente de forma automática; pergunte ao usuário primeiro."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед открытием «%@» нужно подтвердить личность на этом Mac, но проверка отменена или не пройдена. Не повторяйте автоматически — сначала спросите пользователя."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För att öppna ”%@” krävs identitetsverifiering på den här Mac-datorn, och verifieringen avbröts eller misslyckades. Försök inte igen automatiskt; fråga användaren först."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” açılmadan önce bu Mac’te kimlik doğrulaması gerekiyor; doğrulama iptal edildi veya başarısız oldu. Otomatik olarak yeniden denemeyin; önce kullanıcıya sorun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед відкриттям «%@» потрібно підтвердити особу на цьому Mac, але перевірку скасовано або не пройдено. Не повторюйте автоматично — спершу запитайте користувача."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trước khi mở “%@” cần xác minh danh tính trên máy Mac này, nhưng việc xác minh đã bị hủy hoặc không thành công. Đừng tự động thử lại; hãy hỏi người dùng trước."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟「%@」之前要在這台 Mac 上驗證身分，驗證被取消或未通過。不要自動重試，先詢問使用者。"
+          }
+        }
+      }
+    },
+    "打开「%@」的终端" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح طرفية «%@»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "das Terminal von „%@“ zu öffnen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "open the terminal of “%@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "abrir el terminal de “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ouvrir le terminal de « %@ »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "aprire il terminale di “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」のターミナルを開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 터미널 열기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "de terminal van ‘%@’ te openen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "otworzyć terminal „%@”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "abrir o terminal de “%@”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "открыть терминал «%@»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "öppna terminalen på ”%@”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” hedefinin terminalini açmaya"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "відкрити термінал «%@»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mở terminal của “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟「%@」的終端機"
+          }
+        }
+      }
+    },
     "打开「启用命令行接口」与「允许执行命令与写入」，并给所用的 AI 工具安装 uterm 技能" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -299733,6 +302068,7 @@
       }
     },
     "查看屏幕" : {
+      "comment" : "Provider 目标的菜单项",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -325454,6 +327790,112 @@
         }
       }
     },
+    "浏览「%@」的文件" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تصفّح ملفات «%@»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "die Dateien von „%@“ zu durchsuchen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "browse the files on “%@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "explorar los archivos de “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "parcourir les fichiers de « %@ »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sfogliare i file di “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」のファイルを閲覧"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ 파일 탐색"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "de bestanden van ‘%@’ te bekijken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "przeglądać pliki „%@”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "navegar pelos arquivos de “%@”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "просмотреть файлы «%@»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bläddra bland filerna på ”%@”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” hedefinin dosyalarına göz atmaya"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "переглянути файли «%@»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "duyệt tệp của “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "瀏覽「%@」的檔案"
+          }
+        }
+      }
+    },
     "浏览器" : {
       "comment" : "对话记录：工具调用——操作浏览器",
       "localizations" : {
@@ -325562,6 +328004,7 @@
       }
     },
     "浏览文件" : {
+      "comment" : "Provider 目标的菜单项",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -327159,7 +329602,114 @@
         }
       }
     },
+    "添加 Provider 后，可打开它提供的 Mac、iOS 虚拟机与主机的屏幕、终端和文件。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد إضافة Provider، يمكنك فتح شاشات أجهزة Mac وأجهزة iOS الافتراضية والمضيفات التي يوفّرها وطرفياتها وملفاتها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nach dem Hinzufügen eines Providers kannst du Bildschirm, Terminal und Dateien der angebotenen Macs, virtuellen iOS-Maschinen und Hosts öffnen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After adding a Provider, you can open the screens, terminals, and files of the Macs, iOS virtual machines, and hosts it offers."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tras añadir un Provider, puedes abrir la pantalla, el terminal y los archivos de los Mac, las máquinas virtuales de iOS y los hosts que ofrece."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Après l’ajout d’un Provider, vous pouvez ouvrir l’écran, le terminal et les fichiers des Mac, machines virtuelles iOS et hôtes qu’il propose."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo aver aggiunto un Provider, puoi aprire schermo, terminale e file dei Mac, delle macchine virtuali iOS e degli host che offre."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider を追加すると、提供される Mac、iOS 仮想マシン、ホストの画面、ターミナル、ファイルを開けます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider를 추가하면 제공되는 Mac, iOS 가상 머신, 호스트의 화면, 터미널, 파일을 열 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na het toevoegen van een Provider kun je het scherm, de terminal en de bestanden openen van de Macs, virtuele iOS-machines en hosts die deze aanbiedt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po dodaniu usługi Provider możesz otwierać ekran, terminal i pliki udostępnianych przez nią komputerów Mac, maszyn wirtualnych iOS i hostów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois de adicionar um Provider, você pode abrir a tela, o terminal e os arquivos dos Macs, das máquinas virtuais iOS e dos hosts que ele oferece."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавив Provider, вы сможете открывать экран, терминал и файлы предоставленных им Mac, виртуальных машин iOS и хостов."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "När du har lagt till en Provider kan du öppna skärm, terminal och filer på de Mac-datorer, virtuella iOS-maskiner och värdar som den erbjuder."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir Provider ekledikten sonra sağladığı Mac'lerin, iOS sanal makinelerinin ve sunucuların ekranını, terminalini ve dosyalarını açabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додавши Provider, ви зможете відкривати екран, термінал і файли наданих ним Mac, віртуальних машин iOS і хостів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi thêm Provider, bạn có thể mở màn hình, terminal và tệp của các máy Mac, máy ảo iOS và máy chủ mà Provider cung cấp."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入 Provider 後，可開啟它提供的 Mac、iOS 虛擬機器與主機的螢幕、終端機和檔案。"
+          }
+        }
+      }
+    },
     "添加 Provider 后，可远程查看和控制它提供的 Mac 与 iOS 虚拟机。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -338263,7 +340813,114 @@
         }
       }
     },
+    "画面、输入、终端与文件对 Provider 的运营者可见。仅添加信任的 Provider。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الشاشة والإدخال والطرفية والملفات مرئية لمن يشغّل Provider. لا تُضف إلا Provider تثق به."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildschirm, Eingaben, Terminals und Dateien sind für den Betreiber des Providers sichtbar. Füge nur Provider hinzu, denen du vertraust."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The screen, your input, terminals, and files are visible to whoever runs the Provider. Only add Providers you trust."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La pantalla, tu entrada, los terminales y los archivos son visibles para quien opera el Provider. Añade solo Providers de confianza."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran, vos saisies, les terminaux et les fichiers sont visibles par l’exploitant du Provider. N’ajoutez que des Providers de confiance."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermo, input, terminali e file sono visibili a chi gestisce il Provider. Aggiungi solo Provider affidabili."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面、入力、ターミナル、ファイルは Provider の運営者から見えます。信頼できる Provider だけを追加してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면, 입력, 터미널, 파일은 Provider 운영자가 볼 수 있습니다. 신뢰하는 Provider만 추가하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het scherm, je invoer, terminals en bestanden zijn zichtbaar voor de beheerder van de Provider. Voeg alleen Providers toe die je vertrouwt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obraz, dane wejściowe, terminale i pliki są widoczne dla operatora usługi Provider. Dodawaj tylko zaufane usługi Provider."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A tela, a sua entrada, os terminais e os arquivos ficam visíveis para quem opera o Provider. Adicione apenas Providers confiáveis."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изображение, ввод, терминалы и файлы видны владельцу Provider. Добавляйте только те Provider, которым доверяете."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skärmen, din inmatning, terminaler och filer är synliga för den som driver Provider. Lägg bara till Providers som du litar på."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekran, girişler, terminaller ve dosyalar Provider'ı işletenler tarafından görülebilir. Yalnızca güvendiğiniz Provider'ları ekleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зображення, введення, термінали й файли бачить власник Provider. Додавайте лише ті Provider, яким довіряєте."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Người vận hành Provider có thể thấy hình ảnh, thao tác nhập, terminal và tệp. Chỉ thêm Provider mà bạn tin cậy."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "畫面、輸入、終端機與檔案對 Provider 的營運者可見。僅加入信任的 Provider。"
+          }
+        }
+      }
+    },
     "画面与输入对 Provider 的运营者可见。仅添加信任的 Provider。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -360505,6 +363162,112 @@
         }
       }
     },
+    "终端没能启动。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر بدء الطرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Terminal konnte nicht gestartet werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The terminal couldn’t start."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo iniciar el terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le terminal n’a pas pu démarrer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile avviare il terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナルを開始できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널을 시작하지 못했습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De terminal kon niet worden gestart."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się uruchomić terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível iniciar o terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось запустить терминал."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminalen kunde inte starta."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal başlatılamadı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося запустити термінал."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không khởi chạy được terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終端機未能啟動。"
+          }
+        }
+      }
+    },
     "终端的辅助进程意外退出" : {
       "localizations" : {
         "ar" : {
@@ -367730,6 +370493,113 @@
         }
       }
     },
+    "网关" : {
+      "comment" : "Provider 连接路径：经 Provider 自己的网关",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بوابة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gateway"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gateway"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puerta de enlace"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passerelle"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gateway"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲートウェイ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게이트웨이"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gateway"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brama"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gateway"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шлюз"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gateway"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ağ geçidi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шлюз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cổng kết nối (Gateway)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閘道"
+          }
+        }
+      }
+    },
     "网络" : {
       "comment" : "侧栏分区标题：前置 VPN",
       "localizations" : {
@@ -373043,6 +375913,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要傳送的訊框太大"
+          }
+        }
+      }
+    },
+    "要在它上面跑命令，用 `utermctl terminal open -H %@ -- <命令>` 在终端里跑。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لتشغيل الأوامر عليه، استخدم `utermctl terminal open -H %@ -- <أمر>` لتشغيلها في طرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um darauf Befehle auszuführen, verwende `utermctl terminal open -H %@ -- <Befehl>` und führe sie im Terminal aus."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To run commands on it, use `utermctl terminal open -H %@ -- <command>` to run them in a terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para ejecutar comandos en él, usa `utermctl terminal open -H %@ -- <comando>` y ejecútalos en un terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour y exécuter des commandes, utilisez `utermctl terminal open -H %@ -- <commande>` afin de les lancer dans un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per eseguirvi comandi, usa `utermctl terminal open -H %@ -- <comando>` ed eseguili in un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットでコマンドを実行するには、`utermctl terminal open -H %@ -- <コマンド>` でターミナル内で実行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상에서 명령을 실행하려면 `utermctl terminal open -H %@ -- <명령>`으로 터미널에서 실행하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gebruik `utermctl terminal open -H %@ -- <opdracht>` om er opdrachten in een terminal op uit te voeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aby uruchamiać na nim polecenia, użyj `utermctl terminal open -H %@ -- <polecenie>`, by uruchomić je w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para executar comandos nele, use `utermctl terminal open -H %@ -- <comando>` para executá-los em um terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы выполнять там команды, используйте `utermctl terminal open -H %@ -- <команда>` — они запустятся в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Om du vill köra kommandon på den, använd `utermctl terminal open -H %@ -- <kommando>` för att köra dem i en terminal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üzerinde komut çalıştırmak için `utermctl terminal open -H %@ -- <komut>` ile komutu terminalde çalıştırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щоб виконувати там команди, використайте `utermctl terminal open -H %@ -- <команда>` — вони запустяться в терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để chạy lệnh trên đó, hãy dùng `utermctl terminal open -H %@ -- <lệnh>` để chạy trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要在上面執行指令，請用 `utermctl terminal open -H %@ -- <指令>` 在終端機裡執行。"
           }
         }
       }
@@ -401997,6 +404973,112 @@
         }
       }
     },
+    "这个 Provider 目标不支持 %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هدف Provider هذا لا يدعم %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Provider-Ziel unterstützt %@ nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Provider target doesn’t support %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino de Provider no admite %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette cible Provider ne prend pas en charge %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa destinazione Provider non supporta %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Provider ターゲットは %@ に対応していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Provider 대상은 %@ 작업을 지원하지 않습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit Provider-doel ondersteunt %@ niet"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten cel usługi Provider nie obsługuje %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino do Provider não é compatível com %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта цель Provider не поддерживает %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här Provider-målet har inte stöd för %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Provider hedefi %@ işlemini desteklemiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця ціль Provider не підтримує %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục tiêu Provider này không hỗ trợ %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個 Provider 目標不支援 %@"
+          }
+        }
+      }
+    },
     "这个 uTerm 不在「应用程序」文件夹里，不会以这台 Mac 的身份注册中继，以免顶替已安装的 uTerm。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -404985,6 +408067,112 @@
         }
       }
     },
+    "这个目标不能执行命令。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن تنفيذ الأوامر على هذا الهدف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf diesem Ziel können keine Befehle ausgeführt werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This target can’t run commands."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino no puede ejecutar comandos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette cible ne peut pas exécuter de commandes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa destinazione non può eseguire comandi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットではコマンドを実行できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상에서는 명령을 실행할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit doel kan geen opdrachten uitvoeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten cel nie może wykonywać poleceń."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino não pode executar comandos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта цель не может выполнять команды."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här målet kan inte köra kommandon."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hedef komut çalıştıramaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця ціль не може виконувати команди."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục tiêu này không thể chạy lệnh."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個目標無法執行指令。"
+          }
+        }
+      }
+    },
     "这个目标只能粘贴文字。" : {
       "localizations" : {
         "ar" : {
@@ -405087,6 +408275,430 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個目標只能貼上文字。"
+          }
+        }
+      }
+    },
+    "这个目标是只读的。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الهدف للقراءة فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Ziel ist schreibgeschützt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This target is read-only."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino es de solo lectura."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette cible est en lecture seule."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa destinazione è di sola lettura."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットは読み出し専用です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상은 읽기 전용입니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit doel is alleen-lezen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten cel jest tylko do odczytu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino é somente leitura."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта цель доступна только для чтения."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här målet är skrivskyddat."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hedef salt okunur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця ціль доступна лише для читання."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục tiêu này chỉ đọc."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個目標是唯讀的。"
+          }
+        }
+      }
+    },
+    "这个目标没有文件。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يوفّر هذا الهدف ملفات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Ziel bietet keine Dateien."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This target doesn’t offer files."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino no ofrece archivos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette cible ne propose pas de fichiers."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa destinazione non offre file."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットにはファイルがありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상에는 파일이 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit doel biedt geen bestanden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten cel nie udostępnia plików."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino não oferece arquivos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта цель не предоставляет файлы."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här målet erbjuder inga filer."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hedef dosya sunmuyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця ціль не надає файлів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục tiêu này không cung cấp tệp."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個目標沒有檔案。"
+          }
+        }
+      }
+    },
+    "这个目标没有画面。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يوفّر هذا الهدف شاشة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Ziel bietet keinen Bildschirm."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This target doesn’t offer a screen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino no ofrece pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette cible ne propose pas d’écran."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa destinazione non offre uno schermo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットには画面がありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상에는 화면이 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit doel biedt geen scherm."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten cel nie udostępnia ekranu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino não oferece tela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта цель не предоставляет экран."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här målet erbjuder ingen skärm."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hedef ekran sunmuyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця ціль не надає екрана."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục tiêu này không cung cấp màn hình."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個目標沒有畫面。"
+          }
+        }
+      }
+    },
+    "这个目标没有终端。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يوفّر هذا الهدف طرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Ziel bietet kein Terminal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This target doesn’t offer a terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino no ofrece terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette cible ne propose pas de terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa destinazione non offre un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターゲットにはターミナルがありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 대상에는 터미널이 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit doel biedt geen terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten cel nie udostępnia terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este destino não oferece terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта цель не предоставляет терминал."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här målet erbjuder ingen terminal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hedef terminal sunmuyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця ціль не надає термінала."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục tiêu này không cung cấp terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個目標沒有終端機。"
           }
         }
       }
@@ -405729,6 +409341,112 @@
         }
       }
     },
+    "这个终端已在别处打开。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فُتحت هذه الطرفية في مكان آخر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Terminal wurde an anderer Stelle geöffnet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This terminal has been opened elsewhere."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este terminal se abrió en otro lugar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce terminal a été ouvert ailleurs."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo terminale è stato aperto altrove."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターミナルはほかの場所で開かれました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 터미널이 다른 곳에서 열렸습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze terminal is elders geopend."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten terminal został otwarty gdzie indziej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este terminal foi aberto em outro lugar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот терминал открыт в другом месте."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här terminalen har öppnats någon annanstans."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu terminal başka bir yerde açıldı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей термінал відкрито в іншому місці."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal này đã được mở ở nơi khác."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個終端機已在其他地方開啟。"
+          }
+        }
+      }
+    },
     "这个终端已经不在了" : {
       "localizations" : {
         "ar" : {
@@ -405937,6 +409655,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個終端機已經關閉或中斷連線"
+          }
+        }
+      }
+    },
+    "这个终端已经结束。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهت هذه الطرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Terminal wurde beendet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This terminal has ended."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este terminal ha finalizado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce terminal a pris fin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo terminale è terminato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このターミナルは終了しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 터미널은 종료되었습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze terminal is beëindigd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten terminal został zakończony."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este terminal foi encerrado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот терминал завершил работу."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här terminalen har avslutats."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu terminal sona erdi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей термінал завершив роботу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal này đã kết thúc."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個終端機已經結束。"
           }
         }
       }

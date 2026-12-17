@@ -662,6 +662,20 @@ nonisolated public struct ControlHostSnapshot: Codable, Sendable, Equatable {
     /// 这台 Mac 上允许命令行对它 `run --sudo`（界面里的「命令行自动 sudo」）。
     public var cliSudo: Bool?
 
+    // 以下只有 Provider 的目标才有（SSH 主机一律不带，输出与以前逐字节相同）。
+    /// 来源：`provider`。没有这个字段的是用户保存的 SSH 主机。
+    public var kind: String?
+    /// 哪个 Provider（它在 `meta` 里报的名字）。
+    public var provider: String?
+    /// 目标的种类（`mac` / `host` / `ios-vm` / 别的），原样转述 Provider 给的。
+    public var targetKind: String?
+    /// 命令行用得上的通道：`terminal` / `files` / `exec` 中的几个。
+    public var features: [String]?
+    /// 此刻能不能连。
+    public var available: Bool?
+    /// 不能连的原因（目标不可用、目录连不上、要重新授权）。
+    public var unavailableReason: String?
+
     public init(
         id: String,
         name: String,
@@ -1597,6 +1611,7 @@ nonisolated public struct ControlMacSnapshot: Codable, Sendable, Equatable {
     public var name: String
     /// `host`：配对过、由本机控制的 Mac（那边打开了「允许打开本机终端」就整台可访问）。
     /// `controller`：此刻正控制着这台 Mac 的设备（只能访问它共享出来的文件夹）。
+    /// `provider`：Provider 列出的一台 Mac（`kind` 为 `mac`），文件与命令经 Provider 的通道。
     public var role: String?
     /// `controller`：它此刻接管着发命令的那个终端 —— 不写 `--mac` 时用的就是它。
     public var current: Bool?
@@ -1616,6 +1631,8 @@ nonisolated public struct ControlMacSnapshot: Codable, Sendable, Equatable {
     public var rdmaActive: Bool?
     /// 雷电 RDMA 协商或广播的链路速率（例如 40 / 80 Gbps）。
     public var rdmaLinkGbps: Int?
+    /// `role` 为 `provider` 时：经哪个 Provider 访问（它在 `meta` 里报的名字）。
+    public var provider: String?
 }
 
 nonisolated public struct ControlMacRoot: Codable, Sendable, Equatable {

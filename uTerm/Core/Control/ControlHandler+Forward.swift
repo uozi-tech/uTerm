@@ -44,7 +44,7 @@ extension ControlHandler {
         // `--host` 可选：给了就只列该主机的规则（走同一套主机解析）。
         var serverFilter: UUID?
         if let needle = request.host?.trimmingCharacters(in: .whitespaces), !needle.isEmpty {
-            serverFilter = try resolveHost(needle).id
+            serverFilter = try await resolveHost(needle).id
         }
 
         let rules = forwardingRules(deps).filter { serverFilter == nil || $0.serverID == serverFilter }
@@ -67,7 +67,7 @@ extension ControlHandler {
         _ request: ControlRequest,
         _ deps: Dependencies
     ) async throws -> ControlResponse {
-        let rule = try resolveRule(request, deps)
+        let rule = try await resolveRule(request, deps)
         guard let profile = serverProfile(rule.serverID, deps) else {
             throw ControlFailure(
                 code: .host_not_found,
@@ -251,7 +251,7 @@ extension ControlHandler {
         _ request: ControlRequest,
         _ deps: Dependencies
     ) async throws -> ControlResponse {
-        let rule = try resolveRule(request, deps)
+        let rule = try await resolveRule(request, deps)
         // 只需要这一台主机的名字，谓词查一条，别为一个键去 fetch 全表。
         let names = [rule.serverID: serverProfile(rule.serverID, deps)?.name ?? ""]
         let wasRunning = deps.forwardingCoordinator.status(rule.id) != .inactive
@@ -278,7 +278,7 @@ extension ControlHandler {
         guard !hostNeedle.isEmpty else {
             throw ControlFailure(code: .invalid_request, message: String(localized: "forward-add 需要 --host"))
         }
-        let profile = try resolveHost(hostNeedle)
+        let profile = try sshProfile(await resolveHost(hostNeedle), for: .forward)
         let draft = try ForwardRuleDraft.make(name: request.name, spec: request.forward)
 
         let existing = forwardingRules(deps)
@@ -332,7 +332,7 @@ extension ControlHandler {
         _ request: ControlRequest,
         _ deps: Dependencies
     ) async throws -> ControlResponse {
-        let rule = try resolveRule(request, deps)
+        let rule = try await resolveRule(request, deps)
         if rule.autostart || rule.launchAtAppStart {
             throw ControlFailure(
                 code: .rule_protected,
@@ -428,7 +428,7 @@ extension ControlHandler {
     private func resolveRule(
         _ request: ControlRequest,
         _ deps: Dependencies
-    ) throws -> ForwardingRule {
+    ) async throws -> ForwardingRule {
         let needle = (request.rule ?? request.name ?? "").trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else {
             throw ControlFailure(
@@ -439,7 +439,7 @@ extension ControlHandler {
 
         var pool = forwardingRules(deps)
         if let host = request.host?.trimmingCharacters(in: .whitespaces), !host.isEmpty {
-            let serverID = try resolveHost(host).id
+            let serverID = try await resolveHost(host).id
             pool = pool.filter { $0.serverID == serverID }
         }
 

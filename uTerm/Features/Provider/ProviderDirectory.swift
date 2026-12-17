@@ -14,13 +14,15 @@ final class ProviderDirectory {
 
         var id: String { account.id.uuidString + "/" + entry.id }
         var target: ProviderTarget { entry.target }
+        /// 在 uTerm 里当作主机时的编号（命令行 `-H`、终端标签、连接池），见 `ProviderHostID`。
+        var hostID: UUID { ProviderHostID.make(base: account.baseURL, targetID: entry.id) }
 
         /// 卡片上名字下面那一行。能打开时是分组与说明，只能观看的在最前面说一声；打不开时是原因。
         /// 可不可用本身由图标上的角标表示，这里不写「可用」。
         var cardCaption: String? {
             guard canOpen else { return status }
             var parts: [String] = []
-            if !target.canControl { parts.append(String(localized: "只能观看", comment: "远程目标的权限")) }
+            if !target.canControl { parts.append(ProviderCopy.viewOnly(target)) }
             parts += [target.group, target.detail]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
@@ -56,6 +58,8 @@ final class ProviderDirectory {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let authenticator: (any BiometricAuthenticator)?
     @ObservationIgnored private var clients: [UUID: ProviderAccountClient] = [:]
+    /// 每个目标一个，终端、文件、命令共用（键是 `Row.id`）。
+    @ObservationIgnored private var shells: [String: (account: UUID, shell: ProviderShell)] = [:]
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private var lastRefresh = Date.distantPast
     @ObservationIgnored private var lastConfirmed: Date?
@@ -94,6 +98,17 @@ final class ProviderDirectory {
         sections.lazy.flatMap(\.rows).first { $0.id == id }
     }
 
+    /// 按主机编号（`Row.hostID`）找目标。
+    func row(hostID: UUID) -> Row? {
+        sections.lazy.flatMap(\.rows).first { $0.hostID == hostID }
+    }
+
+    /// 这个目标此刻可不可用（目录连不上时一律不可用，原因是 `offline`）。和 `Row.canOpen` 不同，不看有没有画面：
+    /// 只有终端、文件、命令的目标（协议第 14 节）也要能用。
+    func availability(of row: Row) -> ProviderTarget.Availability {
+        (catalogs[row.account.id] ?? ProviderCatalogSnapshot()).availability(of: row.entry)
+    }
+
     /// 从存储重读账户名单，并把还没读过的目录快照从磁盘取出来。
     func reload() {
         accounts = store.accounts().sorted { $0.addedAt < $1.addedAt }
@@ -102,6 +117,7 @@ final class ProviderDirectory {
         catalogs = catalogs.filter { ids.contains($0.key) }
         clients = clients.filter { ids.contains($0.key) }
         problems = problems.filter { ids.contains($0.key) }
+        closeShells { row in accounts.contains { $0.id == row.account && $0.isAuthorized } }
     }
 
     func client(for accountID: UUID) -> ProviderAccountClient? {
@@ -146,6 +162,9 @@ final class ProviderDirectory {
             catalogs[accountID] = after
             problems[accountID] = nil
             if after != before { cache.save(after, for: accountID) }
+            // 目录里没有了的目标：它的终端、文件、命令一起关掉。
+            let listed = Set(after.entries.map(\.id))
+            closeShells { $0.account != accountID || listed.contains($0.target) }
         } catch {
             problems[accountID] = ProviderCopy.error(error)
             if error as? ProviderError == .needsAuthorization { reload() }
@@ -166,6 +185,8 @@ final class ProviderDirectory {
     func finish(_ authorization: ProviderAuthorization) async throws -> ProviderAccount {
         let account = try await authorization.waitForApproval()
         clients[account.id] = nil
+        // 重新授权换了令牌与密钥：旧的会话是用旧凭据开的，关掉，下次用新的重开。
+        closeShells { $0.account != account.id }
         reload()
         await refresh(account.id)
         return account
@@ -190,11 +211,12 @@ final class ProviderDirectory {
     // MARK: - 打开之前的本机验证
 
     /// 这个目标现在能不能打开：只看的不验；能控制的验一次，五分钟内不再验。设备上什么验证方式都没有时放行。
-    func confirmOpening(_ target: ProviderTarget) async -> Bool {
+    /// 屏幕、终端、文件共用这一次验证：终端等于在目标上跑任意命令，文件能改目标上的东西。
+    func confirmOpening(_ target: ProviderTarget, for entry: ProviderEntryPoint = .screen) async -> Bool {
         guard target.canControl, requiresLocalConfirm, let authenticator else { return true }
         if let lastConfirmed, (0..<Self.confirmGrace).contains(Date().timeIntervalSince(lastConfirmed)) { return true }
         switch await authenticator.authenticate(policy: .deviceOwnerAuthentication,
-                                                reason: ProviderCopy.localConfirm(target: target.name)) {
+                                                reason: ProviderCopy.localConfirm(target: target.name, entry: entry)) {
         case .success:
             lastConfirmed = Date()
             return true
@@ -202,6 +224,32 @@ final class ProviderDirectory {
             return true
         case .failed, .canceled, .biometryLockout:
             return false
+        }
+    }
+
+    /// 这个目标的终端、文件、命令（同一个目标只有一个，同一个会话与链路）。账户没了、还没授权、目标没有这几种通道时返回 nil。
+    func shell(for row: Row) -> ProviderShell? {
+        guard row.account.isAuthorized, availability(of: row).isReady, let client = client(for: row.account.id) else {
+            return nil
+        }
+        let channels = ProviderShell.channels(for: row.target)
+        if let shell = shells[row.id]?.shell {
+            if shell.channels == channels { return shell }
+            // 目标的 `features` 变了：会话要的通道不同了，换一个。
+            shells[row.id] = nil
+            Task { await shell.close() }
+        }
+        guard !channels.isEmpty else { return nil }
+        let shell = ProviderShell(target: row.target, broker: client)
+        shells[row.id] = (row.account.id, shell)
+        return shell
+    }
+
+    /// 关掉 `keep` 说不留的那些。
+    private func closeShells(keeping keep: (_ key: (account: UUID, target: String)) -> Bool) {
+        for (id, entry) in shells where !keep((entry.account, entry.shell.target.id)) {
+            shells[id] = nil
+            Task { await entry.shell.close() }
         }
     }
 

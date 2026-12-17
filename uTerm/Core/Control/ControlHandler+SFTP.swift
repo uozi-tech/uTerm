@@ -21,13 +21,18 @@ extension ControlHandler {
         _ request: ControlRequest,
         _ deps: Dependencies
     ) async throws -> ControlResponse {
-        let profile = try resolveHost(try Self.requiredHostNeedle(request))
-        try requireExecCapable(profile, action: request.action)
+        let host = try await resolveHost(try Self.requiredHostNeedle(request))
+        try requireCapable(host, action: request.action)
+        let name = host.name
 
-        let spec = try HostConnectionSpec.resolve(
-            profile: profile, container: deps.modelContainer)
+        let spec: HostConnectionSpec
+        do {
+            spec = try await connectionSpec(for: host, entry: .files, deps)
+        } catch let error as ControlConnectError {
+            return response(for: error, id: request.id, host: name)
+        }
         if ControlProtocol.isTransfer(request.action) {
-            return try await transfer(request, spec: spec, profile: profile, deps: deps)
+            return try await transfer(request, spec: spec, name: name, deps: deps)
         }
         do {
             // 借一条 SFTP 会话跑完这次动作再归还（池子每主机最多 4 条并行）。
@@ -52,12 +57,12 @@ extension ControlHandler {
             // 回 `server_busy`：客户端对这个码有退避重试。
             throw ControlFailure(
                 code: .server_busy,
-                message: busy.message(host: profile.name)
+                message: busy.message(host: name)
             )
         } catch {
             // 建连失败要把 fingerprint 一并回给 CLI（`ControlFailure` 带不了 hostKey），
             // 所以这一段走「直接返回响应」而不是抛。
-            return connectFailureResponse(error, id: request.id, profile: profile)
+            return connectFailureResponse(error, id: request.id, host: name)
         }
     }
 
@@ -192,11 +197,12 @@ extension ControlHandler {
     private func transfer(
         _ request: ControlRequest,
         spec: HostConnectionSpec,
-        profile: ServerProfile,
+        name: String,
         deps: Dependencies
     ) async throws -> ControlResponse {
         let path = try Self.requiredPath(request.path)
-        let channels = try Self.transferChannels(request.parallel)
+        // Provider 目标的文件通道按协议保证的路数收敛（第 11 节：至少 4 条）。
+        let channels = min(try Self.transferChannels(request.parallel), spec.maxSFTPChannels ?? Int.max)
         guard let context = ControlRequestContext.current, let fd = context.takeFileDescriptor() else {
             throw ControlFailure(
                 code: .invalid_request,
@@ -225,7 +231,7 @@ extension ControlHandler {
         } catch {
             return try await transferFailure(
                 error, request: request, path: path, isGet: isGet, mode: mode,
-                spec: spec, profile: profile, deps: deps)
+                spec: spec, name: name, deps: deps)
         }
         let seconds = Date().timeIntervalSince(started)
         let moved = request.ranges.map { $0.reduce(0) { $0 + $1.length } } ?? size
@@ -248,16 +254,16 @@ extension ControlHandler {
         isGet: Bool,
         mode: SFTPWriteMode,
         spec: HostConnectionSpec,
-        profile: ServerProfile,
+        name: String,
         deps: Dependencies
     ) async throws -> ControlResponse {
         switch error {
         case let failure as ControlFailure:
             throw failure
         case let busy as SFTPChannelsBusyError:
-            throw ControlFailure(code: .server_busy, message: busy.message(host: profile.name))
+            throw ControlFailure(code: .server_busy, message: busy.message(host: name))
         case is ControlConnectError:
-            return connectFailureResponse(error, id: request.id, profile: profile)
+            return connectFailureResponse(error, id: request.id, host: name)
         case is CancellationError:
             throw ControlFailure(code: .operation_failed, message: String(localized: "\(path)：传输已取消（客户端断开或 uTerm 关闭了命令行接口）"))
         case let transfer as ParallelTransfer.TransferError:

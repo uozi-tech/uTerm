@@ -625,6 +625,7 @@ struct uTermApp: App {
                 .environment(controlSettings)
                 .environment(terminalRegistry)
                 .environment(remoteMacs)
+                .environment(providerDirectory)
                 .bootstrapsAppServices(bootstrapAppServices)
         }
         .modelContainer(modelContainer)
@@ -694,6 +695,21 @@ struct uTermApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
+        .restorationBehavior(.disabled)
+        .routesNewWindowToWelcome()
+
+        // Provider 的一个目标的文件一个窗口：同远程 Mac 的文件窗口，文件走目标的文件通道。
+        WindowGroup(for: ProviderFilesWindowID.self) { $windowID in
+            ProviderFilesWindowView(windowID: windowID)
+                .modifier(AppAppearanceSync(preference: currentAppearance))
+                .modifier(LocaleOverride(locale: currentLocale))
+                .modifier(TitlebarDragRegion())
+                .appLockGate(lockModel)
+                .environment(providerDirectory)
+                .bootstrapsAppServices(bootstrapAppServices)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 980, height: 620)
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 

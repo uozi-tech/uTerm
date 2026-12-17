@@ -398,8 +398,9 @@ final class MobileTerminalController {
             install(conn)
             return conn
         case .failure(let error):
-            // 工厂只会从认证材料解析那一步抛错（与抽工厂之前同义）。
+            // SSH 的工厂只会从认证材料解析那一步抛错（与抽工厂之前同义）；Provider 的目标是目标不在、不可用，原样说。
             let message = retrying ? TerminalConnectFailure.message(for: error, retrying: true)
+                : error is ProviderEntryError ? error.localizedDescription
                 : String(localized: "凭据解析失败：\(error.localizedDescription)")
             state = .failed(message)
             return nil

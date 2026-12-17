@@ -179,7 +179,7 @@ nonisolated protocol ProviderStreamSink: Sendable {
 /// `framed-ws-v1` 的客户端（协议第 6 节）：握手、确认、暂停、按关闭码决定重连。只管连接与消息，解码与显示归 `sink`。
 actor ProviderScreenStream {
     private let lease: ProviderSessionLease
-    private let connector: any ProviderSocketConnector
+    private let opener: any ProviderChannelOpener
     private let sink: any ProviderStreamSink
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private let clock: @Sendable () -> Date
@@ -195,12 +195,14 @@ actor ProviderScreenStream {
     /// 10 秒没有收到任何消息就当连接已断（协议 6.4）。Provider 每秒有一条统计，正常时不会触发。
     static let silenceLimit: TimeInterval = 10
 
-    init(lease: ProviderSessionLease, connector: any ProviderSocketConnector = ProviderURLSessionConnector(),
+    /// - Parameters:
+    ///   - lease: 只用来按期续（`setKeepingAlive`）；通道一律经 `opener` 开，走链路还是网关由它定。
+    init(lease: ProviderSessionLease, opener: any ProviderChannelOpener,
          options: ProviderStreamOptions = .init(), sink: any ProviderStreamSink,
          clock: @escaping @Sendable () -> Date = { Date() },
          sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.lease = lease
-        self.connector = connector
+        self.opener = opener
         self.options = options
         self.sink = sink
         self.clock = clock
@@ -273,29 +275,24 @@ actor ProviderScreenStream {
             guard !options.codecs.isEmpty else { return await stop(.noCodec, nil) }
             await sink.stream(.connecting)
 
-            let grant: ProviderSessionGrant
-            do {
-                grant = try await lease.grant()
-            } catch let error as ProviderError {
-                if let reason = Self.stopReason(for: error) { return await stop(reason, nil) }
-                guard await wait(backoff.next(), notice: nil) else { return }
-                continue
-            } catch {
-                return
-            }
-            guard let url = URL(string: grant.screen.url) else { return await stop(.failed, nil) }
-
             var closeCode: Int?
             var served = Served()
             do {
-                let socket = try await connector.connect(to: url, subprotocols: grant.subprotocols)
+                let socket = try await opener.open(.screen)
                 self.socket = socket
                 served = await serve(socket)
                 closeCode = served.closeCode
                 socket.close()
                 self.socket = nil
+            } catch let error as ProviderError {
+                // 打开或续会话失败。
+                if let reason = Self.stopReason(for: error) { return await stop(reason, nil) }
+                guard await wait(backoff.next(), notice: nil) else { return }
+                continue
             } catch ProviderSocketError.handshake(let status) where status == 401 || status == 403 {
                 closeCode = 4401
+            } catch is CancellationError {
+                return
             } catch {
                 closeCode = nil
             }
@@ -314,7 +311,7 @@ actor ProviderScreenStream {
             case .afterRenew:
                 credentialRetried = closeCode == 4401
                 do {
-                    try await lease.renew()
+                    try await opener.renewCredential()
                 } catch let error as ProviderError {
                     if let reason = Self.stopReason(for: error) { return await stop(reason, served.notice) }
                     guard await wait(backoff.next(), notice: served.notice) else { return }
