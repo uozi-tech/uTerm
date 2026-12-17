@@ -812,7 +812,9 @@ struct RemoteDesktopContent: View {
     var onDiagnose: (() -> Void)?
 
     @Environment(\.openWindow) private var openWindow
-    @Environment(RemoteMacDirectory.self) private var directory
+    /// 配对 Mac 的目录（仅 `RemoteDesktopWindowView` 注入，用于「以独立 App 投射」）；
+    /// `ProviderViewerWindow` 复用本视图时不注入它，必须按可选值读取，否则挂载即崩。
+    @Environment(RemoteMacDirectory.self) private var directory: RemoteMacDirectory?
     @AppStorage(DefaultsKey.remoteDesktopIndependentDockApp) private var independentDockAppPref = true
 
     @State private var note: String?
@@ -1160,7 +1162,7 @@ struct RemoteDesktopContent: View {
                 onToggleNativeMode()
             })
         }
-        if let macID, let wid = session.windowID {
+        if let macID, let wid = session.windowID, directory != nil {
             extras.append(.init(title: String(localized: "以独立 App 投射（Dock / ⌘Tab）")) {
                 promoteToIndependentDockApp(macID: macID, windowID: wid)
             })
@@ -1210,7 +1212,7 @@ struct RemoteDesktopContent: View {
                            help: showStats ? String(localized: "隐藏延迟与帧率") : String(localized: "显示延迟与帧率")) {
                 showStats.toggle()
             }
-            if let macID, let wid = session.windowID {
+            if let macID, let wid = session.windowID, directory != nil {
                 pillIconButton("arrow.up.forward.app", active: false,
                                help: String(localized: "以独立 App 投射（Dock / ⌘Tab）")) {
                     promoteToIndependentDockApp(macID: macID, windowID: wid)
@@ -1253,6 +1255,7 @@ struct RemoteDesktopContent: View {
     }
 
     private func promoteToIndependentDockApp(macID: String, windowID: UInt32) {
+        guard let dir = directory else { return }
         let appHint = session.info?.appName ?? session.info?.windowTitle ?? "Remote App"
         let appPID = session.info?.appPID
         let appBundleID = session.info?.appBundleID
@@ -1265,7 +1268,6 @@ struct RemoteDesktopContent: View {
         }
         let dismiss = onDismissWindow
         let openWin = openWindow
-        let dir = directory
         model.close()
         dismiss?()
         Task {
@@ -1630,7 +1632,7 @@ struct RemoteDesktopContent: View {
                                         }
                                         // 若当前主窗口正在看这同一个 App 窗口，先切回整屏再弹出独立窗口，避免被新窗口挤掉。
                                         let launchStandalone: @MainActor () -> Void = {
-                                            if independentDockAppPref {
+                                            if independentDockAppPref, let dir = directory {
                                                 Task {
                                                     let ok = await RemoteWindowProxyHub.shared.openProxy(
                                                         macID: macID,
@@ -1640,7 +1642,7 @@ struct RemoteDesktopContent: View {
                                                         appBundleIDHint: window.bundleID,
                                                         windowTitleHint: window.title,
                                                         initialSizeHint: CGSize(width: window.width, height: window.height),
-                                                        directory: directory,
+                                                        directory: dir,
                                                         onBringBack: { openWindow(value: $0) }
                                                     )
                                                     if !ok {

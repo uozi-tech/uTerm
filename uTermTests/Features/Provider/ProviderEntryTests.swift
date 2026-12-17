@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import uTerm
 
@@ -220,6 +222,28 @@ final class ProviderEntryTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTFail("等不到条件成立")
+    }
+
+    /// Provider 查看器窗口复用 `RemoteDesktopContent` 且场景不注入 `RemoteMacDirectory`；
+    /// 挂载与布局时绝不能因缺少 `RemoteMacDirectory` 环境对象崩溃。
+    func testProviderViewerMountsRemoteDesktopContentWithoutRemoteMacDirectory() {
+        let target = Self.target("desk", features: ["screen", "pointer"])
+        let session = ProviderDesktopSource.session(target: target, maxWidth: 1280, maxHeight: 720,
+                                                    maxFrameRate: 60) { _ in nil }
+        let model = RemoteDesktopWindowModel(client: session.client, session: session)
+        defer { model.close() }
+
+        let size = NSSize(width: 640, height: 420)
+        let host = NSHostingView(rootView: RemoteDesktopContent(model: model)
+            .frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
+                                      styleMask: [.borderless], contentView: host, placement: .offScreen)
+        defer { window.orderOut(nil) }
+
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        XCTAssertEqual(host.bounds.size, size)
     }
 }
 
