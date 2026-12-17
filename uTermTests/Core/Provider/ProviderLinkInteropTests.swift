@@ -11,6 +11,8 @@ final class ProviderLinkInteropTests: XCTestCase {
     private struct Config: Decodable {
         var mode: String
         var base: String
+        /// `renew` 时终端闲着挂多久（秒），不写是 32。接凭据更长的 Provider 时调大到过了它的期限。
+        var hold: Int?
     }
 
     func testChannelsOverTheConfiguredRoute() async throws {
@@ -84,7 +86,7 @@ final class ProviderLinkInteropTests: XCTestCase {
             await lease.setKeepingAlive(true)
             let held = try await within(20) { try await router.open(.terminal) }
             try await held.send(#"{"t":"start","protocol":1,"cols":80,"rows":24}"#)
-            try await Task.sleep(for: .seconds(32))
+            try await Task.sleep(for: .seconds(config.hold ?? 32))
             try await held.send(Data("echo kept-$((6*7))\r".utf8))
             try await within(20) {
                 var screen = Data()
