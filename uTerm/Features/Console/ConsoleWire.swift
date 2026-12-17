@@ -358,21 +358,24 @@ nonisolated public enum ConsoleWire {
     /// 按钮动作直接丢掉，而升级 App 之后控制台里跑着的还是旧桥接；普通消息哪一版桥接都照送，说明跟着消息一起走，
     /// 不靠桥接的 `instructions`（旧的里面没有这一条）。答复放在代码块里，里面的 ``` 换掉（同桥接对改措辞的处理）。
     public static func planAnswerText(key: String, planID: String, answer: String, choice: Bool = true) -> String {
-        // 没有选项的项（卡片上是「其他 / 跳过 / 批准」）：写的是想法，不是批准。多半是要改草稿，改完得回到待批。
+        // 没有选项的项（卡片上是「其他 / 跳过 / 批准」）：写的是想法，不是批准。多半是要改草稿，改完发新卡片待批。
         let explanation = choice
             ? """
             For this item the maintainer did not press one of the options on the card; they wrote their own answer \
             (below). It is their decision for the item: carry it out as written, then report the outcome on the card \
-            with update_plan_item, like after an option press. If it is a question, or it cannot be carried out as \
-            written, answer in chat instead and set the item back to pending (or put the decision on a new card).
+            with update_plan_item, like after an option press. Do not set the item back to pending (that fails). If \
+            it is a question, answer in chat, then send the item again on a new card (a new plan_id, the same key \
+            \(key)) so they can still choose; do the same if it cannot be carried out as written or leads to a new \
+            decision. uTerm marks this one superseded.
             """
             : """
             For this item the maintainer did not press Approve; they wrote what they want instead (below). It is NOT \
             an approval of the item as it stands: do not carry out the item or send its current draft. If they ask for \
-            changes to what will be sent or done, revise it, then put the new draft on the card with update_plan_item \
-            and status pending, so they can approve it. If they decide on a different action, carry that out and \
-            report the outcome with update_plan_item. If it is a question, or it cannot be done as written, answer in \
-            chat and set the item back to pending.
+            changes to what will be sent or done, revise it, then send the revised item on a new card with \
+            send_plan_card (a new plan_id, the same key \(key)) so they can approve it there; uTerm marks this one \
+            superseded. Do not set this item back to pending (that fails). If they decide on a different action, carry that out and \
+            report the outcome with update_plan_item. If it is a question, answer in chat; if it still needs their \
+            decision afterwards, put that on a new card the same way.
             """
         return """
         [plan-answer] \(key) plan=\(planID)

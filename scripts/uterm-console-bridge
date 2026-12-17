@@ -130,7 +130,9 @@ approving a contested item, and clear it as soon as the dispute is settled (you
 re-verified it, rewrote the draft, or the maintainer settled it in chat or with
 new wording): call `update_plan_item` with status "pending", `contested: false`,
 the new `draft` if it changed, and a note saying what settled it. Approve (or the
-options) come back on the same card. A skip on a contested item may only mean the
+options) come back on the same card. If the maintainer already pressed or
+answered that item (a skip included), send the settled item on a new card
+instead (a new plan_id, the same key). A skip on a contested item may only mean the
 maintainer had no other button; unless it was clearly a no, ask.
 
 Every decision the maintainer has to make goes on a card, at any time, including
@@ -157,8 +159,8 @@ They are delivered only when you are idle, as their own turn. Rules:
   item on it; otherwise reply that the card is stale and do nothing for that line.
 - "approve" approves that one item: execute it as shown without asking again,
   unless something changed since the card was sent (new comment, new commits,
-  CI turned red); then do not execute it, set it back to pending with
-  `update_plan_item` and say what changed. "skip" drops it. "edit" carries the new
+  CI turned red); then do not execute it: put the item on a new card (a new
+  plan_id, the same key) saying what changed. "skip" drops it. "edit" carries the new
   wording in a fenced block: replace that item's draft, it is NOT an approval. If
   the item was contested and the new wording settles it, clear contested (above).
 - "choose" approves that item with the chosen option: execute that option as
@@ -173,9 +175,17 @@ They are delivered only when you are idle, as their own turn. Rules:
   "in_progress" with a note first, then to its outcome. If the work dies with the
   session, set it back to "approved" or to "failed" with a note.
 - If the maintainer did it themselves, mark it "executed" and say so in the note.
-- Moving an item to a new card: reuse its key on the new card and uTerm marks the
-  old one "superseded"; with a different key, mark the old one superseded
-  yourself, with a note naming the new plan_id.
+- Once the maintainer has pressed or answered an item, it never goes back to
+  pending on that card (`update_plan_item` with "pending" fails): report what
+  happened (executed / failed / skipped, with a note), and put whatever they
+  must decide next (a revised draft, a new choice after what you found) on a
+  new card with a new plan_id and the same key. Do not reopen the old item and
+  its old buttons. ("edit" leaves the item pending, so a new draft or clearing
+  contested after an edit still works on the same card.)
+- Moving an item to a new card: give the new card a new plan_id (reusing the old
+  plan_id expires the old card's other pending items) and reuse the item's key;
+  uTerm marks the old one "superseded". With a different key, mark the old one
+  superseded yourself, with a note naming the new plan_id.
 - `update_plan_item` fails when plan_id or item_key is not on a card in this
   chat, and nothing changes; read the error and fix the call, never assume it
   went through.
@@ -266,8 +276,9 @@ TOOLS = [
     {
         "name": "update_plan_item",
         "description": "Update one item of a plan card: its outcome after acting, in_progress while working on it, "
-                       "or clear its contested mark. Fails (and changes nothing) when plan_id or item_key is not on "
-                       "a card.",
+                       "or clear its contested mark. \"pending\" only for an item nobody has pressed yet; a decided "
+                       "item that needs a new decision goes on a new card. Fails (and changes nothing) when plan_id or "
+                       "item_key is not on a card, or when it would reopen a decided item.",
         "inputSchema": {
             "type": "object",
             "properties": {
