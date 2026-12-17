@@ -98,7 +98,6 @@ final class RemoteWindowProxyHub {
         var closed = false
         nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
         nonisolated let surfaceBridge = GlobalSurfaceBridge()
-        nonisolated let frameFlow = WindowProxyFrameFlow()
 
         init(windowID: UInt32, session: RemoteDesktopSession,
              initialTitle: String, initialSize: CGSize,
@@ -407,45 +406,47 @@ final class RemoteWindowProxyHub {
         let ciCtx = self.ciContext
         let windowClosed = binding.closedFlag
         let surfaceBridge = binding.surfaceBridge
-        let flow = binding.frameFlow
-        proxy.frameFlows.withLock { $0[windowID] = flow }
-        session.receiver.setHandlers(
-            onImage: { image, _ in
-                guard channel.isOpen, !windowClosed.withLock({ $0 }) else { return }
-                guard let gen = flow.admit() else { return }
-                // 没发出去的帧（通道已关、写失败）不会有 `frameDone`，当场还掉名额。
-                let releaseIfUnsent: @Sendable (Bool) -> Void = { ok in if !ok { flow.acknowledge(gen) } }
-                let fmt = CVPixelBufferGetPixelFormatType(image)
-                let width = CVPixelBufferGetWidth(image)
-                let height = CVPixelBufferGetHeight(image)
-                if (fmt == kCVPixelFormatType_ARGB2101010LEPacked || fmt == kCVPixelFormatType_32BGRA),
-                   let surf = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() {
-                    let sid = IOSurfaceGetID(surf)
-                    if sid != 0 {
-                        let hdr = WindowProxyWire.SurfaceFrameHeader(
-                            surfaceID: sid, width: UInt32(width), height: UInt32(height),
-                            pixelFormat: fmt, generation: gen
-                        ).encode()
-                        channel.send(kind: .frameSurface, windowID: windowID, payload: hdr, completion: releaseIfUnsent)
-                        return
-                    }
-                }
-                // HEVC / 非全局表面：GPU-to-GPU 渲染到本窗口自己的全局 IOSurface（避开代理还在读的那几块），依然仅发 20 字节 surfaceID。
-                if let mapped = surfaceBridge.renderToGlobalSurface(image: image, context: ciCtx, avoiding: flow.busySlots()) {
-                    flow.assign(slot: mapped.slot, to: gen)
+        let flow = WindowProxyFrameFlow { flow, gen, image in
+            guard channel.isOpen, !windowClosed.withLock({ $0 }) else { return flow.acknowledge(gen) }
+            // 没发出去的帧（通道已关、写失败）不会有 `frameDone`，当场还掉名额。
+            let releaseIfUnsent: @Sendable (Bool) -> Void = { ok in if !ok { flow.acknowledge(gen) } }
+            let fmt = CVPixelBufferGetPixelFormatType(image)
+            let width = CVPixelBufferGetWidth(image)
+            let height = CVPixelBufferGetHeight(image)
+            if (fmt == kCVPixelFormatType_ARGB2101010LEPacked || fmt == kCVPixelFormatType_32BGRA),
+               let surf = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() {
+                let sid = IOSurfaceGetID(surf)
+                if sid != 0 {
                     let hdr = WindowProxyWire.SurfaceFrameHeader(
-                        surfaceID: mapped.surfaceID, width: UInt32(mapped.width), height: UInt32(mapped.height),
-                        pixelFormat: kCVPixelFormatType_32BGRA, generation: gen
+                        surfaceID: sid, width: UInt32(width), height: UInt32(height),
+                        pixelFormat: fmt, generation: gen
                     ).encode()
                     channel.send(kind: .frameSurface, windowID: windowID, payload: hdr, completion: releaseIfUnsent)
                     return
                 }
-                // 最终兜底（极少走到）：紧凑 BGRA 像素推送。像素随帧拷进 socket，写完即可放行下一帧。
-                if let bgraPayload = Self.encodeBGRAFallback(image: image, context: ciCtx) {
-                    channel.send(kind: .frameBGRA, windowID: windowID, payload: bgraPayload) { _ in flow.acknowledge(gen) }
-                } else {
-                    flow.acknowledge(gen)
-                }
+            }
+            // HEVC / 非全局表面：GPU-to-GPU 渲染到本窗口自己的全局 IOSurface（避开代理还在读的那几块），依然仅发 20 字节 surfaceID。
+            if let mapped = surfaceBridge.renderToGlobalSurface(image: image, context: ciCtx, avoiding: flow.busySlots()) {
+                flow.assign(slot: mapped.slot, to: gen)
+                let hdr = WindowProxyWire.SurfaceFrameHeader(
+                    surfaceID: mapped.surfaceID, width: UInt32(mapped.width), height: UInt32(mapped.height),
+                    pixelFormat: kCVPixelFormatType_32BGRA, generation: gen
+                ).encode()
+                channel.send(kind: .frameSurface, windowID: windowID, payload: hdr, completion: releaseIfUnsent)
+                return
+            }
+            // 最终兜底（极少走到）：紧凑 BGRA 像素推送。像素随帧拷进 socket，写完即可放行下一帧。
+            if let bgraPayload = Self.encodeBGRAFallback(image: image, context: ciCtx) {
+                channel.send(kind: .frameBGRA, windowID: windowID, payload: bgraPayload) { _ in flow.acknowledge(gen) }
+            } else {
+                flow.acknowledge(gen)
+            }
+        }
+        proxy.frameFlows.withLock { $0[windowID] = flow }
+        session.receiver.setHandlers(
+            onImage: { image, _ in
+                guard channel.isOpen, !windowClosed.withLock({ $0 }) else { return }
+                flow.offer(image)
             },
             onCursor: { _ in }
         )
@@ -991,9 +992,15 @@ final class RemoteWindowProxyHub {
         return buf.withUnsafeBytes { hdr.encode(pixels: $0) }
     }
 }
-/// 一个代理窗口的出帧流控：在途（发给代理进程、代理还没回 `frameDone`）最多 `maxInFlight` 帧，多出来的帧丢掉
-///（远端下一帧很快就到）。代理卡住、退出或丢了回执时，在途记录超过 `ackTimeout` 自动作废，主程序不会永远等。
-/// 回执同时说明那块表面代理已经读完：`GlobalSurfaceBridge` 只往不在途的槽里写。
+
+/// 一个代理窗口的出帧流控：在途（发给代理进程、代理还没回 `frameDone`）最多 `maxInFlight` 帧。
+/// 名额满了时只留最新的一帧，一有名额就补发：画面停下来之后不会再有「下一帧」，丢了它，窗口就一直停在滚动到一半的样子。
+/// 代理卡住、退出或丢了回执时，在途记录超过 `ackTimeout` 自动作废，主程序不会永远等。
+///
+/// 画面缓冲的归属也在这里：发给代理的只是 IOSurface 的编号，代理自己不增加它的使用计数。RDMA 收端看使用计数决定
+/// 能不能往一块 surface 上写（`RDMABridgeCore.c` 的 `IOSurfaceIsInUse`），所以在途的、以及代理正显示着的那一帧
+/// （改尺寸时会重画它）都要由主程序拿着，不然下一帧会写到正在读的那块上，画面抖、花。
+/// HEVC 那条路画进 `GlobalSurfaceBridge` 自己的表面，只往不在途的槽里写。
 nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
     static let maxInFlight = 2
     static let ackTimeout: Duration = .milliseconds(250)
@@ -1001,23 +1008,41 @@ nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
     private struct Pending {
         var slot: Int?
         var sentAt: ContinuousClock.Instant
+        var image: CVPixelBuffer
     }
 
     private let lock = NSLock()
+    /// 出帧都在这条串行队列上：收帧线程和读回执的线程都会触发。
+    private let queue = DispatchQueue(label: "com.uozi.uTerm.window-proxy.frames", qos: .userInteractive)
+    private let send: @Sendable (WindowProxyFrameFlow, UInt32, CVPixelBuffer) -> Void
     private var lastGeneration: UInt32 = 0
     private var pending: [UInt32: Pending] = [:]
+    private var waiting: CVPixelBuffer?
+    private var displayed: (generation: UInt32, image: CVPixelBuffer)?
 
-    /// 申请发一帧：有名额返回这帧的帧号，没有返回 nil（这帧丢掉）。
-    func admit() -> UInt32? {
+    /// `send`：把这一帧发给代理。发不出去就当场 `acknowledge`。
+    init(send: @escaping @Sendable (WindowProxyFrameFlow, UInt32, CVPixelBuffer) -> Void) {
+        self.send = send
+    }
+
+    func offer(_ image: CVPixelBuffer) {
         lock.withLock {
-            let now = ContinuousClock.now
-            pending = pending.filter { now - $0.value.sentAt < Self.ackTimeout }
-            guard pending.count < Self.maxInFlight else { return nil }
-            lastGeneration &+= 1
-            if lastGeneration == 0 { lastGeneration = 1 }
-            pending[lastGeneration] = Pending(slot: nil, sentAt: now)
-            return lastGeneration
+            waiting = image
+            sendWaitingLocked()
         }
+    }
+
+    private func sendWaitingLocked() {
+        let now = ContinuousClock.now
+        pending = pending.filter { now - $0.value.sentAt < Self.ackTimeout }
+        guard let image = waiting, pending.count < Self.maxInFlight else { return }
+        waiting = nil
+        lastGeneration &+= 1
+        if lastGeneration == 0 { lastGeneration = 1 }
+        let generation = lastGeneration
+        pending[generation] = Pending(slot: nil, sentAt: now, image: image)
+        nonisolated(unsafe) let frame = image
+        queue.async { [self] in send(self, generation, frame) }
     }
 
     /// 这帧画在了哪块表面上（回执之前那块不能再写）。
@@ -1035,7 +1060,12 @@ nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
 
     /// 代理回了 `frameDone`，或这帧根本没发出去。
     func acknowledge(_ generation: UInt32) {
-        lock.withLock { _ = pending.removeValue(forKey: generation) }
+        lock.withLock {
+            if let done = pending.removeValue(forKey: generation), generation > (displayed?.generation ?? 0) {
+                displayed = (generation, done.image)
+            }
+            sendWaitingLocked()
+        }
     }
 }
 

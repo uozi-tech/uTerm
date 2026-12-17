@@ -1,4 +1,6 @@
 import Darwin
+import CoreVideo
+import IOSurface
 import XCTest
 @testable import uTerm
 
@@ -138,32 +140,81 @@ final class RemoteWindowProxyChannelTests: XCTestCase {
 
     // MARK: - 出帧流控
 
-    /// 在途帧数按代理的回执算：回执前最多两帧，回执后放行；回执的那块表面可以再写。
-    func test_frame_flow_admits_until_acknowledged() {
-        let flow = WindowProxyFrameFlow()
-        let first = flow.admit()
-        let second = flow.admit()
-        XCTAssertNotNil(first)
-        XCTAssertNotNil(second)
-        XCTAssertNil(flow.admit(), "两帧在途时不再放行")
+    private func surfaceImage() throws -> CVPixelBuffer {
+        var image: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
+        return try XCTUnwrap(image)
+    }
 
-        flow.assign(slot: 0, to: first!)
-        flow.assign(slot: 1, to: second!)
-        XCTAssertEqual(flow.busySlots(), [0, 1])
+    private final class SentFrames: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [(generation: UInt32, surface: IOSurfaceID)] = []
+        func append(_ generation: UInt32, _ image: CVPixelBuffer) {
+            let id = CVPixelBufferGetIOSurface(image).map { IOSurfaceGetID($0.takeUnretainedValue()) } ?? 0
+            lock.withLock { values.append((generation, id)) }
+        }
+        var items: [(generation: UInt32, surface: IOSurfaceID)] { lock.withLock { values } }
+    }
 
-        flow.acknowledge(first!)
-        XCTAssertEqual(flow.busySlots(), [1])
-        XCTAssertNotNil(flow.admit())
+    private func waitForFrames(_ count: Int, in sent: SentFrames, timeout: TimeInterval = 2) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while sent.items.count < count, Date() < deadline { Thread.sleep(forTimeInterval: 0.002) }
+    }
+
+    /// 两帧在途时来的帧不发；一有回执就补发，而且只补最新的那一帧。滚动停下后不会再有「下一帧」，丢了最后一帧
+    /// 画面就停在滚动到一半的样子（2026-12-17 真机）。
+    func test_last_frame_is_sent_once_the_proxy_catches_up() throws {
+        let sent = SentFrames()
+        let flow = WindowProxyFrameFlow { _, generation, image in sent.append(generation, image) }
+        let last = try surfaceImage()
+        for _ in 0..<4 { flow.offer(try surfaceImage()) }
+        flow.offer(last)
+        waitForFrames(2, in: sent)
+        XCTAssertEqual(sent.items.count, 2, "两帧在途时不再放行")
+
+        flow.acknowledge(sent.items[0].generation)
+        waitForFrames(3, in: sent)
+        XCTAssertEqual(sent.items.count, 3)
+        XCTAssertEqual(sent.items.last?.surface, CVPixelBufferGetIOSurface(last).map { IOSurfaceGetID($0.takeUnretainedValue()) })
+    }
+
+    /// 代理还在读、或正显示着的那块，主程序要一直拿着：RDMA 收端看使用计数，没人拿就会往上写下一帧。
+    func test_surfaces_stay_in_use_until_replaced_on_screen() throws {
+        let sent = SentFrames()
+        let flow = WindowProxyFrameFlow { _, generation, image in sent.append(generation, image) }
+        func offerAndDrop() throws -> IOSurfaceRef {
+            try autoreleasepool {
+                let image = try surfaceImage()
+                flow.offer(image)
+                return try XCTUnwrap(CVPixelBufferGetIOSurface(image)?.takeUnretainedValue())
+            }
+        }
+        let first = try offerAndDrop()
+        waitForFrames(1, in: sent)
+        XCTAssertTrue(IOSurfaceIsInUse(first), "代理还没读完")
+        flow.acknowledge(sent.items[0].generation)
+        XCTAssertTrue(IOSurfaceIsInUse(first), "还显示着")
+
+        _ = try offerAndDrop()
+        waitForFrames(2, in: sent)
+        flow.acknowledge(sent.items[1].generation)
+        let deadline = Date().addingTimeInterval(2)
+        while IOSurfaceIsInUse(first), Date() < deadline { Thread.sleep(forTimeInterval: 0.002) }
+        XCTAssertFalse(IOSurfaceIsInUse(first), "换上新帧后就该放掉")
     }
 
     /// 代理卡住、一直不回执：在途记录超时作废，主程序不会永远停在「没有名额」。
-    func test_frame_flow_recovers_when_proxy_never_acknowledges() {
-        let flow = WindowProxyFrameFlow()
-        XCTAssertNotNil(flow.admit())
-        XCTAssertNotNil(flow.admit())
-        XCTAssertNil(flow.admit())
+    func test_frame_flow_recovers_when_proxy_never_acknowledges() throws {
+        let sent = SentFrames()
+        let flow = WindowProxyFrameFlow { _, generation, image in sent.append(generation, image) }
+        for _ in 0..<3 { flow.offer(try surfaceImage()) }
+        waitForFrames(2, in: sent)
+        XCTAssertEqual(sent.items.count, 2)
         Thread.sleep(forTimeInterval: 0.3)
-        XCTAssertNotNil(flow.admit())
+        flow.offer(try surfaceImage())
+        waitForFrames(3, in: sent)
+        XCTAssertEqual(sent.items.count, 3)
     }
 
     func test_frame_done_generation_round_trips() {

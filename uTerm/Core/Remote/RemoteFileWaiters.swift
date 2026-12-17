@@ -19,6 +19,13 @@ nonisolated final class RemoteFileWaiters: @unchecked Sendable {
         return waiters.removeValue(forKey: id)
     }
 
+    /// 有没有请求在等应答（传文件、跑命令）。
+    var isIdle: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return waiters.isEmpty
+    }
+
     /// 一条应答到了：按请求号交给等它的人。没人等（已经超时或取消）就丢掉。
     func deliver(_ payload: Data) {
         guard let id = RemoteFileCodec.requestID(of: payload), let waiter = take(id) else { return }

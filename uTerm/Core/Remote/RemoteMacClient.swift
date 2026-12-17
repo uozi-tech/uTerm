@@ -501,6 +501,73 @@ final class RemoteMacClient: Identifiable {
         self.preferWiredLocalNetwork = preferWiredLocalNetwork
         self.internetDialer = internetDialer
         if gainedRoute || gainedCustom { retryGate.kick() }
+        returnToLocalNetworkIfPossible()
+    }
+
+    // MARK: - 回到局域网
+
+    /// 局域网里又看到这台 Mac 之后，先等多久再动（Wi-Fi 刚连上时 Bonjour 先到、路还没通）。
+    @ObservationIgnored var localReturnSettle: Duration = .seconds(1)
+    /// 试不通、正在传东西、或切过去又掉回公网时，隔多久再试；每次翻倍，封顶 `localReturnMaxDelay`。
+    @ObservationIgnored var localReturnRetry: Duration = .seconds(5)
+    nonisolated static let localReturnMaxDelay: Duration = .seconds(300)
+    @ObservationIgnored private var localReturnTask: Task<Void, Never>?
+    /// 上次为了回局域网主动断开的时刻与当时的间隔：很快又落回公网（局域网握手不成），下次等更久，不来回跳。
+    @ObservationIgnored private var localReturnBackoff: Duration?
+
+    private var canReturnToLocalNetwork: Bool {
+        state == .connected && path?.isInternet == true && endpoint != nil
+    }
+
+    /// 连着公网（中继、打洞、自定义地址）而局域网里找得到这台 Mac：探通了就断开重连，重连先走局域网。
+    ///
+    /// 不这么做的话，外出时建的中继连接回到家里还一直用着：2026-12-17 真机，手机从 4G 切回 Wi-Fi 后重新打开桌面，
+    /// 仍绕公网，1 Mbps、往返 500 ms 以上。
+    private func returnToLocalNetworkIfPossible() {
+        guard localReturnTask == nil, canReturnToLocalNetwork else { return }
+        localReturnTask = Task { [weak self] in
+            await self?.returnToLocalNetwork()
+            self?.localReturnTask = nil
+        }
+    }
+
+    private func returnToLocalNetwork() async {
+        var delay = localReturnBackoff ?? localReturnSettle
+        while true {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, canReturnToLocalNetwork, let endpoint, let current = link else { return }
+            // 传文件、跑命令、AI 操作屏幕时不断：它们不会自己接回去。
+            let isIdle = fileWaiters.isIdle && computerUseWaiters.isEmpty
+            if isIdle, await reaches(endpoint), link === current, canReturnToLocalNetwork,
+               fileWaiters.isIdle, computerUseWaiters.isEmpty {
+                localReturnBackoff = min(max(delay, localReturnRetry) * 4, Self.localReturnMaxDelay)
+                AppLogger.notice("远控：局域网里又找到了 \(self.macName)，从\(self.path?.label ?? "公网")换回局域网", category: RemoteLog.category)
+                current.close()
+                return
+            }
+            delay = min(max(delay, localReturnRetry / 2) * 2, Self.localReturnMaxDelay)
+        }
+    }
+
+    /// 局域网那个地址此刻真连得上（只建 TCP，不握手）。
+    private func reaches(_ endpoint: NWEndpoint) async -> Bool {
+        let transport = localTransportFactory?(endpoint, nil)
+            ?? RemoteNWTransport(connection: NWConnection(to: endpoint, using: RemoteLink.parameters()))
+        defer { transport.cancel() }
+        let (events, continuation) = AsyncStream.makeStream(of: Bool.self)
+        transport.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.local-probe")) { event in
+            switch event {
+            case .ready: continuation.yield(true)
+            case .waiting, .failed, .cancelled: continuation.yield(false)
+            }
+        }
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(1))
+            continuation.yield(false)
+        }
+        defer { timeout.cancel() }
+        for await reached in events { return reached }
+        return false
     }
 
     /// 中继上一次报的这台 Mac 在不在线（只有界面在显示在线状态时才会去问，见 `RemoteMacDirectory`）。
@@ -863,6 +930,8 @@ final class RemoteMacClient: Identifiable {
             pairingRefused = false
             state = .connected
             connectedAt = .now
+            if path?.isInternet == false { localReturnBackoff = nil }
+            returnToLocalNetworkIfPossible()
             link?.startHeartbeat(heartbeat)
             if wantsWindowTopology, supportsWindowTopology {
                 link?.send(RemoteMessage(.desktopWindowTopologySubscribe,
