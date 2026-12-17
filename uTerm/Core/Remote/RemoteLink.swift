@@ -61,13 +61,13 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         return (flow?.queuedBytes(for: channel) ?? 0) > 0
     }
 
-    /// 公网严苛低延迟背压：不仅看本地闸门前是否排队，只要在途已占满 BDP 闸门预算的 60% 以上也暂缓提前编码下一帧，
-    /// 等对端 `linkAck` 排空管道至水位以下再经 `onFlowDrain` 即时取最新采集帧送硬编。
+    /// 公网严苛低延迟背压：本地闸门前已有排队，或在途字节已占满 BDP 闸门预算的 75% 以上时暂缓提前编码下一帧，
+    /// 等对端 `linkAck` 排空管道至水位以下再经 `onFlowDrain` 即时取最新采集帧送硬编（既防 bufferbloat 又不把 5G/Wi-Fi 中继卡死在半帧）。
     func isFlowBacklogged(on channel: UInt32, strictInternet: Bool) -> Bool {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let flow else { return false }
         if flow.queuedBytes(for: channel) > 0 { return true }
-        if strictInternet, flow.inPipe * 2 >= flow.budget { return true }
+        if strictInternet, flow.inPipe * 4 >= flow.budget * 3 { return true }
         return false
     }
 

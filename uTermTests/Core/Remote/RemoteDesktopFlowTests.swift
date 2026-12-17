@@ -6,6 +6,7 @@ import XCTest
 /// 远程桌面的纯函数：背压与丢帧、码率控制、尺寸与坐标换算、视口、触控板指针、键码映射。
 final class RemoteDesktopFlowTests: XCTestCase {
     private let ms: UInt64 = 1_000_000
+    private let s: UInt64 = 1_000_000_000
 
     // MARK: - 背压
 
@@ -332,6 +333,24 @@ final class RemoteDesktopFlowTests: XCTestCase {
         XCTAssertEqual(cap.maxQP, RemoteQualityCap.unrestricted, "切入动画首帧前应立即放回 51 不限态")
     }
 
+    /// 4G 弱网中继回归：开流首个 350 KB 关键帧耗时 1.3 s 把 `baselineLatency` 污染到 1.3 s 时，
+    /// 结合 `RemoteLinkFlow` 给出的 `baselineHintNanos`（空载 RTT + 45 ms）与实测送达码率，后续 700 ms 排队帧必须立刻退避到链路容量附近。
+    func test_rate_controller_uses_baseline_hint_and_delivered_bitrate_to_break_narrow_relay_deadlock() {
+        var rate = RemoteRateController(width: 1856, height: 1206, path: .relay, paced: false, now: 0)
+        XCTAssertEqual(rate.bitrate, 6_000_000)
+        let hint = 180 * ms
+        let delivered = 1_400_000
+        // 首帧 1.3 s（模拟大关键帧），随后连续 3 帧 750 ms 严重排队。
+        XCTAssertFalse(rate.observe(latencyNanos: 1_300 * ms, now: 1_300 * ms, linkQueueing: true,
+                                    baselineHintNanos: hint, deliveredBitrate: delivered))
+        XCTAssertFalse(rate.observe(latencyNanos: 750 * ms, now: 1_800 * ms, linkQueueing: true,
+                                    baselineHintNanos: hint, deliveredBitrate: delivered))
+        XCTAssertTrue(rate.observe(latencyNanos: 760 * ms, now: 2_300 * ms, linkQueueing: true,
+                                   baselineHintNanos: hint, deliveredBitrate: delivered),
+                      "即使首帧 1.3 s 污染了自测基线，借助传输层最小往返提示仍应立刻识别 570 ms 排队并一步退向实测送达速率")
+        XCTAssertLessThanOrEqual(rate.bitrate, 2_000_000, "应直接逼近 1.4 Mbps × 1.15 ≈ 1.6 Mbps")
+    }
+
     /// 退避到底之后链路好了：先回 60 帧，再一路涨回上限，越过上次出事的码率也不停。
     func test_rate_controller_recovers_fully_after_backing_off_to_the_floor() {
         let config = RemoteRateController.Config(minBitrate: 1_000_000, maxBitrate: 30_000_000)
@@ -470,6 +489,85 @@ final class RemoteDesktopFlowTests: XCTestCase {
         XCTAssertNotNil(big)
         pacer.encoded(big!.0, bytes: 24 * 1024) // 32 + 24 = 56 KB == 2x 软上限
         XCTAssertNil(pacer.offer(8, now: 50 * ms, interactiveEcho: true).submit)
+    }
+
+    func test_initial_bitrate_scales_down_only_on_high_rtt_unpaced_internet_relay() {
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .relay, paced: false, initialRTTNanos: 45 * ms),
+                       6_000_000, "5G/低 RTT 中继保持 6 Mbps 起步")
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .relay, paced: false, initialRTTNanos: 120 * ms),
+                       3_000_000, "4G 中高 RTT 中继降为 3 Mbps 压低首帧关键帧体积")
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .relay, paced: false, initialRTTNanos: 180 * ms),
+                       2_500_000, "超高 RTT 弱中继降为 2.5 Mbps 起步")
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .direct, paced: true, initialRTTNanos: 150 * ms),
+                       6_000_000, "直连 UDP 有链路节奏器，保持 6 Mbps")
+    }
+
+    func test_rate_controller_growth_ceiling_prevents_idle_overshoot_without_cutting_existing_rate() {
+        let config = RemoteRateController.config(width: 1920, height: 1080, path: .relay, paced: false, fullFrameRate: 30)
+        var rate = RemoteRateController(config: config, initialBitrate: 2_800_000, now: 0)
+
+        // 2.8 Mbps × 1.25 = 3.5 Mbps，受 growthCeiling = 3.0 Mbps 封顶时应精确落在 3.0 Mbps，不越界膨胀。
+        XCTAssertTrue(rate.tick(now: 2 * s, canGrowBitrate: true, growthCeiling: 3_000_000))
+        XCTAssertEqual(rate.bitrate, 3_000_000)
+        XCTAssertFalse(rate.tick(now: 3 * s, canGrowBitrate: true, growthCeiling: 3_000_000))
+
+        // 已有码率高于更低天花板时，只停涨、不削减（避免对已验证高带宽的链路误降画质）。
+        XCTAssertFalse(rate.tick(now: 4 * s, canGrowBitrate: true, growthCeiling: 2_000_000))
+        XCTAssertEqual(rate.bitrate, 3_000_000)
+    }
+
+    func test_unpaced_relay_ceiling_slowly_decays_on_high_rtt_and_probes_under_active_load() {
+        var ceiling = RemoteUnpacedRelayCeiling()
+
+        // 1. 按 RTT 分档的基础空载天花板
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: nil), 6_000_000)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: 45 * ms), 6_000_000)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: 104 * ms), 3_000_000)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: 160 * ms), 2_500_000)
+
+        // 2. 4G 高 RTT（104 ms）发生真实拥塞压到 1.5 Mbps：记下 1.8 Mbps 保护水位，保持 6 s 后在 24 s 内慢衰减回 3.0 Mbps。
+        ceiling.recordCongestion(bitrate: 1_500_000, now: 10 * s)
+        XCTAssertEqual(ceiling.idleCeiling(now: 13 * s, rttNanos: 104 * ms), 1_800_000, "停顿 3 秒仍锁在拥塞天花板")
+        XCTAssertEqual(ceiling.idleCeiling(now: 16 * s, rttNanos: 104 * ms), 1_800_000, "保持期 6 秒末仍不跳升")
+        XCTAssertEqual(ceiling.idleCeiling(now: 28 * s, rttNanos: 104 * ms), 2_400_000, "衰减过半（18 s）平滑回升到中间值")
+        XCTAssertEqual(ceiling.idleCeiling(now: 40 * s, rttNanos: 104 * ms), 3_000_000, "30 s 后最多回到 4G 基础天花板 3.0 Mbps")
+        XCTAssertNil(ceiling.congestedCeiling, "完全衰减后清除旧拥塞记录")
+
+        // 3. 持续运动且实发吃满（>= 65%）且稳定过 4 s 后放开主动上探；空载微帧始终受天花板约束。
+        ceiling.recordCongestion(bitrate: 1_500_000, now: 50 * s)
+        XCTAssertEqual(ceiling.growthCeiling(currentBitrate: 1_800_000, recentSentBitrate: 1_400_000,
+                                             hasRecentMotion: true, rttNanos: 104 * ms, now: 53 * s),
+                       1_800_000, "拥塞后 3 s 保护期内即便满载也不急着越界")
+        XCTAssertNil(ceiling.growthCeiling(currentBitrate: 1_800_000, recentSentBitrate: 1_400_000,
+                                           hasRecentMotion: true, rttNanos: 104 * ms, now: 54 * s),
+                     "连续 4 s 无拥塞且真实满载运动时放开上探，适应链路好转")
+        XCTAssertEqual(ceiling.growthCeiling(currentBitrate: 1_800_000, recentSentBitrate: 600_000,
+                                             hasRecentMotion: false, rttNanos: 104 * ms, now: 55 * s),
+                       1_800_000, "停下来阅读/微帧空载时绝不盲目涨回 6 Mbps")
+
+        // 4. 低 RTT（40 ms）Wi-Fi/5G 中继拥塞后 3 s 保持 + 12 s 衰减回 6 Mbps。
+        var wifiCeiling = RemoteUnpacedRelayCeiling()
+        wifiCeiling.recordCongestion(bitrate: 2_000_000, now: 10 * s)
+        XCTAssertEqual(wifiCeiling.idleCeiling(now: 13 * s, rttNanos: 40 * ms), 2_300_000)
+        XCTAssertEqual(wifiCeiling.idleCeiling(now: 19 * s, rttNanos: 40 * ms), 4_150_000)
+        XCTAssertEqual(wifiCeiling.idleCeiling(now: 25 * s, rttNanos: 40 * ms), 6_000_000)
+    }
+
+    func test_unpaced_relay_effective_frame_rate_limit_and_calm_scale_recovery() {
+        // 常规弱网保持 30 fps 小帧高帧率；仅当 VT 真触发连续码控丢帧回退期时临时降到 15 fps 把单帧预算翻倍还清漏桶赤字。
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 1_000_000, baseLimit: 30, dropBackoffActive: false), 30)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 3_000_000, baseLimit: 60, dropBackoffActive: false), 30)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 8_000_000, baseLimit: 60, dropBackoffActive: false), 60)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 1_000_000, baseLimit: 30, dropBackoffActive: true), 15)
+
+        // 4G 静止恢复：拥塞后不足 8 s 不允许升档；满 8 s 且码率回升到 >= 2.4 Mbps（3.0 Mbps 的 80%）后放行升档恢复清晰度。
+        var ceiling = RemoteUnpacedRelayCeiling()
+        ceiling.recordCongestion(bitrate: 1_500_000, now: 10 * s)
+        XCTAssertFalse(ceiling.isCalmForScaleRecovery(now: 17 * s, currentBitrate: 3_000_000, rttNanos: 104 * ms))
+        XCTAssertFalse(ceiling.isCalmForScaleRecovery(now: 20 * s, currentBitrate: 2_000_000, rttNanos: 104 * ms))
+        XCTAssertTrue(ceiling.isCalmForScaleRecovery(now: 20 * s, currentBitrate: 2_400_000, rttNanos: 104 * ms))
+        XCTAssertTrue(ceiling.isCalmForScaleRecovery(now: 20 * s, currentBitrate: 2_000_000, rttNanos: 170 * ms),
+                      "超高 RTT 2.5 Mbps 天花板下达到 2.0 Mbps（80%）即允许静止恢复清晰度")
     }
 
     // MARK: - QP 上限

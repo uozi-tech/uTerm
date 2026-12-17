@@ -90,7 +90,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 self.log.notice("RDMA 端口 \(preferredDevice, privacy: .public) QP 满额，淘汰同口旧会话 \(evicted.prefix(8), privacy: .public) 后重试")
                 created = attemptPrepare()
             }
-            if created == nil, code == ENOMEM {
+            if created == nil, code == ENOMEM, !uterm_rdma_is_simulated() {
                 // 名额被本机另一个进程（另一份辅助程序）占着：它的会话关掉时 QP 才回来，这里只再试一次。
                 self.log.info("RDMA 端口 QP 暂被其他进程占满（ENOMEM），1.2 秒后重试一次")
                 Thread.sleep(forTimeInterval: 1.2)
@@ -336,6 +336,11 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
         }
     }
 
+    /// 传大文件期间别让本进程跟着后台的 App 被压到节能核上（原因与实测见 `WorkActivity`）。
+    private static func beginBulkActivity() -> any NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "uTerm 雷电直连传文件")
+    }
+
     func bulkPrepareReceive(id: String, handle fileHandle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
                             reply: @escaping @Sendable (UInt64, String?) -> Void) {
         bulkQueue.async {
@@ -384,6 +389,8 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
             }
             var result = UTermRDMABulkResult()
             var errBuf = [CChar](repeating: 0, count: 256)
+            let activity = Self.beginBulkActivity()
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             let rc = withExtendedLifetime(handle) {
                 uterm_rdma_bulk_finish_receive(handle.ref, token, Self.millis(timeoutMillis, min: 500),
                                                &result, &errBuf, errBuf.count)
@@ -436,6 +443,8 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
             defer { if shouldClose { Darwin.close(openedFD) } }
             var result = UTermRDMABulkResult()
             var errBuf = [CChar](repeating: 0, count: 256)
+            let activity = Self.beginBulkActivity()
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             let rc = withExtendedLifetime((handle, fileHandle)) {
                 uterm_rdma_bulk_send_fd(handle.ref, openedFD, offset, length, Self.millis(timeoutMillis, min: 500),
                                         &result, &errBuf, errBuf.count)

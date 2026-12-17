@@ -24,9 +24,10 @@ typealias TranscriptAppearance = UITraitCollection
 
 nonisolated enum TranscriptPlatform {
     /// 一到六级标题是正文的几倍（核心补丁 #5，`mdcore_style.heading_scale`）。核心自己的 2 / 1.69 / 1.31 是写文档的比例，
-    /// 对话里 `##`、`###` 一节一个，太大（2026-12-15 用户报，iOS 上一级标题到了 34）；照对话界面收敛：一级 1.4、二级 1.25、
-    /// 三级 1.1，四到六级同正文、只加粗。
-    static let headingScale: (Double, Double, Double, Double, Double, Double) = (1.4, 1.25, 1.1, 1, 1, 1)
+    /// 对话里 `##`、`###` 一节一个，太大（2026-12-15 用户报，iOS 上一级标题到了 34）。先收到 1.4 / 1.25 / 1.1，
+    /// 用户还是嫌大（2026-12-16，Mac 上的 `##` 是 17.5，正文 14，加上半粗一眼看去像一级）；再收一档到对话界面的比例：
+    /// 一级 1.25、二级 1.15、三级 1.05，四到六级同正文、只加粗。层次主要靠加粗和段前的空。
+    static let headingScale: (Double, Double, Double, Double, Double, Double) = (1.25, 1.15, 1.05, 1, 1, 1)
 
     /// 记录的正文字号：Mac 14（同 `MarkdownStyle.transcript`）；iOS 跟着系统的「文字大小」（正文档，默认 17，同现在的记录）。
     static var bodySize: CGFloat {

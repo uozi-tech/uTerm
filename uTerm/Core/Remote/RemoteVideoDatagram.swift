@@ -363,10 +363,16 @@ nonisolated struct RemoteVideoReassembler {
         /// 什么时候放弃。分片还在一片片到，说明它只是发得慢（节奏刚被压下去，或者排在别的帧后面），不算丢：
         /// 从最后一片算起再等够两轮重传（抖动大时再加两倍乱序窗口，分片之间本来就会空出这么久）。总时长封顶，
         /// 解码器不能为一帧无限等下去。
-        func deadline(reorderWindow: UInt64) -> UInt64 {
+        func deadline(reorderWindow: UInt64, overtakenByNewerFrames: Bool = false) -> UInt64 {
             let planned = firstArrival &+ UInt64(header.deadlineMillis) * 1_000_000
             let quiet = max(80_000_000, UInt64(header.roundTripMillis) * 2_000_000 + 40_000_000, reorderWindow * 2)
             let cap = firstArrival &+ RemoteLossPolicy.frameWaitCap(deadlineMillis: Int(header.deadlineMillis))
+            // 短暂黑洞恢复场景：普通帧（非关键帧/刷新帧）已经静默超过 quiet 且后面已有多个新帧到达时，
+            // 不再死等到 1.5 s 的 planned 上限，尽快放弃并触发轻量 LTR 刷新。
+            if overtakenByNewerFrames,
+               UInt64(header.deadlineMillis) * 1_000_000 <= RemoteLossPolicy.baseFrameWaitNanos {
+                return min(cap, lastArrival &+ quiet)
+            }
             return min(cap, max(planned, lastArrival &+ quiet))
         }
         var isComplete: Bool { received == fragments.count }
@@ -446,9 +452,19 @@ nonisolated struct RemoteVideoReassembler {
         // 比它旧、没见过的帧：整帧都没到。
         if videoSequence > highestSeen {
             var cursor = max(highestSeen &+ 1, nextExpected)
+            let gapCount = videoSequence > cursor ? Int(videoSequence - cursor) : 0
+            let rttNanos = UInt64(header.roundTripMillis) * 1_000_000
+            let planned = UInt64(header.deadlineMillis) * 1_000_000
+            // 短暂黑洞造成连续多帧（>= 3 帧）整帧消失时，快速收敛等待上限（不按 1.5 s 死等，也不把死帧全量 NACK 灌爆刚恢复的链路）。
+            let missingWait: UInt64
+            if gapCount >= 3 {
+                missingWait = min(planned, max(100_000_000, rttNanos + 80_000_000, reorderWindow * 2))
+            } else {
+                missingWait = min(planned, max(140_000_000, rttNanos * 5 / 2 + 80_000_000, reorderWindow * 2))
+            }
             while cursor < videoSequence {
                 if partials[cursor] == nil {
-                    missing[cursor] = now &+ UInt64(header.deadlineMillis) * 1_000_000
+                    missing[cursor] = now &+ missingWait
                     missingSince[cursor] = now
                 }
                 cursor &+= 1
@@ -488,8 +504,9 @@ nonisolated struct RemoteVideoReassembler {
     mutating func tick(now: UInt64) -> Output {
         var output = Output()
         for videoSequence in partials.keys.sorted() {
+            let overtaken = highestSeen >= videoSequence &+ 2
             guard var partial = partials[videoSequence], !partial.isComplete,
-                  now < partial.deadline(reorderWindow: reorderWindow) else { continue }
+                  now < partial.deadline(reorderWindow: reorderWindow, overtakenByNewerFrames: overtaken) else { continue }
             let wait = max(reorderWindow, UInt64(partial.header.roundTripMillis) * 1_000_000 / 4)
             let roundTrip = UInt64(partial.header.roundTripMillis) * 1_000_000
             let tailQuiet = now &- partial.lastArrival >= wait
@@ -513,14 +530,17 @@ nonisolated struct RemoteVideoReassembler {
             }
             partials[videoSequence] = partial
         }
-        for (videoSequence, deadline) in missing where now < deadline {
-            if let since = missingSince[videoSequence], now &- since < reorderWindow { continue }
-            let last = lastMissingNack[videoSequence] ?? 0
-            let count = missingNackCount[videoSequence] ?? 0
-            guard now &- last >= Self.retryWait(roundTrip: 0, requests: count, minimum: 30_000_000) else { continue }
-            lastMissingNack[videoSequence] = now
-            missingNackCount[videoSequence] = count + 1
-            output.nacks.append(RemoteVideoNack(channel: channel, videoSequence: videoSequence, indices: nil))
+        // 连续 3+ 帧整帧消失多为短暂黑洞：避免给每一帧死帧狂发全帧 NACK 塞满刚恢复的链路，让它尽快到期走单帧 LTR 刷新。
+        if missing.count < 3 {
+            for (videoSequence, deadline) in missing where now < deadline {
+                if let since = missingSince[videoSequence], now &- since < reorderWindow { continue }
+                let last = lastMissingNack[videoSequence] ?? 0
+                let count = missingNackCount[videoSequence] ?? 0
+                guard now &- last >= Self.retryWait(roundTrip: 0, requests: count, minimum: 30_000_000) else { continue }
+                lastMissingNack[videoSequence] = now
+                missingNackCount[videoSequence] = count + 1
+                output.nacks.append(RemoteVideoNack(channel: channel, videoSequence: videoSequence, indices: nil))
+            }
         }
         deliver(into: &output, now: now)
         return output
@@ -584,7 +604,8 @@ nonisolated struct RemoteVideoReassembler {
                     }
                     output.frames.append(frame)
                     counters.completedFrames += 1
-                } else if now >= partial.deadline(reorderWindow: reorderWindow) {
+                } else if now >= partial.deadline(reorderWindow: reorderWindow,
+                                                  overtakenByNewerFrames: highestSeen >= nextExpected &+ 2) {
                     output.lost.append(nextExpected)
                     counters.lostFrames += 1
                 } else {

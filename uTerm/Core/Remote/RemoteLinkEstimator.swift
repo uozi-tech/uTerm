@@ -113,9 +113,9 @@ nonisolated struct RemoteLinkEstimator {
         /// 至少量到这么多次往返才判排队（每 50 ms 一份报告，约半秒）。
         var minTripSamples = 10
         /// 判定「自己把队列排满」所需的最低在发比例（占当前 `pacingRate`）：
-        /// 局域网起步 200 Mbps 时，桌面静止仅有光标闪烁（0.3–1.4 Mbps > 250 kbps），Wi-Fi 省电 DTIM 引起的 30 ms 往返抬升
-        /// 不是发送节奏过快排出来的队；要求实际发送至少达到节奏的一定比例（或 `wasBacklogged`）才退避，避免把 200 Mbps 误杀到 1.4 Mbps。
-        var activeSendFraction: Double = 0
+        /// 局域网或公网 Wi-Fi/蜂窝在空闲/打字微流量（0.1–0.5 Mbps）下遇到信道争抢/省电 DTIM 导致的往返尖峰
+        /// 不是发送节奏过快排出来的队；要求实际发送至少达到节奏的一定比例（或 `wasBacklogged`）才退避，避免把宽链路误杀到底。
+        var activeSendFraction: Double = 0.20
 
         /// 局域网伴随 UDP 配置：Wi-Fi / 千兆有线起步给 200 Mbps（25 MB/s），地板 20 Mbps（2.5 MB/s），
         /// 忽略空闲微流量下的 Wi-Fi 省电抖动；真发满带宽遇到排队或 ECN-CE 时照常退避。
@@ -165,6 +165,9 @@ nonisolated struct RemoteLinkEstimator {
     private var sentBuckets = [UInt64](repeating: 0, count: Self.sentBucketCount)
     private var sentSlot: UInt64 = 0
     private var foundCeiling = false
+    /// 撞顶之后连续多少个往返周期在有积压发送且零排队：持续稳定说明链路带宽回升（如 Wi-Fi 隔墙拥塞消退或蜂窝切回好基站），
+    /// 越过试探保守期后加速爬坡，避免被 `probeGrowth = 1.05` 拖十几秒回不去。
+    private var cleanProbeSteps = 0
     private(set) var lossRate = 0.0
     private(set) var ecnCERate = 0.0
     /// 已经为之退避过的 `ECN-CE` 累计数：`ecnCERate` 是一秒窗口里的比例，一次标记会在窗口里留一整秒，
@@ -324,6 +327,7 @@ nonisolated struct RemoteLinkEstimator {
             let delivered = deliveryRate
             pacingRate = delivered > 0 ? min(pacingRate, delivered * config.backoff) : pacingRate * config.backoff
             foundCeiling = true
+            cleanProbeSteps = 0
             // 这一轮的样本都是排着队量的，留着会连续误判。
             trips.removeAll()
             rates.removeAll()
@@ -334,12 +338,23 @@ nonisolated struct RemoteLinkEstimator {
             let delivered = deliveryRate
             pacingRate = delivered > 0 ? min(pacingRate * factor, delivered * max(factor, config.backoff)) : pacingRate * factor
             foundCeiling = true
+            cleanProbeSteps = 0
         } else if let since = heavyLossSince, now &- since >= config.heavyLossHold {
             pacingRate *= config.backoff
             heavyLossSince = now
             foundCeiling = true
+            cleanProbeSteps = 0
         } else if wasBacklogged {
-            let grown = pacingRate * (foundCeiling ? config.probeGrowth : config.growth)
+            if foundCeiling { cleanProbeSteps += 1 }
+            let stepGrowth: Double
+            if !foundCeiling {
+                stepGrowth = config.growth
+            } else if cleanProbeSteps > 8 {
+                stepGrowth = max(config.probeGrowth, 1.12)
+            } else {
+                stepGrowth = config.probeGrowth
+            }
+            let grown = pacingRate * stepGrowth
             // 还没有送达样本（刚开始）时不设限，有了就不能甩开它太多。
             let delivered = deliveryRate
             let limit = delivered > 0 ? delivered * config.deliveryHeadroom : grown

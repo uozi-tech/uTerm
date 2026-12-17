@@ -493,6 +493,17 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
         timer.resume()
     }
 
+    /// 外部直接注入一帧（交互打字回显、光标闪烁、自定义滚动实验用）。
+    func emitFrame(_ image: CVPixelBuffer, captureNanos: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        lock.lock()
+        let handler = onFrame
+        let region = _emittedRegion
+        ticks += 1
+        lock.unlock()
+        RemoteFrameRegionTag.set(region, on: image)
+        handler?(image, captureNanos)
+    }
+
     func pause() {
         lock.lock(); defer { lock.unlock() }
         timer?.cancel()
@@ -549,9 +560,19 @@ final class RecordingInputSink: RemoteDesktopInputSink, @unchecked Sendable {
     private var inputs: [RemoteDesktopInput] = []
     private var pastes: [RemoteDesktopPaste] = []
     private var releases = 0
+    private var injectCallback: (@Sendable (RemoteDesktopInput) -> Void)?
+
+    var onInject: (@Sendable (RemoteDesktopInput) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return injectCallback }
+        set { lock.lock(); injectCallback = newValue; lock.unlock() }
+    }
 
     func inject(_ input: RemoteDesktopInput) {
-        lock.lock(); inputs.append(input); lock.unlock()
+        lock.lock()
+        inputs.append(input)
+        let callback = injectCallback
+        lock.unlock()
+        callback?(input)
     }
 
     init(clipboard: FakeClipboard? = nil) {

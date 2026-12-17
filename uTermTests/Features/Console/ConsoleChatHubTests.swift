@@ -625,9 +625,11 @@ final class ConsoleChatHubTests: XCTestCase {
     }
 
     /// 用户提的（2026-12-14）：没有选项的项上「改措辞」换成「其他」，不直接改草稿，写下想法交给 Claude。
-    /// 这一项算处理过了（按钮收起、等 Claude），但消息里说清楚这**不是批准**：草稿不能照原样发，改完要回到待批。
-    /// Claude 换上新草稿、改回待批之后，照样能批准，也能再写一次。
-    func testOwnAnswerOnAPlainItemIsNotAnApprovalAndComesBackPending() async throws {
+    /// 这一项算处理过了（按钮收起、等 Claude），但消息里说清楚这**不是批准**：草稿不能照原样发。
+    ///
+    /// 用户报的（2026-12-16）：Claude 改完稿放回同一张卡、改回待批，卡片上「你的答复」和新稿挤在一起又要批一遍，
+    /// 看着像意见没被收下。改成：按过的项不能在原卡片上改回待批（报错），新稿发一张新卡片，旧卡片上那项「已转到新卡片」。
+    func testOwnAnswerOnAPlainItemIsNotAnApprovalAndTheRevisionGoesOnANewCard() async throws {
         let hub = makeHub()
         let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
             planID: "plan-7", title: "Reply", items: [
@@ -636,30 +638,111 @@ final class ConsoleChatHubTests: XCTestCase {
             ])), files: []))
         XCTAssertTrue(hub.planAnswer(itemID: card.id, key: "discussion#161", text: "语气再客气一点，顺便感谢他"))
         hub.planAction(itemID: card.id, key: "discussion#161", action: .approve)
-        var events = await hub.poll(cursor: 0, waitSeconds: 0).events
+        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
         XCTAssertEqual(events.map(\.kind), [ConsoleWire.EventKind.message], "写过想法之后「批准」不再发：等 Claude 改完")
         let text = try XCTUnwrap(events.first?.text)
         XCTAssertTrue(text.hasPrefix("[plan-answer] discussion#161 plan=plan-7\n"), text)
         XCTAssertTrue(text.contains("NOT an approval"), text)
-        XCTAssertTrue(text.contains("status pending"), text)
+        XCTAssertTrue(text.contains("(a new plan_id, the same key discussion#161)"), text)
+        XCTAssertFalse(text.contains("status pending"), text)
+        XCTAssertTrue(ConsoleWire.planAnswerText(key: "k", planID: "p", answer: "a").contains("so they can still choose"),
+                      "要选的项上写的是问题：答完要把这一项重发成新卡片，不然再也选不了")
         XCTAssertTrue(text.hasSuffix("```\n语气再客气一点，顺便感谢他\n```"), text)
         XCTAssertFalse(ConsoleWire.planAnswerText(key: "k", planID: "p", answer: "a").contains("NOT an approval"),
                        "要选的项上的答复还是原来那段说明：那是决定，照做")
         XCTAssertEqual(hub.items.last?.itemStates?["discussion#161"],
                        ConsoleItemState(status: ConsoleWire.ItemStatus.approved, answer: "语气再客气一点，顺便感谢他"))
 
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+        // 在原卡片上改回待批：报错，什么都不改。
+        let before = hub.items
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
             planID: "plan-7", itemKey: "discussion#161", status: ConsoleWire.ItemStatus.pending,
-            draft: "Thanks for checking! The link works.")), files: [])
-        let state = try XCTUnwrap(hub.items.last?.itemStates?["discussion#161"])
-        XCTAssertEqual(state.status, ConsoleWire.ItemStatus.pending)
-        XCTAssertEqual(state.draft, "Thanks for checking! The link works.")
-        hub.planAction(itemID: card.id, key: "discussion#161", action: .approve)
-        events = await hub.poll(cursor: 0, waitSeconds: 0).events
-        XCTAssertEqual(events.last?.action, ConsoleWire.PlanAction.approve.rawValue)
+            draft: "Thanks for checking! The link works.")), files: [])) { error in
+            XCTAssertEqual(error as? ConsoleCardUpdateError,
+                           .alreadyDecided("discussion#161", planID: "plan-7", status: ConsoleWire.ItemStatus.approved))
+            XCTAssertTrue(error.localizedDescription.contains("new plan_id"), error.localizedDescription)
+        }
+        XCTAssertEqual(hub.items, before)
+
+        // 新稿发新卡片（同一个键）：旧卡片上那项收起、留着你写的意见；新卡片上照样能批准。
+        let revised = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-8", title: "Reply (revised)", items: [
+                ConsolePlanItem(key: "discussion#161", summary: "回复 #161", draft: "Thanks for checking! The link works."),
+            ])), files: []))
+        let old = try XCTUnwrap(hub.items.first { $0.id == card.id }?.itemStates?["discussion#161"])
+        XCTAssertEqual(old.status, ConsoleWire.ItemStatus.superseded)
+        XCTAssertEqual(old.answer, "语气再客气一点，顺便感谢他")
+        hub.planAction(itemID: revised.id, key: "discussion#161", action: .approve)
+        let approved = await hub.poll(cursor: 0, waitSeconds: 0).events
+        XCTAssertEqual(approved.last?.action, ConsoleWire.PlanAction.approve.rawValue)
+        XCTAssertEqual(approved.last?.planID, "plan-8")
 
         // 有争议、没有选项的项只剩「其他 / 跳过」：想法照收。
         XCTAssertTrue(hub.planAnswer(itemID: card.id, key: "issue#5", text: "先别关，等他回复"))
+    }
+
+    /// 用户报的（2026-12-16）：选了「先做独立安全审查」，审查有发现，Claude 把结果写回原卡片、改回待批，
+    /// 「选了…」底下旧选项又亮起来（含「直接批准并合并」，按下去就绕过了刚查出的问题）。选过的项不能在原卡片上
+    /// 重新打开：结果用 executed / failed 报，新的决定发新卡片。没人按过的项照旧能改回待批（解除「有争议」要用）。
+    func testChosenItemCannotReopenOnTheSameCard() async throws {
+        let hub = makeHub()
+        let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: choicePlan(hideOrKeep)),
+                                              files: []))
+        hub.planAction(itemID: card.id, key: "probe_config", action: .choose, option: "hide")
+        _ = await hub.poll(cursor: 0, waitSeconds: 0)
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-2", itemKey: "probe_config", status: ConsoleWire.ItemStatus.inProgress, note: "审查中")), files: [])
+
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-2", itemKey: "probe_config", status: ConsoleWire.ItemStatus.pending, note: "审查有发现")),
+                                          files: [])) { error in
+            XCTAssertEqual(error as? ConsoleCardUpdateError,
+                           .alreadyDecided("probe_config", planID: "plan-2", status: ConsoleWire.ItemStatus.inProgress))
+        }
+        XCTAssertEqual(hub.itemStatus(itemID: card.id, key: "probe_config"), ConsoleWire.ItemStatus.inProgress)
+
+        // 报结果照常；报完之后也不能再改回待批。
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-2", itemKey: "probe_config", status: ConsoleWire.ItemStatus.failed,
+            note: "审查发现 1 个阻塞问题，没合并")), files: [])
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-2", itemKey: "probe_config", status: ConsoleWire.ItemStatus.pending)), files: []))
+        XCTAssertEqual(hub.itemStatus(itemID: card.id, key: "probe_config"), ConsoleWire.ItemStatus.failed)
+
+        // 没人按过的项：改回待批（带 note）照收。
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-2", itemKey: "pr#9", status: ConsoleWire.ItemStatus.pending, note: "CI 重跑过了")), files: [])
+        XCTAssertEqual(hub.items.last?.itemStates?["pr#9"],
+                       ConsoleItemState(status: ConsoleWire.ItemStatus.pending, note: "CI 重跑过了"))
+    }
+
+    /// 改回待批只认还在待批的项：「改措辞」之后（还是待批）照收新稿；跳过的、转到新卡片的报错，说明里带着它现在的状态。
+    /// 发新卡片要换 plan_id：用旧的 plan_id 会把旧卡片上没动过的项改成过期。
+    func testOnlyPendingItemsTakePendingUpdates() async throws {
+        let hub = makeHub()
+        let card = try postPlan(hub)
+        hub.planAction(itemID: card.id, key: "pr#123", action: .edit, editedDraft: "Thanks a lot!")
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "pr#123", status: ConsoleWire.ItemStatus.pending, draft: "Thanks a lot, merged!")),
+                     files: [])
+        XCTAssertEqual(hub.items.last?.itemStates?["pr#123"]?.draft, "Thanks a lot, merged!")
+
+        hub.planAction(itemID: card.id, key: "ghsa:GHSA-x", action: .skip)
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "ghsa:GHSA-x", status: ConsoleWire.ItemStatus.pending)), files: [])) { error in
+            XCTAssertEqual(error as? ConsoleCardUpdateError,
+                           .alreadyDecided("ghsa:GHSA-x", planID: "plan-1", status: ConsoleWire.ItemStatus.skipped))
+            XCTAssertTrue(error.localizedDescription.contains("status: skipped"), error.localizedDescription)
+        }
+
+        // 新 plan_id、同一个键：旧卡片上这一项转走，别的项不动。
+        _ = try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(
+            planID: "plan-1b", title: "Revised", items: [ConsolePlanItem(key: "pr#123", summary: "merge", draft: "x")])),
+                         files: [])
+        XCTAssertEqual(hub.itemStatus(itemID: card.id, key: "pr#123"), ConsoleWire.ItemStatus.superseded)
+        XCTAssertEqual(hub.itemStatus(itemID: card.id, key: "ghsa:GHSA-x"), ConsoleWire.ItemStatus.skipped)
+        XCTAssertThrowsError(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
+            planID: "plan-1", itemKey: "pr#123", status: ConsoleWire.ItemStatus.pending)), files: []))
     }
 
     /// 有争议的项选项按不了，「其他」也一样（卡片上整组选项是灰的）；太长的答复截断。

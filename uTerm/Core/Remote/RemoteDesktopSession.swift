@@ -153,6 +153,8 @@ final class RemoteDesktopSession {
     @ObservationIgnored private var channelCloses = 0
     @ObservationIgnored private var nextInputSequence: UInt32 = 0
     @ObservationIgnored private var lastBarrierInputSequence: UInt32 = 0
+    /// 直连 UDP 离散输入快道的最近 1–3 条滑动冗余窗口，丢单包时下一键自带补发而不必等 KCP 重传。
+    @ObservationIgnored private var recentFastDiscreteInputs: [RemoteDesktopControlDatagram.FastDiscreteInput] = []
     /// App 在后台。重连开出的新流在 Mac 那边从不暂停起步，开好后要按它再暂停一次。
     @ObservationIgnored private var backgrounded = false
     /// 本会话在共享连接上登记快判据（`expectSteadyTraffic`）与 UDP 视频数据报通道所有权时用的唯一令牌。
@@ -247,10 +249,14 @@ final class RemoteDesktopSession {
 
     // MARK: - 起停
 
+    /// 屏幕开着期间不让 App Nap 压优先级：融合模式的窗口在代理进程里，uTerm 自己一直在后台。
+    @ObservationIgnored private var workActivity: WorkActivity?
+
     /// 打开屏幕。网络原因失败时自动再试两次（间隔同 `RemoteMacClient.connectInteractively`），
     /// 期间停在「正在连接」并显示上次的原因；Mac 明确拒绝、版本太旧、配对被拒时不重试。
     func start() async {
         isStopped = false
+        if workActivity == nil { workActivity = WorkActivity("uTerm 远程屏幕") }
         reconnectTask?.cancel()
         reconnectTask = nil
         state = .connecting
@@ -284,12 +290,18 @@ final class RemoteDesktopSession {
             }
             break
         }
+        // 没打开、停在错误页上时不用占着。中途关了又重开的不归这里管：那一份是新一次 start 的。
+        switch state {
+        case .failed, .unsupported: workActivity = nil
+        default: break
+        }
         retryReason = nil
     }
 
     func stop() {
         guard !isStopped else { return }
         isStopped = true
+        workActivity = nil
         if let external {
             statsTask?.cancel()
             statsTask = nil
@@ -516,6 +528,7 @@ final class RemoteDesktopSession {
         sentRegion = nil
         nextInputSequence = 0
         lastBarrierInputSequence = 0
+        recentFastDiscreteInputs.removeAll(keepingCapacity: true)
         receiver.expectFirstImage(trace: trace) { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.firstImageArrived(generation: current) }
@@ -877,7 +890,20 @@ final class RemoteDesktopSession {
                 sequence: sequence, barrierSequence: lastBarrierInputSequence,
                 x: x, y: y, channel: attachment.channel)
         } else {
+            let barrier = lastBarrierInputSequence
             lastBarrierInputSequence = sequence
+            if payload.count <= RemoteDesktopControlDatagram.maxDiscreteInputPayloadBytes,
+               let fastChannel = receiver.activeVideoChannel {
+                recentFastDiscreteInputs.append(RemoteDesktopControlDatagram.FastDiscreteInput(
+                    sequence: sequence, barrierSequence: barrier, payload: payload))
+                while recentFastDiscreteInputs.count > RemoteDesktopControlDatagram.maxDiscreteInputBatch
+                    || recentFastDiscreteInputs.reduce(0, { $0 + $1.payload.count }) > RemoteDesktopControlDatagram.maxDiscreteInputBatchBytes {
+                    recentFastDiscreteInputs.removeFirst()
+                }
+                fastChannel.sendDesktopDiscreteInputs(recentFastDiscreteInputs, channel: attachment.channel)
+            } else {
+                recentFastDiscreteInputs.removeAll(keepingCapacity: true)
+            }
         }
         attachment.link.send(RemoteMessage(.desktopInput, channel: attachment.channel, payload: payload))
     }

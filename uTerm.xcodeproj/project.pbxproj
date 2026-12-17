@@ -750,6 +750,8 @@
 				ShellAgentServer.swift,
 				RDMABridgeCore.h,
 				RDMABridgeCore.c,
+				RDMAShmSimulator.h,
+				RDMAShmSimulator.c,
 				"uTermShellAgent-Bridging-Header.h",
 				RDMASessionManager.swift,
 			);
@@ -762,6 +764,8 @@
 				ShellAgentServer.swift,
 				RDMABridgeCore.h,
 				RDMABridgeCore.c,
+				RDMAShmSimulator.h,
+				RDMAShmSimulator.c,
 				"uTermShellAgent-Bridging-Header.h",
 				RDMASessionManager.swift,
 			);

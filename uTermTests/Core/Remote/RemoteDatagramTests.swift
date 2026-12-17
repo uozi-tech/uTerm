@@ -445,4 +445,32 @@ final class RemoteDatagramTests: XCTestCase {
         XCTAssertTrue(rate.observeLostFrames(count: 3, now: 4_000_000_000))
         XCTAssertLessThan(rate.bitrate, start)
     }
+
+    /// 弱 Wi-Fi 打字期（实发仅 0.2 Mbps << 12 Mbps 节奏）遇到周期性信道争抢尖峰，不应把公网直连节奏误杀到底。
+    func test_low_rate_typing_traffic_ignores_periodic_wifi_spike_on_internet_estimator() {
+        var estimator = RemoteLinkEstimator(now: 0)
+        var state: (sequence: UInt64, received: UInt64, bytes: UInt64) = (0, 0, 0)
+        // 先在 12 Mbps 水平下建立稳态高节奏。
+        var now = feed(&estimator, seconds: 2.0, packetsPerReport: 100, trip: 30_000_000, start: 1_000_000_000,
+                       state: &state, backlog: true)
+        let activeRate = estimator.pacingRate
+        XCTAssertGreaterThan(activeRate, 1_500_000)
+        // 随后切到打字微流量（每 50 ms 仅 1 包 ≈ 0.2 Mbps，无积压）并注入 300 ms 信道争抢尖峰。
+        now = feed(&estimator, seconds: 1.5, packetsPerReport: 1, trip: 30_000_000, start: now, state: &state, backlog: false)
+        _ = feed(&estimator, seconds: 0.4, packetsPerReport: 1, trip: 220_000_000, start: now, state: &state, backlog: false)
+        XCTAssertEqual(estimator.pacingRate, activeRate, "微流量打字期遇到的周期性 Wi-Fi 尖峰不是自己排的队，节奏不应暴跌")
+    }
+
+    /// 实时视频优先于大块 KCP（3:1）：旁路精修灌入几十个 KCP 分片时，新视频与音频/重传仍占主导带宽。
+    func test_pacer_gives_live_video_3_to_1_priority_over_bulk_kcp() {
+        var pacer = RemoteDatagramPacer(rate: 1_000_000_000, now: 0)
+        for _ in 0..<20 { pacer.enqueue(.reliable, Data(count: 1000), priority: .control) }
+        for _ in 0..<6 { pacer.enqueue(.media, Data(count: 1000), priority: .media) }
+        var firstEight: [RemoteDatagramKind] = []
+        for _ in 0..<8 {
+            if let (kind, _) = pacer.next(now: 0) { firstEight.append(kind) }
+        }
+        let mediaCount = firstEight.filter { $0 == .media }.count
+        XCTAssertGreaterThanOrEqual(mediaCount, 6, "前 8 个发出包中实时视频应占至少 6 个（3:1 让位，不再被 KCP 旁路精修抢走 2/3 带宽）")
+    }
 }

@@ -30,9 +30,12 @@ nonisolated protocol RemoteVideoDatagramChannel: AnyObject, Sendable {
     func sendDesktopAcks(_ acks: [RemoteDesktopAck], channel: UInt32)
     /// 手机：经 UDP 控制快道即时发送最新指针位置（带单调输入序号与按键屏障序号，兼顾因果顺序与防乱序回跳）。
     func sendDesktopPointerMove(sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float, channel: UInt32)
-    /// Mac：在 `startVideoSending` 传入的 `callbackQueue` 上接收 UDP 快道发来的确认与指针移动。
+    /// 手机：经 UDP 控制快道发送最近 1–3 条离散输入（按键 / 文本 / 点击 / 滚轮），带因果屏障与滚动冗余，绕过 KCP 重传队头阻塞。
+    func sendDesktopDiscreteInputs(_ inputs: [RemoteDesktopControlDatagram.FastDiscreteInput], channel: UInt32)
+    /// Mac：在 `startVideoSending` 传入的 `callbackQueue` 上接收 UDP 快道发来的确认、指针移动与离散输入。
     func setDesktopControlHandlers(onAck: (@Sendable (RemoteDesktopAck) -> Void)?,
-                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?)
+                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?,
+                                   onDiscreteInputs: (@Sendable ([RemoteDesktopControlDatagram.FastDiscreteInput]) -> Void)?)
 }
 
 nonisolated extension RemoteVideoDatagramChannel {
@@ -40,8 +43,14 @@ nonisolated extension RemoteVideoDatagramChannel {
     func setVideoDrainHandler(_ handler: (@Sendable () -> Void)?) {}
     func sendDesktopAcks(_ acks: [RemoteDesktopAck], channel: UInt32) {}
     func sendDesktopPointerMove(sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float, channel: UInt32) {}
+    func sendDesktopDiscreteInputs(_ inputs: [RemoteDesktopControlDatagram.FastDiscreteInput], channel: UInt32) {}
     func setDesktopControlHandlers(onAck: (@Sendable (RemoteDesktopAck) -> Void)?,
-                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?) {}
+                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?,
+                                   onDiscreteInputs: (@Sendable ([RemoteDesktopControlDatagram.FastDiscreteInput]) -> Void)?) {}
+    func setDesktopControlHandlers(onAck: (@Sendable (RemoteDesktopAck) -> Void)?,
+                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?) {
+        setDesktopControlHandlers(onAck: onAck, onPointerMove: onPointerMove, onDiscreteInputs: nil)
+    }
 }
 
 /// 把一条数据报路径变成 `RemoteLink` 要的可靠字节流，并在旁边开一条不可靠的视频通道。
@@ -100,6 +109,7 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
     private var onExpired: (@Sendable ([UInt32]) -> Void)?
     private var onDesktopAck: (@Sendable (RemoteDesktopAck) -> Void)?
     private var onDesktopPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?
+    private var onDesktopDiscreteInputs: (@Sendable ([RemoteDesktopControlDatagram.FastDiscreteInput]) -> Void)?
     private var lastLinkState: UInt64 = 0
     private var nextProbe: UInt64?
     private let backlogLock = NSLock()
@@ -285,8 +295,16 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             let state = estimator.state
             let deadline = RemoteLossPolicy.frameDeadlineMillis(frameBytes: payload.count, roundTripNanos: state.roundTripNanos,
                                                                 pacingRate: state.pacingRate, kind: kind)
+            // 黑洞/丢包后的关键帧或 LTR 刷新帧是解码器解冻的唯一闸门：在有丢包的链路上单独把恢复帧 FEC 增强至 ≤ 3 片配 1 校验包，
+            // 0 RTT 吸收单包随机丢包而不增加普通 P 帧与无损 Wi-Fi 的任何冗余开销。
+            let effectiveFEC: Int
+            if kind == .keyframe || kind == .refresh, fecGroupSize > 0 || state.lossRate >= 0.01 {
+                effectiveFEC = fecGroupSize > 0 ? min(fecGroupSize, 3) : 3
+            } else {
+                effectiveFEC = fecGroupSize
+            }
             let packets = videoBuffer.add(payload: payload, sequence: sequence, channel: videoChannel,
-                                          fecGroupSize: fecGroupSize, deadlineMillis: deadline,
+                                          fecGroupSize: effectiveFEC, deadlineMillis: deadline,
                                           roundTripMillis: Int((state.roundTripNanos ?? 0) / 1_000_000), now: now)
             for packet in packets { pacer.enqueue(.media, packet, priority: .media) }
             frameEnds.append((pacer.mediaEnqueued, videoBuffer.newestVideoSequence))
@@ -324,6 +342,7 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             onExpired = nil
             onDesktopAck = nil
             onDesktopPointerMove = nil
+            onDesktopDiscreteInputs = nil
             nextProbe = nil
             syncVideoBacklog(active: false)
         }
@@ -351,11 +370,24 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
         }
     }
 
+    func sendDesktopDiscreteInputs(_ inputs: [RemoteDesktopControlDatagram.FastDiscreteInput], channel: UInt32) {
+        guard !inputs.isEmpty else { return }
+        let payload = RemoteDesktopControlDatagram.discreteInputs(channel: channel, inputs).encoded()
+        queue.async { [self] in
+            guard !isStopped else { return }
+            pacer.enqueue(.desktopControl, payload, priority: .control)
+            pump()
+            rearm()
+        }
+    }
+
     func setDesktopControlHandlers(onAck: (@Sendable (RemoteDesktopAck) -> Void)?,
-                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?) {
+                                   onPointerMove: (@Sendable (UInt32, UInt32, Float, Float) -> Void)?,
+                                   onDiscreteInputs: (@Sendable ([RemoteDesktopControlDatagram.FastDiscreteInput]) -> Void)?) {
         queue.async { [self] in
             onDesktopAck = onAck
             onDesktopPointerMove = onPointerMove
+            onDesktopDiscreteInputs = onDiscreteInputs
         }
     }
 
@@ -449,6 +481,11 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
                 guard channel == videoChannel, let onDesktopPointerMove, let videoCallbackQueue else { break }
                 videoCallbackQueue.async {
                     onDesktopPointerMove(sequence, barrierSequence, x, y)
+                }
+            case let .discreteInputs(channel, inputs):
+                guard channel == videoChannel, let onDesktopDiscreteInputs, let videoCallbackQueue else { break }
+                videoCallbackQueue.async {
+                    onDesktopDiscreteInputs(inputs)
                 }
             }
         case .pathCheck:

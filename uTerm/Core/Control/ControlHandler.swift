@@ -135,6 +135,10 @@ final class ControlHandler {
             )
         }
 
+        // 命令行来的请求 uTerm 多半在后台：处理期间别让 App Nap 把传输、编译输出拖慢。
+        let activity = WorkActivity("uTerm 命令行请求")
+        defer { withExtendedLifetime(activity) {} }
+
         do {
             switch request.action.group {
             case .hosts:

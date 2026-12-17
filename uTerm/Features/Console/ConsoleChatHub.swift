@@ -322,7 +322,7 @@ final class ConsoleChatHub {
     /// 不批准、也不按选项，自己写怎么处理这一项（卡片上的「其他」）。算这一项处理过了，答复记在这一项上，之后不能再按。
     /// 要选的项有争议时整组选项按不了，「其他」也一样；没有选项的项有争议时照收（它本来就只剩「其他 / 跳过」）。
     /// 已经处理过的项、空的答复不收（返回 false）。交给 Claude 的是一条普通消息，原因见 `ConsoleWire.planAnswerText`。
-    /// 没有选项的项上写的想法**不算批准草稿**：Claude 照着改完草稿要把这一项改回待批（说明在消息里）。
+    /// 没有选项的项上写的想法**不算批准草稿**：Claude 照着改完草稿发一张新卡片待批，这一项「已转到新卡片」（说明在消息里）。
     @discardableResult
     func planAnswer(itemID: String, key: String, text: String) -> Bool {
         guard let index = items.firstIndex(where: { $0.id == itemID }), let plan = items[index].plan,
@@ -691,6 +691,13 @@ final class ConsoleChatHub {
             }
             var states = items[index].itemStates ?? [:]
             let previous = states[update.itemKey]
+            // 按过的项（批准、选了、自己写了答复，或已经有了结果）不在原卡片上改回待批：要再定一次的发新卡片
+            // （同一个键，旧的这项自动「已转到新卡片」）。以前改回待批，卡片上「选了…」「你的答复」底下按钮又亮起来，
+            // 看着像没收下又让你重选（2026-12-16 用户报）。没人按过的项照旧能改回待批（解除「有争议」、换稿要用）。
+            let previousStatus = previous?.status ?? ConsoleWire.ItemStatus.pending
+            if update.status == ConsoleWire.ItemStatus.pending, previousStatus != ConsoleWire.ItemStatus.pending {
+                throw ConsoleCardUpdateError.alreadyDecided(update.itemKey, planID: update.planID, status: previousStatus)
+            }
             // 选项只认卡片上有的；没给就留着按下时记的那个。自己写的答复一直留着。
             let option = plan.items[itemIndex].option(update.option)?.id ?? previous?.option
             states[update.itemKey] = ConsoleItemState(status: update.status, note: update.note,
@@ -1080,6 +1087,8 @@ nonisolated enum ConsoleCardUpdateError: LocalizedError, Equatable {
     case unknownPlan(String)
     case unknownItem(String, planID: String, keys: [String])
     case unknownStatus(String)
+    /// 按过的项（或已经有了结果、转走、过期的项）不能在原卡片上改回待批。`status` 是它现在的状态。
+    case alreadyDecided(String, planID: String, status: String)
 
     var errorDescription: String? {
         switch self {
@@ -1091,6 +1100,12 @@ nonisolated enum ConsoleCardUpdateError: LocalizedError, Equatable {
         case .unknownStatus(let status):
             "unknown status \"\(status)\"; use one of "
                 + ConsoleWire.ItemStatus.all.sorted().joined(separator: ", ") + ". Nothing was updated."
+        case .alreadyDecided(let key, let planID, let status):
+            "item \"\(key)\" on plan \"\(planID)\" is no longer pending (status: \(status)), so it cannot go back to "
+                + "pending on that card; nothing was updated. If it was pressed or answered and you acted on it, report "
+                + "the outcome with executed / failed / skipped and a note. Put anything the maintainer must decide "
+                + "again (a revised draft, a new choice) on a new card with send_plan_card: a new plan_id, the same key "
+                + "\"\(key)\". uTerm marks the old item superseded."
         }
     }
 }

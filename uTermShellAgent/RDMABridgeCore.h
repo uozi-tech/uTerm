@@ -90,8 +90,29 @@ typedef struct {
     IOSurfaceRef _Nullable surface;
 } UTermRDMAFrameReceiveResult;
 
-/// Returns true iff weak-linked librdma symbols are present at runtime.
+typedef struct {
+    char device_name[64];
+    bool is_active;
+    int32_t link_gbps;
+    uint32_t max_qp;
+    uint64_t max_mr_bytes;
+    char gid_hex[33];
+} UTermRDMAPortSummary;
+
+/// Returns true iff weak-linked librdma symbols (or the DEBUG fake-RDMA simulator) are present at runtime.
 bool uterm_rdma_is_runtime_available(void);
+
+/// Returns true when the cross-process shared-memory fake-RDMA simulator is currently active
+/// (always false in Release builds).
+bool uterm_rdma_is_simulated(void);
+
+/// Queries all RDMA ports visible to this process via verbs (or the active fake-RDMA simulator).
+/// Returns total number of ports written (0..max_ports), or -1 if runtime is unavailable.
+int uterm_rdma_query_ports(UTermRDMAPortSummary *_Nonnull out_ports, int max_ports);
+
+/// Returns the number of times QP2 bulk file transfer yielded/throttled its credit window
+/// to prioritize an active QP1 visual frame on this session.
+uint64_t uterm_rdma_session_isoch_preempt_count(UTermRDMASessionRef _Nonnull session);
 
 /// Lightweight 5-second cached probe of the highest-speed PORT_ACTIVE Thunderbolt RDMA port on this Mac.
 /// Returns negotiated link speed in Gbps (> 0) and writes device name (e.g. "rdma_en2") to out_dev, or 0 when unplugged.

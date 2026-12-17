@@ -214,6 +214,22 @@ func rdmaCloseSession(_ sessionID: String)
 7. 一台 Mac 两个雷电口接两台 Mac：两条连接各自通（端口轮换），关掉其中一条不影响另一条。
 8. App 强退后马上重开、对端 Mac 重启、合盖休眠再开：RDMA 能重新连通，不出现 ENOMEM 卡死。
 
+### 5.4 真机结果（2026-12-17，MacBook Pro M5 Pro ↔ Mac Studio M3 Ultra，80 Gbps 直连，build 2084 / 2085）
+
+- **激活与恢复**：换包后自动激活；主控端、被控端各重启一次都自己恢复（建连发起到激活约 1.4 s），没有 ENOMEM。
+- **旧版混用**：2084 连 2045 时 RDMA 不激活，连接与文件传输照常。
+- **空闲功耗**：连接空闲时主控端辅助程序 60 s 用 0.23 s CPU。
+- **完整性**：1 GB / 4 GB 收发，两端 SHA-256 一致。
+- **QP2 核心吞吐**（直接调 `RDMABridgeCore.c`，4 GB，新旧交替各两轮）：pread / pwrite 新版除一次 7.3 GB/s 外都在 9.0–9.4 GB/s；
+  mmap 旧版（`485ac9084`）1.5–7.5 GB/s，收到新文件时只有约 2 GB/s。
+- **经 App 的 `mac-get` / `mac-put`**：RDMA 段和核心一样快，10 ms 步长的时间线里 4 GB 收 0.46 s（9.4 GB/s），辅助程序 96% 的
+  CPU 时间在性能核上。命令总时长 1.2–2.2 s，多出来的主要是**最后一次 `close()` 等 SSD 消化刚写的数据**：客户端关 `.part` 用了
+  0.76–1.06 s；普通程序写 4 GB 再关文件也一样（MacBook 约 0.7 s，Studio 约 0.5 s，1 GB 约 0.1 s）。这是系统行为，不用改。
+  所以 `utermctl` 报的 MiB/s 是含落盘的整条命令速率，不是线速。
+- **别用 `sample` 量这条路**：它反复暂停进程，会把 0.46 s 的传输拖成几秒，还显示线程「卡在 `pwrite`」。用
+  `proc_pid_rusage`（性能核用时、周期数）和文件增长的时间线。
+- **还没做**：5.3 的第 1、3、4、7 条，第 5 条的中途拔线，第 8 条的休眠再开。
+
 ## 4. 安全与认证边界备忘
 
 - **RDMA 不越权**：Apple Silicon 的硬件 DART（IOMMU）默认拒绝一切未注册内存，对端只能访问显式 `ibv_reg_mr` 的用户态缓冲区，无法触及内核、WindowServer、`SecurityAgent`、TCC 或 Secure Enclave。
