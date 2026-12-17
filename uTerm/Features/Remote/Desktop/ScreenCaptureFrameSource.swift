@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Foundation
+import Metal
 import ScreenCaptureKit
 
 /// ScreenCaptureKit 采集一块显示器（调研 §3.2），或只采一个窗口（`display.windowID` 不为 nil）。
@@ -74,6 +75,17 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private var lastGeometry: RemoteDesktopFrameGeometry?
     private var windowOwnerPID: pid_t?
     private var cachedUnionLookup: (screenRect: CGRect, capturedSize: CGSize, origin: CGPoint)?
+    /// 只取窗口本身那一块（见 `RemoteWindowCropPlanner`）。`sourceRect` 改了、系统还没换好时来的帧位置或大小不对，不交出去。
+    private var cropPlanner = RemoteWindowCropPlanner()
+    private var cropChangingSince: UInt64?
+    private var windowShift = CGPoint.zero
+    private let shifter = RemoteFrameShifter()
+    private var cropLookupAt: UInt64 = 0
+    /// 窗口大小、伸出来的附属窗口有多久没变了：拖着改大小时不裁，量并集也要等画面跟上窗口列表。
+    private var cropLayout: (bounds: CGRect, others: [UInt32], since: UInt64)?
+    private static let cropLookupNanos: UInt64 = 8_000_000
+    private static let cropSettleNanos: UInt64 = 100_000_000
+    private static let cropChangeLimitNanos: UInt64 = 200_000_000
     /// 上一张原始采集与它的 IOSurface seed：和新来的比，一样就丢。
     private var previousCapture: CVPixelBuffer?
     private var previousSurfaceSeed: UInt32?
@@ -334,7 +346,12 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             guard arrived || nanos &- awaited.since > Self.retargetWaitNanos else { return }
             awaitedCaptureSize = nil
         }
-        if display.windowID != nil {
+        if let windowID = display.windowID {
+            updateWindowCrop(windowID, info: attachments.first, stream: stream, now: nanos)
+            if let since = cropChangingSince {
+                guard nanos &- since > Self.cropChangeLimitNanos else { return }
+                cropChangingSince = nil
+            }
             reportGeometry(attachments.first, captured: captured)
             // 画面没变（系统照样出帧）：先看同一块 IOSurface 的 seed，不同表面先抽样再整张比，一样就不交出去。
             // 注意：未变化帧直接丢弃即可，不要把 SCStream 调成 30fps——否则静止阅读 1 秒后第一下滚动会被 updateConfiguration IPC 拖在 30fps。
@@ -353,6 +370,13 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             }
             let winRects = (attachments.first?[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0) }
             adjustRate(dirtyFraction: 1, stream: stream, now: nanos)
+            if windowShift != .zero, let bounds = cropLayout?.bounds, bounds.width > 0, bounds.height > 0,
+               let aligned = shifter.shift(captured, x: Int((windowShift.x * CGFloat(CVPixelBufferGetWidth(captured)) / bounds.width).rounded()),
+                                           y: Int((windowShift.y * CGFloat(CVPixelBufferGetHeight(captured)) / bounds.height).rounded())) {
+                // 系统报的变化区域是没挪之前的：整帧都算变了。
+                deliver(aligned, nanos: nanos)
+                return
+            }
             deliver(captured, nanos: nanos, dirtyRects: winRects?.isEmpty == false ? winRects : nil)
             return
         } else {
@@ -631,6 +655,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             previousSurfaceSeed = nil
             lastGeometry = nil
             cachedUnionLookup = nil
+            configuration.sourceRect = .zero
+            windowShift = .zero
+            cropChangingSince = nil
+            cropLayout = nil
             lock.lock()
             refineScaler = scaler
             stillRefineMetalScaler = bundle.stillMetalScaler
@@ -689,6 +717,51 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
                 AppLogger.info("远程桌面：采集尺寸没改成 \(size.width)×\(size.height)：\(error.localizedDescription)",
                                category: RemoteLog.category)
             }
+        }
+    }
+
+    /// 按此刻的窗口列表决定这一帧该怎么取，不一样就改配置（在 `queue` 上）。查一次窗口列表约 0.3 ms，改配置约 35 ms。
+    private func updateWindowCrop(_ windowID: UInt32, info: [SCStreamFrameInfo: Any]?, stream: SCStream, now: UInt64) {
+        guard let configuration, let pid = windowOwnerPID, cropChangingSince == nil,
+              now &- cropLookupAt >= Self.cropLookupNanos else { return }
+        cropLookupAt = now
+        let windows = RemoteDesktopWindows.windows(ofPID: pid)
+        guard let window = windows.first(where: { $0.id == windowID })?.bounds else { return }
+        let others = windows.map(\.id).sorted()
+        if cropLayout?.bounds.size != window.size || cropLayout?.others != others {
+            let isResizing = cropLayout.map { $0.bounds.size != window.size } ?? false
+            cropLayout = (window, others, now)
+            if isResizing {
+                windowShift = .zero
+                return setWindowCrop(nil, configuration: configuration, stream: stream, now: now)
+            }
+        }
+        let isSettled = now &- (cropLayout?.since ?? now) >= Self.cropSettleNanos
+        cropPlanner.forgetStale(window: window, id: windowID, others: windows)
+        if isSettled, configuration.sourceRect.isEmpty,
+           let rect = (info?[.contentRect] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
+           let scale = (info?[.contentScale] as? NSNumber)?.doubleValue, scale > 0 {
+            cropPlanner.learn(captured: CGSize(width: rect.width / scale, height: rect.height / scale),
+                              window: window, id: windowID, others: windows)
+        }
+        let plan = cropPlanner.crop(window: window, id: windowID, others: windows,
+                                    canShift: RemoteFrameShifter.supports(configuration.pixelFormat))
+        // 窗口刚改过大小：等它停稳再裁。
+        guard plan == nil || isSettled || !configuration.sourceRect.isEmpty else { return }
+        windowShift = plan?.shift ?? .zero
+        setWindowCrop(plan?.sourceRect, configuration: configuration, stream: stream, now: now)
+    }
+
+    private func setWindowCrop(_ crop: CGRect?, configuration: SCStreamConfiguration, stream: SCStream, now: UInt64) {
+        let rect = crop ?? .zero
+        guard configuration.sourceRect != rect else { return }
+        configuration.sourceRect = rect
+        cropChangingSince = now
+        stream.updateConfiguration(configuration) { [weak self] error in
+            if let error {
+                AppLogger.info("远程桌面：采集范围没改成：\(error.localizedDescription)", category: RemoteLog.category)
+            }
+            self?.queue.async { self?.cropChangingSince = nil }
         }
     }
 
@@ -772,6 +845,57 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         let handler = onStop
         lock.unlock()
         handler?(error)
+    }
+}
+
+/// 把一帧往左、往上挪几个像素，右边、下边空出来的用原来最外面的像素补。只在一条队列上用。
+nonisolated final class RemoteFrameShifter: @unchecked Sendable {
+    private let commands = MTLCreateSystemDefaultDevice()?.makeCommandQueue()
+    private var pool: CVPixelBufferPool?
+    private var poolKey: (width: Int, height: Int, format: OSType) = (0, 0, 0)
+
+    private static func metalFormat(_ format: OSType) -> MTLPixelFormat? {
+        switch format {
+        case kCVPixelFormatType_32BGRA: .bgra8Unorm
+        case kCVPixelFormatType_ARGB2101010LEPacked: .bgr10a2Unorm
+        default: nil
+        }
+    }
+
+    static func supports(_ format: OSType) -> Bool { metalFormat(format) != nil }
+
+    func shift(_ image: CVPixelBuffer, x: Int, y: Int) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+        let pixelFormat = CVPixelBufferGetPixelFormatType(image)
+        guard x >= 0, y >= 0, x < width, y < height, let format = Self.metalFormat(pixelFormat), let commands,
+              let source = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() else { return nil }
+        if pool == nil || poolKey != (width, height, pixelFormat) {
+            let attributes: [CFString: Any] = [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                                               kCVPixelBufferPixelFormatTypeKey: pixelFormat,
+                                               kCVPixelBufferMetalCompatibilityKey: true,
+                                               kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+            pool = nil
+            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
+            poolKey = (width, height, pixelFormat)
+        }
+        var made: CVPixelBuffer?
+        guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let made,
+              let target = CVPixelBufferGetIOSurface(made)?.takeUnretainedValue() else { return nil }
+        CVBufferPropagateAttachments(image, made)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        descriptor.storageMode = .shared
+        guard let from = commands.device.makeTexture(descriptor: descriptor, iosurface: source, plane: 0),
+              let to = commands.device.makeTexture(descriptor: descriptor, iosurface: target, plane: 0),
+              let buffer = commands.makeCommandBuffer(), let encoder = buffer.makeBlitCommandEncoder() else { return nil }
+        // 先整张原样铺底（边上就有像素了），再把挪过的盖上去。
+        encoder.copy(from: from, to: to)
+        encoder.copy(from: from, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: x, y: y, z: 0),
+                     sourceSize: MTLSize(width: width - x, height: height - y, depth: 1),
+                     to: to, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+        encoder.endEncoding()
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        return buffer.status == .completed ? made : nil
     }
 }
 

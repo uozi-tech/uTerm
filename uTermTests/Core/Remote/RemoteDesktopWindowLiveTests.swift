@@ -74,6 +74,51 @@ final class RemoteDesktopWindowLiveTests: XCTestCase {
         XCTAssertEqual(frames.lastSize?.width, size.width, "视频帧的尺寸开流后不变")
     }
 
+    /// 附属窗口往左、往下各伸出 1 点（Chrome 的网址气泡）反复出现：交出去的每一帧都该是 1:1 像素、位置不动。
+    func test_protruding_child_window_never_blurs_or_shifts_the_picture() async throws {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw XCTSkip("测试宿主没有屏幕录制授权，跳过真实采集")
+        }
+        let window = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 800, height: 500),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = StripeView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let bubble = NSWindow(contentRect: NSRect(x: 299, y: 299, width: 200, height: 24),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        bubble.isReleasedWhenClosed = false
+        bubble.backgroundColor = .systemBlue
+        defer { bubble.close() }
+        try await Task.sleep(for: .milliseconds(500))
+
+        let target = try XCTUnwrap(RemoteDesktopWindows.target(id: UInt32(window.windowNumber))).display
+        let source = ScreenCaptureFrameSource(display: target, width: target.pixelWidth, height: target.pixelHeight,
+                                              tenBit: false, preferRawBGRA: true)
+        let sharpness = SharpnessLog()
+        try await source.start(onFrame: { image, _ in sharpness.add(image) }, onStop: { _ in })
+        defer { source.stop() }
+        func run(_ rounds: Int) async throws {
+            for _ in 0..<rounds {
+                window.addChildWindow(bubble, ordered: .above)
+                for _ in 0..<15 { view.nudge(); try await Task.sleep(for: .milliseconds(16)) }
+                window.removeChildWindow(bubble)
+                bubble.orderOut(nil)
+                for _ in 0..<15 { view.nudge(); try await Task.sleep(for: .milliseconds(16)) }
+            }
+        }
+        // 第一次见到它要放开量一次；之后都不该糊。
+        try await run(2)
+        sharpness.reset()
+        try await run(8)
+        let values = sharpness.values
+        print("[crop] 交出 \(values.count) 帧，最低对比 \(values.map(\.contrast).min() ?? -1)，错位 \(values.filter { !$0.aligned }.count) 帧")
+        XCTAssertGreaterThan(values.count, 100)
+        XCTAssertGreaterThan(values.map(\.contrast).min() ?? 0, 200)
+        XCTAssertEqual(values.filter { !$0.aligned }.count, 0)
+    }
+
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
@@ -113,4 +158,48 @@ private final class FrameLog: @unchecked Sendable {
     var count: Int { lock.lock(); defer { lock.unlock() }; return frames }
     var lastSize: (width: Int, height: Int)? { lock.lock(); defer { lock.unlock() }; return size }
     var lastGeometry: RemoteDesktopFrameGeometry? { lock.lock(); defer { lock.unlock() }; return geometry }
+}
+
+/// 1 像素宽的黑白竖条，左上角一块红（量错位）；`nudge` 让右下角一小块变色，好让系统一直出帧。
+private final class StripeView: NSView {
+    private var tick = 0
+    func nudge() { tick += 1; needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        let scale = window?.backingScaleFactor ?? 2
+        NSColor.white.setFill()
+        bounds.fill()
+        NSColor.black.setFill()
+        for column in stride(from: 0, to: bounds.width * scale, by: 2) {
+            NSRect(x: column / scale, y: 0, width: 1 / scale, height: bounds.height).fill()
+        }
+        NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).setFill()
+        NSRect(x: 0, y: bounds.height - 20, width: 20, height: 20).fill()
+        (tick % 2 == 0 ? NSColor.systemGreen : NSColor.systemOrange).setFill()
+        NSRect(x: bounds.width - 40, y: 0, width: 40, height: 40).fill()
+    }
+}
+
+private final class SharpnessLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(contrast: Int, aligned: Bool)] = []
+    var values: [(contrast: Int, aligned: Bool)] { lock.withLock { entries } }
+    func reset() { lock.withLock { entries.removeAll() } }
+
+    /// 10-bit 与 8-bit 的 BGRA 都读绿色分量的高 8 位。
+    func add(_ image: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(image) else { return }
+        let row = CVPixelBufferGetBytesPerRow(image)
+        let isTenBit = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_ARGB2101010LEPacked
+        func green(_ x: Int, _ y: Int) -> Int {
+            let word = base.loadUnaligned(fromByteOffset: y * row + x * 4, as: UInt32.self)
+            return isTenBit ? Int((word >> 12) & 0xFF) : Int((word >> 8) & 0xFF)
+        }
+        let middle = CVPixelBufferGetHeight(image) / 2
+        let contrast = (600..<1400).reduce(0) { $0 + abs(green($1, middle) - green($1 + 1, middle)) } / 800
+        // 红块正好 40 像素宽：第 39 列是红（绿色低），第 40 列是竖条的黑、第 41 列是白。
+        let aligned = green(38, 10) < 120 && green(39, 10) < 120 && green(41, 10) > 200
+        lock.withLock { entries.append((contrast, aligned)) }
+    }
 }
