@@ -265,6 +265,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private var lastCaptureNanos: UInt64 = 0
     /// 最近一次 `change >= microChangeThreshold`（或首帧/换区域）的时刻：用于区分滚动真停了还是仅有光标/菜单栏微帧。
     private var lastMajorCaptureNanos: UInt64 = 0
+    /// 最近一次实质性画面运动（`change >= 2%`，不含冷启动首帧 `change == nil`）的时刻：防止静止微帧被 VT 跳过时误降主流分辨率。
+    private var lastSubstantialMotionNanos: UInt64 = 0
     private var lastRefineNanos: UInt64 = 0
     /// 微动旁路精修正在硬件编码期间记录的 `lastMajorCaptureNanos`（约 20 ms）：期间暂缓送出 `< 0.5%` 微帧以保证旁路精修序号在先，若出现大变化则当场抢占作废。
     private var stillEncodingMajorNanos: UInt64?
@@ -279,6 +281,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 公网无数据报中继的空载天花板与拥塞慢衰减状态，以及管道繁忙期实测送达速率均值。
     private var unpacedCeiling = RemoteUnpacedRelayCeiling()
     private var activeFlowRateEMA: Double = 0
+    /// VideoToolbox 连续码控丢帧计数与临时降帧回退截止时刻（防止 1 Mbps 漏桶透支引发连续数秒丢帧风暴）。
+    private var consecutiveEncoderDrops = 0
+    private var encoderDropBackoffUntilNanos: UInt64 = 0
     /// 公网无数据报中继自上一帧确认以来是否发生过真实背压（本地队列积压、在途丢帧或管道过载）：
     /// 窄链路上大帧发完到 `desktopAck` 回来时 `inPipe` 早已排空，靠它区分「真饱和排队」与「空载蜂窝抖动」。
     private var unpacedBackpressuredSinceLastAck = false
@@ -742,6 +747,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             refinedChroma444 = false
         } else if changeAmount >= 0.0015 || recentInput {
             refinedChroma444 = false
+        }
+        if changeAmount >= 0.02 {
+            lastSubstantialMotionNanos = lastCaptureNanos
         }
         if changeAmount >= 0.004 || (rapidCapture && changeAmount >= 0.002) {
             boostEncoderFrameRateForMotion(now: lastCaptureNanos)
@@ -1222,6 +1230,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         encoder = rebuilt
         lastEncoderWallNanos = 0
         lastEncoderPTSNanos = 0
+        consecutiveEncoderDrops = 0
+        encoderDropBackoffUntilNanos = 0
         ltrSequenceFloor = pacer.nextSequence
         forceKeyframe = true
         forceLTRRefresh = false
@@ -1249,35 +1259,46 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         return change < 0.05
     }
 
+    private func effectiveEncoderFrameRateLimit(now: UInt64) -> Int {
+        guard path.isInternet, video == nil else { return rate.frameRate }
+        return RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(
+            bitrate: rate.bitrate,
+            baseLimit: rate.frameRate,
+            dropBackoffActive: encoderDropBackoffUntilNanos > now
+        )
+    }
+
     private func applyRate() {
+        let now = DispatchTime.now().uptimeNanoseconds
         if rate.bitrate < appliedRate || rate.frameRate < rate.config.fullFrameRate,
            encoder?.isLowLatency == true, encoder?.chroma444 != true, quality.congestion() {
             encoder?.setMaxQP(quality.maxQP)
         }
         encoder?.setBitrate(mediaBitrate)
-        updateEncoderFrameRate(now: DispatchTime.now().uptimeNanoseconds)
+        updateEncoderFrameRate(now: now)
+        let effectiveLimit = effectiveEncoderFrameRateLimit(now: now)
         var interval: UInt64 = rate.frameRate >= rate.config.fullFrameRate
             ? 0 : 1_000_000_000 / UInt64(max(1, rate.frameRate))
-        // 公网中继弱网（<= 4 Mbps 且无 UDP 数据报通道）：即便客户端协商帧率偏高，发送节拍也兜底不超过 30 fps，
-        // 避免光标/补全动画刷出 60–120 fps 把 28 KB 在途窗口打满触发队头阻塞。
-        if path.isInternet, video == nil, rate.bitrate <= 4_000_000 {
-            interval = max(interval, 1_000_000_000 / 30)
+        // 公网中继弱网（<= 4 Mbps 或 VT 连续码控丢帧回退中）：按分档帧率同步收紧发送节拍与编码器预期帧率，
+        // 避免 1.0–1.8 Mbps 仍以 30 fps 轰炸编码器把单帧预算压到 4 KB 触发漏桶透支（打字回显帧仍可经 interactiveEcho 免等）。
+        if path.isInternet, video == nil, (rate.bitrate <= 4_000_000 || encoderDropBackoffUntilNanos > now) {
+            interval = max(interval, 1_000_000_000 / UInt64(max(1, effectiveLimit)))
         }
         pacer.minimumIntervalNanos = interval
         appliedRate = rate.bitrate
         stats.setBitrate(mediaBitrate)
     }
 
-    /// 编码器的预期帧率 = 平滑后的送编码帧率（见 `encode`），不超过码控帧率；变了才写给编码器。
+    /// 编码器的预期帧率 = 平滑后的送编码帧率（见 `encode`），不超过有效帧率上限；变了才写给编码器。
     private func updateEncoderFrameRate(now: UInt64) {
-        let frameRate = encoderFrameRateEstimate.expected(limit: rate.frameRate, now: now)
+        let frameRate = encoderFrameRateEstimate.expected(limit: effectiveEncoderFrameRateLimit(now: now), now: now)
         guard frameRate != encoderFrameRate else { return }
         encoderFrameRate = frameRate
         encoder?.setFrameRate(frameRate)
     }
 
     private func boostEncoderFrameRateForMotion(now: UInt64) {
-        encoderFrameRateEstimate.boostForMotion(limit: rate.frameRate, now: now)
+        encoderFrameRateEstimate.boostForMotion(limit: effectiveEncoderFrameRateLimit(now: now), now: now)
         updateEncoderFrameRate(now: now)
     }
 
@@ -1297,16 +1318,26 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         applyPendingScale()
     }
 
-    /// 公网中继 TCP（`video == nil && path.isInternet`）在发生过拥塞降码率且满屏运动真正挨饿时，同样允许降主流分辨率保帧率与抗块效应（静止精修照旧全尺寸）。
+    /// 公网中继 TCP（`video == nil && path.isInternet`）在发生过拥塞降码率且满屏运动真正挨饿时，才允许降主流分辨率保帧率与抗块效应；
+    /// 严禁在开流冷启动或 `0.0–0.2%` 静止画面上因微帧跳过而误降档，且在长时间静止无拥塞时允许平滑阶梯升回清晰档位。
     private func updateUnpacedStreamScale(now: UInt64) {
         guard video == nil, path.isInternet else { return }
-        let byRate = RemoteStreamScalePolicy.wanted(
+        let rtt = link.linkFlowState?.roundTripNanos ?? rate.baselineLatency ?? 0
+        var byRate = RemoteStreamScalePolicy.wanted(
             videoShare: Double(rate.bitrate), limited: rate.hasCongested,
             width: width, height: height, current: scaleSelector.current)
-        let rtt = link.linkFlowState?.roundTripNanos ?? rate.baselineLatency ?? 0
+        // 4G 空载天花板（3.0 / 2.5 Mbps）低于 2852×1604 的升档门槛（3.09 / 8.23 Mbps），
+        // 画面静止且持续无拥塞时允许按 RemoteStreamScaleSelector 的 5 秒节拍一档一档恢复清晰度。
+        if scaleSelector.current < .full,
+           now &- lastMajorCaptureNanos >= 6_000_000_000,
+           unpacedCeiling.isCalmForScaleRecovery(now: now, currentBitrate: rate.bitrate, rttNanos: rtt) {
+            byRate = .full
+        }
         let minWindow: UInt64 = (rate.hasCongested && rtt >= 90_000_000) ? 1_000_000_000 : RemoteStreamScalePolicy.starvationMinimumNanos
-        let wanted = RemoteStreamScalePolicy.gated(byRate, current: scaleSelector.current,
-                                                   starved: mainStreamStarved(now: now, minimumNanos: minWindow))
+        let hasSubstantialMotion = lastSubstantialMotionNanos > 0
+            && now &- lastSubstantialMotionNanos <= 1_500_000_000
+        let starved = hasSubstantialMotion && mainStreamStarved(now: now, minimumNanos: minWindow)
+        let wanted = RemoteStreamScalePolicy.gated(byRate, current: scaleSelector.current, starved: starved)
         let previous = pendingScale?.from ?? scaleSelector.current
         if scaleSelector.update(wanted, now: now) { pendingScale = (scaleSelector.current, previous) }
     }
@@ -1353,6 +1384,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         encoder = rebuilt
         lastEncoderWallNanos = 0
         lastEncoderPTSNanos = 0
+        consecutiveEncoderDrops = 0
+        encoderDropBackoffUntilNanos = 0
         ltrSequenceFloor = pacer.nextSequence
         forceKeyframe = true
         forceLTRRefresh = false
@@ -1650,12 +1683,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         forceKeyframe = false
         let refresh = forceLTRRefresh && !keyframe
         forceLTRRefresh = false
-        // 编码器的预期帧率按真正送进主流的帧算，不按采集：窄链路上在途满了，采集 30 fps 只送得进几帧，
-        // 照采集报 60 时每帧预算只剩几百字节，送进去的也被编码器丢掉（2026-11-09 3G 直连）。
+        // 编码器的预期帧率按真正编出的主流帧率算（见 `.success`），送编前先刷新一次确保码率/丢帧回退上限立即生效。
         if !refine {
-            let now = DispatchTime.now().uptimeNanoseconds
-            encoderFrameRateEstimate.record(now: now)
-            updateEncoderFrameRate(now: now)
+            updateEncoderFrameRate(now: DispatchTime.now().uptimeNanoseconds)
         }
         // 恢复帧被编码器丢过一次：这一帧放开到码控目标，不受「链路节奏 × linkShare」封顶，QP 上限也临时放开。
         // 恢复帧比普通帧大得多，4K 下预算被节奏压在几 Mbps、又按帧率分到每帧，QP 再被画质上限卡住时，编码器会把它
@@ -1705,6 +1735,13 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                     if !refine {
                         self.recordQuality(bytes: nil, keyframe: keyframe)
                         self.diagnostics.recordDrop(keyframe: keyframe, refresh: refresh, change: frame.change)
+                        self.consecutiveEncoderDrops += 1
+                        if self.path.isInternet, self.video == nil, self.consecutiveEncoderDrops >= 3 {
+                            let dropNow = DispatchTime.now().uptimeNanoseconds
+                            self.encoderDropBackoffUntilNanos = max(self.encoderDropBackoffUntilNanos,
+                                                                    dropNow &+ 1_200_000_000)
+                            self.applyRate()
+                        }
                     }
                     if refine {
                         // 精修帧被丢：画面已经在手机上了，只是不够清楚。等码控缓过来再精修，别当普通帧重发。
@@ -1726,6 +1763,16 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                         self.lastRefineNanos = DispatchTime.now().uptimeNanoseconds
                     }
                     if !refine {
+                        let emittedNow = DispatchTime.now().uptimeNanoseconds
+                        self.consecutiveEncoderDrops = 0
+                        self.encoderFrameRateEstimate.record(now: emittedNow)
+                        if self.path.isInternet, self.video == nil,
+                           self.encoderDropBackoffUntilNanos > 0, emittedNow >= self.encoderDropBackoffUntilNanos {
+                            self.encoderDropBackoffUntilNanos = 0
+                            self.applyRate()
+                        } else {
+                            self.updateEncoderFrameRate(now: emittedNow)
+                        }
                         if (encoded.averageQP ?? RemoteQualityCap.unrestricted) > Self.chroma444SharpQP {
                             self.hasUnrefinedHighQP = true
                         } else if encoded.isKeyframe || (frame.change ?? 0) >= 0.5 {

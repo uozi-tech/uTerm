@@ -497,6 +497,7 @@ nonisolated struct RemoteUnpacedRelayCeiling: Equatable {
 
     static let lowRTTActiveProbeHoldNanos: UInt64 = 3_000_000_000
     static let highRTTActiveProbeHoldNanos: UInt64 = 4_000_000_000
+    static let calmScaleRecoveryHoldNanos: UInt64 = 8_000_000_000
 
     private(set) var congestedCeiling: Int?
     private(set) var lastCongestionNanos: UInt64 = 0
@@ -509,6 +510,29 @@ nonisolated struct RemoteUnpacedRelayCeiling: Equatable {
         if rttNanos >= veryHighRTTThresholdNanos { return veryHighRTTBaseIdleCeiling }
         if rttNanos >= highRTTThresholdNanos { return highRTTBaseIdleCeiling }
         return RemoteRateController.internetInitialBitrate
+    }
+
+    /// 公网无数据报中继在弱网下默认封顶 30 fps 保持帧体积小巧；仅当 VideoToolbox 真发生连续码控丢帧
+    /// （`dropBackoffActive == true`）时临时压到 15 fps 把单帧预算翻倍、快速还清编码器漏桶赤字，避免 2.4 fps 丢帧风暴。
+    static func effectiveFrameRateLimit(bitrate: Int, baseLimit: Int, dropBackoffActive: Bool) -> Int {
+        var limit = max(5, baseLimit)
+        if bitrate <= 4_000_000 {
+            limit = min(limit, 30)
+        }
+        if dropBackoffActive {
+            limit = min(limit, 15)
+        }
+        return max(5, limit)
+    }
+
+    /// 静止阅读/轻交互且长时间无拥塞时，4G 3.0 Mbps 天花板本身无法触达 2852×1604 的 3.09 / 8.23 Mbps 升档门槛；
+    /// 只要距上次拥塞满 `calmScaleRecoveryHoldNanos` 且当前码率已回升至基础天花板 80%（上限 2.4 Mbps），允许平滑阶梯升档恢复原生清晰度。
+    func isCalmForScaleRecovery(now: UInt64, currentBitrate: Int, rttNanos: UInt64?) -> Bool {
+        let elapsed = now >= lastCongestionNanos ? now - lastCongestionNanos : 0
+        guard lastCongestionNanos == 0 || elapsed >= Self.calmScaleRecoveryHoldNanos else { return false }
+        let base = Self.baseIdleCeiling(rttNanos: rttNanos)
+        let threshold = min(2_400_000, base * 8 / 10)
+        return currentBitrate >= threshold
     }
 
     /// 发生真实拥塞下调时记下当前安全容量上限（当前码率 × 1.15，不低于 `congestedFloor`）。

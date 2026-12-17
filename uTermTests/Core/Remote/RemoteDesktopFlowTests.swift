@@ -553,6 +553,23 @@ final class RemoteDesktopFlowTests: XCTestCase {
         XCTAssertEqual(wifiCeiling.idleCeiling(now: 25 * s, rttNanos: 40 * ms), 6_000_000)
     }
 
+    func test_unpaced_relay_effective_frame_rate_limit_and_calm_scale_recovery() {
+        // 常规弱网保持 30 fps 小帧高帧率；仅当 VT 真触发连续码控丢帧回退期时临时降到 15 fps 把单帧预算翻倍还清漏桶赤字。
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 1_000_000, baseLimit: 30, dropBackoffActive: false), 30)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 3_000_000, baseLimit: 60, dropBackoffActive: false), 30)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 8_000_000, baseLimit: 60, dropBackoffActive: false), 60)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.effectiveFrameRateLimit(bitrate: 1_000_000, baseLimit: 30, dropBackoffActive: true), 15)
+
+        // 4G 静止恢复：拥塞后不足 8 s 不允许升档；满 8 s 且码率回升到 >= 2.4 Mbps（3.0 Mbps 的 80%）后放行升档恢复清晰度。
+        var ceiling = RemoteUnpacedRelayCeiling()
+        ceiling.recordCongestion(bitrate: 1_500_000, now: 10 * s)
+        XCTAssertFalse(ceiling.isCalmForScaleRecovery(now: 17 * s, currentBitrate: 3_000_000, rttNanos: 104 * ms))
+        XCTAssertFalse(ceiling.isCalmForScaleRecovery(now: 20 * s, currentBitrate: 2_000_000, rttNanos: 104 * ms))
+        XCTAssertTrue(ceiling.isCalmForScaleRecovery(now: 20 * s, currentBitrate: 2_400_000, rttNanos: 104 * ms))
+        XCTAssertTrue(ceiling.isCalmForScaleRecovery(now: 20 * s, currentBitrate: 2_000_000, rttNanos: 170 * ms),
+                      "超高 RTT 2.5 Mbps 天花板下达到 2.0 Mbps（80%）即允许静止恢复清晰度")
+    }
+
     // MARK: - QP 上限
 
     /// 喂半秒钟的帧（60 fps）：每帧 `bytes`，前 `drops` 帧被码控丢掉。
