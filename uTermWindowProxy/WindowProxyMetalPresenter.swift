@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import IOSurface
+import os
 import Metal
 import QuartzCore
 
@@ -88,6 +89,25 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     private var unackedGeneration: UInt32?
     private var needsReplay = false
     private var retryCount = 0
+
+    // 跟屏幕刷新走：一次刷新最多画一帧，画的是那一刻最新的。远端按它自己屏幕的刷新率出帧（120 Hz 的 Mac 上每秒 60–100 帧
+    // 不等），这边 60 Hz 时来一帧画一帧会把 drawable 用光、帧一直排着队，看到的画面比远端晚四次刷新。
+    private var refreshRunning = false
+    private var drewThisRefresh = false
+    private var idleRefreshes = 0
+    /// 没有新画面这么多次刷新后停下屏幕刷新回调。
+    private static let idleRefreshLimit = 30
+    private var onRefreshWantedHandler: (@Sendable (Bool) -> Void)?
+
+    nonisolated static let log = Logger(subsystem: "com.uozi.uTerm", category: "window-proxy")
+    private var receivedFrames = 0
+    private var latestArrival: CFTimeInterval = 0
+    /// 交出去、还没上屏的帧数。排得多了只会让看到的画面更旧，而且一旦排满就一直满着。
+    private let queuedFrames = OSAllocatedUnfairLock<Int>(initialState: 0)
+    /// 2026-12-17 在 60 Hz 屏上喂每秒约 85 帧的 4608×2400 画面：不限时到达至上屏 p50 65.7 ms；3 帧 39 ms、每次刷新都有新画面；
+    /// 2 帧 28 ms 但约 8% 的刷新漏掉；1 帧帧率掉一半。
+    private static let maxQueuedFrames = 3
+    private let presentedTimes = OSAllocatedUnfairLock<[(shown: CFTimeInterval, arrived: CFTimeInterval)]>(initialState: [])
     private var intermediateTex: MTLTexture?
     private var fallbackUploadTex: MTLTexture?
 
@@ -128,6 +148,69 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     /// 一帧表面用完（GPU 读完，或被更新的帧顶替、不会再读）时回调，参数是帧号。在任意线程上调用。
     func setFrameConsumedHandler(_ handler: (@Sendable (UInt32) -> Void)?) {
         lock.withLock { onFrameConsumedHandler = handler }
+    }
+
+    /// 要不要屏幕刷新回调（视图据此开关 `CADisplayLink`）。
+    func setRefreshWantedHandler(_ handler: (@Sendable (Bool) -> Void)?) {
+        lock.withLock { onRefreshWantedHandler = handler }
+    }
+
+    func refreshRunningChanged(_ running: Bool) {
+        renderQueue.async { [self] in
+            refreshRunning = running
+            drewThisRefresh = false
+            idleRefreshes = 0
+            if needsReplay { replayLatestFrameOnQueue() }
+        }
+    }
+
+    /// 屏幕刷新了一次。
+    func refreshTick() {
+        renderQueue.async { [self] in
+            guard refreshRunning else { return }
+            drewThisRefresh = false
+            if needsReplay {
+                idleRefreshes = 0
+                guard queuedFrames.withLock({ $0 }) < Self.maxQueuedFrames else { return }
+                drewThisRefresh = true
+                replayLatestFrameOnQueue()
+            } else {
+                idleRefreshes += 1
+                if idleRefreshes >= Self.idleRefreshLimit {
+                    refreshRunning = false
+                    logPacing()
+                    lock.withLock { onRefreshWantedHandler }?(false)
+                }
+            }
+        }
+    }
+
+    /// 来了新画面：这次刷新还没画过就马上画（打字不多等一拍），画过了就留给下一次刷新。
+    private func presentWhenDueOnQueue() {
+        receivedFrames += 1
+        latestArrival = CACurrentMediaTime()
+        guard refreshRunning else {
+            replayLatestFrameOnQueue()
+            lock.withLock { onRefreshWantedHandler }?(true)
+            return
+        }
+        guard !drewThisRefresh, queuedFrames.withLock({ $0 }) < Self.maxQueuedFrames else { return }
+        drewThisRefresh = true
+        replayLatestFrameOnQueue()
+    }
+
+    /// 一段连续画面结束后记一行：收了多少帧、显示了多少、上屏间隔均不均匀。
+    private func logPacing() {
+        let times = presentedTimes.withLock { value in
+            defer { value.removeAll() }
+            return value.sorted { $0.shown < $1.shown }
+        }
+        let received = receivedFrames
+        receivedFrames = 0
+        guard times.count >= 20 else { return }
+        let gaps = zip(times.dropFirst(), times).map { ($0.shown - $1.shown) * 1000 }.sorted()
+        let waits = times.map { ($0.shown - $0.arrived) * 1000 }.sorted()
+        Self.log.notice("窗口画面：收到 \(received) 帧，显示 \(times.count) 帧，上屏间隔 p50 \(gaps[gaps.count / 2], format: .fixed(precision: 1)) p95 \(gaps[gaps.count * 95 / 100], format: .fixed(precision: 1)) ms，到达至上屏 p5 \(waits[waits.count / 20], format: .fixed(precision: 1)) p50 \(waits[waits.count / 2], format: .fixed(precision: 1)) p95 \(waits[waits.count * 95 / 100], format: .fixed(precision: 1)) ms")
     }
 
     /// 仅在 renderQueue 上调用：把还没回执的那帧还回去。
@@ -173,7 +256,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             self.latestFrame = .surface(surfaceID: surfaceID, width: width, height: height, pixelFormat: pixelFormat)
             self.needsReplay = true
             self.retryCount = 0
-            self.replayLatestFrameOnQueue()
+            self.presentWhenDueOnQueue()
         }
     }
 
@@ -184,7 +267,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             self.latestFrame = .bgra(width: width, height: height, bytesPerRow: bytesPerRow, data: data)
             self.needsReplay = true
             self.retryCount = 0
-            self.replayLatestFrameOnQueue()
+            self.presentWhenDueOnQueue()
         }
     }
 
@@ -443,6 +526,12 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
                       to: drawable.texture, destinationSlice: 0, destinationLevel: 0,
                       destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
             blit.endEncoding()
+        }
+        queuedFrames.withLock { $0 += 1 }
+        drawable.addPresentedHandler { [presentedTimes, queuedFrames, arrived = latestArrival] shown in
+            queuedFrames.withLock { $0 -= 1 }
+            let time = shown.presentedTime
+            if time > 0 { presentedTimes.withLock { if $0.count < 20_000 { $0.append((time, arrived)) } } }
         }
         cmd.present(drawable)
         if let generation = unackedGeneration {

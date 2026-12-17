@@ -815,6 +815,8 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         let win = ProxyWindow(contentRect: initialRect, styleMask: style, backing: .buffered, defer: false)
         let titleText = spec.windowTitle.isEmpty ? appName : spec.windowTitle
         self.displayTitle = titleText
+        // 代码建的窗口默认在 close() 时自己再 release 一次，ARC 还会再放一次：关窗即崩（2026-12-17 真机）。
+        win.isReleasedWhenClosed = false
         win.title = "\(titleText) · \(macName)"
         win.isOpaque = false
         win.backgroundColor = .clear
@@ -857,6 +859,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
             NotificationCenter.default.removeObserver(occlusionObserver)
             self.occlusionObserver = nil
         }
+        canvasView.stopDisplayLink()
         presenter?.invalidate()
         canvasView.releasePressedKeys()
     }
@@ -1084,6 +1087,9 @@ final class ProxyCanvasView: NSView {
                 self?.trafficLightsView.updateTitlebarColor(r: r, g: g, b: b)
             }
         }
+        presenter?.setRefreshWantedHandler { [weak self] running in
+            Task { @MainActor [weak self] in self?.setRefreshRunning(running) }
+        }
         presenter?.setFrameSizeHandler { [weak self] size in
             Task { @MainActor [weak self] in
                 self?.updateFramePixelSize(size)
@@ -1248,7 +1254,36 @@ final class ProxyCanvasView: NSView {
         guard clampedOrigin != contentOrigin || clampedFraction != contentFraction else { return }
         contentOrigin = clampedOrigin
         contentFraction = clampedFraction
+        // 菜单、浮层伸出窗口时系统把整帧缩小，窗口内容不再是 1:1 像素：查「画面发虚」先看这一行。
+        ProxyMetalPresenter.log.notice("窗口画面：内容占比 \(clampedFraction.width, format: .fixed(precision: 4))×\(clampedFraction.height, format: .fixed(precision: 4))，起点 \(clampedOrigin.x, format: .fixed(precision: 4)),\(clampedOrigin.y, format: .fixed(precision: 4))")
         syncMetalLayout()
+    }
+
+    // MARK: 屏幕刷新
+
+    /// 只转发，不让 `CADisplayLink` 强持有视图。
+    private final class RefreshTarget: NSObject {
+        weak var presenter: ProxyMetalPresenter?
+        @objc func tick(_ link: CADisplayLink) { presenter?.refreshTick() }
+    }
+    private var refreshLink: CADisplayLink?
+
+    private func setRefreshRunning(_ running: Bool) {
+        if running, refreshLink == nil, window != nil {
+            let target = RefreshTarget()
+            target.presenter = presenter
+            let link = displayLink(target: target, selector: #selector(RefreshTarget.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            refreshLink = link
+        }
+        refreshLink?.isPaused = !running
+        presenter?.refreshRunningChanged(running && refreshLink != nil)
+    }
+
+    func stopDisplayLink() {
+        refreshLink?.invalidate()
+        refreshLink = nil
+        presenter?.refreshRunningChanged(false)
     }
 
     private func updateFramePixelSize(_ size: CGSize) {
