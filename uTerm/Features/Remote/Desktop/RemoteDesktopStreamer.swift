@@ -256,6 +256,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 避免 VT 按 `AverageBitRate × 300ms` 吐出 200+ KB 巨型 P 帧再次塞满在途窗口陷入 3 fps 死循环。
     private var lastEncoderWallNanos: UInt64 = 0
     private var lastEncoderPTSNanos: UInt64 = 0
+    /// 最近两张采集帧隔了多久（源自己的节奏，跟送不送得出去无关），见 `maxEncoderStepNanos`。
+    private var captureIntervalNanos: UInt64 = 0
     private var isLive = false
     private var isStopped = false
     /// 手机在后台（`desktopPause`）：照常采集（留着最新一张），但不编码、不发帧、不发光标。只属于这一条流——
@@ -736,6 +738,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         lastFrame = frame
         let previousCaptureNanos = lastCaptureNanos
         lastCaptureNanos = DispatchTime.now().uptimeNanoseconds
+        captureIntervalNanos = previousCaptureNanos > 0 ? lastCaptureNanos &- previousCaptureNanos : 0
         let rapidCapture = previousCaptureNanos > 0 && lastCaptureNanos &- previousCaptureNanos <= 55_000_000
         let changeAmount = frame.change ?? 0
         let isMajorChange = frame.change == nil || changeAmount >= Self.microChangeThreshold
@@ -1799,6 +1802,22 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         }
     }
 
+    /// 公网上一帧的时间戳最多往前走多久（见 `lastEncoderPTSNanos`）：封顶是不让编码器在停顿里攒下余额、吐出巨帧。
+    ///
+    /// 画面本来就慢不是停顿：6 fps 的源每隔 167 ms 才来一帧，按 45 ms 封顶，编码器刚发过大关键帧欠下的预算要多花
+    /// 近一倍的时间才还清，主流接着连丢（丢包恢复后 3 s 只剩 2 fps，2026-12-17）。所以上一帧刚被码控丢掉
+    ///（`overdrawn`，欠着预算、没有余额可攒）时，放宽到采集自己的间隔，最多同恢复帧一样 200 ms。
+    /// 只认采集间隔、不认送编码的间隔：源有 30 fps、帧隔几百毫秒才送得出去是在途占满，那时放宽，窄中继上
+    /// 一帧就能塞住 4 s。
+    static func maxEncoderStepNanos(frameRate: Int, recovery: Bool, overdrawn: Bool,
+                                    captureInterval: UInt64) -> UInt64 {
+        let recoveryStep: UInt64 = 200_000_000
+        guard !recovery else { return recoveryStep }
+        let usual = max(45_000_000, 1_000_000_000 / UInt64(max(1, frameRate)) * 3 / 2)
+        // 多给一成：采集回调到送编码有几毫秒抖动。
+        return overdrawn ? max(usual, min(recoveryStep, captureInterval * 11 / 10)) : usual
+    }
+
     private func nextEncoderPresentationNanos(wallNow: UInt64, keyframe: Bool, refresh: Bool, refine: Bool) -> UInt64 {
         guard lastEncoderWallNanos > 0 else {
             lastEncoderWallNanos = wallNow
@@ -1809,11 +1828,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         lastEncoderWallNanos = wallNow
         let step: UInt64
         if path.isInternet {
-            let frameInterval = 1_000_000_000 / UInt64(max(1, encoderFrameRate))
-            let maxStep: UInt64 = (keyframe || refresh || refine)
-                ? 200_000_000
-                : max(45_000_000, frameInterval * 3 / 2)
-            step = min(wallDelta, maxStep)
+            step = min(wallDelta, Self.maxEncoderStepNanos(frameRate: encoderFrameRate,
+                                                           recovery: keyframe || refresh || refine,
+                                                           overdrawn: consecutiveEncoderDrops > 0,
+                                                           captureInterval: captureIntervalNanos))
         } else {
             step = wallDelta
         }

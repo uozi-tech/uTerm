@@ -83,6 +83,19 @@ final class RemoteEncoderFrameRateTests: XCTestCase {
                        "静止阅读后一触发滚动立即按满帧分配单帧预算，防止首帧爆出上 MB 巨帧")
     }
 
+    /// 公网上喂给编码器的时间戳：平时封顶防攒出巨帧；刚被码控丢过帧、而且源本来就慢时才按采集间隔走。
+    func test_encoder_clock_is_capped_unless_a_slow_source_has_to_pay_back_budget() {
+        func step(_ frameRate: Int, recovery: Bool = false, overdrawn: Bool = false, capture: UInt64) -> UInt64 {
+            RemoteDesktopStreamer.maxEncoderStepNanos(frameRate: frameRate, recovery: recovery, overdrawn: overdrawn,
+                                                      captureInterval: capture * ms)
+        }
+        XCTAssertEqual(step(60, capture: 167), 45 * ms, "没丢过帧：不攒余额")
+        XCTAssertEqual(step(10, capture: 100), 150 * ms, "帧率本来就低时跟着帧间隔放宽")
+        XCTAssertGreaterThanOrEqual(step(60, overdrawn: true, capture: 167), 170 * ms, "6 fps 的帧间隔要整段算进去")
+        XCTAssertEqual(step(60, overdrawn: true, capture: 33), 45 * ms, "源有 30 fps，送得慢是在途占满，照旧封顶")
+        XCTAssertEqual(step(60, overdrawn: true, capture: 5_000), step(60, recovery: true, capture: 33), "仍有上限")
+    }
+
     func test_pacer_caps_hardware_encoder_queue_at_two_while_allowing_fourteen_network_inflight() {
         var pacer = RemoteDesktopPacer<Int>()
         pacer.maxInflightFrames = 14

@@ -102,20 +102,29 @@ final class RemoteDesktopRecoveryTests: XCTestCase {
         let healed = DispatchTime.now().uptimeNanoseconds
         await prepared.value
         source.run(fps: 6)
+        let running = DispatchTime.now().uptimeNanoseconds
 
         try await Task.sleep(for: .seconds(10))
         let main = shown.mainFrames.filter { $0 > healed }
         let recovery = main.first.map { Double($0 - healed) / 1e9 }
-        let later = main.filter { $0 > healed + 2_000_000_000 && $0 <= healed + 10_000_000_000 }
-        let fps = Double(later.count) / 8
+        // 画面备好才开始变，Debug 下备 12 张要 4–6 s，机器忙时更久：帧率从「网络好了 2 s」与「画面开始变」里晚的那个
+        // 算起。以前一律从网络恢复算，备画面占掉大半个窗口，读数被摊薄，备得比窗口还久时直接读到 0.0 fps。
+        let from = max(healed + 2_000_000_000, running)
+        func rate(seconds: UInt64) -> Double {
+            Double(main.filter { $0 > from && $0 <= from + seconds * 1_000_000_000 }.count) / Double(seconds)
+        }
+        let fps = rate(seconds: 8), early = rate(seconds: 3)
         let stats = try XCTUnwrap(rig.server.desktopStats?.snapshot())
-        print(String(format: "[恢复] 网络恢复后主流第一帧 %@，之后 8 s 主流 %.1f fps，旁路精修 %d 张，编码器丢 %d，关键帧 %d，放弃 %d，"
-                     + "编码器码率 %.1f Mbps",
-                     recovery.map { String(format: "%.2f s", $0) } ?? "没有", fps, shown.sidecarFrames,
-                     stats.encoderDrops, stats.keyframes, stats.lostFrames, Double(stats.bitrate) / 1e6))
+        print(String(format: "[恢复] 网络恢复后主流第一帧 %@，画面 %.1f s 后开始变，头 3 s 主流 %.1f fps，8 s 主流 %.1f fps，"
+                     + "旁路精修 %d 张，编码器丢 %d，关键帧 %d，放弃 %d，编码器码率 %.1f Mbps",
+                     recovery.map { String(format: "%.2f s", $0) } ?? "没有", Double(running - healed) / 1e9, early, fps,
+                     shown.sidecarFrames, stats.encoderDrops, stats.keyframes, stats.lostFrames,
+                     Double(stats.bitrate) / 1e6))
         XCTAssertEqual(rig.client.state, .connected)
         XCTAssertLessThan(recovery ?? 99, 2, "网络好了 2 s 内主流要恢复")
         XCTAssertGreaterThan(fps, 3, "源每秒变 6 次，恢复后主流要跟得上大半")
+        // 开头那张大关键帧透支了编码器的码控预算，画面一动头几帧会被丢；要按真实时间还，不能拖着丢上两三秒。
+        XCTAssertGreaterThan(early, 3, "画面一开始变，主流就要跟得上")
     }
 
     /// 宽链路（883 时的条件：直连空着、画面很大）不退化：画面一直在大幅变化，几秒内爬到满帧率。
