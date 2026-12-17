@@ -247,10 +247,14 @@ final class RemoteDesktopSession {
 
     // MARK: - 起停
 
+    /// 屏幕开着期间不让 App Nap 压优先级：融合模式的窗口在代理进程里，uTerm 自己一直在后台。
+    @ObservationIgnored private var workActivity: WorkActivity?
+
     /// 打开屏幕。网络原因失败时自动再试两次（间隔同 `RemoteMacClient.connectInteractively`），
     /// 期间停在「正在连接」并显示上次的原因；Mac 明确拒绝、版本太旧、配对被拒时不重试。
     func start() async {
         isStopped = false
+        if workActivity == nil { workActivity = WorkActivity("uTerm 远程屏幕") }
         reconnectTask?.cancel()
         reconnectTask = nil
         state = .connecting
@@ -284,12 +288,18 @@ final class RemoteDesktopSession {
             }
             break
         }
+        // 没打开、停在错误页上时不用占着。中途关了又重开的不归这里管：那一份是新一次 start 的。
+        switch state {
+        case .failed, .unsupported: workActivity = nil
+        default: break
+        }
         retryReason = nil
     }
 
     func stop() {
         guard !isStopped else { return }
         isStopped = true
+        workActivity = nil
         if let external {
             statsTask?.cancel()
             statsTask = nil
