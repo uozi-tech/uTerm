@@ -723,13 +723,26 @@ nonisolated struct RemoteDesktopAck: Equatable, Sendable {
 /// - `pointerMove`：带单调输入序号与最近非移动屏障序号的最新指针位置；若可靠通道尚未落地前序按键/点击屏障则暂不抢跑以保拖拽因果顺序，屏障已满足时立即生效，迟到的旧 TCP `.move` 自动跳过不回跳。
 nonisolated enum RemoteDesktopControlDatagram: Equatable, Sendable {
     static let maxAckBatch = 4
+    static let maxDiscreteInputBatch = 3
+    static let maxDiscreteInputPayloadBytes = 256
+    static let maxDiscreteInputBatchBytes = 512
+
+    /// 单条离散输入（按键 / 文本 / 点击 / 滚轮）：带单调输入序号与前序离散屏障序号，
+    /// 保证经 UDP 快道送达时严格保序、绝不出现乱序打字（例如把 "ab" 打成 "ba"），同时由可靠通道兜底与幂等去重。
+    struct FastDiscreteInput: Equatable, Sendable {
+        var sequence: UInt32
+        var barrierSequence: UInt32
+        var payload: Data
+    }
 
     case acks(channel: UInt32, [RemoteDesktopAck])
     case pointerMove(channel: UInt32, sequence: UInt32, barrierSequence: UInt32, x: Float, y: Float)
+    case discreteInputs(channel: UInt32, [FastDiscreteInput])
 
     private enum Tag: UInt8 {
         case acks = 1
         case pointerMove = 2
+        case discreteInputs = 3
     }
 
     func encoded() -> Data {
@@ -754,6 +767,19 @@ nonisolated enum RemoteDesktopControlDatagram: Equatable, Sendable {
             writer.u32(barrierSequence)
             writer.f32(x)
             writer.f32(y)
+            return writer.data
+        case let .discreteInputs(channel, list):
+            let clipped = Array(list.suffix(Self.maxDiscreteInputBatch))
+            var writer = RemoteByteWriter(capacity: 6 + clipped.count * 24)
+            writer.u8(Tag.discreteInputs.rawValue)
+            writer.u32(channel)
+            writer.u8(UInt8(clipped.count))
+            for item in clipped {
+                writer.u32(item.sequence)
+                writer.u32(item.barrierSequence)
+                writer.u16(UInt16(clamping: item.payload.count))
+                writer.bytes(item.payload)
+            }
             return writer.data
         }
     }
@@ -780,6 +806,23 @@ nonisolated enum RemoteDesktopControlDatagram: Equatable, Sendable {
             let x = try reader.f32()
             let y = try reader.f32()
             self = .pointerMove(channel: channel, sequence: sequence, barrierSequence: barrierSequence, x: x, y: y)
+        case .discreteInputs:
+            let count = Int(try reader.u8())
+            guard count > 0, count <= Self.maxDiscreteInputBatch else { throw RemoteProtocolError.malformedMessage }
+            var list: [FastDiscreteInput] = []
+            list.reserveCapacity(count)
+            var totalBytes = 0
+            for _ in 0..<count {
+                let sequence = try reader.u32()
+                let barrierSequence = try reader.u32()
+                let len = Int(try reader.u16())
+                guard len > 0, len <= Self.maxDiscreteInputPayloadBytes else { throw RemoteProtocolError.malformedMessage }
+                totalBytes += len
+                guard totalBytes <= Self.maxDiscreteInputBatchBytes else { throw RemoteProtocolError.malformedMessage }
+                let bytes = try reader.bytes(len)
+                list.append(FastDiscreteInput(sequence: sequence, barrierSequence: barrierSequence, payload: bytes))
+            }
+            self = .discreteInputs(channel: channel, list)
         }
     }
 }

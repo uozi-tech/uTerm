@@ -61,7 +61,7 @@ endif
 BUILD_NUMBER_ARG = UTERM_BUILD_NUMBER=$(BUILD_NUMBER)
 .DEFAULT_GOAL := help
 
-.PHONY: help gallery gallery-diff test-fast test-relay-e2e test-weak-network relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
+.PHONY: help gallery gallery-diff test-fast test-relay-e2e test-weak-network test-network-lab relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
 	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test check-cli check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
@@ -90,6 +90,7 @@ help::
 	@printf '%s\n' '  make test-rdma-core                    Run the Thunderbolt RDMA core tests on fake verbs (ASan/UBSan + TSan)'
 	@printf '%s\n' '  make test-relay-e2e                    Run end-to-end tests through a real uterm-relay'
 	@printf '%s\n' '  make test-weak-network                 Run the remote weak-network matrix, write docs/remote-weak-network-baseline.md'
+	@printf '%s\n' '  make test-network-lab                  Run the cellular + Wi-Fi weak-network lab, write docs/remote-network-lab-report.md'
 	@printf '%s\n' '  make relay-dist                        Build uterm-relay for linux amd64/arm64 into build/relay'
 	@printf '%s\n' '  make check-cli                         Self-test scripts/utermctl and the console bridge (no Xcode, no uTerm)'
 	@printf '%s\n' '  make check-skills                      Run the bundled skills / utermctl tests'
@@ -270,6 +271,9 @@ test-weak-network: engine mdcore holder
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
 		$(PACKAGE_ARGS)
+
+test-network-lab: engine mdcore holder
+	scripts/test-network-lab.sh
 
 # 中继打包：交叉编译两个架构 + SHA256SUMS + latest.json + install.sh，放进 build/relay/，整个目录传到任意静态
 # 下载地址即可（UTERM_RELAY_BASE_URL 指向它）。版本取 relay/cmd/uterm-relay/main.go 的 version。

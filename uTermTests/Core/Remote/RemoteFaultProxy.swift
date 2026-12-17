@@ -15,6 +15,15 @@ nonisolated struct RemoteLinkImpairment: Equatable, Sendable {
     var bytesPerSecond: Int?
     /// TCP 上丢一个包要多等多久（模拟重传）。
     var retransmitPenalty: TimeInterval = 0.2
+    /// 突发丢包平均连续丢包长度（<= 1 退化为独立伯努利丢包；> 1 用两状态 Gilbert-Elliott 马尔可夫链，长期丢包率仍等于 `lossRate`）。
+    var lossBurstLength: Double = 1
+    /// 周期性突发尖峰抖动：每隔 `spikePeriod` 秒发生一次持续 `spikeDuration` 秒的信道争抢 / 空口调度延迟，
+    /// 期间按单调斜坡叠加最多 `spikeDelay` 秒单程额外时延（有序排队尖峰，不会在 UDP 上制造虚假大乱序）。0 = 关闭。
+    var spikePeriod: TimeInterval = 0
+    var spikeDuration: TimeInterval = 0
+    var spikeDelay: TimeInterval = 0
+    /// 短暂黑洞（模拟过隧道 / 基站切换丢信号 300–600 ms）：UDP 全部丢弃，TCP 挂起不丢字节直到黑洞结束按带宽排空。
+    var blackout: Bool = false
 
     static let clean = RemoteLinkImpairment()
 }
@@ -29,23 +38,38 @@ nonisolated struct RemoteImpairmentSchedule {
     private var random: UInt64
     private var nextFree: TimeInterval = 0
     private var lastDelivery: TimeInterval = 0
+    private var inLossBurst = false
+    private let spikeOffset: TimeInterval
 
     init(impairment: RemoteLinkImpairment, isOrdered: Bool, seed: UInt64) {
         self.impairment = impairment
         self.isOrdered = isOrdered
         self.random = seed
+        var z = seed &+ 0xD1B5_4A32_D192_ED03
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z ^= z >> 31
+        self.spikeOffset = Double(z % 1000) / 1000.0
     }
 
     /// 一个包在 `now` 进入链路，返回它离开链路的时刻。nil = 丢了（只有 UDP 会丢）。
     mutating func delivery(bytes: Int, now: TimeInterval) -> TimeInterval? {
+        if impairment.blackout && !isOrdered { return nil }
         var sendDone = now
         if let rate = impairment.bytesPerSecond {
             nextFree = max(now, nextFree) + Double(bytes) / Double(rate)
             sendDone = nextFree
         }
-        let lost = chance(impairment.lossRate)
+        let lost = nextLost()
         if lost && !isOrdered { return nil }
         var arrival = sendDone + impairment.delay + uniform() * impairment.jitter
+        if impairment.spikePeriod > 0, impairment.spikeDuration > 0 {
+            let phase = (now + spikeOffset * impairment.spikePeriod).truncatingRemainder(dividingBy: impairment.spikePeriod)
+            if phase >= 0, phase < impairment.spikeDuration {
+                let remaining = impairment.spikeDuration - phase
+                let extra = impairment.spikeDelay > 0 ? min(impairment.spikeDelay, remaining) : remaining
+                arrival += extra
+            }
+        }
         if lost { arrival += impairment.retransmitPenalty }
         if !isOrdered, chance(impairment.reorderRate) {
             arrival += max(impairment.delay, 0.02)
@@ -53,6 +77,29 @@ nonisolated struct RemoteImpairmentSchedule {
         if isOrdered { arrival = max(arrival, lastDelivery) }
         lastDelivery = max(lastDelivery, arrival)
         return arrival
+    }
+
+    private mutating func nextLost() -> Bool {
+        let p = impairment.lossRate
+        if p <= 0 {
+            inLossBurst = false
+            return false
+        }
+        if p >= 1 {
+            inLossBurst = true
+            return true
+        }
+        guard impairment.lossBurstLength > 1 else {
+            return uniform() < p
+        }
+        let pBG = 1.0 / impairment.lossBurstLength
+        let pGB = min(1.0, pBG * p / max(1e-9, 1.0 - p))
+        if inLossBurst {
+            if uniform() < pBG { inLossBurst = false }
+        } else {
+            if uniform() < pGB { inLossBurst = true }
+        }
+        return inLossBurst
     }
 
     /// 限速队列排到什么时候了：TCP 代理用它决定何时再读，慢链路才能把背压传回发送端。
@@ -110,6 +157,18 @@ nonisolated final class RemoteFaultProxy: @unchecked Sendable {
                 head = 0
             }
             return chunk
+        }
+
+        /// 黑洞解除：把黑洞期间积压的 TCP 字节从 `start` 起按链路速率顺序排空（不丢字节，模拟真实 TCP 重传恢复与队头排队）。
+        func releaseBlackout(start: TimeInterval, bytesPerSecond: Int?) {
+            guard head < items.count else { return }
+            var cursor = start
+            for index in head..<items.count {
+                if let rate = bytesPerSecond, rate > 0 {
+                    cursor += Double(items[index].chunk.count) / Double(rate)
+                }
+                items[index].delivery = max(items[index].delivery, cursor)
+            }
         }
     }
 
@@ -184,10 +243,19 @@ nonisolated final class RemoteFaultProxy: @unchecked Sendable {
     /// 改网络条件。已有连接和新连接都立刻按新参数算。
     func setImpairment(_ newImpairment: RemoteLinkImpairment) {
         queue.sync {
+            let liftedBlackout = impairment.blackout && !newImpairment.blackout
             impairment = newImpairment
+            let now = Self.now
             for pair in pairs.values {
                 pair.toUpstream.impairment = newImpairment
                 pair.toDownstream.impairment = newImpairment
+                if liftedBlackout {
+                    let releaseAt = now + newImpairment.delay + min(newImpairment.retransmitPenalty, 0.12)
+                    pair.upstreamLine.releaseBlackout(start: releaseAt, bytesPerSecond: newImpairment.bytesPerSecond)
+                    pair.downstreamLine.releaseBlackout(start: releaseAt, bytesPerSecond: newImpairment.bytesPerSecond)
+                    drain(pair.upstreamLine, to: pair.upstream)
+                    drain(pair.downstreamLine, to: pair.downstream)
+                }
             }
         }
     }
@@ -281,7 +349,7 @@ nonisolated final class RemoteFaultProxy: @unchecked Sendable {
     /// 一次只挂一个定时器，到点的按排队顺序发。给每段各挂一个 `asyncAfter` 不行：定时器的容差随延迟变长
     /// （约 10%），排队一长，后挂的短定时器会抢在先挂的长定时器前面，TCP 字节流就乱了。
     private func drain(_ line: DeliveryLine, to destination: NWConnection) {
-        guard !line.isTimerArmed else { return }
+        guard !line.isTimerArmed, !impairment.blackout else { return }
         let now = Self.now
         while let chunk = line.popDue(now: now) {
             if mode != .stalled { destination.send(content: chunk, completion: .contentProcessed { _ in }) }

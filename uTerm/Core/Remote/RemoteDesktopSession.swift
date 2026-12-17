@@ -151,6 +151,8 @@ final class RemoteDesktopSession {
     @ObservationIgnored private var channelCloses = 0
     @ObservationIgnored private var nextInputSequence: UInt32 = 0
     @ObservationIgnored private var lastBarrierInputSequence: UInt32 = 0
+    /// 直连 UDP 离散输入快道的最近 1–3 条滑动冗余窗口，丢单包时下一键自带补发而不必等 KCP 重传。
+    @ObservationIgnored private var recentFastDiscreteInputs: [RemoteDesktopControlDatagram.FastDiscreteInput] = []
     /// App 在后台。重连开出的新流在 Mac 那边从不暂停起步，开好后要按它再暂停一次。
     @ObservationIgnored private var backgrounded = false
     /// 本会话在共享连接上登记快判据（`expectSteadyTraffic`）与 UDP 视频数据报通道所有权时用的唯一令牌。
@@ -514,6 +516,7 @@ final class RemoteDesktopSession {
         sentRegion = nil
         nextInputSequence = 0
         lastBarrierInputSequence = 0
+        recentFastDiscreteInputs.removeAll(keepingCapacity: true)
         receiver.expectFirstImage(trace: trace) { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.firstImageArrived(generation: current) }
@@ -875,7 +878,20 @@ final class RemoteDesktopSession {
                 sequence: sequence, barrierSequence: lastBarrierInputSequence,
                 x: x, y: y, channel: attachment.channel)
         } else {
+            let barrier = lastBarrierInputSequence
             lastBarrierInputSequence = sequence
+            if payload.count <= RemoteDesktopControlDatagram.maxDiscreteInputPayloadBytes,
+               let fastChannel = receiver.activeVideoChannel {
+                recentFastDiscreteInputs.append(RemoteDesktopControlDatagram.FastDiscreteInput(
+                    sequence: sequence, barrierSequence: barrier, payload: payload))
+                while recentFastDiscreteInputs.count > RemoteDesktopControlDatagram.maxDiscreteInputBatch
+                    || recentFastDiscreteInputs.reduce(0, { $0 + $1.payload.count }) > RemoteDesktopControlDatagram.maxDiscreteInputBatchBytes {
+                    recentFastDiscreteInputs.removeFirst()
+                }
+                fastChannel.sendDesktopDiscreteInputs(recentFastDiscreteInputs, channel: attachment.channel)
+            } else {
+                recentFastDiscreteInputs.removeAll(keepingCapacity: true)
+            }
         }
         attachment.link.send(RemoteMessage(.desktopInput, channel: attachment.channel, payload: payload))
     }

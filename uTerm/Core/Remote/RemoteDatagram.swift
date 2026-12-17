@@ -221,7 +221,7 @@ nonisolated struct RemoteDatagramPacer {
     private var lastRefill: UInt64
     private var control: [(RemoteDatagramKind, Data)] = []
     private var controlHead = 0
-    private var consecutiveBulkControl = 0
+    private var mediaSinceBulkControl = 0
     private var audio: [(RemoteDatagramKind, Data)] = []
     private var retransmits: [(RemoteDatagramKind, Data)] = []
     private var retransmitHead = 0
@@ -274,7 +274,7 @@ nonisolated struct RemoteDatagramPacer {
         if controlHead == control.count {
             control.removeAll(keepingCapacity: true)
             controlHead = 0
-            consecutiveBulkControl = 0
+            mediaSinceBulkControl = 0
         }
         tokens -= Double(item.1.count + RemoteDatagramCipher.overhead)
         return item
@@ -287,21 +287,20 @@ nonisolated struct RemoteDatagramPacer {
         if controlHead < control.count {
             let nextKind = control[controlHead].0
             let controlBacklog = control.count - controlHead
-            let hasRealtimeWaiting = !audio.isEmpty || retransmitHead < retransmits.count || mediaHead < media.count
+            let hasUrgentMedia = !audio.isEmpty || retransmitHead < retransmits.count
+            let hasLiveVideo = mediaHead < media.count
             // 接收报告与重传请求恒定优先；短促 KCP 控制包（输入/ACK/心跳）也立即直通；
-            // 仅当 KCP 积压大批分段（如旁路精修大帧）且实时音视频在等时才让出拍子交替发送。
-            if nextKind != .reliable || !hasRealtimeWaiting || controlBacklog <= Self.urgentControlBurstLimit
-                || consecutiveBulkControl < 2 {
+            // 当 KCP 积压大批分段（如旁路精修大帧）时，无条件让位于实时音频与重传，
+            // 且每发 3 个实时视频分片才放行 1 个大块 KCP 分片（实时优先 3:1），杜绝后台精修卡死弱网打字回显与滚动。
+            if nextKind != .reliable || controlBacklog <= Self.urgentControlBurstLimit
+                || (!hasUrgentMedia && (!hasLiveVideo || mediaSinceBulkControl >= 3)) {
                 if nextKind == .reliable && controlBacklog > Self.urgentControlBurstLimit {
-                    consecutiveBulkControl += 1
-                } else {
-                    consecutiveBulkControl = 0
+                    mediaSinceBulkControl = 0
                 }
                 return popControl()
             }
-            consecutiveBulkControl = 0
         } else {
-            consecutiveBulkControl = 0
+            mediaSinceBulkControl = 0
         }
         if !audio.isEmpty {
             let item = audio.removeFirst()
@@ -324,6 +323,7 @@ nonisolated struct RemoteDatagramPacer {
             mediaHead += 1
             mediaSent += 1
             queuedMediaBytes -= item.1.count
+            mediaSinceBulkControl += 1
             if mediaHead == media.count {
                 media.removeAll(keepingCapacity: true)
                 mediaHead = 0

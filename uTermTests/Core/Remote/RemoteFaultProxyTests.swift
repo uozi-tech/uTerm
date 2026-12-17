@@ -53,6 +53,80 @@ final class RemoteFaultProxyTests: XCTestCase {
         XCTAssertEqual(last, 1.0, accuracy: 0.001, "1 MB 按 1 MB/s 要 1 秒")
     }
 
+    func test_burst_loss_preserves_mean_loss_rate_and_clusters_drops() {
+        var schedule = RemoteImpairmentSchedule(
+            impairment: RemoteLinkImpairment(lossRate: 0.05, lossBurstLength: 3.0),
+            isOrdered: false, seed: 42
+        )
+        var lost = 0
+        var bursts = 0
+        var inBurst = false
+        for i in 0..<20_000 {
+            let dropped = schedule.delivery(bytes: 1000, now: Double(i) * 0.001) == nil
+            if dropped {
+                lost += 1
+                if !inBurst { bursts += 1; inBurst = true }
+            } else {
+                inBurst = false
+            }
+        }
+        let rate = Double(lost) / 20_000.0
+        let avgBurst = Double(lost) / Double(max(1, bursts))
+        XCTAssertEqual(rate, 0.05, accuracy: 0.015)
+        XCTAssertGreaterThan(avgBurst, 2.0, "平均连续丢包长度应明显大于 1（突发丢包）")
+    }
+
+    func test_periodic_spike_is_monotonic_without_fake_udp_reordering() {
+        var schedule = RemoteImpairmentSchedule(
+            impairment: RemoteLinkImpairment(delay: 0.015, jitter: 0, spikePeriod: 1.0, spikeDuration: 0.20, spikeDelay: 0.12),
+            isOrdered: false, seed: 7
+        )
+        var previous: TimeInterval = 0
+        var maxLatency: TimeInterval = 0
+        for i in 0..<1000 {
+            let now = Double(i) * 0.005
+            let arrival = schedule.delivery(bytes: 1000, now: now)!
+            XCTAssertGreaterThanOrEqual(arrival, previous - 1e-9, "周期尖峰抖动应单调不乱序")
+            previous = arrival
+            maxLatency = max(maxLatency, arrival - now)
+        }
+        XCTAssertGreaterThan(maxLatency, 0.12, "应观测到尖峰额外延迟")
+    }
+
+    func test_tcp_blackout_holds_and_delivers_all_bytes_after_recovery() async throws {
+        let counter = Counter()
+        let (sink, sinkPort) = try await tcpSink(counter)
+        defer { sink.cancel() }
+        let base = RemoteLinkImpairment(delay: 0.01, bytesPerSecond: 2_000_000)
+        var blackout = base
+        blackout.blackout = true
+        let proxy = try RemoteFaultProxy(targetPort: sinkPort, impairment: base)
+        defer { proxy.stop() }
+        let ok = await waitUntil { proxy.port != nil }
+        XCTAssertTrue(ok)
+
+        let queue = DispatchQueue(label: "test.tcp-blackout")
+        let client = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(proxy.port))!, using: .tcp)
+        client.start(queue: queue)
+        defer { client.cancel() }
+
+        let beforePayload = Data(repeating: 0xAA, count: 4096)
+        client.send(content: beforePayload, completion: .contentProcessed { _ in })
+        let gotFirst = await waitUntil(3) { counter.received.count >= beforePayload.count }
+        XCTAssertTrue(gotFirst)
+
+        proxy.setImpairment(blackout)
+        let duringPayload = Data(repeating: 0xBB, count: 16_384)
+        client.send(content: duringPayload, completion: .contentProcessed { _ in })
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(counter.received.count, beforePayload.count, "黑洞期间 TCP 字节应被挂起")
+
+        proxy.setImpairment(base)
+        let recovered = await waitUntil(5) { counter.received.count >= beforePayload.count + duringPayload.count }
+        XCTAssertTrue(recovered, "黑洞解除后 TCP 字节必须完整送达")
+        XCTAssertEqual(counter.received, beforePayload + duringPayload)
+    }
+
     // MARK: - 真实收发
 
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {

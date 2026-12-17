@@ -332,6 +332,24 @@ final class RemoteDesktopFlowTests: XCTestCase {
         XCTAssertEqual(cap.maxQP, RemoteQualityCap.unrestricted, "切入动画首帧前应立即放回 51 不限态")
     }
 
+    /// 4G 弱网中继回归：开流首个 350 KB 关键帧耗时 1.3 s 把 `baselineLatency` 污染到 1.3 s 时，
+    /// 结合 `RemoteLinkFlow` 给出的 `baselineHintNanos`（空载 RTT + 45 ms）与实测送达码率，后续 700 ms 排队帧必须立刻退避到链路容量附近。
+    func test_rate_controller_uses_baseline_hint_and_delivered_bitrate_to_break_narrow_relay_deadlock() {
+        var rate = RemoteRateController(width: 1856, height: 1206, path: .relay, paced: false, now: 0)
+        XCTAssertEqual(rate.bitrate, 6_000_000)
+        let hint = 180 * ms
+        let delivered = 1_400_000
+        // 首帧 1.3 s（模拟大关键帧），随后连续 3 帧 750 ms 严重排队。
+        XCTAssertFalse(rate.observe(latencyNanos: 1_300 * ms, now: 1_300 * ms, linkQueueing: true,
+                                    baselineHintNanos: hint, deliveredBitrate: delivered))
+        XCTAssertFalse(rate.observe(latencyNanos: 750 * ms, now: 1_800 * ms, linkQueueing: true,
+                                    baselineHintNanos: hint, deliveredBitrate: delivered))
+        XCTAssertTrue(rate.observe(latencyNanos: 760 * ms, now: 2_300 * ms, linkQueueing: true,
+                                   baselineHintNanos: hint, deliveredBitrate: delivered),
+                      "即使首帧 1.3 s 污染了自测基线，借助传输层最小往返提示仍应立刻识别 570 ms 排队并一步退向实测送达速率")
+        XCTAssertLessThanOrEqual(rate.bitrate, 2_000_000, "应直接逼近 1.4 Mbps × 1.15 ≈ 1.6 Mbps")
+    }
+
     /// 退避到底之后链路好了：先回 60 帧，再一路涨回上限，越过上次出事的码率也不停。
     func test_rate_controller_recovers_fully_after_backing_off_to_the_floor() {
         let config = RemoteRateController.Config(minBitrate: 1_000_000, maxBitrate: 30_000_000)
@@ -470,6 +488,17 @@ final class RemoteDesktopFlowTests: XCTestCase {
         XCTAssertNotNil(big)
         pacer.encoded(big!.0, bytes: 24 * 1024) // 32 + 24 = 56 KB == 2x 软上限
         XCTAssertNil(pacer.offer(8, now: 50 * ms, interactiveEcho: true).submit)
+    }
+
+    func test_initial_bitrate_scales_down_only_on_high_rtt_unpaced_internet_relay() {
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .relay, paced: false, initialRTTNanos: 45 * ms),
+                       6_000_000, "5G/低 RTT 中继保持 6 Mbps 起步")
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .relay, paced: false, initialRTTNanos: 120 * ms),
+                       3_000_000, "4G 中高 RTT 中继降为 3 Mbps 压低首帧关键帧体积")
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .relay, paced: false, initialRTTNanos: 180 * ms),
+                       2_500_000, "超高 RTT 弱中继降为 2.5 Mbps 起步")
+        XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .direct, paced: true, initialRTTNanos: 150 * ms),
+                       6_000_000, "直连 UDP 有链路节奏器，保持 6 Mbps")
     }
 
     // MARK: - QP 上限

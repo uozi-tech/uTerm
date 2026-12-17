@@ -88,8 +88,9 @@ nonisolated extension RemoteStreamScalePolicy {
     static let starvedSendShare = 0.35
 
     /// 主流在挨饿：画面在动，送出去的帧却不到采集的三成多（在途满了被替掉、编码器丢帧、等恢复）。
-    static func starved(captured: Int, sent: Int, seconds: Double) -> Bool {
-        guard seconds * 1e9 >= Double(starvationMinimumNanos) else { return false }
+    static func starved(captured: Int, sent: Int, seconds: Double,
+                        minimumNanos: UInt64 = starvationMinimumNanos) -> Bool {
+        guard seconds * 1e9 >= Double(minimumNanos) else { return false }
         guard Double(captured) / seconds >= starvedMinCaptureRate else { return false }
         return Double(sent) < Double(captured) * starvedSendShare
     }

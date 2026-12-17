@@ -494,4 +494,27 @@ final class RemoteVideoDatagramTests: XCTestCase {
         let with = simulate(loss: 0.03, fec: 8)
         XCTAssertLessThan(with.nacked, without.nacked / 2)
     }
+
+    /// 短暂黑洞导致连续 4 帧（2..5）整帧消失，黑洞解除后第 6 帧到达：
+    /// 不应对 4 个死帧狂发全帧 NACK 风暴，且应在约 1 个 RTT + 80 ms 内放弃死帧放行后续新帧，而不是干等 1.5 s 的 deadline。
+    func test_blackout_multi_frame_gap_expires_rapidly_without_whole_frame_nack_storm() {
+        var assembler = RemoteVideoReassembler()
+        let first = payload(2000, seed: 1)
+        let sixth = payload(2000, seed: 6)
+        for p in packets(first, sequence: 1, deadline: 1500, roundTrip: 60) {
+            _ = assembler.receive(p, now: 1000 * ms)
+        }
+        // 450 ms 黑洞丢失帧 2、3、4、5，第 6 帧在 t = 1500 ms 到达（deadline = 1500 ms）。
+        var frames: [Data] = []
+        for p in packets(sixth, sequence: 6, deadline: 1500, roundTrip: 60) {
+            frames += assembler.receive(p, now: 1500 * ms).frames
+        }
+        XCTAssertTrue(frames.isEmpty)
+        let earlyTick = assembler.tick(now: 1540 * ms)
+        XCTAssertTrue(earlyTick.nacks.isEmpty, "多帧黑洞缺口不应发全帧 NACK 风暴")
+        // 140 ms 后（60 ms RTT + 80 ms）应已放弃死帧并放行第 6 帧，远快于 1500 ms deadline。
+        let recovered = assembler.tick(now: 1650 * ms)
+        XCTAssertEqual(recovered.lost, [2, 3, 4, 5])
+        XCTAssertEqual(recovered.frames, [sixth])
+    }
 }

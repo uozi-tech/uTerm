@@ -259,9 +259,21 @@ nonisolated struct RemoteRateController: Equatable {
     /// 从这里起步，链路空着再由码控往上涨。
     static let internetInitialBitrate = 6_000_000
 
-    static func initialBitrate(width: Int, height: Int, path: RemoteLinkPath) -> Int {
+    static func initialBitrate(width: Int, height: Int, path: RemoteLinkPath, paced: Bool = false,
+                               initialRTTNanos: UInt64? = nil) -> Int {
         let bitrate = initialBitrate(width: width, height: height)
-        return path.isInternet ? min(bitrate, internetInitialBitrate) : bitrate
+        guard path.isInternet else { return bitrate }
+        var cap = internetInitialBitrate
+        // 公网无数据报中继（4G/跨省高 RTT）按握手实测 RTT 阶梯降起始码率，把首帧关键帧从 ~350 KB 压半，
+        // 避免开流第一帧就把 1.5–2.5 Mbps 窄管道塞满 1.5 秒；Wi-Fi / 5G（RTT < 90 ms）与直连保持 6 Mbps。
+        if !paced, let rtt = initialRTTNanos {
+            if rtt >= 150_000_000 {
+                cap = min(cap, 2_500_000)
+            } else if rtt >= 90_000_000 {
+                cap = min(cap, 3_000_000)
+            }
+        }
+        return min(bitrate, cap)
     }
 
     static func initialBitrate(width: Int, height: Int) -> Int {
@@ -279,9 +291,11 @@ nonisolated struct RemoteRateController: Equatable {
     }
 
     init(width: Int, height: Int, path: RemoteLinkPath = .localNetwork, paced: Bool = false, fullFrameRate: Int = 60,
-         now: UInt64) {
+         initialRTTNanos: UInt64? = nil, now: UInt64) {
         self.init(config: Self.config(width: width, height: height, path: path, paced: paced, fullFrameRate: fullFrameRate),
-                  initialBitrate: Self.initialBitrate(width: width, height: height, path: path), now: now)
+                  initialBitrate: Self.initialBitrate(width: width, height: height, path: path,
+                                                      paced: paced, initialRTTNanos: initialRTTNanos),
+                  now: now)
     }
 
     /// 链路空着时的「采集 → 解码完」耗时；还没有确认时为 nil。
@@ -315,8 +329,9 @@ nonisolated struct RemoteRateController: Equatable {
     }
 
     /// 报一次拥塞。返回码率或帧率有没有变。
+    /// `deliveredBitrate`：中继 TCP 饱和退避时由链路层实测的送达比特率参考（可选），严重排队时直接一步逼近实测容量而非干等 5 轮连降。
     @discardableResult
-    mutating func congestion(now: UInt64, severe: Bool = false) -> Bool {
+    mutating func congestion(now: UInt64, severe: Bool = false, deliveredBitrate: Int? = nil) -> Bool {
         let newEpisode = now &- lastCongestion >= config.stableInterval || congestedBitrate == nil
         lastCongestion = now
         if let lastDecrease, now &- lastDecrease < config.decreaseSpacing { return false }
@@ -324,7 +339,11 @@ nonisolated struct RemoteRateController: Equatable {
         if bitrate > config.minBitrate {
             if newEpisode { congestedBitrate = bitrate }
             let factor = severe ? config.decreaseFactor * 0.8 : config.decreaseFactor
-            bitrate = max(config.minBitrate, Int(Double(bitrate) * factor))
+            var next = Int(Double(bitrate) * factor)
+            if severe, let deliveredBitrate, deliveredBitrate > 0 {
+                next = min(next, Int(Double(deliveredBitrate) * 1.15))
+            }
+            bitrate = max(config.minBitrate, next)
             return true
         }
         if frameRate > config.reducedFrameRate {
@@ -367,7 +386,8 @@ nonisolated struct RemoteRateController: Equatable {
     /// 网络真排队时链路层自己会退节奏（编码器拿到的码率跟着节奏走），也会让这里照旧降。
     @discardableResult
     mutating func observe(latencyNanos: UInt64, now: UInt64, linkQueueing: Bool? = nil,
-                          canGrowBitrate: Bool = true) -> Bool {
+                          canGrowBitrate: Bool = true, baselineHintNanos: UInt64? = nil,
+                          deliveredBitrate: Int? = nil) -> Bool {
         updateBaseline(latencyNanos, now: now)
         let maxAge = config.congestionWindow * 6
         recent.removeAll { now &- $0.nanos > maxAge }
@@ -381,9 +401,16 @@ nonisolated struct RemoteRateController: Equatable {
             sampleSlice = recent.suffix(config.samplesForCongestion)
         }
         let fastest = sampleSlice.lazy.map(\.latency).min() ?? latencyNanos
-        let queueDelay = fastest &- (baselineLatency ?? fastest)
+        // 若传输层（如 RemoteLinkFlow）已量出真实空载最小往返，防止开流首个 350 KB 关键帧在窄链路上把基线污染到 1.3 s 导致后续大帧排队看不出来。
+        let referenceBaseline: UInt64
+        if let hint = baselineHintNanos, let measured = baselineLatency {
+            referenceBaseline = min(measured, hint)
+        } else {
+            referenceBaseline = baselineLatency ?? fastest
+        }
+        let queueDelay = fastest > referenceBaseline ? fastest - referenceBaseline : 0
         guard sampleSlice.count >= config.samplesForCongestion, queueDelay > config.queueDelayThreshold else {
-            let currentDelay = latencyNanos &- (baselineLatency ?? latencyNanos)
+            let currentDelay = latencyNanos > referenceBaseline ? latencyNanos - referenceBaseline : 0
             return currentDelay > config.queueDelayThreshold ? false : tick(now: now, canGrowBitrate: canGrowBitrate)
         }
         // 排队不在网络上：不当拥塞。照常往上试——编码器拿到的码率还受链路节奏管着，涨的只是这条信号的上限。
@@ -391,7 +418,7 @@ nonisolated struct RemoteRateController: Equatable {
         // 这一段已经判过了：清掉，下一次要靠新样本重新攒够。
         recent.removeAll()
         let severe = queueDelay > config.queueDelayThreshold * 4
-        return congestion(now: now, severe: severe)
+        return congestion(now: now, severe: severe, deliveredBitrate: deliveredBitrate)
     }
 
     private mutating func updateBaseline(_ latency: UInt64, now: UInt64) {

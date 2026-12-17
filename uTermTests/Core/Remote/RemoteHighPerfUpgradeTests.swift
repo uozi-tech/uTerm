@@ -589,6 +589,13 @@ final class RemoteHighPerfUpgradeTests: XCTestCase {
 
         let move = RemoteDesktopControlDatagram.pointerMove(channel: 9, sequence: 42, barrierSequence: 40, x: 0.375, y: 0.625)
         XCTAssertEqual(try RemoteDesktopControlDatagram(decoding: move.encoded()), move)
+
+        let inputs = [
+            RemoteDesktopControlDatagram.FastDiscreteInput(sequence: 43, barrierSequence: 40, payload: RemoteDesktopInput.text("a").encoded()),
+            RemoteDesktopControlDatagram.FastDiscreteInput(sequence: 44, barrierSequence: 43, payload: RemoteDesktopInput.text("b").encoded()),
+        ]
+        let discrete = RemoteDesktopControlDatagram.discreteInputs(channel: 9, inputs)
+        XCTAssertEqual(try RemoteDesktopControlDatagram(decoding: discrete.encoded()), discrete)
     }
 
     func test_hevc_main10_420_clamps_expected_framerate_at_2852x1604_120hz_with_zero_encoder_drops() throws {
