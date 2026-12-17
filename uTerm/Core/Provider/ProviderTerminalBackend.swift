@@ -20,6 +20,10 @@ actor ProviderTerminalBackend: ReconnectingTerminalBackend, HostSessionOwning {
         var command: String?
         /// 与 SSH 的 PTY 发同一份，程序靠它知道终端支持真彩（`RemoteTrueColor`）。
         var environment: [String: String] = RemoteTrueColor.terminalEnvironmentDictionary
+        /// 窗口还没报过尺寸（`resize`）时 PTY 起步的行列数。要和本端影子终端此刻的一样：对面按另一个宽度折行，
+        /// 回显和屏幕就对不上（`TrackedRunEchoRewrite` 找不到要改写的那一行）。iOS 的影子终端是 80 × 24。
+        var cols: UInt16 = 80
+        var rows: UInt16 = 24
 
         init(term: String? = nil, cwd: String? = nil, command: String? = nil,
              environment: [String: String] = RemoteTrueColor.terminalEnvironmentDictionary) {
@@ -104,8 +108,8 @@ actor ProviderTerminalBackend: ReconnectingTerminalBackend, HostSessionOwning {
     private var socket: (any ProviderSocket)?
     private var stream = ProviderTerminalStream()
     private var detachSeconds: Int?
-    private var cols: UInt16 = 80
-    private var rows: UInt16 = 24
+    private var cols: UInt16
+    private var rows: UInt16
     private var busy: Bool?
     private var cwd: String?
     private var home: String?
@@ -122,6 +126,8 @@ actor ProviderTerminalBackend: ReconnectingTerminalBackend, HostSessionOwning {
          sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.opener = opener
         self.options = options
+        cols = options.cols
+        rows = options.rows
         self.sleep = sleep
         flags = Mutex(Flags(terminal: terminal))
         (outputItems, items) = AsyncStream.makeStream(of: TerminalOutputItem.self)

@@ -233,6 +233,9 @@ final class ControlProviderInteropTests: XCTestCase {
 
         let read = await call(rig, .terminalRead) { $0.terminal = terminal }
         XCTAssertTrue(read.screen?.lines.contains { $0.contains("opened-42") } == true, "\(read.screen?.lines ?? [])")
+        // 2026-12-17 用户截图：包在命令前后的 printf 标记露在屏幕上（对面的 PTY 按 80 列起，本端屏幕是 120 列，回显对不上）。
+        XCTAssertFalse(read.screen?.lines.contains { $0.contains("6973") || $0.contains("printf") } == true,
+                       "屏幕上只该有命令本身：\(read.screen?.lines ?? [])")
 
         let sent = await call(rig, .terminalSend) {
             $0.terminal = terminal

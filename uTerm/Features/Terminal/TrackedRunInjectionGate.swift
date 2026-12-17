@@ -7,6 +7,8 @@ nonisolated enum TrackedRunInjectionGate {
     /// 最多等这么久，到了照打。
     static let maxWaitSeconds = 6.0
     static let pollInterval: Duration = .milliseconds(50)
+    /// 等窗口报出真实尺寸最多这么久。
+    static let maxGridWait: Duration = .seconds(1)
 
     /// - Parameters:
     ///   - lineEditorReady: 括号粘贴开着（zsh、bash 5.1+、fish 开始读一行时打开、跑命令前关掉），或者光标在 OSC 133 标的提示符里。

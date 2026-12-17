@@ -196,6 +196,13 @@ extension TerminalSession {
     }
 
     private func waitForLineEditor(generation: Int) async {
+        // 新开的窗口常常在连上之后才报出真实尺寸。命令打进去之后行列数再变，行编辑器会重画那一行，
+        // 回显就不完整了，所以先等尺寸（尺寸和命令走同一条 FIFO，排在命令前面）。一直不报（窗口没露出来）就不等了。
+        let started = ContinuousClock.now
+        while inputChannel.latestSize == nil, feedGeneration == generation, connectionState == .connected,
+              ContinuousClock.now - started < TrackedRunInjectionGate.maxGridWait {
+            try? await Task.sleep(for: TrackedRunInjectionGate.pollInterval)
+        }
         _ = await TrackedRunInjectionGate.waitForLineEditor(shadow: shadow) {
             self.feedGeneration == generation && self.connectionState == .connected
         }

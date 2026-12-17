@@ -12,7 +12,9 @@ extension PaneModel {
         // 计时日志里不写目标名：日志只说是哪一类连接。
         await connect(name: name, timing: "provider") {
             guard let directory else { throw ProviderEntryError.targetGone }
-            return try directory.terminalBackend(hostID: hostID)
+            var options = ProviderTerminalBackend.Options()
+            (options.cols, options.rows) = session.currentProcessSize
+            return try directory.terminalBackend(hostID: hostID, options: options)
         }
     }
 }
