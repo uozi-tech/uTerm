@@ -441,6 +441,9 @@ to-one 关系镜像成一个 `STRING` 引用字段，to-many 靠子表反向键�
 
 - 列表/表格渲染的判定、读数、已排除的路与未决账全在 `docs/scroll-perf-findings.md`（开头有一页总表）；动手改列表前先读它的「与 uTable 结论不同之处」与「探针纪律」两节。
 - 全量用 `make test-fast` / `make test-mobile-fast`（并行全跑，失败用例再串行复核，以串行结果为准）：实测 macOS 2368 个用例约 5 分钟（串行 40 分钟以上），iOS 217 个约 5 分钟。悬停探针和性能探针并行时会假红，性能探针在机器忙时串行也会红（脚本复核前会等负载回落，等不到会提示）；钥匙串用例在锁屏时必失败（-25308）。
+- 有配对的算力 Mac 在线时用 `make test-dock`（`scripts/test-dock.sh`）：本机编好、签好测试包送过去并行跑，失败的回本机串行复核、以本机为准，
+  本机同时可以打包。2026-12-17 实测全量 6390 条加签名打包共约 7 分钟（先后做约 16 分钟）。有人打开那台 Mac 的桌面就自动停（退出码 75）。
+  那台 Mac 要有 Xcode、UDID 登记在开发者账号里且描述文件含它（Xcode 不会主动更新旧的描述文件：挪开本机缓存的那份再编一次）。
 - 夹具在 `uTermTests/Support/`（`ProbeWindow` / `ProbeMetrics` / `VisionTextProbe`），自证用例 `ProbeSmokeTests`——**别再抄第二份**。
 - 测试宿主里窗口进出场动画是关着的（测试包的 principal class `UTermTestBundlePrincipal`，`uTermTests/Support/TestHostWindowAnimations.swift`）：AppKit 收窗口的动画跑在 GCD 全局队列的工作线程上、等屏幕的 display link，全量跑到一半显示器睡了，每收一个窗口卡住一条线程，攒满 90 条（`kern.wq_max_constrained_threads`）后全局并发队列上的活全都排不上。别在用例里把 `NSAutomaticWindowAnimationsEnabled` 再打开（回归用例 `TestHostWindowAnimationTests`）。
 - 跑法（含 worktree、`build-for-testing` + `test-without-building` 的完整命令、以及「不要加 `CODE_SIGNING_ALLOWED=NO`」等注意事项）见该文档的「跑法」一节。
