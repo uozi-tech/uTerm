@@ -8,7 +8,7 @@
 # 有人打开那台 Mac 的远程桌面时立即停掉测试（测试会弹窗口、占编码器），退出码 75。
 #
 # 用法：scripts/test-dock.sh <scheme> <destination> <workers> [传给 xcodebuild 的其余参数...]
-#       DOCK_MAC=<名字或 id> 指定用哪台；缺省挑雷电 RDMA 连着的，其次已连接的。
+#       DOCK_MAC=<名字或 id> 指定用哪台；缺省挑雷电 RDMA 连着的，其次已连接的、局域网里看得到的。
 set -uo pipefail
 
 if [ "$#" -lt 3 ]; then
@@ -30,11 +30,12 @@ mac=${DOCK_MAC:-$("${ctl[@]}" macs 2>/dev/null | python3 -I -c '
 import json, sys
 try: macs = json.load(sys.stdin)["mac"]["macs"]
 except Exception: sys.exit()
-macs = [m for m in macs if m.get("role") == "host" and m.get("connected")]
-macs.sort(key=lambda m: (not m.get("rdmaActive"), -(m.get("rdmaLinkGbps") or 0)))
+# 没连着不等于不在：uTerm 用到时才连。局域网里看得到的也算，下面第一条命令会把它连上。
+macs = [m for m in macs if m.get("role") == "host" and (m.get("connected") or m.get("onLocalNetwork"))]
+macs.sort(key=lambda m: (not m.get("rdmaActive"), -(m.get("rdmaLinkGbps") or 0), not m.get("connected")))
 if macs: print(macs[0]["id"])')}
 if [ -z "$mac" ]; then
-    printf '%s\n' "no connected compute Mac; run make test-fast instead" >&2
+    printf '%s\n' "no compute Mac in reach; run make test-fast instead" >&2
     exit 69
 fi
 
