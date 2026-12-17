@@ -214,6 +214,19 @@ func rdmaCloseSession(_ sessionID: String)
 7. 一台 Mac 两个雷电口接两台 Mac：两条连接各自通（端口轮换），关掉其中一条不影响另一条。
 8. App 强退后马上重开、对端 Mac 重启、合盖休眠再开：RDMA 能重新连通，不出现 ENOMEM 卡死。
 
+### 5.4 真机结果（2026-12-17，MacBook Pro M5 Pro ↔ Mac Studio M3 Ultra，80 Gbps 直连，build 2084 / 2085）
+
+- **激活与恢复**：换包后自动激活；主控端、被控端各重启一次都自己恢复（建连发起到激活约 1.4 s），没有 ENOMEM。
+- **旧版混用**：2084 连 2045 时 RDMA 不激活，连接与文件传输照常。
+- **空闲功耗**：连接空闲时主控端辅助程序 60 s 用 0.23 s CPU。
+- **完整性**：1 GB / 4 GB 收发，两端 SHA-256 一致。
+- **QP2 核心吞吐**（直接调 `RDMABridgeCore.c`，4 GB，新旧交替各两轮）：pread / pwrite 新版除一次 7.3 GB/s 外都在 9.0–9.4 GB/s；
+  mmap 旧版（`485ac9084`）1.5–7.5 GB/s，收到新文件时只有约 2 GB/s。
+- **遗留：经 App 的 `mac-put` / `mac-get` 远低于核心**：4 GB 发约 3.2–4.0 GB/s、收约 0.9–1.9 GB/s。采样看收的时候辅助程序的线程
+  大多卡在 `pwrite` 里；同样的写法放在普通进程里有 12–21 GB/s，降低调度档位也复现不出来。后台限速（App Nap）已经去掉
+  （`WorkActivity`），只有小幅改善。下一步：查为什么只有辅助程序里的 `pwrite` 慢（传进来的 fd、进程的 I/O 属性）。
+- **还没做**：5.3 的第 1、3、4、7 条，第 5 条的中途拔线，第 8 条的休眠再开。
+
 ## 4. 安全与认证边界备忘
 
 - **RDMA 不越权**：Apple Silicon 的硬件 DART（IOMMU）默认拒绝一切未注册内存，对端只能访问显式 `ibv_reg_mr` 的用户态缓冲区，无法触及内核、WindowServer、`SecurityAgent`、TCC 或 Secure Enclave。
