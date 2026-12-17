@@ -18,6 +18,11 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     private let metalContext: ProxyMetalContext? = ProxyMetalContext()
     /// 供后台读线程零主线程切换直推帧到对应 `windowID` 的渲染器。
     private let presentersLock = OSAllocatedUnfairLock<[UInt32: ProxyMetalPresenter]>(initialState: [:])
+    /// 窗口还没建好就到了的帧（每扇窗只留最新一帧）。只在拿着 `presentersLock` 时碰。
+    private nonisolated final class EarlyFrames: @unchecked Sendable {
+        var value: [UInt32: WindowProxyWire.SurfaceFrameHeader] = [:]
+    }
+    private let earlyFrames = EarlyFrames()
 
     private var windows: [UInt32: ProxyWindowController] = [:]
     private var windowOrder: [UInt32] = []
@@ -108,7 +113,14 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             presenter.setFrameConsumedHandler { [weak self] generation in
                 self?.send(kind: .frameDone, windowID: windowID, payload: WindowProxyWire.encodeGeneration(generation))
             }
-            presentersLock.withLock { $0[windowID] = presenter }
+            let early = presentersLock.withLock { presenters -> WindowProxyWire.SurfaceFrameHeader? in
+                presenters[windowID] = presenter
+                return earlyFrames.value.removeValue(forKey: windowID)
+            }
+            if let early {
+                presenter.presentSurface(surfaceID: early.surfaceID, width: Int(early.width), height: Int(early.height),
+                                         pixelFormat: early.pixelFormat, generation: early.generation)
+            }
         }
 
         let controller = ProxyWindowController(
@@ -602,19 +614,24 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     private func startReadLoop() {
         let fd = controlFD
         let presentersLock = self.presentersLock
+        let earlyFrames = self.earlyFrames
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             while let (kind, windowID, payload) = WindowProxyWire.readFrame(fd: fd) {
                 switch kind {
                 case .frameSurface:
                     if let hdr = WindowProxyWire.SurfaceFrameHeader.decode(payload) {
-                        if let presenter = presentersLock.withLock({ $0[windowID] }) {
+                        // 窗口还没建好（主线程正忙着启动）：留着最新一帧，建好就画。还回去的话，远端画面不动就再也没有下一帧，
+                        // 窗口一直转圈。和 `openOrFocusWindow` 登记渲染器用同一把锁，两边不会错过。
+                        let (presenter, replaced) = presentersLock.withLock { presenters -> (ProxyMetalPresenter?, UInt32?) in
+                            if let presenter = presenters[windowID] { return (presenter, nil) }
+                            return (nil, earlyFrames.value.updateValue(hdr, forKey: windowID)?.generation)
+                        }
+                        if let presenter {
                             presenter.presentSurface(surfaceID: hdr.surfaceID,
                                                      width: Int(hdr.width), height: Int(hdr.height),
                                                      pixelFormat: hdr.pixelFormat, generation: hdr.generation)
-                        } else {
-                            // 窗口已关或还没开：这帧不会被读，马上还给主程序。
-                            self?.send(kind: .frameDone, windowID: windowID,
-                                       payload: WindowProxyWire.encodeGeneration(hdr.generation))
+                        } else if let replaced {
+                            self?.send(kind: .frameDone, windowID: windowID, payload: WindowProxyWire.encodeGeneration(replaced))
                         }
                     }
                 case .frameBGRA:
@@ -624,6 +641,8 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                                                bytesPerRow: Int(hdr.bytesPerRow), data: bytes)
                     }
                 case .openWindow:
+                    // 同一扇窗上次关掉后剩下的帧不能拿来当新窗口的第一帧。
+                    presentersLock.withLock { _ in earlyFrames.value[windowID] = nil }
                     if let spec = try? JSONDecoder().decode(WindowProxyWire.WindowOpenDTO.self, from: payload) {
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated { self?.openOrFocusWindow(windowID: windowID, spec: spec) }
@@ -733,6 +752,11 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
 final class ProxyWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// 系统的 `performClose` 要找标题栏上的关闭按钮，无边框窗口没有，什么都不做（红灯、⌘W 都关不掉）。
+    override func performClose(_ sender: Any?) {
+        if delegate?.windowShouldClose?(self) ?? true { close() }
+    }
 }
 
 // MARK: - 单窗口控制器（每扇远端窗口对应一个 ProxyWindowController）

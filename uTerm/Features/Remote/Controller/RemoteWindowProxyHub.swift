@@ -4,6 +4,7 @@ import CoreImage
 import CoreVideo
 import Foundation
 import IOSurface
+import Metal
 import Observation
 import os
 
@@ -30,59 +31,91 @@ final class RemoteWindowProxyHub {
         let windowID: UInt32
     }
 
-    /// 为 HEVC 软解码/非全局表面维护的全局 `IOSurface`（`IOSurfaceIsGlobal = true`，GPU-to-GPU 渲染后仅发 20 字节 surfaceID，
-    /// 彻底替代 28 MB CPU BGRA 拷贝，避免回退 HEVC 时把 socketpair 堵死导致画面冻结）。
+    /// 给一个代理窗口用的全局 `IOSurface`（`IOSurfaceIsGlobal`，代理凭 20 字节帧头里的 surfaceID 就能查到）。每一帧都先在
+    /// GPU 上拷到这里再通知代理：RDMA 收到的表面和解码出来的都不是全局的（`RDMABridgeCore.c` 的 `create_rx_surface`），
+    /// 直接把它们的 ID 发过去，代理查不到，窗口一直没有画面（2026-12-17 真机）。
     ///
-    /// 表面归这里所有，代理进程只读：一块表面发出去后要等代理回 `frameDone`（或超时）才会再写（见 `WindowProxyFrameFlow`）。
-    /// 在途最多 `WindowProxyFrameFlow.maxInFlight` 帧，槽位多留一块，总有一块空闲可写。
+    /// 表面归这里所有，代理进程只读：一块表面发出去后要等代理回 `frameDone`（或超时）、并且不再显示它，才会再写
+    /// （见 `WindowProxyFrameFlow`）。在途最多 `WindowProxyFrameFlow.maxInFlight` 帧，槽位多留一块给正显示的。
     nonisolated final class GlobalSurfaceBridge: @unchecked Sendable {
         static let slotCount = WindowProxyFrameFlow.maxInFlight + 1
         private var slots: [IOSurfaceRef] = []
         private var width = 0
         private var height = 0
+        private var pixelFormat: OSType = 0
         private var nextIndex = 0
         private let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        private let commands = MTLCreateSystemDefaultDevice()?.makeCommandQueue()
 
         init() {}
 
-        /// 选一块不在 `busy` 里的槽渲染。只在收帧的那一个线程上调用。
-        func renderToGlobalSurface(image: CVPixelBuffer, context: CIContext,
-                                   avoiding busy: Set<Int>) -> (surfaceID: UInt32, width: Int, height: Int, slot: Int)? {
+        /// 选一块不在 `busy` 里的槽拷进去，拷完才返回。只在 `WindowProxyFrameFlow` 的出帧队列上调用。
+        /// RGB 的原始帧按原格式逐位拷（10-bit 不掉成 8-bit）；解码出来的 YUV 转成 BGRA。
+        func copyToGlobalSurface(image: CVPixelBuffer, context: CIContext, avoiding busy: Set<Int>)
+            -> (surfaceID: UInt32, width: Int, height: Int, pixelFormat: OSType, slot: Int)? {
             let w = CVPixelBufferGetWidth(image)
             let h = CVPixelBufferGetHeight(image)
             guard w > 0, h > 0 else { return nil }
-            if w != width || h != height || slots.count < Self.slotCount {
+            let metalFormat = Self.metalFormat(CVPixelBufferGetPixelFormatType(image))
+            let source = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue()
+            let copiesBits = metalFormat != nil && source != nil && commands != nil
+            let format = copiesBits ? CVPixelBufferGetPixelFormatType(image) : kCVPixelFormatType_32BGRA
+            if w != width || h != height || format != pixelFormat || slots.count < Self.slotCount {
                 // 换尺寸：旧表面直接放掉。代理进程查到的旧表面由它自己持有引用，不会读到被释放的内存。
-                slots.removeAll()
                 width = w
                 height = h
+                pixelFormat = format
                 nextIndex = 0
-                let bpr = ((w * 4) + 63) & ~63
                 let props: [CFString: Any] = [
                     kIOSurfaceWidth: w,
                     kIOSurfaceHeight: h,
                     kIOSurfaceBytesPerElement: 4,
-                    kIOSurfaceBytesPerRow: bpr,
-                    kIOSurfacePixelFormat: Int(kCVPixelFormatType_32BGRA),
+                    kIOSurfaceBytesPerRow: ((w * 4) + 63) & ~63,
+                    kIOSurfacePixelFormat: Int(format),
                     "IOSurfaceIsGlobal" as CFString: true,
                 ]
-                for _ in 0..<Self.slotCount {
-                    if let s = IOSurfaceCreate(props as CFDictionary) {
-                        IOSurfaceSetValue(s, "IOSurfaceColorSpace" as CFString, "kCGColorSpaceDisplayP3" as CFString)
-                        slots.append(s)
-                    }
+                slots = (0..<Self.slotCount).compactMap { _ in
+                    guard let surface = IOSurfaceCreate(props as CFDictionary) else { return nil }
+                    IOSurfaceSetValue(surface, "IOSurfaceColorSpace" as CFString, "kCGColorSpaceDisplayP3" as CFString)
+                    return surface
                 }
             }
             guard !slots.isEmpty,
                   let index = (0..<slots.count).map({ (nextIndex + $0) % slots.count }).first(where: { !busy.contains($0) })
             else { return nil }
-            nextIndex = index + 1
             let surface = slots[index]
             let sid = IOSurfaceGetID(surface)
             guard sid != 0 else { return nil }
-            let ci = CIImage(cvPixelBuffer: image)
-            context.render(ci, to: surface, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: colorSpace)
-            return (sid, w, h, index)
+            if copiesBits, let metalFormat, let source {
+                guard blit(from: source, to: surface, width: w, height: h, format: metalFormat) else { return nil }
+            } else {
+                context.render(CIImage(cvPixelBuffer: image), to: surface,
+                               bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: colorSpace)
+            }
+            nextIndex = index + 1
+            return (sid, w, h, format, index)
+        }
+
+        private static func metalFormat(_ format: OSType) -> MTLPixelFormat? {
+            switch format {
+            case kCVPixelFormatType_ARGB2101010LEPacked: .bgr10a2Unorm
+            case kCVPixelFormatType_32BGRA: .bgra8Unorm
+            default: nil
+            }
+        }
+
+        private func blit(from source: IOSurfaceRef, to target: IOSurfaceRef, width: Int, height: Int, format: MTLPixelFormat) -> Bool {
+            guard let commands else { return false }
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+            descriptor.storageMode = .shared
+            guard let from = commands.device.makeTexture(descriptor: descriptor, iosurface: source, plane: 0),
+                  let to = commands.device.makeTexture(descriptor: descriptor, iosurface: target, plane: 0),
+                  let buffer = commands.makeCommandBuffer(), let encoder = buffer.makeBlitCommandEncoder() else { return false }
+            encoder.copy(from: from, to: to)
+            encoder.endEncoding()
+            buffer.commit()
+            buffer.waitUntilCompleted()
+            return buffer.status == .completed
         }
     }
 
@@ -399,8 +432,7 @@ final class RemoteWindowProxyHub {
             proxy.send(kind: .openWindow, windowID: windowID, payload: openData)
         }
 
-        // 绑定零拷贝帧推送（按 windowID 多路复用；RDMA 原始 IOSurface 直接发 20B surfaceID；
-        // HEVC 回退帧也走 GPU-to-GPU 全局 IOSurface 仅发 20B surfaceID）。在途帧数按代理进程回的 `frameDone` 计，
+        // 绑定帧推送（按 windowID 多路复用）：GPU 上拷到本窗口自己的全局 IOSurface，只发 20B surfaceID。在途帧数按代理进程回的 `frameDone` 计，
         // 不按 socket 写完计：写完时代理可能还没读那块表面，提前复用会撕裂画面。
         let channel = proxy.channel
         let ciCtx = self.ciContext
@@ -410,27 +442,11 @@ final class RemoteWindowProxyHub {
             guard channel.isOpen, !windowClosed.withLock({ $0 }) else { return flow.acknowledge(gen) }
             // 没发出去的帧（通道已关、写失败）不会有 `frameDone`，当场还掉名额。
             let releaseIfUnsent: @Sendable (Bool) -> Void = { ok in if !ok { flow.acknowledge(gen) } }
-            let fmt = CVPixelBufferGetPixelFormatType(image)
-            let width = CVPixelBufferGetWidth(image)
-            let height = CVPixelBufferGetHeight(image)
-            if (fmt == kCVPixelFormatType_ARGB2101010LEPacked || fmt == kCVPixelFormatType_32BGRA),
-               let surf = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() {
-                let sid = IOSurfaceGetID(surf)
-                if sid != 0 {
-                    let hdr = WindowProxyWire.SurfaceFrameHeader(
-                        surfaceID: sid, width: UInt32(width), height: UInt32(height),
-                        pixelFormat: fmt, generation: gen
-                    ).encode()
-                    channel.send(kind: .frameSurface, windowID: windowID, payload: hdr, completion: releaseIfUnsent)
-                    return
-                }
-            }
-            // HEVC / 非全局表面：GPU-to-GPU 渲染到本窗口自己的全局 IOSurface（避开代理还在读的那几块），依然仅发 20 字节 surfaceID。
-            if let mapped = surfaceBridge.renderToGlobalSurface(image: image, context: ciCtx, avoiding: flow.busySlots()) {
-                flow.assign(slot: mapped.slot, to: gen)
+            if let copied = surfaceBridge.copyToGlobalSurface(image: image, context: ciCtx, avoiding: flow.busySlots()) {
+                flow.assign(slot: copied.slot, to: gen)
                 let hdr = WindowProxyWire.SurfaceFrameHeader(
-                    surfaceID: mapped.surfaceID, width: UInt32(mapped.width), height: UInt32(mapped.height),
-                    pixelFormat: kCVPixelFormatType_32BGRA, generation: gen
+                    surfaceID: copied.surfaceID, width: UInt32(copied.width), height: UInt32(copied.height),
+                    pixelFormat: copied.pixelFormat, generation: gen
                 ).encode()
                 channel.send(kind: .frameSurface, windowID: windowID, payload: hdr, completion: releaseIfUnsent)
                 return
@@ -997,10 +1013,7 @@ final class RemoteWindowProxyHub {
 /// 名额满了时只留最新的一帧，一有名额就补发：画面停下来之后不会再有「下一帧」，丢了它，窗口就一直停在滚动到一半的样子。
 /// 代理卡住、退出或丢了回执时，在途记录超过 `ackTimeout` 自动作废，主程序不会永远等。
 ///
-/// 画面缓冲的归属也在这里：发给代理的只是 IOSurface 的编号，代理自己不增加它的使用计数。RDMA 收端看使用计数决定
-/// 能不能往一块 surface 上写（`RDMABridgeCore.c` 的 `IOSurfaceIsInUse`），所以在途的、以及代理正显示着的那一帧
-/// （改尺寸时会重画它）都要由主程序拿着，不然下一帧会写到正在读的那块上，画面抖、花。
-/// HEVC 那条路画进 `GlobalSurfaceBridge` 自己的表面，只往不在途的槽里写。
+/// 代理还在读的、以及正显示着的那一帧（改尺寸时会重画它）所在的槽都算占用，`GlobalSurfaceBridge` 不往上写。
 nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
     static let maxInFlight = 2
     static let ackTimeout: Duration = .milliseconds(250)
@@ -1008,7 +1021,6 @@ nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
     private struct Pending {
         var slot: Int?
         var sentAt: ContinuousClock.Instant
-        var image: CVPixelBuffer
     }
 
     private let lock = NSLock()
@@ -1018,7 +1030,7 @@ nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
     private var lastGeneration: UInt32 = 0
     private var pending: [UInt32: Pending] = [:]
     private var waiting: CVPixelBuffer?
-    private var displayed: (generation: UInt32, image: CVPixelBuffer)?
+    private var displayed: (generation: UInt32, slot: Int?)?
 
     /// `send`：把这一帧发给代理。发不出去就当场 `acknowledge`。
     init(send: @escaping @Sendable (WindowProxyFrameFlow, UInt32, CVPixelBuffer) -> Void) {
@@ -1040,7 +1052,7 @@ nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
         lastGeneration &+= 1
         if lastGeneration == 0 { lastGeneration = 1 }
         let generation = lastGeneration
-        pending[generation] = Pending(slot: nil, sentAt: now, image: image)
+        pending[generation] = Pending(slot: nil, sentAt: now)
         nonisolated(unsafe) let frame = image
         queue.async { [self] in send(self, generation, frame) }
     }
@@ -1050,11 +1062,12 @@ nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
         lock.withLock { pending[generation]?.slot = slot }
     }
 
-    /// 还在途、不能写的表面槽。
+    /// 还在途或正显示着、不能写的表面槽。
     func busySlots() -> Set<Int> {
         lock.withLock {
             let now = ContinuousClock.now
-            return Set(pending.values.filter { now - $0.sentAt < Self.ackTimeout }.compactMap(\.slot))
+            let inFlight = pending.values.filter { now - $0.sentAt < Self.ackTimeout }.compactMap(\.slot)
+            return Set(inFlight + [displayed?.slot].compactMap(\.self))
         }
     }
 
@@ -1062,7 +1075,7 @@ nonisolated final class WindowProxyFrameFlow: @unchecked Sendable {
     func acknowledge(_ generation: UInt32) {
         lock.withLock {
             if let done = pending.removeValue(forKey: generation), generation > (displayed?.generation ?? 0) {
-                displayed = (generation, done.image)
+                displayed = (generation, done.slot)
             }
             sendWaitingLocked()
         }

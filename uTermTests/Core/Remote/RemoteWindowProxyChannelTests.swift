@@ -1,4 +1,5 @@
 import Darwin
+import CoreImage
 import CoreVideo
 import IOSurface
 import XCTest
@@ -179,29 +180,52 @@ final class RemoteWindowProxyChannelTests: XCTestCase {
         XCTAssertEqual(sent.items.last?.surface, CVPixelBufferGetIOSurface(last).map { IOSurfaceGetID($0.takeUnretainedValue()) })
     }
 
-    /// 代理还在读、或正显示着的那块，主程序要一直拿着：RDMA 收端看使用计数，没人拿就会往上写下一帧。
-    func test_surfaces_stay_in_use_until_replaced_on_screen() throws {
+    /// 代理还在读、或正显示着的那块不能再写（改尺寸时代理会重画正显示的那一帧）。
+    func test_slots_stay_busy_until_replaced_on_screen() throws {
         let sent = SentFrames()
-        let flow = WindowProxyFrameFlow { _, generation, image in sent.append(generation, image) }
-        func offerAndDrop() throws -> IOSurfaceRef {
-            try autoreleasepool {
-                let image = try surfaceImage()
-                flow.offer(image)
-                return try XCTUnwrap(CVPixelBufferGetIOSurface(image)?.takeUnretainedValue())
-            }
+        let flow = WindowProxyFrameFlow { flow, generation, image in
+            flow.assign(slot: Int(generation), to: generation)
+            sent.append(generation, image)
         }
-        let first = try offerAndDrop()
+        flow.offer(try surfaceImage())
         waitForFrames(1, in: sent)
-        XCTAssertTrue(IOSurfaceIsInUse(first), "代理还没读完")
-        flow.acknowledge(sent.items[0].generation)
-        XCTAssertTrue(IOSurfaceIsInUse(first), "还显示着")
-
-        _ = try offerAndDrop()
+        XCTAssertEqual(flow.busySlots(), [1], "代理还没读完")
+        flow.acknowledge(1)
+        XCTAssertEqual(flow.busySlots(), [1], "还显示着")
+        flow.offer(try surfaceImage())
         waitForFrames(2, in: sent)
-        flow.acknowledge(sent.items[1].generation)
-        let deadline = Date().addingTimeInterval(2)
-        while IOSurfaceIsInUse(first), Date() < deadline { Thread.sleep(forTimeInterval: 0.002) }
-        XCTAssertFalse(IOSurfaceIsInUse(first), "换上新帧后就该放掉")
+        XCTAssertEqual(flow.busySlots(), [1, 2])
+        flow.acknowledge(2)
+        XCTAssertEqual(flow.busySlots(), [2], "换上新帧后就该放掉")
+    }
+
+    /// RDMA 收到的表面不是全局的，代理按 ID 查不到：必须拷到全局表面再发，而且 10-bit 逐位不变。
+    func test_frames_are_copied_to_surfaces_other_processes_can_look_up() throws {
+        let width = 4608, height = 2398
+        let props: [CFString: Any] = [kIOSurfaceWidth: width, kIOSurfaceHeight: height, kIOSurfaceBytesPerElement: 4,
+                                      kIOSurfaceBytesPerRow: width * 4,
+                                      kIOSurfacePixelFormat: Int(kCVPixelFormatType_ARGB2101010LEPacked)]
+        let surface = try XCTUnwrap(IOSurfaceCreate(props as CFDictionary))
+        IOSurfaceLock(surface, [], nil)
+        let pixels = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt32.self)
+        for index in 0..<(width * height) { pixels[index] = 0xC000_0000 | (UInt32(truncatingIfNeeded: index &* 2_654_435_761) >> 2) }
+        IOSurfaceUnlock(surface, [], nil)
+        var image: Unmanaged<CVPixelBuffer>?
+        CVPixelBufferCreateWithIOSurface(nil, surface, nil, &image)
+        let frame = try XCTUnwrap(image?.takeRetainedValue())
+
+        let bridge = RemoteWindowProxyHub.GlobalSurfaceBridge()
+        let copied = try XCTUnwrap(bridge.copyToGlobalSurface(image: frame, context: CIContext(), avoiding: [0]))
+        XCTAssertNotEqual(copied.slot, 0)
+        XCTAssertEqual(copied.pixelFormat, kCVPixelFormatType_ARGB2101010LEPacked)
+        XCTAssertNotEqual(copied.surfaceID, IOSurfaceGetID(surface))
+        let found = try XCTUnwrap(IOSurfaceLookup(copied.surfaceID))
+        IOSurfaceLock(found, .readOnly, nil)
+        defer { IOSurfaceUnlock(found, .readOnly, nil) }
+        let result = IOSurfaceGetBaseAddress(found)
+        for row in stride(from: 0, to: height, by: 97) {
+            XCTAssertEqual(memcmp(result + row * IOSurfaceGetBytesPerRow(found), UnsafeRawPointer(pixels) + row * width * 4, width * 4), 0)
+        }
     }
 
     /// 代理卡住、一直不回执：在途记录超时作废，主程序不会永远停在「没有名额」。
