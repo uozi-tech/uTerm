@@ -583,8 +583,8 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         lock.withLock {
             guard case .active(let sid, _, let stripBytes, _, _) = state,
                   item.totalBytes > 0, UInt64(item.totalBytes) <= RemoteRDMAGeometry.maxFrameBytesMultiMR else { return nil }
-            // 双缓冲 slot 0/1 乒乓交替；每个槽位累积自己没收到的脏条带。
-            var tracker = slotTrackers[item.channel] ?? RemoteRDMASlotTracker(singleSlot: false)
+            // 几个槽位轮着用；每个槽位累积自己没收到的脏条带。
+            var tracker = slotTrackers[item.channel] ?? RemoteRDMASlotTracker()
             if forceFull { tracker.reset() }
             let (slot, sendMask) = tracker.nextSend(
                 width: item.width, height: item.height, bytesPerRow: item.bytesPerRow,
@@ -678,7 +678,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                         id: prepared.sessionID, surface: item.surfaceBox, header: prepared.header)
                     if result.needsFullFrame, let full = self.prepareFrame(item, rawMask: 0, forceFull: true) {
                         // 接收端给这一槽建了新 surface、没交出这帧：同一张画面立刻按全帧补发一次。
-                        // 记账已重置，两个槽位下一次用到时都会发全帧。
+                        // 记账已重置，各槽位下一次用到时都会发全帧。
                         result = try await self.bridge.rdmaSendFrame(
                             id: full.sessionID, surface: item.surfaceBox, header: full.header)
                     }

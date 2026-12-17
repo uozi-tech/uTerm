@@ -173,12 +173,17 @@ func rdmaCloseSession(_ sessionID: String)
   对端按「宣告间隔 × 3 + 250 ms」判死：空闲约 3.25 s，推流约 0.55 s。间隔变了立刻发一个，免得对端按旧的短间隔误判。
   判死后主控端的 `receive_frame`、被控端的 `receive_input`（被控端常驻的活性监听）报 ETIMEDOUT，Swift 侧拆除并发 78。
 - **画面正确性**：
-  - 双槽各自累积没收到的脏条带。
+  - 三个槽位轮着写，各自累积没收到的脏条带（独立窗口直接显示接收表面：一块正显示、一块等上屏、一块在收；接收端撞上在用的会换备用表面）。
   - 被新帧顶掉的那帧，脏区并进新帧。
   - 接收端新建 surface（首次、换尺寸、池满淘汰）时，收到全帧之前不交给 App，ACK 里要求发全帧，发送端重置记账并立即按全帧补发。
   - App 还在用的 surface（`IOSurfaceIsInUse`，CVPixelBuffer / 图层会递增 use count）不往上写：换一块，拷入旧内容后再收。
     这一点依赖 CVPixelBuffer 跨进程递增 use count，要在真机上确认。
   - 不再设 `IOSurfaceIsGlobal`。
+  - 独立窗口零拷贝（2026-12-17）：收画面的表面经 mach port 交给代理进程（`WindowProxySurfacePort`，辅助程序起代理时用继承端口牵线，
+    一块表面只交一次，之后每帧只发编号），代理把它直接设成图层内容。真代理进程喂 4608×2400、每秒 110 帧、60 Hz 屏，从屏幕上读帧号：
+    给出到看见 p50 37.9 → 21.4 ms，不漏刷新，画面逐像素一致。窗口比画面小时仍走 Metal 缩小（约 45 ms）。
+  - 试过、没做：让被控端按主控端的刷新节拍发帧。画面不再排队之后，系统每次刷新本来就取最新一帧；模拟里对齐反而多 2 ms、
+    余量小时还漏帧。主控端的刷新相位仍随 QP0 PING 送到被控端（`uterm_rdma_session_get_peer_vblank`），目前没人用。
 - **对端数值校验**：TCP 上来的 offer / 批量请求在 `RemoteRDMAPeerCheck` 一处校验。QP0 上的帧头、LZ4 条目、端点由 C 层校验：
   `frame_begin_is_valid`、LZ4 条目的落点与长度不超出帧、`peer_endpoint_is_valid`。
 - **QP2**：两端都用 pread / pwrite，不再 mmap，所以文件被截断时只会报错，不会 SIGBUS。第一块数据 / 第一个 ACK 要在 3 s 内到。

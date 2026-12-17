@@ -58,6 +58,8 @@ nonisolated enum WindowProxyWire {
         /// 一帧 `frameSurface` 已用完（GPU 读完源表面，或被更新的帧顶替、不会再读）：载荷是该帧头里的
         /// `generation`（4 字节小端）。主程序据此复用自己的表面、放行下一帧（见 `WindowProxyFrameFlow`）。
         case frameDone = 0x1A
+        /// 这一帧的表面代理手里没有（载荷同 `frameDone`）：主程序重新投一次表面、重发这一帧。
+        case surfaceMissing = 0x1B
     }
 
     static let headerBytes = 12

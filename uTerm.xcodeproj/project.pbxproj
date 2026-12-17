@@ -591,6 +591,13 @@
 			);
 			target = 85D6BEEE2FBC4E7E00FC90D8 /* uTerm */;
 		};
+		5750524F585900000000000E /* Exceptions for "uTermWindowProxy" folder in "uTermShellAgent" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				WindowProxySurfacePort.swift,
+			);
+			target = 5348454C4C00000000000004 /* uTermShellAgent */;
+		};
 		484F4C4445520000000000D1 /* Exceptions for "uTermHolder" folder in "uTermMobile" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -839,6 +846,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				5750524F5859000000000002 /* Exceptions for "uTermWindowProxy" folder in "uTerm" target */,
+				5750524F585900000000000E /* Exceptions for "uTermWindowProxy" folder in "uTermShellAgent" target */,
 			);
 			path = uTermWindowProxy;
 			sourceTree = "<group>";

@@ -28,6 +28,8 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         return queue
     }()
     private let log = Logger(subsystem: "com.uozi.uTerm", category: "shell-agent")
+    private let surfaceShareQueue = DispatchQueue(label: "com.uozi.uTerm.ShellAgent.surfaces", qos: .userInteractive)
+    private let proxySurfacePorts = WindowProxySurfacePorts()
     private let connectionLock = NSLock()
     private var connectionIDs: [ObjectIdentifier: UUID] = [:]
 
@@ -458,6 +460,9 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 // 代理进程只画画面、转发键鼠给主程序：不装事件钩子、不用辅助功能、不录屏、不连网，用不到 uTerm 的任何
                 // 隐私授权。不放弃责任的话它（以及从用户可写的缓存目录里执行的东西）会继承 uTerm 的屏幕录制等授权。
                 Self.disclaimResponsibility(&attributes)
+                // 给代理一个发送权，它启动后把自己收画面表面的端口交回来。
+                let rendezvous = WindowProxySurfacePort.makePort()
+                let canShareSurfaces = rendezvous.map { WindowProxySurfacePort.setInheritedPort($0, on: &attributes) } ?? false
 
                 let args = [executable, "--app", appName, "--mac", macName]
                 let cArgs = args.map { strdup($0) } + [nil]
@@ -472,15 +477,28 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 let rc = posix_spawn(&pid, executable, &actions, &attributes, cArgs, cEnv)
                 close(childFD)
                 guard rc == 0 else {
+                    if let rendezvous { WindowProxySurfacePort.destroyPort(rendezvous) }
                     close(parentFD)
                     reply(nil, 0, "posix_spawn failed: \(String(cString: strerror(rc)))")
                     return
+                }
+                if let rendezvous, canShareSurfaces {
+                    self.proxySurfacePorts.expect(pid: pid, on: rendezvous)
+                } else if let rendezvous {
+                    WindowProxySurfacePort.destroyPort(rendezvous)
                 }
                 self.log.notice("起独立窗口代理进程 pid=\(pid) app=\(appName, privacy: .public) mac=\(macName, privacy: .public)")
                 reply(FileHandle(fileDescriptor: parentFD, closeOnDealloc: true), pid, nil)
             } catch {
                 reply(nil, 0, error.localizedDescription)
             }
+        }
+    }
+
+    func shareSurfaceWithWindowProxy(pid: Int32, surface: IOSurface, reply: @escaping @Sendable (Bool) -> Void) {
+        let box = LocalRDMASurfaceBox(surface: surface)
+        surfaceShareQueue.async { [proxySurfacePorts] in
+            reply(proxySurfacePorts.send(unsafeBitCast(box.surface, to: IOSurfaceRef.self), to: pid))
         }
     }
 
@@ -849,4 +867,40 @@ nonisolated private struct AgentError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+/// 各代理进程收画面表面的端口。
+private nonisolated final class WindowProxySurfacePorts: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var ports: [pid_t: mach_port_t] = [:]
+    /// 刚起、还没把端口交回来的。
+    private var starting: Set<pid_t> = []
+
+    /// 等代理把它的端口交回来，收到或超时后放掉 `rendezvous`。
+    func expect(pid: pid_t, on rendezvous: mach_port_t) {
+        condition.withLock { _ = starting.insert(pid) }
+        Thread.detachNewThread { [self] in
+            let port = WindowProxySurfacePort.receive(on: rendezvous, timeoutMillis: 20_000)
+            WindowProxySurfacePort.destroyPort(rendezvous)
+            condition.withLock {
+                starting.remove(pid)
+                if let old = ports.removeValue(forKey: pid) { mach_port_deallocate(mach_task_self_, old) }
+                ports[pid] = port
+                condition.broadcast()
+            }
+        }
+    }
+
+    func send(_ surface: IOSurfaceRef, to pid: pid_t) -> Bool {
+        condition.withLock {
+            let deadline = Date().addingTimeInterval(2)
+            while ports[pid] == nil, starting.contains(pid), condition.wait(until: deadline) {}
+            guard let port = ports[pid] else { return false }
+            if WindowProxySurfacePort.send(surface, to: port, timeoutMillis: 200) { return true }
+            // 代理已经退出（或卡死、端口排满了）。
+            ports[pid] = nil
+            mach_port_deallocate(mach_task_self_, port)
+            return false
+        }
+    }
 }

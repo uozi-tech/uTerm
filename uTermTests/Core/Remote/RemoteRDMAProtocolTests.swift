@@ -83,37 +83,31 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertEqual(fullMask, RemoteRDMAGeometry.fullMask(stripCount: 15))
     }
 
-    func test_double_buffer_slot_tracker_accumulates_dirty_strips_without_stale_regions() {
+    /// 三个槽位轮着写：每个槽位轮到时要带上它错过的那两帧的脏条带，不然画面里留着旧内容。
+    func test_slot_tracker_resends_what_each_slot_missed() {
         var tracker = RemoteRDMASlotTracker()
-        let strip = 1_048_576
-        let bpr = 2400 * 4
-        let total = bpr * 1600
+        let strip = 1_048_576, bpr = 2400 * 4
         let full = RemoteRDMAGeometry.fullMask(stripCount: 15)
-
-        // Frame 1 -> slot 0 全帧
-        let f1 = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: bpr, totalBytes: total, dirtyMask: full, stripBytes: strip)
-        XCTAssertEqual(f1.slot, 0)
-        XCTAssertEqual(f1.mask, full)
-
-        // Frame 2 (dirty bit 2) -> slot 1 首次写入必须全帧，同时把 bit 2 记账到 slot 0
-        let f2 = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: bpr, totalBytes: total, dirtyMask: 1 << 2, stripBytes: strip)
-        XCTAssertEqual(f2.slot, 1)
-        XCTAssertEqual(f2.mask, full)
-
-        // Frame 3 (dirty bit 5) -> slot 0 必须同时带上 Frame 2 的 bit 2 和 Frame 3 的 bit 5
-        let f3 = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: bpr, totalBytes: total, dirtyMask: 1 << 5, stripBytes: strip)
-        XCTAssertEqual(f3.slot, 0)
-        XCTAssertEqual(f3.mask, (1 << 2) | (1 << 5))
-
-        // Frame 4 (dirty bit 5) -> slot 1 只需要 bit 5
-        let f4 = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: bpr, totalBytes: total, dirtyMask: 1 << 5, stripBytes: strip)
-        XCTAssertEqual(f4.slot, 1)
-        XCTAssertEqual(f4.mask, 1 << 5)
-
-        // 尺寸变化 -> 两个槽位同时重置回全帧
-        let f5 = tracker.nextSend(width: 1200, height: 800, bytesPerRow: 1200 * 4, totalBytes: 1200 * 800 * 4, dirtyMask: 1, stripBytes: strip)
-        XCTAssertEqual(f5.slot, 0)
-        XCTAssertEqual(f5.mask, RemoteRDMAGeometry.fullMask(stripCount: 4))
+        func next(_ dirty: UInt64) -> (slot: UInt32, mask: UInt64) {
+            tracker.nextSend(width: 2400, height: 1600, bytesPerRow: bpr, totalBytes: bpr * 1600, dirtyMask: dirty, stripBytes: strip)
+        }
+        for slot in 0..<3 {
+            let first = next(1 << 2)
+            XCTAssertEqual(first.slot, UInt32(slot))
+            XCTAssertEqual(first.mask, full, "每个槽位第一次写必须全帧")
+        }
+        let fourth = next(1 << 5)
+        XCTAssertEqual(fourth.slot, 0)
+        XCTAssertEqual(fourth.mask, (1 << 2) | (1 << 5))
+        let fifth = next(1 << 7)
+        XCTAssertEqual(fifth.slot, 1)
+        XCTAssertEqual(fifth.mask, (1 << 2) | (1 << 5) | (1 << 7))
+        // 尺寸变化：所有槽位重新发全帧，掩码不带旧尺寸的位。
+        let small = RemoteRDMAGeometry.fullMask(stripCount: 4)
+        for _ in 0..<3 {
+            XCTAssertEqual(tracker.nextSend(width: 1200, height: 800, bytesPerRow: 1200 * 4, totalBytes: 1200 * 800 * 4,
+                                            dirtyMask: 1, stripBytes: strip).mask, small)
+        }
     }
 
     func test_end_to_end_rdma_negotiation_zero_codec_delivery_and_hevc_hot_fallback() async throws {
@@ -493,19 +487,7 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertEqual(try LocalRDMASendResult.decodeWire(needsFull.encodeWire()), needsFull)
         XCTAssertEqual(try LocalRDMASendResult.decodeWire(resBin.prefix(12)), res)
 
-        // 2) 单槽位持久纹理脏条带追踪：消除双缓冲 2× 重复传带宽税
-        var tracker = RemoteRDMASlotTracker(singleSlot: true)
-        let first = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: 9600, totalBytes: 15_360_000, dirtyMask: 0b0010)
-        XCTAssertEqual(first.slot, 0)
-        XCTAssertEqual(first.mask, RemoteRDMAGeometry.fullMask(stripCount: 15), "首帧应传全屏")
-        let second = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: 9600, totalBytes: 15_360_000, dirtyMask: 0b0010)
-        XCTAssertEqual(second.slot, 0)
-        XCTAssertEqual(second.mask, 0b0010, "单槽位仅发本帧脏条带")
-        let third = tracker.nextSend(width: 2400, height: 1600, bytesPerRow: 9600, totalBytes: 15_360_000, dirtyMask: 0b1000)
-        XCTAssertEqual(third.slot, 0)
-        XCTAssertEqual(third.mask, 0b1000, "不再重发上一帧的 0b0010 条带（省 50% 局部更新带宽）")
-
-        // 3) CAMetalLayer 原生支持 8-bit BGRA 与 10-bit Display P3 'l10r'，拒绝 4:2:0 以便回退 AVSampleBufferDisplayLayer
+        // 2) CAMetalLayer 原生支持 8-bit BGRA 与 10-bit Display P3 'l10r'，拒绝 4:2:0 以便回退 AVSampleBufferDisplayLayer
         XCTAssertEqual(RemoteDesktopMetalPresenter.metalPixelFormat(for: kCVPixelFormatType_32BGRA), .bgra8Unorm)
         XCTAssertEqual(RemoteDesktopMetalPresenter.metalPixelFormat(for: kCVPixelFormatType_ARGB2101010LEPacked), .bgr10a2Unorm)
         XCTAssertNil(RemoteDesktopMetalPresenter.metalPixelFormat(for: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))

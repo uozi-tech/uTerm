@@ -113,6 +113,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             presenter.setFrameConsumedHandler { [weak self] generation in
                 self?.send(kind: .frameDone, windowID: windowID, payload: WindowProxyWire.encodeGeneration(generation))
             }
+            presenter.setSurfaceMissingHandler { [weak self] generation in
+                self?.send(kind: .surfaceMissing, windowID: windowID, payload: WindowProxyWire.encodeGeneration(generation))
+            }
             let early = presentersLock.withLock { presenters -> WindowProxyWire.SurfaceFrameHeader? in
                 presenters[windowID] = presenter
                 return earlyFrames.value.removeValue(forKey: windowID)
@@ -1069,8 +1072,9 @@ final class ProxyCanvasView: NSView {
         pictureLayer.masksToBounds = true
         pictureLayer.isGeometryFlipped = true
         root.addSublayer(pictureLayer)
-        if let metalLayer = presenter?.layer {
-            pictureLayer.addSublayer(metalLayer)
+        if let presenter {
+            pictureLayer.addSublayer(presenter.layer)
+            pictureLayer.addSublayer(presenter.directLayer)
         }
 
         setupPlaceholder(title: initialTitle)
@@ -1328,9 +1332,11 @@ final class ProxyCanvasView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if pictureLayer.frame != targetPicture { pictureLayer.frame = targetPicture }
-        if let metalLayer = presenter?.layer {
-            if metalLayer.frame != videoRect { metalLayer.frame = videoRect }
-            if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
+        if let presenter {
+            for layer in [presenter.layer, presenter.directLayer] {
+                if layer.frame != videoRect { layer.frame = videoRect }
+                if layer.contentsScale != scale { layer.contentsScale = scale }
+            }
         }
         CATransaction.commit()
         if window != nil, videoWidth >= 16, videoHeight >= 16 {
@@ -1734,6 +1740,7 @@ private func runProxyApp() {
         exit(0)
     }
     holdShimInUseLock()
+    if !WindowProxySurfaceInbox.shared.start() { ProxyMetalPresenter.log.error("没拿到交接画面表面的端口，改走逐帧拷贝") }
     let appName = argValue("--app") ?? "Remote App"
     let macName = argValue("--mac") ?? "Mac"
     let app = NSApplication.shared

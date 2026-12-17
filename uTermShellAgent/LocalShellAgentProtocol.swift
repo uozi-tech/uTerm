@@ -93,6 +93,9 @@ nonisolated enum LocalShellAgent {
     /// 返回与代理进程直连的匿名内核 socketpair 控制端 `FileHandle` 及子进程 PID（无额外端口、主进程退出即自动清理）。
     func spawnWindowProxy(appName: String, macName: String,
                           reply: @escaping @Sendable (FileHandle?, Int32, String?) -> Void)
+    /// 把一块画面表面交给 `spawnWindowProxy` 起的代理进程（经 mach port，见 `WindowProxySurfacePort`）。
+    /// 回 true 时它已经排在代理的端口里，之后只发表面编号代理就认得。
+    func shareSurfaceWithWindowProxy(pid: Int32, surface: IOSurface, reply: @escaping @Sendable (Bool) -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。

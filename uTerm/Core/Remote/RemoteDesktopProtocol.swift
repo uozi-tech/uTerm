@@ -1668,59 +1668,38 @@ nonisolated enum RemoteRDMAGeometry {
     }
 }
 
-/// 发送端增量脏条带追踪器（支持单持久槽位直写与双缓冲 slot 0/1 两种模式）。
-///
-/// - `singleSlot == true`（搭配主控端 `CAMetalLayer` 即时 blit 到独立 drawable）：始终写入 `slot 0` 持久纹理，
-///   每条脏带只发送 1 遍，省掉双缓冲重复传 2 遍的 2× 带宽税与一半 MR 占用；因发送端严格等 `FRAME_ACK`
-///   且主控端独立 drawable 上屏，仍零撕裂。
-/// - `singleSlot == false`：在 slot 0 / slot 1 间交替并累积掩码（向后兼容旧行为）。
+/// 发送端的增量记账：画面在接收端几块表面（槽位）之间轮着写，每个槽位攒着自己没收到的脏条带，轮到它时一起发。
+/// 接收端认的槽位号最大到 `RDMA_MAX_SLOT`（3），所以最多四个。
 nonisolated struct RemoteRDMASlotTracker: Sendable {
-    let singleSlot: Bool
-    private var pending: (UInt64, UInt64) = (0, 0)
-    private var nextSlot: UInt32 = 0
+    /// 独立窗口直接显示收画面的表面：一块正显示、一块等着上屏、一块在收。两块不够，每帧都会撞上正显示的那块，
+    /// 接收端只好换备用表面、把没变的部分拷过去。
+    static let defaultSlotCount = 3
+
+    /// 每个槽位还没收到的脏条带。
+    private var pending: [UInt64]
+    private var nextSlot = 0
     private var lastShape: (width: Int, height: Int, bytesPerRow: Int, totalBytes: Int)?
 
-    init(singleSlot: Bool = false) {
-        self.singleSlot = singleSlot
+    init(slotCount: Int = defaultSlotCount) {
+        pending = Array(repeating: 0, count: max(1, slotCount))
     }
 
-    mutating func reset() {
-        pending = (0, 0)
-        nextSlot = 0
-        lastShape = nil
-    }
+    mutating func reset() { self = Self(slotCount: pending.count) }
 
     /// 登记一帧的尺寸与本帧脏掩码，返回本次应写入的目标槽位及该槽位实际必须传输的条带掩码。
     mutating func nextSend(width: Int, height: Int, bytesPerRow: Int, totalBytes: Int,
                            dirtyMask: UInt64, stripBytes: Int = RemoteRDMAGeometry.defaultStripBytes) -> (slot: UInt32, mask: UInt64) {
         let full = RemoteRDMAGeometry.fullMask(stripCount: RemoteRDMAGeometry.stripCount(totalBytes: totalBytes, stripBytes: stripBytes))
         let shape = (width: width, height: height, bytesPerRow: bytesPerRow, totalBytes: totalBytes)
-        if singleSlot {
-            if lastShape.map({ $0 != shape }) ?? true {
-                lastShape = shape
-                return (0, full)
-            }
-            let effective = (dirtyMask & full) == 0 ? full : (dirtyMask & full)
-            return (0, effective)
-        }
-        if lastShape.map({ $0 != shape }) ?? true {
-            lastShape = shape
-            pending = (full, full)
-        } else {
-            let effective = (dirtyMask & full) == 0 ? full : (dirtyMask & full)
-            pending.0 |= effective
-            pending.1 |= effective
-        }
+        let isNewShape = lastShape.map { $0 != shape } ?? true
+        lastShape = shape
+        let dirty = isNewShape || dirtyMask & full == 0 ? full : dirtyMask & full
+        for index in pending.indices { pending[index] |= dirty }
+        // 换了尺寸：旧尺寸留下的位可能超出新的条带数。
+        if isNewShape { pending = pending.map { _ in full } }
         let slot = nextSlot
-        nextSlot ^= 1
-        let mask: UInt64
-        if slot == 0 {
-            mask = pending.0
-            pending.0 = 0
-        } else {
-            mask = pending.1
-            pending.1 = 0
-        }
-        return (slot, mask == 0 ? full : mask)
+        nextSlot = (nextSlot + 1) % pending.count
+        defer { pending[slot] = 0 }
+        return (UInt32(slot), pending[slot])
     }
 }

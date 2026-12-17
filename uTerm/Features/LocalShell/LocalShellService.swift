@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import IOSurface
 import Observation
+import os
 
 /// 本机 shell 的入口：到辅助程序的 XPC 客户端，以及设置页用的健康检查。
 ///
@@ -357,6 +358,18 @@ nonisolated final class LocalShellAgentClient: LocalRDMABridgeClient, @unchecked
                 }
             }
         }
+    }
+
+    /// 把一块画面表面交给代理进程，等到有结果才返回（在出帧队列上调用，一块表面只投一次，约 0.1 ms）。
+    func shareSurfaceWithWindowProxy(pid: Int32, surface: LocalRDMASurfaceBox) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        let shared = OSAllocatedUnfairLock(initialState: false)
+        guard let agent = proxy(onError: { _ in done.signal() }) else { return false }
+        agent.shareSurfaceWithWindowProxy(pid: pid, surface: surface.surface) { ok in
+            shared.withLock { $0 = ok }
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 3) == .success && shared.withLock { $0 }
     }
 
     func rdmaBulkPrepareReceive(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64) async throws -> UInt64 {
