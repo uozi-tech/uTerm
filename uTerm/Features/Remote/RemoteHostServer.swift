@@ -354,7 +354,7 @@ final class RemoteHostServer {
     // MARK: - 雷电 RDMA：本机只有一路，交给哪条连接
 
     /// 协商失败、通道被拆之后隔多久再试。次数用完就不再自己试，等端口重新连上（插线）或有新连接来。
-    nonisolated static let rdmaRetryDelays: [Duration] = [.seconds(2), .seconds(6), .seconds(15)]
+    nonisolated static let rdmaRetryDelays: [Duration] = [.milliseconds(500), .seconds(2), .seconds(6), .seconds(15)]
     /// 网卡链路一变之后隔多久查端口：插上雷电线后端口要几秒才从 DOWN 变 ACTIVE。
     nonisolated static let rdmaPortCheckDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
     /// 有连接等着用 RDMA、本机开着 RDMA 端口却没连上时的兜底复查（链路事件漏了也能恢复）：有人开着屏幕时勤一点。
@@ -445,6 +445,8 @@ final class RemoteHostServer {
         }
         rdmaActivatedAt = nil
         scheduleRDMAPortChecks(after: [.milliseconds(500)])
+        // 让给了别的连接（或已经有连接在协商）：没什么可重试的，别白白用掉一次退避——不然之后真断时第一次就要等更久。
+        guard !connections.values.contains(where: \.holdsRDMA) else { return }
         guard isRunning, rdmaRetryTask == nil, rdmaRetryAttempts < Self.rdmaRetryDelays.count else { return }
         let delay = Self.rdmaRetryDelays[rdmaRetryAttempts]
         rdmaRetryAttempts += 1

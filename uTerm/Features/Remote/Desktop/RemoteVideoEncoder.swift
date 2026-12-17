@@ -237,8 +237,10 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
     static func effectiveExpectedFrameRate(_ frameRate: Int, width: Int, height: Int, clampMain10: Bool) -> Int {
         let positive = max(1, frameRate)
         guard clampMain10 else { return positive }
-        let pixels = max(1, width * height)
-        let cap = max(30, main10LowLatencyMaxPixelRate / pixels)
+        // 编码器按 16 对齐后的尺寸算，而且到线就算超：3840×2160@60 正好等于上限，整帧全丢、看的那端一直没画面；
+        // 2852×1604 按裸尺寸算能写 108，实际只能写 107（2026-12-17 M3 Ultra、M5 Pro 实测）。
+        let pixels = max(1, ((width + 15) & ~15) * ((height + 15) & ~15))
+        let cap = max(30, (main10LowLatencyMaxPixelRate - 1) / pixels)
         return min(positive, cap)
     }
 

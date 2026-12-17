@@ -235,8 +235,8 @@ static void test_receiver_pool_overflow_forces_full_frame(void) {
     fill_surface(src, 1, 0, 64 * 64 * 4);
     UTermRDMAFrameSendResult res;
     uint32_t seq = 1;
-    // 25 路 × 2 槽 = 50 > 池子 40 格：最早的格子会被淘汰。
-    for (uint32_t ch = 0; ch < 25; ch++) {
+    // 50 路 × 2 槽 = 100 > 池子 84 格：小画面没登记 MR，最早的会被放掉腾格子。
+    for (uint32_t ch = 0; ch < 50; ch++) {
         for (uint32_t slot = 0; slot < 2; slot++) {
             CHECK_EQ(send_frame(&pr, src, ch, slot, seq++, UINT64_MAX, &res), 0);
             UTermRDMAFrameReceiveResult f;
@@ -250,11 +250,9 @@ static void test_receiver_pool_overflow_forces_full_frame(void) {
     UTermRDMAFrameReceiveResult f;
     CHECK_EQ(recv_frame(&pr, 1000, &f), 1);
     if (f.surface) CFRelease(f.surface);
-    // 把它挤出池子，再发局部帧：必须要求全帧、不交付。
-    for (uint32_t ch = 100; ch < 140; ch++) {
-        CHECK_EQ(send_frame(&pr, src, ch, 0, seq++, UINT64_MAX, &res), 0);
-        if (recv_frame(&pr, 1000, &f) == 1 && f.surface) CFRelease(f.surface);
-    }
+    // 换成小尺寸再换回来：拿回的是备用块，内容早过时了。这时发局部帧必须要求全帧、不交付。
+    CHECK_EQ(send_frame(&pr, src, 0, 0, seq++, UINT64_MAX, &res), 0);
+    if (recv_frame(&pr, 1000, &f) == 1 && f.surface) CFRelease(f.surface);
     CHECK_EQ(send_frame(&pr, big, 0, 0, seq++, 0x1, &res), 0);
     CHECK(res.flags & UTERM_RDMA_SEND_NEEDS_FULL_FRAME);
     CHECK_EQ(recv_frame(&pr, 100, &f), 0);
@@ -296,6 +294,71 @@ static void test_busy_surface_is_not_overwritten(void) {
     CFRelease(held.surface);
     CFRelease(snapshot);
     CFRelease(src);
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+/// App 一直攥着画面时接收端要反复换块：备用的轮着用，不注销、也不越换越多。
+/// 注销后再登记会重用登记号，真驱动随即打断整条通道（刚接上 RDMA 约 1 s 就掉回 HEVC 6 s 的原因，2026-12-17）。
+static void test_surface_swaps_never_recycle_registrations(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    IOSurfaceRef src = make_surface(1024, 1024);
+    fill_surface(src, 3, 0, 4u << 20);
+    UTermRDMAFrameSendResult res;
+    UTermRDMAFrameReceiveResult held = {0};
+    int settled = 0;
+    for (uint32_t seq = 1; seq <= 40; seq++) {
+        fill_surface(src, (uint8_t)seq, (seq % 4) * (1u << 20), 1u << 20);
+        CHECK_EQ(send_frame(&pr, src, 1, seq % 2, seq, seq <= 2 ? UINT64_MAX : 0xF, &res), 0);
+        UTermRDMAFrameReceiveResult f;
+        CHECK_EQ(recv_frame(&pr, 1000, &f), 1);
+        if (!f.surface) break;
+        CHECK(surface_matches(f.surface, src, 4u << 20));
+        // 显示着这一块，直到下一块上屏。
+        IOSurfaceIncrementUseCount(f.surface);
+        if (held.surface) {
+            IOSurfaceDecrementUseCount(held.surface);
+            CFRelease(held.surface);
+        }
+        held = f;
+        if (seq == 10) settled = fake_live_mr_count();
+    }
+    CHECK_EQ(fake_live_mr_count(), settled); // 头几帧之后不再登记新的
+    if (held.surface) {
+        IOSurfaceDecrementUseCount(held.surface);
+        CFRelease(held.surface);
+    }
+    CFRelease(src);
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+/// 窗口一直拖着改尺寸：两端每个尺寸都是新 surface。登记名额用光之前照常收发，用光时这一帧明确失败
+/// （上层换一条新会话），绝不靠注销旧的腾位置。
+static void test_endless_resizing_exhausts_cleanly_without_recycling(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    UTermRDMAFrameSendResult res;
+    uint32_t seq = 1;
+    int delivered = 0, rc = 0;
+    for (uint32_t step = 0; step < 120 && rc == 0; step++) {
+        IOSurfaceRef src = make_surface(1024, 512 + step * 8);
+        UTermRDMAFrameSendParams p = params_for(src, 1, 0, seq++, UINT64_MAX);
+        char err[128] = {0};
+        rc = uterm_rdma_session_send_surface(pr.host, src, &p, &res, err, sizeof(err));
+        if (rc == 0) {
+            UTermRDMAFrameReceiveResult f;
+            if (recv_frame(&pr, 1000, &f) == 1 && f.surface) {
+                CHECK(surface_matches(f.surface, src, p.total_bytes));
+                CFRelease(f.surface);
+                delivered++;
+            }
+        }
+        CFRelease(src);
+    }
+    CHECK(delivered >= 20);
+    CHECK(rc < 0);
     close_pair(&pr);
     check_clean_fabric();
 }
@@ -1038,6 +1101,8 @@ int main(int argc, char **argv) {
         {"qp_quota_and_strict_port", test_qp_quota_and_strict_port},
         {"concurrent_rtt_input_and_frames", test_concurrent_rtt_input_and_frames},
         {"heartbeat_keeps_idle_link_alive", test_heartbeat_keeps_idle_link_alive},
+        {"surface_swaps_never_recycle_registrations", test_surface_swaps_never_recycle_registrations},
+        {"endless_resizing_exhausts_cleanly", test_endless_resizing_exhausts_cleanly_without_recycling},
         {"heartbeat_detects_unplug", test_heartbeat_detects_unplug},
         {"unplug_while_sending_input", test_unplug_while_sending_input_fails_session_without_crashing},
         {"unplug_while_streaming", test_unplug_while_streaming_fails_frame_without_crashing},

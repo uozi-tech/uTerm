@@ -21,6 +21,12 @@ nonisolated enum RemoteStreamScale: Int, Comparable, CaseIterable, Sendable {
         }
     }
 
+    /// 由编码宽度认出是哪一档（换档途中完成的帧来自旧编码器）。
+    init(encodedWidth: Int, of fullWidth: Int) {
+        let ratio = Double(encodedWidth) / Double(max(1, fullWidth))
+        self = Self.allCases.min { abs($0.factor - ratio) < abs($1.factor - ratio) } ?? .full
+    }
+
     /// 全尺寸 `width`×`height` 按这一档缩后的编码尺寸：宽高同比例缩、取偶数（4:2:0 的色度要成对）。
     func size(width: Int, height: Int) -> (width: Int, height: Int) {
         guard self != .full else { return (width, height) }
@@ -132,5 +138,56 @@ nonisolated struct RemoteStreamScaleSelector: Equatable, Sendable {
         // 升了一档还想再升：重新计时。
         upgradeSince = next < wanted ? now : nil
         return true
+    }
+}
+
+/// 硬件编码器跟不跟得上：跟不上时画面在动就按小一档的尺寸编，停下来由旁路精修补回全尺寸。
+///
+/// 低延迟码控的编码器是串行的，多排几帧只会多等（2026-12-17 实测，画面在动）：4608×2592 在 M3 Ultra 上一帧
+/// 28 ms、M5 Pro 上 22 ms，内网带宽再宽也只有 34 / 40 fps；缩到 2/3 是 13 / 10 ms，跑满 60 fps。
+nonisolated struct RemoteEncoderThroughput: Equatable, Sendable {
+    /// 按 60 fps 要求。开到 120 Hz 的流不为了凑 120 去牺牲清晰度。
+    static let targetFrameRate = 60
+    /// 一帧的编码时间超过帧间隔这么多倍才算跟不上。
+    static let sustainMargin = 1.15
+    /// 变化面积小于它的帧（光标、打字）编得快、也不要紧，不参与估计，也不算在动。
+    static let minimumChange = 0.02
+    static let motionWindowNanos: UInt64 = 400_000_000
+    static let motionMinimumFrames = 10
+    private static let sampleLimit = 15
+    private static let minimumSamples = 5
+
+    /// 折算成全尺寸的单帧编码时间（纳秒）。
+    private var samples: [Double] = []
+    private var lastFinish: UInt64 = 0
+    private var captures: [UInt64] = []
+
+    /// 主流编完一帧。排队等前一帧的时间不算在内。
+    mutating func record(submitted: UInt64, finished: UInt64, change: Double?, scale: RemoteStreamScale) {
+        let start = max(submitted, lastFinish)
+        lastFinish = max(finished, lastFinish)
+        guard (change ?? 1) >= Self.minimumChange, finished > start else { return }
+        samples.append(Double(finished - start) / (scale.factor * scale.factor))
+        if samples.count > Self.sampleLimit { samples.removeFirst() }
+    }
+
+    mutating func noteCapture(now: UInt64, change: Double?) {
+        if (change ?? 1) >= Self.minimumChange { captures.append(now) }
+        captures.removeAll { now &- $0 > Self.motionWindowNanos }
+    }
+
+    /// 折算成全尺寸后一帧要编多久；样本不够时 nil。
+    var fullSizeNanos: Double? {
+        guard samples.count >= Self.minimumSamples else { return nil }
+        return samples.sorted()[samples.count / 2]
+    }
+
+    /// 眼下该用哪一档。没在动、还不知道编得多快时用全尺寸。
+    func wanted(frameRateLimit: Int) -> RemoteStreamScale {
+        guard captures.count >= Self.motionMinimumFrames, let fullSizeNanos else { return .full }
+        let budget = 1e9 / Double(max(1, min(Self.targetFrameRate, frameRateLimit))) * Self.sustainMargin
+        return RemoteStreamScale.allCases.reversed().first { scale in
+            fullSizeNanos * scale.factor * scale.factor <= budget
+        } ?? .half
     }
 }

@@ -380,6 +380,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 窄链路降分辨率：主流按几分之一的尺寸编（见 `RemoteStreamScalePolicy`）。只在直连按发送节奏估容量时动；
     /// 采集尺寸不变，送编码前用 `scaler` 缩。旁路精修照旧全尺寸。
     private var scaleSelector = RemoteStreamScaleSelector()
+    /// 内网上瓶颈常是编码器：跟不上时同样走降档（见 `updateLocalStreamScale`）。
+    private var encoderThroughput = RemoteEncoderThroughput()
     /// 最近的采集 / 送出帧数（每份链路状态记一次），判断主流是不是在挨饿（见 `RemoteStreamScalePolicy.starved`）。
     private var frameCountSamples: [(nanos: UInt64, captured: Int, sent: Int)] = []
     private var scaler: RemoteFastFrameScaler?
@@ -835,6 +837,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         lastFrameViaRDMA = false
         syncTransportBacklog()
         let now = DispatchTime.now().uptimeNanoseconds
+        updateLocalStreamScale(frame, now: now)
         let echoFastTrack = isInteractiveKeyEcho(frame, now: now)
         let (submit, congested) = pacer.offer(frame, now: now, interactiveEcho: echoFastTrack)
         if video == nil, path.isInternet,
@@ -1345,6 +1348,24 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         if scaleSelector.update(wanted, now: now) { pendingScale = (scaleSelector.current, previous) }
     }
 
+    /// 内网（含没有雷电时的 Wi-Fi）：带宽够、编码器跟不上时降一档保 60 fps。画面停下来旁路精修补全尺寸，
+    /// 停够 `RemoteStreamScaleSelector.upgradeHoldNanos` 主流也升回去。
+    private func updateLocalStreamScale(_ frame: RemoteCapturedFrame, now: UInt64) {
+        guard !path.isInternet else { return }
+        encoderThroughput.noteCapture(now: now, change: frame.change)
+        let wanted = encoderThroughput.wanted(frameRateLimit: effectiveEncoderFrameRateLimit(now: now))
+        let previous = pendingScale?.from ?? scaleSelector.current
+        if scaleSelector.update(wanted, now: now) {
+            pendingScale = (scaleSelector.current, previous)
+            if let nanos = encoderThroughput.fullSizeNanos {
+                let chosen = Self.label(scaleSelector.current)
+                AppLogger.info(String(format: "远程桌面：编码器全尺寸一帧约 %.0f ms，改按%@编", nanos / 1e6, chosen),
+                               category: RemoteLog.category)
+            }
+        }
+        applyPendingScale()
+    }
+
     /// 选好的档等在途回到链路容得下的量再换：换尺寸的关键帧排在一堆没发完的旧帧后面，只会让看的那端干等（带宽
     /// 骤降那一刻在途还积着骤降前的约 768 KB，1 Mbps 上要发 6 秒，2026-11-09 A/B 满屏最长卡顿 7 s）。在途上限
     /// 按链路节奏算（见 `updateInflightLimits`），骤降后马上缩到零点几秒的量；超出的旧帧到点会被放弃，等不了太久。
@@ -1768,6 +1789,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                     if !refine {
                         let emittedNow = DispatchTime.now().uptimeNanoseconds
                         self.consecutiveEncoderDrops = 0
+                        self.encoderThroughput.record(submitted: submitted, finished: submitted &+ encodeNanos, change: frame.change,
+                                                      scale: RemoteStreamScale(encodedWidth: encodedSize.width, of: self.width))
                         self.encoderFrameRateEstimate.record(now: emittedNow)
                         if self.path.isInternet, self.video == nil,
                            self.encoderDropBackoffUntilNanos > 0, emittedNow >= self.encoderDropBackoffUntilNanos {

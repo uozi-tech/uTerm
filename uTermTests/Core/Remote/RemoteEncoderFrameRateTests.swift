@@ -1,3 +1,4 @@
+import CoreVideo
 import XCTest
 @testable import uTerm
 
@@ -115,5 +116,41 @@ final class RemoteEncoderFrameRateTests: XCTestCase {
         XCTAssertEqual(next?.1, 4)
         XCTAssertEqual(pacer.encoderInflight, 2)
         XCTAssertEqual(pacer.inflight.count, 3)
+    }
+
+    // MARK: - 10-bit 低延迟模式的声明帧率上限
+
+    /// 编码器按 16 对齐后的尺寸核像素率，到线就整帧全丢。4K@60 正好到线。
+    func test_declared_rate_stays_below_the_level_limit_after_alignment() {
+        func declared(_ width: Int, _ height: Int, _ rate: Int) -> Int {
+            RemoteVideoEncoder.effectiveExpectedFrameRate(rate, width: width, height: height, clampMain10: true)
+        }
+        XCTAssertEqual(declared(3840, 2160, 60), 59)
+        XCTAssertEqual(declared(2852, 1604, 120), 107)
+        XCTAssertEqual(declared(1920, 1080, 60), 60)
+        XCTAssertEqual(RemoteVideoEncoder.effectiveExpectedFrameRate(60, width: 3840, height: 2160, clampMain10: false), 60)
+    }
+
+    /// 真编几帧 4K：10-bit 低延迟主流必须出得来画面（修之前 60 帧全丢，远程看 4K 屏一直没有画面）。
+    func test_4k_ten_bit_stream_actually_produces_frames() async throws {
+        let encoder: RemoteVideoEncoder
+        do {
+            encoder = try RemoteVideoEncoder(codec: .hevc, width: 3840, height: 2160, bitrate: 40_000_000, frameRate: 60, tenBit: true)
+        } catch { throw XCTSkip("这台机器没有 HEVC 硬编：\(error)") }
+        try XCTSkipUnless(encoder.isLowLatency)
+        var created: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 3840, 2160, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &created)
+        let image = try XCTUnwrap(created)
+        var delivered = 0
+        for index in 0..<5 {
+            let bytes: Int? = await withCheckedContinuation { continuation in
+                encoder.encode(image, presentationNanos: UInt64(index + 1) * 16_666_667, forceKeyframe: index == 0, refine: false) { result in
+                    if case .success(let frame) = result { continuation.resume(returning: frame.data.count) } else { continuation.resume(returning: nil) }
+                }
+            }
+            if bytes != nil { delivered += 1 }
+        }
+        XCTAssertGreaterThanOrEqual(delivered, 1)
     }
 }

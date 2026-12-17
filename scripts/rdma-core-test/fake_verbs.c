@@ -23,6 +23,7 @@ enum {
     FAKE_RQ_CAP = 256,
     FAKE_MAX_QP_PER_DEV = 3,
     FAKE_MAX_MR_BYTES = 0xfa0000,
+    FAKE_MR_SLOTS = 256,
 };
 
 _Atomic(void *) fake_doorbell_page;
@@ -37,10 +38,16 @@ typedef struct FakeDevice {
     int index;
     int qp_count;
     union ibv_gid gid;
+    // MR 登记号：空闲的（栈）、在 QP 活着时注销过的。
+    int free_slots[FAKE_MR_SLOTS];
+    int free_slot_count;
+    int next_slot;
+    bool stale_slot[FAKE_MR_SLOTS];
 } FakeDevice;
 
 typedef struct FakeMR {
     struct ibv_mr mr;
+    int slot;
     int outstanding;
     struct FakeMR *next;
 } FakeMR;
@@ -131,6 +138,15 @@ static FakeMR *find_mr(uint32_t lkey, const void *addr, uint32_t len) {
         return NULL;
     }
     return NULL;
+}
+
+static bool device_has_live_qp(const FakeDevice *dev) {
+    for (int i = 0; i < FAKE_MAX_QPS; i++) {
+        if (g_qps[i] && g_qps[i]->dev == dev && (g_qps[i]->qp.state == IBV_QPS_RTS || g_qps[i]->qp.state == IBV_QPS_RTR)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static FakeQP *find_qp(uint32_t qpn) {
@@ -333,6 +349,14 @@ struct ibv_mr *ibv_reg_mr(struct ibv_pd *pd, void *addr, size_t length, int acce
     m->mr.addr = addr;
     m->mr.length = length;
     m->mr.lkey = m->mr.rkey = g_next_key++;
+    // 登记号：后释放的先重用（真驱动的 rkey 就是这样分的）。
+    FakeDevice *dev = (FakeDevice *)pd->context->device;
+    m->slot = dev->free_slot_count > 0 ? dev->free_slots[--dev->free_slot_count] : dev->next_slot++;
+    if (m->slot < FAKE_MR_SLOTS && dev->stale_slot[m->slot] && device_has_live_qp(dev)) {
+        // 2026-12-17 真机：通道活着时重用刚注销的登记号，硬件还按旧映射访问，内核随即把 QP 打成错误态。
+        atomic_fetch_add(&fake_violations, 1);
+        fprintf(stderr, "[fake-verbs] MR slot %d reused while a QP is live: kernel would kill the QP\n", m->slot);
+    }
     m->next = g_mrs;
     g_mrs = m;
     pthread_mutex_unlock(&g_fab);
@@ -345,6 +369,11 @@ int ibv_dereg_mr(struct ibv_mr *mr) {
     if (m->outstanding > 0) {
         atomic_fetch_add(&fake_violations, 1);
         fprintf(stderr, "[fake-verbs] dereg_mr with %d posted receive(s) still pointing into it\n", m->outstanding);
+    }
+    FakeDevice *dev = (FakeDevice *)mr->context->device;
+    if (m->slot < FAKE_MR_SLOTS) {
+        dev->stale_slot[m->slot] = device_has_live_qp(dev);
+        if (dev->free_slot_count < FAKE_MR_SLOTS) dev->free_slots[dev->free_slot_count++] = m->slot;
     }
     for (FakeMR **pp = &g_mrs; *pp; pp = &(*pp)->next) {
         if (*pp == m) {
@@ -435,6 +464,7 @@ int ibv_destroy_qp(struct ibv_qp *ibqp) {
         if (g_qps[i] == q) g_qps[i] = NULL;
     }
     q->dev->qp_count--;
+    if (q->dev->qp_count == 0) memset(q->dev->stale_slot, 0, sizeof(q->dev->stale_slot)); // 旧映射随 QP 一起没了
     pthread_mutex_unlock(&g_fab);
     free(q);
     return 0;

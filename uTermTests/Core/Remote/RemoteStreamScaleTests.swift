@@ -385,4 +385,47 @@ final class RemoteStreamScaleTests: XCTestCase {
         source.pause()
         XCTAssertTrue(refined, "光标一直在闪的静止画面，公网上也该补出精修帧")
     }
+
+    // MARK: - 编码器跟不上
+
+    /// 喂一段 60 fps 的画面：每帧编 `encodeMs`（串行，后一帧排在前一帧后面），返回最后该用的档。
+    private func scale(afterEncoding encodeMs: Double, change: Double?, frames: Int = 60, captureGapMs: Double = 1000.0 / 60,
+                       at current: RemoteStreamScale = .full, limit: Int = 60) -> RemoteStreamScale {
+        var throughput = RemoteEncoderThroughput()
+        var now: UInt64 = 1_000_000_000, finish: UInt64 = 0
+        for _ in 0..<frames {
+            now += UInt64(captureGapMs * 1e6)
+            throughput.noteCapture(now: now, change: change)
+            // 最多两帧在编码器里：更多的在编码前就丢了。
+            guard finish < now + UInt64(encodeMs * 1e6) else { continue }
+            finish = max(now, finish) + UInt64(encodeMs * 1e6)
+            throughput.record(submitted: now, finished: finish, change: change, scale: current)
+        }
+        return throughput.wanted(frameRateLimit: limit)
+    }
+
+    /// 2026-12-17 真机：内网 HEVC 4608×2592 一帧 28 ms，只有 30 fps；2/3 尺寸 13 ms，跑得满 60。
+    func test_slow_encoder_drops_to_two_thirds_while_the_picture_moves() {
+        XCTAssertEqual(scale(afterEncoding: 28.4, change: 0.1), .twoThirds)
+        XCTAssertEqual(scale(afterEncoding: 22, change: 0.1), .twoThirds)
+        // 已经在 2/3 上：折算回全尺寸仍然跟不上，接着留在 2/3，不来回换。
+        XCTAssertEqual(scale(afterEncoding: 13.1, change: 0.1, at: .twoThirds), .twoThirds)
+    }
+
+    func test_encoder_that_keeps_up_stays_full_size() {
+        XCTAssertEqual(scale(afterEncoding: 14, change: 0.1), .full)
+        // 120 Hz 的流不为了凑 120 降清晰度。
+        XCTAssertEqual(scale(afterEncoding: 14, change: 0.1, limit: 120), .full)
+    }
+
+    func test_still_or_tiny_changes_never_lower_the_size() {
+        XCTAssertEqual(scale(afterEncoding: 28, change: 0.001), .full, "光标、打字不算在动")
+        XCTAssertEqual(scale(afterEncoding: 28, change: 0.1, frames: 12, captureGapMs: 120), .full, "8 fps 的画面用不着 60 fps")
+    }
+
+    func test_scale_is_recognised_from_encoded_width() {
+        XCTAssertEqual(RemoteStreamScale(encodedWidth: 4608, of: 4608), .full)
+        XCTAssertEqual(RemoteStreamScale(encodedWidth: 3072, of: 4608), .twoThirds)
+        XCTAssertEqual(RemoteStreamScale(encodedWidth: 2304, of: 4608), .half)
+    }
 }

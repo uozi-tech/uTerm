@@ -165,10 +165,10 @@ enum {
     RDMA_CTRL_TX_COUNT = 16,
     RDMA_PIPE_SLOTS = 3,
     RDMA_MAX_STRIPS = 64,
-    RDMA_SENDER_MR_CACHE = 16,
+    RDMA_SENDER_MR_CACHE = 84,
     // 按实际路数定：16 路窗口 + 1 路整屏，每路 2 槽 = 34，留余量。真正的上限是下面的 MR 预算，
     // 被淘汰的格子靠「新 surface 先收全帧」兜住（见 UTERM_RDMA_SEND_NEEDS_FULL_FRAME）。
-    RDMA_RECEIVER_POOL_MAX = 40,
+    RDMA_RECEIVER_POOL_MAX = 84,
     RDMA_MR_CACHE_BUDGET = 84, // Hardware max_mr = 100 minus fixed control/staging/bulk MRs + margin
     RDMA_READY_QUEUE_MAX = 8,
     RDMA_INPUT_QUEUE_MAX = 64,
@@ -291,7 +291,6 @@ typedef struct {
     void *base;
     size_t alloc_size;
     RDMASegmentedMR smr;
-    uint64_t last_used;
 } SenderMREntry;
 
 typedef struct {
@@ -388,7 +387,6 @@ struct UTermRDMASession {
     pthread_mutex_t send_mutex;
     SenderMREntry sender_cache[RDMA_SENDER_MR_CACHE];
     int sender_mr_total;
-    uint64_t cache_clock;
 
     // Sender-side active frame sync (updated lock-free by the control thread)
     _Atomic uint32_t active_frame_seq;
@@ -907,69 +905,50 @@ static struct ibv_mr *segmented_mr_for_range(const RDMASegmentedMR *smr, size_t 
     return NULL;
 }
 
-static void release_sender_entry(UTermRDMASessionRef s, SenderMREntry *e) {
-    if (e->smr.count > 0) {
-        s->sender_mr_total -= e->smr.count;
-        if (s->sender_mr_total < 0) s->sender_mr_total = 0;
-    }
+// MR 登记的规矩：**会话活着时一个也不注销。**
+// 驱动把刚注销的登记号立刻分给下一次登记，而活着的 QP 还按旧映射访问，内核随即把整条通道的 QP 打成错误态
+// （2026-12-17 真机：重用旧号的两次都在几毫秒内断，拿到新号的那次没事；表现是刚接上 RDMA 约 1 s 就掉回 HEVC）。
+// 所以换下来的 surface 连同登记一起留作备用、轮着用；名额（RDMA_MR_CACHE_BUDGET）用光时这一帧以 ENOBUFS 失败，
+// 上层退回 HEVC 并换一条新会话。全部登记只在 close 里、QP 销毁之后注销。
+
+static void release_sender_entry(SenderMREntry *e) {
     deregister_segmented_mr(&e->smr);
-    if (e->surface) {
-        CFRelease(e->surface);
-        e->surface = NULL;
-    }
-    e->surface_id = 0;
-    e->base = NULL;
-    e->alloc_size = 0;
-    e->last_used = 0;
+    if (e->surface) CFRelease(e->surface);
+    memset(e, 0, sizeof(*e));
 }
 
 static void release_sender_cache(UTermRDMASessionRef s) {
     for (int i = 0; i < RDMA_SENDER_MR_CACHE; i++) {
-        release_sender_entry(s, &s->sender_cache[i]);
+        release_sender_entry(&s->sender_cache[i]);
     }
     s->sender_mr_total = 0;
 }
 
+static int estimated_segments(UTermRDMASessionRef s, size_t bytes) {
+    int n = (int)((bytes + s->max_mr_bytes - 1) / s->max_mr_bytes) + 1;
+    return n > RDMA_MAX_MR_SEGMENTS ? RDMA_MAX_MR_SEGMENTS : n;
+}
+
+/// 返回 NULL 时 errno 说明原因（ENOBUFS = 登记名额用光）。
 static RDMASegmentedMR *sender_get_or_register_smr(UTermRDMASessionRef s, IOSurfaceRef surface,
                                                    void *base, size_t alloc_size) {
     IOSurfaceID sid = IOSurfaceGetID(surface);
-    s->cache_clock++;
-    int empty_idx = -1;
-    int oldest_idx = 0;
-    uint64_t oldest_time = UINT64_MAX;
+    SenderMREntry *target = NULL;
     for (int i = 0; i < RDMA_SENDER_MR_CACHE; i++) {
         SenderMREntry *e = &s->sender_cache[i];
-        if (e->smr.count > 0 && e->surface_id == sid && e->base == base && e->alloc_size == alloc_size) {
-            e->last_used = s->cache_clock;
-            return &e->smr;
+        if (e->smr.count == 0) {
+            if (!target) target = e;
+            continue;
         }
-        if (e->smr.count == 0 && empty_idx < 0) empty_idx = i;
-        if (e->smr.count > 0 && e->last_used < oldest_time) {
-            oldest_time = e->last_used;
-            oldest_idx = i;
-        }
+        if (e->surface_id == sid && e->base == base && e->alloc_size == alloc_size) return &e->smr;
     }
-    int slot = empty_idx >= 0 ? empty_idx : oldest_idx;
-    SenderMREntry *target = &s->sender_cache[slot];
-    release_sender_entry(s, target);
-
-    int needed_est = (int)((alloc_size + s->max_mr_bytes - 1) / s->max_mr_bytes) + 1;
-    if (needed_est > RDMA_MAX_MR_SEGMENTS) needed_est = RDMA_MAX_MR_SEGMENTS;
-    while (s->sender_mr_total + needed_est > RDMA_MR_CACHE_BUDGET) {
-        int evict_idx = -1;
-        uint64_t evict_time = UINT64_MAX;
-        for (int i = 0; i < RDMA_SENDER_MR_CACHE; i++) {
-            if (i != slot && s->sender_cache[i].smr.count > 0 && s->sender_cache[i].last_used < evict_time) {
-                evict_time = s->sender_cache[i].last_used;
-                evict_idx = i;
-            }
-        }
-        if (evict_idx < 0) break;
-        release_sender_entry(s, &s->sender_cache[evict_idx]);
+    if (!target || s->sender_mr_total + estimated_segments(s, alloc_size) > RDMA_MR_CACHE_BUDGET) {
+        errno = ENOBUFS;
+        return NULL;
     }
-
     RDMASegmentedMR smr;
     if (register_segmented_mr(s->pd, base, alloc_size, s->max_mr_bytes, s->strip_bytes, &smr) != 0) {
+        if (errno == 0) errno = ENOMEM;
         return NULL;
     }
     CFRetain(surface);
@@ -978,31 +957,20 @@ static RDMASegmentedMR *sender_get_or_register_smr(UTermRDMASessionRef s, IOSurf
     target->base = base;
     target->alloc_size = alloc_size;
     target->smr = smr;
-    target->last_used = s->cache_clock;
     s->sender_mr_total += smr.count;
     return &target->smr;
 }
 
-static void release_receiver_entry(UTermRDMASessionRef s, ReceiverSurfaceEntry *e) {
-    if (e->smr.count > 0) {
-        s->rx_mr_total -= e->smr.count;
-        if (s->rx_mr_total < 0) s->rx_mr_total = 0;
-    }
+/// 只在 close 里用，或用于没登记过 MR 的小 surface。
+static void release_receiver_entry(ReceiverSurfaceEntry *e) {
     deregister_segmented_mr(&e->smr);
-    if (e->surface) {
-        CFRelease(e->surface);
-        e->surface = NULL;
-    }
-    e->base = NULL;
-    e->alloc_size = 0;
-    e->in_use = false;
-    e->needs_full = false;
-    e->last_used = 0;
+    if (e->surface) CFRelease(e->surface);
+    memset(e, 0, sizeof(*e));
 }
 
 static void release_receiver_pool(UTermRDMASessionRef s) {
     for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
-        release_receiver_entry(s, &s->rx_pool[i]);
+        release_receiver_entry(&s->rx_pool[i]);
     }
     s->rx_mr_total = 0;
 }
@@ -1056,7 +1024,10 @@ static IOSurfaceRef create_rx_surface(UTermRDMASessionRef s, uint32_t width, uin
         CFRelease(surf);
         return NULL;
     }
-    if (register_segmented_mr(s->pd, base, alloc_size, s->max_mr_bytes, s->strip_bytes, out_smr) != 0) {
+    // 不到一条带的小画面经 staging 缓冲收，surface 自己不用登记，也就不占名额、随时能放。
+    memset(out_smr, 0, sizeof(*out_smr));
+    if (total_bytes >= s->strip_bytes &&
+        register_segmented_mr(s->pd, base, alloc_size, s->max_mr_bytes, s->strip_bytes, out_smr) != 0) {
         CFRelease(surf);
         return NULL;
     }
@@ -1065,116 +1036,137 @@ static IOSurfaceRef create_rx_surface(UTermRDMASessionRef s, uint32_t width, uin
     return surf;
 }
 
-static void evict_rx_until_budget(UTermRDMASessionRef s, int keep_idx, int needed) {
-    while (s->rx_mr_total + needed > RDMA_MR_CACHE_BUDGET) {
-        int evict_idx = -1;
-        uint64_t evict_time = UINT64_MAX;
-        for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
-            if (i != keep_idx && s->rx_pool[i].in_use && s->rx_pool[i].last_used < evict_time) {
-                evict_time = s->rx_pool[i].last_used;
-                evict_idx = i;
-            }
-        }
-        if (evict_idx < 0) break;
-        release_receiver_entry(s, &s->rx_pool[evict_idx]);
-    }
+static bool rx_geometry_matches(const ReceiverSurfaceEntry *e, uint32_t width, uint32_t height,
+                                uint32_t bytes_per_row, uint32_t pixel_format, uint32_t total_bytes) {
+    return e->surface && e->width == width && e->height == height && e->bytes_per_row == bytes_per_row &&
+           e->pixel_format == pixel_format && e->alloc_size >= total_bytes;
 }
 
-static ReceiverSurfaceEntry *receiver_get_or_create_surface(UTermRDMASessionRef s,
-                                                            uint32_t channel, uint32_t slot,
-                                                            uint32_t width, uint32_t height,
-                                                            uint32_t bytes_per_row,
-                                                            uint32_t pixel_format,
-                                                            uint32_t total_bytes) {
-    s->rx_pool_clock++;
-    int match_idx = -1;
-    int empty_idx = -1;
-    int oldest_idx = 0;
-    uint64_t oldest_time = UINT64_MAX;
+/// 找一块现在没人用的同尺寸备用块；没有就在名额内新建一块。都不行返回 NULL。
+/// 返回的块还没分给任何 (channel, slot)，内容不保证。
+static ReceiverSurfaceEntry *receiver_take_free_surface(UTermRDMASessionRef s, uint32_t width, uint32_t height,
+                                                        uint32_t bytes_per_row, uint32_t pixel_format,
+                                                        uint32_t total_bytes) {
+    ReceiverSurfaceEntry *empty = NULL;
+    ReceiverSurfaceEntry *disposable = NULL; // 没登记过 MR、最久没用的：可以直接放掉腾格子
     for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
         ReceiverSurfaceEntry *e = &s->rx_pool[i];
-        if (e->in_use && e->channel == channel && e->slot == slot) {
-            match_idx = i;
-            break;
+        if (!e->surface) {
+            if (!empty) empty = e;
+            continue;
         }
-        if (!e->in_use && empty_idx < 0) empty_idx = i;
-        if (e->in_use && e->last_used < oldest_time) {
-            oldest_time = e->last_used;
-            oldest_idx = i;
-        }
-    }
-    int needed_est = (int)(((size_t)total_bytes + s->max_mr_bytes - 1) / s->max_mr_bytes) + 1;
-    if (needed_est > RDMA_MAX_MR_SEGMENTS) needed_est = RDMA_MAX_MR_SEGMENTS;
-
-    if (match_idx >= 0) {
-        ReceiverSurfaceEntry *e = &s->rx_pool[match_idx];
-        if (e->width == width && e->height == height && e->bytes_per_row == bytes_per_row &&
-            e->pixel_format == pixel_format && e->alloc_size >= total_bytes && e->surface && e->smr.count > 0) {
-            e->last_used = s->rx_pool_clock;
-            // App 还拿着这块 surface（CVPixelBuffer / 图层在用，use count > 0）：不往它上面写，换一块新的、
-            // 先把旧内容拷过来（这一槽累积的脏区记账在旧内容上），旧的留给 App 用完自己释放。杜绝边写边显示的撕裂。
-            if (IOSurfaceIsInUse(e->surface)) {
-                evict_rx_until_budget(s, match_idx, needed_est);
-                void *nbase = NULL;
-                size_t nalloc = 0;
-                RDMASegmentedMR nsmr;
-                IOSurfaceRef nsurf = create_rx_surface(s, width, height, bytes_per_row, pixel_format, total_bytes,
-                                                       &nbase, &nalloc, &nsmr);
-                if (nsurf) {
-                    IOSurfaceLock(e->surface, kIOSurfaceLockReadOnly, NULL);
-                    IOSurfaceLock(nsurf, 0, NULL);
-                    memcpy(nbase, e->base, nalloc < e->alloc_size ? nalloc : e->alloc_size);
-                    IOSurfaceUnlock(nsurf, 0, NULL);
-                    IOSurfaceUnlock(e->surface, kIOSurfaceLockReadOnly, NULL);
-                    bool needs_full = e->needs_full;
-                    release_receiver_entry(s, e);
-                    e->in_use = true;
-                    e->needs_full = needs_full;
-                    e->channel = channel;
-                    e->slot = slot;
-                    e->width = width;
-                    e->height = height;
-                    e->bytes_per_row = bytes_per_row;
-                    e->pixel_format = pixel_format;
-                    e->alloc_size = nalloc;
-                    e->surface = nsurf;
-                    e->base = nbase;
-                    e->smr = nsmr;
-                    e->last_used = s->rx_pool_clock;
-                    s->rx_mr_total += nsmr.count;
-                }
-                // 建不出来就只能写在用着的那块上（可能撕裂一帧），不让整条会话失败。
-            }
+        if (!e->in_use && rx_geometry_matches(e, width, height, bytes_per_row, pixel_format, total_bytes) &&
+            !IOSurfaceIsInUse(e->surface)) {
             return e;
         }
-        release_receiver_entry(s, e);
+        if (e->smr.count == 0 && (!disposable || e->last_used < disposable->last_used)) disposable = e;
     }
-    int idx = match_idx >= 0 ? match_idx : (empty_idx >= 0 ? empty_idx : oldest_idx);
-    ReceiverSurfaceEntry *e = &s->rx_pool[idx];
-    if (e->in_use) release_receiver_entry(s, e);
-    evict_rx_until_budget(s, idx, needed_est);
-
+    if (total_bytes >= s->strip_bytes &&
+        s->rx_mr_total + estimated_segments(s, total_bytes) > RDMA_MR_CACHE_BUDGET) {
+        return NULL;
+    }
+    if (!empty) {
+        if (!disposable) return NULL;
+        release_receiver_entry(disposable);
+        empty = disposable;
+    }
     void *base = NULL;
     size_t alloc_size = 0;
     RDMASegmentedMR smr;
     IOSurfaceRef surf = create_rx_surface(s, width, height, bytes_per_row, pixel_format, total_bytes,
                                           &base, &alloc_size, &smr);
     if (!surf) return NULL;
-    e->in_use = true;
-    e->needs_full = true;
-    e->channel = channel;
-    e->slot = slot;
-    e->width = width;
-    e->height = height;
-    e->bytes_per_row = bytes_per_row;
-    e->pixel_format = pixel_format;
-    e->alloc_size = alloc_size;
-    e->surface = surf;
-    e->base = base;
-    e->smr = smr;
-    e->last_used = s->rx_pool_clock;
+    memset(empty, 0, sizeof(*empty));
+    empty->width = width;
+    empty->height = height;
+    empty->bytes_per_row = bytes_per_row;
+    empty->pixel_format = pixel_format;
+    empty->alloc_size = alloc_size;
+    empty->surface = surf;
+    empty->base = base;
+    empty->smr = smr;
     s->rx_mr_total += smr.count;
-    return e;
+    return empty;
+}
+
+/// 把 `from` 里这一帧不会重写的条带拷到 `to`（这一槽累积的脏区记账在旧内容上）。
+static void copy_retained_strips(UTermRDMASessionRef s, const ReceiverSurfaceEntry *from, ReceiverSurfaceEntry *to,
+                                 uint32_t total_bytes, uint64_t incoming_mask) {
+    size_t length = from->alloc_size < to->alloc_size ? from->alloc_size : to->alloc_size;
+    size_t strips = ((size_t)total_bytes + s->strip_bytes - 1) / s->strip_bytes;
+    IOSurfaceLock(from->surface, kIOSurfaceLockReadOnly, NULL);
+    IOSurfaceLock(to->surface, 0, NULL);
+    if (strips > 64) {
+        memcpy(to->base, from->base, length);
+    } else {
+        for (size_t i = 0; i < strips; i++) {
+            if ((incoming_mask >> i) & 1ULL) continue;
+            size_t off = i * (size_t)s->strip_bytes;
+            if (off >= length) break;
+            size_t len = length - off < s->strip_bytes ? length - off : s->strip_bytes;
+            memcpy((uint8_t *)to->base + off, (const uint8_t *)from->base + off, len);
+        }
+    }
+    IOSurfaceUnlock(to->surface, 0, NULL);
+    IOSurfaceUnlock(from->surface, kIOSurfaceLockReadOnly, NULL);
+}
+
+/// `incoming_mask`：这一帧会整条重写的条带（压缩帧只写其中一部分，传 0）。
+static ReceiverSurfaceEntry *receiver_get_or_create_surface(UTermRDMASessionRef s,
+                                                            uint32_t channel, uint32_t slot,
+                                                            uint32_t width, uint32_t height,
+                                                            uint32_t bytes_per_row,
+                                                            uint32_t pixel_format,
+                                                            uint32_t total_bytes,
+                                                            uint64_t incoming_mask) {
+    s->rx_pool_clock++;
+    ReceiverSurfaceEntry *current = NULL;
+    for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
+        ReceiverSurfaceEntry *e = &s->rx_pool[i];
+        if (e->in_use && e->channel == channel && e->slot == slot) {
+            current = e;
+            break;
+        }
+    }
+    if (current && !rx_geometry_matches(current, width, height, bytes_per_row, pixel_format, total_bytes)) {
+        // 换了尺寸：旧块留作备用（登记不注销），万一又换回来还能用。
+        current->in_use = false;
+        current = NULL;
+    }
+    if (current && !IOSurfaceIsInUse(current->surface)) {
+        current->last_used = s->rx_pool_clock;
+        return current;
+    }
+    ReceiverSurfaceEntry *fresh = receiver_take_free_surface(s, width, height, bytes_per_row, pixel_format, total_bytes);
+    if (current) {
+        // App 还拿着这块 surface（CVPixelBuffer / 图层在用，use count > 0）：不往它上面写，换一块备用的。杜绝边写边显示的撕裂。
+        // 没有可换的就只能写在用着的那块上（可能撕裂一帧），不让整条会话失败。
+        if (!fresh) {
+            current->last_used = s->rx_pool_clock;
+            return current;
+        }
+        copy_retained_strips(s, current, fresh, total_bytes, incoming_mask);
+        fresh->needs_full = current->needs_full;
+        current->in_use = false;
+    } else {
+        if (!fresh) {
+            // 名额用光：拿别的通道最久没用的同尺寸块（它下次来时按新块处理、要全帧）。
+            for (int i = 0; i < RDMA_RECEIVER_POOL_MAX; i++) {
+                ReceiverSurfaceEntry *e = &s->rx_pool[i];
+                if (rx_geometry_matches(e, width, height, bytes_per_row, pixel_format, total_bytes) &&
+                    !IOSurfaceIsInUse(e->surface) && (!fresh || e->last_used < fresh->last_used)) {
+                    fresh = e;
+                }
+            }
+            if (!fresh) return NULL;
+        }
+        fresh->needs_full = true;
+    }
+    fresh->in_use = true;
+    fresh->channel = channel;
+    fresh->slot = slot;
+    fresh->last_used = s->rx_pool_clock;
+    return fresh;
 }
 
 // MARK: - Receiver (controller) frame path
@@ -1220,12 +1212,12 @@ static bool frame_begin_is_valid(UTermRDMASessionRef s, const RDMACtrlPacket *b)
 
 static int receiver_handle_frame_begin_inner(UTermRDMASessionRef s, const RDMACtrlPacket *begin, uint64_t rx_start_ns) {
     if (!frame_begin_is_valid(s, begin)) return -EINVAL;
+    bool is_lz4 = (begin->flags & RDMA_FRAME_FLAG_LZ4_PACKED) != 0;
     ReceiverSurfaceEntry *entry = receiver_get_or_create_surface(
         s, begin->channel, begin->slot, begin->width, begin->height,
-        begin->bytes_per_row, begin->pixel_format, begin->total_bytes);
-    if (!entry) return -ENOMEM;
+        begin->bytes_per_row, begin->pixel_format, begin->total_bytes, is_lz4 ? 0 : begin->dirty_strip_mask);
+    if (!entry) return -ENOBUFS;
 
-    bool is_lz4 = (begin->flags & RDMA_FRAME_FLAG_LZ4_PACKED) != 0;
     bool is_full = frame_mask_is_full(begin->total_bytes, s->strip_bytes, begin->dirty_strip_mask);
     uint32_t offsets[RDMA_MAX_STRIPS];
     uint32_t num_strips = 0;
@@ -2316,12 +2308,15 @@ static int send_surface_impl(UTermRDMASessionRef s, IOSurfaceRef surface, const 
     } else if (uses_staging) {
         memcpy(s->staging_buf, base, params->total_bytes);
     } else {
+        errno = 0;
         surface_smr = sender_get_or_register_smr(s, surface, base, alloc_size);
         if (!surface_smr) {
+            int reason = errno;
             IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
             pthread_mutex_unlock(&s->send_mutex);
-            set_err(err_buf, err_len, "ibv_reg_mr failed for IOSurface (errno=%d)", errno);
-            return -ENOMEM;
+            set_err(err_buf, err_len, reason == ENOBUFS ? "RDMA surface registrations used up (errno=%d)"
+                                                        : "ibv_reg_mr failed for IOSurface (errno=%d)", reason);
+            return reason == ENOBUFS ? -ENOBUFS : -ENOMEM;
         }
     }
 
