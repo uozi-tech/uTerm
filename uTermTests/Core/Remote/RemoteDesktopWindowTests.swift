@@ -912,49 +912,46 @@ final class RemoteDesktopWindowTests: XCTestCase {
                                                      scaleFactor: 2, screenRect: .zero, frameSize: CGSize(width: 800, height: 664)))
     }
 
-    // MARK: 只取窗口本身
+    // MARK: 两种采法
 
     private func sibling(_ id: UInt32, _ bounds: CGRect, layer: Int = 0) -> RemoteDesktopWindows.Entry {
         RemoteDesktopWindows.Entry(id: id, pid: 9, app: "Chrome", title: "", bounds: bounds, layer: layer, alpha: 1)
     }
 
-    /// 2026-12-17 真机：Chrome 悬停链接的网址气泡往左、往下各伸出 1 点，系统把整帧缩小，字全糊。
-    func test_crop_keeps_native_pixels_when_a_bubble_sticks_out_by_a_point() {
-        let window = CGRect(x: 100, y: 30, width: 2304, height: 1200)
-        let bubble = sibling(2, CGRect(x: 99, y: 1207, width: 300, height: 24))
-        var planner = RemoteWindowCropPlanner()
-        XCTAssertEqual(planner.crop(window: window, id: 1, others: [], canShift: true), .init(sourceRect: CGRect(x: 0, y: 0, width: 2304, height: 1200)))
-        XCTAssertNil(planner.crop(window: window, id: 1, others: [bubble], canShift: true), "没见过的先放开量一次")
-        planner.learn(captured: CGSize(width: 2305, height: 1201), window: window, id: 1, others: [bubble])
-        XCTAssertEqual(planner.crop(window: window, id: 1, others: [bubble], canShift: true),
-                       .init(sourceRect: CGRect(x: 0, y: 0, width: 2304, height: 1200), shift: CGPoint(x: 1, y: 0)),
-                       "采集范围不动，画面往回挪 1 点")
-        XCTAssertEqual(planner.crop(window: window, id: 1, others: [bubble], canShift: false),
-                       .init(sourceRect: CGRect(x: 1, y: 0, width: 2304, height: 1200)), "挪不了的格式改采集原点")
-        planner.forgetStale(window: window, id: 1, others: [])
-        XCTAssertNotNil(planner.crop(window: window, id: 1, others: [bubble], canShift: true), "气泡再出现时不用重新量")
+    /// 2026-12-17 真机：Chrome 悬停链接的网址气泡往左、往下各伸出 1 点，而且每次都是新建的窗口。一律不为它换采法，换了就抖。
+    func test_small_overflow_never_changes_how_the_window_is_captured() {
+        let frame = CGRect(x: 100, y: 30, width: 2304, height: 1200)
+        let main = sibling(1, frame)
+        let planner = RemoteWindowCapturePlanner()
+        for id in UInt32(2)..<8 {
+            let bubble = sibling(id, CGRect(x: 99, y: 1207, width: 300 + CGFloat(id), height: 24))
+            XCTAssertFalse(planner.needsRoomForPopups(window: frame, id: 1, windows: [bubble, main]))
+        }
     }
 
-    /// 同一个 App 的另一扇窗口压在旁边：不算进画面，不能拿它去挪原点；菜单伸出来要放开让人看得到。
-    func test_crop_ignores_unrelated_windows_and_opens_up_for_menus() {
-        let window = CGRect(x: 100, y: 100, width: 800, height: 500)
-        let unrelated = sibling(2, CGRect(x: 90, y: 90, width: 400, height: 300))
-        let bubble = sibling(3, CGRect(x: 100, y: 590, width: 200, height: 12))
+    /// 菜单伸出去要看得全；同一个 App 的另一扇窗口压在旁边不算，垫在下面的更不算。
+    func test_popups_that_stick_out_get_room_but_unrelated_windows_do_not() {
+        let frame = CGRect(x: 100, y: 100, width: 800, height: 500)
+        let main = sibling(1, frame)
+        let other = sibling(2, CGRect(x: 20, y: 20, width: 400, height: 300))
+        let panel = sibling(3, CGRect(x: 800, y: 300, width: 300, height: 240))
         let menu = sibling(4, CGRect(x: 800, y: 300, width: 300, height: 240), layer: 101)
-        var planner = RemoteWindowCropPlanner()
-        planner.learn(captured: CGSize(width: 800, height: 502), window: window, id: 1, others: [unrelated, bubble])
+        var planner = RemoteWindowCapturePlanner()
+        XCTAssertTrue(planner.needsRoomForPopups(window: frame, id: 1, windows: [menu, main]))
+        XCTAssertFalse(planner.needsRoomForPopups(window: frame, id: 1, windows: [main, other]), "在下面的不是附属窗口")
+        XCTAssertTrue(planner.needsRoomForPopups(window: frame, id: 1, windows: [other, main]), "没见过的先量一次")
+        planner.learn(captured: frame.size, window: frame, id: 1, windows: [other, main])
+        XCTAssertFalse(planner.needsRoomForPopups(window: frame, id: 1, windows: [other, main]))
+        XCTAssertTrue(planner.needsRoomForPopups(window: frame, id: 1, windows: [panel, other, main]))
+        planner.learn(captured: CGSize(width: 1000, height: 500), window: frame, id: 1, windows: [panel, other, main])
         XCTAssertEqual(planner.isAttached, [2: false, 3: true])
-        XCTAssertEqual(planner.crop(window: window, id: 1, others: [unrelated, bubble], canShift: true),
-                       .init(sourceRect: CGRect(x: 0, y: 0, width: 800, height: 500)))
-        planner.learn(captured: CGSize(width: 1000, height: 502), window: window, id: 1, others: [unrelated, bubble, menu])
-        XCTAssertEqual(planner.isAttached[4], true)
-        XCTAssertNil(planner.crop(window: window, id: 1, others: [unrelated, bubble, menu], canShift: true))
+        XCTAssertTrue(planner.needsRoomForPopups(window: frame, id: 1, windows: [panel, other, main]))
         // 大小对不上（画面还没跟上窗口列表）：什么都不记。
-        var lagging = RemoteWindowCropPlanner()
-        lagging.learn(captured: CGSize(width: 830, height: 500), window: window, id: 1, others: [bubble])
+        var lagging = RemoteWindowCapturePlanner()
+        lagging.learn(captured: CGSize(width: 830, height: 500), window: frame, id: 1, windows: [panel, main])
         XCTAssertEqual(lagging.isAttached, [:])
-        planner.forgetStale(window: window, id: 1, others: [bubble])
-        XCTAssertNil(planner.isAttached[2], "编号会被别的窗口用上")
+        planner.forgetStale(window: frame, id: 1, windows: [main])
+        XCTAssertEqual(planner.isAttached, [:], "编号会被别的窗口用上")
     }
 
     func test_window_fit_shrinks_the_window_for_bigger_text() {

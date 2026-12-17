@@ -570,58 +570,47 @@ nonisolated enum RemoteWindowFitWait {
     }
 }
 
-/// 按窗口采集时只取窗口本身那一块，保持像素 1:1。
+/// 按窗口采集有两种采法，这里决定此刻用哪种。
 ///
-/// 系统把附属窗口（子窗口、菜单）也算进画面：只要有一扇伸出窗口 1 个点，就把整帧缩小来容纳它，字全糊（2026-12-17 实测
-/// 1 像素竖条的对比度 255 → 31）。Chrome 悬停链接时左下角的网址气泡正好往左、往下各伸 1 点，滚动时糊一下、好一下。
-/// 给 `SCStreamConfiguration.sourceRect` 就不缩，但它的原点是「窗口加附属窗口」的左上角，往左、往上伸出多少画面就错开多少。
+/// - 跟着窗口采（`SCContentFilter(desktopIndependentWindow:)`）：系统把附属窗口（子窗口、菜单）也算进画面，只要有一扇伸出
+///   窗口 1 个点，就把整帧缩小来容纳它，字全糊、内容也挪了位。Chrome 悬停链接时左下角的网址气泡正好往左、往下各伸 1 点，
+///   鼠标每经过一个链接画面就抖一下。
+/// - 框住采（`SCContentFilter(display:including:)` 加 `sourceRect`）：只采这扇窗和它的附属窗口，范围钉在屏幕上，伸出去的部分
+///   切掉，窗口内容永远 1:1、一个像素都不动。2026-12-17 实测气泡反复进出，没有一帧糊或错位。
 ///
-/// 谁是附属窗口没有公开接口能查：不给 `sourceRect` 时系统报出并集的准确大小，拿它和同进程的窗口对一遍，记住编号。
-nonisolated struct RemoteWindowCropPlanner: Equatable, Sendable {
-    /// 伸出不超过这么多点的就切掉（气泡、阴影边）；再多是菜单、弹出面板，放开整块让人看得到。
+/// 试过跟着窗口采、再按窗口列表把画面挪回来：窗口列表和画面总差一两帧，Chrome 又每次新建气泡窗口，照样抖。
+///
+/// 平时框住采；菜单、弹出面板伸出去得多、切掉就看不全时才跟着窗口采。谁是附属窗口没有公开接口能查：菜单看层级；普通层级的
+/// 先跟着窗口采一下，拿系统报出的并集大小和同进程的窗口对一遍，记住编号。
+nonisolated struct RemoteWindowCapturePlanner: Equatable, Sendable {
+    /// 伸出不超过这么多点的就切掉（气泡、阴影边），不用管它是谁。
     static let toleratedOverflow: CGFloat = 24
-    /// 往左、往上伸出不超过这么多点时不动 `sourceRect`，由采集端把画面挪回来：改一次配置画面要停 70 ms 以上，
-    /// 滚动时气泡时有时无，一停一停的。挪完右边、下边缺的这一两点用相邻的像素补，看不出来。
-    static let shiftableOverflow: CGFloat = 2
-
-    struct Plan: Equatable, Sendable {
-        /// 给 `SCStreamConfiguration.sourceRect`（点）。
-        var sourceRect: CGRect
-        /// 采到的画面里窗口左上角在哪（点）：要往回挪这么多。
-        var shift = CGPoint.zero
-    }
     /// 量出来的大小差这么多以内算对上。伸出的最小量是 1 点，要比它小。
     private static let sizeTolerance: CGFloat = 0.5
 
-    /// 见过的、会让并集变大的同进程窗口：是不是附属窗口。
+    /// 见过的、伸出窗口的同进程窗口：是不是附属窗口。
     private(set) var isAttached: [UInt32: Bool] = [:]
 
-    /// 伸出窗口外、又挨着窗口的同进程窗口。
+    /// 压在窗口上面、挨着它又伸出去的同进程窗口。附属窗口总在主窗口上面；`windows` 按最上面的在前排。
     private static func protruding(_ window: CGRect, id: UInt32,
-                                   among others: [RemoteDesktopWindows.Entry]) -> [RemoteDesktopWindows.Entry] {
-        others.filter { $0.id != id && $0.bounds.intersects(window) && !window.contains($0.bounds) }
+                                   among windows: [RemoteDesktopWindows.Entry]) -> [RemoteDesktopWindows.Entry] {
+        windows.prefix { $0.id != id }.filter { $0.bounds.intersects(window) && !window.contains($0.bounds) }
     }
 
-    /// nil = 不裁，取整块。
-    func crop(window: CGRect, id: UInt32, others: [RemoteDesktopWindows.Entry], canShift: Bool) -> Plan? {
-        var union = window
-        for other in Self.protruding(window, id: id, among: others) {
-            // 没见过的先放开，让系统报一次大小才知道。
-            guard let attached = isAttached[other.id] else { return nil }
-            if attached { union = union.union(other.bounds) }
-        }
-        let overflow = max(window.minX - union.minX, window.minY - union.minY, union.maxX - window.maxX, union.maxY - window.maxY)
-        guard overflow <= Self.toleratedOverflow else { return nil }
-        let origin = CGPoint(x: window.minX - union.minX, y: window.minY - union.minY)
-        if canShift, origin.x <= Self.shiftableOverflow, origin.y <= Self.shiftableOverflow {
-            return Plan(sourceRect: CGRect(origin: .zero, size: window.size), shift: origin)
-        }
-        return Plan(sourceRect: CGRect(origin: origin, size: window.size))
+    private static func overflow(_ bounds: CGRect, outside window: CGRect) -> CGFloat {
+        max(window.minX - bounds.minX, window.minY - bounds.minY, bounds.maxX - window.maxX, bounds.maxY - window.maxY)
     }
 
-    /// 没裁的时候量到的并集大小（点）。对得上就记下谁是附属窗口；对不上什么都不记，照旧放开。
-    mutating func learn(captured: CGSize, window: CGRect, id: UInt32, others: [RemoteDesktopWindows.Entry]) {
-        let candidates = Self.protruding(window, id: id, among: others)
+    /// 有菜单、面板伸出去得多：要跟着窗口采。没见过的也算，让系统报一次大小才知道。
+    func needsRoomForPopups(window: CGRect, id: UInt32, windows: [RemoteDesktopWindows.Entry]) -> Bool {
+        Self.protruding(window, id: id, among: windows).contains {
+            Self.overflow($0.bounds, outside: window) > Self.toleratedOverflow && ($0.layer != 0 || isAttached[$0.id] != false)
+        }
+    }
+
+    /// 跟着窗口采时量到的并集大小（点）。对得上就记下谁是附属窗口；对不上什么都不记。
+    mutating func learn(captured: CGSize, window: CGRect, id: UInt32, windows: [RemoteDesktopWindows.Entry]) {
+        let candidates = Self.protruding(window, id: id, among: windows)
         let known = candidates.filter { isAttached[$0.id] == true }
         let unknown = candidates.filter { isAttached[$0.id] == nil }
         guard !unknown.isEmpty else { return }
@@ -635,9 +624,9 @@ nonisolated struct RemoteWindowCropPlanner: Equatable, Sendable {
         }
     }
 
-    /// 已经不伸出来的「不是附属窗口」不记着：编号会被新窗口用上，也给判错的一次重来的机会。
-    mutating func forgetStale(window: CGRect, id: UInt32, others: [RemoteDesktopWindows.Entry]) {
-        let present = Set(Self.protruding(window, id: id, among: others).map(\.id))
-        isAttached = isAttached.filter { $0.value || present.contains($0.key) }
+    /// 已经不伸出来的不记着：编号会被新窗口用上，也给判错的一次重来的机会。
+    mutating func forgetStale(window: CGRect, id: UInt32, windows: [RemoteDesktopWindows.Entry]) {
+        let present = Set(Self.protruding(window, id: id, among: windows).map(\.id))
+        isAttached = isAttached.filter { present.contains($0.key) }
     }
 }

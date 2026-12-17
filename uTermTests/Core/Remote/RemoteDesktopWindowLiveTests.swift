@@ -108,9 +108,6 @@ final class RemoteDesktopWindowLiveTests: XCTestCase {
                 for _ in 0..<15 { view.nudge(); try await Task.sleep(for: .milliseconds(16)) }
             }
         }
-        // 第一次见到它要放开量一次；之后都不该糊。
-        try await run(2)
-        sharpness.reset()
         try await run(8)
         let values = sharpness.values
         print("[crop] 交出 \(values.count) 帧，最低对比 \(values.map(\.contrast).min() ?? -1)，错位 \(values.filter { !$0.aligned }.count) 帧")

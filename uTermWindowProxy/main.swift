@@ -1616,7 +1616,11 @@ final class ProxyTrafficLightsView: NSView {
     var onMinimize: () -> Void = {}
     var onZoom: () -> Void = {}
     var isWindowActive: Bool = true {
-        didSet { refreshButtons() }
+        didSet {
+            // 点了最小化之后鼠标不再「移出」这里：窗口回来时按此刻的位置重新算。
+            updateHover(window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
+            refreshButtons()
+        }
     }
 
     private var titlebarRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
@@ -1688,13 +1692,16 @@ final class ProxyTrafficLightsView: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        refreshButtons()
-    }
+    override func mouseEntered(with event: NSEvent) { updateHover(true) }
+    override func mouseExited(with event: NSEvent) { updateHover(false) }
 
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
+    /// 鼠标进到这一组里，三个按钮一起露出符号。光重画不够（macOS 27）：按钮自己记着悬停态，只在 `mouseEnteredOrExited`
+    /// 里来问 `_mouseInGroup`，系统自己又只给绿灯装了跟踪区，不叫一声就只有绿灯有符号。
+    private func updateHover(_ hovered: Bool) {
+        guard hovered != isHovered else { return }
+        isHovered = hovered
+        let update = NSSelectorFromString("mouseEnteredOrExited")
+        for button in nativeButtons where button.responds(to: update) { button.perform(update) }
         refreshButtons()
     }
 
