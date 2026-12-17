@@ -253,14 +253,16 @@ final class RemoteWindowProxyHub {
                             appName: String, remotePID: Int32?, remoteBundleID: String?,
                             defaultBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) async -> Bool {
         let spawned: (handle: FileHandle, pid: Int32)
+        let client = directory.acquireClient(for: mac)
         do {
-            spawned = try await LocalShellService.shared.client.spawnWindowProxy(appName: appName, macName: mac.name)
+            let icon = await Self.icon(bundleID: remoteBundleID, client: client)
+            spawned = try await LocalShellService.shared.client.spawnWindowProxy(appName: appName, macName: mac.name, iconPNG: icon)
         } catch {
+            directory.releaseClient(macID: mac.id)
             AppLogger.info("独立 Dock 代理启动失败，回退内嵌原生窗口：\(error.localizedDescription)", category: RemoteLog.category)
             return false
         }
 
-        let client = directory.acquireClient(for: mac)
         let proxy = ActiveAppProxy(
             key: key,
             mac: mac,
@@ -289,6 +291,22 @@ final class RemoteWindowProxyHub {
             return false
         }
         return true
+    }
+
+    /// 起代理之前先要图标：向那台 Mac 要（1 秒内没回就算了），没有就看本机有没有装同一个 App。
+    private static func icon(bundleID: String?, client: RemoteMacClient) async -> Data? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        if client.state == .connected, client.supportsDesktopApps {
+            let remote = await withTaskGroup(of: Data?.self) { group in
+                group.addTask { try? await client.desktopAppIcons([bundleID])[bundleID] }
+                group.addTask { try? await Task.sleep(for: .seconds(1)); return nil }
+                defer { group.cancelAll() }
+                return await group.next() ?? nil
+            }
+            if let remote, !remote.isEmpty { return remote }
+        }
+        guard let local = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        return RemoteDesktopWindows.png(of: NSWorkspace.shared.icon(forFile: local.path), pixels: 256)
     }
 
     /// 代理进程界面上的文字按 uTerm 的界面语言翻好发过去（代理进程不带文案目录）。
@@ -580,8 +598,8 @@ final class RemoteWindowProxyHub {
                         displayHeight: info.displayHeight,
                         contentOriginX: s.contentOrigin.x,
                         contentOriginY: s.contentOrigin.y,
-                        contentFractionW: s.contentFraction.width,
-                        contentFractionH: s.contentFraction.height
+                        contentFractionW: s.exactContentFraction.width,
+                        contentFractionH: s.exactContentFraction.height
                     )
                     if geomDTO != lastGeom && geomDTO.displayWidth > 0 && geomDTO.displayHeight > 0 {
                         lastGeom = geomDTO

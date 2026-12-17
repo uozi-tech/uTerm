@@ -914,6 +914,14 @@ final class RemoteDesktopWindowTests: XCTestCase {
 
     // MARK: 两种采法
 
+    /// 2026-12-17 真机：在标签栏上点右键，菜单好好地在窗口里，但它那圈看不见的阴影伸出窗口顶，整幅画面被缩小、往下挪了一截。
+    func test_menu_inside_the_window_never_moves_the_picture() {
+        let frame = CGRect(x: 0, y: 30, width: 2304, height: 1200)
+        let menu = sibling(2, CGRect(x: 700, y: -32, width: 420, height: 560), layer: 101)
+        XCTAssertFalse(RemoteWindowCapturePlanner().needsRoomForPopups(window: frame, id: 1, windows: [menu, sibling(1, frame)]))
+    }
+
+
     private func sibling(_ id: UInt32, _ bounds: CGRect, layer: Int = 0) -> RemoteDesktopWindows.Entry {
         RemoteDesktopWindows.Entry(id: id, pid: 9, app: "Chrome", title: "", bounds: bounds, layer: layer, alpha: 1)
     }
@@ -935,7 +943,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
         let main = sibling(1, frame)
         let other = sibling(2, CGRect(x: 20, y: 20, width: 400, height: 300))
         let panel = sibling(3, CGRect(x: 800, y: 300, width: 300, height: 240))
-        let menu = sibling(4, CGRect(x: 800, y: 300, width: 300, height: 240), layer: 101)
+        let menu = sibling(4, CGRect(x: 725, y: 220, width: 450, height: 400), layer: 101)
         var planner = RemoteWindowCapturePlanner()
         XCTAssertTrue(planner.needsRoomForPopups(window: frame, id: 1, windows: [menu, main]))
         XCTAssertFalse(planner.needsRoomForPopups(window: frame, id: 1, windows: [main, other]), "在下面的不是附属窗口")
@@ -952,6 +960,20 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(lagging.isAttached, [:])
         planner.forgetStale(window: frame, id: 1, windows: [main])
         XCTAssertEqual(planner.isAttached, [:], "编号会被别的窗口用上")
+    }
+
+    /// 画面底部没盖满的那一两行是黑的，要告诉主控端裁掉；只盖住半行的也不算盖住。
+    func test_a_few_uncovered_rows_are_reported_so_no_black_line_shows() throws {
+        func geometry(_ height: CGFloat) throws -> RemoteDesktopFrameGeometry {
+            try XCTUnwrap(RemoteDesktopFrameGeometry.make(
+                contentRect: CGRect(x: 0, y: 0, width: 2304, height: height), contentScale: 1, scaleFactor: 2,
+                screenRect: CGRect(x: 0, y: 30, width: 2304, height: height), frameSize: CGSize(width: 4608, height: 2400)))
+        }
+        let full = try geometry(1200)
+        XCTAssertEqual(full.contentFraction.height, 1)
+        let short = try geometry(1199.6)
+        XCTAssertEqual(short.contentFraction.height * 2400, 2399, accuracy: 0.001)
+        XCTAssertTrue(short.differsVisibly(from: full))
     }
 
     func test_window_fit_shrinks_the_window_for_bigger_text() {
@@ -1010,6 +1032,19 @@ final class RemoteDesktopWindowTests: XCTestCase {
         viewport.contentSize = CGSize(width: 1427, height: 1004)
         viewport.nativeSize = CGSize(width: 2854.0 / 3, height: 2008.0 / 3)
         XCTAssertNil(viewport.snappedSize, "比画布还大一个像素：放不下，照旧缩进去")
+    }
+
+    /// 2026-12-17 真机：点 Chrome 的地址栏，下拉框被当成新开的窗口，独立窗口模式又弹出一扇。
+    func test_dropdowns_attached_to_a_window_are_not_windows_of_their_own() {
+        func entry(_ id: UInt32, _ bounds: CGRect, title: String = "", pid: pid_t = 100) -> RemoteDesktopWindows.Entry {
+            RemoteDesktopWindows.Entry(id: id, pid: pid, app: "Chrome", title: title, bounds: bounds, layer: 0, alpha: 1)
+        }
+        let main = entry(1, CGRect(x: 0, y: 30, width: 2304, height: 1200), title: "Issues")
+        let dropdown = entry(2, CGRect(x: 100, y: 60, width: 1850, height: 170))
+        let second = entry(3, CGRect(x: 200, y: 200, width: 900, height: 600), title: "Pull requests")
+        let otherApp = entry(4, CGRect(x: 300, y: 300, width: 500, height: 400), pid: 200)
+        let untitledBehind = entry(5, CGRect(x: 300, y: 300, width: 500, height: 400))
+        XCTAssertEqual(RemoteDesktopWindows.listable([dropdown, second, otherApp, main, untitledBehind]).map(\.id), [3, 4, 1, 5])
     }
 
     func test_listable_windows_skip_overlays_and_tiny_ones() {

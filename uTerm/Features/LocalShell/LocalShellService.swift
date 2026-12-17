@@ -341,14 +341,14 @@ nonisolated final class LocalShellAgentClient: LocalRDMABridgeClient, @unchecked
     }
 
     /// 拉起独立 Dock / ⌘Tab 代理 App（`uTermWindowProxy.app`），返回直连内核 socketpair `FileHandle` 与 PID。
-    func spawnWindowProxy(appName: String, macName: String) async throws -> (handle: FileHandle, pid: Int32) {
+    func spawnWindowProxy(appName: String, macName: String, iconPNG: Data?) async throws -> (handle: FileHandle, pid: Int32) {
         try await withCheckedThrowingContinuation { continuation in
             let once = LocalShellOnce(continuation)
             guard let agent = proxy(onError: { once.resume(throwing: LocalRDMABridgeError.unavailable($0.localizedDescription)) }) else {
                 once.resume(throwing: LocalRDMABridgeError.unavailable("无法连接辅助程序"))
                 return
             }
-            agent.spawnWindowProxy(appName: appName, macName: macName) { handle, pid, error in
+            agent.spawnWindowProxy(appName: appName, macName: macName, iconPNG: iconPNG) { handle, pid, error in
                 if let error {
                     once.resume(throwing: LocalRDMABridgeError.failed(error))
                 } else if let handle {

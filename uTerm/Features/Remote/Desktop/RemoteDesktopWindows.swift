@@ -37,11 +37,12 @@ nonisolated enum RemoteDesktopWindows {
     static func listable(_ entries: [Entry],
                          bundleIDForPID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }) -> [RemoteDesktopWindowSummary] {
         var bundleCache: [pid_t: String?] = [:]
-        return entries.filter { entry in
+        return entries.enumerated().filter { index, entry in
             entry.layer == 0 && entry.alpha > 0.01
                 && entry.bounds.width >= minimumSize.width && entry.bounds.height >= minimumSize.height
+                && !isAttachment(entry, behind: entries.dropFirst(index + 1))
         }
-        .map { entry in
+        .map { _, entry in
             let bid: String?
             if let cached = bundleCache[entry.pid] {
                 bid = cached
@@ -57,6 +58,17 @@ nonisolated enum RemoteDesktopWindows {
                 bundleID: bid,
                 minimized: nil
             )
+        }
+    }
+
+    /// 挂在主窗口上的下拉框、弹出面板（Chrome 地址栏的建议、扩展面板），不是能单独看的窗口：列出来的话，独立窗口模式会把它
+    /// 当成「远端新开了窗口」再弹一扇。没有标题、大半压在同一个进程一扇更大的有标题的窗口上面，就算。
+    private static func isAttachment(_ entry: Entry, behind others: some Sequence<Entry>) -> Bool {
+        guard entry.title.isEmpty else { return false }
+        return others.contains { main in
+            main.pid == entry.pid && main.layer == 0 && !main.title.isEmpty
+                && area(entry.bounds) < area(main.bounds)
+                && area(main.bounds.intersection(entry.bounds)) >= area(entry.bounds) / 2
         }
     }
 
@@ -476,8 +488,10 @@ nonisolated struct RemoteDesktopFrameGeometry: Equatable, Sendable {
               frameSize.width > 0, frameSize.height > 0 else { return nil }
         let originFraction = CGPoint(x: min(1, max(0, contentRect.minX * scaleFactor / frameSize.width)),
                                      y: min(1, max(0, contentRect.minY * scaleFactor / frameSize.height)))
-        let fraction = CGSize(width: min(1 - originFraction.x, contentRect.width * scaleFactor / frameSize.width),
-                              height: min(1 - originFraction.y, contentRect.height * scaleFactor / frameSize.height))
+        // 只算完整盖住的像素：最后一行 / 列只盖住一部分时，剩下的是系统补的黑。
+        func covered(_ points: CGFloat) -> CGFloat { (points * scaleFactor + 0.01).rounded(.down) }
+        let fraction = CGSize(width: min(1 - originFraction.x, covered(contentRect.width) / frameSize.width),
+                              height: min(1 - originFraction.y, covered(contentRect.height) / frameSize.height))
         guard fraction.width > 0, fraction.height > 0 else { return nil }
         // 内容原本多大（点）：窗口，或窗口加上伸出去的菜单。
         let size = CGSize(width: contentRect.width / contentScale, height: contentRect.height / contentScale)
@@ -514,11 +528,12 @@ nonisolated struct RemoteDesktopFrameGeometry: Equatable, Sendable {
         return union.origin
     }
 
-    /// 和另一份差得够不够多、值得告诉主控端：位置只管注入，但尺寸差 1 点或占比/起点差千分之二以上要通知主控端。
+    /// 和另一份差得够不够多、值得告诉主控端：位置只管注入，但尺寸差 1 点、占比差一行像素、起点差千分之二以上要通知主控端。
+    /// 占比差一行也要说：没盖住的地方是黑的，主控端不知道就会在边上露出一条黑线。
     func differsVisibly(from other: RemoteDesktopFrameGeometry) -> Bool {
         abs(bounds.width - other.bounds.width) >= 1 || abs(bounds.height - other.bounds.height) >= 1
-            || abs(contentFraction.width - other.contentFraction.width) >= 0.002
-            || abs(contentFraction.height - other.contentFraction.height) >= 0.002
+            || abs(contentFraction.width - other.contentFraction.width) >= 0.0001
+            || abs(contentFraction.height - other.contentFraction.height) >= 0.0001
             || abs(contentOrigin.x - other.contentOrigin.x) >= 0.002
             || abs(contentOrigin.y - other.contentOrigin.y) >= 0.002
     }
@@ -585,6 +600,10 @@ nonisolated enum RemoteWindowFitWait {
 nonisolated struct RemoteWindowCapturePlanner: Equatable, Sendable {
     /// 伸出不超过这么多点的就切掉（气泡、阴影边），不用管它是谁。
     static let toleratedOverflow: CGFloat = 24
+    /// 弹出菜单的窗口比看得见的菜单大一圈，是透明的阴影（2026-12-17 在 macOS 27.3 上量的：左右各 75 点、上下各 80 点）。
+    /// 在标签栏上点右键，这圈边伸出窗口顶，菜单本身好好地在窗口里。
+    private static let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    private static let menuShadow = (x: 75.0, y: 80.0)
     /// 量出来的大小差这么多以内算对上。伸出的最小量是 1 点，要比它小。
     private static let sizeTolerance: CGFloat = 0.5
 
@@ -604,7 +623,10 @@ nonisolated struct RemoteWindowCapturePlanner: Equatable, Sendable {
     /// 有菜单、面板伸出去得多：要跟着窗口采。没见过的也算，让系统报一次大小才知道。
     func needsRoomForPopups(window: CGRect, id: UInt32, windows: [RemoteDesktopWindows.Entry]) -> Bool {
         Self.protruding(window, id: id, among: windows).contains {
-            Self.overflow($0.bounds, outside: window) > Self.toleratedOverflow && ($0.layer != 0 || isAttached[$0.id] != false)
+            let isMenu = $0.layer == Self.menuLayer
+            let visible = isMenu ? $0.bounds.insetBy(dx: Self.menuShadow.x, dy: Self.menuShadow.y) : $0.bounds
+            guard !visible.isNull, Self.overflow(visible, outside: window) > (isMenu ? 4 : Self.toleratedOverflow) else { return false }
+            return $0.layer != 0 || isAttached[$0.id] != false
         }
     }
 

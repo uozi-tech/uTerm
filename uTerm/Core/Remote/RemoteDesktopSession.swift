@@ -121,6 +121,9 @@ final class RemoteDesktopSession {
     /// 只看一个窗口时，内容占视频帧的比例（从 `contentOrigin` 起算）：窗口改了大小、菜单伸出窗口后，视频帧的右边或下边会空出来，
     /// 画布把空的那截裁掉。整块显示器时恒为 1。
     private(set) var contentFraction = CGSize(width: 1, height: 1)
+    /// 同上，但差几行像素也照实记（`contentFraction` 把不到千分之二的差当成没有：为它缩放整幅画面会发虚）。
+    /// 独立窗口据此裁掉边上补的黑，见 `ProxyCanvasView.syncMetalLayout`。
+    @ObservationIgnored private(set) var exactContentFraction = CGSize(width: 1, height: 1)
     /// 内容在视频帧内的左上角起点比例（0…1，通常为 0）。
     private(set) var contentOrigin = CGPoint.zero
     /// 正在原地换窗口尺寸或切换同窗口尺寸：画布可挂上一张旧画面的微模糊快照，新尺寸首帧到位后交叉淡入（参考 Apple `SSFrameBufferView`）。
@@ -519,6 +522,7 @@ final class RemoteDesktopSession {
         }
         awaitingFirstFrame = false
         contentFraction = CGSize(width: 1, height: 1)
+        exactContentFraction = contentFraction
         contentOrigin = .zero
         cursorImage = nil
         pendingGeometry = nil
@@ -753,8 +757,10 @@ final class RemoteDesktopSession {
         let ox = min(0.99, max(0, update.contentX ?? 0))
         let oy = min(0.99, max(0, update.contentY ?? 0))
         contentOrigin = CGPoint(x: ox, y: oy)
-        contentFraction = CGSize(width: min(1 - ox, update.contentWidth), height: min(1 - oy, update.contentHeight))
-        onGeometryUpdate?(CGSize(width: update.width, height: update.height), contentOrigin, contentFraction)
+        exactContentFraction = CGSize(width: min(1 - ox, update.contentWidth), height: min(1 - oy, update.contentHeight))
+        contentFraction = CGSize(width: exactContentFraction.width > 0.998 ? 1 : exactContentFraction.width,
+                                 height: exactContentFraction.height > 0.998 ? 1 : exactContentFraction.height)
+        onGeometryUpdate?(CGSize(width: update.width, height: update.height), contentOrigin, exactContentFraction)
         // 换尺寸告一段落：Mac 放开冻结时总会发一份几何，像素数没变（窗口改不动、本来就是这个大小）也发，
         // 所以不论尺寸变没变都收掉过渡；要变形状的那份已经等到新画面出来才走到这里。
         completeSizeTransition()
@@ -1819,6 +1825,7 @@ extension RemoteDesktopSession {
         info = shown
         self.windowID = windowID
         contentFraction = CGSize(width: 1, height: 1)
+        exactContentFraction = contentFraction
         contentOrigin = .zero
         awaitingFirstFrame = false
         state = .streaming

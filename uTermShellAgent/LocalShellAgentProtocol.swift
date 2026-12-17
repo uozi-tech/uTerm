@@ -91,7 +91,8 @@ nonisolated enum LocalShellAgent {
                       reply: @escaping @Sendable (Data?, String?) -> Void)
     /// 阶段 3：拉起独立 Dock & ⌘Tab 窗口投影代理进程（`Helpers/uTermWindowProxy.app`），
     /// 返回与代理进程直连的匿名内核 socketpair 控制端 `FileHandle` 及子进程 PID（无额外端口、主进程退出即自动清理）。
-    func spawnWindowProxy(appName: String, macName: String,
+    /// `iconPNG`：远端 App 的图标，写给代理的壳。程序坞里最小化窗口的角标只认 App 起来之前包上就有的图标。
+    func spawnWindowProxy(appName: String, macName: String, iconPNG: Data?,
                           reply: @escaping @Sendable (FileHandle?, Int32, String?) -> Void)
     /// 把一块画面表面交给 `spawnWindowProxy` 起的代理进程（经 mach port，见 `WindowProxySurfacePort`）。
     /// 回 true 时它已经排在代理的端口里，之后只发表面编号代理就认得。

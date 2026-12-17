@@ -825,6 +825,9 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         win.backgroundColor = .clear
         win.hasShadow = true
         win.minSize = NSSize(width: 240, height: 180)
+        // 壳上没有图标（第一次开、远端没给）时，最小化后的角标是一块空白：不如不画。
+        win.dockTile.showsApplicationBadge = FileManager.default.fileExists(
+            atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/.icon.png").path)
         self.window = win
 
         let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText, strings: strings)
@@ -1089,6 +1092,7 @@ final class ProxyCanvasView: NSView {
         presenter?.setTitlebarColorHandler { [weak self] r, g, b in
             Task { @MainActor [weak self] in
                 self?.trafficLightsView.updateTitlebarColor(r: r, g: g, b: b)
+                self?.matchPillToTitlebar()
             }
         }
         presenter?.setRefreshWantedHandler { [weak self] running in
@@ -1167,18 +1171,17 @@ final class ProxyCanvasView: NSView {
 
     private func setupHoverPill() {
         hoverPill.translatesAutoresizingMaskIntoConstraints = false
-        hoverPill.material = .hudWindow
+        hoverPill.material = .popover
         hoverPill.blendingMode = .withinWindow
         hoverPill.state = .active
         hoverPill.wantsLayer = true
         hoverPill.layer?.cornerRadius = 12
         hoverPill.layer?.borderWidth = 0.5
-        hoverPill.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        hoverPill.layer?.masksToBounds = true
         hoverPill.alphaValue = 0
         hoverPill.isHidden = true
 
         pillLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        pillLabel.textColor = .white.withAlphaComponent(0.92)
         pillLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         let backBtn = bringBackButton
@@ -1188,12 +1191,12 @@ final class ProxyCanvasView: NSView {
         backBtn.bezelStyle = .inline
         backBtn.font = .systemFont(ofSize: 10.5, weight: .medium)
         backBtn.isBordered = false
-        backBtn.contentTintColor = .white.withAlphaComponent(0.85)
+        backBtn.contentTintColor = .labelColor
 
         let closeBtn = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: nil) ?? NSImage(),
                                 target: self, action: #selector(didTapClose))
         closeBtn.isBordered = false
-        closeBtn.contentTintColor = .white.withAlphaComponent(0.75)
+        closeBtn.contentTintColor = .secondaryLabelColor
 
         let stack = NSStackView(views: [pillLabel, backBtn, closeBtn])
         stack.orientation = .horizontal
@@ -1212,12 +1215,44 @@ final class ProxyCanvasView: NSView {
             hoverPill.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             hoverPill.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
         ])
+        matchPillToTitlebar()
+    }
+
+    /// 悬浮条压在远端标题栏上，深浅跟标题栏走，不跟本机的外观走。
+    private func matchPillToTitlebar() {
+        let appearance = trafficLightsView.appearance ?? NSAppearance(named: .darkAqua)
+        hoverPill.appearance = appearance
+        appearance?.performAsCurrentDrawingAppearance {
+            hoverPill.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
+    /// 走雷电时的绿色，和程序坞图标上的角标一个意思；浅底上压深一些才看得清。
+    private static let rdmaTint = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.30, green: 0.86, blue: 0.50, alpha: 1) : NSColor(srgbRed: 0.04, green: 0.49, blue: 0.24, alpha: 1)
     }
 
     func updateBadge(macName: String, isRDMA: Bool, linkGbps: Int?) {
         badge = (macName, isRDMA, linkGbps)
-        let tag = isRDMA ? (linkGbps.map { "⚡ \($0)G RDMA" } ?? "⚡ RDMA") : strings.remoteBadge
-        pillLabel.stringValue = "\(macName) · \(tag)"
+        let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let text = NSMutableAttributedString(string: macName + "   ", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        if isRDMA {
+            let tint: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Self.rdmaTint]
+            if let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold)) {
+                let attachment = NSTextAttachment()
+                attachment.image = bolt
+                let mark = NSMutableAttributedString(attachment: attachment)
+                mark.addAttributes(tint, range: NSRange(location: 0, length: mark.length))
+                text.append(mark)
+            }
+            text.append(NSAttributedString(string: " " + (linkGbps.map { "\($0)G RDMA" } ?? "RDMA"), attributes: tint))
+        } else {
+            text.append(NSAttributedString(string: strings.remoteBadge,
+                                           attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        pillLabel.attributedStringValue = text
     }
 
     func applyStrings(_ newStrings: WindowProxyWire.UIStrings) {
@@ -1318,13 +1353,18 @@ final class ProxyCanvasView: NSView {
                 )
             }
         }
+        // 只差几行像素（窗口和画面尺寸差 1 点、取整）：没盖住的地方是系统补的黑。裁掉、别为它缩放整幅画面，缩了会发虚。
+        if fw > 0.9975 { targetPicture.size.width *= fw }
+        if fh > 0.9975 { targetPicture.size.height *= fh }
         pictureFrame = targetPicture
 
         let videoWidth = targetPicture.width / fw
         let videoHeight = targetPicture.height / fh
         let videoRect = CGRect(
             x: -contentOrigin.x * videoWidth,
-            y: -contentOrigin.y * videoHeight,
+            // `pictureLayer` 里 y 朝上（视图翻一次、它自己又翻一次）：内容在画面的上面，要按顶边对齐，下面空着的那截才裁得掉。
+            // 写成 0 就成了按底边对齐：顶上被裁掉、底下露出系统补的黑（2026-12-17 真机）。
+            y: targetPicture.height - videoHeight + contentOrigin.y * videoHeight,
             width: videoWidth,
             height: videoHeight
         )

@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import IOSurface
@@ -367,6 +368,16 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
+    /// 把图标设到壳上（和在访达的「显示简介」里贴图标一样），和上次一样就不动。
+    private static func applyShimIcon(_ png: Data?, executable: String) {
+        guard let png, !png.isEmpty else { return }
+        let contents = URL(fileURLWithPath: executable).deletingLastPathComponent().deletingLastPathComponent()
+        let saved = contents.appendingPathComponent(".icon.png")
+        guard (try? Data(contentsOf: saved)) != png, let image = NSImage(data: png),
+              NSWorkspace.shared.setIcon(image, forFile: contents.deletingLastPathComponent().path) else { return }
+        try? png.write(to: saved, options: .atomic)
+    }
+
     /// 删掉没在用的旧壳（远端 App 换过名字、很久没开过的）。有代理进程在用的（拿不到占用标记的排他锁）、
     /// 十分钟内刚用过的不删；没有占用标记的（这个机制之前建的）超过一天没动过才删。
     private static func removeUnusedWindowProxyShims(keeping keep: String?) {
@@ -412,7 +423,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         return original
     }
 
-    func spawnWindowProxy(appName: String, macName: String,
+    func spawnWindowProxy(appName: String, macName: String, iconPNG: Data?,
                           reply: @escaping @Sendable (FileHandle?, Int32, String?) -> Void) {
         queue.async {
             do {
@@ -430,6 +441,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 if executable != rawExecutable, !Self.shimBinaryMatches(executable, helperExecutable: rawExecutable) {
                     executable = rawExecutable
                 }
+                if executable != rawExecutable { Self.applyShimIcon(iconPNG, executable: executable) }
                 var fds: [Int32] = [-1, -1]
                 guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
                     reply(nil, 0, "socketpair failed: \(String(cString: strerror(errno)))")
