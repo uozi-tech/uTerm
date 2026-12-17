@@ -191,13 +191,17 @@ final class RemoteWANImpairmentTests: XCTestCase {
         let stats = try XCTUnwrap(rig.server.desktopStats)
         XCTAssertLessThanOrEqual(stats.snapshot().bitrate, RemoteRateController.internetInitialBitrate,
                                  "公网路径从低码率起步")
+        let running = Date()
         source.run(fps: 30)
         try await Task.sleep(for: .seconds(12))
         source.pause()
 
         let snapshot = stats.snapshot()
         let times = shown.all
-        let gaps = zip(times.dropFirst(), times).map { $0.0.timeIntervalSince($0.1) }
+        // 停顿从画面开始变算起（含等第一张新画面的时间）：首帧之后到这里是在备那组画面，屏幕没变、本来就没有帧可出，
+        // Debug 下要 1.5–3 s，算进来的话慢一点的机器光这一段就超过 3 s。
+        let moving = [running] + times.filter { $0 > running }
+        let gaps = zip(moving.dropFirst(), moving).map { $0.0.timeIntervalSince($0.1) }
         let recentRoundTrip = snapshot.roundTripNanos.suffix(30).map { Double($0) / 1e6 }
         let throughput = Double(snapshot.bytes) * 8 / 12 / 1e6
         print(String(format: "[公网探针·桌面] 显示 %d 帧，最长间隔 %.2f s，最后 30 帧往返 p50 %.0f ms，发送约 %.1f Mbps，码率 %@",
