@@ -276,9 +276,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private var lastMainAckLatency: UInt64?
     private var mainAckLatencyDrop: Double = 0
     private var mainAckCount = 0
-    /// 公网无数据报中继在发生过真实拥塞后的空闲恢复码率天花板（不再空载爬回 8–10 Mbps），以及管道繁忙期实测送达速率均值。
-    private var unpacedCongestedCeiling: Int?
-    private var unpacedLastCongestionNanos: UInt64 = 0
+    /// 公网无数据报中继的空载天花板与拥塞慢衰减状态，以及管道繁忙期实测送达速率均值。
+    private var unpacedCeiling = RemoteUnpacedRelayCeiling()
     private var activeFlowRateEMA: Double = 0
     /// 公网无数据报中继自上一帧确认以来是否发生过真实背压（本地队列积压、在途丢帧或管道过载）：
     /// 窄链路上大帧发完到 `desktopAck` 回来时 `inPipe` 早已排空，靠它区分「真饱和排队」与「空载蜂窝抖动」。
@@ -1061,18 +1060,18 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             let linkQueueing = linkState.map { $0.queueDelayNanos > rate.config.queueDelayThreshold }
                 ?? (path.isInternet ? unpacedLinkQueueing(latencyNanos: latency, now: now,
                                                           hadBackpressure: hadUnpacedBackpressure) : nil)
-            let canGrow = unpaced ? canGrowUnpacedInternetBitrate(now: now) : true
+            let growthCeiling = unpaced ? unpacedInternetGrowthCeiling(now: now) : nil
             let baselineHint: UInt64? = unpaced
                 ? link.linkFlowState?.roundTripNanos.flatMap { $0 >= 15_000_000 ? ($0 &+ 45_000_000) : nil }
                 : nil
             let deliveredBitrate: Int? = (unpaced && activeFlowRateEMA > 0) ? Int(activeFlowRateEMA * 8.0) : nil
             let beforeBitrate = rate.bitrate
             if rate.observe(latencyNanos: latency, now: now, linkQueueing: linkQueueing,
-                            canGrowBitrate: canGrow, baselineHintNanos: baselineHint,
+                            canGrowBitrate: true, growthCeiling: growthCeiling,
+                            baselineHintNanos: baselineHint,
                             deliveredBitrate: deliveredBitrate) {
                 if unpaced, rate.bitrate < beforeBitrate {
-                    unpacedCongestedCeiling = max(2_200_000, Int(Double(rate.bitrate) * 1.15))
-                    unpacedLastCongestionNanos = now
+                    unpacedCeiling.recordCongestion(bitrate: rate.bitrate, now: now)
                 }
                 applyRate()
             }
@@ -1125,16 +1124,17 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         mainAckCount += 1
     }
 
-    /// 公网无数据报节奏路径（4G/跨网中继 TCP）在空载仅发光标微帧时，目标码率最多恢复到公网安全起步值（6 Mbps）；
-    /// 只有在实发码率确实吃满当前目标（>= 65%）且稳定无拥塞时才允许继续往上爬，兼顾「空载不盲涨」与「宽 Wi-Fi/5G 中继能跑满」。
-    private func canGrowUnpacedInternetBitrate(now: UInt64) -> Bool {
-        if unpacedCongestedCeiling != nil, now &- unpacedLastCongestionNanos >= 3_000_000_000 {
-            unpacedCongestedCeiling = nil
-        }
-        let safeIdleCeiling = min(RemoteRateController.internetInitialBitrate,
-                                  unpacedCongestedCeiling ?? RemoteRateController.internetInitialBitrate)
-        if rate.bitrate < safeIdleCeiling { return true }
-        return recentSentBitrate(now: now) >= Double(rate.bitrate) * 0.65
+    /// 公网无数据报节奏路径（4G/跨网中继 TCP）的上行码率生长上限：
+    /// 空载/微帧期封顶在按 RTT 分档的慢衰减拥塞天花板内（不空载膨胀回 6–7 Mbps）；
+    /// 持续大面积画面变化且实发吃满目标（>= 65%）且稳定无拥塞时返回 `nil`，放开向高码率探测。
+    private func unpacedInternetGrowthCeiling(now: UInt64) -> Int? {
+        let rttNanos = link.linkFlowState?.roundTripNanos ?? rate.baselineLatency
+        let hasRecentMotion = now &- lastMajorCaptureNanos < 1_500_000_000
+        return unpacedCeiling.growthCeiling(currentBitrate: rate.bitrate,
+                                            recentSentBitrate: recentSentBitrate(now: now),
+                                            hasRecentMotion: hasRecentMotion,
+                                            rttNanos: rttNanos,
+                                            now: now)
     }
 
     /// 公网无数据报节奏路径（4G/跨网中继 TCP）上，区分「自己发满管道造成排队」与「应用受限空载下的蜂窝 eDRX/HARQ 往返抖动」。
@@ -2006,8 +2006,12 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 self.width = width
                 self.height = height
                 // 码率上下限按像素数定：按新尺寸重来。旁路精修的编码器按旧尺寸建的，放掉，下次精修时再建。
+                let retargetRelayRTT: UInt64? = (video == nil && path.isInternet)
+                    ? (link.linkFlowState?.roundTripNanos ?? rate.baselineLatency)
+                    : nil
                 rate = RemoteRateController(width: width, height: height, path: path, paced: video != nil,
-                                            fullFrameRate: fullFrameRate, now: DispatchTime.now().uptimeNanoseconds)
+                                            fullFrameRate: fullFrameRate, initialRTTNanos: retargetRelayRTT,
+                                            now: DispatchTime.now().uptimeNanoseconds)
                 appliedRate = rate.bitrate
                 stats.setBitrate(rate.bitrate)
                 stillEncoderRelease?.cancel()

@@ -384,9 +384,11 @@ nonisolated struct RemoteRateController: Equatable {
     /// （关键帧、旁路精修）在发送队列里排着、或者确认在 Wi-Fi 上行晚到，降码率既治不了也只会让画面糊。
     /// 真机 3840×2160 公网直连：链路 丢包 0%、往返 27–85 ms，帧往返 p95 却 1.1–2 s，码率被一路压到 1.2 Mbps。
     /// 网络真排队时链路层自己会退节奏（编码器拿到的码率跟着节奏走），也会让这里照旧降。
+    /// `growthCeiling`：公网无数据报中继空载期可选的上行生长上限（只限制继续涨，不往下压，杜绝空载按 ×1.25 越过安全天花板）。
     @discardableResult
     mutating func observe(latencyNanos: UInt64, now: UInt64, linkQueueing: Bool? = nil,
-                          canGrowBitrate: Bool = true, baselineHintNanos: UInt64? = nil,
+                          canGrowBitrate: Bool = true, growthCeiling: Int? = nil,
+                          baselineHintNanos: UInt64? = nil,
                           deliveredBitrate: Int? = nil) -> Bool {
         updateBaseline(latencyNanos, now: now)
         let maxAge = config.congestionWindow * 6
@@ -411,10 +413,14 @@ nonisolated struct RemoteRateController: Equatable {
         let queueDelay = fastest > referenceBaseline ? fastest - referenceBaseline : 0
         guard sampleSlice.count >= config.samplesForCongestion, queueDelay > config.queueDelayThreshold else {
             let currentDelay = latencyNanos > referenceBaseline ? latencyNanos - referenceBaseline : 0
-            return currentDelay > config.queueDelayThreshold ? false : tick(now: now, canGrowBitrate: canGrowBitrate)
+            return currentDelay > config.queueDelayThreshold
+                ? false
+                : tick(now: now, canGrowBitrate: canGrowBitrate, growthCeiling: growthCeiling)
         }
         // 排队不在网络上：不当拥塞。照常往上试——编码器拿到的码率还受链路节奏管着，涨的只是这条信号的上限。
-        guard linkQueueing != false else { return tick(now: now, canGrowBitrate: canGrowBitrate) }
+        guard linkQueueing != false else {
+            return tick(now: now, canGrowBitrate: canGrowBitrate, growthCeiling: growthCeiling)
+        }
         // 这一段已经判过了：清掉，下一次要靠新样本重新攒够。
         recent.removeAll()
         let severe = queueDelay > config.queueDelayThreshold * 4
@@ -443,7 +449,7 @@ nonisolated struct RemoteRateController: Equatable {
 
     /// 定期调用（每次确认时顺带）：拥塞后静默够久就往上调。返回有没有变。
     @discardableResult
-    mutating func tick(now: UInt64, canGrowBitrate: Bool = true) -> Bool {
+    mutating func tick(now: UInt64, canGrowBitrate: Bool = true, growthCeiling: Int? = nil) -> Bool {
         guard now &- lastCongestion >= config.stableInterval, now &- lastIncrease >= config.increaseInterval else {
             return false
         }
@@ -454,7 +460,10 @@ nonisolated struct RemoteRateController: Equatable {
         }
         guard canGrowBitrate else { return false }
         lastIncrease = now
-        let limit = min(config.maxBitrate, linkCeiling ?? config.maxBitrate)
+        var limit = min(config.maxBitrate, linkCeiling ?? config.maxBitrate)
+        if let growthCeiling {
+            limit = min(limit, max(config.minBitrate, growthCeiling))
+        }
         guard bitrate < limit else { return false }
         let probing = congestedBitrate.map {
             (Double($0) * 0.85..<Double($0) * 1.15).contains(Double(bitrate))
@@ -462,6 +471,83 @@ nonisolated struct RemoteRateController: Equatable {
         let factor = probing ? config.probeFactor : config.increaseFactor
         bitrate = min(limit, max(bitrate + 1, Int(Double(bitrate) * factor)))
         return true
+    }
+}
+
+/// 公网无数据报中继（TCP Relay）的空载码率天花板与拥塞慢衰减策略。
+///
+/// 真机 4G 中继实测（RTT ~104 ms，有效带宽 1.5–2.5 Mbps）：
+/// - 空载微帧（实发 0.5–1.6 Mbps）时，3.0 Mbps 已经能把文字压到 QP 16；若空载期把目标码率抬回 6–7 Mbps，
+///   在途字节上限会跟着放宽到 97–131 KB，下次突然滚动的前 1–2 秒瞬间塞爆蜂窝缓冲（p95 冲到 474–514 ms）。
+/// - 发生真实拥塞后，不能 3 秒硬清零天花板：阅读停顿 4–10 秒后再次滚动应沿用上次测出的窄带容量并慢衰减，
+///   只有持续运动且实发吃满当前目标（>= 65%）且稳定无拥塞时才放开主动上探，兼顾窄 4G 平滑与宽 5G/Wi-Fi 跑满。
+nonisolated struct RemoteUnpacedRelayCeiling: Equatable {
+    static let highRTTThresholdNanos: UInt64 = 90_000_000
+    static let veryHighRTTThresholdNanos: UInt64 = 150_000_000
+    static let highRTTBaseIdleCeiling = 3_000_000
+    static let veryHighRTTBaseIdleCeiling = 2_500_000
+    static let congestedFloor = 1_800_000
+    static let congestedHeadroom = 1.15
+    static let activeLoadFraction = 0.65
+
+    static let lowRTTHoldNanos: UInt64 = 3_000_000_000
+    static let lowRTTDecayNanos: UInt64 = 12_000_000_000
+    static let highRTTHoldNanos: UInt64 = 6_000_000_000
+    static let highRTTDecayNanos: UInt64 = 24_000_000_000
+
+    static let lowRTTActiveProbeHoldNanos: UInt64 = 3_000_000_000
+    static let highRTTActiveProbeHoldNanos: UInt64 = 4_000_000_000
+
+    private(set) var congestedCeiling: Int?
+    private(set) var lastCongestionNanos: UInt64 = 0
+
+    init() {}
+
+    /// 按握手/实测往返分档的空载基础天花板：低 RTT Wi-Fi/5G 保持 6 Mbps，4G 高 RTT 锁在 3.0 / 2.5 Mbps。
+    static func baseIdleCeiling(rttNanos: UInt64?) -> Int {
+        guard let rttNanos else { return RemoteRateController.internetInitialBitrate }
+        if rttNanos >= veryHighRTTThresholdNanos { return veryHighRTTBaseIdleCeiling }
+        if rttNanos >= highRTTThresholdNanos { return highRTTBaseIdleCeiling }
+        return RemoteRateController.internetInitialBitrate
+    }
+
+    /// 发生真实拥塞下调时记下当前安全容量上限（当前码率 × 1.15，不低于 `congestedFloor`）。
+    mutating func recordCongestion(bitrate: Int, now: UInt64) {
+        congestedCeiling = max(Self.congestedFloor, Int(Double(bitrate) * Self.congestedHeadroom))
+        lastCongestionNanos = now
+    }
+
+    /// 当前时刻空载允许到达的天花板：先在拥塞水位保持 `hold`，再在 `decay` 内线性松回 `baseIdleCeiling`。
+    mutating func idleCeiling(now: UInt64, rttNanos: UInt64?) -> Int {
+        let base = Self.baseIdleCeiling(rttNanos: rttNanos)
+        guard let ceiling = congestedCeiling else { return base }
+        let highRTT = (rttNanos ?? 0) >= Self.highRTTThresholdNanos
+        let hold = highRTT ? Self.highRTTHoldNanos : Self.lowRTTHoldNanos
+        let decay = highRTT ? Self.highRTTDecayNanos : Self.lowRTTDecayNanos
+        let elapsed = now >= lastCongestionNanos ? now - lastCongestionNanos : 0
+        if elapsed >= hold &+ decay {
+            congestedCeiling = nil
+            return base
+        }
+        guard ceiling < base else { return base }
+        if elapsed <= hold { return ceiling }
+        let progress = Double(elapsed - hold) / Double(decay)
+        return ceiling + Int(Double(base - ceiling) * progress)
+    }
+
+    /// 决策本次 `RemoteRateController.tick` 的上行生长天花板：
+    /// - 返回 `nil`：处于真实持续运动且实发吃满目标、距上次拥塞已过稳定期，放开向 `maxBitrate` 探测。
+    /// - 返回具体比特率：空载/微帧/拥塞保护期内，最多涨到此上限，不越界膨胀也不向下削减已有码率。
+    mutating func growthCeiling(currentBitrate: Int, recentSentBitrate: Double, hasRecentMotion: Bool,
+                                rttNanos: UInt64?, now: UInt64) -> Int? {
+        let idle = idleCeiling(now: now, rttNanos: rttNanos)
+        let highRTT = (rttNanos ?? 0) >= Self.highRTTThresholdNanos
+        let probeHold = highRTT ? Self.highRTTActiveProbeHoldNanos : Self.lowRTTActiveProbeHoldNanos
+        let elapsed = now >= lastCongestionNanos ? now - lastCongestionNanos : 0
+        let canProbeAboveIdle = hasRecentMotion
+            && recentSentBitrate >= Double(currentBitrate) * Self.activeLoadFraction
+            && (congestedCeiling == nil || elapsed >= probeHold)
+        return canProbeAboveIdle ? nil : idle
     }
 }
 

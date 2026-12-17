@@ -6,6 +6,7 @@ import XCTest
 /// 远程桌面的纯函数：背压与丢帧、码率控制、尺寸与坐标换算、视口、触控板指针、键码映射。
 final class RemoteDesktopFlowTests: XCTestCase {
     private let ms: UInt64 = 1_000_000
+    private let s: UInt64 = 1_000_000_000
 
     // MARK: - 背压
 
@@ -499,6 +500,57 @@ final class RemoteDesktopFlowTests: XCTestCase {
                        2_500_000, "超高 RTT 弱中继降为 2.5 Mbps 起步")
         XCTAssertEqual(RemoteRateController.initialBitrate(width: 1920, height: 1080, path: .direct, paced: true, initialRTTNanos: 150 * ms),
                        6_000_000, "直连 UDP 有链路节奏器，保持 6 Mbps")
+    }
+
+    func test_rate_controller_growth_ceiling_prevents_idle_overshoot_without_cutting_existing_rate() {
+        let config = RemoteRateController.config(width: 1920, height: 1080, path: .relay, paced: false, fullFrameRate: 30)
+        var rate = RemoteRateController(config: config, initialBitrate: 2_800_000, now: 0)
+
+        // 2.8 Mbps × 1.25 = 3.5 Mbps，受 growthCeiling = 3.0 Mbps 封顶时应精确落在 3.0 Mbps，不越界膨胀。
+        XCTAssertTrue(rate.tick(now: 2 * s, canGrowBitrate: true, growthCeiling: 3_000_000))
+        XCTAssertEqual(rate.bitrate, 3_000_000)
+        XCTAssertFalse(rate.tick(now: 3 * s, canGrowBitrate: true, growthCeiling: 3_000_000))
+
+        // 已有码率高于更低天花板时，只停涨、不削减（避免对已验证高带宽的链路误降画质）。
+        XCTAssertFalse(rate.tick(now: 4 * s, canGrowBitrate: true, growthCeiling: 2_000_000))
+        XCTAssertEqual(rate.bitrate, 3_000_000)
+    }
+
+    func test_unpaced_relay_ceiling_slowly_decays_on_high_rtt_and_probes_under_active_load() {
+        var ceiling = RemoteUnpacedRelayCeiling()
+
+        // 1. 按 RTT 分档的基础空载天花板
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: nil), 6_000_000)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: 45 * ms), 6_000_000)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: 104 * ms), 3_000_000)
+        XCTAssertEqual(RemoteUnpacedRelayCeiling.baseIdleCeiling(rttNanos: 160 * ms), 2_500_000)
+
+        // 2. 4G 高 RTT（104 ms）发生真实拥塞压到 1.5 Mbps：记下 1.8 Mbps 保护水位，保持 6 s 后在 24 s 内慢衰减回 3.0 Mbps。
+        ceiling.recordCongestion(bitrate: 1_500_000, now: 10 * s)
+        XCTAssertEqual(ceiling.idleCeiling(now: 13 * s, rttNanos: 104 * ms), 1_800_000, "停顿 3 秒仍锁在拥塞天花板")
+        XCTAssertEqual(ceiling.idleCeiling(now: 16 * s, rttNanos: 104 * ms), 1_800_000, "保持期 6 秒末仍不跳升")
+        XCTAssertEqual(ceiling.idleCeiling(now: 28 * s, rttNanos: 104 * ms), 2_400_000, "衰减过半（18 s）平滑回升到中间值")
+        XCTAssertEqual(ceiling.idleCeiling(now: 40 * s, rttNanos: 104 * ms), 3_000_000, "30 s 后最多回到 4G 基础天花板 3.0 Mbps")
+        XCTAssertNil(ceiling.congestedCeiling, "完全衰减后清除旧拥塞记录")
+
+        // 3. 持续运动且实发吃满（>= 65%）且稳定过 4 s 后放开主动上探；空载微帧始终受天花板约束。
+        ceiling.recordCongestion(bitrate: 1_500_000, now: 50 * s)
+        XCTAssertEqual(ceiling.growthCeiling(currentBitrate: 1_800_000, recentSentBitrate: 1_400_000,
+                                             hasRecentMotion: true, rttNanos: 104 * ms, now: 53 * s),
+                       1_800_000, "拥塞后 3 s 保护期内即便满载也不急着越界")
+        XCTAssertNil(ceiling.growthCeiling(currentBitrate: 1_800_000, recentSentBitrate: 1_400_000,
+                                           hasRecentMotion: true, rttNanos: 104 * ms, now: 54 * s),
+                     "连续 4 s 无拥塞且真实满载运动时放开上探，适应链路好转")
+        XCTAssertEqual(ceiling.growthCeiling(currentBitrate: 1_800_000, recentSentBitrate: 600_000,
+                                             hasRecentMotion: false, rttNanos: 104 * ms, now: 55 * s),
+                       1_800_000, "停下来阅读/微帧空载时绝不盲目涨回 6 Mbps")
+
+        // 4. 低 RTT（40 ms）Wi-Fi/5G 中继拥塞后 3 s 保持 + 12 s 衰减回 6 Mbps。
+        var wifiCeiling = RemoteUnpacedRelayCeiling()
+        wifiCeiling.recordCongestion(bitrate: 2_000_000, now: 10 * s)
+        XCTAssertEqual(wifiCeiling.idleCeiling(now: 13 * s, rttNanos: 40 * ms), 2_300_000)
+        XCTAssertEqual(wifiCeiling.idleCeiling(now: 19 * s, rttNanos: 40 * ms), 4_150_000)
+        XCTAssertEqual(wifiCeiling.idleCeiling(now: 25 * s, rttNanos: 40 * ms), 6_000_000)
     }
 
     // MARK: - QP 上限
