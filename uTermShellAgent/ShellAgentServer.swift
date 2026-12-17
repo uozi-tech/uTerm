@@ -394,6 +394,22 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
+    /// 壳能启动就用壳，不能就用包里那份。
+    ///
+    /// 壳的 Info.plist 写着远端 App 的名字，和二进制签名里封的那份对不上。系统只在一个文件第一次执行时核它，结果跟着文件走：
+    /// 第一次从壳里执行，核不过、直接 SIGKILL，之后再从壳里起也一样；先从包里执行过一次，之后从壳里起就放行。
+    /// 每次装新版二进制都是新文件，所以新版第一次开独立窗口必撞上：代理一起来就死，uTerm 退回没有红绿灯的内嵌窗口
+    /// （2026-12-17 真机，macOS 27.3）。
+    private func launchableWindowProxy(shim: String, original: String) -> String {
+        func launches(_ path: String) -> Bool {
+            Self.runProbeCommand(path, arguments: ["--probe"], timeout: 3)?.hasPrefix("ok") == true
+        }
+        if launches(shim) { return shim }
+        if launches(original), launches(shim) { return shim }
+        log.error("系统不让独立窗口的壳启动，改用包里那份（程序坞里不显示远端 App 的名字）")
+        return original
+    }
+
     func spawnWindowProxy(appName: String, macName: String,
                           reply: @escaping @Sendable (FileHandle?, Int32, String?) -> Void) {
         queue.async {
@@ -407,6 +423,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                             .deletingLastPathComponent().path
                     Self.removeUnusedWindowProxyShims(keeping: keep)
                 }
+                if executable != rawExecutable { executable = self.launchableWindowProxy(shim: executable, original: rawExecutable) }
                 // 最后一刻再核一次壳里的二进制；对不上（被换掉）就用包里那份。
                 if executable != rawExecutable, !Self.shimBinaryMatches(executable, helperExecutable: rawExecutable) {
                     executable = rawExecutable

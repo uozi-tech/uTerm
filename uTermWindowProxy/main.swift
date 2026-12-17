@@ -1669,6 +1669,11 @@ private func holdShimInUseLock() {
 
 @MainActor
 private func runProxyApp() {
+    // 辅助程序拉起前的自检（`ShellAgentServer.launchableWindowProxy`）：能跑到这里就说明系统放行。
+    if CommandLine.arguments.contains("--probe") {
+        print("ok")
+        exit(0)
+    }
     holdShimInUseLock()
     let appName = argValue("--app") ?? "Remote App"
     let macName = argValue("--mac") ?? "Mac"
