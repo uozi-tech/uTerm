@@ -2,6 +2,7 @@ import AgentKit
 import AppKit
 import SwiftData
 import SwiftUI
+import UDesignKit
 import UPaneTree
 @testable import uTerm
 
@@ -79,7 +80,54 @@ extension UICatalog {
                 try await workspaceRender(stage, .init(scripts: [UICatalogTerminalScripts.disk], inspector: true,
                                                        recentFiles: UICatalogFiles.recents, previewRatio: 0.42, chat: true))
             },
+        ] + agentSidebar
+    }
+
+    /// 侧栏的 Agent 单独拍（整段对话一个 Metal 文档）：对话中（你说的话的气泡、说话人、结束了的命令行、出错的那一行）、
+    /// 待确认的命令卡（嵌入槽）、流式中（还没有字时的「思考中」是嵌入槽，接着是流出来的字）。
+    static var agentSidebar: [UICatalogEntry] {
+        let src = "uTerm/Features/Agent/Views/AssistantView.swift"
+        let size = CGSize(width: 400, height: 720)
+        return [
+            UICatalogEntry("Agent 侧栏/对话中", .panel, source: src, symbol: "AssistantView", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.diskSession(failed: true))
+            },
+            UICatalogEntry("Agent 侧栏/待确认", .panel, source: src, symbol: "AgentToolCallCard", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.pendingSession())
+            },
+            UICatalogEntry("Agent 侧栏/流式中", .panel, source: src, symbol: "AssistantView", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.diskSession(failed: false), streams: true)
+            },
+            UICatalogEntry("Agent 侧栏/思考中", .panel, source: src, symbol: "AssistantThinkingSlot", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.diskSession(failed: false), streams: true, chunks: [])
+            },
         ]
+    }
+
+    static func agentSidebarRender(_ stage: UICatalogStage, session: ChatSession, streams: Bool = false,
+                                   chunks: [String] = ["好的，", "我先看一下 `nginx` 的错误日志。\n\n", "最近一小时有 **312** 次",
+                                                       " `upstream timed out`，都指向 `127.0.0.1:9000`。"]) throws -> UICatalogRender {
+        let s = try stage.session()
+        let provider = AIProvider(name: "Anthropic", kind: .anthropic, baseURL: "https://api.anthropic.com",
+                                  model: "claude-sonnet-5-5")
+        s.context.insert(provider)
+        s.context.insert(session)
+        try? s.context.save()
+        let client = UICatalogStreamClient(chunks: chunks)
+        let model = AssistantModel(client: client, provider: provider, apiKey: "sk-catalog")
+        model.load(session)
+        model.approvalMode = .confirm
+        let view = s.wrap(AssistantView(serverContext: "prod-web-01", serverName: "prod-web-01", model: model,
+                                        activeProviderIDString: .constant(provider.id.uuidString))
+            .background(UD.panel))
+        return UICatalogRender(view, after: { _ in
+            guard streams else { return }
+            model.input = "nginx 为什么一直 502？"
+            Task { await model.send(serverContext: "prod-web-01") }
+            try? await Task.sleep(for: .milliseconds(900))
+        }, cleanup: {
+            model.dispose()
+        })
     }
 
     struct WorkspaceSetup {
@@ -451,9 +499,9 @@ enum UICatalogTelemetry {
 // MARK: - Agent 对话
 
 enum UICatalogChat {
-    /// 一段「磁盘为什么一直涨」的对话：提问 → run_command（已执行）→ 结论。
+    /// 一段「磁盘为什么一直涨」的对话：提问 → run_command（已执行）→ 结论。`failed`：多一条退出码不是 0 的命令。
     @MainActor
-    static func diskSession() -> ChatSession {
+    static func diskSession(failed: Bool = false) -> ChatSession {
         let t = UICatalogFixtures.now
         let session = ChatSession(title: "磁盘一直涨", createdAt: t.addingTimeInterval(-300))
         let calls = """
@@ -462,7 +510,7 @@ enum UICatalogChat {
         "output":"3.1G\\t/var/lib/docker\\n4.4G\\t/var/lib\\n18G\\t/var/log/app\\n23G\\t/var"},\
         {"id":"call_2","name":"run_command","command":"ls -lh /var/log/app | tail -3",\
         "explanation":"看日志文件是否在轮转","status":"done","exitCode":0,\
-        "output":"-rw-r--r-- 1 app app 6.1G Nov 19 23:59 api.log.2\\n-rw-r--r-- 1 app app 5.8G Nov 20 23:59 api.log.1\\n-rw-r--r-- 1 app app 6.2G Nov 20 21:30 api.log"}]
+        "output":"-rw-r--r-- 1 app app 6.1G Nov 19 23:59 api.log.2\\n-rw-r--r-- 1 app app 5.8G Nov 20 23:59 api.log.1\\n-rw-r--r-- 1 app app 6.2G Nov 20 21:30 api.log"}\(failed ? failedCall : "")]
         """
         let records = [
             ChatMessageRecord(roleRaw: "user", text: "prod-web-01 的磁盘为什么一直在涨？", orderIndex: 0,
@@ -480,6 +528,52 @@ enum UICatalogChat {
         ]
         session.messages = records
         return session
+    }
+
+    private static let failedCall = """
+    ,{"id":"call_3","name":"run_command","command":"logrotate -d /etc/logrotate.d/app",\
+    "explanation":"演练轮转规则","status":"done","exitCode":1,\
+    "output":"error: /etc/logrotate.d/app:4 unknown option 'maxage7'"}
+    """
+
+    /// 待确认：AI 要跑一条会改东西的命令，等你点运行。
+    @MainActor
+    static func pendingSession() -> ChatSession {
+        let t = UICatalogFixtures.now
+        let session = ChatSession(title: "清理日志", createdAt: t.addingTimeInterval(-120))
+        let calls = """
+        [{"id":"call_9","name":"run_command","command":"find /var/log/app -name 'api.log.*' -mtime +7 -delete",\
+        "explanation":"删掉 7 天前的应用日志","status":"pending"}]
+        """
+        session.messages = [
+            ChatMessageRecord(roleRaw: "user", text: "把 /var/log/app 里 7 天前的日志清掉", orderIndex: 0,
+                              createdAt: t.addingTimeInterval(-120)),
+            ChatMessageRecord(roleRaw: "assistant", text: "好的。这会**删除**文件，先确认一下要跑的命令：",
+                              toolCallsJSON: calls, orderIndex: 1, createdAt: t.addingTimeInterval(-110)),
+        ]
+        return session
+    }
+}
+
+/// 画廊里流式那一张的后端：吐几段字，之后一直不结束（停在流式中）。
+private struct UICatalogStreamClient: LLMClient {
+    let chunks: [String]
+
+    func stream(messages: [ChatMessage], system: String,
+                config: LLMRequestConfig) -> AsyncThrowingStream<LLMEvent, Error> {
+        let chunks = chunks
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                for chunk in chunks {
+                    continuation.yield(.text(chunk))
+                    try? await Task.sleep(for: .milliseconds(60))
+                }
+                try? await Task.sleep(for: .seconds(60))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 }
 

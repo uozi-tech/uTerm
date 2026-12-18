@@ -1,0 +1,386 @@
+import AgentKit
+import AppKit
+import SwiftData
+import SwiftUI
+import XCTest
+@testable import uTerm
+
+/// 工作区侧栏的 Agent（`AssistantView`）整段对话画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`）：
+/// 几条消息的字一起选、一起拷；流式时停在底上就跟着、往上翻着不被拽回、亮「有新消息」；待确认的命令卡是嵌在文档里的
+/// 真卡片（运行、跳过、⌘↵），结束了的命令变成文档里能展开的一行；点你说的话就地编辑、重发；读屏各项；短对话靠上排。
+@MainActor
+final class AssistantChatDocumentTests: XCTestCase {
+    override func setUp() async throws {
+        AccessibilityTreeForTests.enable(for: self)
+    }
+
+    private var windows: [NSWindow] = []
+
+    private func closeAllWindows() {
+        for window in windows {
+            window.contentView = NSView()
+            window.orderOut(nil)
+        }
+        windows.removeAll()
+    }
+
+    private static let size = NSSize(width: 430, height: 680)
+
+    private struct Fixture {
+        let host: NSHostingView<AnyView>
+        let window: NSWindow
+        let model: AssistantModel
+        let feed: AgentChatFeed
+        let container: ModelContainer
+        let executor: MockCommandExecutor
+    }
+
+    private func makeFixture(client: any LLMClient = MockLLMClient(deltas: []), history: [(String, String)] = [],
+                             placement: ProbeWindow.Placement = .offScreen) throws -> Fixture {
+        let container = try ModelContainer(
+            for: ChatSession.self, ChatMessageRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let provider = AIProvider(name: "Probe", kind: .anthropic, baseURL: ProviderPreset.anthropicBaseURL,
+                                  model: "probe-model")
+        let model = AssistantModel(client: client, provider: provider, apiKey: "sk-probe")
+        let executor = MockCommandExecutor()
+        model.executor = executor
+        model.attach(context: context)
+        if !history.isEmpty {
+            let session = ChatSession(title: "probe")
+            context.insert(session)
+            var records: [ChatMessageRecord] = []
+            for (index, (role, text)) in history.enumerated() {
+                let record = ChatMessageRecord(roleRaw: role, text: text, orderIndex: index)
+                record.session = session
+                context.insert(record)
+                records.append(record)
+            }
+            session.messages = records
+            model.load(session)
+        }
+        let feed = AgentChatFeed(model: model)
+        let root = AnyView(AssistantView(serverContext: "probe", serverName: "node-probe", model: model,
+                                         activeProviderIDString: .constant(provider.id.uuidString), chatFeed: feed)
+            .modelContainer(container)
+            .frame(width: Self.size.width, height: Self.size.height))
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(origin: .zero, size: Self.size)
+        let window = ProbeWindow.make(contentRect: host.frame, styleMask: [.titled], contentView: host, key: true,
+                                      placement: placement)
+        windows.append(window)
+        ProbeWindow.isolateHostWindows(keeping: windows)
+        window.appearance = NSAppearance(named: .aqua)
+        host.layoutSubtreeIfNeeded()
+        // 测试宿主和正式版共用设置：审批档位按「每条都要确认」，不读用户的。
+        model.approvalMode = .confirm
+        return Fixture(host: host, window: window, model: model, feed: feed, container: container, executor: executor)
+    }
+
+    private func documentView(_ fixture: Fixture) async throws -> MarkdownDocumentView {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            fixture.host.layoutSubtreeIfNeeded()
+            if let view = fixture.host.firstScrollView()?.superview as? MarkdownDocumentView, view.hasDocument { return view }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try XCTUnwrap(fixture.host.firstScrollView()?.superview as? MarkdownDocumentView, "对话不是 Metal 文档")
+    }
+
+    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    private func wheel(_ delta: Int) -> NSEvent {
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)!
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
+        return NSEvent(cgEvent: cg)!
+    }
+
+    private static func longAnswer(_ index: Int) -> String {
+        (0..<5).map { "第 \(index) 条回答的第 \($0) 段：先看负载，再看日志与磁盘，写长一些占高度。" }.joined(separator: "\n\n")
+    }
+
+    // MARK: AX
+
+    private func axLabel(_ element: Any) -> String {
+        ((element as AnyObject).accessibilityLabel?() as String?) ?? ""
+    }
+
+    private func axRole(_ element: Any) -> String {
+        ((element as AnyObject).accessibilityRole?()?.rawValue) ?? ""
+    }
+
+    private func axElements(in root: Any, where match: (Any) -> Bool) -> [Any] {
+        var out: [Any] = []
+        var visited = 0
+        func walk(_ node: Any) {
+            guard visited < 5000 else { return }
+            visited += 1
+            if match(node) { out.append(node) }
+            for child in ((node as AnyObject).accessibilityChildren?() as [Any]?) ?? [] { walk(child) }
+        }
+        walk(root)
+        return out
+    }
+
+    private func button(in root: Any, labelPrefix: String) -> Any? {
+        axElements(in: root) { axRole($0) == NSAccessibility.Role.button.rawValue && axLabel($0).hasPrefix(labelPrefix) }.first
+    }
+
+    // MARK: 用例
+
+    /// 从第一条回答拖到第二条回答：拷出来的是两条消息的字（中间你说的话也在），不带说话人那一行、不带源码标记。
+    func testSelectsAndCopiesAcrossMessages() async throws {
+        defer { closeAllWindows() }
+        let fixture = try makeFixture(history: [("user", "第一个问题"), ("assistant", "第一条回答 Alpha。"),
+                                                ("user", "第二个问题"), ("assistant", "第二条回答 Omega。")])
+        let view = try await documentView(fixture)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("uterm-assistant-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        view.pasteboard = pasteboard
+        await waitUntil { view.pageRectForTesting(ofText: "Omega") != nil }
+        let first = try XCTUnwrap(view.pageRectForTesting(ofText: "第一条回答"))
+        let second = try XCTUnwrap(view.pageRectForTesting(ofText: "Omega"))
+        let page = try XCTUnwrap(view.firstScrollView()?.documentView)
+        func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: page.convert(point, to: nil), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: fixture.window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        page.mouseDown(with: event(.leftMouseDown, NSPoint(x: first.minX + 1, y: first.midY)))
+        page.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: second.midX, y: second.midY)))
+        page.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: second.maxX - 1, y: second.midY)))
+        page.mouseUp(with: event(.leftMouseUp, NSPoint(x: second.maxX - 1, y: second.midY)))
+        view.copy(nil)
+        let copied = try XCTUnwrap(pasteboard.string(forType: .string), "拖选没选上字")
+        XCTAssertTrue(copied.contains("第一条回答 Alpha。"), copied)
+        XCTAssertTrue(copied.contains("第二个问题"), copied)
+        XCTAssertTrue(copied.contains("Omega"), copied)
+        XCTAssertFalse(copied.contains("Agent"), "说话人那一行不该拷出来：\(copied)")
+        XCTAssertFalse(copied.contains("uterm-"), copied)
+    }
+
+    /// 停在底上：流式多出来的字跟着到底。往上翻了：不动、亮「有新消息」；点它（或自己滚回底）跟着走、提示消掉。
+    /// 发出一条：滚到底。
+    func testStreamingFollowsTailAndNewMessagesPill() async throws {
+        defer { closeAllWindows() }
+        let client = ManualStreamClient()
+        var history: [(String, String)] = []
+        for index in 0..<8 { history += [("user", "第 \(index) 个问题"), ("assistant", Self.longAnswer(index))] }
+        // 合成的滚轮要窗口在屏上才推得动（同会话记录的周边用例）。
+        let fixture = try makeFixture(client: client, history: history, placement: .transparentOnScreen)
+        let view = try await documentView(fixture)
+        await waitUntil { view.isAtEnd }
+        XCTAssertTrue(view.isAtEnd, "打开停在最后一条")
+
+        fixture.model.input = "新问题"
+        Task { await fixture.model.send(serverContext: "probe") }
+        await waitUntil { client.count == 1 }
+        for index in 0..<6 {
+            client.yield(0, .text("\n\n流式第 \(index) 段：" + String(repeating: "写长一些让它换行。", count: 6)))
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        await waitUntil { view.sourceText.contains("流式第 5 段") }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(view.isAtEnd, "停在底上的跟着流式到底")
+        XCTAssertFalse(fixture.feed.hasNewBelow)
+
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        for _ in 0..<6 {
+            scroll.scrollWheel(with: wheel(300))
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        XCTAssertFalse(view.isAtEnd)
+        XCTAssertFalse(fixture.feed.followsTail, "往上翻了还在跟")
+        let top = view.scrollOffsetForTesting
+        client.yield(0, .text("\n\n往上翻着时来的一段。"))
+        await waitUntil { view.sourceText.contains("往上翻着时来的一段") }
+        await waitUntil { fixture.feed.hasNewBelow }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(fixture.feed.hasNewBelow, "没亮「有新消息」")
+        XCTAssertEqual(view.scrollOffsetForTesting, top, accuracy: 2, "往上翻着的视口被拽动了")
+        let pill = button(in: fixture.host, labelPrefix: AgentHistoryText.newMessages)
+        XCTAssertNotNil(pill, "「有新消息」的胶囊没出来")
+
+        // 点胶囊：到底、跟着走、提示消掉。
+        if let pill { XCTAssertTrue((pill as AnyObject).accessibilityPerformPress?() ?? false) }
+        await waitUntil { view.isAtEnd && !fixture.feed.hasNewBelow }
+        XCTAssertTrue(view.isAtEnd)
+        XCTAssertTrue(fixture.feed.followsTail)
+        client.finish(0)
+        await waitUntil { fixture.model.state == .idle }
+
+        // 往上翻着发出一条：滚到底。
+        for _ in 0..<6 {
+            scroll.scrollWheel(with: wheel(300))
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        XCTAssertFalse(view.isAtEnd)
+        fixture.model.input = "再问一句"
+        fixture.feed.willSend()
+        Task { await fixture.model.send(serverContext: "probe") }
+        await waitUntil { client.count == 2 }
+        client.yield(1, .text("回答"))
+        await waitUntil { view.sourceText.contains("再问一句") && view.isAtEnd }
+        XCTAssertTrue(view.isAtEnd, "发出一条后没滚到底")
+        client.finish(1)
+    }
+
+    /// 待确认的命令卡在文档里（嵌入槽，真按钮）：「运行」跑命令，跑完变成文档里的一行、能展开看命令与输出、右键能拷贝命令；
+    /// 「跳过」的那一行划掉、标「已跳过」；⌘↵ 运行最早那张待确认的卡。
+    func testApprovalCardRunsSkipsAndBecomesADocumentLine() async throws {
+        defer { closeAllWindows() }
+        func call(_ id: String, _ command: String) -> LLMEvent {
+            .toolCall(LLMToolCall(id: id, name: "run_command",
+                                  argumentsJSON: #"{"command":"\#(command)","explanation":"重启服务"}"#))
+        }
+        let client = MockLLMClient(scripts: [
+            [.text("我先重启一下。"), call("c1", "systemctl restart nginx")],
+            [.text("再清一下缓存。"), call("c2", "rm -rf /var/cache/app")],
+            [.text("再试一次。"), call("c3", "systemctl restart app")],
+            [.text("好了。")],
+        ])
+        let fixture = try makeFixture(client: client, placement: .transparentOnScreen)
+        fixture.executor.results["systemctl restart nginx"] = CommandResult(output: "restarted nginx", exitCode: 0)
+        fixture.model.input = "nginx 502 了"
+        Task { await fixture.model.send(serverContext: "probe") }
+        await waitUntil { fixture.model.state == .awaitingApproval }
+        let view = try await documentView(fixture)
+        await waitUntil { view.liveSlotIDsForTesting.contains("tool:c1") }
+        let card = try XCTUnwrap(view.liveSlotViewForTesting("tool:c1"), "待确认的命令卡没嵌进文档")
+        let run = try XCTUnwrap(button(in: card, labelPrefix: "运行"), "卡片上没有「运行」按钮")
+        XCTAssertNotNil(button(in: card, labelPrefix: "跳过"))
+        XCTAssertNotNil(button(in: card, labelPrefix: "拷贝命令"))
+        XCTAssertTrue((run as AnyObject).accessibilityPerformPress?() ?? false)
+        await waitUntil { fixture.executor.ran.contains("systemctl restart nginx") }
+        XCTAssertEqual(fixture.executor.ran, ["systemctl restart nginx"])
+
+        // 第二张：跳过。
+        await waitUntil { fixture.model.state == .awaitingApproval && view.liveSlotIDsForTesting.contains("tool:c2") }
+        let second = try XCTUnwrap(view.liveSlotViewForTesting("tool:c2"))
+        let skip = try XCTUnwrap(button(in: second, labelPrefix: "跳过"))
+        XCTAssertTrue((skip as AnyObject).accessibilityPerformPress?() ?? false)
+
+        // 第三张：⌘↵。
+        await waitUntil { fixture.model.state == .awaitingApproval && view.liveSlotIDsForTesting.contains("tool:c3") }
+        let commandReturn = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: fixture.window.windowNumber, context: nil, characters: "\r",
+                                             charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+        XCTAssertTrue(fixture.window.performKeyEquivalent(with: commandReturn), "⌘↵ 没被接住")
+        await waitUntil { fixture.executor.ran.contains("systemctl restart app") }
+        await waitUntil { fixture.model.state == .idle }
+        XCTAssertEqual(fixture.executor.ran, ["systemctl restart nginx", "systemctl restart app"], "跳过的那条不该跑")
+
+        // 结束了的都是文档里的一行，槽都没了。
+        await waitUntil { view.liveSlotIDsForTesting.isEmpty }
+        XCTAssertTrue(view.liveSlotIDsForTesting.isEmpty)
+        XCTAssertTrue(view.sourceText.contains("systemctl restart nginx"), "跑完的命令没变成文档里的一行")
+        XCTAssertTrue(view.sourceText.contains("已跳过"), "跳过的那一行没标「已跳过」")
+        XCTAssertFalse(view.sourceText.contains("uterm-slot"))
+
+        // 展开第一条：命令和输出。
+        let entries = view.accessibilityChildrenForTesting
+        let line = try XCTUnwrap(entries.first {
+            axRole($0) == NSAccessibility.Role.disclosureTriangle.rawValue && axLabel($0).contains("systemctl restart nginx")
+        }, "跑完的命令不是能展开的一行")
+        XCTAssertTrue((line as AnyObject).accessibilityPerformPress?() ?? false)
+        await waitUntil { view.sourceText.contains("restarted nginx") }
+        XCTAssertTrue(view.sourceText.contains("$ systemctl restart nginx"), "展开没给命令")
+        XCTAssertTrue(view.sourceText.contains("restarted nginx"), "展开没给输出")
+
+        // 右键那一行：「拷贝命令」。
+        var copied: String?
+        fixture.feed.copyText = { copied = $0 }
+        await waitUntil { view.pageRectForTesting(ofText: "systemctl restart app") != nil }
+        let rect = try XCTUnwrap(view.pageRectForTesting(ofText: "systemctl restart app"))
+        let menu = try XCTUnwrap(view.contextMenuForTesting(at: NSPoint(x: rect.minX + 30, y: rect.midY)))
+        let item = try XCTUnwrap(menu.items.first { $0.title == String(localized: "拷贝命令") }, "\(menu.items.map(\.title))")
+        _ = item.target?.perform(item.action, with: item)
+        XCTAssertEqual(copied, "systemctl restart app")
+    }
+
+    /// 点你说的话：就地变成输入框（嵌入槽）；改了按 ✓ 重发：它后面的截掉、重新回答。读屏里它是「点按编辑」的按钮，
+    /// 带「编辑」动作；悬停时右上角露铅笔。
+    func testEditUserMessageInPlaceAndResend() async throws {
+        defer { closeAllWindows() }
+        let client = MockLLMClient(scripts: [[.text("新的回答 Zeta。")]])
+        let fixture = try makeFixture(client: client, history: [("user", "原来的问题"), ("assistant", "原来的回答"),
+                                                                ("user", "第二个问题"), ("assistant", "第二个回答")])
+        let view = try await documentView(fixture)
+        await waitUntil { view.pageRectForTesting(ofText: "原来的问题") != nil }
+
+        // 读屏：你说的话是按钮，带提示与「编辑」动作。
+        let bubble = try XCTUnwrap(view.accessibilityChildrenForTesting.first {
+            axRole($0) == NSAccessibility.Role.button.rawValue && axLabel($0) == "原来的问题"
+        }, "你说的话在读屏里不是按钮")
+        XCTAssertEqual((bubble as? NSAccessibilityElement)?.accessibilityHelp(), String(localized: "点按编辑并重发"))
+        let actions = (bubble as? NSAccessibilityElement)?.accessibilityCustomActions() ?? []
+        XCTAssertEqual(actions.map(\.name), [String(localized: "编辑")])
+
+        // 悬停露铅笔。
+        let rect = try XCTUnwrap(view.pageRectForTesting(ofText: "原来的问题"))
+        view.hoverForTesting(at: NSPoint(x: rect.maxX - 20, y: rect.midY))
+        XCTAssertNotNil(view.rowAccessoryFrameForTesting, "悬停在你说的话上没露铅笔")
+        view.hoverForTesting(at: nil)
+
+        // 点它：进入编辑，那一条换成输入框。
+        view.clickForTesting(at: NSPoint(x: rect.maxX - 20, y: rect.midY))
+        let id = try XCTUnwrap(fixture.model.messages.first?.id)
+        XCTAssertEqual(fixture.model.editingMessageID, id, "点你说的话没进入编辑")
+        await waitUntil { view.liveSlotIDsForTesting.contains("edit:\(id.uuidString)") }
+        let editor = try XCTUnwrap(view.liveSlotViewForTesting("edit:\(id.uuidString)"), "输入框没嵌进文档")
+        XCTAssertEqual(fixture.feed.editDrafts[id], "原来的问题")
+
+        fixture.feed.editDrafts[id] = "改过的问题"
+        try await Task.sleep(for: .milliseconds(100))
+        let resend = try XCTUnwrap(button(in: editor, labelPrefix: "重发"))
+        XCTAssertTrue((resend as AnyObject).accessibilityPerformPress?() ?? false)
+        await waitUntil { view.sourceText.contains("Zeta") }
+        XCTAssertTrue(view.sourceText.contains("改过的问题"))
+        XCTAssertFalse(view.sourceText.contains("第二个问题"), "重发没截掉后面的")
+        XCTAssertNil(fixture.model.editingMessageID)
+        XCTAssertTrue(view.liveSlotIDsForTesting.isEmpty)
+    }
+
+    /// 短对话靠上排：页顶就是视口顶，不贴到底下留一大片空。
+    func testShortConversationStartsAtTheTop() async throws {
+        defer { closeAllWindows() }
+        let fixture = try makeFixture(history: [("user", "你好"), ("assistant", "你好，有什么要看的？")])
+        let view = try await documentView(fixture)
+        await waitUntil { view.pageRectForTesting(ofText: "你好") != nil }
+        let first = try XCTUnwrap(view.pageRectForTesting(ofText: "你好"))
+        XCTAssertLessThan(first.minY - view.scrollOffsetForTesting, 60, "短对话没靠上排")
+        XCTAssertTrue(view.isAtEnd)
+    }
+}
+
+/// 每次 `stream` 调用开一条由测试手动推进的流：`yield` 推事件，`finish` 收尾。
+private final class ManualStreamClient: LLMClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var streams: [AsyncThrowingStream<LLMEvent, Error>.Continuation] = []
+    var count: Int { lock.withLock { streams.count } }
+
+    func stream(messages: [ChatMessage], system: String,
+                config: LLMRequestConfig) -> AsyncThrowingStream<LLMEvent, Error> {
+        AsyncThrowingStream { continuation in
+            lock.withLock { streams.append(continuation) }
+        }
+    }
+
+    func yield(_ index: Int, _ events: LLMEvent...) {
+        let continuation = lock.withLock { streams[index] }
+        for event in events { continuation.yield(event) }
+    }
+
+    func finish(_ index: Int, _ events: LLMEvent...) {
+        let continuation = lock.withLock { streams[index] }
+        for event in events { continuation.yield(event) }
+        continuation.finish()
+    }
+}

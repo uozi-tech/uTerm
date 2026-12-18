@@ -5,10 +5,11 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 渲染窗口（`AgentMessageWindow`）的契约闸门。
+/// 渲染窗口（`AgentMessageWindow`，终端窗口里的 Agent 用）的契约闸门。
 ///
 /// 这一组钉的是「**只裁渲染，不裁数据**」以及一组被优化碰过的交互契约：
 /// 文本可选中 / 可复制、工具卡的按钮还在、贴底跟随仍走 `AgentScrollPolicy`。
+/// 工作区侧栏的 Agent 不再用渲染窗口（整段一个 Metal 文档），见 `testInteractionContractsSurvivedTheOptimisation`。
 final class AgentMessageWindowTests: XCTestCase {
 
     // MARK: - 窗口算术
@@ -67,40 +68,37 @@ final class AgentMessageWindowTests: XCTestCase {
 
     // MARK: - 交互契约（源码闸门）
 
-    /// 被优化碰过的三处交互必须都还在：Markdown 文本可选中、工具卡的
-    /// 运行 / 跳过 / 复制命令仍是 `Button`、代码块的复制也仍是 `Button`
-    /// （换成 `onTapGesture` 的那一轮读数是反的，见 docs/scroll-perf-findings.md）。
+    /// 被优化碰过的几处交互必须都还在。
+    ///
+    /// 工作区侧栏的 Agent（`AssistantView`）2026-12 起整段对话画成一个 Metal 文档（`AgentTranscriptMetalMessages`
+    /// + `AgentChatFeed`）：上面那组窗口算术、「显示更早」对它不再适用——文档里放的是全部消息，成本跟着视口与末尾那一条走
+    /// （`AgentMessageListCostTests`），用不着只挂最近 200 条。窗口仍是终端窗口里那个 Agent（`TerminalAgentView`）的。
+    /// 侧栏这边换成等价的约束：工具卡的运行 / 跳过 / 拷贝命令仍是真按钮（它们在嵌入槽里，是原来的卡片）；字能选
+    /// 能拷贝、代码块的拷贝按钮由文档宿主给（行为在 `AssistantChatDocumentTests` 里测）；视图不改写 `model.messages`。
     func testInteractionContractsSurvivedTheOptimisation() throws {
         let assistant = try source("uTerm/Features/Agent/Views/AssistantView.swift")
         let terminalAgent = try source("uTerm/Features/Terminal/Views/TerminalAgentView.swift")
         let codeBlock = try source("uTerm/Features/Preview/Views/Markdown/ChatCodeBlock.swift")
 
-        XCTAssertTrue(assistant.contains("StreamingMarkdownView(text: message.text, "
-                                         + "isStreaming: isStreamingTail)\n"
-                                         + "                                .textSelection(.enabled)"),
-                      "助手消息的 Markdown 必须仍可选中")
+        XCTAssertTrue(assistant.contains("AgentTranscriptMetalMessages(transcript: feed"),
+                      "侧栏的对话整段一个 Metal 文档（几条消息的字能一起选）")
         XCTAssertTrue(assistant.contains("Button(action: onRun)"), "工具卡的「运行」必须仍是按钮")
         XCTAssertTrue(assistant.contains("Button(action: onSkip)"), "工具卡的「跳过」必须仍是按钮")
         XCTAssertTrue(assistant.contains("Button(action: copyCommand)"),
                       "工具卡的「复制命令」必须仍是按钮")
+        XCTAssertFalse(assistant.contains("AgentMessageWindow"), "侧栏不再只挂最近几条：文档里是全部消息")
+        XCTAssertFalse(assistant.contains("model.messages = "), "视图不许改写 model.messages")
+
+        // 终端窗口里的 Agent 还是 SwiftUI 列表：Markdown 可选、代码块的复制是按钮、贴底跟随走共享策略、挂了渲染窗口。
         XCTAssertTrue(codeBlock.contains("Button(action: copy)"),
                       "代码块的「复制」必须仍是按钮：换成 onTapGesture 的那一轮 "
                       + "hitTest 473 → 664µs、NSView 803 → 817，读数是反的")
         XCTAssertTrue(codeBlock.contains(".textSelection(.enabled)"), "代码正文必须仍可选中")
-
-        // 贴底跟随仍走共享策略；合并走共享的 `TailScrollCoalescer`（默认窗口即
-        // `AgentScrollPolicy.coalescingDelay`，没有另传延迟）。
-        for file in [assistant, terminalAgent] {
-            XCTAssertTrue(file.contains("AgentScrollPolicy.isNearBottom"))
-            XCTAssertTrue(file.contains("TailScrollCoalescer()"))
-        }
-        // 两个 Agent 面板都挂了渲染窗口，且窗口只切视图不切 model。
-        for file in [assistant, terminalAgent] {
-            XCTAssertTrue(file.contains("AgentMessageWindow.startIndex"))
-            XCTAssertTrue(file.contains("earlierMessagesButton"))
-            XCTAssertFalse(file.contains("model.messages = "),
-                           "视图不许改写 model.messages")
-        }
+        XCTAssertTrue(terminalAgent.contains("AgentScrollPolicy.isNearBottom"))
+        XCTAssertTrue(terminalAgent.contains("TailScrollCoalescer()"))
+        XCTAssertTrue(terminalAgent.contains("AgentMessageWindow.startIndex"))
+        XCTAssertTrue(terminalAgent.contains("earlierMessagesButton"))
+        XCTAssertFalse(terminalAgent.contains("model.messages = "), "视图不许改写 model.messages")
     }
 
     private func source(_ relative: String) throws -> String {

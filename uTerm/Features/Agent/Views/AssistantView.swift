@@ -58,6 +58,10 @@ nonisolated struct AgentToolCallPresentation: Equatable, Sendable {
 
 /// Workspace Agent inspector: session navigation, streamed turns, tool approval/results,
 /// queued prompts and the composer live in one compact surface.
+///
+/// 对话整段画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`，同 Code 标签页的会话记录）：
+/// 几条消息的字能一起选、一起拷贝。要人处理的东西（待确认、运行中的命令卡，「思考中」，正在编辑的那一条）是嵌在
+/// 文档里的 SwiftUI 视图（嵌入槽）。还没有消息时是起手的空状态（不在文档里）。
 struct AssistantView: View {
     /// 当前活动服务器的简述，进 system prompt（无则空串）。
     let serverContext: String
@@ -65,9 +69,8 @@ struct AssistantView: View {
     var serverName: String = ""
     @Bindable var model: AssistantModel
     @Binding var activeProviderIDString: String
-    /// 一次最多挂载多少条消息（`AgentMessageWindow`）。会话数据不受影响；
-    /// 探针把它调成 `Int.max` 就是改前的「全量挂载」臂。
-    var messageWindowLimit: Int = AgentMessageWindow.defaultLimit
+    /// 测试、画廊注入的那一份对话文档（拿得到跟随状态、编辑草稿）；App 里由视图自己建。
+    var chatFeed: AgentChatFeed?
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.modelContext) private var modelContext
@@ -79,10 +82,8 @@ struct AssistantView: View {
     @AppStorage(DefaultsKey.agentSafety) private var agentSafety: AgentSafety = .readAuto
 
     @State private var showSessions = false
-    @State private var followsChatTail = true
-    @State private var tailScroll = TailScrollCoalescer()
-    /// 用户点开「显示更早」后放大的上限；`nil` 表示仍用 `messageWindowLimit`。
-    @State private var expandedWindowLimit: Int?
+    /// 对话的文档那一份（`AgentChatFeed`）：跟着 `model` 走，换了模型才换。
+    @State private var feeds = AgentChatFeedCache()
 
     var body: some View {
         Group {
@@ -295,288 +296,21 @@ struct AssistantView: View {
 
     // MARK: - 聊天区
 
+    private var feed: AgentChatFeed {
+        let feed = chatFeed ?? feeds.feed(for: model)
+        feed.slotContent = { [model, serverContext] slot in
+            AssistantChatSlots.content(slot, model: model, feed: feed, serverContext: serverContext)
+        }
+        return feed
+    }
+
     private var chat: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        if model.messages.isEmpty {
-                            conversationEmptyState
-                        } else {
-                            earlierMessagesButton
-                            // 行边界截断对齐参考线的递归查询（见 `AlignmentBarrier`）。
-                            ForEach(mountedMessages) { message in
-                                AlignmentBarrier { messageRow(message) }
-                            }
-                        }
-                        // 底部留白由锚点自己承担：`scrollTo(_, anchor: .bottom)` 对齐的是锚点
-                        // 底边，锚点下面再垫 padding 就永远差这一截滚不到底。
-                        Color.clear.frame(height: 10).id(Self.bottomAnchorID)
-                    }
-                    // 滚动期间关掉气泡 hover（悬停铅笔 + tooltip）。
-                    // 见 `UAppKitBridge/ScrollHoverGate.swift`。
-                    .scrollHoverGate()
-                    .padding(EdgeInsets(top: 16, leading: 14, bottom: 0, trailing: 14))
-                }
-                .defaultScrollAnchor(.bottom)
-                // `.bottom` 同时会把短于视口的聊天内容贴到容器底部，形成顶部大块
-                // 空白。只覆盖短内容的 alignment 角色；长会话的初始位置与内容增长
-                // 仍沿用上面的 bottom anchor。
-                .defaultScrollAnchor(.top, for: .alignment)
-                .onScrollPhaseChange { _, phase, context in
-                    if phase == .tracking || phase == .interacting {
-                        followsChatTail = false
-                        tailScroll.cancel()
-                    }
-                    if phase == .idle {
-                        followsChatTail = AgentScrollPolicy.isNearBottom(
-                            visibleMaxY: context.geometry.visibleRect.maxY,
-                            contentHeight: context.geometry.contentSize.height)
-                    }
-                }
-                // 贴底跟随听布局、不听消息模型：新消息、流式 Markdown 重排、工具卡展开、
-                // 排队条带把视口挤矮，最终都只体现为「可滚高度变大」（见
-                // `AgentScrollPolicy.needsRepin`）。只比一个 CGFloat + Bool，开销比原先的
-                // 尾部签名（尾消息 id / 正文长度 / 工具卡数组）还小。
-                .onScrollGeometryChange(for: AgentScrollPolicy.TailGeometry.self) { geometry in
-                    AgentScrollPolicy.TailGeometry(
-                        contentHeight: geometry.contentSize.height,
-                        containerHeight: geometry.containerSize.height,
-                        visibleMaxY: geometry.visibleRect.maxY)
-                } action: { old, new in
-                    if AgentScrollPolicy.needsRepin(from: old, to: new) {
-                        scheduleScrollToBottom(proxy)
-                    }
-                }
-                // 换会话（含「新对话」）时把渲染窗口收回默认值，
-                // 否则上一段会话点开的「显示更早」会带进下一段。
-                .onChange(of: model.messages.first?.id) { _, _ in
-                    expandedWindowLimit = nil
-                }
-                .onChange(of: model.state) { old, now in
-                    if old == .streaming && now != .streaming {
-                        AccessibilityNotification.Announcement(String(localized: "回答已完成")).post()
-                    }
-                }
-                .onDisappear {
-                    tailScroll.cancel()
-                }
-            }
+            AssistantConversation(model: model, feed: feed) { prompt in model.input = prompt }
             AgentQueueStrip(model: model,
                             insets: EdgeInsets(top: 6, leading: 10, bottom: 0, trailing: 10))
             inputBar
         }
-    }
-
-    private static let starterPrompts = [
-        String(localized: "检查主机健康状态"),
-        String(localized: "分析最近的错误日志"),
-        String(localized: "给出当前服务的排查步骤"),
-    ]
-
-    private var conversationEmptyState: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(UD.accentTint)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(UD.accent)
-                }
-                .frame(width: 42, height: 42)
-
-                Text("让 Agent 接手下一步")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(UD.text)
-                Text("描述目标即可。Agent 会结合这台主机的上下文分析问题，按所选审批档位确认命令，敏感操作仍需你确认。")
-                    .font(.system(size: 12.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(UD.text3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 10) {
-                capabilityLabel(String(localized: "读上下文"), systemImage: "doc.text.magnifyingglass")
-                capabilityLabel(String(localized: "工具审批"), systemImage: "hand.raised")
-                capabilityLabel(String(localized: "持续追问"), systemImage: "arrow.trianglehead.2.clockwise")
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                Text("可以从这里开始")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(UD.text4)
-                ForEach(Self.starterPrompts, id: \.self) { prompt in
-                    Button { model.input = prompt } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(UD.accent)
-                            Text(prompt)
-                                .font(.system(size: 12))
-                                .foregroundStyle(UD.text2)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .background { RoundedRectangle(cornerRadius: 8).fill(UD.uw03) }
-                        .contentShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                    .buttonStyle(.udPlain)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-    }
-
-    private func capabilityLabel(_ title: String, systemImage: String) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: systemImage)
-                .font(.system(size: 11))
-                .foregroundStyle(UD.text3)
-            Text(title)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(UD.text3)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private static let bottomAnchorID = "assistant.bottom"
-
-    private func scheduleScrollToBottom(_ proxy: ScrollViewProxy) {
-        guard followsChatTail else { return }
-        tailScroll.schedule { proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
-    }
-
-    // MARK: - 渲染窗口
-
-    /// 当前生效的挂载上限：用户点过「显示更早」就用放大后的值。
-    private var effectiveWindowLimit: Int {
-        max(expandedWindowLimit ?? messageWindowLimit, 1)
-    }
-
-    /// 真正挂进视图树的那一段。整段消息仍完整留在 `model.messages` /
-    /// SwiftData / 模型上下文里，这里只是不把它们全建成视图。
-    private var mountedMessages: ArraySlice<ChatMessage> {
-        let start = AgentMessageWindow.startIndex(count: model.messages.count,
-                                                  limit: effectiveWindowLimit)
-        return model.messages[start...]
-    }
-
-    @ViewBuilder
-    private var earlierMessagesButton: some View {
-        let hidden = AgentMessageWindow.hiddenCount(count: model.messages.count,
-                                                    limit: effectiveWindowLimit)
-        if hidden > 0 {
-            HStack {
-                Spacer(minLength: 0)
-                Button {
-                    expandedWindowLimit = AgentMessageWindow.expanded(
-                        effectiveWindowLimit, count: model.messages.count)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text("显示更早的 \(min(hidden, AgentMessageWindow.step)) 条")
-                            .font(.system(size: 11))
-                    }
-                    .foregroundStyle(UD.text3)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background { Capsule().fill(UD.fillSoft) }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.udPlain)
-                .accessibilityLabel("显示更早的消息，还有 \(hidden) 条")
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private func messageRow(_ message: ChatMessage) -> some View {
-        if message.role == .user {
-            UserMessageRow(
-                message: message,
-                isEditing: model.editingMessageID == message.id,
-                canEdit: !model.isBusy,
-                onBeginEdit: { model.editingMessageID = message.id },
-                onCancel: { model.editingMessageID = nil },
-                onCommit: { newText in
-                    Task {
-                        await model.editAndResend(id: message.id, newText: newText,
-                                                  serverContext: serverContext)
-                    }
-                }
-            )
-            .id(message.id)
-        } else {
-            assistantMessageRow(message)
-        }
-    }
-
-    @ViewBuilder
-    private func assistantMessageRow(_ message: ChatMessage) -> some View {
-        let isStreamingTail = model.isStreamingTail(message)
-        VStack(alignment: .leading, spacing: 10) {
-            // 空文本的已结算消息可能只承载工具卡；不要把它误画成仍在等待的“…”。
-            // 真正的流式空消息显示「思考中」流光，收到正文后再挂载 Markdown。
-            //
-            // 正文不放进 HStack（「头像｜正文」「正文｜光标」）：HStack 回答任何排版问题前都要
-            // 按伸缩优先级把弹性子视图在几种宽度下各量一遍，正文是整棵 Markdown，每量一次
-            // 就重排一遍文字，流式时尾消息每批都来一轮。头像改成左缩进 + 叠层，光标叠在
-            // 正文末尾外侧。实测挂满 1000 条时流式主线程心跳 610 → 943/1500。
-            if !message.text.isEmpty || isStreamingTail {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Agent")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(UD.text3)
-                    if message.text.isEmpty {
-                        AgentThinkingIndicator()
-                    } else {
-                        AlignmentBarrier {
-                            StreamingMarkdownView(text: message.text, isStreaming: isStreamingTail)
-                                .textSelection(.enabled)
-                        }
-                        .overlay(alignment: .bottomTrailing) {
-                            if isStreamingTail {
-                                StreamingCaret()
-                                    .alignmentGuide(.trailing) { $0[.leading] - 3 }
-                                    .padding(.bottom, 2)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 33)
-                .overlay(alignment: .topLeading) { agentAvatar }
-            }
-
-            ForEach(message.toolCalls) { call in
-                AgentToolCallCard(
-                    call: call,
-                    approvalEnabled: model.state == .awaitingApproval,
-                    isReviewing: model.reviewingToolCallID == call.id,
-                    onRun: { Task { await model.approveAndRun(id: call.id) } },
-                    onSkip: { Task { await model.skip(id: call.id) } }
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .id(message.id)
-    }
-
-    private var agentAvatar: some View {
-        Image(systemName: "sparkles")
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(UD.accent)
-            .frame(width: 24, height: 24)
-            .background { RoundedRectangle(cornerRadius: 7).fill(UD.accentTint) }
     }
 
     // MARK: - 输入区
@@ -597,6 +331,8 @@ struct AssistantView: View {
     private func sendIfPossible(delivery: QueuedMessage.Delivery = .afterTurn) {
         // 同步清空输入再异步发送，避免回车后「先全选再发」的一帧闪烁（与终端 Agent 一致）。
         guard let text = model.takeDraft() else { return }
+        // 发出去了：滚到底、跟着回答走（之前往上翻着也一样）。
+        feed.willSend()
         Task { await model.submit(text: text, serverContext: serverContext, delivery: delivery) }
     }
 
@@ -1081,114 +817,215 @@ struct AgentThinkingIndicator: View {
     }
 }
 
-/// 流式输出时的闪烁光标。
-///
-/// 闪烁走 CA（见 `CAMotion.swift`），不用 SwiftUI `.repeatForever` —— 后者会让
-/// **整个窗口**在每次流式回答的全程满帧重绘，代价跟视图树大小成正比。
-/// Reduce Motion 下常显不闪，由 `BlinkingBar` 内部处理。
-private struct StreamingCaret: View {
-    var body: some View {
-        BlinkingBar(color: UD.accent, width: 4, height: 12,
-                    cornerRadius: 1, minOpacity: 0.15, duration: 0.55)
-    }
-}
-
-/// 用户消息气泡：常态展示 + 悬停露铅笔；编辑态原地变可编辑框 + ✓重发 / ✕取消。
-private struct UserMessageRow: View {
-    let message: ChatMessage
-    let isEditing: Bool
-    let canEdit: Bool
-    let onBeginEdit: () -> Void
-    let onCancel: () -> Void
-    let onCommit: (String) -> Void
-
-    @State private var draft: String = ""
-    @State private var isHovering = false
+/// 对话那一块：还没有消息时是起手的空状态，有了就是整段一个 Metal 文档。单独一个视图：流式时每批字只让它重画，
+/// 顶栏、输入区不跟着重算。
+private struct AssistantConversation: View {
+    let model: AssistantModel
+    let feed: AgentChatFeed
+    let onPrompt: (String) -> Void
 
     var body: some View {
         Group {
-            if isEditing {
-                editor
+            if model.messages.isEmpty {
+                ScrollView {
+                    AssistantConversationEmptyState(onPrompt: onPrompt)
+                        .padding(EdgeInsets(top: 16, leading: 14, bottom: 10, trailing: 14))
+                }
             } else {
-                bubble
+                AgentTranscriptMetalMessages(transcript: feed, style: .chat(.agentSidebar))
+                    // 换了会话（载入、新对话）：重新打开，停在最后一条。
+                    .id(model.messages.first?.id)
             }
         }
-        .onChange(of: isEditing, initial: true) { _, now in
-            if now { draft = message.text }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: model.state) { old, now in
+            if old == .streaming && now != .streaming {
+                AccessibilityNotification.Announcement(String(localized: "回答已完成")).post()
+            }
         }
     }
+}
 
-    /// 常态气泡：点击进入编辑（仅空闲可编辑）。不插入/移除任何子视图
-    /// → 无布局抖动、无闪烁（去掉了旧的悬停铅笔钮）。
-    private var bubble: some View {
-        HStack(alignment: .top) {
-            Spacer(minLength: 26)
-            Text(message.text)
-                .font(.system(size: 12.5))
-                .lineSpacing(2)
-                .foregroundStyle(UD.text)
-                .textSelection(.enabled)
-                .padding(.vertical, 10)
-                .padding(.leading, 12)
-                .padding(.trailing, canEdit ? 28 : 12)
-                .background(UD.accentTint)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(alignment: .topTrailing) {
-                    if canEdit {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(UD.text3)
-                            .frame(width: 24, height: 24)
-                            .opacity(isHovering ? 1 : 0)
-                            .accessibilityHidden(true)
-                    }
+/// 对话还没有消息时的起手：说明、三样能力、几个可以直接点的问题。
+private struct AssistantConversationEmptyState: View {
+    let onPrompt: (String) -> Void
+
+    private static let starterPrompts = [
+        String(localized: "检查主机健康状态"),
+        String(localized: "分析最近的错误日志"),
+        String(localized: "给出当前服务的排查步骤"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(UD.accentTint)
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(UD.accent)
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .onTapGesture { if canEdit { onBeginEdit() } }
-                // 滚动期间不接 hover：消息流滚过指针时每条气泡都会亮一下铅笔
-                // 并挂一次 tooltip（见 `UAppKitBridge/ScrollHoverGate.swift`）。
-                .hoverGated { isHovering = $0 }
-                // 悬停门控：行上本来就有 `isHovering`，不悬停的行不必给
-                // `NSToolTipManager` 留一块每个滚动 tick 都要重算的区域。
-                .help(whenHovering: isHovering && canEdit, String(localized: "点击编辑并重发"))
-                // 悬停铅笔是纯装饰（`accessibilityHidden`），点击进编辑的能力
-                // 全靠 `onTapGesture` —— 对 AX 完全不可见。显式补 label +
-                // isButton + 默认动作 + 命名动作，读屏 / 全键盘控制才进得去编辑态。
-                //
-                // `accessibilityElement(children: .combine)` 不是可有可无的：
-                // 实测只加 label / traits / action 而不合成元素时，AX 树里那个
-                // 元素的 role 确实是 button，但 `accessibilityPerformPress()`
-                // 返回 false —— 动作根本没挂上去。合成之后才真的能按
-                // （`TapGestureRowAccessibilityTests.testUserBubbleIsAccessibleAndBeginsEditing`）。
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(message.text)
-                .accessibilityAddTraits(canEdit ? .isButton : [])
-                .accessibilityHint(canEdit ? "点按编辑并重发" : "")
-                .accessibilityAction { if canEdit { onBeginEdit() } }
-                .accessibilityAction(named: "编辑") { if canEdit { onBeginEdit() } }
+                .frame(width: 42, height: 42)
+
+                Text("让 Agent 接手下一步")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(UD.text)
+                Text("描述目标即可。Agent 会结合这台主机的上下文分析问题，按所选审批档位确认命令，敏感操作仍需你确认。")
+                    .font(.system(size: 12.5))
+                    .lineSpacing(3)
+                    .foregroundStyle(UD.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                capabilityLabel(String(localized: "读上下文"), systemImage: "doc.text.magnifyingglass")
+                capabilityLabel(String(localized: "工具审批"), systemImage: "hand.raised")
+                capabilityLabel(String(localized: "持续追问"), systemImage: "arrow.trianglehead.2.clockwise")
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("可以从这里开始")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(UD.text4)
+                ForEach(Self.starterPrompts, id: \.self) { prompt in
+                    Button { onPrompt(prompt) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(UD.accent)
+                            Text(prompt)
+                                .font(.system(size: 12))
+                                .foregroundStyle(UD.text2)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background { RoundedRectangle(cornerRadius: 8).fill(UD.uw03) }
+                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.udPlain)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12)
     }
 
-    private var editor: some View {
+    private func capabilityLabel(_ title: String, systemImage: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11))
+                .foregroundStyle(UD.text3)
+            Text(title)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(UD.text3)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// `AssistantView` 每次重算时拿同一份 `AgentChatFeed`（跟随状态、编辑草稿在它身上）；换了模型才换一份。
+@MainActor
+final class AgentChatFeedCache {
+    private var feed: AgentChatFeed?
+
+    func feed(for model: AssistantModel) -> AgentChatFeed {
+        if let feed, feed.model === model { return feed }
+        let feed = AgentChatFeed(model: model)
+        self.feed = feed
+        return feed
+    }
+}
+
+/// 嵌在对话文档里的几样（嵌入槽，`AgentChatFeed.Slot`）：都直接读模型，状态变了自己重画。
+enum AssistantChatSlots {
+    @MainActor
+    static func content(_ slot: AgentChatFeed.Slot, model: AssistantModel, feed: AgentChatFeed,
+                        serverContext: String) -> AnyView {
+        switch slot {
+        case .tool(let id):
+            return AnyView(AssistantToolSlot(model: model, feed: feed, callID: id))
+        case .thinking:
+            return AnyView(AssistantThinkingSlot())
+        case .edit(let id):
+            return AnyView(AssistantEditSlot(feed: feed, messageID: id, serverContext: serverContext))
+        }
+    }
+}
+
+/// 待确认、运行中的命令卡（结束了的变成文档里的一行）。
+private struct AssistantToolSlot: View {
+    let model: AssistantModel
+    let feed: AgentChatFeed
+    let callID: String
+
+    var body: some View {
+        if let call = feed.toolCall(callID) {
+            AgentToolCallCard(
+                call: call,
+                approvalEnabled: model.state == .awaitingApproval,
+                isReviewing: model.reviewingToolCallID == call.id,
+                onRun: { Task { await model.approveAndRun(id: call.id) } },
+                onSkip: { Task { await model.skip(id: call.id) } })
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+/// 回答还没有字：说话人那一行（同文档里的）加「思考中 N 秒」。
+private struct AssistantThinkingSlot: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(UD.accent)
+                    .frame(width: 20, height: 20)
+                    .background { RoundedRectangle(cornerRadius: 6).fill(UD.accentTint) }
+                Text("Agent")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(UD.text3)
+            }
+            .accessibilityHidden(true)
+            AgentThinkingIndicator()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 正在编辑的那条你说的话：输入框 + ✕取消 / ✓重发（同原来的气泡编辑态）。字在 `feed.editDrafts` 里，槽拆了再建还在。
+private struct AssistantEditSlot: View {
+    @Bindable var feed: AgentChatFeed
+    let messageID: UUID
+    let serverContext: String
+
+    private var draft: Binding<String> {
+        Binding(get: { feed.editDrafts[messageID] ?? "" }, set: { feed.editDrafts[messageID] = $0 })
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("", text: $draft, axis: .vertical)
+            TextField("", text: draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .lineLimit(1...8)
                 .foregroundStyle(UD.text)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Button(action: onCancel) {
+                Button { feed.cancelEditing() } label: {
                     Text("✕").font(.system(size: 12)).foregroundStyle(UD.text3)
                         .frame(width: 26, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.udPlain).accessibilityLabel("取消").help("取消")
-                Button { onCommit(draft) } label: {
+                Button { feed.commitEditing(serverContext: serverContext) } label: {
                     Text("✓").font(.system(size: 12)).foregroundStyle(UD.accent)
                         .frame(width: 26, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.udPlain).accessibilityLabel("重发").help("重发（截断其后并重新生成）")
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(.vertical, 8)

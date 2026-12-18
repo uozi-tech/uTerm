@@ -6,16 +6,27 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// Agent 消息流（`AssistantView.chat`）的滚动 / 挂载成本探针。
+/// Agent 消息流（工作区侧栏的 `AssistantView`）的挂载 / 滚动 / 流式成本探针。
 ///
-/// 形态：`ScrollViewReader + ScrollView + LazyVStack + ForEach(model.messages)`，
-/// 每条 assistant 消息挂一棵 `StreamingMarkdownView`（内部是**非 lazy** 的
-/// `MarkdownBlocks`）+ `textSelection` + `ForEach(toolCalls)`；用户消息是
-/// `UserMessageRow`（一个 `.help` + `onHover`）。
+/// 形态（2026-12 起）：整段对话画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`，markdown-core
+/// 排版、在自己的队列上画），不再是 `LazyVStack` 里一条消息一棵 `StreamingMarkdownView`；渲染窗口
+/// （`AgentMessageWindow` + 「显示更早的 N 条」）对它不再适用，文档里放的是全部消息。流式时只把末尾变了的那几行换掉
+/// （`AgentTranscriptDocument.update(rows:)`），停在底上时不在主线程上补画（宿主自己留在底上）。
 ///
-/// 两臂靠 `AssistantView.messageWindowLimit` 切换，**同一个进程、同一份代码**：
-/// - `legacy` 臂 `.max` —— 挂载全部消息（改前行为）；
-/// - `windowed` 臂 `AgentMessageWindow.defaultLimit` —— 只挂最近 N 条（改后行为）。
+/// 同一轮改前 / 改后（2026-12-18，本机，同一份夹具；改前 = 提交 adc7bb298 上的 SwiftUI 列表与它的探针）：
+///
+/// | | 改前 200 条（窗口） | 改前 1000 条（窗口） | 改后 200 条 | 改后 1000 条 |
+/// |---|---|---|---|---|
+/// | 挂载（建树 + 第一次排版，主线程） | 10.8ms | 38.7ms | 55.3ms | 111.5ms |
+/// | 钳 3 视口的滚动单帧 p50 / p95 | 2.08 / 2.79ms | 2.19 / 3.69ms | 0.63 / 0.94ms | 0.61 / 0.90ms |
+/// | hitTest p50 | 345µs | 351µs | 69µs | 86µs |
+/// | NSView 数 | 337 | 345 | 32 | 32 |
+/// | 整篇跳转 p50 / max | — | 104 / 381ms | — | 0.4 / 0.5ms |
+/// | 流式 12 秒主线程心跳（/1500） | — | 1047 | 1301 | 1236 |
+///
+/// 挂载变慢了：改前懒栈只建看得见的那几条（还只挂最近 200 条），现在整段对话一次交给核心（1000 条约 2 MB 源码），
+/// 第一帧在主线程上画；换来的是跨消息选字和后面每一步都便宜。旧的读数表在 `docs/scroll-perf-findings.md`「Agent 消息流」
+/// （不同轮，绝对值不可比）。
 ///
 /// 规模来源：`ChatSession` 对消息条数没有任何上限（`AgentKit` 的
 /// `ChatMessageRecord` 一条一行、`AssistantModel.load` 全量映射进 `messages`），
@@ -104,8 +115,7 @@ final class AgentMessageListCostTests: XCTestCase {
     }
 
     /// 走真实的持久化载入路径（`AssistantModel.load`），不给模型开测试后门。
-    private func seed(_ model: AssistantModel, context: ModelContext, messages: Int,
-                      codeBlocks: Bool = true) {
+    private func seed(_ model: AssistantModel, context: ModelContext, messages: Int) {
         let session = ChatSession(title: "probe")
         context.insert(session)
         var records: [ChatMessageRecord] = []
@@ -118,7 +128,7 @@ final class AgentMessageListCostTests: XCTestCase {
             } else {
                 record = ChatMessageRecord(
                     roleRaw: "assistant",
-                    text: Self.assistantMarkdown(index: i, codeBlocks: codeBlocks),
+                    text: Self.assistantMarkdown(index: i),
                     toolCallsJSON: i % 8 == 1
                         ? ChatMessageRecord.encode(Self.toolCalls(index: i)) : "",
                     orderIndex: i)
@@ -136,33 +146,36 @@ final class AgentMessageListCostTests: XCTestCase {
         let host: NSHostingView<AnyView>
         let scroll: NSScrollView
         let document: NSView
+        let view: MarkdownDocumentView
         let model: AssistantModel
         let container: ModelContainer
+        /// 建树 + 第一次排版（主线程、同步）。
         let mountMS: Double
+        /// 从开始挂到文档的第一帧画完（主线程上画的那一帧）。
+        let firstFrameMS: Double
     }
 
-    private func makeFixture(messages: Int, windowLimit: Int,
-                             codeBlocks: Bool = true) throws -> Fixture {
+    private func makeFixture(messages: Int, client: (any LLMClient)? = nil) async throws -> Fixture {
         let container = try makeContainer()
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let provider = AIProvider(name: "Probe", kind: .anthropic,
                                   baseURL: ProviderPreset.anthropicBaseURL,
                                   model: "probe-model")
-        let model = AssistantModel(client: MockLLMClient(deltas: []),
+        let model = AssistantModel(client: client ?? MockLLMClient(deltas: []),
                                    provider: provider, apiKey: "sk-probe")
         model.attach(context: context)
-        seed(model, context: context, messages: messages, codeBlocks: codeBlocks)
+        seed(model, context: context, messages: messages)
 
         let size = Self.size
         let root = AnyView(
             AssistantView(serverContext: "probe",
                           serverName: "node-probe",
                           model: model,
-                          activeProviderIDString: .constant(provider.id.uuidString),
-                          messageWindowLimit: windowLimit)
+                          activeProviderIDString: .constant(provider.id.uuidString))
                 .modelContainer(container)
                 .frame(width: size.width, height: size.height))
+        let start = CACurrentMediaTime()
         let host = NSHostingView(rootView: root)
         host.frame = NSRect(origin: .zero, size: size)
         let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
@@ -173,15 +186,18 @@ final class AgentMessageListCostTests: XCTestCase {
         windows.append(window)
         ProbeWindow.isolateHostWindows(keeping: windows)
         window.appearance = NSAppearance(named: .aqua)
-        let start = CFAbsoluteTimeGetCurrent()
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
-        let mountMS = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        let mountMS = (CACurrentMediaTime() - start) * 1000
         let scroll = try XCTUnwrap(host.firstScrollView(), "AssistantView 里必须有 NSScrollView")
+        let view = try XCTUnwrap(scroll.superview as? MarkdownDocumentView, "对话区不是 Metal 文档")
+        let deadline = ContinuousClock.now + .seconds(10)
+        while view.firstFrameTime == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        let firstFrameMS = ((view.firstFrameTime ?? CACurrentMediaTime()) - start) * 1000
         let document = try XCTUnwrap(scroll.documentView)
         let unconstrained = try XCTUnwrap(window as? ProbeWindow.Unconstrained)
-        return Fixture(window: unconstrained, host: host, scroll: scroll, document: document,
-                       model: model, container: container, mountMS: mountMS)
+        return Fixture(window: unconstrained, host: host, scroll: scroll, document: document, view: view,
+                       model: model, container: container, mountMS: mountMS, firstFrameMS: firstFrameMS)
     }
 
     // MARK: - 尺
@@ -193,21 +209,11 @@ final class AgentMessageListCostTests: XCTestCase {
         return n
     }
 
-    private func classHistogram(in root: NSView) -> String {
-        var counts: [String: Int] = [:]
-        func walk(_ v: NSView) {
-            counts[String(describing: type(of: v)), default: 0] += 1
-            for s in v.subviews { walk(s) }
-        }
-        walk(root)
-        return counts.sorted { $0.value > $1.value }.prefix(6)
-            .map { "\($0.key)×\($0.value)" }.joined(separator: "  ")
-    }
-
     struct Reading {
         let arm: String
         let messages: Int
         let mountMS: Double
+        let firstFrameMS: Double
         let beats: Int
         let frameP50: Double
         let frameP95: Double
@@ -223,49 +229,32 @@ final class AgentMessageListCostTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(200))
     }
 
-    /// 一档：挂载 → 扫一遍让懒行实例化 → 3s 心跳 → 200 步往返单帧 → hitTest。
-    /// 往返幅度钳 ≈3 个视口（playbook：整篇一个余弦量到的是页跳不是滚动）。
-    private func measure(arm: String, messages: Int, windowLimit: Int,
-                         codeBlocks: Bool = true,
-                         fullRange: Bool = false) async throws -> Reading {
-        let fixture = try makeFixture(messages: messages, windowLimit: windowLimit,
-                                      codeBlocks: codeBlocks)
+    /// 一档：挂载 → 3s 心跳（滚动着）→ 200 步往返单帧 → hitTest。往返幅度钳 ≈3 个视口（整篇一个余弦量到的是页跳不是滚动）。
+    /// 单帧量的是主线程上「挪滚动位置 + 排一次 SwiftUI」，Metal 画帧在文档自己的队列上，不在这里面。
+    private func measure(arm: String, messages: Int) async throws -> Reading {
+        let fixture = try await makeFixture(messages: messages)
         XCTAssertTrue(ProbeWindow.blindsRealMouse(fixture.window),
                       "透明屏内档必须谎报鼠标位置，否则用户光标会点亮 .onHover")
         let scroll = fixture.scroll
-        let document = fixture.document
         let host = fixture.host
-
+        let view = fixture.view
         let viewport = scroll.contentSize.height
-        let maxOffset = max(0, document.frame.height - viewport)
-        // 钳 ≈3 视口是默认口径（playbook：整篇一个余弦量的是页跳不是滚动）；
-        // `fullRange` 那一档故意不钳，量的就是「从底一路甩到顶」这件事。
-        let amplitude = fullRange ? maxOffset : min(maxOffset, viewport * 3)
+        let bottom = view.scrollOffsetForTesting
+        let amplitude = viewport * 3
 
         func scrollTo(_ y: CGFloat) {
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(maxOffset, max(0, y))))
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
             scroll.reflectScrolledClipView(scroll.contentView)
         }
         func layout() { host.layoutSubtreeIfNeeded(); host.displayIfNeeded() }
 
-        var visited: CGFloat = 0
-        let sweepLimit = min(amplitude, viewport * 24)
-        while visited < sweepLimit {
-            scrollTo(visited)
-            layout()
-            try await Task.sleep(for: .milliseconds(8))
-            visited += viewport * 0.8
-        }
-        scrollTo(0)
-        layout()
-        try await Task.sleep(for: .milliseconds(120))
-
+        // 从底往上滚 3 个视口来回（打开停在最后一条）。
         let heartbeatStart = Date()
         var beats = 0
         while Date().timeIntervalSince(heartbeatStart) < 3 {
             try await Task.sleep(for: .milliseconds(8))
             let wave = 0.5 * (1 - cos(Double(beats % 80) / 80 * 2 * .pi))
-            scrollTo(amplitude * wave)
+            scrollTo(bottom - amplitude * wave)
             beats += 1
         }
 
@@ -273,7 +262,7 @@ final class AgentMessageListCostTests: XCTestCase {
         for step in 0..<200 {
             let wave = 0.5 * (1 - cos(Double(step % 80) / 80 * 2 * .pi))
             let start = CFAbsoluteTimeGetCurrent()
-            scrollTo(amplitude * wave)
+            scrollTo(bottom - amplitude * wave)
             layout()
             frames.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
             try await Task.sleep(for: .milliseconds(8))
@@ -281,7 +270,7 @@ final class AgentMessageListCostTests: XCTestCase {
 
         var hits: [Double] = []
         for fraction in [0.02, 0.5, 0.98] {
-            scrollTo(amplitude * fraction)
+            scrollTo(bottom - amplitude * fraction)
             layout()
             try await Task.sleep(for: .milliseconds(120))
             for i in 0..<100 {
@@ -295,6 +284,7 @@ final class AgentMessageListCostTests: XCTestCase {
         let reading = Reading(arm: arm,
                               messages: messages,
                               mountMS: fixture.mountMS,
+                              firstFrameMS: fixture.firstFrameMS,
                               beats: beats,
                               frameP50: ProbeMetrics.percentile(frames, 0.5),
                               frameP95: ProbeMetrics.percentile(frames, 0.95),
@@ -302,102 +292,62 @@ final class AgentMessageListCostTests: XCTestCase {
                                   / Double(frames.count) * 100,
                               hitP50: ProbeMetrics.percentile(hits, 0.5),
                               views: viewCount(in: host),
-                              documentHeight: document.frame.height,
-                              scrollableHeight: maxOffset)
+                              documentHeight: view.pageFrame.height,
+                              scrollableHeight: max(0, view.pageFrame.height - viewport))
         print(String(format: """
-            [agent-list] arm=%@ messages=%d amp=%.0f mount=%.1fms beats=%d/375 frame-p50=%.3fms \
+            [agent-list] arm=%@ messages=%d amp=%.0f mount=%.1fms first-frame=%.1fms beats=%d/375 frame-p50=%.3fms \
             frame-p95=%.3fms over-8.33=%.1f%% hit-p50=%.1fus views=%d doc-h=%.0f \
             scrollable=%.0f cpu=%.2fs rss=%.1fMB
             """,
-            reading.arm, reading.messages, amplitude, reading.mountMS, reading.beats, reading.frameP50,
-            reading.frameP95, reading.overBudget, reading.hitP50, reading.views,
+            reading.arm, reading.messages, amplitude, reading.mountMS, reading.firstFrameMS, reading.beats,
+            reading.frameP50, reading.frameP95, reading.overBudget, reading.hitP50, reading.views,
             reading.documentHeight, reading.scrollableHeight,
             ProbeMetrics.threadCPUSeconds(), ProbeMetrics.footprintMB()))
-        print("[agent-list-views] arm=\(arm) messages=\(messages) \(classHistogram(in: host))")
         await closeWindows()
         return reading
     }
 
     // MARK: - 用例
 
-    /// 真实档 200 条 / 极端档 1000 条，两臂（无窗口 vs 渲染窗口）同轮交替。
-    /// 断言只用**结构判据与同轮相对比**；绝对毫秒只打印。
+    /// 真实档 200 条 / 极端档 1000 条，同轮交替。断言只用结构判据与同轮相对比；绝对毫秒只打印。
+    ///
+    /// 读数见文件头的表。结构判据同改前（NSView 不随会话总长涨），另加「几何是全部消息的」。
     func testMessageListMountAndScrollCost() async throws {
         defer { closeAllWindows() }
-        let unlimited = Int.max
-        let windowed = AgentMessageWindow.defaultLimit
+        let short = try await measure(arm: "metal", messages: 200)
+        let long = try await measure(arm: "metal", messages: 1000)
+        print(String(format: "[agent-list-ratio] 1000/200 mount=%.2f first-frame=%.2f views=%.2f doc-h=%.2f",
+                     long.mountMS / max(short.mountMS, 0.001), long.firstFrameMS / max(short.firstFrameMS, 0.001),
+                     Double(long.views) / Double(max(short.views, 1)),
+                     Double(long.documentHeight / max(short.documentHeight, 1))))
 
-        // 轮内顺序反转一次，抵消「先跑的那一臂占便宜/吃亏」。
-        let legacy200 = try await measure(arm: "legacy", messages: 200, windowLimit: unlimited)
-        let win200 = try await measure(arm: "windowed", messages: 200, windowLimit: windowed)
-        let win1000 = try await measure(arm: "windowed", messages: 1000, windowLimit: windowed)
-        let legacy1000 = try await measure(arm: "legacy", messages: 1000, windowLimit: unlimited)
-
-        print(String(format: "[agent-list-ratio] mount 1000/200 legacy=%.2f windowed=%.2f",
-                     legacy1000.mountMS / max(legacy200.mountMS, 0.001),
-                     win1000.mountMS / max(win200.mountMS, 0.001)))
-        print(String(format: "[agent-list-ratio] views 1000/200 legacy=%.2f windowed=%.2f",
-                     Double(legacy1000.views) / Double(max(legacy200.views, 1)),
-                     Double(win1000.views) / Double(max(win200.views, 1))))
-
-        // 结构判据 ①：渲染窗口下，1000 条与 200 条挂载的文档高度必须同量级
-        //   —— 窗口真的把挂载量钳住了（留 25% 余量给窗口内的行高差异）。
-        XCTAssertLessThan(win1000.documentHeight, win200.documentHeight * 1.25,
-                          "渲染窗口档 1000 条的文档高度必须与 200 条同量级："
-                          + "\(win1000.documentHeight) vs \(win200.documentHeight)")
-        // 结构判据 ②：没有窗口时，1000 条的文档高度必须显著高于 200 条
-        //   —— 证明改前臂确实在线性增长（否则上面那条是空断言）。
-        XCTAssertGreaterThan(legacy1000.documentHeight, legacy200.documentHeight * 2,
-                             "改前臂 1000 条的文档高度必须显著高于 200 条："
-                             + "\(legacy1000.documentHeight) vs \(legacy200.documentHeight)")
-        // 结构判据 ③：NSView 数不随会话总长涨（懒栈确实在回收行）——
-        //   这是「滚动成本按视口走、不按总量走」的证据，两臂都必须成立。
-        XCTAssertLessThanOrEqual(abs(legacy1000.views - legacy200.views), 40,
-                                 "NSView 数不该随会话总长涨："
-                                 + "200 条 \(legacy200.views) vs 1000 条 \(legacy1000.views)")
-        // ④ 夹具自证：真的能滚，不是量了个空视图。
-        XCTAssertGreaterThan(legacy200.scrollableHeight, 0, "200 条必须超过一屏")
-        XCTAssertGreaterThan(win1000.beats, 30, "心跳一拍都收不到 = 主线程被占死")
+        // ① NSView 数不随会话总长涨：滚动成本按视口走、不按总量走（改前靠懒栈回收行，现在是一个文档）。
+        XCTAssertLessThanOrEqual(abs(long.views - short.views), 40,
+                                 "NSView 数不该随会话总长涨：200 条 \(short.views) vs 1000 条 \(long.views)")
+        // ② 文档里是全部消息：1000 条的页面显著高于 200 条（没有偷偷只挂最近几条）。
+        XCTAssertGreaterThan(long.documentHeight, short.documentHeight * 2,
+                             "1000 条的文档高度必须显著高于 200 条：\(long.documentHeight) vs \(short.documentHeight)")
+        // ③ 夹具自证：真的能滚、主线程没被占死。
+        XCTAssertGreaterThan(short.scrollableHeight, 0, "200 条必须超过一屏")
+        XCTAssertGreaterThan(long.beats, 30, "心跳一拍都收不到 = 主线程被占死")
+        // ④ 钳 3 视口的滚动单帧不随会话总长变差（同轮相对比，留噪声余量）。
+        XCTAssertLessThan(long.frameP50, max(short.frameP50 * 2, short.frameP50 + 1),
+                          "1000 条的滚动单帧比 200 条差一倍以上：\(long.frameP50) vs \(short.frameP50)")
     }
 
-    /// 整篇跳转（不钳幅度）：一个 1000 条的会话，用户把滚动条从底拖到顶。
-    /// 钳 3 视口的口径量不到这件事 —— 但**照抄 200 步余弦会把测试宿主挂死**
-    /// （改前臂 1.6M pt 的 `LazyVStack` 上跑满程余弦，本机 3.5 分钟没跑完、
-    /// runner 被判超时重启；这正是 uTable playbook §七 记的「LazyVStack + 大跨度
-    /// 跳转」那条坑）。所以这里只做 8 次顶↔底跳转，每次逼一次布局。
+    /// 整篇跳转：一个 1000 条的会话，用户把滚动条从底拖到顶、再拖回去，8 次，每次逼一次布局。
+    /// 改前（`LazyVStack`）这一档两轮读数反向、判为噪声，只留「行程」；现在的文档按视口排版，跳过去只排那一屏。
     func testFullRangeJumpCost() async throws {
         defer { closeAllWindows() }
-        let legacy = try await measureJumps(arm: "legacy-jump", messages: 1000,
-                                            windowLimit: Int.max)
-        let windowed = try await measureJumps(arm: "windowed-jump", messages: 1000,
-                                              windowLimit: AgentMessageWindow.defaultLimit)
-        print(String(format: "[agent-jump-ratio] windowed/legacy p50=%.2f max=%.2f travel=%.2f",
-                     windowed.p50 / max(legacy.p50, 0.001),
-                     windowed.max / max(legacy.max, 0.001),
-                     Double(windowed.travel) / Double(max(legacy.travel, 1))))
-        // 结构判据：改前臂的行程显著更长（渲染窗口真的把「能跳多远」钳住了）。
-        XCTAssertGreaterThan(legacy.travel, windowed.travel * 2,
-                             "改前臂 1000 条的可滚动行程必须显著长于渲染窗口臂："
-                             + "\(legacy.travel) vs \(windowed.travel)")
-    }
-
-    private struct JumpReading {
-        let arm: String
-        let p50: Double
-        let max: Double
-        let travel: CGFloat
-    }
-
-    private func measureJumps(arm: String, messages: Int,
-                              windowLimit: Int) async throws -> JumpReading {
-        let fixture = try makeFixture(messages: messages, windowLimit: windowLimit)
+        let fixture = try await makeFixture(messages: 1000)
         let scroll = fixture.scroll
-        let document = fixture.document
         let host = fixture.host
-        let maxOffset = max(0, document.frame.height - scroll.contentSize.height)
+        let view = fixture.view
+        let bottom = view.scrollOffsetForTesting
+        let top = view.pageFrame.minY
         var samples: [Double] = []
         for step in 0..<8 {
-            let target: CGFloat = step % 2 == 0 ? maxOffset : 0
+            let target: CGFloat = step % 2 == 0 ? top : bottom
             let start = CFAbsoluteTimeGetCurrent()
             scroll.contentView.scroll(to: NSPoint(x: 0, y: target))
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -406,173 +356,89 @@ final class AgentMessageListCostTests: XCTestCase {
             samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
             try await Task.sleep(for: .milliseconds(40))
         }
-        let reading = JumpReading(arm: arm,
-                                  p50: ProbeMetrics.percentile(samples, 0.5),
-                                  max: samples.max() ?? 0,
-                                  travel: maxOffset)
-        print(String(format: "[agent-jump] arm=%@ messages=%d jump-p50=%.1fms jump-max=%.1fms "
-                     + "travel=%.0f cpu=%.2fs rss=%.1fMB",
-                     arm, messages, reading.p50, reading.max, reading.travel,
+        let travel = bottom - top
+        print(String(format: "[agent-jump] arm=metal messages=1000 jump-p50=%.1fms jump-max=%.1fms travel=%.0f "
+                     + "cpu=%.2fs rss=%.1fMB",
+                     ProbeMetrics.percentile(samples, 0.5), samples.max() ?? 0, travel,
                      ProbeMetrics.threadCPUSeconds(), ProbeMetrics.footprintMB()))
-        await closeWindows()
-        return reading
+        XCTAssertGreaterThan(travel, scroll.contentSize.height * 10, "1000 条的行程必须很长（全部消息都在文档里）")
+        XCTAssertLessThan(ProbeMetrics.percentile(samples, 0.5), 50, "跳一次主线程上要不了 50ms（核心只排那一屏）")
     }
 
-    /// `ChatCodeBlock` 的贡献：同样的块数与字符数，一臂用围栏代码块
-    /// （横向 `ScrollView` + `fixedSize` + 复制 `Button` + `.help` + `textSelection`），
-    /// 一臂把它换成等长的缩进段落。差值就是代码块那套外框的账。
-    func testChatCodeBlockChromeContribution() async throws {
-        defer { closeAllWindows() }
-        let limit = AgentMessageWindow.defaultLimit
-        let withCode = try await measure(arm: "code-blocks", messages: 1000,
-                                         windowLimit: limit, codeBlocks: true)
-        let withoutCode = try await measure(arm: "no-code-blocks", messages: 1000,
-                                            windowLimit: limit, codeBlocks: false)
-        print(String(format:
-            "[agent-codeblock-ratio] with/without beats=%.2f p50=%.2f p95=%.2f hit=%.2f "
-            + "views=%d vs %d mount=%.2f",
-            Double(withCode.beats) / Double(max(withoutCode.beats, 1)),
-            withCode.frameP50 / max(withoutCode.frameP50, 0.001),
-            withCode.frameP95 / max(withoutCode.frameP95, 0.001),
-            withCode.hitP50 / max(withoutCode.hitP50, 0.001),
-            withCode.views, withoutCode.views,
-            withCode.mountMS / max(withoutCode.mountMS, 0.001)))
-        XCTAssertGreaterThan(withCode.scrollableHeight, 0, "两臂都必须真的能滚")
-        XCTAssertGreaterThan(withoutCode.scrollableHeight, 0, "两臂都必须真的能滚")
-    }
-
-    /// 挂载成本跟谁走：同一份 1000 条会话，只改挂载上限。
-    /// 文档高度随上限单调增长 ⇒ 账在「挂了多少条」上，渲染窗口就是有效的旋钮。
+    /// 流式期间：1000 条 / 200 条打底，用 20 chunk/s 的假 SSE 追加 12 秒，量主线程 8ms 心跳的拍数（理想 1500）
+    /// 和每批换上内容在主线程上花的时间（`MarkdownDocumentView.updateDurations`）。
     ///
-    /// 高度要量「每行都布局过一次」之后的值：刚挂载时 LazyVStack 只实际排了贴底那几行，
-    /// 其余行的高度是按这几行估出来的，估值随底部恰好是哪几行（工具行高矮）大幅摆动
-    /// （贴底估值曾比真实高度低 4–17 倍），不反映挂了多少条。∞ 档滚一遍要上百秒，
-    /// 只参与 mount 耗时打印，不参与高度比较。
-    func testMountCostTracksWindowLimit() async throws {
-        defer { closeAllWindows() }
-        var mounts: [(Int, Double, CGFloat, Int)] = []
-        for limit in [25, 50, 200, Int.max] {
-            let fixture = try makeFixture(messages: 1000, windowLimit: limit)
-            let views = viewCount(in: fixture.host)
-            let estimated = fixture.document.frame.height
-            let settled = limit == Int.max ? estimated : settledDocumentHeight(fixture)
-            mounts.append((limit, fixture.mountMS, settled, views))
-            print(String(format: "[agent-mount-sweep] limit=%@ mount=%.1fms doc-h=%.0f (estimated %.0f) views=%d",
-                         limit == Int.max ? "∞" : String(limit),
-                         fixture.mountMS, settled, estimated, views))
-            await closeWindows()
-        }
-        mounts.removeLast()
-        for i in 1..<mounts.count {
-            XCTAssertGreaterThan(mounts[i].2, mounts[i - 1].2,
-                                 "上限 \(mounts[i].0) 的文档高度必须高于上限 \(mounts[i - 1].0)")
-        }
-    }
-
-    /// 从顶到底按视口高度滚一遍，让 LazyVStack 每行都实际布局一次，返回此时的文档高度。
-    private func settledDocumentHeight(_ fixture: Fixture) -> CGFloat {
-        let clip = fixture.scroll.contentView
-        var y: CGFloat = 0
-        while y < fixture.document.frame.height {
-            clip.scroll(to: NSPoint(x: 0, y: y))
-            fixture.scroll.reflectScrolledClipView(clip)
-            fixture.host.layoutSubtreeIfNeeded()
-            y += max(clip.bounds.height, 1)
-        }
-        return fixture.document.frame.height
-    }
-
-    /// 流式期间：极端档 1000 条打底，用 20 chunk/s 的假 SSE 追加 12 秒，
-    /// 量主线程 8ms 心跳的拍数（拍数掉多少，主线程就被占多少）。
+    /// 改前同轮：1000 条 1047 / 1500（窗口 200）；改后 200 条 1301、1000 条 1236，每批换上内容 p50 1.4 / 1.8ms。
+    /// 判据：流式成本不随会话长度涨——1000 条的拍数不低于 200 条的八成，每批换上内容的 p50 不超过 200 条的两倍（+0.5ms）。
     func testStreamingMainThreadCost() async throws {
         defer { closeAllWindows() }
-        // 用 1000 条极端档：真实档 200 条正好等于默认上限，两臂在那里是同一件事。
-        let legacy = try await measureStreaming(arm: "legacy", messages: 1000,
-                                                windowLimit: Int.max)
-        let windowed = try await measureStreaming(arm: "windowed", messages: 1000,
-                                                  windowLimit: AgentMessageWindow.defaultLimit)
-        print(String(format: "[agent-stream-ratio] beats windowed/legacy=%.2f",
-                     Double(windowed.beats) / Double(max(legacy.beats, 1))))
-        XCTAssertGreaterThan(legacy.appended, 0, "假 SSE 必须真的把文本追加进了尾消息")
-        XCTAssertGreaterThan(windowed.appended, 0, "假 SSE 必须真的把文本追加进了尾消息")
+        let short = try await measureStreaming(messages: 200)
+        let long = try await measureStreaming(messages: 1000)
+        print(String(format: "[agent-stream-ratio] beats 1000/200=%.2f update-p50 1000/200=%.2f",
+                     Double(long.beats) / Double(max(short.beats, 1)), long.updateP50 / max(short.updateP50, 0.001)))
+        XCTAssertGreaterThan(short.appended, 0, "假 SSE 必须真的把文本追加进了尾消息")
+        XCTAssertGreaterThan(long.appended, 0, "假 SSE 必须真的把文本追加进了尾消息")
+        XCTAssertGreaterThan(long.updates, 20, "流式时文档没跟着换内容")
+        XCTAssertGreaterThanOrEqual(Double(long.beats), Double(short.beats) * 0.8,
+                                    "1000 条的流式心跳比 200 条掉了两成以上：\(long.beats) vs \(short.beats)")
+        XCTAssertLessThanOrEqual(long.updateP50, short.updateP50 * 2 + 0.5,
+                                 "每批换上内容的耗时随会话长度涨了：\(long.updateP50) vs \(short.updateP50) ms")
+        XCTAssertTrue(long.followedTail, "流式时停在底上的没跟到底")
     }
 
     private struct StreamReading {
-        let arm: String
         let beats: Int
         let ideal: Int
         let appended: Int
+        let updates: Int
+        let updateP50: Double
+        let updateP95: Double
+        let followedTail: Bool
     }
 
-    /// 模拟 SSE：直接驱动模型公开的流式入口（`send`），后端是一个按 20 chunk/s
-    /// 吐 `.text` 的假 client。测量窗口内主线程只跑 8ms 心跳，不做人工滚动
-    /// —— 贴底跟随、Markdown 重解析、LazyVStack 重排都由被测视图自己触发。
-    private func measureStreaming(arm: String, messages: Int,
-                                  windowLimit: Int) async throws -> StreamReading {
+    /// 模拟 SSE：直接驱动模型公开的流式入口（`send`），后端是一个按 20 chunk/s 吐 `.text` 的假 client。
+    /// 测量窗口内主线程只跑 8ms 心跳，不做人工滚动——跟随末尾、换上内容都由被测视图自己触发。
+    private func measureStreaming(messages: Int) async throws -> StreamReading {
         let seconds = 12.0
         let chunksPerSecond = 20.0
         let chunks = Int(seconds * chunksPerSecond)
+        let client = PacedLLMClient(chunks: chunks, interval: .milliseconds(Int(1000 / chunksPerSecond)))
+        let fixture = try await makeFixture(messages: messages, client: client)
+        let model = fixture.model
+        let view = fixture.view
+        try await Task.sleep(for: .milliseconds(300))
+        view.updateDurations.removeAll()
 
-        let container = try makeContainer()
-        let context = ModelContext(container)
-        context.autosaveEnabled = false
-        let provider = AIProvider(name: "Probe", kind: .anthropic,
-                                  baseURL: ProviderPreset.anthropicBaseURL,
-                                  model: "probe-model")
-        let client = PacedLLMClient(chunks: chunks,
-                                    interval: .milliseconds(Int(1000 / chunksPerSecond)))
-        let model = AssistantModel(client: client, provider: provider, apiKey: "sk-probe")
-        model.attach(context: context)
-        seed(model, context: context, messages: messages)
-
-        let size = Self.size
-        let root = AnyView(
-            AssistantView(serverContext: "probe",
-                          serverName: "node-probe",
-                          model: model,
-                          activeProviderIDString: .constant(provider.id.uuidString),
-                          messageWindowLimit: windowLimit)
-                .modelContainer(container)
-                .frame(width: size.width, height: size.height))
-        let host = NSHostingView(rootView: root)
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
-                                      styleMask: [.titled], contentView: host,
-                                      key: true, placement: .transparentOnScreen)
-        windows.append(window)
-        ProbeWindow.isolateHostWindows(keeping: windows)
-        window.appearance = NSAppearance(named: .aqua)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-
-        let before = model.messages.count
         model.input = "开始流式"
         let send = Task { await model.send(serverContext: "probe") }
-
         let start = Date()
         var beats = 0
         while Date().timeIntervalSince(start) < seconds {
             try await Task.sleep(for: .milliseconds(8))
-            host.layoutSubtreeIfNeeded()
+            fixture.host.layoutSubtreeIfNeeded()
             beats += 1
         }
         let tail = model.messages.last?.text.count ?? 0
+        try await Task.sleep(for: .milliseconds(200))
+        let followed = view.isAtEnd
         send.cancel()
         model.dispose()
-        _ = before
-        let ideal = Int(seconds * 125)
+        let updates = view.updateDurations
+        let reading = StreamReading(beats: beats, ideal: Int(seconds * 125), appended: tail, updates: updates.count,
+                                    updateP50: ProbeMetrics.percentile(updates, 0.5),
+                                    updateP95: ProbeMetrics.percentile(updates, 0.95), followedTail: followed)
         print(String(format: """
-            [agent-stream] arm=%@ messages=%d beats=%d/%d tail-chars=%d cpu=%.2fs rss=%.1fMB
-            """, arm, messages, beats, ideal, tail,
-            ProbeMetrics.threadCPUSeconds(), ProbeMetrics.footprintMB()))
+            [agent-stream] arm=metal messages=%d beats=%d/%d tail-chars=%d updates=%d update-p50=%.3fms \
+            update-p95=%.3fms at-end=%@ cpu=%.2fs rss=%.1fMB
+            """, messages, beats, reading.ideal, tail, updates.count, reading.updateP50, reading.updateP95,
+            followed ? "yes" : "no", ProbeMetrics.threadCPUSeconds(), ProbeMetrics.footprintMB()))
         await closeWindows()
-        return StreamReading(arm: arm, beats: beats, ideal: ideal, appended: tail)
+        return reading
     }
 
     /// 100ms 重解析的耗时随消息长度怎么长 —— 不建窗口，只量
-    /// `StreamingMarkdownRenderer` 每次落定时那一次 `Document(parsing:)`。
+    /// `StreamingMarkdownRenderer` 每次落定时那一次 `Document(parsing:)`（终端窗口里的 Agent 还用它）。
     func testReparseCostGrowsWithMessageLength() throws {
-        var previous = 0.0
         var rows: [(Int, Double)] = []
         for blocks in [4, 8, 16, 32, 64, 128] {
             let source = Self.assistantMarkdown(index: 7, blocks: blocks)
@@ -587,9 +453,7 @@ final class AgentMessageListCostTests: XCTestCase {
             rows.append((source.count, p50))
             print(String(format: "[agent-reparse] blocks=%d chars=%d parse-p50=%.3fms",
                          blocks, source.count, p50))
-            previous = p50
         }
-        _ = previous
         // 结构判据：解析成本对字符数至少是单调不降的（它就是每 100ms 要付一次的账）。
         XCTAssertGreaterThan(rows.last!.1, 0, "解析必须真的发生")
         XCTAssertGreaterThan(rows.last!.0, rows.first!.0 * 4, "长度档必须真的拉开")

@@ -1,3 +1,4 @@
+import AgentKit
 import XCTest
 @testable import uTerm
 
@@ -186,24 +187,32 @@ final class AgentStreamingPolicyTests: XCTestCase {
             from: pinned, to: Tail(contentHeight: 900, containerHeight: 600, visibleMaxY: 900)))
     }
 
-    func testWorkspaceAssistantAlignsShortConversationToTop() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/Agent/Views/AssistantView.swift"),
-                                encoding: .utf8)
-
-        XCTAssertTrue(source.contains(".defaultScrollAnchor(.bottom)"))
-        XCTAssertTrue(
-            source.contains(".defaultScrollAnchor(.top, for: .alignment)"),
-            "Short assistant conversations must align to the top without losing tail following.")
-    }
-
-    func testWorkspaceAssistantDoesNotRenderSettledEmptyMessageAsEllipsis() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/Agent/Views/AssistantView.swift"),
-                                encoding: .utf8)
-
-        XCTAssertTrue(source.contains("if !message.text.isEmpty || isStreamingTail"))
-        XCTAssertFalse(source.contains("Text(\"…\")"))
+    /// 侧栏的对话（`AgentChatFeed`，整段一个 Metal 文档）：流式里还没有字的回答是「思考中」的槽；结算了的空消息
+    /// （只带工具卡的）什么都不画，不画成「…」；有字的上面是说话人那一行加正文，没有闪烁的光标。
+    /// 短对话靠上排（文档从页顶排起）在 `AssistantChatDocumentTests.testShortConversationStartsAtTheTop` 里测。
+    @MainActor
+    func testWorkspaceAssistantDoesNotRenderSettledEmptyMessageAsEllipsis() async throws {
+        let provider = AIProvider(name: "Probe", kind: .anthropic, baseURL: ProviderPreset.anthropicBaseURL, model: "m")
+        let client = MockLLMClient(deltas: [])
+        let model = AssistantModel(client: client, provider: provider, apiKey: "sk-probe")
+        let session = ChatSession(title: "probe")
+        let calls = ChatMessageRecord.encode([ToolCallState(id: "c1", name: "run_command", command: "ls", status: .done,
+                                                            output: "a", exitCode: 0)])
+        session.messages = [
+            ChatMessageRecord(roleRaw: "user", text: "问", orderIndex: 0),
+            ChatMessageRecord(roleRaw: "assistant", text: "", toolCallsJSON: calls, orderIndex: 1),
+            ChatMessageRecord(roleRaw: "assistant", text: "答", orderIndex: 2),
+        ]
+        model.load(session)
+        let items = AgentChatFeed.items(of: model)
+        XCTAssertEqual(items.map(\.kind).count, 3, "\(items.map(\.kind))")
+        XCTAssertFalse(items.contains { if case .slot = $0.kind { return true } else { return false } },
+                       "结算了的空消息不该有「思考中」")
+        XCTAssertTrue(items.contains { $0.kind == .assistantText("答") })
+        let document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items) { _ in false }.rows,
+                                               labels: AgentChatFeed(model: model).documentLabels())
+        XCTAssertFalse(document.markdown.contains("…"), document.markdown)
+        XCTAssertTrue(document.markdown.contains("](uterm-art:"), "回答上面有说话人那一行")
     }
 
     private var repoRoot: URL {

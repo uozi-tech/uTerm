@@ -327,7 +327,8 @@ final class TapGestureRowAccessibilityTests: XCTestCase {
     }
 
     /// 用户消息气泡：点击进编辑。改前只有一个 `accessibilityHidden(true)` 的铅笔，
-    /// 气泡本身对 AX 完全不可见。
+    /// 气泡本身对 AX 完全不可见。2026-12 起对话整段是一个 Metal 文档：气泡是文档给读屏的一个条目
+    /// （button，label 是那句话），按下走 `AgentChatFeed` 进编辑——判据不变。
     func testUserBubbleIsAccessibleAndBeginsEditing() async throws {
         defer { closeAllWindows() }
         let container = try makeContainer()
