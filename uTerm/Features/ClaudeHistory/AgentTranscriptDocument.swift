@@ -55,30 +55,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     }
 
     /// 读屏（VoiceOver）的一项，按文档的顺序：一句话、一行工具调用（可展开的是展开三角）、展开出来的内容、按钮……
-    /// Metal 画出来的页面读屏看不见，由宿主照这张表给出元素（`AgentTranscriptMetalView`）。
-    nonisolated struct AccessibilityEntry: Equatable, Sendable {
-        nonisolated enum Role: Equatable, Sendable {
-            /// 一段字（消息、展开的内容、计划的一步）。
-            case text
-            /// 淡字的提示（通知、图片、上下文已压缩……）。
-            case note
-            /// 点了做一件事（显示全部、子代理入口、加载更早的消息）。
-            case button
-            /// 点了展开、收起。
-            case disclosure(isOpen: Bool)
-        }
-
-        /// 换了文档（展开一行、接上新消息）还是同一个编号：读屏的焦点留在原处。
-        let id: String
-        /// 在整篇里占的字节：定位用（工具组里的一项是它那一项，其余是整行）。
-        let range: Range<Int>
-        let role: Role
-        /// 谁说的（你说的话是「你」），其余空。
-        let label: String
-        let text: String
-        /// 按下去交给宿主的键（同点行内图：展开、收起、打开子代理、加载更早 / 更晚）。
-        let key: String?
-    }
+    /// Metal 画出来的页面读屏看不见，由宿主照这张表给出元素（`MarkdownDocumentView.accessibilityEntries`）。
+    typealias AccessibilityEntry = MarkdownAccessibilityEntry
 
     /// 一行里读屏的一项，位置由文档按行、按项算（`Writer` 记下）。
     fileprivate nonisolated struct Spoken: Sendable {

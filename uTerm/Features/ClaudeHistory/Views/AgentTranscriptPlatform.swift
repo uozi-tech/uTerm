@@ -6,20 +6,17 @@ import AppKit
 import UIKit
 #endif
 
-// 会话记录 Metal 文档两端共用的部分（画行内图 `AgentTranscriptArtDrawing`、给核心的样式）用到的平台类型和几样小事：
+// 会话记录 Metal 文档两端共用的部分（画行内图 `AgentTranscriptArtDrawing`）用到的平台类型和几样小事：
 // 字体、颜色、SF Symbols、往一块 CGContext 上按「y 向下」画字。两端的差别只在这里。
 
-#if canImport(AppKit)
-typealias TranscriptFont = NSFont
-typealias TranscriptColor = NSColor
-typealias TranscriptImage = NSImage
+typealias TranscriptFont = MarkdownPlatformFont
+typealias TranscriptColor = MarkdownPlatformColor
 /// 画的时候按哪种外观取颜色（浅色、深色）。
-typealias TranscriptAppearance = NSAppearance
+typealias TranscriptAppearance = MarkdownPlatformAppearance
+#if canImport(AppKit)
+typealias TranscriptImage = NSImage
 #else
-typealias TranscriptFont = UIFont
-typealias TranscriptColor = UIColor
 typealias TranscriptImage = UIImage
-typealias TranscriptAppearance = UITraitCollection
 #endif
 
 nonisolated enum TranscriptPlatform {
@@ -29,10 +26,10 @@ nonisolated enum TranscriptPlatform {
     /// 一级 1.25、二级 1.15、三级 1.05，四到六级同正文、只加粗。层次主要靠加粗和段前的空。
     static let headingScale: (Double, Double, Double, Double, Double, Double) = (1.25, 1.15, 1.05, 1, 1, 1)
 
-    /// 记录的正文字号：Mac 14（同 `MarkdownStyle.transcript`）；iOS 跟着系统的「文字大小」（正文档，默认 17，同现在的记录）。
+    /// 记录的正文字号：Mac 14；iOS 跟着系统的「文字大小」（正文档，默认 17）。同 `MarkdownDocumentStyle.transcript`。
     static var bodySize: CGFloat {
         #if canImport(AppKit)
-        MarkdownStyle.transcriptBodySize
+        MarkdownDocumentStyle.transcriptBodySize
         #else
         UIFont.preferredFont(forTextStyle: .body).pointSize
         #endif

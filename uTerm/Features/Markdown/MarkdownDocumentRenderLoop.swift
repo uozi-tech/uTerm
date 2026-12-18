@@ -5,28 +5,28 @@ import QuartzCore
 import CoreVideo
 #endif
 
-/// 会话记录 Metal 文档（`AgentTranscriptMetalView`）的画帧循环：显示器每刷新一次，在显示链接的线程上画一帧，不占主线程。
+/// Metal 文档（`MarkdownDocumentView`：会话记录、文件预览）的画帧循环：显示器每刷新一次，在显示链接的线程上画一帧，不占主线程。
 /// 两端共用。改写自上游 markdown-preview 的 `NativeRenderLoop`（MIT，`vendor/markdown-core/LICENSE`），去掉了键盘滚动的动画、
 /// 不等刷新的「早一帧」：只要「主线程说要哪个位置的一帧，显示链接的线程画最新的那个」。
 ///
-/// - 时钟（`TranscriptDisplayClock`）：Mac 用 `CVDisplayLink`（AppKit 给视图的显示链接在 120 Hz 的屏上只有 60 次，上游实测）；
+/// - 时钟（`MarkdownDisplayClock`）：Mac 用 `CVDisplayLink`（AppKit 给视图的显示链接在 120 Hz 的屏上只有 60 次，上游实测）；
 ///   iOS 用主线程上的 `CADisplayLink`，每一拍把画帧交给自己的队列（画帧要等空着的画面，不能占主线程）。
 /// - 主线程上要和窗口一起出现的一帧（第一帧、改尺寸）走 `frameNow`，跟着主线程这一轮的 Core Animation 事务上屏；
 ///   这一轮结束前链接不画（否则新的一帧先上屏、又被旧的盖掉）。
-nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
+nonisolated final class MarkdownDocumentRenderLoop: @unchecked Sendable {
     /// 画完一帧、排版变了（核心排了没排过的部分），在主线程上调。
     nonisolated(unsafe) var didChangeLayout: (@MainActor () -> Void)?
     /// 画完一帧、核心要图片（行内图的尺寸或像素），在主线程上调；一次没答完之前不重复派。
     nonisolated(unsafe) var wantsImages: (@MainActor () -> Void)?
     /// 测试用：记下每一帧画的位置（和画布层的 `frameLog` 是同一个，对上每个画面什么时候上屏）。
-    nonisolated(unsafe) var frameLog: TranscriptFrameLog?
+    nonisolated(unsafe) var frameLog: MarkdownDocumentFrameLog?
     nonisolated(unsafe) private var imagesPending = false
 
     private static let idleTicksBeforeStop = 30
 
     nonisolated(unsafe) private let ctx: UnsafeMutableRawPointer?
-    nonisolated(unsafe) private var link: TranscriptDisplayClock?
-    private let queue = DispatchQueue(label: "uterm.transcript-metal", qos: .userInteractive)
+    nonisolated(unsafe) private var link: MarkdownDisplayClock?
+    private let queue = DispatchQueue(label: "uterm.markdown-metal", qos: .userInteractive)
 
     private let lock = NSLock()
     // 下面这些在 `lock` 里读写。
@@ -44,7 +44,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
 
     init(ctx: UnsafeMutableRawPointer?) {
         self.ctx = ctx
-        link = TranscriptDisplayClock(queue: queue)
+        link = MarkdownDisplayClock(queue: queue)
         link?.onTick = { [weak self] in self?.tick() }
     }
 
@@ -234,7 +234,7 @@ nonisolated final class AgentTranscriptRenderLoop: @unchecked Sendable {
 
 /// 画帧循环的时钟：显示器每刷新一次叫一次 `onTick`，不在主线程上。`start` / `stop` 在主线程上调。
 #if os(macOS)
-nonisolated private final class TranscriptDisplayClock: @unchecked Sendable {
+nonisolated private final class MarkdownDisplayClock: @unchecked Sendable {
     nonisolated(unsafe) var onTick: (() -> Void)?
     private let link: CVDisplayLink
 
@@ -252,14 +252,14 @@ nonisolated private final class TranscriptDisplayClock: @unchecked Sendable {
     func invalidate() { Self.calls.stop(link) }
 
     // 一个没有状态的类型，谁读都一样。
-    nonisolated(unsafe) private static let calls: any TranscriptDisplayLinkCalls.Type = TranscriptDisplayLinkLegacy.self
+    nonisolated(unsafe) private static let calls: any MarkdownDisplayLinkCalls.Type = MarkdownDisplayLinkLegacy.self
 }
 
 /// `CVDisplayLink` 的那几个调用。它在 macOS 15 标了弃用；替它的 `CADisplayLink` 只在加它的 run loop 上回调，
 /// 而这里要的是一个不在主线程上的时钟（主线程忙着排版时画面照样跟着刷新走），换过去得另养一条带 run loop 的线程。
 /// 换之前弃用的调用都收在这个协议的实现里：实现整个标成弃用，编译器就不为里面的每一处各报一次；
 /// 外面经协议调，行为和直接调一样。
-nonisolated private protocol TranscriptDisplayLinkCalls {
+nonisolated private protocol MarkdownDisplayLinkCalls {
     static func make() -> CVDisplayLink?
     static func setHandler(_ link: CVDisplayLink, _ tick: @escaping @Sendable () -> Void)
     static func setDisplay(_ link: CVDisplayLink, _ display: CGDirectDisplayID)
@@ -267,7 +267,7 @@ nonisolated private protocol TranscriptDisplayLinkCalls {
     static func stop(_ link: CVDisplayLink)
 }
 
-nonisolated private enum TranscriptDisplayLinkLegacy: TranscriptDisplayLinkCalls {
+nonisolated private enum MarkdownDisplayLinkLegacy: MarkdownDisplayLinkCalls {
     @available(macOS, deprecated: 15.0)
     static func make() -> CVDisplayLink? {
         var link: CVDisplayLink?
@@ -295,7 +295,7 @@ nonisolated private enum TranscriptDisplayLinkLegacy: TranscriptDisplayLinkCalls
     static func stop(_ link: CVDisplayLink) { CVDisplayLinkStop(link) }
 }
 #else
-nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sendable {
+nonisolated private final class MarkdownDisplayClock: NSObject, @unchecked Sendable {
     nonisolated(unsafe) var onTick: (() -> Void)?
     private let queue: DispatchQueue
     nonisolated(unsafe) private var link: CADisplayLink?
@@ -356,13 +356,13 @@ nonisolated private final class TranscriptDisplayClock: NSObject, @unchecked Sen
 #endif
 
 /// 画布的层。测试要读回画出来的像素时打开 `keepsLastDrawable`（再把 `framebufferOnly` 关掉），记下核心最后取的那个画面。
-nonisolated final class TranscriptMetalLayer: CAMetalLayer {
+nonisolated final class MarkdownDocumentMetalLayer: CAMetalLayer {
     /// 之后新建的画布一开始就可读回（测试经 SwiftUI 挂视图、拿不到建好之前的层时用）。
     nonisolated(unsafe) static var readableForTests = false
     nonisolated(unsafe) var keepsLastDrawable = false
     nonisolated(unsafe) private(set) var lastDrawable: (any CAMetalDrawable)?
     /// 测试用：每个画面画的位置和上屏的时刻。
-    nonisolated(unsafe) var frameLog: TranscriptFrameLog?
+    nonisolated(unsafe) var frameLog: MarkdownDocumentFrameLog?
 
     override func nextDrawable() -> (any CAMetalDrawable)? {
         let drawable = super.nextDrawable()
@@ -374,7 +374,7 @@ nonisolated final class TranscriptMetalLayer: CAMetalLayer {
 
 /// 测试用：每个画面画的是哪个位置、什么时候上的屏（量滚动时一帧不落、画面和滚动在不在同一拍）。
 /// 画面有时先取后画（链接先等空画面），有时画的时候才取（主线程上的一帧），两种顺序都配得上。
-nonisolated final class TranscriptFrameLog: @unchecked Sendable {
+nonisolated final class MarkdownDocumentFrameLog: @unchecked Sendable {
     struct Frame { var y: Double?; var presented: CFTimeInterval = 0 }
     private let lock = NSLock()
     nonisolated(unsafe) private var frames: [Frame] = []

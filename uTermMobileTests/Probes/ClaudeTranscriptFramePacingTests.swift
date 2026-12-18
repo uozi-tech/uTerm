@@ -51,8 +51,8 @@ final class ClaudeTranscriptFramePacingTests: XCTestCase {
         #if targetEnvironment(simulator)
         throw XCTSkip("模拟器上没有 Metal 画面的上屏回调，帧节奏要在真机上量")
         #endif
-        TranscriptMetalLayer.readableForTests = true
-        addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
+        MarkdownDocumentMetalLayer.readableForTests = true
+        addTeardownBlock { @MainActor in MarkdownDocumentMetalLayer.readableForTests = false }
         let size = CGSize(width: 390, height: 760)
         let (window, host) = MobileProbeWindow.make(size: size, placement: .visibleOnScreen, rootView: Color.clear)
         addTeardownBlock { @MainActor in window.isHidden = true }

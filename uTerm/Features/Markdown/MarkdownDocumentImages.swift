@@ -1,0 +1,246 @@
+import CoreGraphics
+import Foundation
+import MarkdownCore
+
+/// 文档里一张图（`![](…)`）的画面：一张位图和它在页面上的大小（点）。位图的一个像素是一个点（同网页），矢量图另给。
+nonisolated struct MarkdownPicture: @unchecked Sendable {
+    let image: CGImage
+    let size: CGSize
+
+    init(image: CGImage, size: CGSize? = nil) {
+        self.image = image
+        self.size = size ?? CGSize(width: image.width, height: image.height)
+    }
+}
+
+/// 文档里的图从哪来：给源码里的地址（原样，`pic.png`、`../a/b.jpg`），回一张图；nil = 没有（读不到、不让读、解不开），
+/// 核心在那里画一个小方框。读、解码由来源自己在后台做；宿主只按核心要的尺寸缩成像素交给它。
+typealias MarkdownImageSource = @MainActor (String) async -> MarkdownPicture?
+
+/// 宿主自己画的图（会话记录的行内图：工具行、思考、最上最下那一行）：认得的地址由它答尺寸、画像素，不走图片来源。
+@MainActor
+protocol MarkdownDocumentInlineArt: AnyObject {
+    func owns(_ address: String) -> Bool
+    /// 多大（点）；一行最宽到这一栏（`maxWidth`）。
+    func size(of address: String, maxWidth: CGFloat) -> CGSize
+    func pixels(of address: String, size: CGSize, pixelWidth: Int, pixelHeight: Int,
+                appearance: MarkdownPlatformAppearance, hovered: Bool) -> (bytes: [UInt8], bytesPerRow: Int)?
+    /// 点得动（展开、收起、打开）：指针在上面是手形，点了交给 `press`。
+    func isPressable(_ address: String) -> Bool
+    /// Mac：指针在上面时换成露出箭头的那张。
+    func revealsOnHover(_ address: String) -> Bool
+    func press(_ address: String)
+}
+
+/// 读屏（VoiceOver）的一项。Metal 画出来的页面读屏看不见，由用处给出各项（会话记录：`AgentTranscriptDocument.accessibilityEntries`），
+/// 宿主挂成元素；没给的（文件预览）整篇的字挂成一个元素。
+nonisolated struct MarkdownAccessibilityEntry: Equatable, Sendable {
+    nonisolated enum Role: Equatable, Sendable {
+        /// 一段字（消息、展开的内容、计划的一步）。
+        case text
+        /// 淡字的提示（通知、图片、上下文已压缩……）。
+        case note
+        /// 点了做一件事（显示全部、子代理入口、加载更早的消息）。
+        case button
+        /// 点了展开、收起。
+        case disclosure(isOpen: Bool)
+    }
+
+    /// 换了文档（展开一行、接上新消息）还是同一个编号：读屏的焦点留在原处。
+    let id: String
+    /// 在整篇里占的字节：定位用。
+    let range: Range<Int>
+    let role: Role
+    /// 谁说的（你说的话是「你」），其余空。
+    let label: String
+    let text: String
+    /// 按下去交给宿主的键（`MarkdownDocumentView.onKey`）。
+    let key: String?
+}
+
+/// 答核心要的图（`mdcore_image_wanted`），两端的宿主共用：行内图交给 `inlineArt` 当场画；文档里的图向 `source` 要，
+/// 回来之后补答尺寸，核心要像素时在后台缩成它要的大小再交过去。没有来源、来源说没有的答 0（核心画小方框）。
+@MainActor
+final class MarkdownDocumentImages {
+    nonisolated(unsafe) private let ctx: UnsafeMutableRawPointer?
+    weak var inlineArt: (any MarkdownDocumentInlineArt)?
+    var source: MarkdownImageSource? {
+        didSet { forgetPictures() }
+    }
+    /// 读回来的图补答了尺寸（页面高度变了）：宿主更新页面范围、画一帧。
+    var onSizes: (() -> Void)?
+    /// 缩好的像素交过去了：画一帧。
+    var onPixels: (() -> Void)?
+
+    /// 给过核心像素的行内图（地址 → 核心要的像素尺寸）：Mac 悬停时按这个尺寸重画一张换上去。
+    private var artPixels: [String: (width: Int, height: Int)] = [:]
+    /// 上次答行内图尺寸时的栏宽：栏宽变了就让核心重要尺寸（一行最宽到栏宽，摘要截得不一样）。
+    private(set) var artColumnWidth: CGFloat = 0
+
+    private var pictures: [String: MarkdownPicture] = [:]
+    private var missing: Set<String> = []
+    private var loading: Set<String> = []
+    private var rendering: Set<String> = []
+    /// 换了文档、换了来源加一：在路上的读取回来时作废。
+    private var generation = 0
+    /// 宿主放掉了渲染器：之后什么都不交给核心。
+    nonisolated(unsafe) private var isClosed = false
+
+    init(ctx: UnsafeMutableRawPointer?) {
+        self.ctx = ctx
+    }
+
+    /// 宿主要放掉渲染器之前调（`deinit` 里，主线程）。
+    nonisolated func close() { isClosed = true }
+
+    /// 读回来的图都丢掉（换了文档、换了来源）：核心之后再要就重新读。
+    func forgetPictures() {
+        generation += 1
+        pictures = [:]
+        missing = []
+        loading = []
+        rendering = []
+    }
+
+    /// 外观、栏宽变了：行内图要按新颜色、新栏宽重画。核心随后重要一遍尺寸和像素（文档里的图从手里的那份答）。
+    func forgetArt() {
+        artPixels = [:]
+        artColumnWidth = 0
+    }
+
+    /// 答核心这一轮要的：尺寸一次答完（这些块一起重排），行内图的像素当场画（几毫秒），文档里的图在后台缩。
+    /// 答了尺寸返回 true（页面高度可能变了）。
+    @discardableResult
+    func answer(columnWidth: CGFloat, appearance: MarkdownPlatformAppearance, hovered: (String) -> Bool) -> Bool {
+        guard !isClosed else { return false }
+        var length = 0, pixelWidth = 0, pixelHeight = 0
+        var sizes: [(address: String, size: CGSize, pixelsWide: Int)] = []
+        while let bytes = mdcore_image_wanted(ctx, &length, &pixelWidth, &pixelHeight) {
+            let address = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
+            if let art = inlineArt, art.owns(address) {
+                if pixelWidth <= 0 || pixelHeight <= 0 {
+                    sizes.append((address, art.size(of: address, maxWidth: columnWidth), 0))
+                    continue
+                }
+                let size = art.size(of: address, maxWidth: columnWidth)
+                guard let drawn = art.pixels(of: address, size: size, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                                             appearance: appearance, hovered: hovered(address)) else { continue }
+                artPixels[address] = (pixelWidth, pixelHeight)
+                drawn.bytes.withUnsafeBytes { pixels in
+                    mdcore_set_image_pixels(ctx, bytes, length, pixels.baseAddress, pixelWidth, pixelHeight, drawn.bytesPerRow)
+                }
+                continue
+            }
+            if pixelWidth <= 0 || pixelHeight <= 0 {
+                if let picture = pictures[address] {
+                    sizes.append((address, picture.size, picture.image.width))
+                } else if source == nil || missing.contains(address) {
+                    sizes.append((address, .zero, 0))
+                } else {
+                    load(address)
+                }
+            } else if let picture = pictures[address] {
+                render(picture, address: address, pixelWidth: pixelWidth, pixelHeight: pixelHeight)
+            }
+        }
+        artColumnWidth = columnWidth
+        guard !sizes.isEmpty else { return false }
+        giveSizes(sizes)
+        return true
+    }
+
+    private func giveSizes(_ sizes: [(address: String, size: CGSize, pixelsWide: Int)]) {
+        let names = sizes.map { strdup($0.address) }
+        defer { names.forEach { free($0) } }
+        let answers = zip(sizes, names).map { entry, name in
+            mdcore_image_size(address: name, length: entry.address.utf8.count, width: entry.size.width,
+                              height: entry.size.height, pixels_wide: entry.pixelsWide)
+        }
+        mdcore_set_image_sizes(ctx, answers, answers.count)
+    }
+
+    /// 向来源要一张图；回来了补答尺寸（核心对一个地址只问一次尺寸，答案它留着）。
+    private func load(_ address: String) {
+        guard let source, !loading.contains(address) else { return }
+        loading.insert(address)
+        let generation = generation
+        Task { @MainActor [weak self] in
+            let picture = await source(address)
+            guard let self, !isClosed, generation == self.generation else { return }
+            loading.remove(address)
+            if let picture, picture.size.width > 0, picture.size.height > 0 {
+                pictures[address] = picture
+                giveSizes([(address, picture.size, picture.image.width)])
+            } else {
+                missing.insert(address)
+                giveSizes([(address, .zero, 0)])
+            }
+            onSizes?()
+        }
+    }
+
+    /// 把一张图缩成核心要的像素（BGRA、预乘），在后台画好再交给核心。
+    private func render(_ picture: MarkdownPicture, address: String, pixelWidth: Int, pixelHeight: Int) {
+        let key = "\(pixelWidth)x\(pixelHeight)\u{0}\(address)"
+        guard !rendering.contains(key) else { return }
+        rendering.insert(key)
+        let generation = generation
+        let image = picture.image
+        Task { @MainActor [weak self] in
+            let drawn = await Self.pixels(of: image, width: pixelWidth, height: pixelHeight)
+            guard let self, !isClosed, generation == self.generation else { return }
+            rendering.remove(key)
+            guard let drawn else { return }
+            var name = address
+            name.makeContiguousUTF8()
+            name.withUTF8 { bytes in
+                bytes.withMemoryRebound(to: CChar.self) { chars in
+                    drawn.bytes.withUnsafeBytes { pixels in
+                        mdcore_set_image_pixels(ctx, chars.baseAddress, chars.count, pixels.baseAddress, pixelWidth, pixelHeight,
+                                                drawn.bytesPerRow)
+                    }
+                }
+            }
+            onPixels?()
+        }
+    }
+
+    /// 一张图缩成 `width` × `height` 的像素：从上往下一行行、每个像素 BGRA、颜色乘过透明度，sRGB（`mdcore_set_image_pixels`）。
+    @concurrent
+    nonisolated static func pixels(of image: CGImage, width: Int, height: Int) async -> (bytes: [UInt8], bytesPerRow: Int)? {
+        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let bytesPerRow = width * 4
+        var bytes = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let drew = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: bytesPerRow, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                              | CGBitmapInfo.byteOrder32Little.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drew ? (bytes, bytesPerRow) : nil
+    }
+
+    /// 按核心上次要的像素尺寸重画一张行内图换上去（Mac 悬停露出、收起箭头）；核心还没要过像素的不动。
+    func repaintArt(_ address: String, appearance: MarkdownPlatformAppearance, hovered: Bool) -> Bool {
+        guard !isClosed, let art = inlineArt, art.owns(address), let pixels = artPixels[address], artColumnWidth > 0 else {
+            return false
+        }
+        let size = art.size(of: address, maxWidth: artColumnWidth)
+        guard let drawn = art.pixels(of: address, size: size, pixelWidth: pixels.width, pixelHeight: pixels.height,
+                                     appearance: appearance, hovered: hovered) else { return false }
+        var name = address
+        name.makeContiguousUTF8()
+        name.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { chars in
+                drawn.bytes.withUnsafeBytes { buffer in
+                    mdcore_set_image_frame(ctx, chars.baseAddress, chars.count, buffer.baseAddress, pixels.width,
+                                           pixels.height, drawn.bytesPerRow)
+                }
+            }
+        }
+        return true
+    }
+}

@@ -57,8 +57,8 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         _ = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) { !transcript.items.isEmpty }
         while !transcript.reachedStart { await transcript.loadEarlier() }
 
-        TranscriptMetalLayer.readableForTests = true
-        addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
+        MarkdownDocumentMetalLayer.readableForTests = true
+        addTeardownBlock { @MainActor in MarkdownDocumentMetalLayer.readableForTests = false }
         let cpu = ProbeMetrics.threadCPUSeconds()
         let start = CACurrentMediaTime()
         // 窗口要真的上屏：全透明的窗口系统不合成，Metal 的画面还不回来，核心等不到空的画面就跳过几帧（量到过停三步再一下跳两百点）。

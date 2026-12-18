@@ -71,8 +71,8 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
     /// 记录交给 Metal（`AgentTranscriptMetalView`）画，画布的画面留着、读得回来（量画面用）。
     private func mount(_ transcript: AgentTranscriptModel) async throws -> (NSWindow, NSScrollView) {
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        TranscriptMetalLayer.readableForTests = true
-        addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
+        MarkdownDocumentMetalLayer.readableForTests = true
+        addTeardownBlock { @MainActor in MarkdownDocumentMetalLayer.readableForTests = false }
         let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
                                                                onResume: {}))
         host.frame = rect

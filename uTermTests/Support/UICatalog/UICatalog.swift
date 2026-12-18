@@ -209,9 +209,9 @@ enum UICatalogRenderer {
         var shot = Shot(entry: entry)
         let t0 = Date()
         // Metal 画的会话记录：画布最后一个画面留着、可读回（截图时贴回去）。
-        let readable = TranscriptMetalLayer.readableForTests
-        TranscriptMetalLayer.readableForTests = true
-        defer { TranscriptMetalLayer.readableForTests = readable }
+        let readable = MarkdownDocumentMetalLayer.readableForTests
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = readable }
         for theme in themes {
             do {
                 // 终端配色、UD 动态色都跟 App 的外观走：两路都设（同 AppAppearanceSync）。
@@ -311,10 +311,10 @@ enum UICatalogRenderer {
 
     // MARK: Metal 画的会话记录
 
-    static func metalTranscripts(in root: NSView) -> [AgentTranscriptMetalView] {
-        var out: [AgentTranscriptMetalView] = []
+    static func metalTranscripts(in root: NSView) -> [MarkdownDocumentView] {
+        var out: [MarkdownDocumentView] = []
         func walk(_ v: NSView) {
-            if let t = v as? AgentTranscriptMetalView { out.append(t); return }
+            if let t = v as? MarkdownDocumentView { out.append(t); return }
             v.subviews.forEach(walk)
         }
         walk(root)
@@ -334,7 +334,7 @@ enum UICatalogRenderer {
     }
 
     /// 画布最后取的那个画面（BGRA、预乘，透明底），读回成图。
-    static func metalImage(_ view: AgentTranscriptMetalView) -> CGImage? {
+    static func metalImage(_ view: MarkdownDocumentView) -> CGImage? {
         let layer = view.canvasLayer
         guard let texture = layer.lastDrawable?.texture, let device = layer.device,
               let queue = device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),

@@ -2,9 +2,10 @@ import SwiftUI
 import UDesignKit
 
 /// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core），两端共用这一层：SwiftUI 的外壳、最上最下那一行、
-/// 「有新消息」的胶囊，和协调器（换文档、展开收起、往前 / 往后读一页、跟着末尾、搜索命中）。宿主视图各写一个，
-/// 同名 `AgentTranscriptMetalView`、接口相同：Mac 在 `AgentTranscriptMetalView.swift`（`NSScrollView`），
-/// iOS 在 `uTermMobile/Screens/Workspace/AgentTranscriptMetalView+iOS.swift`（`UIScrollView`）。
+/// 「有新消息」的胶囊，和协调器（换文档、展开收起、往前 / 往后读一页、跟着末尾、搜索命中）。宿主视图是
+/// `AgentTranscriptMetalView`（两端共用的一层配置）：通用的 Metal 文档宿主 `MarkdownDocumentView`（两端各一个、接口相同：
+/// Mac 在 `uTerm/Features/Markdown/MarkdownDocumentView.swift`，iOS 在
+/// `uTermMobile/Screens/Markdown/MarkdownDocumentView+iOS.swift`）加上记录的样子和行内图。
 ///
 /// 文档由 `AgentTranscriptDocument` 拼。工具行、思考、通知这些单行由宿主画成行内图（`AgentTranscriptArtDrawing`），
 /// 核心按尺寸排版、要像素时现画。记录最上、最下那一行（读取中、出错重试、加载更早 / 更晚、没有可显示的消息）是文档里宿主画的
@@ -81,7 +82,7 @@ private typealias TranscriptViewRepresentable = NSViewRepresentable
 private typealias TranscriptViewRepresentable = UIViewRepresentable
 #endif
 
-/// 两端各有一个 `AgentTranscriptMetalView`（Mac 是 `NSView`、iOS 是 `UIView`），对这里给的是同一组接口。
+/// 两端各有一个 `MarkdownDocumentView`（Mac 是 `NSView`、iOS 是 `UIView`），对这里给的是同一组接口。
 private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
     let transcript: AgentTranscriptModel
     let items: [AgentTranscriptItem]

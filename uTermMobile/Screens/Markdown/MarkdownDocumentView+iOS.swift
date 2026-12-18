@@ -4,29 +4,34 @@ import SwiftUI
 import UDesignKit
 import UIKit
 
-/// iOS 的会话记录宿主视图（SwiftUI 那一层、协调器在 `uTerm/…/AgentTranscriptMetalMessages.swift`，两端共用；
-/// Mac 的同名视图在 `AgentTranscriptMetalView.swift`，接口相同）。
+/// iOS 的 Metal 文档宿主视图（markdown-core）：会话记录（`AgentTranscriptMetalView`）和文件预览（`MarkdownDocument`）都用它。
+/// Mac 的同名视图在 `uTerm/Features/Markdown/MarkdownDocumentView.swift`，接口相同、各自管的事也相同。
 ///
 /// `UIScrollView` 的内容坐标就是核心的文档坐标：页面顶（`mdcore_page_area` 的 top）不一定是 0，用负的顶部内边距
-/// 让最顶上的位置就是页面顶。和视口一样大的 `CAMetalLayer`（`TranscriptPageCanvas`）盖在滚动视图上面、不跟着挪，
+/// 让最顶上的位置就是页面顶。和视口一样大的 `CAMetalLayer`（`DocumentCanvas`）盖在滚动视图上面、不跟着挪，
 /// 核心往里画当前那一屏。（放在内容里跟着挪的话，画布的位置当拍就变、画面晚一拍才到，滚动时字来回抖；滚到的位置
 /// 不在整像素上时整块画面还被重采样、发糊。2026-12-14 用户在 Duo 上报。）视图伸到底部安全区里（Home 条下面），
-/// 能读的高是去掉那一截的，滚到底时最后一行停在 Home 条上面。点按：链接打开、可展开的行展开、代码块右上角露出「拷贝」；长按选字（拖着改选区），
-/// 松手弹出拷贝 / 全选。比一栏宽的表格、长代码行横着拖就横着滚那一块。读屏照文档给的各项挂成元素。
-final class AgentTranscriptMetalView: UIView {
-    nonisolated static let defaultGlyphWeight = 0.25
+/// 能读的高是去掉那一截的，滚到底时最后一行停在 Home 条上面。点按：链接交给 `onLink`、点得动的行内图交给 `inlineArt`、
+/// 代码块右上角露出「拷贝」；长按选字（拖着改选区），松手弹出拷贝 / 全选。比一栏宽的表格、长代码行横着拖就横着滚那一块。
+/// 读屏照用处给的各项挂成元素，没给的整篇一个元素。
+class MarkdownDocumentView: UIView {
+    nonisolated static let defaultGlyphWeight = MarkdownDocumentStyle.defaultGlyphWeight
 
     nonisolated(unsafe) private var ctx: UnsafeMutableRawPointer?
-    private var renderLoop: AgentTranscriptRenderLoop!
+    nonisolated(unsafe) private var renderLoop: MarkdownDocumentRenderLoop!
+    nonisolated(unsafe) private var images: MarkdownDocumentImages!
+    private var core: MarkdownCoreHandle { MarkdownCoreHandle(ctx: ctx) }
     private let scrollView = UIScrollView()
-    private let canvas = TranscriptPageCanvas()
+    private let canvas = DocumentCanvas()
     private let mark = UIView()
-    private let codeCopy = TranscriptCodeCopyButton()
-    private var hasDocument = false
+    private let codeCopy = DocumentCodeCopyButton()
+    private(set) var hasDocument = false
     private var laidOutSize = CGSize.zero
     private var laidOutScale = 0.0
     private var pendingEnd = false
+    private var pendingTop = false
     private var pendingReveal: Range<Int>?
+    private var pendingHeading: Int?
     private var centeredRange: Range<Int>?
     private var styleIsStale = false
     private var userScrolled = false
@@ -34,43 +39,57 @@ final class AgentTranscriptMetalView: UIView {
     private var fonts: [UIFont] = []
     private var pageTop: CGFloat = 0
     private var pageHeight: CGFloat = 0
-    private var artColumnWidth: CGFloat = 0
     private var sideways: [mdcore_scrolling_code] = []
     private var sidewaysWindow: ClosedRange<CGFloat>?
     private var sidewaysPan: (id: Int, start: CGFloat)?
-    private let sidewaysCoast = TranscriptCoast()
+    private let sidewaysCoast = DocumentCoast()
     private var documentGeneration = 0
-    private var accessibilityCache: (generation: Int, elements: [TranscriptAccessibilityElement])?
-    private var accessibilityElementsByID: [String: TranscriptAccessibilityElement] = [:]
+    private var accessibilityCache: (generation: Int, elements: [DocumentAccessibilityElement])?
+    private var accessibilityElementsByID: [String: DocumentAccessibilityElement] = [:]
     private lazy var editMenu = UIEditMenuInteraction(delegate: nil)
 
+    /// 画成什么样（字号、栏宽、颜色、代码配色）。改了下一次排版时交给核心。
+    var style: MarkdownDocumentStyle {
+        didSet {
+            styleIsStale = true
+            setNeedsLayout()
+        }
+    }
+
+    var glyphWeight: Double {
+        get { style.glyphWeight }
+        set { if newValue != style.glyphWeight { style.glyphWeight = newValue } }
+    }
+
     var onLink: ((String) -> Void)?
-    var onArt: ((AgentTranscriptArt) -> Void)?
     var onKey: ((String) -> Void)?
-    var accessibilityEntries: (() -> [AgentTranscriptDocument.AccessibilityEntry])?
+    var accessibilityEntries: (() -> [MarkdownAccessibilityEntry])?
     var rowText: ((Int) -> String?)?
-    var artLookup: ((String) -> AgentTranscriptArt?)?
+    weak var inlineArt: (any MarkdownDocumentInlineArt)? {
+        didSet { images.inlineArt = inlineArt }
+    }
+    final var imageSource: MarkdownImageSource? {
+        get { images.source }
+        set { images.source = newValue }
+    }
     var onNearTop: (() -> Void)?
     var onUserScroll: ((Bool) -> Void)?
     var markedRange: Range<Int>? {
         didSet { placeMark() }
     }
-    var keepsEndOnGrowth = true
-    var glyphWeight = AgentTranscriptMetalView.defaultGlyphWeight {
-        didSet {
-            guard glyphWeight != oldValue else { return }
-            styleIsStale = true
-            setNeedsLayout()
-        }
+    var markCornerRadius: CGFloat {
+        get { mark.layer.cornerRadius }
+        set { mark.layer.cornerRadius = newValue }
     }
+    var keepsEndOnGrowth = true
     var pasteboard: UIPasteboard = .general
     var updateDurations: [Double] = []
     private(set) var firstFrameTime: CFTimeInterval?
-    var canvasLayer: TranscriptMetalLayer { canvas.metalLayer }
+    var canvasLayer: MarkdownDocumentMetalLayer { canvas.metalLayer }
     var frameIsCurrent: Bool { renderLoop.hasDrawn(at: scrollY) }
     /// 测试用：开始记每一帧画的位置与上屏时刻。
-    func logFrames() -> TranscriptFrameLog {
-        let log = TranscriptFrameLog()
+    func logFrames() -> MarkdownDocumentFrameLog {
+        let log = MarkdownDocumentFrameLog()
         canvas.metalLayer.frameLog = log
         renderLoop.frameLog = log
         return log
@@ -78,13 +97,22 @@ final class AgentTranscriptMetalView: UIView {
     var scrollViewForTesting: UIScrollView { scrollView }
     /// 测试用：取走记下的每帧耗时（毫秒）。
     var drawDurationsForTesting: [Double] { renderLoop.takeDrawDurations() }
+    /// 核心手里的 Markdown 原文。
+    var sourceText: String { core.sourceText }
 
-    override init(frame: CGRect) {
+    init(frame: CGRect, style: MarkdownDocumentStyle) {
+        self.style = style
         super.init(frame: frame)
         ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
-        renderLoop = AgentTranscriptRenderLoop(ctx: ctx)
+        renderLoop = MarkdownDocumentRenderLoop(ctx: ctx)
+        images = MarkdownDocumentImages(ctx: ctx)
         renderLoop.didChangeLayout = { [weak self] in self?.layoutChanged() }
         renderLoop.wantsImages = { [weak self] in self?.answerImageRequests() }
+        images.onSizes = { [weak self] in
+            self?.updatePageArea()
+            self?.setNeedsDraw()
+        }
+        images.onPixels = { [weak self] in self?.setNeedsDraw() }
 
         scrollView.frame = bounds
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -93,7 +121,7 @@ final class AgentTranscriptMetalView: UIView {
         scrollView.delegate = self
         addSubview(scrollView)
         mark.backgroundColor = UIColor(UD.accentSoft)
-        mark.layer.cornerRadius = AgentTranscriptStyle.platform.cardRadius
+        mark.layer.cornerRadius = 10
         mark.isHidden = true
         let bar = UIView(frame: CGRect(x: 0, y: 0, width: 3, height: 0))
         bar.backgroundColor = UIColor(UD.accent)
@@ -119,7 +147,7 @@ final class AgentTranscriptMetalView: UIView {
         scrollView.panGestureRecognizer.require(toFail: pan)
         addInteraction(editMenu)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
-            (view: AgentTranscriptMetalView, _: UITraitCollection) in
+            (view: MarkdownDocumentView, _: UITraitCollection) in
             view.appearanceChanged()
         }
         giveStyleToCore()
@@ -130,67 +158,64 @@ final class AgentTranscriptMetalView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
+        images.close()
         renderLoop.stop()
         mdcore_destroy(ctx)
     }
 
     // MARK: 文档
 
-    /// 换上一篇 Markdown，同 Mac（`isNewDocument`：另一份记录，清掉选区；`scrollsToEnd`：排完停到末尾）。
+    /// 换上一篇 Markdown，同 Mac（`isNewDocument`：另一份，清掉选区、丢掉读过的图，不停到末尾时回到顶上；
+    /// `scrollsToEnd`：排完停到末尾）。
     func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool) {
-        var text = markdown
-        text.makeContiguousUTF8()
-        text.withUTF8 { bytes in
-            bytes.withMemoryRebound(to: CChar.self) { chars in
-                if let base = chars.baseAddress {
-                    mdcore_set_markdown(ctx, base, chars.count)
-                } else {
-                    "".withCString { mdcore_set_markdown(ctx, $0, 0) }
-                }
-            }
-        }
+        core.setMarkdown(markdown)
         if isNewDocument {
             mdcore_select_none(ctx)
+            images.forgetPictures()
             firstFrameTime = nil
             userScrolled = false
             pendingReveal = nil
+            pendingHeading = nil
             centeredRange = nil
+            pendingTop = !scrollsToEnd
             codeCopy.hide()
         }
         hasDocument = true
         documentGeneration += 1
-        if scrollsToEnd { pendingEnd = true }
+        if scrollsToEnd {
+            pendingEnd = true
+            pendingTop = false
+        }
         relayout(force: true)
     }
 
-    /// 换掉文档里的一段（展开、收起一行）。
-    func replace(_ edit: AgentTranscriptDocument.Edit) {
-        var text = edit.text
-        text.makeContiguousUTF8()
-        text.withUTF8 { bytes in
-            bytes.withMemoryRebound(to: CChar.self) { chars in
-                "".withCString { empty in
-                    mdcore_replace_text(ctx, edit.start, edit.end, chars.baseAddress ?? empty, chars.count)
-                }
-            }
-        }
+    /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。
+    func replace(start: Int, end: Int, with text: String) {
+        core.replace(start: start, end: end, with: text)
         documentGeneration += 1
         UIAccessibility.post(notification: .layoutChanged, argument: nil)
         setNeedsDraw()
     }
 
-    /// 滚到页面底上（「有新消息」点了）。
+    /// 读过的图都丢掉、核心重要一遍。
+    func forgetImages() {
+        images.forgetPictures()
+        mdcore_forget_images(ctx)
+        setNeedsDraw()
+    }
+
+    /// 滚到页面底上。
     func scrollToEnd() {
         guard hasPageToDraw else {
             pendingEnd = true
+            pendingTop = false
             return
         }
         let viewHeight = visibleHeight
         drawNow { [ctx] in
             mdcore_layout_end(ctx)
-            var top = 0.0, height = 0.0
-            _ = mdcore_page_area(ctx, &top, &height)
-            return Self.clamped(top + height, top: top, height: height, viewHeight: viewHeight)
+            let page = MarkdownCoreHandle(ctx: ctx).pageArea
+            return MarkdownCoreHandle.clamped(page.top + page.height, top: page.top, height: page.height, viewHeight: viewHeight)
         }
     }
 
@@ -200,44 +225,55 @@ final class AgentTranscriptMetalView: UIView {
         guard hasPageToDraw, laidOutSize != .zero else {
             pendingReveal = range
             pendingEnd = false
+            pendingTop = false
             return
         }
         let viewHeight = visibleHeight
-        drawNow { [ctx] in Self.revealTarget(ctx, range: range, viewHeight: viewHeight) }
+        drawNow { [ctx] in MarkdownCoreHandle(ctx: ctx).revealTarget(range, viewHeight: viewHeight) }
         placeMark()
+    }
+
+    /// 文档里的全部标题（`MarkdownOutline` 从里面挑大纲）。
+    var headings: [MarkdownCoreHandle.Heading] { hasDocument ? core.headings() : [] }
+
+    /// 把第 `index` 个标题滚到视口顶上。
+    func scrollToHeading(_ index: Int) {
+        centeredRange = nil
+        guard hasPageToDraw, laidOutSize != .zero else {
+            pendingHeading = index
+            pendingEnd = false
+            pendingTop = false
+            return
+        }
+        let viewHeight = visibleHeight
+        drawNow { [ctx] in Self.headingTarget(ctx, index: index, viewHeight: viewHeight) }
+        placeMark()
+    }
+
+    nonisolated private static func headingTarget(_ ctx: UnsafeMutableRawPointer?, index: Int, viewHeight: CGFloat) -> Double? {
+        let core = MarkdownCoreHandle(ctx: ctx)
+        guard let top = core.headingTop(index) else { return nil }
+        let page = core.pageArea
+        return MarkdownCoreHandle.clamped(top - 8, top: page.top, height: page.height, viewHeight: viewHeight)
     }
 
     private func recenter() {
         guard let range = centeredRange, hasPageToDraw, laidOutSize != .zero,
-              let target = Self.revealTarget(ctx, range: range, viewHeight: visibleHeight) else { return }
+              let target = core.revealTarget(range, viewHeight: visibleHeight) else { return }
         updatePageArea()
         guard abs(target - scrollY) > 0.5 else { return }
         scroll(to: target)
         setNeedsDraw()
     }
 
-    nonisolated private static func revealTarget(_ ctx: UnsafeMutableRawPointer?, range: Range<Int>,
-                                                 viewHeight: CGFloat) -> Double? {
-        var top = 0.0, bottom = 0.0
-        guard mdcore_range_place(ctx, range.lowerBound, range.upperBound, &top, &bottom) else { return nil }
-        var pageTop = 0.0, height = 0.0
-        _ = mdcore_page_area(ctx, &pageTop, &height)
-        let target = bottom - top > viewHeight - 48 ? top - 24 : (top + bottom) / 2 - viewHeight / 2
-        return clamped(target, top: pageTop, height: height, viewHeight: viewHeight)
-    }
-
     private func placeMark() {
-        guard let range = markedRange, hasDocument else {
-            mark.isHidden = true
-            return
-        }
-        var top = 0.0, bottom = 0.0
-        guard mdcore_range_place(ctx, range.lowerBound, range.upperBound, &top, &bottom) else {
+        guard let range = markedRange, hasDocument, let place = core.place(of: range) else {
             mark.isHidden = true
             return
         }
         let width = columnWidth
-        let frame = CGRect(x: (bounds.width - width) / 2 - 6, y: top - 4, width: width + 12, height: bottom - top + 8)
+        let frame = CGRect(x: (bounds.width - width) / 2 - 6, y: place.top - 4, width: width + 12,
+                           height: place.bottom - place.top + 8)
         if mark.frame != frame { mark.frame = frame }
         mark.viewWithTag(1)?.frame = CGRect(x: 0, y: 0, width: 3, height: frame.height)
         mark.isHidden = false
@@ -256,15 +292,10 @@ final class AgentTranscriptMetalView: UIView {
     private var bottomInset: CGFloat { safeAreaInsets.bottom }
     private var laidOutBottomInset: CGFloat = -1
     private var hasPageToDraw: Bool { hasDocument && window != nil && bounds.width > 0 && bounds.height > 0 }
-    private var columnPadding: CGFloat { AgentTranscriptStyle.platform.columnPadding }
-    private var columnWidth: CGFloat { max(min(780, bounds.width - columnPadding * 2), 1) }
+    private var columnWidth: CGFloat { style.columnWidth(in: bounds.width) }
 
     private func clamped(_ y: CGFloat) -> CGFloat {
-        Self.clamped(y, top: pageTop, height: max(pageHeight, visibleHeight), viewHeight: visibleHeight)
-    }
-
-    nonisolated private static func clamped(_ y: CGFloat, top: CGFloat, height: CGFloat, viewHeight: CGFloat) -> CGFloat {
-        min(max(top, y), max(top, top + height - viewHeight))
+        MarkdownCoreHandle.clamped(y, top: pageTop, height: max(pageHeight, visibleHeight), viewHeight: visibleHeight)
     }
 
     private func scroll(to y: CGFloat) {
@@ -301,8 +332,8 @@ final class AgentTranscriptMetalView: UIView {
 
     /// 页面在核心里的范围给滚动视图：内容坐标就是文档坐标，顶用负的内边距抵掉。
     private func updatePageArea() {
-        var top = 0.0, height = 0.0
-        _ = mdcore_page_area(ctx, &top, &height)
+        let area = core.pageArea
+        let top = area.top, height = area.height
         guard top != pageTop || height != pageHeight || scrollView.contentSize.width != bounds.width
             || laidOutBottomInset != bottomInset else { return }
         let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && isAtEnd
@@ -335,24 +366,30 @@ final class AgentTranscriptMetalView: UIView {
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
         laidOutSize = bounds.size
         laidOutScale = scale
-        if artColumnWidth != 0, artColumnWidth != columnWidth {
-            artColumnWidth = 0
+        if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {
+            images.forgetArt()
             mdcore_forget_images(ctx)
         }
         let size = bounds.size
         let offset = scrollY
         let viewHeight = visibleHeight
         let toEnd = pendingEnd
+        let toTop = pendingTop
         let reveal = pendingReveal
+        let heading = pendingHeading
         pendingEnd = false
+        pendingTop = false
         pendingReveal = nil
+        pendingHeading = nil
         drawNow { [ctx] in
             mdcore_resize(ctx, size.width, size.height, scale)
-            if let reveal, let target = Self.revealTarget(ctx, range: reveal, viewHeight: viewHeight) { return target }
+            let core = MarkdownCoreHandle(ctx: ctx)
+            if let reveal, let target = core.revealTarget(reveal, viewHeight: viewHeight) { return target }
+            if let heading, let target = Self.headingTarget(ctx, index: heading, viewHeight: viewHeight) { return target }
             if toEnd { mdcore_layout_end(ctx) }
-            var top = 0.0, height = 0.0
-            _ = mdcore_page_area(ctx, &top, &height)
-            return Self.clamped(toEnd ? top + height : offset, top: top, height: height, viewHeight: viewHeight)
+            let page = core.pageArea
+            let target = toEnd ? page.top + page.height : toTop ? page.top : offset
+            return MarkdownCoreHandle.clamped(target, top: page.top, height: page.height, viewHeight: viewHeight)
         }
         placeMark()
         refreshSideways(force: true)
@@ -392,6 +429,7 @@ final class AgentTranscriptMetalView: UIView {
 
     private func appearanceChanged() {
         styleIsStale = true
+        images.forgetArt()
         mdcore_forget_images(ctx)
         laidOutSize = .zero
         setNeedsLayout()
@@ -408,13 +446,7 @@ final class AgentTranscriptMetalView: UIView {
         let viewHeight = visibleHeight
         if !force, let window = sidewaysWindow, window.contains(scrollY), window.contains(scrollY + viewHeight) { return }
         let top = scrollY - viewHeight, bottom = scrollY + viewHeight * 2
-        var buffer = [mdcore_scrolling_code](repeating: mdcore_scrolling_code(), count: 16)
-        var count = mdcore_scrolling_codes(ctx, top, bottom, &buffer, buffer.count)
-        if count > buffer.count {
-            buffer = [mdcore_scrolling_code](repeating: mdcore_scrolling_code(), count: count)
-            count = mdcore_scrolling_codes(ctx, top, bottom, &buffer, buffer.count)
-        }
-        sideways = Array(buffer.prefix(max(0, min(count, buffer.count))))
+        sideways = core.scrollingCodes(top: top, bottom: bottom)
         sidewaysWindow = top...bottom
     }
 
@@ -461,57 +493,27 @@ final class AgentTranscriptMetalView: UIView {
         }
     }
 
-    // MARK: 行内图
+    // MARK: 图
 
+    /// 答核心要的图（行内图当场画；没有悬停，可展开的行收着时箭头一直画着，点按的样子）。
     private func answerImageRequests() {
         guard hasDocument else { return }
-        var length = 0, pixelWidth = 0, pixelHeight = 0
-        var sizes: [(address: String, size: CGSize)] = []
-        let maxWidth = columnWidth
-        while let bytes = mdcore_image_wanted(ctx, &length, &pixelWidth, &pixelHeight) {
-            let address = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
-            let art = artLookup?(address)
-            guard pixelWidth > 0, pixelHeight > 0 else {
-                sizes.append((address, art.map { AgentTranscriptArtDrawing.size(of: $0, maxWidth: maxWidth) } ?? .zero))
-                continue
-            }
-            guard let art else { continue }
-            let size = AgentTranscriptArtDrawing.size(of: art, maxWidth: maxWidth)
-            // 没有悬停：可展开的行收着时箭头一直画着（点按的样子）。
-            guard let drawn = AgentTranscriptArtDrawing.pixels(of: art, size: size, pixelWidth: pixelWidth,
-                                                               pixelHeight: pixelHeight, appearance: traitCollection,
-                                                               hovered: true)
-            else { continue }
-            drawn.bytes.withUnsafeBytes { pixels in
-                mdcore_set_image_pixels(ctx, bytes, length, pixels.baseAddress, pixelWidth, pixelHeight, drawn.bytesPerRow)
-            }
-        }
-        artColumnWidth = maxWidth
-        if !sizes.isEmpty {
-            let names = sizes.map { strdup($0.address) }
-            defer { names.forEach { free($0) } }
-            let answers = zip(sizes, names).map { entry, name in
-                mdcore_image_size(address: name, length: entry.address.utf8.count, width: entry.size.width,
-                                  height: entry.size.height, pixels_wide: 0)
-            }
-            mdcore_set_image_sizes(ctx, answers, answers.count)
+        if images.answer(columnWidth: columnWidth, appearance: traitCollection, hovered: { _ in true }) {
             updatePageArea()
         }
         setNeedsDraw()
     }
 
-    private func art(at point: CGPoint) -> AgentTranscriptArt? {
-        guard hasDocument else { return nil }
-        var image = mdcore_image()
-        guard mdcore_image_at(ctx, point.x, point.y, &image), let address = image.address else { return nil }
-        let text = String(decoding: UnsafeRawBufferPointer(start: address, count: image.address_length), as: UTF8.self)
-        return artLookup?(text)
+    /// 这一点上点得动的行内图的地址。
+    private func pressableArt(at point: CGPoint) -> String? {
+        guard hasDocument, let inlineArt, let address = core.imageAddress(at: point),
+              inlineArt.owns(address), inlineArt.isPressable(address) else { return nil }
+        return address
     }
 
     private func link(at point: CGPoint) -> String? {
-        var length = 0
-        guard hasDocument, let target = mdcore_link_at(ctx, point.x, point.y, &length) else { return nil }
-        return String(decoding: UnsafeRawBufferPointer(start: target, count: length), as: UTF8.self)
+        guard hasDocument else { return nil }
+        return core.link(at: point)
     }
 
     // MARK: 点按、长按选字
@@ -526,8 +528,8 @@ final class AgentTranscriptMetalView: UIView {
         }
         if let link = link(at: point) {
             onLink?(link)
-        } else if let art = art(at: point), art.isExpandable {
-            onArt?(art)
+        } else if let art = pressableArt(at: point) {
+            inlineArt?.press(art)
         } else {
             showCodeCopy(at: point)
         }
@@ -567,10 +569,8 @@ final class AgentTranscriptMetalView: UIView {
     }
 
     var selectedText: String? {
-        guard hasDocument, mdcore_has_selection(ctx) else { return nil }
-        var length = 0
-        guard let text = mdcore_selection_text(ctx, &length) else { return nil }
-        return String(decoding: UnsafeRawBufferPointer(start: text, count: length), as: UTF8.self)
+        guard hasDocument else { return nil }
+        return core.selectedText
     }
 
     override func copy(_ sender: Any?) {
@@ -602,81 +602,40 @@ final class AgentTranscriptMetalView: UIView {
     }
 
     private func copyCode(_ id: Int) {
-        var length = 0
-        guard let bytes = mdcore_code_text(ctx, id, &length) else { return }
-        let text = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
+        guard let text = core.codeText(id) else { return }
         pasteboard.string = text.trimmingCharacters(in: .newlines)
         UIAccessibility.post(notification: .announcement, argument: String(localized: "已拷贝代码"))
     }
 
     // MARK: 样式
 
-    /// 和之前的记录同一组数：正文跟着系统的「文字大小」（默认 17）、行高 1.5 倍，一栏最宽 780、两边留 16。
     private func giveStyleToCore() {
-        let size = TranscriptPlatform.bodySize
-        let body = UIFont.systemFont(ofSize: size)
-        let bold = UIFont.systemFont(ofSize: size, weight: .semibold)
-        let heading = UIFont.systemFont(ofSize: size, weight: .semibold)
-        let code = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        fonts = [body, bold, heading, code]
-        let traits = traitCollection
-        func resolved(_ color: UIColor) -> mdcore_color {
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
-            func byte(_ value: CGFloat) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
-            return mdcore_color(r: byte(r), g: byte(g), b: byte(b), a: byte(a))
-        }
-        // 半透明的灰底先叠到这一栏的底色上变成不透明的：核心画表头是一块圆角加一块方的，两块重叠的那一截会深一档
-        // （2026-12-14 用户报表头上下两种灰）。
-        func solid(_ color: UIColor) -> mdcore_color {
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
-            color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
-            UIColor(UD.card).resolvedColor(with: traits).getRed(&br, green: &bg, blue: &bb, alpha: &ba)
-            return resolved(UIColor(red: r * a + br * (1 - a), green: g * a + bg * (1 - a), blue: b * a + bb * (1 - a), alpha: 1))
-        }
-        var style = mdcore_style()
-        style.body_size = Double(size)
-        style.line_height = 1.5
-        style.column_width = 780
-        style.page_padding = Double(columnPadding)
-        style.text = resolved(.label)
-        style.secondary = resolved(.secondaryLabel)
-        style.link = resolved(.link)
-        style.code_background = solid(.tertiarySystemFill)
-        style.code_border = resolved(UIColor(UD.border))
-        style.code_block = solid(.quaternarySystemFill)
-        style.rule = resolved(.separator)
-        style.quote_bar = resolved(.tertiaryLabel)
-        style.selection = resolved(UIColor.tintColor.withAlphaComponent(0.25))
-        style.selection_edge = resolved(.tintColor)
-        style.find = resolved(UIColor.systemYellow.withAlphaComponent(0.45))
-        style.find_active = style.find
-        style.token = style.selection
-        style.token_hover = style.selection
-        style.bubble = resolved(UIColor(UD.card))
-        style.glyph_weight = glyphWeight
-        style.heading_scale = TranscriptPlatform.headingScale
-        style.body_font = UnsafeRawPointer(Unmanaged.passUnretained(body).toOpaque())
-        style.bold_font = UnsafeRawPointer(Unmanaged.passUnretained(bold).toOpaque())
-        style.heading_font = UnsafeRawPointer(Unmanaged.passUnretained(heading).toOpaque())
-        style.code_font = UnsafeRawPointer(Unmanaged.passUnretained(code).toOpaque())
-        withExtendedLifetime(fonts) { mdcore_set_style(ctx, &style) }
+        fonts = style.apply(to: ctx, appearance: traitCollection)
     }
 
     // MARK: 读屏
 
     override var accessibilityElements: [Any]? {
-        get { transcriptAccessibilityElements() }
+        get { documentAccessibilityElements() }
         set {}
     }
 
-    private func transcriptAccessibilityElements() -> [TranscriptAccessibilityElement] {
+    private func documentAccessibilityElements() -> [DocumentAccessibilityElement] {
         if let cache = accessibilityCache, cache.generation == documentGeneration { return cache.elements }
-        let entries = hasDocument ? accessibilityEntries?() ?? [] : []
-        var next: [String: TranscriptAccessibilityElement] = [:]
+        let entries: [MarkdownAccessibilityEntry]
+        if !hasDocument {
+            entries = []
+        } else if let accessibilityEntries {
+            entries = accessibilityEntries()
+        } else {
+            // 核心没有读屏的结构（标题、列表、表格），不假装有：整篇的字一个元素，框是视口（空的范围）。
+            let text = core.plainText ?? sourceText
+            entries = text.isEmpty ? [] : [MarkdownAccessibilityEntry(id: "document", range: 0..<0, role: .text,
+                                                                       label: "", text: text, key: nil)]
+        }
+        var next: [String: DocumentAccessibilityElement] = [:]
         let elements = entries.map { entry in
-            let element = accessibilityElementsByID[entry.id] ?? TranscriptAccessibilityElement(owner: self)
+            let element = accessibilityElementsByID[entry.id] ?? DocumentAccessibilityElement(owner: self)
             element.entry = entry
             next[entry.id] = element
             return element
@@ -686,30 +645,29 @@ final class AgentTranscriptMetalView: UIView {
         return elements
     }
 
-    /// 源码里这一段在屏幕上的位置。
+    /// 源码里这一段在屏幕上的位置；空的范围是整篇，框是视口。
     fileprivate func accessibilityScreenFrame(of range: Range<Int>) -> CGRect {
         guard hasDocument else { return .zero }
-        var top = 0.0, bottom = 0.0
-        guard mdcore_range_place(ctx, range.lowerBound, range.upperBound, &top, &bottom) else { return .zero }
+        if range.isEmpty { return UIAccessibility.convertToScreenCoordinates(bounds, in: self) }
+        guard let place = core.place(of: range) else { return .zero }
         updatePageArea()
         let width = columnWidth
-        let rect = CGRect(x: (bounds.width - width) / 2, y: top, width: width, height: max(bottom - top, 1))
+        let rect = CGRect(x: (bounds.width - width) / 2, y: place.top, width: width, height: max(place.bottom - place.top, 1))
         // 先换到自己的坐标再换到屏幕：`convertToScreenCoordinates` 不减滚动视图的 bounds 原点（滚到的位置）。
         return UIAccessibility.convertToScreenCoordinates(scrollView.convert(rect, to: self), in: self)
     }
 
     /// 读屏移到了这一项：不在视口里就滚过去。
     fileprivate func accessibilityFocused(_ range: Range<Int>) {
-        var top = 0.0, bottom = 0.0
-        guard hasDocument, mdcore_range_place(ctx, range.lowerBound, range.upperBound, &top, &bottom) else { return }
-        if top < scrollY || bottom > scrollY + visibleHeight { reveal(range) }
+        guard hasDocument, !range.isEmpty, let place = core.place(of: range) else { return }
+        if place.top < scrollY || place.bottom > scrollY + visibleHeight { reveal(range) }
     }
 
     /// 测试用：给读屏的子元素。
-    var accessibilityChildrenForTesting: [Any] { transcriptAccessibilityElements() }
+    var accessibilityChildrenForTesting: [Any] { documentAccessibilityElements() }
 }
 
-extension AgentTranscriptMetalView: UIScrollViewDelegate {
+extension MarkdownDocumentView: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         placeCanvas()
         mdcore_note_scroll(ctx, scrollY)
@@ -736,7 +694,7 @@ extension AgentTranscriptMetalView: UIScrollViewDelegate {
     }
 }
 
-extension AgentTranscriptMetalView: UIGestureRecognizerDelegate {
+extension MarkdownDocumentView: UIGestureRecognizerDelegate {
     /// 横着拖、落在比一栏宽的块上才横着滚；竖着拖照旧交给滚动视图。
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let pan = gesture as? UIPanGestureRecognizer, pan !== scrollView.panGestureRecognizer else {
@@ -749,7 +707,7 @@ extension AgentTranscriptMetalView: UIGestureRecognizerDelegate {
 
 /// 松手后的惯性：每一拍按速度挪一段，速度照 `UIScrollView.DecelerationRate.normal`（每毫秒 0.998）衰减；
 /// `step` 返回 false（到头了）或速度够小就停。
-private final class TranscriptCoast: NSObject {
+private final class DocumentCoast: NSObject {
     private var link: CADisplayLink?
     private var velocity: CGFloat = 0
     private var last: CFTimeInterval = 0
@@ -787,19 +745,19 @@ private final class TranscriptCoast: NSObject {
 }
 
 /// 画布：和视口一样大的 `CAMetalLayer`，核心往里画当前那一屏。不接触摸（交给滚动视图）。
-private final class TranscriptPageCanvas: UIView {
-    override class var layerClass: AnyClass { TranscriptMetalLayer.self }
+private final class DocumentCanvas: UIView {
+    override class var layerClass: AnyClass { MarkdownDocumentMetalLayer.self }
 
-    var metalLayer: TranscriptMetalLayer {
+    var metalLayer: MarkdownDocumentMetalLayer {
         // swiftlint:disable:next force_cast
-        layer as! TranscriptMetalLayer
+        layer as! MarkdownDocumentMetalLayer
     }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isOpaque = false
-        if TranscriptMetalLayer.readableForTests {
+        if MarkdownDocumentMetalLayer.readableForTests {
             metalLayer.framebufferOnly = false
             metalLayer.keepsLastDrawable = true
         }
@@ -812,7 +770,7 @@ private final class TranscriptPageCanvas: UIView {
 }
 
 /// 代码块右上角的「拷贝」：点一下拷贝这一块，变成「已拷贝」一会儿。
-private final class TranscriptCodeCopyButton: UIButton {
+private final class DocumentCodeCopyButton: UIButton {
     var onCopy: ((Int) -> Void)?
     private var id = 0
     private var resetTask: Task<Void, Never>?
@@ -872,10 +830,10 @@ private final class TranscriptCodeCopyButton: UIButton {
 }
 
 /// 读屏的一项：一段字、一个按钮、一个展开三角（按下去展开 / 收起）。位置按它在源码里那一段现算。
-private final class TranscriptAccessibilityElement: UIAccessibilityElement {
-    private weak var owner: AgentTranscriptMetalView?
+private final class DocumentAccessibilityElement: UIAccessibilityElement {
+    private weak var owner: MarkdownDocumentView?
 
-    var entry: AgentTranscriptDocument.AccessibilityEntry? {
+    var entry: MarkdownAccessibilityEntry? {
         didSet {
             guard let entry, entry != oldValue else { return }
             switch entry.role {
@@ -896,7 +854,7 @@ private final class TranscriptAccessibilityElement: UIAccessibilityElement {
         }
     }
 
-    init(owner: AgentTranscriptMetalView) {
+    init(owner: MarkdownDocumentView) {
         self.owner = owner
         super.init(accessibilityContainer: owner)
     }

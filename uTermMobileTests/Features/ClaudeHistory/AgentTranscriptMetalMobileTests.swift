@@ -36,7 +36,7 @@ final class AgentTranscriptMetalMobileTests: XCTestCase {
     }
 
     /// 读回核心最后画的那一帧，数不透明的像素（背景透明）。
-    private func inkedPixels(_ layer: TranscriptMetalLayer) throws -> Int {
+    private func inkedPixels(_ layer: MarkdownDocumentMetalLayer) throws -> Int {
         let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
         let device = try XCTUnwrap(layer.device)
         let rowBytes = texture.width * 4
@@ -62,7 +62,7 @@ final class AgentTranscriptMetalMobileTests: XCTestCase {
     }
 
     /// 给人看的一张：画面垫上白底存成 PNG（`NSTemporaryDirectory()`，路径打在日志里）。
-    private func saveShot(_ layer: TranscriptMetalLayer, name: String) throws {
+    private func saveShot(_ layer: MarkdownDocumentMetalLayer, name: String) throws {
         let texture = try XCTUnwrap(layer.lastDrawable?.texture)
         let device = try XCTUnwrap(layer.device)
         let rowBytes = texture.width * 4
@@ -96,8 +96,8 @@ final class AgentTranscriptMetalMobileTests: XCTestCase {
     }
 
     func testOpensAtEndDrawsAndVoiceOverExpandsARow() async throws {
-        TranscriptMetalLayer.readableForTests = true
-        defer { TranscriptMetalLayer.readableForTests = false }
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = false }
         let size = CGSize(width: 390, height: 700)
         let (window, host) = MobileProbeWindow.make(size: size, rootView: Color.clear)
         defer { window.isHidden = true }
@@ -139,7 +139,7 @@ final class AgentTranscriptMetalMobileTests: XCTestCase {
 
 extension AgentTranscriptMetalMobileTests {
     /// 读回核心最后画的那一帧（BGRA，带不透明度）。
-    private func frame(_ layer: TranscriptMetalLayer) throws -> (bytes: [UInt8], width: Int, height: Int) {
+    private func frame(_ layer: MarkdownDocumentMetalLayer) throws -> (bytes: [UInt8], width: Int, height: Int) {
         let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
         let device = try XCTUnwrap(layer.device)
         let rowBytes = texture.width * 4
@@ -161,8 +161,8 @@ extension AgentTranscriptMetalMobileTests {
     /// 挂一个视图、喂一篇 Markdown，等第一帧画完。
     private func mounted(_ markdown: String, size: CGSize = CGSize(width: 390, height: 700), bottomInset: CGFloat = 0,
                          toEnd: Bool = false) async throws -> (UIWindow, AgentTranscriptMetalView) {
-        TranscriptMetalLayer.readableForTests = true
-        addTeardownBlock { @MainActor in TranscriptMetalLayer.readableForTests = false }
+        MarkdownDocumentMetalLayer.readableForTests = true
+        addTeardownBlock { @MainActor in MarkdownDocumentMetalLayer.readableForTests = false }
         let (window, host) = MobileProbeWindow.make(size: size, rootView: Color.clear)
         addTeardownBlock { @MainActor in window.isHidden = true }
         if bottomInset > 0 {
@@ -235,7 +235,7 @@ extension AgentTranscriptMetalMobileTests {
         let text = (0..<80).map { "第 \($0) 段：一些正文。" }.joined(separator: "\n\n")
         let (_, view) = try await mounted(text)
         let scroll = try XCTUnwrap(view.subviews.first { $0 is UIScrollView } as? UIScrollView)
-        let canvas = try XCTUnwrap(view.subviews.first { $0.layer is TranscriptMetalLayer })
+        let canvas = try XCTUnwrap(view.subviews.first { $0.layer is MarkdownDocumentMetalLayer })
         scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + 333.37), animated: false)
         XCTAssertEqual(canvas.frame, view.bounds, "画布跟着滚动挪了")
     }
@@ -247,7 +247,7 @@ extension AgentTranscriptMetalMobileTests {
         // 真机上系统自己还有一截 Home 条，加在一起。
         let inset = view.safeAreaInsets.bottom
         XCTAssertGreaterThanOrEqual(inset, 34)
-        let canvas = try XCTUnwrap(view.subviews.first { $0.layer is TranscriptMetalLayer })
+        let canvas = try XCTUnwrap(view.subviews.first { $0.layer is MarkdownDocumentMetalLayer })
         XCTAssertEqual(canvas.frame.height, view.bounds.height, "画布要画满到底")
         XCTAssertTrue(view.isAtEnd)
         let scroll = try XCTUnwrap(view.subviews.first { $0 is UIScrollView } as? UIScrollView)

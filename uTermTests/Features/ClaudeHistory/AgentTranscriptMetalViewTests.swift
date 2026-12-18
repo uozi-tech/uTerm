@@ -38,7 +38,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
     }
 
     /// 读回核心最后画的那一帧，数不透明的像素（背景透明）。核心的命令在它自己的队列上，等它画完。
-    private func inkedPixels(_ layer: TranscriptMetalLayer) throws -> (inked: Int, total: Int) {
+    private func inkedPixels(_ layer: MarkdownDocumentMetalLayer) throws -> (inked: Int, total: Int) {
         let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
         let device = try XCTUnwrap(layer.device)
         let rowBytes = texture.width * 4
@@ -200,7 +200,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
     /// 字画得重一点（核心补丁 #4，2026-12-13 用户报「字体可以稍微加粗一点点」）：同一页，默认字重比不加时墨多，
     /// 又不是粗一档（多出来的在一成以内）。
     /// 核心最后画的那一帧所有像素的不透明度加起来（墨有多少）。
-    private func inkSum(_ layer: TranscriptMetalLayer) throws -> Double {
+    private func inkSum(_ layer: MarkdownDocumentMetalLayer) throws -> Double {
         let texture = try XCTUnwrap(layer.lastDrawable?.texture)
         let device = try XCTUnwrap(layer.device)
         let rowBytes = texture.width * 4
@@ -240,7 +240,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
     }
 
     /// 读回最后一帧，从上往下每段连着有字的像素行有多高。
-    private func inkBands(_ layer: TranscriptMetalLayer) throws -> [Int] {
+    private func inkBands(_ layer: MarkdownDocumentMetalLayer) throws -> [Int] {
         let texture = try XCTUnwrap(layer.lastDrawable?.texture)
         let device = try XCTUnwrap(layer.device)
         let rowBytes = texture.width * 4
