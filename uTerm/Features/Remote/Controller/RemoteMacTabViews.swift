@@ -69,15 +69,9 @@ enum RemoteMacTabs {
             }
             return UPaneTabDescriptor(title: macName, icon: .system("desktopcomputer"), leadingDot: dot, help: help)
         }
-        if let code = pane.codeTab {
-            let running = code.runningCount
-            // 同本机终端窗口的 Code 标签：不放图标，绿点一直在。
-            return UPaneTabDescriptor(
-                title: TerminalArea.codeTabBaseTitle,
-                leadingDot: UD.success,
-                help: running > 0
-                    ? String(localized: "\(running) 个会话正在运行", comment: "Code 标签页收起的侧栏上：在跑的会话个数")
-                    : "\(TerminalArea.codeTabBaseTitle) · \(macName)")
+        if pane.codeTab != nil {
+            // Code 窗口不画标签条，这一枚只在窗口标题之类的地方用到名字。
+            return UPaneTabDescriptor(title: TerminalArea.codeTabBaseTitle, leadingDot: UD.success)
         }
         let session = pane.session
         let title = pane.title(in: model.client.sessions)
@@ -90,12 +84,17 @@ enum RemoteMacTabs {
             help: "\(status?.tabHelp ?? title) · \(macName)")
     }
 
-    /// 终端标签右键「历史会话…」：那台 Mac 的 Code 标签页能镜像就在这个窗口里打开它，否则打开独立的历史会话窗口。
+    /// 终端标签右键「历史会话…」：那台 Mac 的 Code 能镜像就打开它的 Code 窗口，否则打开独立的历史会话窗口。
     /// 历史会话经文件通道读那台 Mac 的 `~/.claude`：老版本 Mac 不认文件请求（收到会断开整条连接），不给入口。
     static func historyAction(for pane: RemoteTerminalPane, model: RemoteMacWindowModel, macID: String,
                               openWindow: OpenWindowAction) -> (() -> Void)? {
         guard pane.codeTab == nil, !pane.isStatus else { return nil }
-        if model.offersCodeTab { return { model.openCodeTab() } }
+        return codeAction(model: model, macID: macID, openWindow: openWindow)
+    }
+
+    /// 打开那台 Mac 的 Code：能镜像就开它的 Code 窗口，老 Mac 退到独立的历史会话窗口，连文件请求都不认的没有入口。
+    static func codeAction(model: RemoteMacWindowModel, macID: String, openWindow: OpenWindowAction) -> (() -> Void)? {
+        if model.offersCodeTab { return { CodeWindowRouter.shared.showCode(.pairedMac(macID)) } }
         guard model.client.supportsFiles else { return nil }
         return { openWindow.openClaudeHistory(pairedMac: macID) }
     }
@@ -153,7 +152,7 @@ struct RemoteMacTabArea: View {
     }
 }
 
-/// 一格里画什么：占位标签（连接中 / 核对配对数字 / 连不上 / 没有终端）、Code 标签页、终端。
+/// 一格里画什么：占位标签（连接中 / 核对配对数字 / 连不上 / 没有终端；Code 窗口里是 Code 准备好之前）、Code、终端。
 struct RemoteMacPaneContent: View {
     let model: RemoteMacWindowModel
     let macID: String
@@ -170,7 +169,7 @@ struct RemoteMacPaneContent: View {
         }
     }
 
-    /// Code 标签页右边的终端面板。具体类型（不包 `AnyView`），同本机终端窗口的 `codeTabTerminal`。
+    /// Code 右边的终端面板。具体类型（不包 `AnyView`），同本机的 `codeTabTerminal`。
     @ViewBuilder
     private func codeTabTerminal(_ terminal: any CodeTabTerminal, background: SwiftUI.Color) -> some View {
         if let pane = terminal as? RemoteTerminalPane {
@@ -178,7 +177,7 @@ struct RemoteMacPaneContent: View {
         }
     }
 
-    /// Code 标签页：读那台 Mac 上的记录（经远控链路的文件通道），右边的终端接着它上面那个会话。
+    /// Code：读那台 Mac 上的记录（经远控链路的文件通道），右边的终端接着它上面那个会话。
     private func codeTab(_ code: CodeTabModel) -> some View {
         CodeTabView(
             code: code,
@@ -220,6 +219,8 @@ struct RemoteMacStatusView: View {
                     }
                 }
             }
+        case .connected where model.isCodeWindow:
+            codeUnavailable(client)
         case .connected where model.isPreparingFirstShell:
             RemoteMacProgressView(text: String(localized: "正在打开终端…"))
         case .connected:
@@ -244,6 +245,26 @@ struct RemoteMacStatusView: View {
             }
         default:
             RemoteMacProgressView(text: client.connectProgress?.title ?? "", detail: client.connectProgress?.detail)
+        }
+    }
+}
+
+extension RemoteMacStatusView {
+    /// Code 窗口连上了却开不出 Code：那台 Mac 上的 uTerm 太旧（不报 Code、不认文件请求）。认得文件请求的可以看历史会话。
+    @ViewBuilder
+    fileprivate func codeUnavailable(_ client: RemoteMacClient) -> some View {
+        if model.offersCodeTab {
+            RemoteMacProgressView(text: String(localized: "正在打开 Code…"))
+        } else {
+            RemoteMacStateView(systemImage: "chevron.left.forwardslash.chevron.right",
+                               title: String(localized: "这台 Mac 上的 uTerm 不支持 Code"),
+                               detail: String(localized: "把那台 Mac 上的 uTerm 更新到最新版后，就能在这里使用 Code。")) {
+                if client.supportsFiles {
+                    UDButton(title: String(localized: "查看历史会话"), style: .secondary) {
+                        openWindow.openClaudeHistory(pairedMac: macID)
+                    }
+                }
+            }
         }
     }
 }
@@ -276,8 +297,8 @@ struct RemoteMacConnectionNotice: View {
     }
 }
 
-/// 跟着那台 Mac 走：连上就接管它的全部终端，之后它的终端列表、Code 标签页变了就跟着增减、排序；用户在这边拖过标签
-/// 就让那台 Mac 跟着排。窗口是为「继续这个会话」开的，连上之后开那个终端。看不见，挂在窗口上。
+/// 跟着那台 Mac 走：连上就接管它的全部终端，之后它的终端列表、Code 变了就跟着增减、排序；用户在这边拖过标签
+/// 就让那台 Mac 跟着排。窗口是为「继续这个会话」开的，连上之后开那个终端。Code 窗口里只跟着它的 Code。看不见，挂在窗口上。
 struct RemoteMacFollower: View {
     let model: RemoteMacWindowModel
     let macID: String
@@ -292,6 +313,7 @@ struct RemoteMacFollower: View {
             .onChange(of: client.state, initial: true) { _, state in
                 guard state == .connected else { return }
                 model.takeOver()
+                guard !model.isCodeWindow else { return }
                 if let pending = ClaudeHistoryResumeRouter.shared.takePendingRemote(macID) {
                     Task {
                         do {
@@ -303,7 +325,7 @@ struct RemoteMacFollower: View {
                 }
             }
             .onChange(of: client.listedSessionIDs) { _, ids in model.follow(ids, order: client.sessions.macTabOrder) }
-            // 那台 Mac 的 Code 标签页变了（会话进出、结束、对上记录、改名）：同一份会话列表也要再对一次。
+            // 那台 Mac 的 Code 变了（会话进出、结束、对上记录、改名）：同一份会话列表也要再对一次。
             .onChange(of: client.codeTabs) { _, _ in
                 model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
             }

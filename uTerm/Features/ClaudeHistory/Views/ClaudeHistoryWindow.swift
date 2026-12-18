@@ -100,7 +100,7 @@ enum ClaudeHistoryResume {
         openWindow.openRemoteMac(macID)
     }
 
-    /// SSH 主机：新开一个终端标签跑（这个窗口只剩系统恢复的旧窗口会走到，SSH 终端区用 Code 标签页）。
+    /// SSH 主机：新开一个终端标签跑（这个窗口只剩系统恢复的旧窗口会走到，SSH 主机用它的 Code 窗口）。
     static func ssh(serverID: UUID, command: String, registry: TerminalSessionRegistry) {
         guard let open = registry.openTerminal else { return }
         Task {
@@ -114,7 +114,7 @@ enum ClaudeHistoryResume {
 
 extension OpenWindowAction {
     /// 从远程 Mac 窗口里的终端标签打开：读那台 Mac 上的 `~/.claude`。远控协议里没有终端的当前目录，所以列全部项目。
-    /// （SSH 终端区与本机终端窗口用自己的 Code 标签页，不再开这个窗口。）
+    /// （SSH 主机与本机用各自的 Code 窗口，不再开这个窗口。）
     @MainActor
     func openClaudeHistory(pairedMac macID: String) {
         self(value: ClaudeHistoryWindowID(host: .pairedMac(macID), directory: nil))
@@ -136,7 +136,7 @@ final class ClaudeHistoryWindowModel {
     /// 配对的 Mac 的连接（握手后才知道它的设备 ID，置顶按它记）。
     @ObservationIgnored private weak var pairedClient: RemoteMacClient?
 
-    /// 置顶按哪台主机记（同 Code 标签页：本机、SSH 主机、配对的 Mac 的设备 ID）。
+    /// 置顶按哪台主机记（同 Code：本机、SSH 主机、配对的 Mac 的设备 ID）。
     private var pinHost: AgentHistoryPinHost? {
         switch windowID.host {
         case .local: return .local
@@ -206,7 +206,7 @@ final class ClaudeHistoryWindowModel {
 }
 
 /// 「历史会话」窗口：左边会话列表（可分组），右边只读的对话内容。
-/// 配对的 Mac 的窗口从标签页右键打开它；SSH 终端区与本机终端窗口用 Code 标签页（同一套列表与对话组件）。
+/// 只剩老版本配对的 Mac（不报 Code）还开它：终端窗口里那台 Mac 的标签右键或标题栏的 Code 入口；别的主机都用 Code 窗口（同一套列表与对话组件）。
 /// 本机与 SSH 主机这两种身份留着：系统恢复的旧窗口、窗口的「继续这个会话」仍然走得通。
 struct ClaudeHistoryWindowView: View {
     let windowID: ClaudeHistoryWindowID?
