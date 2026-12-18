@@ -319,7 +319,7 @@ struct MobileConsoleTranscript: View {
                 AgentTranscriptMetalMessages(transcript: feed, style: Self.style, control: control)
                     // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张（同 Mac）。
                     .overlay(alignment: .top) {
-                        MobileConsolePendingCardsJump(feed: feed) { id in feed.cardEntryID(id).map { control.reveal(itemID: $0) } }
+                        MobileConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { control.reveal(itemID: $0) } }
                     }
             }
         }

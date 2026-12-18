@@ -31,10 +31,10 @@ final class ConsoleChatDocumentTests: XCTestCase {
         ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory))
     }
 
-    private func mount(_ hub: ConsoleChatHub, feed: ConsoleChatFeed? = nil,
+    private func mount(_ hub: ConsoleChatHub, feed: ConsoleChatFeed? = nil, control: AgentTranscriptMetalControl? = nil,
                        size: NSSize = NSSize(width: 760, height: 620)) -> NSHostingView<ConsoleChatView> {
         let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
-                                                           directory: "/srv/app", chatFeed: feed))
+                                                           directory: "/srv/app", chatFeed: feed, chatControl: control))
         host.frame = NSRect(origin: .zero, size: size)
         let window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)
         windows.append(window)
@@ -186,6 +186,106 @@ final class ConsoleChatDocumentTests: XCTestCase {
         await waitUntil { feed.pendingAbove.isEmpty }
         XCTAssertEqual(feed.pendingAbove, [], "跳到那张卡片之后上面就没有了")
         XCTAssertTrue(entry.hasPrefix(planID))
+    }
+
+    /// 一打开只交最近一页（`ChatTailWindow.pageSize`）：顶上是「加载更早的消息」，滚到顶上附近往前接一页，读者看着的字
+    /// 不动。视口上面有一张还没载进来的卡片：「待你处理」照样算它，跳过去时先把那一段载进来再滚到它。
+    func testOpensWithTheLatestPageAndLoadsEarlierAndJumpsToUnloadedCards() async throws {
+        defer { closeAllWindows() }
+        let readable = MarkdownDocumentMetalLayer.readableForTests
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = readable }
+        let hub = makeHub()
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan("P0")), files: [])
+        for index in 0 ..< 450 {
+            try hub.send(text: "问题 \(index)", files: [])
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "第 \(index) 条回答。"), files: [])
+        }
+        let feed = ConsoleChatFeed(items: { [hub] in hub.items })
+        let host = mount(hub, feed: feed)
+        let view = try await documentView(host)
+        XCTAssertFalse(feed.reachedStart)
+        XCTAssertTrue(view.sourceText.contains("加载更早的消息"), "顶上没有「加载更早的消息」")
+        XCTAssertFalse(view.sourceText.contains("问题 0\n"), "一打开交了全部消息")
+        XCTAssertTrue(view.sourceText.contains("第 449 条回答"))
+        let planID = try XCTUnwrap(hub.items.first?.id)
+        await waitUntil { feed.pendingAbove == [planID] }
+        XCTAssertEqual(feed.pendingAbove, [planID], "没载进来的卡片也要算进「待你处理」")
+
+        // 往前接一页：读者看着的字留在原处。往前接是在滚到顶上附近（离顶 600pt 内）或点了顶上「加载更早的消息」时，
+        // 这里同样先停在载进来的最前面几条（协调器的做法：先不跟末尾，再往前接），读回画面比前后两帧。
+        feed.setFollowsTail(false)
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY + 300))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try await Task.sleep(for: .milliseconds(500))
+        let beforeFrame = try await settledFrame(view)
+        let before = try XCTUnwrap(beforeFrame)
+        await feed.loadEarlier()
+        await waitUntil { view.sourceText.contains("问题 100\n") }
+        XCTAssertFalse(feed.reachedStart, "901 条：接了一页还没到头")
+        try await Task.sleep(for: .milliseconds(500))
+        let middleFrame = try await settledFrame(view)
+        let middle = try XCTUnwrap(middleFrame)
+        let changed = Self.changedFraction(before, middle)
+        print(String(format: "[console-window] 往前接一页前后画面变了 %.1f%%", changed * 100))
+        XCTAssertLessThan(changed, 0.01, "往前接一页时视口跳了")
+        await feed.loadEarlier()
+        await waitUntil { feed.reachedStart && view.sourceText.contains("问题 0\n") }
+        XCTAssertTrue(feed.reachedStart)
+        XCTAssertFalse(view.sourceText.contains("加载更早的消息"), "接到头了顶上还有「加载更早的消息」")
+
+        // 重新开一份（窗口回到最近一页），跳到那张没载进来的卡片（同胶囊的动作，经协调器）。
+        closeAllWindows()
+        let fresh = ConsoleChatFeed(items: { [hub] in hub.items })
+        let control = AgentTranscriptMetalControl()
+        let host2 = mount(hub, feed: fresh, control: control)
+        let view2 = try await documentView(host2)
+        XCTAssertFalse(fresh.reachedStart)
+        await waitUntil { fresh.pendingAbove == [planID] }
+        fresh.jump(toCard: planID) { control.reveal(itemID: $0) }
+        let slot = ConsoleChatFeed.Slot.plan(planID).id
+        await waitUntil {
+            guard let frame = view2.slotFramesForTesting[slot], let scroll2 = view2.firstScrollView() else { return false }
+            return scroll2.documentVisibleRect.intersects(frame)
+        }
+        let frame = try XCTUnwrap(view2.slotFramesForTesting[slot], "那张卡片没载进来")
+        XCTAssertTrue(try XCTUnwrap(view2.firstScrollView()).documentVisibleRect.intersects(frame), "没滚到那张卡片")
+        await waitUntil { fresh.pendingAbove.isEmpty }
+        XCTAssertEqual(fresh.pendingAbove, [], "跳过去之后上面就没有了")
+    }
+
+    /// 画布上一帧（等到连着两次一样）。
+    private func settledFrame(_ view: MarkdownDocumentView) async throws -> CGImage? {
+        var last = UICatalogRenderer.metalImage(view)
+        for _ in 0 ..< 20 {
+            try await Task.sleep(for: .milliseconds(50))
+            let next = UICatalogRenderer.metalImage(view)
+            if let next, let last, Self.changedFraction(last, next) == 0 { return next }
+            last = next
+        }
+        return last
+    }
+
+    /// 两帧里有多少像素不一样（隔 2 个取一个）。
+    static func changedFraction(_ a: CGImage, _ b: CGImage) -> Double {
+        guard a.width == b.width, a.height == b.height,
+              let da = a.dataProvider?.data as Data?, let db = b.dataProvider?.data as Data? else { return 1 }
+        var changed = 0, total = 0
+        for y in stride(from: 0, to: a.height, by: 2) {
+            for x in stride(from: 0, to: a.width, by: 2) {
+                let i = y * a.bytesPerRow + x * 4
+                total += 1
+                if da[i] != db[i] || da[i + 1] != db[i + 1] || da[i + 2] != db[i + 2] || da[i + 3] != db[i + 3] { changed += 1 }
+            }
+        }
+        return total == 0 ? 1 : Double(changed) / Double(total)
+    }
+
+    private func utf8Range(of text: String, in source: String) -> Range<Int>? {
+        guard let range = source.range(of: text) else { return nil }
+        let start = source.utf8.distance(from: source.startIndex, to: range.lowerBound)
+        return start ..< start + text.utf8.count
     }
 
     // MARK: 挂载开销

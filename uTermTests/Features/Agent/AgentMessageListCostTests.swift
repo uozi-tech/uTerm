@@ -24,8 +24,9 @@ import XCTest
 /// | 整篇跳转 p50 / max | — | 104 / 381ms | — | 0.4 / 0.5ms |
 /// | 流式 12 秒主线程心跳（/1500） | — | 1047 | 1301 | 1236 |
 ///
-/// 挂载变慢了：改前懒栈只建看得见的那几条（还只挂最近 200 条），现在整段对话一次交给核心（1000 条约 2 MB 源码），
-/// 第一帧在主线程上画；换来的是跨消息选字和后面每一步都便宜。旧的读数表在 `docs/scroll-perf-findings.md`「Agent 消息流」
+/// 挂载变慢了：改前懒栈只建看得见的那几条（还只挂最近 200 条），整段对话一次交给核心时 1000 条约 2 MB 源码、
+/// 第一帧在主线程上画。之后聊天一打开只交最近一页（`ChatTailWindow.pageSize` = 400 条，往上翻再往前接）：
+/// 2026-12-19 同机读数 200 条挂载 56.8ms、第一帧 52.0ms；1000 条挂载 54.9ms、第一帧 50.0ms（和条数无关了，目标 150ms 内）。旧的读数表在 `docs/scroll-perf-findings.md`「Agent 消息流」
 /// （不同轮，绝对值不可比）。
 ///
 /// 规模来源：`ChatSession` 对消息条数没有任何上限（`AgentKit` 的
@@ -324,9 +325,10 @@ final class AgentMessageListCostTests: XCTestCase {
         // ① NSView 数不随会话总长涨：滚动成本按视口走、不按总量走（改前靠懒栈回收行，现在是一个文档）。
         XCTAssertLessThanOrEqual(abs(long.views - short.views), 40,
                                  "NSView 数不该随会话总长涨：200 条 \(short.views) vs 1000 条 \(long.views)")
-        // ② 文档里是全部消息：1000 条的页面显著高于 200 条（没有偷偷只挂最近几条）。
-        XCTAssertGreaterThan(long.documentHeight, short.documentHeight * 2,
-                             "1000 条的文档高度必须显著高于 200 条：\(long.documentHeight) vs \(short.documentHeight)")
+        // ② 一打开交的是最近一页（`ChatTailWindow.pageSize`，400 条）：1000 条的页面高于 200 条（约两倍），往上翻再往前接
+        // （「往前接完是全部消息」在 `AgentMessageWindowTests` 里测）。
+        XCTAssertGreaterThan(long.documentHeight, short.documentHeight * 1.5,
+                             "1000 条（交了最近 400 条）的文档高度必须高于 200 条：\(long.documentHeight) vs \(short.documentHeight)")
         // ③ 夹具自证：真的能滚、主线程没被占死。
         XCTAssertGreaterThan(short.scrollableHeight, 0, "200 条必须超过一屏")
         XCTAssertGreaterThan(long.beats, 30, "心跳一拍都收不到 = 主线程被占死")
@@ -361,7 +363,7 @@ final class AgentMessageListCostTests: XCTestCase {
                      + "cpu=%.2fs rss=%.1fMB",
                      ProbeMetrics.percentile(samples, 0.5), samples.max() ?? 0, travel,
                      ProbeMetrics.threadCPUSeconds(), ProbeMetrics.footprintMB()))
-        XCTAssertGreaterThan(travel, scroll.contentSize.height * 10, "1000 条的行程必须很长（全部消息都在文档里）")
+        XCTAssertGreaterThan(travel, scroll.contentSize.height * 10, "1000 条（最近一页 400 条）的行程必须很长")
         XCTAssertLessThan(ProbeMetrics.percentile(samples, 0.5), 50, "跳一次主线程上要不了 50ms（核心只排那一屏）")
     }
 

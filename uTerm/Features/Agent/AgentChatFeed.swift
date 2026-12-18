@@ -95,8 +95,10 @@ final class AgentChatFeed: AgentTranscriptFeed {
         let streaming = model.state == .streaming
         let editing = model.editingMessageID
         var items: [AgentTranscriptItem] = []
-        items.reserveCapacity(messages.count + 4)
-        for (index, message) in messages.enumerated() {
+        let start = window.start(of: messages, id: \.id.uuidString)
+        items.reserveCapacity(messages.count - start + 4)
+        for index in start ..< messages.count {
+            let message = messages[index]
             let streamingTail = streaming && index == messages.count - 1
             let isEditing = message.id == editing
             if let cached = itemCache[message.id], cached.streamingTail == streamingTail, cached.editing == isEditing,
@@ -214,7 +216,12 @@ final class AgentChatFeed: AgentTranscriptFeed {
 
     // MARK: 记录的接口里聊天用不到的
 
-    var reachedStart: Bool { true }
+    /// 一打开只交最近一页消息，往上翻再往前接（`ChatTailWindow`，几个聊天共用）。
+    @ObservationIgnored let window = ChatTailWindow()
+
+    var reachedStart: Bool { window.start(of: model.messages, id: \.id.uuidString) == 0 }
+    func loadEarlier() async { window.loadEarlier(model.messages, id: \.id.uuidString) }
+
     var reachedEnd: Bool { true }
     var isLoading: Bool { false }
     var isLoadingLater: Bool { false }
@@ -227,7 +234,6 @@ final class AgentChatFeed: AgentTranscriptFeed {
     var keepsEndOnResize: Bool { true }
     var endsWithSpacer: Bool { true }
     var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .interactively }
-    func loadEarlier() async {}
     func loadLater() async {}
     func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }
     func isGroupable(_ call: AgentToolCall) -> Bool { false }
@@ -341,7 +347,9 @@ final class AgentChatFeed: AgentTranscriptFeed {
         guard editable || userMessageMenu != nil else { return nil }
         let size = bodySize
         var boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)] = []
-        for message in model.messages where message.role == .user && message.id != model.editingMessageID {
+        let messages = model.messages
+        for message in messages[window.start(of: messages, id: \.id.uuidString)...]
+            where message.role == .user && message.id != model.editingMessageID {
             let width = AgentTranscriptArtDrawing.bubbleWidth(message.text, bodySize: size)
             let frame: @Sendable (CGRect) -> CGRect = { band in
                 AgentTranscriptDocument.bubbleFrame(textWidth: width, band: band)

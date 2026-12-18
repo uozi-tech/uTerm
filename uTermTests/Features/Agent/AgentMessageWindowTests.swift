@@ -6,13 +6,13 @@ import XCTest
 @testable import uTerm
 
 /// Agent 消息流的契约闸门。原来钉的是渲染窗口（`AgentMessageWindow`：只挂最近 200 条）的「只裁渲染，不裁数据」；
-/// 2026-12 起 Mac 两个 Agent 界面与 iOS 的 Agent 都整段画成一个 Metal 文档，渲染窗口删掉了（它的窗口算术用例一起删），
-/// 这里改钉同等的约束：文档里是全部消息、`model.messages` 一条不裁，以及一组被优化碰过的交互契约。
+/// 2026-12 起 Mac 两个 Agent 界面与 iOS 的 Agent 都整段画成一个 Metal 文档，聊天共用的 `ChatTailWindow` 一打开只交
+/// 最近一页（400 条），往上翻再往前接。这里钉：`model.messages` 一条不裁、文档能一页页接到第一条，以及一组交互契约。
 final class AgentMessageWindowTests: XCTestCase {
 
     // MARK: - 不裁数据
 
-    /// 对话文档放的是全部消息：`AssistantModel.messages` 仍是全量（持久化、模型上下文靠它），文档的条目从第一条到最后一条都在。
+    /// `AssistantModel.messages` 仍是全量（持久化、模型上下文靠它）；文档先只有最近一页，往前接到头就是第一条到最后一条。
     @MainActor
     func testRenderWindowNeverTruncatesTheModel() async throws {
         let provider = AIProvider(name: "Probe", kind: .anthropic,
@@ -32,10 +32,18 @@ final class AgentMessageWindowTests: XCTestCase {
 
         XCTAssertEqual(model.messages.count, 1000,
                        "视图不许动 model.messages —— 会话数据、持久化与模型上下文都靠它")
-        let items = AgentChatFeed(model: model).items
-        XCTAssertEqual(items.count, 1000, "文档里要有全部消息")
+        let feed = AgentChatFeed(model: model)
+        var items = feed.items
+        XCTAssertEqual(items.count, ChatTailWindow.pageSize, "一打开只交最近一页")
+        XCTAssertEqual(items.first?.kind, .userText("message \(1000 - ChatTailWindow.pageSize)"))
+        XCTAssertEqual(items.last?.kind, .assistantText("message 999"))
+        XCTAssertFalse(feed.reachedStart)
+        while !feed.reachedStart { await feed.loadEarlier() }
+        items = feed.items
+        XCTAssertEqual(items.count, 1000, "往前接到头：全部消息")
         XCTAssertEqual(items.first?.kind, .userText("message 0"))
         XCTAssertEqual(items.last?.kind, .assistantText("message 999"))
+        XCTAssertEqual(model.messages.count, 1000)
     }
 
     // MARK: - 交互契约（源码闸门）
@@ -54,7 +62,7 @@ final class AgentMessageWindowTests: XCTestCase {
         for file in [assistant, terminalAgent] {
             XCTAssertTrue(file.contains("AgentTranscriptMetalMessages(transcript: feed"),
                           "对话整段一个 Metal 文档（几条消息的字能一起选）")
-            XCTAssertFalse(file.contains("AgentMessageWindow"), "不再只挂最近几条：文档里是全部消息")
+            XCTAssertFalse(file.contains("AgentMessageWindow"), "旧的渲染窗口不回来（窗口是 feed 里共用的 `ChatTailWindow`）")
             XCTAssertFalse(file.contains("model.messages = "), "视图不许改写 model.messages")
         }
         XCTAssertTrue(assistant.contains("Button(action: onRun)"), "工具卡的「运行」必须仍是按钮")

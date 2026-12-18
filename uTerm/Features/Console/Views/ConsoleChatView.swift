@@ -17,6 +17,8 @@ struct ConsoleChatView: View {
     var catalogPendingFiles: [URL] = []
     /// 测试注入的那一份聊天文档；App 里由视图自己建。
     var chatFeed: ConsoleChatFeed? = nil
+    /// 测试注入的文档控制（跳到某一条）；App 里由视图自己建。
+    var chatControl: AgentTranscriptMetalControl? = nil
 
     @State private var draft = ""
     @State private var pendingFiles: [URL] = []
@@ -96,11 +98,11 @@ struct ConsoleChatView: View {
             emptyState.frame(maxHeight: .infinity, alignment: .top)
         } else {
             let feed = feed
-            AgentTranscriptMetalMessages(transcript: feed, style: .chat(.console), control: control)
+            AgentTranscriptMetalMessages(transcript: feed, style: .chat(.console), control: chatControl ?? control)
                 .frame(maxHeight: .infinity)
                 // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
                 .overlay(alignment: .top) {
-                    ConsolePendingCardsJump(feed: feed) { id in feed.cardEntryID(id).map { control.reveal(itemID: $0) } }
+                    ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { (chatControl ?? control).reveal(itemID: $0) } }
                 }
         }
     }

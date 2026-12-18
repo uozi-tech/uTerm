@@ -15,7 +15,7 @@ import XCTest
 ///
 /// 2026-12 起对话区整段画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`）：原来那两臂对照的
 /// 「渲染窗口（只挂最近 200 条）关 / 开」不再存在——文档里放全部消息，成本跟着视口走。闸门换成同等的结构判据：
-/// 1000 条的 `UIView` 数不比 200 条多（成本不随条数涨）、1000 条的文档比 200 条高得多（全部消息都在、没有被裁），
+/// 1000 条的 `UIView` 数不比 200 条多（成本不随条数涨）、1000 条的文档比 200 条高（一打开交最近 400 条，往上翻再往前接），
 /// 流式 30 秒里 `UIView` 数不漂。
 /// 3. `testToolExecutionEndToEnd` —— 一次工具执行**批准到完成**的耗时与
 ///    卡片重绘次数（走产品自己的 `\.agentCommandExecutorFactory` 注入口）。
@@ -166,14 +166,15 @@ final class AgentChatProbeTests: XCTestCase {
         for row in rows { print("[agent-history] \(row)") }
 
         // 结构闸门（几何与视图数是确定性的，绝对毫秒只打印）：
-        // - 1000 条的文档比 200 条高得多：全部消息都在文档里，没有被只挂最近几条裁掉；
+        // - 1000 条的文档比 200 条高：一打开交的是最近一页（`ChatTailWindow.pageSize` = 400 条，往上翻再往前接，
+        //   「往前接到头是全部消息」在 Mac 的 `AgentMessageWindowTests` 里测），约两倍高；
         // - 1000 条的 `UIView` 数不比 200 条多：成本跟着视口走，不跟着条数走（原来的渲染窗口要守的就是这个）。
         let realistic = try XCTUnwrap(readings[Self.realisticMessages])
         let extreme = try XCTUnwrap(readings[Self.extremeMessages])
         print(String(format: "[agent-history] 文档高 200 条 %.0f · 1000 条 %.0f（%.2f×）；UIView %d → %d",
                      realistic.content, extreme.content,
                      realistic.content == 0 ? 0 : extreme.content / realistic.content, realistic.views, extreme.views))
-        XCTAssertGreaterThan(extreme.content, realistic.content * 3, "1000 条的文档没比 200 条高多少 —— 消息被裁了")
+        XCTAssertGreaterThan(extreme.content, realistic.content * 1.5, "1000 条（交了最近 400 条）的文档没比 200 条高多少")
         XCTAssertLessThanOrEqual(extreme.views, realistic.views + 8, "UIView 数随条数涨了 —— 成本没跟着视口走")
     }
 

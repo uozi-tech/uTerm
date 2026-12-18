@@ -254,6 +254,10 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
             }
             refreshSlots(items, transcript: transcript)
+            if let pendingReveal, let range = document?.range(ofItem: pendingReveal) {
+                self.pendingReveal = nil
+                view.reveal(range)
+            }
             // 框跟着用处的状态变（忙的时候不能编辑），文档不变也要重新要。
             view.refreshRowBoxes()
             reachedEnd = transcript.reachedEnd
@@ -293,10 +297,17 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
 
         /// 滚到这一条（文档里它那一段的开头），用户此后不跟着末尾。
         func reveal(itemID: String) {
-            guard let view, let range = document?.range(ofItem: itemID) else { return }
             transcript?.setFollowsTail(false)
+            guard let view, let range = document?.range(ofItem: itemID) else {
+                // 还没在文档里（用处刚把它那一段载进来，文档下一次更新才有）：换上之后再滚。
+                pendingReveal = itemID
+                return
+            }
+            pendingReveal = nil
             view.reveal(range)
         }
+
+        private var pendingReveal: String?
 
         /// 两份条目从第几条起不一样；一样返回 nil。
         static func firstDifference(_ old: [AgentTranscriptItem], _ new: [AgentTranscriptItem]) -> Int? {

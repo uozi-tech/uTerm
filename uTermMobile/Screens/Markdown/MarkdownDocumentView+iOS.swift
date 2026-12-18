@@ -214,6 +214,12 @@ class MarkdownDocumentView: UIView {
     /// 换上一篇 Markdown，同 Mac（`isNewDocument`：另一份，清掉选区、丢掉读过的图，不停到末尾时回到顶上；
     /// `scrollsToEnd`：排完停到末尾）。
     func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool) {
+        if !isNewDocument {
+            // 同一篇换了内容（前面接了一页）：放在中间的那一段、要滚到的那一段按字节记的，跟着挪过去。
+            let old = sourceText
+            centeredRange = centeredRange.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
+            pendingReveal = pendingReveal.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
+        }
         core.setMarkdown(markdown)
         slots.reset(source: markdown)
         if isNewDocument {
@@ -381,6 +387,9 @@ class MarkdownDocumentView: UIView {
         return scrollY >= pageTop + max(pageHeight, visibleHeight) - visibleHeight - 4
     }
 
+    /// 停在底上：离底不超过 `followTolerance`，或用处正跟着末尾（手指拖着时不算）。
+    private var keepsEnd: Bool { isNearEnd || (!isDragging && isFollowingEnd()) }
+
     /// 离底边不超过 `followTolerance`：用户停在这里算「在底上」，接着跟（控制台带了一下、甩回底部还没停稳）。
     var isNearEnd: Bool {
         guard hasDocument else { return true }
@@ -440,7 +449,7 @@ class MarkdownDocumentView: UIView {
         let top = area.top, height = area.height
         guard top != pageTop || height != pageHeight || scrollView.contentSize.width != bounds.width
             || laidOutBottomInset != bottomInset else { return }
-        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && (isNearEnd || (!isDragging && isFollowingEnd()))
+        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && keepsEnd
         pageTop = top
         pageHeight = height
         laidOutBottomInset = bottomInset

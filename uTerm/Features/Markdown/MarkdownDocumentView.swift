@@ -94,10 +94,10 @@ class MarkdownDocumentView: NSView {
     }
     /// 在 `rowBoxes` 的某个框里单击了（不是链接、不是点得动的行内图、没拖动、按下时没有选区）：给那一段的开头字节。
     var onBoxClick: ((Int) -> Void)?
-    /// 右键菜单（没选中字时）按点到的地方（源码里的字节）追加的项。
     /// 视口里看得见的那一段源码（字节）变了（滚动、重排之后；控制台：「待你处理 ↑」看上面还有没有没处理的卡片）。
     var onVisibleRange: ((Range<Int>) -> Void)?
     private var lastVisibleRange: Range<Int>?
+    /// 右键菜单（没选中字时）按点到的地方（源码里的字节）追加的项。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
     /// 可点的框；文档变了才重新要。
     var rowBoxes: (() -> MarkdownRowBoxes?)?
@@ -261,6 +261,12 @@ class MarkdownDocumentView: NSView {
     /// 留住读者的位置和选区；`isNewDocument` 是另一份：清掉选区、丢掉读过的图，不停到末尾时回到顶上。
     /// `scrollsToEnd`：排完停到末尾。
     func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool) {
+        if !isNewDocument {
+            // 同一篇换了内容（前面接了一页）：放在中间的那一段、要滚到的那一段按字节记的，跟着挪过去。
+            let old = sourceText
+            centeredRange = centeredRange.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
+            pendingReveal = pendingReveal.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
+        }
         core.setMarkdown(markdown)
         slots.reset(source: markdown)
         if isNewDocument {
@@ -434,6 +440,16 @@ class MarkdownDocumentView: NSView {
         return scrollY >= page.frame.maxY - visibleHeight - 4
     }
 
+    /// 用户正在滚（滚轮、触控板、拖滚动条）：这时候排版变了不按「跟着末尾」拉回底边，只有正好在底上（4pt）的才留在底上
+    /// （停下来时由 `onUserScroll` 报在不在底上）。
+    private var isUserScrolling: Bool { isLiveScrolling || CACurrentMediaTime() - lastWheel < 0.3 }
+
+    /// 停在底上：正在滚的时候只认正好在底上，停下了离底不超过 `followTolerance` 也算，用处正跟着末尾也算。
+    private var keepsEnd: Bool {
+        if isUserScrolling { return isAtEnd }
+        return isNearEnd || isFollowingEnd()
+    }
+
     /// 离底边不超过 `followTolerance`：用户停在这里算「在底上」，接着跟。
     var isNearEnd: Bool {
         guard hasDocument else { return true }
@@ -464,7 +480,7 @@ class MarkdownDocumentView: NSView {
         refreshSideways()
         updateLiveSlots()
         // 用户在滚（滚轮和触控板的惯性都会来滚轮事件，拖滚动条在 live scroll 里）：报一次到没到底。
-        if hasDocument, !isScrollingItself, isLiveScrolling || CACurrentMediaTime() - lastWheel < 0.3 {
+        if hasDocument, !isScrollingItself, isUserScrolling {
             onUserScroll?(isNearEnd)
         }
     }
@@ -490,7 +506,7 @@ class MarkdownDocumentView: NSView {
         let area = core.pageArea
         let frame = NSRect(x: 0, y: area.top, width: bounds.width, height: max(area.height, visibleHeight, 1))
         guard page.frame != frame else { return }
-        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && (isNearEnd || isFollowingEnd())
+        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && keepsEnd
         page.frame = frame
         page.setBoundsOrigin(frame.origin)
         placeCanvas()
@@ -518,7 +534,8 @@ class MarkdownDocumentView: NSView {
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
         // 视口变矮、变高时停在底上的留在底上（聊天：输入区上面多了一条排队的、输入框长高了）。按变之前的视口高判。
         let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero
-            && (scrollY >= page.frame.maxY - laidOutSize.height - max(followTolerance, 4) || isFollowingEnd())
+            && (isUserScrolling ? scrollY >= page.frame.maxY - laidOutSize.height - 4
+                : scrollY >= page.frame.maxY - laidOutSize.height - max(followTolerance, 4) || isFollowingEnd())
         laidOutSize = bounds.size
         laidOutScale = scale
         if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {

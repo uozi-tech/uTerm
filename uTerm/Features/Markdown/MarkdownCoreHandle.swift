@@ -154,4 +154,20 @@ nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
     private static func string(_ bytes: UnsafePointer<CChar>, _ length: Int) -> String {
         String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
     }
+
+    /// 源码换了一份之后，原来的一段（字节）在新的里面在哪：后面的都没变（前面接了内容）就按长度差挪过去，前面的都没变
+    /// （后面接了内容、改了末尾）就不动；都不是（那一段本身变了）为 nil。
+    nonisolated static func remap(_ range: Range<Int>, from old: String, to new: String) -> Range<Int>? {
+        let oldBytes = Array(old.utf8), newBytes = Array(new.utf8)
+        guard range.upperBound <= oldBytes.count else { return nil }
+        let tail = oldBytes.count - range.lowerBound
+        if tail <= newBytes.count, oldBytes[range.lowerBound...].elementsEqual(newBytes[(newBytes.count - tail)...]) {
+            let shift = newBytes.count - oldBytes.count
+            return range.lowerBound + shift ..< range.upperBound + shift
+        }
+        if range.upperBound <= newBytes.count, oldBytes[..<range.upperBound].elementsEqual(newBytes[..<range.upperBound]) {
+            return range
+        }
+        return nil
+    }
 }
