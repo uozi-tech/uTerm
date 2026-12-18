@@ -28,7 +28,7 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
 - `vendor/kcp`：上游 `skywind3000/kcp` 2.1.1，纯 C 的可靠重传（公网直连上跑控制消息和终端，视频不走它），MIT，代码未改。vendor 的原因同上。两端版本不同可能不兼容，升级算协议变更，见 `vendor/kcp/UTERM-PATCHES.md`。
 - `vendor/uterm-zstd`：上游 `facebook/zstd` v1.5.7，**只有解压部分**（`lib/common` + `lib/decompress` 里解压用的 9 个 `.c` 与头文件，arm64 代码段约 63 KB），BSD，代码未改（`MANIFEST.sha256` 逐个核对）。vendor 的原因：Codex CLI 把 7 天没动过的会话记录压成 `.jsonl.zst`，「历史会话」要在 App 里解开，Apple 的 Compression 框架没有 zstd，依赖闭包里也没有。手写 `Package.swift`（product `CZstd`）接进两个 App。升级见 `vendor/uterm-zstd/UTERM-PATCHES.md`。目录不能叫 `zstd`（与 uTable 的远程 `facebook/zstd` 包身份冲突，`uozi.xcworkspace` 解析失败）。
 - `vendor/markdown-core`：上游 `pluk-inc/markdown-preview`（MIT）的 `markdown-core/` 子目录，钉在 `137c73c7`（2026-12-11）：Odin 写的
-  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。两端 Code 的会话记录（Mac 是 Code 窗口，iOS 是 Code 标签页）都整份画成一个 Metal 文档
+  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。两端 Code 的会话记录（Mac 是 Code 窗口，iOS 是底部标签栏的 Code 页）都整份画成一个 Metal 文档
   （SwiftUI 那一层与协调器共用，`AgentTranscriptMetalMessages`；宿主视图两端各一个同名的 `AgentTranscriptMetalView`：Mac 在
   `uTerm/…/Views/AgentTranscriptMetalView.swift`，iOS 在 `uTermMobile/Screens/Workspace/AgentTranscriptMetalView+iOS.swift`）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
   `pkg/ratex/lib/libmdcore_math.a` 照上游原样带着（双架构，编时只取 arm64）。**二进制不进版本库**：`make mdcore`（`scripts/fetch-mdcore.sh`，
@@ -310,6 +310,13 @@ App 更新、崩溃、被强制结束时已建立的远控连接不断。方案�
 - iOS 的标签归档（`uTermMobile/Screens/Workspace/MobileTerminalTabArchive.swift`，偏好键 `mobile.restorableTerminalTabs`，只存本机）：
   直连主机、没断开的终端标签连同会话 id 记下来，启动时由根视图里的 `MobileTerminalTabRestorer` 开回来。测试宿主里它不读不写
   （和正式版共用一份偏好）。会话结束后控制器换一个会话 id（`MobileTerminalController.hostSessionID`），之后「重新连接」开的是新会话。
+- iOS 的 Code 是底部标签栏里单独的一页（`uTermMobile/Screens/Code/CodeScreen.swift`，`MTab.code`），不在工作区里：一台主机一个
+  `ClaudeHistoryTab`，存在 `MobileWorkspace.codes`（根视图持有，外壳重建不丢），页头菜单切换、开别的、关当前主机。入口都先把那台主机放进
+  `codes`、再 `MobileStore.showCodePage()`（收起工作区、切到这一页）。里面跑着的终端照终端标签页算（键盘、实时活动、深链接、归档），
+  键盘归属仍只由工作区屏裁决（Code 页在前时给它露着的终端，`MobileWorkspace.codePageID` 当它的格子）。接管 Mac 时 63 号消息的镜像落到这里，
+  不占工作区的标签、不跟 Mac 的标签顺序（`slot` 不用）；只有点的就是 Code 里的会话、或 Mac 面板上的 Code 那一行
+  （`MobileStore.takeOver(revealingCode:)`）才切过来。归档格式只加不改：Code 记在 `codeTabs`（`position` 写 0）、当前主机记在
+  `activeCodeTab`，里面的会话仍按终端标签页记在 `tabs`（带 `codeTab`）；Code 还是工作区标签页时存的表照旧开回到 Code 页。
 - iOS 进后台向系统要约 30 秒运行时间（`MobileBackgroundGrace`，只给直连主机的会话）：短暂切出去连接不断，检查点也靠这段时间发出去。
 - 回前台、网络刚变（Wi-Fi ↔ 蜂窝）时不等看门狗：`ConnectionWatchdog` 一收到路径更新就调 `networkPathChanged`，控制器转给
   `ReconnectingTerminalBackend.recheckAfterDisruption`。原来走的网卡没了直接断开重连，否则 2 秒时限探一次；正在重连就取消退避马上再试。
