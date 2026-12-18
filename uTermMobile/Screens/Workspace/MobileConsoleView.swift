@@ -269,289 +269,106 @@ private struct MobileConsoleBanner: View {
 
 // MARK: - 聊天
 
-/// 聊天记录：打开就在底部，之后一直跟着底部（同 Mac 的控制台）——来了新的、自己发了一条、弹出 / 收起键盘、转屏、
-/// 图片取到把内容撑高，都停在最后一条；自己往上翻了就不跟，翻回底部再跟。
+/// 聊天记录：整段一个 Metal 文档（共享的 `ConsoleChatFeed`，同 Mac 的控制台），几条消息的字能一起选；计划卡片、没答的
+/// 权限、附件、你的消息下面那一行是嵌在文档里的原生视图（槽）。
 ///
-/// 只在新消息来时跟一下不够（用户报的）：弹键盘、转屏不来新消息，却把视口挤矮或把行重新折过，底边就被挤出视口，
-/// 停在中间。所以盯的是「内容高、视口大小、底部垫的高度」，跟着的时候其中任何一个变了就补滚。
+/// 打开就在底部，之后一直跟着底部：来了新的、自己发了一条、弹出 / 收起键盘、转屏、图片取到把内容撑高，都停在最后一条；
+/// 自己往上翻了就不跟，翻回底部再跟。这些归文档宿主与共用的协调器（视口变了按变之前的位置判、停下来离底边
+/// `followTolerance` 以内算在底上），原来针对懒栈的补滚重试、白屏兜底（`ConsoleBlankGuard`）随懒栈删掉。
+/// 拖动记录一拖就收键盘（`.onDrag`，同原来的 `scrollDismissesKeyboard(.immediately)`）。
 ///
-/// 键盘起落时不补滚（2026-12-05 用户报，Duo 录屏）：真机上系统让滚动位置跟着键盘一起动画，这时每 50ms 硬滚到底一次，
-/// 和系统的动画来回抢，记录上下抖好几下；动画停在被拽上去的位置时又被当成「用户翻上去了」，下次弹键盘就不跟了。
-/// 现在跟着的时候让滚动视图自己把底边钉住（尺寸变了按底部对齐，`.sizeChanges`），键盘动完再看一眼补滚；
-/// 「还跟不跟」只在用户自己拖过之后判，动画、程序滚动停下来不算。
-///
-/// 键盘在动的那一段不拿「离底多远」判跟不跟（2026-12-07 用户报，Duo 录屏）：可见区正被键盘挤矮，这时量出来的带着键盘
-/// 那一截。把记录甩回底部、回弹还没停稳就点输入框，滚动是在键盘起来之后才停的，停下那一刻被判成「离底 286pt、没在底部」，
-/// 之后怎么弹键盘都不跟。改成：可见区变的那一刻，变之前眼前是底部就跟；键盘动完再按停稳的位置看一次。
-/// 同一份录屏的第一段（记录原地不动，键盘到位才跳到底）是另一回事：`.sizeChanges` 的贴底只在正好停在最底下时管用，
-/// 见 `onScrollGeometryChange` 里的说明。
+/// 长按：Claude 的消息在选字的菜单里多一项「拷贝文字」（整条）；你的消息长按气泡出「拷贝文字 / 编辑 / 撤回」（同原来的菜单）。
 struct MobileConsoleTranscript: View {
     let chat: ConsoleRemoteChat
-    @State private var position = ScrollPosition(edge: .bottom)
-    /// 跟着底部。用户拖动时放下，停下来时在底部附近就再跟上。
-    @State private var followsTail = true
-    /// 内容底边离可见区底边还有多远（0 = 在底部，扣掉了输入区与键盘垫的那一截）。
-    @State private var bottomGap: CGFloat = 0
-    @State private var pinning: Task<Void, Never>?
-    /// 键盘在动（起落、换高度）：这段时间不补滚，动完补一次。
-    @State private var keyboardMoving = false
-    @State private var keyboardSettle: Task<Void, Never>?
-    /// 这一段滚动是用户的手（拖动、甩出去的减速）带起来的：停下时才据此判还跟不跟底部。
-    @State private var userScrolling = false
-    /// 手指正按在记录上（拖着）。松手之后的减速、回弹不算。
-    @State private var fingerDown = false
-    /// 上一次带着动画追到底是什么时候发起的（可见区变了、贴底没管用时）。
-    @State private var catchUp: ContinuousClock.Instant?
-    /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
-    @State private var lastSeenID: String?
-    /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」（`ConsolePendingCards`）。
-    @State private var visibleRows = ConsoleVisibleRows()
-    @State private var blankGuard = ConsoleBlankGuard()
+    @State private var feeds = MobileConsoleFeedCache()
+    @State private var control = AgentTranscriptMetalControl()
+    @State private var editing: ConsoleChatItem?
 
     /// 停下来时离底部这么近算「在底部」，接着跟。
     nonisolated static let followTolerance: CGFloat = 40
 
+    private static let style = MarkdownDocumentStyle.consoleMobile
+
+    private var feed: ConsoleChatFeed {
+        let feed = feeds.feed(for: chat)
+        feed.statusShowsTime = false
+        feed.followTolerance = Self.followTolerance
+        feed.bodySize = Self.style.resolvedBodySize
+        feed.slotContent = { [chat] slot, item in MobileConsoleSlots.content(slot, item: item, chat: chat) }
+        feed.claudeMessageMenu = { item in
+            [MarkdownMenuItem(title: String(localized: "拷贝文字")) { AgentHistoryPasteboard.copy(item.text) }]
+        }
+        feed.userMessageMenu = { [chat] item in
+            var items = [MarkdownMenuItem(title: String(localized: "拷贝文字")) { AgentHistoryPasteboard.copy(item.text) }]
+            if ConsoleRemoteChat.isRevisable(item) {
+                items.append(MarkdownMenuItem(title: ConsoleCopy.editMessage) { editing = item })
+                items.append(MarkdownMenuItem(title: ConsoleCopy.recallMessage) { Task { await chat.recall(item: item) } })
+            }
+            return items
+        }
+        return feed
+    }
+
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                if chat.hasEarlier {
-                    Text("更早的记录在 Mac 上看", comment: "iOS 控制台：只同步了最近一页")
-                        .font(M.sans(12.5)).foregroundStyle(M.text4)
-                        .frame(maxWidth: .infinity)
-                }
-                if chat.isLoading, chat.items.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
-                } else if chat.items.isEmpty {
-                    VStack(spacing: 6) {
-                        Text("在这里和控制台里的 Claude 对话").font(M.sans(15, weight: .medium)).foregroundStyle(M.text2)
-                        Text("计划、提醒和需要你确认的操作也会出现在这里。", comment: "iOS 控制台空聊天的说明")
-                            .font(M.sans(13)).foregroundStyle(M.text3)
+        Group {
+            if chat.items.isEmpty {
+                ScrollView { emptyState }
+                    .scrollDismissesKeyboard(.immediately)
+            } else {
+                let feed = feed
+                AgentTranscriptMetalMessages(transcript: feed, style: Self.style, control: control)
+                    // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张（同 Mac）。
+                    .overlay(alignment: .top) {
+                        MobileConsolePendingCardsJump(feed: feed) { id in feed.cardEntryID(id).map { control.reveal(itemID: $0) } }
                     }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 60)
-                }
-                ForEach(chat.items) { item in
-                    MobileConsoleItemView(item: item, chat: chat)
-                        .onScrollVisibilityChange(threshold: 0.2) { [visibleRows] visible in
-                            visibleRows.set(item.id, visible: visible)
-                        }
-                        // 排出来 / 撤掉：白屏的兜底只认这个（白屏时行被撤掉不报「看不见了」，上面那个会停在旧值）。
-                        .onAppear { [blankGuard] in blankGuard.rowAppeared(item.id) }
-                        .onDisappear { if blankGuard.rowDisappeared(item.id) { checkBlank() } }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-        }
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        // 跟着底部时，视口或内容的尺寸一变（键盘、转屏、图片取回来、懒栈量出真的行高）滚动视图自己按底边对齐，
-        // 同一帧里完成，不靠事后补滚。翻上去看旧的时候不钉（照默认按顶边），新消息来了不推着内容走。
-        .defaultScrollAnchor(followsTail ? .bottom : nil, for: .sizeChanges)
-        .scrollPosition($position)
-        .onScrollGeometryChange(for: Layout.self) { geometry in
-            Layout(contentHeight: geometry.contentSize.height, container: geometry.containerSize,
-                   bottomInset: geometry.contentInsets.bottom, gap: Self.gap(geometry))
-        } action: { old, new in
-            bottomGap = new.gap
-            let viewportChanged = old.container != new.container || old.bottomInset != new.bottomInset
-            // 只是滚动了（偏移变了）：不用管。
-            guard viewportChanged || old.contentHeight != new.contentHeight else { return }
-            // 可见区变了（键盘、输入框长高、转屏）：变之前眼前就是底部的，接着跟——包括甩回底部、回弹还没停稳的。
-            // 要用变之前的读数：变之后量的带着键盘那一截，键盘的通知到的时候也已经是变之后了。
-            // 手指还按在记录上不算：那是拖动记录收键盘，人正在往上翻。
-            if viewportChanged, !fingerDown, old.gap <= Self.followTolerance {
-                followsTail = true
-                // 剩下的那点减速、回弹不再算用户的滚动：停下来时不重判。
-                userScrolling = false
-                lastSeenID = chat.items.last?.id
-            }
-            // 跟着，可见区变高变矮了（键盘起落、输入框长高；转屏连宽也变，走下面的补滚），这次排版却没落在最后一条上：
-            // `.sizeChanges` 的贴底只在变之前正好停在最底下、且排版那一刻已经跟着时才管用。差几点（Duo 上试的 20pt）、
-            // 或者这一趟才判定要跟的，记录都留在原地，被输入框和键盘盖住，等键盘动完才一下跳过去（2026-12-07 录屏第一段，
-            // Duo 上量到压进去 285pt、停 0.9 秒）。当场带着和键盘一样的动画滚到底，和输入框一起上去。
-            if viewportChanged, followsTail, new.gap > 1, old.container.width == new.container.width {
-                // 一趟只发起一次：输入框的边距跟着键盘做动画，可见区每帧都在变，每帧重新发起的话动画永远在起步。
-                // 键盘带的有「键盘动完」那一次补滚；输入框长高的、没赶上键盘通知的（键盘还在收就打开这一页）没有，
-                // 动画走完自己核一次。动画途中又变了也重新约一次：中间可能被新内容的补滚顶掉过。
-                pinToBottom(after: .milliseconds(450))
-                let now = ContinuousClock.now
-                if let catchUp, now - catchUp < .milliseconds(400) { return }
-                catchUp = now
-                withAnimation(MobileConsoleComposerDock.keyboardAnimation) { position.scrollTo(edge: .bottom) }
-                return
-            }
-            // 内容高、视口大小、底部垫的高度变了（新内容、图片、转屏、键盘）：跟着的时候补滚。
-            if followsTail, !keyboardMoving { pinToBottom() }
-        }
-        // 懒栈重估高度后一行都没排出来（白屏，重取一页、顶上掉了旧的时）：挪一下滚动位置让它排（`ConsoleBlankGuard`）。
-        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { [blankGuard] _, geometry in
-            blankGuard.track(geometry)
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in checkBlank() }
-        .onScrollPhaseChange { _, phase, context in
-            switch phase {
-            case .tracking, .interacting:
-                followsTail = false
-                userScrolling = true
-                fingerDown = true
-                pinning?.cancel()
-            case .idle:
-                fingerDown = false
-                // 只认用户拖完、甩完停下来的；键盘带着滚动位置动画、程序滚到底停下来时不改主意。
-                guard userScrolling else { return }
-                userScrolling = false
-                // 键盘还在动：可见区正在变，这时量的「离底多远」带着键盘那一截。键盘动完再看（`keyboardWillMove`）。
-                guard !keyboardMoving else { return }
-                followIfAtBottom(gap: Self.gap(context.geometry))
-            default:
-                fingerDown = false
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            keyboardWillMove(duration: note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double)
-        }
-        // 输入框挂在 safeAreaInset 里（不是键盘的 inputAccessoryView），用 `.interactively` 必须拖过整块输入区再滑进键盘
-        // 才收得掉，正常翻看记录收不掉；改为一拖动聊天记录就立即收起键盘。
-        .scrollDismissesKeyboard(.immediately)
-        .mKeepsScrollContentInSafeArea()
-        .onAppear {
-            lastSeenID = chat.items.last?.id
-            checkBlank()
-        }
-        .onChange(of: chat.items.last?.id) { _, last in
-            // 自己刚发的一条：不管翻到哪里都回到底部。
-            if chat.items.last?.role == .user { followsTail = true }
-            if followsTail {
-                lastSeenID = last
-                pinToBottom()
-            }
-        }
-        // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张（同 Mac）。
-        .overlay(alignment: .top) {
-            MobileConsolePendingCardsJump(items: chat.items, rows: visibleRows) { jump(to: $0) }
-        }
-        // 往上翻着时来了新的：底部给个「新消息 ↓」，点了回到底部、接着跟（同 Mac）。
-        .overlay(alignment: .bottom) {
-            let unseen = followsTail ? 0 : ConsoleUnseenMessages.count(in: chat.items, after: lastSeenID)
-            ZStack {
-                if unseen > 0 {
-                    MobileConsoleJumpPill(systemImage: "arrow.down", action: {
-                        followsTail = true
-                        lastSeenID = chat.items.last?.id
-                        pinToBottom()
-                    }) {
-                        Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
-                    }
-                    .padding(.bottom, 10)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            // 只给按钮的出现 / 消失加动画，别挂在整个滚动区上（会让贴底滚动也跟着动画，落不到底）。
-            .animation(.easeOut(duration: 0.15), value: unseen > 0)
-        }
-        .onDisappear {
-            pinning?.cancel()
-            keyboardSettle?.cancel()
-            blankGuard.cancel()
-        }
-    }
-
-    /// 键盘要动了：先别补滚（底边由 `.sizeChanges` 钉着），等它动完再看一眼。键盘连着动几次（候选栏出来、换输入法）
-    /// 从最后一次算起。
-    ///
-    /// 这一趟跟不跟，在可见区变的那一刻按变之前的位置定（见上面的 `onScrollGeometryChange`）。
-    private func keyboardWillMove(duration: Double?) {
-        keyboardMoving = true
-        pinning?.cancel()
-        keyboardSettle?.cancel()
-        let wait = max(duration ?? 0.25, 0.25) + 0.1
-        keyboardSettle = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(wait))
-            guard !Task.isCancelled else { return }
-            keyboardMoving = false
-            if followsTail {
-                pinToBottom()
-            } else if !userScrolling {
-                // 没跟着，可键盘动完之后眼前是底部（拖动记录收了键盘，可见区变高，剩下的那截全露出来了）：接着跟。
-                // 手还在滚的留给停下来那一刻判。
-                followIfAtBottom(gap: bottomGap)
+        .sheet(item: $editing) { item in
+            MobileConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
+                Task { await chat.edit(item: item, text: text) }
             }
         }
     }
 
-    /// 有消息却一行都没排出来（懒栈重估高度后）：挪一下滚动位置让它排，跟着底部的再回到底边。
-    /// 手指按着的不管：一拖它自己就排了。
-    private func checkBlank() {
-        blankGuard.contentChanged(
-            isBlank: { [blankGuard] in !fingerDown && !chat.items.isEmpty && !blankGuard.hasRows },
-            nudge: { position.scrollTo(y: $0) },
-            settle: { y in
-                if followsTail { position.scrollTo(edge: .bottom) } else { position.scrollTo(y: y) }
-            })
-    }
-
-    /// 停稳之后按「离底多远」定跟不跟。
-    private func followIfAtBottom(gap: CGFloat) {
-        followsTail = gap <= Self.followTolerance
-        if followsTail {
-            lastSeenID = chat.items.last?.id
-            pinToBottom()
-        }
-    }
-
-    private struct Layout: Equatable {
-        var contentHeight: CGFloat
-        var container: CGSize
-        var bottomInset: CGFloat
-        /// 内容底边离可见区底边多远（`gap(_:)`）。
-        var gap: CGFloat
-    }
-
-    /// 内容底边离可见区底边多远。`containerSize` 是已经扣掉底部垫的那一截（输入区、键盘）之后的可见区，不能再把
-    /// `contentInsets.bottom` 加回来：加了的话在底部也算成垫的高度（真机 105pt），超过 `followTolerance`，用户滚过一次
-    /// 之后停下来永远判成「没在底部」，之后弹键盘、来新消息都不跟（2026-12-04 用户报，Duo 上量的）。
-    private static func gap(_ geometry: ScrollGeometry) -> CGFloat {
-        geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
-    }
-
-    /// 跳到一张卡片，顶边对齐视口顶边。落下后那张还不在视口里（懒栈估的行高不准）就再跳一次。
-    private func jump(to id: String) {
-        followsTail = false
-        pinning?.cancel()
-        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: id, anchor: .top) }
-        pinning = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, !visibleRows.ids.contains(id) else { return }
-            position.scrollTo(id: id, anchor: .top)
-        }
-    }
-
-    /// 滚到底。懒栈按估计的行高排，从远处一步跳过去常常差一截，排好之后再量：不在底部就再滚，直到落准或者用户接手。
-    private func pinToBottom(after delay: Duration = .zero) {
-        pinning?.cancel()
-        pinning = Task { @MainActor in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            for _ in 0 ..< 8 {
-                guard followsTail, !keyboardMoving, !Task.isCancelled else { return }
-                // 已经在底部就不滚（滚动视图自己钉着底边，多滚一次只会和它抢）。
-                if abs(bottomGap) <= 1 { return }
-                position.scrollTo(edge: .bottom)
-                try? await Task.sleep(for: .milliseconds(50))
-                if abs(bottomGap) <= 1 { return }
+    @ViewBuilder private var emptyState: some View {
+        if chat.isLoading {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+        } else {
+            VStack(spacing: 6) {
+                Text("在这里和控制台里的 Claude 对话").font(M.sans(15, weight: .medium)).foregroundStyle(M.text2)
+                Text("计划、提醒和需要你确认的操作也会出现在这里。", comment: "iOS 控制台空聊天的说明")
+                    .font(M.sans(13)).foregroundStyle(M.text3)
             }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 60)
         }
+    }
+}
+
+/// 界面每次重算时拿同一份 `ConsoleChatFeed`；换了控制台才换一份。
+@MainActor
+final class MobileConsoleFeedCache {
+    private var feed: ConsoleChatFeed?
+    private weak var chat: ConsoleRemoteChat?
+
+    func feed(for chat: ConsoleRemoteChat) -> ConsoleChatFeed {
+        if let feed, self.chat === chat { return feed }
+        let feed = ConsoleChatFeed(items: { [weak chat] in chat?.items ?? [] },
+                                   hasEarlier: { [weak chat] in chat?.hasEarlier ?? false })
+        self.feed = feed
+        self.chat = chat
+        return feed
     }
 }
 
 /// 顶部的「↑ 待你处理：N」（同 Mac 的 `ConsolePendingCardsJump`）。只有它读看得见的行。
 private struct MobileConsolePendingCardsJump: View {
-    let items: [ConsoleChatItem]
-    let rows: ConsoleVisibleRows
+    let feed: ConsoleChatFeed
     let jump: (String) -> Void
 
     var body: some View {
-        let above = ConsolePendingCards.above(in: items, visible: rows.ids)
+        let above = feed.pendingAbove
         ZStack {
             if let nearest = above.first {
                 MobileConsoleJumpPill(systemImage: "arrow.up", trailingIcon: false, action: { jump(nearest) }) {
@@ -597,57 +414,36 @@ private struct MobileConsoleJumpPill<Label: View>: View {
     }
 }
 
-/// 一条记录。
-private struct MobileConsoleItemView: View {
-    let item: ConsoleChatItem
-    let chat: ConsoleRemoteChat
+// MARK: - 嵌在聊天文档里的几样
 
-    var body: some View {
-        switch item.kind {
-        case .plan: MobileConsolePlanCard(item: item, chat: chat)
-        case .permission: MobileConsolePermission(item: item, chat: chat)
-        case .status:
-            Text(verbatim: item.text)
-                .font(M.sans(12.5)).foregroundStyle(M.text4)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-        case .message, .notify:
-            if item.role == .user { userBubble } else { claudeMessage }
+/// 嵌在 iOS 控制台聊天文档里的几样（`ConsoleChatFeed.Slot`）：计划卡片、没答的权限请求、附件、你的消息下面那一行。
+enum MobileConsoleSlots {
+    @MainActor
+    static func content(_ slot: ConsoleChatFeed.Slot, item: ConsoleChatItem, chat: ConsoleRemoteChat) -> AnyView {
+        switch slot {
+        case .plan:
+            return AnyView(MobileConsolePlanCard(item: item, chat: chat).padding(.vertical, 2))
+        case .permission:
+            return AnyView(MobileConsolePermission(item: item, chat: chat).padding(.vertical, 2))
+        case .attachments:
+            return AnyView(MobileConsoleAttachments(attachments: item.attachments, chat: chat,
+                                                    alignment: item.role == .user ? .trailing : .leading)
+                .frame(maxWidth: .infinity, alignment: item.role == .user ? .trailing : .leading))
+        case .footer:
+            return AnyView(MobileConsoleUserFooter(item: item, chat: chat))
         }
-    }
-
-    private var userBubble: some View {
-        MobileConsoleUserMessage(item: item, chat: chat)
-    }
-
-    private var claudeMessage: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: item.kind == .notify ? "bell" : "sparkles").font(.system(size: 11))
-                Text(item.kind == .notify ? String(localized: "Claude 提醒", comment: "控制台聊天：主动提醒的标签")
-                                          : String(localized: "Claude", comment: "控制台聊天：回复者"))
-                Text(item.date, style: .time).foregroundStyle(M.text4)
-            }
-            .font(M.sans(12.5)).foregroundStyle(item.kind == .notify ? M.warning : M.text3)
-            if !item.text.isEmpty {
-                AgentTranscriptMarkdown(text: item.text)
-                    .agentTranscriptCopyMenu { item.text }
-            }
-            MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// 用户自己的一条消息：长按菜单里有拷贝、编辑、撤回。撤回了的只剩一行说明。
-private struct MobileConsoleUserMessage: View {
+/// 你的消息下面那一行（气泡是文档里的字）：排着时的「插进这一轮」「打断」、回执、已编辑、时间。撤回了的只剩一行说明。
+/// 只有附件、没有文字的消息，长按菜单挂在这一行（拷贝文字、编辑、撤回同气泡上的）。
+private struct MobileConsoleUserFooter: View {
     let item: ConsoleChatItem
     let chat: ConsoleRemoteChat
     @State private var editing = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 48)
+        VStack(alignment: .trailing, spacing: 6) {
             if item.recalled == true {
                 HStack(spacing: 4) {
                     Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true))
@@ -657,64 +453,49 @@ private struct MobileConsoleUserMessage: View {
                 .font(M.sans(12.5)).foregroundStyle(M.text4)
                 .multilineTextAlignment(.trailing)
             } else {
-                bubble
+                if item.isQueued {
+                    // 排着的时候一直显示：要不要插进这一轮、打断，正是这时候决定。
+                    // 能不能按由 Mac 算好写在记录上（`steerable` / `interruptible`）；旧版 Mac 不写，照旧都能按，做不成时它回原因。
+                    HStack(spacing: 14) {
+                        if item.attachments.isEmpty {
+                            Button(ConsoleCopy.steerMessage) { Task { await chat.steer(item: item) } }
+                                .accessibilityHint(ConsoleCopy.steerHelp)
+                                .disabled(item.steerable == false)
+                                .opacity(item.steerable == false ? 0.4 : 1)
+                        }
+                        Button(ConsoleCopy.interruptMessage) { Task { await chat.interrupt(item: item) } }
+                            .accessibilityHint(ConsoleCopy.interruptHelp)
+                            .disabled(item.interruptible == false)
+                            .opacity(item.interruptible == false ? 0.4 : 1)
+                    }
+                    .font(M.sans(13, weight: .medium)).foregroundStyle(M.accent)
+                    .buttonStyle(.plain)
+                }
+                HStack(spacing: 4) {
+                    if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
+                                                           steered: item.steered, leftInTerminal: item.leftInTerminal,
+                                                           dropped: item.dropped) {
+                        HStack(spacing: 3) {
+                            Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
+                            if delivery.showsText { Text(delivery.text) }
+                        }
+                        .foregroundStyle(delivery.tone == .warning ? M.warning : M.text4)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(delivery.text)
+                        Text(verbatim: "·")
+                    }
+                    if item.edited == true {
+                        Text(ConsoleCopy.edited)
+                            .accessibilityHint(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
+                        Text(verbatim: "·")
+                    }
+                    Text(item.date, style: .time)
+                }
+                .font(M.sans(11.5)).foregroundStyle(M.text4)
+                .modifier(MobileConsoleAttachmentOnlyMenu(enabled: item.text.isEmpty) { menu })
             }
         }
-    }
-
-    private var bubble: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            if !item.text.isEmpty {
-                Text(verbatim: item.text)
-                    .font(M.sans(16)).lineSpacing(3).foregroundStyle(M.text)
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 14)
-                    .background(M.fillSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .mContextMenu(preview: RoundedRectangle(cornerRadius: 16, style: .continuous)) { menu }
-            }
-            MobileConsoleAttachments(attachments: item.attachments, chat: chat, alignment: .trailing)
-            if item.isQueued {
-                // 排着的时候一直显示：要不要插进这一轮、打断，正是这时候决定。
-                // 能不能按由 Mac 算好写在记录上（`steerable` / `interruptible`）；旧版 Mac 不写，照旧都能按，做不成时它回原因。
-                HStack(spacing: 14) {
-                    if item.attachments.isEmpty {
-                        Button(ConsoleCopy.steerMessage) { Task { await chat.steer(item: item) } }
-                            .accessibilityHint(ConsoleCopy.steerHelp)
-                            .disabled(item.steerable == false)
-                            .opacity(item.steerable == false ? 0.4 : 1)
-                    }
-                    Button(ConsoleCopy.interruptMessage) { Task { await chat.interrupt(item: item) } }
-                        .accessibilityHint(ConsoleCopy.interruptHelp)
-                        .disabled(item.interruptible == false)
-                        .opacity(item.interruptible == false ? 0.4 : 1)
-                }
-                .font(M.sans(13, weight: .medium)).foregroundStyle(M.accent)
-                .buttonStyle(.plain)
-            }
-            HStack(spacing: 4) {
-                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
-                                                       steered: item.steered, leftInTerminal: item.leftInTerminal,
-                                                       dropped: item.dropped) {
-                    HStack(spacing: 3) {
-                        Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
-                        if delivery.showsText { Text(delivery.text) }
-                    }
-                    .foregroundStyle(delivery.tone == .warning ? M.warning : M.text4)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(delivery.text)
-                    Text(verbatim: "·")
-                }
-                if item.edited == true {
-                    Text(ConsoleCopy.edited)
-                        .accessibilityHint(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
-                    Text(verbatim: "·")
-                }
-                Text(item.date, style: .time)
-            }
-            .font(M.sans(11.5)).foregroundStyle(M.text4)
-            .modifier(MobileConsoleAttachmentOnlyMenu(enabled: item.text.isEmpty) { menu })
-        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .sheet(isPresented: $editing) {
             MobileConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
                 Task { await chat.edit(item: item, text: text) }
@@ -723,11 +504,6 @@ private struct MobileConsoleUserMessage: View {
     }
 
     @ViewBuilder private var menu: some View {
-        if !item.text.isEmpty {
-            Button { AgentHistoryPasteboard.copy(item.text) } label: {
-                Label("拷贝文字", systemImage: "doc.on.doc")
-            }
-        }
         if ConsoleRemoteChat.isRevisable(item) {
             Button { editing = true } label: {
                 Label(ConsoleCopy.editMessage, systemImage: "pencil")

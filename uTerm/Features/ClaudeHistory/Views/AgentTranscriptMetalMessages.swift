@@ -36,8 +36,10 @@ struct AgentTranscriptMetalMessages: View {
                                               focusGeneration: transcript.focusGeneration,
                                               style: style, control: control, onOpenSubagent: onOpenSubagent)
                 #if os(iOS)
-                // 字滚到 Home 条下面（同之前的 SwiftUI 列表），不在底下空一截；视图自己按安全区留出最后一行的位置。
-                .ignoresSafeArea(.container, edges: .bottom)
+                // 会话记录：字滚到 Home 条下面（同之前的 SwiftUI 列表），不在底下空一截；视图自己按安全区留出最后一行的位置。
+                // 聊天不这样：底下是输入区（`safeAreaInset` / `safeAreaBar`），它的高度不会变成这个视图的安全区，
+                // 铺到它下面最后几条就被输入区盖住；视图摆在输入区上面，输入区、键盘一变视图跟着变高变矮（停在底上的留在底上）。
+                .ignoresSafeArea(.container, edges: transcript.keepsEndOnResize ? [] : .bottom)
                 #endif
             // 胶囊在安全区里面。
             if transcript.hasNewBelow {
@@ -175,8 +177,15 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 view.slotSource = transcript.slotSource
                 view.keepsEndOnResize = transcript.keepsEndOnResize
                 view.onVisibleRange = transcript.reportsVisibleRows ? { [weak self] range in self?.visibleRangeChanged(range) } : nil
+                view.followTolerance = transcript.followTolerance
+                // 聊天才这样（会话记录从命中处打开、往后一页页读时不能被拉到底）。
+                view.isFollowingEnd = transcript.keepsEndOnResize ? { [weak transcript] in transcript?.followsTail ?? false } : { false }
                 #if os(iOS)
-                view.keyboardDismissMode = transcript.dismissesKeyboardOnDrag ? .interactive : .none
+                switch transcript.keyboardDismissOnDrag {
+                case .never: view.keyboardDismissMode = .none
+                case .interactively: view.keyboardDismissMode = .interactive
+                case .immediately: view.keyboardDismissMode = .onDrag
+                }
                 #endif
                 slotVersions = [:]
             }

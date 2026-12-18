@@ -269325,6 +269325,7 @@
     },
     "新消息" : {
       "comment" : "控制台聊天：往上翻着时来了新消息，点了回到底部",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

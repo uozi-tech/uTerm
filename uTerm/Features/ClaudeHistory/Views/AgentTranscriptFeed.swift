@@ -45,8 +45,11 @@ protocol AgentTranscriptFeed: AnyObject {
     var showsEmptyNote: Bool { get }
     /// 视口变矮（输入区上面多了排队的一条）时停在底上的留在底上（聊天）。
     var keepsEndOnResize: Bool { get }
-    /// 手机上往下拖着滚时键盘跟着手指收下去（聊天，同之前 `scrollDismissesKeyboard(.interactively)`）。
-    var dismissesKeyboardOnDrag: Bool { get }
+    /// 手机上拖着滚时键盘怎么收（Agent：跟着手指收，同之前 `scrollDismissesKeyboard(.interactively)`；控制台：一拖就收，
+    /// 同之前的 `.immediately`）。
+    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { get }
+    /// 用户自己滚、停下来时离底边多近还算「在底上」（控制台放宽，见 `ConsoleChatFeed.followTolerance`）。
+    var followTolerance: CGFloat { get }
     /// 读完了的文档最后垫一点（`AgentTranscriptArt.Kind.spacer`）：最后一条消息的那一块只是它自己，按块算的框
     /// （聊天：气泡）才对得上。会话记录不垫（画面不变）。
     var endsWithSpacer: Bool { get }
@@ -74,7 +77,8 @@ protocol AgentTranscriptFeed: AnyObject {
 extension AgentTranscriptFeed {
     var showsEmptyNote: Bool { true }
     var keepsEndOnResize: Bool { false }
-    var dismissesKeyboardOnDrag: Bool { false }
+    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .never }
+    var followTolerance: CGFloat { 4 }
     var endsWithSpacer: Bool { false }
     var reportsVisibleRows: Bool { false }
     func visibleRowsChanged(_ rowIDs: [String]) {}
@@ -98,4 +102,9 @@ extension AgentTranscriptFeed {
 
 extension AgentTranscriptModel: AgentTranscriptFeed {
     var subagentCount: Int { subagentLinks.count }
+}
+
+/// 手机上拖着滚时键盘怎么收（`AgentTranscriptFeed.keyboardDismissOnDrag`）。
+nonisolated enum AgentTranscriptKeyboardDismiss: Sendable {
+    case never, interactively, immediately
 }

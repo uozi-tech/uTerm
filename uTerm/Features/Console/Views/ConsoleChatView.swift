@@ -85,6 +85,8 @@ struct ConsoleChatView: View {
     /// 原生视图（槽）。跟着末尾、「有新消息」归文档的协调器（停在底部时新来的跟到底，往上翻着不动，自己发的到底）。
     private var feed: ConsoleChatFeed {
         let feed = chatFeed ?? feeds.feed(for: hub)
+        // 停下来时离底边这么近算在底上（原来的 `AgentScrollPolicy.bottomTolerance`）。
+        feed.followTolerance = 96
         feed.slotContent = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
         return feed
     }

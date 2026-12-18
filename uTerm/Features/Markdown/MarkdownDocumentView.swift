@@ -142,6 +142,11 @@ class MarkdownDocumentView: NSView {
     /// 页面变高时停在底上的跟着到底（行内图要了尺寸、接上了新消息、排准了估高的部分）。从命中处打开、后面还没读完时关着：
     /// 往后读了一页不把视口拽到底。
     var keepsEndOnGrowth = true
+    /// 用户自己滚、停下来时离底边多近还算「在底上」（接着跟、视口变了留在底上）。默认 4（会话记录、Agent）。
+    var followTolerance: CGFloat = 4
+    /// 用处此刻跟着末尾（没被用户往上翻走）：视口变了、内容变高了也留在底上，哪怕程序、系统的滚动刚把它带离了底边
+    /// （键盘收起时系统带着滚上去一截）。
+    var isFollowingEnd: () -> Bool = { false }
     /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧留在原来的滚动位置）。
     var keepsEndOnResize = false
     /// 这份文档的第一帧在主线程上画完的时刻（`CACurrentMediaTime`），探针量打开耗时用。换文档清零。
@@ -429,6 +434,12 @@ class MarkdownDocumentView: NSView {
         return scrollY >= page.frame.maxY - visibleHeight - 4
     }
 
+    /// 离底边不超过 `followTolerance`：用户停在这里算「在底上」，接着跟。
+    var isNearEnd: Bool {
+        guard hasDocument else { return true }
+        return scrollY >= page.frame.maxY - visibleHeight - max(followTolerance, 4)
+    }
+
     // MARK: 排版与画帧
 
     private var scrollY: CGFloat { scrollView.contentView.bounds.origin.y }
@@ -454,7 +465,7 @@ class MarkdownDocumentView: NSView {
         updateLiveSlots()
         // 用户在滚（滚轮和触控板的惯性都会来滚轮事件，拖滚动条在 live scroll 里）：报一次到没到底。
         if hasDocument, !isScrollingItself, isLiveScrolling || CACurrentMediaTime() - lastWheel < 0.3 {
-            onUserScroll?(isAtEnd)
+            onUserScroll?(isNearEnd)
         }
     }
 
@@ -466,7 +477,7 @@ class MarkdownDocumentView: NSView {
 
     @objc private func userDidScroll() {
         isLiveScrolling = false
-        if hasDocument { onUserScroll?(isAtEnd) }
+        if hasDocument { onUserScroll?(isNearEnd) }
     }
 
     private func setNeedsDraw() {
@@ -479,12 +490,13 @@ class MarkdownDocumentView: NSView {
         let area = core.pageArea
         let frame = NSRect(x: 0, y: area.top, width: bounds.width, height: max(area.height, visibleHeight, 1))
         guard page.frame != frame else { return }
-        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && isAtEnd
+        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && (isNearEnd || isFollowingEnd())
         page.frame = frame
         page.setBoundsOrigin(frame.origin)
         placeCanvas()
         placeMark()
-        if wasAtEnd, !isAtEnd {
+        // 停在底上（或用处正跟着末尾）的留在底上：差一点（2pt）也补，原来只在超出 `isAtEnd` 的 4pt 时才补。
+        if wasAtEnd, abs(scrollY - clamped(frame.maxY - visibleHeight)) > 0.5 {
             isScrollingItself = true
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(frame.maxY - visibleHeight)))
             scrollView.reflectScrolledClipView(scrollView.contentView)
@@ -506,7 +518,7 @@ class MarkdownDocumentView: NSView {
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
         // 视口变矮、变高时停在底上的留在底上（聊天：输入区上面多了一条排队的、输入框长高了）。按变之前的视口高判。
         let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero
-            && scrollY >= page.frame.maxY - laidOutSize.height - 4
+            && (scrollY >= page.frame.maxY - laidOutSize.height - max(followTolerance, 4) || isFollowingEnd())
         laidOutSize = bounds.size
         laidOutScale = scale
         if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {

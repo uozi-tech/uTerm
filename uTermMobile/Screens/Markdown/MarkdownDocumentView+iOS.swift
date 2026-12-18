@@ -109,6 +109,13 @@ class MarkdownDocumentView: UIView {
         set { scrollView.keyboardDismissMode = newValue }
     }
     var keepsEndOnGrowth = true
+    /// 用户自己滚、停下来时离底边多近还算「在底上」（接着跟、视口变了留在底上）。默认 4（会话记录、Agent）。
+    var followTolerance: CGFloat = 4
+    /// 用处此刻跟着末尾（没被用户往上翻走）：视口变了、内容变高了也留在底上，哪怕程序、系统的滚动刚把它带离了底边
+    /// （键盘收起时系统带着滚上去一截）。
+    var isFollowingEnd: () -> Bool = { false }
+    /// 手指正拖着：用户接手了，这期间重排不按「跟着末尾」拉回底边（停下时再报 `onUserScroll`）。
+    private var isDragging = false
     /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧）。
     var keepsEndOnResize = false
     var pasteboard: UIPasteboard = .general
@@ -374,6 +381,12 @@ class MarkdownDocumentView: UIView {
         return scrollY >= pageTop + max(pageHeight, visibleHeight) - visibleHeight - 4
     }
 
+    /// 离底边不超过 `followTolerance`：用户停在这里算「在底上」，接着跟（控制台带了一下、甩回底部还没停稳）。
+    var isNearEnd: Bool {
+        guard hasDocument else { return true }
+        return scrollY >= pageTop + max(pageHeight, visibleHeight) - visibleHeight - max(followTolerance, 4)
+    }
+
     // MARK: 排版与画帧
 
     private var scrollY: CGFloat { scrollView.contentOffset.y }
@@ -427,7 +440,7 @@ class MarkdownDocumentView: UIView {
         let top = area.top, height = area.height
         guard top != pageTop || height != pageHeight || scrollView.contentSize.width != bounds.width
             || laidOutBottomInset != bottomInset else { return }
-        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && isAtEnd
+        let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && (isNearEnd || (!isDragging && isFollowingEnd()))
         pageTop = top
         pageHeight = height
         laidOutBottomInset = bottomInset
@@ -439,7 +452,8 @@ class MarkdownDocumentView: UIView {
         isScrollingItself = false
         placeCanvas()
         placeMark()
-        if wasAtEnd, !isAtEnd {
+        // 停在底上（或用处正跟着末尾）的留在底上：差一点（2pt）也补，原来只在超出 `isAtEnd` 的 4pt 时才补。
+        if wasAtEnd, abs(scrollY - (top + max(height, visibleHeight) - visibleHeight)) > 0.5 {
             scroll(to: top + height - visibleHeight)
             setNeedsDraw()
         }
@@ -457,7 +471,8 @@ class MarkdownDocumentView: UIView {
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
         // 视口变矮、变高时停在底上的留在底上（同 Mac）。按变之前的视口高判。
         let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero
-            && scrollY >= pageTop + max(pageHeight, laidOutSize.height) - laidOutSize.height - 4
+            && (scrollY >= pageTop + max(pageHeight, laidOutSize.height) - laidOutSize.height - max(followTolerance, 4)
+                || (!isDragging && isFollowingEnd()))
         laidOutSize = bounds.size
         laidOutScale = scale
         if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {
@@ -877,21 +892,23 @@ extension MarkdownDocumentView: UIScrollViewDelegate {
         updateLiveSlots()
         codeCopy.hide()
         if hasDocument, !isScrollingItself, scrollView.isTracking || scrollView.isDecelerating {
-            onUserScroll?(isAtEnd)
+            onUserScroll?(isNearEnd)
         }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         userScrolled = true
+        isDragging = true
         centeredRange = nil
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate, hasDocument { onUserScroll?(isAtEnd) }
+        isDragging = false
+        if !decelerate, hasDocument { onUserScroll?(isNearEnd) }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        if hasDocument { onUserScroll?(isAtEnd) }
+        if hasDocument { onUserScroll?(isNearEnd) }
     }
 }
 

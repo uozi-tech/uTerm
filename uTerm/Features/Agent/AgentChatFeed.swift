@@ -226,7 +226,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
     var showsEmptyNote: Bool { false }
     var keepsEndOnResize: Bool { true }
     var endsWithSpacer: Bool { true }
-    var dismissesKeyboardOnDrag: Bool { true }
+    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .interactively }
     func loadEarlier() async {}
     func loadLater() async {}
     func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }

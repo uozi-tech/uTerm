@@ -226,7 +226,11 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     var showsEmptyNote: Bool { false }
     var keepsEndOnResize: Bool { true }
     var endsWithSpacer: Bool { true }
-    var dismissesKeyboardOnDrag: Bool { true }
+    /// 拖动记录一拖就收键盘（同原来 iOS 控制台的 `.immediately`：输入框挂在 safeAreaInset 里，跟着手指收要拖过整块
+    /// 输入区再滑进键盘才收得掉）。
+    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .immediately }
+    /// 停下来时离底边这么近算「在底上」，接着跟（iOS 原来的 `followTolerance` 40；Mac 由视图设成原来的 96）。
+    @ObservationIgnored var followTolerance: CGFloat = 40
     var reportsVisibleRows: Bool { true }
     func loadEarlier() async {}
     func loadLater() async {}

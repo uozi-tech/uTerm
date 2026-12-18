@@ -370,9 +370,10 @@ final class MobileConsoleScrollTests: XCTestCase {
         defer { window.isHidden = true }
         _ = try await settledGap(window)
         let scroll = try scrollView(in: window)
-        // 用户拖动往上翻（走真的拖动相位：程序设 contentOffset 不算用户在滚）。
-        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y - 3000), animated: false)
+        // 用户拖动往上翻（走真的拖动相位：程序设 contentOffset 不算用户在滚）。先开始拖、再挪、再松手（同真的拖动的先后：
+        // 挪动之前用户已经接手，挪动中重排了也不再被当成跟着底部拉回去）。
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y - 3000), animated: false)
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
         try? await Task.sleep(for: .milliseconds(300))
         let before = scroll.contentOffset.y

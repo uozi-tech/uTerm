@@ -18,3 +18,14 @@ extension MarkdownDocumentStyle.ChatPreset {
                            surface: UIColor(M.surface)))
     }
 }
+
+extension MarkdownDocumentStyle {
+    /// iOS 控制台的聊天（`MobileConsoleTranscript`）：同 Code 标签页的会话记录（`.transcript`：正文跟着「文字大小」、两边 16），
+    /// 底色是控制台这一页的 `M.bg`，你的消息的气泡同原来的 `M.fillSoft`。
+    static var consoleMobile: MarkdownDocumentStyle {
+        var style = MarkdownDocumentStyle.transcript
+        style.colors.bubble = UIColor(M.fillSoft)
+        style.colors.surface = UIColor(M.bg)
+        return style
+    }
+}
