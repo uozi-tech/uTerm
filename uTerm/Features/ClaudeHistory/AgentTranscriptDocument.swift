@@ -34,6 +34,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var codeBubbleWidth: @Sendable (String) -> Int = { _ in 0 }
         /// 读屏念你说的话之前的那个称呼。
         var you: String = "你"
+        /// 每段回答上面那一行说话人（聊天：「Agent」，宿主画的行内图，替代文字空的、选字拷不走）；空 = 没有（会话记录）。
+        var assistantSpeaker: String = ""
 
         /// 测试与没有界面语言要求的地方：中文原文。
         static let plain = Labels(
@@ -119,12 +121,14 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     private(set) var expanded: Set<String>
     /// 键 → 用到它的那一行（第几行）。
     private var keyRows: [String: Int]
+    /// 每一行用到的键（换掉一行时把它的键摘掉）。
+    private var rowKeys: [[String]]
     /// 文档里的行内图：编号（`uterm-art:` 后面那段）→ 画什么。收起再展开留着旧的，编号由内容算出、同样的图同一个编号。
     private(set) var art: [String: AgentTranscriptArt]
-    private let rows: [AgentTranscriptLayout.Row]
+    private var rows: [AgentTranscriptLayout.Row]
     private let labels: Labels
     /// 派子代理的调用（条目 ID）→ 入口上的第二句（类型 · 大小）。有的才画入口（`AgentHistoryModel.subagentLink`）。
-    private let subagents: [String: String]
+    let subagents: [String: String]
 
     /// `subagents`：派子代理的调用（条目 ID）→ 入口上的第二句（类型 · 大小，可以是空串）。
     init(rows: [AgentTranscriptLayout.Row], expanded: Set<String> = [], labels: Labels = .plain,
@@ -138,6 +142,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         parts = []
         parts.reserveCapacity(rows.count)
         keyRows = [:]
+        rowKeys = []
+        rowKeys.reserveCapacity(rows.count)
         art = [:]
         itemSpans = [:]
         spoken = []
@@ -201,9 +207,53 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         return "![\(Markup.escaped(edge.plainText))](\(Self.artScheme):\(edge.id))\n\n"
     }
 
+    /// 换了几行（接上了新消息、流式多了字、一条换了样子）：从第一处不同的那一行起重写到最后一行，前面的不动。
+    /// 返回要换掉的那一段和从第几行起变的；没变返回 nil。顶上、底下那一行不动（另走 `setEdges`）。
+    /// 一篇几千行、只有末尾那一条在长时，花的时间跟着末尾那一条走，不跟着整篇（流式）。
+    /// `unchangedBefore`：调用方知道前面这么多行没变（`AgentTranscriptLayout.updated`），从这里起比。
+    mutating func update(rows newRows: [AgentTranscriptLayout.Row], unchangedBefore: Int = 0)
+        -> (edit: Edit, firstRow: Int)? {
+        let common = min(rows.count, newRows.count)
+        var first = min(unchangedBefore, common)
+        while first < common, rows[first] == newRows[first] { first += 1 }
+        guard first < rows.count || first < newRows.count else { return nil }
+        let start = topBytes + starts[first]
+        let end = topBytes + (starts.last ?? 0)
+        // 摘掉旧行的键、读屏项、消息位置。
+        for index in first..<rows.count {
+            for key in rowKeys[index] where keyRows[key] == index { keyRows[key] = nil }
+            switch rows[index].entry {
+            case .item(let item): itemSpans[item.id] = nil
+            case .tools(let group): for item in group.items { itemSpans[item.id] = nil }
+            }
+        }
+        rows.removeSubrange(first...)
+        rows.append(contentsOf: newRows[first...])
+        rowIDs.removeSubrange(first...)
+        rowIDs.append(contentsOf: newRows[first...].map(\.id))
+        parts.removeSubrange(first...)
+        spoken.removeSubrange(first...)
+        rowKeys.removeSubrange(first...)
+        starts.removeSubrange((first + 1)...)
+        var text = ""
+        var total = starts[first]
+        for index in first..<rows.count {
+            var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
+            writer.write(rows[index])
+            let part = writer.text + "\n\n"
+            parts.append(part)
+            text += part
+            total += part.utf8.count
+            starts.append(total)
+            noteRow(index, writer: writer)
+        }
+        return (Edit(start: start, end: end, text: text), first)
+    }
+
     /// 记下第几行写出来的键、行内图、每条消息的位置。
     private mutating func noteRow(_ index: Int, writer: Writer) {
         for key in writer.keys { keyRows[key] = index }
+        if index < rowKeys.count { rowKeys[index] = writer.keys } else { rowKeys.append(writer.keys) }
         if index < spoken.count { spoken[index] = writer.spoken } else { spoken.append(writer.spoken) }
         art.merge(writer.art) { old, _ in old }
         switch rows[index].entry {
@@ -383,6 +433,9 @@ private nonisolated struct Writer {
             speak(value, label: labels.you, isMarkdown: true)
         case .assistantText(let value):
             text = Markup.closingFences(value)
+            if !labels.assistantSpeaker.isEmpty {
+                text = picture(AgentTranscriptArt(kind: .speaker, symbol: "sparkles", title: labels.assistantSpeaker)) + "\n\n" + text
+            }
             speak(value, isMarkdown: true)
         case .command(let command):
             // 同现在的记录：放进你说的话那种气泡，等宽字。一行的是行内代码、贴身宽；几行的是代码块、一栏宽。
@@ -421,6 +474,8 @@ private nonisolated struct Writer {
             text = picture(AgentTranscriptArt(symbol: "exclamationmark.circle", title: labels.oversized(bytes), isNote: true))
         case .usage:
             text = ""
+        case .slot(let id):
+            text = MarkdownDocumentSlot.markdown(id: id)
         }
     }
 
@@ -436,7 +491,8 @@ private nonisolated struct Writer {
             let expandable = !shown.detail.isEmpty || result != nil
             var line = disclosure(key: expandable ? key : nil, symbol: AgentToolSymbol.systemImage(for: call.name),
                                   title: shown.label, subtitle: shown.target, subtitleIsCode: shown.targetIsCode,
-                                  isError: call.result?.isError == true)
+                                  isError: call.result?.isError == true, errorLabel: call.errorLabel, note: call.note ?? "",
+                                  isMuted: call.isSkipped)
             if expandable, isOpen {
                 if let checklist = shown.checklist {
                     // 计划画成清单：一步一行，做完的打勾、正在做的点亮、没做的空圈。
@@ -515,14 +571,15 @@ private nonisolated struct Writer {
     /// 一行（可展开的话点了展开）：宿主画的行内图。`key` 为 nil = 不能展开。
     private mutating func disclosure(key: String?, symbol: String, title: String, subtitle: String, subtitleIsCode: Bool,
                                      isError: Bool = false, keepsSubtitleWhenOpen: Bool = false,
-                                     mirrorsIcon: Bool = false) -> String {
+                                     mirrorsIcon: Bool = false, errorLabel: String? = nil, note: String = "",
+                                     isMuted: Bool = false) -> String {
         if let key { keys.append(key) }
         let isOpen = key.map(expanded.contains) ?? false
         return picture(AgentTranscriptArt(
             symbol: symbol, title: title,
             subtitle: isOpen && !keepsSubtitleWhenOpen ? "" : Markup.oneLine(subtitle),
             subtitleIsCode: subtitleIsCode, isError: isError, key: key, isOpen: isOpen, mirrorsIcon: mirrorsIcon,
-            failedLabel: isError ? labels.failed : ""))
+            failedLabel: isError ? errorLabel ?? labels.failed : "", note: note, isMuted: isMuted))
     }
 
     /// 一张行内图：替代文字是这一行的字（选中拷贝时拷出来的就是它）。
@@ -551,6 +608,8 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         /// 记录最上、最下那一行，居中：`subtitle` 是一句警示（出错），`title` 是一个按钮（可点：`key`），
         /// `isNote` 的标题是一句淡字（没有可显示的消息）；标题空、不是淡字 = 读取中（一个省略号）。
         case edge
+        /// 一段回答上面的说话人（聊天：头像加「Agent」）：只是标签，替代文字是空的，选字拷不走、读屏不念。
+        case speaker
     }
 
     var kind: Kind = .line
@@ -569,12 +628,16 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
     var isNote = false
     /// 出错的胶囊上的字。
     var failedLabel: String = ""
+    /// 行尾的一句淡字（聊天：「AI 已批准」「已跳过」）。
+    var note: String = ""
+    /// 跳过了的：字淡一档、摘要划掉。
+    var isMuted = false
 
     var isExpandable: Bool { key != nil }
 
     init(kind: Kind = .line, symbol: String, title: String, subtitle: String = "", subtitleIsCode: Bool = false,
          isError: Bool = false, key: String? = nil, isOpen: Bool = false, mirrorsIcon: Bool = false, isNote: Bool = false,
-         failedLabel: String = "") {
+         failedLabel: String = "", note: String = "", isMuted: Bool = false) {
         self.kind = kind
         self.symbol = symbol
         self.title = title
@@ -586,6 +649,8 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         self.mirrorsIcon = mirrorsIcon
         self.isNote = isNote
         self.failedLabel = failedLabel
+        self.note = note
+        self.isMuted = isMuted
     }
 
     /// 计划清单的一步。
@@ -598,11 +663,13 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         self.init(kind: .step(step.mark), symbol: symbol, title: step.title)
     }
 
-    /// 拷贝时这一行的字。
+    /// 拷贝时这一行的字。说话人那一行没有（只是标签）。
     var plainText: String {
+        if kind == .speaker { return "" }
         var parts = [title]
         if !subtitle.isEmpty { parts.append(subtitle) }
         if isError, !failedLabel.isEmpty { parts.append(failedLabel) }
+        if !note.isEmpty { parts.append(note) }
         return parts.joined(separator: " · ")
     }
 
@@ -624,10 +691,13 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         case .entry: mix("e")
         case .step(let mark): mix("s\(mark)")
         case .edge: mix("g")
+        case .speaker: mix("p")
         }
         mix(symbol); mix(title); mix(subtitle); mix(key ?? "")
         mix([subtitleIsCode, isError, isOpen, mirrorsIcon, isNote].map { $0 ? "1" : "0" }.joined())
         mix(failedLabel)
+        // 只有聊天用的两样，空着时不搅（会话记录的编号不变）。
+        if !note.isEmpty || isMuted { mix(note); mix(isMuted ? "m" : "") }
         return String(hash, radix: 16)
     }
 }

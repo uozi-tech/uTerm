@@ -18,10 +18,11 @@ enum AgentTranscriptArtDrawing {
 
     /// 你说的话贴身要多宽（点）：每一行按正文字体量，取最宽的，多给 4 点不让最后一个字因为舍入折下去。
     /// 长消息（贴进来的日志）、有代码块或表格的不量，给一个大数，核心按一栏能给的最宽画（同现在的记录，1500 字节以上不量）。
-    nonisolated static func bubbleWidth(_ text: String) -> Int {
+    /// `bodySize`：文档的正文字号（聊天的比会话记录的小）。
+    nonisolated static func bubbleWidth(_ text: String, bodySize: CGFloat = TranscriptPlatform.bodySize) -> Int {
         let full = 4000
         guard text.utf8.count <= 1_500, !text.contains("```"), !text.contains("~~~"), !text.contains("|") else { return full }
-        let font = TranscriptFont.systemFont(ofSize: TranscriptPlatform.bodySize)
+        let font = TranscriptFont.systemFont(ofSize: bodySize)
         var widest: CGFloat = 0
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
             let width = NSAttributedString(string: String(line), attributes: [.font: font]).size().width
@@ -139,6 +140,17 @@ enum AgentTranscriptArtDrawing {
             return
         case .edge:
             drawEdge(pieces, art: art, in: rect)
+        case .speaker:
+            // 头像（强调色淡底的圆角块里一个图标）加名字，同之前对话里每段回答上面那一行。
+            let side = Pieces.speakerAvatar
+            let box = CGRect(x: 0, y: middle - side / 2, width: side, height: side)
+            fillRounded(box, radius: 6, UD.accentTint)
+            if let icon = pieces.icon {
+                icon.draw(in: CGRect(x: box.midX - icon.size.width / 2, y: box.midY - icon.size.height / 2,
+                                     width: icon.size.width, height: icon.size.height).integral)
+            }
+            let title = pieces.title
+            title.draw(at: CGPoint(x: side + 7, y: middle - title.size().height / 2))
         case .line, .action:
             drawLine(pieces, art: art, from: 0, in: rect, spacing: style.lineSpacing)
         }
@@ -232,6 +244,12 @@ enum AgentTranscriptArtDrawing {
             badge.draw(at: CGPoint(x: x + 5, y: middle - size.height / 2))
             x += capsule.width
         }
+        if let note = pieces.note {
+            x += spacing
+            let size = note.size()
+            note.draw(at: CGPoint(x: x, y: middle - size.height / 2))
+            x += size.width
+        }
         if let chevron = pieces.chevron, pieces.showsChevron {
             x += spacing
             chevron.draw(in: CGRect(x: x, y: middle - chevron.size.height / 2, width: chevron.size.width,
@@ -246,6 +264,8 @@ enum AgentTranscriptArtDrawing {
         var title: NSAttributedString
         var subtitle: NSAttributedString?
         var badge: NSAttributedString?
+        /// 行尾的淡字（聊天：「AI 已批准」「已跳过」）。
+        var note: NSAttributedString?
         /// 箭头：可展开的行一直留着它的位置（量宽度时算进去），展开着或悬停时才画。
         var chevron: TranscriptImage?
         var showsChevron = true
@@ -297,19 +317,28 @@ enum AgentTranscriptArtDrawing {
                 }
                 icon = Self.symbol(art.symbol, size: 11 + bump, weight: .regular, color: TranscriptPlatform.color(tint))
                 title = Self.text(art.title, TranscriptPlatform.readingFont(size: 12.5 + bump), mark == .done ? UD.text3 : UD.text)
+            case .speaker:
+                icon = Self.symbol(art.symbol, size: 9.5, weight: .medium, color: TranscriptPlatform.color(UD.accent))
+                title = Self.text(art.title, TranscriptPlatform.systemFont(size: 10.5, weight: .semibold), UD.text3)
             case .line:
                 let note = art.isNote
+                let muted = art.isMuted
                 if !art.symbol.isEmpty {
-                    icon = Self.symbol(art.symbol, size: (note ? 10.5 : 11) + bump, weight: .regular, color: TranscriptPlatform.color(UD.text3))
+                    icon = Self.symbol(art.symbol, size: (note ? 10.5 : 11) + bump, weight: .regular,
+                                       color: TranscriptPlatform.color(muted ? UD.text4 : UD.text3))
                 }
-                title = Self.text(art.title, TranscriptPlatform.readingFont(size: (note ? 11.5 : 12.5) + bump), note ? UD.text3 : UD.text2)
+                title = Self.text(art.title, TranscriptPlatform.readingFont(size: (note ? 11.5 : 12.5) + bump),
+                                  muted ? UD.text4 : note ? UD.text3 : UD.text2)
                 if !art.subtitle.isEmpty {
                     let font = art.subtitleIsCode ? TranscriptPlatform.monospacedFont(size: 11.5 + bump, weight: .regular)
                         : TranscriptPlatform.readingFont(size: 12 + bump)
-                    subtitle = Self.text(art.subtitle, font, UD.text3, truncates: true)
+                    subtitle = Self.text(art.subtitle, font, muted ? UD.text4 : UD.text3, truncates: true, struck: muted)
                 }
                 if art.isError, !art.failedLabel.isEmpty {
                     badge = Self.text(art.failedLabel, TranscriptPlatform.systemFont(size: 10.5 + bump, weight: .medium), UD.danger)
+                }
+                if !art.note.isEmpty {
+                    self.note = Self.text(art.note, TranscriptPlatform.systemFont(size: 10 + bump), UD.text4)
                 }
                 // 箭头：展开着的朝下；收着的朝前、悬停时才画（同 `AgentDisclosureLine`）。
                 if art.isExpandable {
@@ -320,9 +349,13 @@ enum AgentTranscriptArtDrawing {
             }
         }
 
-        private static func text(_ string: String, _ font: TranscriptFont, _ color: Color, truncates: Bool = false)
-            -> NSAttributedString {
+        private static func text(_ string: String, _ font: TranscriptFont, _ color: Color, truncates: Bool = false,
+                                 struck: Bool = false) -> NSAttributedString {
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: TranscriptPlatform.color(color)]
+            if struck {
+                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                attributes[.strikethroughColor] = TranscriptPlatform.color(UD.text4)
+            }
             if truncates {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.lineBreakMode = .byTruncatingTail
@@ -331,8 +364,12 @@ enum AgentTranscriptArtDrawing {
             return NSAttributedString(string: string, attributes: attributes)
         }
 
+        /// 说话人那一行头像的边长。
+        static let speakerAvatar: CGFloat = 20
+
         var lineHeight: CGFloat {
-            [title.size().height, subtitle?.size().height ?? 0, (badge?.size().height ?? 0) + 2, icon?.size.height ?? 0]
+            if kind == .speaker { return max(Self.speakerAvatar, title.size().height) }
+            return [title.size().height, subtitle?.size().height ?? 0, (badge?.size().height ?? 0) + 2, icon?.size.height ?? 0]
                 .max() ?? 0
         }
 
@@ -369,7 +406,11 @@ enum AgentTranscriptArtDrawing {
             return max(min(natural, room), 0)
         }
 
-        var badgeWidth: CGFloat { badge.map { $0.size().width + 10 + AgentTranscriptArtDrawing.style.lineSpacing } ?? 0 }
+        var badgeWidth: CGFloat {
+            let style = AgentTranscriptArtDrawing.style
+            return (badge.map { $0.size().width + 10 + style.lineSpacing } ?? 0)
+                + (note.map { $0.size().width + style.lineSpacing } ?? 0)
+        }
         func chevronWidth(spacing: CGFloat) -> CGFloat { chevron.map { $0.size.width + spacing } ?? 0 }
 
         var naturalWidth: CGFloat {
@@ -382,6 +423,8 @@ enum AgentTranscriptArtDrawing {
                 var width = AgentTranscriptArtDrawing.detailIndent + 8 + (icon?.size.width ?? 0) + 6 + title.size().width
                 if let subtitle { width += 6 + subtitle.size().width }
                 return width + chevronWidth(spacing: 6) + 8
+            case .speaker:
+                return Self.speakerAvatar + 7 + title.size().width
             default:
                 var width = icon == nil ? 0 : style.iconWidth + style.lineSpacing
                 width += title.size().width

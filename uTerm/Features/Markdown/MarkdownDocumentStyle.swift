@@ -21,7 +21,7 @@ typealias MarkdownPlatformAppearance = UITraitCollection
 
 /// 文档画成什么样：字号、行高、栏宽、标题比例、字重、各色、代码配色。宿主把它连同当时的外观交给核心
 /// （`apply(to:appearance:)`），换外观、换样式时重给一遍。各用处的值：会话记录 `.transcript`（`AgentTranscriptMetalView.swift`），
-/// 文件预览 `.preview`（两端的宿主视图文件里各一份，颜色取各自平台的）。
+/// 文件预览 `.preview`（两端的宿主视图文件里各一份，颜色取各自平台的），聊天 `.chat(_:)`（`MarkdownDocumentStyle+Chat.swift`）。
 struct MarkdownDocumentStyle {
     nonisolated enum BodySize: Equatable, Sendable {
         case points(CGFloat)
@@ -62,7 +62,7 @@ struct MarkdownDocumentStyle {
         var selection: MarkdownPlatformColor
         var selectionEdge: MarkdownPlatformColor
         var find: MarkdownPlatformColor
-        /// 会话记录里你说的话的气泡（核心补丁 #2）。
+        /// 你说的话的气泡（核心补丁 #2，会话记录与聊天）。半透明的叠到 `surface` 上。
         var bubble: MarkdownPlatformColor
         /// 文档底下垫的颜色（核心画在透明的画面上，底色归宿主）。
         var surface: MarkdownPlatformColor
@@ -116,7 +116,8 @@ struct MarkdownDocumentStyle {
         style.find_active = style.find
         style.token = style.selection
         style.token_hover = style.selection
-        style.bubble = resolve.color(colors.bubble)
+        // 不透明（描边才画满一圈）：半透明的（聊天的强调色淡底）先叠到 `surface` 上。
+        style.bubble = resolve.solid(colors.bubble)
         style.glyph_weight = glyphWeight
         let scale = (0..<6).map { $0 < headingScale.count ? headingScale[$0] : 0 }
         style.heading_scale = (scale[0], scale[1], scale[2], scale[3], scale[4], scale[5])

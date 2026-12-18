@@ -12,20 +12,29 @@ import UDesignKit
 /// 一行（`AgentTranscriptDocument.Edges`）；「有新消息」是盖在上面的 SwiftUI 胶囊（同之前的记录）；搜索命中的那一条由宿主在
 /// 画布下面垫一块底色（`markedRange`）。读屏（VoiceOver）看不见 Metal 画的字：文档给出各项
 /// （`AgentTranscriptDocument.accessibilityEntries`），宿主挂成元素。
+///
+/// 内容从哪来由 `AgentTranscriptFeed` 给：会话记录（`AgentTranscriptModel`）与聊天（`AgentChatFeed`，Mac 侧栏的 Agent）
+/// 共用这一份协调器与宿主。接上新内容、流式多了字时只把变了的那几行换掉（`AgentTranscriptDocument.update(rows:)`），
+/// 花的时间跟着末尾那一条走。聊天的样子（字号、气泡）由 `style` 给。
 struct AgentTranscriptMetalMessages: View {
-    let transcript: AgentTranscriptModel
+    let transcript: any AgentTranscriptFeed
     var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
-    @State private var control = AgentTranscriptMetalControl()
+    /// nil = 会话记录的样子（`MarkdownDocumentStyle.transcript`）。
+    var style: MarkdownDocumentStyle?
+    /// 宿主视图（「有新消息」、测试；聊天发出一条后滚到底）。
+    var control: AgentTranscriptMetalControl?
+    @State private var ownControl = AgentTranscriptMetalControl()
 
     var body: some View {
+        let control = control ?? ownControl
         // 读这几样，条目变了（往前加页、接上新消息、对上了子代理的记录）、读取的状态变了、要滚到命中那一条时 SwiftUI 才来更新。
         ZStack(alignment: .bottom) {
             AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items,
-                                              subagentCount: transcript.subagentLinks.count,
+                                              subagentCount: transcript.subagentCount,
                                               edges: Self.edges(of: transcript),
                                               highlightedItemID: transcript.highlightedItemID,
                                               focusGeneration: transcript.focusGeneration,
-                                              control: control, onOpenSubagent: onOpenSubagent)
+                                              style: style, control: control, onOpenSubagent: onOpenSubagent)
                 #if os(iOS)
                 // 字滚到 Home 条下面（同之前的 SwiftUI 列表），不在底下空一截；视图自己按安全区留出最后一行的位置。
                 .ignoresSafeArea(.container, edges: .bottom)
@@ -43,7 +52,7 @@ struct AgentTranscriptMetalMessages: View {
     }
 
     /// 最上、最下那一行，照现在的记录（`AgentTranscriptLoadEarlier`、`AgentTranscriptLoadLater`、没有可显示的消息）。
-    static func edges(of transcript: AgentTranscriptModel) -> AgentTranscriptDocument.Edges {
+    static func edges(of transcript: any AgentTranscriptFeed) -> AgentTranscriptDocument.Edges {
         var edges = AgentTranscriptDocument.Edges()
         if let error = transcript.errorMessage {
             edges.top = AgentTranscriptArt(kind: .edge, symbol: "", title: String(localized: "重试"), subtitle: error,
@@ -62,7 +71,8 @@ struct AgentTranscriptMetalMessages: View {
                                                   subtitle: transcript.laterErrorMessage ?? "",
                                                   key: AgentTranscriptDocument.laterKey)
             }
-        } else if transcript.reachedStart, transcript.errorMessage == nil, !transcript.items.contains(where: \.isDisplayed) {
+        } else if transcript.showsEmptyNote, transcript.reachedStart, transcript.errorMessage == nil,
+                  !transcript.items.contains(where: \.isDisplayed) {
             edges.bottom = AgentTranscriptArt(kind: .edge, symbol: "", title: String(localized: "这个会话里没有可显示的消息。"),
                                               isNote: true)
         }
@@ -84,12 +94,13 @@ private typealias TranscriptViewRepresentable = UIViewRepresentable
 
 /// 两端各有一个 `MarkdownDocumentView`（Mac 是 `NSView`、iOS 是 `UIView`），对这里给的是同一组接口。
 private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
-    let transcript: AgentTranscriptModel
+    let transcript: any AgentTranscriptFeed
     let items: [AgentTranscriptItem]
     let subagentCount: Int
     let edges: AgentTranscriptDocument.Edges
     let highlightedItemID: String?
     let focusGeneration: Int
+    let style: MarkdownDocumentStyle?
     let control: AgentTranscriptMetalControl
     let onOpenSubagent: (AgentSubagentLink) -> Void
     @Environment(\.openURL) private var openURL
@@ -105,7 +116,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
     #endif
 
     private func makeView(context: Context) -> AgentTranscriptMetalView {
-        let view = AgentTranscriptMetalView(frame: .zero)
+        let view = style.map { AgentTranscriptMetalView(frame: .zero, style: $0) } ?? AgentTranscriptMetalView(frame: .zero)
         let coordinator = context.coordinator
         view.onLink = { [weak coordinator] link in coordinator?.linkClicked(link) }
         view.onArt = { [weak coordinator] art in art.key.map { coordinator?.keyPressed($0) } }
@@ -114,6 +125,9 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         view.rowText = { [weak coordinator] offset in coordinator?.rowText(atByte: offset) }
         view.onNearTop = { [weak coordinator] in coordinator?.nearTop() }
         view.onUserScroll = { [weak coordinator] atEnd in coordinator?.userScrolled(atEnd: atEnd) }
+        view.onClick = { [weak coordinator] offset in coordinator?.clicked(atByte: offset) }
+        view.menuItems = { [weak coordinator] offset in coordinator?.menuItems(atByte: offset) ?? [] }
+        view.rowAccessory = { [weak coordinator] in coordinator?.rowAccessory() }
         coordinator.view = view
         control.view = view
         return view
@@ -132,7 +146,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         weak var view: AgentTranscriptMetalView?
         var openURL: OpenURLAction?
         var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
-        private weak var transcript: AgentTranscriptModel?
+        private weak var transcript: (any AgentTranscriptFeed)?
         private var transcriptID: ObjectIdentifier?
         private var items: [AgentTranscriptItem] = []
         private var subagentCount = 0
@@ -143,46 +157,82 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         /// 上一次更新时已经读到了文件末尾（从命中处往后一页页读，读完那一页之前不跟到底）。
         private var reachedEnd = true
 
-        func update(transcript: AgentTranscriptModel, items: [AgentTranscriptItem], subagentCount: Int,
+        func update(transcript: any AgentTranscriptFeed, items: [AgentTranscriptItem], subagentCount: Int,
                     edges: AgentTranscriptDocument.Edges, highlightedItemID: String?, focusGeneration: Int) {
             guard let view else { return }
             let id = ObjectIdentifier(transcript)
             let isNew = id != transcriptID
             // 这一次换上的内容让页面变高时跟不跟到底：按换之前读没读到末尾（读完最后一页的那一次不跟，不跳过那一页）。
             view.keepsEndOnGrowth = isNew ? transcript.reachedEnd : reachedEnd
-            if isNew || items != self.items || subagentCount != self.subagentCount {
+            if isNew {
+                view.slotSource = transcript.slotSource
+                view.keepsEndOnResize = transcript.keepsEndOnResize
+                slotVersions = [:]
+            }
+            let changedFrom = isNew ? 0 : Self.firstDifference(self.items, items)
+            if isNew || changedFrom != nil || subagentCount != self.subagentCount {
                 let start = CACurrentMediaTime()
                 defer { view.updateDurations.append((CACurrentMediaTime() - start) * 1000) }
                 let follows = !isNew && reachedEnd && transcript.followsTail
+                let subagentsChanged = subagentCount != self.subagentCount
                 self.subagentCount = subagentCount
                 var expanded = isNew ? [] : document?.expanded ?? []
                 self.transcript = transcript
                 transcriptID = id
                 self.items = items
-                let layout = AgentTranscriptLayout(items: items) { transcript.subagentLink(for: $0) == nil }
+                // 只有末尾变了（流式、接上新消息）：前面那些行照旧，从变了的那一行起重排。
+                let layout: AgentTranscriptLayout
+                var unchangedRows = 0
+                if !isNew, !subagentsChanged, let old = self.layout, let changedFrom {
+                    let updated = old.updated(items: items, changedFrom: changedFrom) { transcript.isGroupable($0) }
+                    layout = updated.layout
+                    unchangedRows = updated.firstRow
+                } else {
+                    layout = AgentTranscriptLayout(items: items) { transcript.isGroupable($0) }
+                }
                 self.layout = layout
                 // 从命中处打开的：命中那一条在折起来的组里就先展开。
                 let revealsHit = isNew && highlightedItemID != nil
                 if revealsHit, let hit = highlightedItemID { _ = layout.reveal(hit, expanding: &expanded) }
-                var labels = AgentTranscriptDocument.Labels.current
-                labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
-                labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0) }
-                let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, labels: labels,
-                                                       subagents: subagentEntries(items, transcript: transcript), edges: edges)
-                self.document = document
                 self.highlightedItemID = highlightedItemID
                 if isNew { self.focusGeneration = focusGeneration }
-                view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
-                // 新打开的停在最后一条（从命中处打开的停在命中那一条）；接上了新消息、跟着末尾的到底；
-                // 往前加了一页的，核心把读者看着的字留在原处。
-                view.setMarkdown(document.markdown, isNewDocument: isNew, scrollsToEnd: isNew ? !revealsHit : follows)
-                view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
+                // 接上了新消息、流式多了字、末尾那条换了样子：只换掉变了的那几行（第一行就变了的——往前加了一页——整篇换，
+                // 核心把读者看着的字留在原处）。
+                var handled = false
+                if !isNew, !subagentsChanged, var document, document.edges == edges {
+                    if let change = document.update(rows: layout.rows, unchangedBefore: unchangedRows) {
+                        if change.firstRow > 0 {
+                            self.document = document
+                            view.replace(change.edit, announces: false)
+                            // 停在底上的不用这一下：页面变高时宿主自己留在底上（`keepsEndOnGrowth`），流式时不在主线程上
+                            // 每批画一帧。不在底上又要跟（刚发出一条）的才滚。
+                            if follows, !view.isAtEnd { view.scrollToEnd() }
+                            if !follows { transcript.didGrow() }
+                            handled = true
+                        }
+                    } else {
+                        // 条目变了但画出来的一样（用量这类不画的）。
+                        handled = true
+                    }
+                }
+                if !handled {
+                    let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded,
+                                                           labels: transcript.documentLabels(),
+                                                           subagents: subagentEntries(items, transcript: transcript), edges: edges)
+                    self.document = document
+                    view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
+                    // 新打开的停在最后一条（从命中处打开的停在命中那一条）；接上了新消息、跟着末尾的到底；
+                    // 往前加了一页的，核心把读者看着的字留在原处。
+                    view.setMarkdown(document.markdown, isNewDocument: isNew, scrollsToEnd: isNew ? !revealsHit : follows)
+                }
+                view.markedRange = highlightedItemID.flatMap { self.document?.range(ofItem: $0) }
                 if revealsHit, let range = view.markedRange { view.reveal(range) }
             } else if var document, edges != document.edges {
                 for edit in document.setEdges(edges) { view.replace(edit) }
                 self.document = document
                 view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
             }
+            refreshSlots(items, transcript: transcript)
             reachedEnd = transcript.reachedEnd
             view.keepsEndOnGrowth = transcript.reachedEnd
             if highlightedItemID != self.highlightedItemID || focusGeneration != self.focusGeneration {
@@ -212,9 +262,37 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             if scrolls, let range = view.markedRange { view.reveal(range) }
         }
 
+        /// 两份条目从第几条起不一样；一样返回 nil。
+        static func firstDifference(_ old: [AgentTranscriptItem], _ new: [AgentTranscriptItem]) -> Int? {
+            let common = min(old.count, new.count)
+            var index = 0
+            while index < common, old[index] == new[index] { index += 1 }
+            return index == old.count && index == new.count ? nil : index
+        }
+
+        /// 每个槽上一次的内容版本：变了的叫宿主换上新内容、重量高度（审批卡变成运行中……）。
+        private var slotVersions: [String: Int] = [:]
+
+        private func refreshSlots(_ items: [AgentTranscriptItem], transcript: any AgentTranscriptFeed) {
+            guard let source = transcript.slotSource, let view else {
+                if !slotVersions.isEmpty { slotVersions = [:] }
+                return
+            }
+            var versions: [String: Int] = [:]
+            var changed: [String] = []
+            for item in items {
+                guard case .slot(let id) = item.kind else { continue }
+                let version = source.slotVersion(id)
+                versions[id] = version
+                if let old = slotVersions[id], old != version { changed.append(id) }
+            }
+            slotVersions = versions
+            if !changed.isEmpty { view.refreshSlots(changed) }
+        }
+
         /// 派子代理的调用（对上了它的记录的）→ 入口上的第二句（类型 · 大小）。
-        private func subagentEntries(_ items: [AgentTranscriptItem], transcript: AgentTranscriptModel) -> [String: String] {
-            guard !transcript.subagentLinks.isEmpty else { return [:] }
+        private func subagentEntries(_ items: [AgentTranscriptItem], transcript: any AgentTranscriptFeed) -> [String: String] {
+            guard transcript.subagentCount > 0 else { return [:] }
             var entries: [String: String] = [:]
             for item in items {
                 guard case .toolCall(let call) = item.kind, let link = transcript.subagentLink(for: call) else { continue }
@@ -229,9 +307,35 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             return document.plainText(ofRow: row)
         }
 
-        /// 读屏的各项（`AgentTranscriptDocument.accessibilityEntries`）。
+        /// 读屏的各项（`AgentTranscriptDocument.accessibilityEntries`）；聊天可以把某几项换个样子（你说的话是按钮）。
         func accessibilityEntries() -> [AgentTranscriptDocument.AccessibilityEntry] {
-            document?.accessibilityEntries() ?? []
+            guard let document else { return [] }
+            let entries = document.accessibilityEntries()
+            guard let transcript else { return entries }
+            return entries.map { entry in
+                guard let itemID = document.rowID(atByte: entry.range.lowerBound),
+                      let changed = transcript.accessibilityEntry(entry, itemID: itemID) else { return entry }
+                return changed
+            }
+        }
+
+        /// 点了一条消息（聊天：点你说的话进入编辑）。
+        func clicked(atByte offset: Int) {
+            guard let document, let itemID = document.rowID(atByte: offset) else { return }
+            transcript?.clicked(itemID: itemID)
+        }
+
+        /// 右键菜单里按这一条追加的项（聊天：拷贝命令）。
+        func menuItems(atByte offset: Int) -> [MarkdownMenuItem] {
+            guard let document, let itemID = document.rowID(atByte: offset) else { return [] }
+            return transcript?.menuItems(itemID: itemID) ?? []
+        }
+
+        /// 悬停露小图标的那几条在文档里的位置。
+        func rowAccessory() -> MarkdownRowAccessory? {
+            guard let document, let spec = transcript?.rowAccessory() else { return nil }
+            let ranges = spec.itemIDs.compactMap(document.range(ofItem:)).sorted { $0.lowerBound < $1.lowerBound }
+            return MarkdownRowAccessory(ranges: ranges, symbol: spec.symbol, help: spec.help)
         }
 
         /// 点了一行（行内图，或读屏按下了它）：子代理入口打开那份记录，最上最下那一行往前 / 往后读一页，能展开的展开、收起。
@@ -254,6 +358,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 onOpenSubagent(link)
                 return
             }
+            if transcript?.keyPressed(key) == true { return }
             guard var document, let edit = document.toggle(key) else { return }
             self.document = document
             view?.replace(edit)

@@ -78,44 +78,86 @@ nonisolated struct AgentTranscriptLayout: Sendable {
     }
 
     let rows: [Row]
+    /// 每一行的第一条在 `items` 里是第几条（增量重排用）。
+    private let rowStarts: [Int]
 
     /// - Parameter isGroupable: 这次工具调用能不能并进组。派出了子代理、找得到它记录的调用单独一行（入口要露在外面）。
     init(items: [AgentTranscriptItem], isGroupable: (AgentToolCall) -> Bool = { _ in true }) {
-        var entries: [AgentTranscriptEntry] = []
+        var rows: [Row] = []
+        var starts: [Int] = []
+        Self.build(items, from: 0, into: &rows, starts: &starts, isGroupable: isGroupable)
+        self.rows = rows
+        rowStarts = starts
+    }
+
+    /// 条目从第 `changedFrom` 条起变了（前面的一条没动）：前面那些行照旧，从变了的那一行（往回多退一行：接上来的
+    /// 工具调用可能并进前一组）起重排。返回的和整份重排的一样；`firstRow` 是从第几行起重排的。
+    /// 流式时只有末尾那条在长，这里花的时间跟着末尾走，不跟着整段对话。
+    func updated(items: [AgentTranscriptItem], changedFrom: Int,
+                 isGroupable: (AgentToolCall) -> Bool = { _ in true }) -> (layout: AgentTranscriptLayout, firstRow: Int) {
+        // 最后一个从 `changedFrom` 之前（含）起的行，再往回退一行。
+        var low = 0, high = rowStarts.count - 1, found = -1
+        while low <= high {
+            let mid = (low + high) / 2
+            if rowStarts[mid] <= changedFrom { found = mid; low = mid + 1 } else { high = mid - 1 }
+        }
+        let firstRow = max(0, found - 1)
+        guard firstRow < rows.count else { return (AgentTranscriptLayout(items: items, isGroupable: isGroupable), 0) }
+        var newRows = Array(rows[..<firstRow])
+        var starts = Array(rowStarts[..<firstRow])
+        // 第一行之前还有不画的条目（用量）：它们变了也许变成了要画的，从头排。
+        Self.build(items, from: firstRow == 0 ? 0 : rowStarts[firstRow], into: &newRows, starts: &starts,
+                   isGroupable: isGroupable)
+        return (AgentTranscriptLayout(rows: newRows, rowStarts: starts), firstRow)
+    }
+
+    private init(rows: [Row], rowStarts: [Int]) {
+        self.rows = rows
+        self.rowStarts = rowStarts
+    }
+
+    /// 从第 `start` 条起排成行，接在 `rows` 后面（`rows` 里已有的是前面那些条目排成的）。
+    private static func build(_ items: [AgentTranscriptItem], from start: Int, into rows: inout [Row], starts: inout [Int],
+                              isGroupable: (AgentToolCall) -> Bool) {
         var pending: [AgentTranscriptItem] = []
+        var pendingStart = 0
+        var last: AgentTranscriptItem.Role? = rows.last?.entry.role
+
+        func append(_ entry: AgentTranscriptEntry, at index: Int) {
+            let role = entry.role
+            let startsRun = role != .system && role != last
+            rows.append(Row(entry: entry, startsRun: startsRun, hasGapAbove: startsRun && !rows.isEmpty))
+            starts.append(index)
+            last = role
+        }
 
         func flush() {
             if pending.count == 1 {
-                entries.append(.item(pending[0]))
+                append(.item(pending[0]), at: pendingStart)
             } else if pending.count > 1 {
-                entries.append(.tools(AgentToolGroup(items: pending)))
+                append(.tools(AgentToolGroup(items: pending)), at: pendingStart)
             }
             pending.removeAll(keepingCapacity: true)
         }
 
-        for item in items where item.isDisplayed {
+        var index = start
+        while index < items.count {
+            let item = items[index]
+            defer { index += 1 }
+            guard item.isDisplayed else { continue }
             switch item.kind {
             case .toolCall(let call) where isGroupable(call):
+                if pending.isEmpty { pendingStart = index }
                 pending.append(item)
             case .toolResult:
+                if pending.isEmpty { pendingStart = index }
                 pending.append(item)
             default:
                 flush()
-                entries.append(.item(item))
+                append(.item(item), at: index)
             }
         }
         flush()
-
-        var rows: [Row] = []
-        rows.reserveCapacity(entries.count)
-        var last: AgentTranscriptItem.Role?
-        for entry in entries {
-            let role = entry.role
-            let starts = role != .system && role != last
-            rows.append(Row(entry: entry, startsRun: starts, hasGapAbove: starts && !rows.isEmpty))
-            last = role
-        }
-        self.rows = rows
     }
 
     /// 这条消息所在的那一行；不认识的 ID 原样返回。只在往前加页、搜索命中时用，现找即可。

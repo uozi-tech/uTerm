@@ -104,6 +104,7 @@ final class AntigravityHistoryLocalLiveTests: XCTestCase {
                 case .image: key = "image"
                 case .command, .commandOutput: key = "command"
                 case .usage: key = "usage"
+                case .slot: key = "slot"
                 }
                 counts[key, default: 0] += 1
             }

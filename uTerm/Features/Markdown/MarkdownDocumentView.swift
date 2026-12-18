@@ -17,7 +17,11 @@ import UDesignKit
 /// 读屏的分项（`accessibilityEntries`）、右键「拷贝文字」（`rowText`）、命中那一段垫的底（`markedRange`）、跟着末尾
 /// （`keepsEndOnGrowth`）、滚到顶上附近 / 用户自己滚了（`onNearTop` / `onUserScroll`）。
 ///
-/// 给以后的用处留的：`setMarkdown` 是增量的（核心只重排变了的块，选区、读者的位置都留着），可以高频地喂；
+/// 嵌入槽（`slotSource`，见 `MarkdownDocumentSlots`）：文档里一段 `![](uterm-slot:<编号>)` 的位置上摆一个 SwiftUI 视图，
+/// 放在页面里、画布上面，跟着原生滚动；视口上下各一屏外的拆掉。点击、悬停、键盘照 SwiftUI 的来；拖选经过它时跳过。
+/// 另有几个通用口子：单击了一处（`onClick`，给源码里的字节）、右键菜单追加项（`menuItems`）、悬停露小图标（`rowAccessory`）。
+///
+/// `setMarkdown` / `replace` 是增量的（核心只重排变了的块，选区、读者的位置都留着），可以高频地喂（聊天的流式）。
 /// 「不自己滚动、高度随内容」的用法还没有（要的话在这里加一个按页面高度报尺寸的开关，滚动交给外面）。
 @MainActor
 class MarkdownDocumentView: NSView {
@@ -81,6 +85,22 @@ class MarkdownDocumentView: NSView {
     private var hoveredArt: String?
     /// 指针下面的代码块的「拷贝」按钮（核心不画）。
     private let codeCopy = DocumentCodeCopyButton()
+    /// 嵌入槽（文档里摆的 SwiftUI 视图）。
+    private let slots = MarkdownDocumentSlots()
+    /// 槽里放什么；nil = 文档里的槽都答 0 高、不摆视图。
+    var slotSource: (any MarkdownDocumentSlotSource)? {
+        get { slots.source }
+        set { slots.source = newValue }
+    }
+    /// 单击了页面上一处（不是链接、不是点得动的行内图、没拖出选区）：给那里在源码里的字节。
+    var onClick: ((Int) -> Void)?
+    /// 右键菜单（没选中字时）按点到的地方（源码里的字节）追加的项。
+    var menuItems: ((Int) -> [MarkdownMenuItem])?
+    /// 悬停时露小图标的那几段；文档变了才重新要。
+    var rowAccessory: (() -> MarkdownRowAccessory?)?
+    private let accessoryIcon = DocumentRowAccessoryIcon()
+    /// 露小图标的几段在页面上的位置（按排版版本作废）。
+    private var accessoryCache: (generation: Int, revision: Int, accessory: MarkdownRowAccessory?, places: [Int: (Double, Double)])?
     /// 用户滚到了页面顶上附近。
     var onNearTop: (() -> Void)?
     /// 用户自己滚动时报一次停在了哪：到底了没有（程序滚的不报）。
@@ -119,6 +139,8 @@ class MarkdownDocumentView: NSView {
     /// 页面变高时停在底上的跟着到底（行内图要了尺寸、接上了新消息、排准了估高的部分）。从命中处打开、后面还没读完时关着：
     /// 往后读了一页不把视口拽到底。
     var keepsEndOnGrowth = true
+    /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧留在原来的滚动位置）。
+    var keepsEndOnResize = false
     /// 这份文档的第一帧在主线程上画完的时刻（`CACurrentMediaTime`），探针量打开耗时用。换文档清零。
     private(set) var firstFrameTime: CFTimeInterval?
     /// 主线程上画了几帧（显示链接画的不算），测试用。
@@ -160,6 +182,7 @@ class MarkdownDocumentView: NSView {
             self?.recenter()
             self?.placeMark()
             self?.refreshSideways(force: true)
+            self?.placeSlots()
         }
         renderLoop.wantsImages = { [weak self] in self?.answerImageRequests() }
         images.onSizes = { [weak self] in
@@ -167,6 +190,13 @@ class MarkdownDocumentView: NSView {
             self?.setNeedsDraw()
         }
         images.onPixels = { [weak self] in self?.setNeedsDraw() }
+        images.slots = slots
+        slots.giveSizes = { [weak self] sizes in self?.images.giveSlotSizes(sizes) }
+        slots.didResize = { [weak self] in
+            self?.updatePageArea()
+            self?.placeSlots()
+            self?.setNeedsDraw()
+        }
         giveStyleToCore()
 
         page.owner = self
@@ -184,6 +214,9 @@ class MarkdownDocumentView: NSView {
         page.addSubview(mark)
         page.addSubview(canvas)
         page.addSubview(codeCopy)
+        page.addSubview(accessoryIcon)
+        slots.container = page
+        slots.above = canvas
         codeCopy.onCopy = { [weak self] id in self?.copyCode(id) }
         addSubview(scrollView)
         placeCanvas()
@@ -221,6 +254,7 @@ class MarkdownDocumentView: NSView {
     /// `scrollsToEnd`：排完停到末尾。
     func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool) {
         core.setMarkdown(markdown)
+        slots.reset(source: markdown)
         if isNewDocument {
             mdcore_select_none(ctx)
             images.forgetPictures()
@@ -238,23 +272,53 @@ class MarkdownDocumentView: NSView {
             pendingTop = false
         }
         relayout(force: true)
+        placeSlots()
     }
 
-    /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。
-    func replace(start: Int, end: Int, with text: String) {
+    /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。`announces`：告诉读屏元素表变了（展开一行多出来几项）；
+    /// 流式时每 50 ms 换一次末尾，不必每次都叫读屏重读。
+    func replace(start: Int, end: Int, with text: String, announces: Bool = true) {
         core.replace(start: start, end: end, with: text)
+        slots.replace(start: start, end: end, with: text)
         documentGeneration += 1
         // 读屏重新读元素表（展开的内容多出来几项）。
-        NSAccessibility.post(element: page, notification: .layoutChanged)
+        if announces { NSAccessibility.post(element: page, notification: .layoutChanged) }
         setNeedsDraw()
     }
 
     /// 读过的图都丢掉、核心重要一遍（图片来源换了地方：同一份文档换了所在目录）。
     func forgetImages() {
         images.forgetPictures()
+        slots.forgetSizes()
         mdcore_forget_images(ctx)
         setNeedsDraw()
     }
+
+    /// 这几个槽的内容变了（用处的模型状态变了）：换上新内容，高度变了交给核心重排。
+    func refreshSlots(_ ids: some Sequence<String>) {
+        slots.refresh(ids)
+    }
+
+    /// 问核心每个排到过的槽在哪，摆好视口附近的。
+    private func placeSlots() {
+        guard hasDocument, laidOutSize != .zero else { return }
+        let width = columnWidth
+        slots.place(core: core, columnLeft: (bounds.width - width) / 2, columnWidth: width)
+        updateLiveSlots()
+    }
+
+    /// 视口上下各一屏里的槽建好视图，外面的拆掉。
+    private func updateLiveSlots() {
+        guard hasDocument else { return }
+        let height = max(visibleHeight, 1)
+        slots.updateLive(window: scrollY - height...scrollY + height * 2)
+    }
+
+    /// 测试用：摆好的槽（文档坐标）、建好视图的槽、核心手里的槽尺寸。
+    var slotFramesForTesting: [String: CGRect] { slots.frames }
+    var liveSlotIDsForTesting: Set<String> { slots.liveIDs }
+    func liveSlotViewForTesting(_ id: String) -> NSView? { slots.liveViews.first { $0.id == id }?.view }
+    func slotSizeForTesting(_ id: String) -> CGSize? { slots.givenSize(id) }
 
     /// 滚到页面底上。
     func scrollToEnd() {
@@ -269,6 +333,7 @@ class MarkdownDocumentView: NSView {
             let page = MarkdownCoreHandle(ctx: ctx).pageArea
             return MarkdownCoreHandle.clamped(page.top + page.height, top: page.top, height: page.height, viewHeight: viewHeight)
         }
+        placeSlots()
     }
 
     /// 把源码里这一段滚到视口中间（比视口高的，顶上留一截）。还没排过版的等排版时再滚。
@@ -364,6 +429,7 @@ class MarkdownDocumentView: NSView {
         setNeedsDraw()
         if userScrolled, hasDocument, scrollY - page.frame.minY < 600 { onNearTop?() }
         refreshSideways()
+        updateLiveSlots()
         // 用户在滚（滚轮和触控板的惯性都会来滚轮事件，拖滚动条在 live scroll 里）：报一次到没到底。
         if hasDocument, !isScrollingItself, isLiveScrolling || CACurrentMediaTime() - lastWheel < 0.3 {
             onUserScroll?(isAtEnd)
@@ -416,6 +482,9 @@ class MarkdownDocumentView: NSView {
         guard hasPageToDraw else { return }
         let scale = Double(window?.backingScaleFactor ?? 2)
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
+        // 视口变矮、变高时停在底上的留在底上（聊天：输入区上面多了一条排队的、输入框长高了）。按变之前的视口高判。
+        let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero
+            && scrollY >= page.frame.maxY - laidOutSize.height - 4
         laidOutSize = bounds.size
         laidOutScale = scale
         if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {
@@ -425,7 +494,7 @@ class MarkdownDocumentView: NSView {
         let size = bounds.size
         let offset = scrollY
         let viewHeight = visibleHeight
-        let toEnd = pendingEnd
+        let toEnd = pendingEnd || (keepsEnd && pendingReveal == nil && pendingHeading == nil && !pendingTop)
         let toTop = pendingTop
         let reveal = pendingReveal
         let heading = pendingHeading
@@ -447,6 +516,7 @@ class MarkdownDocumentView: NSView {
         }
         placeMark()
         refreshSideways(force: true)
+        placeSlots()
     }
 
     /// 在主线程上马上画一帧（第一帧、新尺寸：要和窗口一起出现）。`before` 给要画的位置，滚动视图跟着去。
@@ -710,6 +780,7 @@ class MarkdownDocumentView: NSView {
     fileprivate func updatePointerShape(at point: NSPoint) {
         guard hasDocument else { return }
         hoverCode(at: point)
+        hoverAccessory(at: point)
         let address = inlineArt.flatMap { art in core.imageAddress(at: point).flatMap { art.owns($0) ? $0 : nil } }
         hoverArt(address.flatMap { inlineArt?.revealsOnHover($0) == true ? $0 : nil })
         if let address, inlineArt?.isPressable(address) == true {
@@ -724,10 +795,11 @@ class MarkdownDocumentView: NSView {
         }
     }
 
-    /// 指针离开了页面：收起悬停露出的箭头和拷贝按钮。
+    /// 指针离开了页面：收起悬停露出的箭头、拷贝按钮和小图标。
     fileprivate func pointerLeft() {
         hoverArt(nil)
         hoverCode(at: nil)
+        hoverAccessory(at: nil)
     }
 
     // MARK: 读屏
@@ -774,6 +846,30 @@ class MarkdownDocumentView: NSView {
     /// 测试用：页面给读屏的子元素。
     var accessibilityChildrenForTesting: [Any] { page.accessibilityChildren() ?? [] }
 
+    /// 页面给读屏的子元素：文档的各项，建好的槽按它在文档里的位置插在中间，其余的子视图（拷贝按钮……）在最后。
+    fileprivate func mergedAccessibilityChildren(others: [Any]) -> [Any] {
+        let elements = documentAccessibilityElements()
+        let slotViews = slots.liveViews
+        guard !slotViews.isEmpty else { return elements + others }
+        let slotObjects = Set(slotViews.map { ObjectIdentifier($0.view) })
+        let rest = others.filter { child in
+            guard let view = child as? NSView else { return true }
+            return !slotObjects.contains(ObjectIdentifier(view))
+        }
+        var merged: [Any] = []
+        var pending = slotViews[...]
+        for element in elements {
+            let start = element.entry?.range.lowerBound ?? 0
+            while let slot = pending.first, slot.offset < start {
+                merged.append(slot.view)
+                pending = pending.dropFirst()
+            }
+            merged.append(element)
+        }
+        merged += pending.map(\.view)
+        return merged + rest
+    }
+
     /// 选中的字（照页面上显示的样子，不是 Markdown 源码）。
     var selectedText: String? {
         guard hasDocument else { return nil }
@@ -792,7 +888,8 @@ class MarkdownDocumentView: NSView {
         setNeedsDraw()
     }
 
-    /// 右键：选中了字就是拷贝选中的字；没选中、给了 `rowText` 就是「拷贝文字」拷这一行（会话记录）。
+    /// 右键：选中了字就是拷贝选中的字；没选中、给了 `rowText` 就是「拷贝文字」拷这一行（会话记录），再加上用处按这一处
+    /// 追加的项（`menuItems`，聊天：拷贝命令、编辑）。
     fileprivate func contextMenu(at point: NSPoint) -> NSMenu? {
         guard hasDocument else { return nil }
         let menu = NSMenu()
@@ -800,17 +897,101 @@ class MarkdownDocumentView: NSView {
             menu.addItem(withTitle: String(localized: "拷贝"), action: #selector(copy(_:)), keyEquivalent: "").target = self
             return menu
         }
-        guard let rowText else { return nil }
-        // 点在哪一行：把光标放到离这一点最近的字上，读它在源码里的位置，再拿走光标。
-        guard mdcore_caret_set(ctx, point.x, point.y) else { return nil }
+        guard rowText != nil || menuItems != nil, let offset = sourceOffset(at: point) else { return nil }
+        if let text = rowText?(offset), !text.isEmpty {
+            let item = NSMenuItem(title: String(localized: "拷贝文字"), action: #selector(copyRowText(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = text
+            menu.addItem(item)
+        }
+        for extra in menuItems?(offset) ?? [] {
+            let item = NSMenuItem(title: extra.title, action: #selector(runMenuItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = DocumentMenuAction(extra.action)
+            menu.addItem(item)
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    /// 这一点离哪个字最近，那个字在源码里的字节：把光标放过去，读它的位置，再拿走光标。选着字时不问（放光标会清掉选区）。
+    private func sourceOffset(at point: NSPoint) -> Int? {
+        guard hasDocument, !mdcore_has_selection(ctx), mdcore_caret_set(ctx, point.x, point.y) else { return nil }
         let offset = mdcore_caret_offset(ctx)
         mdcore_caret_clear(ctx)
-        guard offset >= 0, let text = rowText(offset), !text.isEmpty else { return nil }
-        let item = NSMenuItem(title: String(localized: "拷贝文字"), action: #selector(copyRowText(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = text
-        menu.addItem(item)
-        return menu
+        return offset >= 0 ? offset : nil
+    }
+
+    @objc private func runMenuItem(_ sender: NSMenuItem) {
+        (sender.representedObject as? DocumentMenuAction)?.run()
+    }
+
+    /// 单击了页面上一处（链接、行内图另算）：拖出了选区的不算。
+    fileprivate func clicked(at point: NSPoint) {
+        guard let onClick, !mdcore_has_selection(ctx), let offset = sourceOffset(at: point) else { return }
+        onClick(offset)
+    }
+
+    // MARK: 悬停露小图标
+
+    /// 指针在 `rowAccessory` 的某一段上：那一段右上角露出小图标；离开就收起。段的位置按排版版本记着，二分找。
+    fileprivate func hoverAccessory(at point: NSPoint?) {
+        guard let point, hasDocument, let accessory = currentAccessory(), !accessory.ranges.isEmpty,
+              let index = accessoryIndex(at: point.y, in: accessory) else {
+            accessoryIcon.isHidden = true
+            if page.toolTip != nil { page.toolTip = nil }
+            return
+        }
+        let place = accessoryPlace(index, accessory: accessory)
+        let right = (bounds.width + columnWidth) / 2
+        accessoryIcon.show(symbol: accessory.symbol, help: accessory.help,
+                           frame: NSRect(x: right - 26, y: place.top + 2, width: 24, height: 24))
+        // 小图标自己不接鼠标，提示挂在页面上（只在露着图标的时候）。
+        let help = accessory.help.isEmpty ? nil : accessory.help
+        if page.toolTip != help { page.toolTip = help }
+    }
+
+    private func currentAccessory() -> MarkdownRowAccessory? {
+        let revision = mdcore_layout_revision(ctx)
+        if let cache = accessoryCache, cache.generation == documentGeneration {
+            if cache.revision != revision { accessoryCache?.revision = revision; accessoryCache?.places = [:] }
+            return cache.accessory
+        }
+        let accessory = rowAccessory?()
+        accessoryCache = (documentGeneration, revision, accessory, [:])
+        return accessory
+    }
+
+    private func accessoryPlace(_ index: Int, accessory: MarkdownRowAccessory) -> (top: Double, bottom: Double) {
+        if let known = accessoryCache?.places[index] { return known }
+        let place = core.place(of: accessory.ranges[index]) ?? (0, 0)
+        accessoryCache?.places[index] = place
+        return place
+    }
+
+    /// 页面上这一高度落在哪一段里（段按位置排着，二分）。
+    private func accessoryIndex(at y: CGFloat, in accessory: MarkdownRowAccessory) -> Int? {
+        var low = 0, high = accessory.ranges.count - 1
+        while low <= high {
+            let mid = (low + high) / 2
+            let place = accessoryPlace(mid, accessory: accessory)
+            if y < place.top { high = mid - 1 } else if y > place.bottom { low = mid + 1 } else { return mid }
+        }
+        return nil
+    }
+
+    /// 测试用：悬停的小图标露着没有、在哪。
+    var rowAccessoryFrameForTesting: NSRect? { accessoryIcon.isHidden ? nil : accessoryIcon.frame }
+    /// 测试用：单击页面上这一点（页面坐标）。
+    func clickForTesting(at point: NSPoint) { clicked(at: point) }
+    /// 测试用：源码里第一处 `text` 在页面上的那一块（一栏宽、那一段的上下）。
+    func pageRectForTesting(ofText text: String) -> NSRect? {
+        let source = sourceText
+        guard let found = source.range(of: text) else { return nil }
+        let start = source.utf8.distance(from: source.startIndex, to: found.lowerBound)
+        let end = start + text.utf8.count
+        guard let place = core.place(of: start..<end) else { return nil }
+        let width = columnWidth
+        return NSRect(x: (bounds.width - width) / 2, y: place.top, width: width, height: place.bottom - place.top)
     }
 
     /// 测试用：命中那一条垫的底在页面上的位置；没垫为 nil。
@@ -1036,6 +1217,47 @@ private final class DocumentCodeCopyButton: NSView {
     }
 }
 
+/// 右键菜单里用处追加的一项要做的事（菜单项的 `representedObject`）。
+private final class DocumentMenuAction {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+}
+
+/// 悬停时某一段右上角露出的小图标（`rowAccessory`）：只是提示，不接鼠标（点击照常落到页面上）。
+private final class DocumentRowAccessoryIcon: NSView {
+    private let icon = NSImageView()
+    private var symbol = ""
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isHidden = true
+        icon.frame = bounds
+        icon.autoresizingMask = [.width, .height]
+        icon.imageScaling = .scaleNone
+        addSubview(icon)
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(symbol: String, help: String, frame: NSRect) {
+        if symbol != self.symbol {
+            self.symbol = symbol
+            let configuration = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .medium)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(UD.text3)]))
+            icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        }
+        toolTip = help.isEmpty ? nil : help
+        if self.frame != frame { self.frame = frame }
+        isHidden = false
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// 搜索命中那一条垫的底：强调色淡底、左边一道 3 点的强调色线，圆角由用处给（会话记录同卡片）。在画布下面，不接鼠标。
 private final class DocumentRowMark: NSView {
     private let bar = CALayer()
@@ -1145,8 +1367,8 @@ private final class DocumentPageArea: NSView {
 
     override func accessibilityChildren() -> [Any]? {
         // 名字别叫 accessibilityRows：那是 NSView 自己的（表格的行），会叫到它那个去。
-        let entries: [Any] = owner?.documentAccessibilityElements() ?? []
-        return entries + (super.accessibilityChildren() ?? [])
+        guard let owner else { return super.accessibilityChildren() }
+        return owner.mergedAccessibilityChildren(others: super.accessibilityChildren() ?? [])
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -1191,6 +1413,8 @@ private final class DocumentPageArea: NSView {
             owner?.onLink?(link)
         } else if let art = downArt {
             owner?.pressArt(art)
+        } else {
+            owner?.clicked(at: point)
         }
     }
 }
@@ -1218,6 +1442,14 @@ nonisolated private final class DocumentAccessibilityElement: NSAccessibilityEle
                 setAccessibilityValue(NSNumber(value: isOpen ? 1 : 0))
                 setAccessibilityExpanded(isOpen)
             }
+            setAccessibilityHelp(entry.hint.isEmpty ? nil : entry.hint)
+            setAccessibilityCustomActions(entry.actions.isEmpty ? nil : entry.actions.map { action in
+                NSAccessibilityCustomAction(name: action.name) { [weak self] in
+                    guard let owner = self?.owner else { return false }
+                    MainActor.assumeIsolated { owner.onKey?(action.key) }
+                    return true
+                }
+            })
         }
     }
 

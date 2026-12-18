@@ -71,6 +71,15 @@ nonisolated struct MarkdownAccessibilityEntry: Equatable, Sendable {
     let text: String
     /// 按下去交给宿主的键（`MarkdownDocumentView.onKey`）。
     let key: String?
+    /// 读屏念完之后的提示（按钮：「点按编辑并重发」）。
+    var hint: String = ""
+    /// 另外几个有名字的动作（「编辑」），按下去同样把键交给宿主。
+    var actions: [Action] = []
+
+    nonisolated struct Action: Equatable, Sendable {
+        let name: String
+        let key: String
+    }
 }
 
 /// 答核心要的图（`mdcore_image_wanted`），两端的宿主共用：行内图交给 `inlineArt` 当场画；文档里的图向 `source` 要，
@@ -79,6 +88,8 @@ nonisolated struct MarkdownAccessibilityEntry: Equatable, Sendable {
 final class MarkdownDocumentImages {
     nonisolated(unsafe) private let ctx: UnsafeMutableRawPointer?
     weak var inlineArt: (any MarkdownDocumentInlineArt)?
+    /// 文档里的嵌入槽（`uterm-slot:`）：尺寸由它答，像素给透明的。
+    weak var slots: MarkdownDocumentSlots?
     var source: MarkdownImageSource? {
         didSet { forgetPictures() }
     }
@@ -121,6 +132,8 @@ final class MarkdownDocumentImages {
     func forgetArt() {
         artPixels = [:]
         artColumnWidth = 0
+        // 调它的地方随后都让核心忘掉全部的图（`mdcore_forget_images`）：槽的尺寸核心也会重新问。
+        slots?.forgetSizes()
     }
 
     /// 答核心这一轮要的：尺寸一次答完（这些块一起重排），行内图的像素当场画（几毫秒），文档里的图在后台缩。
@@ -132,6 +145,18 @@ final class MarkdownDocumentImages {
         var sizes: [(address: String, size: CGSize, pixelsWide: Int)] = []
         while let bytes = mdcore_image_wanted(ctx, &length, &pixelWidth, &pixelHeight) {
             let address = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
+            if let slots, let id = MarkdownDocumentSlot.id(fromAddress: address) {
+                if pixelWidth <= 0 || pixelHeight <= 0 {
+                    // 一个像素宽就够（`pixels_wide`）：画面上那一块是空的，原生视图摆在那里。
+                    sizes.append((address, slots.size(of: id, columnWidth: columnWidth), 1))
+                } else {
+                    let clear = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
+                    clear.withUnsafeBytes { pixels in
+                        mdcore_set_image_pixels(ctx, bytes, length, pixels.baseAddress, pixelWidth, pixelHeight, pixelWidth * 4)
+                    }
+                }
+                continue
+            }
             if let art = inlineArt, art.owns(address) {
                 if pixelWidth <= 0 || pixelHeight <= 0 {
                     sizes.append((address, art.size(of: address, maxWidth: columnWidth), 0))
@@ -167,6 +192,12 @@ final class MarkdownDocumentImages {
     /// 交给核心的大小：图自己的大小，太高的按比例缩到 `MarkdownImageLayout.maxPreviewHeight`（宽由核心按一栏缩）。
     private static func pageSize(of picture: MarkdownPicture) -> CGSize {
         MarkdownImageLayout.displaySize(intrinsic: picture.size, availableWidth: .infinity)
+    }
+
+    /// 嵌入槽的新尺寸（内容变高了、换了内容）：一个像素宽。
+    func giveSlotSizes(_ sizes: [(address: String, size: CGSize)]) {
+        guard !isClosed, !sizes.isEmpty else { return }
+        giveSizes(sizes.map { ($0.address, $0.size, 1) })
     }
 
     private func giveSizes(_ sizes: [(address: String, size: CGSize, pixelsWide: Int)]) {

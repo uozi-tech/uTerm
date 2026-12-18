@@ -26,6 +26,9 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         case oversized(bytes: Int)
         /// 一次回答用了多少（不显示成一行，标题块取最后一条，`AgentTranscriptModel.latestUsage`）。
         case usage(AgentTurnUsage)
+        /// 嵌在文档里的一个原生视图（嵌入槽，`MarkdownDocumentSlot`）：聊天里还要人处理的东西（待审批、运行中的工具卡、
+        /// 思考中、正在编辑的一条）。值是槽的编号；里面放什么由用处给。会话记录不用。
+        case slot(String)
     }
 
     nonisolated enum Role: Equatable, Sendable {
@@ -47,14 +50,14 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         switch kind {
         case .userText, .command, .commandOutput, .image, .toolResult: return .user
         case .assistantText, .thinking, .toolCall: return .assistant
-        case .notice, .compactSummary, .oversized, .usage: return .system
+        case .notice, .compactSummary, .oversized, .usage, .slot: return .system
         }
     }
 
     /// 有没有能拷贝的文字（图片占位、太大没读的那几条没有）。不拼字，重画时用。
     var hasPlainText: Bool {
         switch kind {
-        case .image, .oversized, .usage: return false
+        case .image, .oversized, .usage, .slot: return false
         default: return true
         }
     }
@@ -72,7 +75,7 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
             return head + "\n" + result.content.text
         case .toolResult(let result):
             return result.content.text
-        case .image, .oversized, .usage:
+        case .image, .oversized, .usage, .slot:
             return ""
         }
     }
@@ -280,6 +283,11 @@ nonisolated struct AgentToolCall: Equatable, Sendable {
     var caption: String? = nil
     /// 展开后给看的参数全文（多行的命令、计划的清单）；nil = 用 `summary`。
     var input: String? = nil
+    /// 聊天里结束时的样子（会话记录不用）：出错时胶囊上的字（「退出码 1」「执行失败」，nil = 「出错」）、
+    /// 行尾的一句淡字（「AI 已批准」「已跳过」）、跳过了的划掉。
+    var errorLabel: String? = nil
+    var note: String? = nil
+    var isSkipped = false
 }
 
 nonisolated extension AgentToolCall {

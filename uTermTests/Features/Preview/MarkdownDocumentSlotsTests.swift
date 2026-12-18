@@ -1,0 +1,276 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import uTerm
+
+/// Metal 文档里的嵌入槽（`MarkdownDocumentSlots`，Mac 宿主）：占位 `![](uterm-slot:<编号>)` 的地方摆一个 SwiftUI 视图，
+/// 位置跟着排版、滚动走；内容变高了核心重排、下面的跟着挪；滚远了拆掉、回来重建（状态在模型里，照旧）；槽上面的高度
+/// 改正不让读者看着的字跳；拖选经过槽时跳过它（拷出来的没有槽里的东西）；槽里的按钮点得到。
+@MainActor
+final class MarkdownDocumentSlotsTests: XCTestCase {
+    @Observable
+    final class SlotState {
+        var heights: [String: CGFloat] = [:]
+        var presses = 0
+        var builds = 0
+        var label = "初始"
+    }
+
+    /// 槽里放什么：一块定高的色块，`button` 那一个里放一个按钮。
+    final class Source: MarkdownDocumentSlotSource {
+        let state: SlotState
+        init(state: SlotState) { self.state = state }
+
+        func slotContent(_ id: String) -> AnyView? {
+            guard state.heights[id] != nil else { return nil }
+            return AnyView(SlotBody(id: id, state: state))
+        }
+
+        func slotVersion(_ id: String) -> Int { 0 }
+    }
+
+    struct SlotBody: View {
+        let id: String
+        let state: SlotState
+
+        var body: some View {
+            VStack(spacing: 0) {
+                if id == "button" {
+                    Button("按我") { state.presses += 1 }
+                        .accessibilityIdentifier("slot-button")
+                    Text(state.label)
+                }
+                Color.red.opacity(0.3)
+            }
+            .frame(height: state.heights[id] ?? 0)
+            .onAppear { state.builds += 1 }
+        }
+    }
+
+    private func paragraphs(_ prefix: String, _ count: Int) -> String {
+        (0..<count).map { "\(prefix) 第 \($0) 段：" + String(repeating: "这是一段用来撑高页面的正文。", count: 4) }
+            .joined(separator: "\n\n")
+    }
+
+    private func makeView(size: NSSize = NSSize(width: 620, height: 480),
+                          placement: ProbeWindow.Placement = .offScreen) -> (MarkdownDocumentView, NSWindow) {
+        let view = MarkdownDocumentView(frame: NSRect(origin: .zero, size: size), style: .preview)
+        let window = ProbeWindow.make(contentRect: view.frame, contentView: view, placement: placement)
+        return (view, window)
+    }
+
+    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    private func scroll(_ view: MarkdownDocumentView, to y: CGFloat) async throws {
+        let scrollView = try XCTUnwrap(view.firstScrollView())
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        try await Task.sleep(for: .milliseconds(150))
+    }
+
+    /// 摆在占位那里（宽一栏、高按内容），跟着滚动；滚远了拆掉、滚回来重建，位置与高度照旧；上面插进字，它跟着往下挪。
+    func testSlotIsPlacedFollowsScrollAndRelayout() async throws {
+        let state = SlotState()
+        state.heights = ["a": 120]
+        let source = Source(state: state)
+        let (view, window) = makeView()
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let markdown = paragraphs("上", 6) + "\n\n" + MarkdownDocumentSlot.markdown(id: "a") + "\n\n" + paragraphs("下", 40)
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+
+        await waitUntil { view.slotFramesForTesting["a"] != nil && view.liveSlotIDsForTesting.contains("a") }
+        let frame = try XCTUnwrap(view.slotFramesForTesting["a"], "槽没摆上")
+        XCTAssertEqual(frame.height, 120, accuracy: 1, "高按内容量")
+        XCTAssertEqual(frame.width, 620 - 28 * 2, accuracy: 1, "宽一栏")
+        let live = try XCTUnwrap(view.liveSlotViewForTesting("a"))
+        XCTAssertEqual(live.frame, frame, "视图就摆在核心排的那一块上")
+        XCTAssertGreaterThan(frame.minY, 200, "在上面那几段下面")
+
+        // 滚远了：拆掉。
+        try await scroll(view, to: frame.maxY + 1_500)
+        await waitUntil { !view.liveSlotIDsForTesting.contains("a") }
+        XCTAssertFalse(view.liveSlotIDsForTesting.contains("a"), "离视口一屏以外还留着视图")
+        // 滚回来：重建，位置照旧。
+        try await scroll(view, to: max(0, frame.minY - 100))
+        await waitUntil { view.liveSlotIDsForTesting.contains("a") }
+        XCTAssertEqual(view.liveSlotViewForTesting("a")?.frame, frame, "重建后位置变了")
+        XCTAssertGreaterThanOrEqual(state.builds, 2, "滚回来没有重建")
+
+        // 上面插进三段：离页顶远了（核心把读者看着的字留在原处，页顶往上长），视图跟着它的新位置。
+        let fromTop = frame.minY - view.pageFrame.minY
+        let insert = paragraphs("插", 3) + "\n\n"
+        view.replace(start: 0, end: 0, with: insert)
+        await waitUntil {
+            guard let moved = view.slotFramesForTesting["a"] else { return false }
+            return moved.minY - view.pageFrame.minY > fromTop + 40
+        }
+        let moved = try XCTUnwrap(view.slotFramesForTesting["a"])
+        XCTAssertGreaterThan(moved.minY - view.pageFrame.minY, fromTop + 40, "上面多了字，槽没往下挪")
+        XCTAssertEqual(moved.height, 120, accuracy: 1)
+        if let live = view.liveSlotViewForTesting("a") { XCTAssertEqual(live.frame, moved) }
+    }
+
+    /// 内容变高：核心重排，下面那个槽跟着往下挪同样的高度；页面变高。
+    func testHeightChangeRelaysOutAndMovesContentBelow() async throws {
+        let state = SlotState()
+        state.heights = ["a": 100, "b": 80]
+        let source = Source(state: state)
+        let (view, window) = makeView()
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let markdown = paragraphs("上", 2) + "\n\n" + MarkdownDocumentSlot.markdown(id: "a") + "\n\n" + paragraphs("中", 2)
+            + "\n\n" + MarkdownDocumentSlot.markdown(id: "b") + "\n\n" + paragraphs("下", 12)
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotIDsForTesting == ["a", "b"] }
+        let gap = try XCTUnwrap(view.slotFramesForTesting["b"]).minY - XCTUnwrap(view.slotFramesForTesting["a"]).minY
+        let page = view.pageFrame.height
+
+        state.heights["a"] = 240
+        await waitUntil {
+            guard let a = view.slotFramesForTesting["a"], let b = view.slotFramesForTesting["b"] else { return false }
+            return a.height > 200 && b.minY - a.minY > gap + 100
+        }
+        let a = try XCTUnwrap(view.slotFramesForTesting["a"])
+        let b = try XCTUnwrap(view.slotFramesForTesting["b"])
+        XCTAssertEqual(a.height, 240, accuracy: 1, "内容变高了，槽没跟着变高")
+        XCTAssertEqual(b.minY - a.minY - gap, 140, accuracy: 2, "下面的槽没往下挪同样的高度")
+        XCTAssertEqual(view.pageFrame.height - page, 140, accuracy: 2)
+        XCTAssertEqual(view.liveSlotViewForTesting("a")?.frame, a)
+        XCTAssertEqual(view.liveSlotViewForTesting("b")?.frame, b)
+    }
+
+    /// 视口上面的槽高度改正（量的和内容报的不一样、展开了）：读者看着的那一块不跳。
+    func testReaderPlaceHoldsWhenASlotAboveChanges() async throws {
+        let state = SlotState()
+        state.heights = ["a": 100, "b": 60]
+        let source = Source(state: state)
+        let (view, window) = makeView()
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let markdown = paragraphs("上", 2) + "\n\n" + MarkdownDocumentSlot.markdown(id: "a") + "\n\n" + paragraphs("中", 20)
+            + "\n\n" + MarkdownDocumentSlot.markdown(id: "b") + "\n\n" + paragraphs("下", 20)
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.slotFramesForTesting["b"] != nil }
+        let b = try XCTUnwrap(view.slotFramesForTesting["b"])
+        // 让 b 在视口中间：a 远在视口上面（拆掉了）。
+        try await scroll(view, to: b.minY - 200)
+        await waitUntil { view.liveSlotIDsForTesting.contains("b") && !view.liveSlotIDsForTesting.contains("a") }
+        let onScreen = try XCTUnwrap(view.slotFramesForTesting["b"]).minY - view.scrollOffsetForTesting
+
+        // a 的内容变了（版本变了，宿主重量）。
+        state.heights["a"] = 300
+        view.refreshSlots(["a"])
+        await waitUntil { (view.slotSizeForTesting("a")?.height ?? 0) > 250 }
+        try await Task.sleep(for: .milliseconds(200))
+        let after = try XCTUnwrap(view.slotFramesForTesting["b"]).minY - view.scrollOffsetForTesting
+        XCTAssertEqual(after, onScreen, accuracy: 2, "上面的槽变高，读者看着的那一块跳了")
+    }
+
+    /// 拖选从槽上面的字拖到下面的字：拷出来的有上下的字，没有槽里的东西（也没有占位的源码）。
+    func testDragSelectionSkipsTheSlot() async throws {
+        let state = SlotState()
+        state.heights = ["a": 90]
+        let source = Source(state: state)
+        let (view, window) = makeView(size: NSSize(width: 620, height: 600))
+        defer { window.orderOut(nil) }
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("uterm-slots-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        view.pasteboard = pasteboard
+        view.slotSource = source
+        let markdown = "槽上面的字 Alpha。\n\n" + MarkdownDocumentSlot.markdown(id: "a") + "\n\n槽下面的字 Omega。\n"
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotIDsForTesting.contains("a") }
+        let slot = try XCTUnwrap(view.slotFramesForTesting["a"])
+        let page = try XCTUnwrap(view.firstScrollView()?.documentView)
+        func event(_ type: NSEvent.EventType, _ y: CGFloat, x: CGFloat) -> NSEvent {
+            let point = page.convert(NSPoint(x: x, y: y), to: nil)
+            return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                      pressure: 1)!
+        }
+        let left = slot.minX + 2
+        page.mouseDown(with: event(.leftMouseDown, slot.minY - 20, x: left))
+        page.mouseDragged(with: event(.leftMouseDragged, slot.midY, x: slot.midX))
+        page.mouseDragged(with: event(.leftMouseDragged, slot.maxY + 20, x: slot.maxX - 4))
+        page.mouseUp(with: event(.leftMouseUp, slot.maxY + 20, x: slot.maxX - 4))
+        view.copy(nil)
+        let copied = try XCTUnwrap(pasteboard.string(forType: .string), "拖选没选上字")
+        XCTAssertTrue(copied.contains("Alpha"), copied)
+        XCTAssertTrue(copied.contains("Omega"), copied)
+        XCTAssertFalse(copied.contains("uterm-slot"), "拷出了占位的源码：\(copied)")
+        XCTAssertFalse(copied.contains("按我"), copied)
+    }
+
+    /// 槽里的按钮点得到（经窗口派发，同真的点击）；读屏的子元素里有槽的视图，排在它在文档里的位置。
+    func testSlotControlsReceiveClicksAndAccessibility() async throws {
+        let state = SlotState()
+        state.heights = ["button": 80]
+        let source = Source(state: state)
+        let (view, window) = makeView(placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let markdown = "第一段。\n\n" + MarkdownDocumentSlot.markdown(id: "button") + "\n\n最后一段。\n"
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotIDsForTesting.contains("button") }
+        try await Task.sleep(for: .milliseconds(200))
+        let live = try XCTUnwrap(view.liveSlotViewForTesting("button"))
+        // 按钮在槽的最上面那一行、横向居中。
+        let point = live.convert(NSPoint(x: live.bounds.midX, y: live.isFlipped ? 10 : live.bounds.maxY - 10), to: nil)
+        XCTAssertTrue(window.contentView?.hitTest(point)?.isDescendant(of: live) == true, "点击落不到槽里")
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        await waitUntil { state.presses > 0 }
+        XCTAssertEqual(state.presses, 1, "槽里的按钮没点到")
+
+        let children = view.accessibilityChildrenForTesting
+        let slotIndex = try XCTUnwrap(children.firstIndex { ($0 as? NSView) === live }, "读屏看不到槽")
+        XCTAssertGreaterThan(slotIndex, 0, "槽排在第一段后面")
+    }
+
+    /// 50 个槽的成本：挂上（建文档、量 50 个槽、画第一帧）、来回滚（只建视口上下各一屏里的），主线程上每步多久。
+    /// 判据只用结构：建着的槽始终只是视口附近那几个；滚动单帧 p95 在一帧预算（8.33ms）以内。
+    func testFiftySlotsMountAndScrollCost() async throws {
+        let state = SlotState()
+        var markdown: [String] = []
+        for index in 0..<50 {
+            state.heights["s\(index)"] = CGFloat(60 + (index % 5) * 30)
+            markdown.append(paragraphs("第 \(index) 组", 2))
+            markdown.append(MarkdownDocumentSlot.markdown(id: "s\(index)"))
+        }
+        let source = Source(state: state)
+        let (view, window) = makeView(placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let start = CACurrentMediaTime()
+        view.setMarkdown(markdown.joined(separator: "\n\n"), isNewDocument: true, scrollsToEnd: false)
+        let mountMS = (CACurrentMediaTime() - start) * 1000
+        await waitUntil { !view.liveSlotIDsForTesting.isEmpty }
+        let scrollView = try XCTUnwrap(view.firstScrollView())
+        var frames: [Double] = []
+        var mostLive = 0
+        let travel = max(view.pageFrame.height - 480, 0)
+        for step in 0..<240 {
+            let wave = 0.5 * (1 - cos(Double(step % 120) / 120 * 2 * .pi))
+            let t0 = CACurrentMediaTime()
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY + travel * wave))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            frames.append((CACurrentMediaTime() - t0) * 1000)
+            mostLive = max(mostLive, view.liveSlotIDsForTesting.count)
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        print(String(format: "[slots-50] mount=%.1fms scroll-p50=%.3fms scroll-p95=%.3fms most-live=%d placed=%d page-h=%.0f",
+                     mountMS, ProbeMetrics.percentile(frames, 0.5), ProbeMetrics.percentile(frames, 0.95), mostLive,
+                     view.slotFramesForTesting.count, view.pageFrame.height))
+        XCTAssertLessThanOrEqual(mostLive, 20, "建着的槽不该是全部 50 个（只建视口上下各一屏里的）")
+        XCTAssertLessThan(ProbeMetrics.percentile(frames, 0.95), 8.33, "滚动单帧超了一帧的预算")
+    }
+}

@@ -1,0 +1,51 @@
+import CoreGraphics
+import SwiftUI
+import UDesignKit
+#if canImport(AppKit)
+import AppKit
+#else
+import UIKit
+#endif
+
+// 聊天界面（整段对话画成一个 Metal 文档）的样子：各界面一份读数（正文字号、行高、栏宽、两边留的空、标题比例、各色，
+// 其中有你说的话的气泡底色），照换过去之前那一界面的读数填。两端共用这个结构，值各自写（颜色取各自平台的 token）。
+
+extension MarkdownDocumentStyle {
+    struct ChatPreset {
+        var bodySize: BodySize
+        /// 行高是正文字号的几倍。
+        var lineHeight: Double
+        /// 一栏最宽多少点。
+        var columnWidth: CGFloat
+        /// 一栏两边至少留的空。
+        var pagePadding: CGFloat
+        /// 一到六级标题是正文的几倍。
+        var headingScale: [Double]
+        var colors: Colors
+    }
+
+    static func chat(_ preset: ChatPreset) -> MarkdownDocumentStyle {
+        var style = MarkdownDocumentStyle(bodySize: preset.bodySize, pagePadding: preset.pagePadding,
+                                          headingScale: preset.headingScale, colors: preset.colors)
+        style.lineHeight = preset.lineHeight
+        style.columnWidth = preset.columnWidth
+        return style
+    }
+}
+
+#if canImport(AppKit)
+extension MarkdownDocumentStyle.ChatPreset {
+    /// Mac 工作区右侧的 Agent（`AssistantView`）：照换过去之前的读数（旧渲染器的 `MarkdownStyle.chat`）——
+    /// 正文 13（系统正文档）、行距 3（行高约 19，1.46 倍）、两边留 14、标题 22 / 18 / 16 / 14 / 13 / 12；
+    /// 字色、代码底、分隔线取 `UD`；你说的话的气泡是强调色淡底（`UD.accentTint`，叠到面板底色上）。
+    static var agentSidebar: Self {
+        Self(bodySize: .points(13), lineHeight: 1.46, columnWidth: 780, pagePadding: 14,
+             headingScale: [22, 18, 16, 14, 13, 12].map { $0 / 13 },
+             colors: .init(text: NSColor(UD.text), secondary: NSColor(UD.text2), link: NSColor(UD.accent),
+                           codeBackground: NSColor(UD.inputBg), codeBorder: NSColor(UD.border),
+                           codeBlock: NSColor(UD.inputBg), rule: NSColor(UD.border), quoteBar: .tertiaryLabelColor,
+                           selection: .selectedTextBackgroundColor, selectionEdge: .controlAccentColor,
+                           find: .findHighlightColor, bubble: NSColor(UD.accentTint), surface: NSColor(UD.panel)))
+    }
+}
+#endif

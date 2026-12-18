@@ -333,4 +333,56 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         }
         XCTAssertNil(AgentTranscriptDocument.expansionKey(fromLink: "https://example.com"))
     }
+
+    /// 增量：接上一条、末尾那条长了字、末尾那条换了样子，都只换从第一处不同那一行到最后；换完和整篇重拼一样，
+    /// 位置、键、读屏项都对得上。一样的条目不换。
+    func testUpdateRewritesOnlyFromTheFirstChangedRow() throws {
+        let edges = AgentTranscriptDocument.Edges(top: AgentTranscriptArt(kind: .edge, symbol: "arrow.up", title: "更早",
+                                                                          key: AgentTranscriptDocument.earlierKey))
+        var items = [user("u1"), answer("a1", "第一段"), call("t1"), user("u2"), answer("a2", "流")]
+        var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows, expanded: ["t1.open"], edges: edges)
+        var source = document.markdown
+        func apply(_ items: [AgentTranscriptItem]) throws -> (edit: AgentTranscriptDocument.Edit, firstRow: Int) {
+            let change = try XCTUnwrap(document.update(rows: AgentTranscriptLayout(items: items).rows))
+            var bytes = Array(source.utf8)
+            bytes.replaceSubrange(change.edit.start..<change.edit.end, with: Array(change.edit.text.utf8))
+            source = String(decoding: bytes, as: UTF8.self)
+            let rebuilt = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows, expanded: ["t1.open"],
+                                                  edges: edges)
+            XCTAssertEqual(source, rebuilt.markdown, "换完和整篇重拼的不一样")
+            XCTAssertEqual(document.markdown, rebuilt.markdown)
+            XCTAssertEqual(document.accessibilityEntries(), rebuilt.accessibilityEntries())
+            for item in items { XCTAssertEqual(document.range(ofItem: item.id), rebuilt.range(ofItem: item.id), item.id) }
+            return change
+        }
+
+        // 末尾那条长了字：只换最后一行。
+        items[4] = answer("a2", "流式多了几个字")
+        var change = try apply(items)
+        XCTAssertEqual(change.firstRow, 4)
+        XCTAssertEqual(change.edit.start + change.edit.text.utf8.count, source.utf8.count, "最后一行一直换到末尾")
+        // 接上一条：从新的那一行起。
+        items.append(call("t2"))
+        change = try apply(items)
+        XCTAssertEqual(change.firstRow, 5)
+        XCTAssertEqual(change.edit.start, change.edit.end, "只是接在后面")
+        // 展开状态照旧（t1 还展开着）、后面那条换了样子之后还能展开收起。
+        XCTAssertTrue(document.expanded.contains("t1.open"))
+        let toggled = try XCTUnwrap(document.toggle("t2.open"))
+        var bytes = Array(source.utf8)
+        bytes.replaceSubrange(toggled.start..<toggled.end, with: Array(toggled.text.utf8))
+        source = String(decoding: bytes, as: UTF8.self)
+        XCTAssertEqual(source, document.markdown)
+        XCTAssertNil(document.update(rows: AgentTranscriptLayout(items: items).rows), "没变的不换")
+    }
+
+    /// 槽（`.slot`）写成一段占位；单独成段、替代文字是空的（拷不出东西）。
+    func testSlotIsAPlaceholderParagraph() {
+        let layout = AgentTranscriptLayout(items: [answer("a1", "上面"), AgentTranscriptItem(id: "s", kind: .slot("tool:1")),
+                                                   answer("a2", "下面")])
+        let document = AgentTranscriptDocument(rows: layout.rows)
+        XCTAssertTrue(document.markdown.contains("\n\n![](uterm-slot:tool%3A1)\n\n"), document.markdown)
+        XCTAssertEqual(MarkdownSlotIndex(source: document.markdown).entries.map(\.id), ["tool:1"])
+        XCTAssertFalse(document.accessibilityEntries().contains { $0.text.contains("uterm-slot") })
+    }
 }

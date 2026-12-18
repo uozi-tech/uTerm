@@ -16,18 +16,23 @@ final class AgentTranscriptMetalView: MarkdownDocumentView, MarkdownDocumentInli
     /// 点了一张能展开 / 打开的行内图。
     var onArt: ((AgentTranscriptArt) -> Void)?
 
-    init(frame: CGRect) {
-        super.init(frame: frame, style: .transcript)
+    /// `style`：聊天的样子（`MarkdownDocumentStyle.chat(_:)`）；会话记录用 `init(frame:)`。
+    override init(frame: CGRect, style: MarkdownDocumentStyle) {
+        super.init(frame: frame, style: style)
         inlineArt = self
         markCornerRadius = AgentTranscriptStyle.platform.cardRadius
+    }
+
+    convenience init(frame: CGRect) {
+        self.init(frame: frame, style: .transcript)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// 换掉文档里的一段（展开、收起一行）。
-    func replace(_ edit: AgentTranscriptDocument.Edit) {
-        replace(start: edit.start, end: edit.end, with: edit.text)
+    func replace(_ edit: AgentTranscriptDocument.Edit, announces: Bool = true) {
+        replace(start: edit.start, end: edit.end, with: edit.text, announces: announces)
     }
 
     // MARK: 行内图

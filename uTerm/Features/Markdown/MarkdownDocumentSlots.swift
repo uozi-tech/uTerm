@@ -1,0 +1,422 @@
+import MarkdownCore
+import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#else
+import UIKit
+#endif
+
+// 嵌入槽：Metal 文档（`MarkdownDocumentView`，两端）里放活的原生视图。文字进文档（能跨段选、拷贝），要是真控件的东西
+// （审批的「运行 / 跳过」、正在编辑的一条、「思考中 N 秒」）做成嵌在文档里的 SwiftUI 视图。通用，不认识聊天。
+//
+// - 占位：文档里一张宿主声明尺寸的行内图 `![](uterm-slot:<编号>)`，单独成一段（沿用行内图那条路，核心按尺寸排版）。
+//   替代文字是空的：选字经过它拷不出东西（槽里的字是控件，不参加跨段选字）。核心要它的像素时给透明的（一个像素宽，
+//   核心按 `pixels_wide` 不多要），画面上那一块空着，原生视图摆在那里。
+// - 尺寸：宽 = 一栏，高按 SwiftUI 内容在这个宽下的合适高度量（`sizeThatFits`）；建好的视图里内容自己变高了（展开、
+//   打字多了一行）由内容报上来（`onGeometryChange`）。高度缓存按（编号、栏宽、内容版本）。高度变了交给核心
+//   （`mdcore_set_image_sizes`）：只重排那一段，读者看着的字留在原处（核心保），下面的跟着挪。
+// - 位置：每次排版变了用 `mdcore_range_place` 找到那一段、`mdcore_image_at` 读出图的框（文档坐标），视图摆在那里。
+//   只摆核心问过尺寸的槽（排到过的块），没排到的不去逼核心排。
+// - 生灭：只给视口上下各一屏里的槽建视图，滚远了拆掉。状态都在用处的模型里，视图随时能重建。
+// - Mac 的视图在滚动视图的文档视图里、画布上面，跟着原生滚动；iOS 的在 `UIScrollView` 里、画布下面
+//   （画布在那里是透明的）。
+
+/// 文档里的一个槽：地址的写法、认地址。
+nonisolated enum MarkdownDocumentSlot {
+    static let scheme = "uterm-slot"
+    static let prefix = "uterm-slot:"
+    /// 编号里只留这些字原样，别的按百分号转义（地址照源码里的原样认，转义后才是合法的链接地址）。
+    private static let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
+    /// 文档里的地址。
+    static func address(id: String) -> String {
+        prefix + (id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id)
+    }
+
+    /// 写进文档的那一段（单独成一段，前后由用处空行隔开）：替代文字是空的，选字拷不出东西。
+    static func markdown(id: String) -> String { "![](\(address(id: id)))" }
+
+    /// 地址是槽的话给出编号。
+    static func id(fromAddress address: String) -> String? {
+        guard address.hasPrefix(prefix) else { return nil }
+        return String(address.dropFirst(prefix.count)).removingPercentEncoding
+    }
+}
+
+/// 槽里放什么：用处给（聊天：审批卡、思考中、正在编辑的一条）。
+@MainActor
+protocol MarkdownDocumentSlotSource: AnyObject {
+    /// 这一槽现在的内容；nil = 不认识（占位答 0 高，什么都不摆）。
+    func slotContent(_ id: String) -> AnyView?
+    /// 内容的版本：变了就重量高度（高度缓存按它作废）。内容会自己变高的（展开、打字）不必改版本，内容自己报。
+    func slotVersion(_ id: String) -> Int
+}
+
+/// 文档源码里每个槽占的字节（UTF-8，同核心的偏移），按顺序。换文档时整篇扫一遍，换掉一段时只扫换上来的那段、挪动后面的。
+nonisolated struct MarkdownSlotIndex: Equatable, Sendable {
+    nonisolated struct Entry: Equatable, Sendable {
+        let id: String
+        let address: String
+        var range: Range<Int>
+    }
+
+    private(set) var entries: [Entry] = []
+
+    init() {}
+
+    init(source: String) {
+        entries = Self.scan(source, base: 0)
+    }
+
+    /// 把 `start..<end` 换成 `text` 之后的样子。
+    mutating func replace(start: Int, end: Int, with text: String) {
+        let delta = text.utf8.count - (end - start)
+        var next: [Entry] = []
+        next.reserveCapacity(entries.count)
+        var inserted = false
+        for var entry in entries {
+            if entry.range.upperBound <= start {
+                next.append(entry)
+            } else if entry.range.lowerBound >= end {
+                if !inserted {
+                    next += Self.scan(text, base: start)
+                    inserted = true
+                }
+                entry.range = entry.range.lowerBound + delta..<entry.range.upperBound + delta
+                next.append(entry)
+            }
+            // 和换掉的那一段有交叠的丢掉（换上来的那段里有的话重新扫到）。
+        }
+        if !inserted { next += Self.scan(text, base: start) }
+        entries = next
+    }
+
+    /// 找出 `![](uterm-slot:<编号>)`。按字节找，一篇几百 KB 也只要零点几毫秒。
+    static func scan(_ text: String, base: Int) -> [Entry] {
+        var text = text
+        text.makeContiguousUTF8()
+        let marker = Array("![](\(MarkdownDocumentSlot.prefix)".utf8)
+        return text.withUTF8 { bytes -> [Entry] in
+            var found: [Entry] = []
+            guard bytes.count >= marker.count else { return found }
+            var index = 0
+            let last = bytes.count - marker.count
+            while index <= last {
+                guard bytes[index] == marker[0] else {
+                    index += 1
+                    continue
+                }
+                var matches = true
+                for offset in 1..<marker.count where bytes[index + offset] != marker[offset] {
+                    matches = false
+                    break
+                }
+                guard matches else {
+                    index += 1
+                    continue
+                }
+                let addressStart = index + 4
+                var cursor = index + marker.count
+                while cursor < bytes.count, bytes[cursor] != UInt8(ascii: ")"), bytes[cursor] != UInt8(ascii: "\n") {
+                    cursor += 1
+                }
+                guard cursor < bytes.count, bytes[cursor] == UInt8(ascii: ")") else {
+                    index = cursor
+                    continue
+                }
+                let address = String(decoding: UnsafeBufferPointer(rebasing: bytes[addressStart..<cursor]), as: UTF8.self)
+                if let id = MarkdownDocumentSlot.id(fromAddress: address), !id.isEmpty {
+                    found.append(Entry(id: id, address: address, range: base + index..<base + cursor + 1))
+                }
+                index = cursor + 1
+            }
+            return found
+        }
+    }
+}
+
+#if canImport(AppKit)
+typealias MarkdownSlotPlatformView = NSView
+private typealias MarkdownSlotController = NSHostingController<MarkdownSlotRoot>
+#else
+typealias MarkdownSlotPlatformView = UIView
+private typealias MarkdownSlotController = UIHostingController<MarkdownSlotRoot>
+#endif
+
+/// 槽里的 SwiftUI：内容按自己合适的高度排（竖着不撑满），顶对齐；建好的视图里内容高度变了报上来。
+struct MarkdownSlotRoot: View {
+    let content: AnyView
+    /// nil = 量高度用的那一份（不撑满，`sizeThatFits` 才给得出内容的高）。
+    var report: ((CGFloat) -> Void)?
+
+    var body: some View {
+        let fitted = content
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if let report {
+            fitted
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in report(height) }
+                .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            fitted
+        }
+    }
+}
+
+/// 宿主视图里管槽的那一份（两端共用）：认文档里的槽、答尺寸、摆位置、建拆视图。宿主在这几个时候叫它：
+/// 换文档 / 换掉一段（`reset` / `replace`）、核心要尺寸（`size(of:columnWidth:)`，经 `MarkdownDocumentImages`）、
+/// 排版变了（`place`）、滚动了（`updateLive`）、核心忘了图（`forgetSizes`）。
+@MainActor
+final class MarkdownDocumentSlots {
+    weak var source: (any MarkdownDocumentSlotSource)?
+    /// 槽的视图放进哪个视图（Mac：页面；iOS：滚动视图）。
+    weak var container: MarkdownSlotPlatformView?
+    /// Mac：视图摆在画布上面。
+    weak var above: MarkdownSlotPlatformView?
+    /// 新的尺寸交给核心（`mdcore_set_image_sizes`）。
+    var giveSizes: (([(address: String, size: CGSize)]) -> Void)?
+    /// 交了新尺寸之后：宿主更新页面范围、画一帧、重摆（核心重排了那一段）。
+    var didResize: (() -> Void)?
+
+    private(set) var index = MarkdownSlotIndex()
+    private struct Measured: Equatable {
+        var width: CGFloat
+        var version: Int
+        var height: CGFloat
+    }
+    /// 量过的高（按编号；栏宽、版本不对就作废）。
+    private var measured: [String: Measured] = [:]
+    /// 核心手里的尺寸（问过、或者后来补交的）。核心问过尺寸 = 它排到过那一块：只摆这些。
+    private var given: [String: CGSize] = [:]
+    /// 摆好的位置（文档坐标）。
+    private(set) var frames: [String: CGRect] = [:]
+    private var live: [String: LiveSlot] = [:]
+    private var measurer: MarkdownSlotController?
+    /// 上一次建拆视图时的那一段（文档坐标）。
+    private var window: ClosedRange<CGFloat>?
+    private var columnWidth: CGFloat = 0
+
+    /// 一个建好的槽：SwiftUI 的宿主、它的版本。
+    private final class LiveSlot {
+        let controller: MarkdownSlotController
+        var version: Int
+        init(controller: MarkdownSlotController, version: Int) {
+            self.controller = controller
+            self.version = version
+        }
+    }
+
+    // MARK: 文档
+
+    func reset(source text: String) {
+        index = MarkdownSlotIndex(source: text)
+        dropMissing()
+    }
+
+    func replace(start: Int, end: Int, with text: String) {
+        guard !index.entries.isEmpty || text.utf8.count >= MarkdownDocumentSlot.prefix.utf8.count else { return }
+        index.replace(start: start, end: end, with: text)
+        dropMissing()
+    }
+
+    /// 文档里没有了的槽：拆掉视图、不再摆（核心手里的尺寸留着：同一个槽再出现时核心不再问）。
+    private func dropMissing() {
+        let ids = Set(index.entries.map(\.id))
+        for (id, slot) in live where !ids.contains(id) {
+            slot.controller.view.removeFromSuperview()
+            live[id] = nil
+        }
+        for id in frames.keys where !ids.contains(id) { frames[id] = nil }
+    }
+
+    /// 核心忘了全部的图（栏宽、外观变了）：之后会重新问尺寸。
+    func forgetSizes() {
+        given = [:]
+    }
+
+    // MARK: 尺寸
+
+    /// 核心问这一槽多大：宽是一栏，高按内容量。不认识的答 0。
+    func size(of id: String, columnWidth: CGFloat) -> CGSize {
+        self.columnWidth = columnWidth
+        let size = CGSize(width: max(columnWidth, 1), height: height(of: id, width: columnWidth) ?? 0)
+        given[id] = size
+        return size
+    }
+
+    /// 这一槽在这个宽下多高（点，向上取整）；不认识为 nil。量过、版本没变的用量过的。
+    private func height(of id: String, width: CGFloat) -> CGFloat? {
+        guard let source else { return nil }
+        let version = source.slotVersion(id)
+        if let known = measured[id], known.width == width, known.version == version { return known.height }
+        guard let content = source.slotContent(id) else { return nil }
+        if let slot = live[id] {
+            slot.controller.rootView = root(content, id: id)
+            slot.version = version
+        }
+        let measurer = measurer ?? Self.controller(root(content, id: nil))
+        self.measurer = measurer
+        measurer.rootView = root(content, id: nil)
+        let height = Self.fit(measurer, width: width)
+        measured[id] = Measured(width: width, version: version, height: height)
+        return height
+    }
+
+    /// 一个槽最高多高（画布的纹理有上限；内容撑不满的不会到这么高）。
+    static let maxHeight: CGFloat = 8_000
+
+    private static func fit(_ controller: MarkdownSlotController, width: CGFloat) -> CGFloat {
+        let size = controller.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        return clampedHeight(size.height)
+    }
+
+    private static func clampedHeight(_ height: CGFloat) -> CGFloat {
+        guard height.isFinite else { return 1 }
+        return min(max(ceil(height), 1), maxHeight)
+    }
+
+    private func root(_ content: AnyView, id: String?) -> MarkdownSlotRoot {
+        MarkdownSlotRoot(content: content, report: id.map { id in { [weak self] height in self?.reported(id, height: height) } })
+    }
+
+    /// 建好的视图里内容的高度变了（展开、多了一行）。
+    private func reported(_ id: String, height: CGFloat) {
+        let height = Self.clampedHeight(height)
+        guard let size = given[id], abs(size.height - height) > 0.5, let source else { return }
+        measured[id] = Measured(width: size.width, version: source.slotVersion(id), height: height)
+        give([(id, CGSize(width: size.width, height: height))])
+    }
+
+    /// 这几槽的内容变了（模型的状态变了）：建好的换上新内容，量过的重量；高度变了的交给核心。
+    func refresh(_ ids: some Sequence<String>) {
+        guard let source else { return }
+        var changed: [(String, CGSize)] = []
+        for id in ids {
+            let content = source.slotContent(id)
+            if let slot = live[id], let content {
+                slot.controller.rootView = root(content, id: id)
+                slot.version = source.slotVersion(id)
+            }
+            measured[id] = nil
+            guard let size = given[id] else { continue }
+            let height = content == nil ? 0 : (self.height(of: id, width: size.width) ?? 0)
+            if abs(height - size.height) > 0.5 { changed.append((id, CGSize(width: size.width, height: height))) }
+        }
+        give(changed)
+    }
+
+    private func give(_ sizes: [(String, CGSize)]) {
+        guard !sizes.isEmpty else { return }
+        for (id, size) in sizes { given[id] = size }
+        giveSizes?(sizes.map { (MarkdownDocumentSlot.address(id: $0.0), $0.1) })
+        didResize?()
+    }
+
+    // MARK: 位置
+
+    /// 排版变了：问核心每个排到过的槽在哪（`range_place` 找那一块、`image_at` 读图的框）。
+    /// `columnLeft` / `columnWidth`：一栏在视图里从哪起、多宽（读图的框时点在一栏中间）。
+    func place(core: MarkdownCoreHandle, columnLeft: CGFloat, columnWidth: CGFloat) {
+        guard !index.entries.isEmpty else {
+            if !frames.isEmpty { frames = [:] }
+            return
+        }
+        var placed: [String: CGRect] = [:]
+        for entry in index.entries where placed[entry.id] == nil {
+            guard let size = given[entry.id], size.height > 0,
+                  let place = core.place(of: entry.range) else { continue }
+            let probe = CGPoint(x: columnLeft + min(size.width, columnWidth) / 2, y: (place.top + place.bottom) / 2)
+            if let image = core.image(at: probe), image.address == entry.address {
+                placed[entry.id] = image.frame
+            } else if let image = core.image(at: CGPoint(x: columnLeft + 2, y: probe.y)), image.address == entry.address {
+                placed[entry.id] = image.frame
+            }
+        }
+        frames = placed
+        for (id, slot) in live {
+            if let frame = placed[id] { setFrame(slot, frame) } else {
+                slot.controller.view.removeFromSuperview()
+                live[id] = nil
+            }
+        }
+    }
+
+    /// 建拆视图：`window`（文档坐标，视口上下各一屏）里的槽建好、摆好，外面的拆掉。滚动时只用摆好的位置算，不问核心。
+    func updateLive(window: ClosedRange<CGFloat>) {
+        self.window = window
+        guard let container, let source else { return }
+        for (id, frame) in frames {
+            let inside = frame.maxY >= window.lowerBound && frame.minY <= window.upperBound
+            if inside, live[id] == nil {
+                guard let content = source.slotContent(id) else { continue }
+                let controller = Self.controller(root(content, id: id))
+                let slot = LiveSlot(controller: controller, version: source.slotVersion(id))
+                live[id] = slot
+                setFrame(slot, frame)
+                #if canImport(AppKit)
+                if let above { container.addSubview(controller.view, positioned: .above, relativeTo: above) } else {
+                    container.addSubview(controller.view)
+                }
+                #else
+                container.addSubview(controller.view)
+                #endif
+            } else if !inside, let slot = live[id] {
+                slot.controller.view.removeFromSuperview()
+                live[id] = nil
+            }
+        }
+    }
+
+    private func setFrame(_ slot: LiveSlot, _ frame: CGRect) {
+        let view: MarkdownSlotPlatformView = slot.controller.view
+        if view.frame != frame { view.frame = frame }
+    }
+
+    private static func controller(_ root: MarkdownSlotRoot) -> MarkdownSlotController {
+        let controller = MarkdownSlotController(rootView: root)
+        #if canImport(AppKit)
+        controller.sizingOptions = []
+        controller.view.wantsLayer = true
+        #else
+        controller.sizingOptions = []
+        controller.safeAreaRegions = []
+        controller.view.backgroundColor = .clear
+        #endif
+        return controller
+    }
+
+    // MARK: 给宿主、测试
+
+    /// 建好的槽的视图，按文档里的顺序（读屏把它们插在文档的各项之间）。
+    var liveViews: [(id: String, offset: Int, view: MarkdownSlotPlatformView)] {
+        index.entries.compactMap { entry in
+            live[entry.id].map { slot -> (id: String, offset: Int, view: MarkdownSlotPlatformView) in
+                let view: MarkdownSlotPlatformView = slot.controller.view
+                return (entry.id, entry.range.lowerBound, view)
+            }
+        }
+    }
+
+    /// 这一点落在哪个建好的槽的视图里（iOS 的点按、长按让开它）。
+    func contains(_ view: MarkdownSlotPlatformView?) -> Bool {
+        var current = view
+        while let candidate = current {
+            if live.values.contains(where: { $0.controller.view === candidate }) { return true }
+            current = candidate.superview
+        }
+        return false
+    }
+
+    var liveIDs: Set<String> { Set(live.keys) }
+    func givenSize(_ id: String) -> CGSize? { given[id] }
+}
+
+extension MarkdownCoreHandle {
+    /// 这一点上的图：地址（源码里写的那样）和它的框（x 在视图里，y 是文档坐标）。
+    func image(at point: CGPoint) -> (address: String, frame: CGRect)? {
+        var image = mdcore_image()
+        guard mdcore_image_at(ctx, point.x, point.y, &image), let address = image.address else { return nil }
+        let text = String(decoding: UnsafeRawBufferPointer(start: address, count: image.address_length), as: UTF8.self)
+        return (text, CGRect(x: image.x, y: image.y, width: image.width, height: image.height))
+    }
+}

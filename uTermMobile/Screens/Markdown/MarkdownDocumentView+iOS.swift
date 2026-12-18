@@ -14,6 +14,9 @@ import UIKit
 /// 能读的高是去掉那一截的，滚到底时最后一行停在 Home 条上面。点按：链接交给 `onLink`、点得动的行内图交给 `inlineArt`、
 /// 代码块右上角露出「拷贝」；长按选字（拖着改选区），松手弹出拷贝 / 全选。比一栏宽的表格、长代码行横着拖就横着滚那一块。
 /// 读屏照用处给的各项挂成元素，没给的整篇一个元素。
+///
+/// 嵌入槽（`slotSource`，见 `MarkdownDocumentSlots`）：槽的 SwiftUI 视图放在滚动视图里、画布下面（画布在那里是透明的），
+/// 跟着 UIKit 的滚动走；点按、长按选字让开槽里的触摸，拖动照常滚动。
 class MarkdownDocumentView: UIView {
     nonisolated static let defaultGlyphWeight = MarkdownDocumentStyle.defaultGlyphWeight
 
@@ -47,6 +50,18 @@ class MarkdownDocumentView: UIView {
     private var accessibilityCache: (generation: Int, elements: [DocumentAccessibilityElement])?
     private var accessibilityElementsByID: [String: DocumentAccessibilityElement] = [:]
     private lazy var editMenu = UIEditMenuInteraction(delegate: nil)
+    private let slots = MarkdownDocumentSlots()
+    /// 槽里放什么；nil = 文档里的槽都答 0 高、不摆视图。
+    var slotSource: (any MarkdownDocumentSlotSource)? {
+        get { slots.source }
+        set { slots.source = newValue }
+    }
+    /// 点了页面上一处（不是链接、不是点得动的行内图、没选着字）：给那里在源码里的字节。
+    var onClick: ((Int) -> Void)?
+    /// 同 Mac 的接口；iOS 这一步还没有长按菜单（选字用了长按），先不用。
+    var menuItems: ((Int) -> [MarkdownMenuItem])?
+    /// 同 Mac 的接口；手机上没有悬停，不用。
+    var rowAccessory: (() -> MarkdownRowAccessory?)?
 
     /// 画成什么样（字号、栏宽、颜色、代码配色）。改了下一次排版时交给核心。
     var style: MarkdownDocumentStyle {
@@ -82,6 +97,8 @@ class MarkdownDocumentView: UIView {
         set { mark.layer.cornerRadius = newValue }
     }
     var keepsEndOnGrowth = true
+    /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧）。
+    var keepsEndOnResize = false
     var pasteboard: UIPasteboard = .general
     var updateDurations: [Double] = []
     private(set) var firstFrameTime: CFTimeInterval?
@@ -113,6 +130,13 @@ class MarkdownDocumentView: UIView {
             self?.setNeedsDraw()
         }
         images.onPixels = { [weak self] in self?.setNeedsDraw() }
+        images.slots = slots
+        slots.giveSizes = { [weak self] sizes in self?.images.giveSlotSizes(sizes) }
+        slots.didResize = { [weak self] in
+            self?.updatePageArea()
+            self?.placeSlots()
+            self?.setNeedsDraw()
+        }
 
         scrollView.frame = bounds
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -130,6 +154,7 @@ class MarkdownDocumentView: UIView {
         mark.addSubview(bar)
         mark.clipsToBounds = true
         scrollView.addSubview(mark)
+        slots.container = scrollView
         canvas.frame = bounds
         canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(canvas)
@@ -137,9 +162,11 @@ class MarkdownDocumentView: UIView {
         codeCopy.onCopy = { [weak self] id in self?.copyCode(id) }
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.delegate = self
         scrollView.addGestureRecognizer(tap)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = 0.4
+        press.delegate = self
         scrollView.addGestureRecognizer(press)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pannedSideways(_:)))
         pan.delegate = self
@@ -169,6 +196,7 @@ class MarkdownDocumentView: UIView {
     /// `scrollsToEnd`：排完停到末尾）。
     func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool) {
         core.setMarkdown(markdown)
+        slots.reset(source: markdown)
         if isNewDocument {
             mdcore_select_none(ctx)
             images.forgetPictures()
@@ -187,22 +215,52 @@ class MarkdownDocumentView: UIView {
             pendingTop = false
         }
         relayout(force: true)
+        placeSlots()
     }
 
-    /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。
-    func replace(start: Int, end: Int, with text: String) {
+    /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。`announces`：告诉读屏元素表变了（同 Mac）。
+    func replace(start: Int, end: Int, with text: String, announces: Bool = true) {
         core.replace(start: start, end: end, with: text)
+        slots.replace(start: start, end: end, with: text)
         documentGeneration += 1
-        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        if announces { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
         setNeedsDraw()
     }
 
     /// 读过的图都丢掉、核心重要一遍。
     func forgetImages() {
         images.forgetPictures()
+        slots.forgetSizes()
         mdcore_forget_images(ctx)
         setNeedsDraw()
     }
+
+    /// 这几个槽的内容变了：换上新内容，高度变了交给核心重排。
+    func refreshSlots(_ ids: some Sequence<String>) {
+        slots.refresh(ids)
+    }
+
+    /// 问核心每个排到过的槽在哪，摆好视口附近的。
+    private func placeSlots() {
+        guard hasDocument, laidOutSize != .zero else { return }
+        let width = columnWidth
+        slots.place(core: core, columnLeft: (bounds.width - width) / 2, columnWidth: width)
+        updateLiveSlots()
+    }
+
+    private func updateLiveSlots() {
+        guard hasDocument else { return }
+        let height = max(visibleHeight, 1)
+        slots.updateLive(window: scrollY - height...scrollY + height * 2)
+    }
+
+    /// 测试用：摆好的槽（文档坐标）、建好视图的槽、核心手里的槽尺寸。
+    var slotFramesForTesting: [String: CGRect] { slots.frames }
+    var liveSlotIDsForTesting: Set<String> { slots.liveIDs }
+    func liveSlotViewForTesting(_ id: String) -> UIView? { slots.liveViews.first { $0.id == id }?.view }
+    func slotSizeForTesting(_ id: String) -> CGSize? { slots.givenSize(id) }
+    /// 测试用：这一下触摸（落在这个视图上）点按、长按收不收。
+    func documentGesturesReceive(touchOn view: UIView?) -> Bool { !slots.contains(view) }
 
     /// 滚到页面底上。
     func scrollToEnd() {
@@ -217,6 +275,7 @@ class MarkdownDocumentView: UIView {
             let page = MarkdownCoreHandle(ctx: ctx).pageArea
             return MarkdownCoreHandle.clamped(page.top + page.height, top: page.top, height: page.height, viewHeight: viewHeight)
         }
+        placeSlots()
     }
 
     /// 把源码里这一段滚到视口中间（比视口高的，顶上留一截）。还没排过版的等排版时再滚。
@@ -328,6 +387,7 @@ class MarkdownDocumentView: UIView {
         recenter()
         placeMark()
         refreshSideways(force: true)
+        placeSlots()
     }
 
     /// 页面在核心里的范围给滚动视图：内容坐标就是文档坐标，顶用负的内边距抵掉。
@@ -364,6 +424,9 @@ class MarkdownDocumentView: UIView {
         guard hasPageToDraw else { return }
         let scale = Double(window?.screen.scale ?? traitCollection.displayScale)
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
+        // 视口变矮、变高时停在底上的留在底上（同 Mac）。按变之前的视口高判。
+        let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero
+            && scrollY >= pageTop + max(pageHeight, laidOutSize.height) - laidOutSize.height - 4
         laidOutSize = bounds.size
         laidOutScale = scale
         if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {
@@ -373,7 +436,7 @@ class MarkdownDocumentView: UIView {
         let size = bounds.size
         let offset = scrollY
         let viewHeight = visibleHeight
-        let toEnd = pendingEnd
+        let toEnd = pendingEnd || (keepsEnd && pendingReveal == nil && pendingHeading == nil && !pendingTop)
         let toTop = pendingTop
         let reveal = pendingReveal
         let heading = pendingHeading
@@ -393,6 +456,7 @@ class MarkdownDocumentView: UIView {
         }
         placeMark()
         refreshSideways(force: true)
+        placeSlots()
     }
 
     private func drawNow(before: (() -> Double?)? = nil) {
@@ -532,6 +596,11 @@ class MarkdownDocumentView: UIView {
             inlineArt?.press(art)
         } else {
             showCodeCopy(at: point)
+            if let onClick, mdcore_caret_set(ctx, point.x, point.y) {
+                let offset = mdcore_caret_offset(ctx)
+                mdcore_caret_clear(ctx)
+                if offset >= 0 { onClick(offset) }
+            }
         }
     }
 
@@ -616,8 +685,26 @@ class MarkdownDocumentView: UIView {
     // MARK: 读屏
 
     override var accessibilityElements: [Any]? {
-        get { documentAccessibilityElements() }
+        get { mergedAccessibilityElements() }
         set {}
+    }
+
+    /// 读屏的元素：文档的各项，建好的槽按它在文档里的位置插在中间。
+    private func mergedAccessibilityElements() -> [Any] {
+        let elements = documentAccessibilityElements()
+        let slotViews = slots.liveViews
+        guard !slotViews.isEmpty else { return elements }
+        var merged: [Any] = []
+        var pending = slotViews[...]
+        for element in elements {
+            let start = element.entry?.range.lowerBound ?? 0
+            while let slot = pending.first, slot.offset < start {
+                merged.append(slot.view)
+                pending = pending.dropFirst()
+            }
+            merged.append(element)
+        }
+        return merged + pending.map(\.view)
     }
 
     private func documentAccessibilityElements() -> [DocumentAccessibilityElement] {
@@ -664,7 +751,7 @@ class MarkdownDocumentView: UIView {
     }
 
     /// 测试用：给读屏的子元素。
-    var accessibilityChildrenForTesting: [Any] { documentAccessibilityElements() }
+    var accessibilityChildrenForTesting: [Any] { mergedAccessibilityElements() }
 }
 
 extension MarkdownDocumentView: UIScrollViewDelegate {
@@ -674,6 +761,7 @@ extension MarkdownDocumentView: UIScrollViewDelegate {
         if isScrollingItself { setNeedsDraw() } else { drawInStep() }
         if userScrolled, hasDocument, scrollY - pageTop < 600 { onNearTop?() }
         refreshSideways()
+        updateLiveSlots()
         codeCopy.hide()
         if hasDocument, !isScrollingItself, scrollView.isTracking || scrollView.isDecelerating {
             onUserScroll?(isAtEnd)
@@ -695,6 +783,12 @@ extension MarkdownDocumentView: UIScrollViewDelegate {
 }
 
 extension MarkdownDocumentView: UIGestureRecognizerDelegate {
+    /// 点按、长按选字不收落在槽里的触摸（槽里的按钮自己处理）；拖动照常交给滚动视图。
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gesture is UITapGestureRecognizer || gesture is UILongPressGestureRecognizer else { return true }
+        return !slots.contains(touch.view)
+    }
+
     /// 横着拖、落在比一栏宽的块上才横着滚；竖着拖照旧交给滚动视图。
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let pan = gesture as? UIPanGestureRecognizer, pan !== scrollView.panGestureRecognizer else {
@@ -850,6 +944,14 @@ private final class DocumentAccessibilityElement: UIAccessibilityElement {
                 accessibilityLabel = entry.text
                 accessibilityTraits = .button
                 accessibilityValue = isOpen ? String(localized: "已展开") : nil
+            }
+            accessibilityHint = entry.hint.isEmpty ? nil : entry.hint
+            accessibilityCustomActions = entry.actions.isEmpty ? nil : entry.actions.map { action in
+                UIAccessibilityCustomAction(name: action.name) { [weak self] _ in
+                    guard let owner = self?.owner else { return false }
+                    owner.onKey?(action.key)
+                    return true
+                }
             }
         }
     }
