@@ -419,13 +419,12 @@ struct AgentHistoryListContent<List: View>: View {
 /// 放不下时额度与上下文分两行、再放不下才去掉名字。露着时按 `AgentUsageRefresh` 重读状态栏的数据。
 private struct AgentHistoryAccountLimits: View {
     let history: AgentHistoryModel
-    @Environment(\.agentHistoryHidesAccountLimits) private var hidden
     @State private var showsDetail = false
 
     var body: some View {
-        let rows = hidden ? [] : history.accountLimits()
+        let rows = history.accountLimits()
         // 标题旁那个标记滚不到、或者右边露着终端时也看得到上下文。
-        let context = hidden ? nil : history.currentContextUsage
+        let context = history.currentContextUsage
         let style = AgentHistoryListStyle.platform
         // 上面不画分割线：贴在列表底部的条（`agentHistoryBottomBar`），列表从它下面滚过时系统做滚动边缘效果，
         // 没东西在下面时它和列表是同一块底（同 Apple 的做法、也同「填充即边界」）。
@@ -451,8 +450,7 @@ private struct AgentHistoryAccountLimits: View {
                 #endif
             }
         }
-        // 被 iOS 侧边那一列接走时（`hidden`）由那一列重读，这里不再读一份。
-        .agentUsageRefresh(history, active: !hidden)
+        .agentUsageRefresh(history)
     }
 
     #if os(macOS)
@@ -683,12 +681,6 @@ struct AgentHistoryListFooter: View {
     }
 }
 
-extension EnvironmentValues {
-    /// 侧栏底部不列账号额度：平台把它放到了别处（iPhone Duo 横握时放进状态栏那一列，`WorkspaceSideAccountLimits`）。
-    /// 列表照旧每分钟重读一次状态栏的数据。
-    @Entry var agentHistoryHidesAccountLimits = false
-}
-
 extension AgentUsageLevel {
     /// 蓝（强调色）、黄、红。
     var color: Color {
@@ -732,10 +724,9 @@ nonisolated enum AgentUsageRefresh {
 }
 
 extension View {
-    /// 露着额度 / 上下文的视图挂上它：露着时按 `AgentUsageRefresh.delay` 重读。`active` 为 false 时不读（同一份数据另有视图在读）。
-    func agentUsageRefresh(_ history: AgentHistoryModel, active: Bool = true) -> some View {
-        task(id: AgentUsageRefreshID(history: ObjectIdentifier(history), active: active)) {
-            guard active else { return }
+    /// 露着额度 / 上下文的视图挂上它：露着时按 `AgentUsageRefresh.delay` 重读。
+    func agentUsageRefresh(_ history: AgentHistoryModel) -> some View {
+        task(id: ObjectIdentifier(history)) {
             while !Task.isCancelled {
                 try? await Task.sleep(for: AgentUsageRefresh.delay(contextMissing: history.contextUsageMissing))
                 guard !Task.isCancelled else { return }
@@ -743,9 +734,4 @@ extension View {
             }
         }
     }
-}
-
-private struct AgentUsageRefreshID: Equatable {
-    let history: ObjectIdentifier
-    let active: Bool
 }
