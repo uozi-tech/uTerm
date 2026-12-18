@@ -2041,6 +2041,9 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         var update = geometry.update
         update.streamWidth = width
         update.streamHeight = height
+        if display.windowID != nil, RemoteDesktopWindows.fillsScreen(geometry.bounds, screen: CGDisplayBounds(display.id)) {
+            update.fullScreen = true
+        }
         link.sendOnQueue(RemoteMessage(.desktopGeometry, channel: channel, payload: RemoteJSON.encode(update)))
     }
 

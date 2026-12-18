@@ -166,6 +166,8 @@ nonisolated enum WindowProxyWire {
         var contentFractionW: Double? = nil
         var contentFractionH: Double? = nil
         var live: Bool? = nil
+        /// 远端窗口全屏了：本机的窗口跟着铺满屏幕。
+        var fullScreen: Bool? = nil
     }
 
     struct Cursor: Codable, Equatable, Sendable {

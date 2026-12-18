@@ -971,6 +971,29 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(planner.isAttached, [:], "编号会被别的窗口用上")
     }
 
+    // MARK: 全屏
+
+    /// 窗口进、出全屏的那半秒里系统的窗口表里查不到它（2026-12-18 探针：约 0.5 秒），不能当成关了。
+    /// 2026-12-18 user：Chrome 一全屏独立窗口就没了。
+    func test_a_window_missing_during_a_fullscreen_transition_is_not_reported_closed() {
+        XCTAssertFalse(RemoteDesktopWindows.isClosedForGood(missingNanos: 0, ownerAlive: true))
+        XCTAssertFalse(RemoteDesktopWindows.isClosedForGood(missingNanos: 900_000_000, ownerAlive: true))
+        XCTAssertTrue(RemoteDesktopWindows.isClosedForGood(missingNanos: 1_600_000_000, ownerAlive: true))
+        XCTAssertTrue(RemoteDesktopWindows.isClosedForGood(missingNanos: 0, ownerAlive: false), "App 退了不用等")
+    }
+
+    func test_geometry_says_when_the_window_fills_its_screen() {
+        let screen = CGRect(x: 0, y: 0, width: 2304, height: 1296)
+        XCTAssertTrue(RemoteDesktopWindows.fillsScreen(screen, screen: screen))
+        XCTAssertFalse(RemoteDesktopWindows.fillsScreen(CGRect(x: 0, y: 30, width: 2304, height: 1266), screen: screen), "最大化不算")
+        XCTAssertFalse(RemoteDesktopWindows.fillsScreen(screen, screen: .zero))
+        var update = RemoteDesktopFrameGeometry.whole(screen).update
+        XCTAssertNil(update.fullScreen)
+        XCTAssertFalse(String(decoding: RemoteJSON.encode(update), as: UTF8.self).contains("fullScreen"), "不全屏时不带这个键")
+        update.fullScreen = true
+        XCTAssertEqual(try RemoteJSON.decode(RemoteDesktopGeometryUpdate.self, from: RemoteJSON.encode(update)).fullScreen, true)
+    }
+
     // MARK: 伸出窗口外的菜单
 
     func test_popup_overlay_survives_the_wire_and_rejects_garbage() throws {

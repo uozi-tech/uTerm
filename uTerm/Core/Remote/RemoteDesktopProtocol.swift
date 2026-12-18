@@ -365,6 +365,8 @@ nonisolated struct RemoteDesktopGeometryUpdate: Codable, Equatable, Sendable {
     /// 内容在视频帧内的左上角起点比例（0…1；为 0 时省略，老主控端按 0 算）。
     var contentX: Double? = nil
     var contentY: Double? = nil
+    /// 窗口此刻占满了它所在的整块屏（全屏）。不是时省略。主控端的独立窗口跟着全屏。
+    var fullScreen: Bool? = nil
 }
 
 /// 一块显示器的简介：给主控端的「切换显示器」菜单用。

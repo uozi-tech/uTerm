@@ -692,6 +692,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                                 let origin = CGPoint(x: geom.contentOriginX ?? 0, y: geom.contentOriginY ?? 0)
                                 let fraction = CGSize(width: geom.contentFractionW ?? 1, height: geom.contentFractionH ?? 1)
                                 ctrl.canvasView.updateContentGeometry(origin: origin, fraction: fraction)
+                                ctrl.setRemoteFullScreen(geom.fullScreen == true)
                                 ctrl.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
                             }
                         }
@@ -795,6 +796,9 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     private var occlusionObserver: NSObjectProtocol?
 
     private let onRefit: (CGSize, Bool) -> Void
+    /// 跟着远端全屏时记着原来的位置大小（nil = 没在全屏）。
+    private var fullScreenRestore: NSRect?
+    private var fullScreenExit: DispatchWorkItem?
     private let onFocusChanged: (Bool) -> Void
     private let onVisibilityChanged: (WindowProxyWire.WindowVisibilityDTO) -> Void
     private let onUserClosed: () -> Void
@@ -878,6 +882,8 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     }
 
     func teardown() {
+        fullScreenExit?.cancel()
+        if fullScreenRestore != nil { NSApp.presentationOptions = [] }
         canvasView.closePopups()
         liveResizeTimer?.invalidate()
         liveResizeTimer = nil
@@ -901,8 +907,42 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         canvasView.updateBadge(macName: macName, isRDMA: isRDMA, linkGbps: linkGbps)
     }
 
+    /// 远端窗口进、出全屏：本机的窗口跟着铺满屏幕（菜单栏、程序坞自动收起）、退出时回到原来的位置大小。
+    /// 不用系统的全屏：没有边框的窗口进不去，而且要另开一个桌面、带一秒多的动画。
+    func setRemoteFullScreen(_ on: Bool) {
+        // 进全屏的过渡里会报来一两个中间值（实测约 0.1 秒）：退出晚一点认，免得窗口来回跳。
+        fullScreenExit?.cancel()
+        fullScreenExit = nil
+        if on {
+            applyFullScreen(true)
+        } else if fullScreenRestore != nil {
+            let work = DispatchWorkItem { [weak self] in self?.applyFullScreen(false) }
+            fullScreenExit = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350), execute: work)
+        }
+    }
+
+    private func applyFullScreen(_ on: Bool) {
+        guard on != (fullScreenRestore != nil), let screen = window.screen ?? NSScreen.main else { return }
+        if on {
+            fullScreenRestore = window.frame
+            NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
+            var frame = screen.frame
+            frame.size.height -= screen.safeAreaInsets.top
+            window.setFrame(frame, display: true, animate: false)
+        } else if let frame = fullScreenRestore {
+            fullScreenRestore = nil
+            NSApp.presentationOptions = []
+            syncedContentSize = nil
+            window.setFrame(frame, display: true, animate: false)
+        }
+        canvasView.setFillsScreen(on)
+        window.hasShadow = !on
+        window.invalidateShadow()
+    }
+
     func syncWindowSize(to remote: CGSize) {
-        guard !window.inLiveResize, !window.styleMask.contains(.fullScreen),
+        guard fullScreenRestore == nil, !window.inLiveResize, !window.styleMask.contains(.fullScreen),
               remote.width >= 160, remote.height >= 120,
               let screen = window.screen ?? NSScreen.main else { return }
         let vis = screen.visibleFrame
@@ -1015,7 +1055,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     private func emitRefitCurrentSize(live: Bool) {
         let size = canvasView.bounds.size
-        guard size.width >= 200, size.height >= 150 else { return }
+        guard fullScreenRestore == nil, size.width >= 200, size.height >= 150 else { return }
         syncedContentSize = size
         onRefit(size, live)
     }
@@ -1503,6 +1543,24 @@ final class ProxyCanvasView: NSView {
         // 伸出窗口外的菜单上照实给（可以小于 0、大于 1），别处夹在窗口里。
         if let popupPanel, popupPanel.isVisible, popupPanel.area.contains(point) { return (Float(x), Float(y)) }
         return (Float(min(1, max(0, x))), Float(min(1, max(0, y))))
+    }
+
+    // MARK: 跟着远端全屏
+
+    private var windowedBackground: CGColor??
+
+    /// 铺满屏幕时去掉圆角和红绿灯，画面四周垫黑（画面和屏幕比例不一样时两边不透出桌面）。
+    func setFillsScreen(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if on, windowedBackground == nil { windowedBackground = .some(layer?.backgroundColor) }
+        layer?.backgroundColor = on ? NSColor.black.cgColor : (windowedBackground ?? layer?.backgroundColor)
+        if !on { windowedBackground = nil }
+        layer?.cornerRadius = on ? 0 : 16
+        pictureLayer.cornerRadius = on ? 0 : 16
+        CATransaction.commit()
+        trafficLightsView.isHidden = on
+        needsLayout = true
     }
 
     // MARK: 那台 Mac 锁着屏

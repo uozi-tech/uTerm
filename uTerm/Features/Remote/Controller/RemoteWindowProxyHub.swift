@@ -612,7 +612,8 @@ final class RemoteWindowProxyHub {
                         contentOriginX: s.contentOrigin.x,
                         contentOriginY: s.contentOrigin.y,
                         contentFractionW: s.exactContentFraction.width,
-                        contentFractionH: s.exactContentFraction.height
+                        contentFractionH: s.exactContentFraction.height,
+                        fullScreen: s.windowFillsScreen ? true : nil
                     )
                     if geomDTO != lastGeom && geomDTO.displayWidth > 0 && geomDTO.displayHeight > 0 {
                         lastGeom = geomDTO

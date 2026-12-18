@@ -79,6 +79,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private var onGeometry: (@Sendable (RemoteDesktopFrameGeometry) -> Void)?
     private var lastGeometry: RemoteDesktopFrameGeometry?
     private var windowOwnerPID: pid_t?
+    /// 从什么时候起在系统的窗口表里查不到要看的窗口（nil = 查得到）。
+    private var missingSince: UInt64?
     private var cachedUnionLookup: (screenRect: CGRect, capturedSize: CGSize, origin: CGPoint)?
     /// 两种采法（为什么要两种见 `RemoteWindowCapturePlanner`）：`isFixed` 时框住窗口在屏幕上的那一块、只采这扇窗；
     /// 否则跟着窗口采（系统把伸出去的菜单一起缩进画面）。
@@ -864,12 +866,27 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         layoutCheckedAt = now
         let windows = RemoteDesktopWindows.windows(ofPID: pid)
         guard let window = windows.first(where: { $0.id == windowID })?.bounds else {
-            // 框住采的时候窗口关了、它的 App 退了，流不会自己停，这里替系统报。
-            if RemoteDesktopWindows.entry(id: windowID) == nil { return reportWindowGone() }
+            // 框住采的时候窗口关了、它的 App 退了，流不会自己停，这里替系统报。进、出全屏的过渡期间也查不到，等一等再认。
+            if RemoteDesktopWindows.entry(id: windowID) == nil {
+                let since = missingSince ?? now
+                missingSince = since
+                if RemoteDesktopWindows.isClosedForGood(missingNanos: now &- since, ownerAlive: kill(pid, 0) == 0 || errno == EPERM) {
+                    return reportWindowGone()
+                }
+                // 这段时间系统可能不出帧，没人来触发检查：自己再看。
+                queue.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
+                    guard let self, display.windowID == windowID, missingSince != nil else { return }
+                    layoutCheckedAt = 0
+                    updateWindowCapture(windowID, info: nil, isIdle: false, now: DispatchTime.now().uptimeNanoseconds)
+                }
+                return
+            }
+            missingSince = nil
             popupCapture?.stop()
             // 最小化了、换了桌面：跟着窗口采，照系统的来。
             return setFixed(nil)
         }
+        missingSince = nil
         if let layout = windowLayout, layout.bounds != window {
             windowLayout = (window, now)
             recheckLayoutWhenSettled(windowID)

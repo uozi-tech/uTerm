@@ -116,6 +116,8 @@ final class RemoteDesktopSession {
     private(set) var windowFit: CGSize?
     /// 看着一个窗口时请 Mac 把它保持在最前。
     private(set) var windowKeepFront = false
+    /// 只看一个窗口时：它在那台 Mac 上全屏了。
+    private(set) var windowFillsScreen = false
     /// 看着一个窗口时请 Mac 把输入直接投给窗口所在的进程（不动 Mac 上的指针）。
     private(set) var windowIndependentInput = true
     /// 只看一个窗口时，内容占视频帧的比例（从 `contentOrigin` 起算）：窗口改了大小、菜单伸出窗口后，视频帧的右边或下边会空出来，
@@ -757,6 +759,7 @@ final class RemoteDesktopSession {
         deferredGeometryTask = nil
         info?.displayWidth = update.width
         info?.displayHeight = update.height
+        windowFillsScreen = update.fullScreen == true
         if let width = update.streamWidth, let height = update.streamHeight, width > 0, height > 0 {
             info?.streamWidth = width
             info?.streamHeight = height

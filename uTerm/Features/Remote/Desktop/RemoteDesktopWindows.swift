@@ -285,6 +285,22 @@ nonisolated enum RemoteDesktopWindows {
         }
     }
 
+    // MARK: - 全屏
+
+    /// 窗口从系统的窗口表里消失多久才算真的关了。进、出全屏的过渡期间（实测约 0.5 秒）表里查不到它。
+    static let missingGraceNanos: UInt64 = 1_500_000_000
+
+    /// 纯规则：窗口查不到了，是不是真的关了。它的 App 退了就是；否则要连续查不到超过 `missingGraceNanos`。
+    static func isClosedForGood(missingNanos: UInt64, ownerAlive: Bool) -> Bool {
+        !ownerAlive || missingNanos >= missingGraceNanos
+    }
+
+    /// 纯规则：窗口占满了整块屏（全屏；最大化的上面还留着菜单栏，不算）。
+    static func fillsScreen(_ window: CGRect, screen: CGRect) -> Bool {
+        !screen.isEmpty && abs(window.minX - screen.minX) < 1 && abs(window.minY - screen.minY) < 1
+            && abs(window.width - screen.width) < 1 && abs(window.height - screen.height) < 1
+    }
+
     /// 走全局输入通道、只看一个窗口时，每次按下之前调：这个点上盖着别的 App 的窗口就先把要看的窗口提到最前，
     /// 等它真的排到上面（最多约 0.3 秒）。全局通道的点击只落到最上面的窗口上，不提就点到别人头上
     /// （2026-11-18 user 反馈）。同步等辅助功能接口，别在主线程上调。
