@@ -229,7 +229,8 @@ final class ScenePassProbeTests: XCTestCase {
             history = tab
         }
         let store = MobileStore()
-        store.tab = .hosts
+        // Code 在底部标签栏的 Code 页上：开了 Code 就停在 Code 页（工作区盖上来时它被盖住）。
+        store.tab = parts.contains("code") ? .code : .hosts
         store.showWorkspace = parts.contains("workspace") && !workspace.isEmpty
 
         // 宿主刚起来时场景可能还没连上：等一等。

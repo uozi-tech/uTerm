@@ -115,13 +115,16 @@ final class CodeTabHostMirrorTests: XCTestCase {
         XCTAssertEqual(code.runs.runs.first?.terminal.remote?.sessionID, inCode, "终端接着 Mac 上那个会话")
         XCTAssertEqual(Set(changes.opened.compactMap { $0.remote?.sessionID }), [shell, inCode])
         XCTAssertEqual(ws.activeTab?.terminal?.remote?.sessionID, shell, "开在后台")
-        XCTAssertEqual(ws.panes[0].tabIDs.last, code.id, "排在 Mac 上它的位置（shell 之后）")
+        XCTAssertEqual(ws.panes[0].tabIDs.count, 1, "不占工作区的标签")
+        XCTAssertEqual(ws.codes.map(\.id), [code.id], "放在 Code 页上")
+        XCTAssertNil(changes.revealedCode, "不切到 Code 页")
         XCTAssertEqual(ws.remoteTerminal(MRemoteSource(client: client, sessionID: inCode))?.tabID, code.id)
         XCTAssertTrue(ws.remoteTabIDs(of: client).contains(code.id))
 
         let again = follow(ws, client)
         XCTAssertTrue(again.opened.isEmpty)
         XCTAssertTrue(again.removed.isEmpty)
+        XCTAssertTrue(again.removedCodes.isEmpty)
         XCTAssertNil(ws.mirroredCodeTab(of: client), "没有本机的 Code 标签页")
     }
 
@@ -138,7 +141,7 @@ final class CodeTabHostMirrorTests: XCTestCase {
 
         takeOver(ws, client, focus: shell)
         XCTAssertTrue(try hostCode(ws, host) === mine)
-        XCTAssertEqual(ws.tabs.compactMap(\.history).count, 1)
+        XCTAssertEqual(ws.codes.count, 1)
         XCTAssertFalse(mine.opensForMirror)
         XCTAssertEqual(mine.runs.runs.map(\.id), [localRun.id, inCode])
         XCTAssertEqual(mine.runs.runs.map(\.isMirrored), [false, true])
@@ -170,6 +173,7 @@ final class CodeTabHostMirrorTests: XCTestCase {
         client.receiveCodeTabs(RemoteCodeTabsUpdate(tabs: []))
         let changes = follow(ws, client)
         XCTAssertTrue(changes.removed.isEmpty)
+        XCTAssertTrue(changes.removedCodes.isEmpty)
         XCTAssertTrue(ws.existingHistory(host: host.persistentModelID) === code)
         XCTAssertNil(code.mirroredMacTabID)
     }
@@ -187,7 +191,7 @@ final class CodeTabHostMirrorTests: XCTestCase {
         client.receiveCodeTabs(RemoteCodeTabsUpdate(tabs: []))
         let changes = follow(ws, client)
         XCTAssertNil(ws.existingHistory(host: host.persistentModelID))
-        XCTAssertEqual(changes.removed.compactMap(\.history).map(\.id), [code.id])
+        XCTAssertEqual(changes.removedCodes.map(\.id), [code.id])
     }
 
     /// 露出来才连：第一次露出来（`startIfDeferred`）连一次，之后不再重来。
@@ -219,7 +223,7 @@ final class CodeTabHostMirrorTests: XCTestCase {
 
         takeOver(ws, client, focus: shell)
         XCTAssertEqual(loose(ws), [shell, a, b])
-        XCTAssertTrue(ws.tabs.compactMap(\.history).isEmpty)
+        XCTAssertTrue(ws.codes.isEmpty)
         XCTAssertTrue(follow(ws, client).opened.isEmpty)
     }
 
@@ -243,7 +247,8 @@ final class CodeTabHostMirrorTests: XCTestCase {
 
     // MARK: - 本机的和 SSH 主机的一起
 
-    /// 本机的与 SSH 主机的 Code 标签页同时镜像：两边的会话都不另开终端标签页，两个 Code 标签页按 Mac 报的位置排进标签顺序。
+    /// 本机的与 SSH 主机的 Code 同时镜像：两边的会话都不另开终端标签页，两个都放在 Code 页上（按开出来的先后），
+    /// Mac 报的标签位置（`slot`）不再影响工作区的标签顺序。
     func testLocalAndHostCodeTabsMirrorTogetherInTheMacsOrder() throws {
         let host = try savedHost()
         let ws = workspace(knowing: [host])
@@ -262,15 +267,18 @@ final class CodeTabHostMirrorTests: XCTestCase {
         XCTAssertEqual(hostCode.runs.runs.map(\.id), [inHost])
         let shellTab = try XCTUnwrap(ws.existing(remote: MRemoteSource(client: client, sessionID: shell)))
         let otherTab = try XCTUnwrap(ws.existing(remote: MRemoteSource(client: client, sessionID: other)))
-        XCTAssertEqual(ws.panes[0].tabIDs, [localCode.id, shellTab.id, hostCode.id, otherTab.id])
-        XCTAssertEqual(ws.remoteTabIDs(of: client), [localCode.id, shellTab.id, hostCode.id, otherTab.id])
+        XCTAssertEqual(ws.panes[0].tabIDs, [shellTab.id, otherTab.id])
+        XCTAssertEqual(ws.codes.map(\.id), [localCode.id, hostCode.id])
+        XCTAssertEqual(ws.remoteTabIDs(of: client), [shellTab.id, otherTab.id, localCode.id, hostCode.id],
+                       "断开整台 Mac 时一起收掉")
 
-        // Mac 上 SSH 主机的那个挪到最后：手机上跟着排。
+        // Mac 上 SSH 主机的那个挪到最后：手机上什么都不用动。
         mac(client, sessions: [(shell, local), (other, host.id), (inLocal, local), (inHost, host.id)],
             codeTabs: [codeTab(localTab, server: local, runs: [run(inLocal)], slot: 0),
                        codeTab(hostTab, server: host.id, runs: [run(inHost)], slot: 2)])
         follow(ws, client)
-        XCTAssertEqual(ws.panes[0].tabIDs, [localCode.id, shellTab.id, otherTab.id, hostCode.id])
+        XCTAssertEqual(ws.panes[0].tabIDs, [shellTab.id, otherTab.id])
+        XCTAssertEqual(ws.codes.map(\.id), [localCode.id, hostCode.id])
 
         // Mac 上把 SSH 主机的会话挪出 Code 标签页：只影响那一个，本机的照旧。
         mac(client, sessions: [(shell, local), (other, host.id), (inLocal, local), (inHost, host.id)],
@@ -298,11 +306,8 @@ final class CodeTabHostMirrorTests: XCTestCase {
         code.endOnMac = { ended.append($0) }
         let term = try XCTUnwrap(code.mirroredTerminal(session: inHost))
 
-        // 同工作区屏的 closeTab。
-        let removed = try XCTUnwrap(ws.close(code.id))
-        removed.shutdown()
-        ws.noteClosedByUser(removed)
-        ws.stopFollowingIfLastTab(removed)
+        // Code 页上「关闭这台主机」。
+        ws.closeCodeByUser(code.id)
         XCTAssertTrue(ended.isEmpty, "关标签页不结束 Mac 上的会话")
         XCTAssertEqual(term.controller.state, .disconnected)
         XCTAssertEqual(ws.followedClients.count, 1)
@@ -502,7 +507,7 @@ final class CodeTabHostMirrorTests: XCTestCase {
 
         XCTAssertFalse(ws.offersCode(for: term(onUnknown)), "手机上没有这台主机：不出")
         XCTAssertNil(ws.showCode(for: term(onUnknown), container: container))
-        XCTAssertEqual(ws.tabs.compactMap(\.history).count, 1, "没开 Mac 本机的")
+        XCTAssertEqual(ws.codes.count, 1, "没开 Mac 本机的")
 
         // Mac 本机上的：照 `offersClaudeHistory`（要那台 Mac 能读文件；这台没连上，不能）。
         let macTerm = term(onMac)

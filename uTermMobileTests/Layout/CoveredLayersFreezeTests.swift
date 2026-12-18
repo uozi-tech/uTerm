@@ -295,7 +295,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
         XCTAssertEqual(workspace.hosting.view.bounds.width, 900, accuracy: 1)
     }
 
-    /// Code 标签页里右边看着跑着的会话的终端，它的记录压在下面：容器变尺寸时记录不动；切回记录，它跟上。
+    /// Code 页里右边看着跑着的会话的终端，它的记录压在下面：容器变尺寸时记录不动；切回记录，它跟上。
     func testRecordUnderRunningTerminalIsNotResized() async throws {
         defer { MobileProbeWindow.closeAll() }
         let suite = "CoveredLayersFreezeTests.record.\(UUID().uuidString)"
@@ -314,11 +314,11 @@ final class CoveredLayersFreezeTests: XCTestCase {
         _ = await MobileFakeTerminal.waitUntil { model.transcript?.reachedStart == true }
         defer { tab.close() }
         let store = MobileStore()
-        store.showWorkspace = true
+        store.tab = .code
 
         let stage = Stage(CGSize(width: 1000, height: 700))
         let (_, host) = MobileProbeWindow.make(size: CGSize(width: 1100, height: 1100), rootView: Sized(stage: stage, content:
-            WorkspaceScreen()
+            CodeScreen()
                 .environment(store)
                 .environment(relay)
                 .environment(workspace)
@@ -327,7 +327,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
                 .environment(\.horizontalSizeClass, .regular)
                 .environment(\.mAccent, M.accent)))
         await settle(host, .milliseconds(600))
-        // 记录是面积最大的那个滚动视图（列表 300pt 宽，顶上的标签条很矮）。之后一直盯这同一个视图——
+        // 记录是面积最大的那个滚动视图（列表 300pt 宽，顶上的导航栏很矮）。之后一直盯这同一个视图——
         // 终端自己也有滚动视图，和记录占同一块地方、照常跟着容器走。
         func area(_ view: UIView) -> CGFloat { view.bounds.width * view.bounds.height }
         let record = try XCTUnwrap(views(UIScrollView.self, in: host.view).max { area($0) < area($1) })
@@ -435,9 +435,9 @@ final class CoveredLayersFreezeTests: XCTestCase {
         XCTAssertEqual(chat.bounds.width, 600, accuracy: 1, "露出来：跟上此刻的宽度")
     }
 
-    /// 工作区收起来了（人在主机页）：Code 标签页的列表与记录都看不见，容器变尺寸时不动；展开工作区，它们跟上。
-    /// 标签页不在前台时走的是同一个开关（`isActive`）。
-    func testCodeTabOffScreenIsNotResized() async throws {
+    /// 工作区盖在 Code 页上（人在看终端）：Code 页的列表与记录都看不见，容器变尺寸时不动；收起工作区，它们跟上。
+    /// 底部标签不在 Code、Code 页上的这台主机不是当前主机时走的是同一个开关（`isActive`）。
+    func testCodePageOffScreenIsNotResized() async throws {
         defer { MobileProbeWindow.closeAll() }
         let suite = "CoveredLayersFreezeTests.offscreen.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -454,11 +454,11 @@ final class CoveredLayersFreezeTests: XCTestCase {
         _ = await MobileFakeTerminal.waitUntil { model.transcript?.reachedStart == true }
         defer { tab.close() }
         let store = MobileStore()
-        store.showWorkspace = true
+        store.tab = .code
 
         let stage = Stage(CGSize(width: 1000, height: 700))
         let (_, host) = MobileProbeWindow.make(size: CGSize(width: 1100, height: 1100), rootView: Sized(stage: stage, content:
-            WorkspaceScreen()
+            CodeScreen()
                 .environment(store)
                 .environment(relay)
                 .environment(workspace)
@@ -474,20 +474,20 @@ final class CoveredLayersFreezeTests: XCTestCase {
         let list = try XCTUnwrap(scrolls.dropFirst().first { abs($0.bounds.width - 300) < 2 }, "找不到会话列表")
         let shown = (record: record.bounds.size, list: list.bounds.size)
 
-        store.showWorkspace = false
+        store.showWorkspace = true
         await settle(host)
         stage.size = CGSize(width: 900, height: 500)
         await settle(host)
-        XCTAssertEqual(record.bounds.width, shown.record.width, accuracy: 1, "工作区收着：记录不跟着容器重排")
-        XCTAssertEqual(list.bounds.height, shown.list.height, accuracy: 1, "工作区收着：列表不跟着容器重排")
+        XCTAssertEqual(record.bounds.width, shown.record.width, accuracy: 1, "工作区盖着：记录不跟着容器重排")
+        XCTAssertEqual(list.bounds.height, shown.list.height, accuracy: 1, "工作区盖着：列表不跟着容器重排")
         stage.size = CGSize(width: 800, height: 600)
         await settle(host)
         XCTAssertEqual(record.bounds.width, shown.record.width, accuracy: 1, "再变一次也不动")
         XCTAssertEqual(list.bounds.height, shown.list.height, accuracy: 1)
 
-        store.showWorkspace = true
+        store.showWorkspace = false
         await settle(host, .milliseconds(500))
-        XCTAssertEqual(record.bounds.width, shown.record.width - 200, accuracy: 2, "展开：记录跟上此刻的宽度")
-        XCTAssertEqual(list.bounds.height, shown.list.height - 100, accuracy: 2, "展开：列表跟上此刻的高度")
+        XCTAssertEqual(record.bounds.width, shown.record.width - 200, accuracy: 2, "收起工作区：记录跟上此刻的宽度")
+        XCTAssertEqual(list.bounds.height, shown.list.height - 100, accuracy: 2, "收起工作区：列表跟上此刻的高度")
     }
 }

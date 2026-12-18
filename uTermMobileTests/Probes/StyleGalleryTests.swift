@@ -121,6 +121,23 @@ final class StyleGalleryTests: XCTestCase {
                            dataStore: LANSyncDataStore(container: c))
     }
 
+    /// Code 页挂在真的外壳里（底部标签栏选在 Code，同 App）：看得到标签栏里的 Code、页头的主机切换，窄屏进到详情时
+    /// 两条栏都让开。
+    private func codeShell(_ workspace: MobileWorkspace, container c: ModelContainer, relay: HostKeyChallengeRelay,
+                           defaults: UserDefaults) -> some View {
+        MobileTabShell()
+            .environment(store(tab: .code))
+            .environment(workspace)
+            .environment(relay)
+            .environment(TerminalActivityCenter())
+            .environment(lanSync(c))
+            .environment(RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()),
+                                            defaults: defaults))
+            .environment(CloudKitSyncMonitor())
+            .modelContainer(c)
+            .defaultAppStorage(defaults)
+    }
+
     // MARK: - 列表类屏（@Query 驱动）
 
     func testListScreens() async throws {
@@ -435,22 +452,24 @@ final class StyleGalleryTests: XCTestCase {
 
     // MARK: - 历史会话：只有 Claude Code（假的 ~/.claude/projects，几种工具的数据源都建，只有它有记录）
 
-    /// 列表、对话、空态。宽屏（展开的 Duo、iPad）列表与对话左右并排，窄屏点进对话、左上角返回。
+    /// Code 页：还没开过主机时整页是选主机；列表、对话、空态。宽屏（展开的 Duo、iPad）列表与对话左右并排，
+    /// 窄屏点进对话、左上角返回（导航栏与底部标签栏让开）。
     func testClaudeHistoryTab() async throws {
         defer { MobileProbeWindow.closeAll() }
         let c = try MobileFixtures.modelContainer(seed: .smoke)
         let host = try XCTUnwrap(MobileFixtures.firstServer(in: c))
         let relay = HostKeyChallengeRelay()
+        let suite = "StyleGalleryTests.claudeHistory"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
 
         func mount(_ workspace: MobileWorkspace) -> some View {
-            WorkspaceScreen()
-                .environment(workspaceStore())
-                .environment(relay)
-                .environment(workspace)
-                .modelContainer(c)
+            codeShell(workspace, container: c, relay: relay, defaults: defaults)
         }
 
         for device in Self.devices {
+            try await shoot("code-host-picker", on: device, settle: .milliseconds(600)) { mount(MobileWorkspace()) }
+
             let workspace = MobileWorkspace()
             let history = workspace.openHistory(MobileFakeClaudeHistory.tab(host: host, tree: MobileClaudeFixture.standard()))
             let settled = await MobileFakeClaudeHistory.settle(history)
@@ -547,12 +566,7 @@ final class StyleGalleryTests: XCTestCase {
         defer { UserDefaults().removePersistentDomain(forName: suite) }
 
         func mount(_ workspace: MobileWorkspace) -> some View {
-            WorkspaceScreen()
-                .environment(workspaceStore())
-                .environment(relay)
-                .environment(workspace)
-                .modelContainer(c)
-                .defaultAppStorage(defaults)
+            codeShell(workspace, container: c, relay: relay, defaults: defaults)
         }
 
         func open(_ source: any AgentHistorySource, grouping: AgentHistoryGrouping = .project, shown: String = "")
@@ -598,7 +612,7 @@ final class StyleGalleryTests: XCTestCase {
         }
     }
 
-    /// Code 标签页里继续聊天：右边（窄屏是详情那一层）是活终端（假传输喂一段写好的输出），跑着两个（一个继续的 Codex 会话，
+    /// Code 页里继续聊天：右边（窄屏是详情那一层）是活终端（假传输喂一段写好的输出），跑着两个（一个继续的 Codex 会话，
     /// 列表里它那一行（在它那一组里）标着此刻的状态；一个还没有记录的新会话，在列表最顶上）；同一个会话切到「记录」；
     /// 列表顶上「置顶」一组（跑着的那个也置顶了：在「置顶」里，不在别处）；连接中的样子。
     func testCodeTabRuns() async throws {
@@ -629,15 +643,10 @@ final class StyleGalleryTests: XCTestCase {
             + "\u{1B}]7501;state=working:app=codex\u{1B}\\"
 
         func mount(_ workspace: MobileWorkspace) -> some View {
-            WorkspaceScreen()
-                .environment(workspaceStore())
-                .environment(relay)
-                .environment(workspace)
-                .modelContainer(c)
-                .defaultAppStorage(defaults)
+            codeShell(workspace, container: c, relay: relay, defaults: defaults)
         }
 
-        /// 一个 Code 标签页，继续了 Codex 那个会话、又开了一个新会话；`connectsSlowly` 时继续的那个停在连接中。
+        /// Code 页上的一台主机，继续了 Codex 那个会话、又开了一个新会话；`connectsSlowly` 时继续的那个停在连接中。
         func codeTab(connectsSlowly: Bool = false) async throws -> (MobileWorkspace, ClaudeHistoryTab, UUID) {
             let workspace = MobileWorkspace()
             let tab = workspace.openHistory(MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source()))

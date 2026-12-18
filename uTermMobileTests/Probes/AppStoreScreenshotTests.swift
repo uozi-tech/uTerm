@@ -223,7 +223,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             controller.cancel()
         }
 
-        // Code 标签页：三种编码工具的会话按项目分组，Codex 那个会话正在这个标签页里跑（行上标着状态），
+        // Code 页：三种编码工具的会话按项目分组，Codex 那个会话正在 Code 里跑（行上标着状态），
         // 右边（窄屏是详情那一层）是 Claude Code 一次对话的记录。iPhone 另拍一张列表。
         do {
             defaults.set(AgentHistoryGrouping.project.rawValue, forKey: DefaultsKey.agentHistoryGrouping)
@@ -247,7 +247,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             code.select(login)
             _ = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) { model.transcript?.reachedStart == true }
             let store = MobileStore()
-            store.showWorkspace = true
+            store.tab = .code
             try await present("9-code", settle: .seconds(2)) { shell(store, workspace).defaultAppStorage(defaults) }
             if device == .iphone {
                 code.backToList()
