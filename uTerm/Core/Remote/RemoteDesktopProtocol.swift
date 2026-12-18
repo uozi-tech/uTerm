@@ -218,6 +218,14 @@ nonisolated struct RemoteDesktopMenuInvoke: Codable, Equatable, Sendable {
 /// 主控端 → Mac：要窗口列表（`desktopWindows`，通道 0）。
 nonisolated struct RemoteDesktopWindowListRequest: Codable, Equatable, Sendable {
     var requestID: UUID
+    /// nil = 要窗口列表；给了就只回这几个窗口的缩略图（最多 `thumbnailBatch` 个），列表为空。
+    /// 发之前先看 Mac 有没有声明 `desktop-window-thumbnails`。
+    var thumbnailsFor: [UInt32]? = nil
+    /// 缩略图长边多少像素（Mac 会夹在 `thumbnailPixelRange` 里）。
+    var thumbnailPixels: Int? = nil
+
+    static let thumbnailBatch = 4
+    static let thumbnailPixelRange = 160...1280
 }
 
 /// Mac → 主控端：此刻能单独看的窗口（`desktopWindowList`，通道 0），最前面的窗口在前。
@@ -229,6 +237,8 @@ nonisolated struct RemoteDesktopWindowList: Codable, Equatable, Sendable {
     /// 各 App 的图标（PNG），键是 `RemoteDesktopWindowSummary.app`。可选：老 Mac 不发，Mac 也只给声明了
     /// `desktop-window-icons` 的主控端发；取不到图标的 App 不在里面。
     var icons: [String: Data]? = nil
+    /// 要的缩略图（JPEG），键是窗口号的十进制写法。截不到的（窗口刚关、最小化了）不在里面。
+    var thumbnails: [String: Data]? = nil
 }
 
 /// 一个窗口的简介：给主控端的「只看一个窗口」菜单与融合模式窗口拓扑使用。

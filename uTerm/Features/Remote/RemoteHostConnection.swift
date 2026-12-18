@@ -1461,6 +1461,20 @@ extension RemoteHostConnection {
         guard await environment.screenCaptureAuthorized() else {
             return reply([], String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
         }
+        if let ids = request.thumbnailsFor {
+            let range = RemoteDesktopWindowListRequest.thumbnailPixelRange
+            let pixels = min(range.upperBound, max(range.lowerBound, request.thumbnailPixels ?? 480))
+            // 只给列表里有的窗口截：主控端拿不到列表之外的窗口的画面。
+            let listed = Set(environment.listWindows().map(\.id))
+            var thumbnails: [String: Data] = [:]
+            for id in ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch) where listed.contains(id) {
+                if let data = await environment.windowThumbnail(id, pixels) { thumbnails[String(id)] = data }
+            }
+            guard !isClosed else { return }
+            link.send(RemoteMessage(.desktopWindowList, payload: RemoteJSON.encode(
+                RemoteDesktopWindowList(requestID: request.requestID, windows: [], thumbnails: thumbnails))))
+            return
+        }
         let windows = environment.listWindows()
         guard !isClosed else { return }
         // 图标只给认得它的主控端；只带列表里出现的 App。

@@ -42,3 +42,63 @@ extension RemoteDesktopWindowSummary {
     /// 分组后的行尾：尺寸。App 名已经是组标题，行里不再重复。
     nonisolated var sizeText: String { "\(Int(width))×\(Int(height))" }
 }
+
+/// 「打开窗口」窗口墙的排法：缩略图同高、按窗口的宽高比定宽，一行放不下就换行。纯规则，方向键也照它走。
+nonisolated enum RemoteWindowWallLayout {
+    /// 缩略图的宽：按窗口的宽高比，夹在一个范围里（太窄的标题放不下，太宽的一个占一行）。
+    static func thumbnailWidth(window: CGSize, height: CGFloat) -> CGFloat {
+        guard window.width > 0, window.height > 0 else { return height * 1.5 }
+        return min(height * 2.1, max(height * 0.75, (height * window.width / window.height).rounded()))
+    }
+
+    /// 窗口多了缩略图矮一些，不然要滚很久。
+    static func thumbnailHeight(count: Int) -> CGFloat {
+        count <= 4 ? 200 : count <= 12 ? 170 : 132
+    }
+
+    /// 每行放哪几个（下标）。`widths` 是各格的总宽（含格子自己的内边距）。
+    static func rows(widths: [CGFloat], maxWidth: CGFloat, spacing: CGFloat) -> [[Int]] {
+        var rows: [[Int]] = []
+        var current: [Int] = []
+        var used: CGFloat = 0
+        for (index, width) in widths.enumerated() {
+            let next = current.isEmpty ? width : used + spacing + width
+            if !current.isEmpty, next > maxWidth {
+                rows.append(current)
+                current = [index]
+                used = width
+            } else {
+                current.append(index)
+                used = next
+            }
+        }
+        if !current.isEmpty { rows.append(current) }
+        return rows
+    }
+
+    enum Move { case left, right, up, down }
+
+    /// 方向键：左右在整张墙上挨个走（到头不动），上下去相邻那行里水平位置最近的一个。各行居中排。
+    static func move(_ move: Move, from index: Int, rows: [[Int]], widths: [CGFloat], spacing: CGFloat) -> Int {
+        guard let row = rows.firstIndex(where: { $0.contains(index) }) else { return rows.first?.first ?? index }
+        switch move {
+        case .left: return max(0, index - 1)
+        case .right: return min(widths.count - 1, index + 1)
+        case .up, .down:
+            let target = move == .up ? row - 1 : row + 1
+            guard rows.indices.contains(target) else { return index }
+            func centers(_ row: [Int]) -> [Int: CGFloat] {
+                let total = row.reduce(CGFloat(0)) { $0 + widths[$1] } + spacing * CGFloat(max(0, row.count - 1))
+                var x = -total / 2
+                var result: [Int: CGFloat] = [:]
+                for item in row {
+                    result[item] = x + widths[item] / 2
+                    x += widths[item] + spacing
+                }
+                return result
+            }
+            let here = centers(rows[row])[index] ?? 0
+            return centers(rows[target]).min { abs($0.value - here) < abs($1.value - here) }?.key ?? index
+        }
+    }
+}

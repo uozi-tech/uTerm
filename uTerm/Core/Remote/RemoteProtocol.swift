@@ -61,7 +61,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopRegion, RemoteFeature.desktopPasteFiles,
                                   RemoteFeature.desktopWindowFront, RemoteFeature.desktopWindowRefit,
                                   RemoteFeature.desktopWindowInput, RemoteFeature.desktopLockedWindowDirect,
-                                  RemoteFeature.desktopWindowIcons,
+                                  RemoteFeature.desktopWindowIcons, RemoteFeature.desktopWindowThumbnails,
                                   RemoteFeature.desktopMultiStream,
                                   RemoteFeature.desktopVirtualDisplay,
                                   RemoteFeature.desktopWindowMenu,
@@ -207,6 +207,8 @@ nonisolated enum RemoteFeature {
     /// 窗口列表里带各 App 的图标（`RemoteDesktopWindowList.icons`）。由主控端声明：Mac 只给声明了的主控端带图标
     ///（老主控端用不上，白占流量）；老 Mac 不发这个键，主控端照旧只显示名字。
     static let desktopWindowIcons = "desktop-window-icons"
+    /// 能给窗口的缩略图（`RemoteDesktopWindowListRequest.thumbnailsFor`）。由 Mac 声明：老 Mac 不认这个键，会回整张列表。
+    static let desktopWindowThumbnails = "desktop-window-thumbnails"
     /// 同一条远控连接上支持多路并发窗口流（单 Mac 同时投射多个独立窗口）。两端都要声明：老主控端按单路替换处理，
     /// 老 Mac 收到第二个 `desktopStart` 会替换掉前一条流。
     static let desktopMultiStream = "desktop-multi-stream"

@@ -388,6 +388,7 @@
 				Features/Remote/Controller/RemoteMacFilesWindow.swift,
 				Features/Remote/Controller/RemoteManageSheet.swift,
 				Features/Remote/Controller/RemoteMacsPane.swift,
+				Features/Remote/Controller/RemoteWindowWall.swift,
 				Features/Remote/Controller/RemoteMacTabRouter.swift,
 				Features/Remote/Controller/RemoteMacTabViews.swift,
 				Features/Remote/Controller/RemoteMacWindowModel.swift,

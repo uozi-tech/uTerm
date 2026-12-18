@@ -743,6 +743,8 @@ final class FakeDesktopMac {
     private(set) var audioRequests: [Bool] = []
     /// 假装的窗口红绿灯（相对窗口左上角）。要在 `environment()` 之前设。
     var windowButtons: [CGRect]?
+    /// 假装的窗口缩略图（回的时候后面接上要的像素数）。要在 `environment()` 之前设。
+    var windowThumbnails: [UInt32: Data] = [:]
     /// 头几次读不到（窗口正在被挪动）。
     let windowButtonMisses = OSAllocatedUnfairLock(initialState: 0)
     var latestAudioSource: SyntheticAudioSource? { audioSources.last }
@@ -1008,7 +1010,8 @@ final class FakeDesktopMac {
                     if left > 0 { left -= 1; return nil }
                     return buttons
                 }
-            })
+            },
+            windowThumbnail: { [thumbnails = windowThumbnails] id, pixels in thumbnails[id].map { $0 + Data(String(pixels).utf8) } })
     }
 
     private var cursorBox: CursorBox?

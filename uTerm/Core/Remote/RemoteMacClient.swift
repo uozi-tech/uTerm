@@ -1524,6 +1524,25 @@ final class RemoteMacClient: Identifiable {
         }
     }
 
+    var supportsDesktopWindowThumbnails: Bool { macFeatures.contains(RemoteFeature.desktopWindowThumbnails) }
+
+    /// 这几个窗口此刻的缩略图（JPEG，长边约 `pixels` 像素），键是窗口号。一次最多 `thumbnailBatch` 个；
+    /// Mac 不支持、截不到的返回里没有。
+    func desktopWindowThumbnails(_ ids: [UInt32], pixels: Int) async throws -> [UInt32: Data] {
+        guard supportsDesktopWindowThumbnails, !ids.isEmpty else { return [:] }
+        await connect()
+        guard state == .connected, let link else { throw connectionFailure }
+        let request = RemoteDesktopWindowListRequest(requestID: UUID(), thumbnailsFor: Array(ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch)),
+                                                     thumbnailPixels: pixels)
+        let list = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteDesktopWindowList, Error>) in
+            windowListWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
+        }
+        var result: [UInt32: Data] = [:]
+        for (key, data) in list.thumbnails ?? [:] { if let id = UInt32(key) { result[id] = data } }
+        return result
+    }
+
     /// 能不能列出那台 Mac 装着的 App 并打开一个（老 Mac 收到 `desktopApps` 会断开整条连接）。
     var supportsDesktopApps: Bool { macFeatures.contains(RemoteFeature.desktopApps) }
 

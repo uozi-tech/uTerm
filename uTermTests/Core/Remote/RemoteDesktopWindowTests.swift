@@ -971,6 +971,46 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(planner.isAttached, [:], "编号会被别的窗口用上")
     }
 
+    // MARK: 窗口墙
+
+    func test_wall_wraps_rows_and_arrow_keys_follow_what_is_on_screen() {
+        let widths: [CGFloat] = [300, 300, 300, 200, 200, 500]
+        let rows = RemoteWindowWallLayout.rows(widths: widths, maxWidth: 1000, spacing: 10)
+        XCTAssertEqual(rows, [[0, 1, 2], [3, 4, 5]])
+        func go(_ move: RemoteWindowWallLayout.Move, _ from: Int) -> Int {
+            RemoteWindowWallLayout.move(move, from: from, rows: rows, widths: widths, spacing: 10)
+        }
+        XCTAssertEqual(go(.right, 2), 3, "左右挨个走，跨行")
+        XCTAssertEqual(go(.left, 0), 0)
+        XCTAssertEqual(go(.right, 5), 5)
+        XCTAssertEqual(go(.down, 0), 3, "下一行里水平位置最近的")
+        XCTAssertEqual(go(.down, 2), 5)
+        XCTAssertEqual(go(.up, 5), 2)
+        XCTAssertEqual(go(.up, 1), 1, "已经在第一行")
+        XCTAssertEqual(RemoteWindowWallLayout.rows(widths: [1200], maxWidth: 1000, spacing: 10), [[0]], "比一行还宽的自己占一行")
+        XCTAssertEqual(RemoteWindowWallLayout.rows(widths: [], maxWidth: 1000, spacing: 10), [])
+        // 细长的、扁宽的窗口不会把格子撑得没法看。
+        XCTAssertEqual(RemoteWindowWallLayout.thumbnailWidth(window: CGSize(width: 100, height: 2000), height: 100), 75)
+        XCTAssertEqual(RemoteWindowWallLayout.thumbnailWidth(window: CGSize(width: 4000, height: 100), height: 100), 210)
+        XCTAssertEqual(RemoteWindowWallLayout.thumbnailWidth(window: CGSize(width: 300, height: 200), height: 100), 150)
+    }
+
+    func test_thumbnails_come_only_for_listed_windows() async throws {
+        let mac = FakeDesktopMac()
+        mac.windowThumbnails = [42: Data("a".utf8), 43: Data("b".utf8), 99: Data("x".utf8)]
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "设置", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 600)),
+                       (id: 43, app: "设置", title: "B", bounds: CGRect(x: 0, y: 0, width: 400, height: 300))]
+        XCTAssertTrue(client.supportsDesktopWindowThumbnails)
+        let found = try await client.desktopWindowThumbnails([42, 43, 99, 7], pixels: 100_000)
+        XCTAssertEqual(found, [42: Data("a1280".utf8), 43: Data("b1280".utf8)], "不在列表里的窗口不给；像素数夹在上限里")
+        // 列表照常要得到，不受影响。
+        let list = try await client.desktopWindows()
+        XCTAssertEqual(list.windows.map(\.id), [42, 43])
+        XCTAssertNil(list.thumbnails)
+    }
+
     // MARK: 红绿灯
 
     /// 独立窗口把自己的红绿灯正好叠在远端窗口的那三个上（2026-12-18 user：盖一块底色不够沉浸）。
