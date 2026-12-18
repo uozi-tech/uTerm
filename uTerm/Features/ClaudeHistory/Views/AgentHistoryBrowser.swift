@@ -711,7 +711,7 @@ struct AgentHistoryRunRowActions: ViewModifier {
                 }
             }
             if let move = actions.moveToTab {
-                Button(AgentHistoryText.moveToTab) { move(row.id) }
+                Button(AgentHistoryText.moveToTerminalWindow) { move(row.id) }
             }
         }
     }

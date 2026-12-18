@@ -227,6 +227,7 @@ struct RemoteMacsPane: View {
             }
             Button("屏幕控制") { openScreen(mac) }.disabled(!mac.canConnect)
             Button("打开终端") { open(mac) }.disabled(!mac.canConnect)
+            Button(CodeTabButton.title) { CodeWindowRouter.shared.showCode(.pairedMac(mac.id)) }.disabled(!mac.canConnect)
             Button("浏览文件") { openWindow(value: RemoteMacFilesWindowID(macID: mac.id)) }.disabled(!mac.canConnect)
             Button("网络诊断") { openWindow(value: RemoteDiagnosticsWindowID(macID: mac.id)) }
             Divider()

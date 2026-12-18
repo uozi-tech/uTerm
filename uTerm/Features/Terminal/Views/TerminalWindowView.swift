@@ -5,7 +5,7 @@ import SwiftUI
 import SwiftData
 import AppKit
 
-/// 终端窗口内容区两态：纯终端窗格 ⇄ Agent 自然语言。编码工具的历史会话是终端区里的一种标签页（Code 标签页），不是一档模式。
+/// 终端窗口内容区两态：纯终端窗格 ⇄ Agent 自然语言。编码工具的历史会话在每台主机的 Code 窗口里（`CodeWindowView`），不是一档模式。
 enum TerminalWindowContentMode: Hashable, CaseIterable { case terminal, agent }
 
 /// 终端窗口：SSH 标签、本机 shell 标签与配对的 Mac 的标签混在一条标签条上（`TerminalWindowModel`，同浏览器），
@@ -193,7 +193,7 @@ struct TerminalWindowView: View {
             windowID: windowID?.id ?? fallbackStripID,
             profiles: profiles,
             openServer: { openTab(serverID: $0) },
-            openCodeTab: { openCodeTab() },
+            openCodeTab: { openCode() },
             tearOff: { tabID, point in tearOff(tabID, at: point) },
             pairedMacs: remoteMacs.macs.filter { $0.source == .paired },
             openMac: { openRemote(macID: $0) }
@@ -288,7 +288,7 @@ struct TerminalWindowView: View {
             workspace.reattachHeldSessions(held, profiles: profiles, modelContainer: modelContext.container)
         }
         LocalShellRestorer.shared.adoptPending(windowID: windowID.id, into: model.local)
-        // 按标签数，不按会话数：接回的可能只有一个 Code 标签页（里面的会话这时可能还没接回）。
+        // 按标签数，不按会话数。Code 里的会话恢复器已经交给了 Code 窗口（`HeldCodeWindowSplit`），不会领到这里来。
         guard model.isEmpty else { return }
         if let serverID = windowID.serverID {
             openTab(serverID: serverID, paneID: windowID.firstPaneID)
@@ -367,16 +367,20 @@ struct TerminalWindowView: View {
         openWindow(value: TerminalWindowID(id: id))
     }
 
-    /// 「＋」菜单里的 Code / 命令面板：当前标签是哪边就开哪边的 Code 标签页。
-    private func openCodeTab() {
-        mode = .terminal
-        if let (_, remote) = model.activeRemote, remote.offersCodeTab {
-            remote.openCodeTab()
+    /// 「＋」菜单里的 Code / 命令面板：当前标签是哪台主机就开哪台主机的 Code 窗口（每台主机一扇，开着就带到前台），
+    /// 「新会话」的目录、列表定位到当前终端的当前目录。配对的 Mac 太旧开不了 Code 的开它的历史会话窗口。
+    private func openCode() {
+        if let (macID, remote) = model.activeRemote {
+            RemoteMacTabs.codeAction(model: remote, macID: macID, openWindow: openWindow)?()
         } else if model.activeKind == .ssh, let server = currentServer {
-            let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-            workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { names[$0] ?? server.name }
+            let front = workspace.terminalTabs.activePane?.payload
+            let serverID = front?.serverProfileID ?? server.id
+            let name = profiles.first { $0.id == serverID }?.name ?? server.name
+            CodeWindowRouter.shared.showCode(.server(serverID), directory: front.flatMap(WorkspaceModel.codeDirectory(of:)),
+                                             hostName: name)
         } else {
-            model.local.openCodeTabFromActivePane()
+            CodeWindowRouter.shared.showCode(.local,
+                                             directory: model.local.active.flatMap(LocalShellWindowModel.codeDirectory))
         }
     }
 
@@ -424,7 +428,7 @@ struct TerminalWindowView: View {
                                title: CodeTabButton.title,
                                detail: String(localized: "查看这台主机上编码工具的历史会话"),
                                hint: "", group: nil) {
-                openCodeTab()
+                openCode()
             },
         ]
         if activeServer != nil {
@@ -503,8 +507,8 @@ struct TerminalWindowTitleBinding: View {
         }
         if model.activeKind == .local {
             guard let pane = model.local.active else { return ServerChromeTitle.localShellWindowTitle(tabTitle: nil) }
-            let tabTitle = pane.codeTab != nil ? pane.defaultTitle
-                : pane.session.shellTitle.map(TerminalArea.clippedTabTitle) ?? pane.defaultTitle
+            let tabTitle = pane.isTerminal ? pane.session.shellTitle.map(TerminalArea.clippedTabTitle) ?? pane.defaultTitle
+                : pane.defaultTitle
             return ServerChromeTitle.localShellWindowTitle(tabTitle: tabTitle)
         }
         // 还没有标签（刚开、接回中）时只写窗口类型「终端」。
@@ -655,7 +659,7 @@ private struct RemoteMacWindowBindings: ViewModifier {
     }
 }
 
-/// 当前标签是配对的 Mac 的：标题栏右端的「浏览文件」「查看屏幕」（各开一扇窗口），前面写着 Mac 的名字。
+/// 当前标签是配对的 Mac 的：标题栏右端的「Code」「浏览文件」「查看屏幕」（各开一扇窗口），前面写着 Mac 的名字。
 struct RemoteMacTitleButtons: View {
     let model: RemoteMacWindowModel
     let macID: String
@@ -669,6 +673,7 @@ struct RemoteMacTitleButtons: View {
             .truncationMode(.middle)
             .padding(.trailing, 4)
             .allowsHitTesting(false)
+        RemoteMacCodeButton(model: model, macID: macID)
         if model.client.supportsFiles {
             WSIconButton(systemName: "folder", help: String(localized: "在新窗口里浏览这台 Mac 的文件")) {
                 openWindow(value: RemoteMacFilesWindowID(macID: macID))
@@ -678,6 +683,34 @@ struct RemoteMacTitleButtons: View {
         if model.client.supportsDesktop {
             WSIconButton(systemName: "display", help: String(localized: "在新窗口里查看这台 Mac 的屏幕")) {
                 openWindow(value: RemoteDesktopWindowID(macID: macID))
+            }
+            .disabled(model.client.state != .connected)
+        }
+    }
+}
+
+/// 终端窗口里配对的 Mac 的「Code」入口：接管一台 Mac 时不自动弹出它的 Code 窗口，在这里点了才开（那台 Mac 的 Code 里
+/// 有会话在跑时带着个数，悬停写「N 个会话正在运行」）。老 Mac 开不了 Code 的开它的历史会话窗口；连文件请求都不认的不出。
+struct RemoteMacCodeButton: View {
+    let model: RemoteMacWindowModel
+    let macID: String
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        if let open = RemoteMacTabs.codeAction(model: model, macID: macID, openWindow: openWindow) {
+            let running = model.runningCodeSessions
+            ZStack(alignment: .topTrailing) {
+                WSIconButton(systemName: CodeTabButton.icon,
+                             help: running > 0
+                                ? String(localized: "\(running) 个会话正在运行", comment: "Code 入口的提示：在跑的会话个数")
+                                : CodeTabButton.title,
+                             action: open)
+                if running > 0 {
+                    UDCountBadge(running, accent: true)
+                        .scaleEffect(0.72)
+                        .offset(x: 6, y: -5)
+                        .allowsHitTesting(false)
+                }
             }
             .disabled(model.client.state != .connected)
         }

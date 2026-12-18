@@ -14,7 +14,8 @@ nonisolated struct RemoteCodeTabInfo: Codable, Equatable, Sendable {
     var serverName: String
     /// 「＋」新会话默认开在哪个目录。
     var directory: String?
-    /// 它在 Mac 的标签顺序里排在第几个会话之前（同 `RemoteSessionInfo.order` 的那份顺序）；nil = 不排。
+    /// 它在 Mac 的标签顺序里排在第几个会话之前（同 `RemoteSessionInfo.order` 的那份顺序）；nil = 不排。Mac 上 Code 是独立窗口
+    /// 之后一律不报（nil）。
     var slot: Int?
     var runs: [Run]
     /// Mac 上右边看着的是哪个跑着的会话（会话 id）。设备只在第一次开出这个标签页时照它选。
@@ -109,7 +110,8 @@ nonisolated struct RemoteCodeTabAction: Codable, Equatable, Sendable {
         case start
         /// 已结束的会话「重新开始」（`session`）：同一种工具、同一个目录，放回原来的位置，回复里是新会话。
         case restart
-        /// 「移到新标签页」（`session`）：开成 Code 标签页所在组里的普通终端标签页，回复里是同一个会话。
+        /// 「移到新标签页」（`session`）：从 Code 里拿出来，开成普通终端标签页，回复里是同一个会话。Mac 上 Code 是独立窗口之后，
+        /// 挪到它最近用过的终端窗口里（没有就新开一扇），线上的名字不变。
         case moveToTab
     }
 

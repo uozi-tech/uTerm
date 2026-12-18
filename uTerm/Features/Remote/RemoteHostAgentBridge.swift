@@ -484,7 +484,7 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
         case .codeTabAction(let action):
             let result = await server.codeTabActions.perform(action)
             if let session = result.session { return RemoteHostAppReply(sessionID: session) }
-            return RemoteHostAppReply(error: result.error ?? String(localized: "Mac 上的 Code 标签页没能完成这个操作"))
+            return RemoteHostAppReply(error: result.error ?? String(localized: "Mac 上的 Code 没能完成这个操作"))
         case .consoleRequest(let request):
             return RemoteHostAppReply(console: await server.consoleActions.perform(request))
         }
