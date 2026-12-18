@@ -1841,6 +1841,7 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
     private let field = NSSecureTextField()
     private let button = NSButton(title: "", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
+    private let form = NSStackView()
     private let card = NSView()
 
     override init(frame: NSRect) {
@@ -1864,10 +1865,12 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.appearance = NSAppearance(named: .darkAqua)
-        let form = NSStackView(views: [field, button, spinner])
+        form.setViews([field, button], in: .center)
         form.spacing = 8
-        let stack = NSStackView(views: [titleLabel, messageLabel, form])
+        // 转圈单独占一行：和输入框放同一行时，输入框藏起来后它会靠到行首。
+        let stack = NSStackView(views: [titleLabel, messageLabel, form, spinner])
         stack.orientation = .vertical
+        stack.alignment = .centerX
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.wantsLayer = true
@@ -1900,8 +1903,7 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         messageLabel.stringValue = notice.message
         field.placeholderString = notice.form?.placeholder
         button.title = notice.form?.button ?? ""
-        field.isHidden = notice.form == nil || notice.working
-        button.isHidden = field.isHidden
+        form.isHidden = notice.form == nil || notice.working
         spinner.isHidden = !notice.working
         if notice.working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         layer?.backgroundColor = blocksInput ? NSColor.black.withAlphaComponent(0.75).cgColor : nil
@@ -1909,12 +1911,12 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         NSLayoutConstraint.deactivate(blocksInput ? bottom : centered)
         NSLayoutConstraint.activate(blocksInput ? centered : bottom)
         button.isEnabled = !field.stringValue.isEmpty
-        if blocksInput, !field.isHidden, !hadForm || window?.firstResponder === window { window?.makeFirstResponder(field) }
+        if blocksInput, !form.isHidden, !hadForm || window?.firstResponder === window { window?.makeFirstResponder(field) }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if blocksInput, !field.isHidden { window?.makeFirstResponder(field) }
+        if blocksInput, !form.isHidden { window?.makeFirstResponder(field) }
     }
 
     func controlTextDidChange(_ notification: Notification) { button.isEnabled = !field.stringValue.isEmpty }
@@ -1928,7 +1930,7 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
 
     // 只是一句说明时不挡鼠标；盖住画面时鼠标到此为止，不再传给下面的画布。
     override func hitTest(_ point: NSPoint) -> NSView? { blocksInput ? super.hitTest(point) ?? self : nil }
-    override func mouseDown(with event: NSEvent) { if !field.isHidden { window?.makeFirstResponder(field) } }
+    override func mouseDown(with event: NSEvent) { if !form.isHidden { window?.makeFirstResponder(field) } }
     override func mouseUp(with event: NSEvent) {}
     override func mouseDragged(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {}
