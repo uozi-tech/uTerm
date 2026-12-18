@@ -77,8 +77,16 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
                                                                onResume: {}))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
-        try? await Task.sleep(for: .milliseconds(800))
-        let scroll = try XCTUnwrap(host.firstScrollView())
+        // 等到文档挂上、画出第一帧再开始（不是等固定时间：进程里第一次挂 Metal 文档要 750–870ms）；再等两拍让排好的停稳。
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            host.layoutSubtreeIfNeeded()
+            if let view = host.firstScrollView()?.superview as? AgentTranscriptMetalView, view.hasDocument,
+               view.firstFrameTime != nil { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        let scroll = try XCTUnwrap(host.firstScrollView(), "10 秒内没挂上记录")
         XCTAssertTrue(scroll.superview is AgentTranscriptMetalView, "挂上去的不是 Metal 记录")
         return (window, scroll)
     }

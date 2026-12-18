@@ -34,8 +34,14 @@ final class AgentTranscriptMetalSurroundingsTests: XCTestCase {
                                                                onResume: {}))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
-        try await Task.sleep(for: .milliseconds(600))
-        let scroll = try XCTUnwrap(host.firstScrollView())
+        // 等到文档挂上、排好、画出第一帧（不是等固定时间：进程里第一次挂 Metal 文档要 750–870ms，之后 20–40ms，
+        // 2026-12-19 在本分支与分支起点 255b9e516 各量 16 次，分布一样）。
+        await waitUntil(.seconds(10)) {
+            host.layoutSubtreeIfNeeded()
+            guard let view = host.firstScrollView()?.superview as? AgentTranscriptMetalView else { return false }
+            return view.hasDocument && view.firstFrameTime != nil
+        }
+        let scroll = try XCTUnwrap(host.firstScrollView(), "10 秒内没挂上记录")
         let view = try XCTUnwrap(scroll.superview as? AgentTranscriptMetalView, "挂上的不是 Metal 记录")
         return (window, view, scroll)
     }
