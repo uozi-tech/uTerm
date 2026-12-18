@@ -28,7 +28,7 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
 - `vendor/kcp`：上游 `skywind3000/kcp` 2.1.1，纯 C 的可靠重传（公网直连上跑控制消息和终端，视频不走它），MIT，代码未改。vendor 的原因同上。两端版本不同可能不兼容，升级算协议变更，见 `vendor/kcp/UTERM-PATCHES.md`。
 - `vendor/uterm-zstd`：上游 `facebook/zstd` v1.5.7，**只有解压部分**（`lib/common` + `lib/decompress` 里解压用的 9 个 `.c` 与头文件，arm64 代码段约 63 KB），BSD，代码未改（`MANIFEST.sha256` 逐个核对）。vendor 的原因：Codex CLI 把 7 天没动过的会话记录压成 `.jsonl.zst`，「历史会话」要在 App 里解开，Apple 的 Compression 框架没有 zstd，依赖闭包里也没有。手写 `Package.swift`（product `CZstd`）接进两个 App。升级见 `vendor/uterm-zstd/UTERM-PATCHES.md`。目录不能叫 `zstd`（与 uTable 的远程 `facebook/zstd` 包身份冲突，`uozi.xcworkspace` 解析失败）。
 - `vendor/markdown-core`：上游 `pluk-inc/markdown-preview`（MIT）的 `markdown-core/` 子目录，钉在 `137c73c7`（2026-12-11）：Odin 写的
-  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。两端 Code 标签页的会话记录都整份画成一个 Metal 文档
+  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。两端 Code 的会话记录（Mac 是 Code 窗口，iOS 是 Code 标签页）都整份画成一个 Metal 文档
   （SwiftUI 那一层与协调器共用，`AgentTranscriptMetalMessages`；宿主视图两端各一个同名的 `AgentTranscriptMetalView`：Mac 在
   `uTerm/…/Views/AgentTranscriptMetalView.swift`，iOS 在 `uTermMobile/Screens/Workspace/AgentTranscriptMetalView+iOS.swift`）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
   `pkg/ratex/lib/libmdcore_math.a` 照上游原样带着（双架构，编时只取 arm64）。**二进制不进版本库**：`make mdcore`（`scripts/fetch-mdcore.sh`，
@@ -464,7 +464,7 @@ to-one 关系镜像成一个 `STRING` 引用字段，to-many 靠子表反向键�
 - 夹具全是假的：内存 SwiftData、一次性设置存储、`MockSFTP`、终端接 `MockBackend` 喂写好的 ANSI 输出、并行执行用假执行器 + 脚本化的
   `MockLLMClient`。**不连任何真主机**（转发规则别开 `autostart`，会真去连）。
 - 终端是真的 Ghostty surface：`cacheDisplay` 拍不到 Metal 画面，渲染器把 IOSurface 那一帧贴回去；有终端的记录标 `live: true`
-  （窗口透明地摆在屏上才有显示节拍）。Code 标签页的会话记录（Metal）同理：渲染器读回画布最后一个画面贴回去。
+  （窗口透明地摆在屏上才有显示节拍）。Code 窗口的会话记录（Metal）同理：渲染器读回画布最后一个画面贴回去。
 - 测试宿主带沙盒、写不进仓库：图挂成 XCTest 附件，`scripts/ui-gallery.py collect` 从 xcresult 导出。
 - 要和用户看到的一样：整窗记录带系统红绿灯（单独拍了贴回去）；测试宿主不是前台 App，`UICatalogWindow` 覆盖了 AppKit
   判断「活跃外观」的私有方法，否则红绿灯是灰的。工作区的状态栏遥测走真解析器（`TelemetryModel.tick()` 吃写好的输出），
@@ -472,7 +472,7 @@ to-one 关系镜像成一个 `STRING` 引用字段，to-many 靠子表反向键�
   偏移方向反），拍的那一下按比例改回去再还原（`UI_GALLERY_SHADOW_RADIUS` / `_OFFSET` 可调，默认 0.6 / -1.6，对着主按钮量的）。
   和装好的 App 对不上时，先拿 App 的真窗口截图比一遍。
 - 产品侧只加了画廊用的注入口：`WelcomeView(initialPane:initialSelection:)`、`WorkspaceWindowView(catalogModel:)`、
-  `TerminalWindowView(catalogModel:)`、`SFTPWindowView(catalogTabs:)`、`ParallelRunWindowView(catalogModel:)`、
+  `TerminalWindowView(catalogModel:)`、`CodeWindowView(catalogModel:)`、`SFTPWindowView(catalogTabs:)`、`ParallelRunWindowView(catalogModel:)`、
   `ServerFormView(catalogStartsAtBottom:)`（表单停在最底下，拍跳板机那一节），App 里都走默认值；
   iOS 侧 `RemoteDesktopSession.showGalleryWindow`（不连 Mac，把一张图当窗口模式的画面送进画布，官网截图用）；`TelemetryModel.tick()` 由 private 放宽成 internal。
 - Provider 页不在画廊里：Mac 是 `ProviderPaneSnapshotTests`（设 `UTERM_REMOTE_SHOTS` 才拍），iOS 是 `ProviderScreenSnapshotTests`；
