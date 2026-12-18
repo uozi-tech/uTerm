@@ -267,9 +267,14 @@ nonisolated private final class HolderSessionReceiver: @unchecked Sendable {
 /// 一遍，各份副本可能新旧不一（刚开的会话还没连上、写的那一刻某个 holder 正好没接上），恢复时取 `revision`
 /// 最大的一份。
 ///
-/// Code 标签页也在树里，记成它自己的 id（`CodeTabRecord.id`），它是什么、里面跑着哪些会话记在 `codeTabs`。
-/// 这样旧版读到新版写的布局也不出事：旧版不认 `codeTabs`（不认识的键被忽略），树里那个 id 不是它手里的会话，
-/// 照「布局里有、会话没了」丢掉；Code 标签页里跑着的会话不在树里，照「布局里没有的会话」接在后面成普通终端标签页。
+/// Code 窗格也在树里，记成它自己的 id（`CodeTabRecord.id`），它是什么、里面跑着哪些会话记在 `codeTabs`。
+/// 这样旧版读到新版写的布局也不出事：更早的版本不认 `codeTabs`（不认识的键被忽略），树里那个 id 不是它手里的会话，
+/// 照「布局里有、会话没了」丢掉；Code 里跑着的会话不在树里，照「布局里没有的会话」接在后面成普通终端标签页。
+///
+/// Code 是独立窗口之后，Code 窗口写的布局多一个 `windowRole`（`codeWindowRole`），树里只有 Code 窗格。还不认得它的版本
+/// （Code 还是终端窗口里的标签页）照旧读：开成一个只有 Code 标签页的终端窗口，里面的会话一个不少。终端窗口写的布局里
+/// 不再有 `codeTabs`。认得它的版本见 `HeldCodeWindowSplit`：Code 窗口的布局开回 Code 窗口；旧版写的、终端窗口里带着
+/// Code 标签页的布局，Code 拆到那台主机的 Code 窗口，其余照旧回到终端窗口。
 nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     /// 写下这份布局的时刻（Unix 秒）。
     var revision: Double
@@ -285,6 +290,14 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     /// 整个窗口标签条的先后：每个标签记它第一个窗格的 id，SSH 与本机的混在一起（终端窗口里两种标签混排，
     /// 各自的 `windowTabs` 只记得自己那几个）。旧版写的、只有一种标签的窗口没有。
     var windowOrder: [UUID]? = nil
+    /// 写下它的是哪种窗口：Code 窗口是 `codeWindowRole`；终端窗口、工作区窗口、旧版写的没有。
+    var windowRole: String? = nil
+
+    /// Code 窗口写的布局（`windowRole`）。
+    static let codeWindowRole = "code"
+
+    /// 是 Code 窗口写的。
+    var isCodeWindow: Bool { windowRole == Self.codeWindowRole }
 
     init(revision: Double, tree: UPaneGroupsSnapshot<UUID>, window: HeldWindowFrame? = nil,
          codeTabs: [CodeTabRecord]? = nil) {
@@ -296,19 +309,20 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     }
 
     init(revision: Double, tabs: TerminalTabsSnapshot<UUID>, window: HeldWindowFrame? = nil,
-         codeTabs: [CodeTabRecord]? = nil, windowOrder: [UUID]? = nil) {
+         codeTabs: [CodeTabRecord]? = nil, windowOrder: [UUID]? = nil, windowRole: String? = nil) {
         self.revision = revision
         self.tree = tabs.legacyTree
         self.windowTabs = tabs
         self.window = window
         self.codeTabs = codeTabs
         self.windowOrder = windowOrder
+        self.windowRole = windowRole
     }
 
     /// 窗口的标签：新版写的照原样，旧版写的从旧树迁移（每个窗格一个标签）。
     var tabs: TerminalTabsSnapshot<UUID> { windowTabs ?? TerminalTabsSnapshot(legacy: tree) }
 
-    /// Code 标签页那一段是别的版本写的、解不开时当没有：不连累整份布局（标签顺序和分屏照样还原，
+    /// Code 那一段是别的版本写的、解不开时当没有：不连累整份布局（标签顺序和分屏照样还原，
     /// 里面的会话退回普通终端标签页）。标签条那一段同理，解不开就退回旧树。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -318,6 +332,7 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
         window = try container.decodeIfPresent(HeldWindowFrame.self, forKey: .window)
         codeTabs = try? container.decodeIfPresent([CodeTabRecord].self, forKey: .codeTabs)
         windowOrder = try? container.decodeIfPresent([UUID].self, forKey: .windowOrder)
+        windowRole = try? container.decodeIfPresent(String.self, forKey: .windowRole)
     }
 
     static func newest(_ layouts: some Sequence<HeldSessionLayout?>) -> HeldSessionLayout? {
@@ -549,7 +564,7 @@ final class HeldLayoutWriter {
     /// 此刻的标签与分屏（标签记成会话 id）。返回 nil = 模型已经没了，不再写。观察时读它。
     private let tabs: @MainActor () -> TerminalTabsSnapshot<UUID>?
     private let write: @MainActor (HeldSessionLayout) -> Void
-    /// 窗口里的 Code 标签页此刻的样子（跑着哪些会话、看着哪一个）。它们变了也要重写：观察时一并读。
+    /// 窗口里的 Code 此刻的样子（跑着哪些会话、看着哪一个）。它们变了也要重写：观察时一并读。
     private let codeTabs: @MainActor () -> [CodeTabRecord]
     private var pending: Task<Void, Never>?
     /// 布局变了、还没写。变化的那一刻就记下（观察回调里同步），不等攒批任务排上：⌘Q 可能就在下一刻。
@@ -560,6 +575,14 @@ final class HeldLayoutWriter {
     /// 整个窗口标签条的先后（`HeldSessionLayout.windowOrder`）。终端窗口把 SSH 与本机两边接起来时给；变了也要重写。
     var windowOrder: (@MainActor () -> [UUID]?)? {
         didSet {
+            isDirty = true
+            changed()
+        }
+    }
+    /// 窗口的角色（`HeldSessionLayout.windowRole`）。Code 窗口建好时给。
+    var windowRole: String? {
+        didSet {
+            guard windowRole != oldValue else { return }
             isDirty = true
             changed()
         }
@@ -628,7 +651,8 @@ final class HeldLayoutWriter {
         guard !isStopped, let tabs = tabs() else { return }
         let codeTabs = codeTabs()
         write(HeldSessionLayout(revision: Date().timeIntervalSince1970, tabs: tabs, window: window,
-                                codeTabs: codeTabs.isEmpty ? nil : codeTabs, windowOrder: windowOrder?()))
+                                codeTabs: codeTabs.isEmpty ? nil : codeTabs, windowOrder: windowOrder?(),
+                                windowRole: windowRole))
     }
 
     private func observe() {

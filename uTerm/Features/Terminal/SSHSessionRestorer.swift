@@ -3,7 +3,8 @@ import Foundation
 /// App 启动时清点上次留下的 SSH 会话，把它们交回原来的窗口。
 ///
 /// 真值在 holder 那边（socket 目录 + 存在里面的归属），窗格 id 就是会话 id。工作区窗口自己的快照里也记着会话 id，
-/// 恢复时直接接回；这里兜底快照没来得及存的、以及系统没有恢复的窗口。
+/// 恢复时直接接回；这里兜底快照没来得及存的、以及系统没有恢复的窗口。Code 里的会话回那台主机的 Code 窗口
+///（`HeldCodeWindowSplit`），其余回原来的终端 / 工作区窗口。
 @MainActor
 final class SSHSessionRestorer {
     static let shared = SSHSessionRestorer()
@@ -27,9 +28,12 @@ final class SSHSessionRestorer {
     private let gateTimeout: Duration
     private let reopenDelay: Duration
     private var openWindow: (@MainActor (_ kind: String, _ windowID: UUID, _ serverID: UUID) -> Void)?
+    private var openCodeWindow: (@MainActor (_ host: CodeWindowHost, _ windowID: UUID) -> Void)?
     private var knownServerIDs: (@MainActor () -> Set<UUID>)?
     private var inventory: Task<Void, Never>?
     private var pending: [UUID: PendingWindow] = [:]
+    /// 回 Code 窗口的（按 Code 窗口的 id）。和终端窗口的分开放：两边可能用同一个窗口 id（拆开之前是同一个窗口）。
+    private var pendingCode: [UUID: (host: CodeWindowHost, sessions: [Session])] = [:]
     /// 已清点、还没走完接回的会话。手机接入前等它们。
     private var unsettled: Set<UUID> = []
     private var didOpenWindows = false
@@ -44,10 +48,13 @@ final class SSHSessionRestorer {
         self.reopenDelay = reopenDelay
     }
 
+    /// `openCodeWindow`：开（或并进已经开着的）那台主机的 Code 窗口，用这个窗口 id（`CodeWindowRouter.open`）。
     func install(knownServerIDs: @escaping @MainActor () -> Set<UUID>,
-                 openWindow: @escaping @MainActor (_ kind: String, _ windowID: UUID, _ serverID: UUID) -> Void) {
+                 openWindow: @escaping @MainActor (_ kind: String, _ windowID: UUID, _ serverID: UUID) -> Void,
+                 openCodeWindow: @escaping @MainActor (_ host: CodeWindowHost, _ windowID: UUID) -> Void = { _, _ in }) {
         self.knownServerIDs = knownServerIDs
         self.openWindow = openWindow
+        self.openCodeWindow = openCodeWindow
         for waiter in installWaiters { waiter.resume() }
         installWaiters = []
     }
@@ -81,6 +88,20 @@ final class SSHSessionRestorer {
         pending.removeValue(forKey: windowID)?.sessions.sorted { $0.order < $1.order } ?? []
     }
 
+    /// Code 窗口出现（或并进已经开着的 Code 窗口）时领走 Code 里的会话。
+    func claimCode(windowID: UUID) async -> [Session] {
+        guard !BackgroundLaunchMode.isRunningInTestHost else { return [] }
+        await takeInventory()
+        return takePendingCode(windowID: windowID)
+    }
+
+    func takePendingCode(windowID: UUID) -> [Session] {
+        pendingCode.removeValue(forKey: windowID)?.sessions.sorted { $0.order < $1.order } ?? []
+    }
+
+    /// 等着 Code 窗口领走的（测试看拆出来的是哪个窗口 id）。
+    var pendingCodeWindows: [UUID: CodeWindowHost] { pendingCode.mapValues(\.host) }
+
     /// 窗格的连接走完了（接回、失败都算）。
     func settled(_ id: UUID) {
         unsettled.remove(id)
@@ -107,7 +128,7 @@ final class SSHSessionRestorer {
         restoreIfNeeded()
         await takeInventory()
         let deadline = ContinuousClock.now + gateTimeout
-        while !(unsettled.isEmpty && pending.isEmpty), ContinuousClock.now < deadline {
+        while !(unsettled.isEmpty && pending.isEmpty && pendingCode.isEmpty), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -118,7 +139,7 @@ final class SSHSessionRestorer {
         restoreIfNeeded()
         await takeInventory()
         let deadline = ContinuousClock.now + timeout
-        while !pending.isEmpty, ContinuousClock.now < deadline {
+        while !(pending.isEmpty && pendingCode.isEmpty), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -137,6 +158,7 @@ final class SSHSessionRestorer {
         }
         // 数据库还没载入（空集合）时不判「服务器已删除」：那样会把活着的会话杀掉。
         let known = knownServerIDs?() ?? []
+        var alive: [(id: UUID, attributes: SSHSessionAttributes)] = []
         for (id, hello) in found {
             guard let hello else { continue }
             let attributes: SSHSessionAttributes
@@ -156,23 +178,67 @@ final class SSHSessionRestorer {
                 await HolderProbe.terminate(id, client: client, namespace: namespace)
                 continue
             }
+            alive.append((id, attributes))
+        }
+        ingest(alive, known: known)
+    }
+
+    /// 把还活着的会话按窗口分好，等窗口来领：Code 里的交给那台主机的 Code 窗口（`HeldCodeWindowSplit`），其余回原来的
+    /// 窗口。不开窗口（`runInventory` 之后由 `openUnclaimedWindows` 开；测试直接调它）。
+    func ingest(_ sessions: [(id: UUID, attributes: SSHSessionAttributes)], known: Set<UUID>) {
+        for (id, attributes) in sessions {
             let session = Session(id: id, serverID: attributes.serverID, title: attributes.title, order: attributes.order,
                                   layout: attributes.layout)
             pending[attributes.windowID, default: PendingWindow(kind: attributes.windowKind, sessions: [])].sessions.append(session)
             unsettled.insert(id)
+        }
+        splitCodeWindows(known: known)
+    }
+
+    /// 把每个窗口里 Code 的会话拆出来交给那台主机的 Code 窗口（`HeldCodeWindowSplit`），其余留在原来的窗口。
+    private func splitCodeWindows(known: Set<UUID>) {
+        var windows: [UUID: PendingWindow] = [:]
+        var codeParts: [HeldCodeWindowSplit.CodePart] = []
+        var byID: [UUID: Session] = [:]
+        for (windowID, window) in pending {
+            let sessions = window.sessions.sorted { $0.order < $1.order }
+            for session in sessions { byID[session.id] = session }
+            let split = HeldCodeWindowSplit.split(
+                windowID: windowID, live: sessions.map(\.id), layout: HeldSessionLayout.newest(sessions.map(\.layout)),
+                host: { record in
+                    guard let host = record.host, known.isEmpty || known.contains(host) else { return nil }
+                    return .server(host)
+                })
+            codeParts += split.code
+            guard let terminal = split.terminal else { continue }
+            windows[terminal.windowID] = PendingWindow(kind: window.kind, sessions: sessions.compactMap { session in
+                guard terminal.sessions.contains(session.id) else { return nil }
+                var session = session
+                if session.layout != nil { session.layout = terminal.layout }
+                return session
+            })
+        }
+        pending = windows
+        for part in HeldCodeWindowSplit.merge(codeParts) {
+            pendingCode[part.windowID] = (part.host, part.sessions.compactMap { id in
+                guard var session = byID[id] else { return nil }
+                session.layout = part.layout
+                return session
+            })
         }
     }
 
     /// `open(value:)` 遇到同值的窗口只是带到前台。系统恢复的旧窗口正在关闭时会抢走这次打开，会话就没人领了，
     /// 等它关完再开一次。
     private func openUnclaimedWindows() async {
-        for attempt in 0..<4 where !pending.isEmpty {
+        for attempt in 0..<4 where !pending.isEmpty || !pendingCode.isEmpty {
             if attempt > 0 { try? await Task.sleep(for: reopenDelay) }
             for (windowID, window) in pending {
                 if let first = window.sessions.min(by: { $0.order < $1.order }) {
                     openWindow?(window.kind, windowID, first.serverID)
                 }
             }
+            for (windowID, entry) in pendingCode { openCodeWindow?(entry.host, windowID) }
         }
     }
 }
