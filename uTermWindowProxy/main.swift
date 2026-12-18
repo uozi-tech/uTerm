@@ -144,6 +144,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             onToggleSound: { [weak self] in
                 self?.send(kind: .toggleSound, windowID: windowID)
             },
+            onUnlock: { [weak self] password in
+                self?.send(kind: .unlock, windowID: windowID, payload: Data(password.utf8))
+            },
             onBringBack: { [weak self] in
                 self?.bringBackWindowToUTerm(windowID: windowID)
             },
@@ -751,6 +754,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             ctrl.updateBadge(macName: meta.macName, isRDMA: meta.isRDMA, linkGbps: meta.rdmaLinkGbps)
             ctrl.canvasView.updateSound(meta.soundOn)
         }
+        if windowID != 0 { windows[windowID]?.canvasView.showLock(meta.lock) }
         if windowID != 0, let ctrl = windows[windowID] {
             ctrl.applyTitle(meta.windowTitle, appName: meta.appName, macName: meta.macName)
             if meta.displayWidth > 0, meta.displayHeight > 0 {
@@ -805,6 +809,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          onInput: @escaping (WindowProxyWire.InputEvent) -> Void,
          onPaste: @escaping () -> Void,
          onToggleSound: @escaping () -> Void,
+         onUnlock: @escaping (String) -> Void,
          onBringBack: @escaping () -> Void,
          onRefit: @escaping (CGSize, Bool) -> Void,
          onFocusChanged: @escaping (Bool) -> Void,
@@ -846,6 +851,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         view.onInput = onInput
         view.onPaste = onPaste
         view.onToggleSound = onToggleSound
+        view.onUnlock = onUnlock
         view.onBringBack = onBringBack
         view.onCycleWindows = onCycleWindows
         view.onClose = { [weak win] in win?.performClose(nil) }
@@ -1065,9 +1071,18 @@ final class ProxyCanvasView: NSView {
     private var badge: (macName: String, isRDMA: Bool, linkGbps: Int?) = ("", false, nil)
     private var pillHideTimer: Timer?
 
-    var onInput: (WindowProxyWire.InputEvent) -> Void = { _ in }
+    /// 发给那台 Mac 的键鼠。盖着解锁入口时不发（见 `holdsInput`）。
+    var onInput: (WindowProxyWire.InputEvent) -> Void {
+        get { { [weak self] in if self?.holdsInput != true { self?.rawInput($0) } } }
+        set { rawInput = newValue }
+    }
+    private var rawInput: (WindowProxyWire.InputEvent) -> Void = { _ in }
     var onPaste: () -> Void = {}
     var onToggleSound: () -> Void = {}
+    var onUnlock: (String) -> Void = { _ in }
+    private var lockOverlay: ProxyLockOverlay?
+    /// 盖着解锁入口：键鼠不发给那台 Mac。
+    private var holdsInput: Bool { lockOverlay?.blocksInput == true }
     var onBringBack: () -> Void = {}
     var onCycleWindows: (Bool) -> Void = { _ in }
     var onClose: () -> Void = {}
@@ -1490,6 +1505,34 @@ final class ProxyCanvasView: NSView {
         return (Float(min(1, max(0, x))), Float(min(1, max(0, y))))
     }
 
+    // MARK: 那台 Mac 锁着屏
+
+    func showLock(_ notice: WindowProxyWire.LockNotice?) {
+        guard let notice else {
+            guard let overlay = lockOverlay else { return }
+            lockOverlay = nil
+            overlay.removeFromSuperview()
+            window?.makeFirstResponder(self)
+            return
+        }
+        let overlay = lockOverlay ?? {
+            let view = ProxyLockOverlay()
+            view.onSubmit = { [weak self] in self?.onUnlock($0) }
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            // 红绿灯和悬浮条留在上面：锁着也要能关窗、回 uTerm。
+            addSubview(view, positioned: .below, relativeTo: subviews.first { $0 === trafficLightsView || $0 === hoverPill })
+            lockOverlay = view
+            return view
+        }()
+        // 先松开按着的键再盖（盖上之后就不发了）。
+        if notice.form != nil, !holdsInput {
+            closePopups()
+            releasePressedKeys()
+        }
+        overlay.apply(notice)
+    }
+
     // MARK: 伸出窗口外的菜单
 
     func showPopups(_ overlay: RemotePopupOverlay) {
@@ -1686,7 +1729,7 @@ final class ProxyCanvasView: NSView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+        guard window?.firstResponder === self, event.type == .keyDown, !holdsInput else { return super.performKeyEquivalent(with: event) }
         let rel = event.modifierFlags.intersection([.command, .option, .control, .shift])
         // ⌘Q 退出此远端 App 代理进程；⌘W 仅关闭当前投影窗；⌘`/⌘~ 同 App 内切窗；⌘M 最小化；⌘H 隐藏。
         if rel == .command && event.keyCode == 12 { // ⌘Q
@@ -1787,6 +1830,111 @@ final class ProxyPopupPanel: NSPanel {
                        bytesPerRow: overlay.pixelWidth * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: info),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
+}
+
+/// 那台 Mac 锁着屏时盖在画面上的提示。能解锁时盖住整个画面、吃掉键鼠；不能时只在底部写一句，不挡操作。
+final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
+    var onSubmit: (String) -> Void = { _ in }
+    private(set) var blocksInput = false
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let messageLabel = NSTextField(wrappingLabelWithString: "")
+    private let field = NSSecureTextField()
+    private let button = NSButton(title: "", target: nil, action: nil)
+    private let spinner = NSProgressIndicator()
+    private let card = NSView()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.textColor = .white
+        messageLabel.font = .systemFont(ofSize: 12.5)
+        messageLabel.textColor = NSColor.white.withAlphaComponent(0.78)
+        messageLabel.alignment = .center
+        messageLabel.preferredMaxLayoutWidth = 420
+        field.delegate = self
+        field.target = self
+        field.action = #selector(submit)
+        field.bezelStyle = .roundedBezel
+        field.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        button.target = self
+        button.action = #selector(submit)
+        button.bezelStyle = .rounded
+        button.keyEquivalent = "\r"
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.appearance = NSAppearance(named: .darkAqua)
+        let form = NSStackView(views: [field, button, spinner])
+        form.spacing = 8
+        let stack = NSStackView(views: [titleLabel, messageLabel, form])
+        stack.orientation = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 12
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        addSubview(card)
+        appearance = NSAppearance(named: .darkAqua)
+        centered = [card.centerXAnchor.constraint(equalTo: centerXAnchor), card.centerYAnchor.constraint(equalTo: centerYAnchor)]
+        bottom = [card.centerXAnchor.constraint(equalTo: centerXAnchor), card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20)]
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            card.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var centered: [NSLayoutConstraint] = []
+    private var bottom: [NSLayoutConstraint] = []
+
+    func apply(_ notice: WindowProxyWire.LockNotice) {
+        let hadForm = blocksInput
+        blocksInput = notice.form != nil
+        titleLabel.stringValue = notice.title
+        titleLabel.isHidden = notice.form == nil
+        messageLabel.stringValue = notice.message
+        field.placeholderString = notice.form?.placeholder
+        button.title = notice.form?.button ?? ""
+        field.isHidden = notice.form == nil || notice.working
+        button.isHidden = field.isHidden
+        spinner.isHidden = !notice.working
+        if notice.working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        layer?.backgroundColor = blocksInput ? NSColor.black.withAlphaComponent(0.75).cgColor : nil
+        card.layer?.backgroundColor = blocksInput ? nil : NSColor.black.withAlphaComponent(0.65).cgColor
+        NSLayoutConstraint.deactivate(blocksInput ? bottom : centered)
+        NSLayoutConstraint.activate(blocksInput ? centered : bottom)
+        button.isEnabled = !field.stringValue.isEmpty
+        if blocksInput, !field.isHidden, !hadForm || window?.firstResponder === window { window?.makeFirstResponder(field) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if blocksInput, !field.isHidden { window?.makeFirstResponder(field) }
+    }
+
+    func controlTextDidChange(_ notification: Notification) { button.isEnabled = !field.stringValue.isEmpty }
+
+    @objc private func submit() {
+        let password = field.stringValue
+        guard !password.isEmpty else { return }
+        field.stringValue = ""
+        onSubmit(password)
+    }
+
+    // 只是一句说明时不挡鼠标；盖住画面时鼠标到此为止，不再传给下面的画布。
+    override func hitTest(_ point: NSPoint) -> NSView? { blocksInput ? super.hitTest(point) ?? self : nil }
+    override func mouseDown(with event: NSEvent) { if !field.isHidden { window?.makeFirstResponder(field) } }
+    override func mouseUp(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func rightMouseUp(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
 }
 
 final class ProxyTrafficLightsView: NSView {

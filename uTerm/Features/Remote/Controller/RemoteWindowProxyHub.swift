@@ -93,6 +93,10 @@ final class RemoteWindowProxyHub {
         var lastTitle: String
         var lastSize: CGSize
         var closed = false
+        /// 锁屏提示（见 `lockNotice`）。
+        var unlocking = false
+        var unlockError: String?
+        var lock: WindowProxyWire.LockNotice?
         nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
         nonisolated let converter = SurfaceConverter()
 
@@ -593,7 +597,8 @@ final class RemoteWindowProxyHub {
                         isRDMA: s.isUsingRDMA,
                         rdmaLinkGbps: proxy.client.rdmaLinkGbps,
                         canControl: s.canControl,
-                        soundOn: s.supportsAudio ? !Self.isMuted(proxy) : nil
+                        soundOn: s.supportsAudio ? !Self.isMuted(proxy) : nil,
+                        lock: self.refreshLock(of: binding, in: proxy)
                     )
                     if meta != lastMeta {
                         lastMeta = meta
@@ -639,6 +644,53 @@ final class RemoteWindowProxyHub {
         }
     }
 
+    // MARK: - 锁屏
+
+    /// 那台 Mac 锁着屏时窗口上显示什么。锁着时系统不让提窗，点击、按键全落在登录界面上，而窗口的画面照常在出——
+    /// 不说出来就是「点了没反应」。
+    nonisolated static func lockNotice(for prompt: RemoteDesktopLockPrompt, macName: String, unlocking: Bool,
+                                       error: String?) -> WindowProxyWire.LockNotice? {
+        let title = String(localized: "\(macName) 已锁定")
+        switch prompt {
+        case .none:
+            return nil
+        case .caption(let text):
+            return WindowProxyWire.LockNotice(title: title, message: text, form: nil)
+        case .unlock:
+            return WindowProxyWire.LockNotice(
+                title: title,
+                message: error ?? String(localized: "输入那台 Mac 的登录密码。解锁后进入帘幕，密码不会保存。"),
+                form: .init(placeholder: String(localized: "登录密码"),
+                            button: String(localized: "解锁", comment: "按钮：解锁那台 Mac")),
+                working: unlocking)
+        }
+    }
+
+    /// 松开键照发（锁上那一刻按着的键要能松开）。
+    /// 盖着解锁入口时键鼠不发过去：不然打的字进了登录界面的密码框。
+    nonisolated static func forwardsInput(lock: WindowProxyWire.LockNotice?) -> Bool { lock?.form == nil }
+
+    private func refreshLock(of binding: WindowBinding, in proxy: ActiveAppProxy) -> WindowProxyWire.LockNotice? {
+        let prompt = binding.session.lockPrompt(macName: proxy.mac.name)
+        if prompt != .unlock { binding.unlockError = nil }
+        binding.lock = Self.lockNotice(for: prompt, macName: proxy.mac.name, unlocking: binding.unlocking, error: binding.unlockError)
+        return binding.lock
+    }
+
+    private func unlock(_ binding: WindowBinding, in proxy: ActiveAppProxy, password: String) {
+        guard !binding.unlocking, !password.isEmpty else { return }
+        binding.unlocking = true
+        binding.unlockError = nil
+        pushMetadata(for: binding, in: proxy)
+        Task { [weak self, weak binding, weak proxy] in
+            guard let binding else { return }
+            let outcome = await binding.session.unlock(password: password)
+            binding.unlocking = false
+            binding.unlockError = outcome.failureMessage
+            if let self, let proxy, !proxy.closed, !binding.closed { self.pushMetadata(for: binding, in: proxy) }
+        }
+    }
+
     // MARK: - 声音
 
     /// 一个 App 的声音只放一路：由它的一扇窗口带着，那扇关了换另一扇。默认开着，按 App 记住关没关。
@@ -675,7 +727,8 @@ final class RemoteWindowProxyHub {
             isRDMA: binding.session.isUsingRDMA,
             rdmaLinkGbps: proxy.client.rdmaLinkGbps,
             canControl: binding.session.canControl,
-            soundOn: binding.session.supportsAudio ? !Self.isMuted(proxy) : nil
+            soundOn: binding.session.supportsAudio ? !Self.isMuted(proxy) : nil,
+            lock: refreshLock(of: binding, in: proxy)
         )
         if let data = try? JSONEncoder().encode(meta) {
             proxy.send(kind: .metadata, windowID: binding.windowID, payload: data)
@@ -806,6 +859,14 @@ final class RemoteWindowProxyHub {
                     surfaceLedger.proxyMissedSurface()
                     frameFlows.withLock { $0[windowID] }?.resend(gen)
                 }
+            case .unlock:
+                let password = String(decoding: payload, as: UTF8.self)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let proxy, !proxy.closed, let binding = proxy.windows[windowID] else { return }
+                        self.unlock(binding, in: proxy, password: password)
+                    }
+                }
             case .toggleSound:
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -818,7 +879,8 @@ final class RemoteWindowProxyHub {
                     let mapped = Self.toDesktopInput(ev)
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            proxy?.windows[windowID]?.session.send(mapped)
+                            guard let binding = proxy?.windows[windowID], Self.forwardsInput(lock: binding.lock) || ev.isRelease else { return }
+                            binding.session.send(mapped)
                         }
                     }
                 }
