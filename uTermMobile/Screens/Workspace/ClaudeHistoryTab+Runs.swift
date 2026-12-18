@@ -19,6 +19,10 @@ extension ClaudeHistoryTab {
     /// 正在跑的终端（工作区算键盘、实时活动、归档、关前确认时要看）。
     var runTerminals: [TermTab] { runs.runs.map(\.terminal) }
 
+    /// 页头菜单里给不给「离开后继续运行」（`TerminalKeepAliveMenuItem`）：里面有会话（同原来 Code 标签页的长按菜单，
+    /// 镜像 Mac 的会话也算，App 活着它们的连接才活着）。
+    var offersKeepAlive: Bool { !runs.runs.isEmpty }
+
     /// 详情此刻露出来、可以打字的终端：在看终端。键盘归它。
     var keyboardTerminal: TermTab? {
         // 看着控制台：只有打开了它的终端才有（聊天的输入框自己管焦点）。

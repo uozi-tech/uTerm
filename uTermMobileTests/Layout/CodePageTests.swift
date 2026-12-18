@@ -225,6 +225,44 @@ final class CodePageTests: XCTestCase {
         XCTAssertEqual(runTerm.controller.state, .connected)
     }
 
+    // MARK: - 离开后继续运行
+
+    /// 页头主机菜单里的「离开后继续运行」：当前主机里有会话时才给（同工作区标签条长按菜单那一项，同一份
+    /// `TerminalKeepAliveMenuItem`），开关的是全 App 那一个 `TerminalKeepAlive`。
+    func testKeepAliveIsOfferedOnlyWhileTheHostHasRunsAndToggles() async throws {
+        let keepAlive = TerminalKeepAlive()
+        let (idle, _) = try await code(resume: false)
+        XCTAssertFalse(idle.offersKeepAlive)
+        XCTAssertFalse(TerminalKeepAliveMenuItem.isOffered(keepAlive, hasTerminals: idle.offersKeepAlive), "没有会话：不给")
+
+        let (busy, run) = try await code(resume: true)
+        XCTAssertTrue(busy.offersKeepAlive)
+        XCTAssertTrue(TerminalKeepAliveMenuItem.isOffered(keepAlive, hasTerminals: busy.offersKeepAlive), "有会话在跑：给")
+        XCTAssertFalse(TerminalKeepAliveMenuItem.isOffered(nil, hasTerminals: true), "没有实时活动中心（测试外的场合）：不给")
+        XCTAssertEqual(TerminalKeepAliveMenuItem.isOffered(keepAlive, hasTerminals: true), keepAlive.isSupported)
+
+        // 开、关：菜单里的两个动作（`TerminalKeepAliveMenu.choose` / `stop`）。模拟器、测试宿主里系统常常不让提交后台继续
+        // 处理（真机上开关见 `TerminalActivityDeviceTests`）：那时提示一次、不当成开着。
+        var refused = 0
+        if TerminalKeepAliveMenu.choose(minutes: TerminalKeepAlive.durations[0], on: keepAlive, onRefused: { refused += 1 }) {
+            XCTAssertTrue(keepAlive.isActive)
+            XCTAssertEqual(refused, 0)
+            TerminalKeepAliveMenu.stop(keepAlive)
+            XCTAssertFalse(keepAlive.isActive, "关掉")
+        } else {
+            XCTAssertEqual(refused, 1, "系统没让：提示一次")
+            XCTAssertFalse(keepAlive.isActive, "没开成不当成开着")
+            TerminalKeepAliveMenu.stop(keepAlive)
+            XCTAssertFalse(keepAlive.isActive)
+        }
+
+        // 会话结束、收回记录：这一项跟着没了。
+        busy.endRun(try XCTUnwrap(run?.id))
+        let gone = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { busy.runs.runs.isEmpty }
+        XCTAssertTrue(gone)
+        XCTAssertFalse(TerminalKeepAliveMenuItem.isOffered(keepAlive, hasTerminals: busy.offersKeepAlive))
+    }
+
     // MARK: - 窄屏的标签栏
 
     /// 窄屏进到一个终端、一份记录：底部标签栏让开；回列表露出来。整个外壳重建（换了根视图）后还停在原来那一份。

@@ -517,11 +517,7 @@ struct WorkspaceTabChip: View {
         }
         // 挂在胶囊上而不是下面撑到 44pt 的命中区上：popover 的箭头要贴着看得见的标签。
         .modifier(TabCloseDialog(tabID: tab.id, prompt: closePrompt, onConfirm: onConfirmClose))
-        .alert("无法在后台继续运行", isPresented: $keepAliveRefused) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("系统此刻没有允许。离开 App 约 30 秒后终端会暂停，可以稍后再试一次。")
-        }
+        .terminalKeepAliveRefusedAlert(isPresented: $keepAliveRefused)
         .padding(.vertical, (44 - pillHeight) / 2)   // 命中区 44pt
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
@@ -557,9 +553,8 @@ struct WorkspaceTabChip: View {
                     Label("移到另一侧", systemImage: "rectangle.righthalf.inset.filled.arrow.right")
                 }
             }
-            if tab.terminal != nil, let keepAlive = activityCenter?.keepAlive, keepAlive.isSupported {
-                TerminalKeepAliveMenu(keepAlive: keepAlive, onRefused: { keepAliveRefused = true })
-            }
+            TerminalKeepAliveMenuItem(keepAlive: activityCenter?.keepAlive, hasTerminals: tab.terminal != nil,
+                                      onRefused: { keepAliveRefused = true })
             Button(role: .destructive, action: onClose) { Label("关闭", systemImage: "xmark") }
         }
         .accessibilityElement(children: .combine)

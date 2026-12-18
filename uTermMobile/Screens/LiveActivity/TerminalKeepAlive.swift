@@ -171,7 +171,7 @@ struct TerminalKeepAliveMenu: View {
 
     var body: some View {
         if let until = keepAlive.until {
-            Button { keepAlive.stop() } label: {
+            Button { Self.stop(keepAlive) } label: {
                 Label {
                     Text("停止后台保持（到 \(until.formatted(date: .omitted, time: .shortened))）")
                 } icon: {
@@ -183,7 +183,7 @@ struct TerminalKeepAliveMenu: View {
             MMenu {
                 ForEach(TerminalKeepAlive.durations, id: \.self) { minutes in
                     Button(Self.label(minutes: minutes)) {
-                        if !keepAlive.start(minutes: minutes) { onRefused() }
+                        Self.choose(minutes: minutes, on: keepAlive, onRefused: onRefused)
                     }
                 }
             } label: {
@@ -192,7 +192,49 @@ struct TerminalKeepAliveMenu: View {
         }
     }
 
+    /// 选了一档：开始保持；系统没让时 `onRefused`。返回开没开成。
+    @discardableResult
+    static func choose(minutes: Int, on keepAlive: TerminalKeepAlive, onRefused: () -> Void) -> Bool {
+        let started = keepAlive.start(minutes: minutes)
+        if !started { onRefused() }
+        return started
+    }
+
+    /// 「停止后台保持」。
+    static func stop(_ keepAlive: TerminalKeepAlive) { keepAlive.stop() }
+
     private static func label(minutes: Int) -> String {
         minutes % 60 == 0 ? String(localized: "\(minutes / 60) 小时") : String(localized: "\(minutes) 分钟")
+    }
+}
+
+/// 菜单里出不出「离开后继续运行」、点了系统没让时的提示：工作区标签条的长按菜单（终端标签页）与 Code 页页头的主机菜单
+/// （当前主机里有会话在跑）共用这一份。只保持整个 App，所以哪里给入口、开关的都是同一个 `TerminalKeepAlive`。
+struct TerminalKeepAliveMenuItem: View {
+    let keepAlive: TerminalKeepAlive?
+    /// 挂菜单的那一处有终端会话（终端标签页；Code 里跑着的会话）。
+    let hasTerminals: Bool
+    let onRefused: () -> Void
+
+    /// 给不给这一项：那一处有终端会话、设备支持（iOS 26 起）。
+    static func isOffered(_ keepAlive: TerminalKeepAlive?, hasTerminals: Bool) -> Bool {
+        hasTerminals && keepAlive?.isSupported == true
+    }
+
+    var body: some View {
+        if Self.isOffered(keepAlive, hasTerminals: hasTerminals), let keepAlive {
+            TerminalKeepAliveMenu(keepAlive: keepAlive, onRefused: onRefused)
+        }
+    }
+}
+
+extension View {
+    /// 「离开后继续运行」系统没让时的提示（`TerminalKeepAliveMenu.onRefused`）。挂在菜单外面：菜单一收里面的就没了。
+    func terminalKeepAliveRefusedAlert(isPresented: Binding<Bool>) -> some View {
+        alert("无法在后台继续运行", isPresented: isPresented) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("系统此刻没有允许。离开 App 约 30 秒后终端会暂停，可以稍后再试一次。")
+        }
     }
 }

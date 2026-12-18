@@ -13,12 +13,15 @@ struct CodeScreen: View {
     @Environment(MobileStore.self) private var store
     @Environment(MobileWorkspace.self) private var workspace
     @Environment(\.modelContext) private var context
+    @Environment(TerminalActivityCenter.self) private var activityCenter: TerminalActivityCenter?
     /// 选主机抽屉要列的那些（同主机页）。
     @Query(sort: [SortDescriptor(\ServerProfile.sortOrder)]) private var hosts: [ServerProfile]
     /// 「继续这个会话」等没做成（那台 Mac 不能新建终端等）。
     @State private var actionError: CodeActionFailure?
     /// 「关闭这台主机」前的确认（里面有在这边起的会话还在跑）。
     @State private var closeFlow = MTabCloseFlow()
+    /// 菜单里点了「离开后继续运行」，系统没让。
+    @State private var keepAliveRefused = false
     /// 当前主机在窄屏上露着详情、列表让开了（`CodeDetailCoversList`）：导航栏、底部标签栏一起收起。
     @State private var detailCoversList = false
 
@@ -86,6 +89,9 @@ struct CodeScreen: View {
                 }
             }
             Divider()
+            // 同工作区标签条长按菜单里那一项（同一份逻辑）：这台主机里有会话在跑才给。
+            TerminalKeepAliveMenuItem(keepAlive: activityCenter?.keepAlive, hasTerminals: active.offersKeepAlive,
+                                      onRefused: { keepAliveRefused = true })
             Button { store.codeHostPickerShown = true } label: {
                 Label("其他主机…", systemImage: MGlyph.symbol("plus"))
             }
@@ -105,6 +111,7 @@ struct CodeScreen: View {
             .frame(minHeight: M.minTarget)
             .contentShape(Rectangle())
         }
+        .terminalKeepAliveRefusedAlert(isPresented: $keepAliveRefused)
         .accessibilityLabel(Text("切换主机"))
         .accessibilityValue(Text(verbatim: active.displayHostName))
         // 挂在页头的按钮上：宽屏下确认框从这里弹出。
