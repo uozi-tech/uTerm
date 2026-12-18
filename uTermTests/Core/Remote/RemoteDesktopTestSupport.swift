@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
+import os
 import XCTest
 @testable import uTerm
 
@@ -742,6 +743,8 @@ final class FakeDesktopMac {
     private(set) var audioRequests: [Bool] = []
     /// 假装的窗口红绿灯（相对窗口左上角）。要在 `environment()` 之前设。
     var windowButtons: [CGRect]?
+    /// 头几次读不到（窗口正在被挪动）。
+    let windowButtonMisses = OSAllocatedUnfairLock(initialState: 0)
     var latestAudioSource: SyntheticAudioSource? { audioSources.last }
     var enabled = true
     var screenAuthorized = true
@@ -1000,7 +1003,12 @@ final class FakeDesktopMac {
                 self?.audioSources.append(source)
                 return source
             },
-            windowTitleButtons: { [buttons = windowButtons] _ in buttons })
+            windowTitleButtons: { [buttons = windowButtons, misses = windowButtonMisses] _ in
+                misses.withLock { left in
+                    if left > 0 { left -= 1; return nil }
+                    return buttons
+                }
+            })
     }
 
     private var cursorBox: CursorBox?

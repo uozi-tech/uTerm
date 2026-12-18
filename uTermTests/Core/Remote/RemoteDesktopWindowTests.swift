@@ -979,6 +979,8 @@ final class RemoteDesktopWindowTests: XCTestCase {
                        CGRect(x: 60, y: 19, width: 14, height: 16)]
         let mac = FakeDesktopMac()
         mac.windowButtons = buttons
+        // 刚开流时读不到（窗口正被挪动）：要自己再读，不能等窗口下一次变化。
+        mac.windowButtonMisses.withLock { $0 = 2 }
         let (server, client) = try await makeRig(mac: mac)
         defer { server.stop() }
         mac.windows = [(id: 42, app: "设置", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]

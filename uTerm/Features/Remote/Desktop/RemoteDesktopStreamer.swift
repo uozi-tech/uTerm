@@ -237,6 +237,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private let windowButtons: (@Sendable () -> [CGRect]?)?
     private var knownButtons: [CGRect]?
     private var isReadingButtons = false
+    private var buttonRetries = 0
+    /// 读不到时隔多久再读、最多读几次（约一分钟；之后只在几何变化时再读）。
+    private static let buttonRetryMillis = 500
+    private static let buttonRetryLimit = 120
     private let injector: (any RemoteDesktopInputSink)?
     private let cursorLocation: (@Sendable () -> CGPoint?)?
     /// 有它才把 Mac 上新拷贝的文字回传手机：手机认得 `desktopClipboard`、且这条流能控制时才给。
@@ -2067,7 +2071,17 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             guard let self else { return }
             self.link.queue.async {
                 self.isReadingButtons = false
-                guard !self.isStopped, frames != self.knownButtons else { return }
+                guard !self.isStopped else { return }
+                // 刚开流时窗口常常正被挪动、调大小，按位置对不上辅助功能里的那个窗口，读不到：过一会儿再读。
+                // 2026-12-18 user：开窗后红绿灯没叠准，拖了一下窗口才好。锁着屏也读不到，解锁后靠它补上。
+                if frames == nil, self.knownButtons == nil, self.buttonRetries < Self.buttonRetryLimit {
+                    self.buttonRetries += 1
+                    self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) { [weak self] in
+                        self?.refreshWindowButtons()
+                    }
+                }
+                if frames != nil { self.buttonRetries = 0 }
+                guard frames != self.knownButtons else { return }
                 self.knownButtons = frames
                 AppLogger.info("远程桌面：窗口红绿灯位置 \(frames.map { $0.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }.joined(separator: " ") } ?? "读不到")",
                                category: RemoteLog.category)

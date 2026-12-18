@@ -1189,8 +1189,9 @@ final class ProxyCanvasView: NSView {
         lightsFrame = [
             trafficLightsView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             trafficLightsView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            trafficLightsView.widthAnchor.constraint(equalToConstant: 84),
-            trafficLightsView.heightAnchor.constraint(equalToConstant: 28),
+            // 不知道远端的按钮在哪儿时垫的这一块：要盖得住 macOS 27 的（16 点大，最靠下到 34、最靠右到 80）。
+            trafficLightsView.widthAnchor.constraint(equalToConstant: 92),
+            trafficLightsView.heightAnchor.constraint(equalToConstant: 34),
         ]
         NSLayoutConstraint.activate(lightsFrame)
     }
@@ -1219,7 +1220,7 @@ final class ProxyCanvasView: NSView {
         let spots = remoteButtons.map { CGRect(x: pictureFrame.minX + $0.minX * scale, y: pictureFrame.minY + $0.minY * scale,
                                                width: $0.width * scale, height: $0.height * scale) }
         guard scale > 0, spots.count == 3, let first = spots.first else {
-            for (constraint, value) in zip(lightsFrame, [6, 6, 84, 28] as [CGFloat]) where constraint.constant != value { constraint.constant = value }
+            for (constraint, value) in zip(lightsFrame, [6, 6, 92, 34] as [CGFloat]) where constraint.constant != value { constraint.constant = value }
             trafficLightsView.spots = nil
             return
         }
@@ -2106,8 +2107,9 @@ final class ProxyTrafficLightsView: NSView {
 
     override func layout() {
         super.layout()
-        let leading: CGFloat = 6
-        let pitch: CGFloat = 22
+        // 不知道远端的按钮在哪儿时照 macOS 27 带工具栏窗口的位置摆（相对窗口 18、41、64，中心高 26）。
+        let leading: CGFloat = 12
+        let pitch: CGFloat = 23
         for (idx, btn) in nativeButtons.enumerated() {
             let size = btn.frame.size.width > 0 ? btn.frame.size : CGSize(width: 14, height: 14)
             if let spots, idx < spots.count {
@@ -2116,7 +2118,7 @@ final class ProxyTrafficLightsView: NSView {
                 continue
             }
             let x = leading + CGFloat(idx) * pitch
-            let y = ((bounds.height - size.height) / 2).rounded()
+            let y = (20 - size.height / 2).rounded()
             btn.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         }
     }
