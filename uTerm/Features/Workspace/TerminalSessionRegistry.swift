@@ -122,42 +122,14 @@ final class TerminalSessionRegistry {
     /// 每个窗口此刻的标签顺序（会话 id），按窗口第一次登记的先后排。可观察：远控在顺序变了时重推会话列表。
     private var tabOrders: [WindowTabOrder] = []
 
-    /// 每个窗口「这台主机的 Code 标签页在我这里就切过去、带出窗口」的入口，按窗口第一次登记的先后排
-    ///（一台主机只开一个 Code 标签页，跨窗口，见 `focusCodeTab(host:directory:notInWindow:)`）。
-    @ObservationIgnored private var codeTabFocusers: [CodeTabFocuser] = []
-
-    /// 参数是主机 id（本机是 `LocalShellIdentity.serverID`）和要记成「新会话」目录的目录；返回切到的标签页 id，没有这台主机的为 nil。
-    typealias CodeTabFocus = @MainActor (_ host: UUID, _ directory: String?) -> UUID?
-
-    private struct CodeTabFocuser {
-        let windowID: UUID
-        let focus: CodeTabFocus
-    }
-
     private struct WindowTabOrder {
         let windowID: UUID
         let read: @MainActor () -> [UUID]
     }
 
-    /// 每个窗口「读它此刻的 Code 标签页」的入口（手机远控把它们镜像成设备上的 Code 标签页，见 `codeTabs()`）。可观察：
-    /// 窗口登记、撤掉时远控重推。
-    private var codeTabReaders: [UUID: @MainActor () -> [CodeTabPublication]] = [:]
-
-    /// SSH 主机的工作区 / 终端窗口（`WorkspaceModel`），按登记的先后：设备请 Mac 在某台 SSH 主机的 Code 标签页里做事时
-    /// 在这些窗口里找（`codeTabWorkspaces()`，`WorkspaceCodeTabActions`）。弱引用，窗口关了自己掉。
-    @ObservationIgnored private var codeTabWorkspaceSlots: [(windowID: UUID, workspace: WeakWorkspaceBox)] = []
-
-    private final class WeakWorkspaceBox {
-        weak var value: WorkspaceModel?
-        init(_ value: WorkspaceModel) { self.value = value }
-    }
-
-    /// 窗口报的一个 Code 标签页：`info` 的 `slot` 由注册表按全部窗口的先后算（`codeTabs()`），窗口只给出它前面的那些
-    /// shell 标签（会话 id，按窗口里的先后）。
-    struct CodeTabPublication {
-        var info: RemoteCodeTabInfo
-        var precedingSessions: [UUID]
-    }
+    /// 每个窗口「读它此刻的 Code」的入口（手机远控把它们镜像成设备上的 Code，见 `codeTabs()`）。只有 Code 窗口报。
+    /// 可观察：窗口登记、撤掉时远控重推。
+    private var codeTabReaders: [UUID: @MainActor () -> [RemoteCodeTabInfo]] = [:]
 
     private final class WeakSessionBox {
         weak var value: TerminalSession?
@@ -232,77 +204,29 @@ final class TerminalSessionRegistry {
         }
     }
 
-    /// 窗口登记（或用 nil 撤掉）「读它此刻的 Code 标签页」的入口。`read` 读可观察的模型，变了观察方就会知道。
-    func setCodeTabs(forWindow windowID: UUID, _ read: (@MainActor () -> [CodeTabPublication])?) {
+    /// 窗口登记（或用 nil 撤掉）「读它此刻的 Code」的入口。`read` 读可观察的模型，变了观察方就会知道。
+    func setCodeTabs(forWindow windowID: UUID, _ read: (@MainActor () -> [RemoteCodeTabInfo])?) {
         codeTabReaders[windowID] = read
     }
 
-    /// 全部窗口的 Code 标签页，窗口按 `orderedEntries` 的先后（没登记标签顺序的窗口排在最后）。每个的 `slot` 是它在
-    /// `orderedEntries()` 里排在第几个会话之前：前面窗口的会话，加上同一窗口里排在它前面的 shell 标签，此刻登记着的才算
-    ///（还在连接、还没登记的 shell 不占位置，和设备收到的会话列表对得上）。在观察里读会跟踪到各窗口的模型。
+    /// 全部窗口的 Code（63 号消息），窗口按登记标签顺序的先后（没登记的排在最后）。Code 是独立窗口，不在会话的先后里占
+    /// 位置：`slot` 一律不报（nil），设备就不往它的标签顺序里插（老设备也这样认）。在观察里读会跟踪到各窗口的模型。
     func codeTabs() -> [RemoteCodeTabInfo] {
         guard !codeTabReaders.isEmpty else { return [] }
-        let ordered = orderedEntries().map(\.id)
         let registered = tabOrders.map(\.windowID)
         let unordered = codeTabReaders.keys.filter { !registered.contains($0) }.sorted { $0.uuidString < $1.uuidString }
-        var earlier: Set<UUID> = []
-        var result: [RemoteCodeTabInfo] = []
-        for windowID in registered + unordered {
-            for publication in codeTabReaders[windowID]?() ?? [] {
-                let before = earlier.union(publication.precedingSessions)
-                var info = publication.info
-                info.slot = ordered.reduce(0) { before.contains($1) ? $0 + 1 : $0 }
-                result.append(info)
+        return (registered + unordered).flatMap { windowID in
+            (codeTabReaders[windowID]?() ?? []).map { info in
+                var info = info
+                info.slot = nil
+                return info
             }
-            earlier.formUnion(tabOrders.first { $0.windowID == windowID }?.read() ?? [])
         }
-        return result
-    }
-
-    /// 窗口登记（或用 nil 撤掉）它的 `WorkspaceModel`，设备在 SSH 主机的 Code 标签页里做事时在这里找。再次登记只换对象，
-    /// 不改这个窗口排在第几。
-    func setCodeTabWorkspace(forWindow windowID: UUID, _ workspace: WorkspaceModel?) {
-        let index = codeTabWorkspaceSlots.firstIndex { $0.windowID == windowID }
-        switch (workspace, index) {
-        case let (workspace?, index?): codeTabWorkspaceSlots[index].workspace = WeakWorkspaceBox(workspace)
-        case let (workspace?, nil): codeTabWorkspaceSlots.append((windowID, WeakWorkspaceBox(workspace)))
-        case let (nil, index?): codeTabWorkspaceSlots.remove(at: index)
-        case (nil, nil): break
-        }
-    }
-
-    /// 登记着的 SSH 主机窗口：key 窗口在前，其余按登记的先后。
-    func codeTabWorkspaces() -> [WorkspaceModel] {
-        codeTabWorkspaceSlots.removeAll { $0.workspace.value == nil }
-        let ordered = codeTabWorkspaceSlots.filter { windows[$0.windowID]?.isKey == true }
-            + codeTabWorkspaceSlots.filter { windows[$0.windowID]?.isKey != true }
-        return ordered.compactMap(\.workspace.value)
     }
 
     /// 窗口登记（或用 nil 撤掉）「照给的先后排标签」的入口。
     func setArranger(forWindow windowID: UUID, _ arranger: (@MainActor ([UUID]) -> Void)?) {
         arrangers[windowID] = arranger
-    }
-
-    /// 窗口登记（或用 nil 撤掉）「找这台主机的 Code 标签页」的入口。再次登记只换入口，不改这个窗口排在第几。
-    func setCodeTabFocuser(forWindow windowID: UUID, _ focus: CodeTabFocus?) {
-        let index = codeTabFocusers.firstIndex { $0.windowID == windowID }
-        switch (focus, index) {
-        case let (focus?, index?): codeTabFocusers[index] = CodeTabFocuser(windowID: windowID, focus: focus)
-        case let (focus?, nil): codeTabFocusers.append(CodeTabFocuser(windowID: windowID, focus: focus))
-        case let (nil, index?): codeTabFocusers.remove(at: index)
-        case (nil, nil): break
-        }
-    }
-
-    /// 一台主机只开一个 Code 标签页（整个 App；本机所有本机终端窗口算一台）：别的窗口里已经有 `host` 的就切过去、
-    /// 把那个窗口带到前台，`directory` 同新开时一样记成「新会话」的目录。返回那个标签页的 id；哪个窗口都没有为 nil。
-    /// 这条规则之前存下的布局里一台主机可能有几个，取先登记的窗口里的第一个。
-    func focusCodeTab(host: UUID, directory: String?, notInWindow windowID: UUID?) -> UUID? {
-        for focuser in codeTabFocusers where focuser.windowID != windowID {
-            if let id = focuser.focus(host, directory) { return id }
-        }
-        return nil
     }
 
     /// 设备上亲手排过这台 Mac 的标签：每个窗口的每个标签组照 `order` 排，只在组里这些标签原来的位置之间换
@@ -368,8 +292,6 @@ final class TerminalSessionRegistry {
         arrangers.removeValue(forKey: windowID)
         codeTabReaders.removeValue(forKey: windowID)
         setTabOrder(forWindow: windowID, nil)
-        setCodeTabFocuser(forWindow: windowID, nil)
-        setCodeTabWorkspace(forWindow: windowID, nil)
     }
 
     /// 某条会话此刻是不是「key window 的前台终端标签」。**读取时现算**，
@@ -569,7 +491,6 @@ struct TerminalRegistryBinding: ViewModifier {
             .onChange(of: workspace.focusedTerminalSessionID) { _, _ in
                 workspace.syncFocusedTerminalSession()
             }
-            // 别的窗口要切到这里的 Code 标签页时得把窗口带到前台（它里面可能一个终端都没有，从终端找不到窗口）。
             .background { HostWindowProbe { [weak workspace] window in workspace?.hostWindow = window } }
     }
 }

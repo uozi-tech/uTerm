@@ -365,16 +365,8 @@ final class WorkspaceModel {
         registry.setArranger(forWindow: windowID) { [weak self] order in
             self?.terminalTabs.arrangeTabs(by: order, id: Self.heldSessionID)
         }
-        // 一台主机只开一个 Code 标签页：别的窗口要开这台主机的，切到这里的那个。
-        registry.setCodeTabFocuser(forWindow: windowID) { [weak self] host, directory in
-            guard let self, let id = self.focusCodeTab(host: host, directory: directory) else { return nil }
-            (self.hostWindow ?? self.terminalPanes.lazy.compactMap { $0.session.ghostty.view.window }.first)?
-                .bringToFront()
-            return id
-        }
-        // 手机远控把这个窗口的 Code 标签页（SSH 主机的）镜像过去（63 号消息），请 Mac 在里面做事时在这里找（64 号）。
+        // 手机远控把 SSH 主机的 Code 窗口镜像过去（63 号消息）。
         registry.setCodeTabs(forWindow: windowID) { [weak self] in self?.remoteCodeTabs() ?? [] }
-        registry.setCodeTabWorkspace(forWindow: windowID, self)
         syncTerminalTitles()
     }
 
@@ -905,21 +897,17 @@ final class WorkspaceModel {
     /// 本窗口（`TerminalRegistryBinding` 交进来）：别的窗口切到这里的 Code 标签页时带到前台。
     @ObservationIgnored weak var hostWindow: NSWindow?
 
-    /// 打开 `serverID` 的 Code 标签页并设为前台。一台主机只开一个（整个 App，同 iOS）：本窗口或别的窗口里已经有了就切过去
-    /// （`focusCodeTab`），没有才新开一个标签。`directory` 是「＋」新会话默认的目录。返回那个窗格的 id。
+    /// 打开 `serverID` 的 Code 并设为前台：本窗口已经有了就切过去（`focusCodeTab`），没有才新开一个窗格。只在 Code 窗口里用
+    ///（每台主机一扇，见 `CodeWindowRouter`）。`directory` 是「＋」新会话默认的目录。返回那个窗格的 id。
     @discardableResult
     func openCodeTab(serverID: UUID, hostName: String, directory: String?) -> UUID {
         if let id = focusCodeTab(host: serverID, directory: directory) { return id }
-        if let registrar = sessionRegistrar,
-           let id = registrar.registry.focusCodeTab(host: serverID, directory: directory, notInWindow: registrar.windowID) {
-            return id
-        }
         let code = makeCodeTab(serverID: serverID, hostName: hostName, directory: directory)
         terminalTabs.openPane(code)
         return code.id
     }
 
-    /// 本窗口里 `host` 的 Code 标签页（这条规则之前存下的布局里可能有几个，取第一个）：切过去；`directory` 同新开时，
+    /// 本窗口里 `host` 的 Code（几处并成一个之前可能有几个，取第一个）：切过去；`directory` 同新开时，
     /// 记成「新会话」的目录、列表定位到它（右边正看的会话不动）。返回它的 id，本窗口没有为 nil。
     @discardableResult
     func focusCodeTab(host: UUID, directory: String?) -> UUID? {
@@ -933,41 +921,47 @@ final class WorkspaceModel {
         return tab.id
     }
 
-    /// 「＋」菜单里的 Code / ⌘K：开当前窗格所在主机的 Code 标签页；一个窗格都没有时开 `fallbackServerID`（本窗口绑定的那台）。
-    /// 目录取当前终端的当前目录。`hostName` 由主机 id 查名字。
-    @discardableResult
-    func openCodeTabFromActivePane(fallbackServerID: UUID, hostName: (UUID) -> String) -> UUID {
-        let front = terminalTabs.activePane?.payload
-        let serverID = front?.serverProfileID ?? fallbackServerID
-        return openCodeTab(serverID: serverID, hostName: hostName(serverID),
-                           directory: front.flatMap { Self.codeDirectory(of: $0) })
-    }
-
-    /// 终端标签页右键「历史会话…」：这台主机已经有 Code 标签页就切过去，没有就在这个组新开一个；列表定位到那个终端所在目录的那一组。
-    func showCodeTab(for pane: PaneModel, hostName: String) {
-        guard terminalTabs.panes.contains(where: { $0.payload === pane }) else { return }
-        let directory = Self.codeDirectory(of: pane)
-        let existed = terminalTabs.panes.contains { Self.isCodeTab($0, of: pane.serverProfileID) }
-        let id = openCodeTab(serverID: pane.serverProfileID, hostName: hostName, directory: directory)
-        // 新开的：起始目录已经是它，列表照样定位过去（切过去的那个 `focusCodeTab` 已经定位过）。
-        if !existed { terminalTabs.pane(id)?.payload.codeTab?.requestReveal(directory: directory) }
-    }
-
     private static func isCodeTab(_ tab: TerminalTab, of host: UUID) -> Bool {
         tab.payload.codeTab != nil && tab.payload.serverProfileID == host
     }
 
-    /// 「移到新标签页」：把 Code 标签页里跑着的一个会话开成普通终端标签页，排在 Code 标签页后面（同一条会话，不重开）。
-    func moveCodeRunToTab(_ runID: UUID, fromCodeTab tabID: UUID) {
+    /// 「移到终端窗口」：把 Code 里跑着的一个会话开成普通终端标签页，排在 Code 后面（同一条会话，不重开），它开的文件
+    /// 跟过去；之后交给 `onCodeRunMovedToTab`（Code 窗口把这个标签交给终端窗口）。返回挪出来没有。
+    @discardableResult
+    func moveCodeRunToTab(_ runID: UUID, fromCodeTab tabID: UUID) -> Bool {
         guard let code = terminalTabs.pane(tabID)?.payload.codeTab,
-              let pane = code.detach(runID) as? PaneModel else { return }
+              let pane = code.detach(runID) as? PaneModel else { return false }
         terminalTabs.openPane(TerminalTab(id: pane.id, payload: pane), after: terminalTabs.tabID(ofPane: tabID))
         // 它开的文件（显示着的、收着的）跟着过去。
         filePaneOwners.follow(runID, from: tabID, to: pane.id, in: terminalTabs)
         syncTerminalTitles()
+        if let tab = terminalTabs.tabID(ofPane: pane.id) { onCodeRunMovedToTab?(tab) }
+        return true
     }
 
-    /// 跑着 `paneID` 这个会话的 Code 标签页。
+    /// 会话从 Code 挪成了本窗口的一个普通标签（参数是那个标签的 id）。Code 窗口接上，把它交给终端窗口。
+    @ObservationIgnored var onCodeRunMovedToTab: (@MainActor (UUID) -> Void)?
+
+    /// 写进保持进程布局的窗口角色（`HeldSessionLayout.windowRole`）：Code 窗口是 `HeldSessionLayout.codeWindowRole`。
+    func setHeldWindowRole(_ role: String?) {
+        layoutWriter?.windowRole = role
+    }
+
+    /// 本窗口里有几处 Code 时每台主机并成第一个：别处的会话收进来，那几个窗格关掉（会话不结束）。
+    func mergeCodeTabs() {
+        var kept: [UUID: CodeTabModel] = [:]
+        for tab in terminalTabs.panes {
+            guard let code = tab.payload.codeTab else { continue }
+            guard let keep = kept[tab.payload.serverProfileID] else {
+                kept[tab.payload.serverProfileID] = code
+                continue
+            }
+            keep.absorb(code)
+            terminalTabs.closePane(tab.id)
+        }
+    }
+
+    /// 跑着 `paneID` 这个会话的 Code。
     func codeTab(running paneID: UUID) -> (tab: TerminalTab, code: CodeTabModel)? {
         for tab in terminalTabs.panes {
             if let code = tab.payload.codeTab, code.runs.contains(where: { $0.id == paneID }) { return (tab, code) }
@@ -1028,9 +1022,8 @@ final class WorkspaceModel {
         return pane
     }
 
-    /// 终端标签页的当前目录。shell 没报过（没有 OSC 7）、不是终端标签页为 nil（前台就是 Code 标签页时只切过去，
-    /// 不拿它记着的目录再定位一次列表）。
-    private static func codeDirectory(of pane: PaneModel) -> String? {
+    /// 终端标签页的当前目录（打开 Code 时「新会话」的目录、列表定位到哪）。shell 没报过（没有 OSC 7）、不是终端标签页为 nil。
+    static func codeDirectory(of pane: PaneModel) -> String? {
         guard pane.isTerminal else { return nil }
         return ClaudeProjectPath.directory(fromOSC7: pane.session.shadow.workingDirectory)
     }

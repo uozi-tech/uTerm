@@ -534,6 +534,27 @@ final class CodeTabModel {
         return adopted
     }
 
+    /// 几处 Code 并成一个（重启后接回了同一台主机的几处 Code、并进已经开着的 Code 窗口）：`other` 里的会话连同记着的样子
+    /// 收进来（终端不重开、不结束），`other` 里不再有会话，之后关掉它也不影响它们。右边看的还是这里原来的；这里还什么都
+    /// 没看时照 `other` 的。
+    func absorb(_ other: CodeTabModel) {
+        guard other !== self, !isClosed else { return }
+        let incoming = other.runs.filter { run in !runs.contains { $0.id == run.id } }
+        let otherSelected = other.selectedRunID
+        let otherRestored = other.restoredSelection
+        other.runs = []
+        other.selectedRunID = nil
+        other.restoredSelection = nil
+        runs.append(contentsOf: incoming)
+        if newSessionDirectory == nil { newSessionDirectory = other.newSessionDirectory }
+        if selectedRunID == nil, restoredSelection == nil {
+            restoredSelection = otherRestored
+            if let otherSelected, runs.contains(where: { $0.id == otherSelected }) { selectedRunID = otherSelected }
+        }
+        if !runs.isEmpty { startWatching() }
+        applyRestoredState()
+    }
+
     /// 列表列出来之后：接回的会话找回记录，再还原右边看的那一个。认不出（那份记录没列出来）的退到第一个跑着的会话，
     /// 没有就空着。列表还没列出来时什么都不做，下次再来（`open` 之后、每次对新会话时）。
     func applyRestoredState() {

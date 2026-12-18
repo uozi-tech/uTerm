@@ -5,8 +5,11 @@ import UPaneTree
 
 /// 一个终端窗口：SSH 标签（`WorkspaceModel`）、本机标签（`LocalShellWindowModel`）和配对的 Mac 的标签
 ///（`RemoteMacWindowModel`，一台 Mac 一个）混排在同一条标签条上（`TerminalTabStrip`，同浏览器）。各边各管各的会话、
-/// Code 标签页、文件标签和保持进程里的布局；这里只管跨几边的事：标签是谁的、⌘W / 分屏落到哪边、注册表的窗口级入口、
+/// 文件标签和保持进程里的布局；这里只管跨几边的事：标签是谁的、⌘W / 分屏落到哪边、注册表的窗口级入口、
 /// 整条标签条的先后跟着布局存取。
+///
+/// Code 窗口（`role` 是 `.code`）也是它：一台主机一扇，只装着那台主机的 Code 窗格（加旁边分出来的文件格），没有标签条，
+/// 见 `TerminalWindowModel+Code`。终端窗口里不再有 Code。
 ///
 /// 一个标签里只能分出同一种窗格（SSH、本机、某台 Mac 不能分在同一个标签里）：各边的会话、文件读写走不同的路。
 /// 配对的 Mac 的终端不进本机的会话注册表、不进保持进程（跨重启不接回），关它的标签只断开接入。
@@ -19,6 +22,14 @@ final class TerminalWindowModel {
         case remote(String)
     }
 
+    /// 普通的终端窗口，或者某台主机的 Code 窗口。
+    enum Role: Equatable {
+        case terminal
+        case code(CodeWindowHost)
+    }
+
+    let role: Role
+
     let ssh: WorkspaceModel
     let local: LocalShellWindowModel
     var strip: TerminalTabStrip { ssh.terminalTabs.strip }
@@ -27,7 +38,7 @@ final class TerminalWindowModel {
     /// 一台 Mac 不在这个窗口里了（标签都关了、窗口关了）：放掉它的连接。
     @ObservationIgnored var onRemoteDropped: ((String) -> Void)?
 
-    /// 本窗口（视图挂进窗口时交进来）：别的窗口切到这里的 Code 标签页时带到前台。
+    /// 本窗口（视图挂进窗口时交进来）：别处把它带到前台（交过来一个标签、切到这里的 Code）。
     @ObservationIgnored weak var hostWindow: NSWindow? {
         didSet { ssh.hostWindow = hostWindow }
     }
@@ -37,9 +48,13 @@ final class TerminalWindowModel {
     /// 接回会话时见过的最新一份「整条标签条的先后」（`HeldSessionLayout.windowOrder`）。
     @ObservationIgnored private var heldWindowOrder: (revision: Double, order: [UUID])?
 
+    /// Code 窗口里的会话「移到终端窗口」：从 Code 里拿出来、在本窗口开成普通标签之后交给终端窗口（测试换掉）。
+    @ObservationIgnored var sendTabToTerminalWindow: (@MainActor (UUID) -> Void)?
+
     /// 两个参数至多给一个（界面画廊注入现成的模型）：另一个跟它共用标签条。
-    init(ssh: WorkspaceModel? = nil, local: LocalShellWindowModel? = nil) {
+    init(ssh: WorkspaceModel? = nil, local: LocalShellWindowModel? = nil, role: Role = .terminal) {
         precondition(ssh == nil || local == nil, "只能注入一边，另一边要跟它共用标签条")
+        self.role = role
         if let ssh {
             self.ssh = ssh
             self.local = LocalShellWindowModel(tabStrip: ssh.terminalTabs.strip)
@@ -56,6 +71,7 @@ final class TerminalWindowModel {
         let order: @MainActor () -> [UUID]? = { [weak self] in self?.layoutOrder() }
         self.ssh.setHeldWindowOrder(order)
         self.local.setHeldWindowOrder(order)
+        if case .code = role { configureCodeWindow() }
     }
 
     // MARK: 查询
@@ -81,7 +97,7 @@ final class TerminalWindowModel {
     var paneCount: Int {
         ssh.terminalTabs.paneCount + local.tabs.paneCount + remotes.reduce(0) { $0 + $1.model.tabs.paneCount }
     }
-    /// 关窗口前要问的那些终端会话（含 Code 标签页里跑着的）。配对的 Mac 上的不算：关了只断开，那边照常运行。
+    /// 关窗口前要问的那些终端会话（含 Code 里跑着的）。配对的 Mac 上的不算：关了只断开，那边照常运行。
     var sessions: [TerminalSession] { ssh.terminalSessions + local.panes.map(\.session) }
 
     /// 前台的终端会话 id（注册表的「哪个会话在前台」）。
@@ -120,9 +136,10 @@ final class TerminalWindowModel {
         }
     }
 
-    /// ⌘W：前台是 Code 标签页、右边显示着它里面的会话时只结束那个会话；否则整个窗口只剩一个窗格时关窗口，
-    /// 再否则关当前窗格（分了屏的关掉这一格，标签里最后一格关掉标签跟着没了）。
+    /// ⌘W：整个窗口只剩一个窗格时关窗口，再否则关当前窗格（分了屏的关掉这一格，标签里最后一格关掉标签跟着没了）。
+    /// Code 窗口另有规则（`handleCodeCloseShortcut`）。
     func handleCloseShortcut(window: NSWindow? = NSApp.keyWindow, closeWindow: @escaping () -> Void) {
+        if case .code = role { return handleCodeCloseShortcut(window: window, closeWindow: closeWindow) }
         let last = paneCount <= 1
         switch activeKind {
         case .ssh:
@@ -139,11 +156,6 @@ final class TerminalWindowModel {
             }
         case .remote(let macID):
             guard let remote = remote(macID) else { return closeWindow() }
-            // 前台是 Code 标签页、右边显示着它里面的会话：只结束那个会话。
-            if let window, TerminalCloseGuard.endDisplayedSession(of: remote.active?.codeTab, window: window,
-                                                                  session: { ($0 as? RemoteTerminalPane)?.session }) {
-                return
-            }
             if last {
                 closeWindow()
             } else if let pane = remote.active {
@@ -155,7 +167,9 @@ final class TerminalWindowModel {
     }
 
     /// ⌘D / ⇧⌘D：在当前窗格旁边分出一格，同一种（同一台主机 / 本机同一个目录 / 同一台 Mac 上新开一个终端）。
+    /// Code 窗口里不分屏（只放 Code 和它开的文件）。
     func splitActivePane(direction: SplitDirection) {
+        guard role == .terminal else { return }
         switch activeKind {
         case .ssh: ssh.splitActivePane(direction: direction)
         case .local: local.splitActivePane(direction: direction)
@@ -177,8 +191,10 @@ final class TerminalWindowModel {
             if activate, let first = existing.tabs.tabs.first, activeRemote?.macID != macID { strip.activeID = first.id }
             return existing
         }
-        let model = startTerminal.map { RemoteMacWindowModel(client: client, tabStrip: strip, startTerminal: $0) }
-            ?? RemoteMacWindowModel(client: client, tabStrip: strip)
+        let isCode = role != .terminal
+        let model = startTerminal.map {
+            RemoteMacWindowModel(client: client, isCodeWindow: isCode, tabStrip: strip, startTerminal: $0)
+        } ?? RemoteMacWindowModel(client: client, isCodeWindow: isCode, tabStrip: strip)
         remotes.append((macID, model))
         model.showStatusTab(activate: activate)
         return model
@@ -217,7 +233,7 @@ final class TerminalWindowModel {
 
     // MARK: 注册表
 
-    /// 两边都接进跨窗口注册表，再把窗口级的入口（关、切、排序、Code 标签页）换成两边合起来的。
+    /// 两边都接进跨窗口注册表，再把窗口级的入口（关、切、排序、Code）换成两边合起来的。
     func attach(registry: TerminalSessionRegistry, windowID: UUID) {
         ssh.attachSessionRegistry(registry, windowID: windowID, windowKind: TerminalWindowKind.terminal)
         let local = self.local
@@ -229,14 +245,6 @@ final class TerminalWindowModel {
         registry.setTabOrder(forWindow: windowID) { [weak self] in self?.sessionOrder() ?? [] }
         registry.setArranger(forWindow: windowID) { [weak self] order in self?.arrange(sessionOrder: order) }
         registry.setCodeTabs(forWindow: windowID) { [weak self] in self?.remoteCodeTabs() ?? [] }
-        registry.setCodeTabFocuser(forWindow: windowID) { [weak self] host, directory in
-            guard let self else { return nil }
-            let id = host == LocalShellIdentity.serverID
-                ? self.local.focusCodeTab(directory: directory)
-                : self.ssh.focusCodeTab(host: host, directory: directory)
-            if id != nil { self.hostWindow?.bringToFront() }
-            return id
-        }
         syncFocus()
     }
 
@@ -261,7 +269,7 @@ final class TerminalWindowModel {
         strip.order.flatMap { ids(inTab: $0, ssh: WorkspaceModel.heldSessionID, local: LocalShellWindowModel.heldSessionID) }
     }
 
-    /// 写进保持进程布局的窗格先后（会话 + Code 标签页），两边混在一起。
+    /// 写进保持进程布局的窗格先后（会话 + Code 窗格），两边混在一起。
     func layoutPaneOrder() -> [UUID] {
         strip.order.flatMap { ids(inTab: $0, ssh: WorkspaceModel.layoutTabID, local: LocalShellWindowModel.layoutTabID) }
     }
@@ -285,8 +293,10 @@ final class TerminalWindowModel {
         strip.activeID = active
     }
 
-    /// 两边接回会话后，按布局里记着的整条标签条的先后把 SSH 与本机标签排回去（取见过的最新一份）。
+    /// 两边接回会话后，按布局里记着的整条标签条的先后把 SSH 与本机标签排回去（取见过的最新一份）。Code 窗口里接回来
+    /// 几处 Code（同一台主机重启前在几个窗口里各有一个）的并成一个。
     private func noteAdopted(_ layout: HeldSessionLayout?) {
+        if case .code = role { consolidateCode() }
         if let layout, let order = layout.windowOrder, layout.revision >= heldWindowOrder?.revision ?? -.infinity {
             heldWindowOrder = (layout.revision, order)
         }
@@ -294,19 +304,11 @@ final class TerminalWindowModel {
         rearrange(by: order) { ids(inTab: $0, ssh: WorkspaceModel.layoutTabID, local: LocalShellWindowModel.layoutTabID) }
     }
 
-    // MARK: Code 标签页
+    // MARK: Code
 
-    /// 手机远控镜像的 Code 标签页：两边的都算，「排在它前面的会话」按整条标签条数。
-    func remoteCodeTabs() -> [TerminalSessionRegistry.CodeTabPublication] {
-        let published = ssh.remoteCodeTabs() + local.remoteCodeTabs()
-        guard !published.isEmpty else { return [] }
-        let codeIDs = Set(published.map(\.info.id))
-        let order = layoutPaneOrder()
-        return order.compactMap { id in
-            guard let tab = published.first(where: { $0.info.id == id }) else { return nil }
-            let preceding = order.prefix { $0 != id }.filter { !codeIDs.contains($0) }
-            return .init(info: tab.info, precedingSessions: preceding)
-        }
+    /// 手机远控镜像的 Code（63 号消息）：两边的都算。只有 Code 窗口里有。
+    func remoteCodeTabs() -> [RemoteCodeTabInfo] {
+        ssh.remoteCodeTabs() + local.remoteCodeTabs()
     }
 }
 

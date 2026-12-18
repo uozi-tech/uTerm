@@ -60,6 +60,9 @@ final class TerminalWindowRouter {
         activationOrder.removeAll { $0 == windowID }
     }
 
+    /// 开着的终端窗口，最近活跃的在前（Code 窗口「移到终端窗口」时找落点）。
+    var windowIDsByRecency: [UUID] { activationOrder.reversed().filter { entries[$0] != nil } }
+
     /// 窗口成为 key 时调用：它就是下一次「在终端中打开」的落点。
     func markActive(windowID: UUID) {
         guard entries[windowID] != nil else { return }
