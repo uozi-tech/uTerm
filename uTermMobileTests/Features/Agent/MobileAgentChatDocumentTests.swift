@@ -129,6 +129,26 @@ final class MobileAgentChatDocumentTests: XCTestCase {
     }
 
     /// 出错（错误没写进回答里）在末尾加一行红字；改好了再发出去这一行就没了。
+    /// 停在底上时最后一条紧挨着输入区：页面在垫底的那一点的顶上收尾（`trimsLastBlock`），下面只剩一段的段距。
+    /// 改之前这里空着约 120pt（垫底那一点连同文档末尾的空行、核心在页面最后留的一个栏边距）。
+    func testLastMessageSitsRightAboveTheInputArea() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        var history: [(String, String)] = []
+        for index in 0 ..< 20 { history += [("user", "问题 \(index)"), ("assistant", "最后一条回答 \(index)。")] }
+        let fixture = try makeFixture(history: history)
+        defer { fixture.model.dispose() }
+        let view = try await documentView(fixture)
+        await waitUntil { view.pageRectForTesting(ofText: "最后一条回答 19") != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        let last = try XCTUnwrap(view.pageRectForTesting(ofText: "最后一条回答 19"))
+        let bottom = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
+        let gap = bottom - last.maxY
+        print(String(format: "[agent-gap] 最后一行到视口底 %.1fpt", gap))
+        XCTAssertGreaterThanOrEqual(gap, 0, "最后一行被视口底边切掉了")
+        XCTAssertLessThan(gap, 20, "最后一条下面空了一大截")
+    }
+
     func testErrorLineAppearsAtTheEnd() async throws {
         defer { MobileProbeWindow.closeAll() }
         let fixture = try makeFixture(history: [("user", "你好"), ("assistant", "你好，有什么要做的？")], choosesModel: false)

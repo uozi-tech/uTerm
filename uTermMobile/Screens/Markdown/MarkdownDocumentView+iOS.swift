@@ -23,7 +23,23 @@ class MarkdownDocumentView: UIView {
     nonisolated(unsafe) private var ctx: UnsafeMutableRawPointer?
     nonisolated(unsafe) private var renderLoop: MarkdownDocumentRenderLoop!
     nonisolated(unsafe) private var images: MarkdownDocumentImages!
-    private var core: MarkdownCoreHandle { MarkdownCoreHandle(ctx: ctx) }
+    private var core: MarkdownCoreHandle { MarkdownCoreHandle(ctx: ctx, endTrim: endTrim) }
+    /// 页面在最后一块的顶上收尾（聊天：最后一块是垫底的那一点，`AgentTranscriptDocument` 的 `.spacer`）：它占的那一行和
+    /// 核心在页面最后留的空（一个 `style.pagePadding` 高）都不要，最后一条下面紧挨着输入区。默认不裁。
+    var trimsLastBlock = false {
+        didSet { if !trimsLastBlock { endTrim = 0 } }
+    }
+    /// 页面的高按少这么多算（`trimsLastBlock` 时排版变了量一次：页面底到最后一块的顶）。
+    private var endTrim: Double = 0
+
+    /// 量一次要裁多少（主线程上、排版变了之后；核心正在画帧时问不到，留着上一次的）。
+    private func measureEndTrim() {
+        guard trimsLastBlock, hasDocument else { return }
+        let length = sourceText.utf8.count
+        guard length > 0, let last = MarkdownCoreHandle(ctx: ctx).place(of: length - 1 ..< length) else { return }
+        let raw = MarkdownCoreHandle(ctx: ctx).pageArea
+        endTrim = max(raw.top + raw.height - last.top, 0)
+    }
     private let scrollView = UIScrollView()
     private let canvas = DocumentCanvas()
     private let mark = UIView()
@@ -380,9 +396,9 @@ class MarkdownDocumentView: UIView {
             return
         }
         let viewHeight = visibleHeight
-        drawNow { [ctx] in
+        drawNow { [ctx, endTrim] in
             mdcore_layout_end(ctx)
-            let page = MarkdownCoreHandle(ctx: ctx).pageArea
+            let page = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim).pageArea
             return MarkdownCoreHandle.clamped(page.top + page.height, top: page.top, height: page.height, viewHeight: viewHeight)
         }
         placeSlots()
@@ -398,7 +414,7 @@ class MarkdownDocumentView: UIView {
             return
         }
         let viewHeight = visibleHeight
-        drawNow { [ctx] in MarkdownCoreHandle(ctx: ctx).revealTarget(range, viewHeight: viewHeight) }
+        drawNow { [ctx, endTrim] in MarkdownCoreHandle(ctx: ctx, endTrim: endTrim).revealTarget(range, viewHeight: viewHeight) }
         placeMark()
     }
 
@@ -415,12 +431,13 @@ class MarkdownDocumentView: UIView {
             return
         }
         let viewHeight = visibleHeight
-        drawNow { [ctx] in Self.headingTarget(ctx, index: index, viewHeight: viewHeight) }
+        drawNow { [ctx, endTrim] in Self.headingTarget(ctx, index: index, viewHeight: viewHeight, endTrim: endTrim) }
         placeMark()
     }
 
-    nonisolated private static func headingTarget(_ ctx: UnsafeMutableRawPointer?, index: Int, viewHeight: CGFloat) -> Double? {
-        let core = MarkdownCoreHandle(ctx: ctx)
+    nonisolated private static func headingTarget(_ ctx: UnsafeMutableRawPointer?, index: Int, viewHeight: CGFloat,
+                                                         endTrim: Double) -> Double? {
+        let core = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim)
         guard let top = core.headingTop(index) else { return nil }
         let page = core.pageArea
         return MarkdownCoreHandle.clamped(top - 8, top: page.top, height: page.height, viewHeight: viewHeight)
@@ -511,6 +528,7 @@ class MarkdownDocumentView: UIView {
 
     /// 页面在核心里的范围给滚动视图：内容坐标就是文档坐标，顶用负的内边距抵掉。
     private func updatePageArea() {
+        measureEndTrim()
         let area = core.pageArea
         reportFittingHeight()
         let top = area.top, height = area.height
@@ -566,11 +584,11 @@ class MarkdownDocumentView: UIView {
         pendingTop = false
         pendingReveal = nil
         pendingHeading = nil
-        drawNow { [ctx] in
+        drawNow { [ctx, endTrim] in
             mdcore_resize(ctx, size.width, size.height, scale)
-            let core = MarkdownCoreHandle(ctx: ctx)
+            let core = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim)
             if let reveal, let target = core.revealTarget(reveal, viewHeight: viewHeight) { return target }
-            if let heading, let target = Self.headingTarget(ctx, index: heading, viewHeight: viewHeight) { return target }
+            if let heading, let target = Self.headingTarget(ctx, index: heading, viewHeight: viewHeight, endTrim: endTrim) { return target }
             if toEnd { mdcore_layout_end(ctx) }
             let page = core.pageArea
             let target = toEnd ? page.top + page.height : toTop ? page.top : offset

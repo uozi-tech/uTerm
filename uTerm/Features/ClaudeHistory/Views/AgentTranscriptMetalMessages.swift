@@ -178,6 +178,8 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 view.keepsEndOnResize = transcript.keepsEndOnResize
                 view.onVisibleRange = transcript.reportsVisibleRows ? { [weak self] range in self?.visibleRangeChanged(range) } : nil
                 view.followTolerance = transcript.followTolerance
+                // 聊天（垫了底的）：页面在垫底的那一点的顶上收尾，最后一条下面紧挨着输入区（同换过去之前）。
+                view.trimsLastBlock = transcript.endsWithSpacer
                 // 聊天才这样（会话记录从命中处打开、往后一页页读时不能被拉到底）。
                 view.isFollowingEnd = transcript.keepsEndOnResize ? { [weak transcript] in transcript?.followsTail ?? false } : { false }
                 #if os(iOS)

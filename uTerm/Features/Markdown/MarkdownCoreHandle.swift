@@ -6,6 +6,8 @@ import MarkdownCore
 /// 只是调用，不持有渲染器（建和放由宿主管：`mdcore_create` / `mdcore_destroy`）。核心自己保证同一时刻只有一个调用在动渲染器。
 nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
     let ctx: UnsafeMutableRawPointer?
+    /// 页面最后核心留的空（一个 `page_padding` 高）裁掉多少：页面的高按少这么多算（宿主的 `trimsPageEnd`）。
+    var endTrim: Double = 0
 
     /// 一个标题（`mdcore_outline`）：第几个（按核心的顺序，滚过去用它，`headingTop`）、几级、源码里从第几行起（从 1 数）、
     /// 页面上显示的字（没有标记）。
@@ -90,7 +92,7 @@ nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
     var pageArea: (top: Double, height: Double) {
         var top = 0.0, height = 0.0
         _ = mdcore_page_area(ctx, &top, &height)
-        return (top, height)
+        return (top, max(height - endTrim, 0))
     }
 
     /// 视口的顶钳在页面里。

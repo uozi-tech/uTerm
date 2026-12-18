@@ -220,7 +220,9 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     private mutating func edgePart(_ edge: AgentTranscriptArt?) -> String {
         guard let edge else { return "" }
         art[edge.id] = edge
-        return "![\(Markup.escaped(edge.plainText))](\(Self.artScheme):\(edge.id))\n\n"
+        // 垫底的那一点后面不再空行：文档末尾的空行核心算进最后一块，这一块就成了两行多高（聊天的最后一条下面空出一大截）。
+        let tail = edge.kind == .spacer ? "" : "\n\n"
+        return "![\(Markup.escaped(edge.plainText))](\(Self.artScheme):\(edge.id))" + tail
     }
 
     /// 换了几行（接上了新消息、流式多了字、一条换了样子）：从第一处不同的那一行起重写到最后一行，前面的不动。

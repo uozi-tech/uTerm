@@ -157,6 +157,28 @@ final class ConsoleChatDocumentTests: XCTestCase {
         XCTAssertFalse(copied.contains("关闭：判为重复"), "卡片里的字不跟着文档一起选")
     }
 
+    /// 停在底上时最后一条紧挨着输入区：页面在垫底的那一点的顶上收尾（`trimsLastBlock`），下面只剩一段的段距。
+    /// 换过去之前（SwiftUI 列表）最后一条下面垫 4pt；改之前的 Metal 文档在这里空着 86pt（段距 11 + 垫底那一点连同
+    /// 文档末尾两个空行 57 + 核心在页面最后留的一个栏边距 18）。
+    func testLastMessageSitsRightAboveTheComposer() async throws {
+        defer { closeAllWindows() }
+        let hub = makeHub()
+        for index in 0 ..< 10 {
+            try hub.send(text: "问题 \(index)", files: [])
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "最后一条回答 \(index)。"), files: [])
+        }
+        let host = mount(hub)
+        let view = try await documentView(host)
+        await waitUntil { view.pageRectForTesting(ofText: "最后一条回答 9") != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        let last = try XCTUnwrap(view.pageRectForTesting(ofText: "最后一条回答 9"))
+        let gap = scroll.documentVisibleRect.maxY - last.maxY
+        print(String(format: "[console-gap] 最后一行到视口底 %.1fpt", gap))
+        XCTAssertGreaterThanOrEqual(gap, 0, "最后一行被视口底边切掉了")
+        XCTAssertLessThan(gap, 16, "最后一条下面空了一大截")
+    }
+
     /// 视口上面有没处理的卡片：「待你处理」按宿主报的可见范围算出来；跳过去之后那张卡片进了视口，上面就没有了。
     func testPendingCardsAboveTheViewportAndJump() async throws {
         defer { closeAllWindows() }

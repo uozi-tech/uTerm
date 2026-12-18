@@ -73,6 +73,38 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         XCTAssertEqual(user.titles, ["拷贝文字", ConsoleCopy.editMessage, ConsoleCopy.recallMessage])
     }
 
+    /// 停在底上时最后一条紧挨着输入区：页面在垫底的那一点的顶上收尾（`trimsLastBlock`），下面只剩一段的段距
+    /// （改之前空着一大截：垫底那一点连同文档末尾的空行、核心在页面最后留的一个栏边距）。
+    func testLastMessageSitsAtTheBottomEdge() async throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        var items: [ConsoleChatItem] = []
+        for index in 0 ..< 12 {
+            items.append(ConsoleChatItem(id: "u\(index)", date: date, role: .user, kind: .message, text: "问题 \(index)"))
+            items.append(ConsoleChatItem(id: "c\(index)", date: date, role: .claude, kind: .message,
+                                         text: "最后一条回答 \(index)。"))
+        }
+        let chat = chat(items)
+        await chat.sync()
+        let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760),
+                                                    rootView: AnyView(MobileConsoleTranscript(chat: chat)))
+        defer { window.isHidden = true }
+        var found: MarkdownDocumentView?
+        await waitUntil {
+            window.layoutIfNeeded()
+            found = document(in: host.view)
+            return found?.pageRectForTesting(ofText: "最后一条回答 11") != nil
+        }
+        let view = try XCTUnwrap(found)
+        try await Task.sleep(for: .milliseconds(500))
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        let last = try XCTUnwrap(view.pageRectForTesting(ofText: "最后一条回答 11"))
+        let bottom = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
+        let gap = bottom - last.maxY
+        print(String(format: "[console-gap] 最后一行到视口底 %.1fpt", gap))
+        XCTAssertGreaterThanOrEqual(gap, 0, "最后一行被视口底边切掉了")
+        XCTAssertLessThan(gap, 20, "最后一条下面空了一大截")
+    }
+
     /// 计划卡片的说明画成按内容定高的 Metal 文档（`MarkdownDocument(fitsContent:)`）：高度正好是整段字，最后一行不截，
     /// 自己不滚（滚的是外面的聊天）。
     func testPlanTextIsADocumentSizedToItsContent() async throws {
