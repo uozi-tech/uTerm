@@ -533,9 +533,20 @@ final class MobileWorkspace {
     /// 会话，见 `closesWithMirror`）只停镜像：再没人跟着 Mac 推来的变化，留着镜像就是一张不动的画面。
     func stopFollowing(_ client: RemoteMacClient) {
         follows.removeAll { $0.client === client }
-        for code in mirroringCodeTabs(of: client) where code.remoteMac == nil && !code.closesWithMirror {
+        for code in codeTabs(of: client) where Self.onlyDetachesWhenUnfollowed(code) {
             code.stopMirroring()
         }
+    }
+
+    /// 停止跟进时只停镜像、留在 Code 页上的：手机上那台主机的 Code，正镜像着、里面还有在这边起的会话
+    /// （`closesWithMirror` 为 false）。其余这台 Mac 的 Code 断开整台时一起关掉。
+    private static func onlyDetachesWhenUnfollowed(_ code: ClaudeHistoryTab) -> Bool {
+        code.mirroredMacTabID != nil && code.remoteMac == nil && !code.closesWithMirror
+    }
+
+    /// 断开整台 Mac 时 Code 页上一起关掉的（`endTakeover` 交出去的里面不在工作区的那些）：确认的文字据此数。
+    func codesClosedByEndingTakeover(of client: RemoteMacClient) -> [ClaudeHistoryTab] {
+        codeTabs(of: client).filter { !Self.onlyDetachesWhenUnfollowed($0) }
     }
 
     /// 用户手动断开整台 Mac：不再跟进，返回这台 Mac 的全部标签，由工作区屏关掉并清理。

@@ -131101,6 +131101,328 @@
         }
       }
     },
+    "关闭 Code 页上的 %lld 台主机，Mac 上的终端继续运行" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "إغلاق %lld مضيفات في صفحة Code؛ ستواصل الطرفيات العمل على Mac"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "إغلاق %lld مضيفًا في صفحة Code؛ ستواصل الطرفيات العمل على Mac"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "إغلاق مضيف واحد في صفحة Code؛ ستواصل الطرفيات العمل على Mac"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "إغلاق %lld مضيف في صفحة Code؛ ستواصل الطرفيات العمل على Mac"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "إغلاق مضيفين في صفحة Code؛ ستواصل الطرفيات العمل على Mac"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "إغلاق %lld مضيف في صفحة Code؛ ستواصل الطرفيات العمل على Mac"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Host auf der Code-Seite schließen; Terminals auf dem Mac laufen weiter"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Hosts auf der Code-Seite schließen; Terminals auf dem Mac laufen weiter"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Close %lld host on the Code page; terminals on the Mac keep running"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Close %lld hosts on the Code page; terminals on the Mac keep running"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cierra %lld host en la página Code; las terminales en el Mac siguen ejecutándose"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cierra %lld hosts en la página Code; las terminales en el Mac siguen ejecutándose"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fermer %lld hôte sur la page Code ; les terminaux sur le Mac restent actifs"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fermer %lld hôtes sur la page Code ; les terminaux sur le Mac restent actifs"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Chiudi %lld host nella pagina Code; i terminali sul Mac restano in esecuzione"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Chiudi %lld host nella pagina Code; i terminali sul Mac restano in esecuzione"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code ページの %lld 台のホストを閉じます。Mac のターミナルは実行を継続します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code 페이지의 호스트 %lld개를 닫고 Mac의 터미널은 계속 실행"
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld host op de Code-pagina sluiten; terminals op de Mac blijven actief"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld hosts op de Code-pagina sluiten; terminals op de Mac blijven actief"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Zamknij %lld hosty na stronie Code; terminale na Macu będą działać dalej"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Zamknij %lld hostów na stronie Code; terminale na Macu będą działać dalej"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Zamknij %lld host na stronie Code; terminale na Macu będą działać dalej"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Zamknij %lld hostów na stronie Code; terminale na Macu będą działać dalej"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fechar %lld host na página Code; os terminais no Mac continuam em execução"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fechar %lld hosts na página Code; os terminais no Mac continuam em execução"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрыть %lld хоста на странице Code; терминалы на Mac продолжат работу"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрыть %lld хостов на странице Code; терминалы на Mac продолжат работу"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрыть %lld хост на странице Code; терминалы на Mac продолжат работу"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрыть %lld хостов на странице Code; терминалы на Mac продолжат работу"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Stäng %lld värd på Code-sidan; terminalerna på Mac fortsätter köras"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Stäng %lld värdar på Code-sidan; terminalerna på Mac fortsätter köras"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Code sayfasındaki %lld sunucuyu kapat; Mac'teki terminaller çalışmaya devam eder"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Code sayfasındaki %lld sunucuyu kapat; Mac'teki terminaller çalışmaya devam eder"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрити %lld хости на сторінці Code; термінали на Mac продовжать роботу"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрити %lld хостів на сторінці Code; термінали на Mac продовжать роботу"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрити %lld хост на сторінці Code; термінали на Mac продовжать роботу"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Закрити %lld хостів на сторінці Code; термінали на Mac продовжать роботу"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đóng %lld máy chủ trên trang Code; Terminal trên Mac vẫn tiếp tục chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉 Code 頁上的 %lld 台主機，Mac 上的終端機繼續執行"
+          }
+        }
+      }
+    },
     "关闭（esc）" : {
       "localizations" : {
         "ar" : {
@@ -132374,6 +132696,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉手機上的 %lld 個分頁，Mac 上的終端機繼續執行"
+          }
+        }
+      }
+    },
+    "关闭手机上的 %lld 个标签页和 Code 页上的 %lld 台主机，Mac 上的终端继续运行" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق التبويبات على الهاتف (%1$lld) والمضيفات في صفحة Code (%2$lld)؛ ستواصل الطرفيات العمل على Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabs auf dem Telefon (%1$lld) und Hosts auf der Code-Seite (%2$lld) schließen; Terminals auf dem Mac laufen weiter"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close tabs on the phone (%1$lld) and hosts on the Code page (%2$lld); terminals on the Mac keep running"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cierra las pestañas del teléfono (%1$lld) y los hosts de la página Code (%2$lld); las terminales en el Mac siguen ejecutándose"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fermer les onglets du téléphone (%1$lld) et les hôtes de la page Code (%2$lld) ; les terminaux sur le Mac restent actifs"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiudi le schede sul telefono (%1$lld) e gli host nella pagina Code (%2$lld); i terminali sul Mac restano in esecuzione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スマートフォン上の %1$lld 個のタブと Code ページの %2$lld 台のホストを閉じます。Mac のターミナルは実行を継続します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대폰의 탭 %1$lld개와 Code 페이지의 호스트 %2$lld개를 닫고 Mac의 터미널은 계속 실행"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabbladen op de telefoon (%1$lld) en hosts op de Code-pagina (%2$lld) sluiten; terminals op de Mac blijven actief"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamknij karty na telefonie (%1$lld) i hosty na stronie Code (%2$lld); terminale na Macu będą działać dalej"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar as abas no celular (%1$lld) e os hosts na página Code (%2$lld); os terminais no Mac continuam em execução"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть вкладки на телефоне (%1$lld) и хосты на странице Code (%2$lld); терминалы на Mac продолжат работу"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stäng flikar på telefonen (%1$lld) och värdar på Code-sidan (%2$lld); terminalerna på Mac fortsätter köras"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefondaki sekmeleri (%1$lld) ve Code sayfasındaki sunucuları (%2$lld) kapat; Mac'teki terminaller çalışmaya devam eder"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрити вкладки на телефоні (%1$lld) і хости на сторінці Code (%2$lld); термінали на Mac продовжать роботу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đóng thẻ trên điện thoại (%1$lld) và máy chủ trên trang Code (%2$lld); Terminal trên Mac vẫn tiếp tục chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉手機上的 %1$lld 個分頁和 Code 頁上的 %2$lld 台主機，Mac 上的終端機繼續執行"
           }
         }
       }

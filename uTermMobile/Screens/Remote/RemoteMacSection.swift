@@ -411,11 +411,11 @@ struct RemoteMacSheet: View {
                     }
                 }
                 if workspace.followedClients.contains(where: { $0 === client }) {
-                    // 只数工作区里的标签；Code 页上这台 Mac 的 Code 也一起关掉（`endTakeover`）。
-                    let taken = workspace.remoteWorkspaceTabIDs(of: client)
+                    // 工作区里的标签与 Code 页上一起关掉的主机分开数（`endTakeover`）。
                     MInsetRow(icon: "x", label: String(localized: "断开全部终端"),
-                              sub: taken.isEmpty ? String(localized: "不再自动接入这台 Mac 新开的终端")
-                                  : String(localized: "关闭手机上的 \(taken.count) 个标签页，Mac 上的终端继续运行"),
+                              sub: Self.disconnectAllSubtitle(
+                                  tabs: workspace.remoteWorkspaceTabIDs(of: client).count,
+                                  codes: workspace.codesClosedByEndingTakeover(of: client).count),
                               last: true) {
                         endTakeover()
                     }
@@ -444,6 +444,17 @@ struct RemoteMacSheet: View {
                 if badge { pathBadge.textCase(nil) }
                 if let header { Text(header) }
             }
+        }
+    }
+
+    /// 「断开全部终端」下面那一行：手机上会关掉什么。`tabs` 是工作区里这台 Mac 的标签，`codes` 是 Code 页上一起关掉的主机
+    /// （这台 Mac 本机的、镜像开出来的）。
+    static func disconnectAllSubtitle(tabs: Int, codes: Int) -> String {
+        switch (tabs, codes) {
+        case (0, 0): String(localized: "不再自动接入这台 Mac 新开的终端")
+        case (_, 0): String(localized: "关闭手机上的 \(tabs) 个标签页，Mac 上的终端继续运行")
+        case (0, _): String(localized: "关闭 Code 页上的 \(codes) 台主机，Mac 上的终端继续运行")
+        default: String(localized: "关闭手机上的 \(tabs) 个标签页和 Code 页上的 \(codes) 台主机，Mac 上的终端继续运行")
         }
     }
 

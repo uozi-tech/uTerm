@@ -342,6 +342,45 @@ final class CodeTabHostMirrorTests: XCTestCase {
         XCTAssertTrue(mine.runs.runs.isEmpty)
     }
 
+    /// 「断开全部终端」那一行要说清会关掉什么：工作区里的标签与 Code 页上一起关掉的主机（这台 Mac 本机的、镜像开出来的）
+    /// 分开数，用户自己开的只停镜像、不算。数的和 `endTakeover` 交出去的对得上。
+    func testDisconnectAllCountsTheCodesItCloses() throws {
+        let (mineHost, autoHost) = (try savedHost("mine"), try savedHost("auto"))
+        let ws = workspace(knowing: [mineHost, autoHost])
+        let mine = ws.openHistory(MobileFakeClaudeHistory.tab(host: mineHost, tree: MobileClaudeFixture.standard()))
+        let client = macClient()
+        let (shell, inLocal, a, b) = (UUID(), UUID(), UUID(), UUID())
+        mac(client, sessions: [(shell, local), (inLocal, local), (a, mineHost.id), (b, autoHost.id)],
+            codeTabs: [codeTab(server: local, runs: [run(inLocal)]),
+                       codeTab(server: mineHost.id, runs: [run(a)]), codeTab(server: autoHost.id, runs: [run(b)])])
+        takeOver(ws, client, focus: shell)
+        let localCode = try XCTUnwrap(ws.existingHistory(remoteMac: client))
+        let auto = try hostCode(ws, autoHost)
+        let shellTab = try XCTUnwrap(ws.existing(remote: MRemoteSource(client: client, sessionID: shell)))
+
+        let closing = ws.codesClosedByEndingTakeover(of: client)
+        XCTAssertEqual(Set(closing.map(\.id)), [localCode.id, auto.id], "用户自己开的那台只停镜像，不算")
+        XCTAssertEqual(ws.remoteWorkspaceTabIDs(of: client), [shellTab.id])
+        XCTAssertEqual(RemoteMacSheet.disconnectAllSubtitle(tabs: 1, codes: closing.count),
+                       String(localized: "关闭手机上的 \(1) 个标签页和 Code 页上的 \(2) 台主机，Mac 上的终端继续运行"))
+
+        let torn = ws.endTakeover(of: client)
+        XCTAssertEqual(torn, Set([shellTab.id] + closing.map(\.id)), "说的和真关掉的一致")
+        XCTAssertNil(mine.mirroredMacTabID)
+    }
+
+    /// 那一行的四种说法：什么都不关、只关标签页、只关 Code 页上的主机、两样都关。
+    func testDisconnectAllSubtitleNamesWhatItCloses() {
+        XCTAssertEqual(RemoteMacSheet.disconnectAllSubtitle(tabs: 0, codes: 0),
+                       String(localized: "不再自动接入这台 Mac 新开的终端"))
+        XCTAssertEqual(RemoteMacSheet.disconnectAllSubtitle(tabs: 3, codes: 0),
+                       String(localized: "关闭手机上的 \(3) 个标签页，Mac 上的终端继续运行"))
+        XCTAssertEqual(RemoteMacSheet.disconnectAllSubtitle(tabs: 0, codes: 1),
+                       String(localized: "关闭 Code 页上的 \(1) 台主机，Mac 上的终端继续运行"))
+        XCTAssertEqual(RemoteMacSheet.disconnectAllSubtitle(tabs: 2, codes: 1),
+                       String(localized: "关闭手机上的 \(2) 个标签页和 Code 页上的 \(1) 台主机，Mac 上的终端继续运行"))
+    }
+
     /// 直连主机标签页里同时有本地会话和镜像会话：Mac 上手动断开镜像会话后，重新接管只重连镜像会话，不碰本地会话。
     func testTakeoverAgainReconnectsOnlyDisconnectedMirroredHostRunAndKeepsLocalRun() throws {
         let host = try savedHost()
