@@ -1,4 +1,5 @@
 import AgentKit
+import Metal
 import SwiftUI
 import SwiftData
 import UIKit
@@ -70,6 +71,9 @@ final class StyleGalleryTests: XCTestCase {
                                 settle: Duration = .milliseconds(350),
                                 _ view: () -> V) async throws -> Int {
         var written = 0
+        let readable = MarkdownDocumentMetalLayer.readableForTests
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = readable }
         for style in [UIUserInterfaceStyle.light, .dark] {
             // 宿主 App 的场景跟着模拟器的外观走（常是深色），只改探针窗口的 `overrideUserInterfaceStyle` 截出来的
             // 浅色版仍是深色的（两张逐字节相同）：SwiftUI 这一层再明说一次。
@@ -90,8 +94,18 @@ final class StyleGalleryTests: XCTestCase {
             CATransaction.flush()
 
             let renderer = UIGraphicsImageRenderer(bounds: host.view.bounds)
-            let png = renderer.pngData { _ in
+            let png = renderer.pngData { context in
                 host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                // Metal 画的文档（会话记录、Markdown 预览）`drawHierarchy` 拍不到：读回核心最后那一帧贴上去。
+                for document in Self.metalDocuments(in: host.view) {
+                    guard let image = Self.metalImage(document) else { continue }
+                    let frame = document.convert(document.bounds, to: host.view)
+                    context.cgContext.saveGState()
+                    context.cgContext.translateBy(x: frame.minX, y: frame.maxY)
+                    context.cgContext.scaleBy(x: 1, y: -1)
+                    context.cgContext.draw(image, in: CGRect(origin: .zero, size: frame.size))
+                    context.cgContext.restoreGState()
+                }
             }
             let file = outputDir.appendingPathComponent(
                 "\(name)-\(device.name)-\(style == .dark ? "dark" : "light")\(dynamicType.map { "-\($0.name)" } ?? "").png")
@@ -101,6 +115,33 @@ final class StyleGalleryTests: XCTestCase {
         }
         XCTAssertEqual(written, 2, "\(name) @ \(device.name)")
         return written
+    }
+
+    private static func metalDocuments(in root: UIView) -> [MarkdownDocumentView] {
+        if let document = root as? MarkdownDocumentView { return root.window == nil ? [] : [document] }
+        return root.subviews.flatMap(metalDocuments)
+    }
+
+    /// 画布最后取的那个画面（BGRA、预乘、透明底），读回成图。
+    private static func metalImage(_ view: MarkdownDocumentView) -> CGImage? {
+        let layer = view.canvasLayer
+        guard let texture = layer.lastDrawable?.texture, let device = layer.device, let queue = device.makeCommandQueue(),
+              let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder() else { return nil }
+        let rowBytes = texture.width * 4
+        guard let buffer = device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared) else { return nil }
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                  destinationBytesPerImage: rowBytes * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let data = Data(bytes: buffer.contents(), count: rowBytes * texture.height)
+        guard let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        return CGImage(width: texture.width, height: texture.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                       space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: true,
+                       intent: .defaultIntent)
     }
 
     private func store(tab: MTab) -> MobileStore {

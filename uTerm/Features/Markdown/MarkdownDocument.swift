@@ -96,6 +96,8 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
             guard let view else { return }
             latest = source
             if documentID != self.documentID {
+                // 另一篇（同一个视图换了文件）：同一个相对地址指的可能是别的图，核心手里的尺寸、像素也丢掉。
+                if self.documentID != nil { view.forgetImages() }
                 self.documentID = documentID
                 pending?.cancel()
                 pending = nil
