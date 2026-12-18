@@ -1,0 +1,266 @@
+import AppKit
+import MarkdownCore
+import Metal
+import SwiftUI
+import XCTest
+@testable import uTerm
+
+/// 文件预览（`MarkdownDocument` → `MarkdownDocumentView`，markdown-core 画成一个 Metal 文档）：文档里的图、
+/// 改字时的增量更新、选字拷贝、读屏、代码块的语法高亮。画面读回核心画的那一帧（透明底，`readableForTests`）。
+@MainActor
+final class MarkdownDocumentTests: XCTestCase {
+    private var windows: [NSWindow] = []
+
+    override func tearDown() async throws {
+        for window in windows { window.orderOut(nil) }
+        windows.removeAll()
+        try await super.tearDown()
+    }
+
+    private func document(_ source: String, size: NSSize = NSSize(width: 640, height: 700),
+                          appearance: NSAppearance.Name = .aqua, style: MarkdownDocumentStyle = .preview,
+                          images: MarkdownImageSource? = nil) -> MarkdownDocumentView {
+        let view = MarkdownDocumentView(frame: NSRect(origin: .zero, size: size), style: style)
+        view.canvasLayer.framebufferOnly = false
+        view.canvasLayer.keepsLastDrawable = true
+        view.imageSource = images
+        let window = ProbeWindow.make(contentRect: view.frame, styleMask: [.borderless], contentView: view,
+                                      placement: .offScreen)
+        window.appearance = NSAppearance(named: appearance)
+        windows.append(window)
+        view.setMarkdown(source, isNewDocument: true, scrollsToEnd: false)
+        return view
+    }
+
+    /// 画面的像素（BGRA，预乘）。
+    private struct Frame {
+        let bytes: [UInt8]
+        let width: Int
+        let height: Int
+        /// 一个点多少像素。
+        let scale: CGFloat
+
+        func pixel(_ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int, a: Int) {
+            let i = (y * width + x) * 4
+            return (Int(bytes[i + 2]), Int(bytes[i + 1]), Int(bytes[i]), Int(bytes[i + 3]))
+        }
+
+        /// 不透明、颜色在 `hex` 附近的像素。
+        func count(_ hex: UInt32, tolerance: Int = 24) -> Int {
+            var n = 0
+            for y in 0..<height {
+                for x in 0..<width where matches(pixel(x, y), hex, tolerance) { n += 1 }
+            }
+            return n
+        }
+
+        /// 不透明、颜色在 `hex` 附近的那一块的外框（点）。
+        func bounds(of hex: UInt32, tolerance: Int = 24) -> CGRect? {
+            var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
+            for y in 0..<height {
+                for x in 0..<width where matches(pixel(x, y), hex, tolerance) {
+                    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+            guard maxX >= 0 else { return nil }
+            return CGRect(x: CGFloat(minX) / scale, y: CGFloat(minY) / scale,
+                          width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
+        }
+
+        private func matches(_ p: (r: Int, g: Int, b: Int, a: Int), _ hex: UInt32, _ tolerance: Int) -> Bool {
+            p.a == 255 && abs(p.r - Int((hex >> 16) & 0xFF)) <= tolerance
+                && abs(p.g - Int((hex >> 8) & 0xFF)) <= tolerance && abs(p.b - Int(hex & 0xFF)) <= tolerance
+        }
+    }
+
+    private func frame(_ view: MarkdownDocumentView) throws -> Frame {
+        let layer = view.canvasLayer
+        let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
+        let device = try XCTUnwrap(layer.device)
+        let rowBytes = texture.width * 4
+        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
+        let queue = try XCTUnwrap(device.makeCommandQueue())
+        let commands = try XCTUnwrap(queue.makeCommandBuffer())
+        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                  destinationBytesPerImage: rowBytes * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        let bytes = Array(UnsafeBufferPointer(start: buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height),
+                                              count: rowBytes * texture.height))
+        return Frame(bytes: bytes, width: texture.width, height: texture.height,
+                     scale: CGFloat(texture.width) / view.bounds.width)
+    }
+
+    /// 等画面满足条件（图是异步读的，核心要了尺寸再要像素，要好几帧）。
+    private func waitForFrame(_ view: MarkdownDocumentView, timeout: TimeInterval = 5,
+                              until done: (Frame) -> Bool) async throws -> Frame {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last: Frame?
+        while Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            guard view.frameIsCurrent, view.canvasLayer.lastDrawable != nil else { continue }
+            let shot = try frame(view)
+            last = shot
+            if done(shot) { return shot }
+        }
+        return try XCTUnwrap(last, "没画出画面")
+    }
+
+    private static func picture(_ size: CGSize, red: CGFloat = 1, green: CGFloat = 0, blue: CGFloat = 0) -> MarkdownPicture {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+        context.fill(CGRect(origin: .zero, size: size))
+        return MarkdownPicture(image: context.makeImage()!)
+    }
+
+    // MARK: 图
+
+    /// 太高的图按比例缩到 520 点高（同改前的预览），图框贴着缩小后的图，右边不留底色（2026-11-27 用户报过的那一条）。
+    func testTallImageScalesToMaxHeightWithNothingBesideIt() async throws {
+        let view = document("![tall](img/tall.png)", size: NSSize(width: 900, height: 800), images: { address in
+            address == "img/tall.png" ? Self.picture(CGSize(width: 400, height: 1_000)) : nil
+        })
+        let shot = try await waitForFrame(view) { $0.count(0xFF0000) > 1_000 }
+        let red = try XCTUnwrap(shot.bounds(of: 0xFF0000), "图没画出来")
+        XCTAssertEqual(red.height, 520, accuracy: 2, "高过 520 的按比例缩")
+        XCTAssertEqual(red.width, 208, accuracy: 2, "宽跟着高一起缩")
+        let besideX = Int((red.maxX + 40) * shot.scale), midY = Int(red.midY * shot.scale)
+        XCTAssertEqual(shot.pixel(besideX, midY).a, 0, "图右边不该有填充")
+    }
+
+    /// 小图不放大。
+    func testSmallImageKeepsItsSize() async throws {
+        let view = document("Badge: ![b](b.png)", images: { _ in Self.picture(CGSize(width: 90, height: 20), red: 0, green: 0.5) })
+        let shot = try await waitForFrame(view) { $0.count(0x008000) > 100 }
+        let badge = try XCTUnwrap(shot.bounds(of: 0x008000, tolerance: 10))
+        XCTAssertEqual(badge.width, 90, accuracy: 2)
+        XCTAssertEqual(badge.height, 20, accuracy: 2)
+    }
+
+    /// 没有图片来源（控制台的附件）、来源给不出（读不到、不在同一台主机上）：画核心的小方框，页面照常排。
+    func testMissingImagesStayPlaceholders() async throws {
+        var asked: [String] = []
+        let view = document("Before\n\n![gone](missing.png)\n\nAfter", images: { address in
+            asked.append(address)
+            return nil
+        })
+        let shot = try await waitForFrame(view) { _ in !asked.isEmpty }
+        XCTAssertEqual(asked, ["missing.png"], "地址原样交给来源，只问一次")
+        XCTAssertEqual(shot.count(0xFF0000), 0)
+        // 同一篇、图读到了（400×1000，缩到 520 高）：页面高出一截。读不到的不占那块地方。
+        let loaded = document("Before\n\n![gone](missing.png)\n\nAfter", size: NSSize(width: 640, height: 200),
+                              images: { _ in Self.picture(CGSize(width: 400, height: 1_000)) })
+        _ = try await waitForFrame(loaded) { $0.count(0xFF0000) > 1_000 }
+        let placeholder = document("Before\n\n![gone](missing.png)\n\nAfter", size: NSSize(width: 640, height: 200))
+        _ = try await waitForFrame(placeholder) { _ in true }
+        XCTAssertGreaterThan(loaded.pageFrame.height - placeholder.pageFrame.height, 400, "读不到的图不占图的地方")
+    }
+
+    // MARK: 改字
+
+    /// 「编辑」那一面连着改字：最多每 100 ms 交一次核心，停下来时交最后那一版；读者的位置不动。
+    func testEditsAreThrottledAndEndOnTheLatestText() async throws {
+        let state = PreviewSource(text: (1...60).map { "## 第 \($0) 节\n\n正文第 \($0) 段。" }.joined(separator: "\n\n"))
+        let control = MarkdownDocumentControl()
+        let size = NSSize(width: 600, height: 400)
+        let host = NSHostingView(rootView: PreviewHost(state: state, control: control).frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = ProbeWindow.make(contentRect: host.frame, styleMask: [.borderless], contentView: host, placement: .offScreen)
+        windows.append(window)
+        host.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(control.view)
+        try await Task.sleep(for: .milliseconds(200))
+        control.scrollToHeading(30)
+        try await Task.sleep(for: .milliseconds(200))
+        let reading = view.scrollOffsetForTesting
+        XCTAssertGreaterThan(reading, 500)
+
+        let original = state.text
+        for step in 1...5 {
+            state.text = original + "\n\n改到第 \(step) 版"
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(view.sourceText.hasSuffix("改到第 5 版"), "100 ms 内连着改的不是每一版都交")
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline, !view.sourceText.hasSuffix("改到第 5 版") {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(view.sourceText.hasSuffix("改到第 5 版"), "停下来后交最后那一版")
+        XCTAssertEqual(view.scrollOffsetForTesting, reading, accuracy: 2, "改了文末，读者的位置不动")
+    }
+
+    // MARK: 选字、读屏
+
+    func testSelectAllCopiesTheTextWithoutMarks() throws {
+        let view = document("# Title\n\nSome **bold** text and a [link](https://example.com).\n\n- one\n- two")
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("uterm-md-doc-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        view.pasteboard = pasteboard
+        view.selectAll(nil)
+        view.copy(nil)
+        let copied = try XCTUnwrap(pasteboard.string(forType: .string))
+        XCTAssertTrue(copied.contains("Some bold text and a link."), copied)
+        XCTAssertFalse(copied.contains("**"), copied)
+    }
+
+    /// 没有读屏分项时整篇的字是一个元素（核心没有标题、列表的结构可给，不假装有）。
+    func testWholeDocumentIsOneAccessibilityElement() throws {
+        let view = document("# Title\n\nBody **text**.")
+        let children = view.accessibilityChildrenForTesting
+        XCTAssertEqual(children.count, 1)
+        let element = try XCTUnwrap(children.first as? NSAccessibilityElement)
+        let value = try XCTUnwrap(element.accessibilityValue() as? String)
+        XCTAssertTrue(value.contains("Title"), value)
+        XCTAssertTrue(value.contains("Body text."), value)
+        XCTAssertNotEqual(element.accessibilityFrame(), .zero, "框是视口")
+    }
+
+    // MARK: 代码块的语法高亮
+
+    /// 代码块按编辑器的那一套颜色上色（深色、浅色各一套，`SyntaxColorRole`），文件预览与会话记录都是。
+    func testCodeBlocksAreHighlightedInBothAppearances() async throws {
+        let source = "```swift\nlet value = \"a long string literal here\"\n```"
+        for (appearance, dark) in [(NSAppearance.Name.darkAqua, true), (.aqua, false)] {
+            let view = document(source, appearance: appearance, style: .transcript)
+            let string = dark ? SyntaxColorRole.string.hex.dark : SyntaxColorRole.string.hex.light
+            let keyword = dark ? SyntaxColorRole.keyword.hex.dark : SyntaxColorRole.keyword.hex.light
+            let shot = try await waitForFrame(view) { $0.count(string, tolerance: 16) > 20 }
+            XCTAssertGreaterThan(shot.count(string, tolerance: 16), 20, "字符串没上色（\(appearance.rawValue)）")
+            XCTAssertGreaterThan(shot.count(keyword, tolerance: 16), 5, "关键字没上色（\(appearance.rawValue)）")
+        }
+    }
+
+    func testSyntaxPaletteFillsTheCoreRolesFromTheEditorColors() {
+        var style = mdcore_style()
+        MarkdownSyntaxPalette.fill(&style, dark: true)
+        let colors = withUnsafeBytes(of: style.code) { Array($0.bindMemory(to: mdcore_color.self)) }
+        XCTAssertEqual(colors.count, MarkdownSyntaxPalette.roles.count)
+        for (color, role) in zip(colors, MarkdownSyntaxPalette.roles) {
+            let hex = role.hex.dark
+            XCTAssertEqual([color.r, color.g, color.b, color.a],
+                           [UInt8(hex >> 16 & 0xFF), UInt8(hex >> 8 & 0xFF), UInt8(hex & 0xFF), 255])
+        }
+    }
+}
+
+@MainActor @Observable
+private final class PreviewSource {
+    var text: String
+    init(text: String) { self.text = text }
+}
+
+private struct PreviewHost: View {
+    let state: PreviewSource
+    let control: MarkdownDocumentControl
+
+    var body: some View {
+        MarkdownDocument(source: state.text, documentID: "notes.md", style: .preview, control: control)
+    }
+}

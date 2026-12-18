@@ -28,7 +28,7 @@
 | Agent 消息流 | `Agent/Views/AssistantView.swift`、`Terminal/Views/TerminalAgentView.swift` | B | 流式 1000 条：拍数 184 → 481 / 1500、文档高 1588044 → 307349pt | `AgentMessageListCostTests` | `e4a54ccd` |
 | **`MobileAgentChat`（iOS）** | `uTermMobile/Screens/Agent/MobileAgentChat.swift` + `Agent/Backend/AgentCommandExecutorSeam.swift` | B | 1000 条：文档高 2388073 → 447787pt（5.33×）、流式期单帧 p95 6.341 → 3.579ms、footprint 280 → 199MB；**拍数两臂都 0.94，桌面那条 2.61× 在 iOS 不成立** | `AgentChatProbeTests` | 本轮 |
 | Agent 会话历史下拉 | 同上两个文件 | B | 1000 条会话：取数 9.5 → 0.7ms、物化对象 1000 → 50 | `ManagementListScrollCostTests.testSessionDropdownFetchLimit` | `9f7779ac` |
-| 预览窗口 Markdown | `Preview/MarkdownRenderer.swift` → `Views/Markdown/MarkdownBlocks.swift` | B | 2.8MB / 50001 块：挂载 43740.6 → 887.0ms、超预算 100% → 0.5%、RSS 11292 → 479MB | `MarkdownPreviewCostTests` | `e4a54ccd` |
+| 预览窗口 Markdown | ~~`MarkdownRenderer` → `MarkdownBlocks`~~ 2026-12-18 换成 Metal（`Markdown/MarkdownDocument.swift`，markdown-core） | B | 2.8MB / 50001 块：挂载 43740.6 → 887.0ms（分段）→ 46.1ms（Metal，整篇）；超预算 100% → 0.5% → 0.2% | `MarkdownPreviewCostTests` | `e4a54ccd` |
 | 并行执行 · Shell 网格 | `ParallelRun/Views/ParallelShellGrid.swift` | B 已落地，**终局 C** | 24 台 × 1200 行追加期：p50 58.55 → 14.96ms、拍数 95 → 149 / 1250 | `ParallelRunScrollCostTests` | `b9f0c0f2` |
 | 并行执行 · AI 泳道 / 广播条 / 状态栏 | `ParallelAgentView.swift`、`ParallelRunChrome.swift` | **A，三处都不动** | 24 台泳道：滚动 p95 1.53ms、超预算 0% | 同上 | `b9f0c0f2` |
 | 全局端口转发窗口 | `PortForward/Global/GlobalForwardingWindowView.swift` | B | 1000 行：挂载 908.84 → 30.05ms、超预算 99.5% → 4.5%、NSView 6465 → 176 | `GlobalForwardingListCostTests` | `c2123c21`（+ `6d4a9953` 复量、`4d47cbfe` 统一 helper 路径） |
@@ -1007,6 +1007,10 @@ ForEach`，每行：双击 / 单击两个 `onTapGesture` + `onDrag` + `contextMe
   它是「最近用过的对话」的快速切换器，不是历史归档浏览器；真要翻旧会话得另开入口。
 
 ### 预览窗口 Markdown（`uTerm/Features/Preview/MarkdownRenderer.swift` → `Views/Markdown/MarkdownBlocks.swift`）
+
+> 2026-12-18：文件预览换成 markdown-core 的 Metal 文档（`MarkdownDocument` → `MarkdownDocumentView`，与 Code 会话记录同一个宿主），
+> `MarkdownRenderer`、`MarkdownBlockWindow`、「继续渲染」都删了。核心只排看得见的那一屏、其余估高：真实档打开 23.0ms，
+> 极端档（2.8MB）整篇打开 46.1ms、改一个字 3.2ms、画帧 p95 1.27ms。下面是 SwiftUI 那一版的记录，留作来历。
 
 - **规模**：真实档一份 2000 行 README（实测 1919 行 / 31330 字符 / **600 块**），
   极端档 **2.8MB / 50001 块**（末尾一张 200×6 的表）。来源：预览对 Markdown 只有 50MB 的

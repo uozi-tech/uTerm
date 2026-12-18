@@ -1,10 +1,9 @@
 import Foundation
 import Markdown
 
-/// 两端的 Markdown 预览共用（Mac `MarkdownBlocks`、iOS `MAgentMarkdown`）。
-/// 文档预览里（有读图的人时）段落按图片切开：图片之间、图片前后的文字照原顺序留成文字，图片画成图。挨着的几张图（中间只有空白，
-/// 比如一排徽章、两张并排的截图）放一行，排不下换行。没有图的段落不切，照旧一整段文字。
+/// 段落按图片切开：图片之间、图片前后的文字照原顺序留成文字，挨着的几张图（中间只有空白，比如一排徽章）算一组。
 /// 外面包着链接、里面只有图的（GitHub 徽章的 `[![build](…)](链接)`）也算图，带着那个链接。
+/// 现在只用来认「整段只是一张图」（`loneImage`：Mac 聊天里画成图片卡）；文件预览的图由 markdown-core 排（`MarkdownDocument`）。
 nonisolated enum MarkdownParagraphLayout {
     struct LinkedImage {
         let image: Markdown.Image
@@ -80,7 +79,7 @@ nonisolated enum MarkdownParagraphLayout {
         return images
     }
 
-    /// 切开的那段文字两头的空白（图片前后的空格、换行）去掉。
+    /// 切开的那段文字两头的空白（图片前后、行内代码前后的空格、换行）去掉。
     static func trimmed(_ text: AttributedString) -> AttributedString {
         var text = text
         while let first = text.characters.first, first.isWhitespace {

@@ -433,6 +433,52 @@ final class StyleGalleryTests: XCTestCase {
         }
     }
 
+    /// 文件标签里的 Markdown 预览（markdown-core 整篇画成一个 Metal 文档）：标题、列表、表格、代码高亮、同一台主机上的图、链接。
+    func testMarkdownPreview() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let source = """
+        # shop-api 部署说明
+
+        线上的 **shop-api** 由 nginx 反代到三台应用实例。改配置前先读 [运维手册](https://example.com/runbook)。
+
+        ![架构](docs/architecture.png)
+
+        ## 发布步骤
+
+        1. 拉新镜像：`docker compose pull`
+        2. 滚动重启：`./deploy.sh`
+
+        | 名字 | 默认值 |
+        | --- | --- |
+        | `MAX_OPEN_CONNS` | 20 |
+
+        ```yaml
+        services:
+          api:
+            image: registry.example.com/api:2.14.0
+        ```
+        """
+        let picture: MarkdownImageSource = { _ in
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 260))
+            let image = renderer.image { context in
+                UIColor(red: 0.93, green: 0.95, blue: 0.98, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 720, height: 260))
+                for (index, color) in [UIColor.systemGreen, .systemBlue, .systemOrange].enumerated() {
+                    color.setFill()
+                    UIBezierPath(roundedRect: CGRect(x: 40 + CGFloat(index) * 240, y: 80, width: 160, height: 100),
+                                 cornerRadius: 14).fill()
+                }
+            }
+            return image.cgImage.map { MarkdownPicture(image: $0) }
+        }
+        for device in Self.devices {
+            try await shoot("markdown-preview", on: device, settle: .milliseconds(900)) {
+                MarkdownDocument(source: source, documentID: "README.md", style: .preview, imageSource: picture)
+                    .background(M.surface)
+            }
+        }
+    }
+
     // MARK: - 历史会话：只有 Claude Code（假的 ~/.claude/projects，几种工具的数据源都建，只有它有记录）
 
     /// 列表、对话、空态。宽屏（展开的 Duo、iPad）列表与对话左右并排，窄屏点进对话、左上角返回。

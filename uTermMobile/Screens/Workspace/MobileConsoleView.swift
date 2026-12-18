@@ -953,12 +953,7 @@ struct MobileConsoleDocumentViewer: View {
                         message: String(localized: "没能从 Mac 取到这个文件。", comment: "控制台：手机上打开 Markdown 附件失败"),
                         actionTitle: String(localized: "关闭"), action: { dismiss() })
         case .loaded(let text, _):
-            ScrollView {
-                MStreamingMarkdown(text: text, isStreaming: false)
-                    .textSelection(.enabled)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            MarkdownDocument(source: text, documentID: info.id, style: .preview)
         }
     }
 

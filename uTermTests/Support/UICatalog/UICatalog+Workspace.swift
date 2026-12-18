@@ -69,6 +69,12 @@ extension UICatalog {
                 try await workspaceRender(stage, .init(scripts: [UICatalogTerminalScripts.nginx], inspector: false,
                                                        openFile: "/etc/nginx/nginx.conf", previewRatio: 0.62))
             },
+            // Markdown 文件的预览：markdown-core 整篇画成一个 Metal 文档（标题、列表、表格、代码高亮、同一台主机上的图、链接）。
+            UICatalogEntry("工作区/Markdown 预览", source: "uTerm/Features/Markdown/MarkdownDocument.swift",
+                           symbol: "MarkdownDocument", live: true) { stage in
+                try await workspaceRender(stage, .init(scripts: [UICatalogTerminalScripts.nginx], inspector: false,
+                                                       openFile: "/home/deploy/README.md", previewRatio: 0.8))
+            },
             UICatalogEntry("工作区/AI 助手", source: src, symbol: "WorkspaceWindowView", live: true) { stage in
                 try await workspaceRender(stage, .init(scripts: [UICatalogTerminalScripts.disk], inspector: true,
                                                        recentFiles: UICatalogFiles.recents, previewRatio: 0.42, chat: true))
@@ -98,6 +104,9 @@ extension UICatalog {
         let sftp = MockSFTP(tree: UICatalogFiles.tree)
         for (path, text) in UICatalogFiles.blobs {
             try? await sftp.write(path, data: Data(text.utf8))
+        }
+        for (path, data) in UICatalogFiles.images {
+            try? await sftp.write(path, data: data)
         }
         let files = FileBrowserModel(testProvider: sftp, startPath: "/etc/nginx", resolvesOwnerNames: false)
         await files.load("/etc/nginx")
@@ -294,6 +303,7 @@ enum UICatalogFiles {
         "/home/deploy": [
             dir(".ssh", 86_400 * 60), dir("releases", 3_600 * 5), file(".bashrc", 3_771, 86_400 * 200),
             file("docker-compose.yml", 2_048, 86_400 * 2), file("deploy.sh", 1_204, 86_400 * 2, mode: 0o100_755),
+            file("README.md", 1_420, 3_600),
         ],
     ]
 
@@ -312,7 +322,64 @@ enum UICatalogFiles {
         "/etc/nginx/conf.d/upstream.conf", "/etc/nginx/nginx.conf",
     ]
 
+    /// 文档里引用的图（PNG）：一张架构示意（几块色块）。
+    static let images: [String: Data] = {
+        let size = CGSize(width: 720, height: 260)
+        let image = NSImage(size: size, flipped: true) { rect in
+            NSColor(srgbRed: 0.93, green: 0.95, blue: 0.98, alpha: 1).setFill(); rect.fill()
+            let boxes: [(String, NSColor, CGFloat)] = [("nginx", .systemGreen, 40), ("api ×3", .systemBlue, 280),
+                                                        ("postgres", .systemOrange, 520)]
+            for (title, color, x) in boxes {
+                let box = NSRect(x: x, y: 80, width: 160, height: 100)
+                color.withAlphaComponent(0.85).setFill()
+                NSBezierPath(roundedRect: box, xRadius: 14, yRadius: 14).fill()
+                let text = NSAttributedString(string: title, attributes: [
+                    .font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white])
+                text.draw(at: NSPoint(x: box.midX - text.size().width / 2, y: box.midY - text.size().height / 2))
+            }
+            NSColor.secondaryLabelColor.setStroke()
+            for x in [200.0, 440.0] {
+                let line = NSBezierPath()
+                line.move(to: NSPoint(x: x + 4, y: 130)); line.line(to: NSPoint(x: x + 76, y: 130))
+                line.lineWidth = 3; line.stroke()
+            }
+            return true
+        }
+        let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
+        return ["/home/deploy/docs/architecture.png": rep.representation(using: .png, properties: [:])!]
+    }()
+
     static let blobs: [String: String] = [
+        "/home/deploy/README.md": """
+        # shop-api 部署说明
+
+        线上的 **shop-api** 由 nginx 反代到三台应用实例，数据库是托管的 PostgreSQL。改配置前先读 [运维手册](https://example.com/runbook)。
+
+        ## 发布步骤
+
+        1. 拉新镜像：`docker compose pull`
+        2. 滚动重启：`./deploy.sh`
+        3. 看健康检查，失败就回滚到上一个版本
+
+        ## 配置项
+
+        | 名字 | 默认值 | 说明 |
+        | --- | --- | --- |
+        | `MAX_OPEN_CONNS` | 20 | 每个实例的连接池上限 |
+        | `REQUEST_TIMEOUT` | 5s | 单个请求的超时 |
+
+        ```yaml
+        services:
+          api:
+            image: registry.example.com/api:2.14.0
+            environment:
+              MAX_OPEN_CONNS: "20"
+        ```
+
+        > 注意：改了 `MAX_OPEN_CONNS` 要同时调大数据库的 `max_connections`。
+
+        ![架构](docs/architecture.png)
+        """,
         "/home/deploy/deploy.sh": "#!/usr/bin/env bash\nset -euo pipefail\ndocker compose pull && docker compose up -d\n",
         "/home/deploy/docker-compose.yml": "services:\n  api:\n    image: registry.example.com/api:2.14.0\n",
         "/etc/nginx/conf.d/upstream.conf": "upstream api {\n    server 127.0.0.1:8080 max_fails=3;\n}\n",

@@ -5,11 +5,10 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 渲染窗口（`AgentMessageWindow` / `MarkdownBlockWindow`）的契约闸门。
+/// 渲染窗口（`AgentMessageWindow`）的契约闸门。
 ///
 /// 这一组钉的是「**只裁渲染，不裁数据**」以及一组被优化碰过的交互契约：
-/// 文本可选中 / 可复制、工具卡的按钮还在、贴底跟随仍走 `AgentScrollPolicy`、
-/// Markdown 语义（默认不裁块）逐像素不变。
+/// 文本可选中 / 可复制、工具卡的按钮还在、贴底跟随仍走 `AgentScrollPolicy`。
 final class AgentMessageWindowTests: XCTestCase {
 
     // MARK: - 窗口算术
@@ -33,22 +32,6 @@ final class AgentMessageWindowTests: XCTestCase {
         XCTAssertEqual(AgentMessageWindow.expanded(1000, count: 1000), 1000)
         XCTAssertEqual(AgentMessageWindow.expanded(Int.max, count: 1000), 1000)
         XCTAssertEqual(AgentMessageWindow.expanded(Int.max - 1, count: Int.max), Int.max)
-    }
-
-    func testMarkdownBlockWindowArithmetic() {
-        XCTAssertEqual(MarkdownBlockWindow.remaining(total: 50_000, limit: 800), 49_200)
-        XCTAssertEqual(MarkdownBlockWindow.remaining(total: 600, limit: 800), 0)
-        XCTAssertEqual(MarkdownBlockWindow.remaining(total: 600, limit: Int.max), 0)
-        XCTAssertEqual(MarkdownBlockWindow.expanded(800, total: 50_000), 1600)
-        XCTAssertEqual(MarkdownBlockWindow.expanded(800, total: 1000), 1000)
-        XCTAssertEqual(MarkdownBlockWindow.expanded(Int.max - 1, total: Int.max), Int.max)
-    }
-
-    /// 真实档 600 块的 README 一次就挂完 —— 分段对常规文件必须无感。
-    func testRealisticReadmeFitsInOneMarkdownChunk() {
-        XCTAssertGreaterThan(MarkdownBlockWindow.defaultLimit, 600,
-                             "一份 2000 行 README（≈600 块）必须一次挂完，"
-                             + "不该让常规文件也长出「继续渲染」按钮")
     }
 
     // MARK: - 只裁渲染，不裁数据
@@ -130,82 +113,5 @@ final class AgentMessageWindowTests: XCTestCase {
             .deletingLastPathComponent()   // Features
             .deletingLastPathComponent()   // uTermTests
             .deletingLastPathComponent()   // repo
-    }
-}
-
-/// Markdown 语义不变的**像素**闸门：默认 `maxBlocks` 不裁块，
-/// 「限到恰好等于块数」与「完全不限」必须逐位相同的图。
-/// 像素判据走 `.offScreen`（playbook §十：屏外档给结构 / 几何 / 像素判据）。
-@MainActor
-final class MarkdownBlockWindowPixelTests: XCTestCase {
-
-    private var windows: [NSWindow] = []
-
-    private func closeAllWindows() {
-        for window in windows {
-            window.contentView = NSView()
-            window.orderOut(nil)
-        }
-        windows.removeAll()
-    }
-
-    private static let source = """
-    # 标题
-
-    段落带 **强调**、`inline code` 与 [链接](https://example.com)。
-
-    - 列表 A
-    - 列表 B
-
-    ```swift
-    let x = 1
-    ```
-
-    > 引用一句。
-
-    | a | b |
-    | - | - |
-    | 1 | 2 |
-    """
-
-    private func render(limit: Int) throws -> Data {
-        let size = NSSize(width: 520, height: 720)
-        let root = AnyView(MarkdownRenderer(source: Self.source, initialBlockLimit: limit)
-            .frame(width: size.width, height: size.height))
-        let host = NSHostingView(rootView: root)
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
-                                      styleMask: [.titled], contentView: host,
-                                      key: false, placement: .offScreen)
-        windows.append(window)
-        window.appearance = NSAppearance(named: .aqua)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-    }
-
-    func testDefaultLimitRendersEveryBlockPixelForPixel() throws {
-        defer { closeAllWindows() }
-        let blocks = Array(Markdown.Document(parsing: Self.source).blockChildren).count
-        XCTAssertGreaterThan(blocks, 5, "样张必须有足够多的块，否则闸门是空的")
-
-        let unlimited = try render(limit: .max)
-        let exact = try render(limit: blocks)
-        let alsoDefault = try render(limit: MarkdownBlockWindow.defaultLimit)
-        XCTAssertEqual(unlimited, exact, "限到块数 == 不限：Markdown 语义必须逐像素相同")
-        XCTAssertEqual(unlimited, alsoDefault,
-                       "默认上限（\(MarkdownBlockWindow.defaultLimit)）远大于样张块数，"
-                       + "渲染结果必须与不限一致")
-
-        // 反证：真的裁到一半时图必须不同（否则上面两条是「两张空图相等」）。
-        let truncated = try render(limit: 2)
-        XCTAssertNotEqual(unlimited, truncated, "裁到 2 块的图必须与全量不同")
-
-        // 自证：图不是全白空壳。
-        let rep = try XCTUnwrap(NSBitmapImageRep(data: unlimited))
-        XCTAssertGreaterThan(VisionTextProbe.inkFraction(rep), 0.005,
-                             "样张必须真的画出了内容")
     }
 }

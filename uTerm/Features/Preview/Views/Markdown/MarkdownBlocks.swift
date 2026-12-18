@@ -5,32 +5,19 @@ import Markdown
 /// 颜色、字号、间距全部来自 `MarkdownStyle`。
 ///
 /// 只有两样按平台各写：代码块（`MarkdownCodeBlockView`：Mac 带高亮、用 AppKit 拷贝；iOS 纯等宽、用 UIKit 拷贝）
-/// 和图片（`MarkdownImageBlockView`：Mac 读字节再解码成 `NSImage`，iOS 的读图者直接给 `UIImage`），
-/// Mac 在 `MarkdownBlocks+Mac.swift`，iOS 在 `MAgentMarkdown.swift`。读图者的类型（`MarkdownImageLoader`）也各是各的。
+/// 和整段一张图的卡片（`MarkdownImageBlockView`，只 Mac：聊天里不读图，卡上写「图片预览不可用」），在 `MarkdownBlocks+Mac.swift`。
+/// iOS 的在 `MAgentMarkdown.swift`。文件预览不走这里（`MarkdownDocument`，Metal）。
+///
+/// 外层是 `VStack`，不是懒栈（`1a0bd63d` 的窗口缩放卡死修复）。
 struct MarkdownBlocks: View {
     let document: Markdown.Document
     let style: MarkdownStyle
-    var imageLoader: MarkdownImageLoader?
     var isStreaming: Bool = false
-    /// 一次最多挂多少个顶层块（`MarkdownBlockWindow`）。默认不裁；
-    /// 文件预览把它设成一段的大小，剩下的由 `moreBlocks` 的按钮放开。
-    /// **这不是懒栈**：外层仍是 `VStack`（`1a0bd63d` 的窗口缩放卡死修复），
-    /// 只是不把 5 万块一次全建出来。
-    var maxBlocks: Int = .max
-    /// 还有块没挂时，尾巴上画「继续渲染」，点了把调用方的分段上限放开一段（写进这个绑定）。nil 表示调用方不提供
-    /// （聊天皮肤不分段）。传绑定不传闭包：闭包每次 body 都是新的，所有块的输入就永远不相等。
-    var moreBlocks: Binding<Int?>?
 
     var body: some View {
-        let all = Array(document.blockChildren)
-        let shown = maxBlocks > 0 && maxBlocks < all.count ? maxBlocks : all.count
         VStack(alignment: .leading, spacing: style.blockSpacing) {
-            ForEach(Array(all.prefix(shown).enumerated()), id: \.offset) { index, block in
-                MDBlockView(block: block, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
-                    .id(MarkdownBlockAnchor(index: index))
-            }
-            if shown < all.count, let moreBlocks {
-                MarkdownMoreBlocksButton(shown: shown, total: all.count, style: style, limit: moreBlocks)
+            ForEach(Array(document.blockChildren.enumerated()), id: \.offset) { _, block in
+                MDBlockView(block: block, style: style, isStreaming: isStreaming)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -58,45 +45,10 @@ struct AgentTranscriptMarkdown: View {
     }
 }
 
-/// 分段渲染的尾巴：「继续渲染（还有 N 块）」，点了放开到下一段（`MarkdownBlockWindow.expanded`）。
-private struct MarkdownMoreBlocksButton: View {
-    let shown: Int
-    let total: Int
-    let style: MarkdownStyle
-    @Binding var limit: Int?
-
-    var body: some View {
-        let remaining = total - shown
-        HStack {
-            Spacer(minLength: 0)
-            Button {
-                limit = MarkdownBlockWindow.expanded(shown, total: total)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text("继续渲染（还有 \(remaining) 块）")
-                        .font(.system(size: 11))
-                }
-                .foregroundStyle(style.textMuted)
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background { Capsule().fill(style.bgRaised) }
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("继续渲染，还有 \(remaining) 块未渲染")
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 10)
-    }
-}
-
 /// 一个块。Mac 上能连着选的那一套（`MarkdownSelectableBlocks`）也用它画排不进文本视图的块（代码块、表格、图片卡）。
 struct MDBlockView: View {
     let block: Markup
     let style: MarkdownStyle
-    var imageLoader: MarkdownImageLoader?
     var isStreaming: Bool = false
     /// 列表符号的字体：样式没钉正文字体时跟外面给的（同 `MDInlineView.inheritedFont`）。
     @Environment(\.font) private var inheritedFont
@@ -132,45 +84,18 @@ struct MDBlockView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// 有读图的人（文档预览）：段落在图片处切开，规则两端共用（`MarkdownParagraphLayout`）——前后的文字照原顺序留着，
-    /// 挨着的几张图排一行，包着链接的图点了打开链接。聊天（没有读图的人）照旧：只有整段一张图时画图片卡（Mac），
-    /// 图片按替代文字内联。
+    /// 整段只有一张图时 Mac 画成图片卡（`MarkdownImageBlockView`，卡上写「图片预览不可用」），iOS 与别的段落照旧按替代文字内联。
+    /// 用编译期的 `#if`：iOS 上这里没有条件视图（5 万块的文档每段多一层条件视图，SwiftUI 的属性图会撑爆）。
     @ViewBuilder
     private func paragraphView(_ p: Paragraph) -> some View {
-        if imageLoader != nil, MarkdownParagraphLayout.hasImages(p) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(MarkdownParagraphLayout.segments(p).enumerated()), id: \.offset) { _, segment in
-                    switch segment {
-                    case .text(let nodes):
-                        MDInlineView(nodes: nodes, style: style)
-                    case .images(let images) where images.count == 1:
-                        MarkdownImageBlockView(image: images[0].image, style: style, imageLoader: imageLoader,
-                                               link: images[0].destination)
-                    case .images(let images):
-                        FlowLayout(spacing: 8) {
-                            ForEach(Array(images.enumerated()), id: \.offset) { _, item in
-                                MarkdownImageBlockView(image: item.image, style: style, imageLoader: imageLoader,
-                                                       link: item.destination, maxWidthInRow: MarkdownImageLayout.maxWidthInRow)
-                            }
-                        }
-                    }
-                }
-            }
-        } else if let lone = loneImageCard(p) {
-            MarkdownImageBlockView(image: lone.image, style: style, imageLoader: imageLoader, link: lone.destination)
+        #if os(macOS)
+        if let lone = MarkdownParagraphLayout.loneImage(p) {
+            MarkdownImageBlockView(image: lone.image, style: style, link: lone.destination)
         } else {
             MDInlineView(node: p, style: style)
         }
-    }
-
-    /// 没有读图的人时，整段只有一张图：Mac 也画成图片卡（卡上写「图片预览不可用」），iOS 照旧按替代文字内联。
-    /// 判断放在这里、不在 body 里套 `#if`：每个段落多一层条件视图，5 万块的文档会把 SwiftUI 的属性图撑爆
-    /// （`MarkdownPreviewCostTests.testExtremeDocumentCost`）。
-    private func loneImageCard(_ p: Paragraph) -> MarkdownParagraphLayout.LinkedImage? {
-        #if os(macOS)
-        MarkdownParagraphLayout.loneImage(p)
         #else
-        nil
+        MDInlineView(node: p, style: style)
         #endif
     }
 
@@ -186,7 +111,7 @@ struct MDBlockView: View {
                         .frame(minWidth: markerColumn, alignment: .trailing)
                     VStack(alignment: .leading, spacing: style.listItemSpacing) {
                         ForEach(Array(item.blockChildren.enumerated()), id: \.offset) { _, child in
-                            MDBlockView(block: child, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
+                            MDBlockView(block: child, style: style, isStreaming: isStreaming)
                         }
                     }
                 }
@@ -207,7 +132,7 @@ struct MDBlockView: View {
             Rectangle().fill(style.border).frame(width: 3)
             VStack(alignment: .leading, spacing: style.blockSpacing) {
                 ForEach(Array(bq.blockChildren.enumerated()), id: \.offset) { _, c in
-                    MDBlockView(block: c, style: style, imageLoader: imageLoader, isStreaming: isStreaming)
+                    MDBlockView(block: c, style: style, isStreaming: isStreaming)
                 }
             }
             .padding(.leading, (style.quoteIndent ?? 13) - 3)
@@ -413,55 +338,6 @@ private struct MDFlowLayout: Layout {
     }
 }
 
-struct MarkdownImageLayout {
-    nonisolated static let maxPreviewHeight: CGFloat = 520
-    /// 和别的图排在一行时限的宽度（行布局按理想尺寸排，不限的话大图会撑出去）。
-    nonisolated static let maxWidthInRow: CGFloat = 320
-
-    nonisolated static func displaySize(intrinsic: CGSize,
-                                        availableWidth: CGFloat,
-                                        maxHeight: CGFloat = maxPreviewHeight) -> CGSize {
-        guard intrinsic.width.isFinite,
-              intrinsic.height.isFinite,
-              intrinsic.width > 0,
-              intrinsic.height > 0
-        else {
-            return .zero
-        }
-
-        let widthLimit = availableWidth.isFinite && availableWidth > 0
-            ? availableWidth
-            : intrinsic.width
-        let heightLimit = maxHeight.isFinite && maxHeight > 0
-            ? maxHeight
-            : intrinsic.height
-        let scale = min(1, widthLimit / intrinsic.width, heightLimit / intrinsic.height)
-
-        return CGSize(
-            width: (intrinsic.width * scale).rounded(.down),
-            height: (intrinsic.height * scale).rounded(.down))
-    }
-}
-
-/// 图框就是缩小后的图：不放大，宽不超过给的宽度（排在一行里时再不超过 `maxWidth`），高不超过
-/// `MarkdownImageLayout.maxPreviewHeight`，按比例算出确切的宽高。不能用 `frame(maxWidth:maxHeight:)`：
-/// 按高度缩小的图，框仍占着整个可用宽度，底色和描边露在图的右边。
-struct MDFittedImageLayout: Layout {
-    let intrinsic: CGSize
-    let maxWidth: CGFloat?
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let available = min(proposal.width ?? .infinity, maxWidth ?? .infinity)
-        return MarkdownImageLayout.displaySize(intrinsic: intrinsic, availableWidth: available)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for subview in subviews {
-            subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
-        }
-    }
-}
-
 /// 图外面包着网址链接：整张图可点，点了交给系统打开（同正文里的链接）。只认网址（`TerminalLink`）——
 /// 文档是主机上的，里面的链接谁都能写。
 struct MDImageLink: ViewModifier {
@@ -496,7 +372,7 @@ extension EnvironmentValues {
 
 /// inline 子节点 → AttributedString → Text。
 private struct MDInlineView: View {
-    /// 一整个块的子节点，或段落按图片切开后的一段（`MarkdownParagraphLayout`，两头空白去掉）。
+    /// 一整个块的子节点，或表格格子按行内代码切开后的一段（两头空白去掉）。
     let nodes: [Markup]
     let style: MarkdownStyle
     /// 这段的字体（标题）；nil 用正文的（`style.bodyFont`，再 nil 就跟外面给的 `.font`）。
@@ -504,7 +380,7 @@ private struct MDInlineView: View {
     private let trimsEnds: Bool
     @Environment(\.markdownPathLinks) private var pathLinks
     /// 外面给的字体（控制台、预览各自设字号）。样式没钉正文字体时用它：`.font(nil)` 不是「跟外面的」，是清回默认。
-    /// 不用条件视图只在有字体时套 `.font`：每段多一层，大文档会把属性图撑爆（见 `loneImageCard`）。
+    /// 不用条件视图只在有字体时套 `.font`：每段多一层，大文档会把属性图撑爆（见 `paragraphView`）。
     @Environment(\.font) private var inheritedFont
 
     init(node: Markup, style: MarkdownStyle, font: Font? = nil) {

@@ -170001,6 +170001,7 @@
       }
     },
     "图片加载失败：%@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -308879,6 +308880,7 @@
       }
     },
     "正在加载图片…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -365393,6 +365395,7 @@
       }
     },
     "继续渲染，还有 %lld 块未渲染" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "variations" : {
@@ -365715,6 +365718,7 @@
       }
     },
     "继续渲染（还有 %lld 块）" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "variations" : {

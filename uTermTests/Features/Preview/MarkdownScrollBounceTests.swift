@@ -33,7 +33,7 @@ final class MarkdownScrollBounceTests: XCTestCase {
     }
 
     func test_markdown_preview_does_not_bounce() async throws {
-        let scroll = try await outerScroll(MarkdownRenderer(source: longDocument))
+        let scroll = try await outerScroll(MarkdownDocument(source: longDocument, style: .preview))
         XCTAssertGreaterThan(scroll.documentView?.frame.height ?? 0, size.height, "内容比视口高")
         XCTAssertEqual(scroll.verticalScrollElasticity, .none)
         XCTAssertEqual(scroll.horizontalScrollElasticity, .none)

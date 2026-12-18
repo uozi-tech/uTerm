@@ -35,7 +35,7 @@ nonisolated enum MarkdownTextSegment {
         case is Heading:
             return true
         case let paragraph as Paragraph:
-            // 整段只有一张图：画成图片卡（同 `MDBlockView.loneImageCard`）。
+            // 整段只有一张图：画成图片卡（同 `MDBlockView.paragraphView`）。
             return MarkdownParagraphLayout.loneImage(paragraph) == nil
         case let list as UnorderedList:
             return list.listItems.allSatisfy { $0.blockChildren.allSatisfy(isText) }

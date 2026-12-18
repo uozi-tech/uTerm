@@ -339,7 +339,6 @@
 				Features/Preview/FileBufferDragPayload.swift,
 				Features/Preview/FilePreviewModel.swift,
 				Features/Preview/MarkdownImageDecoder.swift,
-				Features/Preview/MarkdownRenderer.swift,
 				Features/Preview/PreviewFileType.swift,
 				Features/Preview/RecentFileEntry.swift,
 				Features/Preview/RecentFilesStore.swift,

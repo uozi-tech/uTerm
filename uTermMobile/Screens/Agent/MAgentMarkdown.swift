@@ -5,11 +5,10 @@ import UDesignKit
 
 /// Markdown 在 iOS 上：渲染内核是两端共用的 `MarkdownBlocks`（`uTerm/Features/Preview/Views/Markdown/`），这里只有
 /// iOS 的预设（`.mobile`，取 `M` token）、流式包装、代码块（高亮走 `MCodeBlockHighlighter`；用
-/// `UIPasteboard` 拷贝）与图片（读图者直接给 `UIImage`）。图片默认按替代文字内联（聊天不读远端图片）；文档预览经环境
-/// 放进读图者（`markdownImageLoader`），段落里的图就画成图。
+/// `UIPasteboard` 拷贝）。图片按替代文字内联（聊天不读远端图片）。文件预览不走这里（`MarkdownDocument`，Metal）。
 
 extension MarkdownStyle {
-    /// iOS 的 Agent 对话、文档预览。正文钉 15pt（继承的默认 body 约 17pt，会撑大正文、打乱标题层级）。
+    /// iOS 的 Agent 对话。正文钉 15pt（继承的默认 body 约 17pt，会撑大正文、打乱标题层级）。
     /// 间距同原来：流式时一批长高的量要小于贴底跟随的容差（同 Mac 的 `.chat`）。
     static var mobile: MarkdownStyle { cached(loose: false) }
 
@@ -89,10 +88,9 @@ struct MStreamingMarkdown: View {
 
     @State private var renderer = StreamingMarkdownRenderer(scalesDelayWithLength: true,
                                                             settledCache: .shared)
-    @Environment(\.markdownImageLoader) private var imageLoader
 
     var body: some View {
-        MarkdownBlocks(document: renderer.document, style: .mobile, imageLoader: imageLoader, isStreaming: isStreaming)
+        MarkdownBlocks(document: renderer.document, style: .mobile, isStreaming: isStreaming)
             .onAppear { renderer.renderImmediately(text, isStreaming: isStreaming) }
             .onChange(of: text) { _, newText in
                 renderer.update(newText, isStreaming: isStreaming)
@@ -101,70 +99,6 @@ struct MStreamingMarkdown: View {
                 renderer.update(text, isStreaming: streaming)
             }
             .onDisappear { renderer.cancel() }
-    }
-}
-
-// MARK: - 图片
-
-/// 给 Markdown 读图的人（文档预览标签：读同一台主机上的文件）。没有时图片按替代文字内联。
-/// Mac 那份同名，读的是字节（`MarkdownRenderer.swift`）；这里直接给图。
-typealias MarkdownImageLoader = @MainActor (String) async throws -> UIImage
-
-extension EnvironmentValues {
-    @Entry var markdownImageLoader: MarkdownImageLoader? = nil
-}
-
-/// 一张图（`MarkdownBlocks` 在 iOS 上画图用它）。
-struct MarkdownImageBlockView: View {
-    let image: Markdown.Image
-    let style: MarkdownStyle
-    var imageLoader: MarkdownImageLoader?
-    /// 包着这张图的链接：点图打开（只认网址，见 `MDImageLink`）。
-    var link: String? = nil
-    /// 和别的图排在一行时限一个宽度（行布局按理想尺寸排，不限的话大图会撑出屏幕）；单独一张时铺满可用宽度为止。
-    var maxWidthInRow: CGFloat? = nil
-
-    private enum Phase { case loading, loaded(UIImage), failed }
-    @State private var phase = Phase.loading
-
-    private var source: String { image.source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-    private var label: String { image.plainText.isEmpty ? source : image.plainText }
-
-    var body: some View {
-        Group {
-            switch phase {
-            case .loading:
-                ProgressView()
-                    .frame(minWidth: 44, maxWidth: maxWidthInRow == nil ? .infinity : 44, minHeight: 44)
-            case .loaded(let image):
-                MDFittedImageLayout(intrinsic: image.size, maxWidth: maxWidthInRow) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius))
-                .accessibilityLabel(Text(verbatim: label))
-            case .failed:
-                Label {
-                    Text(verbatim: label)
-                } icon: {
-                    Image(systemName: "photo")
-                }
-                .font(M.sans(13))
-                .foregroundStyle(style.textMuted)
-            }
-        }
-        .frame(maxWidth: maxWidthInRow == nil ? .infinity : nil, alignment: .leading)
-        .modifier(MDImageLink(link: link))
-        .task(id: source) {
-            guard let imageLoader else { phase = .failed; return }
-            phase = .loading
-            do {
-                phase = .loaded(try await imageLoader(source))
-            } catch {
-                phase = .failed
-            }
-        }
     }
 }
 

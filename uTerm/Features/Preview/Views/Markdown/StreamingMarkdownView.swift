@@ -9,11 +9,6 @@ struct StreamingMarkdownView: View {
     let text: String
     let isStreaming: Bool
     var style: MarkdownStyle = .chat
-    var imageLoader: MarkdownImageLoader?
-    /// 分段渲染的一段大小（见 `MarkdownBlockWindow`）；聊天皮肤不分段。
-    var maxBlocks: Int = .max
-    /// 分段上限（见 `MarkdownBlocks.moreBlocks`）。
-    var moreBlocks: Binding<Int?>?
 
     /// 节流器与 iOS 共用（`StreamingMarkdownRenderer.swift`），macOS 固定 100ms。落定的文字进共用缓存：第一次 body 里
     /// 同步解析的那一份（`document`），`onAppear` 里再取就命中，不解析两遍。
@@ -27,13 +22,7 @@ struct StreamingMarkdownView: View {
     }
 
     var body: some View {
-        MarkdownBlocks(
-            document: document,
-            style: style,
-            imageLoader: imageLoader,
-            isStreaming: isStreaming,
-            maxBlocks: maxBlocks,
-            moreBlocks: moreBlocks)
+        MarkdownBlocks(document: document, style: style, isStreaming: isStreaming)
             .onAppear { renderer.renderImmediately(text, isStreaming: isStreaming) }
             .onChange(of: text) { _, newText in
                 renderer.update(newText, isStreaming: isStreaming)

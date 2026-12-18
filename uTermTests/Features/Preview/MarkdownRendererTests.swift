@@ -1,10 +1,9 @@
-// uTermTests/Preview/MarkdownRendererTests.swift
 import XCTest
 import SwiftUI
 @testable import uTerm
 import Markdown   // swift-markdown
 
-/// 这一组测试只验证「swift-markdown 解析未崩 + 解析出非空 AST」。
+/// 这一组测试只验证「swift-markdown 解析未崩 + 解析出非空 AST」（聊天里的 Markdown 用它；文件预览换成了 markdown-core）。
 /// 不细到对具体类型做 `is X` 断言 —— Markdown 类型的 `is` 在 SwiftUI 同名类型存在
 /// （Table/Link/Image）或 swift-markdown 0.8 中协议层次微妙时会失败；那些是
 /// 上游库的细节，我们的渲染器在 source 文件里用 type-switch 覆盖。
@@ -38,36 +37,11 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertFalse(Array(doc.blockChildren).isEmpty)
     }
 
-    func test_renderer_acceptsEmptySource() {
-        // 渲染空字符串不应崩
-        let view = MarkdownRenderer(source: "")
-        _ = view.body
-    }
-
-    func test_renderer_acceptsTypicalDocument() {
-        let src = """
-        # 标题
-
-        段落 with **强调** and `inline code`.
-
-        - 列表项 1
-        - 列表项 2
-
-        [link](https://example.com)
-        """
-        let view = MarkdownRenderer(source: src)
-        _ = view.body
-    }
-
-    func testMarkdownPreviewCoalescesParsingAndUsesStableBlocks() throws {
-        let rendererSource = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/Preview/MarkdownRenderer.swift"), encoding: .utf8)
+    /// 聊天里的 Markdown（`MarkdownBlocks`）外层仍是 `VStack`、不是懒栈（`1a0bd63d` 的窗口缩放卡死修复）。
+    /// 文件预览已经不走它（`MarkdownDocument`，Metal），不再有「预览里节流重解析」这一条。
+    func testChatBlocksStayInAPlainStack() throws {
         let blocksSource = try String(contentsOf: repoRoot.appendingPathComponent(
             "uTerm/Features/Preview/Views/Markdown/MarkdownBlocks.swift"), encoding: .utf8)
-
-        XCTAssertTrue(rendererSource.contains("StreamingMarkdownView("))
-        XCTAssertTrue(rendererSource.contains("isStreaming: true"))
-        XCTAssertFalse(rendererSource.contains("Document(parsing: source)"))
         XCTAssertTrue(blocksSource.contains("VStack(alignment: .leading"))
         XCTAssertFalse(blocksSource.contains("LazyVStack(alignment: .leading"))
     }

@@ -11,14 +11,18 @@ nonisolated enum MarkdownViewMode: String, CaseIterable, Sendable {
     static func stored(_ raw: String?) -> MarkdownViewMode { raw.flatMap(Self.init(rawValue:)) ?? .preview }
 }
 
-/// Markdown body：顶上一条切换，下面是预览（`MarkdownRenderer`）或源码（`CodeBody`，能改、自动保存）。
+/// 读文档里引用的图：给源码里的地址（原样），回文件的字节。只读同一台主机上的文件（`FilePreviewModel.loadMarkdownImage`）。
+typealias MarkdownImageLoader = @MainActor (String) async throws -> Data
+typealias MarkdownBufferImageLoader = @MainActor (String, FileBuffer) async throws -> Data
+
+/// Markdown body：顶上一条切换，下面是预览（`MarkdownDocument`，整篇画成一个 Metal 文档）或源码（`CodeBody`，能改、自动保存）。
 struct MarkdownBody: View {
     let buffer: FileBuffer
     var imageLoader: MarkdownImageLoader?
 
     /// 存的是 rawValue；旧值、坏值读出来是默认值，同 `MarkdownViewMode.stored`。
     @AppStorage(DefaultsKey.markdownViewMode) private var mode: MarkdownViewMode = .preview
-    @State private var jump: MarkdownJump?
+    @State private var control = MarkdownDocumentControl()
     @Environment(\.previewPaneClose) private var close
 
     var body: some View {
@@ -27,7 +31,7 @@ struct MarkdownBody: View {
                 MarkdownPathLabel(path: buffer.remotePath)
                 Spacer(minLength: 8)
                 if mode == .preview {
-                    MarkdownOutlineButton(source: buffer.text) { jump = MarkdownJump(blockIndex: $0) }
+                    MarkdownOutlineButton(control: control)
                 }
                 UDSegmented(selection: $mode, options: [
                     (value: MarkdownViewMode.preview, label: String(localized: "预览")),
@@ -43,8 +47,8 @@ struct MarkdownBody: View {
 
             switch mode {
             case .preview:
-                MarkdownRenderer(source: buffer.text, imageLoader: imageLoader, jump: jump)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                MarkdownDocument(source: buffer.text, documentID: buffer.id, style: .preview,
+                                 imageSource: imageLoader.map(MarkdownImageDecoder.source(loading:)), control: control)
             case .source:
                 CodeBody(buffer: buffer, language: "markdown")
             }
@@ -116,10 +120,9 @@ private struct MarkdownPathLabel: View {
     }
 }
 
-/// 顶栏右边、切换前面：大纲。点开列出顶层标题（`MarkdownOutline`），点哪个滚到哪。只在预览时出现。
+/// 顶栏右边、切换前面：大纲。点开列出顶层标题（`MarkdownOutline`，从核心读），点哪个滚到哪。只在预览时出现。
 private struct MarkdownOutlineButton: View {
-    let source: String
-    let onSelect: (Int) -> Void
+    let control: MarkdownDocumentControl
 
     @State private var isPresented = false
 
@@ -128,9 +131,9 @@ private struct MarkdownOutlineButton: View {
             .help(String(localized: "大纲"))
             .accessibilityLabel(Text("大纲"))
             .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                MarkdownOutlineList(entries: MarkdownOutline.entries(in: source)) { index in
+                MarkdownOutlineList(entries: control.outline) { index in
                     isPresented = false
-                    onSelect(index)
+                    control.scrollToHeading(index)
                 }
             }
     }
@@ -157,8 +160,8 @@ struct MarkdownOutlineList: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(entries, id: \.blockIndex) { entry in
-                            Button { onSelect(entry.blockIndex) } label: {
+                        ForEach(entries, id: \.index) { entry in
+                            Button { onSelect(entry.index) } label: {
                                 Text(verbatim: entry.title)
                                     .font(.system(size: 12.5,
                                                   weight: MarkdownOutline.indent(of: entry, in: entries) == 0
@@ -196,5 +199,19 @@ private struct MarkdownOutlineRowStyle: ButtonStyle {
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
+    }
+}
+
+extension MarkdownDocumentStyle {
+    /// 文件预览：正文 14、一栏最宽 780 居中（同会话记录），标题照写文档的比例（核心自己的）；底色、正文颜色同编辑器
+    /// （`EditorTheme.background`、`UD.text`），代码的底、表头叠到这个底色上。
+    static var preview: MarkdownDocumentStyle {
+        MarkdownDocumentStyle(
+            bodySize: .points(14), pagePadding: 28,
+            colors: Colors(text: NSColor(UD.text), secondary: NSColor(UD.text2), link: NSColor(UD.accent),
+                           codeBackground: NSColor(UD.inputBg), codeBorder: NSColor(UD.border),
+                           codeBlock: NSColor(UD.inputBg), rule: NSColor(UD.border), quoteBar: .tertiaryLabelColor,
+                           selection: .selectedTextBackgroundColor, selectionEdge: .controlAccentColor,
+                           find: .findHighlightColor, bubble: EditorTheme.background, surface: EditorTheme.background))
     }
 }

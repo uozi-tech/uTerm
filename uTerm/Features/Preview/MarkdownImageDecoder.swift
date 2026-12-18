@@ -2,6 +2,31 @@ import AppKit
 import WebKit
 
 enum MarkdownImageDecoder {
+    /// 文件预览里的图（`MarkdownDocument` 的图片来源）：照 `load` 读字节，再解码成核心要的位图。读不到、解不开为 nil
+    /// （核心画小方框）。
+    static func source(loading load: @escaping MarkdownImageLoader) -> MarkdownImageSource {
+        { address in
+            guard let data = try? await load(address) else { return nil }
+            return await picture(from: data)
+        }
+    }
+
+    /// 位图在后台解（声明的像素尺寸超过 `RemoteImageGuard` 的上限不解，长边缩到 4096 以内，动图只取第一帧）；
+    /// SVG 在无网络权限的 WebView 里按声明的尺寸拍快照（`decode`），页面上的大小取声明的尺寸。
+    @MainActor
+    static func picture(from data: Data) async -> MarkdownPicture? {
+        guard isSVG(data) else { return await bitmap(data) }
+        guard let image = await decode(data) else { return nil }
+        var rect = CGRect(origin: .zero, size: image.size)
+        guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        return MarkdownPicture(image: cgImage, size: image.size)
+    }
+
+    @concurrent
+    nonisolated private static func bitmap(_ data: Data) async -> MarkdownPicture? {
+        RemoteImageGuard.decode(data, maxPixelSize: 4096).map { MarkdownPicture(image: $0) }
+    }
+
     @MainActor
     static func decode(_ data: Data) async -> NSImage? {
         guard isSVG(data) else {

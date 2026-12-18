@@ -275,14 +275,12 @@ struct FilePreviewSessionBody: View {
         case .loaded(.image(let image)):
             FilePreviewImageView(image: image)
         case .loaded(.markdown(let text)):
-            ScrollView {
-                MStreamingMarkdown(text: text, isStreaming: false)
-                    .textSelection(.enabled)
-                    .padding(16)
-                    .environment(\.markdownImageLoader, { [controller] source in
-                        try await controller.markdownImage(source)
-                    })
-            }
+            MarkdownDocument(source: text, documentID: controller.path, style: .preview,
+                             imageSource: { [controller] address in
+                                 guard let image = try? await controller.markdownImage(address),
+                                       let cgImage = image.cgImage else { return nil }
+                                 return MarkdownPicture(image: cgImage)
+                             })
         case .loaded(.text(let text, let highlighted)):
             ScrollView([.vertical, .horizontal]) {
                 Group {

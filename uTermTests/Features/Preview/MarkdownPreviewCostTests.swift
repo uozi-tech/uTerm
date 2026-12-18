@@ -1,21 +1,21 @@
 import AppKit
-import Markdown
 import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 文件预览的 Markdown 渲染（`MarkdownRenderer` → `MarkdownBlocks`）的挂载 /
-/// 滚动成本探针。
+/// 文件预览的 Markdown（`MarkdownDocument` → `MarkdownDocumentView`，markdown-core 整篇画成一个 Metal 文档）的
+/// 打开 / 改字 / 滚动成本探针。
 ///
-/// 形态：外层一个 `ScrollView`，里面是 `VStack + ForEach(document.blockChildren)`
-/// —— **刻意非 lazy**：`1a0bd63d`「修复窗口缩放时的布局卡死」把这里的
-/// `LazyVStack` 换回了 `VStack`，`MarkdownRendererTests
-/// .testMarkdownPreviewCoalescesParsingAndUsesStableBlocks` 至今钉着这条。
-/// 所以这一处**不能**用「换懒栈」当处方，只能限制一次挂多少块。
+/// 规模来源：预览对 Markdown 文件只有 50MB 的字节上限（`FilePreviewModel.maxPreviewBytes`），块数没有上限。
+/// 真实档取一份 2000 行 README（≈600 块），极端档取 2MB（≈5 万块，含一张 200×6 的表）。
 ///
-/// 规模来源：预览对 Markdown 文件只有 50MB 的字节上限
-/// （`FilePreviewModel.maxPreviewBytes`），块数没有任何上限。真实档取一份
-/// 2000 行 README（≈600 块），极端档取 2MB（≈5 万块，含一张 200×6 的表）。
+/// 预算不比改前松（改前是 swift-markdown + SwiftUI 的 `MarkdownRenderer`，读数见 git 历史里这份文件）：
+/// - 改前真实档：分段挂载 330.3ms（解析 9.0ms），滚动帧 p50 6.294 / p95 7.323ms、超 8.33ms 0%；不分段挂载 596.6ms。
+/// - 改前极端档：分段解析 566.8ms + 挂载 887.8ms，只挂了前 800 块（后面要点「继续渲染」），滚动帧 p95 9.079ms、超预算 12%；
+///   不分段挂载 23943ms、内存 11.3GB。
+/// 改后打开就是整篇（核心只排看得见的那一屏，其余估高），没有「继续渲染」。2026-12-18 本机读数：
+/// - 真实档：打开 23.0ms、改一个字 1.0ms，滚轮事件 p95 0.170ms，画帧 p50 0.155 / p95 1.079ms，超 8.33ms 0%。
+/// - 极端档：打开 46.1ms、改一个字 3.2ms，滚轮事件 p95 0.168ms，画帧 p50 0.171 / p95 1.270ms，超 8.33ms 0.2%。
 @MainActor
 final class MarkdownPreviewCostTests: XCTestCase {
 
@@ -27,11 +27,6 @@ final class MarkdownPreviewCostTests: XCTestCase {
             window.orderOut(nil)
         }
         windows.removeAll()
-    }
-
-    private func closeWindows() async {
-        closeAllWindows()
-        try? await Task.sleep(for: .milliseconds(200))
     }
 
     private static let size = NSSize(width: 900, height: 700)
@@ -76,226 +71,108 @@ final class MarkdownPreviewCostTests: XCTestCase {
         return parts.joined(separator: "\n\n")
     }
 
-    // MARK: - 夹具
+    // MARK: - 量
 
-    private struct Fixture {
-        let window: ProbeWindow.Unconstrained
-        let host: NSHostingView<AnyView>
-        let scroll: NSScrollView
-        let document: NSView
-        let mountMS: Double
-        let parseMS: Double
-        let blocks: Int
+    struct Reading {
+        let arm: String
+        let chars: Int
+        /// 从挂上 SwiftUI 视图到第一屏画完（主线程，同步）。
+        let openMS: Double
+        /// 改中间一个字：交给核心 + 主线程上画的那一帧。
+        let updateMS: Double
+        /// 一次滚轮事件在主线程上的耗时，与画帧循环（另一条线程）每帧的耗时。
+        let eventP95: Double
+        let drawP50: Double
+        let drawP95: Double
+        let overBudget: Double
+        let pageHeight: CGFloat
     }
 
-    private func makeFixture(source: String, blockLimit: Int) throws -> Fixture {
-        let parseStart = CFAbsoluteTimeGetCurrent()
-        let parsed = Markdown.Document(parsing: source)
-        let blocks = Array(parsed.blockChildren).count
-        let parseMS = (CFAbsoluteTimeGetCurrent() - parseStart) * 1000
+    private func wheel(_ delta: Int) -> NSEvent {
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)!
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
+        return NSEvent(cgEvent: cg)!
+    }
 
+    private func measure(arm: String, source: String) async throws -> Reading {
         let size = Self.size
-        let root = AnyView(
-            MarkdownRenderer(source: source, initialBlockLimit: blockLimit)
-                .frame(width: size.width, height: size.height))
-        let host = NSHostingView(rootView: root)
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
-                                      styleMask: [.titled], contentView: host,
+        let control = MarkdownDocumentControl()
+        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
                                       key: true, placement: .transparentOnScreen)
         windows.append(window)
         ProbeWindow.isolateHostWindows(keeping: windows)
         window.appearance = NSAppearance(named: .aqua)
-        let start = CFAbsoluteTimeGetCurrent()
+
+        let start = CACurrentMediaTime()
+        let host = NSHostingView(rootView: MarkdownDocument(source: source, documentID: arm, style: .preview, control: control)
+            .frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
         host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        let mountMS = (CFAbsoluteTimeGetCurrent() - start) * 1000
-        let scroll = try XCTUnwrap(host.firstScrollView(), "MarkdownRenderer 里必须有 NSScrollView")
-        let documentView = try XCTUnwrap(scroll.documentView)
-        let unconstrained = try XCTUnwrap(window as? ProbeWindow.Unconstrained)
-        return Fixture(window: unconstrained, host: host, scroll: scroll,
-                       document: documentView, mountMS: mountMS, parseMS: parseMS,
-                       blocks: blocks)
-    }
+        window.displayIfNeeded()
+        let openMS = (CACurrentMediaTime() - start) * 1000
+        let view = try XCTUnwrap(control.view, "MarkdownDocument 里要有宿主视图")
+        XCTAssertNotNil(view.firstFrameTime, "挂上就画了第一屏")
+        try await Task.sleep(for: .milliseconds(300))
 
-    private func viewCount(in root: NSView) -> Int {
-        var n = 0
-        func walk(_ v: NSView) { n += 1; for s in v.subviews { walk(s) } }
-        walk(root)
-        return n
-    }
+        // 改中间一个字（「编辑」那一面打了一个字）：核心只重排变了的那一块。
+        let middle = source.index(source.startIndex, offsetBy: source.count / 2)
+        let edited = source.replacingCharacters(in: middle..<middle, with: "字")
+        let editStart = CACurrentMediaTime()
+        view.setMarkdown(edited, isNewDocument: false, scrollsToEnd: false)
+        let updateMS = (CACurrentMediaTime() - editStart) * 1000
+        try await Task.sleep(for: .milliseconds(200))
 
-    private func classHistogram(in root: NSView) -> String {
-        var counts: [String: Int] = [:]
-        func walk(_ v: NSView) {
-            counts[String(describing: type(of: v)), default: 0] += 1
-            for s in v.subviews { walk(s) }
-        }
-        walk(root)
-        return counts.sorted { $0.value > $1.value }.prefix(6)
-            .map { "\($0.key)×\($0.value)" }.joined(separator: "  ")
-    }
-
-    struct Reading {
-        let arm: String
-        let blocks: Int
-        let chars: Int
-        let parseMS: Double
-        let mountMS: Double
-        let beats: Int
-        let frameP50: Double
-        let frameP95: Double
-        let overBudget: Double
-        let hitP50: Double
-        let views: Int
-        let documentHeight: CGFloat
-        let scrollableHeight: CGFloat
-    }
-
-    private func measure(arm: String, source: String, blockLimit: Int) async throws -> Reading {
-        let fixture = try makeFixture(source: source, blockLimit: blockLimit)
-        XCTAssertTrue(ProbeWindow.blindsRealMouse(fixture.window),
-                      "透明屏内档必须谎报鼠标位置")
-        let scroll = fixture.scroll
-        let document = fixture.document
-        let host = fixture.host
-        let viewport = scroll.contentSize.height
-        let maxOffset = max(0, document.frame.height - viewport)
-        let amplitude = min(maxOffset, viewport * 3)
-
-        func scrollTo(_ y: CGFloat) {
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(maxOffset, max(0, y))))
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-        func layout() { host.layoutSubtreeIfNeeded(); host.displayIfNeeded() }
-
-        var visited: CGFloat = 0
-        while visited < amplitude {
-            scrollTo(visited)
-            layout()
-            try await Task.sleep(for: .milliseconds(8))
-            visited += viewport * 0.8
-        }
-        scrollTo(0)
-        layout()
-        try await Task.sleep(for: .milliseconds(120))
-
-        let heartbeatStart = Date()
-        var beats = 0
-        while Date().timeIntervalSince(heartbeatStart) < 3 {
-            try await Task.sleep(for: .milliseconds(8))
-            let wave = 0.5 * (1 - cos(Double(beats % 80) / 80 * 2 * .pi))
-            scrollTo(amplitude * wave)
-            beats += 1
-        }
-
-        var frames: [Double] = []
-        for step in 0..<200 {
-            let wave = 0.5 * (1 - cos(Double(step % 80) / 80 * 2 * .pi))
-            let start = CFAbsoluteTimeGetCurrent()
-            scrollTo(amplitude * wave)
-            layout()
-            frames.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+        // 滚：往下 150 个事件、再往上 150 个，真用户 8ms 一个（120Hz）。
+        let scroll = try XCTUnwrap(host.firstScrollView())
+        _ = view.takeDrawDurations()
+        var events: [Double] = []
+        for step in 0..<300 {
+            let eventStart = CACurrentMediaTime()
+            scroll.scrollWheel(with: wheel(step < 150 ? -40 : 40))
+            events.append((CACurrentMediaTime() - eventStart) * 1000)
             try await Task.sleep(for: .milliseconds(8))
         }
-
-        var hits: [Double] = []
-        for fraction in [0.02, 0.5, 0.98] {
-            scrollTo(amplitude * fraction)
-            layout()
-            try await Task.sleep(for: .milliseconds(120))
-            for i in 0..<100 {
-                let point = NSPoint(x: CGFloat(40 + (i % 9) * 60), y: CGFloat(40 + (i % 11) * 50))
-                let start = CFAbsoluteTimeGetCurrent()
-                _ = host.hitTest(point)
-                hits.append((CFAbsoluteTimeGetCurrent() - start) * 1_000_000)
-            }
-        }
-
-        let reading = Reading(arm: arm,
-                              blocks: fixture.blocks,
-                              chars: source.count,
-                              parseMS: fixture.parseMS,
-                              mountMS: fixture.mountMS,
-                              beats: beats,
-                              frameP50: ProbeMetrics.percentile(frames, 0.5),
-                              frameP95: ProbeMetrics.percentile(frames, 0.95),
-                              overBudget: Double(frames.filter { $0 > 8.33 }.count)
-                                  / Double(frames.count) * 100,
-                              hitP50: ProbeMetrics.percentile(hits, 0.5),
-                              views: viewCount(in: host),
-                              documentHeight: document.frame.height,
-                              scrollableHeight: maxOffset)
+        try await Task.sleep(for: .milliseconds(100))
+        let draws = view.takeDrawDurations()
+        let reading = Reading(arm: arm, chars: source.count, openMS: openMS, updateMS: updateMS,
+                              eventP95: ProbeMetrics.percentile(events, 0.95),
+                              drawP50: ProbeMetrics.percentile(draws, 0.5), drawP95: ProbeMetrics.percentile(draws, 0.95),
+                              overBudget: Double((events + draws).filter { $0 > 8.33 }.count) / Double(max(events.count + draws.count, 1)) * 100,
+                              pageHeight: view.pageFrame.height)
         print(String(format: """
-            [md-preview] arm=%@ blocks=%d chars=%d parse=%.1fms mount=%.1fms beats=%d/375 \
-            frame-p50=%.3fms frame-p95=%.3fms over-8.33=%.1f%% hit-p50=%.1fus views=%d \
-            doc-h=%.0f scrollable=%.0f cpu=%.2fs rss=%.1fMB
+            [md-preview] arm=%@ chars=%d open=%.1fms update=%.1fms event-p95=%.3fms draws=%d draw-p50=%.3fms \
+            draw-p95=%.3fms over-8.33=%.1f%% page-h=%.0f rss=%.1fMB
             """,
-            reading.arm, reading.blocks, reading.chars, reading.parseMS, reading.mountMS,
-            reading.beats, reading.frameP50, reading.frameP95, reading.overBudget,
-            reading.hitP50, reading.views, reading.documentHeight, reading.scrollableHeight,
-            ProbeMetrics.threadCPUSeconds(), ProbeMetrics.footprintMB()))
-        print("[md-preview-views] arm=\(arm) \(classHistogram(in: host))")
-        await closeWindows()
+            reading.arm, reading.chars, reading.openMS, reading.updateMS, reading.eventP95, draws.count,
+            reading.drawP50, reading.drawP95, reading.overBudget, reading.pageHeight, ProbeMetrics.footprintMB()))
+        closeAllWindows()
+        try await Task.sleep(for: .milliseconds(200))
         return reading
     }
 
     // MARK: - 用例
 
-    /// 真实档：2000 行 README。两臂 —— 不分段（改前）vs 分段（改后）。
-    /// 真实档的块数本来就在一段之内，两臂应当读数相同；这一条钉的是
-    /// 「分段不能让常规文件变慢」。
+    /// 真实档：2000 行 README。
     func testRealisticReadmeCost() async throws {
         defer { closeAllWindows() }
         let source = Self.document(blocks: 600)
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).count
-        print("[md-preview-scale] realistic lines=\(lines) chars=\(source.count)")
-        let unchunked = try await measure(arm: "unchunked-600", source: source,
-                                          blockLimit: Int.max)
-        let chunked = try await measure(arm: "chunked-600", source: source,
-                                        blockLimit: MarkdownBlockWindow.defaultLimit)
-        XCTAssertEqual(unchunked.blocks, chunked.blocks, "两臂必须解析出同样多的块")
-        XCTAssertGreaterThan(unchunked.scrollableHeight, 0, "600 块必须超过一屏")
-        print(String(format: "[md-preview-ratio] realistic chunked/unchunked mount=%.2f "
-                     + "beats=%.2f p50=%.2f views=%.2f",
-                     chunked.mountMS / max(unchunked.mountMS, 0.001),
-                     Double(chunked.beats) / Double(max(unchunked.beats, 1)),
-                     chunked.frameP50 / max(unchunked.frameP50, 0.001),
-                     Double(chunked.views) / Double(max(unchunked.views, 1))))
+        let reading = try await measure(arm: "metal-600", source: source)
+        XCTAssertGreaterThan(reading.pageHeight, Self.size.height, "600 块必须超过一屏")
+        XCTAssertLessThan(reading.openMS, 330, "打开不能比改前（分段挂载 330ms）慢")
+        XCTAssertLessThan(reading.updateMS, 100, "改一个字不能比改前的重解析节流（100ms）慢")
+        XCTAssertEqual(reading.overBudget, 0, accuracy: 1, "滚动不能比改前（超 8.33ms 0%）差")
     }
 
-    /// 极端档：2MB / ≈5 万块，末尾一张 200×6 的表。
+    /// 极端档：2MB / ≈5 万块，末尾一张 200×6 的表。改前只挂得动前 800 块。
     func testExtremeDocumentCost() async throws {
         defer { closeAllWindows() }
         let source = Self.extremeSource()
-        let chunked = try await measure(arm: "chunked-extreme", source: source,
-                                        blockLimit: MarkdownBlockWindow.defaultLimit)
-        let unchunked = try await measure(arm: "unchunked-extreme", source: source,
-                                          blockLimit: Int.max)
-        print(String(format: "[md-preview-ratio] extreme chunked/unchunked mount=%.2f "
-                     + "beats=%.2f p50=%.2f p95=%.2f views=%.2f doc-h=%.2f",
-                     chunked.mountMS / max(unchunked.mountMS, 0.001),
-                     Double(chunked.beats) / Double(max(unchunked.beats, 1)),
-                     chunked.frameP50 / max(unchunked.frameP50, 0.001),
-                     chunked.frameP95 / max(unchunked.frameP95, 0.001),
-                     Double(chunked.views) / Double(max(unchunked.views, 1)),
-                     Double(chunked.documentHeight) / Double(max(unchunked.documentHeight, 1))))
-        // 结构判据：分段臂挂载的文档必须显著短于不分段臂 —— 段真的钳住了挂载量。
-        XCTAssertLessThan(chunked.documentHeight, unchunked.documentHeight * 0.5,
-                          "分段臂的文档高度必须显著低于不分段臂："
-                          + "\(chunked.documentHeight) vs \(unchunked.documentHeight)")
-        // 结构判据：两臂的 NSView 数都不随块数走（Markdown 块渲染成 `Text`，
-        //   不产生平台视图）—— 所以 NSView 在这一处**不是**有效的成本尺，
-        //   真正的账在文档高度 / 布局树规模上。分段臂只多出一个「继续渲染」的
-        //   按钮壳，允许 ±4。
-        XCTAssertLessThanOrEqual(abs(chunked.views - unchunked.views), 4,
-                                 "Markdown 块不产生平台视图，两臂 NSView 应当基本相等："
-                                 + "\(chunked.views) vs \(unchunked.views)")
-        // 结构判据：不分段臂的极端档必须真的超预算（否则上面那条是空断言）。
-        XCTAssertGreaterThan(unchunked.overBudget, 50,
-                             "不分段臂的极端档必须真的超预算：\(unchunked.overBudget)%")
-        XCTAssertLessThan(chunked.overBudget, unchunked.overBudget,
-                          "分段臂的超预算帧必须少于不分段臂")
+        let reading = try await measure(arm: "metal-extreme", source: source)
+        XCTAssertLessThan(reading.openMS, 888, "打开整篇不能比改前挂前 800 块（887.8ms）慢")
+        XCTAssertLessThan(reading.updateMS, 888, "改一个字不能比改前重新挂载慢")
+        XCTAssertLessThanOrEqual(reading.overBudget, 12, "滚动不能比改前（超预算 12%）差")
     }
 
     static func extremeSource() -> String {
@@ -305,15 +182,5 @@ final class MarkdownPreviewCostTests: XCTestCase {
             source += "\n\n" + document(blocks: 200)
         }
         return source
-    }
-
-    /// `isStreaming` 在预览皮肤下是不是真的什么都不改：`.preview` 的
-    /// `usesChatCodeBlock == false`，`MarkdownBlocks` 只把这个标志传给
-    /// `ChatCodeBlock`，而预览根本不走那条分支。量不出问题就别改（guide §二）。
-    func testStreamingFlagIsInertForPreviewSkin() {
-        XCTAssertFalse(MarkdownStyle.preview.usesChatCodeBlock,
-                       "预览皮肤走纯等宽块，不走 ChatCodeBlock —— "
-                       + "isStreaming 因此对预览的渲染结果没有影响")
-        XCTAssertTrue(MarkdownStyle.chat.usesChatCodeBlock)
     }
 }

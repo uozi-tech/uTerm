@@ -3,10 +3,10 @@ import Markdown
 import SwiftUI
 import UDesignKit
 
-// `MarkdownBlocks`（两端共用）在 Mac 上的那一半：预设、代码块、图片。iOS 的在 `MAgentMarkdown.swift`。
+// `MarkdownBlocks`（两端共用）在 Mac 上的那一半：预设、代码块、整段一张图的卡片。iOS 的在 `MAgentMarkdown.swift`。
 
 extension MarkdownStyle {
-    /// 文件预览：跟随外观，字号由外面给。
+    /// 聊天皮肤的底（`.chat` 从它改）：跟随外观，字号由外面给。文件预览已经不用它（Metal，`MarkdownDocumentStyle.preview`）。
     static let preview = MarkdownStyle(
         textPrimary: UD.text,
         textSecondary: UD.text2,
@@ -109,76 +109,21 @@ struct MarkdownCodeBlockView: View {
     }
 }
 
-/// 一张图：读字节、解码成 `NSImage`。读不到在原地说明原因（预览里看得到哪张图坏了）。
+/// 整段只有一张图（聊天里）：聊天不读图，画一张卡说明「图片预览不可用」，带着图的地址。替代文字不画成看得见的说明
+/// （留给读屏，见 `MarkdownImageCaptionTests`）。包着网址链接的，点卡打开（`MDImageLink`）。
 struct MarkdownImageBlockView: View {
     let image: Markdown.Image
     let style: MarkdownStyle
-    var imageLoader: MarkdownImageLoader?
     /// 包着这张图的链接：点图打开（只认网址，见 `MDImageLink`）。
     var link: String? = nil
-    /// 和别的图排在一行时限的宽度（行布局按理想尺寸排）；nil = 单独一张，铺满可用宽度为止。
-    var maxWidthInRow: CGFloat? = nil
-
-    @State private var phase: Phase = .idle
 
     var body: some View {
-        // Alt text is preserved for accessibility instead of rendered as a
-        // visible gray caption (see MarkdownImageCaptionTests).
-        content
-            .accessibilityLabel(accessibilityLabel)
-            .frame(maxWidth: maxWidthInRow == nil ? .infinity : nil, alignment: .leading)
-            .modifier(MDImageLink(link: link))
-            .task(id: source) {
-                await load()
-            }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch phase {
-        case .idle, .loading:
-            if maxWidthInRow == nil {
-                loadingView
-            } else {
-                ProgressView().controlSize(.small).frame(width: 44, height: 44)
-            }
-        case .loaded(let image):
-            MDLoadedImageView(image: image, style: style, maxWidthInRow: maxWidthInRow)
-        case .failed(let message):
-            if maxWidthInRow == nil {
-                failureView(message)
-            } else {
-                // 一行里的小图（多半是徽章）读不到：只留图标和替代文字，原因在悬停提示里。
-                Label(accessibilityLabel, systemImage: "photo")
-                    .font(UD.caption)
-                    .foregroundStyle(style.textMuted)
-                    .help(message)
-            }
-        }
-    }
-
-    private var loadingView: some View {
-        RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-            .fill(style.bgRaised)
-            .frame(maxWidth: .infinity, minHeight: 120)
-            .overlay {
-                VStack(spacing: 8) {
-                    UDIndeterminateBar()
-                        .frame(width: 120)
-                    Text("正在加载图片…")
-                        .font(UD.caption)
-                        .foregroundStyle(style.textMuted)
-                }
-            }
-    }
-
-    private func failureView(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "photo.badge.exclamationmark")
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(style.textMuted)
             VStack(alignment: .leading, spacing: 4) {
-                Text(message)
+                Text(source.isEmpty ? String(localized: "图片地址为空") : String(localized: "图片预览不可用"))
                     .font(UD.caption)
                     .foregroundStyle(style.textSecondary)
                 Text(source)
@@ -194,6 +139,8 @@ struct MarkdownImageBlockView: View {
         .background(style.bgRaised)
         .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous).stroke(style.border, lineWidth: 0.5) }
+        .accessibilityLabel(accessibilityLabel)
+        .modifier(MDImageLink(link: link))
     }
 
     private var source: String {
@@ -203,54 +150,5 @@ struct MarkdownImageBlockView: View {
     /// 无障碍标签：优先用图片的 alt 文本，缺失时回落到图片地址。
     private var accessibilityLabel: String {
         image.plainText.isEmpty ? source : image.plainText
-    }
-
-    @MainActor
-    private func load() async {
-        guard !source.isEmpty else {
-            phase = .failed(String(localized: "图片地址为空"))
-            return
-        }
-        guard let imageLoader else {
-            phase = .failed(String(localized: "图片预览不可用"))
-            return
-        }
-
-        phase = .loading
-        do {
-            let data = try await imageLoader(source)
-            guard let loaded = await MarkdownImageDecoder.decode(data) else {
-                phase = .failed(String(localized: "无法解码图片"))
-                return
-            }
-            phase = .loaded(loaded)
-        } catch {
-            phase = .failed(String(localized: "图片加载失败：\(FriendlyError.describe(error))"))
-        }
-    }
-
-    private enum Phase {
-        case idle
-        case loading
-        case loaded(NSImage)
-        case failed(String)
-    }
-}
-
-private struct MDLoadedImageView: View {
-    let image: NSImage
-    let style: MarkdownStyle
-    var maxWidthInRow: CGFloat? = nil
-
-    var body: some View {
-        MDFittedImageLayout(intrinsic: image.size, maxWidth: maxWidthInRow) {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-        }
-        .background(style.bgRaised)
-        .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous).stroke(style.border, lineWidth: 0.5) }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

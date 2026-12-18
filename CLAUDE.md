@@ -28,9 +28,12 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
 - `vendor/kcp`：上游 `skywind3000/kcp` 2.1.1，纯 C 的可靠重传（公网直连上跑控制消息和终端，视频不走它），MIT，代码未改。vendor 的原因同上。两端版本不同可能不兼容，升级算协议变更，见 `vendor/kcp/UTERM-PATCHES.md`。
 - `vendor/uterm-zstd`：上游 `facebook/zstd` v1.5.7，**只有解压部分**（`lib/common` + `lib/decompress` 里解压用的 9 个 `.c` 与头文件，arm64 代码段约 63 KB），BSD，代码未改（`MANIFEST.sha256` 逐个核对）。vendor 的原因：Codex CLI 把 7 天没动过的会话记录压成 `.jsonl.zst`，「历史会话」要在 App 里解开，Apple 的 Compression 框架没有 zstd，依赖闭包里也没有。手写 `Package.swift`（product `CZstd`）接进两个 App。升级见 `vendor/uterm-zstd/UTERM-PATCHES.md`。目录不能叫 `zstd`（与 uTable 的远程 `facebook/zstd` 包身份冲突，`uozi.xcworkspace` 解析失败）。
 - `vendor/markdown-core`：上游 `pluk-inc/markdown-preview`（MIT）的 `markdown-core/` 子目录，钉在 `137c73c7`（2026-12-11）：Odin 写的
-  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。两端 Code 标签页的会话记录都整份画成一个 Metal 文档
-  （SwiftUI 那一层与协调器共用，`AgentTranscriptMetalMessages`；宿主视图两端各一个同名的 `AgentTranscriptMetalView`：Mac 在
-  `uTerm/…/Views/AgentTranscriptMetalView.swift`，iOS 在 `uTermMobile/Screens/Workspace/AgentTranscriptMetalView+iOS.swift`）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
+  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。两端 Code 标签页的会话记录、Markdown 文件预览都整篇画成一个 Metal 文档。
+  通用的宿主视图只有一个名字 `MarkdownDocumentView`，两端各一份、接口相同（Mac `uTerm/Features/Markdown/MarkdownDocumentView.swift`，
+  mac-only；iOS `uTermMobile/Screens/Markdown/MarkdownDocumentView+iOS.swift`），画帧循环、样式（`MarkdownDocumentStyle`，含代码高亮）、
+  图片（`MarkdownDocumentImages`）、核心调用（`MarkdownCoreHandle`）、大纲（`MarkdownOutline`）两端共用，都在 `uTerm/Features/Markdown/`；
+  **别再复制一份宿主**，用处不同的东西（行内图、读屏分项、跟着末尾）经它的配置接。会话记录是它的一层子类 `AgentTranscriptMetalView`
+  （两端共用）加 SwiftUI 那一层 `AgentTranscriptMetalMessages`；文件预览是 `MarkdownDocument`（SwiftUI 那一层，两端共用）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
   `pkg/ratex/lib/libmdcore_math.a` 照上游原样带着（双架构，编时只取 arm64）。**二进制不进版本库**：`make mdcore`（`scripts/fetch-mdcore.sh`，
   自测 `scripts/fetch-mdcore.test.sh`）按 `vendor/markdown-core/MDCORE.lock` 从 `UTERM_MDCORE_ARTIFACTS` 取 zip、核 sha256、解到
   `Packages/MarkdownCore/BinaryTarget/MDCore.xcframework`；取不到 zip、或源码和出 zip 时的不一样（清单的 `source_sha256`）就用 Odin 现编
@@ -213,7 +216,7 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
   钥匙串仍在主线程同步读（会话屏障要求同步创建）。
   记录与控制台聊天里的 Markdown（`AgentTranscriptMarkdown`）：Mac 上连着的文字块排进一个文本视图，选中能跨段落、
   列表项（`MarkdownSelectableBlocks`，只 Mac；文本视图要放在叠加层里，原因见 `docs/scroll-perf-findings.md`
-  「懒栈的行里放 AppKit 视图」），iOS 还是一块一个 `Text`（`MarkdownBlocks`）。文件预览、流式的侧栏对话两端都是 `MarkdownBlocks`。
+  「懒栈的行里放 AppKit 视图」），iOS 还是一块一个 `Text`（`MarkdownBlocks`）。流式的侧栏对话两端都是 `MarkdownBlocks`；文件预览两端都是 Metal（`MarkdownDocument`）。
   终端换引擎之后：输出泵、影子终端、镜像快照、程序状态是两端同一份。还分开的是
   **surface 什么时候吃字节**——Mac 的 surface 建好后不销毁，切走标签也照吃；iOS 只在 App 在前台且 surface 报出了和视图一致的
   网格时吃，隐藏 60 秒放掉 surface、露出来重建再回放（`SurfaceGridGate`）；Mac 对应的是 `surfaceGrid` + `holdsGridReports`。

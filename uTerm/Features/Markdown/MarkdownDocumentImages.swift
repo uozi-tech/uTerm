@@ -13,6 +13,21 @@ nonisolated struct MarkdownPicture: @unchecked Sendable {
     }
 }
 
+/// 文档里的图在页面上多大：不放大；高不超过 `maxPreviewHeight`（按比例缩），宽不超过给的宽度（核心自己再按一栏缩）。
+nonisolated enum MarkdownImageLayout {
+    static let maxPreviewHeight: CGFloat = 520
+
+    static func displaySize(intrinsic: CGSize, availableWidth: CGFloat, maxHeight: CGFloat = maxPreviewHeight) -> CGSize {
+        guard intrinsic.width.isFinite, intrinsic.height.isFinite, intrinsic.width > 0, intrinsic.height > 0 else {
+            return .zero
+        }
+        let widthLimit = availableWidth.isFinite && availableWidth > 0 ? availableWidth : intrinsic.width
+        let heightLimit = maxHeight.isFinite && maxHeight > 0 ? maxHeight : intrinsic.height
+        let scale = min(1, widthLimit / intrinsic.width, heightLimit / intrinsic.height)
+        return CGSize(width: (intrinsic.width * scale).rounded(.down), height: (intrinsic.height * scale).rounded(.down))
+    }
+}
+
 /// 文档里的图从哪来：给源码里的地址（原样，`pic.png`、`../a/b.jpg`），回一张图；nil = 没有（读不到、不让读、解不开），
 /// 核心在那里画一个小方框。读、解码由来源自己在后台做；宿主只按核心要的尺寸缩成像素交给它。
 typealias MarkdownImageSource = @MainActor (String) async -> MarkdownPicture?
@@ -133,7 +148,7 @@ final class MarkdownDocumentImages {
             }
             if pixelWidth <= 0 || pixelHeight <= 0 {
                 if let picture = pictures[address] {
-                    sizes.append((address, picture.size, picture.image.width))
+                    sizes.append((address, Self.pageSize(of: picture), picture.image.width))
                 } else if source == nil || missing.contains(address) {
                     sizes.append((address, .zero, 0))
                 } else {
@@ -147,6 +162,11 @@ final class MarkdownDocumentImages {
         guard !sizes.isEmpty else { return false }
         giveSizes(sizes)
         return true
+    }
+
+    /// 交给核心的大小：图自己的大小，太高的按比例缩到 `MarkdownImageLayout.maxPreviewHeight`（宽由核心按一栏缩）。
+    private static func pageSize(of picture: MarkdownPicture) -> CGSize {
+        MarkdownImageLayout.displaySize(intrinsic: picture.size, availableWidth: .infinity)
     }
 
     private func giveSizes(_ sizes: [(address: String, size: CGSize, pixelsWide: Int)]) {
@@ -170,7 +190,7 @@ final class MarkdownDocumentImages {
             loading.remove(address)
             if let picture, picture.size.width > 0, picture.size.height > 0 {
                 pictures[address] = picture
-                giveSizes([(address, picture.size, picture.image.width)])
+                giveSizes([(address, Self.pageSize(of: picture), picture.image.width)])
             } else {
                 missing.insert(address)
                 giveSizes([(address, .zero, 0)])
