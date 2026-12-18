@@ -1353,6 +1353,11 @@ extension RemoteHostConnection {
                                                   stillChroma444: chroma444 && sidecar,
                                                   frameRate: negotiatedFrameRate,
                                                   preferRawBGRA: rdmaZeroCodec)
+        let buttonLookup = environment.windowTitleButtons
+        var titleButtons: (@Sendable () -> [CGRect]?)?
+        if let id = display.windowID {
+            titleButtons = { buttonLookup(id) }
+        }
         let streamer = RemoteDesktopStreamer(
             link: link, channel: channel, codec: request.codec, width: size.width, height: size.height, display: display,
             sidecarRefine: sidecar, chroma444: chroma444, fullFrameRate: captureOptions.frameRate,
@@ -1363,6 +1368,7 @@ extension RemoteHostConnection {
             cursorLocation: pointerLocation,
             clipboard: canControl && peerTakesClipboard ? environment.clipboard : nil,
             humanInput: server.humanInput, sendsPopups: request.popupOverlay == true,
+            windowButtons: titleButtons,
             onFirstInput: { [weak self] in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {

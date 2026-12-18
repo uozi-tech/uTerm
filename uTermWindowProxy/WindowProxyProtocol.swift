@@ -168,6 +168,8 @@ nonisolated enum WindowProxyWire {
         var live: Bool? = nil
         /// 远端窗口全屏了：本机的窗口跟着铺满屏幕。
         var fullScreen: Bool? = nil
+        /// 远端窗口自己的红绿灯（点，相对窗口左上角；每个 x、y、宽、高）。本机的红绿灯叠在上面。
+        var buttons: [Double]? = nil
     }
 
     struct Cursor: Codable, Equatable, Sendable {

@@ -233,6 +233,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private let source: any RemoteDesktopFrameSource
     /// 主控端会把伸出窗口的菜单另画一层。
     private let sendsPopups: Bool
+    /// 读窗口红绿灯的位置（辅助功能接口，慢，放后台队列）。只给独立窗口的主控端读。
+    private let windowButtons: (@Sendable () -> [CGRect]?)?
+    private var knownButtons: [CGRect]?
+    private var isReadingButtons = false
     private let injector: (any RemoteDesktopInputSink)?
     private let cursorLocation: (@Sendable () -> CGPoint?)?
     /// 有它才把 Mac 上新拷贝的文字回传手机：手机认得 `desktopClipboard`、且这条流能控制时才给。
@@ -425,6 +429,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
          injector: (any RemoteDesktopInputSink)?, cursorLocation: (@Sendable () -> CGPoint?)?,
          clipboard: (any RemoteDesktopClipboardSource)? = nil,
          humanInput: RemoteHumanInputClock? = nil, sendsPopups: Bool = false,
+         windowButtons: (@Sendable () -> [CGRect]?)? = nil,
          onFirstInput: @escaping @Sendable () -> Void, onSourceStopped: @escaping @Sendable (Error?) -> Void) {
         self.link = link
         self.channel = channel
@@ -442,6 +447,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.rdma = rdma
         self.source = source
         self.sendsPopups = sendsPopups
+        self.windowButtons = sendsPopups ? windowButtons : nil
         self.injector = injector
         self.cursorLocation = cursorLocation
         self.clipboard = clipboard
@@ -529,6 +535,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 }
             )
             self.isLive = true
+            self.refreshWindowButtons()
             self.sendGeometryIfNeeded()
             self.startCursorTimer()
             if let frame = self.lastFrame {
@@ -2036,7 +2043,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     }
 
     /// 发一份几何，带上视频帧此刻的像素尺寸（原地换过尺寸之后主控端要靠它知道）。
-    private func sendGeometry(_ geometry: RemoteDesktopFrameGeometry) {
+    private func sendGeometry(_ geometry: RemoteDesktopFrameGeometry, refreshesButtons: Bool = true) {
         sentGeometry = geometry
         var update = geometry.update
         update.streamWidth = width
@@ -2044,7 +2051,29 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         if display.windowID != nil, RemoteDesktopWindows.fillsScreen(geometry.bounds, screen: CGDisplayBounds(display.id)) {
             update.fullScreen = true
         }
+        if let knownButtons, knownButtons.count == 3 {
+            update.windowButtons = knownButtons.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
+        }
         link.sendOnQueue(RemoteMessage(.desktopGeometry, channel: channel, payload: RemoteJSON.encode(update)))
+        if refreshesButtons { refreshWindowButtons() }
+    }
+
+    /// 重新读一次红绿灯的位置，变了就补发一份几何。窗口换了大小、换了标题栏样式（进出全屏）位置会变。在连接队列上。
+    private func refreshWindowButtons() {
+        guard let windowButtons, !isReadingButtons, !isStopped else { return }
+        isReadingButtons = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let frames = windowButtons()
+            guard let self else { return }
+            self.link.queue.async {
+                self.isReadingButtons = false
+                guard !self.isStopped, frames != self.knownButtons else { return }
+                self.knownButtons = frames
+                AppLogger.info("远程桌面：窗口红绿灯位置 \(frames.map { $0.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }.joined(separator: " ") } ?? "读不到")",
+                               category: RemoteLog.category)
+                if self.isLive { self.sendGeometry(self.sentGeometry ?? .whole(self.targetBounds), refreshesButtons: false) }
+            }
+        }
     }
 
     // MARK: - 原地换尺寸

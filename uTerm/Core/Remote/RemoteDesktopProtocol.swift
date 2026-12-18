@@ -367,6 +367,14 @@ nonisolated struct RemoteDesktopGeometryUpdate: Codable, Equatable, Sendable {
     var contentY: Double? = nil
     /// 窗口此刻占满了它所在的整块屏（全屏）。不是时省略。主控端的独立窗口跟着全屏。
     var fullScreen: Bool? = nil
+    /// 窗口自己的关闭 / 最小化 / 缩放按钮在哪儿（点，相对窗口左上角；每个按钮 x、y、宽、高，共 12 个数）。
+    /// 主控端的独立窗口把自己的红绿灯正好叠在上面。读不到、没有这三个按钮时省略。
+    var windowButtons: [Double]? = nil
+
+    var buttonFrames: [CGRect] {
+        guard let values = windowButtons, values.count == 12, values.allSatisfy({ $0.isFinite && abs($0) < 100_000 }) else { return [] }
+        return stride(from: 0, to: 12, by: 4).map { CGRect(x: values[$0], y: values[$0 + 1], width: values[$0 + 2], height: values[$0 + 3]) }
+    }
 }
 
 /// 一块显示器的简介：给主控端的「切换显示器」菜单用。

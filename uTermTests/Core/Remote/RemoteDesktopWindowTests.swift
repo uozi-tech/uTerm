@@ -971,6 +971,40 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(planner.isAttached, [:], "编号会被别的窗口用上")
     }
 
+    // MARK: 红绿灯
+
+    /// 独立窗口把自己的红绿灯正好叠在远端窗口的那三个上（2026-12-18 user：盖一块底色不够沉浸）。
+    func test_independent_window_learns_where_the_remote_traffic_lights_are() async throws {
+        let buttons = [CGRect(x: 20, y: 19, width: 14, height: 16), CGRect(x: 40, y: 19, width: 14, height: 16),
+                       CGRect(x: 60, y: 19, width: 14, height: 16)]
+        let mac = FakeDesktopMac()
+        mac.windowButtons = buttons
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "设置", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+        let session = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        session.onPopupOverlay = { _ in }
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        let arrived = await waitUntil { session.windowButtons == buttons }
+        XCTAssertTrue(arrived, "\(session.windowButtons)")
+
+        let plain = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        defer { plain.stop() }
+        await plain.start()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(plain.windowButtons, [], "手机、内嵌窗口不用，不去读")
+    }
+
+    func test_garbled_button_frames_are_ignored() {
+        var update = RemoteDesktopFrameGeometry.whole(CGRect(x: 0, y: 0, width: 10, height: 10)).update
+        update.windowButtons = [1, 2, 3]
+        XCTAssertEqual(update.buttonFrames, [])
+        update.windowButtons = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, .infinity]
+        XCTAssertEqual(update.buttonFrames, [])
+    }
+
     // MARK: 全屏
 
     /// 窗口进、出全屏的那半秒里系统的窗口表里查不到它（2026-12-18 探针：约 0.5 秒），不能当成关了。
@@ -1243,6 +1277,12 @@ final class RemoteDesktopWindowTests: XCTestCase {
     private func makeRig(features: [String] = RemoteConstants.localFeatures)
         async throws -> (RemoteHostServer, FakeDesktopMac, RemoteMacClient) {
         let mac = FakeDesktopMac()
+        let (server, client) = try await makeRig(features: features, mac: mac)
+        return (server, mac, client)
+    }
+
+    private func makeRig(features: [String] = RemoteConstants.localFeatures, mac: FakeDesktopMac)
+        async throws -> (RemoteHostServer, RemoteMacClient) {
         let server = RemoteHostServer(registry: TerminalSessionRegistry(),
                                       identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                       localName: "测试 Mac", localID: UUID(), advertises: false,
@@ -1259,6 +1299,6 @@ final class RemoteDesktopWindowTests: XCTestCase {
                                      identity: phoneIdentity)
         await client.connect()
         XCTAssertEqual(client.state, .connected)
-        return (server, mac, client)
+        return (server, client)
     }
 }

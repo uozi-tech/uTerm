@@ -285,6 +285,28 @@ nonisolated enum RemoteDesktopWindows {
         }
     }
 
+    // MARK: - 红绿灯
+
+    /// 窗口的关闭 / 最小化 / 缩放按钮（点，相对窗口左上角）。读不到、缺哪个都返回 nil。同步等辅助功能接口，别在主线程、连接队列上调。
+    static func titleButtons(id: UInt32) -> [CGRect]? {
+        guard let entry = entry(id: id), entry.pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(entry.pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success, let windows = raw as? [AXUIElement],
+              let window = windows.first(where: { frame(of: $0).map { matches($0, entry.bounds) } ?? false }),
+              let origin = frame(of: window)?.origin else { return nil }
+        var frames: [CGRect] = []
+        for attribute in [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute] {
+            var button: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window, attribute as CFString, &button) == .success, let button,
+                  CFGetTypeID(button) == AXUIElementGetTypeID(), let rect = frame(of: button as! AXUIElement),
+                  rect.width > 4, rect.height > 4 else { return nil }
+            frames.append(rect.offsetBy(dx: -origin.x, dy: -origin.y))
+        }
+        return frames
+    }
+
     // MARK: - 全屏
 
     /// 窗口从系统的窗口表里消失多久才算真的关了。进、出全屏的过渡期间（实测约 0.5 秒）表里查不到它。

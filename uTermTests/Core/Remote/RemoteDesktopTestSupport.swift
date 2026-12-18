@@ -740,6 +740,8 @@ final class FakeDesktopMac {
     private(set) var audioSources: [SyntheticAudioSource] = []
     /// 每次开声音要的是不是只有窗口所属 App 的。
     private(set) var audioRequests: [Bool] = []
+    /// 假装的窗口红绿灯（相对窗口左上角）。要在 `environment()` 之前设。
+    var windowButtons: [CGRect]?
     var latestAudioSource: SyntheticAudioSource? { audioSources.last }
     var enabled = true
     var screenAuthorized = true
@@ -997,7 +999,8 @@ final class FakeDesktopMac {
                 let source = SyntheticAudioSource()
                 self?.audioSources.append(source)
                 return source
-            })
+            },
+            windowTitleButtons: { [buttons = windowButtons] _ in buttons })
     }
 
     private var cursorBox: CursorBox?

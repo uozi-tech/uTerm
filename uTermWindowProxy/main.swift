@@ -692,6 +692,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                                 let origin = CGPoint(x: geom.contentOriginX ?? 0, y: geom.contentOriginY ?? 0)
                                 let fraction = CGSize(width: geom.contentFractionW ?? 1, height: geom.contentFractionH ?? 1)
                                 ctrl.canvasView.updateContentGeometry(origin: origin, fraction: fraction)
+                                ctrl.canvasView.updateRemoteButtons(geom.buttons, windowWidth: geom.displayWidth)
                                 ctrl.setRemoteFullScreen(geom.fullScreen == true)
                                 ctrl.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
                             }
@@ -1185,12 +1186,49 @@ final class ProxyCanvasView: NSView {
         trafficLightsView.onMinimize = { [weak self] in self?.onMinimize() }
         trafficLightsView.onZoom = { [weak self] in self?.onZoom() }
         addSubview(trafficLightsView)
-        NSLayoutConstraint.activate([
+        lightsFrame = [
             trafficLightsView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             trafficLightsView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             trafficLightsView.widthAnchor.constraint(equalToConstant: 84),
             trafficLightsView.heightAnchor.constraint(equalToConstant: 28),
-        ])
+        ]
+        NSLayoutConstraint.activate(lightsFrame)
+    }
+
+    /// 左、上、宽、高。
+    private var lightsFrame: [NSLayoutConstraint] = []
+    private var remoteButtons: [CGRect] = []
+    private var remoteWindowWidth: CGFloat = 0
+
+    /// 远端窗口自己的红绿灯在哪儿（点，相对它的左上角）。知道了就把本机的三个按钮正好叠在上面、不再垫底色；
+    /// 不知道（老版本的 Mac、读不到）照旧放在左上角、垫一块标题栏颜色的底盖住远端的。
+    func updateRemoteButtons(_ values: [Double]?, windowWidth: Double) {
+        var frames: [CGRect] = []
+        if let values, values.count == 12, values.allSatisfy(\.isFinite) {
+            frames = stride(from: 0, to: 12, by: 4).map { CGRect(x: values[$0], y: values[$0 + 1], width: values[$0 + 2], height: values[$0 + 3]) }
+        }
+        guard frames != remoteButtons || CGFloat(windowWidth) != remoteWindowWidth else { return }
+        remoteButtons = frames
+        remoteWindowWidth = CGFloat(windowWidth)
+        placeTrafficLights()
+    }
+
+    private func placeTrafficLights() {
+        guard lightsFrame.count == 4 else { return }
+        let scale = remoteWindowWidth > 0 && pictureFrame.width > 0 ? pictureFrame.width / remoteWindowWidth : 0
+        let spots = remoteButtons.map { CGRect(x: pictureFrame.minX + $0.minX * scale, y: pictureFrame.minY + $0.minY * scale,
+                                               width: $0.width * scale, height: $0.height * scale) }
+        guard scale > 0, spots.count == 3, let first = spots.first else {
+            for (constraint, value) in zip(lightsFrame, [6, 6, 84, 28] as [CGFloat]) where constraint.constant != value { constraint.constant = value }
+            trafficLightsView.spots = nil
+            return
+        }
+        // 四周留一圈：鼠标靠近这一组时三个按钮一起露出符号，和原生的一样。
+        let group = spots.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -7, dy: -6)
+        for (constraint, value) in zip(lightsFrame, [group.minX, group.minY, group.width, group.height]) where abs(constraint.constant - value) > 0.01 {
+            constraint.constant = value
+        }
+        trafficLightsView.spots = spots.map { $0.offsetBy(dx: -group.minX, dy: -group.minY) }
     }
 
     func setWindowActive(_ active: Bool) {
@@ -1374,6 +1412,7 @@ final class ProxyCanvasView: NSView {
     override func layout() {
         super.layout()
         syncMetalLayout()
+        placeTrafficLights()
     }
 
     func updateContentGeometry(origin: CGPoint, fraction: CGSize) {
@@ -2010,6 +2049,14 @@ final class ProxyTrafficLightsView: NSView {
     }
 
     private var titlebarRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
+    /// 远端窗口的三个按钮在这个视图里的位置：本机的按钮叠在上面，不垫底色。nil = 不知道，自己排、垫底色。
+    var spots: [CGRect]? {
+        didSet {
+            guard spots != oldValue else { return }
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
     private let nativeButtons: [NSButton]
@@ -2063,6 +2110,11 @@ final class ProxyTrafficLightsView: NSView {
         let pitch: CGFloat = 22
         for (idx, btn) in nativeButtons.enumerated() {
             let size = btn.frame.size.width > 0 ? btn.frame.size : CGSize(width: 14, height: 14)
+            if let spots, idx < spots.count {
+                btn.frame = CGRect(x: (spots[idx].midX - size.width / 2).rounded(), y: (spots[idx].midY - size.height / 2).rounded(),
+                                   width: size.width, height: size.height)
+                continue
+            }
             let x = leading + CGFloat(idx) * pitch
             let y = ((bounds.height - size.height) / 2).rounded()
             btn.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
@@ -2099,6 +2151,17 @@ final class ProxyTrafficLightsView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let (r, g, b) = titlebarRGB
+        if spots != nil {
+            // 按钮正好叠在远端的那三个上面：只在每个按钮底下垫一个同样大的圆点盖住远端的（两边的窗口谁在前台不一定一样，
+            // 本机的按钮不在前台时是半透明的，不垫会透出远端那个的颜色）。圆点被按钮自己盖着，看不出边。
+            ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)
+            for button in nativeButtons {
+                // 大一点点：远端那个的抗锯齿边不透出来。
+                let side = min(button.frame.width, button.frame.height) + 2
+                ctx.fillEllipse(in: CGRect(x: button.frame.midX - side / 2, y: button.frame.midY - side / 2, width: side, height: side))
+            }
+            return
+        }
         // 用与远端标题栏一致的实底圆角块完整盖住 ScreenCaptureKit 自动绘制的 `[📺👤]` 共享胶囊。
         let coverPath = CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil)
         ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)
