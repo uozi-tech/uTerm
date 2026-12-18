@@ -16,6 +16,8 @@ struct CodeWindowView: View {
     @Query private var profiles: [ServerProfile]
     @State private var model: TerminalWindowModel
     @State private var didOpen = false
+    /// 等了一会儿主机还是查不到：当它已经删了（旧布局带回来的、删主机时窗口正要出来的）。
+    @State private var serverMissing = false
     private let isCatalog: Bool
 
     @Environment(\.modelContext) private var modelContext
@@ -77,7 +79,15 @@ struct CodeWindowView: View {
         }
         // SSH 主机的窗口等主机查得到再开（`@Query` 打开 store 的瞬间可能短暂查不到）。
         .task(id: canOpen) {
-            guard canOpen else { return }
+            guard canOpen else {
+                // 一直查不到就是删了：不停在「正在打开」，放掉等着这扇窗口的事。
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let windowID else { return }
+                serverMissing = true
+                CodeWindowRouter.shared.abandon(host: windowID.host, windowID: windowID.id)
+                return
+            }
+            serverMissing = false
             await open()
         }
         .onChange(of: controlActiveState, initial: true) { _, state in
@@ -134,7 +144,7 @@ struct CodeWindowView: View {
                 } else {
                     placeholder
                 }
-            } else if didOpen {
+            } else if didOpen || serverMissing {
                 ContentUnavailableView("主机已删除", systemImage: "server.rack")
             } else {
                 placeholder
