@@ -80,7 +80,7 @@ extension UICatalog {
                 try await workspaceRender(stage, .init(scripts: [UICatalogTerminalScripts.disk], inspector: true,
                                                        recentFiles: UICatalogFiles.recents, previewRatio: 0.42, chat: true))
             },
-        ] + agentSidebar
+        ] + agentSidebar + terminalAgent
     }
 
     /// 侧栏的 Agent 单独拍（整段对话一个 Metal 文档）：对话中（你说的话的气泡、说话人、结束了的命令行、出错的那一行）、
@@ -104,7 +104,21 @@ extension UICatalog {
         ]
     }
 
-    static func agentSidebarRender(_ stage: UICatalogStage, session: ChatSession, streams: Bool = false,
+    /// 终端窗口的 Agent 模式单独拍（`TerminalAgentView`，同一份 `AgentChatFeed`，一栏 760 居中、你的话不能改、命令卡是 `UDToolCall`）。
+    static var terminalAgent: [UICatalogEntry] {
+        let src = "uTerm/Features/Terminal/Views/TerminalAgentView.swift"
+        let size = CGSize(width: 1000, height: 720)
+        return [
+            UICatalogEntry("终端窗口/Agent 模式", .panel, source: src, symbol: "TerminalAgentView", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.diskSession(failed: true), terminal: true)
+            },
+            UICatalogEntry("终端窗口/Agent 模式_待确认", .panel, source: src, symbol: "TerminalAgentToolSlot", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.pendingSession(), terminal: true)
+            },
+        ]
+    }
+
+    static func agentSidebarRender(_ stage: UICatalogStage, session: ChatSession, streams: Bool = false, terminal: Bool = false,
                                    chunks: [String] = ["好的，", "我先看一下 `nginx` 的错误日志。\n\n", "最近一小时有 **312** 次",
                                                        " `upstream timed out`，都指向 `127.0.0.1:9000`。"]) throws -> UICatalogRender {
         let s = try stage.session()
@@ -117,9 +131,18 @@ extension UICatalog {
         let model = AssistantModel(client: client, provider: provider, apiKey: "sk-catalog")
         model.load(session)
         model.approvalMode = .confirm
-        let view = s.wrap(AssistantView(serverContext: "prod-web-01", serverName: "prod-web-01", model: model,
-                                        activeProviderIDString: .constant(provider.id.uuidString))
-            .background(UD.panel))
+        let providerID = provider.id.uuidString
+        let view: AnyView
+        if terminal {
+            let agent = TerminalAgentView(model: model, host: "prod-web-01", serverContext: "prod-web-01",
+                                          safety: .constant(AgentSafety.confirm),
+                                          activeProviderIDString: .constant(providerID), onOpenSettings: {})
+            view = AnyView(s.wrap(agent.background(UD.card)))
+        } else {
+            let assistant = AssistantView(serverContext: "prod-web-01", serverName: "prod-web-01", model: model,
+                                          activeProviderIDString: .constant(providerID))
+            view = AnyView(s.wrap(assistant.background(UD.panel)))
+        }
         return UICatalogRender(view, after: { _ in
             guard streams else { return }
             model.input = "nginx 为什么一直 502？"
