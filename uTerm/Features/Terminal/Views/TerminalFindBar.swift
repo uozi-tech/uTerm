@@ -26,6 +26,8 @@ struct TerminalFindBar: View {
                 .frame(width: 180)
                 .focused($fieldFocused)
                 .onKeyPress(.return, phases: .down) { press in
+                    // 输入法还在组字（拼音没上屏）时 ↩ 归输入法：这里接了它，候选就永远上不了屏。
+                    if Self.isComposing(NSApp.keyWindow?.firstResponder) { return .ignored }
                     if press.modifiers.contains(.shift) { search.previous() } else { search.next() }
                     return .handled
                 }
@@ -62,6 +64,11 @@ struct TerminalFindBar: View {
         .padding(.trailing, 14)
         .onAppear(perform: focusField)
         .onChange(of: search.focusRequest) { _, _ in focusField() }
+    }
+
+    /// 这个响应者（查找框的字段编辑器）里有没有还没上屏的输入法组字。
+    static func isComposing(_ responder: NSResponder?) -> Bool {
+        (responder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
     private func iconButton(_ symbol: String, help: String, shortcut: KeyboardShortcut?,
