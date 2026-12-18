@@ -60,7 +60,8 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.siblingRevoke, RemoteFeature.desktopWindows,
                                   RemoteFeature.desktopRegion, RemoteFeature.desktopPasteFiles,
                                   RemoteFeature.desktopWindowFront, RemoteFeature.desktopWindowRefit,
-                                  RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
+                                  RemoteFeature.desktopWindowInput, RemoteFeature.desktopLockedWindowDirect,
+                                  RemoteFeature.desktopWindowIcons,
                                   RemoteFeature.desktopMultiStream,
                                   RemoteFeature.desktopVirtualDisplay,
                                   RemoteFeature.desktopWindowMenu,
@@ -200,6 +201,9 @@ nonisolated enum RemoteFeature {
     /// 只看一个窗口时输入能直接投给窗口所在的进程（不动 Mac 上的指针）：开流请求里的 `windowIndependentInput` 生效。
     /// 老 Mac 不认这个键（照旧走全局输入通道），主控端据此决定显不显示那个开关。
     static let desktopWindowInput = "desktop-window-input"
+    /// 锁屏时单窗口直操不憋首帧：被控 Mac 锁屏时也会直接送出窗口当前尺寸画面供按进程投递输入，主控端据此隐藏
+    /// 阻塞式解锁遮罩。与 `desktop-window-input` 分开声明，避免新版主控端连旧版被控端时误隐藏密码框导致永久死锁。
+    static let desktopLockedWindowDirect = "desktop-locked-window-direct"
     /// 窗口列表里带各 App 的图标（`RemoteDesktopWindowList.icons`）。由主控端声明：Mac 只给声明了的主控端带图标
     ///（老主控端用不上，白占流量）；老 Mac 不发这个键，主控端照旧只显示名字。
     static let desktopWindowIcons = "desktop-window-icons"

@@ -2,54 +2,70 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 设置 › 远程控制 › 需要授权：远程桌面要的两项系统授权（屏幕录制、辅助功能）。都给了就整组不出现，
+/// 设置 › 远程控制 › 需要授权：远程桌面要的系统授权（屏幕录制、辅助功能、锁屏直操）。都给了就整组不出现，
 /// 缺哪项列哪项，各带一个「授权」按钮。
+///
+/// 刷新生命周期挂在宿主页面始终挂载的 `SettingsScroll` 上，避免 `Group { if false { ... } }.task` 在子视图为空时不触发。
 struct RemotePermissionsGroup: View {
-    @Environment(RemoteControlSettings.self) private var settings
     @Environment(RemoteHostServer.self) private var server
     @Environment(\.openWindow) private var openWindow
-    @State private var permissions = RemoteDesktopPermissionState()
-
-    private var needsAttention: Bool {
-        settings.isDesktopEnabled && permissions.isLoaded && (!permissions.screenCapture || !permissions.postEvents)
-    }
+    let permissions: RemoteDesktopPermissionState
 
     var body: some View {
-        Group {
-            if needsAttention {
-                SettingsGroup(title: String(localized: "需要授权", comment: "远程控制设置分组：还缺的系统授权")) {
-                    if !permissions.screenCapture {
-                        SettingsRow(label: String(localized: "屏幕录制"), hint: String(localized: "查看屏幕")) {
-                            permissionControl(request: permissions.requestScreenCapture,
-                                              openSettings: RemoteDesktopPermissions.openScreenCaptureSettings)
-                        }
+        SettingsGroup(title: String(localized: "需要授权", comment: "远程控制设置分组：还缺的系统授权")) {
+            if !permissions.screenCapture {
+                SettingsRow(label: String(localized: "屏幕录制"), hint: String(localized: "查看屏幕")) {
+                    permissionControl(request: permissions.requestScreenCapture,
+                                      openSettings: RemoteDesktopPermissions.openScreenCaptureSettings)
+                }
+            }
+            if !permissions.postEvents {
+                SettingsRow(label: String(localized: "辅助功能"), hint: accessibilityHint) {
+                    permissionControl(request: permissions.requestPostEvents,
+                                      openSettings: RemoteDesktopPermissions.openAccessibilitySettings)
+                }
+            }
+            if permissions.lockUnlockNeedsAttention {
+                SettingsRow(label: String(localized: "锁屏直操"),
+                            hint: lockUnlockHint) {
+                    UDButton(title: lockUnlockButtonTitle,
+                             style: .primary) {
+                        permissions.requestLockUnlock()
                     }
-                    if !permissions.postEvents {
-                        SettingsRow(label: String(localized: "辅助功能"), hint: accessibilityHint) {
-                            permissionControl(request: permissions.requestPostEvents,
-                                              openSettings: RemoteDesktopPermissions.openAccessibilitySettings)
-                        }
-                    }
-                    SettingsRow(label: String(localized: "授权后需重启 uTerm")) {
-                        UDButton(title: String(localized: "重新启动"), style: permissions.requestedThisRun ? .primary : .secondary) {
-                            RemoteDesktopPermissions.relaunch()
-                        }
+                    .disabled(permissions.installingLockUnlock)
+                }
+            }
+            if !permissions.screenCapture || !permissions.postEvents {
+                SettingsRow(label: String(localized: "授权后需重启 uTerm")) {
+                    UDButton(title: String(localized: "重新启动"), style: permissions.requestedThisRun ? .primary : .secondary) {
+                        RemoteDesktopPermissions.relaunch()
                     }
                 }
             }
         }
-        // 授权查询要等 tccd，只在这一处、在后台查（见 RemoteDesktopPermissionState）。
-        .task(id: settings.isDesktopEnabled) {
-            guard settings.isDesktopEnabled else { return }
-            permissions.agent = server.agent
-            await permissions.refresh()
+    }
+
+    private var lockUnlockHint: String {
+        if let error = permissions.lockUnlockError {
+            return error
         }
-        // 从系统设置切回来时刷新一次（在本进程里通常仍是未授权，要重启才生效，见 RemoteDesktopPermissions）。
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard settings.isDesktopEnabled else { return }
-            permissions.agent = server.agent
-            Task { await permissions.refresh() }
+        switch permissions.lockUnlockState {
+        case .outdated:
+            return String(localized: "已安装的锁屏直操插件版本过旧或校验不完整，需更新")
+        case .notInstalled, .installed:
+            return String(localized: "锁屏时免密码直接操作，物理屏显示隐私幕帘")
         }
+    }
+
+    private var lockUnlockButtonTitle: String {
+        if permissions.installingLockUnlock {
+            return permissions.lockUnlockState == .outdated
+                ? String(localized: "更新中…")
+                : String(localized: "授权中…")
+        }
+        return permissions.lockUnlockState == .outdated
+            ? String(localized: "更新插件")
+            : String(localized: "授权", comment: "请求系统授权的按钮")
     }
 
     /// 远控进程在服务时，「辅助功能」要在系统设置里打开它那一项（不是 uTerm），这里点名。
@@ -79,6 +95,9 @@ struct RemoteAdvancedGroup: View {
     @Environment(RemoteHostServer.self) private var server
     @State private var expanded = false
     @State private var portText = ""
+    @State private var lockUnlockState: RemoteLockUnlockInstallState = .notInstalled
+    @State private var uninstallingLockUnlock = false
+    @State private var lockUnlockError: String?
     private let shell = LocalShellService.shared
 
     var body: some View {
@@ -108,10 +127,19 @@ struct RemoteAdvancedGroup: View {
                         UDToggle(Bindable(settings).isDesktopAudioEnabled)
                     }
                     .settingsNested()
-                    SettingsRow(label: String(localized: "允许远程解锁"), hint: String(localized: "锁屏时可用登录密码解锁。")) {
-                        UDToggle(Bindable(settings).isDesktopUnlockEnabled)
+                    if lockUnlockState != .notInstalled {
+                        SettingsRow(label: String(localized: "锁屏直操插件"),
+                                    hint: lockUnlockStatusHint) {
+                            UDButton(title: uninstallingLockUnlock
+                                     ? String(localized: "卸载中…")
+                                     : String(localized: "卸载"),
+                                     style: .danger) {
+                                uninstallLockUnlock()
+                            }
+                            .disabled(uninstallingLockUnlock)
+                        }
+                        .settingsNested()
                     }
-                    .settingsNested()
                 }
                 SettingsRow(label: String(localized: "允许已配对的设备开通主人的其它设备")) {
                     UDToggle(Bindable(settings).isDeviceVouchingEnabled)
@@ -131,6 +159,51 @@ struct RemoteAdvancedGroup: View {
         }
         .task(id: settings.isLocalShellEnabled) {
             if settings.isLocalShellEnabled, shell.helperState == .unknown { await shell.checkHelper() }
+        }
+        .task(id: expanded && settings.isDesktopEnabled) {
+            guard expanded, settings.isDesktopEnabled else { return }
+            await refreshLockUnlockState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .remoteLockUnlockStateDidChange)) { _ in
+            guard expanded, settings.isDesktopEnabled else { return }
+            Task { await refreshLockUnlockState() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard expanded, settings.isDesktopEnabled else { return }
+            Task { await refreshLockUnlockState() }
+        }
+    }
+
+    private var lockUnlockStatusHint: String {
+        if let lockUnlockError {
+            return lockUnlockError
+        }
+        switch lockUnlockState {
+        case .installed:
+            return String(localized: "已安装到系统授权插件目录")
+        case .outdated:
+            return String(localized: "已安装（版本过旧或校验不完整）")
+        case .notInstalled:
+            return ""
+        }
+    }
+
+    private func refreshLockUnlockState() async {
+        let state = await RemoteLockUnlockClient.shared.installState()
+        if lockUnlockState != state { lockUnlockState = state }
+        if state == .notInstalled { lockUnlockError = nil }
+    }
+
+    private func uninstallLockUnlock() {
+        guard !uninstallingLockUnlock else { return }
+        uninstallingLockUnlock = true
+        lockUnlockError = nil
+        Task {
+            let (ok, err) = await RemoteLockUnlockClient.shared.uninstall()
+            uninstallingLockUnlock = false
+            if !ok { lockUnlockError = err }
+            await refreshLockUnlockState()
+            NotificationCenter.default.post(name: .remoteLockUnlockStateDidChange, object: nil)
         }
     }
 

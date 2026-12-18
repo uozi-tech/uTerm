@@ -182,26 +182,14 @@ final class RemoteDesktopWindowTests: XCTestCase {
         let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
         defer { session.stop() }
 
-        // 一路记下手机看到过的排版：调好之前一次都不该出现窗口原来的尺寸。
-        var seenWidths: Set<Double> = []
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                if let width = session.info?.displayWidth { seenWidths.insert(width) }
-                try? await Task.sleep(for: .milliseconds(2))
-            }
-        }
-        defer { watcher.cancel() }
-
+        // 锁着的这段时间：单窗口不憋首帧也不盖解锁遮罩，直接按窗口当前大小出画面、支持按进程直操。
         await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
         XCTAssertEqual(session.state, .streaming)
         XCTAssertEqual(mac.refusedFits.map(\.id), [42], "锁着屏，调大小没生效")
         let info = try XCTUnwrap(session.info)
-        XCTAssertEqual(info.displayWidth, 400, "告诉手机的是要调成的大小，不是窗口原来的 800×500")
-        XCTAssertEqual(info.displayHeight, 300)
-        XCTAssertEqual(info.streamWidth, 800)
-        XCTAssertEqual(info.streamHeight, 600)
+        XCTAssertEqual(info.displayWidth, 800, "锁屏直操：先报窗口实际大小")
+        XCTAssertEqual(info.displayHeight, 500)
 
-        // 锁着的这段时间：采集照出帧，一张都不发；手机那头由锁屏遮罩说话，不叠「正在连接」。
         let source = try XCTUnwrap(mac.latestSource)
         for _ in 0..<4 {
             source.emit()
@@ -209,24 +197,20 @@ final class RemoteDesktopWindowTests: XCTestCase {
         }
         let locked = await waitUntil { session.screen.locked }
         XCTAssertTrue(locked, "手机应收到锁屏状态")
-        XCTAssertEqual(session.stats.totalFrames, 0, "窗口还没调好：原尺寸的画面不该发出来")
-        XCTAssertTrue(session.awaitingFirstFrame)
-        XCTAssertNil(session.notice(macName: "测试 Mac", showsClose: true), "锁屏遮罩在说话，不再叠一层「正在连接」")
-        XCTAssertEqual(session.lockPrompt(macName: "测试 Mac"), .unlock)
+        let shownWhileLocked = await waitUntil(4) { session.stats.totalFrames > 0 }
+        XCTAssertTrue(shownWhileLocked, "锁屏时单窗口应立即出画面，不再黑屏等解锁")
+        XCTAssertEqual(session.lockPrompt(macName: "测试 Mac"), .none, "单窗口锁屏直操不盖解锁遮罩")
         XCTAssertEqual(mac.windows[0].bounds, original)
 
-        // 解锁：Mac 自己把窗口调好，流原地换成新尺寸，第一帧随之到。
+        // 解锁：Mac 自己把窗口调好，流原地换成新尺寸。
         mac.screenLocked = false
         mac.screen.locked = false
         let fitted = await waitUntil { mac.windows[0].bounds.size == CGSize(width: 400, height: 300) }
         XCTAssertTrue(fitted, "解锁后应把窗口调成要的大小：\(mac.windows[0].bounds)")
-        let shown = await waitUntil(6) { session.stats.totalFrames > 0 }
-        XCTAssertTrue(shown, "调好之后应开始发画面")
+        let resizedInfo = await waitUntil(6) { session.info?.displayWidth == 400 && session.info?.displayHeight == 300 }
+        XCTAssertTrue(resizedInfo, "解锁适配后排版应切到新尺寸：\(String(describing: session.info))")
         XCTAssertEqual(source.retargetedSizes.map { [$0.width, $0.height] }, [[800, 600]], "流原地换成调好的尺寸")
-        XCTAssertEqual(session.info?.displayWidth, 400)
-        XCTAssertEqual(session.info?.displayHeight, 300)
         XCTAssertEqual(session.stats.decodeFailures, 0)
-        XCTAssertFalse(seenWidths.contains(800), "手机一次都不该看到窗口原来的尺寸：\(seenWidths)")
 
         // 不看了：放回原来的位置和大小。
         session.stop()
@@ -235,7 +219,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
     }
 
     func test_window_that_never_fits_is_shown_as_it_is_once_unlocked() async throws {
-        // App 本来就不让改大小（锁不锁屏都一样）：解锁后不再等，按窗口实际的大小放画面，排版随之更正。
+        // App 本来就不让改大小（锁不锁屏都一样）：锁屏时直接按实际大小放画面，解锁后也保持实际大小、不报错。
         let (server, mac, client) = try await makeRig()
         defer { server.stop() }
         mac.minimumWindowSize = CGSize(width: 100, height: 100)
@@ -248,13 +232,8 @@ final class RemoteDesktopWindowTests: XCTestCase {
         defer { session.stop() }
         await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
         XCTAssertEqual(session.state, .streaming)
-        XCTAssertEqual(session.info?.displayHeight, 300)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertEqual(session.stats.totalFrames, 0)
+        XCTAssertEqual(session.info?.displayHeight, 250)
 
-        mac.screenLocked = false
-        mac.screen.locked = false
-        // 窗口没变，采集也没换配置：像真的按窗口采集那样一直出帧。
         let source = try XCTUnwrap(mac.latestSource)
         let ticker = Task { @MainActor in
             while !Task.isCancelled {
@@ -263,17 +242,20 @@ final class RemoteDesktopWindowTests: XCTestCase {
             }
         }
         defer { ticker.cancel() }
-        let shown = await waitUntil(6) { session.stats.totalFrames > 0 }
-        XCTAssertTrue(shown, "解锁后调不成也要放画面，不能一直黑着")
-        let corrected = await waitUntil { session.info?.displayHeight == 250 }
-        XCTAssertTrue(corrected, "排版应更正成窗口实际的大小：\(String(describing: session.info))")
+        let shownWhileLocked = await waitUntil(4) { session.stats.totalFrames > 0 }
+        XCTAssertTrue(shownWhileLocked, "锁屏时按窗口实际大小立即出画面")
+
+        mac.screenLocked = false
+        mac.screen.locked = false
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(session.info?.displayHeight, 250, "排版保持窗口实际大小")
         XCTAssertEqual(mac.windows[0].bounds, original)
         XCTAssertTrue(mac.restoredWindows.isEmpty, "窗口没动过，不用还原")
     }
 
     func test_window_left_at_the_last_size_is_fitted_even_if_the_first_try_after_unlock_fails() async throws {
         // 2026-11-27 真机：窗口还是上一次连接调成的大小（手机键盘弹着时的 1426×514），锁屏时接管要 1426×1003；
-        // 解锁后头一次调大小没生效（只挪了 1 点），以前就此按 514 高放行，手机上下两大条黑边。应当接着试，调好再放。
+        // 锁屏期间先直接出画面，解锁后头两次调不动也应当接着试，直到调成要的大小。
         let (server, mac, client) = try await makeRig()
         defer { server.stop() }
         mac.minimumWindowSize = CGSize(width: 100, height: 100)
@@ -285,28 +267,20 @@ final class RemoteDesktopWindowTests: XCTestCase {
         mac.fitRefusalsAfterUnlock = 2
         let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
         defer { session.stop() }
-        var seenHeights: Set<Double> = []
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                if let height = session.info?.displayHeight { seenHeights.insert(height) }
-                try? await Task.sleep(for: .milliseconds(2))
-            }
-        }
-        defer { watcher.cancel() }
 
         await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
-        XCTAssertEqual(session.info?.displayHeight, 300)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(session.stats.totalFrames, 0)
+        XCTAssertEqual(session.info?.displayHeight, 150)
+        let source = try XCTUnwrap(mac.latestSource)
+        source.emit()
+        let shownWhileLocked = await waitUntil(4) { session.stats.totalFrames > 0 }
+        XCTAssertTrue(shownWhileLocked)
 
         mac.screenLocked = false
         mac.screen.locked = false
         let fitted = await waitUntil(6) { mac.windows[0].bounds.size == CGSize(width: 400, height: 300) }
         XCTAssertTrue(fitted, "解锁后头两次调不动，之后应调成要的大小：\(mac.windows[0].bounds)")
-        let shown = await waitUntil(6) { session.stats.totalFrames > 0 }
-        XCTAssertTrue(shown, "调好之后应开始发画面")
-        XCTAssertEqual(session.info?.displayHeight, 300)
-        XCTAssertFalse(seenHeights.contains(150), "手机一次都不该按上一次留下的大小排版：\(seenHeights)")
+        let resized = await waitUntil(6) { session.info?.displayHeight == 300 }
+        XCTAssertTrue(resized)
         XCTAssertEqual(mac.fitRefusalsAfterUnlock, 0)
     }
 
@@ -740,6 +714,40 @@ final class RemoteDesktopWindowTests: XCTestCase {
         mac.screen.locked = false
         let restored = await waitUntil(6) { mac.windows[0].bounds == original }
         XCTAssertTrue(restored, "解锁后应把窗口放回原处：\(mac.windows[0].bounds)")
+    }
+
+    func test_giving_up_on_a_restore_hands_the_window_back() async throws {
+        // 解锁着也放不回去（App 不让改）：试够了就放弃，并说一声——为这个窗口留着的虚拟屏靠这一声才拆
+        // （2026-12-18 起放回失败时不再立刻拆屏）。
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.minimumWindowSize = CGSize(width: 100, height: 100)
+        mac.windows = [(id: 42, app: "Claude", title: "Claude", bounds: CGRect(x: 0, y: 30, width: 800, height: 500))]
+        let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
+        await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
+        XCTAssertEqual(mac.windows[0].bounds.size, CGSize(width: 400, height: 300))
+        mac.restoreRefused = true
+        session.stop()
+        let tried = await waitUntil { !mac.refusedRestores.isEmpty }
+        XCTAssertTrue(tried, "停流后应试着还原")
+        XCTAssertEqual(mac.abandonedWindows, [], "还在试，先不放弃")
+        let abandoned = await waitUntil(8) { mac.abandonedWindows == [42] }
+        XCTAssertTrue(abandoned, "试够了应放弃这个窗口：\(mac.abandonedWindows)")
+    }
+
+    func test_stopping_a_window_stream_with_nothing_to_restore_hands_the_window_back() async throws {
+        // 开流时没改动窗口（挪不动、或本来就是这个大小）：没有放回记录，停流时也要交还，否则为它留着的虚拟屏没人拆。
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.minimumWindowSize = CGSize(width: 100, height: 100)
+        mac.windows = [(id: 42, app: "Claude", title: "Claude", bounds: CGRect(x: 0, y: 30, width: 400, height: 300))]
+        let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
+        await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(mac.abandonedWindows, [])
+        session.stop()
+        let abandoned = await waitUntil { mac.abandonedWindows == [42] }
+        XCTAssertTrue(abandoned, "停流后应交还窗口：\(mac.abandonedWindows)")
     }
 
     func test_reconnecting_while_locked_keeps_the_true_original_frame() async throws {

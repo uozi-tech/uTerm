@@ -171,6 +171,8 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopWindowRefit: Bool { macFeatures.contains(RemoteFeature.desktopWindowRefit) }
     /// 那台 Mac 在只看一个窗口时能把输入直接投给窗口所在的进程（不动 Mac 上的指针）。
     var supportsDesktopWindowInput: Bool { macFeatures.contains(RemoteFeature.desktopWindowInput) }
+    /// 那台 Mac 在锁屏单窗口直操时不憋首帧，主控端可直接显示窗口并交互、无需盖阻塞式解锁遮罩。
+    var supportsLockedWindowDirect: Bool { macFeatures.contains(RemoteFeature.desktopLockedWindowDirect) }
     /// 那台 Mac 允许同一条连接上并发多路独立窗口流（单 Mac 多窗口投射）。
     var supportsDesktopMultiStream: Bool { macFeatures.contains(RemoteFeature.desktopMultiStream) }
     /// 那台 Mac 支持按需新建独立 2× HiDPI 虚拟扩展屏（即使已接物理显示器也能直投副屏）。

@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import IOKit
 import IOKit.pwr_mgt
 import ScreenCaptureKit
 
@@ -18,6 +19,14 @@ nonisolated enum RemoteScreenLock {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
         if let locked = dict["CGSSessionScreenIsLocked"] as? Int { return locked != 0 }
         if let locked = dict["CGSSessionScreenIsLocked"] as? Bool { return locked }
+        return false
+    }
+
+    /// 当前会话是否位于物理控制台（快速用户切换后的后台会话返回 false，保守跳过自动解锁）。
+    static func isOnConsole() -> Bool {
+        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if let onConsole = dict["kCGSSessionOnConsoleKey"] as? Bool { return onConsole }
+        if let onConsole = dict["kCGSSessionOnConsoleKey"] as? Int { return onConsole != 0 }
         return false
     }
 
@@ -270,10 +279,21 @@ protocol RemoteScreenController: AnyObject {
     func wake()
     /// 用密码解锁。打完密码、按回车之前调用 `beforeSubmit`（挂帘幕）：帘幕开着时按键进不了密码框。
     func unlock(password: String, beforeSubmit: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt
+    /// 锁屏免密码直操插件（`uTermLockUnlock.bundle` + `system.login.screensaver`）是否已安装。
+    var isPasswordlessUnlockAvailable: Bool { get async }
+    /// 通过已安装的授权插件免密码解锁：先铺幕帘，再签发一次性令牌并唤醒锁屏触发放行。
+    func autoUnlock(beforeTrigger: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt
     /// 把 Mac 重新锁回去（远控结束时）。
     func lockScreen()
     func setCurtain(_ on: Bool)
-    /// 本机要求解除帘幕时回调（如坐在 Mac 前的人连按 Esc）。
+    func setCurtain(_ on: Bool, controllerName: String?)
+    /// 启用幕帘并返回是否真正生效（例如缺少辅助功能权限导致事件钩子创建失败时返回 false）。
+    @discardableResult func enableCurtain(controllerName: String?) -> Bool
+    /// 外部已将屏幕锁定时安全撤掉幕帘窗口（不再重复锁屏）。
+    func teardownCurtainIfLocked()
+    /// 先锁屏再撤帘幕，确保物理屏不闪露桌面。
+    func lockAndDisableCurtain()
+    /// 本机要求解除帘幕时回调（如坐在 Mac 前的人点击屏幕或按键）。
     var onLocalCurtainRelease: (() -> Void)? { get set }
     /// 屏上正等着验证的系统框（Touch ID / 密码），没有为 nil。远程桌面开着时定时读。
     func currentAuthPrompt() -> RemoteDesktopAuthPrompt?
@@ -284,6 +304,18 @@ protocol RemoteScreenController: AnyObject {
 
 extension RemoteScreenController {
     var isSecureInputActive: Bool { false }
+    var isPasswordlessUnlockAvailable: Bool { false }
+    func autoUnlock(beforeTrigger: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt { .stillLocked }
+    func setCurtain(_ on: Bool, controllerName: String?) { setCurtain(on) }
+    @discardableResult func enableCurtain(controllerName: String?) -> Bool {
+        setCurtain(true, controllerName: controllerName)
+        return isCurtained
+    }
+    func teardownCurtainIfLocked() {}
+    func lockAndDisableCurtain() {
+        lockScreen()
+        setCurtain(false)
+    }
 }
 
 /// 生产实现：接到前面几个系统能力上。
@@ -292,6 +324,9 @@ final class LiveRemoteScreenController: RemoteScreenController {
     var isLocked: Bool { RemoteScreenLock.isLocked() }
     var isCurtained: Bool { RemoteCurtain.shared.isActive }
     var isSecureInputActive: Bool { IsSecureEventInputEnabled() }
+    var isPasswordlessUnlockAvailable: Bool {
+        get async { await RemoteLockUnlockClient.shared.isInstalled() }
+    }
 
     var onLocalCurtainRelease: (() -> Void)? {
         get { RemoteCurtain.shared.onLocalRelease }
@@ -304,6 +339,89 @@ final class LiveRemoteScreenController: RemoteScreenController {
         await RemoteUnlockTypist.submit(password: password, beforeSubmit: beforeSubmit)
     }
 
+    func autoUnlock(beforeTrigger: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt {
+        guard RemoteScreenLock.isLocked() else { return .unlocked }
+        guard RemoteScreenLock.isOnConsole() else {
+            AppLogger.notice("远程桌面：当前会话不在物理控制台，跳过免密码自动解锁", category: RemoteLog.category)
+            return .stillLocked
+        }
+        guard let tokenID = await RemoteLockUnlockClient.shared.arm(ttlSeconds: 6.0) else { return .stillLocked }
+        guard RemoteScreenLock.isLocked() else {
+            await RemoteLockUnlockClient.shared.disarm(tokenID: tokenID)
+            return .unlocked
+        }
+
+        beforeTrigger()
+        guard isCurtained else {
+            AppLogger.notice("远程桌面：幕帘未能启用，中止免密码自动解锁以防桌面裸露", category: RemoteLog.category)
+            await RemoteLockUnlockClient.shared.disarm(tokenID: tokenID)
+            return .stillLocked
+        }
+
+        RemoteDisplayWake.nudge()
+        Self.triggerScreensaverAuthEvaluation()
+        let clock = ContinuousClock()
+        let started = clock.now
+        let deadline = started + .seconds(3)
+        var cycledDisplay = false
+        var unlocked = false
+        while clock.now < deadline {
+            if Task.isCancelled { break }
+            try? await Task.sleep(for: .milliseconds(100))
+            if !RemoteScreenLock.isLocked() {
+                unlocked = true
+                break
+            }
+            if !cycledDisplay, clock.now - started >= .milliseconds(800) {
+                cycledDisplay = true
+                await Self.cycleDisplayIdleForAuthEvaluation()
+                if !RemoteScreenLock.isLocked() {
+                    unlocked = true
+                    break
+                }
+            }
+        }
+        if !unlocked {
+            unlocked = !RemoteScreenLock.isLocked()
+        }
+        await RemoteLockUnlockClient.shared.disarm(tokenID: tokenID)
+        if !unlocked, isCurtained {
+            setCurtain(false)
+        }
+        return unlocked ? .unlocked : .stillLocked
+    }
+
+    /// 唤醒锁屏并发送带 `userDataTag` 的唤醒移动与按键，触发 `loginwindow` 评估 `system.login.screensaver` 放行。
+    private static func triggerScreensaverAuthEvaluation() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        source?.userData = RemoteInjectedEvent.userDataTag
+        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                              mouseCursorPosition: CGPoint(x: 1, y: 1), mouseButton: .left) {
+            move.post(tap: .cghidEventTap)
+        }
+        for key in [RemoteUnlockTypist.shift, RemoteUnlockTypist.returnKey] {
+            for down in [true, false] {
+                if let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) {
+                    event.flags = []
+                    event.post(tap: .cghidEventTap)
+                }
+            }
+        }
+    }
+
+    /// 已亮屏 LockUI 场景下触发一次极短（180 ms）显示休眠→唤醒跃迁，强制 `loginwindow` 重跑 `system.login.screensaver`。
+    private static func cycleDisplayIdleForAuthEvaluation() async {
+        let wrangler = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IODisplayWrangler"))
+        if wrangler != 0 {
+            defer { IOObjectRelease(wrangler) }
+            IORegistryEntrySetCFProperty(wrangler, "IORequestIdle" as CFString, kCFBooleanTrue)
+            try? await Task.sleep(for: .milliseconds(180))
+            IORegistryEntrySetCFProperty(wrangler, "IORequestIdle" as CFString, kCFBooleanFalse)
+        }
+        RemoteDisplayWake.nudge()
+        triggerScreensaverAuthEvaluation()
+    }
+
     func lockScreen() { RemoteScreenLock.lock() }
 
     func currentAuthPrompt() -> RemoteDesktopAuthPrompt? { RemoteAuthPromptDetector.current()?.prompt }
@@ -314,6 +432,23 @@ final class LiveRemoteScreenController: RemoteScreenController {
     }
 
     func setCurtain(_ on: Bool) {
-        if on { RemoteCurtain.shared.enable() } else { RemoteCurtain.shared.disable() }
+        setCurtain(on, controllerName: nil)
+    }
+
+    func setCurtain(_ on: Bool, controllerName: String?) {
+        if on { _ = RemoteCurtain.shared.enable(controllerName: controllerName) } else { RemoteCurtain.shared.disable() }
+    }
+
+    @discardableResult
+    func enableCurtain(controllerName: String?) -> Bool {
+        RemoteCurtain.shared.enable(controllerName: controllerName)
+    }
+
+    func teardownCurtainIfLocked() {
+        RemoteCurtain.shared.teardownIfAlreadyLocked()
+    }
+
+    func lockAndDisableCurtain() {
+        RemoteCurtain.shared.lockAndDisable()
     }
 }

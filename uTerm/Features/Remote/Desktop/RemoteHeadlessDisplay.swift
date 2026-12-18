@@ -841,16 +841,37 @@ enum RemoteWindowStage {
         let target = CGRect(x: area.minX, y: area.minY, width: min(fit.width, area.width).rounded(),
                             height: min(fit.height, area.height).rounded())
         let placed = await Task.detached { RemoteDesktopWindows.place(id: id, frame: target) }.value
-        // 第一次就挪不过去（锁屏时辅助功能改不动别的 App 的窗口）：它不在这块屏上，别记成在上面，否则没人再放回去、
-        // 屏也拆不掉。已经在上面的（这次只是换大小没换成）照旧留着。
+        // 第一次就挪不过去（锁屏时辅助功能改不动别的 App 的窗口）、它也不在这块屏上：别记成在上面，否则没人再放回去、
+        // 屏也拆不掉。已经记着的（这次只是换大小没换成）照旧留着。
+        // 挪不动、可它本来就在这块屏上（上一次锁着屏断开时没放回去，留在了这儿）：也记成在上面，屏不能拆——
+        // 接下来的流就采这块屏；流结束时没有放回记录的由 `RemoteHostConnection.stopDesktop` 放弃它，屏才拆。
+        // 2026-12-18 真机：锁屏时从手机开窗口模式，这里每次都当成「不在上面」，3 秒后拆屏，
+        // 采集跟着停，手机重开，又建屏、又拆，四五秒一轮，手机上的解锁入口跟着一遍遍重来。
         guard placed else {
-            if !wasStaged { restored(id: id) }
+            if !wasStaged, !isOnStage(id: id) { restored(id: id) }
             return nil
         }
         return entry.bounds
     }
 
-    /// 窗口放回原处了：这块屏上没有别的窗口就过一会儿拆掉。
+    /// 纯规则：窗口此刻算不算在虚拟屏上——中心点落在屏的范围里。
+    nonisolated static func isOnStage(window: CGRect, stage: CGRect) -> Bool {
+        !window.isEmpty && stage.contains(CGPoint(x: window.midX, y: window.midY))
+    }
+
+    private static func isOnStage(id: UInt32) -> Bool {
+        guard display != nil, displayID != 0, let window = RemoteDesktopWindows.entry(id: id)?.bounds else { return false }
+        return isOnStage(window: window, stage: CGDisplayBounds(displayID))
+    }
+
+    /// 试过把窗口放回原处之后。放回去了（`done`）照 `restored`；没放成、窗口还留在这块屏上（锁着屏改不动）就先留着屏，
+    /// 等解锁后那次放回去再拆——先拆的话窗口悬在哪块屏都不属于的地方，再来看它的流也会被拆屏带停。
+    static func restoreAttempted(id: UInt32, done: Bool) {
+        if !done, staged.contains(id), isOnStage(id: id) { return }
+        restored(id: id)
+    }
+
+    /// 窗口放回原处了（或不再管它了）：这块屏上没有别的窗口就过一会儿拆掉。
     static func restored(id: UInt32) {
         guard staged.remove(id) != nil, staged.isEmpty, display != nil else { return }
         releaseTask?.cancel()

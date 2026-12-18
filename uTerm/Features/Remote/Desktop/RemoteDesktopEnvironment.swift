@@ -70,6 +70,8 @@ struct RemoteDesktopEnvironment {
     var liveFitWindow: (@MainActor (_ id: UInt32, _ size: CGSize) async -> CGRect?)? = nil
     /// 把调过大小的窗口放回原来的位置和大小。放回去了（或窗口没了）返回 true，改不动返回 false。
     var restoreWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> Bool = { _, _ in true }
+    /// 不再试着把这个窗口放回去了（解锁后还是改不动）：为它留着的虚拟屏可以拆了。
+    var abandonWindow: @MainActor (_ id: UInt32) -> Void = { _ in }
     /// 只看一个窗口时取其所属 App 名称、远端 PID 与 128px PNG 图标（供主控端原生菜单栏与独立 Dock 代理进程用）。
     var windowOwner: @MainActor (_ id: UInt32) -> (app: String, pid: pid_t, iconPNG: Data?)? = { _ in nil }
     /// 根据远端进程 PID 取其 Bundle ID（如 `com.apple.Safari`），供融合模式按 App 维度聚合多窗。
@@ -176,9 +178,10 @@ struct RemoteDesktopEnvironment {
             liveFitWindow: { id, size in await RemoteWindowStage.quickFit(id: id, size: size) },
             restoreWindow: { id, frame in
                 let done = await Task.detached { RemoteDesktopWindows.restore(id: id, frame: frame) }.value
-                RemoteWindowStage.restored(id: id)
+                RemoteWindowStage.restoreAttempted(id: id, done: done)
                 return done
             },
+            abandonWindow: { id in RemoteWindowStage.restored(id: id) },
             windowOwner: { id in
                 guard let entry = RemoteDesktopWindows.entry(id: id) else { return nil }
                 let iconPNG = NSRunningApplication(processIdentifier: entry.pid)?.icon
@@ -211,7 +214,7 @@ struct RemoteDesktopEnvironment {
             cursorImage: { RemoteSystemCursor.image() },
             clipboard: RemoteSystemClipboard(),
             makeScreenController: { LiveRemoteScreenController() },
-            isUnlockEnabled: { settings.isDesktopUnlockEnabled },
+            isUnlockEnabled: { settings.isDesktopEnabled },
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },
             isScreenLocked: { RemoteScreenLock.isLocked() },
             isAudioEnabled: { settings.isDesktopAudioEnabled },
@@ -431,8 +434,19 @@ enum RemoteHostPermissionSource {
 final class RemoteDesktopPermissionState {
     private(set) var screenCapture = false
     private(set) var postEvents = false
+    /// 锁屏免密码直操授权插件（`uTermLockUnlock.bundle`）的安装与版本完整性状态。
+    private(set) var lockUnlockState: RemoteLockUnlockInstallState = .notInstalled
+    var lockUnlock: Bool { lockUnlockState == .installed }
+    var lockUnlockNeedsAttention: Bool { lockUnlockState != .installed }
+    private(set) var installingLockUnlock = false
+    private(set) var uninstallingLockUnlock = false
+    private(set) var lockUnlockError: String?
     /// 第一次查询回来之前不显示授权按钮，免得已授权的用户先看到一闪而过的「授权」。
     private(set) var isLoaded = false
+    /// 存在尚未完成的远程桌面授权项（屏幕录制、辅助功能或锁屏直操插件）。
+    func needsAttention(desktopEnabled: Bool) -> Bool {
+        desktopEnabled && isLoaded && (!screenCapture || !postEvents || lockUnlockNeedsAttention)
+    }
     /// 用户在这次运行里点过「授权」：系统设置里打开之后要重启才生效。
     private(set) var requestedThisRun = false
     /// 远控进程（没有时为 nil）。由视图在查询前交进来：`RemoteHostServer.agent` 在 App 启动后才接上。
@@ -444,10 +458,13 @@ final class RemoteDesktopPermissionState {
         generation += 1
         let current = generation
         let permissions = await RemoteHostPermissionSource.current(agent: agent)
+        let pluginState = await RemoteLockUnlockClient.shared.installState()
         guard current == generation else { return }
         // 值没变就不写：`@Observable` 对同值赋值也会通知，整页会白白重算。
         if screenCapture != permissions.screenCapture { screenCapture = permissions.screenCapture }
         if postEvents != permissions.postEvents { postEvents = permissions.postEvents }
+        if lockUnlockState != pluginState { lockUnlockState = pluginState }
+        if pluginState == .installed { lockUnlockError = nil }
         if !isLoaded { isLoaded = true }
     }
 
@@ -467,4 +484,34 @@ final class RemoteDesktopPermissionState {
             await refresh()
         }
     }
+
+    func requestLockUnlock() {
+        guard !installingLockUnlock, !uninstallingLockUnlock else { return }
+        installingLockUnlock = true
+        lockUnlockError = nil
+        Task {
+            let (ok, err) = await RemoteLockUnlockClient.shared.install()
+            installingLockUnlock = false
+            if !ok { lockUnlockError = err }
+            await refresh()
+            NotificationCenter.default.post(name: .remoteLockUnlockStateDidChange, object: nil)
+        }
+    }
+
+    func uninstallLockUnlock() {
+        guard !installingLockUnlock, !uninstallingLockUnlock else { return }
+        uninstallingLockUnlock = true
+        lockUnlockError = nil
+        Task {
+            let (ok, err) = await RemoteLockUnlockClient.shared.uninstall()
+            uninstallingLockUnlock = false
+            if !ok { lockUnlockError = err }
+            await refresh()
+            NotificationCenter.default.post(name: .remoteLockUnlockStateDidChange, object: nil)
+        }
+    }
+}
+
+nonisolated extension Notification.Name {
+    static let remoteLockUnlockStateDidChange = Notification.Name("com.uozi.uTerm.remoteLockUnlockStateDidChange")
 }

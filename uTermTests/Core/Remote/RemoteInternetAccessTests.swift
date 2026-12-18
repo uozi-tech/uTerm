@@ -390,7 +390,7 @@ final class RemoteInternetAccessTests: XCTestCase {
         XCTAssertTrue(newSettings.isDesktopEnabled)
         XCTAssertTrue(newSettings.isLocalShellEnabled)
         XCTAssertFalse(newSettings.isEnabled, "总开关仍然默认关")
-        XCTAssertFalse(newSettings.isDesktopUnlockEnabled, "远程解锁仍然要单独开")
+        XCTAssertTrue(newSettings.isDesktopUnlockEnabled, "配对即授权：远程解锁默认开")
 
         let (existing, existingSuite) = fresh()
         defer { existing.removePersistentDomain(forName: existingSuite) }

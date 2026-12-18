@@ -74,9 +74,7 @@ extension RemoteDesktopSession {
         case .reconnecting:
             return RemoteDesktopNotice(spinner: true, title: String(localized: "连接已断开，正在重新连接…"),
                                        message: String(localized: "接上后画面会自动恢复"), dim: true)
-        case .streaming where awaitingFirstFrame && windowID != nil && supportsUnlock && screen.locked:
-            // 窗口模式、Mac 锁着屏：Mac 要等解锁后把窗口调成画布大小才发第一帧（见被控端 `awaitWindowFit`）。
-            // 这时由锁屏那一层（解锁入口 / 底部提示）说话，不再叠一层「正在连接」。
+        case .streaming where awaitingFirstFrame && windowID != nil && supportsUnlock && screen.locked && !client.supportsLockedWindowDirect:
             return nil
         case .streaming where awaitingFirstFrame:
             return RemoteDesktopNotice(spinner: true, title: String(localized: "正在连接 \(macName) 的屏幕…"),
@@ -103,8 +101,10 @@ extension RemoteDesktopSession {
 
     /// 锁屏提示。只在画面正在传时显示：流断了 / 结束了，锁屏状态是断开前最后一次推来的旧值，再叠一层会和
     /// 「已结束」的提示、「重新连接」按钮压在一起（真机截图），而且这时输密码也送不过去。
+    /// 单窗口模式（含独立窗口）支持按进程投递输入，锁屏时可以直接看、直接操作，不再盖阻塞式解锁遮罩。
     func lockPrompt(macName: String) -> RemoteDesktopLockPrompt {
         guard case .streaming = state, supportsUnlock, screen.locked else { return .none }
+        if windowID != nil, client.supportsLockedWindowDirect { return .none }
         if watchOnly { return .caption(String(localized: "\(macName) 已锁定。旁观时不能解锁，要解锁先点「接管」。")) }
         if screen.unlockAvailable { return .unlock }
         return .caption(String(localized: "\(macName) 已锁定。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此解锁。"))

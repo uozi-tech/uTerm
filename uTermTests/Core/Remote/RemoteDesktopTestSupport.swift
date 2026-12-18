@@ -803,6 +803,9 @@ final class FakeDesktopMac {
     var screenLocked = false
     /// 锁屏时辅助功能改不动别的 App 的窗口（2026-11-25 真机）：锁着时调大小、还原一律不生效。
     var fitRefusedWhileLocked = false
+    /// 放回窗口一律不成（App 不让改）。
+    var restoreRefused = false
+    private(set) var abandonedWindows: [UInt32] = []
     /// 被拒掉的还原（锁着屏时，按顺序）。
     private(set) var refusedRestores: [(id: UInt32, frame: CGRect)] = []
     /// App 不让改窗口大小（锁不锁屏都改不动）。
@@ -950,7 +953,7 @@ final class FakeDesktopMac {
                 if let delay = self?.restoreDelay, delay > .zero { try? await Task.sleep(for: delay) }
                 guard let self else { return true }
                 guard let index = self.windows.firstIndex(where: { $0.id == id }) else { return true }
-                if self.fitRefusedWhileLocked && self.screenLocked {
+                if self.restoreRefused || (self.fitRefusedWhileLocked && self.screenLocked) {
                     self.refusedRestores.append((id, frame))
                     return false
                 }
@@ -958,6 +961,7 @@ final class FakeDesktopMac {
                 self.windows[index].bounds = frame
                 return true
             },
+            abandonWindow: { [weak self] id in self?.abandonedWindows.append(id) },
             makeSource: { [weak self] display, width, height, _ in
                 self?.openedDisplays.append(display.id)
                 self?.openedWindows.append(display.windowID)
@@ -1030,6 +1034,11 @@ final class FakeScreenController: RemoteScreenController {
     var unlockSucceeds = true
     /// 下一次 `unlock` 报「有程序占着键盘」（优先于 `unlockSucceeds`）。
     var inputBlocked = false
+    /// 锁屏免密码授权插件是否已安装（测试默认 false，不改变现有手动密码解锁用例）。
+    var passwordlessUnlockAvailable = false
+    var autoUnlockSucceeds = true
+    private(set) var autoUnlockCalls = 0
+    private(set) var curtainedAtAutoUnlockTrigger: [Bool] = []
     /// 收到的密码（断言用完清零，默认不校验内容）。
     private(set) var lastPassword: String?
     private(set) var unlockCalls = 0
@@ -1040,6 +1049,9 @@ final class FakeScreenController: RemoteScreenController {
 
     var isLocked: Bool { locked }
     private(set) var isCurtained = false
+    var isPasswordlessUnlockAvailable: Bool {
+        get async { passwordlessUnlockAvailable }
+    }
 
     func wake() { wakeCalls += 1 }
 
@@ -1057,6 +1069,14 @@ final class FakeScreenController: RemoteScreenController {
         curtainedAtSubmit.append(isCurtained)
         if unlockSucceeds { locked = false }
         return unlockSucceeds ? .unlocked : .stillLocked
+    }
+
+    func autoUnlock(beforeTrigger: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt {
+        autoUnlockCalls += 1
+        beforeTrigger()
+        curtainedAtAutoUnlockTrigger.append(isCurtained)
+        if autoUnlockSucceeds { locked = false }
+        return autoUnlockSucceeds ? .unlocked : .stillLocked
     }
 
     func lockScreen() {

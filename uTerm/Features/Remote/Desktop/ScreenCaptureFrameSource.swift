@@ -45,6 +45,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private let refineScaleLock = NSLock()
     private var stream: SCStream?
     private var contentFilter: SCContentFilter?
+    /// 整屏采集监听幕帘窗口变化，动态刷新 `SCContentFilter(display:excludingWindows:)`。受 `lock` 保护。
+    private var curtainObserver: NSObjectProtocol?
+    private var curtainRefreshTask: Task<Void, Never>?
+    private var curtainFilterGeneration: UInt64 = 0
     /// 和 `contentFilter` 配套的 `sourceRect`：静止精修单独截图时要一样地取。
     private var contentSourceRect = CGRect.zero
     private var currentContentFraction = CGSize(width: 1, height: 1)
@@ -113,6 +117,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     /// 等可采集列表里出现这块屏最多多久、隔多久问一次。
     static let listingLimit: Duration = .seconds(2)
     static let listingRetry: Duration = .milliseconds(25)
+    /// 幕帘窗口刚挂上时等它们全部出现在 `SCShareableContent` 列表里的上限与轮询间隔。
+    static let curtainListingLimit: Duration = .milliseconds(250)
+    static let curtainListingRetry: Duration = .milliseconds(25)
 
     init(display: RemoteDesktopDisplay, width: Int, height: Int, tenBit: Bool, chroma444: Bool = false,
          stillChroma444: Bool = false, frameRate: Int = 60, preferRawBGRA: Bool = false) {
@@ -284,8 +291,17 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             self.baseCaptureSize = (configuration.width, configuration.height)
         }
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        install(stream: stream, filter: filter, sourceRect: configuration.sourceRect, onFrame: onFrame, onStop: onStop)
-        try await stream.startCapture()
+        let needsCurtainRefresh = install(stream: stream, filter: filter, sourceRect: configuration.sourceRect,
+                                          onFrame: onFrame, onStop: onStop)
+        do {
+            try await stream.startCapture()
+        } catch {
+            stop()
+            throw error
+        }
+        if needsCurtainRefresh {
+            refreshDisplayFilterForCurtain()
+        }
     }
 
     static func recommendedQueueDepth(frameRate: Int, hasScaler: Bool) -> Int {
@@ -316,12 +332,14 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         // 隔 25 ms 问一次（一次约 7 ms）：以前隔 200 ms，刚建好的虚拟屏第一次问不到，白等 200 ms
         //（2026-11-16 mini：建屏后的开屏「第一帧已发出」一组 89–140 ms、一组 325–375 ms）。
         var target: SCDisplay?
+        var lastContent: SCShareableContent?
         let clock = ContinuousClock()
         let started = clock.now
         var attempts = 0
         while true {
             attempts += 1
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            lastContent = content
             target = content.displays.first(where: { $0.displayID == display.id })
             if target != nil || clock.now - started >= Self.listingLimit { break }
             try? await Task.sleep(for: Self.listingRetry)
@@ -330,36 +348,130 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             AppLogger.notice("远程桌面：采集列表第 \(attempts) 次才有这块屏（等了 \(RemoteConnectTrace.millis(clock.now - started)) ms）",
                              category: RemoteLog.category)
         }
-        guard let target else {
+        guard var resolvedTarget = target else {
             throw RemoteHeadlessDisplay.screenSharingHoldsDisplay()
                 ? RemoteDesktopCaptureError.heldByScreenSharing : RemoteDesktopCaptureError.displayNotFound
         }
-        return SCContentFilter(display: target, excludingWindows: [])
+        var excludedIDs = RemoteCurtain.excludedWindowIDs
+        var excluded = excludedIDs.isEmpty ? [] : (lastContent?.windows.filter { excludedIDs.contains($0.windowID) } ?? [])
+        // 幕帘面板刚创建时进入 SCShareableContent 列表可能有数帧延迟，短轮询直至全部幕帘窗口入表再建 filter。
+        if !excludedIDs.isEmpty, excluded.count < excludedIDs.count {
+            let curtainDeadline = clock.now + Self.curtainListingLimit
+            while !Task.isCancelled, clock.now < curtainDeadline {
+                try? await Task.sleep(for: Self.curtainListingRetry)
+                guard let refreshed = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else {
+                    continue
+                }
+                if let latestTarget = refreshed.displays.first(where: { $0.displayID == display.id }) {
+                    resolvedTarget = latestTarget
+                }
+                excludedIDs = RemoteCurtain.excludedWindowIDs
+                excluded = excludedIDs.isEmpty ? [] : refreshed.windows.filter { excludedIDs.contains($0.windowID) }
+                if excludedIDs.isEmpty || excluded.count >= excludedIDs.count { break }
+            }
+        }
+        return SCContentFilter(display: resolvedTarget, excludingWindows: excluded)
+    }
+
+    private func isCurrentCurtainGeneration(_ generation: UInt64) -> Bool {
+        lock.withLock { stream != nil && curtainFilterGeneration == generation }
+    }
+
+    private func refreshDisplayFilterForCurtain() {
+        let displayID = display.id
+        let generation: UInt64? = lock.withLock {
+            guard stream != nil else { return nil }
+            curtainFilterGeneration &+= 1
+            return curtainFilterGeneration
+        }
+        guard let generation else { return }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            let clock = ContinuousClock()
+            let deadline = clock.now + Self.curtainListingLimit
+            var target: SCDisplay?
+            var excluded: [SCWindow] = []
+            while true {
+                guard !Task.isCancelled, self.isCurrentCurtainGeneration(generation) else { return }
+                if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+                   let found = content.displays.first(where: { $0.displayID == displayID }) {
+                    target = found
+                    let excludedIDs = RemoteCurtain.excludedWindowIDs
+                    excluded = excludedIDs.isEmpty ? [] : content.windows.filter { excludedIDs.contains($0.windowID) }
+                    if excludedIDs.isEmpty || excluded.count >= excludedIDs.count { break }
+                }
+                if clock.now >= deadline { break }
+                try? await Task.sleep(for: Self.curtainListingRetry)
+            }
+            guard !Task.isCancelled, let target else { return }
+            let filter = SCContentFilter(display: target, excludingWindows: excluded)
+            let activeStream: SCStream? = self.lock.withLock {
+                guard let s = self.stream, self.curtainFilterGeneration == generation else { return nil }
+                return s
+            }
+            guard let activeStream else { return }
+            nonisolated(unsafe) let updatedFilter = filter
+            nonisolated(unsafe) let targetStream = activeStream
+            self.queue.async { [weak self] in
+                guard let self, self.isCurrentCurtainGeneration(generation) else { return }
+                self.enqueue(.curtainFilter(updatedFilter, generation: generation), on: targetStream)
+            }
+        }
+        lock.withLock {
+            guard self.stream != nil, self.curtainFilterGeneration == generation else {
+                task.cancel()
+                return
+            }
+            curtainRefreshTask?.cancel()
+            curtainRefreshTask = task
+        }
     }
 
     private func install(stream: SCStream, filter: SCContentFilter, sourceRect: CGRect,
                          onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
-                         onStop: @escaping @Sendable (Error?) -> Void) {
-        lock.lock(); defer { lock.unlock() }
+                         onStop: @escaping @Sendable (Error?) -> Void) -> Bool {
+        var needsCurtainRefresh = false
+        lock.lock()
         self.onFrame = onFrame
         self.onStop = onStop
         self.stream = stream
         self.contentFilter = filter
         self.contentSourceRect = sourceRect
         self.currentContentFraction = CGSize(width: 1, height: 1)
+        if display.windowID == nil, self.stream != nil {
+            if let existing = self.curtainObserver {
+                NotificationCenter.default.removeObserver(existing)
+                self.curtainObserver = nil
+            }
+            self.curtainObserver = NotificationCenter.default.addObserver(
+                forName: RemoteCurtain.windowsDidChangeNotification, object: nil, queue: nil
+            ) { [weak self] _ in
+                self?.refreshDisplayFilterForCurtain()
+            }
+            needsCurtainRefresh = !RemoteCurtain.excludedWindowIDs.isEmpty
+        }
+        lock.unlock()
+        return needsCurtainRefresh
     }
 
     func stop() {
         lock.lock()
         let stream = self.stream
+        let observer = self.curtainObserver
+        let refreshTask = self.curtainRefreshTask
+        self.curtainFilterGeneration &+= 1
         self.stream = nil
         self.contentFilter = nil
+        self.curtainObserver = nil
+        self.curtainRefreshTask = nil
         self.currentContentFraction = CGSize(width: 1, height: 1)
         onFrame = nil
         onStop = nil
         lastScaled = nil
         lastRaw = nil
         lock.unlock()
+        refreshTask?.cancel()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
         queue.async {
             self.previousCapture = nil
             self.previousSurfaceSeed = nil
@@ -812,6 +924,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         /// 把 `configuration` 整份交给系统；给了 `sourceRect` 就在交的那一刻改上。文字只用来记日志。
         case configuration(CGRect?, String)
         case filter(SCContentFilter, sourceRect: CGRect)
+        /// 整屏采集刷新幕帘排除列表：带代数校验，串行执行且旧代数绝不覆盖新 filter。
+        case curtainFilter(SCContentFilter, generation: UInt64)
     }
 
     /// 改采集的设置要一个生效了再发下一个：`updateConfiguration` 和 `updateContentFilter` 同时在途时，后到的会把先到的冲掉，
@@ -819,6 +933,12 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private func enqueue(_ change: CaptureChange, on stream: SCStream) {
         // 排着的最后一个也是整份交，执行时读到的就是最新的，不用再排。
         if case .configuration(nil, _) = change, case .configuration = pendingChanges.last?.change { return }
+        if case .curtainFilter = change {
+            pendingChanges.removeAll {
+                if case .curtainFilter = $0.change { return true }
+                return false
+            }
+        }
         pendingChanges.append((change, stream))
         applyNextChange()
     }
@@ -830,6 +950,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         let label = switch change {
         case .configuration(_, let what): what
         case .filter: "方式"
+        case .curtainFilter: "帘幕排除"
         }
         let streamID = ObjectIdentifier(stream)
         let finish: @Sendable (Error?) -> Void = { [weak self] error in
@@ -849,6 +970,19 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
                 contentSourceRect = sourceRect
             }
             stream.updateContentFilter(filter, completionHandler: finish)
+        case .curtainFilter(let filter, let generation):
+            guard isCurrentCurtainGeneration(generation) else { return finish(nil) }
+            nonisolated(unsafe) let updatedFilter = filter
+            stream.updateContentFilter(filter) { [weak self] error in
+                if error == nil, let self {
+                    self.lock.withLock {
+                        if self.stream != nil, self.curtainFilterGeneration == generation {
+                            self.contentFilter = updatedFilter
+                        }
+                    }
+                }
+                finish(error)
+            }
         }
     }
 

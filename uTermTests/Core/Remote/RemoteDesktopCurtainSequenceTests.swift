@@ -163,4 +163,30 @@ final class RemoteDesktopCurtainSequenceTests: XCTestCase {
         XCTAssertTrue(ready, "服务端没起来：\(server.status)")
         return server
     }
+
+    func test_curtain_input_classification_blocks_local_and_unlocks_on_click_or_key() {
+        let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)
+        let remoteTag = RemoteInjectedEvent.userDataTag
+
+        // 远端注入的事件全部放行穿透幕帘。
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .leftMouseDown, userData: remoteTag, sourceStateID: hid), .passThrough)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .keyDown, userData: remoteTag, sourceStateID: hid), .passThrough)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .mouseMoved, userData: remoteTag, sourceStateID: hid), .passThrough)
+
+        // 本机物理鼠标晃动、滚轮、抬起、单独修饰键静默吞掉，防误触。
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .mouseMoved, userData: 0, sourceStateID: hid), .swallow)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .scrollWheel, userData: 0, sourceStateID: hid), .swallow)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .leftMouseUp, userData: 0, sourceStateID: hid), .swallow)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .flagsChanged, userData: 0, sourceStateID: hid), .swallow)
+
+        // 本机物理点击或按键立即触发锁屏走正常系统解锁。
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .leftMouseDown, userData: 0, sourceStateID: hid), .triggerLocalUnlock)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .rightMouseDown, userData: 0, sourceStateID: hid), .triggerLocalUnlock)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .keyDown, userData: 0, sourceStateID: hid), .triggerLocalUnlock)
+
+        // 虚拟屏识别：不铺物理屏遮罩。
+        XCTAssertTrue(RemoteCurtain.isVirtualDisplay(vendor: RemoteHeadlessDisplay.virtualVendor, model: RemoteHeadlessDisplay.virtualModel))
+        XCTAssertTrue(RemoteCurtain.isVirtualDisplay(vendor: RemoteHeadlessDisplay.virtualVendor, model: RemoteWindowStage.model))
+        XCTAssertFalse(RemoteCurtain.isVirtualDisplay(vendor: 0x0610, model: 0x9999))
+    }
 }

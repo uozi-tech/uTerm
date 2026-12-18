@@ -441,4 +441,56 @@ final class RemoteWindowInputTests: XCTestCase {
         XCTAssertFalse(RemoteDesktopWindows.hasSiblingAbove(id: 42, in: [apart, target]), "不重叠")
         XCTAssertFalse(RemoteDesktopWindows.hasSiblingAbove(id: 42, in: [sibling]), "窗口不在屏幕上")
     }
+
+    func test_global_channel_window_injector_switches_to_postToPid_while_locked_and_restores_on_unlock() {
+        let (target, pidLog) = makeTarget(front: false)
+        let display = RemoteDesktopDisplay(id: 1, bounds: CGRect(x: 100, y: 200, width: 800, height: 600),
+                                           pixelWidth: 1600, pixelHeight: 1200, windowID: main)
+        final class BoolBox: @unchecked Sendable { var value = false }
+        let locked = BoolBox()
+        let guarded = PointLog()
+        let hidLog = Recorder()
+        let injector = RemoteEventInjector(
+            display: display,
+            windowTarget: target,
+            alwaysUsesWindowTarget: false,
+            isScreenLocked: { locked.value },
+            pressGuard: { guarded.add($0) },
+            hidPost: { hidLog.hooks.post($0, 0) }
+        )
+
+        // 解锁态：走全局 HID + pressGuard，不走按进程投递。
+        injector.inject(.button(.left, down: true, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        injector.inject(.button(.left, down: false, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        XCTAssertEqual(guarded.points.count, 1, "解锁态点击前走提窗保护")
+        XCTAssertEqual(hidLog.events.count, 2, "解锁态事件走全局 HID")
+        XCTAssertTrue(pidLog.events.isEmpty, "解锁态不走 postToPid")
+
+        // 锁屏态：自动切到 postToPid，跳过 pressGuard，不掉进 loginwindow，并暴露虚拟指针。
+        locked.value = true
+        injector.inject(.button(.left, down: true, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        XCTAssertNotNil(injector.virtualPointer, "锁屏借用 postToPid 期间应暴露虚拟指针")
+        // 按住途中突然解锁：抬起必须锁定在同一通道（postToPid），防止通道撕裂卡键！
+        locked.value = false
+        let hidCountDuringHold = hidLog.events.count
+        injector.inject(.button(.left, down: false, clickCount: 1, x: 0.5, y: 0.5, modifiers: []))
+        XCTAssertEqual(hidLog.events.count, hidCountDuringHold, "按住途中解锁时抬起必须留在 postToPid，不能发往全局 HID")
+
+        locked.value = true
+        injector.inject(.text("hi"))
+        XCTAssertEqual(guarded.points.count, 1, "锁屏态跳过 pressGuard")
+        XCTAssertEqual(hidLog.events.count, 2, "锁屏态不再发往全局 HID")
+        XCTAssertFalse(pidLog.events.isEmpty, "锁屏态事件直达目标进程")
+        XCTAssertTrue(pidLog.events.contains { $0.type == .leftMouseDown })
+        XCTAssertTrue(pidLog.events.contains { $0.type == .leftMouseUp })
+        XCTAssertTrue(pidLog.events.contains { $0.type == .keyDown })
+
+        // 重新解锁且空闲：自动切回全局 HID，并向目标进程发一次反激活通知（appKitDefined）。
+        locked.value = false
+        let beforeUnlockPidCount = pidLog.events.count
+        injector.inject(.move(x: 0.25, y: 0.25))
+        XCTAssertNil(injector.virtualPointer, "切回全局 HID 后不再使用虚拟指针")
+        XCTAssertEqual(hidLog.events.count, 3, "解锁后恢复走全局 HID")
+        XCTAssertEqual(pidLog.events.count, beforeUnlockPidCount + 1, "切回全局通道时撤掉假激活态")
+    }
 }

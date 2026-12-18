@@ -35,6 +35,8 @@ final class RemoteHostConnection {
         let wantsCursorImages: Bool
         let ownsPointer: Bool
         let usesDatagrams: Bool
+        /// 该流在 `RemoteHostServer` 上登记的幕帘 / 远控解锁持有者 ID；停流时交还给服务端协调锁屏。
+        var curtainHolderID: UUID?
         var windowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?
         var frontTask: Task<Void, Never>?
         var refitTask: Task<Void, Never>?
@@ -46,6 +48,7 @@ final class RemoteHostConnection {
         init(channel: UInt32, streamer: RemoteDesktopStreamer, windowID: UInt32?,
              virtualDisplayOwnerID: UUID? = nil, canControl: Bool, watching: Bool,
              wantsCursorImages: Bool, ownsPointer: Bool, usesDatagrams: Bool,
+             curtainHolderID: UUID? = nil,
              windowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?) {
             self.channel = channel
             self.streamer = streamer
@@ -56,6 +59,7 @@ final class RemoteHostConnection {
             self.wantsCursorImages = wantsCursorImages
             self.ownsPointer = ownsPointer
             self.usesDatagrams = usesDatagrams
+            self.curtainHolderID = curtainHolderID
             self.windowStream = windowStream
         }
 
@@ -152,8 +156,6 @@ final class RemoteHostConnection {
     private var peerSupportsUnlockOutcomes = false
     /// 这条桌面流的锁屏状态监听（当前在看屏幕时才挂）。
     private var lockObservers: [NSObjectProtocol] = []
-    /// 这条连接远程解锁过 Mac：远控结束时不管帘幕开没开都要锁回去。
-    private var remotelyUnlocked = false
     /// 正在执行解锁（按键序列 + 轮询）：同时来的第二个请求直接拒掉，免得两串按键交错。
     private var unlockInFlight = false
     /// 对端认得屏上验证框的报告与回应（`desktop-auth-prompt`）。
@@ -474,6 +476,9 @@ final class RemoteHostConnection {
     /// 占着本机那一路 RDMA：在协商，或已连通。
     var holdsRDMA: Bool { rdmaNegotiating || isRDMAActive }
     var hasActiveDesktops: Bool { !desktops.isEmpty }
+    func hasActiveWindowStream(windowID: UInt32) -> Bool {
+        desktops.values.contains { $0.windowID == windowID }
+    }
     /// 这条连接能走雷电 RDMA：已认证、不经中继、对端声明了、本机有桥接。
     var canUseRDMA: Bool {
         isAuthorized && !isClosed && origin.path != .relay && peerSupportsRDMARaw
@@ -1201,6 +1206,20 @@ extension RemoteHostConnection {
         AppLogger.notice("远程桌面开流计时：授权 \(authorizedAt) ms · 准备显示器 \(preparedAt) ms · 显示器就绪 \(millis()) ms",
                          category: RemoteLog.category)
         guard isCurrentRequest() else { return }
+        // 锁屏免密码直操：经服务端 Single-Flight 协调器统一拉起幕帘并自动解锁（或加入已有远控幕帘持有者集合），
+        // 写入 `desktops[channel]` 前任何早退、取消或失败都会由 defer 立刻释放持有权，杜绝泄漏「已解锁 + 挂幕帘」。
+        let curtainHolderID = UUID()
+        var heldCurtain = false
+        var handedCurtainToSlot = false
+        defer {
+            if heldCurtain, !handedCurtainToSlot {
+                server.releaseCurtainHolder(curtainHolderID)
+            }
+        }
+        if canControl, !watching {
+            heldCurtain = await server.acquireAutoUnlockIfNeeded(holderID: curtainHolderID, controllerName: peerName)
+            guard isCurrentRequest() else { return }
+        }
         // 只看一个窗口：先把它提到最前（盖住的窗口点不到，有时也采不到），再按它此刻的位置和大小当采集目标。
         var windowTitle: String?
         // 停流宽限期内的还原任务：若这次还是同一个窗口且继续调大小，取消它的延时还原并沿用原位置；否则被替换的窗口立即还原。
@@ -1254,19 +1273,17 @@ extension RemoteHostConnection {
                RemoteWindowFitWait.mustWait(fit: fit, window: window.display.bounds.size, resized: resized,
                                             locked: environment.isScreenLocked()) {
                 awaitedFit = fit
-                AppLogger.notice("远程桌面：Mac 锁着屏，窗口没调成 \(Int(fit.width))×\(Int(fit.height)) 点"
+                AppLogger.notice("远程桌面：Mac 锁着屏，窗口暂未调成 \(Int(fit.width))×\(Int(fit.height)) 点"
                                  + "（现在 \(Int(window.display.bounds.width))×\(Int(window.display.bounds.height))），"
-                                 + "画面先不发，调好再发", category: RemoteLog.category)
+                                 + "先按当前尺寸出画面，解锁后再适配", category: RemoteLog.category)
             }
         }
         let size = RemoteDesktopGeometry.streamSize(
             displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight),
             maxWidth: request.maxWidth, maxHeight: request.maxHeight)
-        // 告诉主控端的尺寸：等着调大小时报要调成的那个（主控端第一眼的排版就是最终的），画面随调好的窗口一起到。
-        let announced = awaitedFit.map { RemoteWindowFitWait.announced(fit: $0, window: display) } ?? display
-        let announcedSize = awaitedFit == nil ? size : RemoteDesktopGeometry.streamSize(
-            displayPixels: CGSize(width: announced.pixelWidth, height: announced.pixelHeight),
-            maxWidth: request.maxWidth, maxHeight: request.maxHeight)
+        // 锁屏单窗口不再憋着首帧等解锁：直接报窗口当前尺寸并立即可交互，解锁后 `awaitWindowFit` 再原地改大小。
+        let announced = display
+        let announcedSize = size
         let device = peerName
         // 新手机（能解旁路精修帧）+ HEVC：10-bit 主流 + 旁路精修。老手机照旧，免得它把旁路帧当主流解。
         // 公网（蜂窝/跨网直连与中继）带宽紧：关闭 4:4:4 全色度，把有限比特全留给 10-bit 4:2:0 亮度文字边缘并启用低延迟 QP 上限控制；局域网照常开 4:4:4。
@@ -1362,18 +1379,17 @@ extension RemoteHostConnection {
                     }
                 }
             })
-        if awaitedFit != nil {
-            // 在开采集之前挂上：之后采到的帧一张都漏不出去。
-            streamer.holdUntilWindowFits()
-        }
+        // 锁屏单窗口不再冻结首帧：立即发当前尺寸画面供按进程直操，解锁后由 `awaitWindowFit` 原地 retarget。
         let slot = DesktopStreamSlot(
             channel: channel, streamer: streamer, windowID: display.windowID,
             virtualDisplayOwnerID: acquiredVirtualOwnerID,
             canControl: canControl, watching: watching,
             wantsCursorImages: request.cursorImages == true, ownsPointer: ownsPointer, usesDatagrams: video != nil,
+            curtainHolderID: heldCurtain ? curtainHolderID : nil,
             windowStream: display.windowID.flatMap { canControl ? ($0, request.maxWidth, request.maxHeight) : nil })
         desktops[channel] = slot
         handedVirtualDisplayToSlot = true
+        handedCurtainToSlot = true
         if video != nil { activeVideoDatagramChannel = channel }
         desktopRoute.add(streamer)
         if let windowID = display.windowID, request.windowKeepFront == true, canControl {
@@ -1743,6 +1759,12 @@ extension RemoteHostConnection {
                 self.windowRestoreTasks.removeValue(forKey: windowID)
                 await Self.restoreFittedWindow((windowID, frame), server: self.server)
             }
+        } else if restoresWindow, let windowID = slot.windowID, !server.hasPendingWindowRestore(windowID),
+                  !desktops.values.contains(where: { $0.windowID == windowID }),
+                  !server.hasActiveWindowStream(windowID: windowID, excluding: id) {
+            // 没有要放回的记录、也没排着等解锁后放回，且其他连接也没有在看同一窗口：交还为它留着的虚拟屏
+            // （开流时挪不动、窗口却本来就在虚拟屏上的那种，见 `RemoteWindowStage.fit`）。没上过虚拟屏的窗口这一步什么都不做。
+            server.desktopEnvironment.abandonWindow(windowID)
         }
         stopAudio(channel: channel, notify: nil)
         audioRequestGenerations[channel] = nil
@@ -1755,6 +1777,10 @@ extension RemoteHostConnection {
             server.desktopEnvironment.releaseVirtualDisplay(virtualOwnerID)
         }
         syncCursorShapes(pushInitialTo: nil)
+        if let holderID = slot.curtainHolderID {
+            slot.curtainHolderID = nil
+            server.releaseCurtainHolder(holderID)
+        }
         if desktops.isEmpty {
             teardownScreenControl()
         }
@@ -1793,6 +1819,19 @@ extension RemoteHostConnection {
         }
         await environment.wakeDisplay(request.displayID ?? CGMainDisplayID())
         guard !isClosed else { return }
+        let curtainHolderID = UUID()
+        var heldCurtain = false
+        var handedCurtainToSession = false
+        defer {
+            if heldCurtain, !handedCurtainToSession {
+                server.releaseCurtainHolder(curtainHolderID)
+            }
+        }
+        let controllerLabel = "\(peerName) · \(request.agentName)"
+        if canControl {
+            heldCurtain = await server.acquireAutoUnlockIfNeeded(holderID: curtainHolderID, controllerName: controllerLabel)
+            guard !isClosed else { return }
+        }
         guard var display = environment.display(request.displayID) ?? environment.display(nil) else {
             return reject(.captureFailed, String(localized: "找不到 Mac 的显示器"))
         }
@@ -1809,11 +1848,21 @@ extension RemoteHostConnection {
         if let current = computerUse {
             stopComputerUse(channel: current.channel, reason: .released, notify: true)
         }
+        let serverRef = self.server
         let session = RemoteComputerUseSession(
             channel: channel, agentName: request.agentName, deviceName: peerName, canControl: canControl, target: display,
             targetTitle: title, followsMainDisplay: request.displayID == nil, link: link, environment: environment,
             humanInput: server.humanInput,
-            gate: server.agentInjectionGate)
+            gate: server.agentInjectionGate,
+            curtainHolderID: heldCurtain ? curtainHolderID : nil,
+            autoUnlock: { [weak serverRef] holderID in
+                guard let serverRef else { return false }
+                return await serverRef.acquireAutoUnlockIfNeeded(holderID: holderID, controllerName: controllerLabel)
+            },
+            releaseCurtainHolder: { [weak serverRef] holderID in
+                serverRef?.releaseCurtainHolder(holderID)
+            })
+        handedCurtainToSession = true
         session.onClose = { [weak self] _ in self?.computerUseEnded(channel: channel) }
         computerUse = session
         server.claimAgentViewer(connection: self, channel: channel, agentName: request.agentName, canControl: canControl)
@@ -1984,14 +2033,11 @@ extension RemoteHostConnection {
 // MARK: - 远程解锁与帘幕
 
 extension RemoteHostConnection {
-    /// 开桌面流后（手机支持远程解锁时）：挂锁屏状态监听、接本机解除帘幕的出口（多流并发时幂等只挂一次）。
+    /// 开桌面流后（手机支持远程解锁时）：挂本连接的锁屏状态监听并确保服务端统一接好本机解除幕帘出口（多流并发时幂等只挂一次）。
     func setupScreenControl() {
         // 不看开关：开关关着也要推锁屏状态，手机才能显示「已锁定、未开启远程解锁」并在开关打开后立刻可用。
         guard peerSupportsUnlock, let controller = server.screenController, lockObservers.isEmpty else { return }
-        controller.onLocalCurtainRelease = { [weak self] in
-            guard let self, !self.desktops.isEmpty else { return }
-            self.stopAllDesktops(notify: true, reason: String(localized: "已在 Mac 上解除帘幕"))
-        }
+        server.ensureScreenControlWired()
         let center = DistributedNotificationCenter.default()
         for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
             let observer = center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
@@ -2039,16 +2085,6 @@ extension RemoteHostConnection {
         nonPasswordAuthPrompts.removeAll()
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         lockObservers.removeAll()
-        if let controller = server.screenController {
-            controller.onLocalCurtainRelease = nil
-            // 远控结束时：远程解锁过、或帘幕还开着，就先把 Mac 锁回去，再撤掉黑屏与本机输入暂停，
-            // 避免一撤帘幕就露出桌面；手机中途手动关了帘幕的，同样要锁回去。
-            if remotelyUnlocked || controller.isCurtained {
-                controller.lockScreen()
-                controller.setCurtain(false)
-            }
-        }
-        remotelyUnlocked = false
     }
 
     /// 把当前锁屏 / 帘幕 / 安全输入状态推给主控端（传通道只推给那一路，不传则广播给当前全部桌面流）。
@@ -2093,7 +2129,7 @@ extension RemoteHostConnection {
             link.send(RemoteMessage(.desktopUnlockResult, channel: channel,
                                     payload: RemoteJSON.encode(RemoteDesktopUnlockResult(requestID: requestID, outcome: outcome))))
         }
-        guard canUnlockRemotely(channel: channel), !unlockInFlight,
+        guard canUnlockRemotely(channel: channel), !unlockInFlight, !server.isAutoUnlockInFlight,
               let controller = server.screenController else { return reply(.notAllowed) }
         guard controller.isLocked else { return reply(.notLocked) }
         AppLogger.info("远程桌面：\(self.peerName) 请求解锁 Mac", category: RemoteLog.category)
@@ -2102,26 +2138,36 @@ extension RemoteHostConnection {
         // 打完密码、按回车之前再挂上——锁屏一消失物理屏已经是黑的，不会闪出桌面。打字期间物理屏上看到的只是锁屏。
         let wasCurtained = controller.isCurtained
         if wasCurtained { controller.setCurtain(false) }
+        let peerName = self.peerName
         Task {
-            let attempt = await controller.unlock(password: password) { controller.setCurtain(true) }
+            let attempt = await controller.unlock(password: password) {
+                _ = controller.enableCurtain(controllerName: peerName)
+            }
             let success = attempt == .unlocked
             unlockInFlight = false
-            guard !isClosed, desktops[channel] != nil else {
-                // 手机在解锁过程中走了：所有流都没了就锁回去，别把已解锁的桌面晾在那里。
-                if desktops.isEmpty {
-                    if success { controller.lockScreen() }
-                    if controller.isCurtained != wasCurtained { controller.setCurtain(wasCurtained) }
+            guard !isClosed, let slot = desktops[channel] else {
+                // 手机在解锁过程中走了：通过服务端幕帘持有者协调，若已无其他持有者则立刻锁回，绝不误踢其他活跃流。
+                if success {
+                    let tempHolder = UUID()
+                    server.registerCurtainHolder(tempHolder, unlocked: true)
+                    server.releaseCurtainHolder(tempHolder)
+                } else if controller.isCurtained != wasCurtained, !server.hasActiveCurtainHolders {
+                    controller.setCurtain(wasCurtained, controllerName: wasCurtained ? peerName : nil)
                 }
                 return
             }
             if success {
                 // 中途被 Mac 前的人解开时没走到回车那一步，这里补上帘幕。
-                if !controller.isCurtained { controller.setCurtain(true) }
-                remotelyUnlocked = true
+                if !controller.isCurtained { _ = controller.enableCurtain(controllerName: peerName) }
+                let holderID = slot.curtainHolderID ?? UUID()
+                slot.curtainHolderID = holderID
+                server.registerCurtainHolder(holderID, unlocked: true)
                 AppLogger.info("远程桌面：解锁成功，已进入帘幕", category: RemoteLog.category)
             } else {
                 // 没解开：恢复解锁前的帘幕状态，Mac 前的人还能看到锁屏。
-                if controller.isCurtained != wasCurtained { controller.setCurtain(wasCurtained) }
+                if controller.isCurtained != wasCurtained {
+                    controller.setCurtain(wasCurtained, controllerName: wasCurtained ? peerName : nil)
+                }
                 AppLogger.info(attempt == .inputBlocked ? "远程桌面：解锁未进行（有程序占着键盘）"
                                                         : "远程桌面：解锁未成功（输完密码仍锁着）", category: RemoteLog.category)
             }
@@ -2192,7 +2238,15 @@ extension RemoteHostConnection {
             AppLogger.notice("远程桌面：帘幕请求没照办：没开「允许远程解锁」", category: RemoteLog.category)
             return
         }
-        controller.setCurtain(on)
+        if on {
+            if controller.enableCurtain(controllerName: peerName), let slot = desktops[channel] {
+                let holderID = slot.curtainHolderID ?? UUID()
+                slot.curtainHolderID = holderID
+                server.registerCurtainHolder(holderID, unlocked: false)
+            }
+        } else {
+            controller.setCurtain(false, controllerName: nil)
+        }
         sendScreenState()
     }
 }
