@@ -58,5 +58,18 @@ extension MarkdownDocumentStyle.ChatPreset {
         preset.colors.surface = NSColor(UD.card)
         return preset
     }
+
+    /// Mac 控制台的聊天（`ConsoleChatView`）：照换过去之前的读数（旧渲染器的 `MarkdownStyle.console`）——正文 14、
+    /// 行距 6.5（约 1.66 倍行高）、一栏最宽 760、两边至少留 18，标题 22 / 19 / 17 / 15 / 14 / 14；坐在 Code 标签页的
+    /// 内容卡里（`UD.card`）；你的消息的气泡同原来的 `UD.fillSoft`。
+    static var console: Self {
+        Self(bodySize: .points(14), lineHeight: 1.66, columnWidth: 760, pagePadding: 18,
+             headingScale: [22, 19, 17, 15, 14, 14].map { $0 / 14 },
+             colors: .init(text: NSColor(UD.text), secondary: NSColor(UD.text2), link: NSColor(UD.accent),
+                           codeBackground: NSColor(UD.inputBg), codeBorder: NSColor(UD.border),
+                           codeBlock: NSColor(UD.inputBg), rule: NSColor(UD.border), quoteBar: .tertiaryLabelColor,
+                           selection: .selectedTextBackgroundColor, selectionEdge: .controlAccentColor,
+                           find: .findHighlightColor, bubble: NSColor(UD.fillSoft), surface: NSColor(UD.card)))
+    }
 }
 #endif

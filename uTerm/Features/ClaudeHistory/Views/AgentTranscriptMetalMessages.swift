@@ -86,6 +86,10 @@ struct AgentTranscriptMetalMessages: View {
 @MainActor
 final class AgentTranscriptMetalControl {
     weak var view: AgentTranscriptMetalView?
+    /// 滚到这一条，顶边对齐视口顶边（控制台：「待你处理 ↑」跳到那张卡片）。
+    fileprivate(set) var revealItem: (String) -> Void = { _ in }
+
+    func reveal(itemID: String) { revealItem(itemID) }
 }
 
 #if canImport(AppKit)
@@ -132,6 +136,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         view.rowBoxes = { [weak coordinator] in coordinator?.rowBoxes() }
         coordinator.view = view
         control.view = view
+        control.revealItem = { [weak coordinator] id in coordinator?.reveal(itemID: id) }
         return view
     }
 
@@ -169,6 +174,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             if isNew {
                 view.slotSource = transcript.slotSource
                 view.keepsEndOnResize = transcript.keepsEndOnResize
+                view.onVisibleRange = transcript.reportsVisibleRows ? { [weak self] range in self?.visibleRangeChanged(range) } : nil
                 #if os(iOS)
                 view.keyboardDismissMode = transcript.dismissesKeyboardOnDrag ? .interactive : .none
                 #endif
@@ -268,6 +274,19 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             }
             view.markedRange = document.range(ofItem: itemID)
             if scrolls, let range = view.markedRange { view.reveal(range) }
+        }
+
+        /// 视口里看得见的那一段源码变了：换成行交给用处。
+        private func visibleRangeChanged(_ range: Range<Int>) {
+            guard let document else { return }
+            transcript?.visibleRowsChanged(document.rowIDs(overlapping: range))
+        }
+
+        /// 滚到这一条（文档里它那一段的开头），用户此后不跟着末尾。
+        func reveal(itemID: String) {
+            guard let view, let range = document?.range(ofItem: itemID) else { return }
+            transcript?.setFollowsTail(false)
+            view.reveal(range)
         }
 
         /// 两份条目从第几条起不一样；一样返回 nil。

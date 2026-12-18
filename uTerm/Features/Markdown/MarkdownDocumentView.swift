@@ -95,6 +95,9 @@ class MarkdownDocumentView: NSView {
     /// 在 `rowBoxes` 的某个框里单击了（不是链接、不是点得动的行内图、没拖动、按下时没有选区）：给那一段的开头字节。
     var onBoxClick: ((Int) -> Void)?
     /// 右键菜单（没选中字时）按点到的地方（源码里的字节）追加的项。
+    /// 视口里看得见的那一段源码（字节）变了（滚动、重排之后；控制台：「待你处理 ↑」看上面还有没有没处理的卡片）。
+    var onVisibleRange: ((Range<Int>) -> Void)?
+    private var lastVisibleRange: Range<Int>?
     var menuItems: ((Int) -> [MarkdownMenuItem])?
     /// 可点的框；文档变了才重新要。
     var rowBoxes: (() -> MarkdownRowBoxes?)?
@@ -312,6 +315,25 @@ class MarkdownDocumentView: NSView {
         guard hasDocument else { return }
         let height = max(visibleHeight, 1)
         slots.updateLive(window: scrollY - height...scrollY + height * 2)
+        reportVisibleRange()
+    }
+
+    /// 视口里看得见的那一段源码（上沿、下沿各问一次离它最近的字）变了：交给 `onVisibleRange`。有选区时不问
+    /// （问的办法会动光标，选区就没了），留着上一次的。
+    private func reportVisibleRange() {
+        guard let onVisibleRange, hasDocument, !mdcore_has_selection(ctx) else { return }
+        let x = Double((bounds.width - columnWidth) / 2 + 1)
+        func offset(_ y: CGFloat) -> Int? {
+            guard mdcore_caret_set(ctx, x, Double(y)) else { return nil }
+            let offset = mdcore_caret_offset(ctx)
+            mdcore_caret_clear(ctx)
+            return offset >= 0 ? offset : nil
+        }
+        guard let top = offset(scrollY + 1), let bottom = offset(scrollY + max(visibleHeight, 1) - 1) else { return }
+        let range = min(top, bottom)..<max(top, bottom) + 1
+        guard range != lastVisibleRange else { return }
+        lastVisibleRange = range
+        onVisibleRange(range)
     }
 
     /// 测试用：摆好的槽（文档坐标）、建好视图的槽、核心手里的槽尺寸。

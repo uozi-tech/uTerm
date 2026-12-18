@@ -3,12 +3,11 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 控制台聊天往回翻时滚动条不跳（2026-11-28 用户报：Code 标签页里控制台的聊天滚动时滚动条跳变）。
+/// 控制台聊天的滚动：打开就在底部、跟着新消息（只在停在底部时）、往回翻时滚动条不跳、不会白屏。
 ///
-/// 原因同 Code 标签页的对话记录（`docs/scroll-perf-findings.md`「对话记录正文」）：Claude 的回复、计划卡片的说明和草稿用
-/// `StreamingMarkdownView` 画，它在 `onAppear` 里才解析；`LazyVStack` 给还没出现过的行量高时内容是空的，整份聊天的高度
-/// 只量出一小截，往回翻时行一出现才长到真实高度，文档高度在滚动中一次变几百点，滚动条滑块和画面跟着跳。
-/// 判据是滚动中文档高度变了几次：改法是第一次量高就对，所以应当一次都不变。
+/// 2026-12 起聊天整段画成一个 Metal 文档（`ConsoleChatFeed`），原来针对懒栈的几处补丁（`pinToBottom` 重试、
+/// `ConsoleBlankGuard`）随懒栈删掉；这些用例照旧钉着用户看得到的行为。页面坐标从核心的页顶起（不一定是 0），
+/// 离底多远按文档视图 bounds 的上下沿算。白屏的判据改成读回画布（Metal 画的字 `cacheDisplay` 拍不到）。
 @MainActor
 final class ConsoleChatScrollTests: XCTestCase {
     private var directory: URL!
@@ -67,7 +66,7 @@ final class ConsoleChatScrollTests: XCTestCase {
             window.displayIfNeeded()
             if let scroll = host.firstScrollView(), let document = scroll.documentView {
                 let visible = scroll.documentVisibleRect
-                let gap = document.isFlipped ? document.bounds.height - visible.maxY : visible.minY
+                let gap = document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
                 gaps.append(Int(gap.rounded()))
             }
             try? await Task.sleep(for: .milliseconds(16))
@@ -91,7 +90,7 @@ final class ConsoleChatScrollTests: XCTestCase {
             window.contentView?.layoutSubtreeIfNeeded()
             let document = scroll.documentView!
             let visible = scroll.documentVisibleRect
-            return document.isFlipped ? document.bounds.height - visible.maxY : visible.minY
+            return document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
         }
         func settle() async { try? await Task.sleep(for: .milliseconds(500)); window.contentView?.layoutSubtreeIfNeeded() }
 
@@ -168,7 +167,7 @@ final class ConsoleChatScrollTests: XCTestCase {
             window.contentView?.layoutSubtreeIfNeeded()
             let document = scroll.documentView!
             let visible = scroll.documentVisibleRect
-            return document.isFlipped ? document.bounds.height - visible.maxY : visible.minY
+            return document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
         }
         func settle() async { try? await Task.sleep(for: .milliseconds(700)); window.contentView?.layoutSubtreeIfNeeded() }
         func card(_ index: Int) -> ConsolePlanCard {
@@ -219,7 +218,7 @@ final class ConsoleChatScrollTests: XCTestCase {
             window.contentView?.layoutSubtreeIfNeeded()
             let document = scroll.documentView!
             let visible = scroll.documentVisibleRect
-            return document.isFlipped ? document.bounds.height - visible.maxY : visible.minY
+            return document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
         }
         XCTAssertLessThanOrEqual(gap(), 2)
 
@@ -236,24 +235,20 @@ final class ConsoleChatScrollTests: XCTestCase {
 
     // MARK: 白屏
 
-    /// 记录区（去掉底下的输入框）里有字的像素占多少；整片空白时接近 0。
+    /// 聊天文档的画布上有字的像素占多少（读回画布最后一个画面，透明底上不透明的像素）；整片空白时接近 0。
+    /// 没有文档（还没换上、换上了还没画）算 0。
     private func ink(_ host: NSView) -> Double {
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 0 }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let scale = CGFloat(rep.pixelsWide) / host.bounds.width
-        let rows = Int((host.bounds.height - 170) * scale)
-        var counts: [Int: Int] = [:]
-        var samples: [Int] = []
-        for y in stride(from: 0, to: min(rep.pixelsHigh, rows), by: 3) {
-            for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
-                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                let lum = Int((color.redComponent + color.greenComponent + color.blueComponent) * 255)
-                samples.append(lum)
-                counts[lum, default: 0] += 1
+        guard let view = host.firstScrollView()?.superview as? MarkdownDocumentView, view.frameIsCurrent,
+              let image = UICatalogRenderer.metalImage(view), let data = image.dataProvider?.data as Data? else { return 0 }
+        var inked = 0, total = 0
+        let rowBytes = image.bytesPerRow
+        for y in stride(from: 0, to: image.height, by: 4) {
+            for x in stride(from: 0, to: image.width, by: 4) {
+                total += 1
+                if data[y * rowBytes + x * 4 + 3] > 40 { inked += 1 }
             }
         }
-        guard let background = counts.max(by: { $0.value < $1.value })?.key, !samples.isEmpty else { return 0 }
-        return Double(samples.filter { abs($0 - background) > 60 }.count) / Double(samples.count)
+        return total == 0 ? 0 : Double(inked) / Double(total)
     }
 
     @Observable final class TerminalToggle { var showsTerminal = false }
@@ -278,8 +273,11 @@ final class ConsoleChatScrollTests: XCTestCase {
 
     /// 2026-12-16 用户报：控制台有时整片空白，滚一下才出来。复现：开终端、来一条，关终端（聊天重建）、再来一条，
     /// 懒栈重估总高度少了几千点，滚动位置被夹到新的底边，那一段一行都没排出来，原来一直空着（量到 30 拍里 30 拍空）。
-    /// 允许刚变的那几拍空（兜底要等行的可见性报上来），之后必须有字。
+    /// 换成 Metal 文档后没有懒栈了，同样的操作照旧钉着：允许刚变的那几拍空（重建后第一帧还没画），之后必须有字。
     func testNeverStaysBlankAfterComingBackFromTheTerminal() async throws {
+        let readable = MarkdownDocumentMetalLayer.readableForTests
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = readable }
         let hub = try makeHub()
         let toggle = TerminalToggle()
         let rect = NSRect(x: 0, y: 0, width: 900, height: 620)

@@ -22,6 +22,8 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         case notice(String)
         /// 聊天里的一句状态（出错、控制台连上 / 断开、权限已答复）：一个图标加一句淡字，出错的标红。
         case status(AgentTranscriptStatusLine)
+        /// 聊天里一段话上面的说话人（控制台：「Claude」「Claude 提醒」加时间）：宿主画的一行，选字拷不走、读屏不念。
+        case speaker(AgentTranscriptStatusLine)
         /// Agent 的回答。按 Markdown 显示。
         case assistantText(String)
         case thinking(AgentClippedText)
@@ -59,7 +61,7 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
     var role: Role {
         switch kind {
         case .userText, .command, .commandOutput, .image, .toolResult: return .user
-        case .assistantText, .thinking, .toolCall: return .assistant
+        case .assistantText, .thinking, .toolCall, .speaker: return .assistant
         case .notice, .status, .compactSummary, .oversized, .usage, .slot: return .system
         }
     }
@@ -67,7 +69,7 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
     /// 有没有能拷贝的文字（图片占位、太大没读的那几条没有）。不拼字，重画时用。
     var hasPlainText: Bool {
         switch kind {
-        case .image, .oversized, .usage, .slot: return false
+        case .image, .oversized, .usage, .slot, .speaker: return false
         default: return true
         }
     }
@@ -87,7 +89,7 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
             return head + "\n" + result.content.text
         case .toolResult(let result):
             return result.content.text
-        case .image, .oversized, .usage, .slot:
+        case .image, .oversized, .usage, .slot, .speaker:
             return ""
         }
     }

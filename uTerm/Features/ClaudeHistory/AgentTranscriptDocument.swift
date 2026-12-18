@@ -294,6 +294,28 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         return rowIDs[low]
     }
 
+    /// 和这一段源码有交叠的几行（顶上、底下那一行不算）。
+    func rowIDs(overlapping range: Range<Int>) -> [String] {
+        guard !rowIDs.isEmpty, let first = rowIndex(atByte: range.lowerBound, clamped: true),
+              let last = rowIndex(atByte: max(range.upperBound - 1, range.lowerBound), clamped: true), first <= last
+        else { return [] }
+        return Array(rowIDs[first...last])
+    }
+
+    /// 这个字节落在第几行；`clamped`：落在顶上那一行之前、底下那一行之后的算第一行、最后一行。
+    private func rowIndex(atByte offset: Int, clamped: Bool) -> Int? {
+        let total = starts.last ?? 0
+        var offset = offset - topBytes
+        if clamped { offset = min(max(offset, 0), max(total - 1, 0)) }
+        guard offset >= 0, offset < total else { return nil }
+        var low = 0, high = rowIDs.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if starts[mid] <= offset { low = mid } else { high = mid - 1 }
+        }
+        return low
+    }
+
     /// 展开或收起一块：只重写它所在的那一行，返回要换掉的那一段。不认识的键返回 nil。
     mutating func toggle(_ key: String) -> Edit? {
         guard let index = keyRows[key] else { return nil }
@@ -496,6 +518,8 @@ private nonisolated struct Writer {
             if expanded.contains(key) { text += "\n\n" + clipped(output, id: item.id) }
         case .notice(let value):
             text = picture(AgentTranscriptArt(symbol: "bell", title: Markup.oneLine(value), isNote: true))
+        case .speaker(let line):
+            text = picture(AgentTranscriptArt(kind: .speaker, symbol: line.symbol, title: line.text))
         case .status(let line):
             text = picture(AgentTranscriptArt(symbol: line.symbol, title: Markup.oneLine(line.text), isError: line.isError,
                                               isNote: true))

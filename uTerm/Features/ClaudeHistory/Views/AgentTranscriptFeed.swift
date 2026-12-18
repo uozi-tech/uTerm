@@ -65,6 +65,10 @@ protocol AgentTranscriptFeed: AnyObject {
     func keyPressed(_ key: String) -> Bool
     /// 末尾接上了内容，而这一次没跟到底（记录自己在读到新条目时就记下了「有新消息」，不用这个）。
     func didGrow()
+    /// 要不要视口里看得见的行（控制台：「待你处理 ↑」）。
+    var reportsVisibleRows: Bool { get }
+    /// 视口里看得见的几行（文档的行编号）变了。
+    func visibleRowsChanged(_ rowIDs: [String])
 }
 
 extension AgentTranscriptFeed {
@@ -72,6 +76,8 @@ extension AgentTranscriptFeed {
     var keepsEndOnResize: Bool { false }
     var dismissesKeyboardOnDrag: Bool { false }
     var endsWithSpacer: Bool { false }
+    var reportsVisibleRows: Bool { false }
+    func visibleRowsChanged(_ rowIDs: [String]) {}
     func isGroupable(_ call: AgentToolCall) -> Bool { subagentLink(for: call) == nil }
     var slotSource: (any MarkdownDocumentSlotSource)? { nil }
     func clicked(itemID: String) {}

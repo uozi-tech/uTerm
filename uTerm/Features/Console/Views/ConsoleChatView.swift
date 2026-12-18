@@ -15,6 +15,8 @@ struct ConsoleChatView: View {
     var directory: String? = nil
     /// 画廊 / 测试用：一出来输入框里就带着这些待发的附件。App 里恒为空。
     var catalogPendingFiles: [URL] = []
+    /// 测试注入的那一份聊天文档；App 里由视图自己建。
+    var chatFeed: ConsoleChatFeed? = nil
 
     @State private var draft = ""
     @State private var pendingFiles: [URL] = []
@@ -22,19 +24,8 @@ struct ConsoleChatView: View {
     /// 附件正在主线程外读、存（`ConsoleChatHub.send(text:fileURLs:)`）：这期间不再发。
     @State private var isSending = false
     @State private var isDropTargeted = false
-    /// 停在底部：新来的跟到底。用户往上翻了就是 false。
-    @State private var followsTail = true
-    /// 视口底边离内容底部还有多少点（`onScrollGeometryChange` 报的）。
-    @State private var bottomGap: CGFloat = 0
-    @State private var scrollPosition = ScrollPosition(edge: .bottom)
-    @State private var tailScroll = TailScrollCoalescer()
-    /// 滚完再核一次在不在底部的那一拍；用户自己滚、视图卸下时一起取消。
-    @State private var pinRetry: Task<Void, Never>?
-    /// 跟着底部时看到的最后一条：往上翻着时之后来的条数显示在「新消息 ↓」上（`ConsoleUnseenMessages`）。
-    @State private var lastSeenID: String?
-    /// 视口里看得见的几条：上面还有没处理的卡片时顶部出「待你处理 ↑」。
-    @State private var visibleRows = ConsoleVisibleRows()
-    @State private var blankGuard = ConsoleBlankGuard()
+    @State private var feeds = ConsoleChatFeedCache()
+    @State private var control = AgentTranscriptMetalControl()
     @FocusState private var composerFocused: Bool
     @Environment(\.consoleOpenFile) private var openFile
 
@@ -90,149 +81,28 @@ struct ConsoleChatView: View {
 
     // MARK: 记录
 
-    private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    if hub.items.isEmpty {
-                        emptyState
-                    }
-                    ForEach(hub.items) { item in
-                        ConsoleChatRow(item: item, hub: hub).id(item.id)
-                            .onScrollVisibilityChange(threshold: 0.2) { [visibleRows] visible in
-                                visibleRows.set(item.id, visible: visible)
-                            }
-                            // 排出来 / 撤掉：白屏的兜底只认这个（`ConsoleBlankGuard`）。
-                            .onAppear { [blankGuard] in blankGuard.rowAppeared(item.id) }
-                            .onDisappear { if blankGuard.rowDisappeared(item.id) { checkBlank() } }
-                    }
-                    // 跟到底时滚到这里。底部留白就是它本身：锚点下面再垫 padding，`scrollTo(_, anchor: .bottom)`
-                    // 就永远差这一截。
-                    Color.clear.frame(height: 4).id(Self.bottomID)
+    /// 整段聊天一个 Metal 文档（`ConsoleChatFeed`）：几条消息的字能一起选；卡片、附件、你的消息下面那一行是嵌在文档里的
+    /// 原生视图（槽）。跟着末尾、「有新消息」归文档的协调器（停在底部时新来的跟到底，往上翻着不动，自己发的到底）。
+    private var feed: ConsoleChatFeed {
+        let feed = chatFeed ?? feeds.feed(for: hub)
+        feed.slotContent = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
+        return feed
+    }
+
+    @ViewBuilder private var transcript: some View {
+        if hub.items.isEmpty {
+            emptyState.frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            let feed = feed
+            AgentTranscriptMetalMessages(transcript: feed, style: .chat(.console), control: control)
+                .frame(maxHeight: .infinity)
+                // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
+                .overlay(alignment: .top) {
+                    ConsolePendingCardsJump(feed: feed) { id in feed.cardEntryID(id).map { control.reveal(itemID: $0) } }
                 }
-                .frame(maxWidth: Self.columnWidth)
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .frame(maxWidth: .infinity)
-            }
-            // 打开（选中这个控制台）时第一次排版就停在最后一条，不从顶上滚下来；内容不满一屏时从顶上排起。
-            .scrollPosition($scrollPosition)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(.top, for: .alignment)
-            // 用户自己滚了：停下来时在底部就继续跟，往上翻着就不跟（同 Code 标签页的对话记录）。
-            .onScrollPhaseChange { _, phase, context in
-                if phase == .tracking || phase == .interacting {
-                    followsTail = false
-                    tailScroll.cancel()
-                    pinRetry?.cancel()
-                } else if phase == .idle {
-                    followsTail = AgentScrollPolicy.isNearBottom(visibleMaxY: context.geometry.visibleRect.maxY,
-                                                                 contentHeight: context.geometry.contentSize.height)
-                    if followsTail { lastSeenID = hub.items.last?.id }
-                }
-            }
-            // 跟着的时候内容变高（卡片状态更新、图片）把底边挤出去了：补滚。
-            .onScrollGeometryChange(for: AgentScrollPolicy.TailGeometry.self) { geometry in
-                AgentScrollPolicy.TailGeometry(contentHeight: geometry.contentSize.height,
-                                               containerHeight: geometry.containerSize.height,
-                                               visibleMaxY: geometry.visibleRect.maxY)
-            } action: { old, new in
-                if followsTail, AgentScrollPolicy.needsRepin(from: old, to: new) { pinToBottom(proxy) }
-            }
-            // 离底部还有多远（精确值；`isNearBottom` 带几十点的容差，判断「落准了没有」不能用它）。
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentSize.height - geometry.visibleRect.maxY).rounded()
-            } action: { _, gap in
-                bottomGap = gap
-            }
-            // 懒栈重估高度后一行都没排出来（白屏）：挪一下滚动位置让它排（`ConsoleBlankGuard`）。
-            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { [blankGuard] _, geometry in
-                blankGuard.track(geometry)
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in checkBlank() }
-            // 来了新的一条：停在底部（或者是自己刚发的）就跟到底，往上翻着不动。
-            .onAppear {
-                lastSeenID = hub.items.last?.id
-                checkBlank()
-            }
-            .onChange(of: hub.items.last?.id) { _, last in
-                if hub.items.last?.role == .user { followsTail = true }
-                if followsTail {
-                    lastSeenID = last
-                    pinToBottom(proxy)
-                }
-            }
-            // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
-            .overlay(alignment: .top) {
-                ConsolePendingCardsJump(items: hub.items, rows: visibleRows) { jump(to: $0) }
-            }
-            // 往上翻着时来了新的：底部给个「新消息 ↓」，点了回到底部、接着跟。
-            .overlay(alignment: .bottom) {
-                let unseen = followsTail ? 0 : ConsoleUnseenMessages.count(in: hub.items, after: lastSeenID)
-                ZStack {
-                    if unseen > 0 {
-                        ConsoleJumpPill(systemImage: "arrow.down", action: {
-                            followsTail = true
-                            lastSeenID = hub.items.last?.id
-                            pinToBottom(proxy)
-                        }) {
-                            Text("新消息", comment: "控制台聊天：往上翻着时来了新消息，点了回到底部")
-                        }
-                        .padding(.bottom, 10)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-                }
-                // 只给按钮的出现 / 消失加动画，别挂在整个滚动区上（贴底滚动会跟着动画）。
-                .animation(.easeOut(duration: 0.15), value: unseen > 0)
-            }
-            .onDisappear {
-                tailScroll.cancel()
-                pinRetry?.cancel()
-                blankGuard.cancel()
-            }
         }
     }
 
-    /// 滚到底。从上面很远的地方一步跳过去落不准（懒栈没排过的行先按估的高算，排了再修，`docs/scroll-perf-findings.md`
-    /// 的 P10）：落下后不在底部就再滚，最多三次。
-    private func pinToBottom(_ proxy: ScrollViewProxy, attempts: Int = 3) {
-        tailScroll.schedule {
-            // 滚到内容的底边（不是滚到底部那个标记的 id：从很远的地方跳过去时，懒栈按估的行高算那个标记的位置，
-            // 实测每次都差 50pt、再滚也一样）。
-            scrollPosition.scrollTo(edge: .bottom)
-            pinRetry?.cancel()
-            pinRetry = Task {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled else { return }
-                if followsTail, bottomGap > 1, attempts > 1 { pinToBottom(proxy, attempts: attempts - 1) }
-            }
-        }
-    }
-
-    /// 有消息却一行都没排出来（懒栈重估高度后）：挪一下滚动位置让它排，跟着底部的再回到底边。
-    private func checkBlank() {
-        blankGuard.contentChanged(
-            isBlank: { [blankGuard] in !hub.items.isEmpty && !blankGuard.hasRows },
-            nudge: { scrollPosition.scrollTo(y: $0) },
-            settle: { y in
-                if followsTail { scrollPosition.scrollTo(edge: .bottom) } else { scrollPosition.scrollTo(y: y) }
-            })
-    }
-
-    /// 跳到一张卡片，顶边对齐视口顶边。懒栈按估的行高排，远处跳过去可能落不准：落下后那张还不在视口里就再跳一次。
-    private func jump(to id: String) {
-        followsTail = false
-        tailScroll.cancel()
-        pinRetry?.cancel()
-        withAnimation(.easeOut(duration: 0.25)) { scrollPosition.scrollTo(id: id, anchor: .top) }
-        pinRetry = Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, !visibleRows.ids.contains(id) else { return }
-            scrollPosition.scrollTo(id: id, anchor: .top)
-        }
-    }
-
-    private static let bottomID = "console-chat-bottom"
     /// 记录与输入框的最大宽度：窗口再宽，一行也不拉得太长。
     static let columnWidth: CGFloat = 760
 
@@ -363,7 +233,7 @@ extension EnvironmentValues {
     @Entry var consoleOpenFile: ConsoleFileOpener? = nil
 }
 
-/// 聊天里点了链接：网址交给系统；文件路径（`MarkdownAutolink` 的 `uterm-path:`）按控制台的目录解析成绝对路径，
+/// 聊天里点了链接：网址交给系统；文件路径（`ConsoleAutolink` 写成的 `uterm-path:` 链接）按控制台的目录解析成绝对路径，
 /// 经本机终端的辅助程序交给系统打开（App 带沙盒，自己打不开用户的文件；同终端里 ⌘ 点路径，`LocalPathOpening`）。
 /// 相对路径只按控制台的目录解析：Claude 说的是别的目录下的文件时打不开（找不到就不做什么）。
 @MainActor
@@ -401,8 +271,8 @@ enum ConsoleLinkOpener {
     }
 }
 
-/// 控制台里的 Markdown（Claude 的回复、卡片的说明与草稿）：比侧栏的 Agent 对话字大一号、行距段距放宽
-///（`MarkdownStyle.console`）。在 body 里同步取解析结果（`AgentTranscriptMarkdown`），懒栈第一次量高就对。
+/// 卡片里的 Markdown（计划卡片的说明与草稿）：比侧栏的 Agent 对话字大一号、行距段距放宽（`MarkdownStyle.console`）。
+/// 聊天的正文是整段一个 Metal 文档（`ConsoleChatFeed`），不走它。
 struct ConsoleMarkdown: View {
     let text: String
     var size: CGFloat = ConsoleMarkdown.fontSize
@@ -471,15 +341,13 @@ private struct ConsolePasteAttachments: ViewModifier {
     }
 }
 
-/// 往上翻着时来了新消息：聊天底部的「新消息 ↓」。
 /// 顶部的「↑ 待你处理：N」：视口上面还有等你处理的卡片时出现，点一下到最近的那张。只有它读看得见的行。
 private struct ConsolePendingCardsJump: View {
-    let items: [ConsoleChatItem]
-    let rows: ConsoleVisibleRows
+    let feed: ConsoleChatFeed
     let jump: (String) -> Void
 
     var body: some View {
-        let above = ConsolePendingCards.above(in: items, visible: rows.ids)
+        let above = feed.pendingAbove
         ZStack {
             if let nearest = above.first {
                 ConsoleJumpPill(systemImage: "arrow.up", trailingIcon: false, action: { jump(nearest) }) {
@@ -630,70 +498,31 @@ struct ConsolePendingAttachmentTile: View {
     }
 }
 
-// MARK: - 一条记录
+// MARK: - 嵌在聊天文档里的几样
 
-struct ConsoleChatRow: View {
-    let item: ConsoleChatItem
-    let hub: ConsoleChatHub
-
-    /// 外面包一层 `VStack`：懒栈里每行是一个视图，不是裸 `switch`（裸的走慢路径）。
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        switch item.kind {
-        case .status:
-            HStack(spacing: 6) {
-                Text(item.text)
-                Text(item.date, style: .time).foregroundStyle(UD.text4)
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(UD.text3)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 2)
+/// 嵌在控制台聊天文档里的几样（`ConsoleChatFeed.Slot`）：计划卡片、没答的权限请求、附件、你的消息下面那一行。
+enum ConsoleChatSlots {
+    @MainActor
+    static func content(_ slot: ConsoleChatFeed.Slot, item: ConsoleChatItem, hub: ConsoleChatHub) -> AnyView {
+        switch slot {
         case .plan:
-            ConsolePlanCardView(item: item, hub: hub)
+            return AnyView(ConsolePlanCardView(item: item, hub: hub).padding(.vertical, 2))
         case .permission:
-            ConsolePermissionView(item: item, hub: hub)
-        case .message, .notify:
-            if item.role == .user {
-                userBubble
-            } else {
-                claudeMessage
-            }
+            return AnyView(ConsolePermissionView(item: item, hub: hub).padding(.vertical, 2))
+        case .attachments:
+            let alignment: Alignment = item.role == .user ? .trailing : .leading
+            return AnyView(ConsoleAttachmentsView(attachments: item.attachments, hub: hub,
+                                                  alignment: item.role == .user ? .trailing : .leading)
+                .frame(maxWidth: .infinity, alignment: alignment))
+        case .footer:
+            return AnyView(ConsoleUserMessageFooter(item: item, hub: hub))
         }
-    }
-
-    private var userBubble: some View {
-        ConsoleUserMessage(item: item, hub: hub)
-    }
-
-    private var claudeMessage: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: item.kind == .notify ? "bell" : "sparkles").font(.system(size: 10))
-                Text(item.kind == .notify ? String(localized: "Claude 提醒", comment: "控制台聊天：主动提醒的标签")
-                                          : String(localized: "Claude", comment: "控制台聊天：回复者"))
-                    .font(UD.caption)
-                Text(item.date, style: .time).font(UD.caption).foregroundStyle(UD.text4)
-            }
-            .foregroundStyle(UD.text3)
-            if !item.text.isEmpty {
-                ConsoleMarkdown(text: item.text)
-                    .textSelection(.enabled)
-            }
-            ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// 用户自己的一条消息：悬停时时间旁出「编辑」「撤回」。撤回了的只剩一行说明。
-private struct ConsoleUserMessage: View {
+/// 你的消息下面那一行（气泡是文档里的字）：编辑、撤回（悬停时亮一些）、排着时的「插进这一轮」「打断」、回执、已编辑、时间。
+/// 撤回了的只剩一行说明。
+private struct ConsoleUserMessageFooter: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
     @State private var hovering = false
@@ -705,8 +534,7 @@ private struct ConsoleUserMessage: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 80)
+        Group {
             if item.recalled == true {
                 HStack(spacing: 4) {
                     Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true))
@@ -716,79 +544,67 @@ private struct ConsoleUserMessage: View {
                 .font(.system(size: 11))
                 .foregroundStyle(UD.text3)
             } else {
-                bubble
+                row
             }
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.top, 2)
     }
 
-    private var bubble: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            if !item.text.isEmpty {
-                Text(item.text)
-                    .font(.system(size: ConsoleMarkdown.fontSize))
-                    .lineSpacing(4)
-                    .foregroundStyle(UD.text)
-                    .textSelection(.enabled)
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 14)
-                    .background(UD.fillSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+    private var row: some View {
+        HStack(spacing: 4) {
+            if hub.canRevise(item) {
+                // 原来悬停整条消息才显出来；气泡现在是文档里的字，这一行一直显出来（淡），悬停这一行时亮一些。
+                // 键盘、读屏一直能用。
+                HStack(spacing: 8) {
+                    Button(ConsoleCopy.editMessage) { editing = true }
+                    Button(ConsoleCopy.recallMessage) { try? hub.recall(messageID: item.id) }
+                }
+                .buttonStyle(.udPlain)
+                .foregroundStyle(hovering ? UD.text3 : UD.text4)
+                .padding(.trailing, 4)
             }
-            ConsoleAttachmentsView(attachments: item.attachments, hub: hub, alignment: .trailing)
-            HStack(spacing: 4) {
-                if hub.canRevise(item) {
-                    // 悬停才显出来（不占读消息时的视线），但一直在：键盘、读屏也能用。
-                    HStack(spacing: 8) {
-                        Button(ConsoleCopy.editMessage) { editing = true }
-                        Button(ConsoleCopy.recallMessage) { try? hub.recall(messageID: item.id) }
+            if item.isQueued {
+                // 排着的时候一直显示（不等悬停）：要不要插进这一轮、打断，正是这时候决定。
+                // 能不能按由 hub 算好写在记录上（`steerable` / `interruptible`），同手机；按下去做不成的原因记进聊天。
+                HStack(spacing: 8) {
+                    if item.attachments.isEmpty, ConsoleWire.bridgeHandlesSteering(hub.bridge?.version) {
+                        Button(ConsoleCopy.steerMessage) { perform { try hub.steer(messageID: item.id) } }
+                            .help(ConsoleCopy.steerHelp)
+                            .disabled(item.steerable == false)
+                            .opacity(item.steerable == false ? 0.4 : 1)
                     }
-                    .buttonStyle(.udPlain)
-                    .foregroundStyle(UD.text3)
-                    .opacity(hovering ? 1 : 0)
-                    .padding(.trailing, 4)
+                    Button(ConsoleCopy.interruptMessage) { perform { try hub.interrupt(messageID: item.id) } }
+                        .help(ConsoleCopy.interruptHelp)
+                        .disabled(item.interruptible == false)
+                        .opacity(item.interruptible == false ? 0.4 : 1)
                 }
-                if item.isQueued {
-                    // 排着的时候一直显示（不等悬停）：要不要插进这一轮、打断，正是这时候决定。
-                    // 能不能按由 hub 算好写在记录上（`steerable` / `interruptible`），同手机；按下去做不成的原因记进聊天。
-                    HStack(spacing: 8) {
-                        if item.attachments.isEmpty, ConsoleWire.bridgeHandlesSteering(hub.bridge?.version) {
-                            Button(ConsoleCopy.steerMessage) { perform { try hub.steer(messageID: item.id) } }
-                                .help(ConsoleCopy.steerHelp)
-                                .disabled(item.steerable == false)
-                                .opacity(item.steerable == false ? 0.4 : 1)
-                        }
-                        Button(ConsoleCopy.interruptMessage) { perform { try hub.interrupt(messageID: item.id) } }
-                            .help(ConsoleCopy.interruptHelp)
-                            .disabled(item.interruptible == false)
-                            .opacity(item.interruptible == false ? 0.4 : 1)
-                    }
-                    .buttonStyle(.udPlain)
-                    .foregroundStyle(UD.accent)
-                    .padding(.trailing, 4)
-                }
-                if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
-                                                       steered: item.steered, leftInTerminal: item.leftInTerminal,
-                                                       dropped: item.dropped) {
-                    HStack(spacing: 3) {
-                        Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
-                        if delivery.showsText { Text(delivery.text) }
-                    }
-                    .foregroundStyle(delivery.tone == .warning ? UD.warning : UD.text4)
-                    .help(delivery.text)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(delivery.text)
-                    Text(verbatim: "·")
-                }
-                if item.edited == true {
-                    Text(ConsoleCopy.edited)
-                        .help(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
-                    Text(verbatim: "·")
-                }
-                Text(item.date, style: .time)
+                .buttonStyle(.udPlain)
+                .foregroundStyle(UD.accent)
+                .padding(.trailing, 4)
             }
-            .font(.system(size: 10.5))
-            .foregroundStyle(UD.text4)
+            if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
+                                                   steered: item.steered, leftInTerminal: item.leftInTerminal,
+                                                   dropped: item.dropped) {
+                HStack(spacing: 3) {
+                    Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
+                    if delivery.showsText { Text(delivery.text) }
+                }
+                .foregroundStyle(delivery.tone == .warning ? UD.warning : UD.text4)
+                .help(delivery.text)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(delivery.text)
+                Text(verbatim: "·")
+            }
+            if item.edited == true {
+                Text(ConsoleCopy.edited)
+                    .help(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
+                Text(verbatim: "·")
+            }
+            Text(item.date, style: .time)
         }
+        .font(.system(size: 10.5))
+        .foregroundStyle(UD.text4)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .sheet(isPresented: $editing) {
@@ -961,5 +777,20 @@ nonisolated private final class ConsoleDecodedImage: @unchecked Sendable {
               let size = RemoteImageGuard.pixelSize(of: data),
               let image = RemoteImageGuard.decode(data, maxPixelSize: 560) else { return nil }
         return ConsoleDecodedImage(image: image, size: size)
+    }
+}
+
+/// 界面每次重算时拿同一份 `ConsoleChatFeed`（跟随状态、可见的行在它身上）；换了控制台才换一份。
+@MainActor
+final class ConsoleChatFeedCache {
+    private var feed: ConsoleChatFeed?
+    private weak var hub: ConsoleChatHub?
+
+    func feed(for hub: ConsoleChatHub) -> ConsoleChatFeed {
+        if let feed, self.hub === hub { return feed }
+        let feed = ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
+        self.feed = feed
+        self.hub = hub
+        return feed
     }
 }

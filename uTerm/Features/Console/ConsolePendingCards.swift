@@ -27,17 +27,19 @@ nonisolated enum ConsolePendingCards {
     }
 }
 
-/// 视口里看得见的几条（每行的 `onScrollVisibilityChange` 报进来）。单独一个对象：只有读它的「待你处理」胶囊跟着重画，
-/// 滚动时不让整份聊天的 body 一行出现一次就重算一遍。
-///
-/// 不用 `scrollTargetLayout` + `onScrollTargetVisibilityChange`：加上之后懒栈往回翻时行高要重量，文档高度一路变
-/// （`ConsoleChatScrollTests.testScrollingBackKeepsTheDocumentHeight` 红）。
+/// 视口里看得见的几条（文档宿主报的可见范围，`ConsoleChatFeed.visibleRowsChanged`）。单独一个对象：只有读它的
+/// 「待你处理」胶囊跟着重画，滚动时不让整份聊天的 body 跟着重算。
 @Observable
 final class ConsoleVisibleRows {
     private(set) var ids: Set<String> = []
 
     func set(_ id: String, visible: Bool) {
         if visible { ids.insert(id) } else { ids.remove(id) }
+    }
+
+    /// 换成这一组（宿主报的可见范围；没变不写，读它的不重画）。
+    func replace(_ ids: Set<String>) {
+        if ids != self.ids { self.ids = ids }
     }
 }
 
