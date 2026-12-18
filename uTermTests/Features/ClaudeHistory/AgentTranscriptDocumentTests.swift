@@ -385,4 +385,31 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         XCTAssertEqual(MarkdownSlotIndex(source: document.markdown).entries.map(\.id), ["tool:1"])
         XCTAssertFalse(document.accessibilityEntries().contains { $0.text.contains("uterm-slot") })
     }
+
+    /// 一开始就展开（`startsOpen`）的调用：写出来就是展开的；收起后不论是只重写那几行（`update`）还是整份重建
+    /// （带着 `closed`），都不再弹开；再展开照常。
+    func testStartsOpenCallStaysClosedOnceCollapsed() throws {
+        var call = AgentToolCall(toolUseID: "c1", name: "run_command", summary: "make test",
+                                 result: AgentToolResult(toolUseID: "c1", content: AgentClippedText("FAILED OUTPUT", limit: 1000),
+                                                         isError: true, imageCount: 0))
+        call.startsOpen = true
+        func rows(_ question: String) -> [AgentTranscriptLayout.Row] {
+            AgentTranscriptLayout(items: [AgentTranscriptItem(id: "u", kind: .userText(question)),
+                                          AgentTranscriptItem(id: "t", kind: .toolCall(call)),
+                                          AgentTranscriptItem(id: "a", kind: .assistantText("答"))]) { _ in false }.rows
+        }
+        var document = AgentTranscriptDocument(rows: rows("问"))
+        XCTAssertTrue(document.markdown.contains("FAILED OUTPUT"), "一开始没展开")
+        let key = AgentTranscriptDocument.openKey("t")
+        XCTAssertNotNil(document.toggle(key))
+        XCTAssertFalse(document.markdown.contains("FAILED OUTPUT"), "收不起来")
+        // 第一行变了：后面的行都重写。
+        XCTAssertNotNil(document.update(rows: rows("问（改）")))
+        XCTAssertFalse(document.markdown.contains("FAILED OUTPUT"), "重写那几行后又弹开了")
+        // 整份重建（协调器带着 expanded / closed）。
+        let rebuilt = AgentTranscriptDocument(rows: rows("问（改）"), expanded: document.expanded, closed: document.closed)
+        XCTAssertFalse(rebuilt.markdown.contains("FAILED OUTPUT"), "整份重建后又弹开了")
+        XCTAssertNotNil(document.toggle(key))
+        XCTAssertTrue(document.markdown.contains("FAILED OUTPUT"), "再展开不出来")
+    }
 }

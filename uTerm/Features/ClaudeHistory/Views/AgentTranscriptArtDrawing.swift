@@ -43,6 +43,7 @@ enum AgentTranscriptArtDrawing {
 
     /// 这一行占多大（点）。分隔线、记录最上最下那一行横贯一栏。
     static func size(of art: AgentTranscriptArt, maxWidth: CGFloat) -> CGSize {
+        if art.kind == .spacer { return CGSize(width: max(maxWidth, 1), height: 1) }
         let pieces = Pieces(art: art)
         if art.kind == .edge {
             return CGSize(width: max(maxWidth, 1), height: ceil(pieces.height(width: maxWidth) + verticalPadding * 2))
@@ -140,6 +141,8 @@ enum AgentTranscriptArtDrawing {
             return
         case .edge:
             drawEdge(pieces, art: art, in: rect)
+        case .spacer:
+            return
         case .speaker:
             // 头像（强调色淡底的圆角块里一个图标）加名字，同之前对话里每段回答上面那一行。
             let side = Pieces.speakerAvatar
@@ -317,6 +320,8 @@ enum AgentTranscriptArtDrawing {
                 }
                 icon = Self.symbol(art.symbol, size: 11 + bump, weight: .regular, color: TranscriptPlatform.color(tint))
                 title = Self.text(art.title, TranscriptPlatform.readingFont(size: 12.5 + bump), mark == .done ? UD.text3 : UD.text)
+            case .spacer:
+                title = NSAttributedString()
             case .speaker:
                 icon = Self.symbol(art.symbol, size: 9.5, weight: .medium, color: TranscriptPlatform.color(UD.accent))
                 title = Self.text(art.title, TranscriptPlatform.systemFont(size: 10.5, weight: .semibold), UD.text3)

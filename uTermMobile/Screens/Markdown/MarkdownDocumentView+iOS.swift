@@ -56,12 +56,12 @@ class MarkdownDocumentView: UIView {
         get { slots.source }
         set { slots.source = newValue }
     }
-    /// 点了页面上一处（不是链接、不是点得动的行内图、没选着字）：给那里在源码里的字节。
-    var onClick: ((Int) -> Void)?
+    /// 在 `rowBoxes` 的某个框里点了一下（不是链接、不是点得动的行内图、没选着字）：给那一段的开头字节。
+    var onBoxClick: ((Int) -> Void)?
     /// 同 Mac 的接口；iOS 这一步还没有长按菜单（选字用了长按），先不用。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
-    /// 同 Mac 的接口；手机上没有悬停，不用。
-    var rowAccessory: (() -> MarkdownRowAccessory?)?
+    /// 可点的框（同 Mac；手机上没有悬停，只接点按）。
+    var rowBoxes: (() -> MarkdownRowBoxes?)?
 
     /// 画成什么样（字号、栏宽、颜色、代码配色）。改了下一次排版时交给核心。
     var style: MarkdownDocumentStyle {
@@ -596,12 +596,32 @@ class MarkdownDocumentView: UIView {
             inlineArt?.press(art)
         } else {
             showCodeCopy(at: point)
-            if let onClick, mdcore_caret_set(ctx, point.x, point.y) {
-                let offset = mdcore_caret_offset(ctx)
-                mdcore_caret_clear(ctx)
-                if offset >= 0 { onClick(offset) }
-            }
+            if let onBoxClick, let range = boxRange(at: point) { onBoxClick(range.lowerBound) }
         }
+    }
+
+    /// 框变了（同 Mac 的接口；这边每次点按现要，不用记）。
+    func refreshRowBoxes() {}
+
+    /// 这一点落在 `rowBoxes` 的哪个框里（框按那一段在一栏里的上下算；前后两段也看一眼，框可以比那一段高）。
+    private func boxRange(at point: CGPoint) -> Range<Int>? {
+        guard hasDocument, !mdcore_has_selection(ctx), let boxes = rowBoxes?(), !boxes.boxes.isEmpty else { return nil }
+        let width = style.columnWidth(in: bounds.width)
+        let left = (bounds.width - width) / 2
+        func band(_ index: Int) -> (top: Double, bottom: Double)? { core.place(of: boxes.boxes[index].range) }
+        var low = 0, high = boxes.boxes.count - 1, near = 0
+        while low <= high {
+            let mid = (low + high) / 2
+            guard let place = band(mid) else { return nil }
+            near = mid
+            if point.y < place.top { high = mid - 1 } else if point.y > place.bottom { low = mid + 1 } else { break }
+        }
+        for index in max(near - 1, 0)...min(near + 1, boxes.boxes.count - 1) {
+            guard let place = band(index) else { continue }
+            let band = CGRect(x: left, y: place.top, width: width, height: place.bottom - place.top)
+            if boxes.boxes[index].frame(band).contains(point) { return boxes.boxes[index].range }
+        }
+        return nil
     }
 
     @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {

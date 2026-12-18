@@ -162,6 +162,8 @@ final class AgentChatFeed: AgentTranscriptFeed {
             tool.errorLabel = errorLabel
             tool.note = call.status == .skipped ? String(localized: "已跳过", comment: "工具调用状态") : approvalTag(call)
             tool.isSkipped = call.status == .skipped
+            // 执行失败的同原来的卡片，结果一开始就摊开；退出码不是 0 但跑完了的收成一行。
+            tool.startsOpen = call.status == .failed
             return AgentTranscriptItem(id: id, kind: .toolCall(tool))
         }
     }
@@ -211,6 +213,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
     var subagentCount: Int { 0 }
     var showsEmptyNote: Bool { false }
     var keepsEndOnResize: Bool { true }
+    var endsWithSpacer: Bool { true }
     func loadEarlier() async {}
     func loadLater() async {}
     func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }
@@ -314,10 +317,20 @@ final class AgentChatFeed: AgentTranscriptFeed {
         return [MarkdownMenuItem(title: String(localized: "拷贝命令")) { [weak self] in self?.copyText(command) }]
     }
 
-    func rowAccessory() -> (itemIDs: [String], symbol: String, help: String)? {
+    /// 你说的话各自那个气泡是可点的框：点气泡里进编辑，悬停露铅笔。气泡外的空白、只为取消选区的那一下都不算。
+    func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)? {
         guard canEdit else { return nil }
-        let ids = model.messages.filter { $0.role == .user && $0.id != model.editingMessageID }.map(\.id.uuidString)
-        return ids.isEmpty ? nil : (ids, "pencil", String(localized: "点击编辑并重发"))
+        let size = bodySize
+        var boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)] = []
+        for message in model.messages where message.role == .user && message.id != model.editingMessageID {
+            let width = AgentTranscriptArtDrawing.bubbleWidth(message.text, bodySize: size)
+            let frame: @Sendable (CGRect) -> CGRect = { band in
+                AgentTranscriptDocument.bubbleFrame(textWidth: width, band: band)
+            }
+            boxes.append((itemID: message.id.uuidString, frame: frame))
+        }
+        guard !boxes.isEmpty else { return nil }
+        return (boxes: boxes, symbol: "pencil", help: String(localized: "点击编辑并重发"))
     }
 
     static let editKeyPrefix = "chat-edit:"

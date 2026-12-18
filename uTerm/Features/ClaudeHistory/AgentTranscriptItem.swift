@@ -288,6 +288,8 @@ nonisolated struct AgentToolCall: Equatable, Sendable {
     var errorLabel: String? = nil
     var note: String? = nil
     var isSkipped = false
+    /// 一开始就展开（聊天里执行失败的命令：原来的卡片失败时结果是摊开的）。用户收起了就不再自己弹开。
+    var startsOpen = false
 }
 
 nonisolated extension AgentToolCall {

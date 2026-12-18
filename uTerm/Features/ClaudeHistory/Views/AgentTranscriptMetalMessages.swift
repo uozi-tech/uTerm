@@ -75,6 +75,8 @@ struct AgentTranscriptMetalMessages: View {
                   !transcript.items.contains(where: \.isDisplayed) {
             edges.bottom = AgentTranscriptArt(kind: .edge, symbol: "", title: String(localized: "这个会话里没有可显示的消息。"),
                                               isNote: true)
+        } else if transcript.endsWithSpacer {
+            edges.bottom = AgentTranscriptArt(kind: .spacer, symbol: "", title: "")
         }
         return edges
     }
@@ -125,9 +127,9 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         view.rowText = { [weak coordinator] offset in coordinator?.rowText(atByte: offset) }
         view.onNearTop = { [weak coordinator] in coordinator?.nearTop() }
         view.onUserScroll = { [weak coordinator] atEnd in coordinator?.userScrolled(atEnd: atEnd) }
-        view.onClick = { [weak coordinator] offset in coordinator?.clicked(atByte: offset) }
+        view.onBoxClick = { [weak coordinator] offset in coordinator?.clicked(atByte: offset) }
         view.menuItems = { [weak coordinator] offset in coordinator?.menuItems(atByte: offset) ?? [] }
-        view.rowAccessory = { [weak coordinator] in coordinator?.rowAccessory() }
+        view.rowBoxes = { [weak coordinator] in coordinator?.rowBoxes() }
         coordinator.view = view
         control.view = view
         return view
@@ -177,6 +179,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 let subagentsChanged = subagentCount != self.subagentCount
                 self.subagentCount = subagentCount
                 var expanded = isNew ? [] : document?.expanded ?? []
+                let closed = isNew ? [] : document?.closed ?? []
                 self.transcript = transcript
                 transcriptID = id
                 self.items = items
@@ -216,7 +219,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                     }
                 }
                 if !handled {
-                    let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded,
+                    let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, closed: closed,
                                                            labels: transcript.documentLabels(),
                                                            subagents: subagentEntries(items, transcript: transcript), edges: edges)
                     self.document = document
@@ -233,6 +236,8 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
             }
             refreshSlots(items, transcript: transcript)
+            // 框跟着用处的状态变（忙的时候不能编辑），文档不变也要重新要。
+            view.refreshRowBoxes()
             reachedEnd = transcript.reachedEnd
             view.keepsEndOnGrowth = transcript.reachedEnd
             if highlightedItemID != self.highlightedItemID || focusGeneration != self.focusGeneration {
@@ -332,10 +337,13 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         }
 
         /// 悬停露小图标的那几条在文档里的位置。
-        func rowAccessory() -> MarkdownRowAccessory? {
-            guard let document, let spec = transcript?.rowAccessory() else { return nil }
-            let ranges = spec.itemIDs.compactMap(document.range(ofItem:)).sorted { $0.lowerBound < $1.lowerBound }
-            return MarkdownRowAccessory(ranges: ranges, symbol: spec.symbol, help: spec.help)
+        func rowBoxes() -> MarkdownRowBoxes? {
+            guard let document, let spec = transcript?.clickBoxes() else { return nil }
+            let boxes = spec.boxes.compactMap { box in
+                document.textRange(ofItem: box.itemID).map { MarkdownRowBoxes.Box(range: $0, frame: box.frame) }
+            }
+            return MarkdownRowBoxes(boxes: boxes.sorted { $0.range.lowerBound < $1.range.lowerBound },
+                                    symbol: spec.symbol, help: spec.help)
         }
 
         /// 点了一行（行内图，或读屏按下了它）：子代理入口打开那份记录，最上最下那一行往前 / 往后读一页，能展开的展开、收起。

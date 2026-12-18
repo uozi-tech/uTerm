@@ -36,6 +36,7 @@ final class AssistantChatDocumentTests: XCTestCase {
     }
 
     private func makeFixture(client: any LLMClient = MockLLMClient(deltas: []), history: [(String, String)] = [],
+                             toolCalls: [Int: [ToolCallState]] = [:],
                              placement: ProbeWindow.Placement = .offScreen) throws -> Fixture {
         let container = try ModelContainer(
             for: ChatSession.self, ChatMessageRecord.self,
@@ -53,7 +54,9 @@ final class AssistantChatDocumentTests: XCTestCase {
             context.insert(session)
             var records: [ChatMessageRecord] = []
             for (index, (role, text)) in history.enumerated() {
-                let record = ChatMessageRecord(roleRaw: role, text: text, orderIndex: index)
+                let record = ChatMessageRecord(roleRaw: role, text: text,
+                                               toolCallsJSON: ChatMessageRecord.encode(toolCalls[index] ?? []),
+                                               orderIndex: index)
                 record.session = session
                 context.insert(record)
                 records.append(record)
@@ -346,6 +349,139 @@ final class AssistantChatDocumentTests: XCTestCase {
         XCTAssertFalse(view.sourceText.contains("第二个问题"), "重发没截掉后面的")
         XCTAssertNil(fixture.model.editingMessageID)
         XCTAssertTrue(view.liveSlotIDsForTesting.isEmpty)
+    }
+
+    /// 点你说的话进编辑只认气泡自己的框：点气泡左边的空白、点文档末尾下面的空白（短对话下面一大片）、按下时有选区的那一下
+    /// （只为取消选区）都不进编辑；点在气泡里进。悬停铅笔同理，只在气泡里露。
+    /// 改前用「离点最近的字」认消息，这几处都会落到某条你说的话上进编辑。
+    func testOnlyClicksInsideTheBubbleBeginEditing() async throws {
+        defer { closeAllWindows() }
+        let fixture = try makeFixture(history: [("user", "原来的问题"), ("assistant", "原来的回答，写得长一些。"),
+                                                ("user", "最后一个问题")], placement: .transparentOnScreen)
+        let view = try await documentView(fixture)
+        await waitUntil { view.pageRectForTesting(ofText: "最后一个问题") != nil }
+        let band = try XCTUnwrap(view.pageRectForTesting(ofText: "最后一个问题"))
+        let firstBand = try XCTUnwrap(view.pageRectForTesting(ofText: "原来的问题"))
+        let answer = try XCTUnwrap(view.pageRectForTesting(ofText: "原来的回答"))
+        let bubble = try XCTUnwrap(view.rowBoxFrameForTesting(at: NSPoint(x: band.maxX - 10, y: band.midY)),
+                                   "气泡里那一点不在框里")
+        XCTAssertLessThan(bubble.width, band.width / 2, "短问题的气泡该是右边窄窄一块：\(bubble) vs \(band)")
+
+        // 气泡左边的空白：不进编辑，也不露铅笔。
+        let leftBlank = NSPoint(x: band.minX + 10, y: band.midY)
+        view.hoverForTesting(at: leftBlank)
+        XCTAssertNil(view.rowAccessoryFrameForTesting, "气泡左边的空白露了铅笔")
+        view.clickForTesting(at: leftBlank)
+        XCTAssertNil(fixture.model.editingMessageID, "点气泡左边的空白进了编辑")
+
+        // 文档末尾下面的空白（最后一条正是你说的话）。
+        let below = NSPoint(x: bubble.midX, y: band.maxY + 120)
+        XCTAssertLessThan(below.y, view.pageFrame.maxY, "夹具失效：页面下面没有空白")
+        view.hoverForTesting(at: below)
+        XCTAssertNil(view.rowAccessoryFrameForTesting, "文档下面的空白露了铅笔")
+        view.clickForTesting(at: below)
+        XCTAssertNil(fixture.model.editingMessageID, "点文档下面的空白进了编辑")
+
+        // 先在回答里拖出选区，再按一下气泡：只取消选区。用真的鼠标事件（按下时记有没有选区）。
+        let page = try XCTUnwrap(view.firstScrollView()?.documentView)
+        func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: page.convert(point, to: nil), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: fixture.window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        page.mouseDown(with: event(.leftMouseDown, NSPoint(x: answer.minX + 2, y: answer.midY)))
+        page.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: answer.minX + 120, y: answer.midY)))
+        page.mouseUp(with: event(.leftMouseUp, NSPoint(x: answer.minX + 120, y: answer.midY)))
+        XCTAssertTrue(view.hasSelection, "夹具失效：没拖出选区")
+        let inFirst = NSPoint(x: firstBand.maxX - 10, y: firstBand.midY)
+        page.mouseDown(with: event(.leftMouseDown, inFirst))
+        page.mouseUp(with: event(.leftMouseUp, inFirst))
+        XCTAssertFalse(view.hasSelection, "那一下没取消选区")
+        XCTAssertNil(fixture.model.editingMessageID, "只为取消选区的那一下进了编辑")
+
+        // 气泡里：露铅笔、进编辑。
+        view.hoverForTesting(at: inFirst)
+        XCTAssertNotNil(view.rowAccessoryFrameForTesting, "气泡里没露铅笔")
+        page.mouseDown(with: event(.leftMouseDown, inFirst))
+        page.mouseUp(with: event(.leftMouseUp, inFirst))
+        XCTAssertEqual(fixture.model.editingMessageID, fixture.model.messages.first?.id, "点气泡里没进编辑")
+    }
+
+    /// 框是照核心补丁 #2 的画法在 Swift 里算的：读回画面，框的四条边里面是气泡的底色、外面是页面。
+    func testBubbleBoxMatchesTheDrawnBubble() async throws {
+        defer { closeAllWindows() }
+        let readable = MarkdownDocumentMetalLayer.readableForTests
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = readable }
+        let long = "一条长一些的你说的话，写长一些让它折成两行，看看气泡的上下左右是不是都和算出来的框对得上。"
+        let fixture = try makeFixture(history: [("user", "短的"), ("assistant", "回答。"), ("user", long)],
+                                      placement: .transparentOnScreen)
+        let view = try await documentView(fixture)
+        await waitUntil { view.frameIsCurrent && view.canvasLayer.lastDrawable != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        for text in ["短的", long] {
+            let band = try XCTUnwrap(view.pageRectForTesting(ofText: text))
+            let frame = try XCTUnwrap(view.rowBoxFrameForTesting(at: NSPoint(x: band.maxX - 10, y: band.midY)))
+            let image = try XCTUnwrap(UICatalogRenderer.metalImage(view))
+            let scale = CGFloat(image.width) / view.bounds.width
+            let data = try XCTUnwrap(image.dataProvider?.data) as Data
+            func alpha(_ x: CGFloat, _ y: CGFloat) -> Int {
+                let column = Int(x * scale), row = Int((y - view.scrollOffsetForTesting) * scale)
+                return Int(data[row * image.bytesPerRow + column * 4 + 3])
+            }
+            let mid = (x: frame.midX, y: frame.midY)
+            XCTAssertEqual(alpha(frame.minX + 2, mid.y), 255, "\(text)：左边里面不是气泡")
+            XCTAssertEqual(alpha(frame.minX - 2, mid.y), 0, "\(text)：左边外面还是气泡")
+            XCTAssertEqual(alpha(frame.maxX - 2, mid.y), 255, "\(text)：右边里面不是气泡")
+            XCTAssertEqual(alpha(frame.maxX + 2, mid.y), 0, "\(text)：右边外面还是气泡")
+            XCTAssertEqual(alpha(mid.x, frame.minY + 2), 255, "\(text)：上边里面不是气泡")
+            XCTAssertEqual(alpha(mid.x, frame.minY - 2), 0, "\(text)：上边外面还是气泡")
+            XCTAssertEqual(alpha(mid.x, frame.maxY - 2), 255, "\(text)：下边里面不是气泡")
+            XCTAssertEqual(alpha(mid.x, frame.maxY + 2), 0, "\(text)：下边外面还是气泡")
+        }
+    }
+
+    /// 执行失败（status == .failed）的命令同原来的卡，输出一开始就摊开；退出码不是 0 但跑完了的收成一行。
+    /// 用户收起了失败的那条，之后流式换内容也不再弹开。
+    func testFailedCommandStartsOpenAndStaysClosedOnceCollapsed() async throws {
+        defer { closeAllWindows() }
+        let client = ManualStreamClient()
+        let calls = [ToolCallState(id: "c1", name: "run_command", command: "systemctl restart api", status: .failed,
+                                   output: "Job for api.service failed BOOM"),
+                     ToolCallState(id: "c2", name: "run_command", command: "grep -c error app.log", status: .done,
+                                   output: "EXIT ONE OUTPUT", exitCode: 1)]
+        let fixture = try makeFixture(client: client, history: [("user", "重启一下"), ("assistant", ""), ("assistant", "没起来。")],
+                                      toolCalls: [1: calls])
+        let view = try await documentView(fixture)
+        await waitUntil { view.sourceText.contains("systemctl restart api") }
+        XCTAssertTrue(view.sourceText.contains("failed BOOM"), "执行失败的输出没有一开始就摊开")
+        XCTAssertFalse(view.sourceText.contains("EXIT ONE OUTPUT"), "退出码不是 0 的那条也摊开了")
+        XCTAssertTrue(view.sourceText.contains("退出码 1"))
+
+        // 展开着的那一行不带摘要（命令在展开的内容里）：读屏里是展开着的那个三角。
+        let lines = view.accessibilityChildrenForTesting.filter {
+            axRole($0) == NSAccessibility.Role.disclosureTriangle.rawValue
+        }
+        XCTAssertEqual(lines.count, 2, "\(lines.map(axLabel))")
+        let line = try XCTUnwrap(lines.first { ($0 as? NSAccessibilityElement)?.isAccessibilityExpanded() == true },
+                                 "读屏里失败的那一行该是展开的")
+        XCTAssertTrue((line as AnyObject).accessibilityPerformPress?() ?? false)
+        await waitUntil { !view.sourceText.contains("failed BOOM") }
+        XCTAssertFalse(view.sourceText.contains("failed BOOM"), "收不起来")
+
+        // 流式换内容（新的一问一答）：收起的不再弹开。
+        fixture.model.input = "再看看"
+        Task { await fixture.model.send(serverContext: "probe") }
+        await waitUntil { client.count == 1 }
+        for index in 0..<4 {
+            client.yield(0, .text("第 \(index) 段。"))
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        await waitUntil { view.sourceText.contains("第 3 段") }
+        XCTAssertFalse(view.sourceText.contains("failed BOOM"), "流式换内容后收起的又弹开了")
+        client.finish(0)
+        await waitUntil { fixture.model.state == .idle }
+        XCTAssertFalse(view.sourceText.contains("failed BOOM"), "答完后收起的又弹开了")
     }
 
     /// 短对话靠上排：页顶就是视口顶，不贴到底下留一大片空。

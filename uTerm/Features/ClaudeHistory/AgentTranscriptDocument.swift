@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 整份会话记录拼成的一篇 Markdown（两端共用，纯值）：Metal 渲染（markdown-core，`AgentTranscriptMetalView`）整份画成一个文档，
@@ -119,6 +120,10 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     private var itemSpans: [String: (row: Int, range: Range<Int>?)]
     /// 展开了哪些（键见 `AgentTranscriptDocument.openKey` / `AgentToolGroup.expansionKey`）。
     private(set) var expanded: Set<String>
+    /// 一开始就展开（`AgentToolCall.startsOpen`）、又被用户收起的：重写这一行时不再弹开。
+    private(set) var closed: Set<String>
+    /// 文档里一开始就展开的那些键（写行时记下）。
+    private var startsOpen: Set<String> = []
     /// 键 → 用到它的那一行（第几行）。
     private var keyRows: [String: Int]
     /// 每一行用到的键（换掉一行时把它的键摘掉）。
@@ -131,12 +136,13 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     let subagents: [String: String]
 
     /// `subagents`：派子代理的调用（条目 ID）→ 入口上的第二句（类型 · 大小，可以是空串）。
-    init(rows: [AgentTranscriptLayout.Row], expanded: Set<String> = [], labels: Labels = .plain,
+    init(rows: [AgentTranscriptLayout.Row], expanded: Set<String> = [], closed: Set<String> = [], labels: Labels = .plain,
          subagents: [String: String] = [:], edges: Edges = Edges()) {
         self.rows = rows
         self.labels = labels
         self.subagents = subagents
         self.expanded = expanded
+        self.closed = closed
         self.edges = edges
         rowIDs = rows.map(\.id)
         parts = []
@@ -152,7 +158,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         bottomPart = ""
         starts = []
         for (index, row) in rows.enumerated() {
-            var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
+            var writer = Writer(labels: labels, expanded: expanded, closed: closed, subagents: subagents)
             writer.write(row)
             parts.append(writer.text + "\n\n")
             noteRow(index, writer: writer)
@@ -179,6 +185,16 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         guard let inner = span.range, inner.upperBound <= parts[span.row].utf8.count
         else { return rowStart..<topBytes + starts[span.row + 1] }
         return rowStart + inner.lowerBound..<rowStart + inner.upperBound
+    }
+
+    /// 这一条的字在源码里占的那一段，不带行与行之间的空行（`range(ofItem:)` 带着：它的最后一个字节落在下一块或
+    /// 文档末尾的空块上，核心给的下沿就不是这一条的了）。
+    func textRange(ofItem id: String) -> Range<Int>? {
+        guard let span = itemSpans[id] else { return nil }
+        guard span.range == nil else { return range(ofItem: id) }
+        // 每一行写成「这一行的字 + 空行」（`parts`）。
+        let rowStart = topBytes + starts[span.row]
+        return rowStart..<max(rowStart, topBytes + starts[span.row + 1] - 2)
     }
 
     /// 换上顶上、底下那一行（读取中、出错、读完了……）。返回要换掉的几段，按给的顺序换（先底下、再顶上，前面的不挪后面的位置）。
@@ -238,7 +254,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var text = ""
         var total = starts[first]
         for index in first..<rows.count {
-            var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
+            var writer = Writer(labels: labels, expanded: expanded, closed: closed, subagents: subagents)
             writer.write(rows[index])
             let part = writer.text + "\n\n"
             parts.append(part)
@@ -253,6 +269,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     /// 记下第几行写出来的键、行内图、每条消息的位置。
     private mutating func noteRow(_ index: Int, writer: Writer) {
         for key in writer.keys { keyRows[key] = index }
+        startsOpen.formUnion(writer.startsOpen)
         if index < rowKeys.count { rowKeys[index] = writer.keys } else { rowKeys.append(writer.keys) }
         if index < spoken.count { spoken[index] = writer.spoken } else { spoken.append(writer.spoken) }
         art.merge(writer.art) { old, _ in old }
@@ -280,8 +297,15 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     /// 展开或收起一块：只重写它所在的那一行，返回要换掉的那一段。不认识的键返回 nil。
     mutating func toggle(_ key: String) -> Edit? {
         guard let index = keyRows[key] else { return nil }
-        if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
-        var writer = Writer(labels: labels, expanded: expanded, subagents: subagents)
+        let isOpen = expanded.contains(key) || (startsOpen.contains(key) && !closed.contains(key))
+        if isOpen {
+            expanded.remove(key)
+            if startsOpen.contains(key) { closed.insert(key) }
+        } else {
+            closed.remove(key)
+            expanded.insert(key)
+        }
+        var writer = Writer(labels: labels, expanded: expanded, closed: closed, subagents: subagents)
         writer.write(rows[index])
         let text = writer.text + "\n\n"
         let edit = Edit(start: topBytes + starts[index], end: topBytes + starts[index + 1], text: text)
@@ -336,7 +360,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
                 add(piece, id: "\(rowIDs[index])/\(scope)/\(number)", range: piece.item.flatMap(range(ofItem:)) ?? row)
             }
         }
-        if let bottom = edges.bottom {
+        if let bottom = edges.bottom, bottom.kind != .spacer {
             let start = topBytes + (starts.last ?? 0)
             add(Spoken(art: bottom, item: nil), id: Self.laterKey, range: start..<start + bottomPart.utf8.count)
         }
@@ -362,6 +386,19 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     static let artScheme = "uterm-art"
     /// 气泡的提示块种类（核心补丁 #2）：后面接宽度。
     static let bubbleType = "uterm-you-"
+
+    /// 你说的话那个气泡在页面上的框。`band`：它那一段（`textRange(ofItem:)`，不带结尾的空行）在一栏里占的那一条
+    /// （一栏宽，上下是核心的 `range_place`：从字的那一块的上沿到气泡的下沿），`textWidth`：写进气泡种类里的宽
+    /// （`Labels.bubbleWidth`，0 = 没有气泡、画成引用块，框就是那一条）。照核心补丁 #2 的画法算
+    /// （`vendor/markdown-core/src/layout/alerts.odin`：卡片宽 = 字宽 + 左右各 `BUBBLE_PAD_X` 14，至少 `ROOM_LEAST` 20 + 28，
+    /// 至多一栏减 `BUBBLE_INSET` 64，靠右；字的上面多出 `BUBBLE_PAD_Y` 9）。
+    /// 和画出来的对不上由 `AssistantChatDocumentTests.testBubbleBoxMatchesTheDrawnBubble` 读像素拦着。
+    nonisolated static func bubbleFrame(textWidth: Int, band: CGRect) -> CGRect {
+        guard textWidth > 0 else { return band }
+        let least: CGFloat = 20 + 2 * 14
+        let card = min(max(CGFloat(textWidth) + 2 * 14, least), max(band.width - 64, least))
+        return CGRect(x: band.maxX - card, y: band.minY - 9, width: card, height: band.height + 9)
+    }
 
     /// 图片地址是行内图的话给出它画什么。
     func art(forAddress address: String) -> AgentTranscriptArt? {
@@ -397,8 +434,16 @@ nonisolated struct AgentTranscriptDocument: Sendable {
 private nonisolated struct Writer {
     let labels: AgentTranscriptDocument.Labels
     let expanded: Set<String>
+    let closed: Set<String>
     let subagents: [String: String]
     var text = ""
+    /// 这一行里一开始就展开的键（`AgentToolCall.startsOpen`）。
+    var startsOpen: Set<String> = []
+
+    /// 这个键现在是展开着的：展开过的，或一开始就展开、没被收起的。
+    private func isOpen(_ key: String) -> Bool {
+        expanded.contains(key) || (startsOpen.contains(key) && !closed.contains(key))
+    }
     /// 这一行用到的展开键。
     var keys: [String] = []
     /// 这一行的行内图（编号 → 画什么）。
@@ -485,7 +530,8 @@ private nonisolated struct Writer {
         switch item.kind {
         case .toolCall(let call):
             let shown = AgentToolPresentation(call)
-            let isOpen = expanded.contains(key)
+            if call.startsOpen { startsOpen.insert(key) }
+            let isOpen = isOpen(key)
             // 结果值不值得给（`showsResult`）要把整份结果过一遍：有参数可展开、又没展开的，不必看。
             let result = isOpen || shown.detail.isEmpty ? call.result.flatMap { shown.showsResult($0) ? $0 : nil } : nil
             let expandable = !shown.detail.isEmpty || result != nil
@@ -574,7 +620,7 @@ private nonisolated struct Writer {
                                      mirrorsIcon: Bool = false, errorLabel: String? = nil, note: String = "",
                                      isMuted: Bool = false) -> String {
         if let key { keys.append(key) }
-        let isOpen = key.map(expanded.contains) ?? false
+        let isOpen = key.map(isOpen) ?? false
         return picture(AgentTranscriptArt(
             symbol: symbol, title: title,
             subtitle: isOpen && !keepsSubtitleWhenOpen ? "" : Markup.oneLine(subtitle),
@@ -610,6 +656,9 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         case edge
         /// 一段回答上面的说话人（聊天：头像加「Agent」）：只是标签，替代文字是空的，选字拷不走、读屏不念。
         case speaker
+        /// 文档最后垫的一点（1 点高，什么都不画，聊天用）：核心把文档末尾的空行算进最后一块，垫了它最后一条消息的
+        /// 那一块才只是它自己（`AgentTranscriptFeed.endsWithSpacer`）。
+        case spacer
     }
 
     var kind: Kind = .line
@@ -665,7 +714,7 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
 
     /// 拷贝时这一行的字。说话人那一行没有（只是标签）。
     var plainText: String {
-        if kind == .speaker { return "" }
+        if kind == .speaker || kind == .spacer { return "" }
         var parts = [title]
         if !subtitle.isEmpty { parts.append(subtitle) }
         if isError, !failedLabel.isEmpty { parts.append(failedLabel) }
@@ -692,6 +741,7 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         case .step(let mark): mix("s\(mark)")
         case .edge: mix("g")
         case .speaker: mix("p")
+        case .spacer: mix("z")
         }
         mix(symbol); mix(title); mix(subtitle); mix(key ?? "")
         mix([subtitleIsCode, isError, isOpen, mirrorsIcon, isNote].map { $0 ? "1" : "0" }.joined())

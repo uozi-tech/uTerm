@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 整段对话画成一个 Metal 文档（`AgentTranscriptMetalMessages`）时，协调器从哪里拿东西、往哪里报：条目、往前 / 往后读一页、
@@ -44,15 +45,18 @@ protocol AgentTranscriptFeed: AnyObject {
     var showsEmptyNote: Bool { get }
     /// 视口变矮（输入区上面多了排队的一条）时停在底上的留在底上（聊天）。
     var keepsEndOnResize: Bool { get }
+    /// 读完了的文档最后垫一点（`AgentTranscriptArt.Kind.spacer`）：最后一条消息的那一块只是它自己，按块算的框
+    /// （聊天：气泡）才对得上。会话记录不垫（画面不变）。
+    var endsWithSpacer: Bool { get }
 
     /// 嵌入槽里放什么。
     var slotSource: (any MarkdownDocumentSlotSource)? { get }
-    /// 点了一条消息（不是链接、不是行内图）。
+    /// 在这一条的框（`clickBoxes`）里点了一下。
     func clicked(itemID: String)
     /// 右键（没选中字时）点在这一条上，菜单里追加的项。
     func menuItems(itemID: String) -> [MarkdownMenuItem]
-    /// 悬停时露小图标的那几条，和图标、提示。
-    func rowAccessory() -> (itemIDs: [String], symbol: String, help: String)?
+    /// 可点的框：哪几条、各自的框怎么从那一条在一栏里占的那一条算出来，悬停时露的图标与提示。
+    func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)?
     /// 读屏的一项是这一条消息的字时，换成别的样子（聊天：你说的话是「点按编辑」的按钮）。nil = 不换。
     func accessibilityEntry(_ entry: MarkdownAccessibilityEntry, itemID: String) -> MarkdownAccessibilityEntry?
     /// 不是记录自己的键（展开、往前读……）时交给它；返回是否认得。
@@ -64,11 +68,12 @@ protocol AgentTranscriptFeed: AnyObject {
 extension AgentTranscriptFeed {
     var showsEmptyNote: Bool { true }
     var keepsEndOnResize: Bool { false }
+    var endsWithSpacer: Bool { false }
     func isGroupable(_ call: AgentToolCall) -> Bool { subagentLink(for: call) == nil }
     var slotSource: (any MarkdownDocumentSlotSource)? { nil }
     func clicked(itemID: String) {}
     func menuItems(itemID: String) -> [MarkdownMenuItem] { [] }
-    func rowAccessory() -> (itemIDs: [String], symbol: String, help: String)? { nil }
+    func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)? { nil }
     func accessibilityEntry(_ entry: MarkdownAccessibilityEntry, itemID: String) -> MarkdownAccessibilityEntry? { nil }
     func keyPressed(_ key: String) -> Bool { false }
     func didGrow() {}

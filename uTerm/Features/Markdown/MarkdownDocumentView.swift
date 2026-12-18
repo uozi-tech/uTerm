@@ -19,7 +19,7 @@ import UDesignKit
 ///
 /// 嵌入槽（`slotSource`，见 `MarkdownDocumentSlots`）：文档里一段 `![](uterm-slot:<编号>)` 的位置上摆一个 SwiftUI 视图，
 /// 放在页面里、画布上面，跟着原生滚动；视口上下各一屏外的拆掉。点击、悬停、键盘照 SwiftUI 的来；拖选经过它时跳过。
-/// 另有几个通用口子：单击了一处（`onClick`，给源码里的字节）、右键菜单追加项（`menuItems`）、悬停露小图标（`rowAccessory`）。
+/// 另有几个通用口子：可点的框（`rowBoxes`：悬停露小图标、框里单击交 `onBoxClick`）、右键菜单追加项（`menuItems`）。
 ///
 /// `setMarkdown` / `replace` 是增量的（核心只重排变了的块，选区、读者的位置都留着），可以高频地喂（聊天的流式）。
 /// 「不自己滚动、高度随内容」的用法还没有（要的话在这里加一个按页面高度报尺寸的开关，滚动交给外面）。
@@ -92,15 +92,15 @@ class MarkdownDocumentView: NSView {
         get { slots.source }
         set { slots.source = newValue }
     }
-    /// 单击了页面上一处（不是链接、不是点得动的行内图、没拖出选区）：给那里在源码里的字节。
-    var onClick: ((Int) -> Void)?
+    /// 在 `rowBoxes` 的某个框里单击了（不是链接、不是点得动的行内图、没拖动、按下时没有选区）：给那一段的开头字节。
+    var onBoxClick: ((Int) -> Void)?
     /// 右键菜单（没选中字时）按点到的地方（源码里的字节）追加的项。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
-    /// 悬停时露小图标的那几段；文档变了才重新要。
-    var rowAccessory: (() -> MarkdownRowAccessory?)?
+    /// 可点的框；文档变了才重新要。
+    var rowBoxes: (() -> MarkdownRowBoxes?)?
     private let accessoryIcon = DocumentRowAccessoryIcon()
-    /// 露小图标的几段在页面上的位置（按排版版本作废）。
-    private var accessoryCache: (generation: Int, revision: Int, accessory: MarkdownRowAccessory?, places: [Int: (Double, Double)])?
+    /// 框的那几段在页面上的上下（按排版版本作废）。
+    private var accessoryCache: (generation: Int, revision: Int, boxes: MarkdownRowBoxes?, places: [Int: (Double, Double)])?
     /// 用户滚到了页面顶上附近。
     var onNearTop: (() -> Void)?
     /// 用户自己滚动时报一次停在了哪：到底了没有（程序滚的不报）。
@@ -925,64 +925,86 @@ class MarkdownDocumentView: NSView {
         (sender.representedObject as? DocumentMenuAction)?.run()
     }
 
-    /// 单击了页面上一处（链接、行内图另算）：拖出了选区的不算。
+    /// 单击了页面上一处（链接、行内图另算；拖动了、按下时有选区的不算）：落在哪个框里就交给 `onBoxClick`。
     fileprivate func clicked(at point: NSPoint) {
-        guard let onClick, !mdcore_has_selection(ctx), let offset = sourceOffset(at: point) else { return }
-        onClick(offset)
+        guard let onBoxClick, let box = box(at: point) else { return }
+        onBoxClick(box.range.lowerBound)
     }
 
-    // MARK: 悬停露小图标
+    // MARK: 可点的框
 
-    /// 指针在 `rowAccessory` 的某一段上：那一段右上角露出小图标；离开就收起。段的位置按排版版本记着，二分找。
+    /// 指针在 `rowBoxes` 的某个框里：框的右上角露出小图标；离开就收起。
     fileprivate func hoverAccessory(at point: NSPoint?) {
-        guard let point, hasDocument, let accessory = currentAccessory(), !accessory.ranges.isEmpty,
-              let index = accessoryIndex(at: point.y, in: accessory) else {
+        guard let point, let boxes = currentBoxes(), !boxes.symbol.isEmpty, let box = box(at: point) else {
             accessoryIcon.isHidden = true
             if page.toolTip != nil { page.toolTip = nil }
             return
         }
-        let place = accessoryPlace(index, accessory: accessory)
-        let right = (bounds.width + columnWidth) / 2
-        accessoryIcon.show(symbol: accessory.symbol, help: accessory.help,
-                           frame: NSRect(x: right - 26, y: place.top + 2, width: 24, height: 24))
+        accessoryIcon.show(symbol: boxes.symbol, help: boxes.help,
+                           frame: NSRect(x: box.frame.maxX - 26, y: box.band.minY + 2, width: 24, height: 24))
         // 小图标自己不接鼠标，提示挂在页面上（只在露着图标的时候）。
-        let help = accessory.help.isEmpty ? nil : accessory.help
+        let help = boxes.help.isEmpty ? nil : boxes.help
         if page.toolTip != help { page.toolTip = help }
     }
 
-    private func currentAccessory() -> MarkdownRowAccessory? {
+    /// 框变了（用处的状态变了、文档没变）：下次再要。
+    func refreshRowBoxes() {
+        accessoryCache = nil
+    }
+
+    /// 页面上有选中的字。
+    var hasSelection: Bool { hasDocument && mdcore_has_selection(ctx) }
+
+    private func currentBoxes() -> MarkdownRowBoxes? {
+        guard hasDocument else { return nil }
         let revision = mdcore_layout_revision(ctx)
         if let cache = accessoryCache, cache.generation == documentGeneration {
             if cache.revision != revision { accessoryCache?.revision = revision; accessoryCache?.places = [:] }
-            return cache.accessory
+            return cache.boxes
         }
-        let accessory = rowAccessory?()
-        accessoryCache = (documentGeneration, revision, accessory, [:])
-        return accessory
+        let boxes = rowBoxes?()
+        accessoryCache = (documentGeneration, revision, boxes, [:])
+        return boxes
     }
 
-    private func accessoryPlace(_ index: Int, accessory: MarkdownRowAccessory) -> (top: Double, bottom: Double) {
+    /// 那一段的那一条的上下（核心还没排好时 nil）。
+    private func boxPlace(_ index: Int, in boxes: MarkdownRowBoxes) -> (top: Double, bottom: Double)? {
         if let known = accessoryCache?.places[index] { return known }
-        let place = core.place(of: accessory.ranges[index]) ?? (0, 0)
+        guard let place = core.place(of: boxes.boxes[index].range) else { return nil }
         accessoryCache?.places[index] = place
         return place
     }
 
-    /// 页面上这一高度落在哪一段里（段按位置排着，二分）。
-    private func accessoryIndex(at y: CGFloat, in accessory: MarkdownRowAccessory) -> Int? {
-        var low = 0, high = accessory.ranges.count - 1
+    /// 这一点落在哪个框里：按上下二分找到那一段（框可以比那一段高出一点，前后两段也看一眼），再核对框。
+    private func box(at point: NSPoint) -> (range: Range<Int>, frame: NSRect, band: NSRect)? {
+        guard !hasSelection, let boxes = currentBoxes(), !boxes.boxes.isEmpty else { return nil }
+        var low = 0, high = boxes.boxes.count - 1, near = 0
         while low <= high {
             let mid = (low + high) / 2
-            let place = accessoryPlace(mid, accessory: accessory)
-            if y < place.top { high = mid - 1 } else if y > place.bottom { low = mid + 1 } else { return mid }
+            guard let place = boxPlace(mid, in: boxes) else { return nil }
+            near = mid
+            if point.y < place.top { high = mid - 1 } else if point.y > place.bottom { low = mid + 1 } else { break }
+        }
+        let width = columnWidth
+        let left = (bounds.width - width) / 2
+        for index in max(near - 1, 0)...min(near + 1, boxes.boxes.count - 1) {
+            guard let place = boxPlace(index, in: boxes) else { continue }
+            let band = NSRect(x: left, y: place.top, width: width, height: place.bottom - place.top)
+            let frame = boxes.boxes[index].frame(band)
+            if frame.contains(point) { return (boxes.boxes[index].range, frame, band) }
         }
         return nil
     }
 
     /// 测试用：悬停的小图标露着没有、在哪。
     var rowAccessoryFrameForTesting: NSRect? { accessoryIcon.isHidden ? nil : accessoryIcon.frame }
-    /// 测试用：单击页面上这一点（页面坐标）。
-    func clickForTesting(at point: NSPoint) { clicked(at: point) }
+    /// 测试用：单击页面上一处（页面坐标），同真的单击：按下时有选区的只取消选区。
+    func clickForTesting(at point: NSPoint) {
+        guard !hasSelection else { mdcore_select_none(ctx); return }
+        clicked(at: point)
+    }
+    /// 测试用：这一点落在哪个框里（框的页面坐标）。
+    func rowBoxFrameForTesting(at point: NSPoint) -> NSRect? { box(at: point)?.frame }
     /// 测试用：源码里第一处 `text` 在页面上的那一块（一栏宽、那一段的上下）。
     func pageRectForTesting(ofText text: String) -> NSRect? {
         let source = sourceText
@@ -1346,6 +1368,8 @@ private final class DocumentPageArea: NSView {
     private var downPoint: NSPoint?
     private var downLink: String?
     private var downArt: String?
+    /// 按下时有选区：这一下只为取消选区，不算单击了框。
+    private var downHadSelection = false
 
     override var isFlipped: Bool { true }
 
@@ -1388,6 +1412,7 @@ private final class DocumentPageArea: NSView {
         downPoint = point
         downLink = owner?.link(at: point)
         downArt = downLink == nil ? owner?.pressableArt(at: point) : nil
+        downHadSelection = owner?.hasSelection ?? false
         owner?.pointer(at: point, phase: event.clickCount >= 2 ? Int32(min(event.clickCount, 3)) : 0)
     }
 
@@ -1413,7 +1438,7 @@ private final class DocumentPageArea: NSView {
             owner?.onLink?(link)
         } else if let art = downArt {
             owner?.pressArt(art)
-        } else {
+        } else if !downHadSelection {
             owner?.clicked(at: point)
         }
     }
