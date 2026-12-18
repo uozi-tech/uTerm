@@ -328,12 +328,14 @@ enum AgentTranscriptArtDrawing {
             case .line:
                 let note = art.isNote
                 let muted = art.isMuted
+                // 出错的一句（聊天的状态行，`AgentTranscriptStatusLine`）：图标、字都标红。
+                let danger = note && art.isError
                 if !art.symbol.isEmpty {
                     icon = Self.symbol(art.symbol, size: (note ? 10.5 : 11) + bump, weight: .regular,
-                                       color: TranscriptPlatform.color(muted ? UD.text4 : UD.text3))
+                                       color: TranscriptPlatform.color(danger ? UD.danger : muted ? UD.text4 : UD.text3))
                 }
                 title = Self.text(art.title, TranscriptPlatform.readingFont(size: (note ? 11.5 : 12.5) + bump),
-                                  muted ? UD.text4 : note ? UD.text3 : UD.text2)
+                                  danger ? UD.danger : muted ? UD.text4 : note ? UD.text3 : UD.text2)
                 if !art.subtitle.isEmpty {
                     let font = art.subtitleIsCode ? TranscriptPlatform.monospacedFont(size: 11.5 + bump, weight: .regular)
                         : TranscriptPlatform.readingFont(size: 12 + bump)

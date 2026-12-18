@@ -60,8 +60,12 @@ final class AgentChatFeed: AgentTranscriptFeed {
     @ObservationIgnored var bodySize: CGFloat = 13
     /// 你说的话能不能点了就地编辑重发（Mac 侧栏能；终端窗口的 Agent、iOS 不能）。
     @ObservationIgnored var allowsEditing = true
-    /// 右键 / 长按点在你说的话上时菜单里的项（iOS：「拷贝」「放回输入框」）。
+    /// 长按你说的话那个气泡时菜单里的项（iOS：「拷贝」「放回输入框」）；给了它，气泡就是可点的框（宿主按框认长按）。
     @ObservationIgnored var userMessageMenu: ((ChatMessage) -> [MarkdownMenuItem])?
+    /// 出错了（`AssistantModel.bannerError`：错误没写进回答里时）在末尾加一行红字（iOS；Mac 的输入区自己报）。
+    @ObservationIgnored var showsErrorLine = false
+    /// 每段回答上面画不画说话人那一行（头像加「Agent」；Mac 画，iOS 原来没有，不画）。
+    @ObservationIgnored var showsSpeaker = true
 
     private(set) var hasNewBelow = false
     /// 正在编辑的那条你说的话里输入框的字（槽拆了再建，字还在）。
@@ -104,6 +108,10 @@ final class AgentChatFeed: AgentTranscriptFeed {
             itemCache[message.id] = CachedItems(message: message, streamingTail: streamingTail, editing: isEditing,
                                                 items: fresh)
             items += fresh
+        }
+        if showsErrorLine, let error = model.bannerError {
+            items.append(AgentTranscriptItem(id: "chat-error", kind: .status(.init(text: error, symbol: "exclamationmark.triangle.fill",
+                                                                                   isError: true))))
         }
         // 换了会话、删了消息：记着的比消息多一截就清掉旧的。
         if itemCache.count > messages.count + 64 {
@@ -218,6 +226,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
     var showsEmptyNote: Bool { false }
     var keepsEndOnResize: Bool { true }
     var endsWithSpacer: Bool { true }
+    var dismissesKeyboardOnDrag: Bool { true }
     func loadEarlier() async {}
     func loadLater() async {}
     func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }
@@ -228,7 +237,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
         let size = bodySize
         labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0, bodySize: size) }
         labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0) }
-        labels.assistantSpeaker = String(localized: "Agent")
+        labels.assistantSpeaker = showsSpeaker ? String(localized: "Agent") : ""
         return labels
     }
 
@@ -325,9 +334,11 @@ final class AgentChatFeed: AgentTranscriptFeed {
         return [MarkdownMenuItem(title: String(localized: "拷贝命令")) { [weak self] in self?.copyText(command) }]
     }
 
-    /// 你说的话各自那个气泡是可点的框：点气泡里进编辑，悬停露铅笔。气泡外的空白、只为取消选区的那一下都不算。
+    /// 你说的话各自那个气泡是可点的框：点气泡里进编辑，悬停露铅笔；手机上长按气泡出 `userMessageMenu`。气泡外的空白、
+    /// 只为取消选区的那一下都不算。
     func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)? {
-        guard canEdit else { return nil }
+        let editable = canEdit
+        guard editable || userMessageMenu != nil else { return nil }
         let size = bodySize
         var boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)] = []
         for message in model.messages where message.role == .user && message.id != model.editingMessageID {
@@ -338,7 +349,8 @@ final class AgentChatFeed: AgentTranscriptFeed {
             boxes.append((itemID: message.id.uuidString, frame: frame))
         }
         guard !boxes.isEmpty else { return nil }
-        return (boxes: boxes, symbol: "pencil", help: String(localized: "点击编辑并重发"))
+        return editable ? (boxes: boxes, symbol: "pencil", help: String(localized: "点击编辑并重发"))
+            : (boxes: boxes, symbol: "", help: "")
     }
 
     static let editKeyPrefix = "chat-edit:"
@@ -355,5 +367,18 @@ final class AgentChatFeed: AgentTranscriptFeed {
         guard key.hasPrefix(Self.editKeyPrefix) else { return false }
         if let id = UUID(uuidString: String(key.dropFirst(Self.editKeyPrefix.count))) { beginEditing(id) }
         return true
+    }
+}
+
+/// 界面每次重算时拿同一份 `AgentChatFeed`（跟随状态、编辑草稿在它身上）；换了模型才换一份。
+@MainActor
+final class AgentChatFeedCache {
+    private var feed: AgentChatFeed?
+
+    func feed(for model: AssistantModel) -> AgentChatFeed {
+        if let feed, feed.model === model { return feed }
+        let feed = AgentChatFeed(model: model)
+        self.feed = feed
+        return feed
     }
 }

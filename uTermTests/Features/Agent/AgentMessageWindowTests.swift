@@ -5,40 +5,14 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 渲染窗口（`AgentMessageWindow`，终端窗口里的 Agent 用）的契约闸门。
-///
-/// 这一组钉的是「**只裁渲染，不裁数据**」以及一组被优化碰过的交互契约：
-/// 文本可选中 / 可复制、工具卡的按钮还在、贴底跟随仍走 `AgentScrollPolicy`。
-/// 工作区侧栏的 Agent 不再用渲染窗口（整段一个 Metal 文档），见 `testInteractionContractsSurvivedTheOptimisation`。
+/// Agent 消息流的契约闸门。原来钉的是渲染窗口（`AgentMessageWindow`：只挂最近 200 条）的「只裁渲染，不裁数据」；
+/// 2026-12 起 Mac 两个 Agent 界面与 iOS 的 Agent 都整段画成一个 Metal 文档，渲染窗口删掉了（它的窗口算术用例一起删），
+/// 这里改钉同等的约束：文档里是全部消息、`model.messages` 一条不裁，以及一组被优化碰过的交互契约。
 final class AgentMessageWindowTests: XCTestCase {
 
-    // MARK: - 窗口算术
+    // MARK: - 不裁数据
 
-    func testMessageWindowKeepsTheTailAndNeverDropsBelowZero() {
-        XCTAssertEqual(AgentMessageWindow.startIndex(count: 1000, limit: 200), 800)
-        XCTAssertEqual(AgentMessageWindow.hiddenCount(count: 1000, limit: 200), 800)
-        // 上限 ≥ 总数 / 非正 / 空列表都不裁。
-        XCTAssertEqual(AgentMessageWindow.startIndex(count: 200, limit: 200), 0)
-        XCTAssertEqual(AgentMessageWindow.startIndex(count: 10, limit: 200), 0)
-        XCTAssertEqual(AgentMessageWindow.startIndex(count: 1000, limit: Int.max), 0)
-        XCTAssertEqual(AgentMessageWindow.startIndex(count: 1000, limit: 0), 0)
-        XCTAssertEqual(AgentMessageWindow.startIndex(count: 0, limit: 200), 0)
-        XCTAssertEqual(AgentMessageWindow.hiddenCount(count: 200, limit: 200), 0)
-    }
-
-    func testMessageWindowExpansionSaturatesInsteadOfOverflowing() {
-        XCTAssertEqual(AgentMessageWindow.expanded(200, count: 1000), 400)
-        // 剩下不足一步就直接放开全部，别留一个「显示更早的 3 条」的尾巴。
-        XCTAssertEqual(AgentMessageWindow.expanded(200, count: 300), 300)
-        XCTAssertEqual(AgentMessageWindow.expanded(1000, count: 1000), 1000)
-        XCTAssertEqual(AgentMessageWindow.expanded(Int.max, count: 1000), 1000)
-        XCTAssertEqual(AgentMessageWindow.expanded(Int.max - 1, count: Int.max), Int.max)
-    }
-
-    // MARK: - 只裁渲染，不裁数据
-
-    /// 渲染窗口只作用在视图上：`AssistantModel.messages` 仍是全量，
-    /// 于是持久化、模型上下文、「显示更早」都还拿得到旧消息。
+    /// 对话文档放的是全部消息：`AssistantModel.messages` 仍是全量（持久化、模型上下文靠它），文档的条目从第一条到最后一条都在。
     @MainActor
     func testRenderWindowNeverTruncatesTheModel() async throws {
         let provider = AIProvider(name: "Probe", kind: .anthropic,
@@ -57,13 +31,11 @@ final class AgentMessageWindowTests: XCTestCase {
         model.load(session)
 
         XCTAssertEqual(model.messages.count, 1000,
-                       "渲染窗口不许动 model.messages —— 会话数据、持久化与模型上下文都靠它")
-        let start = AgentMessageWindow.startIndex(count: model.messages.count,
-                                                  limit: AgentMessageWindow.defaultLimit)
-        let mounted = model.messages[start...]
-        XCTAssertEqual(mounted.count, AgentMessageWindow.defaultLimit)
-        XCTAssertEqual(mounted.last?.text, "message 999", "挂载的必须是最新的那一段")
-        XCTAssertEqual(mounted.first?.text, "message 800")
+                       "视图不许动 model.messages —— 会话数据、持久化与模型上下文都靠它")
+        let items = AgentChatFeed(model: model).items
+        XCTAssertEqual(items.count, 1000, "文档里要有全部消息")
+        XCTAssertEqual(items.first?.kind, .userText("message 0"))
+        XCTAssertEqual(items.last?.kind, .assistantText("message 999"))
     }
 
     // MARK: - 交互契约（源码闸门）

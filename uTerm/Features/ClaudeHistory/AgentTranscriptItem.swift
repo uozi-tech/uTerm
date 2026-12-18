@@ -1,5 +1,13 @@
 import Foundation
 
+/// 聊天里的一句状态（`AgentTranscriptItem.Kind.status`）。
+nonisolated struct AgentTranscriptStatusLine: Equatable, Sendable {
+    var text: String
+    /// SF Symbols 的名字。
+    var symbol: String
+    var isError = false
+}
+
 /// 历史会话里要显示的一条：用户提问、回答、思考、工具调用……与具体是哪个 Agent 的记录无关，
 /// 以后接 Codex 的记录也解析成这些。
 nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
@@ -12,6 +20,8 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         case commandOutput(AgentClippedText)
         /// 系统发给模型的通知（后台任务结束之类），只显示一句摘要。
         case notice(String)
+        /// 聊天里的一句状态（出错、控制台连上 / 断开、权限已答复）：一个图标加一句淡字，出错的标红。
+        case status(AgentTranscriptStatusLine)
         /// Agent 的回答。按 Markdown 显示。
         case assistantText(String)
         case thinking(AgentClippedText)
@@ -50,7 +60,7 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         switch kind {
         case .userText, .command, .commandOutput, .image, .toolResult: return .user
         case .assistantText, .thinking, .toolCall: return .assistant
-        case .notice, .compactSummary, .oversized, .usage, .slot: return .system
+        case .notice, .status, .compactSummary, .oversized, .usage, .slot: return .system
         }
     }
 
@@ -67,6 +77,8 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         switch kind {
         case .userText(let text), .command(let text), .notice(let text), .assistantText(let text):
             return text
+        case .status(let line):
+            return line.text
         case .commandOutput(let text), .thinking(let text), .compactSummary(let text):
             return text.text
         case .toolCall(let call):

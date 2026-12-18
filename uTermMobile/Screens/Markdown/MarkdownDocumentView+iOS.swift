@@ -49,7 +49,10 @@ class MarkdownDocumentView: UIView {
     private var documentGeneration = 0
     private var accessibilityCache: (generation: Int, elements: [DocumentAccessibilityElement])?
     private var accessibilityElementsByID: [String: DocumentAccessibilityElement] = [:]
-    private lazy var editMenu = UIEditMenuInteraction(delegate: nil)
+    private let editMenuItems = DocumentEditMenuItems()
+    private lazy var editMenu = UIEditMenuInteraction(delegate: editMenuItems)
+    /// 这一次长按落在框里、只出了用处的菜单（没开始选字）。
+    private var pressShowsMenuOnly = false
     private let slots = MarkdownDocumentSlots()
     /// 槽里放什么；nil = 文档里的槽都答 0 高、不摆视图。
     var slotSource: (any MarkdownDocumentSlotSource)? {
@@ -58,7 +61,8 @@ class MarkdownDocumentView: UIView {
     }
     /// 在 `rowBoxes` 的某个框里点了一下（不是链接、不是点得动的行内图、没选着字）：给那一段的开头字节。
     var onBoxClick: ((Int) -> Void)?
-    /// 同 Mac 的接口；iOS 这一步还没有长按菜单（选字用了长按），先不用。
+    /// 长按菜单里用处追加的项，按长按落下的那一处字节问（同 Mac 的右键菜单）。落在 `rowBoxes` 的框里（聊天：你说的话那个气泡）
+    /// 时只出这几项、不选字（同之前气泡上的长按菜单）；落在框外照常选字，松手时的菜单在「拷贝」「全选」后面追加这几项。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
     /// 可点的框（同 Mac；手机上没有悬停，只接点按）。
     var rowBoxes: (() -> MarkdownRowBoxes?)?
@@ -95,6 +99,11 @@ class MarkdownDocumentView: UIView {
     var markCornerRadius: CGFloat {
         get { mark.layer.cornerRadius }
         set { mark.layer.cornerRadius = newValue }
+    }
+    /// 拖着滚时键盘怎么收（聊天：跟着手指收下去）。
+    var keyboardDismissMode: UIScrollView.KeyboardDismissMode {
+        get { scrollView.keyboardDismissMode }
+        set { scrollView.keyboardDismissMode = newValue }
     }
     var keepsEndOnGrowth = true
     /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧）。
@@ -583,7 +592,10 @@ class MarkdownDocumentView: UIView {
     // MARK: 点按、长按选字
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        let point = gesture.location(in: scrollView)
+        tapped(at: gesture.location(in: scrollView))
+    }
+
+    private func tapped(at point: CGPoint) {
         if mdcore_has_selection(ctx) {
             mdcore_select_none(ctx)
             editMenu.dismissMenu()
@@ -630,14 +642,24 @@ class MarkdownDocumentView: UIView {
         case .began:
             becomeFirstResponder()
             editMenu.dismissMenu()
-            mdcore_mouse(ctx, point.x, point.y, 2)
+            let menu = pressMenu(at: point)
+            editMenuItems.extras = menu.extras
+            editMenuItems.replacesSuggested = menu.only
+            pressShowsMenuOnly = menu.only
             UISelectionFeedbackGenerator().selectionChanged()
+            if menu.only {
+                editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil,
+                                                                       sourcePoint: gesture.location(in: self)))
+                return
+            }
+            mdcore_mouse(ctx, point.x, point.y, 2)
             setNeedsDraw()
         case .changed:
+            guard !pressShowsMenuOnly else { return }
             mdcore_mouse(ctx, point.x, point.y, 1)
             setNeedsDraw()
         case .ended:
-            guard mdcore_has_selection(ctx) else { return }
+            guard !pressShowsMenuOnly, mdcore_has_selection(ctx) else { return }
             var x = 0.0, y = 0.0, width = 0.0, height = 0.0
             let anchor = mdcore_selection_bounds(ctx, &x, &y, &width, &height)
                 ? scrollView.convert(CGPoint(x: x + width / 2, y: y), to: self) : gesture.location(in: self)
@@ -645,6 +667,53 @@ class MarkdownDocumentView: UIView {
         default:
             break
         }
+    }
+
+    /// 长按落在 `point`（页面坐标）时用处追加的菜单项，和是不是只出这几项（落在框里）。
+    private func pressMenu(at point: CGPoint) -> (extras: [MarkdownMenuItem], only: Bool) {
+        guard let menuItems else { return ([], false) }
+        if let range = boxRange(at: point) {
+            let extras = menuItems(range.lowerBound)
+            if !extras.isEmpty { return (extras, true) }
+        }
+        guard let offset = sourceOffset(at: point) else { return ([], false) }
+        // 框外落在有框的那一段上（气泡左边的空白）：那一段的菜单在框上，这里不追加。
+        if let boxes = rowBoxes?(), boxes.boxes.contains(where: { $0.range.contains(offset) }) { return ([], false) }
+        return (menuItems(offset), false)
+    }
+
+    /// 离 `point` 最近的字在源码里的字节（有选区时问不了）。
+    private func sourceOffset(at point: CGPoint) -> Int? {
+        guard hasDocument, !mdcore_has_selection(ctx), mdcore_caret_set(ctx, point.x, point.y) else { return nil }
+        let offset = mdcore_caret_offset(ctx)
+        mdcore_caret_clear(ctx)
+        return offset >= 0 ? offset : nil
+    }
+
+    /// 测试用：在 `point`（页面坐标）点一下（同点按手势）。
+    func tapForTesting(at point: CGPoint) { tapped(at: point) }
+
+    /// 测试用：从 `start` 按住拖到 `end`（页面坐标）选字，同长按后拖动。
+    func dragSelectForTesting(from start: CGPoint, to end: CGPoint) {
+        mdcore_mouse(ctx, start.x, start.y, 2)
+        mdcore_mouse(ctx, end.x, end.y, 1)
+        setNeedsDraw()
+    }
+
+    /// 测试用：一段字所在那几块在页面上的那一条（一栏宽）。
+    func pageRectForTesting(ofText text: String) -> CGRect? {
+        let source = sourceText
+        guard let found = source.range(of: text) else { return nil }
+        let start = source.utf8.distance(from: source.startIndex, to: found.lowerBound)
+        guard let place = core.place(of: start..<start + text.utf8.count) else { return nil }
+        let width = style.columnWidth(in: bounds.width)
+        return CGRect(x: (bounds.width - width) / 2, y: place.top, width: width, height: place.bottom - place.top)
+    }
+
+    /// 测试用：在 `point`（页面坐标）长按会出的用处的菜单项，和是不是只出这几项。手势合成不了，走同一段判断。
+    func pressMenuForTesting(at point: CGPoint) -> (titles: [String], only: Bool, run: (String) -> Void) {
+        let menu = pressMenu(at: point)
+        return (menu.extras.map(\.title), menu.only, { title in menu.extras.first { $0.title == title }?.action() })
     }
 
     override var canBecomeFirstResponder: Bool { true }
@@ -671,6 +740,8 @@ class MarkdownDocumentView: UIView {
         guard hasDocument else { return }
         mdcore_select_all(ctx)
         setNeedsDraw()
+        editMenuItems.extras = []
+        editMenuItems.replacesSuggested = false
         editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil,
                                                                sourcePoint: CGPoint(x: bounds.midX, y: bounds.minY + 40)))
     }
@@ -799,6 +870,20 @@ extension MarkdownDocumentView: UIScrollViewDelegate {
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         if hasDocument { onUserScroll?(isAtEnd) }
+    }
+}
+
+/// 编辑菜单的内容：长按落在框里只放用处的项，选了字时在系统的「拷贝」「全选」后面追加用处的项。
+private final class DocumentEditMenuItems: NSObject, UIEditMenuInteractionDelegate {
+    var extras: [MarkdownMenuItem] = []
+    var replacesSuggested = false
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let actions = extras.map { item in UIAction(title: item.title) { _ in item.action() } }
+        if replacesSuggested { return UIMenu(children: actions) }
+        guard !actions.isEmpty else { return UIMenu(children: suggestedActions) }
+        return UIMenu(children: suggestedActions + [UIMenu(options: .displayInline, children: actions)])
     }
 }
 

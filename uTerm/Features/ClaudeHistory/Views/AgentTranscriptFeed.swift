@@ -45,6 +45,8 @@ protocol AgentTranscriptFeed: AnyObject {
     var showsEmptyNote: Bool { get }
     /// 视口变矮（输入区上面多了排队的一条）时停在底上的留在底上（聊天）。
     var keepsEndOnResize: Bool { get }
+    /// 手机上往下拖着滚时键盘跟着手指收下去（聊天，同之前 `scrollDismissesKeyboard(.interactively)`）。
+    var dismissesKeyboardOnDrag: Bool { get }
     /// 读完了的文档最后垫一点（`AgentTranscriptArt.Kind.spacer`）：最后一条消息的那一块只是它自己，按块算的框
     /// （聊天：气泡）才对得上。会话记录不垫（画面不变）。
     var endsWithSpacer: Bool { get }
@@ -68,6 +70,7 @@ protocol AgentTranscriptFeed: AnyObject {
 extension AgentTranscriptFeed {
     var showsEmptyNote: Bool { true }
     var keepsEndOnResize: Bool { false }
+    var dismissesKeyboardOnDrag: Bool { false }
     var endsWithSpacer: Bool { false }
     func isGroupable(_ call: AgentToolCall) -> Bool { subagentLink(for: call) == nil }
     var slotSource: (any MarkdownDocumentSlotSource)? { nil }

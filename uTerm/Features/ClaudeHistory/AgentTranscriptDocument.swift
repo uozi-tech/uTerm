@@ -496,6 +496,9 @@ private nonisolated struct Writer {
             if expanded.contains(key) { text += "\n\n" + clipped(output, id: item.id) }
         case .notice(let value):
             text = picture(AgentTranscriptArt(symbol: "bell", title: Markup.oneLine(value), isNote: true))
+        case .status(let line):
+            text = picture(AgentTranscriptArt(symbol: line.symbol, title: Markup.oneLine(line.text), isError: line.isError,
+                                              isNote: true))
         case .thinking(let thinking):
             let key = AgentTranscriptDocument.openKey(item.id)
             text = disclosure(key: key, symbol: "brain", title: labels.thinking, subtitle: thinking.firstLine,

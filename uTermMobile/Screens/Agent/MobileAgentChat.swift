@@ -13,7 +13,9 @@ import SwiftData
 /// - 输入区的行为：`AgentComposerSupport`（模型菜单、思考深度、排队、停止、上下文附加）。
 /// - 命令执行：共享后端 `WorkspaceCommandExecutorFactory`——每条命令独立开一条一次性
 ///   SSH exec 连接，结果折回卡片、Agent 据此续轮。
-/// - 贴底跟随：`AgentScrollPolicy`（听布局、不听消息模型，理由见其注释）。
+/// - 对话区：整段对话画成一个 Metal 文档（`AgentTranscriptMetalMessages` + 共享的 `AgentChatFeed`，同 Mac 的两个 Agent
+///   界面），几条消息的字能一起选；待确认 / 运行中的命令（`MToolCall`）与「思考中」是嵌在文档里的槽。跟随末尾、「有新消息」
+///   归文档的协调器。
 struct MobileAgentChat: View {
     /// 由所属终端会话持有，跨模式切换保活对话历史。
     @Bindable var model: AssistantModel
@@ -25,11 +27,8 @@ struct MobileAgentChat: View {
     var isActive: Bool = true
     /// 当前主机描述（如「web-01（root@10.0.0.1:22）」）。
     var serverContext: String? = nil
-    /// 一次最多挂载多少条消息（`AgentMessageWindow`）。与 macOS `AssistantView` /
-    /// `TerminalAgentView` 同一形态、同一处方：**只裁渲染不裁数据**，
-    /// `model.messages` / SwiftData 记录 / 进模型的上下文一条不动。
-    /// `0` 表示不裁（探针的对照臂）。
-    var messageWindowLimit: Int = AgentMessageWindow.defaultLimit
+    /// 测试注入的那一份对话文档；App 里由视图自己建。
+    var chatFeed: AgentChatFeed?
 
     @Environment(\.modelContext) private var context
     @Environment(\.mAccent) private var accent
@@ -43,10 +42,7 @@ struct MobileAgentChat: View {
 
     @State private var addingProvider = false
     @State private var managingProviders = false
-    /// 用户点开「显示更早」后放大的上限；`nil` 表示仍用 `messageWindowLimit`。
-    @State private var expandedWindowLimit: Int?
-    @State private var followsTail = true
-    @State private var tailScroll = TailScrollCoalescer()
+    @State private var feeds = AgentChatFeedCache()
     @State private var sendCount = 0
     /// 活动 provider 的持久化选择（与 macOS 共用 key，可经 iCloud KVS 同步）。
     @AppStorage(DefaultsKey.activeProviderID) private var activeProviderIDString = ""
@@ -149,6 +145,24 @@ struct MobileAgentChat: View {
 
     // MARK: - 消息列表
 
+    private static let style = MarkdownDocumentStyle.chat(.mobileAgent)
+
+    /// 对话文档：你说的话不能点了编辑（原来就不能），长按气泡出「拷贝」「放回输入框」（同原来的气泡菜单）；出错了在末尾
+    /// 加一行红字（同原来列表末尾的错误条）；回答上面不画说话人（原来就没有）。
+    private var feed: AgentChatFeed {
+        let feed = chatFeed ?? feeds.feed(for: model)
+        feed.allowsEditing = false
+        feed.showsErrorLine = true
+        feed.showsSpeaker = false
+        feed.bodySize = Self.style.resolvedBodySize
+        feed.userMessageMenu = { [model, weak feed] message in
+            [MarkdownMenuItem(title: String(localized: "拷贝")) { feed?.copyText(message.text) },
+             MarkdownMenuItem(title: String(localized: "放回输入框")) { model.input = message.text }]
+        }
+        feed.slotContent = { [model, tasks] slot in MobileAgentSlots.content(slot, model: model, feed: feed, tasks: tasks) }
+        return feed
+    }
+
     @ViewBuilder
     private var messageList: some View {
         if model.messages.isEmpty {
@@ -156,72 +170,11 @@ struct MobileAgentChat: View {
                 .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.interactively)
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        earlierMessagesButton
-                        ForEach(mountedMessages) { msg in
-                            messageRow(msg).id(msg.id)
-                        }
-                        if let err = model.bannerError {
-                            Label(err, systemImage: "exclamationmark.triangle.fill")
-                                .font(M.sans(13)).foregroundStyle(M.danger)
-                                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(M.danger.opacity(0.08),
-                                            in: RoundedRectangle(cornerRadius: MRadius.lg, style: .continuous))
-                        }
-                        // 底部留白由锚点承担：锚点下面再垫 padding，贴底就永远差这一截。
-                        Color.clear.frame(height: 8).id(Self.bottomAnchor)
-                    }
-                    .padding(.horizontal, 16).padding(.top, 14)
-                    // 宽屏（iPad / iPhone Duo 展开）消息收在易读列宽里。
-                    .mReadableColumn()
-                }
-                .scrollIndicators(.hidden)
-                .scrollDismissesKeyboard(.interactively)
-                .defaultScrollAnchor(.bottom)
-                .onScrollPhaseChange { _, phase, context in
-                    if phase == .tracking || phase == .interacting {
-                        followsTail = false
-                        tailScroll.cancel()
-                    }
-                    if phase == .idle {
-                        followsTail = AgentScrollPolicy.isNearBottom(
-                            visibleMaxY: context.geometry.visibleRect.maxY,
-                            contentHeight: context.geometry.contentSize.height)
-                    }
-                }
-                // 贴底跟随听布局、不听消息模型（理由见 `AgentScrollPolicy.needsRepin`）。
-                .onScrollGeometryChange(for: AgentScrollPolicy.TailGeometry.self) { geometry in
-                    AgentScrollPolicy.TailGeometry(
-                        contentHeight: geometry.contentSize.height,
-                        containerHeight: geometry.containerSize.height,
-                        visibleMaxY: geometry.visibleRect.maxY)
-                } action: { old, new in
-                    if AgentScrollPolicy.needsRepin(from: old, to: new) {
-                        scheduleScrollToBottom(proxy)
-                    }
-                }
-                // 自己发了一条：无论刚才翻到哪儿，都回到底部跟随。
-                .onChange(of: sendCount) { _, _ in
-                    followsTail = true
-                    scheduleScrollToBottom(proxy)
-                }
-                // 换会话（首条消息换身份）时把「显示更早」放开的窗口收回默认值。
-                .onChange(of: model.messages.first?.id) { _, _ in expandedWindowLimit = nil }
-                .onDisappear {
-                    tailScroll.cancel()
-                }
-            }
+            AgentTranscriptMetalMessages(transcript: feed, style: Self.style)
+                // 换了会话（载入、新对话）：重新打开，停在最后一条。
+                .id(model.messages.first?.id)
+                .frame(maxHeight: .infinity)
         }
-    }
-
-    private static let bottomAnchor = "magent.bottom"
-
-    private func scheduleScrollToBottom(_ proxy: ScrollViewProxy) {
-        guard followsTail else { return }
-        // 合并到最多每 100ms 一次，与 Markdown 重排节奏一致，避免逐 token 重入布局。
-        tailScroll.schedule { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
     }
 
     // MARK: - 空状态（按诊断 / 配置 / 部署分组的示例）
@@ -266,103 +219,6 @@ struct MobileAgentChat: View {
         .padding(.horizontal, 20).padding(.top, 28).padding(.bottom, 16)
     }
 
-    // MARK: - 渲染窗口
-
-    private var effectiveWindowLimit: Int {
-        max(expandedWindowLimit ?? messageWindowLimit, 0)
-    }
-
-    /// 真正挂进视图树的那一段；`model.messages` / SwiftData / 模型上下文一条不裁。
-    private var mountedMessages: ArraySlice<ChatMessage> {
-        let start = AgentMessageWindow.startIndex(count: model.messages.count,
-                                                  limit: effectiveWindowLimit)
-        return model.messages[start...]
-    }
-
-    @ViewBuilder
-    private var earlierMessagesButton: some View {
-        let hidden = AgentMessageWindow.hiddenCount(count: model.messages.count,
-                                                    limit: effectiveWindowLimit)
-        if hidden > 0 {
-            Button {
-                expandedWindowLimit = AgentMessageWindow.expanded(
-                    effectiveWindowLimit, count: model.messages.count)
-            } label: {
-                Label("显示更早的 \(min(hidden, AgentMessageWindow.step)) 条", systemImage: "chevron.up")
-                    .font(M.sans(12)).foregroundStyle(M.text3)
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .background { Capsule().fill(M.fillFaint) }
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(MPressStyle())
-            .accessibilityLabel("显示更早的消息，还有 \(hidden) 条")
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    // MARK: - 消息行
-
-    @ViewBuilder
-    private func messageRow(_ m: ChatMessage) -> some View {
-        if m.role == .user {
-            HStack {
-                Spacer(minLength: 48)
-                Text(m.text)
-                    .font(M.sans(15)).foregroundStyle(.white)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .mContextMenu(preview: RoundedRectangle(cornerRadius: 18, style: .continuous)) {
-                        Button { UIPasteboard.general.string = m.text } label: {
-                            Label("拷贝", systemImage: "doc.on.doc")
-                        }
-                        Button { model.input = m.text } label: {
-                            Label("放回输入框", systemImage: "arrow.uturn.down")
-                        }
-                    }
-            }
-        } else {
-            // 助手回复裸排（无气泡外框）——对齐 macOS `TerminalAgentView`：只有用户消息有气泡，
-            // 助手是裸文本 + 整宽命令卡。
-            VStack(alignment: .leading, spacing: 8) {
-                if !m.text.isEmpty {
-                    MStreamingMarkdown(text: m.text, isStreaming: model.isStreamingTail(m))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else if model.isStreamingTail(m) {
-                    MAgentThinkingIndicator()
-                } else if m.toolCalls.isEmpty {
-                    Text("…").font(M.sans(15)).foregroundStyle(M.text3)
-                }
-                ForEach(m.toolCalls) { call in
-                    VStack(alignment: .leading, spacing: 4) {
-                        MToolCall(
-                            label: call.explanation ?? String(localized: "运行命令"),
-                            command: call.command,
-                            status: mStatus(call),
-                            approvalEnabled: model.state == .awaitingApproval,
-                            onRun: { tasks.add(Task { await model.approveAndRun(id: call.id) }) },
-                            onSkip: { tasks.add(Task { await model.skip(id: call.id) }) })
-                        if let summary = model.approvalSummary(for: call) {
-                            Text(summary)
-                                .font(M.sans(12)).foregroundStyle(M.text3)
-                                .padding(.horizontal, 4)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func mStatus(_ call: ToolCallState) -> MToolCall.Status {
-        switch call.phase {
-        case .pending: return .pending
-        case .running: return .running
-        case .done: return .done(output: call.output)
-        }
-    }
-
     // MARK: - 输入区
 
     private var bottomBar: some View {
@@ -385,6 +241,8 @@ struct MobileAgentChat: View {
     private func send() {
         guard let text = model.takeDraft() else { return }
         sendCount += 1
+        // 自己发了一条：无论刚才翻到哪儿，都回到底部跟随。
+        feed.willSend()
         tasks.add(Task { await model.submit(text: text, serverContext: ctx) })
     }
 
@@ -472,6 +330,53 @@ private struct MAgentQueueStrip: View {
                 Button("立即发送") { model.sendQueuedAtNextStep(id: item.id) }
             }
             Button("移除") { model.removeQueued(id: item.id) }
+        }
+    }
+}
+
+// MARK: - 嵌在对话文档里的几样
+
+/// 嵌在 iOS Agent 对话文档里的几样（`AgentChatFeed.Slot`）：待确认 / 运行中的命令卡（`MToolCall`，下面一行审批说明）、
+/// 回答还没有字时的「思考中」。都直接读模型，状态变了自己重画。
+enum MobileAgentSlots {
+    @MainActor
+    static func content(_ slot: AgentChatFeed.Slot, model: AssistantModel, feed: AgentChatFeed,
+                        tasks: MAgentTaskBag) -> AnyView {
+        switch slot {
+        case .tool(let id):
+            return AnyView(MobileAgentToolSlot(model: model, feed: feed, tasks: tasks, callID: id))
+        case .thinking:
+            return AnyView(MAgentThinkingIndicator().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2))
+        case .edit:
+            // iOS 不能编辑你说的话（`allowsEditing = false`），不会有这一种。
+            return AnyView(EmptyView())
+        }
+    }
+}
+
+private struct MobileAgentToolSlot: View {
+    let model: AssistantModel
+    let feed: AgentChatFeed
+    let tasks: MAgentTaskBag
+    let callID: String
+
+    var body: some View {
+        if let call = feed.toolCall(callID) {
+            VStack(alignment: .leading, spacing: 4) {
+                MToolCall(
+                    label: call.explanation ?? String(localized: "运行命令"),
+                    command: call.command,
+                    status: call.status == .running ? .running : .pending,
+                    approvalEnabled: model.state == .awaitingApproval,
+                    onRun: { tasks.add(Task { await model.approveAndRun(id: call.id) }) },
+                    onSkip: { tasks.add(Task { await model.skip(id: call.id) }) })
+                if let summary = model.approvalSummary(for: call) {
+                    Text(summary)
+                        .font(M.sans(12)).foregroundStyle(M.text3)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 }

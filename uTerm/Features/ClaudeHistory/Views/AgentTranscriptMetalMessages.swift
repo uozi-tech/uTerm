@@ -169,6 +169,9 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             if isNew {
                 view.slotSource = transcript.slotSource
                 view.keepsEndOnResize = transcript.keepsEndOnResize
+                #if os(iOS)
+                view.keyboardDismissMode = transcript.dismissesKeyboardOnDrag ? .interactive : .none
+                #endif
                 slotVersions = [:]
             }
             let changedFrom = isNew ? 0 : Self.firstDifference(self.items, items)

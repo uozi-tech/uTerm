@@ -27,6 +27,9 @@ struct MarkdownDocumentStyle {
         case points(CGFloat)
         /// 跟着系统的「文字大小」（iOS 的正文档，默认 17）；Mac 上没有这一说，同会话记录的 14。
         case dynamicType
+        /// 默认「文字大小」时是这么大，跟着系统的「文字大小」按正文档的比例放缩（iOS 的聊天：15，同之前的 `M.sans(15)`）；
+        /// Mac 上就是这么大。
+        case scaled(CGFloat)
     }
 
     var bodySize: BodySize
@@ -78,6 +81,12 @@ struct MarkdownDocumentStyle {
             return Self.transcriptBodySize
             #else
             return UIFont.preferredFont(forTextStyle: .body).pointSize
+            #endif
+        case .scaled(let size):
+            #if canImport(AppKit)
+            return size
+            #else
+            return UIFontMetrics(forTextStyle: .body).scaledValue(for: size)
             #endif
         }
     }

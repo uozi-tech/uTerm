@@ -98,7 +98,7 @@ final class AntigravityHistoryLocalLiveTests: XCTestCase {
                 case .thinking: key = "thinking"
                 case .toolCall(let call): key = call.result == nil ? "call-open" : "call"
                 case .toolResult: key = "orphan-result"
-                case .notice: key = "notice"
+                case .notice, .status: key = "notice"
                 case .compactSummary: key = "compact"
                 case .oversized: key = "oversized"
                 case .image: key = "image"

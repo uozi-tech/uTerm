@@ -927,19 +927,6 @@ private struct AssistantConversationEmptyState: View {
     }
 }
 
-/// `AssistantView` 每次重算时拿同一份 `AgentChatFeed`（跟随状态、编辑草稿在它身上）；换了模型才换一份。
-@MainActor
-final class AgentChatFeedCache {
-    private var feed: AgentChatFeed?
-
-    func feed(for model: AssistantModel) -> AgentChatFeed {
-        if let feed, feed.model === model { return feed }
-        let feed = AgentChatFeed(model: model)
-        self.feed = feed
-        return feed
-    }
-}
-
 /// 嵌在对话文档里的几样（嵌入槽，`AgentChatFeed.Slot`）：都直接读模型，状态变了自己重画。
 enum AssistantChatSlots {
     @MainActor

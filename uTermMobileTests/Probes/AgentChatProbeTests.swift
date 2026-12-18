@@ -9,10 +9,14 @@ import XCTest
 ///
 /// 四条读数，对应任务书的四问：
 ///
-/// 1. `testHistoryReplayMountAndScroll` —— 200 / 1000 条历史回放的**挂载与滚动**，
-///    两臂（渲染窗口 关 / 开）同轮对照。
+/// 1. `testHistoryReplayMountAndScroll` —— 200 / 1000 条历史回放的**挂载与滚动**。
 /// 2. `testStreamingMainThreadCost` —— 流式 30 秒（20 chunk/s）期间的**心跳 /
-///    单帧 / `UIView` 波动**，两臂同轮对照。
+///    单帧 / `UIView` 波动**。
+///
+/// 2026-12 起对话区整段画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`）：原来那两臂对照的
+/// 「渲染窗口（只挂最近 200 条）关 / 开」不再存在——文档里放全部消息，成本跟着视口走。闸门换成同等的结构判据：
+/// 1000 条的 `UIView` 数不比 200 条多（成本不随条数涨）、1000 条的文档比 200 条高得多（全部消息都在、没有被裁），
+/// 流式 30 秒里 `UIView` 数不漂。
 /// 3. `testToolExecutionEndToEnd` —— 一次工具执行**批准到完成**的耗时与
 ///    卡片重绘次数（走产品自己的 `\.agentCommandExecutorFactory` 注入口）。
 /// 4. `testSessionHistoryMenuOpenCost` —— 会话历史菜单（`fetchLimit` 已钉）的打开耗时。
@@ -57,10 +61,6 @@ final class AgentChatProbeTests: XCTestCase {
     private static let realisticMessages = 200
     private static let extremeMessages = 1_000
 
-    /// 渲染窗口两臂。`0` = 不裁（改前行为），`AgentMessageWindow.defaultLimit` = 改后。
-    private static let legacyLimit = 0
-    private static let windowedLimit = AgentMessageWindow.defaultLimit
-
     /// iPhone 竖屏近似。**写死**：iPhone 与 iPad 可视行数差三倍，写死才可比。
     private static let screen = CGSize(width: 390, height: 700)
 
@@ -100,14 +100,12 @@ final class AgentChatProbeTests: XCTestCase {
     /// 把屏幕包成可挂载的根视图。`executor` 非 nil 时经**产品自己的注入口**换掉真执行器。
     private func chat(_ model: AssistantModel,
                       bench: Bench,
-                      windowLimit: Int,
                       executor: MobileFakeCommandExecutor? = nil) -> AnyView {
         var view = AnyView(
             MobileAgentChat(model: model,
                             host: bench.host,
                             tasks: MAgentTaskBag(),
-                            serverContext: "probe-node-01（root@10.0.0.11:22）",
-                            messageWindowLimit: windowLimit)
+                            serverContext: "probe-node-01（root@10.0.0.11:22）")
                 .modelContainer(bench.container)
                 .environment(\.mAccent, M.accent))
         if let executor {
@@ -122,186 +120,124 @@ final class AgentChatProbeTests: XCTestCase {
 
     // MARK: - 1. 历史回放：挂载 + 滚动
 
-    /// 200 / 1000 条 × 渲染窗口 关 / 开，四档同轮。
-    ///
-    /// 轮内**顺序反转**（1000 条先跑「开」再跑「关」）：SwiftUI 首次渲染的一次性开销
-    /// 会全砸在这一轮的第一个 fixture 上，不反转的话「先跑的那一臂更贵」会被读成结论。
+    /// 200 / 1000 条同轮。
     func testHistoryReplayMountAndScroll() async throws {
         defer { MobileProbeWindow.closeAll() }
 
         var rows: [String] = []
-        let plan: [(Int, [Int])] = [
-            (Self.realisticMessages, [Self.legacyLimit, Self.windowedLimit]),
-            (Self.extremeMessages, [Self.windowedLimit, Self.legacyLimit]),   // 反转
-        ]
-        var readings: [String: (mount: Double, p50: Double, p95: Double, over: Double,
-                                views: Int, hit: Double, content: CGFloat)] = [:]
-        /// 真实档两臂把整篇扫过一遍之后的文档高（估高已换成实测高）。
-        var settled: [String: CGFloat] = [:]
+        var readings: [Int: (mount: Double, p50: Double, views: Int, content: CGFloat)] = [:]
 
-        for (count, limits) in plan {
-            for limit in limits {
-                let key = "\(count)-\(limit == 0 ? "legacy" : "window\(limit)")"
-                let bench = try makeBench()
-                let model = AssistantModel(client: MobilePacedLLMClient(chunks: []),
-                                           provider: bench.provider, apiKey: "sk-probe")
-                model.attach(context: bench.context)
-                defer { model.dispose() }
-                MobileFakeAgent.replayHistory(into: model, context: bench.context, messages: count)
-                XCTAssertEqual(model.messages.count, count, "回放条数必须一条不差")
+        for count in [Self.realisticMessages, Self.extremeMessages] {
+            let key = "\(count)"
+            let bench = try makeBench()
+            let model = AssistantModel(client: MobilePacedLLMClient(chunks: []),
+                                       provider: bench.provider, apiKey: "sk-probe")
+            model.attach(context: bench.context)
+            defer { model.dispose() }
+            MobileFakeAgent.replayHistory(into: model, context: bench.context, messages: count)
+            XCTAssertEqual(model.messages.count, count, "回放条数必须一条不差")
 
-                let rig = MobileProbeRig(label: key, size: Self.screen)
-                rig.mount(chat(model, bench: bench, windowLimit: limit))
-                // 挂载后给 SwiftUI 一拍把 `onAppear`/首屏排版跑完，再量。
-                try await Task.sleep(for: .milliseconds(250))
-                rig.layout()
+            let rig = MobileProbeRig(label: key, size: Self.screen)
+            rig.mount(chat(model, bench: bench))
+            // 挂载后给 SwiftUI 一拍把 `onAppear`/首屏排版跑完，再量。
+            try await Task.sleep(for: .milliseconds(250))
+            rig.layout()
 
-                let scroll = try await rig.measureScroll()
-                let shot = await rig.snapshot()
-                rig.report(scroll, shot)
-                attachProbePNG(shot.png, name: key)
+            let scroll = try await rig.measureScroll()
+            let shot = await rig.snapshot()
+            rig.report(scroll, shot)
+            attachProbePNG(shot.png, name: key)
 
-                readings[key] = (rig.mountMS, scroll.p50, scroll.p95, scroll.overStrictPct,
-                                 shot.views, shot.hitP50, scroll.contentHeight)
-                // 放在所有计时读数之后：整篇扫一遍会把每一行都建出来，先扫就量不到懒建了。
-                if count == Self.realisticMessages {
-                    settled[key] = rig.settleContentHeight()
-                }
-                rows.append(String(format: "| %@ | %.1fms | %.3fms | %.3fms | %.1f%% | %d | %.0fµs | %.0f |",
-                                   key, rig.mountMS, scroll.p50, scroll.p95, scroll.overStrictPct,
-                                   shot.views, shot.hitP50, scroll.contentHeight))
+            readings[count] = (rig.mountMS, scroll.p50, shot.views, scroll.contentHeight)
+            rows.append(String(format: "| %@ | %.1fms | %.3fms | %.3fms | %.1f%% | %d | %.0fµs | %.0f |",
+                               key, rig.mountMS, scroll.p50, scroll.p95, scroll.overStrictPct,
+                               shot.views, shot.hitP50, scroll.contentHeight))
 
-                // 结构判据：真的滚得动，且真的画出了东西。
-                XCTAssertGreaterThan(scroll.scrollable, 0, "\(key) 滚不动 —— 读数作废")
-                XCTAssertGreaterThan(scroll.travelled, 0, "\(key) 驱动没把视图推动")
-                XCTAssertGreaterThan(shot.ink, 0, "\(key) 截图是空壳")
+            // 结构判据：真的滚得动，且真的画出了东西。
+            XCTAssertGreaterThan(scroll.scrollable, 0, "\(key) 滚不动 —— 读数作废")
+            XCTAssertGreaterThan(scroll.travelled, 0, "\(key) 驱动没把视图推动")
+            XCTAssertGreaterThan(shot.ink, 0, "\(key) 截图是空壳")
 
-                await rig.close()
-            }
+            await rig.close()
         }
 
-        print("[agent-history] | 档 | 挂载 | p50 | p95 | 超8.33 | UIView | hitTest | 文档高 |")
+        print("[agent-history] | 条数 | 挂载 | p50 | p95 | 超8.33 | UIView | hitTest | 文档高 |")
         print("[agent-history] |---|---|---|---|---|---|---|---|")
         for row in rows { print("[agent-history] \(row)") }
 
-        // 唯一的**结构闸门**：渲染窗口必须真的把文档高度钳住。
-        // 绝对毫秒只打印（机器负载噪声大），几何是确定性的。
-        if let legacy = readings["\(Self.extremeMessages)-legacy"],
-           let windowed = readings["\(Self.extremeMessages)-window\(Self.windowedLimit)"] {
-            print(String(format: "[agent-history] 1000 条文档高 %.0f → %.0f（%.2f×）",
-                         legacy.content, windowed.content,
-                         windowed.content == 0 ? 0 : legacy.content / windowed.content))
-            XCTAssertLessThan(windowed.content, legacy.content,
-                              "渲染窗口没有钳住文档高度 —— 处方没生效")
-        }
-        // 真实档 200 条正好等于默认上限，两臂**挂的是同一批消息**（自证）。
-        //
-        // 比的是**整篇扫过一遍之后**的文档高，不是往返扫掠时顺手读到的那个：后者含没建过
-        // 的行的估高，取决于这一轮碰巧扫过哪些行。iOS 26.5 上两臂只差 1% 量级，原来的
-        // 5% 闸门够用；iOS 27 的估高粗得多，同样两臂差到 14%（148k 对 173k，真实高度
-        // 28 万上下），闸门成了假红。连挂载那一刻的估高两臂都差近一倍（38910 对 20925，
-        // 每轮一模一样），所以也不能图省事改读挂载时的值。扫完之后两臂实测差 0.17%–1.45%
-        // （五轮：282898 / 278336 对 282417）。闸门仍是 5% —— 真要是有一臂被裁了，
-        // 差的是成倍，不是百分之几。代价是这条用例多跑四十秒上下（两臂各把 200 条建一遍）。
-        if let a = settled["\(Self.realisticMessages)-legacy"],
-           let b = settled["\(Self.realisticMessages)-window\(Self.windowedLimit)"] {
-            let delta = abs(a - b) / Swift.max(a, b)
-            print(String(format: "[agent-history] 200 条两臂文档高（整篇扫过后）%.0f vs %.0f（差 %.2f%%）",
-                         a, b, delta * 100))
-            XCTAssertGreaterThan(Swift.min(a, b), 0, "没读到收敛后的文档高 —— 这条自证没在量")
-            XCTAssertLessThan(delta, 0.05,
-                              "200 条 == 默认上限，两臂应当挂同样多的消息")
-        } else {
-            XCTFail("真实档两臂缺收敛后的文档高，这条自证没在量")
-        }
+        // 结构闸门（几何与视图数是确定性的，绝对毫秒只打印）：
+        // - 1000 条的文档比 200 条高得多：全部消息都在文档里，没有被只挂最近几条裁掉；
+        // - 1000 条的 `UIView` 数不比 200 条多：成本跟着视口走，不跟着条数走（原来的渲染窗口要守的就是这个）。
+        let realistic = try XCTUnwrap(readings[Self.realisticMessages])
+        let extreme = try XCTUnwrap(readings[Self.extremeMessages])
+        print(String(format: "[agent-history] 文档高 200 条 %.0f · 1000 条 %.0f（%.2f×）；UIView %d → %d",
+                     realistic.content, extreme.content,
+                     realistic.content == 0 ? 0 : extreme.content / realistic.content, realistic.views, extreme.views))
+        XCTAssertGreaterThan(extreme.content, realistic.content * 3, "1000 条的文档没比 200 条高多少 —— 消息被裁了")
+        XCTAssertLessThanOrEqual(extreme.views, realistic.views + 8, "UIView 数随条数涨了 —— 成本没跟着视口走")
     }
 
     // MARK: - 2. 流式 30 秒
 
     /// 1000 条打底，20 chunk/s 的假 SSE 追加 30 秒；主线程只跑 8ms 心跳 + `CADisplayLink`。
     /// 量的是「文本一直在长」的这半分钟里主线程还剩多少、单帧成本怎么样、`UIView` 有没有漂。
-    ///
-    /// 两臂（渲染窗口 关 / 开）同轮，**顺序：先关后开**（改前臂先跑，吃掉首次渲染开销
-    /// 反而对「改后更好」这个结论不利 —— 宁可让结论承受不利的顺序偏置）。
     func testStreamingMainThreadCost() async throws {
         defer { MobileProbeWindow.closeAll() }
 
         let seconds: Double = 30
         let rate: Double = 20
-        var arms: [(name: String, beat: MobileProbeRig.Heartbeat, chars: Int,
-                    delivered: Int, viewsMin: Int, viewsMax: Int, frameP95: Double)] = []
+        let bench = try makeBench()
+        let chunks = MobileFakeAgent.pacedChunks(seconds: seconds * 1.5, chunksPerSecond: rate)
+        let client = MobilePacedLLMClient(chunks: chunks, chunksPerSecond: rate)
+        let model = AssistantModel(client: client, provider: bench.provider, apiKey: "sk-probe")
+        model.attach(context: bench.context)
+        defer { model.dispose() }
+        MobileFakeAgent.replayHistory(into: model, context: bench.context, messages: Self.extremeMessages)
 
-        for limit in [Self.legacyLimit, Self.windowedLimit] {
-            let name = limit == 0 ? "legacy" : "window\(limit)"
-            let bench = try makeBench()
-            let chunks = MobileFakeAgent.pacedChunks(seconds: seconds * 1.5, chunksPerSecond: rate)
-            let client = MobilePacedLLMClient(chunks: chunks, chunksPerSecond: rate)
-            let model = AssistantModel(client: client, provider: bench.provider, apiKey: "sk-probe")
-            model.attach(context: bench.context)
-            defer { model.dispose() }
-            MobileFakeAgent.replayHistory(into: model, context: bench.context,
-                                          messages: Self.extremeMessages)
+        let rig = MobileProbeRig(label: "stream", size: Self.screen)
+        rig.mount(chat(model, bench: bench))
+        try await Task.sleep(for: .milliseconds(250))
+        rig.layout()
 
-            let rig = MobileProbeRig(label: "stream-\(name)", size: Self.screen)
-            rig.mount(chat(model, bench: bench, windowLimit: limit))
-            try await Task.sleep(for: .milliseconds(250))
-            rig.layout()
+        // 开流。`submit` 是屏幕自己走的那条路（忙碌时入队），这里空闲直发。
+        let task = Task { await model.submit(text: "帮我排查一下 5xx", serverContext: "probe") }
 
-            // 开流。`submit` 是屏幕自己走的那条路（忙碌时入队），这里空闲直发。
-            let task = Task { await model.submit(text: "帮我排查一下 5xx", serverContext: "probe") }
-
-            // 流式期间的 `UIView` 波动：每秒采一次。用引用盒装样本 ——
-            // 局部 `var` 被逃逸闭包捕获并改写，Swift 6 判成数据竞争。
-            let samples = ProbeIntBag()
-            let sampler = Task { @MainActor in
-                while !Task.isCancelled {
-                    if let host = rig.hostView { samples.values.append(host.recursiveViewCount()) }
-                    try? await Task.sleep(for: .seconds(1))
-                }
+        // 流式期间的 `UIView` 波动：每秒采一次。用引用盒装样本 ——
+        // 局部 `var` 被逃逸闭包捕获并改写，Swift 6 判成数据竞争。
+        let samples = ProbeIntBag()
+        let sampler = Task { @MainActor in
+            while !Task.isCancelled {
+                if let host = rig.hostView { samples.values.append(host.recursiveViewCount()) }
+                try? await Task.sleep(for: .seconds(1))
             }
-            // 心跳：不叠加滚动（`wave: false`）—— 这一档要的是「流式本身吃掉多少主线程」，
-            // 叠上往返滚动就分不清是谁的账。
-            let beat = try await rig.heartbeat(seconds: seconds, wave: false)
-            sampler.cancel()
-
-            // 流式**期间**的单帧：心跳跑完立刻量一小段（60 步，流还没停）。
-            let frames = try await rig.measureScroll(steps: 60, sweepFirst: false)
-
-            let chars = model.messages.last?.text.count ?? 0
-            let delivered = client.deliveredChunks
-            let shot = await rig.snapshot()
-            rig.report(frames, shot, beat)
-
-            let vs = samples.values
-            arms.append((name, beat, chars, delivered,
-                         vs.min() ?? 0, vs.max() ?? 0, frames.p95))
-            print(String(format: "[agent-stream-%@] views 采样 %d 次 min=%d max=%d 波动=%d",
-                         name, vs.count, vs.min() ?? 0, vs.max() ?? 0,
-                         (vs.max() ?? 0) - (vs.min() ?? 0)))
-
-            task.cancel()
-            await rig.close()
         }
+        // 心跳：不叠加滚动（`wave: false`）—— 这一档要的是「流式本身吃掉多少主线程」。
+        let beat = try await rig.heartbeat(seconds: seconds, wave: false)
+        sampler.cancel()
 
-        print("[agent-stream] | 臂 | sleep拍/理想 | display拍/理想 | 30s 收到字符 | 投递块 | UIView min~max | 单帧p95 |")
-        print("[agent-stream] |---|---|---|---|---|---|---|")
-        for a in arms {
-            print(String(format: "[agent-stream] | %@ | %d/%d(%.2f) | %d/%d(%.2f) | %d | %d | %d~%d | %.3fms |",
-                         a.name, a.beat.sleepBeats, a.beat.idealSleepBeats, a.beat.sleepRatio,
-                         a.beat.displayTicks, a.beat.idealDisplayTicks, a.beat.displayRatio,
-                         a.chars, a.delivered, a.viewsMin, a.viewsMax, a.frameP95))
-        }
-        if arms.count == 2 {
-            let ratio = arms[0].beat.displayTicks == 0 ? 0
-                : Double(arms[1].beat.displayTicks) / Double(arms[0].beat.displayTicks)
-            print(String(format: "[agent-stream] 拍数比值 windowed/legacy = %.2f×（同轮相对比）", ratio))
-        }
+        // 流式**期间**的单帧：心跳跑完立刻量一小段（60 步，流还没停）。
+        let frames = try await rig.measureScroll(steps: 60, sweepFirst: false)
 
-        // 结构判据：两臂都真的在流（收到过字符 / 拍数非零），否则整条读数作废。
-        for a in arms {
-            XCTAssertGreaterThan(a.chars, 0, "\(a.name) 30 秒一个字符都没收到 —— 流没跑起来")
-            XCTAssertGreaterThan(a.beat.displayTicks, 0, "\(a.name) 渲染循环一拍都没有")
-        }
+        let chars = model.messages.last?.text.count ?? 0
+        let delivered = client.deliveredChunks
+        let shot = await rig.snapshot()
+        rig.report(frames, shot, beat)
+
+        // 第一个样本在流开始前后（「思考中」的槽可能还在），从第二个样本起算漂移。
+        let vs = Array(samples.values.dropFirst())
+        print(String(format: "[agent-stream] sleep拍 %d/%d(%.2f) display拍 %d/%d(%.2f) 30s 收到 %d 字 投递 %d 块"
+                     + " UIView %d~%d 单帧p95 %.3fms",
+                     beat.sleepBeats, beat.idealSleepBeats, beat.sleepRatio,
+                     beat.displayTicks, beat.idealDisplayTicks, beat.displayRatio,
+                     chars, delivered, vs.min() ?? 0, vs.max() ?? 0, frames.p95))
+
+        // 结构判据：真的在流（收到过字符 / 拍数非零），否则整条读数作废；`UIView` 数不随流式漂。
+        XCTAssertGreaterThan(chars, 0, "30 秒一个字符都没收到 —— 流没跑起来")
+        XCTAssertGreaterThan(beat.displayTicks, 0, "渲染循环一拍都没有")
+        XCTAssertLessThanOrEqual((vs.max() ?? 0) - (vs.min() ?? 0), 8, "流式里 UIView 数在漂")
+
+        task.cancel()
+        await rig.close()
     }
 
     // MARK: - 3. 一次工具执行：批准 → 完成
@@ -312,7 +248,7 @@ final class AgentChatProbeTests: XCTestCase {
     ///
     /// 两个读数：**批准到完成的墙钟**，以及**卡片在这段时间里重绘了几次**。
     /// 卡片重绘用一个只观察 `model` 的 `MToolCall` 宿主计数（见 `ToolCardProbeHost`）——
-    /// 屏幕里那张卡在 `LazyVStack` 深处，探针够不着它的 body。
+    /// 屏幕里那张卡在文档的嵌入槽里，探针够不着它的 body。
     func testToolExecutionEndToEnd() async throws {
         defer { MobileProbeWindow.closeAll() }
 
@@ -328,7 +264,7 @@ final class AgentChatProbeTests: XCTestCase {
         let rig = MobileProbeRig(label: "tool-exec", size: Self.screen)
         rig.mount(
             VStack(spacing: 0) {
-                chat(model, bench: bench, windowLimit: Self.windowedLimit, executor: executor)
+                chat(model, bench: bench, executor: executor)
                 // 计数宿主：只观察 model，渲染产品自己的 `MToolCall`。
                 ToolCardProbeHost(model: model, callID: callID, counter: counter)
                     .frame(height: 1).opacity(0.01)
@@ -413,7 +349,7 @@ final class AgentChatProbeTests: XCTestCase {
             model.attach(context: bench.context)
             defer { model.dispose() }
             let rig = MobileProbeRig(label: "tool-fail", size: Self.screen)
-            rig.mount(chat(model, bench: bench, windowLimit: Self.windowedLimit, executor: executor))
+            rig.mount(chat(model, bench: bench, executor: executor))
             try await Task.sleep(for: .milliseconds(200))
 
             let submit = Task { await model.submit(text: "看看日志", serverContext: "probe") }
@@ -449,7 +385,7 @@ final class AgentChatProbeTests: XCTestCase {
             model.attach(context: bench.context)
             defer { model.dispose() }
             let rig = MobileProbeRig(label: "tool-timeout", size: Self.screen)
-            rig.mount(chat(model, bench: bench, windowLimit: Self.windowedLimit, executor: executor))
+            rig.mount(chat(model, bench: bench, executor: executor))
             try await Task.sleep(for: .milliseconds(200))
 
             let submit = Task { await model.submit(text: "看看日志", serverContext: "probe") }
@@ -553,8 +489,8 @@ final class ProbeBodyCounter {
 
 /// 只观察 `AssistantModel` 的 `MToolCall` 宿主 —— 用来数「一次执行里卡片重绘几次」。
 ///
-/// 为什么不直接数屏幕里那张卡：它在 `MobileAgentChat` 的 `LazyVStack` 深处，
-/// 是 `messageRow(_:)` 里内联构造的，探针够不着它的 body，产品侧也不该为探针开洞。
+/// 为什么不直接数屏幕里那张卡：它在 `MobileAgentChat` 对话文档的嵌入槽里（`MobileAgentToolSlot`），
+/// 探针够不着它的 body，产品侧也不该为探针开洞。
 /// 这个宿主吃的是**同一份 `@Observable` 依赖**（`model.messages` 里那条
 /// `ToolCallState`），走的是**同一个产品视图**（`MToolCall`），所以它的重绘次数
 /// 与屏幕里那张卡同源。

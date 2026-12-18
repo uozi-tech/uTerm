@@ -1767,6 +1767,7 @@
       }
     },
     "…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -280149,6 +280150,7 @@
       }
     },
     "显示更早的 %lld 条" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "variations" : {
@@ -280471,6 +280473,7 @@
       }
     },
     "显示更早的消息，还有 %lld 条" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "variations" : {
