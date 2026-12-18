@@ -2,9 +2,9 @@ import XCTest
 @preconcurrency import Network
 @testable import uTerm
 
-/// 设备请 Mac 在它的 Code 标签页里做一件事（64 号消息 `codeTabAction`、65 号回复）：真的 `RemoteMacClient` 对真的
-/// `RemoteHostServer`。落点先换成假的（只看线路：会话 id 与失败原因原样回来、连接不断），再接上真的本机终端窗口
-///（`LocalShellCodeTabActions`，shell 是假后端）：新起的会话随后出现在 Mac 推来的 Code 标签页（63）里。
+/// 设备请 Mac 在它的 Code 里做一件事（64 号消息 `codeTabAction`、65 号回复）：真的 `RemoteMacClient` 对真的
+/// `RemoteHostServer`。落点先换成假的（只看线路：会话 id 与失败原因原样回来、连接不断），再接上真的 Code 窗口模型
+///（`RemoteCodeTabActor.route`，shell 是假后端）：新起的会话随后出现在 Mac 推来的 Code（63）里。
 /// 经远控进程转给 App 的那条路见 `RemoteHostAgentTests.test_code_tab_action_is_done_by_the_app_through_the_agent`。
 @MainActor
 final class RemoteCodeTabActionTests: XCTestCase {
@@ -84,7 +84,7 @@ final class RemoteCodeTabActionTests: XCTestCase {
             _ = try await client.performCodeTabAction(RemoteCodeTabAction(action: .start, tool: "claude", directory: "/tmp"))
             XCTFail("应当失败")
         } catch {
-            XCTAssertEqual(error.localizedDescription, String(localized: "这台 Mac 不能在 Code 标签页里替设备开会话"))
+            XCTAssertEqual(error.localizedDescription, String(localized: "这台 Mac 不能在 Code 里替设备开会话"))
         }
         XCTAssertEqual(client.state, .connected)
     }
@@ -110,20 +110,15 @@ final class RemoteCodeTabActionTests: XCTestCase {
         XCTAssertEqual(client.state, .connected)
     }
 
-    /// 接上真的本机终端窗口：设备新开的会话起在 Mac 的 Code 标签页里，随后出现在 Mac 推来的 Code 标签页（63）里，
-    /// 而不是成了一个终端标签页。
+    /// 接上真的 Code 窗口：设备新开的会话起在这台 Mac 的 Code 里，随后出现在 Mac 推来的 Code（63）里，
+    /// 而不是成了一个终端标签页。Code 不占标签顺序里的位置（`slot` 不报）。
     func test_new_session_reaches_the_phone_in_code_tabs() async throws {
         let registry = TerminalSessionRegistry()
-        let model = LocalShellWindowModel(startShell: { pane in
+        let rig = LocalCodeWindowRig(registry: registry, startShell: { pane in
             Task { await pane.session.connect(using: MockBackend()) }
         })
-        let windowID = UUID()
-        model.attach(TerminalSessionRegistrar(registry: registry, windowID: windowID, windowKind: TerminalWindowKind.terminal))
-        registry.setTabOrder(forWindow: windowID) { [weak model] in
-            model?.tabs.paneOrder(id: LocalShellWindowModel.heldSessionID) ?? []
-        }
-        registry.setCodeTabs(forWindow: windowID) { [weak model] in model?.remoteCodeTabs() ?? [] }
-        defer { model.disposeAll() }
+        let model = rig.model
+        defer { rig.dispose() }
         let codeID = model.openCodeTab(directory: "/srv/shop")
         let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: []),
@@ -131,14 +126,14 @@ final class RemoteCodeTabActionTests: XCTestCase {
         await history.start()
         code.install(AgentHistoryConnection(history: history))
 
-        let actor = RemoteCodeTabActor { [weak model] action in
-            await LocalShellCodeTabActions.perform(action, windows: model.map { [$0] } ?? [],
-                                                   openWindow: { _ in .failure(.init(message: "不该开窗口")) })
-        }
+        let windows = CodeWindowFakeLookup([.local: rig.window])
+        windows.make = { _, _ in XCTFail("不该开窗口"); return nil }
+        let actor = RemoteCodeTabActor { action in await RemoteCodeTabActor.route(action, windows: windows.lookup) }
         let (server, client) = try await pairedClient(registry: registry, actor: actor)
         defer { server.stop() }
         let mirrored = await waitUntil { client.codeTabs?.first?.id == codeID }
         XCTAssertTrue(mirrored)
+        XCTAssertNil(client.codeTabs?.first?.slot, "Code 是独立窗口，不报位置")
 
         let id = try await client.performCodeTabAction(RemoteCodeTabAction(
             action: .start, tab: codeID, tool: AgentHistoryTool.claude.rawValue, directory: "/srv/shop"))
@@ -146,26 +141,28 @@ final class RemoteCodeTabActionTests: XCTestCase {
         let arrived = await waitUntil { client.codeTabs?.first?.runs.contains { $0.session == id } == true }
         XCTAssertTrue(arrived, "63 号消息里有新会话")
         let listed = await waitUntil { client.sessions.contains { $0.id == id } }
-        XCTAssertTrue(listed, "会话列表里也有它（设备按 63 认出它归 Code 标签页）")
+        XCTAssertTrue(listed, "会话列表里也有它（设备按 63 认出它归 Code）")
     }
 
-    /// SSH 主机的 Code 标签页（64 号消息带 `server`）：真的工作区窗口里起会话，带着主机出现在 Mac 推来的 Code 标签页（63）
-    /// 里；那台主机没有窗口时回原因、不断开，也不落到本机终端上。
+    /// SSH 主机的 Code（64 号消息带 `server`）：那台主机的 Code 窗口里起会话，带着主机出现在 Mac 推来的 Code（63）里；
+    /// 那台主机的 Code 窗口开不出来时回原因、不断开，也不落到本机上。
     func test_ssh_host_session_reaches_the_phone_in_code_tabs() async throws {
         let registry = TerminalSessionRegistry()
         let ssh = SSHCodeTabWindowRig(registry: registry)
         defer { ssh.dispose() }
         let made1 = await ssh.openCodeTab(directory: "/srv/shop")
         let (codeID, code) = try XCTUnwrap(made1)
-        let actor = RemoteCodeTabActor { [weak registry] action in
-            await RemoteCodeTabActor.route(action, localWindows: [], workspaces: registry?.codeTabWorkspaces() ?? [],
-                                           openLocalWindow: { _ in .failure(.init(message: "不该开本机终端窗口")) })
+        let windows = CodeWindowFakeLookup([.server(ssh.host): ssh.window])
+        windows.make = { host, _ in
+            XCTAssertNotEqual(host, .local, "不落到本机上")
+            return nil
         }
+        let actor = RemoteCodeTabActor { action in await RemoteCodeTabActor.route(action, windows: windows.lookup) }
         let (server, client) = try await pairedClient(registry: registry, actor: actor)
         defer { server.stop() }
         XCTAssertTrue(client.supportsCodeTabHosts)
         let mirrored = await waitUntil { client.codeTabs?.mirrored(serverID: ssh.host)?.id == codeID }
-        XCTAssertTrue(mirrored, "SSH 主机的 Code 标签页也报了")
+        XCTAssertTrue(mirrored, "SSH 主机的 Code 也报了")
         XCTAssertNil(client.codeTabs?.mirrored(), "没有本机的")
 
         let id = try await client.performCodeTabAction(RemoteCodeTabAction(
@@ -183,7 +180,7 @@ final class RemoteCodeTabActionTests: XCTestCase {
                 action: .start, tool: AgentHistoryTool.claude.rawValue, directory: "/srv/shop", server: UUID()))
             XCTFail("应当失败")
         } catch {
-            XCTAssertEqual(error.localizedDescription, WorkspaceCodeTabText.noHostWindow)
+            XCTAssertEqual(error.localizedDescription, LocalShellCodeTabText.windowFailed)
         }
         XCTAssertEqual(client.state, .connected)
     }

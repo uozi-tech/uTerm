@@ -287,6 +287,46 @@ final class LocalShellFileTabTests: XCTestCase {
         XCTAssertEqual(model.tabs.locate(codeID)?.tab.groups.groupCount, 1)
     }
 
+    /// 「移到终端窗口」：Code 窗口里的会话挪成最近用过的终端窗口的一个标签（同一个 shell，不重开），它开的文件跟着过去
+    ///（显示着的、收着的），Code 窗口里不再有它；一个终端窗口都没有时交给新开的那一扇（`TerminalTabHub` 的拖出）。
+    func testMovingASessionToTheTerminalWindowTakesItsFilesAlong() async throws {
+        let codeWindow = TerminalWindowModel(local: makeModel(), role: .code(.local))
+        let terminal = TerminalWindowModel(local: makeModel())
+        let other = TerminalWindowModel()
+        let router = CodeWindowRouter()
+        router.terminalWindows = { [codeWindow, terminal, other] }
+        codeWindow.sendTabToTerminalWindow = { router.sendToTerminalWindow($0, from: codeWindow) }
+        defer {
+            codeWindow.dispose(registry: nil, windowID: nil)
+            terminal.dispose(registry: nil, windowID: nil)
+            other.dispose(registry: nil, windowID: nil)
+        }
+        let model = codeWindow.local
+        let existing = terminal.local.addTab()
+        let (codeID, code, first, second) = try codeTabWithTwoSessions(model)
+        await model.openFile("/Users/me/repo/plan.md", besidePane: first)
+        let buffer = try XCTUnwrap(fileTabs(model).first?.payload.fileBuffer)
+        show(second, in: code, codeID: codeID, model: model)
+
+        XCTAssertTrue(model.moveCodeRunToTab(first, fromCodeTab: codeID))
+
+        XCTAssertEqual(code.runs.map(\.id), [second])
+        XCTAssertNil(model.pane(first), "Code 窗口里不再有它")
+        XCTAssertEqual(model.tabs.tabs.count, 1, "Code 窗口里只剩 Code")
+        XCTAssertEqual(codeWindow.strip.activeID, codeWindow.codeTabID, "Code 窗口停在 Code 上")
+        let moved = try XCTUnwrap(terminal.local.pane(first), "到了最近用过的终端窗口（跳过 Code 窗口自己）")
+        XCTAssertFalse(moved.isDisposed, "同一个 shell")
+        XCTAssertEqual(terminal.local.tabs.tabs.map(\.id).first, terminal.local.tabs.tabID(ofPane: existing),
+                       "排在原有标签后面")
+        XCTAssertEqual(terminal.strip.activeID, terminal.local.tabs.tabID(ofPane: first), "切到它")
+        let file = try XCTUnwrap(terminal.local.tabs.panes.first { $0.payload.fileBuffer != nil })
+        XCTAssertEqual(terminal.local.tabs.locate(file.id)?.tab.id, terminal.local.tabs.locate(first)?.tab.id,
+                       "收着的文件跟着会话过去")
+        XCTAssertTrue(terminal.local.filePreviewModel.owns(buffer.id))
+        XCTAssertFalse(model.filePreviewModel.owns(buffer.id))
+        XCTAssertTrue(other.isEmpty, "别的终端窗口不动")
+    }
+
     func testFilesOfAnEndedSessionAreReleased() async throws {
         let model = makeModel()
         let (codeID, code, first, second) = try codeTabWithTwoSessions(model)

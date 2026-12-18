@@ -2,23 +2,29 @@ import Foundation
 import UPaneGroups
 @testable import uTerm
 
-/// 一个 SSH 主机的工作区 / 终端窗口（真的 `WorkspaceModel`，同窗口视图那样接到注册表上），不连真主机：终端标签页与
-/// Code 标签页里的会话都接假后端（`MockBackend`），连上后照 `PaneModel.connect` 那样登记（没走真连接就没有主机名可登记）。
+/// 一个 SSH 主机的 Code 窗口（真的 `.code(.server)` 角色的 `TerminalWindowModel`，同 `CodeWindowView` 那样接到注册表上），
+/// 不连真主机：标签与 Code 里的会话都接假后端（`MockBackend`），连上后照 `PaneModel.connect` 那样登记（没走真连接就没有
+/// 主机名可登记）。「移到终端窗口」交出去的标签记在 `sentToTerminalWindow`，留在原处（测试里没有终端窗口）。
 /// 远控 63 / 64 号消息、Mac 上结束会话（8 号）的测试用。
 @MainActor
 final class SSHCodeTabWindowRig {
-    let workspace = WorkspaceModel()
+    let window: TerminalWindowModel
+    var workspace: WorkspaceModel { window.ssh }
     let windowID = UUID()
     let host: UUID
     let hostName: String
     private(set) var backends: [UUID: MockBackend] = [:]
+    private(set) var sentToTerminalWindow: [UUID] = []
+    private weak var registry: TerminalSessionRegistry?
 
-    init(registry: TerminalSessionRegistry, host: UUID = UUID(), hostName: String = "prod-web",
-         kind: String = TerminalWindowKind.terminal) {
+    init(registry: TerminalSessionRegistry, host: UUID = UUID(), hostName: String = "prod-web") {
         self.host = host
         self.hostName = hostName
+        self.registry = registry
+        window = TerminalWindowModel(role: .code(.server(host)))
+        window.sendTabToTerminalWindow = { [weak self] tab in self?.sentToTerminalWindow.append(tab) }
         workspace.connectCodeRun = { [weak self] pane in self?.connect(pane) }
-        workspace.attachSessionRegistry(registry, windowID: windowID, windowKind: kind)
+        window.attach(registry: registry, windowID: windowID)
     }
 
     /// 一个连着这台主机的终端标签页，等它登记。返回会话 id（`PaneModel.id`）。
@@ -50,7 +56,7 @@ final class SSHCodeTabWindowRig {
     /// Code 标签页里的会话（或终端标签页）连上了、登记了。
     func waitForRegistration(_ id: UUID) async -> Bool { await waitUntil { self.isRegistered(id) } }
 
-    func dispose() { workspace.dispose() }
+    func dispose() { window.dispose(registry: registry, windowID: windowID) }
 
     private func isRegistered(_ id: UUID) -> Bool {
         workspace.sessionRegistrar?.registry.entries.contains { $0.id == id } == true

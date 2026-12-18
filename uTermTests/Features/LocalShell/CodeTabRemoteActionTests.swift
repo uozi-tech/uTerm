@@ -2,44 +2,39 @@ import UPaneGroups
 import XCTest
 @testable import uTerm
 
-/// 设备请 Mac 在它的 Code 标签页里做的事（远控 64 号消息）落到本机终端窗口上：`LocalShellWindowModel.performCodeTabAction`
-/// 与找窗口的 `LocalShellCodeTabActions.perform`。继续（列表里有的、还没列到的、已经在跑的）、新会话、重新开始、移到新标签页、
-/// 认不出的动作；Mac 上还没有 Code 标签页、连本机终端窗口都没有的时候。
+/// 设备请 Mac 在它的 Code 里做的事（远控 64 号消息）落到这台 Mac 的 Code 窗口上：`LocalShellWindowModel.performCodeTabAction`
+/// 与找 Code 窗口的 `RemoteCodeTabActor.route`。继续（列表里有的、还没列到的、已经在跑的）、新会话、重新开始、移到终端窗口、
+/// 认不出的动作；Code 窗格还没开出来、Code 窗口都没开的时候。
 ///
-/// shell 接的是假后端（`MockBackend`），不起真 shell；记录是内存里的假数据源。设备那头的 Code 标签页靠 63 号消息，
+/// shell 接的是假后端（`MockBackend`），不起真 shell；记录是内存里的假数据源。设备那头的 Code 靠 63 号消息，
 /// 它的来源是注册表的 `codeTabs()`，这里一并核对。
 @MainActor
 final class CodeTabRemoteActionTests: XCTestCase {
     private typealias Session = AgentHistoryFakeSource.Session
     private static let shop = "/srv/shop"
 
-    private var models: [LocalShellWindowModel] = []
+    private var rigs: [LocalCodeWindowRig] = []
     private var backends: [UUID: MockBackend] = [:]
 
     override func tearDown() async throws {
-        for model in models { model.disposeAll() }
-        models = []
+        for rig in rigs { rig.dispose() }
+        rigs = []
         backends = [:]
         try await super.tearDown()
     }
 
-    /// 同 `LocalShellWindowView` 的登记（同 `CodeTabRemotePublishTests`）。每个 shell 的假后端记在 `backends`。
-    private func window(_ registry: TerminalSessionRegistry) -> LocalShellWindowModel {
-        let model = LocalShellWindowModel(startShell: { [weak self] pane in
+    /// 这台 Mac 的 Code 窗口（同 `CodeWindowView` 的登记）。每个 shell 的假后端记在 `backends`。
+    private func rig(_ registry: TerminalSessionRegistry) -> LocalCodeWindowRig {
+        let rig = LocalCodeWindowRig(registry: registry, startShell: { [weak self] pane in
             let backend = MockBackend()
             self?.backends[pane.id] = backend
             Task { await pane.session.connect(using: backend) }
         })
-        let id = UUID()
-        model.attach(TerminalSessionRegistrar(registry: registry, windowID: id, windowKind: TerminalWindowKind.terminal))
-        registry.setTabOrder(forWindow: id) { [weak model] in
-            model?.tabs.paneOrder(id: LocalShellWindowModel.heldSessionID) ?? []
-        }
-        registry.setCodeTabs(forWindow: id) { [weak model] in model?.remoteCodeTabs() ?? [] }
-        registry.setCloser(forWindow: id) { [weak model] paneID in model?.close(paneID) ?? false }
-        models.append(model)
-        return model
+        rigs.append(rig)
+        return rig
     }
+
+    private func window(_ registry: TerminalSessionRegistry) -> LocalShellWindowModel { rig(registry).model }
 
     private func connection(_ source: AgentHistoryFakeSource) async -> AgentHistoryConnection {
         let history = AgentHistoryModel(source: source, preferredDirectory: Self.shop, followsCurrentProject: false)
@@ -57,7 +52,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
                 modifiedAt: Date().addingTimeInterval(-600))
     }
 
-    /// 开好 Code 标签页、接好列表。
+    /// 开好 Code、接好列表。
     private func codeTab(in model: LocalShellWindowModel, _ source: AgentHistoryFakeSource) async throws
         -> (id: UUID, code: CodeTabModel) {
         let id = model.openCodeTab(directory: Self.shop)
@@ -90,7 +85,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let shell = model.addTab()
         let fake = source([session("a")])
         let (codeID, code) = try await codeTab(in: model, fake)
-        model.reveal(shell)   // 前台是 shell 标签：做完要切回 Code 标签页
+        model.reveal(shell)   // 前台是 shell 标签：做完要切回 Code
         let path = fake.sessionPath(session("a"))
 
         let action = RemoteCodeTabAction(action: .resume, tab: codeID, path: path, tool: AgentHistoryTool.claude.rawValue,
@@ -100,7 +95,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         XCTAssertEqual(run.path, path)
         XCTAssertEqual(run.directory, Self.shop)
         XCTAssertEqual(code.detail, .terminal(id), "Mac 上右边是它的终端")
-        XCTAssertEqual(model.active?.id, codeID, "切到 Code 标签页")
+        XCTAssertEqual(model.active?.id, codeID, "切到 Code")
 
         let registered = await waitUntil { registry.entries.contains { $0.id == id } }
         XCTAssertTrue(registered)
@@ -182,7 +177,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let registered = await waitUntil { registry.codeTabs().first?.runs.map(\.session) == [id] }
         XCTAssertTrue(registered)
 
-        // 不给目录：开在 Code 标签页「新会话」的目录里。
+        // 不给目录：开在 Code「新会话」的目录里。
         let plain = RemoteCodeTabAction(action: .start, tab: codeID, tool: AgentHistoryTool.claude.rawValue)
         let second = try success(await model.performCodeTabAction(plain), plain)
         XCTAssertEqual(code.runs.first { $0.id == second }?.directory, "/srv/infra")
@@ -199,7 +194,7 @@ final class CodeTabRemoteActionTests: XCTestCase {
         XCTAssertTrue(code.runs.isEmpty)
     }
 
-    // MARK: 重新开始 / 移到新标签页
+    // MARK: 重新开始 / 移到终端窗口
 
     func test_restart_ended_run_puts_a_new_run_at_its_place() async throws {
         let registry = TerminalSessionRegistry()
@@ -237,9 +232,10 @@ final class CodeTabRemoteActionTests: XCTestCase {
         XCTAssertEqual(result7.error, LocalShellCodeTabText.sessionGone)
     }
 
-    func test_move_to_tab_turns_the_run_into_a_tab_of_the_group() async throws {
+    func test_move_to_tab_sends_the_run_to_the_terminal_window() async throws {
         let registry = TerminalSessionRegistry()
-        let model = window(registry)
+        let rig = rig(registry)
+        let model = rig.model
         let (codeID, code) = try await codeTab(in: model, source())
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, in: Self.shop))
 
@@ -247,7 +243,8 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let result8 = await model.performCodeTabAction(action)
         XCTAssertEqual(try success(result8, action), run.id, "同一个会话")
         XCTAssertTrue(code.runs.isEmpty)
-        XCTAssertNotNil(model.tabs.locate(run.id), "成了普通标签")
+        let tab = try XCTUnwrap(model.tabs.tabID(ofPane: run.id), "成了普通标签")
+        XCTAssertEqual(rig.sentToTerminalWindow, [tab], "交给终端窗口")
         XCTAssertEqual(registry.codeTabs().first?.runs, [])
 
         let result9 = await model.performCodeTabAction(action)
@@ -264,16 +261,15 @@ final class CodeTabRemoteActionTests: XCTestCase {
         XCTAssertEqual(result.requestID, action.requestID)
         XCTAssertNil(result.session)
         XCTAssertEqual(result.error, LocalShellCodeTabText.unknownAction)
-        let routed = await LocalShellCodeTabActions.perform(action, windows: [model], openWindow: { _ in
-            XCTFail("不该开窗口")
-            return .failure(.init(message: ""))
-        })
+        let windows = CodeWindowFakeLookup()
+        windows.make = { _, _ in XCTFail("不该开窗口"); return nil }
+        let routed = await RemoteCodeTabActor.route(action, windows: windows.lookup)
         XCTAssertEqual(routed.error, LocalShellCodeTabText.unknownAction)
     }
 
-    // MARK: 还没有 Code 标签页
+    // MARK: 还没有 Code 窗格
 
-    /// 窗口里还没有 Code 标签页：先开一个，等它接好列表（宿主的视图出现时才接）再起会话。
+    /// Code 窗口里还没有 Code 窗格（窗口刚出现）：先开一个，等它接好列表（宿主的视图出现时才接）再起会话。
     func test_start_without_a_code_tab_opens_one_and_waits_for_its_list() async throws {
         let registry = TerminalSessionRegistry()
         let model = window(registry)
@@ -303,78 +299,68 @@ final class CodeTabRemoteActionTests: XCTestCase {
         let action = RemoteCodeTabAction(action: .start, tool: AgentHistoryTool.claude.rawValue, directory: Self.shop)
         let result = await model.performCodeTabAction(action, historyWait: .milliseconds(200))
         XCTAssertEqual(result.error, LocalShellCodeTabText.notReady)
-        XCTAssertTrue(model.hasCodeTab, "Code 标签页留着")
+        XCTAssertTrue(model.hasCodeTab, "Code 留着")
     }
 
-    /// 有 Code 标签页的窗口优先（这台 Mac 只开一个），不管哪个窗口最近活跃；「重新开始」「移到新标签页」找跑着那个会话的窗口。
-    func test_routing_prefers_the_window_with_the_code_tab() async throws {
+    /// 交给这台 Mac 的 Code 窗口（每台主机一扇），不看哪个终端窗口最近活跃；「重新开始」「移到终端窗口」只在它里面找
+    /// 跑着那个会话的，找不到不开窗口。
+    func test_routing_goes_to_the_code_window_of_this_mac() async throws {
         let registry = TerminalSessionRegistry()
-        let recent = window(registry)
-        _ = recent.addTab()
-        let owner = window(registry)
-        let (codeID, code) = try await codeTab(in: owner, source())
+        let owner = rig(registry)
+        let (codeID, code) = try await codeTab(in: owner.model, source())
+        let windows = CodeWindowFakeLookup([.local: owner.window])
+        windows.make = { _, _ in XCTFail("开着就不再开"); return nil }
 
         let start = RemoteCodeTabAction(action: .start, tab: codeID, tool: AgentHistoryTool.claude.rawValue,
                                         directory: Self.shop)
-        let id = try success(await LocalShellCodeTabActions.perform(start, windows: [recent, owner], openWindow: { _ in
-            XCTFail("不该开窗口")
-            return .failure(.init(message: ""))
-        }), start)
+        let id = try success(await RemoteCodeTabActor.route(start, windows: windows.lookup), start)
         XCTAssertEqual(code.runs.map(\.id), [id])
-        XCTAssertFalse(recent.hasCodeTab)
 
         let move = RemoteCodeTabAction(action: .moveToTab, tab: codeID, session: id)
-        let moved = await LocalShellCodeTabActions.perform(move, windows: [recent, owner],
-                                                           openWindow: { _ in .failure(.init(message: "")) })
+        let moved = await RemoteCodeTabActor.route(move, windows: windows.lookup)
         XCTAssertEqual(try success(moved, move), id)
-        XCTAssertNotNil(owner.tabs.locate(id))
+        XCTAssertNotNil(owner.model.tabs.locate(id))
+        XCTAssertEqual(owner.sentToTerminalWindow.count, 1)
 
         let missing = RemoteCodeTabAction(action: .restart, session: UUID())
-        let result = await LocalShellCodeTabActions.perform(missing, windows: [recent, owner],
-                                                            openWindow: { _ in .failure(.init(message: "")) })
+        let result = await RemoteCodeTabActor.route(missing, windows: windows.lookup)
         XCTAssertEqual(result.error, LocalShellCodeTabText.sessionGone)
+        XCTAssertTrue(windows.opened.isEmpty)
     }
 
-    /// Mac 上一个本机终端窗口都没有：开一个，Code 标签页开在里面，窗口起的那个 shell 关掉，只留 Code 标签页。
-    func test_no_window_at_all_opens_one_that_holds_only_the_code_tab() async throws {
+    /// 这台 Mac 的 Code 窗口没开：开一扇（新会话的目录交给它），里面只有 Code，等它准备好再做。开不出来：回原因。
+    func test_no_code_window_opens_one() async throws {
         let registry = TerminalSessionRegistry()
         let fake = source([session("a")])
-        let opened = OpenedWindows()
+        let windows = CodeWindowFakeLookup()
+        var opened: LocalCodeWindowRig?
+        windows.make = { [unowned self] host, directory in
+            XCTAssertEqual(host, .local)
+            let made = self.rig(registry)
+            made.window.openCode(directory: directory)   // 同 `CodeWindowView`：一开就开出 Code
+            opened = made
+            return made.window
+        }
         let action = RemoteCodeTabAction(action: .resume, path: fake.sessionPath(session("a")),
                                          tool: AgentHistoryTool.claude.rawValue, sessionID: "a", directory: Self.shop)
-        let task = Task {
-            await LocalShellCodeTabActions.perform(action, windows: [], openWindow: { directory in
-                opened.directories.append(directory)
-                let model = self.window(registry)
-                let first = model.addTab(directory: directory)
-                opened.model = model
-                return .success(.init(model: model, firstPane: first))
-            })
-        }
-        let hasTab = await waitUntil { opened.model?.hasCodeTab == true }
+        let task = Task { await RemoteCodeTabActor.route(action, windows: windows.lookup) }
+        let hasTab = await waitUntil { opened?.model.hasCodeTab == true }
         XCTAssertTrue(hasTab)
-        let model = try XCTUnwrap(opened.model)
+        let model = try XCTUnwrap(opened?.model)
         let code = try XCTUnwrap(model.tabs.panes.first { $0.payload.codeTab != nil }?.payload.codeTab)
         code.install(await connection(fake))
 
         let id = try success(await task.value, action)
-        XCTAssertEqual(opened.directories, [Self.shop])
-        XCTAssertEqual(model.tabs.panes.count, 1, "只留 Code 标签页")
+        XCTAssertEqual(windows.opened.map(\.directory), [Self.shop])
+        XCTAssertEqual(model.tabs.panes.count, 1, "只有 Code")
         XCTAssertNotNil(model.tabs.panes.first?.payload.codeTab)
         XCTAssertEqual(code.runs.map(\.id), [id])
         XCTAssertEqual(code.runs.first?.path, fake.sessionPath(session("a")))
 
-        // 开不了窗口：原因原样回给设备。
-        let refused = await LocalShellCodeTabActions.perform(action, windows: [], openWindow: { _ in
-            .failure(.init(message: "Mac 上的 uTerm 还没准备好打开窗口，稍后再试"))
-        })
-        XCTAssertEqual(refused.error, "Mac 上的 uTerm 还没准备好打开窗口，稍后再试")
+        // 开不出来：原因回给设备。
+        let none = CodeWindowFakeLookup()
+        none.make = { _, _ in nil }
+        let refused = await RemoteCodeTabActor.route(action, windows: none.lookup)
+        XCTAssertEqual(refused.error, LocalShellCodeTabText.windowFailed)
     }
-}
-
-/// 替请求开的窗口（测试里记下开在哪、开出来的是哪个）。
-@MainActor
-private final class OpenedWindows {
-    var directories: [String?] = []
-    var model: LocalShellWindowModel?
 }
