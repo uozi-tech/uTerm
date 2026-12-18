@@ -12,10 +12,8 @@ import XCTest
 /// 盯住的是用户截图里的现场：Agent 处理中、刚发的消息 / 排队条带露出半截，
 /// 聊天区没滚到底。判据是几何（离底多少 pt），不是时间，所以窗口摆屏外。
 ///
-/// 工作区面板（`AssistantView`）现在整段对话是一个 Metal 文档（`AgentTranscriptMetalMessages`），跟随归文档的协调器管；
-/// 「手动上滚后不被拽回」「有新消息」在 `AssistantChatDocumentTests` 里用真的滚轮测。终端窗口那一面还是 SwiftUI 列表：
-/// 合成的带相位 `CGEvent` 滚轮推不动 SwiftUI 的 `HostingScrollView`，那一半靠 `onScrollPhaseChange` 门控，
-/// 容差带判定由 `AgentScrollPolicy` 的单测守。
+/// 两个界面现在整段对话都是一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`），跟随归文档的协调器管；
+/// 「手动上滚后不被拽回」「有新消息」在 `AssistantChatDocumentTests` 里用真的滚轮测。
 @MainActor
 final class AgentChatTailFollowTests: XCTestCase {
     override func setUp() async throws {
@@ -123,7 +121,7 @@ final class AgentChatTailFollowTests: XCTestCase {
         let scroll = try XCTUnwrap(fixture.host.firstScrollView(), "对话区必须有 NSScrollView")
         let document = try XCTUnwrap(scroll.documentView)
         let visible = scroll.documentVisibleRect
-        // 面板是 Metal 文档：页面的坐标从核心的页顶起（不一定是 0），按 bounds 的上下沿算。
+        // Metal 文档：页面的坐标从核心的页顶起（不一定是 0），按 bounds 的上下沿算。
         return document.isFlipped
             ? document.bounds.maxY - visible.maxY
             : visible.minY - document.bounds.minY

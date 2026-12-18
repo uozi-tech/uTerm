@@ -26,6 +26,9 @@ final class AssistantChatDocumentTests: XCTestCase {
 
     private static let size = NSSize(width: 430, height: 680)
 
+    /// 工作区侧栏的 Agent（`AssistantView`）或终端窗口的 Agent 模式（`TerminalAgentView`）：同一份 `AgentChatFeed`。
+    private enum Surface { case sidebar, terminal }
+
     private struct Fixture {
         let host: NSHostingView<AnyView>
         let window: NSWindow
@@ -37,7 +40,7 @@ final class AssistantChatDocumentTests: XCTestCase {
 
     private func makeFixture(client: any LLMClient = MockLLMClient(deltas: []), history: [(String, String)] = [],
                              toolCalls: [Int: [ToolCallState]] = [:],
-                             placement: ProbeWindow.Placement = .offScreen) throws -> Fixture {
+                             placement: ProbeWindow.Placement = .offScreen, surface: Surface = .sidebar) throws -> Fixture {
         let container = try ModelContainer(
             for: ChatSession.self, ChatMessageRecord.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
@@ -65,8 +68,18 @@ final class AssistantChatDocumentTests: XCTestCase {
             model.load(session)
         }
         let feed = AgentChatFeed(model: model)
-        let root = AnyView(AssistantView(serverContext: "probe", serverName: "node-probe", model: model,
-                                         activeProviderIDString: .constant(provider.id.uuidString), chatFeed: feed)
+        let content: AnyView
+        switch surface {
+        case .sidebar:
+            content = AnyView(AssistantView(serverContext: "probe", serverName: "node-probe", model: model,
+                                            activeProviderIDString: .constant(provider.id.uuidString), chatFeed: feed))
+        case .terminal:
+            content = AnyView(TerminalAgentView(model: model, host: "node-probe", serverContext: "probe",
+                                                safety: .constant(.confirm),
+                                                activeProviderIDString: .constant(provider.id.uuidString),
+                                                onOpenSettings: {}, chatFeed: feed))
+        }
+        let root = AnyView(content
             .modelContainer(container)
             .frame(width: Self.size.width, height: Self.size.height))
         let host = NSHostingView(rootView: root)
@@ -482,6 +495,72 @@ final class AssistantChatDocumentTests: XCTestCase {
         client.finish(0)
         await waitUntil { fixture.model.state == .idle }
         XCTAssertFalse(view.sourceText.contains("failed BOOM"), "答完后收起的又弹开了")
+    }
+
+    // MARK: 终端窗口的 Agent 模式
+
+    /// 终端 Agent 也是一个文档：几条消息一起选、一起拷；你说的话点了不编辑（原来就不能），读屏里也不是按钮。
+    func testTerminalSelectsAcrossMessagesAndDoesNotEdit() async throws {
+        defer { closeAllWindows() }
+        let fixture = try makeFixture(history: [("user", "第一个问题"), ("assistant", "第一条回答 Alpha。"),
+                                                ("user", "第二个问题"), ("assistant", "第二条回答 Omega。")],
+                                      surface: .terminal)
+        let view = try await documentView(fixture)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("uterm-terminal-agent-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        view.pasteboard = pasteboard
+        await waitUntil { view.pageRectForTesting(ofText: "Omega") != nil }
+        let first = try XCTUnwrap(view.pageRectForTesting(ofText: "第一条回答"))
+        let second = try XCTUnwrap(view.pageRectForTesting(ofText: "Omega"))
+        XCTAssertLessThanOrEqual(first.width, 760, "终端 Agent 的栏宽最多 760")
+        let page = try XCTUnwrap(view.firstScrollView()?.documentView)
+        func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: page.convert(point, to: nil), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: fixture.window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        page.mouseDown(with: event(.leftMouseDown, NSPoint(x: first.minX + 1, y: first.midY)))
+        page.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: second.maxX - 1, y: second.midY)))
+        page.mouseUp(with: event(.leftMouseUp, NSPoint(x: second.maxX - 1, y: second.midY)))
+        view.copy(nil)
+        let copied = try XCTUnwrap(pasteboard.string(forType: .string), "拖选没选上字")
+        XCTAssertTrue(copied.contains("Alpha") && copied.contains("第二个问题") && copied.contains("Omega"), copied)
+
+        let question = try XCTUnwrap(view.pageRectForTesting(ofText: "第一个问题"))
+        view.clickForTesting(at: NSPoint(x: question.maxX - 10, y: question.midY))
+        XCTAssertNil(fixture.model.editingMessageID, "终端 Agent 里点你说的话不该进编辑")
+        XCTAssertFalse(view.accessibilityChildrenForTesting.contains {
+            axRole($0) == NSAccessibility.Role.button.rawValue && axLabel($0) == "第一个问题"
+        }, "终端 Agent 里你说的话不是「点按编辑」的按钮")
+    }
+
+    /// 终端 Agent 的待确认命令是嵌在文档里的 `UDToolCall`（运行 / 跳过是真按钮）；跑完变成文档里的一行。
+    func testTerminalApprovalCardIsASlotAndBecomesALine() async throws {
+        defer { closeAllWindows() }
+        let client = MockLLMClient(scripts: [
+            [.text("我先看一下磁盘。"),
+             .toolCall(LLMToolCall(id: "t1", name: "run_command",
+                                   argumentsJSON: #"{"command":"df -h /var","explanation":"看磁盘"}"#))],
+            [.text("磁盘还够。")],
+        ])
+        let fixture = try makeFixture(client: client, surface: .terminal)
+        fixture.executor.results["df -h /var"] = CommandResult(output: "Filesystem 52% /var", exitCode: 0)
+        fixture.model.input = "磁盘满了吗"
+        Task { await fixture.model.send(serverContext: "probe") }
+        await waitUntil { fixture.model.state == .awaitingApproval }
+        let view = try await documentView(fixture)
+        await waitUntil { view.liveSlotIDsForTesting.contains("tool:t1") }
+        let card = try XCTUnwrap(view.liveSlotViewForTesting("tool:t1"), "待确认的命令卡没嵌进文档")
+        let run = try XCTUnwrap(button(in: card, labelPrefix: "运行"), "卡片上没有「运行」按钮")
+        XCTAssertNotNil(button(in: card, labelPrefix: "跳过"))
+        XCTAssertTrue((run as AnyObject).accessibilityPerformPress?() ?? false)
+        await waitUntil { fixture.model.state == .idle }
+        XCTAssertEqual(fixture.executor.ran, ["df -h /var"])
+        await waitUntil { view.liveSlotIDsForTesting.isEmpty }
+        XCTAssertTrue(view.accessibilityChildrenForTesting.contains {
+            axRole($0) == NSAccessibility.Role.disclosureTriangle.rawValue && axLabel($0).contains("df -h /var")
+        }, "跑完的命令没变成文档里能展开的一行")
+        XCTAssertTrue(view.sourceText.contains("磁盘还够"))
     }
 
     /// 短对话靠上排：页顶就是视口顶，不贴到底下留一大片空。

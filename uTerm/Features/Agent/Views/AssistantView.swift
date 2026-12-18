@@ -975,8 +975,10 @@ private struct AssistantToolSlot: View {
     }
 }
 
-/// 回答还没有字：说话人那一行（同文档里的）加「思考中 N 秒」。
-private struct AssistantThinkingSlot: View {
+/// 回答还没有字：说话人那一行（同文档里的）加「思考中 N 秒」。Mac 两个 Agent 界面共用。
+struct AssistantThinkingSlot: View {
+    var fontSize: CGFloat = 12.5
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
@@ -990,7 +992,7 @@ private struct AssistantThinkingSlot: View {
                     .foregroundStyle(UD.text3)
             }
             .accessibilityHidden(true)
-            AgentThinkingIndicator()
+            AgentThinkingIndicator(fontSize: fontSize)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

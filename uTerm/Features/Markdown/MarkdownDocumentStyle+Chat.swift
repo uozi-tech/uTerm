@@ -47,5 +47,16 @@ extension MarkdownDocumentStyle.ChatPreset {
                            selection: .selectedTextBackgroundColor, selectionEdge: .controlAccentColor,
                            find: .findHighlightColor, bubble: NSColor(UD.accentTint), surface: NSColor(UD.panel)))
     }
+
+    /// Mac 终端窗口的 Agent 模式（`TerminalAgentView`）：正文 13（同侧栏），一栏最宽 760、居中，两边至少留 24；
+    /// 坐在终端窗口的内容卡里，底色是卡面（`UD.card`）；你说的话的气泡同原来的 `UD.accentSoft`。
+    static var terminalAgent: Self {
+        var preset = agentSidebar
+        preset.columnWidth = 760
+        preset.pagePadding = 24
+        preset.colors.bubble = NSColor(UD.accentSoft)
+        preset.colors.surface = NSColor(UD.card)
+        return preset
+    }
 }
 #endif

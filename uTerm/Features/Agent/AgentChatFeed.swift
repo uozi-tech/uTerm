@@ -58,6 +58,10 @@ final class AgentChatFeed: AgentTranscriptFeed {
     }
     /// 文档的正文字号（你说的话按它量气泡宽）。
     @ObservationIgnored var bodySize: CGFloat = 13
+    /// 你说的话能不能点了就地编辑重发（Mac 侧栏能；终端窗口的 Agent、iOS 不能）。
+    @ObservationIgnored var allowsEditing = true
+    /// 右键 / 长按点在你说的话上时菜单里的项（iOS：「拷贝」「放回输入框」）。
+    @ObservationIgnored var userMessageMenu: ((ChatMessage) -> [MarkdownMenuItem])?
 
     private(set) var hasNewBelow = false
     /// 正在编辑的那条你说的话里输入框的字（槽拆了再建，字还在）。
@@ -276,7 +280,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
     // MARK: 点、右键、悬停、读屏
 
     /// 你说的话：空闲时点了就地编辑（同原来的气泡）。
-    var canEdit: Bool { !model.isBusy }
+    var canEdit: Bool { allowsEditing && !model.isBusy }
 
     private func userMessageID(_ itemID: String) -> UUID? {
         guard let id = UUID(uuidString: itemID),
@@ -310,6 +314,10 @@ final class AgentChatFeed: AgentTranscriptFeed {
     }
 
     func menuItems(itemID: String) -> [MarkdownMenuItem] {
+        if let id = UUID(uuidString: itemID), let userMessageMenu,
+           let message = model.messages.first(where: { $0.id == id && $0.role == .user }) {
+            return userMessageMenu(message)
+        }
         guard itemID.hasPrefix("tool:"), let call = toolCall(String(itemID.dropFirst(5))), !call.command.isEmpty else {
             return []
         }
